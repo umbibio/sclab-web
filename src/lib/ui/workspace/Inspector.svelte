@@ -1,0 +1,341 @@
+<!-- Inspector (LayoutB.dc.html): docked column 340–560 px with a resize handle on its left edge (drag, or arrows
+     16 px, Home/End), tabs Step, Plot, Select, Views; or collapsed to a 40 px icon strip whose icons open a floating
+     peek (hover after 150 ms, closes 300 ms after leaving; a click or a press inside keeps it; Pin docks it).
+     Not built: the 1280 px overlay mode and the Results tab. -->
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { steps } from '../../state/steps.svelte';
+  import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, ui, type ITab } from '../../state/ui.svelte';
+  import Icon from '../Icon.svelte';
+  import type { IconName } from '../icons';
+  import JobCard from './JobCard.svelte';
+  import StepPanel from './StepPanel.svelte';
+  import TabPlaceholder from './TabPlaceholder.svelte';
+
+  const PEEK_OPEN_MS = 150;
+  const PEEK_CLOSE_MS = 300;
+  const STRIP_ICON: Record<ITab, IconName> = { step: 'sliders-horizontal', plot: 'palette', select: 'lasso', views: 'layout-grid' };
+  const TITLE = Object.fromEntries(ITABS) as Record<ITab, string>;
+
+  let dragging = $state(false);
+  let drag = { x: 0, w: 0 };
+  let openT: ReturnType<typeof setTimeout> | undefined;
+  let closeT: ReturnType<typeof setTimeout> | undefined;
+
+  const showJob = $derived(steps.busy && steps.job.phase !== 'restoring');
+
+  // ---- resize
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, w: ui.inspW };
+    dragging = true;
+  }
+  function move(e: PointerEvent) {
+    if (dragging) ui.setWidth(drag.w + (drag.x - e.clientX));
+  }
+  function up() {
+    dragging = false;
+  }
+  function key(e: KeyboardEvent) {
+    const k = e.key;
+    if (k !== 'ArrowLeft' && k !== 'ArrowRight' && k !== 'Home' && k !== 'End') return;
+    e.preventDefault();
+    ui.setWidth(k === 'Home' ? INSP_MIN : k === 'End' ? INSP_MAX : ui.inspW + (k === 'ArrowLeft' ? INSP_KEY_STEP : -INSP_KEY_STEP));
+  }
+
+  // ---- peek
+  function clearTimers() {
+    clearTimeout(openT);
+    clearTimeout(closeT);
+    openT = closeT = undefined;
+  }
+  function iconEnter(tab: ITab, e: PointerEvent) {
+    if (e.pointerType === 'touch') return;
+    clearTimeout(closeT);
+    closeT = undefined;
+    if (ui.peek === tab) return;
+    if (ui.peek && !ui.peekHovered) return; // a clicked peek stays until closed
+    clearTimeout(openT);
+    openT = setTimeout(() => {
+      openT = undefined;
+      ui.openPeek(tab, false);
+    }, PEEK_OPEN_MS);
+  }
+  function leave() {
+    clearTimeout(openT);
+    openT = undefined;
+    if (!ui.peek || !ui.peekHovered) return;
+    clearTimeout(closeT);
+    closeT = setTimeout(() => {
+      closeT = undefined;
+      if (ui.peekHovered) ui.closePeek();
+    }, PEEK_CLOSE_MS);
+  }
+  function panelEnter() {
+    clearTimeout(closeT);
+    closeT = undefined;
+  }
+  function iconClick(tab: ITab) {
+    clearTimers();
+    if (ui.peek === tab && !ui.peekHovered) ui.closePeek();
+    else ui.openPeek(tab, true);
+  }
+  function docDown(e: PointerEvent) {
+    if (!ui.peek) return;
+    const t = e.target as HTMLElement | null;
+    if (!t?.closest?.('[data-peek]')) {
+      clearTimers();
+      ui.closePeek();
+    } else if (ui.peekHovered && t.closest('[data-peek-panel]')) {
+      clearTimers();
+      ui.peekHovered = false;
+    }
+  }
+  function docKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && ui.peek && !ui.catOpen) {
+      e.preventDefault();
+      clearTimers();
+      ui.closePeek();
+    }
+  }
+  function pin() {
+    clearTimers();
+    ui.dock(ui.peek || undefined);
+  }
+
+  onDestroy(clearTimers);
+</script>
+
+<svelte:document onpointerdown={docDown} onkeydown={docKey} />
+
+{#snippet body(tab: ITab)}
+  <div class="body">
+    {#if showJob}<div class="jobwrap"><JobCard /></div>{/if}
+    {#if tab === 'step'}
+      <StepPanel />
+    {:else}
+      <TabPlaceholder {tab} />
+    {/if}
+  </div>
+{/snippet}
+
+{#if !ui.inspCollapsed}
+  <aside class="docked" aria-label="Inspector" style="flex-basis:{ui.inspW}px;width:{ui.inspW}px">
+    <!-- a focusable separator is the ARIA window-splitter pattern -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="resize"
+      data-resize="1"
+      data-dragging={dragging}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Inspector width"
+      aria-valuemin={INSP_MIN}
+      aria-valuemax={INSP_MAX}
+      aria-valuenow={ui.inspW}
+      tabindex="0"
+      onpointerdown={down}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+      onkeydown={key}
+    ></div>
+    <div class="tabbar">
+      <div role="tablist" aria-label="Inspector" class="tabs">
+        {#each ui.tabs as [id, label] (id)}
+          <button type="button" data-sc="tab" role="tab" aria-selected={ui.tab === id} class:on={ui.tab === id} onclick={() => ui.openTab(id)}>
+            {label}
+          </button>
+        {/each}
+      </div>
+      <div class="tools">
+        <button type="button" class="icon-btn" data-sc="btn-icon" aria-label="Collapse inspector" title="Collapse inspector" onclick={() => ui.collapse()}>
+          <Icon name="panel-right-close" size={16} />
+        </button>
+      </div>
+    </div>
+    {@render body(ui.tab)}
+  </aside>
+{:else}
+  {#if ui.peek}
+    <aside
+      class="peek"
+      data-peek="1"
+      data-peek-panel="1"
+      aria-label="Inspector"
+      style="width:{ui.inspW}px"
+      onpointerenter={panelEnter}
+      onpointerleave={leave}
+    >
+      <div class="peek-head">
+        <strong>{TITLE[ui.tab]}</strong>
+        <button type="button" class="icon-btn" data-sc="btn-icon" aria-label="Pin" title="Pin" onclick={pin}>
+          <Icon name="pin" size={16} />
+        </button>
+      </div>
+      {@render body(ui.tab)}
+    </aside>
+  {/if}
+  <nav class="strip" data-peek="1" aria-label="Inspector tabs">
+    <button type="button" class="icon-btn" data-sc="btn-icon" aria-label="Expand inspector" title="Expand inspector" onclick={() => ui.dock()}>
+      <Icon name="panel-right-open" size={16} />
+    </button>
+    <span class="div" aria-hidden="true"></span>
+    {#each ui.tabs as [id, label] (id)}
+      <button
+        type="button"
+        class="icon-btn"
+        data-sc="btn-icon"
+        aria-label={label}
+        title={label}
+        aria-expanded={ui.peek === id}
+        class:cur={ui.tab === id}
+        class:open={ui.peek === id}
+        onpointerenter={(e) => iconEnter(id, e)}
+        onpointerleave={leave}
+        onclick={() => iconClick(id)}
+      >
+        <Icon name={STRIP_ICON[id]} size={16} />
+      </button>
+    {/each}
+  </nav>
+{/if}
+
+<style>
+  .docked {
+    position: relative;
+    flex: 0 0 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--sc-surface);
+    border-left: 1px solid var(--sc-line-soft);
+  }
+  .resize {
+    position: absolute;
+    z-index: 3;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 8px;
+    cursor: col-resize;
+    touch-action: none;
+    outline-offset: -2px;
+  }
+  .resize::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+  }
+  .resize:hover::after,
+  .resize[data-dragging='true']::after {
+    background: var(--sc-line-hover);
+  }
+  .tabbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: stretch;
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+  }
+  .tabs button {
+    flex: 1 1 auto;
+    height: var(--sc-h-md);
+    margin-bottom: -1px;
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tabs button.on {
+    border-bottom-color: var(--sc-accent);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink);
+  }
+  .tools {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--sc-s-1);
+  }
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .jobwrap {
+    padding: var(--sc-s-3) var(--sc-s-3) 0;
+  }
+  .peek {
+    position: absolute;
+    z-index: 7;
+    top: var(--sc-s-3);
+    right: 56px;
+    bottom: var(--sc-s-4);
+    max-width: calc(100% - 96px);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .peek-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    height: 40px;
+    padding: 0 var(--sc-s-1) 0 var(--sc-s-4);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .peek-head strong {
+    flex: 1 1 auto;
+    font-weight: var(--sc-fw-semibold);
+  }
+  .strip {
+    flex: 0 0 40px;
+    width: 40px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--sc-s-1);
+    padding: var(--sc-s-1) 0;
+    background: var(--sc-surface-2);
+    border-left: 1px solid var(--sc-line-soft);
+  }
+  .div {
+    display: block;
+    flex: 0 0 auto;
+    width: 20px;
+    height: 1px;
+    margin: var(--sc-s-1) 0;
+    background: var(--sc-line-soft);
+  }
+  .strip .cur {
+    color: var(--sc-ink);
+    box-shadow: inset 2px 0 0 var(--sc-accent);
+  }
+  .strip .open {
+    background: var(--sc-surface-sunk);
+  }
+</style>

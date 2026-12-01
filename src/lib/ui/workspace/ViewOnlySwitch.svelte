@@ -1,0 +1,102 @@
+<!-- View only switch (TopBar.dc.html): eye icon, label, 26 × 16 track. Disabled with the reason as its tooltip. -->
+<script lang="ts">
+  import { ui } from '../../state/ui.svelte';
+  import Icon from '../Icon.svelte';
+
+  let { reason = '' }: { reason?: string } = $props();
+
+  const on = $derived(ui.viewOnly);
+  const dis = $derived(!!reason);
+
+  function toggle() {
+    if (!dis) ui.setViewOnly(!on);
+  }
+</script>
+
+<button
+  type="button"
+  data-sc="top-btn"
+  role="switch"
+  aria-checked={on}
+  aria-disabled={dis}
+  aria-label="View only"
+  title={reason || undefined}
+  class:on
+  class:dis
+  onclick={toggle}
+>
+  <Icon name="eye" size={16} class="eye" />
+  <span>View only</span>
+  <span class="track" aria-hidden="true"><span class="knob"></span></span>
+</button>
+
+<style>
+  button {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-top-line);
+    background: transparent;
+    border-radius: var(--sc-r-md);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    line-height: 1;
+    white-space: nowrap;
+    color: var(--sc-top-ink-2);
+  }
+  button.on {
+    color: var(--sc-view-ink);
+  }
+  button.on :global(.eye) {
+    color: var(--sc-view);
+  }
+  button.dis {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .track {
+    position: relative;
+    display: block;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 16px;
+    border-radius: 3px;
+    border: 1px solid var(--sc-field);
+    background: var(--sc-top-bg);
+  }
+  .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--sc-field);
+  }
+  .on .track {
+    border-color: var(--sc-ink);
+    background: var(--sc-ink);
+  }
+  .on .knob {
+    left: 12px;
+    background: var(--sc-top-bg);
+  }
+  .dis .track {
+    border-color: var(--sc-line);
+  }
+  .dis .knob {
+    background: var(--sc-line);
+  }
+  .dis.on .track {
+    border-color: var(--sc-gray-8);
+    background: var(--sc-gray-8);
+  }
+  .dis.on .knob {
+    background: var(--sc-top-bg);
+  }
+</style>

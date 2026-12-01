@@ -1,0 +1,96 @@
+<!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, notice, plot area and inspector.
+     View only hides the step row and the Step tab. While Stop restores, a scrim with the job card covers the workspace. -->
+<script lang="ts">
+  import { steps } from '../../state/steps.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import Inspector from './Inspector.svelte';
+  import JobCard from './JobCard.svelte';
+  import NoticeBar from './NoticeBar.svelte';
+  import PlotPlaceholder from './PlotPlaceholder.svelte';
+  import Rail from './Rail.svelte';
+  import StepRow from './StepRow.svelte';
+  import TopBar from './TopBar.svelte';
+
+  const restoring = $derived(steps.job.phase === 'restoring');
+</script>
+
+<div class="root">
+  <TopBar />
+  <div class="main">
+    <Rail />
+    <div class="content">
+      {#if ui.section === 'analyze'}
+        {#if !ui.viewOnly}<StepRow />{/if}
+        <NoticeBar />
+        <div class="work">
+          <PlotPlaceholder />
+          <Inspector />
+        </div>
+      {:else}
+        <div class="page">
+          <h2 class="screen-title">{ui.section === 'data' ? 'History & tables' : 'Settings'}</h2>
+          <p class="muted">Not built yet.</p>
+        </div>
+      {/if}
+    </div>
+  </div>
+
+  {#if restoring}
+    <div class="scrim">
+      <div class="scrim-card"><JobCard /></div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .root {
+    position: relative;
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-canvas);
+  }
+  .main {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  .content {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+  }
+  .work {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  .page {
+    padding: var(--sc-s-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .muted {
+    color: var(--sc-muted);
+  }
+  .scrim {
+    position: absolute;
+    inset: 56px 0 0 0;
+    z-index: 40;
+    background: var(--sc-scrim);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 120px;
+  }
+  .scrim-card {
+    width: 420px;
+    max-width: calc(100% - 32px);
+  }
+</style>

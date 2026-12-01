@@ -1,0 +1,128 @@
+// Screen, workspace section, inspector geometry and tabs, View only, step catalog, full screen.
+// Behavior follows LayoutB.dc.html (inspector 340–560 px, 40 px strip with peek and pin, catalog on hover/click/Ctrl+K).
+
+export type Screen = 'picker' | 'boot' | 'workspace';
+export type Section = 'analyze' | 'data' | 'settings';
+export type ITab = 'step' | 'plot' | 'select' | 'views';
+
+export const INSP_MIN = 340;
+export const INSP_MAX = 560;
+export const INSP_DEFAULT = 360;
+export const INSP_KEY_STEP = 16;
+
+export const ITABS: [ITab, string][] = [
+  ['step', 'Step'],
+  ['plot', 'Plot'],
+  ['select', 'Select'],
+  ['views', 'Views'],
+];
+
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+class UI {
+  screen = $state<Screen>('picker');
+  /** Where "Startup details" came from, so its "Choose data" button goes back there. */
+  bootReturn = $state<Screen>('picker');
+  section = $state<Section>('analyze');
+
+  viewOnly = $state(false);
+  private viewPrevTab: ITab | '' = '';
+
+  itab = $state<ITab>('step');
+  inspW = $state(INSP_DEFAULT);
+  inspCollapsed = $state(false);
+  /** Collapsed inspector: the tab floating over the plot ('' = none). */
+  peek = $state<ITab | ''>('');
+  /** A hover-opened peek closes when the pointer leaves; a clicked one stays. */
+  peekHovered = $state(false);
+
+  catOpen = $state(false);
+  catHovered = $state(false);
+  catQuery = $state('');
+  catIndex = $state(0);
+
+  fullScreen = $state(false);
+
+  /** Tabs shown: View only hides Step. */
+  get tabs(): [ITab, string][] {
+    return ITABS.filter(([t]) => !(this.viewOnly && t === 'step'));
+  }
+
+  /** The tab in effect (View only never shows Step). */
+  get tab(): ITab {
+    return this.viewOnly && this.itab === 'step' ? 'plot' : this.itab;
+  }
+
+  setWidth(w: number) {
+    this.inspW = clamp(Math.round(w), INSP_MIN, INSP_MAX);
+  }
+
+  /** Open a tab: docked, or as a click-open peek when the inspector is collapsed. Never auto-docks. */
+  openTab(tab: ITab) {
+    this.itab = tab;
+    if (this.inspCollapsed) {
+      this.peek = tab;
+      this.peekHovered = false;
+    }
+  }
+
+  collapse() {
+    this.inspCollapsed = true;
+    this.peek = '';
+    this.peekHovered = false;
+  }
+
+  dock(tab?: ITab) {
+    if (tab) this.itab = tab;
+    this.inspCollapsed = false;
+    this.peek = '';
+    this.peekHovered = false;
+  }
+
+  openPeek(tab: ITab, sticky: boolean) {
+    this.peek = tab;
+    this.itab = tab;
+    this.peekHovered = !sticky;
+  }
+
+  closePeek() {
+    this.peek = '';
+    this.peekHovered = false;
+  }
+
+  /** View mode on: catalog closes and a Step tab gives way to Plot (remembered). Off: a remembered Step tab comes back. */
+  setViewOnly(on: boolean) {
+    if (on === this.viewOnly) return;
+    this.viewOnly = on;
+    if (on) {
+      this.closeCatalog();
+      this.viewPrevTab = this.itab;
+      if (this.itab === 'step') {
+        this.itab = 'plot';
+        if (this.peek) this.peek = 'plot';
+      }
+    } else {
+      if (this.viewPrevTab === 'step') {
+        this.itab = 'step';
+        if (this.peek) this.peek = 'step';
+      }
+      this.viewPrevTab = '';
+    }
+  }
+
+  openCatalog(hover: boolean) {
+    this.catOpen = true;
+    this.catHovered = hover;
+    this.catQuery = '';
+    this.catIndex = 0;
+  }
+
+  closeCatalog() {
+    this.catOpen = false;
+    this.catHovered = false;
+    this.catQuery = '';
+    this.catIndex = 0;
+  }
+}
+
+export const ui = new UI();

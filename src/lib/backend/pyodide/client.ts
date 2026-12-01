@@ -1,0 +1,115 @@
+// PyodideBackend: runs sclab in a Web Worker (worker.ts).
+// Cancel: SharedArrayBuffer interrupt buffer -> KeyboardInterrupt in Python (needs
+// crossOriginIsolated, provided by coi-serviceworker). Stop: terminate the worker and boot a
+// fresh one; the caller restores the dataset.
+import type { Backend, CallOptions } from '../backend';
+import {
+  BackendError,
+  type BackendEvent,
+  type EnvInfo,
+  type Method,
+  type ParamsOf,
+  type ResultOf,
+  type WireFromWorker,
+} from '../protocol';
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: unknown) => void;
+  opts?: CallOptions;
+}
+
+export class PyodideBackend implements Backend {
+  readonly kind = 'pyodide' as const;
+  readonly label = 'Pyodide';
+  readonly canInterrupt = typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated === true;
+
+  private worker: Worker | null = null;
+  private interrupt: Uint8Array | null = null;
+  private pending = new Map<number, Pending>();
+  private nextId = 1;
+  private listeners = new Set<(e: BackendEvent) => void>();
+  private bootEvents: ((e: BackendEvent) => void) | null = null;
+  private bootWait: { resolve: (env: EnvInfo) => void; reject: (e: unknown) => void } | null = null;
+
+  constructor(private readonly base: string) {}
+
+  subscribe(fn: (e: BackendEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  boot(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    onEvent({ type: 'boot', phase: 'isolation', status: this.canInterrupt ? 'ok' : 'skipped' });
+    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (ev: MessageEvent<WireFromWorker>) => this.onMessage(ev.data);
+    this.worker.onerror = (ev) => {
+      const err = new BackendError({ type: 'WorkerError', message: ev.message || 'The worker failed to start' });
+      this.bootWait?.reject(err);
+      this.bootWait = null;
+    };
+    let buffer: SharedArrayBuffer | undefined;
+    if (this.canInterrupt) {
+      buffer = new SharedArrayBuffer(1);
+      this.interrupt = new Uint8Array(buffer);
+    }
+    this.bootEvents = onEvent;
+    return new Promise<EnvInfo>((resolve, reject) => {
+      this.bootWait = { resolve, reject };
+      this.worker!.postMessage({ kind: 'boot', base: this.base, interruptBuffer: buffer });
+    });
+  }
+
+  call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    if (!this.worker) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts });
+      this.worker!.postMessage({ kind: 'request', id, method, params });
+    });
+  }
+
+  cancel() {
+    // SIGINT (2): Pyodide raises KeyboardInterrupt at the next bytecode check
+    if (this.interrupt) this.interrupt[0] = 2;
+  }
+
+  stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    this.worker?.terminate();
+    this.worker = null;
+    this.bootWait?.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
+    this.bootWait = null;
+    for (const p of this.pending.values()) p.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
+    this.pending.clear();
+    return this.boot(onEvent);
+  }
+
+  private onMessage(m: WireFromWorker) {
+    switch (m.kind) {
+      case 'event': {
+        if (m.event.type === 'boot') this.bootEvents?.(m.event);
+        const p = m.id === null ? undefined : this.pending.get(m.id);
+        if (p?.opts?.onEvent) p.opts.onEvent(m.event);
+        else if (m.event.type !== 'boot') for (const fn of this.listeners) fn(m.event);
+        break;
+      }
+      case 'booted':
+        this.bootEvents?.({ type: 'boot', phase: 'ready', status: 'ok' });
+        this.bootWait?.resolve(m.env);
+        this.bootWait = null;
+        break;
+      case 'boot-failed':
+        this.bootWait?.reject(new BackendError(m.error));
+        this.bootWait = null;
+        break;
+      case 'response': {
+        const p = this.pending.get(m.id);
+        if (!p) return;
+        this.pending.delete(m.id);
+        if (m.ok) p.resolve(m.result);
+        else p.reject(new BackendError(m.error));
+        break;
+      }
+    }
+  }
+}

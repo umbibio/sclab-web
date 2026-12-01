@@ -1,0 +1,35 @@
+// The Backend interface the UI talks to. Implementations: PyodideBackend (Web Worker),
+// MockBackend (no Python, for UI work), and later a Jupyter kernel backend.
+import type { BackendEvent, EnvInfo, Method, ParamsOf, ResultOf } from './protocol';
+
+export type BackendKind = 'pyodide' | 'kernel' | 'mock';
+
+export interface CallOptions {
+  /** progress/log events tied to this call */
+  onEvent?: (e: BackendEvent) => void;
+}
+
+export interface Backend {
+  readonly kind: BackendKind;
+  /** Shown in the top bar: "Pyodide" or "Kernel · host:port". */
+  readonly label: string;
+  /** True when Cancel can interrupt running Python (needs cross-origin isolation). */
+  readonly canInterrupt: boolean;
+
+  /** Start the runtime. Boot events go to `onEvent`. Resolves when Python and sclab are loaded. */
+  boot(onEvent: (e: BackendEvent) => void): Promise<EnvInfo>;
+
+  call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>>;
+
+  /** Ask running Python to stop (KeyboardInterrupt). The call rejects with type 'Cancelled'. No-op if !canInterrupt. */
+  cancel(): void;
+
+  /**
+   * Hard stop: discard the runtime and start a fresh one. Pending calls reject with type
+   * 'Stopped'. The caller restores state (e.g. reopens the dataset) after it resolves.
+   */
+  stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo>;
+
+  /** Global events not tied to a call (memory, stray logs). Returns an unsubscribe function. */
+  subscribe(fn: (e: BackendEvent) => void): () => void;
+}

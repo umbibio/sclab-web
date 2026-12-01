@@ -1,0 +1,226 @@
+<!-- All steps catalog (LayoutB.dc.html): search, then Pipeline (numbered), Processing and Analysis groups.
+     Arrow keys move the highlight, Enter opens the step, Esc closes. -->
+<script lang="ts">
+  import { clock } from '../../state/clock.svelte';
+  import { steps } from '../../state/steps.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import StatusIcon from '../common/StatusIcon.svelte';
+  import Icon from '../Icon.svelte';
+  import type { StepSchema } from '../../backend';
+
+  let {
+    focusOnMount,
+    onenter,
+    onleave,
+    onpin,
+  }: { focusOnMount: boolean; onenter: (e: PointerEvent) => void; onleave: () => void; onpin: () => void } = $props();
+
+  let input: HTMLInputElement;
+
+  const groups = $derived.by(() => {
+    const q = ui.catQuery.trim().toLowerCase();
+    const match = (s: StepSchema) => !q || s.label.toLowerCase().includes(q) || s.short_label.toLowerCase().includes(q);
+    return steps.catalog
+      .map((g) => ({ ...g, rows: g.steps.map((s, i) => ({ s, num: g.numbered ? String(i + 1) : '' })).filter((r) => match(r.s)) }))
+      .filter((g) => g.rows.length > 0);
+  });
+  const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.s.name)));
+  const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
+
+  function pick(name: string) {
+    ui.closeCatalog();
+    ui.section = 'analyze';
+    steps.pick(name);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    const n = flat.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!n) return;
+      ui.catIndex = (hi + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (n) pick(flat[hi]);
+    }
+  }
+
+  /** A hover-opened panel does not take focus; a click, Ctrl+K or typing a letter does (the parent calls this). */
+  export function focus() {
+    input?.focus();
+  }
+
+  $effect(() => {
+    if (focusOnMount) input?.focus();
+  });
+</script>
+
+<div data-catalog role="dialog" aria-label="All steps" tabindex="-1" class="panel" onpointerenter={onenter} onpointerleave={onleave} onpointerdown={onpin}>
+  <div class="search">
+    <span class="wrap">
+      <input
+        bind:this={input}
+        class="field"
+        data-sc="field"
+        data-catalog-input="1"
+        type="search"
+        placeholder="Search steps"
+        aria-label="Search steps"
+        autocomplete="off"
+        bind:value={ui.catQuery}
+        oninput={() => (ui.catIndex = 0)}
+        onkeydown={onKey}
+      />
+      <Icon name="search" size={16} class="search-ico" />
+    </span>
+  </div>
+  <div class="list">
+    {#each groups as g (g.label)}
+      <div role="group" aria-label={g.label}>
+        <span class="head">{g.label}</span>
+        {#each g.rows as r (r.s.name)}
+          {@const st = steps.status(r.s.name)}
+          {@const selected = steps.sel === r.s.name}
+          {@const text = steps.statusText(r.s.name, clock.since(steps.job.startedAt))}
+          {@const why = st === 'unavailable' ? (steps.reason(r.s.name) ?? '') : ''}
+          <button
+            type="button"
+            data-sc="row"
+            aria-pressed={selected}
+            title="{r.s.label}{text ? ` · ${text}` : ''}"
+            class:selected
+            class:hi={flat[hi] === r.s.name}
+            class:unavail={st === 'unavailable'}
+            onclick={() => pick(r.s.name)}
+          >
+            <StatusIcon {st} />
+            {#if r.num}<span class="num">{r.num}</span>{/if}
+            <span class="lbl">{r.s.label}</span>
+            {#if why}<span class="why">{why}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {/each}
+    {#if !groups.length}
+      <p class="empty">No steps match</p>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .panel {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + var(--sc-s-2));
+    left: 0;
+    width: 400px;
+    max-height: 520px;
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    overflow: hidden;
+    cursor: default;
+    text-align: left;
+    font-weight: var(--sc-fw-regular);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-ink);
+    white-space: normal;
+  }
+  .search {
+    flex: 0 0 auto;
+    padding: var(--sc-s-2);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .wrap {
+    position: relative;
+    display: block;
+  }
+  .wrap input {
+    padding-left: 34px;
+  }
+  .wrap :global(.search-ico) {
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    margin-top: -8px;
+    color: var(--sc-muted);
+    pointer-events: none;
+  }
+  .list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 var(--sc-s-1) var(--sc-s-2);
+  }
+  .head {
+    display: block;
+    padding: var(--sc-s-3) var(--sc-s-2) var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    line-height: 16px;
+    color: var(--sc-muted);
+  }
+  button {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    width: 100%;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: var(--sc-lh-tight);
+    color: var(--sc-ink);
+    background: transparent;
+  }
+  button.unavail {
+    color: var(--sc-faint);
+  }
+  button.hi {
+    background: var(--sc-surface-sunk);
+  }
+  button.selected {
+    background: var(--sc-accent-soft);
+  }
+  button.selected.hi {
+    background: var(--sc-accent-soft-hover);
+  }
+  .num {
+    flex: 0 0 auto;
+    min-width: 12px;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+  }
+  .lbl {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .selected .lbl {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .why {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    white-space: nowrap;
+  }
+  .empty {
+    padding: var(--sc-s-3) var(--sc-s-2);
+    color: var(--sc-muted);
+  }
+</style>

@@ -1,0 +1,102 @@
+/* sclab web design tokens v2. Source: sclab-web-mockups/layouts/project/_tokens-v2.css.txt (authoritative: design-tokens-v2.md section 9).
+   Fonts are self-hosted (@fontsource-variable, imported in main.ts); their family names lead the font stacks below.
+   Compact density: put data-density="compact" (or class sc-compact) on <html> or on any wrapper element. */
+:root{
+  /* ladders (Radix roles: 1-2 background, 3-5 fill, 6-8 border, 9-10 solid, 11-12 text) */
+  --sc-gray-1:#FCFDFE;--sc-gray-2:#F7F8FA;--sc-gray-3:#F0F1F4;--sc-gray-4:#E9EAEE;--sc-gray-5:#E2E4E8;--sc-gray-6:#D8DBDF;--sc-gray-7:#CDD0D5;--sc-gray-8:#BABEC4;--sc-gray-9:#858991;--sc-gray-10:#696D75;--sc-gray-11:#53575E;--sc-gray-12:#1B1E23;
+  --sc-accent-1:#FCFDFE;--sc-accent-2:#F6F8FC;--sc-accent-3:#ECEFF8;--sc-accent-4:#E3E7F2;--sc-accent-5:#DADFEC;--sc-accent-6:#CED4E4;--sc-accent-7:#BEC6DA;--sc-accent-8:#A8B1CB;--sc-accent-9:#616B86;--sc-accent-10:#545D78;--sc-accent-11:#474F67;--sc-accent-12:#272B36;
+  --sc-run-1:#FAFDFF;--sc-run-2:#F3F9FD;--sc-run-3:#E4F2FB;--sc-run-4:#D7EBF7;--sc-run-5:#CAE3F2;--sc-run-6:#B9DAED;--sc-run-7:#A0CDE7;--sc-run-8:#79BBE0;--sc-run-9:#007EAE;--sc-run-10:#00709C;--sc-run-11:#005779;--sc-run-12:#0F2F40;
+  --sc-ok-1:#FBFEFB;--sc-ok-2:#F4FAF4;--sc-ok-3:#E6F4E7;--sc-ok-4:#DAEEDC;--sc-ok-5:#CEE7D1;--sc-ok-6:#BFDEC2;--sc-ok-7:#A8D3AD;--sc-ok-8:#85C48D;--sc-ok-9:#0C7830;--sc-ok-10:#006927;--sc-ok-11:#006123;--sc-ok-12:#16331B;
+  --sc-warn-1:#FEFCFA;--sc-warn-2:#FCF7F2;--sc-warn-3:#F9EDE2;--sc-warn-4:#F4E5D5;--sc-warn-5:#EFDBC7;--sc-warn-6:#E9CFB5;--sc-warn-7:#E2BF9B;--sc-warn-8:#D8A772;--sc-warn-9:#9F6200;--sc-warn-10:#8D5600;--sc-warn-11:#714400;--sc-warn-12:#3C260D;
+  --sc-danger-1:#FFFCFC;--sc-danger-2:#FFF5F5;--sc-danger-3:#FFEAE9;--sc-danger-4:#FFDFDE;--sc-danger-5:#FDD3D3;--sc-danger-6:#FAC5C5;--sc-danger-7:#F8B0B1;--sc-danger-8:#F59094;--sc-danger-9:#AF283D;--sc-danger-10:#9F1430;--sc-danger-11:#911A2E;--sc-danger-12:#471B1E;
+  --sc-view-1:#FBFDFF;--sc-view-2:#F5F8FB;--sc-view-3:#EBF0F5;--sc-view-4:#E2E8EE;--sc-view-5:#D9E0E7;--sc-view-6:#CDD5DD;--sc-view-7:#BEC7D0;--sc-view-8:#A9B3BD;--sc-view-9:#555F68;--sc-view-10:#47515A;--sc-view-11:#3B444C;--sc-view-12:#22272B;
+  /* neutrals */
+  --sc-ink:var(--sc-gray-12);--sc-ink-2:var(--sc-gray-11);--sc-muted:var(--sc-gray-11);--sc-faint:var(--sc-gray-10);--sc-ink-inverse:#FFFFFF;--sc-canvas:var(--sc-gray-2);--sc-surface:#FFFFFF;--sc-surface-2:var(--sc-gray-2);--sc-surface-sunk:var(--sc-gray-3);--sc-line-soft:var(--sc-gray-6);--sc-line:var(--sc-gray-7);--sc-line-strong:var(--sc-gray-7);--sc-line-hover:var(--sc-gray-8);--sc-field:var(--sc-gray-9);
+  /* ink (primary and on/off), accent (ring, links, current step), link */
+  --sc-ink-hover:#2F3339;--sc-ink-press:#44484E;--sc-accent:var(--sc-accent-9);--sc-accent-hover:var(--sc-accent-10);--sc-accent-soft:var(--sc-accent-3);--sc-accent-soft-hover:var(--sc-accent-4);--sc-accent-line:var(--sc-accent-7);--sc-accent-ink:var(--sc-accent-11);--sc-on-accent:#FFFFFF;--sc-focus:var(--sc-accent-9);--sc-link:var(--sc-accent-11);--sc-link-hover:var(--sc-accent-12);
+  /* status: running (blue), success, warning, danger, view-only slate */
+  --sc-run:var(--sc-run-9);--sc-run-ink:var(--sc-run-11);--sc-run-soft:var(--sc-run-3);--sc-run-line:var(--sc-run-6);--sc-run-track:var(--sc-gray-4);--sc-ok:var(--sc-ok-9);--sc-ok-ink:var(--sc-ok-11);--sc-ok-soft:var(--sc-ok-3);--sc-ok-line:var(--sc-ok-6);--sc-warn:var(--sc-warn-9);--sc-warn-ink:var(--sc-warn-11);--sc-warn-soft:var(--sc-warn-3);--sc-warn-line:var(--sc-warn-6);--sc-danger:var(--sc-danger-9);--sc-danger-hover:var(--sc-danger-10);--sc-danger-press:var(--sc-danger-11);--sc-danger-ink:var(--sc-danger-11);--sc-danger-soft:var(--sc-danger-3);--sc-danger-line:var(--sc-danger-6);--sc-view:var(--sc-view-9);--sc-view-ink:var(--sc-view-11);--sc-view-soft:var(--sc-view-3);--sc-view-line:var(--sc-view-6);
+  /* top bar (light graphite) */
+  --sc-top-bg:#FFFFFF;--sc-top-surface:var(--sc-gray-2);--sc-top-line:var(--sc-gray-7);--sc-top-ink:var(--sc-gray-12);--sc-top-ink-2:var(--sc-gray-11);--sc-top-muted:var(--sc-gray-11);--sc-top-accent:var(--sc-accent-9);--sc-top-on-accent:#FFFFFF;--sc-top-accent-soft:var(--sc-accent-3);--sc-top-accent-ink:var(--sc-accent-11);--sc-top-run:var(--sc-run-9);--sc-top-run-soft:var(--sc-run-3);--sc-top-run-ink:var(--sc-run-11);--sc-top-ok:var(--sc-ok-9);--sc-top-danger:var(--sc-danger-9);
+  /* plot (palette and NA unchanged from v1) */
+  --sc-plot-bg:#FFFFFF;--sc-plot-frame:var(--sc-gray-5);--sc-plot-axis:var(--sc-gray-11);--sc-plot-point:#858991;--sc-plot-na:#C9CDD3;--sc-overlay:var(--sc-gray-12);--sc-overlay-halo:#FFFFFF;--sc-de-up:#FD622D;--sc-de-down:#0BA5AA;
+  /* categorical palette, unchanged */
+  --sc-cat-1:#2463C8;--sc-cat-2:#C08A0E;--sc-cat-3:#32AF59;--sc-cat-4:#C24A1D;--sc-cat-5:#8F73B9;--sc-cat-6:#35BFEE;--sc-cat-7:#F176AB;--sc-cat-8:#834837;--sc-cat-9:#0D867F;--sc-cat-10:#A9BC36;--sc-cat-11:#3D3F8F;--sc-cat-12:#EBAD8D;--sc-cat-13:#6B8359;--sc-cat-14:#75527E;--sc-cat-15:#A65B73;--sc-cat-16:#286956;--sc-cat-17:#CFA3C9;--sc-cat-18:#6F9BEC;--sc-cat-19:#78A683;--sc-cat-20:#B86F9E;
+  --sc-viridis:linear-gradient(to top,#440154,#482878,#3E4A89,#31688E,#26828E,#1F9E89,#35B779,#6DCD59,#B4DE2C,#FDE725);
+  /* review-tool tokens, not app UI */
+  --sc-mock-bg:#FBF5FD;--sc-mock-ink:#5B2A72;--sc-mock-line:#9452B0;--sc-mock-sel:#EBDDF2;
+  /* type: comfortable. 12 px floor, weights 400/500/600 */
+  --sc-font-ui:'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --sc-font-mono:'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --sc-fs-sm:12px;--sc-fs-md:14px;--sc-fs-lg:16px;--sc-fs-xl:20px;--sc-fs-2xl:24px;--sc-lh-tight:1.2;--sc-lh-snug:1.33;--sc-lh-body:1.43;--sc-lh-code:1.5;--sc-fw-regular:400;--sc-fw-medium:500;--sc-fw-semibold:600;--sc-tracking-tight:-0.01em;
+  /* space (4 px grid), control heights, density tokens: comfortable */
+  --sc-s-1:4px;--sc-s-2:8px;--sc-s-3:12px;--sc-s-4:16px;--sc-s-5:20px;--sc-s-6:24px;--sc-s-8:32px;--sc-s-12:48px;
+  --sc-h-sm:28px;--sc-h-md:32px;--sc-h-pipe:48px;--sc-h-row:32px;--sc-pad-x:12px;--sc-pad-panel:16px;--sc-field-gap:16px;--sc-icon:16px;
+  /* shape, elevation, motion */
+  --sc-r-sm:4px;--sc-r-md:4px;--sc-r-lg:6px;--sc-r-xl:8px;
+  --sc-shadow-2:0 1px 2px rgba(27,30,35,.08), 0 8px 24px rgba(27,30,35,.14);
+  --sc-scrim:rgba(247,248,250,.82);
+  --sc-dur-1:100ms;--sc-dur-2:160ms;--sc-dur-3:240ms;--sc-dur-spin:900ms;--sc-dur-sweep:1400ms;
+  --sc-ease:cubic-bezier(.2,0,0,1);--sc-ease-exit:cubic-bezier(.4,0,1,1);
+}
+/* compact density: controls 28, chips 24, pipeline step 40, body 13, icons 14. Caption stays 12. */
+[data-density="compact"],.sc-compact{--sc-h-md:28px;--sc-h-sm:24px;--sc-h-pipe:40px;--sc-h-row:28px;--sc-pad-x:8px;--sc-pad-panel:12px;--sc-field-gap:12px;--sc-icon:14px;--sc-fs-md:13px;--sc-fs-lg:15px;--sc-fs-xl:18px;--sc-fs-2xl:22px;--sc-lh-body:1.38;}
+
+/* base */
+body{margin:0;background:var(--sc-canvas,#F7F8FA);color:var(--sc-ink,#1B1E23);font-family:var(--sc-font-ui,Inter,system-ui,-apple-system,"Segoe UI",sans-serif);font-size:var(--sc-fs-md,14px);line-height:var(--sc-lh-body,1.43);font-weight:var(--sc-fw-regular,400);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font-family:inherit}
+a{color:var(--sc-link,#474F67);text-decoration:underline;text-underline-offset:2px}
+a:hover{color:var(--sc-link-hover,#272B36)}
+a[data-sc]{text-decoration:none}
+svg.sc-i{flex:0 0 auto;display:block;width:var(--sc-icon,16px);height:var(--sc-icon,16px);fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+svg.sc-i *{vector-effect:non-scaling-stroke}
+.sc-spin{animation:sc-spin var(--sc-dur-spin,900ms) linear infinite}
+
+/* state sheet. Keys on data-sc. Rules use !important because defaults live in inline styles.
+   Every rule excludes disabled buttons (:disabled) and disabled links (aria-disabled="true"), so anchors styled as buttons get hover too. */
+/* focus: ring 2px, offset 2px, accent 9. Inset for tabs and segments. Chips ring the label. */
+:focus-visible{outline:2px solid var(--sc-focus,#616B86)!important;outline-offset:2px}
+[data-sc~="tab"]:focus-visible,[data-sc~="seg"]:focus-visible{outline-offset:-2px}
+[data-sc~="chip"]:focus-within{outline:2px solid var(--sc-focus,#616B86);outline-offset:2px}
+[data-sc]:disabled,[data-sc][aria-disabled="true"]{cursor:not-allowed}
+/* primary = ink */
+[data-sc~="btn-primary"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-ink-hover,#2F3339)!important}
+[data-sc~="btn-primary"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-ink-press,#44484E)!important}
+/* secondary */
+[data-sc~="btn-secondary"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-surface-2,#F7F8FA)!important;border-color:var(--sc-line-hover,#BABEC4)!important}
+[data-sc~="btn-secondary"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-surface-sunk,#F0F1F4)!important}
+/* ghost (btn-quiet is the v1 name, both work) */
+[data-sc~="btn-ghost"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="btn-quiet"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-surface-sunk,#F0F1F4)!important}
+[data-sc~="btn-ghost"]:not([aria-disabled="true"]):not(:disabled):active,[data-sc~="btn-quiet"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-gray-4,#E9EAEE)!important}
+/* danger */
+[data-sc~="btn-danger"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-danger-hover,#9F1430)!important}
+[data-sc~="btn-danger"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-danger-press,#911A2E)!important}
+/* icon button: off = gray fill on hover, on (aria-pressed) = ink */
+[data-sc~="btn-icon"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):hover{background:var(--sc-surface-sunk,#F0F1F4)!important}
+[data-sc~="btn-icon"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):active{background:var(--sc-gray-4,#E9EAEE)!important}
+[data-sc~="btn-icon"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-ink-hover,#2F3339)!important}
+[data-sc~="btn-icon"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-ink-press,#44484E)!important}
+/* field */
+[data-sc~="field"]:not([aria-disabled="true"]):not(:disabled):not(:focus):hover{border-color:var(--sc-gray-10,#696D75)!important}
+/* toggle chip: off = gray 2 on hover, on (aria-pressed or checked input) = ink */
+[data-sc~="chip"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):not(:has(input:checked)):not(:has(input:disabled)):hover{background:var(--sc-surface-2,#F7F8FA)!important;border-color:var(--sc-line-hover,#BABEC4)!important}
+[data-sc~="chip"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="chip"]:has(input:checked):not(:has(input:disabled)):hover{background:var(--sc-ink-hover,#2F3339)!important}
+/* segmented control: on = ink */
+[data-sc~="seg"]:not([aria-disabled="true"]):not(:disabled):not([aria-checked="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important}
+[data-sc~="seg"][aria-checked="true"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-ink-hover,#2F3339)!important}
+/* tab: indicator and selected state are inline (accent 9 underline) */
+[data-sc~="tab"]:not([aria-disabled="true"]):not(:disabled):not([aria-selected="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important;color:var(--sc-ink,#1B1E23)!important}
+/* pipeline step and category chip (data-sc=pipe or cat): current = accent 3 fill + accent 9 border */
+[data-sc~="pipe"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):hover,[data-sc~="cat"]:not([aria-disabled="true"]):not(:disabled):not([aria-pressed="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important;border-color:var(--sc-line-hover,#BABEC4)!important}
+[data-sc~="pipe"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="cat"][aria-pressed="true"]:not([aria-disabled="true"]):not(:disabled):hover,[data-sc~="pipe"]:not([aria-disabled="true"]):not(:disabled):active,[data-sc~="cat"]:not([aria-disabled="true"]):not(:disabled):active{background:var(--sc-accent-soft-hover,#E3E7F2)!important}
+/* row (table, option, dataset list): selected = accent 3 */
+[data-sc~="row"]:not([aria-selected="true"]):not([aria-pressed="true"]):hover{background:var(--sc-surface-2,#F7F8FA)!important}
+[data-sc~="row"][aria-selected="true"]:hover,[data-sc~="row"][aria-pressed="true"]:hover{background:var(--sc-accent-soft-hover,#E3E7F2)!important}
+/* top bar button */
+[data-sc~="top-btn"]:not([aria-disabled="true"]):not(:disabled):hover{background:var(--sc-top-surface,#F7F8FA)!important;border-color:var(--sc-field,#858991)!important}
+/* mockup review tool, not app UI */
+[data-sc~="mock"]:hover{background:#F3E6F8!important}
+
+@keyframes sc-spin{to{transform:rotate(360deg)}}
+@keyframes sc-sweep{from{margin-left:-30%}to{margin-left:100%}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

@@ -1,0 +1,185 @@
+/* App-wide base and shared control looks. Values come from tokens.css only.
+   Hover, pressed and focus states come from the state sheet in tokens.css (keyed on data-sc), so every
+   control below also carries the matching data-sc value in its markup. */
+
+html,
+body,
+#app {
+  height: 100%;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  min-width: 1280px;
+}
+h1,
+h2,
+h3,
+h4,
+p,
+dl,
+dd,
+ol,
+ul {
+  margin: 0;
+}
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- Buttons (data-sc: btn-primary, btn-secondary, btn-ghost, btn-danger, btn-icon, top-btn) ---- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sc-s-1);
+  flex: 0 0 auto;
+  height: var(--sc-h-md);
+  padding: 0 var(--sc-s-3);
+  border: 1px solid transparent;
+  border-radius: var(--sc-r-md);
+  font-family: inherit;
+  font-size: var(--sc-fs-md);
+  font-weight: var(--sc-fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: none;
+  color: var(--sc-ink);
+  background: transparent;
+}
+.btn[data-sc~='btn-primary'] {
+  background: var(--sc-ink);
+  color: var(--sc-on-accent);
+}
+.btn[data-sc~='btn-secondary'] {
+  background: var(--sc-surface);
+  border-color: var(--sc-line-strong);
+}
+.btn[data-sc~='btn-danger'] {
+  background: var(--sc-danger);
+  color: var(--sc-on-accent);
+}
+.btn[data-sc~='btn-quiet'] {
+  color: var(--sc-ink);
+}
+.btn[data-sc~='btn-ghost'] {
+  padding: 0 var(--sc-s-2);
+}
+.btn:disabled,
+.btn[aria-disabled='true'] {
+  background: var(--sc-surface-sunk);
+  border-color: transparent;
+  color: var(--sc-faint);
+  cursor: not-allowed;
+}
+.btn-sm {
+  height: var(--sc-h-sm);
+  padding: 0 var(--sc-s-2);
+}
+.icon-btn {
+  flex: 0 0 auto;
+  width: var(--sc-h-md);
+  height: var(--sc-h-md);
+  padding: 0;
+  border: 0;
+  border-radius: var(--sc-r-md);
+  background: transparent;
+  color: var(--sc-ink-2);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ---- Fields (data-sc: field) ---- */
+.field {
+  width: 100%;
+  min-width: 0;
+  height: var(--sc-h-md);
+  padding: 0 var(--sc-s-2);
+  border: 1px solid var(--sc-field);
+  border-radius: var(--sc-r-md);
+  background: var(--sc-surface);
+  color: var(--sc-ink);
+  font-family: inherit;
+  font-size: var(--sc-fs-md);
+  font-weight: var(--sc-fw-regular);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.field.mono {
+  font-family: var(--sc-font-mono);
+}
+select.field {
+  padding-right: var(--sc-s-6);
+}
+.field::placeholder {
+  color: var(--sc-faint);
+}
+
+/* ---- Text helpers ---- */
+.mono {
+  font-family: var(--sc-font-mono);
+}
+.cap {
+  font-size: var(--sc-fs-sm);
+  color: var(--sc-muted);
+  line-height: var(--sc-lh-body);
+}
+.panel-title {
+  font-size: var(--sc-fs-lg);
+  font-weight: var(--sc-fw-semibold);
+  letter-spacing: var(--sc-tracking-tight);
+  line-height: var(--sc-lh-tight);
+}
+.screen-title {
+  font-size: var(--sc-fs-xl);
+  font-weight: var(--sc-fw-semibold);
+  letter-spacing: var(--sc-tracking-tight);
+  line-height: var(--sc-lh-tight);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Cards (job card, state card): white, 1 px line, radius 6, no shadow ---- */
+.card {
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-line);
+  border-radius: var(--sc-r-lg);
+}
+
+/* ---- Notices: step-3 fill, 16 px step-9 icon, ink text, radius 4. Info is gray 3. ---- */
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sc-s-2);
+  padding: var(--sc-s-2) var(--sc-s-3);
+  border-radius: var(--sc-r-md);
+  font-size: var(--sc-fs-md);
+  line-height: var(--sc-lh-snug);
+  color: var(--sc-ink);
+  background: var(--sc-surface-sunk);
+}
+.notice.warn {
+  background: var(--sc-warn-soft);
+  color: var(--sc-warn-ink);
+}
+.notice.danger {
+  background: var(--sc-danger-soft);
+  color: var(--sc-danger-ink);
+}
