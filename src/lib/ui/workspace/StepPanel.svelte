@@ -104,7 +104,7 @@
                 {job.phase === 'cancelling' ? 'Cancelling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)} s</span>{/if}
               </button>
-            {:else if run?.st === 'failed'}
+            {:else if run?.st === 'failed' && !run.restored}
               <button type="button" class="btn failed" disabled={!canRun} onclick={() => steps.run(name)}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
                 {run.install ? 'Retry' : 'Failed · run again'}
@@ -116,7 +116,7 @@
               </button>
             {/if}
             {#if !mine && st === 'failed' && run?.restored}
-              <span class="result">Restored to before {run.restored}</span>
+              <span class="result">Failed · restored to before {run.restored}</span>
             {/if}
             {#if !mine && st === 'ok'}
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
@@ -125,7 +125,12 @@
             {/if}
           </div>
 
-          {#if errLine}
+          {#if errLine && !mine && run?.st === 'failed' && run.restored}
+            <p class="err-muted">
+              {errLine}
+              <button type="button" class="linkbtn" onclick={() => ui.openLog('errors')}>Open log</button>
+            </p>
+          {:else if errLine}
             <p class="err" role="alert">{errLine}</p>
             {#if run?.error?.traceback && !run.install}
               <details class="tb">
@@ -176,6 +181,22 @@
 {/if}
 
 <style>
+  .err-muted {
+    margin: 6px 0 0;
+    color: var(--sc-muted);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .linkbtn {
+    border: 0;
+    background: none;
+    padding: 0;
+    margin-left: 6px;
+    color: var(--sc-link);
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline;
+  }
   .pad {
     padding: var(--sc-s-3);
     display: flex;
