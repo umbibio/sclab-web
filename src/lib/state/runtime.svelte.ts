@@ -1,5 +1,6 @@
 // The Python runtime: the Backend instance, its boot phases, environment and memory.
 // Boot runs as soon as the app loads (beside the picker); Retry and Stop both restart it via backend.stop().
+import { log } from './log.svelte';
 import {
   BackendError,
   createBackend,
@@ -62,7 +63,27 @@ class Runtime {
   constructor() {
     this.backend.subscribe((e) => {
       if (e.type === 'memory') this.memory = { used: e.used, limit: e.limit };
+      else if (e.type === 'log') log.backendEvent(e);
     });
+    this.instrument(this.backend);
+  }
+
+  /** Feed the session log from every call: its `log` events (the caller's onEvent still runs) and its errors with
+   *  tracebacks. A call without onEvent is left alone, so its events reach the global subscriber as before. */
+  private instrument(b: Backend) {
+    const call = b.call.bind(b) as Backend['call'];
+    b.call = ((method, params, opts) => {
+      const step = (params as { step?: unknown } | undefined)?.step;
+      const where = typeof step === 'string' ? `${method} · ${step}` : method;
+      const wrapped = opts?.onEvent
+        ? { ...opts, onEvent: (e: BackendEvent) => (log.backendEvent(e, where), opts.onEvent!(e)) }
+        : opts;
+      return call(method, params, wrapped).catch((e: unknown) => {
+        const info = toErrorInfo(e);
+        if (!['Cancelled', 'KeyboardInterrupt', 'Stopped'].includes(info.type)) log.error(where, info);
+        throw e;
+      });
+    }) as Backend['call'];
   }
 
   /** Index (0-based) of the phase that failed, or -1. */

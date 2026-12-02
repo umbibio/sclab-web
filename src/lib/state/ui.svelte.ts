@@ -15,6 +15,8 @@ export const INSP_KEY_STEP = 16;
 /** Below this window width the inspector starts collapsed to the strip. */
 export const LAPTOP_BELOW = 1366;
 
+export type LogView = 'output' | 'events' | 'errors';
+
 export const SEC_TABS: [SecTab, string][] = [
   ['history', 'History'],
   ['code', 'Code'],
@@ -41,6 +43,8 @@ class UI {
   section = $state<Section>('analyze');
   /** History & tables: the tab in view. */
   secTab = $state<SecTab>('history');
+  /** Log tab: the chip in view. */
+  logView = $state<LogView>('output');
 
   /** Rail click: a section always opens on its first tab (LayoutB). */
   goto(section: Section) {
@@ -48,12 +52,13 @@ class UI {
     this.secTab = 'history';
   }
 
-  /** History & tables on the Log tab: the hook for the bell's "Open log" and error toasts (not built yet). */
-  openLog() {
+  /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts (not built yet). */
+  openLog(view: LogView = 'events') {
     this.closeCatalog();
     this.closePeek();
     this.section = 'data';
     this.secTab = 'log';
+    this.logView = view;
   }
 
   viewOnly = $state(false);

@@ -3,6 +3,8 @@
 // Info and success close after 4 s (paused while the stack is hovered or focused); warnings and errors stay.
 // Every toast also joins the session's message list (kept for the bell, not built yet).
 
+import { log } from './log.svelte';
+
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
 export interface ToastAction {
@@ -44,6 +46,7 @@ class Toasts {
 
   push(kind: ToastKind, text: string, act: ToastAction | null = null): number {
     const id = ++this.seq;
+    log.event(text, 'toast', kind);
     this.msgs = [...this.msgs, { id, kind, text, at: Date.now(), read: false, act }].slice(-MSG_MAX);
     let shown = [...this.shown.filter((s) => this.msgs.some((m) => m.id === s)), id];
     while (shown.length > TOAST_MAX) {

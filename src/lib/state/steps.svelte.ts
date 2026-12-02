@@ -5,7 +5,9 @@
 import { BackendError, type BackendEvent, type DatasetSummary, type HistoryEntry, type ParamSchema, type PanelState, type StepSchema } from '../backend';
 import { stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
+import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
+import { log } from './log.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -21,14 +23,14 @@ export interface RunRecord {
   install?: boolean;
 }
 
-/** A run that did not change the data (Cancel, or an error). Shown in History & tables; never replayed or exported. */
+/** A run that did not change the data (Cancel, Stop, or an error). Shown in History & tables; never replayed or exported. */
 export interface RunAttempt {
   /** history length before the run: the attempt sits before the entry at this index */
   at: number;
   /** sclab's step key ("QC") */
   step: string;
   params: Record<string, unknown>;
-  status: 'cancelled' | 'failed';
+  status: 'cancelled' | 'failed' | 'stopped';
   /** wall-clock seconds */
   secs: number;
   error: string | null;
@@ -415,6 +417,7 @@ class Steps {
     this.ctx = ctx;
     const started = Date.now();
     this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
+    log.event(`${label} · started`);
     const onEvent = (e: BackendEvent) => {
       if (this.ctx !== ctx) return;
       if (e.type === 'log' && e.text.trim()) {
@@ -453,6 +456,7 @@ class Steps {
       this.runs[name] = { st: 'ok', time: secs };
       this.changed = true;
       this.endJob();
+      log.event(`${label} · done · ${fmtSec(secs)}`);
       toasts.push('success', `${label} done · ${fmtSec(secs)}`);
       await this.refreshAll();
     } catch (e) {
@@ -462,12 +466,14 @@ class Steps {
       if (e instanceof InstallError) {
         const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(e.info.message);
         this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true };
+        log.event(`${label} · install of ${e.label} failed · ${why}`);
         this.endJob();
         return;
       }
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
       const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
       const errText = `${info.type}: ${firstLine(info.message)}`;
+      log.event(`${label} · ${cancelled ? 'cancelled' : `failed · ${errText}`}`);
       this.attempts.push({
         at: before.length,
         step: schema?.description || name,
@@ -539,6 +545,7 @@ class Steps {
       this.snapId = id;
       this.snapAt = ctx.before.length;
       this.snapBytes = info.bytes;
+      log.event(`Restore point saved · before ${ctx.label} · ${fmtSize(info.bytes)}`);
       return id;
     } catch (e) {
       if (isInterrupt(toErrorInfo(e).type)) throw e;
@@ -566,6 +573,7 @@ class Steps {
       restore: { stop: o.stop, kind: useSnap ? 'snapshot' : 'replay', stage: o.stop ? 'boot' : useSnap ? 'snapshot' : 'reopen', to: ctx.label, replay: '' },
     };
     const r = this.job.restore!;
+    log.event(`Restore · before ${ctx.label} · ${useSnap ? 'from restore point' : 'reopen and replay'}${o.stop ? ' · after Stop' : ''}`);
     try {
       if (o.stop) await runtime.restart();
       let summary: DatasetSummary | null = null;
@@ -658,6 +666,7 @@ class Steps {
   cancel() {
     if (this.job.phase !== 'running' && this.job.phase !== 'saving') return;
     this.job.phase = 'cancelling';
+    log.event(`${this.ctx?.label ?? this.job.step} · cancel requested`);
     runtime.backend.cancel();
     this.cancelTimer = setTimeout(() => {
       if (this.job.phase === 'cancelling') this.job.phase = 'native';
@@ -673,6 +682,16 @@ class Steps {
   async stop() {
     const ctx = this.ctx;
     if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing') return;
+    log.event(`${ctx.label} · stop requested · restarting Python`);
+    this.attempts.push({
+      at: ctx.before.length,
+      step: this.schema(ctx.name)?.description || ctx.name,
+      params: this.params(ctx.name) ?? {},
+      status: 'stopped',
+      secs: (Date.now() - this.job.startedAt) / 1000,
+      error: null,
+      time: new Date().toISOString(),
+    });
     await this.restore(ctx, { stop: true, outcome: 'stopped' });
   }
 

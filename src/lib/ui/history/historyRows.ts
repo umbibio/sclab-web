@@ -4,7 +4,7 @@ import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
 
-export type RowStatus = 'success' | 'failed' | 'cancelled';
+export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
 export interface HistRow {
   id: string;
@@ -30,7 +30,7 @@ export interface RowSource {
   label: (step: string) => string;
   duration: (i: number) => number | undefined;
   shapeAfter: (i: number) => [number, number] | undefined;
-  /** history index the latest restore point sits right before */
+  /** history index the latest restore point sits right before: it holds the state after the last successful row below it */
   restorePointAt: number | null;
 }
 
@@ -78,6 +78,16 @@ export function historyRows(src: RowSource): HistRow[] {
   }
   const pending = attempts.filter((a) => !used.has(a)).sort((a, b) => a.at - b.at);
 
+  // the restore point holds the state after the last successful entry before it (the load row when there is none)
+  let rpIndex = -1;
+  if (src.restorePointAt !== null) {
+    for (let i = Math.min(src.restorePointAt, entries.length) - 1; i >= 0; i--) {
+      if (statusOf(entries[i]) === 'success') {
+        rpIndex = i;
+        break;
+      }
+    }
+  }
   const rows: HistRow[] = [];
   let shape: Shape = src.load?.shape ?? null;
   if (src.load) {
@@ -89,7 +99,7 @@ export function historyRows(src: RowSource): HistRow[] {
       status: 'success',
       time: src.load.secs != null ? fmtSec(src.load.secs) : '—',
       shape: fmtShape(src.load.shape),
-      rp: false,
+      rp: src.restorePointAt !== null && rpIndex < 0,
       at: '',
       error: null,
     });
@@ -120,7 +130,7 @@ export function historyRows(src: RowSource): HistRow[] {
         params: fmtParams(e.params),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
-        rp: st === 'success' && src.restorePointAt === i,
+        rp: i === rpIndex,
         at: fmtAt(e.time ?? a?.time),
         error: e.error ?? a?.error ?? null,
       },

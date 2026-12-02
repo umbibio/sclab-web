@@ -1,5 +1,5 @@
 <!-- History tab (Secondary.dc.html): one row per run. Cancelled and failed runs are muted rows with a status tag and no
-     restore-point icon. The latest restore point's row carries the archive icon. -->
+     restore-point icon. The archive icon marks the last successful row before the latest restore point (its state). -->
 <script lang="ts">
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -138,7 +138,8 @@
     background: var(--sc-ok-soft);
     color: var(--sc-ok-ink);
   }
-  .badge.cancelled {
+  .badge.cancelled,
+  .badge.stopped {
     background: var(--sc-surface-sunk);
     color: var(--sc-ink-2);
   }
