@@ -59,6 +59,29 @@ if (data) {
     }
     const nb = await call('step.panel_state', { step: 'neighbors' });
     console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
+    // the worker's buffer path (worker.ts withBuffers): call take_buffers through the module, destroy after
+    await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1 });
+    {
+      const mod = py.pyimport('sclab_web.rpc');
+      let list;
+      try {
+        list = mod.take_buffers();
+      } finally {
+        mod.destroy();
+      }
+      const got = [];
+      for (const pair of list) {
+        const name = pair.get(0);
+        const arr = pair.get(1);
+        const buf = arr.getBuffer();
+        got.push(`${name}:${buf.data.slice().length}`);
+        buf.release();
+        arr.destroy();
+        pair.destroy();
+      }
+      list.destroy();
+      console.log('plot.coords buffers', got.join(' '));
+    }
     const pe = await call('estimate.pipeline', { after: 'qc' });
     console.log('pipeline after qc: peak', pe.peak_bytes, 'at', pe.peak_step, '| heap', pe.heap_bytes, '|', pe.steps.map((x) => `${x.step}:${x.memory_bytes}`).join(' '));
     py.FS.mkdirTree('/snap');

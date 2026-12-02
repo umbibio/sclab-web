@@ -336,10 +336,15 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
   const out = await call(method, params);
   const res = JSON.parse(out);
   if (!res.ok) return out;
+  // call through the module: an attribute proxy is borrowed from it and dies with it (Pyodide destroys borrowed
+  // proxies with their parent), so the module is destroyed only after the call
   const mod = py.pyimport('sclab_web.rpc');
-  const take = mod.take_buffers;
-  mod.destroy();
-  const list = take();
+  let list;
+  try {
+    list = mod.take_buffers();
+  } finally {
+    mod.destroy();
+  }
   const arrays: Record<string, ArrayBufferView> = {};
   try {
     for (const pair of list) {
@@ -356,7 +361,6 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
     }
   } finally {
     list.destroy();
-    take.destroy();
   }
   return { result: { ...res.result, ...arrays }, transfer: Object.values(arrays).map((a) => a.buffer as ArrayBuffer) };
 }
