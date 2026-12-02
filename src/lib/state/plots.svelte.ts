@@ -44,8 +44,8 @@ class Plots {
   tabs = $state<PlotTab[]>([]);
   /** MAIN or a tab id */
   current = $state<string>(MAIN);
-  /** What the main plot is colored by, besides a column: a gene. */
-  colorBy = $state<{ gene: string } | null>(null);
+  /** What the main plot is colored by: a gene, or an obs column (a click in Observations). */
+  colorBy = $state<{ gene: string; column?: undefined } | { column: string; gene?: undefined } | null>(null);
   private seq = 0;
 
   /** The embedding the main plot shows: UMAP when there is one, else the first, else metadata. */
@@ -92,6 +92,12 @@ class Plots {
       return;
     }
     this.colorBy = { gene };
+    this.current = MAIN;
+  }
+
+  /** Click on an obs column: color the main plot by it and show it. */
+  pickColumn(column: string) {
+    this.colorBy = { column };
     this.current = MAIN;
   }
 

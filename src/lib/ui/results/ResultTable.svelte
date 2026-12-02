@@ -10,6 +10,7 @@
   import { PAGE, results, type ResultViewState } from '../../state/results.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
+  import DataGrid, { type GridColumn } from '../common/DataGrid.svelte';
   import Icon from '../Icon.svelte';
 
   let {
@@ -31,7 +32,6 @@
   /** the sort the rows show: the clicked column, else the method's own order */
   const eff = $derived(view.sort !== null ? { column: view.sort, desc: view.desc } : kind.defaultSort(info));
   const cols = $derived(kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && (full || !c.full)));
-  const grid = $derived(cols.map((c) => (full ? (c.wf ?? c.w) : c.w)).join(' '));
   /** entity type by column name (from the result, not the registry) */
   const entity = (name: string) => {
     const k = info.columns.find((x) => x.name === name)?.kind;
@@ -154,16 +154,19 @@
     brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
   );
 
-  function sortLabel(name: string) {
-    return eff.column === name ? (eff.desc ? 'descending' : 'ascending') : 'none';
-  }
-
-  function pick(e: MouseEvent, row: (string | number | null)[]) {
-    if (entCol < 0 || idx[entCol] < 0) return;
-    const v = row[idx[entCol]];
-    if (v === null) return;
-    onentity(entity(cols[entCol].name)!, String(v), e.ctrlKey || e.metaKey);
-  }
+  /** the registry's columns as the grid shows them */
+  const gridCols = $derived<GridColumn[]>(
+    cols.map((c, i) => ({
+      name: c.name,
+      label: (!full && c.short) || c.label(parts),
+      title: c.title ?? (c.short ? c.label(parts) : undefined),
+      at: idx[i],
+      w: full ? (c.wf ?? c.w) : c.w,
+      right: i > 0,
+      mono: entity(c.name) === 'gene',
+      text: (v) => fmtCell(v, c.format),
+    })),
+  );
 </script>
 
 <div class="pane">
@@ -182,52 +185,28 @@
       <Icon name="search" size={14} />
     </span>
   </div>
-  <div class="scroll" bind:this={scroller} class:dim={loading && !!shown}>
-    <div role="table" aria-label={info.name} aria-rowcount={total} class="tbl" class:full>
-      <div role="row" class="row head" style="grid-template-columns:{grid}">
-        {#each cols as c, i (c.name)}
-          <span role="columnheader" aria-sort={sortLabel(c.name)} class="hcell" class:r={i > 0}>
-            <button
-              type="button"
-              data-sc="btn-ghost"
-              class="hbtn"
-              class:on={eff.column === c.name}
-              title={c.title ?? (c.short ? c.label(parts) : undefined)}
-              onclick={() => results.sortBy(info.key, c.name, c.firstSort, kind.defaultSort(info))}
-            >
-              <span class="hlabel">{(!full && c.short) || c.label(parts)}</span>
-              {#if eff.column === c.name}<Icon name={eff.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
-            </button>
-          </span>
-        {/each}
-      </div>
-      <div role="rowgroup">
-        {#each rows as r, ri (view.offset + ri)}
-          {@const gv = entCol >= 0 && idx[entCol] >= 0 ? r[idx[entCol]] : null}
-          {@const cur = gv !== null && selectedGene !== null && gv === selectedGene}
-          {@const hov = gv !== null && results.hoverGene === gv}
-          {#if entCol >= 0}
-            <button type="button" data-sc="row" role="row" class="row body click" class:on={cur} class:hov aria-selected={cur} style="grid-template-columns:{grid}" onclick={(e) => pick(e, r)} onpointerenter={() => (results.hoverGene = gv === null ? null : String(gv))} onpointerleave={() => (results.hoverGene = null)}>
-              {#each cols as c, i (c.name)}
-                <span role="cell" class="cell" class:r={i > 0} class:mono={entity(c.name) === 'gene'}>{idx[i] < 0 ? '' : fmtCell(r[idx[i]], c.format)}</span>
-              {/each}
-            </button>
-          {:else}
-            <div role="row" class="row body" style="grid-template-columns:{grid}">
-              {#each cols as c, i (c.name)}
-                <span role="cell" class="cell" class:r={i > 0}>{idx[i] < 0 ? '' : fmtCell(r[idx[i]], c.format)}</span>
-              {/each}
-            </div>
-          {/if}
-        {/each}
-      </div>
-      {#if error}
-        <p class="empty danger">{error}</p>
-      {:else if shown && !rows.length}
-        <p class="empty">{emptyText}</p>
-      {/if}
-    </div>
-  </div>
+  <DataGrid
+    bind:scroller
+    label={info.name}
+    columns={gridCols}
+    {rows}
+    first={view.offset}
+    {total}
+    sort={eff}
+    onsort={(name) => {
+      const c = cols.find((x) => x.name === name);
+      if (c) results.sortBy(info.key, c.name, c.firstSort, kind.defaultSort(info));
+    }}
+    {full}
+    dim={loading && !!shown}
+    entity={entCol}
+    onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, e.ctrlKey || e.metaKey)}
+    selected={selectedGene}
+    hover={results.hoverGene}
+    onhover={(g) => (results.hoverGene = g)}
+    message={error || (shown && !rows.length ? emptyText : '')}
+    danger={!!error}
+  />
   <div class="foot" class:full>
     <span class="count">{count}</span>
     {#if shown && total > PAGE}
@@ -271,122 +250,6 @@
     top: 7px;
     color: var(--sc-muted);
     pointer-events: none;
-  }
-  .scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow: auto;
-    border-top: 1px solid var(--sc-line-soft);
-  }
-  .scroll.dim .row.body {
-    opacity: 0.6;
-  }
-  .tbl {
-    width: max-content;
-    min-width: 100%;
-    font-size: var(--sc-fs-md);
-  }
-  .row {
-    display: grid;
-    gap: var(--sc-s-1);
-    align-items: center;
-    width: 100%;
-    padding: 0 var(--sc-s-2);
-    text-align: left;
-  }
-  .tbl.full .row {
-    gap: var(--sc-s-3);
-    padding: 0 var(--sc-s-4);
-  }
-  .row.head {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    height: var(--sc-h-row);
-    background: var(--sc-surface-2);
-    border-bottom: 1px solid var(--sc-line-soft);
-  }
-  /* the first column stays in view when the table scrolls sideways */
-  .row > :first-child {
-    position: sticky;
-    left: 0;
-    z-index: 1;
-    background: inherit;
-  }
-  .row.body {
-    min-height: var(--sc-h-row);
-    border: 0;
-    border-top: 1px solid var(--sc-line-soft);
-    background: var(--sc-surface);
-    font-family: inherit;
-    font-size: var(--sc-fs-md);
-    font-variant-numeric: tabular-nums;
-    color: var(--sc-ink);
-  }
-  .row.click {
-    cursor: pointer;
-  }
-  .row.hov {
-    background: var(--sc-surface-sunk);
-  }
-  .row.on {
-    background: var(--sc-accent-soft);
-  }
-  .hcell {
-    min-width: 0;
-    display: flex;
-  }
-  .hcell.r {
-    justify-content: flex-end;
-  }
-  .hbtn {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    max-width: calc(100% + 2 * var(--sc-s-1));
-    height: 24px;
-    margin: 0 calc(-1 * var(--sc-s-1));
-    padding: 0 var(--sc-s-1);
-    border: 0;
-    border-radius: var(--sc-r-sm);
-    background: transparent;
-    font-family: inherit;
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-semibold);
-    line-height: 1;
-    white-space: nowrap;
-    color: var(--sc-muted);
-    cursor: pointer;
-  }
-  .hbtn.on {
-    color: var(--sc-ink);
-  }
-  .hlabel {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .cell {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .cell.r {
-    text-align: right;
-  }
-  .cell.mono {
-    font-family: var(--sc-font-mono);
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-  }
-  .empty {
-    padding: var(--sc-s-3) var(--sc-s-4);
-    color: var(--sc-muted);
-  }
-  .empty.danger {
-    color: var(--sc-danger-ink);
   }
   .foot {
     flex: 0 0 auto;

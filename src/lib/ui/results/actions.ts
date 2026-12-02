@@ -4,10 +4,14 @@ import { ui } from '../../state/ui.svelte';
 
 export type Origin = 'inspector' | 'data';
 
-/** Click on an entity cell by its column's type. Gene: color the main plot by it; Cmd/Ctrl+click opens a plot tab. */
+/** Click on an entity cell by its column's type. Gene: color the main plot by it; Cmd/Ctrl+click opens a plot tab.
+ *  Obs column ("obs", the value is the column's name): color the main plot by it (no plot tab per column). */
 export function pickEntity(type: string, value: string, newTab: boolean, from: Origin) {
-  if (type !== 'gene') return;
-  plots.pickGene(value, newTab);
+  if (type === 'gene') plots.pickGene(value, newTab);
+  else if (type === 'obs') {
+    plots.pickColumn(value);
+    newTab = false;
+  } else return;
   if (from === 'data' && !newTab) ui.section = 'analyze';
 }
 

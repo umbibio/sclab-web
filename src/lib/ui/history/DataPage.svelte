@@ -1,6 +1,7 @@
 <!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Observations,
      Genes, Results, Citations, Log). The download group sits at the right of the History tab.
-     Built: History, Code, Log, Results. Placeholders: Observations, Genes, Citations. -->
+     Observations and Genes put their search, Columns and Download CSV there instead.
+     Built: History, Code, Observations, Genes, Results, Log. Placeholder: Citations. -->
 <script lang="ts">
   import { baseName, saveText } from '../../download';
   import { code } from '../../state/code.svelte';
@@ -8,6 +9,8 @@
   import { steps } from '../../state/steps.svelte';
   import { SEC_TABS, ui, type SecTab } from '../../state/ui.svelte';
   import CodeTab from './CodeTab.svelte';
+  import FrameTab from './FrameTab.svelte';
+  import FrameTools from './FrameTools.svelte';
   import HistoryTab from './HistoryTab.svelte';
   import LogTab from './LogTab.svelte';
   import { successful } from './historyRows';
@@ -38,8 +41,6 @@
   }
 
   const NOTE: Partial<Record<SecTab, string>> = {
-    obs: 'Not built yet',
-    genes: 'Not built yet',
     citations: 'Not built yet',
   };
 </script>
@@ -69,6 +70,8 @@
           <button type="button" class="btn" data-sc="btn-secondary" onclick={downloadHistory}>History (.json)</button>
           <button type="button" class="btn" data-sc="btn-secondary" disabled title="Not built yet">Dataset (.h5ad)</button>
         </div>
+      {:else if ui.secTab === 'obs' || ui.secTab === 'genes'}
+        {#key ui.secTab}<FrameTools frame={ui.secTab === 'obs' ? 'obs' : 'var'} />{/key}
       {/if}
     </div>
 
@@ -81,6 +84,8 @@
         <LogTab />
       {:else if ui.secTab === 'results'}
         <ResultsPage />
+      {:else if ui.secTab === 'obs' || ui.secTab === 'genes'}
+        {#key ui.secTab}<FrameTab frame={ui.secTab === 'obs' ? 'obs' : 'var'} />{/key}
       {:else}
         <TabNote text={NOTE[ui.secTab] ?? ''} />
       {/if}

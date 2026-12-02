@@ -84,8 +84,8 @@
               <strong>{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</strong>
               <span class="cap">cells × genes</span>
               {#if color}
-                <span class="chip" role="group" aria-label="Colored by {color.gene}">
-                  <span class="chiplabel mono">{color.gene}</span>
+                <span class="chip" role="group" aria-label="Colored by {color.gene ?? color.column}">
+                  <span class="chiplabel mono">{color.gene ?? color.column}</span>
                   <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear color" title="Clear" onclick={() => plots.clearColor()}>
                     <Icon name="x" size={14} />
                   </button>
