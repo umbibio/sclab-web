@@ -167,7 +167,8 @@
   .row.head {
     position: sticky;
     top: 0;
-    z-index: 1;
+    /* above the body's sticky first-column cells (z-index 1), which come later in the DOM */
+    z-index: 2;
     height: var(--sc-h-row);
     background: var(--sc-surface-2);
     border-bottom: 1px solid var(--sc-line-soft);
