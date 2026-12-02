@@ -4,8 +4,11 @@ import type { Backend, CallOptions } from './backend';
 import {
   BackendError,
   type BackendEvent,
+  type ColumnKind,
   type DatasetSummary,
   type EnvInfo,
+  type FrameQuery,
+  type FrameTable,
   type Method,
   type PanelState,
   type ParamsOf,
@@ -69,6 +72,93 @@ const STEP = (o: Partial<StepSchema> & Pick<StepSchema, 'name' | 'label' | 'orde
 const DE_COLS = ['gene', 'logFC', 'score', 'pval', 'padj', 'mean_cnd', 'mean_ref', 'pct_cnd', 'pct_ref'];
 const MOCK_GENES = ['CD3E', 'CD8A', 'MS4A1', 'LYZ', 'NKG7', 'GNLY', 'CD14', 'FCGR3A', 'PPBP', 'IL7R', 'CCR7', 'S100A8', 'HBB', 'CST3', 'FCER1A'];
 const cmpNull = (a: unknown, b: unknown) => (a == null ? 1 : b == null ? -1 : a < b ? -1 : a > b ? 1 : 0);
+
+// ---------- synthetic obs / var (obs.table, var.table), shaped like MOCK_SUMMARY ----------
+
+type Cell = string | number | null;
+interface MockFrame {
+  index: string[];
+  cols: { name: string; kind: ColumnKind; dtype: string; values: Cell[]; /** categoricals sort by category order */ rank?: number[] }[];
+}
+
+const STAGES = ['E6.5', 'E7.0', 'E7.25', 'E7.5', 'E7.75', 'E8.0', 'E8.25', 'E8.5', 'mixed'];
+
+function mockRandom(seed: number) {
+  return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+}
+
+/** adata.obs: one row per cell, the columns MOCK_SUMMARY lists (values by dtype; a few NaN in qc_score). */
+function mockObs(): MockFrame {
+  const rnd = mockRandom(11);
+  const n = MOCK_SUMMARY.n_obs;
+  const index = Array.from({ length: n }, () => Array.from({ length: 16 }, () => 'ACGT'[Math.floor(rnd() * 4)]).join('') + '-1');
+  const counts = Array.from({ length: n }, () => Math.round(500 + 30000 * rnd() ** 3));
+  const order = counts.map((_, i) => i).sort((a, b) => counts[b] - counts[a]);
+  const rankOf = new Array<number>(n);
+  order.forEach((i, r) => (rankOf[i] = r + 1));
+  const cols: MockFrame['cols'] = MOCK_SUMMARY.obs.map((c) => {
+    const kind: ColumnKind = c.kind === 'numeric' ? 'number' : 'text';
+    let values: Cell[];
+    let rank: number[] | undefined;
+    if (c.name === 'total_counts') values = counts;
+    else if (c.name === 'barcode_rank') values = rankOf;
+    else if (c.name === 'n_genes') values = counts.map((x) => Math.round(Math.min(x, 200 + x * (0.15 + 0.1 * rnd()))));
+    else if (c.kind === 'categorical') {
+      const cats = c.name === 'stage' ? STAGES : Array.from({ length: c.n_categories ?? 8 }, (_, k) => String(k));
+      rank = Array.from({ length: n }, () => Math.floor(cats.length * rnd() ** 1.5));
+      values = rank.map((k) => cats[k]);
+    } else if (c.kind === 'bool') values = Array.from({ length: n }, () => (rnd() < 0.06 ? 'True' : 'False'));
+    else if (c.kind === 'numeric') values = Array.from({ length: n }, () => (rnd() < 0.02 ? null : +(rnd() * 10).toFixed(3)));
+    else values = Array.from({ length: n }, () => `s${Math.floor(rnd() * 4)}`);
+    return { name: c.name, kind, dtype: c.dtype, values, rank };
+  });
+  return { index, cols };
+}
+
+/** adata.var: one row per gene (the MOCK_GENES first), the columns MOCK_SUMMARY lists. */
+function mockVar(): MockFrame {
+  const rnd = mockRandom(23);
+  const n = MOCK_SUMMARY.n_vars;
+  const index = Array.from({ length: n }, (_, i) => MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`);
+  // the named genes are the well-expressed ones
+  const means = Array.from({ length: n }, (_, i) => +(i < MOCK_GENES.length ? 1 + 3 * rnd() : 5 * rnd() ** 4).toFixed(4));
+  const cols: MockFrame['cols'] = MOCK_SUMMARY.var_columns.map((name) => {
+    if (name === 'gene_ids') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => `ENSG00000${String(100000 + i * 37).padStart(6, '0')}`) };
+    if (name === 'highly_variable') return { name, kind: 'text', dtype: 'bool', values: means.map((m) => (m > 0.5 && rnd() < 0.5 ? 'True' : 'False')) };
+    if (name === 'means') return { name, kind: 'number', dtype: 'float64', values: means };
+    return { name, kind: 'number', dtype: 'float32', values: Array.from({ length: n }, () => +rnd().toFixed(3)) };
+  });
+  return { index, cols };
+}
+
+/** The obs.table / var.table contract on a mock frame. */
+function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: FrameQuery): FrameTable {
+  const shown = p.columns ? f.cols.filter((c) => p.columns!.includes(c.name)) : f.cols;
+  let rows = f.index.map((_, i) => i);
+  const q = (p.query ?? '').trim().toLowerCase();
+  if (q) {
+    const text = shown.filter((c) => c.kind === 'text' && c.dtype !== 'bool');
+    rows = rows.filter((i) => f.index[i].toLowerCase().includes(q) || text.some((c) => String(c.values[i] ?? '').toLowerCase().includes(q)));
+  }
+  const sc = p.sort === indexName ? { values: f.index as Cell[], rank: undefined } : shown.find((c) => c.name === p.sort);
+  if (sc) {
+    const key = (i: number) => (sc.rank ? sc.rank[i] : sc.values[i]);
+    rows.sort((a, b) => {
+      const x = key(a), y = key(b);
+      if (x == null || y == null) return cmpNull(x, y);
+      return cmpNull(x, y) * (p.desc ? -1 : 1);
+    });
+  }
+  const limit = p.limit ?? 250;
+  let off = Math.max(0, p.offset ?? 0);
+  if (limit && off >= rows.length) off = Math.max(0, Math.floor((rows.length - 1) / limit) * limit);
+  return {
+    columns: [{ name: indexName, kind: indexKind, dtype: 'index' }, ...shown.map((c) => ({ name: c.name, kind: c.kind, dtype: c.dtype }))],
+    rows: rows.slice(off, off + limit).map((i) => [f.index[i], ...shown.map((c) => c.values[i])]),
+    total: rows.length,
+    offset: off,
+  };
+}
 
 const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
@@ -329,6 +419,10 @@ export class MockBackend implements Backend {
   /** DE results by uns key (web-side registry, kind "de") */
   private results = new Map<string, { info: ResultInfo; rows: Map<string, (string | number | null)[][]> }>();
 
+  /** synthetic adata.obs / adata.var, built on first use */
+  private obsFrame: MockFrame | null = null;
+  private varFrame: MockFrame | null = null;
+
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
   private addDE(historyId: number, groupKey: string) {
     const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
@@ -561,6 +655,14 @@ export class MockBackend implements Backend {
         result = { columns: DE_COLS, rows: rows.slice(off, off + (p.limit ?? 250)), total: rows.length, offset: off };
         break;
       }
+      case 'obs.table':
+        await sleep(60);
+        result = frameTable((this.obsFrame ??= mockObs()), 'cell', 'text', p);
+        break;
+      case 'var.table':
+        await sleep(40);
+        result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        break;
       case 'result.volcano': {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
         const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));

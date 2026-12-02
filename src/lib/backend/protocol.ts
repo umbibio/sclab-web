@@ -119,6 +119,37 @@ export interface ResultTable {
   offset: number;
 }
 
+/** A column of an obs/var table. The first is the index (cell barcode, or the gene name with kind "gene"); `dtype` is
+ *  pandas' ("index" for the first). */
+export interface FrameColumn {
+  name: string;
+  kind: ColumnKind;
+  dtype: string;
+}
+
+/** A page of adata.obs or adata.var. Bools come as "True"/"False", categories as text, NaN as null. */
+export interface FrameTable {
+  columns: FrameColumn[];
+  /** rows in `columns` order */
+  rows: (string | number | null)[][];
+  /** rows matching the query */
+  total: number;
+  /** first row of the page (moved back to the last page when the data shrank under it) */
+  offset: number;
+}
+
+/** Search (case-insensitive substring of the index or of a shown text/categorical column), sort (a shown column or
+ *  the index; missing values last) and page of an obs/var table. `columns`: the ones to show after the index (all
+ *  when null; unknown names are skipped). */
+export interface FrameQuery {
+  offset?: number;
+  limit?: number;
+  sort?: string | null;
+  desc?: boolean;
+  query?: string | null;
+  columns?: string[] | null;
+}
+
 /** A feature the app downloads on demand (manifest.json `optional`). */
 export interface InstallOffer {
   /** feature key for packages.install ("scrublet") */
@@ -309,6 +340,10 @@ export interface Methods {
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
   'result.delete': { params: { key: string }; result: { deleted: string } };
+  /** A page of adata.obs: the cell barcode ("cell"), then the columns. */
+  'obs.table': { params: FrameQuery; result: FrameTable };
+  /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
+  'var.table': { params: FrameQuery; result: FrameTable };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */

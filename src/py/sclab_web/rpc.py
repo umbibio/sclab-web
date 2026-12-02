@@ -836,6 +836,188 @@ def result_delete(key: str):
     return {"deleted": key}
 
 
+# ---------------------------------------------------------------- obs / var tables
+# Paged views of adata.obs and adata.var for History & tables (Observations, Genes). Paging, sort
+# and search stay in this glue: filter and sort on numpy arrays, then convert only the page.
+
+
+def _frame_kind(s) -> str:
+    """Entity/value type of a frame column for the table: "number" for ints and floats, else "text"."""
+    import pandas as pd
+
+    dt = s.dtype
+    if isinstance(dt, pd.CategoricalDtype) or pd.api.types.is_bool_dtype(dt):
+        return "text"
+    return "number" if pd.api.types.is_numeric_dtype(dt) else "text"
+
+
+def _factorize(s):
+    """(codes, uniques) of a text/object column: codes -1 for missing, uniques sorted when the values
+    compare (mixed types: in order of appearance)."""
+    import pandas as pd
+
+    try:
+        return pd.factorize(s, sort=True)
+    except TypeError:
+        return pd.factorize(s.astype(object).map(lambda x: x if pd.isna(x) else str(x)), sort=True)
+
+
+def _contains(values, q: str):
+    """Bool mask: the text of each value contains ``q`` (lower case), ignoring case."""
+    import numpy as np
+    import pandas as pd
+
+    return np.asarray(pd.Index(values).astype(str).str.lower().str.contains(q, regex=False, na=False), dtype=bool)
+
+
+# lower-cased index text of the last frame searched, by table: (index object, text)
+_index_text: dict = {}
+
+
+def _sort_keys(s):
+    """(keys, null mask) for argsort: numbers as float64, categoricals by category order, bools as
+    0/1, anything else by its text."""
+    import numpy as np
+    import pandas as pd
+
+    dt = s.dtype
+    if isinstance(dt, pd.CategoricalDtype):
+        codes = s.cat.codes.to_numpy()
+        return codes.astype(np.float64), codes < 0
+    if pd.api.types.is_bool_dtype(dt) or pd.api.types.is_numeric_dtype(dt):
+        keys = s.to_numpy(dtype=np.float64, na_value=np.nan)
+        return keys, np.isnan(keys)
+    codes, _ = _factorize(s)  # sorted uniques: the code is the rank
+    return codes.astype(np.float64), codes < 0
+
+
+def _page_values(s) -> list:
+    """A page of a column (already sliced) as JSON scalars: NaN/inf/NA -> None, bools as
+    "True"/"False", categories and other objects as text."""
+    import numpy as np
+    import pandas as pd
+
+    dt = s.dtype
+    if isinstance(dt, pd.CategoricalDtype):
+        codes = s.cat.codes.to_numpy()
+        cats = np.asarray(s.cat.categories.astype(str), dtype=object)
+        out = cats[np.clip(codes, 0, None)] if len(cats) else np.full(len(codes), None, dtype=object)
+        out = out.astype(object)
+        out[codes < 0] = None
+        return out.tolist()
+    if isinstance(dt, np.dtype) and dt.kind == "b":
+        return ["True" if x else "False" for x in s.to_numpy()]
+    if isinstance(dt, np.dtype) and dt.kind in "iu":
+        return s.to_numpy().tolist()
+    if isinstance(dt, np.dtype) and dt.kind == "f":
+        a = s.to_numpy()
+        ok = np.isfinite(a)
+        # float32: the shortest text that reads back as the same float32 ("4.1", not 4.099999904632568)
+        vals = [float(x) for x in a.astype(str)] if a.dtype.itemsize < 8 else a.tolist()
+        return [x if k else None for x, k in zip(vals, ok)]
+    out = []
+    for x in s.tolist():  # nullable ints/floats/bools, strings, mixed objects
+        if x is None or x is pd.NA or (isinstance(x, float) and not np.isfinite(x)):
+            out.append(None)
+        elif isinstance(x, (bool, np.bool_)):
+            out.append("True" if x else "False")
+        elif isinstance(x, (int, float)):
+            out.append(x)
+        else:
+            out.append(str(x))
+    return out
+
+
+def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns) -> dict:
+    """One page of ``df``: the index first (as ``index_name``), then ``columns`` (all when None;
+    unknown names skipped). ``query``: case-insensitive substring of the index or of a shown text or
+    categorical column. ``sort``: a shown column or the index; NaN/missing last either way. Filter
+    and sort work on whole columns as numpy arrays; only the page is converted."""
+    import numpy as np
+    import pandas as pd
+
+    names = [str(c) for c in df.columns]
+    if index_name in names:
+        index_name = "index"
+    shown = names if columns is None else [c for c in dict.fromkeys(map(str, columns)) if c in names]
+    pos = {n: i for i, n in enumerate(names)}
+    col = lambda n: df.iloc[:, pos[n]]  # noqa: E731 - by position: names may not be str
+    n = int(len(df))
+
+    rows = None  # row positions after the search, None = all
+    q = (query or "").strip().lower()
+    if q:
+        cached = _index_text.get(table)
+        if cached is None or cached[0] is not df.index:
+            cached = _index_text[table] = (df.index, pd.Index(df.index.astype(str).str.lower()))
+        hit = np.asarray(cached[1].str.contains(q, regex=False), dtype=bool)
+        for c in shown:
+            s = col(c)
+            if isinstance(s.dtype, pd.CategoricalDtype):
+                codes, uniques = s.cat.codes.to_numpy(), s.cat.categories
+            elif _frame_kind(s) == "text" and not pd.api.types.is_bool_dtype(s.dtype):
+                codes, uniques = _factorize(s)
+            else:
+                continue
+            m = _contains(uniques, q)
+            if m.any():
+                hit |= np.append(m, False)[codes]  # code -1 (missing) -> the appended False
+        rows = np.flatnonzero(hit)
+
+    order = None
+    if sort is not None and (str(sort) == index_name or str(sort) in shown):
+        s = df.index.to_series() if str(sort) == index_name else col(str(sort))
+        keys, null = _sort_keys(s)
+        if rows is not None:
+            keys, null = keys[rows], null[rows]
+        valid = np.flatnonzero(~null)
+        k = keys[valid]
+        o = valid[np.argsort(-k if desc else k, kind="stable")]
+        order = np.concatenate([o, np.flatnonzero(null)])
+        if rows is not None:
+            order = rows[order]
+    elif rows is not None:
+        order = rows
+
+    total = n if order is None else int(len(order))
+    limit = max(0, int(limit))
+    offset = max(0, int(offset))
+    if limit and offset >= total:  # the data shrank under the page (a filter step): show the last page
+        offset = max(0, (total - 1) // limit * limit)
+    ix = np.arange(offset, min(offset + limit, total)) if order is None else order[offset: offset + limit]
+
+    page = df.iloc[ix]
+    cols = [page.iloc[:, pos[c]] for c in shown]
+    values = [page.index.astype(str).tolist()] + [_page_values(s) for s in cols]
+    return {
+        "columns": [{"name": index_name, "kind": index_kind, "dtype": "index"}]
+        + [{"name": c, "kind": _frame_kind(s), "dtype": str(s.dtype)} for c, s in zip(shown, cols)],
+        "rows": [list(r) for r in zip(*values)] if len(ix) else [],
+        "total": total,
+        "offset": offset,
+    }
+
+
+def _adata():
+    if S.adata is None:
+        raise RuntimeError("No dataset is open")
+    return S.adata
+
+
+@method("obs.table")
+def obs_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
+              query: str | None = None, columns: list | None = None):
+    """A page of adata.obs: the cell barcode ("cell"), then ``columns`` (all when None)."""
+    return _frame_table("obs", _adata().obs, "cell", "text", offset, limit, sort, desc, query, columns)
+
+
+@method("var.table")
+def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
+              query: str | None = None, columns: list | None = None):
+    """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``."""
+    return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns)
+
+
 # ---------------------------------------------------------------- debug
 
 

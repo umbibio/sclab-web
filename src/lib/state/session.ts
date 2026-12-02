@@ -5,6 +5,7 @@ import { plots } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime } from './runtime.svelte';
 import { steps } from './steps.svelte';
+import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
@@ -16,6 +17,7 @@ export async function openPending(maxBarcodes: number | null) {
     steps.reset();
     code.reset();
     results.reset();
+    tables.reset();
     plots.reset();
     await steps.load();
     dataset.pending = null;
@@ -38,6 +40,7 @@ export function leaveDataset() {
   steps.reset();
   code.reset();
   results.reset();
+  tables.reset();
   plots.reset();
   toasts.clearShown();
   dataset.close();
