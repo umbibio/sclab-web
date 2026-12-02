@@ -1,8 +1,8 @@
 <!-- Tools of the Observations / Genes tab, at the right of the tab strip (Secondary.dc.html): search rows, Columns
      (which columns the table shows; the index always shows) and the CSV download. The download exports what the table
-     shows: its search, sort and columns ("Download CSV · 1,204 rows"). While a search is active it is a small menu
-     that also offers every row ("All rows · CSV"), the Export menu pattern of ResultHeader: arrow keys, Escape in the
-     window capture phase, a pointer outside closes it. -->
+     shows: its search, sort and columns ("Download CSV · 1,204 rows"). While a search is active the same button opens a
+     small menu (chevron) that also offers every row ("All rows · CSV"), the Export menu pattern of ResultHeader: arrow
+     keys, Escape in the window capture phase, a pointer outside closes it. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
@@ -100,36 +100,33 @@
     autocomplete="off"
   />
   <ColumnsMenu columns={all} hidden={tables.hidden[frame]} onset={(c, h) => tables.setHidden(frame, c, h)} onshowall={() => tables.showAll(frame)} />
-  {#if !searched}
-    <button type="button" class="btn" data-sc="btn-secondary" disabled={!!why} title={why || undefined} onclick={() => download(false)}>{label}</button>
-  {:else}
-    <span class="popwrap" data-csv="1">
-      <button
-        bind:this={trigger}
-        type="button"
-        class="btn"
-        data-sc="btn-secondary"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        disabled={!!why}
-        title={why || undefined}
-        onclick={() => (menuOpen ? closeMenu(false) : openMenu())}
-      >
-        Download CSV <Icon name="chevron-down" size={14} />
-      </button>
-      {#if menuOpen}
-        <!-- svelte-ignore a11y_interactive_supports_focus -->
-        <div class="menu" role="menu" aria-label="Download CSV" bind:this={menu} onkeydown={menuKey}>
-          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => download(false)}
-            >Shown rows · CSV{shownN === null ? '' : ` · ${rows(shownN)}`}</button
-          >
-          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => download(true)}
-            >All rows · CSV · {rows(tables.allRows(frame))}</button
-          >
-        </div>
-      {/if}
-    </span>
-  {/if}
+  <!-- one button: a download, or while searching a menu (chevron); its min-width keeps the search box in place -->
+  <span class="popwrap" data-csv="1">
+    <button
+      bind:this={trigger}
+      type="button"
+      class="btn dl"
+      data-sc="btn-secondary"
+      aria-haspopup={searched ? 'menu' : undefined}
+      aria-expanded={searched ? menuOpen : undefined}
+      disabled={!!why}
+      title={why || undefined}
+      onclick={() => (!searched ? download(false) : menuOpen ? closeMenu(false) : openMenu())}
+    >
+      {label}{#if searched}<Icon name="chevron-down" size={14} />{/if}
+    </button>
+    {#if menuOpen}
+      <!-- svelte-ignore a11y_interactive_supports_focus -->
+      <div class="menu" role="menu" aria-label="Download CSV" bind:this={menu} onkeydown={menuKey}>
+        <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => download(false)}
+          >Shown rows · CSV{shownN === null ? '' : ` · ${rows(shownN)}`}</button
+        >
+        <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => download(true)}
+          >All rows · CSV · {rows(tables.allRows(frame))}</button
+        >
+      </div>
+    {/if}
+  </span>
 </div>
 
 <style>
@@ -141,6 +138,9 @@
   .search {
     width: 160px;
     height: var(--sc-h-md);
+  }
+  .dl {
+    min-width: 232px;
   }
   .popwrap {
     position: relative;

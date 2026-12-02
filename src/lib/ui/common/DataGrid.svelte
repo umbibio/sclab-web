@@ -22,6 +22,7 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import Icon from '../Icon.svelte';
 
   let {
@@ -42,6 +43,7 @@
     oncell,
     message = '',
     danger = false,
+    after,
     scroller = $bindable(),
   }: {
     label: string;
@@ -64,6 +66,8 @@
     /** under the rows: empty or error */
     message?: string;
     danger?: boolean;
+    /** under the rows, after the message (a note with an action) */
+    after?: Snippet;
     scroller?: HTMLDivElement;
   } = $props();
 
@@ -134,6 +138,7 @@
     {#if message}
       <p class="empty" class:danger>{message}</p>
     {/if}
+    {@render after?.()}
   </div>
 </div>
 

@@ -1,7 +1,7 @@
 <!-- Table block of a result view (ResultView.dc.html): search and Columns (the user's choice per result, kept for the
      session), its own scroll with a sticky sortable header, row count and paging. The server searches, sorts and pages (`result.table`, with the adj. p cut-off); with a box drawn on the
      volcano the group's rows are fetched once and filtered, searched, sorted and paged here (the server has no gene list). A row whose column has an entity type ("gene")
-     is a button: click colors the main plot by it, Cmd/Ctrl+click opens a plot tab. -->
+     is a button: click colors the cell plot in view by it (plots.pick), Cmd/Ctrl+click opens a plot tab. -->
 <script lang="ts">
   import type { ResultInfo, ResultTable } from '../../backend';
   import { fmtInt } from '../../state/clock.svelte';
@@ -67,6 +67,13 @@
     return { columns, rows: rows.slice(v.offset, v.offset + PAGE), total: rows.length, offset: v.offset };
   }
 
+  /** What a search count depends on: the group, the search and the cut-off. */
+  const searchKey = (v: ResultViewState) => JSON.stringify([v.group, v.identity, v.q.trim(), v.padj]);
+  /** the search key of the rows shown */
+  let shownKey = $state('');
+  /** matches of the search without the cut-off, by search key */
+  let matchAll = $state<{ key: string; n: number } | null>(null);
+
   // fetch on any change of the view, the box or the list; while a step runs, Python is busy: wait (the old rows stay)
   $effect(() => {
     void results.gen;
@@ -80,6 +87,7 @@
     (b ? boxPage(b, v) : results.table(info, v)).then(
       (d) => {
         if (n !== seq) return;
+        shownKey = b ? '' : searchKey(v);
         data = { ...d, tag: t };
         results.lastTable.set(info.key, data);
         loading = false;
@@ -108,6 +116,26 @@
     );
     return () => (live = false);
   });
+
+  // a search within the cut-off: how many matches the cut-off hides (one more call, no rows)
+  $effect(() => {
+    void results.gen;
+    const v = $state.snapshot(view);
+    if (!v.q.trim() || v.padj === null || brush) {
+      matchAll = null;
+      return;
+    }
+    if (steps.busy) return;
+    const key = searchKey(v);
+    let live = true;
+    results.matchesAll(info, v).then(
+      (n) => live && (matchAll = { key, n }),
+      () => {},
+    );
+    return () => (live = false);
+  });
+  /** matches above the cut-off, once both counts are for the search shown */
+  const hiddenMatches = $derived(shown && matchAll && matchAll.key === shownKey ? Math.max(0, matchAll.n - shown.total) : 0);
 
   // search: committed 250 ms after the last keystroke
   let text = $state('');
@@ -143,9 +171,9 @@
   });
   const canPrev = $derived(view.offset > 0);
   const canNext = $derived(shown ? shown.offset + rows.length < total : false);
-  const selectedGene = $derived(plots.colorBy?.gene ?? null);
+  const selectedGene = $derived(plots.shownColor?.gene ?? null);
   const emptyText = $derived(
-    brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
+    hiddenMatches ? '' : brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
   );
 
   /** the registry's columns as the grid shows them */
@@ -207,7 +235,17 @@
     onhover={(g) => (results.hoverGene = g)}
     message={error || (shown && !rows.length ? emptyText : '')}
     danger={!!error}
-  />
+  >
+    {#snippet after()}
+      {#if hiddenMatches && !error}
+        <!-- also the empty state when every match is above the cut-off -->
+        <p class="more">
+          {fmtInt(hiddenMatches)} more above adj. p {view.padj} ·
+          <button type="button" data-sc="btn-ghost" class="link" onclick={() => results.setPadj(info.key, null)}>Show all</button>
+        </p>
+      {/if}
+    {/snippet}
+  </DataGrid>
   <div class="foot" class:full>
     <span class="count">{count}</span>
     {#if shown && total > PAGE}
@@ -256,6 +294,27 @@
     top: 7px;
     color: var(--sc-muted);
     pointer-events: none;
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    padding: var(--sc-s-2) var(--sc-s-4);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .link {
+    height: 24px;
+    margin: -4px 0;
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-link);
+    cursor: pointer;
   }
   .foot {
     flex: 0 0 auto;

@@ -1,8 +1,8 @@
 // Plot state until the real plot lands (PlotPlaceholder shows it): what the main plot is colored by, and the plot tabs
 // (HANDOFF "Plot tabs"). The first tab is the main plot and can't be closed; its name follows what it shows. Expanding
-// a result figure opens its own tab ("Volcano · 3 vs rest"), and each tab keeps its own state. Clicking a gene colors
-// the main plot by it; Cmd/Ctrl+click opens a new tab ("UMAP · CD3E") in the background. An obs column likewise
-// ("UMAP · leiden"), except that a plain click colors the current plot tab (the main one unless a colored tab is open).
+// a result figure opens its own tab ("Volcano · 3 vs rest"), and each tab keeps its own state. Clicking a gene or an obs
+// column colors the cell plot in view (the main plot or a colored tab; from a volcano tab, the main plot);
+// Cmd/Ctrl+click opens a new tab ("UMAP · CD3E", "UMAP · leiden") in the background.
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 
@@ -95,33 +95,40 @@ class Plots {
     if (!background) this.current = id;
   }
 
-  /** Click on a gene: color the main plot by it and show it; with `newTab` (Cmd/Ctrl+click) a background tab. */
-  pickGene(gene: string, newTab = false) {
-    if (newTab) {
-      this.open({ kind: 'color', color: { gene }, basis: this.basis }, true);
-      return;
-    }
-    this.colorBy = { gene };
-    this.current = MAIN;
+  /** What the plot in view is colored by: the current colored tab's color, else the main plot's (tables mark it). */
+  get shownColor(): ColorBy | null {
+    const cur = this.active;
+    return cur?.kind === 'color' ? cur.color : this.colorBy;
   }
 
-  /** Click on an obs column: color the current tab by it when that is a colored tab, else the main plot, and show it;
-   *  with `newTab` (Cmd/Ctrl+click) a background tab ("UMAP · leiden"). */
-  pickColumn(column: string, newTab = false) {
+  /** The click rule for genes and obs columns, from any table or figure: a cell plot in view (the main plot or a
+   *  colored tab) takes the color; from a result figure (volcano) the main plot takes it and comes into view. With
+   *  `newTab` (Cmd/Ctrl+click) a background tab instead ("UMAP · CD3E", "UMAP · leiden"). */
+  private pick(color: ColorBy, newTab: boolean) {
     if (newTab) {
-      this.open({ kind: 'color', color: { column }, basis: this.basis }, true);
+      this.open({ kind: 'color', color, basis: this.basis }, true);
       return;
     }
     const cur = this.active;
     if (cur?.kind === 'color') {
-      const next = { ...cur, color: { column } };
+      const next = { ...cur, color };
       const same = this.tabs.find((t) => t.id !== cur.id && tabKey(t) === tabKey(next));
       if (same) this.current = same.id; // already open: show that one
-      else cur.color = { column };
+      else cur.color = color;
       return;
     }
-    this.colorBy = { column };
+    this.colorBy = color;
     this.current = MAIN;
+  }
+
+  /** Click on a gene (see pick). */
+  pickGene(gene: string, newTab = false) {
+    this.pick({ gene }, newTab);
+  }
+
+  /** Click on an obs column (see pick). */
+  pickColumn(column: string, newTab = false) {
+    this.pick({ column }, newTab);
   }
 
   /** Expand a result figure into its own tab and show it. */

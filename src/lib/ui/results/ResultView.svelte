@@ -30,14 +30,15 @@
       ? [{ id: 'identity', label: 'Cell identity', value: view?.identity ?? '', options: info.identities.map((g) => ({ v: g, label: g })) }]
       : []),
     { id: 'group', label: 'Contrast', value: view?.group ?? '', options: info.groups.map(contrastOption) },
-    ...(kind.padj && view?.padj != null
-      ? [{ id: 'padj', label: 'adj. p ≤', value: String(view.padj), options: kind.padj.map((x) => ({ v: String(x), label: String(x) })) }]
+    // "All": no cut-off
+    ...(kind.padj && kind.hasPValues(info) && view
+      ? [{ id: 'padj', label: 'adj. p ≤', value: view.padj === null ? 'all' : String(view.padj), options: [...kind.padj.map((x) => ({ v: String(x), label: String(x) })), { v: 'all', label: 'All' }] }]
       : []),
   ]);
 
   function select(id: string, value: string) {
     if (id === 'group') results.setGroup(info.key, value);
-    else if (id === 'padj') results.setPadj(info.key, Number(value));
+    else if (id === 'padj') results.setPadj(info.key, value === 'all' ? null : Number(value));
     else results.setIdentity(info.key, value);
   }
 </script>
@@ -94,7 +95,7 @@
                 group={view.group}
                 identity={view.identity}
                 size={full ? 'full' : 'mini'}
-                selected={plots.colorBy?.gene ?? null}
+                selected={plots.shownColor?.gene ?? null}
                 padj={view.padj}
                 {brush}
                 bind:brushCount

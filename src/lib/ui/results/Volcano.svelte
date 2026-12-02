@@ -26,7 +26,7 @@
     identity: string | null;
     size: 'mini' | 'full';
     selected?: string | null;
-    /** adj. p cut-off: the threshold line and what counts as significant */
+    /** adj. p cut-off: the threshold line and what counts as significant; null: no cut-off (no line, 0.05 colors) */
     padj?: number | null;
     brush?: Brush | null;
     /** points inside the box */
@@ -230,7 +230,7 @@
         ctx.lineTo(Math.round(X(x)) + 0.5, M.t + ph);
       }
     }
-    if (!byScore && pCut < ymax) {
+    if (!byScore && padj !== null && pCut < ymax) {
       ctx.moveTo(M.l, Math.round(Y(pCut)) + 0.5);
       ctx.lineTo(M.l + pw, Math.round(Y(pCut)) + 0.5);
     }

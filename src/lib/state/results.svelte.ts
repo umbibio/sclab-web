@@ -25,7 +25,7 @@ export interface ResultViewState {
   /** search text (gene substring) */
   q: string;
   offset: number;
-  /** adjusted p-value cut-off of the table and the volcano's threshold; null = none (no p-values) */
+  /** adjusted p-value cut-off of the table and the volcano's threshold; null = none ("All", or the method gives no p-values) */
   padj: number | null;
 }
 
@@ -132,7 +132,8 @@ class Results {
       const group = old && testedGroups(r).includes(old.group) ? old.group : (testedGroups(r)[0] ?? '');
       const identity = old && old.identity !== null && r.identities.includes(old.identity) ? old.identity : (r.identities[0] ?? null);
       const kind = kindOf(r);
-      const padj = kind.padj && kind.hasPValues(r) ? (old?.padj ?? kind.padj[0]) : null;
+      // a cut-off the user set stays, "All" (null) included
+      const padj = kind.padj && kind.hasPValues(r) ? (old ? old.padj : kind.padj[0]) : null;
       views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj };
     }
     this.brushes = {};
@@ -196,7 +197,8 @@ class Results {
     v.offset = 0;
   }
 
-  setPadj(key: string, padj: number) {
+  /** null: no cut-off ("All") */
+  setPadj(key: string, padj: number | null) {
     const v = this.views[key];
     if (v) Object.assign(v, { padj, offset: 0 });
   }
@@ -323,6 +325,11 @@ class Results {
       p.catch(() => this.sizeCache.delete(id));
     }
     return p;
+  }
+
+  /** Rows of the group the view's search matches without the cut-off: one `result.table` call with no rows. */
+  matchesAll(info: ResultInfo, v: ResultViewState): Promise<number> {
+    return this.table(info, v, { offset: 0, limit: 0, padj: null }).then((t) => t.total);
   }
 
   /** Volcano points of one group, cached until the list reloads. */

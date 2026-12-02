@@ -134,7 +134,7 @@
     dim={loading && !!shown}
     entity={frame === 'var' ? 0 : -1}
     onrow={(v, e) => pickEntity('gene', v, e.ctrlKey || e.metaKey, 'data')}
-    selected={plots.colorBy?.gene ?? null}
+    selected={plots.shownColor?.gene ?? null}
     oncell={(c, e) => pickEntity('obs', c.name, e.ctrlKey || e.metaKey, 'data')}
     {message}
     danger={!!error}
