@@ -6,6 +6,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { MAIN, plots } from '../../state/plots.svelte';
   import { groupLabel } from '../../state/resultKinds';
+  import { results } from '../../state/results.svelte';
   import { pickEntity } from '../results/actions';
   import Icon from '../Icon.svelte';
   import Volcano from '../results/Volcano.svelte';
@@ -13,6 +14,9 @@
   const sum = $derived(dataset.summary);
   const act = $derived(plots.active);
   const color = $derived(plots.colorBy);
+  const tabBrush = $derived(act?.kind === 'volcano' ? results.brushOf(act.key, act.group, act.identity) : null);
+  const tabPadj = $derived(act?.kind === 'volcano' ? (results.view(act.key)?.padj ?? null) : null);
+  let brushCount = $state(0);
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, main: true },
@@ -114,7 +118,17 @@
         </div>
       {:else}
         <div class="fig">
-          <div class="figcap">{groupLabel(act.group)}{act.identity !== null ? ` · ${act.identity}` : ''}</div>
+          <div class="figcap">
+            <span>{groupLabel(act.group)}{act.identity !== null ? ` · ${act.identity}` : ''}</span>
+            {#if tabBrush}
+              <span class="chip">
+                <span class="chiplabel">{fmtInt(brushCount)} {brushCount === 1 ? 'gene' : 'genes'}</span>
+                <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene filter" title="Clear" onclick={() => results.setBrush(act.key, act.group, act.identity, null)}>
+                  <Icon name="x" size={14} />
+                </button>
+              </span>
+            {/if}
+          </div>
           <div class="figbody">
             <Volcano
               resultKey={act.key}
@@ -122,6 +136,10 @@
               identity={act.identity}
               size="full"
               selected={act.gene ?? plots.colorBy?.gene ?? null}
+              padj={tabPadj}
+              brush={tabBrush}
+              bind:brushCount
+              onbrush={(b) => results.setBrush(act.key, act.group, act.identity, b)}
               onpick={(gene, newTab) => {
                 plots.pickGeneFromTab(act.id, gene, newTab);
               }}
@@ -311,6 +329,7 @@
     min-height: var(--sc-h-sm);
     display: flex;
     align-items: center;
+    gap: var(--sc-s-2);
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
   }

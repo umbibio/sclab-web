@@ -3,6 +3,7 @@
      History & tables. Selectors are shared by the figure and the table. Dot plot: deferred. -->
 <script lang="ts">
   import type { ResultInfo } from '../../backend';
+  import { fmtInt } from '../../state/clock.svelte';
   import { plots } from '../../state/plots.svelte';
   import { groupLabel, kindOf } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
@@ -18,8 +19,13 @@
   const from: Origin = $derived(full ? 'data' : 'inspector');
   const kind = $derived(kindOf(info));
   const view = $derived(results.view(info.key));
+  const brush = $derived(view ? results.brushOf(info.key, view.group, view.identity) : null);
+  let brushCount = $state(0);
   const selectors = $derived([
     { id: 'group', label: 'Contrast', value: view?.group ?? '', options: info.groups.map((g) => ({ v: g, label: groupLabel(g) })) },
+    ...(kind.padj && view?.padj != null
+      ? [{ id: 'padj', label: 'adj. p ≤', value: String(view.padj), options: kind.padj.map((x) => ({ v: String(x), label: String(x) })) }]
+      : []),
     ...(info.identities.length
       ? [{ id: 'identity', label: 'Cell identity', value: view?.identity ?? '', options: info.identities.map((g) => ({ v: g, label: g })) }]
       : []),
@@ -27,6 +33,7 @@
 
   function select(id: string, value: string) {
     if (id === 'group') results.setGroup(info.key, value);
+    else if (id === 'padj') results.setPadj(info.key, Number(value));
     else results.setIdentity(info.key, value);
   }
 </script>
@@ -66,7 +73,17 @@
                 <Icon name="maximize-2" size={16} />
               </button>
             </div>
-            <div class="caption"><span>{groupLabel(view.group)}{view.identity !== null ? ` · ${view.identity}` : ''}</span></div>
+            <div class="caption">
+              <span>{groupLabel(view.group)}{view.identity !== null ? ` · ${view.identity}` : ''}</span>
+              {#if brush}
+                <span class="chip">
+                  <span class="chiplabel">{fmtInt(brushCount)} {brushCount === 1 ? 'gene' : 'genes'}</span>
+                  <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene filter" title="Clear" onclick={() => results.setBrush(info.key, view.group, view.identity, null)}>
+                    <Icon name="x" size={14} />
+                  </button>
+                </span>
+              {/if}
+            </div>
             <div class="canvas" class:full>
               <Volcano
                 resultKey={info.key}
@@ -74,6 +91,10 @@
                 identity={view.identity}
                 size={full ? 'full' : 'mini'}
                 selected={plots.colorBy?.gene ?? null}
+                padj={view.padj}
+                {brush}
+                bind:brushCount
+                onbrush={(b) => results.setBrush(info.key, view.group, view.identity, b)}
                 onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}
               />
             </div>
@@ -175,6 +196,38 @@
     min-height: var(--sc-h-sm);
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
+  }
+  .chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: var(--sc-h-sm);
+    padding: 0 28px 0 var(--sc-s-2);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface);
+  }
+  .chiplabel {
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
+  }
+  .chipx {
+    position: absolute;
+    right: var(--sc-s-1);
+    top: 50%;
+    margin-top: -10px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .canvas {
     position: relative;

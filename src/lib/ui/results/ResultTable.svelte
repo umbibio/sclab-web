@@ -1,5 +1,6 @@
 <!-- Table block of a result view (ResultView.dc.html): search, its own scroll with a sticky sortable header, row count
-     and paging. The server searches, sorts and pages (`result.table`). A row whose column has an entity type ("gene")
+     and paging. The server searches, sorts and pages (`result.table`, with the adj. p cut-off); with a box drawn on the
+     volcano the group's rows are fetched once and filtered, searched, sorted and paged here (the server has no gene list). A row whose column has an entity type ("gene")
      is a button: click colors the main plot by it, Cmd/Ctrl+click opens a plot tab. -->
 <script lang="ts">
   import type { ResultInfo, ResultTable } from '../../backend';
@@ -49,15 +50,44 @@
     return last && last.tag === tag ? last : null;
   });
 
-  // fetch on any change of the view or of the list; while a step runs, Python is busy: wait (the old rows stay)
+  const brush = $derived(results.brushOf(info.key, view.group, view.identity));
+  /** rows in the group before the cut-off, for "12 of 2,000 genes" */
+  let groupTotal = $state<number | null>(null);
+
+  const cmp = (a: string | number | null, b: string | number | null) => {
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1; // nulls last
+    return typeof a === 'string' || typeof b === 'string' ? String(a).localeCompare(String(b)) : a - b;
+  };
+
+  /** The rows inside the box: all rows of the group, filtered, searched, sorted and paged here. */
+  async function boxPage(b: NonNullable<typeof brush>, v: ResultViewState): Promise<ResultTable> {
+    const [vol, all] = await Promise.all([results.volcano(info.key, v.group, v.identity), results.allRows(info, v)]);
+    const inside = new Set<string>();
+    for (let i = 0; i < vol.genes.length; i++) {
+      if (vol.logfc[i] >= b.x0 && vol.logfc[i] <= b.x1 && vol.neglog10_padj[i] >= b.y0 && vol.neglog10_padj[i] <= b.y1) inside.add(vol.genes[i]);
+    }
+    const g = all.columns.indexOf(info.columns.find((c) => entity(c.name) === 'gene')?.name ?? 'gene');
+    const q = v.q.trim().toLowerCase();
+    let rows = all.rows.filter((r) => inside.has(String(r[g])) && (!q || String(r[g]).toLowerCase().includes(q)));
+    const si = v.sort ? all.columns.indexOf(v.sort) : -1;
+    if (si >= 0) {
+      const sign = v.desc ? -1 : 1;
+      rows = [...rows].sort((x, y) => sign * cmp(x[si], y[si]) || 0);
+    }
+    return { columns: all.columns, rows: rows.slice(v.offset, v.offset + PAGE), total: rows.length, offset: v.offset };
+  }
+
+  // fetch on any change of the view, the box or the list; while a step runs, Python is busy: wait (the old rows stay)
   $effect(() => {
     void results.gen;
     const t = tag;
+    const b = brush;
+    const v = $state.snapshot(view);
     if (steps.busy) return;
     const n = ++seq;
     loading = true;
     error = '';
-    results.table(info, view).then(
+    (b ? boxPage(b, v) : results.table(info, v)).then(
       (d) => {
         if (n !== seq) return;
         data = { ...d, tag: t };
@@ -72,6 +102,21 @@
         if (err.type !== 'Stopped') error = `${err.type}: ${err.message.split('\n')[0]}`;
       },
     );
+  });
+
+  $effect(() => {
+    void results.gen;
+    const v = $state.snapshot(view);
+    if (steps.busy || (v.padj === null && !brush)) {
+      if (v.padj === null && !brush) groupTotal = null;
+      return;
+    }
+    let live = true;
+    results.groupSize(info, v).then(
+      (m) => live && (groupTotal = m),
+      () => {},
+    );
+    return () => (live = false);
   });
 
   // search: committed 250 ms after the last keystroke
@@ -96,11 +141,16 @@
   const count = $derived.by(() => {
     if (!shown) return '';
     if (total > PAGE) return `${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}`;
-    return `${fmtInt(total)} ${total === 1 ? kind.unit[0] : kind.unit[1]}`;
+    const unit = total === 1 ? kind.unit[0] : kind.unit[1];
+    if (groupTotal !== null && total < groupTotal) return `${fmtInt(total)} of ${fmtInt(groupTotal)} ${kind.unit[1]}`;
+    return `${fmtInt(total)} ${unit}`;
   });
   const canPrev = $derived(view.offset > 0);
   const canNext = $derived(shown ? shown.offset + rows.length < total : false);
   const selectedGene = $derived(plots.colorBy?.gene ?? null);
+  const emptyText = $derived(
+    brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
+  );
 
   function sortLabel(name: string) {
     return view.sort === name ? (view.desc ? 'descending' : 'ascending') : 'none';
@@ -151,9 +201,11 @@
       </div>
       <div role="rowgroup">
         {#each rows as r, ri (view.offset + ri)}
-          {@const cur = entCol >= 0 && idx[entCol] >= 0 && selectedGene !== null && r[idx[entCol]] === selectedGene}
+          {@const gv = entCol >= 0 && idx[entCol] >= 0 ? r[idx[entCol]] : null}
+          {@const cur = gv !== null && selectedGene !== null && gv === selectedGene}
+          {@const hov = gv !== null && results.hoverGene === gv}
           {#if entCol >= 0}
-            <button type="button" data-sc="row" role="row" class="row body click" class:on={cur} aria-selected={cur} style="grid-template-columns:{grid}" onclick={(e) => pick(e, r)}>
+            <button type="button" data-sc="row" role="row" class="row body click" class:on={cur} class:hov aria-selected={cur} style="grid-template-columns:{grid}" onclick={(e) => pick(e, r)} onpointerenter={() => (results.hoverGene = gv === null ? null : String(gv))} onpointerleave={() => (results.hoverGene = null)}>
               {#each cols as c, i (c.name)}
                 <span role="cell" class="cell" class:r={i > 0} class:mono={entity(c.name) === 'gene'}>{idx[i] < 0 ? '' : fmtCell(r[idx[i]], c.format)}</span>
               {/each}
@@ -170,7 +222,7 @@
       {#if error}
         <p class="empty danger">{error}</p>
       {:else if shown && !rows.length}
-        <p class="empty">{view.q.trim() ? 'No matches' : `No ${kind.unit[1]}`}</p>
+        <p class="empty">{emptyText}</p>
       {/if}
     </div>
   </div>
@@ -271,6 +323,9 @@
   }
   .row.click {
     cursor: pointer;
+  }
+  .row.hov {
+    background: var(--sc-surface-sunk);
   }
   .row.on {
     background: var(--sc-accent-soft);

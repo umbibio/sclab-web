@@ -43,6 +43,11 @@ export interface KindSpec {
   layout: Block[];
   figures: FigureSpec[];
   searchPlaceholder: string;
+  /** Adjusted p-value cut-offs of the "padj ≤" selector (the first is the default); the cut-off filters the table and
+   *  sets the volcano's threshold line. null: no such selector. */
+  padj: number[] | null;
+  /** The result has p-values (logreg gives none): without them there is no padj selector and no cut-off. */
+  hasPValues(info: ResultInfo): boolean;
   /** in column order; columns the result does not have are left out, extra columns of the method are not shown */
   columns: ColumnSpec[];
   /** one-line parameter summary of the header */
@@ -68,6 +73,8 @@ const DE: KindSpec = {
   layout: ['header', 'selectors', 'figure', 'table'],
   figures: [{ id: 'volcano', label: 'Volcano' }],
   searchPlaceholder: 'Search genes',
+  padj: [0.05, 0.01, 0.1],
+  hasPValues: (info) => info.params.method !== 'logreg',
   columns: [
     { name: 'gene', label: () => 'gene', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
     { name: 'score', label: () => 'score', format: 'num', firstSort: 'desc', w: '52px', wf: '72px' },

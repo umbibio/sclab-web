@@ -24,6 +24,16 @@ export interface ResultViewState {
   /** search text (gene substring) */
   q: string;
   offset: number;
+  /** adjusted p-value cut-off of the table and the volcano's threshold; null = none (no p-values) */
+  padj: number | null;
+}
+
+/** A box drawn on the volcano, in data coordinates: logFC from x0 to x1, -log10 adj. p from y0 to y1. */
+export interface Brush {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
 }
 
 export interface VolcanoData {
@@ -49,6 +59,10 @@ class Results {
   views = $state<Record<string, ResultViewState>>({});
   /** Export in progress (uns key), '' when none. */
   exporting = $state('');
+  /** Boxes drawn on volcanoes, by result, group and identity: they filter the table. */
+  brushes = $state<Record<string, Brush>>({});
+  /** The gene under the pointer in the table or the volcano (the other highlights it). */
+  hoverGene = $state<string | null>(null);
 
   /** The last table page each result showed: a view mounted while Python is busy shows it until it can fetch. */
   lastTable = new Map<string, ResultTable & { tag: string }>();
@@ -56,6 +70,8 @@ class Results {
   lastVolcano = new Map<string, VolcanoData & { tag: string }>();
 
   private seq = 0;
+  private allCache = new Map<string, Promise<{ columns: string[]; rows: (string | number | null)[][] }>>();
+  private sizeCache = new Map<string, Promise<number>>();
   private volcanoCache = new Map<string, Promise<VolcanoData>>();
 
   get has(): boolean {
@@ -72,7 +88,7 @@ class Results {
 
   /** The history entry's time ("14:09") when the result's step is known. */
   created(info: ResultInfo): string {
-    const t = info.history_id === null ? null : dataset.summary?.history[info.history_id]?.time;
+    const t = info.time ?? (info.history_id === null ? null : dataset.summary?.history[info.history_id]?.time);
     if (!t) return '';
     const d = new Date(t);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -98,8 +114,13 @@ class Results {
       const old = this.views[r.key];
       const group = old && r.groups.includes(old.group) ? old.group : (r.groups[0] ?? '');
       const identity = old && old.identity !== null && r.identities.includes(old.identity) ? old.identity : (r.identities[0] ?? null);
-      views[r.key] = old && group === old.group && identity === old.identity ? old : { group, identity, sort: null, desc: false, q: '', offset: 0 };
+      const kind = kindOf(r);
+      const padj = kind.padj && kind.hasPValues(r) ? (old?.padj ?? kind.padj[0]) : null;
+      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj };
     }
+    this.brushes = {};
+    this.allCache.clear();
+    this.sizeCache.clear();
     this.views = views;
     this.list = list;
     this.gen++;
@@ -115,8 +136,12 @@ class Results {
     this.sel = '';
     this.views = {};
     this.exporting = '';
+    this.brushes = {};
+    this.hoverGene = null;
     this.gen++;
     this.volcanoCache.clear();
+    this.allCache.clear();
+    this.sizeCache.clear();
     this.lastTable.clear();
     this.lastVolcano.clear();
   }
@@ -146,6 +171,23 @@ class Results {
     v.offset = 0;
   }
 
+  setPadj(key: string, padj: number) {
+    const v = this.views[key];
+    if (v) Object.assign(v, { padj, offset: 0 });
+  }
+
+  brushOf(key: string, group: string, identity: string | null): Brush | null {
+    return this.brushes[`${key}|${group}|${identity ?? ''}`] ?? null;
+  }
+
+  setBrush(key: string, group: string, identity: string | null, b: Brush | null) {
+    const id = `${key}|${group}|${identity ?? ''}`;
+    if (b) this.brushes[id] = b;
+    else delete this.brushes[id];
+    const v = this.views[key];
+    if (v) v.offset = 0;
+  }
+
   setQuery(key: string, q: string) {
     const v = this.views[key];
     if (v && v.q !== q) Object.assign(v, { q, offset: 0 });
@@ -158,17 +200,58 @@ class Results {
 
   // ---------------------------------------------------------------- data
 
-  table(info: ResultInfo, v: ResultViewState, offset = v.offset, limit = PAGE, query: string | null = v.q.trim() || null): Promise<ResultTable> {
+  /** One page of the table (`result.table`): the view's group, sort, search and padj cut-off unless `o` says otherwise. */
+  table(
+    info: ResultInfo,
+    v: ResultViewState,
+    o: { offset?: number; limit?: number; query?: string | null; padj?: number | null } = {},
+  ): Promise<ResultTable> {
     return runtime.backend.call('result.table', {
       key: info.key,
       group: v.group,
       identity: v.identity,
-      offset,
-      limit,
+      offset: o.offset ?? v.offset,
+      limit: o.limit ?? PAGE,
       sort: v.sort,
       desc: v.desc,
-      query,
+      query: 'query' in o ? o.query : v.q.trim() || null,
+      max_padj: 'padj' in o ? o.padj : v.padj,
     });
+  }
+
+  /** Every row of the group, unfiltered and in the method's order (for the volcano box), cached until the list reloads. */
+  allRows(info: ResultInfo, v: ResultViewState) {
+    const id = `${info.key}|${v.group}|${v.identity ?? ''}`;
+    let p = this.allCache.get(id);
+    if (!p) {
+      p = (async () => {
+        let columns: string[] = [];
+        const rows: (string | number | null)[][] = [];
+        const plain = { ...v, sort: null, desc: false };
+        for (let offset = 0; ; offset += EXPORT_PAGE) {
+          const page = await this.table(info, plain, { offset, limit: EXPORT_PAGE, query: null, padj: null });
+          columns = page.columns;
+          rows.push(...page.rows);
+          if (!page.rows.length || offset + page.rows.length >= page.total) break;
+        }
+        return { columns, rows };
+      })();
+      this.allCache.set(id, p);
+      p.catch(() => this.allCache.delete(id));
+    }
+    return p;
+  }
+
+  /** Rows in the group before any cut-off or search ("12 of 2,000 genes"). */
+  groupSize(info: ResultInfo, v: ResultViewState): Promise<number> {
+    const id = `${info.key}|${v.group}|${v.identity ?? ''}`;
+    let p = this.sizeCache.get(id);
+    if (!p) {
+      p = this.table(info, v, { offset: 0, limit: 1, query: null, padj: null }).then((t) => t.total);
+      this.sizeCache.set(id, p);
+      p.catch(() => this.sizeCache.delete(id));
+    }
+    return p;
   }
 
   /** Volcano points of one group, cached until the list reloads. */
@@ -194,7 +277,7 @@ class Results {
       let columns: string[] = [];
       const rows: (string | number | null)[][] = [];
       for (let offset = 0; ; offset += EXPORT_PAGE) {
-        const page = await this.table(info, v, offset, EXPORT_PAGE, null);
+        const page = await this.table(info, v, { offset, limit: EXPORT_PAGE, query: null, padj: null });
         columns = page.columns;
         rows.push(...page.rows);
         if (!page.rows.length || offset + page.rows.length >= page.total) break;

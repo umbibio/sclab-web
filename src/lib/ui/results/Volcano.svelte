@@ -1,9 +1,10 @@
 <!-- Volcano figure of a DE result group: logFC x -log10 adj. p (`result.volcano`), drawn on one canvas (thousands of points).
      mini = the 160 px figure of the result view; full = a plot tab (axis titles, the top 10 genes labeled). Dashed lines at
-     |logFC| 1 and adj. p 0.05 (LayoutB). Hover shows the gene; a click acts like a table click (`onpick`, true = Cmd/Ctrl). -->
+     |logFC| 1 and the adj. p cut-off (LayoutB). Hover shows the gene (and rings it in the table, and the other way round);
+     a click acts like a table click (`onpick`, true = Cmd/Ctrl); dragging draws a box (`onbrush`) that filters the table. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { results, type VolcanoData } from '../../state/results.svelte';
+  import { results, type Brush, type VolcanoData } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { fmtNum } from '../../state/resultKinds';
@@ -14,18 +15,29 @@
     identity,
     size,
     selected = null,
+    padj = 0.05,
+    brush = null,
+    brushCount = $bindable(0),
     onpick,
+    onbrush,
   }: {
     resultKey: string;
     group: string;
     identity: string | null;
     size: 'mini' | 'full';
     selected?: string | null;
+    /** adj. p cut-off: the threshold line and what counts as significant */
+    padj?: number | null;
+    brush?: Brush | null;
+    /** points inside the box */
+    brushCount?: number;
     onpick: (gene: string, newTab: boolean) => void;
+    onbrush: (b: Brush | null) => void;
   } = $props();
 
   const LFC_CUT = 1;
-  const P_CUT = -Math.log10(0.05);
+  const pCut = $derived(-Math.log10(padj ?? 0.05));
+  const DRAG_MIN = 4;
   const mini = $derived(size === 'mini');
   const M = $derived(mini ? { l: 40, r: 8, t: 6, b: 32 } : { l: 56, r: 24, t: 16, b: 44 });
 
@@ -66,6 +78,9 @@
   let w = $state(0);
   let h = $state(0);
   let hover = $state<{ i: number; x: number; y: number } | null>(null);
+  /** A box being drawn (pixels). */
+  let drag = $state<{ x0: number; y0: number; x1: number; y1: number; moved: boolean } | null>(null);
+  let dragged = false;
 
   $effect(() => {
     if (!wrap) return;
@@ -127,11 +142,31 @@
     const d = shown;
     const n = d ? d.genes.length : 0;
     const c = new Int8Array(n);
-    if (d) for (let i = 0; i < n; i++) c[i] = d.neglog10_padj[i] >= P_CUT && Math.abs(d.logfc[i]) >= LFC_CUT ? (d.logfc[i] > 0 ? 1 : -1) : 0;
+    if (d) for (let i = 0; i < n; i++) c[i] = d.neglog10_padj[i] >= pCut && Math.abs(d.logfc[i]) >= LFC_CUT ? (d.logfc[i] > 0 ? 1 : -1) : 0;
     return c;
   });
 
-  const selIndex = $derived(shown && selected ? shown.genes.indexOf(selected) : -1);
+  const index = $derived(new Map((shown?.genes ?? []).map((g, i) => [g, i])));
+  const selIndex = $derived(selected ? (index.get(selected) ?? -1) : -1);
+  /** The point of the gene the table hovers (when the pointer is not on a point here). */
+  const rowIndex = $derived(results.hoverGene ? (index.get(results.hoverGene) ?? -1) : -1);
+
+  // points inside the box
+  $effect(() => {
+    const d = shown;
+    const b = brush;
+    if (!d || !b) {
+      brushCount = 0;
+      return;
+    }
+    let n = 0;
+    for (let i = 0; i < d.genes.length; i++) if (inBox(d, i, b)) n++;
+    brushCount = n;
+  });
+
+  function inBox(d: VolcanoData, i: number, b: Brush) {
+    return d.logfc[i] >= b.x0 && d.logfc[i] <= b.x1 && d.neglog10_padj[i] >= b.y0 && d.neglog10_padj[i] <= b.y1;
+  }
 
   function draw() {
     const cv = canvas;
@@ -164,7 +199,7 @@
     ctx.textBaseline = 'top';
     const xs = mini ? Math.max(1, niceStep(xmax * 2, 4)) : Math.max(1, niceStep(xmax * 2, 8));
     for (let t = Math.ceil(-xmax / xs) * xs; t <= xmax; t += xs) {
-      if (mini && t === -xmax) continue; // would touch the y-axis labels
+      if (t === -xmax) continue; // on the frame's corner, it would touch the y-axis labels
       ctx.fillText(minus(t), X(t), M.t + ph + 3);
     }
     const ys = niceStep(ymax, mini ? 2 : 5);
@@ -192,9 +227,9 @@
         ctx.lineTo(Math.round(X(x)) + 0.5, M.t + ph);
       }
     }
-    if (P_CUT < ymax) {
-      ctx.moveTo(M.l, Math.round(Y(P_CUT)) + 0.5);
-      ctx.lineTo(M.l + pw, Math.round(Y(P_CUT)) + 0.5);
+    if (pCut < ymax) {
+      ctx.moveTo(M.l, Math.round(Y(pCut)) + 0.5);
+      ctx.lineTo(M.l + pw, Math.round(Y(pCut)) + 0.5);
     }
     ctx.stroke();
     ctx.restore();
@@ -246,7 +281,7 @@
       const offs: number[][] = [];
       for (const ox of [14, 28, 44, 62, 82, 104]) for (const oy of [0, -12, 12, -24, 24, -38, 38, -54, 54]) offs.push([ox, oy]);
       let labeled = 0;
-      for (const j of top.slice(0, 40)) {
+      for (const j of top.slice(0, 60)) {
         if (labeled >= 10) break;
         const tw = ctx.measureText(d.genes[j]).width;
         let best: { lx: number; ly: number; dir: number; box: (typeof placed)[number] } | null = null;
@@ -257,7 +292,7 @@
             const ly = py[j] + oy;
             const box = { x0: dir > 0 ? lx : lx - tw, x1: dir > 0 ? lx + tw : lx, y0: ly - 8, y1: ly + 8 };
             if (box.x0 < M.l + 2 || box.x1 > M.l + pw - 2 || box.y0 < M.t + 2 || box.y1 > M.t + ph - 2) continue;
-            if (placed.some((p) => box.x0 < p.x1 && box.x1 > p.x0 && box.y0 < p.y1 && box.y1 > p.y0)) continue;
+            if (placed.some((p) => box.x0 < p.x1 + 6 && box.x1 > p.x0 - 6 && box.y0 < p.y1 + 3 && box.y1 > p.y0 - 3)) continue;
             // keep clear of the other points' labels' neighbours only by box; a leader line joins label and point
             best = { lx, ly, dir, box };
             break search;
@@ -284,20 +319,35 @@
       }
     }
 
-    // hovered point: enlarged with a thin ring; selected gene: ink ring on a white halo
-    if (hover) {
-      const i = hover.i;
-      ctx.fillStyle = cls[i] > 0 ? C.up : cls[i] < 0 ? C.down : C.na;
+    // the box
+    const rect = (x0: number, y0: number, x1: number, y1: number) => {
+      const a = Math.min(x0, x1);
+      const b = Math.min(y0, y1);
+      ctx.strokeStyle = C.halo;
+      ctx.lineWidth = 5.5;
+      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.lineWidth = 1;
+    };
+    if (brush) rect(X(brush.x0), Y(brush.y0), X(brush.x1), Y(brush.y1));
+    if (drag?.moved) rect(drag.x0, drag.y0, drag.x1, drag.y1);
+
+    // hovered point (here, or the table's row): enlarged with a thin ring; selected gene: ink ring on a white halo
+    const hv = hover ? hover.i : rowIndex;
+    if (hv >= 0) {
+      ctx.fillStyle = cls[hv] > 0 ? C.up : cls[hv] < 0 ? C.down : C.na;
       ctx.beginPath();
-      ctx.arc(px[i], py[i], r1 + 2, 0, 6.2832);
+      ctx.arc(px[hv], py[hv], r1 + 2, 0, 6.2832);
       ctx.fill();
-      ring(px[i], py[i], r1 + 2.5, 1);
+      ring(px[hv], py[hv], r1 + 2.5, 1);
     }
     if (selIndex >= 0) ring(px[selIndex], py[selIndex], mini ? 5 : 7, 1.5);
   }
 
   $effect(() => {
-    void [shown, w, h, hover, selIndex, size, pos, cls, range];
+    void [shown, w, h, hover, selIndex, rowIndex, size, pos, cls, range, brush, drag, pCut];
     draw();
   });
 
@@ -323,12 +373,61 @@
     return best < 0 ? null : { i: best, x: px[best], y: py[best] };
   }
 
+  const local = (e: PointerEvent | MouseEvent) => {
+    const r = canvas!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  function down(e: PointerEvent) {
+    if (e.button !== 0 || !shown) return;
+    const { x, y } = local(e);
+    drag = { x0: x, y0: y, x1: x, y1: y, moved: false };
+    canvas!.setPointerCapture(e.pointerId);
+  }
+
   function move(e: PointerEvent) {
+    if (drag) {
+      const { x, y } = local(e);
+      drag.x1 = x;
+      drag.y1 = y;
+      if (!drag.moved && Math.hypot(x - drag.x0, y - drag.y0) >= DRAG_MIN) drag.moved = true;
+      if (drag.moved) hover = null;
+      return;
+    }
     const hit = nearest(e);
-    if (hit?.i !== hover?.i) hover = hit;
+    if (hit?.i !== hover?.i) {
+      hover = hit;
+      results.hoverGene = hit && shown ? shown.genes[hit.i] : null;
+    }
+  }
+
+  function up() {
+    const d = drag;
+    drag = null;
+    if (!d?.moved || !shown) return;
+    dragged = true; // the click that follows is the end of the drag
+    const pw = Math.max(10, w - M.l - M.r);
+    const ph = Math.max(10, h - M.t - M.b);
+    const { xmax, ymax } = range;
+    const toX = (px: number) => (clamp(px, M.l, M.l + pw) - M.l) / pw * 2 * xmax - xmax;
+    const toY = (py: number) => ((M.t + ph - clamp(py, M.t, M.t + ph)) / ph) * ymax;
+    const xa = toX(d.x0);
+    const xb = toX(d.x1);
+    const ya = toY(d.y0);
+    const yb = toY(d.y1);
+    onbrush({ x0: Math.min(xa, xb), x1: Math.max(xa, xb), y0: Math.min(ya, yb), y1: Math.max(ya, yb) });
+  }
+
+  function leave() {
+    hover = null;
+    if (results.hoverGene !== null) results.hoverGene = null;
   }
 
   function click(e: MouseEvent) {
+    if (dragged) {
+      dragged = false;
+      return;
+    }
     if (!hover || !shown) return;
     onpick(shown.genes[hover.i], e.ctrlKey || e.metaKey);
   }
@@ -354,8 +453,11 @@
     class:pick={!!hover}
     class:dim={loading && !!shown}
     style="width:{w}px;height:{h}px"
+    onpointerdown={down}
     onpointermove={move}
-    onpointerleave={() => (hover = null)}
+    onpointerup={up}
+    onpointercancel={() => (drag = null)}
+    onpointerleave={leave}
     onclick={click}
   ></canvas>
   {#if tip}
@@ -377,6 +479,7 @@
   }
   canvas {
     display: block;
+    touch-action: none;
   }
   canvas.pick {
     cursor: pointer;
