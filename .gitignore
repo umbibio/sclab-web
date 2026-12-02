@@ -32,3 +32,7 @@ public/pyodide/
 *.zarr/
 *.csv.gz
 data/
+
+# Python
+__pycache__/
+*.pyc
