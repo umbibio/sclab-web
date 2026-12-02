@@ -31,6 +31,8 @@ export interface HistoryEntry {
   shape_after?: [number, number] | null;
   /** workflow slot id it ran from, when not the step's first slot (sclab >= dev25) */
   slot?: string;
+  /** that slot's label when it ran (newer sclab; else looked up in the workflow) */
+  slot_label?: string;
 }
 
 export interface DatasetSummary {
@@ -172,6 +174,60 @@ export interface WorkflowSlot {
   defaults: Record<string, unknown>;
 }
 
+/** A workflow slot as in the TOML file (sclab Slot.to_dict: unset optional fields left out). */
+export interface DraftSlot {
+  step: string;
+  id?: string;
+  label?: string;
+  when?: string;
+  defaults?: Record<string, unknown>;
+  plot?: Record<string, unknown>;
+}
+
+/** A workflow as plain data (sclab Workflow.to_dict), edited on the Workflows page. */
+export interface WorkflowDraft {
+  sclab_workflow?: number;
+  name: string;
+  description?: string;
+  plot?: Record<string, unknown>;
+  steps: DraftSlot[];
+}
+
+/** A validate() problem: `slot` index (null: the workflow's own fields), `field` ("name", "label", "defaults.n_pcs"). */
+export interface WorkflowIssue {
+  slot: number | null;
+  field: string;
+  level: 'error' | 'warning';
+  message: string;
+}
+
+export interface CheckedDraft {
+  draft: WorkflowDraft;
+  issues: WorkflowIssue[];
+  toml: string;
+}
+
+/** Editor edits (rpc workflow.edit); slots by index or id. */
+export type DraftOp =
+  | { op: 'add'; step: string; index?: number }
+  | { op: 'duplicate'; slot: number | string }
+  | { op: 'remove'; slot: number | string }
+  | { op: 'move'; slot: number | string; index: number }
+  | { op: 'set'; slot: number | string; fields: Partial<Record<'label' | 'when' | 'defaults' | 'plot', unknown>> }
+  | { op: 'meta'; name?: string; description?: string };
+
+/** Defaults form extras per param: `follows` the dataset when unset (data Source default or options); `free`: typed as
+ *  text (data options, or none to offer here); `options`: a list the step computes (installed methods); `default`: the
+ *  step's own default (null when it follows the dataset); `suggest`: this dataset's values of data options. */
+export interface FormParam {
+  name: string;
+  follows: boolean;
+  free: boolean;
+  options: [string, unknown][] | null;
+  default: unknown;
+  suggest: string[];
+}
+
 /** A workflow (sclab.workflows): a TOML template of the step row. */
 export interface WorkflowInfo {
   /** built-in key ("standard"), null for an imported one */
@@ -298,7 +354,8 @@ export interface Methods {
   'dataset.inspect': { params: { path: string }; result: DatasetInfo };
   /** Open a staged file, or stage + open a source in one call. */
   'dataset.open': {
-    /** `workflow`: a built-in's key or TOML text, e.g. on a reopen to keep the one chosen; default: the file's own, else Standard */
+    /** `workflow`: a built-in's key or TOML text: the one chosen in the app. The host always sends it, so a workflow stored
+     *  in the file (sclab still writes uns["sclab"]["workflow"]) never wins; omitted: the file's own, else Standard */
     params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null };
     result: DatasetSummary;
   };
@@ -306,19 +363,25 @@ export interface Methods {
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
-  /** Built-in workflows, the ones imported this Python session (plus the dataset's own when not built in), the active one. */
+  /** Built-in workflows, the custom ones the app sent this Python session, the active one. */
   'workflow.list': { params: Record<string, never>; result: { active: WorkflowInfo | null; builtin: WorkflowInfo[]; custom: WorkflowInfo[] } };
   /** Switch workflow: a built-in by `key`, or a workflow file's `toml` text (import). Values the user changed stay,
    *  untouched ones take the new defaults. ValueError (nothing changes) for a file that isn't a valid workflow. */
   'workflow.set': { params: { key?: string | null; toml?: string; keep?: boolean }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; warnings: string[] } };
-  /** "New <step>": another slot of the step in the active workflow (stored with the dataset; a built-in stays as it is),
-   *  after the step's last slot, labeled "<Step> · 2". */
-  'workflow.add_slot': { params: { step: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; slot: { id: string; label: string } } };
-  /** Remove a slot from the active workflow; ValueError if it has a history entry. */
-  'workflow.remove_slot': { params: { slot: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; slot: { id: string; label: string } } };
   /** Save as workflow: the active workflow named `name`, with `values` ({slot id: {param: value}}, the values the user
    *  changed) as defaults; params whose options come from the data are left out. ValueError if it doesn't validate. */
   'workflow.export': { params: { name: string; values: Record<string, Record<string, unknown>> }; result: { toml: string } };
+  /** Workflows page: a built-in (`key`) or a file's text (`toml`) as an editor draft. ValueError for text that is not a
+   *  workflow. */
+  'workflow.draft': { params: { key?: string; toml?: string }; result: CheckedDraft };
+  /** Workflows page: apply edits to a draft with sclab's Workflow API (in order); the new draft, issues and TOML. */
+  'workflow.edit': { params: { draft: WorkflowDraft; ops?: DraftOp[] }; result: CheckedDraft };
+  /** Workflows page: what the defaults form needs beyond the step's schema (read only). */
+  'workflow.form': { params: { step: string }; result: { params: FormParam[] } };
+  /** Remember a custom workflow for this Python session (`old_name`: renamed from); not made active. */
+  'workflow.keep': { params: { toml: string; old_name?: string | null }; result: WorkflowInfo };
+  /** Forget a custom workflow (deleted in the editor). */
+  'workflow.forget': { params: { name: string }; result: { name: string } };
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
@@ -359,8 +422,8 @@ export interface Methods {
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest
    *  is kept: older restore points are deleted once this one is saved. */
   'snapshot.save': { params: { id: string }; result: SnapshotInfo };
-  /** Replace the open dataset with restore point `id`. */
-  'snapshot.restore': { params: { id: string }; result: DatasetSummary };
+  /** Replace the open dataset with restore point `id`, with `workflow` (the one chosen in the app; see dataset.open). */
+  'snapshot.restore': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
   'snapshot.list': { params: Record<string, never>; result: SnapshotInfo[] };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string }; result: { deleted: number } };

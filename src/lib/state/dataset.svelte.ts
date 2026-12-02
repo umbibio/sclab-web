@@ -99,14 +99,14 @@ class Dataset {
   }
 
   /** Size check Open: read the staged file. The caller prepares the workspace after. */
-  async openPending(maxBarcodes: number | null): Promise<DatasetSummary> {
+  async openPending(maxBarcodes: number | null, workflow: string): Promise<DatasetSummary> {
     const p = this.pending;
     if (!p) throw new Error('Nothing to open');
     Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: '', stages: [], error: null });
     try {
       const summary = await runtime.backend.call(
         'dataset.open',
-        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes },
+        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow },
         {
           onEvent: (e) => {
             if (e.type === 'log' && e.text.trim()) p.lastLine = lastLine(e.text);
@@ -149,8 +149,8 @@ class Dataset {
     return runtime.backend.call('dataset.stage', { source: plainSource(this.source) });
   }
 
-  /** Open a restaged file with the same barcode cap, and the workflow chosen (a built-in's key or TOML; null: the file's). */
-  async reopen(staged: StagedFile, workflow: string | null = null): Promise<DatasetSummary> {
+  /** Open a restaged file with the same barcode cap, and the workflow chosen in the app (a built-in's key or TOML). */
+  async reopen(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
     const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow });
     this.summary = summary;
     return summary;

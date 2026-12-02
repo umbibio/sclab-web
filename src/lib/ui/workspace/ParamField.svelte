@@ -1,5 +1,7 @@
 <!-- One step parameter (StepPanel.dc.html), from the schema plus its panel_state entry.
-     Looks: normal; locked (value frozen while a step runs, text stays readable); disabled (enabled false: does not apply). -->
+     Looks: normal; locked (value frozen while a step runs, text stays readable); disabled (enabled false: does not apply).
+     The workflow editor's defaults form (StepPanel mode "defaults") adds a reset to the step default, the validation
+     error under the field and, for a text field, the dataset's values as suggestions. -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
@@ -12,7 +14,20 @@
     value,
     locked,
     onchange,
-  }: { step: string; p: ParamSchema; ps: ParamState; value: unknown; locked: boolean; onchange: (v: unknown) => void } = $props();
+    error = '',
+    reset = null,
+    suggest = [],
+  }: {
+    step: string;
+    p: ParamSchema;
+    ps: ParamState;
+    value: unknown;
+    locked: boolean;
+    onchange: (v: unknown) => void;
+    error?: string;
+    reset?: { tip: string; run: () => void } | null;
+    suggest?: string[];
+  } = $props();
 
   const uid = $derived(`p-${step}-${p.name}`.replace(/\s+/g, '_'));
   const off = $derived(!ps.enabled);
@@ -60,16 +75,19 @@
 {#if ps.visible}
   <div class="param">
     {#if p.type !== 'Bool'}
-      <label for={uid} class="lbl">
-        {p.label}
-        {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
-      </label>
+      <div class="head">
+        <label for={uid} class="lbl">
+          {p.label}
+          {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
+        </label>
+        {#if reset}{@render resetBtn(reset)}{/if}
+      </div>
     {/if}
 
     {#if p.type === 'Int'}
       <input
         id={uid}
-        class="field mono {kind}"
+        class="field mono {kind}" class:bad={!!error}
         data-sc="field"
         type="number"
         {min}
@@ -101,7 +119,7 @@
       {:else}
         <input
           id={uid}
-          class="field mono {kind}"
+          class="field mono {kind}" class:bad={!!error}
           data-sc="field"
           type="number"
           {min}
@@ -113,22 +131,31 @@
         />
       {/if}
     {:else if p.type === 'Bool'}
-      <label class="bool {kind}">
-        <input type="checkbox" checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
-        <span>{p.label}</span>
-        {#if help}<span class="cap">{help}</span>{/if}
-      </label>
+      <div class="head">
+        <label class="bool {kind}">
+          <input type="checkbox" checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
+          <span>{p.label}</span>
+          {#if help}<span class="cap">{help}</span>{/if}
+        </label>
+        {#if reset}{@render resetBtn(reset)}{/if}
+      </div>
     {:else if p.type === 'Text'}
       <input
         id={uid}
-        class="field {kind}"
+        class="field {kind}" class:bad={!!error}
         data-sc="field"
         type="text"
         value={value ?? ''}
         placeholder={typeof p.placeholder === 'string' ? p.placeholder : ''}
+        list={suggest.length ? `${uid}-list` : undefined}
         disabled={dis}
         onchange={(e) => onchange(e.currentTarget.value)}
       />
+      {#if suggest.length}
+        <datalist id="{uid}-list">
+          {#each suggest as o (o)}<option value={o}></option>{/each}
+        </datalist>
+      {/if}
     {:else if p.type === 'Choice' && multiple}
       <div class="chips" id={uid} role="group" aria-label={p.label}>
         {#each options as [l, v] (l)}
@@ -142,7 +169,7 @@
     {:else if p.type === 'Choice'}
       <select
         id={uid}
-        class="field {kind}"
+        class="field {kind}" class:bad={!!error}
         data-sc="field"
         value={selIndex}
         disabled={dis}
@@ -157,7 +184,7 @@
       <div class="range">
         <input
           id={uid}
-          class="field mono {kind}"
+          class="field mono {kind}" class:bad={!!error}
           data-sc="field"
           type="number"
           aria-label="{p.label} from"
@@ -169,7 +196,7 @@
         />
         <span class="cap">to</span>
         <input
-          class="field mono {kind}"
+          class="field mono {kind}" class:bad={!!error}
           data-sc="field"
           type="number"
           aria-label="{p.label} to"
@@ -182,14 +209,52 @@
         {#if max !== undefined}<span class="cap">of {max}</span>{/if}
       </div>
     {/if}
+    {#if error}<span class="err" role="alert">{error}</span>{/if}
   </div>
 {/if}
+
+{#snippet resetBtn(r: { tip: string; run: () => void })}
+  <button type="button" class="reset" data-sc="btn-icon" aria-label="Reset {p.label}" title={r.tip} onclick={r.run}>
+    <Icon name="rotate-ccw" size={14} />
+  </button>
+{/snippet}
 
 <style>
   .param {
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-1);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .reset {
+    flex: 0 0 auto;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .reset:hover {
+    background: var(--sc-surface-sunk);
+  }
+  .err {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-danger-ink);
+  }
+  .field.bad {
+    border-color: var(--sc-danger);
   }
   .lbl {
     display: flex;

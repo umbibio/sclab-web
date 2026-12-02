@@ -12,6 +12,7 @@
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
   import TopBar from './TopBar.svelte';
+  import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
 
   const restoring = $derived(steps.job.phase === 'restoring');
   /** An Excel export started from History & tables: its job card floats above the toasts (Analyze has it in the inspector). */
@@ -37,6 +38,9 @@
       {:else if ui.section === 'data'}
         <DataPage />
         <Toasts page top={exportCard ? jobCard : undefined} />
+      {:else if ui.section === 'workflows'}
+        <WorkflowsPage />
+        <Toasts page />
       {:else}
         <div class="page">
           <h2 class="screen-title">Settings</h2>

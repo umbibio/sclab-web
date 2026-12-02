@@ -1,10 +1,10 @@
 // Workflows (sclab.workflows, LayoutB.dc.html workflow picker): the active one, the built-ins, and the custom ones
-// (imported, saved, or the dataset's own). The custom list lives here too, not only in Python: a restart (Stop) loses
-// Python's. Switching keeps the values the user changed ("Standard · 2 changed values kept").
-// "New <step>" and "Remove from workflow" edit the active workflow, which is stored with the dataset; a built-in or
-// custom one stays as it is, and the picker reads "Standard · edited" until another is chosen. The edited TOML is
-// what a reopen or restore sets again.
-// Not built: the Workflows editor page (Edit workflows…, not approved).
+// (imported, saved, or made on the Workflows page). Workflows live in the app, never in the dataset: the custom list
+// and the choice are kept here (and in sessionStorage for the browser session), and every dataset open, reopen and
+// restore passes the choice explicitly (`ref`; Standard by default), so a workflow stored in a file never wins.
+// Python's list is a copy: a restart (Stop) or a page reload loses it, and load() sends the app's list back.
+// Switching keeps the values the user changed ("Standard · 2 changed values kept").
+// The Workflows page (editor.svelte.ts) saves, adds and deletes custom workflows through here.
 import type { WorkflowInfo } from '../backend';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
@@ -22,65 +22,116 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** "My workflow" -> "my_workflow.toml" */
 export const tomlFileName = (name: string) => `${name.trim().replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'workflow'}.toml`;
 
+const STORE = 'sclab-web.workflows';
+const DEFAULT_REF = 'standard';
+
+interface Stored {
+  ref: string;
+  custom: WorkflowInfo[];
+}
+
+function readStore(): Stored {
+  try {
+    const raw = typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(STORE);
+    const v = raw ? (JSON.parse(raw) as Partial<Stored>) : null;
+    if (v && typeof v.ref === 'string' && v.ref && Array.isArray(v.custom)) {
+      const custom = v.custom.filter((w) => w && typeof w.name === 'string' && typeof w.toml === 'string');
+      return { ref: v.ref, custom };
+    }
+  } catch {
+    // no storage (private mode, blocked): the session's choice lives in memory only
+  }
+  return { ref: DEFAULT_REF, custom: [] };
+}
+
 class Workflows {
-  active = $state.raw<WorkflowInfo | null>(null);
+  #stored = readStore();
+  #active = $state.raw<WorkflowInfo | null>(null);
+  #custom = $state.raw<WorkflowInfo[]>(this.#stored.custom);
+  /** The choice: a built-in's key, else the custom workflow's TOML. */
+  #ref = $state(this.#stored.ref);
   builtin = $state.raw<WorkflowInfo[]>([]);
-  custom = $state.raw<WorkflowInfo[]>([]);
-  /** a switch, import or edit is on its way */
+  /** a switch, import or save is on its way */
   switching = $state(false);
   /** the Save as workflow dialog is open */
   saveOpen = $state(false);
 
-  /** What dataset.open needs to keep the active workflow on a reopen: a built-in's key, else its TOML (edits included). */
-  get ref(): string | null {
-    const a = this.active;
-    return a ? (a.key ?? a.toml) : null;
+  /** The workflow active in Analyze (null before a dataset is open). */
+  get active(): WorkflowInfo | null {
+    return this.#active;
+  }
+  set active(w: WorkflowInfo | null) {
+    this.#active = w;
+    if (w) this.#ref = w.key ?? w.toml;
+    this.persist();
   }
 
-  /** The active workflow is a built-in or custom one with slots added or removed here. */
-  get edited(): boolean {
-    const a = this.active;
-    if (!a || a.key) return false;
-    if (this.builtin.some((b) => b.name === a.name)) return true;
-    const c = this.custom.find((x) => x.name === a.name);
-    return !!c && c.toml !== a.toml;
+  /** Custom workflows (imported, saved, made on the Workflows page): the app's list is the source of truth. */
+  get custom(): WorkflowInfo[] {
+    return this.#custom;
+  }
+  set custom(list: WorkflowInfo[]) {
+    this.#custom = list;
+    this.persist();
   }
 
-  /** The picker's label: "Standard", or "Standard · edited". */
-  get label(): string {
-    const a = this.active;
-    return a ? (this.edited ? `${a.name} · edited` : a.name) : '';
+  /** The workflow chosen in the app, for dataset.open, reopen and restore: a built-in's key, else its TOML. */
+  get ref(): string {
+    return this.#ref;
   }
 
+  private persist() {
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(STORE, JSON.stringify({ ref: this.#ref, custom: this.#custom }));
+    } catch {
+      // storage full or blocked: kept in memory for this page
+    }
+  }
+
+  /** After a dataset open or restore: the built-ins and the active workflow from Python. Python's custom list is sent
+   *  the app's ones it lacks (a restart or reload lost them); their info (steps here) comes back fresh. */
   async load() {
     const r = await runtime.backend.call('workflow.list', {});
-    this.active = r.active;
     this.builtin = r.builtin;
-    this.addCustom(r.custom, false);
+    const py = new Map(r.custom.map((w) => [w.name, w]));
+    const list: WorkflowInfo[] = [];
+    for (const w of this.#custom) {
+      if (this.builtin.some((b) => b.name === w.name)) continue;
+      try {
+        list.push(py.get(w.name) ?? (await runtime.backend.call('workflow.keep', { toml: w.toml })));
+      } catch {
+        list.push(w); // unreadable here (e.g. after an sclab update): stays listed, the editor reports why
+      }
+    }
+    // Python only holds what the app sent (the mock starts with an example): keep any the app lacks
+    for (const w of r.custom) if (!list.some((x) => x.name === w.name) && !this.builtin.some((b) => b.name === w.name)) list.push(w);
+    this.custom = list;
+    this.active = r.active;
   }
 
-  /** Remember custom workflows by name. `replace`: a newer one with the same name replaces the older (import, save);
-   *  otherwise known names stay (Python's list may hold an edited copy after a restore). */
-  private addCustom(list: WorkflowInfo[], replace = true) {
-    let out = [...this.custom];
+  /** Remember custom workflows by name; a newer one with the same name replaces the older (import, save). */
+  private addCustom(list: WorkflowInfo[]) {
+    let out = [...this.#custom];
     for (const w of list) {
       if (w.key || this.builtin.some((b) => b.name === w.name)) continue;
       const i = out.findIndex((x) => x.name === w.name);
       if (i < 0) out = [...out, w];
-      else if (replace) out[i] = w;
+      else out[i] = w;
     }
     this.custom = out;
   }
 
+  /** The workflow in use in Analyze (before a dataset is open: the one chosen for it). */
   isActive(w: WorkflowInfo): boolean {
-    const a = this.active;
-    return !!a && (w.key ? a.key === w.key : !a.key && a.name === w.name && a.toml === w.toml);
+    const a = this.#active;
+    if (!a) return w.key ? this.#ref === w.key : this.#ref === w.toml;
+    return w.key ? a.key === w.key : !a.key && a.name === w.name && a.toml === w.toml;
   }
 
   /** A name a new workflow can't take: a built-in's or a custom one's (any case). */
   nameTaken(name: string): boolean {
     const n = name.trim().toLowerCase();
-    return [...this.builtin, ...this.custom].some((w) => w.name.toLowerCase() === n);
+    return [...this.builtin, ...this.#custom].some((w) => w.name.toLowerCase() === n);
   }
 
   private async busyWith(fail: string, run: () => Promise<void>) {
@@ -96,7 +147,7 @@ class Workflows {
     }
   }
 
-  /** Picker: switch to a built-in or custom workflow (from an edited copy: back to the original). */
+  /** Picker: switch to a built-in or custom workflow. */
   async pick(w: WorkflowInfo) {
     if (this.isActive(w)) return;
     await this.busyWith(`Can't switch to ${w.name}`, async () => {
@@ -110,32 +161,12 @@ class Workflows {
   async importFile(file: File) {
     await this.busyWith(`Can't import ${file.name}`, async () => {
       const r = await steps.setWorkflow({ toml: await file.text() });
-      this.active = r.workflow;
       if (r.workflow) this.addCustom([r.workflow]);
+      this.active = r.workflow;
       const name = r.workflow?.name ?? file.name;
       const parts = [`${name} imported`, ...r.warnings];
       if (r.kept) parts.push(plural(r.kept, 'changed value kept', 'changed values kept'));
       toasts.push(r.warnings.length ? 'warning' : 'success', parts.join(' · '));
-    });
-  }
-
-  /** "New <step>" in the catalog: another slot of the step, added to the workflow stored with this dataset. */
-  async addSlot(step: string) {
-    await this.busyWith(`Can't add ${steps.label(step)}`, async () => {
-      const r = await steps.addSlot(step);
-      this.active = r.workflow;
-      toasts.push('success', `${r.label} added to workflow`);
-    });
-  }
-
-  /** Chip menu "Remove from workflow": only a slot that has not run. */
-  async removeSlot(key: string) {
-    if (!steps.canRemove(key)) return;
-    await this.busyWith(`Can't remove ${steps.label(key)}`, async () => {
-      const r = await steps.removeSlot(key);
-      if (!r) return;
-      this.active = r.workflow;
-      toasts.push('success', `${r.label} removed from workflow`);
     });
   }
 
@@ -150,19 +181,65 @@ class Workflows {
     let ok = false;
     await this.busyWith(`Can't save ${name}`, async () => {
       const r = await steps.setWorkflow({ toml });
-      this.active = r.workflow;
       if (r.workflow) this.addCustom([r.workflow]);
+      this.active = r.workflow;
       toasts.push('success', `${name} saved`);
       ok = true;
     });
     return ok;
   }
 
-  /** After a restore from a restore point (saved under the workflow active then): make the chosen one active again. */
-  async reapply() {
-    const a = this.active;
-    if (!a) return;
-    await runtime.backend.call('workflow.set', a.key ? { key: a.key } : { toml: a.toml, keep: false });
+  /** Workflows page: a new custom workflow (Duplicate to edit, New, Import) joins the list; not made active. A custom one
+   *  with the same name is replaced. */
+  async keepCustom(toml: string): Promise<WorkflowInfo> {
+    const info = await runtime.backend.call('workflow.keep', { toml });
+    this.addCustom([info]);
+    return info;
+  }
+
+  /** Workflows page Save: the custom workflow `oldName` becomes `toml` (maybe renamed), in place in the list. In use in
+   *  Analyze: applied there too, keeping the values the user changed (as a switch). Null if it failed (toast). */
+  async replaceCustom(oldName: string, toml: string, inUse: boolean): Promise<WorkflowInfo | null> {
+    let out: WorkflowInfo | null = null;
+    await this.busyWith(`Can't save ${oldName}`, async () => {
+      let info: WorkflowInfo;
+      let kept = 0;
+      const open = inUse && !!this.#active;
+      if (open) {
+        const r = await steps.setWorkflow({ toml });
+        if (!r.workflow) return;
+        info = r.workflow;
+        kept = r.kept;
+        if (info.name !== oldName) await runtime.backend.call('workflow.forget', { name: oldName });
+      } else {
+        info = await runtime.backend.call('workflow.keep', { toml, old_name: oldName });
+      }
+      const list = this.#custom.filter((c) => c.name !== info.name || c.name === oldName);
+      const i = list.findIndex((c) => c.name === oldName);
+      this.custom = i < 0 ? [...list, info] : list.map((c, k) => (k === i ? info : c));
+      if (open) this.active = info;
+      else if (inUse) this.#ref = info.toml; // chosen for the next dataset open
+      this.persist();
+      toasts.push(kept ? 'info' : 'success', kept ? `${info.name} · ${plural(kept, 'changed value', 'changed values')} kept` : `${info.name} saved`);
+      out = info;
+    });
+    return out;
+  }
+
+  /** Workflows page Delete: a custom workflow not in use leaves the list. Returns where it was (Undo puts it back). */
+  async deleteCustom(name: string): Promise<number> {
+    const i = this.#custom.findIndex((c) => c.name === name);
+    if (i < 0 || this.#custom.some((c) => c.name === name && this.isActive(c))) return -1;
+    await runtime.backend.call('workflow.forget', { name });
+    this.custom = this.#custom.filter((c) => c.name !== name);
+    return i;
+  }
+
+  /** Undo of Delete: back in the list at `at`. */
+  async restoreCustom(info: WorkflowInfo, at: number) {
+    await runtime.backend.call('workflow.keep', { toml: info.toml });
+    const rest = this.#custom.filter((c) => c.name !== info.name);
+    this.custom = [...rest.slice(0, at), info, ...rest.slice(at)];
   }
 }
 

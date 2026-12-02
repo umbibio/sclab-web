@@ -8,11 +8,13 @@ import { steps } from './steps.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { workflows } from './workflows.svelte';
 
 /** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. */
 export async function openPending(maxBarcodes: number | null) {
   try {
-    await dataset.openPending(maxBarcodes);
+    // the workflow chosen in the app (Standard by default), never one stored in the file
+    await dataset.openPending(maxBarcodes, workflows.ref);
     if (dataset.pending) dataset.pending.phase = 'preparing';
     steps.reset();
     code.reset();

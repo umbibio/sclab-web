@@ -5,7 +5,7 @@
 import { results } from './results.svelte';
 
 export type Screen = 'picker' | 'boot' | 'workspace';
-export type Section = 'analyze' | 'data' | 'settings';
+export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
 /** Tabs of History & tables (Secondary.dc.html). */
 export type SecTab = 'history' | 'code' | 'obs' | 'genes' | 'results' | 'citations' | 'log';
 /** `results` joins the tabs once the first result exists (LayoutB). */

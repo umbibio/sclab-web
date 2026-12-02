@@ -51,11 +51,10 @@ export interface StepItem {
   short: string;
 }
 
-/** A catalog row: an item, or "New <step>" (`add`: another slot of the item's step; key "new:<step>"). */
+/** A catalog row: a workflow slot, or a step outside the workflow. */
 export interface CatalogRow {
   key: string;
   item: StepItem;
-  add: boolean;
   num: string;
   why: string;
 }
@@ -272,8 +271,8 @@ class Steps {
     if (slots.length) {
       out.push({
         id: 'workflow',
-        label: workflows.label || 'Workflow',
-        rows: slots.map((item) => ({ key: item.key, item, add: false, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
+        label: workflows.active?.name || 'Workflow',
+        rows: slots.map((item) => ({ key: item.key, item, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
       });
     }
     const order = ['pipeline', 'processing', 'analysis'];
@@ -284,12 +283,9 @@ class Steps {
       if (!groups.has(c)) groups.set(c, []);
       groups.get(c)!.push(row);
     };
-    // the other steps, and "New <step>" (another slot) for each available step the workflow lists, in sclab's order
-    const firsts = this.items.filter((i) => i.index === null || (i.key === i.step.name && i.step.available));
-    for (const it of firsts.sort((a, b) => a.step.order - b.step.order)) {
-      if (it.index === null) join(it, { key: it.key, item: it, add: false, num: nums.get(it.key) ?? '', why: '' });
-      else join(it, { key: `new:${it.step.name}`, item: it, add: true, num: '', why: '' });
-    }
+    // the other steps, in sclab's order
+    const others = this.items.filter((i) => i.index === null);
+    for (const it of others.sort((a, b) => a.step.order - b.step.order)) join(it, { key: it.key, item: it, num: nums.get(it.key) ?? '', why: '' });
     const ids = [...groups.keys()].sort((a, b) => {
       const ia = order.indexOf(a);
       const ib = order.indexOf(b);
@@ -381,8 +377,10 @@ class Steps {
   /** Slot labels seen in this session, by slot id (History rows of slots from a workflow switched away from). */
   private slotLabels = new Map<string, string>();
 
-  /** A history entry's step (sclab key, e.g. "QC") and slot as a label: the slot's label, else the step's. */
-  historyLabel(step: string, slot?: string | null): string {
+  /** A history entry's step (sclab key, e.g. "QC") and slot as a label: the slot label recorded with the entry (newer
+   *  sclab), else the slot's label in the active workflow, else the step's. */
+  historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
+    if (slotLabel) return slotLabel;
     const s = this.list.find((x) => x.description === step || x.name === step);
     if (!s) return step;
     if (!slot) return this.item(s.name)?.label ?? s.label;
@@ -390,15 +388,33 @@ class Steps {
     return own?.label ?? this.slotLabels.get(slot) ?? `${s.label} · ${slot}`;
   }
 
-  /** Items in the dataset history count as run (no time known); the latest successful or failed entry per item wins. */
+  /**
+   * Each item's latest run, from History (the dataset's entries and this session's cancelled and failed attempts, in
+   * History order): status, and the time when the run was made here. Any step runs any number of times; the newest wins.
+   */
   private historyRuns(): Record<string, RunRecord> {
-    const out: Record<string, RunRecord> = {};
-    for (const h of dataset.summary?.history ?? []) {
+    const events: { pos: number; key: string; rec: RunRecord }[] = [];
+    (dataset.summary?.history ?? []).forEach((h, i) => {
       const key = this.keyOf(h);
+      if (!key) return;
       const status = h.status as string | undefined;
-      if (!key || status === 'cancelled') continue;
-      out[key] = status === 'failed' ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } } : { st: 'ok' };
+      const time = this.runInfo[i]?.secs;
+      const rec: RunRecord =
+        status === 'failed'
+          ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } }
+          : status === 'cancelled'
+            ? { st: 'cancelled' }
+            : { st: 'ok', ...(time != null ? { time } : {}) };
+      events.push({ pos: i, key, rec });
+    });
+    for (const a of this.attempts) {
+      const key = this.keyOf(a);
+      if (!key) continue;
+      const rec: RunRecord = a.status === 'failed' ? { st: 'failed', error: { type: 'Error', message: a.error ?? 'Failed' } } : { st: 'cancelled' };
+      events.push({ pos: a.at - 0.5, key, rec }); // an attempt sits before the entry at its index
     }
+    const out: Record<string, RunRecord> = {};
+    for (const e of events.sort((x, y) => x.pos - y.pos)) out[e.key] = e.rec;
     return out;
   }
 
@@ -498,33 +514,6 @@ class Steps {
   async setWorkflow(params: { key?: string; toml?: string }): Promise<{ workflow: WorkflowInfo | null; warnings: string[]; kept: number }> {
     const res = await this.changeWorkflow(() => runtime.backend.call('workflow.set', params));
     return { workflow: res.workflow, warnings: res.warnings, kept: res.kept };
-  }
-
-  /** "New <step>": add a slot of the step to the active workflow (stored with the dataset) and select it. */
-  async addSlot(step: string): Promise<{ workflow: WorkflowInfo | null; label: string }> {
-    const res = await this.changeWorkflow(() => runtime.backend.call('workflow.add_slot', { step }));
-    const it = this.items.find((i) => i.slot === res.slot.id);
-    if (it) this.pick(it.key);
-    return { workflow: res.workflow, label: it?.label ?? res.slot.label };
-  }
-
-  /** Remove a slot that has not run from the active workflow. */
-  async removeSlot(key: string): Promise<{ workflow: WorkflowInfo | null; label: string } | null> {
-    const it = this.item(key);
-    if (!it?.slot) return null;
-    const label = it.label;
-    const res = await this.changeWorkflow(() => runtime.backend.call('workflow.remove_slot', { slot: it.slot! }));
-    return { workflow: res.workflow, label };
-  }
-
-  /** The slot has a history entry (it ran, failed or was cancelled): it stays in the workflow. */
-  hasRun(key: string): boolean {
-    return (dataset.summary?.history ?? []).some((h) => this.keyOf(h) === key);
-  }
-
-  /** "Remove from workflow" is offered while the slot has not run and nothing runs. */
-  canRemove(key: string): boolean {
-    return !!this.item(key)?.slot && !this.hasRun(key) && !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready';
   }
 
   /** The values the user changed, by workflow slot id (Save current as workflow). */
@@ -889,14 +878,13 @@ class Steps {
       if (useSnap) {
         r.stage = 'snapshot';
         try {
-          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId! });
+          // the app's workflow, never the one stored in the restore point
+          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId!, workflow: workflows.ref });
           from = this.replayFrom(ctx, true);
         } catch (e) {
           if (toErrorInfo(e).type === 'Stopped') throw e;
           r.kind = 'replay'; // restore point gone or unreadable: reopen and replay instead
         }
-        // the restore point carries the workflow active when it was saved; keep the one chosen since
-        if (summary) await workflows.reapply();
       }
       if (!summary) {
         r.stage = 'reopen';
@@ -916,7 +904,7 @@ class Steps {
       if (entries.length) {
         r.stage = 'replay';
         for (let i = 0; i < entries.length; i++) {
-          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step, entries[i].slot)}`;
+          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step, entries[i].slot, entries[i].slot_label)}`;
           try {
             summary = await runtime.backend.call('session.replay', { entries: [entries[i]] });
           } catch (e) {
@@ -929,7 +917,7 @@ class Steps {
       dataset.summary = summary;
       this.stale = false;
       await this.load();
-      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step, entries[lostFrom].slot) : ctx.label;
+      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step, entries[lostFrom].slot, entries[lostFrom].slot_label) : ctx.label;
       if (o.record) this.runs[ctx.name] = { ...o.record, restored: to };
       this.endJob();
 

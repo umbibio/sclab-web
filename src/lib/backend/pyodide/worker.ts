@@ -227,7 +227,7 @@ async function snapshotSave(id: string): Promise<SnapshotInfo> {
   }
 }
 
-async function snapshotRestore(id: string): Promise<string> {
+async function snapshotRestore(id: string, workflow: string | null): Promise<string> {
   const fh = await (await snapDir()).getFileHandle(snapName(id));
   const h = await (fh as any).createSyncAccessHandle();
   let buf: Uint8Array;
@@ -241,7 +241,7 @@ async function snapshotRestore(id: string): Promise<string> {
   const tmp = `/snap/${snapName(id)}`;
   py.FS.writeFile(tmp, buf);
   try {
-    return await call('snapshot.read', { path: tmp });
+    return await call('snapshot.read', { path: tmp, workflow });
   } finally {
     py.FS.unlink(tmp);
   }
@@ -309,7 +309,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id));
-  if (method === 'snapshot.restore') return snapshotRestore(params.id);
+  if (method === 'snapshot.restore') return snapshotRestore(params.id, params.workflow ?? null);
   if (method === 'snapshot.list') return ok(await snapshotList());
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id));
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));

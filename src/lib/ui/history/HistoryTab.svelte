@@ -18,7 +18,7 @@
       entries: dataset.summary?.history ?? [],
       attempts: steps.attempts,
       load: dataset.summary ? { params: loadParams, secs: dataset.openSecs, shape: dataset.openShape } : null,
-      label: (s, slot) => steps.historyLabel(s, slot),
+      label: (s, slot, slotLabel) => steps.historyLabel(s, slot, slotLabel),
       duration: (i) => steps.duration(i),
       shapeAfter: (i) => steps.shapeAfter(i),
       restorePointAt: steps.restorePointAt,

@@ -15,6 +15,11 @@ import {
   type ResultInfo,
   type ResultOf,
   type StepSchema,
+  type CheckedDraft,
+  type DraftOp,
+  type DraftSlot,
+  type WorkflowDraft,
+  type WorkflowIssue,
 } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -239,6 +244,7 @@ interface MockSlot {
   label?: string;
   when?: string;
   defaults?: Record<string, unknown>;
+  plot?: Record<string, unknown>;
 }
 interface MockWorkflow {
   key: string | null;
@@ -285,7 +291,7 @@ function slotIds(w: MockWorkflow): string[] {
 }
 
 const tomlValue = (v: unknown): string =>
-  typeof v === 'string' ? JSON.stringify(v) : typeof v === 'object' && v !== null
+  typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(tomlValue).join(', ')}]` : typeof v === 'object' && v !== null
     ? `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlValue(x)}`).join(', ')} }` : String(v);
 
 function toToml(w: MockWorkflow): string {
@@ -293,7 +299,7 @@ function toToml(w: MockWorkflow): string {
   if (w.description) lines.push(`description = ${tomlValue(w.description)}`);
   for (const s of w.steps) {
     lines.push('', '[[steps]]');
-    for (const k of ['step', 'id', 'label', 'when', 'defaults'] as const) if (s[k] !== undefined) lines.push(`${k} = ${tomlValue(s[k])}`);
+    for (const k of ['step', 'id', 'label', 'when', 'defaults', 'plot'] as const) if (s[k] !== undefined) lines.push(`${k} = ${tomlValue(s[k])}`);
   }
   return lines.join('\n') + '\n';
 }
@@ -312,6 +318,7 @@ function parseToml(text: string): MockWorkflow {
       return Object.fromEntries(inner ? inner.split(',').map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }) : []);
     }
     if (v === 'true' || v === 'false') return v === 'true';
+    if (v.startsWith('[')) return JSON.parse(v);
     if (v.startsWith('"')) return JSON.parse(v);
     if (v !== '' && !Number.isNaN(Number(v))) return Number(v);
     throw valueError(`Not a valid TOML file: can't read ${v}`);
@@ -334,6 +341,95 @@ function parseToml(text: string): MockWorkflow {
     if (typeof s.step !== 'string') throw valueError(`Slot ${i}: a table with a 'step' key`);
   });
   return { key: null, name: top.name, description: String(top.description ?? ''), steps: steps as unknown as MockSlot[] };
+}
+
+// ---------- workflow editor (mock): drafts as plain data, edits as sclab's Workflow API does them ----------
+
+const draftOf = (w: MockWorkflow): WorkflowDraft => ({
+  sclab_workflow: 1,
+  name: w.name,
+  ...(w.description ? { description: w.description } : {}),
+  steps: w.steps.map((s) => JSON.parse(JSON.stringify(s)) as DraftSlot),
+});
+const asMock = (d: WorkflowDraft): MockWorkflow => ({ key: null, name: d.name, description: d.description ?? '', steps: d.steps as MockSlot[] });
+const stepLabel = (step: string) => MOCK_STEPS.find((x) => x.name === step)?.label ?? step;
+
+/** sclab's validate(), roughly: name, conditions, ids, params (type, range), unknown params and missing steps. */
+function mockIssues(d: WorkflowDraft): WorkflowIssue[] {
+  const out: WorkflowIssue[] = [];
+  if (!d.name?.trim()) out.push({ slot: null, field: 'name', level: 'error', message: 'A workflow needs a name' });
+  const ids = slotIds(asMock(d));
+  d.steps.forEach((s, i) => {
+    const err = (field: string, message: string, level: 'error' | 'warning' = 'error') => out.push({ slot: i, field, level, message });
+    if (ids.filter((x) => x === ids[i]).length > 1) err('id', `Duplicate slot id '${ids[i]}'`);
+    if (s.when && !['has_batches', 'has_counts'].includes(s.when)) err('when', `Unknown condition '${s.when}' (one of has_batches, has_counts)`);
+    for (const k of Object.keys(s.plot ?? {})) if (!['data_key', 'color'].includes(k)) err(`plot.${k}`, `Unknown plot control '${k}' · ignored`, 'warning');
+    const st = MOCK_STEPS.find((x) => x.name === s.step);
+    if (!st) return err('step', `Step '${s.step}' not installed`, 'warning');
+    for (const [k, v] of Object.entries(s.defaults ?? {})) {
+      const q = st.params.find((x) => x.name === k);
+      if (!q) err(`defaults.${k}`, `Unknown param '${k}' of '${st.name}' · ignored`, 'warning');
+      else if (q.type === 'Int' && !Number.isInteger(v)) err(`defaults.${k}`, 'Must be an integer');
+      else if (q.type === 'Float' && typeof v !== 'number') err(`defaults.${k}`, 'Must be a number');
+      else if (q.type === 'Bool' && typeof v !== 'boolean') err(`defaults.${k}`, 'Must be true or false');
+      else if (typeof v === 'number' && typeof q.min === 'number' && v < q.min) err(`defaults.${k}`, `Must be at least ${q.min}`);
+      else if (typeof v === 'number' && typeof q.max === 'number' && v > q.max) err(`defaults.${k}`, `Must be at most ${q.max}`);
+    }
+  });
+  return out;
+}
+const mockChecked = (d: WorkflowDraft): CheckedDraft => ({ draft: d, issues: mockIssues(d), toml: toToml(asMock(d)) });
+
+function nextLabel(d: WorkflowDraft, base: string) {
+  const used = new Set(d.steps.map((s) => (s.label ?? stepLabel(s.step)).toLowerCase()));
+  let n = 2;
+  while (used.has(`${base} · ${n}`.toLowerCase())) n++;
+  return `${base} · ${n}`;
+}
+function newId(d: WorkflowDraft, step: string) {
+  const taken = new Set(slotIds(asMock(d)));
+  let n = 1;
+  let id = step;
+  while (taken.has(id)) id = `${step}_${++n}`;
+  return id;
+}
+function mockEdit(d0: WorkflowDraft, ops: DraftOp[]): WorkflowDraft {
+  const d: WorkflowDraft = JSON.parse(JSON.stringify(d0));
+  const at = (slot: number | string) => {
+    const i = typeof slot === 'number' ? slot : slotIds(asMock(d)).indexOf(slot);
+    if (i < 0 || i >= d.steps.length) throw new BackendError({ type: 'KeyError', message: `No slot ${JSON.stringify(slot)}` });
+    return i;
+  };
+  for (const op of ops) {
+    if (op.op === 'add') {
+      const s: DraftSlot = { step: op.step, id: newId(d, op.step) };
+      if (d.steps.some((x) => x.step === op.step)) s.label = nextLabel(d, stepLabel(op.step));
+      d.steps.splice(op.index ?? d.steps.length, 0, s);
+    } else if (op.op === 'duplicate') {
+      const i = at(op.slot);
+      const src = d.steps[i];
+      const s: DraftSlot = { ...JSON.parse(JSON.stringify(src)), id: newId(d, src.step) };
+      s.label = nextLabel(d, (src.label ?? stepLabel(src.step)).replace(/ · \d+$/, ''));
+      d.steps.splice(i + 1, 0, s);
+    } else if (op.op === 'remove') d.steps.splice(at(op.slot), 1);
+    else if (op.op === 'move') {
+      const [x] = d.steps.splice(at(op.slot), 1);
+      d.steps.splice(op.index, 0, x);
+    } else if (op.op === 'set') {
+      const s = d.steps[at(op.slot)] as unknown as Record<string, unknown>;
+      for (const [k, v] of Object.entries(op.fields)) {
+        if (v == null || (typeof v === 'object' && !Object.keys(v as object).length) || v === '') delete s[k];
+        else s[k] = v;
+      }
+    } else if (op.op === 'meta') {
+      if (op.name !== undefined) d.name = op.name;
+      if (op.description !== undefined) {
+        if (op.description) d.description = op.description;
+        else delete d.description;
+      }
+    }
+  }
+  return d;
 }
 
 export class MockBackend implements Backend {
@@ -388,6 +484,12 @@ export class MockBackend implements Backend {
       })),
     }));
     return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));
+  }
+
+  /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). */
+  private useWorkflow(ref: string | null | undefined) {
+    if (ref) this.setWorkflow(/[\n=]/.test(ref) ? { toml: ref, keep: false } : { key: ref });
+    else this.wf = MOCK_BUILTIN[0];
   }
 
   /** `keep`: a TOML joins the custom workflows (not an edited built-in, nor when re-applied after a restore). */
@@ -537,10 +639,9 @@ export class MockBackend implements Backend {
         const name = p.staged ? p.staged.name : src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
         this.used = 1.6 * GB;
         this.name = name;
-        // the mock files carry no workflow: Standard, unless a reopen keeps the one chosen
+        // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
-        if (p.workflow) this.setWorkflow(/[\n=]/.test(p.workflow) ? { toml: p.workflow } : { key: p.workflow });
-        else this.wf = MOCK_BUILTIN[0];
+        this.useWorkflow(p.workflow);
         result = { ...MOCK_SUMMARY, name };
         break;
       }
@@ -559,41 +660,6 @@ export class MockBackend implements Backend {
         result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), warnings };
         break;
       }
-      case 'workflow.add_slot': {
-        // a copy (stored with the dataset, as sclab's set_workflow): after the step's last slot, labeled "<Step> · n"
-        await sleep(200);
-        const st = MOCK_STEPS.find((x) => x.name === p.step);
-        if (!st) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
-        const steps = [...this.wf.steps];
-        const last = steps.map((s) => s.step).lastIndexOf(st.name);
-        const at = last >= 0 ? last + 1 : steps.reduce((i, s, k) => ((MOCK_STEPS.find((x) => x.name === s.step)?.order ?? 999) <= st.order ? k + 1 : i), 0);
-        const labels = new Set(steps.map((s) => s.label).filter(Boolean));
-        let n = steps.filter((s) => s.step === st.name).length + 1;
-        while (labels.has(`${st.label} · ${n}`)) n++;
-        const ids = new Set(slotIds(this.wf));
-        let id = `${st.name}_${n}`;
-        for (let k = n; ids.has(id); ) id = `${st.name}_${++k}`;
-        const slot: MockSlot = last >= 0 ? { step: st.name, id, label: `${st.label} · ${n}` } : { step: st.name };
-        steps.splice(at, 0, slot);
-        this.wf = { ...this.wf, key: null, steps };
-        const sid = slotIds(this.wf)[at];
-        result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), slot: { id: sid, label: slot.label ?? st.label } };
-        break;
-      }
-      case 'workflow.remove_slot': {
-        await sleep(200);
-        const ids = slotIds(this.wf);
-        const i = ids.indexOf(p.slot);
-        if (i < 0) throw new BackendError({ type: 'KeyError', message: `No slot '${p.slot}'` });
-        const s = this.wf.steps[i];
-        const label = s.label ?? MOCK_STEPS.find((x) => x.name === s.step)?.label ?? s.step;
-        const first = this.slotsOf(s.step)[0]?.id;
-        if (MOCK_SUMMARY.history.some((h) => h.step === s.step && ((h as { slot?: string }).slot ?? first) === p.slot))
-          throw new BackendError({ type: 'ValueError', message: `${label} ran · can't remove it` });
-        this.wf = { ...this.wf, key: null, steps: this.wf.steps.filter((_, k) => k !== i) };
-        result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), slot: { id: p.slot, label } };
-        break;
-      }
       case 'workflow.export': {
         // the user's changed values become the slots' defaults; values that come from the data are left out
         await sleep(150);
@@ -609,6 +675,40 @@ export class MockBackend implements Backend {
         result = { toml: toToml({ ...this.wf, key: null, name: p.name, steps }) };
         break;
       }
+      case 'workflow.draft': {
+        await sleep(60);
+        const w = p.toml != null ? parseToml(p.toml) : MOCK_BUILTIN.find((b) => b.key === p.key);
+        if (!w) throw new BackendError({ type: 'KeyError', message: `No built-in workflow '${p.key}'` });
+        result = mockChecked(draftOf(w));
+        break;
+      }
+      case 'workflow.edit':
+        await sleep(40);
+        if (!Array.isArray(p.draft?.steps) || p.draft.steps.some((s: DraftSlot) => typeof s?.step !== 'string'))
+          throw new BackendError({ type: 'ValueError', message: "Slot 0: a table with a 'step' key" });
+        result = mockChecked(mockEdit(p.draft, p.ops ?? []));
+        break;
+      case 'workflow.form': {
+        const st = MOCK_STEPS.find((x) => x.name === p.step);
+        const suggest: Record<string, string[]> = { layer: ['counts', 'counts_log1p'], groupby: ['leiden', 'stage'], reference_batch: ['pbmc_a', 'pbmc_b'] };
+        result = {
+          params: (st?.params ?? []).map((q) => {
+            const follows = MOCK_DATA_PARAMS.has(q.name) || (typeof q.default === 'object' && q.default !== null);
+            return { name: q.name, follows, free: follows, options: null, default: follows ? null : q.default, suggest: suggest[q.name] ?? [] };
+          }),
+        };
+        break;
+      }
+      case 'workflow.keep': {
+        const w = parseToml(p.toml);
+        this.custom = [...this.custom.filter((c) => c.name !== w.name && (!p.old_name || c.name !== p.old_name)), w];
+        result = this.wfInfo(w);
+        break;
+      }
+      case 'workflow.forget':
+        this.custom = this.custom.filter((c) => c.name !== p.name);
+        result = { name: p.name };
+        break;
       case 'packages.install': {
         if (p.feature !== 'scrublet') throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
@@ -704,6 +804,7 @@ export class MockBackend implements Backend {
       case 'snapshot.restore':
         if (!this.snaps.has(p.id)) throw new BackendError({ type: 'NotFoundError', message: `No restore point ${p.id}` });
         await this.work(800, 'Reading restore point', opts);
+        this.useWorkflow(p.workflow);
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       case 'snapshot.list':

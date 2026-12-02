@@ -1,11 +1,10 @@
-<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name ("Standard · edited"
-     after New <step> or Remove from workflow); the menu lists the built-in and custom workflows ("N steps": slots
-     whose condition holds; picking the original drops the edits), Import… (a .toml file) and Save current as
-     workflow… (SaveWorkflowDialog). Switching keeps the values the user changed. Hidden in view-only mode (the row
-     hides it).
-     Not built: Edit workflows… (the Workflows page is not approved). -->
+<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name; the menu lists the
+     built-in and custom workflows ("N steps": slots whose condition holds), Import… (a .toml file), Save current as
+     workflow… (SaveWorkflowDialog) and Edit workflows… (the Workflows page). Switching keeps the values the user
+     changed. Hidden in view-only mode (the row hides it). -->
 <script lang="ts">
   import type { WorkflowInfo } from '../../backend';
+  import { editor } from '../../state/editor.svelte';
   import { steps } from '../../state/steps.svelte';
   import { workflows } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
@@ -15,7 +14,7 @@
   let file: HTMLInputElement;
   let trigger: HTMLButtonElement;
 
-  const name = $derived(workflows.label);
+  const name = $derived(workflows.active?.name ?? '');
   const locked = $derived(steps.busy || workflows.switching);
   const groups = $derived(
     [
@@ -42,6 +41,11 @@
   function saveClose() {
     workflows.saveOpen = false;
     trigger?.focus();
+  }
+
+  function editClick() {
+    open = false;
+    editor.open();
   }
 
   function picked() {
@@ -107,6 +111,7 @@
       <span class="sep" role="separator"></span>
       <button type="button" data-sc="row" role="menuitem" class="item" disabled={locked} onclick={importClick}>Import…</button>
       <button type="button" data-sc="row" role="menuitem" class="item" disabled={locked} onclick={saveClick}>Save current as workflow…</button>
+      <button type="button" data-sc="row" role="menuitem" class="item" onclick={editClick}>Edit workflows…</button>
     </div>
   {/if}
   {#if workflows.saveOpen}<SaveWorkflowDialog onclose={saveClose} />{/if}

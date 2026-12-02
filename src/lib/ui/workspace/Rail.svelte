@@ -1,4 +1,4 @@
-<!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Settings. Only Analyze has content in this milestone. -->
+<!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Workflows, Settings. -->
 <script lang="ts">
   import { ui, type Section } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -7,6 +7,7 @@
   const ITEMS: [Section, string, IconName][] = [
     ['analyze', 'Analyze', 'chart-scatter'],
     ['data', 'History & tables', 'history'],
+    ['workflows', 'Workflows', 'workflow'],
     ['settings', 'Settings', 'settings-2'],
   ];
 </script>
