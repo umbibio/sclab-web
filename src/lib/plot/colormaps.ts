@@ -77,6 +77,8 @@ export interface PlotTheme {
   cat: string[];
   font: string;
   mono: string;
+  /** small text size (--sc-fs-sm), px */
+  fsSm: number;
 }
 
 export function readTheme(el: Element): PlotTheme {
@@ -97,5 +99,6 @@ export function readTheme(el: Element): PlotTheme {
     cat: CAT_FALLBACK.map((fb, i) => v(`--sc-cat-${i + 1}`, fb)),
     font: v('--sc-font-ui', 'system-ui, sans-serif'),
     mono: v('--sc-font-mono', 'ui-monospace, monospace'),
+    fsSm: parseFloat(v('--sc-fs-sm', '12px')) || 12,
   };
 }

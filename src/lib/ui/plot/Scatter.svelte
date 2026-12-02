@@ -4,9 +4,11 @@
      settles. Hover rings the topmost point under the pointer and shows its value. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { drawTicks, TICK_MARGIN } from '../../plot/axes';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, type Atlas, type Rect, type View } from '../../plot/render';
+  import { viewTicks } from '../../plot/ticks';
   import type { Positions } from '../../state/plotData.svelte';
 
   let {
@@ -19,6 +21,7 @@
     viewKey,
     right = 0,
     dim = false,
+    ticks = null,
     label,
     valueName,
     memo,
@@ -35,6 +38,8 @@
     /** px kept free on the right (the legend) */
     right?: number;
     dim?: boolean;
+    /** axis ticks and tick values (obs scatters); `log`: which axes hold log10 values. null: titles only */
+    ticks?: { log: [boolean, boolean] } | null;
     /** aria label */
     label: string;
     /** what the tooltip names the value by (gene or column); '' = no tooltip */
@@ -60,7 +65,9 @@
   let hoverI = $state(-1);
   let hoverAt = $state<{ x: number; y: number } | null>(null);
 
-  const rect = $derived<Rect>({ l: PAD, t: PAD, w: Math.max(10, w - 2 * PAD - right), h: Math.max(10, h - 2 * PAD) });
+  const padL = $derived(ticks ? TICK_MARGIN.l : PAD);
+  const padB = $derived(ticks ? TICK_MARGIN.b : PAD);
+  const rect = $derived<Rect>({ l: padL, t: PAD, w: Math.max(10, w - padL - PAD - right), h: Math.max(10, h - PAD - padB) });
   const fit = $derived(fitView(pos.x_range, pos.y_range, rect, equal));
   const view = $derived(zoom ? (equal ? equalize(zoom, rect) : zoom) : fit);
   const diameter = $derived(autoMarkerSize(pos.n, rect.w, rect.h) * markerSize);
@@ -210,6 +217,7 @@
     ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
+    if (ticks) drawTicks(ctx, viewTicks(v, rect, ticks.log), rect, theme, dpr, { l: 0, r: w });
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
       const p = toScreen(i);
@@ -255,7 +263,7 @@
 
   // a full drawing when what is drawn changes
   $effect(() => {
-    void [pos, enc, view, diameter, opacity, w, h, dpr, rect];
+    void [pos, enc, view, diameter, opacity, w, h, dpr, rect, ticks];
     if (!canvas) return;
     void themeTick;
     theme = readTheme(canvas);
