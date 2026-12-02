@@ -344,6 +344,10 @@ export interface Methods {
   'obs.table': { params: FrameQuery; result: FrameTable };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
+  /** Every row of the Observations table as CSV text (searched, sorted, `columns` shown; the index first). */
+  'obs.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
+  /** Every row of the Genes table as CSV text, likewise. */
+  'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */

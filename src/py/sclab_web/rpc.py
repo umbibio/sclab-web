@@ -928,11 +928,12 @@ def _page_values(s) -> list:
     return out
 
 
-def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns) -> dict:
-    """One page of ``df``: the index first (as ``index_name``), then ``columns`` (all when None;
-    unknown names skipped). ``query``: case-insensitive substring of the index or of a shown text or
-    categorical column. ``sort``: a shown column or the index; NaN/missing last either way. Filter
-    and sort work on whole columns as numpy arrays; only the page is converted."""
+def _frame_select(table: str, df, index_name: str, sort, desc, query, columns):
+    """What a table of ``df`` shows: the index's name (``index_name``, or "index" if a column has
+    that name), the shown columns (``columns``, all when None; unknown names skipped), the positions
+    of its column in ``df``, and the row order (None: every row in ``df``'s order). ``query``:
+    case-insensitive substring of the index or of a shown text or categorical column. ``sort``: a
+    shown column or the index; NaN/missing last either way. Works on whole columns as numpy arrays."""
     import numpy as np
     import pandas as pd
 
@@ -942,7 +943,6 @@ def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit
     shown = names if columns is None else [c for c in dict.fromkeys(map(str, columns)) if c in names]
     pos = {n: i for i, n in enumerate(names)}
     col = lambda n: df.iloc[:, pos[n]]  # noqa: E731 - by position: names may not be str
-    n = int(len(df))
 
     rows = None  # row positions after the search, None = all
     q = (query or "").strip().lower()
@@ -978,8 +978,15 @@ def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit
             order = rows[order]
     elif rows is not None:
         order = rows
+    return index_name, shown, [pos[c] for c in shown], order
 
-    total = n if order is None else int(len(order))
+
+def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit, sort, desc, query, columns) -> dict:
+    """One page of ``df`` (see _frame_select); only the page is converted to Python values."""
+    import numpy as np
+
+    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns)
+    total = int(len(df)) if order is None else int(len(order))
     limit = max(0, int(limit))
     offset = max(0, int(offset))
     if limit and offset >= total:  # the data shrank under the page (a filter step): show the last page
@@ -987,7 +994,7 @@ def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit
     ix = np.arange(offset, min(offset + limit, total)) if order is None else order[offset: offset + limit]
 
     page = df.iloc[ix]
-    cols = [page.iloc[:, pos[c]] for c in shown]
+    cols = [page.iloc[:, i] for i in at]
     values = [page.index.astype(str).tolist()] + [_page_values(s) for s in cols]
     return {
         "columns": [{"name": index_name, "kind": index_kind, "dtype": "index"}]
@@ -996,6 +1003,15 @@ def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit
         "total": total,
         "offset": offset,
     }
+
+
+def _frame_csv(table: str, df, index_name: str, sort, desc, query, columns) -> dict:
+    """Every row of the table as CSV text (pandas to_csv: one pass, no per-value conversion in
+    Python): the index first, missing values empty, bools True/False, categories as their labels."""
+    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns)
+    sub = df.iloc[:, at] if order is None else df.iloc[order, at]
+    sub = sub.set_axis(shown, axis=1)
+    return {"text": sub.to_csv(index=True, index_label=index_name, lineterminator="\n"), "rows": int(len(sub))}
 
 
 def _adata():
@@ -1016,6 +1032,18 @@ def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: 
               query: str | None = None, columns: list | None = None):
     """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``."""
     return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns)
+
+
+@method("obs.csv")
+def obs_csv(sort: str | None = None, desc: bool = False, query: str | None = None, columns: list | None = None):
+    """Every row of the Observations table (searched, sorted, ``columns`` shown) as CSV text."""
+    return _frame_csv("obs", _adata().obs, "cell", sort, desc, query, columns)
+
+
+@method("var.csv")
+def var_csv(sort: str | None = None, desc: bool = False, query: str | None = None, columns: list | None = None):
+    """Every row of the Genes table (searched, sorted, ``columns`` shown) as CSV text."""
+    return _frame_csv("var", _adata().var, "gene", sort, desc, query, columns)
 
 
 # ---------------------------------------------------------------- debug

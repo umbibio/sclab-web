@@ -47,15 +47,14 @@ class UI {
   /** Where "Startup details" came from, so its "Choose data" button goes back there. */
   bootReturn = $state<Screen>('picker');
   section = $state<Section>('analyze');
-  /** History & tables: the tab in view. */
+  /** History & tables: the tab in view, kept for the session (a rail click comes back to it). */
   secTab = $state<SecTab>('history');
   /** Log tab: the chip in view. */
   logView = $state<LogView>('output');
 
-  /** Rail click: a section always opens on its first tab (LayoutB). */
+  /** Rail click: History & tables opens on the tab it showed last. */
   goto(section: Section) {
     this.section = section;
-    this.secTab = 'history';
   }
 
   /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts (not built yet). */

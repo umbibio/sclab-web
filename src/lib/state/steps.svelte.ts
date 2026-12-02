@@ -28,6 +28,7 @@ import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
+import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { workflows } from './workflows.svelte';
@@ -476,6 +477,7 @@ class Steps {
     this.runs = this.historyRuns();
     await this.refreshAll();
     await results.reload(); // open and every restore come through here
+    tables.prune();
     if (!this.sel || !this.item(this.sel)) {
       const row = this.row;
       const next = row.find((i) => this.status(i.key) === 'ready') ?? row[0] ?? this.items[0];
@@ -708,6 +710,7 @@ class Steps {
       toasts.push('success', `${label} done · ${fmtSec(secs)}`);
       await this.refreshAll();
       await results.reload();
+      tables.prune();
     } catch (e) {
       if (this.ctx !== ctx) return;
       const info = toErrorInfo(e);

@@ -1,10 +1,12 @@
 <!-- Header block of a result view (ResultView.dc.html): kind icon, name, time, icon actions (Open in History & tables in the
-     inspector, Export menu: this contrast as CSV or all contrasts as Excel (a job, steps.exportExcel), Code, Delete with
-     a confirm) and a one-line parameter summary. -->
+     inspector, Export menu, Code, Delete with a confirm) and a one-line parameter summary. Export: this contrast as CSV
+     as the table shows it (search, cut-off or box, sort, visible columns), with its row count; every row of the contrast
+     too while the table shows fewer; all contrasts as Excel (a job, steps.exportExcel). -->
 <script lang="ts">
   import { tick } from 'svelte';
   import type { ResultInfo } from '../../backend';
   import { xlsxSizeText } from '../../sizing';
+  import { fmtInt } from '../../state/clock.svelte';
   import { kindOf } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -22,6 +24,17 @@
   const noDelete = $derived(ui.viewOnly ? 'View only' : busy ? busyWhy : '');
   const xlsxLabel = $derived(['All contrasts', 'Excel', xlsxSizeText(info.n_rows)].filter(Boolean).join(' · '));
 
+  const nRows = (n: number) => `${fmtInt(n)} ${n === 1 ? 'row' : 'rows'}`;
+  const view = $derived(results.view(info.key));
+  const shownN = $derived(results.shownRows(info));
+  /** rows of the contrast before search, cut-off and box (fetched when the menu opens) */
+  let allN = $state<number | null>(null);
+  const filtered = $derived(
+    !!view && (view.q.trim() !== '' || !!results.brushOf(info.key, view.group, view.identity) || (allN !== null && shownN !== null && shownN < allN)),
+  );
+  const csvLabel = $derived(`This contrast · CSV${shownN === null ? '' : ` · ${nRows(shownN)}`}`);
+  const allLabel = $derived(`This contrast · all rows · CSV${allN === null ? '' : ` · ${nRows(allN)}`}`);
+
   let confirming = $state(false);
   let menuOpen = $state(false);
   let trigger = $state<HTMLButtonElement>();
@@ -32,6 +45,8 @@
   async function openMenu() {
     confirming = false;
     menuOpen = true;
+    allN = null;
+    if (view) results.groupSize(info, view).then((n) => (allN = n), () => {});
     await tick();
     items()[0]?.focus();
   }
@@ -53,9 +68,9 @@
       list[j]?.focus();
     }
   }
-  function csv() {
+  function csv(all: boolean) {
     closeMenu(true);
-    results.exportCsv(info);
+    results.exportCsv(info, all);
   }
   function excel() {
     closeMenu(true);
@@ -127,7 +142,10 @@
       {#if menuOpen}
         <!-- svelte-ignore a11y_interactive_supports_focus -->
         <div class="menu" role="menu" aria-label="Export" bind:this={menu} onkeydown={menuKey}>
-          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={csv}>This contrast · CSV</button>
+          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
+          {#if filtered}
+            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
+          {/if}
           <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
         </div>
       {/if}

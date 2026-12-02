@@ -2,6 +2,8 @@
 // (`obs.table`, `var.table`). Per table: sort, search, page and hidden columns, plus the last page fetched, so the tab
 // shows it at once (and while a step runs) and fetches again only when the request or the dataset changed. The
 // dataset counts as changed whenever `dataset.summary` is replaced: after a step run, a restore or an open.
+// Hidden columns are the user's choice for the session: they outlast dataset refreshes and opens (`reset` keeps them);
+// a column that no longer exists is dropped from the choice (`prune`, after each load).
 import type { FrameTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
@@ -11,9 +13,6 @@ import { toasts } from './toasts.svelte';
 
 export type Frame = 'obs' | 'var';
 
-/** Rows per request when exporting. */
-const EXPORT_PAGE = 5000;
-
 export interface FrameView {
   /** column to sort by (the index included); null = the data's own order */
   sort: string | null;
@@ -21,20 +20,16 @@ export interface FrameView {
   /** search text */
   q: string;
   offset: number;
-  /** columns left out of the table (Columns menu) */
-  hidden: string[];
 }
 
-const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0, hidden: [] });
+const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0 });
 
-const csvCell = (v: string | number | null) => {
-  if (v === null) return '';
-  const s = String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const fmtRows = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`;
 
 class Tables {
   views = $state<Record<Frame, FrameView>>({ obs: fresh(), var: fresh() });
+  /** Columns left out of each table (Columns menu), kept for the session. */
+  hidden = $state<Record<Frame, string[]>>({ obs: [], var: [] });
   /** The last page each table fetched and the request it answered. */
   last = $state.raw<Record<Frame, (FrameTable & { tag: string }) | null>>({ obs: null, var: null });
   /** Export in progress, '' when none. */
@@ -61,9 +56,9 @@ class Tables {
 
   /** The columns to request: null (all) unless some are hidden. */
   shownColumns(f: Frame): string[] | null {
-    const v = this.views[f];
-    if (!v.hidden.length) return null;
-    return this.allColumns(f).filter((c) => !v.hidden.includes(c));
+    const h = this.hidden[f];
+    if (!h.length) return null;
+    return this.allColumns(f).filter((c) => !h.includes(c));
   }
 
   /** What a page request depends on: the dataset and the view. */
@@ -119,16 +114,28 @@ class Tables {
     this.views[f].offset = Math.max(0, offset);
   }
 
-  setHidden(f: Frame, column: string, hidden: boolean) {
+  setHidden(f: Frame, column: string, hide: boolean) {
+    const h = this.hidden[f].filter((c) => c !== column);
+    this.hidden[f] = hide ? [...h, column] : h;
     const v = this.views[f];
-    v.hidden = hidden ? [...v.hidden.filter((c) => c !== column), column] : v.hidden.filter((c) => c !== column);
-    if (hidden && v.sort === column) Object.assign(v, { sort: null, desc: false, offset: 0 });
+    if (hide && v.sort === column) Object.assign(v, { sort: null, desc: false, offset: 0 });
   }
 
   showAll(f: Frame) {
-    this.views[f].hidden = [];
+    this.hidden[f] = [];
   }
 
+  /** Drop hidden columns the open dataset no longer has (after a step run, restore or open). */
+  prune() {
+    if (!dataset.summary) return;
+    for (const f of ['obs', 'var'] as const) {
+      const all = this.allColumns(f);
+      const h = this.hidden[f].filter((c) => all.includes(c));
+      if (h.length !== this.hidden[f].length) this.hidden[f] = h;
+    }
+  }
+
+  /** A new dataset: sort, search and page start over; the column choice stays. */
   reset() {
     this.views = { obs: fresh(), var: fresh() };
     this.last = { obs: null, var: null };
@@ -137,23 +144,33 @@ class Tables {
 
   // ---------------------------------------------------------------- export
 
-  /** Download the table as CSV: every page, the view's columns, search and sort. */
-  async exportCsv(f: Frame) {
+  /** Rows the table shows (search included), null until a page came back. */
+  shownRows(f: Frame): number | null {
+    const l = this.last[f];
+    return l ? l.total : null;
+  }
+
+  /** Rows of the frame, unsearched. */
+  allRows(f: Frame): number {
+    const s = dataset.summary;
+    return s ? (f === 'obs' ? s.n_obs : s.n_vars) : 0;
+  }
+
+  /** Download the table as CSV: its columns and sort, and its search unless `all`. Python writes the text in one
+   *  pass (`obs.csv`, `var.csv`). */
+  async exportCsv(f: Frame, all = false) {
     if (this.exporting) return;
     this.exporting = f;
+    const v = this.views[f];
     try {
-      let columns: string[] = [];
-      const rows: (string | number | null)[][] = [];
-      for (let offset = 0; ; offset += EXPORT_PAGE) {
-        const page = await this.page(f, { offset, limit: EXPORT_PAGE });
-        if (page.offset !== offset) break; // past the end
-        columns = page.columns.map((c) => c.name);
-        rows.push(...page.rows);
-        if (!page.rows.length || offset + page.rows.length >= page.total) break;
-      }
-      const text = [columns.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
-      saveText(`${baseName(dataset.summary?.name)}.${f}.csv`, text, 'text/csv');
-      toasts.push('info', `Exported ${f === 'obs' ? 'observations' : 'genes'} · ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'}`);
+      const r = await runtime.backend.call(f === 'obs' ? 'obs.csv' : 'var.csv', {
+        sort: v.sort,
+        desc: v.desc,
+        query: all ? null : v.q.trim() || null,
+        columns: this.shownColumns(f),
+      });
+      saveText(`${baseName(dataset.summary?.name)}.${f}.csv`, r.text, 'text/csv');
+      toasts.push('info', `Exported ${f === 'obs' ? 'observations' : 'genes'} · ${fmtRows(r.rows)}`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type !== 'Stopped') toasts.push('error', `Export failed · ${err.type}: ${err.message.split('\n')[0]}`);

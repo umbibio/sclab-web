@@ -1,16 +1,24 @@
 // Plot state until the real plot lands (PlotPlaceholder shows it): what the main plot is colored by, and the plot tabs
 // (HANDOFF "Plot tabs"). The first tab is the main plot and can't be closed; its name follows what it shows. Expanding
 // a result figure opens its own tab ("Volcano · 3 vs rest"), and each tab keeps its own state. Clicking a gene colors
-// the main plot by it; Cmd/Ctrl+click opens a new tab ("UMAP · CD3E") in the background.
+// the main plot by it; Cmd/Ctrl+click opens a new tab ("UMAP · CD3E") in the background. An obs column likewise
+// ("UMAP · leiden"), except that a plain click colors the current plot tab (the main one unless a colored tab is open).
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 
 export const MAIN = 'main';
 
-export interface GeneTab {
+/** What a plot is colored by: a gene, or an obs column. */
+export type ColorBy = { gene: string; column?: undefined } | { column: string; gene?: undefined };
+
+/** The color's name: the gene or the column. */
+export const colorName = (c: ColorBy) => c.gene ?? c.column;
+
+/** A scatter tab colored by a gene or an obs column ("UMAP · CD3E", "UMAP · leiden"). */
+export interface ColorTab {
   id: string;
-  kind: 'gene';
-  gene: string;
+  kind: 'color';
+  color: ColorBy;
   /** the embedding the main plot showed when the tab was opened (obsm key, '' = metadata) */
   basis: string;
 }
@@ -25,7 +33,7 @@ export interface VolcanoTab {
   gene: string | null;
 }
 
-export type PlotTab = GeneTab | VolcanoTab;
+export type PlotTab = ColorTab | VolcanoTab;
 
 /** "X_umap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", '' -> "Metadata" */
 export function basisName(basis: string): string {
@@ -35,17 +43,19 @@ export function basisName(basis: string): string {
   return [first.toUpperCase(), ...rest].join(' ');
 }
 
-type NewTab = Omit<GeneTab, 'id'> | Omit<VolcanoTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'>;
 
 const tabKey = (t: NewTab) =>
-  t.kind === 'gene' ? `gene|${t.basis}|${t.gene}` : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
+  t.kind === 'color'
+    ? `color|${t.basis}|${t.color.gene !== undefined ? `g:${t.color.gene}` : `c:${t.color.column}`}`
+    : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
   tabs = $state<PlotTab[]>([]);
   /** MAIN or a tab id */
   current = $state<string>(MAIN);
   /** What the main plot is colored by: a gene, or an obs column (a click in Observations). */
-  colorBy = $state<{ gene: string; column?: undefined } | { column: string; gene?: undefined } | null>(null);
+  colorBy = $state<ColorBy | null>(null);
   private seq = 0;
 
   /** The embedding the main plot shows: UMAP when there is one, else the first, else metadata. */
@@ -60,7 +70,7 @@ class Plots {
   }
 
   label(t: PlotTab): string {
-    if (t.kind === 'gene') return `${basisName(t.basis)} · ${t.gene}`;
+    if (t.kind === 'color') return `${basisName(t.basis)} · ${colorName(t.color)}`;
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -88,15 +98,28 @@ class Plots {
   /** Click on a gene: color the main plot by it and show it; with `newTab` (Cmd/Ctrl+click) a background tab. */
   pickGene(gene: string, newTab = false) {
     if (newTab) {
-      this.open({ kind: 'gene', gene, basis: this.basis }, true);
+      this.open({ kind: 'color', color: { gene }, basis: this.basis }, true);
       return;
     }
     this.colorBy = { gene };
     this.current = MAIN;
   }
 
-  /** Click on an obs column: color the main plot by it and show it. */
-  pickColumn(column: string) {
+  /** Click on an obs column: color the current tab by it when that is a colored tab, else the main plot, and show it;
+   *  with `newTab` (Cmd/Ctrl+click) a background tab ("UMAP · leiden"). */
+  pickColumn(column: string, newTab = false) {
+    if (newTab) {
+      this.open({ kind: 'color', color: { column }, basis: this.basis }, true);
+      return;
+    }
+    const cur = this.active;
+    if (cur?.kind === 'color') {
+      const next = { ...cur, color: { column } };
+      const same = this.tabs.find((t) => t.id !== cur.id && tabKey(t) === tabKey(next));
+      if (same) this.current = same.id; // already open: show that one
+      else cur.color = { column };
+      return;
+    }
     this.colorBy = { column };
     this.current = MAIN;
   }

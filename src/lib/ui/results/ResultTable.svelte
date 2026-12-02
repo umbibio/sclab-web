@@ -1,5 +1,5 @@
-<!-- Table block of a result view (ResultView.dc.html): search, its own scroll with a sticky sortable header, row count
-     and paging. The server searches, sorts and pages (`result.table`, with the adj. p cut-off); with a box drawn on the
+<!-- Table block of a result view (ResultView.dc.html): search and Columns (the user's choice per result, kept for the
+     session), its own scroll with a sticky sortable header, row count and paging. The server searches, sorts and pages (`result.table`, with the adj. p cut-off); with a box drawn on the
      volcano the group's rows are fetched once and filtered, searched, sorted and paged here (the server has no gene list). A row whose column has an entity type ("gene")
      is a button: click colors the main plot by it, Cmd/Ctrl+click opens a plot tab. -->
 <script lang="ts">
@@ -10,6 +10,7 @@
   import { PAGE, results, type ResultViewState } from '../../state/results.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
+  import ColumnsMenu from '../common/ColumnsMenu.svelte';
   import DataGrid, { type GridColumn } from '../common/DataGrid.svelte';
   import Icon from '../Icon.svelte';
 
@@ -31,7 +32,11 @@
   const parts = $derived(groupParts(view.group));
   /** the sort the rows show: the clicked column, else the method's own order */
   const eff = $derived(view.sort !== null ? { column: view.sort, desc: view.desc } : kind.defaultSort(info));
-  const cols = $derived(kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && (full || !c.full)));
+  const cols = $derived(results.visibleColumns(info, size));
+  /** what the Columns menu lists: every column the result has but the entity column (always shown) */
+  const choosable = $derived(
+    kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && !entity(c.name)).map((c) => ({ name: c.name, label: c.label(parts) })),
+  );
   /** entity type by column name (from the result, not the registry) */
   const entity = (name: string) => {
     const k = info.columns.find((x) => x.name === name)?.kind;
@@ -56,27 +61,10 @@
   /** rows in the group before the cut-off, for "12 of 2,000 genes" */
   let groupTotal = $state<number | null>(null);
 
-  const cmp = (a: string | number | null, b: string | number | null) => {
-    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1; // nulls last
-    return typeof a === 'string' || typeof b === 'string' ? String(a).localeCompare(String(b)) : a - b;
-  };
-
-  /** The rows inside the box: all rows of the group, filtered, searched, sorted and paged here. */
+  /** The rows inside the box, paged here. */
   async function boxPage(b: NonNullable<typeof brush>, v: ResultViewState): Promise<ResultTable> {
-    const [vol, all] = await Promise.all([results.volcano(info.key, v.group, v.identity), results.allRows(info, v)]);
-    const inside = new Set<string>();
-    for (let i = 0; i < vol.genes.length; i++) {
-      if (vol.logfc[i] >= b.x0 && vol.logfc[i] <= b.x1 && vol.neglog10_padj[i] >= b.y0 && vol.neglog10_padj[i] <= b.y1) inside.add(vol.genes[i]);
-    }
-    const g = all.columns.indexOf(info.columns.find((c) => entity(c.name) === 'gene')?.name ?? 'gene');
-    const q = v.q.trim().toLowerCase();
-    let rows = all.rows.filter((r) => inside.has(String(r[g])) && (!q || String(r[g]).toLowerCase().includes(q)));
-    const si = v.sort ? all.columns.indexOf(v.sort) : -1;
-    if (si >= 0) {
-      const sign = v.desc ? -1 : 1;
-      rows = [...rows].sort((x, y) => sign * cmp(x[si], y[si]) || 0);
-    }
-    return { columns: all.columns, rows: rows.slice(v.offset, v.offset + PAGE), total: rows.length, offset: v.offset };
+    const { columns, rows } = await results.boxRows(info, v, b);
+    return { columns, rows: rows.slice(v.offset, v.offset + PAGE), total: rows.length, offset: v.offset };
   }
 
   // fetch on any change of the view, the box or the list; while a step runs, Python is busy: wait (the old rows stay)
@@ -184,6 +172,13 @@
       />
       <Icon name="search" size={14} />
     </span>
+    <ColumnsMenu
+      small
+      columns={choosable}
+      hidden={results.hidden[info.key] ?? []}
+      onset={(c, h) => results.setHidden(info.key, c, h)}
+      onshowall={() => results.showAll(info.key)}
+    />
   </div>
   <DataGrid
     bind:scroller
@@ -230,6 +225,9 @@
   }
   .bar {
     flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
     padding: var(--sc-s-2) var(--sc-s-3);
   }
   .bar.full {
@@ -238,6 +236,8 @@
   .search {
     position: relative;
     display: block;
+    flex: 1 1 auto;
+    min-width: 0;
     max-width: 280px;
   }
   .search .field {

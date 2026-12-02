@@ -1,8 +1,8 @@
 <!-- Observations / Genes tab of History & tables (Secondary.dc.html): adata.obs or adata.var as a paged table, the
      index first (cell barcode, gene name). Header click sorts (numbers high to low first); search, Columns and Download
      CSV sit in the tab strip (FrameTools). Genes: a row click colors the plot by the gene (Cmd/Ctrl+click: plot tab).
-     Observations: a click on a value colors the plot by its column. Fetches again when the view or the dataset changes;
-     while a step runs, Python is busy: the last page stays. -->
+     Observations: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
+     again when the view or the dataset changes; while a step runs, Python is busy: the last page stays. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -98,7 +98,7 @@
   const total = $derived(shown?.total ?? 0);
   const all = $derived(frame === 'obs' ? (dataset.summary?.n_obs ?? 0) : (dataset.summary?.n_vars ?? 0));
   const nCols = $derived(tables.allColumns(frame).length);
-  const nShown = $derived(nCols - view.hidden.filter((c) => tables.allColumns(frame).includes(c)).length);
+  const nShown = $derived(nCols - tables.hidden[frame].filter((c) => tables.allColumns(frame).includes(c)).length);
   const count = $derived.by(() => {
     if (!shown) return '';
     const parts: string[] = [];
@@ -135,7 +135,7 @@
     entity={frame === 'var' ? 0 : -1}
     onrow={(v, e) => pickEntity('gene', v, e.ctrlKey || e.metaKey, 'data')}
     selected={plots.colorBy?.gene ?? null}
-    oncell={(c) => pickEntity('obs', c.name, false, 'data')}
+    oncell={(c, e) => pickEntity('obs', c.name, e.ctrlKey || e.metaKey, 'data')}
     {message}
     danger={!!error}
   />

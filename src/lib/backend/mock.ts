@@ -154,7 +154,8 @@ function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: F
   if (limit && off >= rows.length) off = Math.max(0, Math.floor((rows.length - 1) / limit) * limit);
   return {
     columns: [{ name: indexName, kind: indexKind, dtype: 'index' }, ...shown.map((c) => ({ name: c.name, kind: c.kind, dtype: c.dtype }))],
-    rows: rows.slice(off, off + limit).map((i) => [f.index[i], ...shown.map((c) => c.values[i])]),
+    // limit 0: every row (the CSV export)
+    rows: (limit ? rows.slice(off, off + limit) : rows).map((i) => [f.index[i], ...shown.map((c) => c.values[i])]),
     total: rows.length,
     offset: off,
   };
@@ -663,6 +664,17 @@ export class MockBackend implements Backend {
         await sleep(40);
         result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
         break;
+      case 'obs.csv':
+      case 'var.csv': {
+        await sleep(200);
+        const obs = method === 'obs.csv';
+        const f = obs ? (this.obsFrame ??= mockObs()) : (this.varFrame ??= mockVar());
+        const t = frameTable(f, obs ? 'cell' : 'gene', obs ? 'text' : 'gene', { ...p, offset: 0, limit: 0 });
+        const cell = (v: Cell) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+        const lines = [t.columns.map((c) => c.name), ...t.rows].map((r) => r.map(cell).join(','));
+        result = { text: lines.join('\n') + '\n', rows: t.total };
+        break;
+      }
       case 'result.volcano': {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
         const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));

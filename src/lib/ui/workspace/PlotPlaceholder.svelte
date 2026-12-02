@@ -4,7 +4,7 @@
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { MAIN, plots } from '../../state/plots.svelte';
+  import { colorName, MAIN, plots } from '../../state/plots.svelte';
   import { groupLabel } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { pickEntity } from '../results/actions';
@@ -84,8 +84,8 @@
               <strong>{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</strong>
               <span class="cap">cells × genes</span>
               {#if color}
-                <span class="chip" role="group" aria-label="Colored by {color.gene ?? color.column}">
-                  <span class="chiplabel mono">{color.gene ?? color.column}</span>
+                <span class="chip" role="group" aria-label="Colored by {colorName(color)}">
+                  <span class="chiplabel mono">{colorName(color)}</span>
                   <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear color" title="Clear" onclick={() => plots.clearColor()}>
                     <Icon name="x" size={14} />
                   </button>
@@ -109,11 +109,11 @@
             </div>
           {/if}
         </div>
-      {:else if act.kind === 'gene'}
+      {:else if act.kind === 'color'}
         <div class="scroll">
           <div class="shape">
             <strong>{plots.label(act)}</strong>
-            <span class="cap">colored by {act.gene}</span>
+            <span class="cap">colored by {colorName(act.color)}</span>
           </div>
         </div>
       {:else}

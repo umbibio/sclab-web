@@ -6,7 +6,8 @@ import type { ResultInfo, ResultTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
 import { plots } from './plots.svelte';
-import { groupLabel, kindOf } from './resultKinds';
+import { groupLabel, kindOf, type ColumnSpec } from './resultKinds';
+import { SvelteMap } from 'svelte/reactivity';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 
@@ -49,6 +50,12 @@ export const testedGroups = (info: ResultInfo) => info.groups.filter((g) => !inf
 
 const firstLine = (s: string) => s.split('\n')[0];
 
+/** Table order of two cells: numbers, else text; nulls last. */
+const cmpCell = (a: string | number | null, b: string | number | null) => {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return typeof a === 'string' || typeof b === 'string' ? String(a).localeCompare(String(b)) : a - b;
+};
+
 const csvCell = (v: string | number | null) => {
   if (v === null) return '';
   const s = String(v);
@@ -69,8 +76,13 @@ class Results {
   /** The gene under the pointer in the table or the volcano (the other highlights it). */
   hoverGene = $state<string | null>(null);
 
-  /** The last table page each result showed: a view mounted while Python is busy shows it until it can fetch. */
-  lastTable = new Map<string, ResultTable & { tag: string }>();
+  /** Columns left out of each result's table (Columns menu), by uns key: the user's choice for the session, kept
+   *  through reloads and dataset opens; a column the result no longer has is dropped (apply). */
+  hidden = $state<Record<string, string[]>>({});
+
+  /** The last table page each result showed: a view mounted while Python is busy shows it until it can fetch; the
+   *  Export menu reads its row count. */
+  lastTable = new SvelteMap<string, ResultTable & { tag: string }>();
   /** The last volcano points of each group, likewise. */
   lastVolcano = new Map<string, VolcanoData & { tag: string }>();
 
@@ -126,6 +138,13 @@ class Results {
     this.brushes = {};
     this.allCache.clear();
     this.sizeCache.clear();
+    // column choices: of results still here, the columns they still have
+    const hidden: Record<string, string[]> = {};
+    for (const r of list) {
+      const h = (this.hidden[r.key] ?? []).filter((c) => r.columns.some((x) => x.name === c));
+      if (h.length) hidden[r.key] = h;
+    }
+    this.hidden = hidden;
     this.views = views;
     this.list = list;
     this.gen++;
@@ -204,6 +223,33 @@ class Results {
     if (v) v.offset = Math.max(0, offset);
   }
 
+  /** The column whose value a row stands for (entity type other than number/text: "gene"), if any. */
+  entityColumn(info: ResultInfo): string | null {
+    return info.columns.find((c) => c.kind !== 'number' && c.kind !== 'text')?.name ?? null;
+  }
+
+  /** The registry's columns the table shows, in order: the ones the result has, minus those the user hid (never the
+   *  entity column), and in the inspector ("compact") only the narrow set. */
+  visibleColumns(info: ResultInfo, size: 'compact' | 'full'): ColumnSpec[] {
+    const h = this.hidden[info.key] ?? [];
+    const ent = this.entityColumn(info);
+    return kindOf(info).columns.filter(
+      (c) => info.columns.some((x) => x.name === c.name) && (size === 'full' || !c.full) && (c.name === ent || !h.includes(c.name)),
+    );
+  }
+
+  /** Columns menu: hide or show one column of a result's table. */
+  setHidden(key: string, column: string, hide: boolean) {
+    const h = (this.hidden[key] ?? []).filter((c) => c !== column);
+    this.hidden[key] = hide ? [...h, column] : h;
+    const v = this.views[key];
+    if (hide && v?.sort === column) Object.assign(v, { sort: null, desc: false, offset: 0 });
+  }
+
+  showAll(key: string) {
+    this.hidden[key] = [];
+  }
+
   // ---------------------------------------------------------------- data
 
   /** One page of the table (`result.table`): the view's group, sort, search and padj cut-off unless `o` says otherwise. */
@@ -248,6 +294,25 @@ class Results {
     return p;
   }
 
+  /** The rows inside a box drawn on the volcano: every row of the group (no cut-off), searched (entity substring) and
+   *  sorted here, in the method's order without a sort. The server has no gene list to filter by. */
+  async boxRows(info: ResultInfo, v: ResultViewState, b: Brush) {
+    const [vol, all] = await Promise.all([this.volcano(info.key, v.group, v.identity), this.allRows(info, v)]);
+    const inside = new Set<string>();
+    for (let i = 0; i < vol.genes.length; i++) {
+      if (vol.logfc[i] >= b.x0 && vol.logfc[i] <= b.x1 && vol.neglog10_padj[i] >= b.y0 && vol.neglog10_padj[i] <= b.y1) inside.add(vol.genes[i]);
+    }
+    const g = all.columns.indexOf(this.entityColumn(info) ?? 'gene');
+    const q = v.q.trim().toLowerCase();
+    let rows = all.rows.filter((r) => inside.has(String(r[g])) && (!q || String(r[g]).toLowerCase().includes(q)));
+    const si = v.sort ? all.columns.indexOf(v.sort) : -1;
+    if (si >= 0) {
+      const sign = v.desc ? -1 : 1;
+      rows = [...rows].sort((x, y) => sign * cmpCell(x[si], y[si]) || 0);
+    }
+    return { columns: all.columns, rows };
+  }
+
   /** Rows in the group before any cut-off or search ("12 of 2,000 genes"). */
   groupSize(info: ResultInfo, v: ResultViewState): Promise<number> {
     const id = `${info.key}|${v.group}|${v.identity ?? ''}`;
@@ -274,21 +339,38 @@ class Results {
 
   // ---------------------------------------------------------------- header actions
 
-  /** Download the current group as CSV: every page of `result.table`, the view's sort, no search. */
-  async exportCsv(info: ResultInfo) {
+  /** The rows the table shows (search, cut-off or box applied), null until a page came back for the current group. */
+  shownRows(info: ResultInfo): number | null {
+    const v = this.views[info.key];
+    const last = this.lastTable.get(info.key);
+    return v && last && last.tag === `${info.key}|${v.group}|${v.identity ?? ''}` ? last.total : null;
+  }
+
+  /** The current group as CSV, as the table shows it: the visible columns in order, the sort, and the search, the
+   *  adj. p cut-off and the box unless `all` (then every row of the group). Pages through `result.table` (a contrast
+   *  is at most a few thousand rows); with a box, the rows come from the box filter (`boxRows`). */
+  async exportCsv(info: ResultInfo, all = false) {
     const v = this.views[info.key];
     if (!v || this.exporting) return;
     this.exporting = info.key;
     try {
+      const brush = all ? null : this.brushOf(info.key, v.group, v.identity);
       let columns: string[] = [];
-      const rows: (string | number | null)[][] = [];
-      for (let offset = 0; ; offset += EXPORT_PAGE) {
-        const page = await this.table(info, v, { offset, limit: EXPORT_PAGE, query: null, padj: null });
-        columns = page.columns;
-        rows.push(...page.rows);
-        if (!page.rows.length || offset + page.rows.length >= page.total) break;
+      let rows: (string | number | null)[][] = [];
+      if (brush) ({ columns, rows } = await this.boxRows(info, $state.snapshot(v), brush));
+      else {
+        const o = all ? { query: null, padj: null } : {};
+        for (let offset = 0; ; offset += EXPORT_PAGE) {
+          const page = await this.table(info, v, { ...o, offset, limit: EXPORT_PAGE });
+          columns = page.columns;
+          rows.push(...page.rows);
+          if (!page.rows.length || offset + page.rows.length >= page.total) break;
+        }
       }
-      const text = [columns.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
+      const keep = this.visibleColumns(info, 'full').map((c) => c.name).filter((c) => columns.includes(c));
+      const at = keep.map((c) => columns.indexOf(c));
+      rows = rows.map((r) => at.map((i) => r[i]));
+      const text = [keep.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
       const part = [info.key, v.group, v.identity].filter((x) => x !== null && x !== '').join('.');
       saveText(`${baseName(dataset.summary?.name)}.${part}.csv`, text, 'text/csv');
       toasts.push('info', `Exported ${groupLabel(v.group)} · ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'}`);
