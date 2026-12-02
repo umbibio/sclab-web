@@ -23,7 +23,7 @@ export interface ObsmEntry {
 export interface HistoryEntry {
   step: string;
   params: Record<string, unknown>;
-  status?: 'success' | 'failed';
+  status?: 'success' | 'failed' | 'cancelled';
   error?: string | null;
   /** ISO 8601 */
   time?: string | null;
