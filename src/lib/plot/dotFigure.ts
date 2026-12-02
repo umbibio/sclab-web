@@ -125,7 +125,7 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
     px = clamp((wAvail - rowLabW - 6) / nc, 6, 28);
     colRot = colLabMax > px - 2;
     colLabH = colRot ? Math.min(60, colLabMax * 0.866 + 8) : 16;
-    py = clamp((hAvail - colLabH - 6) / nr, 5, 20);
+    py = clamp((hAvail - colLabH - 6) / nr, 3, 20); // fit the inspector space (28 groups in 160 px) so the gene labels stay in view
   } else {
     px = py = DOT_PITCH;
     colRot = colLabMax > DOT_PITCH - 2;

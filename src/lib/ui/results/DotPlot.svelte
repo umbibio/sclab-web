@@ -206,7 +206,7 @@
 </script>
 
 <div class="dot" class:full={!mini}>
-  <div class="wrap" bind:this={wrap} aria-busy={loading}>
+  <div class="wrap" bind:this={wrap} aria-busy={loading} onscroll={leave}>
     <div class="inner">
       <canvas bind:this={canvas} aria-label={aria} class:pick={pointer} style="width:{L?.W ?? 0}px;height:{L?.H ?? 0}px" onpointermove={move} onpointerleave={leave} onclick={click}></canvas>
       {#if tip}
