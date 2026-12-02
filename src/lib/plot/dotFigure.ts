@@ -234,7 +234,12 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
   const step = Math.max(1, Math.ceil(13 / L.py)); // 12 px labels: thin them when rows are shorter (28 groups in the inspector)
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (let r = 0; r < L.rows.length; r += step) {
+  // highlighted labels always show; thinned ones that would collide with them give way
+  const isOn = (t: string) => (L.genesOnX ? p.selGroups.includes(t) : t === p.selGene);
+  const on = L.rows.flatMap((t, r) => (isOn(t) ? [r] : []));
+  for (let r = 0; r < L.rows.length; r++) {
+    const show = on.includes(r) || (r % step === 0 && !on.some((q) => q !== r && Math.abs(q - r) < step));
+    if (!show) continue;
     lab(L.rows[r], !L.genesOnX);
     ctx.fillText(L.rows[r], L.gx - 6, L.gy + (r + 0.5) * L.py);
   }
