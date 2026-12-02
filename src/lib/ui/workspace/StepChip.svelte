@@ -1,6 +1,7 @@
 <!-- Pipeline chip (LayoutB.dc.html step row): status icon, number, short label. One chip per workflow slot (a
      repeated step is labeled by its slot, "Neighbors · PCA"). Current = accent-soft with a 2 px accent edge (border
-     plus inset); unavailable = dashed, with the reason in the tooltip. -->
+     plus inset); unavailable = dashed, with the reason in the tooltip. The label is capped at 180 px with an
+     ellipsis; the tooltip always carries the full label. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
@@ -71,6 +72,12 @@
     color: var(--sc-accent-ink);
   }
   .lbl {
+    min-width: 0;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: normal;
     font-weight: var(--sc-fw-medium);
   }
   .selected .lbl {

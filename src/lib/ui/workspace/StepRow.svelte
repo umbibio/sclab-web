@@ -1,9 +1,11 @@
 <!-- Step row (LayoutB.dc.html, Compact step selector): the workflow picker (hidden in view-only mode), the active
      workflow's slots whose condition holds as chips in its order, All steps (catalog on hover, click or Ctrl/Cmd+K),
      and the last step picked from the catalog that is not in the row.
-     Not built: row collapse, compact chips when the row overflows (not in the brief). -->
+     When the chips overflow, only the chip strip scrolls horizontally (no scrollbar; wheel and trackpad scroll it):
+     a 24 px fade with a chevron marks each edge with hidden chips, and focus, the selected chip and the running chip
+     scroll into view. The picker and All steps stay fixed. -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import { workflows } from '../../state/workflows.svelte';
@@ -18,6 +20,111 @@
   let catalog = $state<ReturnType<typeof StepCatalog>>();
   let openT: ReturnType<typeof setTimeout> | undefined;
   let closeT: ReturnType<typeof setTimeout> | undefined;
+
+  // ---------------------------------------------------------------- chip strip scrolling
+  const FADE = 24;
+  let scroller = $state<HTMLDivElement>();
+  let strip = $state<HTMLOListElement>();
+  let canL = $state(false);
+  let canR = $state(false);
+
+  const running = $derived(steps.busy && steps.job.phase !== 'restoring' ? steps.job.step : '');
+
+  function behavior(): ScrollBehavior {
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  }
+
+  function measure() {
+    const el = scroller;
+    if (!el) return;
+    const max = el.scrollWidth - el.clientWidth;
+    canL = el.scrollLeft > 1;
+    canR = el.scrollLeft < max - 1;
+  }
+
+  /** One chip at a time: bring the next chip hidden behind the fade on that side fully into view. */
+  function step(dir: -1 | 1) {
+    const el = scroller;
+    if (!el || !strip) return;
+    const view = el.getBoundingClientRect();
+    const lis = [...strip.children] as HTMLElement[];
+    let delta = 0;
+    if (dir > 0) {
+      const edge = view.right - FADE;
+      for (const li of lis) {
+        const d = li.getBoundingClientRect().right - edge;
+        if (d > 8) {
+          delta = d;
+          break;
+        }
+      }
+    } else {
+      const edge = view.left + FADE;
+      for (let i = lis.length - 1; i >= 0; i--) {
+        const d = edge - lis[i].getBoundingClientRect().left;
+        if (d > 8) {
+          delta = -d;
+          break;
+        }
+      }
+    }
+    if (!delta) delta = dir * el.clientWidth * 0.5;
+    el.scrollBy({ left: delta, behavior: behavior() });
+  }
+
+  function reveal(key: string) {
+    if (!key || !strip) return;
+    const li = strip.querySelector<HTMLElement>(`li[data-key="${CSS.escape(key)}"]`);
+    li?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: behavior() });
+  }
+
+  function onFocusIn(e: FocusEvent) {
+    const li = (e.target as HTMLElement | null)?.closest?.('li');
+    li?.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: behavior() });
+  }
+
+  // vertical wheel scrolls the strip sideways; needs a non-passive listener to stop the page from scrolling
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 0) return;
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+      if ((d < 0 && el.scrollLeft <= 0) || (d > 0 && el.scrollLeft >= max - 1)) return;
+      e.preventDefault();
+      el.scrollLeft += d;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  });
+
+  $effect(() => {
+    const el = scroller;
+    const inner = strip;
+    if (!el || !inner || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    ro.observe(inner);
+    return () => ro.disconnect();
+  });
+
+  // chips added, removed or relabeled
+  $effect(() => {
+    void steps.row.map((it) => it.key + it.short).join();
+    tick().then(measure);
+  });
+
+  $effect(() => {
+    const key = steps.sel;
+    tick().then(() => reveal(key));
+  });
+
+  $effect(() => {
+    const key = running;
+    if (key) tick().then(() => reveal(key));
+  });
 
   const off = $derived(steps.offId && !steps.inRow(steps.offId) ? steps.item(steps.offId) : undefined);
 
@@ -110,14 +217,28 @@
     <WorkflowPicker />
     <span class="divider" aria-hidden="true"></span>
   {/if}
-  <ol aria-label="Pipeline">
-    {#each steps.row as it, i (it.key)}
-      <li>
-        {#if i > 0}<span class="conn" class:ok={steps.status(it.key) === 'ok'} aria-hidden="true"></span>{/if}
-        <StepChip item={it} num={String(i + 1)} />
-      </li>
-    {/each}
-  </ol>
+  <div class="strip">
+    <div class="scroll" bind:this={scroller} onscroll={measure}>
+      <ol aria-label="Pipeline" bind:this={strip} onfocusin={onFocusIn}>
+        {#each steps.row as it, i (it.key)}
+          <li data-key={it.key}>
+            {#if i > 0}<span class="conn" class:ok={steps.status(it.key) === 'ok'} aria-hidden="true"></span>{/if}
+            <StepChip item={it} num={String(i + 1)} />
+          </li>
+        {/each}
+      </ol>
+    </div>
+    {#if canL}
+      <button type="button" class="edge l" tabindex="-1" aria-label="Scroll steps left" onclick={() => step(-1)}>
+        <Icon name="chevron-left" size={16} />
+      </button>
+    {/if}
+    {#if canR}
+      <button type="button" class="edge r" tabindex="-1" aria-label="Scroll steps right" onclick={() => step(1)}>
+        <Icon name="chevron-right" size={16} />
+      </button>
+    {/if}
+  </div>
   <span class="divider" aria-hidden="true"></span>
   <span data-catalog class="cat">
     <button
@@ -182,10 +303,58 @@
     background: var(--sc-surface);
     border-bottom: 1px solid var(--sc-line-soft);
   }
+  .strip {
+    position: relative;
+    flex: 0 1 auto;
+    align-self: stretch;
+    min-width: 0;
+    display: flex;
+  }
+  .scroll {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: 24px;
+    scrollbar-width: none;
+  }
+  .scroll::-webkit-scrollbar {
+    display: none;
+  }
   ol {
     display: flex;
     align-items: center;
-    min-width: 0;
+    flex: 0 0 auto;
+    /* room for the focus ring of the first and last chip */
+    padding: 0 var(--sc-s-1);
+  }
+  .edge {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 24px;
+    padding: 0;
+    border: 0;
+    display: flex;
+    align-items: center;
+    color: var(--sc-muted);
+    cursor: pointer;
+  }
+  .edge:hover {
+    color: var(--sc-ink);
+  }
+  .edge.l {
+    left: 0;
+    justify-content: flex-start;
+    background: linear-gradient(to right, var(--sc-surface) 50%, transparent);
+  }
+  .edge.r {
+    right: 0;
+    justify-content: flex-end;
+    background: linear-gradient(to left, var(--sc-surface) 50%, transparent);
   }
   li {
     display: flex;
@@ -210,6 +379,7 @@
   }
   .cat {
     position: relative;
+    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
   }
