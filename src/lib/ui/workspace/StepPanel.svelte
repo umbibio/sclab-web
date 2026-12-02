@@ -44,9 +44,9 @@
   <p class="pad muted">No step selected</p>
 {:else}
   <div class="pad">
-    <section class="panel" aria-label="{schema.label} step">
+    <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
-        <h3>{schema.label}</h3>
+        <h3>{steps.label(name)}</h3>
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if schema.install}

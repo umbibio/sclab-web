@@ -27,7 +27,8 @@ export interface RowSource {
   attempts: RunAttempt[];
   /** the "load" row: where the data came from, and what the first read took */
   load: { params: string; secs: number | null; shape: [number, number] | null } | null;
-  label: (step: string) => string;
+  /** a step (and its workflow slot, when not the first) as a label */
+  label: (step: string, slot?: string) => string;
   duration: (i: number) => number | undefined;
   shapeAfter: (i: number) => [number, number] | undefined;
   /** history index the latest restore point sits right before: it holds the state after the last successful row below it */
@@ -113,7 +114,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, step: src.label(a.step), params: fmtParams(a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: fmtParams(a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -126,7 +127,7 @@ export function historyRows(src: RowSource): HistRow[] {
     push(
       {
         id: `e${i}`,
-        step: src.label(e.step),
+        step: src.label(e.step, e.slot),
         params: fmtParams(e.params),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',

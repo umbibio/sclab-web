@@ -141,6 +141,18 @@ export interface WorkflowSlot {
   defaults: Record<string, unknown>;
 }
 
+/** A workflow (sclab.workflows): a TOML template of the step row. */
+export interface WorkflowInfo {
+  /** built-in key ("standard"), null for an imported one */
+  key: string | null;
+  name: string;
+  description: string;
+  /** slots whose condition holds on the open data (picker "N steps") */
+  n_steps: number;
+  /** the workflow as TOML (sclab's to_toml) */
+  toml: string;
+}
+
 export interface StepSchema {
   /** protocol key ("qc") */
   name: string;
@@ -255,11 +267,19 @@ export interface Methods {
   'dataset.inspect': { params: { path: string }; result: DatasetInfo };
   /** Open a staged file, or stage + open a source in one call. */
   'dataset.open': {
-    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null };
+    /** `workflow`: a built-in's key or TOML text, e.g. on a reopen to keep the one chosen; default: the file's own, else Standard */
+    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null };
     result: DatasetSummary;
   };
   'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
+  /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
+   *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
+  /** Built-in workflows, the ones imported this Python session (plus the dataset's own when not built in), the active one. */
+  'workflow.list': { params: Record<string, never>; result: { active: WorkflowInfo | null; builtin: WorkflowInfo[]; custom: WorkflowInfo[] } };
+  /** Switch workflow: a built-in by `key`, or a workflow file's `toml` text (import). Values the user changed stay,
+   *  untouched ones take the new defaults. ValueError (nothing changes) for a file that isn't a valid workflow. */
+  'workflow.set': { params: { key?: string | null; toml?: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; warnings: string[] } };
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };

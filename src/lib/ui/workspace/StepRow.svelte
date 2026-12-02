@@ -1,13 +1,16 @@
-<!-- Step row (LayoutB.dc.html, Compact step selector): pipeline chips with connectors, All steps (catalog on hover,
-     click or Ctrl/Cmd+K), and the last step picked from the catalog that is not in the row.
-     Not built: workflow picker, row collapse (not in the brief). -->
+<!-- Step row (LayoutB.dc.html, Compact step selector): the workflow picker (hidden in view-only mode), the active
+     workflow's slots whose condition holds as chips in its order, All steps (catalog on hover, click or Ctrl/Cmd+K),
+     and the last step picked from the catalog that is not in the row.
+     Not built: row collapse, compact chips when the row overflows (not in the brief). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { workflows } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import StepCatalog from './StepCatalog.svelte';
   import StepChip from './StepChip.svelte';
+  import WorkflowPicker from './WorkflowPicker.svelte';
 
   const HOVER_OPEN_MS = 150;
   const HOVER_CLOSE_MS = 300;
@@ -16,7 +19,7 @@
   let openT: ReturnType<typeof setTimeout> | undefined;
   let closeT: ReturnType<typeof setTimeout> | undefined;
 
-  const off = $derived(steps.offId && !steps.inRow(steps.offId) ? steps.schema(steps.offId) : undefined);
+  const off = $derived(steps.offId && !steps.inRow(steps.offId) ? steps.item(steps.offId) : undefined);
 
   function clearHover() {
     clearTimeout(openT);
@@ -103,11 +106,15 @@
 <svelte:document onkeydown={onKey} onpointerdown={onDown} />
 
 <div class="row" role="navigation" aria-label="Step selector">
+  {#if workflows.active && !ui.viewOnly}
+    <WorkflowPicker />
+    <span class="divider" aria-hidden="true"></span>
+  {/if}
   <ol aria-label="Pipeline">
-    {#each steps.pipeline as s, i (s.name)}
+    {#each steps.row as it, i (it.key)}
       <li>
-        {#if i > 0}<span class="conn" class:ok={steps.status(s.name) === 'ok'} aria-hidden="true"></span>{/if}
-        <StepChip step={s} num={String(i + 1)} />
+        {#if i > 0}<span class="conn" class:ok={steps.status(it.key) === 'ok'} aria-hidden="true"></span>{/if}
+        <StepChip item={it} num={String(i + 1)} />
       </li>
     {/each}
   </ol>
@@ -144,7 +151,7 @@
   </span>
   {#if off}
     <span class="off">
-      <StepChip step={off} removable />
+      <StepChip item={off} removable />
       <button
         type="button"
         class="x"
@@ -152,7 +159,7 @@
         aria-label="Remove {off.label}"
         title="Remove"
         onclick={() => {
-          if (steps.sel === off.name) steps.sel = steps.pipeline[0]?.name ?? '';
+          if (steps.sel === off.key) steps.sel = steps.row[0]?.key ?? '';
           steps.offId = '';
         }}
       >

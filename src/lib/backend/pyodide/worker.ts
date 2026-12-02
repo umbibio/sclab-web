@@ -317,11 +317,11 @@ async function route(id: number, method: string, params: any): Promise<string | 
     // one-shot: stage, then open
     const staged = await stageDataset(id, params.source);
     emit({ type: 'progress', label: 'Reading dataset' }, id);
-    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null });
+    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null });
   }
   if (method === 'dataset.open') {
     emit({ type: 'progress', label: 'Reading dataset' }, id);
-    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null });
+    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null });
   }
   return call(method, params);
 }

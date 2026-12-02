@@ -29,6 +29,8 @@ class State:
     name: str | None = None
     source: str | None = None
     max_barcodes: int | None = None
+    # workflows imported this session: {name: TOML text}
+    custom: dict = {}
 
     @property
     def adata(self):
@@ -38,10 +40,13 @@ class State:
 S = State()
 
 
-def _new_session(adata):
+def _new_session(adata, workflow: str | None = None):
+    """A Session on ``adata``. ``workflow``: a built-in's key or TOML text (a reopen keeps the one
+    the user chose); None: the one stored in the data, else Standard."""
     from sclab.session import Session
 
-    S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes)
+    kw = {} if workflow is None else {"workflow": _parse_workflow(workflow)}
+    S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
 
 
 def method(name: str):
@@ -140,8 +145,10 @@ def summary(adata=None, name=None) -> dict:
     try:
         from sclab import read_step_history
 
+        keys = ("step", "params", "status", "error", "time", "shape_before", "shape_after")
+        # "slot": the workflow slot it ran from, present only when not the step's first slot
         hist = [
-            {k: e.get(k) for k in ("step", "params", "status", "error", "time", "shape_before", "shape_after")}
+            {**{k: e.get(k) for k in keys}, **({"slot": e["slot"]} if e.get("slot") else {})}
             for e in read_step_history(adata)
         ]
     except Exception as e:  # a malformed history must not block opening the dataset
@@ -233,8 +240,10 @@ def dataset_inspect(path: str):
 
 
 @method("dataset.open")
-def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = None):
-    """Read a file the host already staged at ``path`` (the host handles URLs and uploads)."""
+def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None):
+    """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
+    ``workflow``: a built-in's key or TOML text, e.g. on a reopen to restore the one the user
+    chose; None: the one stored in the file, else Standard."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
@@ -244,7 +253,7 @@ def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = 
     # the generated code reads the file by its original name, not the staging path
     S.source, S.max_barcodes = S.name, cap
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
-    _new_session(adata)
+    _new_session(adata, workflow)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()
 
@@ -318,14 +327,136 @@ def _feature_installed(feature: str) -> bool:
 
 @method("steps.list")
 def steps_list():
+    """The steps in the active workflow's order (sclab lists the steps of its slots first, the
+    others after, in sclab's order). A step the workflow names that is not installed is listed
+    as an unavailable placeholder ("Not installed")."""
+    session = _session()
     out = []
-    for st in _session().steps():
+    for st in session.steps():
         if st.get("hidden"):
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
         out.append(st)
-    out.sort(key=lambda st: st["order"])
-    return out
+    if not any("slots" in st for st in out):  # sclab before workflows: category order
+        out.sort(key=lambda st: st["order"])
+        return out
+    out += _missing_steps(session, {st["name"] for st in out})
+    # stable sort: the steps the workflow does not list keep sclab's order
+    return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
+
+
+def _missing_steps(session, listed: set) -> list[dict]:
+    """Placeholders for the workflow's slots whose step is not installed (kept, greyed out)."""
+    wf = session.workflow
+    if wf is None:
+        return []
+    out: dict[str, dict] = {}
+    for i, (sid, slot) in enumerate(zip(wf.ids(), wf.steps)):
+        if slot.step in listed:
+            continue
+        name = str(slot.step)
+        st = out.setdefault(name, {
+            "name": name, "description": name, "label": name, "short_label": name, "category": "processing",
+            "hidden": False, "available": False, "unavailable": "Not installed", "needs": [], "install": None,
+            "pipeline": False, "order": 10**6, "background": False, "run_label": "Run", "params": [],
+            "actions": [], "slots": [],
+        })
+        st["slots"].append({"id": sid, "index": i, "label": slot.label or name, "when": slot.when,
+                            "active": session.processor.condition(slot.when), "defaults": dict(slot.defaults)})
+    return list(out.values())
+
+
+# ---------------------------------------------------------------- workflows
+# sclab.workflows: the active workflow decides which steps the row lists, in what order, and their
+# starting values. Built-ins ship with sclab. Imported ones are kept for this Python session; the
+# host keeps its own list too (a restart loses this one) and passes the active one to dataset.open
+# on a reopen.
+
+
+def _parse_workflow(source: str):
+    """A built-in's key or name, else a workflow file's TOML text. Never a path or URL: the host
+    sends the file's text."""
+    import tomllib
+
+    from sclab.workflows import Workflow, builtin
+
+    if "\n" not in source and "=" not in source:
+        return builtin(source)
+    try:
+        data = tomllib.loads(source)
+    except tomllib.TOMLDecodeError as e:
+        raise ValueError(f"Not a valid TOML file: {e}") from None
+    return Workflow.from_dict(data)
+
+
+def _builtin_key(wf) -> str | None:
+    from sclab.workflows import builtin
+
+    toml = wf.to_toml()
+    return next((k for k, b in builtin().items() if b.to_toml() == toml), None)
+
+
+def _wf_info(wf, key: str | None = None) -> dict:
+    """What the picker shows: name, description and the slots whose condition holds here."""
+    cond = S.session.processor.condition if S.session is not None else (lambda when: when is None)
+    return {
+        "key": key,
+        "name": wf.name,
+        "description": wf.description,
+        "n_steps": sum(1 for s in wf.steps if cond(s.when)),
+        "toml": wf.to_toml(),
+    }
+
+
+def _active_info() -> dict | None:
+    wf = _session().workflow
+    return None if wf is None else _wf_info(wf, _builtin_key(wf))
+
+
+@method("workflow.list")
+def workflow_list():
+    """The built-in workflows, the ones imported this session (and the dataset's own, if it came
+    with one that is not built in), and the active one (None: none)."""
+    from sclab.workflows import builtin
+
+    active = _active_info()
+    custom = dict(S.custom)
+    if active is not None and active["key"] is None:
+        custom.setdefault(active["name"], active["toml"])
+    return {
+        "active": active,
+        "builtin": [_wf_info(wf, key) for key, wf in builtin().items()],
+        "custom": [_wf_info(_parse_workflow(t)) for t in custom.values()],
+    }
+
+
+@method("workflow.set")
+def workflow_set(key: str | None = None, toml: str | None = None):
+    """Make a built-in (``key``) or a workflow file's text (``toml``; then kept in this session's
+    list) the active workflow; neither: none. Values the user changed stay, untouched ones take
+    the new defaults (sclab's rule). ValueError for a file that is not a valid workflow, and then
+    nothing changes. Returns the active workflow, the steps in its order, and the file's warnings
+    (a step not installed, an unknown parameter: ignored)."""
+    session = _session()
+    wf = _parse_workflow(toml) if toml is not None else _parse_workflow(key) if key else None
+    session.set_workflow(wf)
+    warnings = []
+    if wf is not None:
+        schemas = session.steps()
+        labels = {st["name"]: st["label"] for st in schemas}
+        warnings = [_problem_text(wf, p, labels) for p in wf.validate(schemas) if p["level"] == "warning"]
+        if toml is not None:
+            S.custom[wf.name] = toml
+    return {"workflow": _active_info(), "steps": steps_list(), "warnings": warnings}
+
+
+def _problem_text(wf, p: dict, labels: dict) -> str:
+    """A validate() problem as "PCA · unknown param 'n_pcs' of 'pca' · ignored"."""
+    msg = p["message"].replace(": ignored", " · ignored")
+    if p["slot"] is None or msg.startswith("Step "):
+        return msg
+    slot = wf.steps[p["slot"]]
+    return f"{slot.label or labels.get(slot.step, slot.step)} · {msg[:1].lower()}{msg[1:]}"
 
 
 @method("packages.offer")

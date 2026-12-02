@@ -91,23 +91,40 @@ export const MOCK_STEPS: StepSchema[] = [
     params: [P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 })] }),
   STEP({ name: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Int', name: 'n_comps', label: 'N components', default: 30, min: 2, max: 100 })] }),
-  STEP({ name: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [], params: [] }),
+  STEP({ name: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'harmony', options: ['harmony', 'rpca', 'cca'] })] }),
   STEP({ name: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 })] }),
+    params: [
+      P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 }),
+      P({ type: 'Bool', name: 'group_by_batch', label: 'Group by batch', default: false }),
+    ] }),
   STEP({ name: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] }),
   STEP({ name: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
+  STEP({ name: 'Transfer metadata', label: 'Transfer metadata', short_label: 'Transfer', pipeline: true, order: 65, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', default: 'pbmc_a', options: ['pbmc_a', 'pbmc_b'] })] }),
   STEP({ name: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
   STEP({ name: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: ['leiden', 'stage'] })] }),
 ];
 
-function mockPanel(step: StepSchema, values: Record<string, unknown> = {}): PanelState {
+/** A panel. `defaults`: the workflow slot's; a value still at the previous default follows a new one, as in sclab
+ *  (`memory` holds the last default per param of this slot's values). */
+function mockPanel(
+  step: StepSchema,
+  values: Record<string, unknown> = {},
+  defaults: Record<string, unknown> = {},
+  memory: Map<string, unknown> = new Map(),
+): PanelState {
   const params: PanelState['params'] = {};
   for (const p of step.params) {
     let options: [string, unknown][] | undefined;
-    let value = values[p.name] ?? p.default;
+    const def = p.name in defaults ? defaults[p.name] : p.default;
+    const prev = memory.has(p.name) ? memory.get(p.name) : p.default;
+    memory.set(p.name, def);
+    let value = values[p.name] === undefined || JSON.stringify(values[p.name]) === JSON.stringify(prev) ? def : values[p.name];
+    value ??= p.default;
     if (p.name === 'layer') {
       options = [['X', null], ...MOCK_SUMMARY.layers.map((l): [string, unknown] => [l, l])];
       if (typeof value === 'object' && value !== null) value = 'counts';
@@ -123,6 +140,108 @@ function mockPanel(step: StepSchema, values: Record<string, unknown> = {}): Pane
   return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
 }
 
+// ---------- workflows (sclab.workflows, mock): built-ins, a custom one with repeated steps, a small TOML subset ----------
+
+interface MockSlot {
+  step: string;
+  id?: string;
+  label?: string;
+  when?: string;
+  defaults?: Record<string, unknown>;
+}
+interface MockWorkflow {
+  key: string | null;
+  name: string;
+  description: string;
+  steps: MockSlot[];
+}
+
+const PIPE = (...names: string[]): MockSlot[] => names.map((step) => ({ step }));
+const MOCK_BUILTIN: MockWorkflow[] = [
+  { key: 'standard', name: 'Standard', description: 'QC to clustering; with batches, Seurat rPCA integration and metadata transfer',
+    steps: [...PIPE('QC', 'Preprocess', 'PCA'), { step: 'Integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
+      ...PIPE('Neighbors', 'UMAP', 'Cluster'), { step: 'Transfer metadata', when: 'has_batches' }] },
+  { key: 'transfer_metadata', name: 'Transfer metadata', description: 'Map labels from a reference sample onto the other samples',
+    steps: [...PIPE('QC', 'Preprocess', 'PCA'), { step: 'Integration', when: 'has_batches', defaults: { flavor: 'cca' } },
+      { step: 'Neighbors', defaults: { group_by_batch: true } }, { step: 'Transfer metadata', when: 'has_batches' }] },
+];
+/** As if imported earlier: Neighbors and UMAP before and after integration (the second ones need batches: `&batches=1`). */
+const MOCK_LAB: MockWorkflow = {
+  key: null, name: 'Lab integration', description: 'Neighbors and UMAP before and after integration',
+  steps: [...PIPE('QC', 'Preprocess', 'PCA'),
+    { step: 'Neighbors', id: 'neighbors_pca', label: 'Neighbors · PCA' },
+    { step: 'UMAP', id: 'umap_pca', label: 'UMAP · PCA' },
+    { step: 'Integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
+    { step: 'Neighbors', id: 'neighbors_int', label: 'Neighbors · integrated', when: 'has_batches', defaults: { n_neighbors: 30 } },
+    { step: 'UMAP', id: 'umap_int', label: 'UMAP · integrated', when: 'has_batches' },
+    { step: 'Cluster', id: 'cluster_int', label: 'Cluster · integrated', when: 'has_batches', defaults: { resolution: 0.8 } }],
+};
+
+/** Slot ids as sclab gives them: the slot's id, else the step's name, then "<step>_2", ... */
+function slotIds(w: MockWorkflow): string[] {
+  const taken = new Set(w.steps.filter((s) => s.id).map((s) => s.id!));
+  return w.steps.map((s) => {
+    if (s.id) return s.id;
+    let n = 1;
+    let id = s.step;
+    while (taken.has(id)) id = `${s.step}_${++n}`;
+    taken.add(id);
+    return id;
+  });
+}
+
+const tomlValue = (v: unknown): string =>
+  typeof v === 'string' ? JSON.stringify(v) : typeof v === 'object' && v !== null
+    ? `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlValue(x)}`).join(', ')} }` : String(v);
+
+function toToml(w: MockWorkflow): string {
+  const lines = ['sclab_workflow = 1', `name = ${tomlValue(w.name)}`];
+  if (w.description) lines.push(`description = ${tomlValue(w.description)}`);
+  for (const s of w.steps) {
+    lines.push('', '[[steps]]');
+    for (const k of ['step', 'id', 'label', 'when', 'defaults'] as const) if (s[k] !== undefined) lines.push(`${k} = ${tomlValue(s[k])}`);
+  }
+  return lines.join('\n') + '\n';
+}
+
+const valueError = (message: string) => new BackendError({ type: 'ValueError', message });
+
+/** The TOML subset workflow files use: key = "text" | number | true/false | { inline table }, [[steps]], [plot]. */
+function parseToml(text: string): MockWorkflow {
+  const top: Record<string, unknown> = {};
+  const steps: Record<string, unknown>[] = [];
+  let cur: Record<string, unknown> | null = top;
+  const value = (raw: string): unknown => {
+    const v = raw.trim();
+    if (v.startsWith('{')) {
+      const inner = v.replace(/^\{|\}$/g, '').trim();
+      return Object.fromEntries(inner ? inner.split(',').map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }) : []);
+    }
+    if (v === 'true' || v === 'false') return v === 'true';
+    if (v.startsWith('"')) return JSON.parse(v);
+    if (v !== '' && !Number.isNaN(Number(v))) return Number(v);
+    throw valueError(`Not a valid TOML file: can't read ${v}`);
+  };
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\s+#[^"]*$/, '').trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line === '[[steps]]') steps.push((cur = {}));
+    else if (line === '[plot]') cur = null; // plot state: not mocked
+    else {
+      const m = /^([\w-]+)\s*=\s*(.+)$/.exec(line);
+      if (!m) throw valueError(`Not a valid TOML file: ${line}`);
+      if (cur) cur[m[1]] = value(m[2]);
+    }
+  }
+  const unknown = Object.keys(top).filter((k) => !['sclab_workflow', 'name', 'description'].includes(k));
+  if (unknown.length) throw valueError(`Unknown keys in workflow: ${unknown.map((k) => `'${k}'`).join(', ')}`);
+  if (typeof top.name !== 'string' || !top.name.trim()) throw valueError(`Workflow has errors:\nname: A workflow needs a name`);
+  steps.forEach((s, i) => {
+    if (typeof s.step !== 'string') throw valueError(`Slot ${i}: a table with a 'step' key`);
+  });
+  return { key: null, name: top.name, description: String(top.description ?? ''), steps: steps as unknown as MockSlot[] };
+}
+
 export class MockBackend implements Backend {
   readonly kind = 'mock' as const;
   readonly label = 'Mock';
@@ -136,6 +255,70 @@ export class MockBackend implements Backend {
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
   private xlsxFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('xlsxfail');
+  /** `?backend=mock&batches=1`: the data has a batch column (workflow slots with when = "has_batches" join the row) */
+  private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
+  private wf: MockWorkflow = MOCK_BUILTIN[0];
+  /** imported workflows (kept for the session), seeded with one that repeats steps */
+  private custom: MockWorkflow[] = [MOCK_LAB];
+  /** the last defaults per state key (a step's own values, or a further slot's) and param, see mockPanel */
+  private panelMemory = new Map<string, Map<string, unknown>>();
+
+  private holds(when?: string) {
+    return !when || (when === 'has_batches' ? this.batches : when === 'has_counts');
+  }
+
+  private wfInfo(w: MockWorkflow) {
+    return { key: w.key, name: w.name, description: w.description, n_steps: w.steps.filter((s) => this.holds(s.when)).length, toml: toToml(w) };
+  }
+
+  /** The workflow's slots of a step (in order) with their ids. */
+  private slotsOf(step: string) {
+    const ids = slotIds(this.wf);
+    return this.wf.steps.flatMap((s, index) => (s.step === step ? [{ s, id: ids[index], index }] : []));
+  }
+
+  private stepsList(): StepSchema[] {
+    // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
+    const known = MOCK_STEPS.map((st) =>
+      st.name === 'Doublet Detection' && !this.installed.has('scrublet')
+        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 } }
+        : st,
+    );
+    const missing = [...new Set(this.wf.steps.map((s) => s.step))]
+      .filter((n) => !MOCK_STEPS.some((st) => st.name === n))
+      .map((n) => STEP({ name: n, label: n, short_label: n, order: 999, category: 'processing', available: false, unavailable: 'Not installed' }));
+    const out = [...known, ...missing].map((st) => ({
+      ...st,
+      slots: this.slotsOf(st.name).map(({ s, id, index }) => ({
+        id, index, label: s.label ?? st.label, when: s.when ?? null, active: this.holds(s.when), defaults: { ...(s.defaults ?? {}) },
+      })),
+    }));
+    return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));
+  }
+
+  private setWorkflow(p: { key?: string | null; toml?: string }) {
+    let w: MockWorkflow | undefined;
+    if (p.toml != null) {
+      w = parseToml(p.toml);
+      const parsed = w;
+      this.custom = [...this.custom.filter((c) => c.name !== parsed.name), parsed];
+    } else {
+      w = MOCK_BUILTIN.find((b) => b.key === p.key);
+      if (!w) throw new BackendError({ type: 'KeyError', message: `No built-in workflow '${p.key}'` });
+    }
+    const warnings: string[] = [];
+    for (const s of w.steps) {
+      const st = MOCK_STEPS.find((x) => x.name === s.step);
+      if (!st) {
+        warnings.push(`Step '${s.step}' not installed`);
+        continue;
+      }
+      for (const k of Object.keys(s.defaults ?? {}))
+        if (!st.params.some((q) => q.name === k)) warnings.push(`${s.label ?? st.label} · unknown param '${k}' of '${st.name}' · ignored`);
+    }
+    this.wf = w;
+    return warnings;
+  }
   /** features installed with packages.install (lost on Stop, like the Python process) */
   private installed = new Set<string>();
   /** DE results by uns key (web-side registry, kind "de") */
@@ -199,6 +382,7 @@ export class MockBackend implements Backend {
   async stop(onEvent: (e: BackendEvent) => void) {
     this.cancelled = true;
     this.installed.clear();
+    this.panelMemory.clear();
     return this.boot(onEvent);
   }
 
@@ -253,6 +437,10 @@ export class MockBackend implements Backend {
         const name = p.staged ? p.staged.name : src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
         this.used = 1.6 * GB;
         this.name = name;
+        // the mock files carry no workflow: Standard, unless a reopen keeps the one chosen
+        this.panelMemory.clear();
+        if (p.workflow) this.setWorkflow(/[\n=]/.test(p.workflow) ? { toml: p.workflow } : { key: p.workflow });
+        else this.wf = MOCK_BUILTIN[0];
         result = { ...MOCK_SUMMARY, name };
         break;
       }
@@ -260,13 +448,17 @@ export class MockBackend implements Backend {
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       case 'steps.list':
-        // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
-        result = MOCK_STEPS.map((st) =>
-          st.name === 'Doublet Detection' && !this.installed.has('scrublet')
-            ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 } }
-            : st,
-        );
+        result = this.stepsList();
         break;
+      case 'workflow.list':
+        result = { active: this.wfInfo(this.wf), builtin: MOCK_BUILTIN.map((w) => this.wfInfo(w)), custom: this.custom.map((w) => this.wfInfo(w)) };
+        break;
+      case 'workflow.set': {
+        await sleep(300);
+        const warnings = this.setWorkflow(p);
+        result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), warnings };
+        break;
+      }
       case 'packages.install': {
         if (p.feature !== 'scrublet') throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
@@ -282,12 +474,19 @@ export class MockBackend implements Backend {
       case 'step.panel_state': {
         const step = MOCK_STEPS.find((s) => s.name === p.step);
         if (!step) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
-        result = mockPanel(step, p.params);
+        // the step's first slot keeps the step's own values, a further slot its own (as sclab)
+        const slots = this.slotsOf(step.name);
+        const slot = p.slot ? slots.find((x) => x.id === p.slot) : slots.find((x) => this.holds(x.s.when));
+        if (p.slot && !slot) throw new BackendError({ type: 'ValueError', message: `Slot '${p.slot}' is not a slot of '${step.name}'` });
+        const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
+        if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
+        result = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own));
         break;
       }
       case 'step.run':
         await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
-        const entry = { step: p.step, params: p.params, status: 'success' as const };
+        const first = this.slotsOf(p.step)[0]?.id;
+        const entry = { step: p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         MOCK_SUMMARY.history.push(entry);
         if (p.step === 'Differential expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };

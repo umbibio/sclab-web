@@ -1,33 +1,33 @@
-<!-- Pipeline chip (LayoutB.dc.html step row): status icon, number, short label. Current = accent-soft with a 2 px
-     accent edge (border plus inset); unavailable = dashed, with the reason in the tooltip. -->
+<!-- Pipeline chip (LayoutB.dc.html step row): status icon, number, short label. One chip per workflow slot (a
+     repeated step is labeled by its slot, "Neighbors · PCA"). Current = accent-soft with a 2 px accent edge (border
+     plus inset); unavailable = dashed, with the reason in the tooltip. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
-  import { steps } from '../../state/steps.svelte';
+  import { steps, type StepItem } from '../../state/steps.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
-  import type { StepSchema } from '../../backend';
 
-  let { step, num = '', removable = false }: { step: StepSchema; num?: string; removable?: boolean } = $props();
+  let { item, num = '', removable = false }: { item: StepItem; num?: string; removable?: boolean } = $props();
 
-  const st = $derived(steps.status(step.name));
-  const selected = $derived(steps.sel === step.name);
-  const text = $derived(steps.statusText(step.name, clock.since(steps.job.startedAt)));
-  const tip = $derived(`${step.label}${text ? ` · ${text}` : ''}`);
+  const st = $derived(steps.status(item.key));
+  const selected = $derived(steps.sel === item.key);
+  const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
+  const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}`);
 </script>
 
 <button
   type="button"
   data-sc="pipe"
   aria-pressed={selected}
-  aria-label="{num ? `${num} ` : ''}{step.label}{text ? `, ${text}` : ''}"
+  aria-label="{num ? `${num} ` : ''}{item.label}{text ? `, ${text}` : ''}"
   title={tip}
   class:selected
   class:unavail={st === 'unavailable'}
   class:removable
-  onclick={() => steps.pick(step.name)}
+  onclick={() => steps.pick(item.key)}
 >
   <StatusIcon {st} size={14} />
   {#if num}<span class="num">{num}</span>{/if}
-  <span class="lbl">{step.short_label || step.label}</span>
+  <span class="lbl">{item.short}</span>
 </button>
 
 <style>

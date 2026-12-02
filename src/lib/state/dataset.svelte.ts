@@ -149,9 +149,9 @@ class Dataset {
     return runtime.backend.call('dataset.stage', { source: plainSource(this.source) });
   }
 
-  /** Open a restaged file with the same barcode cap. */
-  async reopen(staged: StagedFile): Promise<DatasetSummary> {
-    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes });
+  /** Open a restaged file with the same barcode cap, and the workflow chosen (a built-in's key or TOML; null: the file's). */
+  async reopen(staged: StagedFile, workflow: string | null = null): Promise<DatasetSummary> {
+    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow });
     this.summary = summary;
     return summary;
   }
