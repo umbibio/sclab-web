@@ -8,7 +8,7 @@
     picker.urlOk && picker.parts.fmt
       ? [
           { label: 'Detected format', value: FMT_LONG[picker.parts.fmt] },
-          { label: 'Data path', value: 'Compute (all steps)' },
+          { label: 'Data path', value: picker.parts.fmt === 'zarr' ? 'View only · read in place · load to compute' : 'Compute (all steps)' },
           { label: 'Size', value: picker.urlSize },
         ]
       : [],
@@ -41,7 +41,7 @@
       Check URL
     </button>
   </span>
-  <span class="hint">https:// link to .h5ad or 10x .h5</span>
+  <span class="hint">https:// link to .h5ad, 10x .h5 or .zarr</span>
 </label>
 
 <ul class="checks" aria-label="URL checks">

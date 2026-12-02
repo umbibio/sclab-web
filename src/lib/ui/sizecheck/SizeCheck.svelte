@@ -4,7 +4,7 @@
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
-  import { cancelReading, openPending } from '../../state/session';
+  import { cancelReading, openPending, openView } from '../../state/session';
   import { runtime } from '../../state/runtime.svelte';
   import { DEFAULT_MAX_BARCODES, estimate } from '../../sizing';
   import { RESTART_SECONDS, aboutTime } from '../../timings';
@@ -28,7 +28,7 @@
   $effect(() => {
     const e = estimate(info, maxBarcodes);
     const n = ++shapeSeq;
-    if (e.level === 'ok' || e.cells == null || e.nnz == null || info.n_vars == null) {
+    if (info.format === 'zarr' || e.level === 'ok' || e.cells == null || e.nnz == null || info.n_vars == null) {
       hvgOption = null;
       return;
     }
@@ -76,8 +76,10 @@
   // reading phases as the backend reports them; "Reading" until the first progress label arrives
   const readStages = $derived(p.stages.length ? p.stages : [{ label: 'Reading', at: p.startedAt, secs: p.phase === 'reading' ? null : p.readSecs }]);
   const current = $derived(p.phase === 'preparing' ? 'Preparing the workspace' : (readStages[readStages.length - 1]?.label ?? 'Reading'));
+  /** a Zarr: nothing copied, no size check; it opens in view only */
+  const zarr = $derived(info.format === 'zarr');
   const phases = $derived([
-    { st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` },
+    ...(zarr ? [] : [{ st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` }]),
     ...readStages.map((r) => ({
       st: r.secs == null && p.phase === 'reading' ? 'now' : 'done',
       label: r.label,
@@ -115,7 +117,7 @@
       <p class="meta">
         <span>Source <strong class="mono">{sourceWhere(p.source)}</strong></span>
         <span>Format <strong>{info.format_label}</strong></span>
-        <span class="path">Detected path <span class="chip">Compute</span></span>
+        <span class="path">Detected path <span class="chip">{zarr ? 'View only' : 'Compute'}</span></span>
       </p>
     </div>
 
@@ -257,7 +259,7 @@
               {#if canCap}<li>Keep fewer barcodes</li>{/if}
               <li>Choose a smaller dataset</li>
             {:else}
-              <li>Supported: .h5ad, 10x .h5</li>
+              <li>Supported: .h5ad, 10x .h5, .zarr</li>
               <li>Choose another dataset</li>
             {/if}
           </ul>
@@ -267,7 +269,7 @@
         {#if oom && canCap}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (p.phase = 'check')}>Back to size check</button>
         {/if}
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => openPending(maxBarcodes, hvgOn)}>Try again</button>
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (zarr ? openView() : openPending(maxBarcodes, hvgOn))}>Try again</button>
         <button type="button" class="btn" data-sc="btn-primary" data-autofocus onclick={close}>Choose another dataset</button>
       </div>
     {/if}

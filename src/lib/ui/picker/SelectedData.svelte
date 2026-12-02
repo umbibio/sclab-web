@@ -1,33 +1,52 @@
 <!-- Selected data (Picker.dc.html aside): what Continue opens. Continue copies the file into Python and reads its
-     headers (progress here), then the size check dialog opens (SizeCheck.dc.html). -->
+     headers (progress here), then the size check dialog opens (SizeCheck.dc.html). A .zarr (URL or folder) is the
+     view-only path: read in place, it opens in view only (no size check; Load checks the size). -->
 <script lang="ts">
   import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { openView } from '../../state/session';
   import Icon from '../Icon.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import type { StripModel } from '../boot/bootModel';
 
+  const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
   const sel = $derived.by(() => {
     const src = picker.source;
     if (!src) return null;
     if (src.kind === 'url') {
       const fmt = picker.parts.fmt || 'h5ad';
+      const view = fmt === 'zarr';
       return {
         name: picker.parts.name,
+        view,
         rows: [
           { label: 'Source', value: picker.parts.host, mono: true },
           { label: 'Format', value: FMT_LONG[fmt], mono: false },
-          { label: 'Size', value: picker.urlSize, mono: true },
-          { label: 'Cells × genes', value: 'Known after reading', mono: false },
+          { label: 'Size', value: picker.urlSize, mono: !view },
+          { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
-        note: 'Downloaded into browser memory · then size check',
+        note: view ? VIEW_NOTE : 'Downloaded into browser memory · then size check',
+      };
+    }
+    if (src.kind === 'dir') {
+      return {
+        name: src.name,
+        view: true,
+        rows: [
+          { label: 'Source', value: 'This computer', mono: false },
+          { label: 'Format', value: FMT_LONG.zarr, mono: false },
+          { label: 'Size', value: fmtSize(picker.dir?.bytes ?? 0), mono: true },
+          { label: 'Cells × genes', value: 'From Zarr metadata on open', mono: false },
+        ],
+        note: VIEW_NOTE,
       };
     }
     const fmt = formatOf(src.file.name) || 'h5ad';
     return {
       name: src.file.name,
+      view: false,
       rows: [
         { label: 'Source', value: 'This computer', mono: false },
         { label: 'Format', value: FMT_LONG[fmt], mono: false },
@@ -72,9 +91,15 @@
   function go() {
     const src = picker.source;
     if (!src || dataset.opening || dataset.pending) return;
-    dataset.prepare(src).catch(() => {
-      /* shown below */
-    });
+    dataset
+      .prepare(src)
+      .then(() => {
+        // a Zarr skips the size check: it opens in view only
+        if (dataset.pending?.info.format === 'zarr') void openView();
+      })
+      .catch(() => {
+        /* shown below */
+      });
   }
 </script>
 
@@ -86,7 +111,11 @@
     <p class="muted">{noSelText}</p>
   {:else}
     <strong class="name mono">{sel.name}</strong>
-    <span class="mode">Compute path</span>
+    {#if sel.view}
+      <span class="mode view"><Icon name="eye" size={14} />View-only path</span>
+    {:else}
+      <span class="mode">Compute path</span>
+    {/if}
     <dl>
       {#each sel.rows as r (r.label)}
         <div>
@@ -155,6 +184,18 @@
     background: var(--sc-surface-sunk);
     color: var(--sc-ink-2);
     border: 1px solid var(--sc-line);
+  }
+  .mode.view {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    padding-left: 4px;
+    background: var(--sc-view-soft);
+    color: var(--sc-view-ink);
+    border-color: var(--sc-view-line);
+  }
+  .mode.view :global(svg) {
+    color: var(--sc-view);
   }
   dl {
     display: flex;

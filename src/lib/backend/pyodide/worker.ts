@@ -2,7 +2,17 @@
 // Pyodide Web Worker. Boots the self-hosted runtime (public/pyodide/, built by
 // scripts/build-pyodide.mjs), installs the locked package set, imports sclab and serves
 // requests by calling sclab_web.rpc.dispatch. Messages: see WireToWorker / WireFromWorker.
-import type { BackendErrorInfo, BackendEvent, EnvInfo, SnapshotInfo, SnapshotStatus, StagedFile, WireFromWorker, WireToWorker } from '../protocol';
+import type {
+  BackendErrorInfo,
+  BackendEvent,
+  DatasetSource,
+  EnvInfo,
+  SnapshotInfo,
+  SnapshotStatus,
+  StagedFile,
+  WireFromWorker,
+  WireToWorker,
+} from '../protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -43,7 +53,7 @@ function liveBytes(): number | null {
 }
 /** Calls after which the allocated bytes are measured again: mallinfo walks the heap (about 20 ms with 0.5 GB in
  *  use), too slow for every call; the others keep the last measure. */
-const MEASURE = new Set(['dataset.open', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete']);
+const MEASURE = new Set(['dataset.open', 'dataset.view', 'dataset.load', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete']);
 let lastLive: number | null = null;
 const memory = (measure = true) => {
   if (!py) return;
@@ -131,6 +141,14 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
     py.setInterruptBuffer(interrupt);
   }
   await py.runPythonAsync('import sclab, sclab_web');
+  // progress of long reads (dataset.load): an event of the running request. Called through the module: an attribute
+  // proxy dies with it, so the module is destroyed only after the call
+  const rpc = py.pyimport('sclab_web.rpc');
+  try {
+    rpc.set_progress((label: string, done: number, total: number) => emit({ type: 'progress', label, done: Number(done), total: Number(total) }));
+  } finally {
+    rpc.destroy();
+  }
   await call('packages.offer', { optional: manifest!.optional ?? {} });
   const res = JSON.parse(await call('env.info', {}));
   if (!res.ok) throw res.error;
@@ -151,10 +169,31 @@ async function call(method: string, params: unknown): Promise<string> {
   }
 }
 
-type Source = { kind: 'url'; url: string; name?: string } | { kind: 'file'; file: File };
+const isZarr = (path: string) => /\.zarr\/?$/i.test(path.split(/[?#]/)[0]);
+const urlName = (url: string) => decodeURIComponent(new URL(url, self.location.href).pathname.replace(/\/+$/, '').split('/').pop() || 'dataset');
 
-/** dataset.stage (JS only): put the bytes in the Pyodide FS (MEMFS lives in the JS heap, not wasm). */
-async function stageDataset(id: number, src: Source): Promise<StagedFile> {
+/** Where a local .zarr folder is mounted (WORKERFS: files are read from the File objects on demand, nothing copied). */
+const ZARR_ROOT = '/zarr';
+let zarrMounted = false;
+
+function mountDir(src: Extract<DatasetSource, { kind: 'dir' }>): StagedFile {
+  if (zarrMounted) {
+    py.FS.unmount(ZARR_ROOT);
+    zarrMounted = false;
+  }
+  py.FS.mkdirTree(ZARR_ROOT);
+  const name = src.name.replace(/[/\\]/g, '_');
+  const blobs = src.files.map((f) => ({ name: `${name}/${f.path}`, data: f.file }));
+  py.FS.mount(py.FS.filesystems.WORKERFS, { blobs }, ZARR_ROOT);
+  zarrMounted = true;
+  return { path: `${ZARR_ROOT}/${name}`, name: src.name, bytes: src.files.reduce((s, f) => s + f.file.size, 0) };
+}
+
+/** dataset.stage (JS only): put the bytes in the Pyodide FS (MEMFS lives in the JS heap, not wasm). A .zarr is not
+ *  copied: a folder is mounted read-only, a URL is read in place by Python (sclab's FetchStore). */
+async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile> {
+  if (src.kind === 'dir') return mountDir(src);
+  if (src.kind === 'url' && isZarr(src.url)) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0 };
   let name: string;
   let bytes: Uint8Array;
   if (src.kind === 'file') {
@@ -386,6 +425,11 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'dataset.open') {
     emit({ type: 'progress', label: 'Reading dataset' }, id);
     return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null });
+  }
+  if (method === 'dataset.view') {
+    const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
+    emit({ type: 'progress', label: 'Reading metadata' }, id);
+    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null });
   }
   return call(method, params);
 }

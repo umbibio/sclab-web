@@ -3,23 +3,27 @@
      waiting), restoring (restart Python, then the restore point, or reopen and replay). Without cross-origin
      isolation there is no Cancel: the running card shows only Stop, in the warning style. An Excel export of a result
      is a job too: "Exporting Excel · 27 contrasts", elapsed time only (no per-sheet progress), Cancel; nothing saved
-     when cancelled or stopped. -->
+     when cancelled or stopped. Loading a Zarr opened in view only is a job too: "Loading dataset", a determinate bar with
+     "0.9 / 1.8 GB", Cancel (stays view only); Stop restarts Python and reopens it in view only ("Restoring session"). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { EXPORT_LABEL, steps, type RestoreStage } from '../../state/steps.svelte';
+  import { EXPORT_LABEL, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
 
   const job = $derived(steps.job);
   const exp = $derived(job.export);
+  const load = $derived(job.load);
   const label = $derived(
     exp
       ? EXPORT_LABEL
-      : job.action
-        ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action)
-        : steps.label(job.step),
+      : load
+        ? LOAD_LABEL
+        : job.action
+          ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action)
+          : steps.label(job.step),
   );
   const native = $derived(job.phase === 'native');
   /** QC and Preprocess: a Cancel restores the data instead of leaving it unchanged */
@@ -32,19 +36,21 @@
       case 'saving':
         return label;
       case 'running':
+        if (load) return LOAD_TITLE;
         return exp ? `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}` : `${label} running`;
       case 'cancelling':
         return `Cancelling ${label}`;
       case 'native':
         return `${label} cannot be interrupted`;
       default:
+        if (load) return 'Restoring session';
         if (r?.stop) return `Restoring to before ${r.to}`;
         return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
     }
   });
   const canCancel = runtime.backend.canInterrupt;
   const stopLine = $derived(
-    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${exp ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
+    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${load ? 'back to view only' : exp ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
   );
   const dsName = $derived(dataset.source ? sourceName(dataset.source) : 'dataset');
   const STAGES: Record<string, RestoreStage[]> = {
@@ -55,7 +61,8 @@
   };
   const stages = $derived.by(() => {
     if (!r) return [];
-    const order = STAGES[(r.stop ? 'stop-' : '') + r.kind];
+    // a stopped load: restart, then reopen in view only (nothing to replay)
+    const order = load ? STAGES[(r.stop ? 'stop-' : '') + r.kind].filter((k) => k !== 'replay') : STAGES[(r.stop ? 'stop-' : '') + r.kind];
     const at = Math.max(0, order.indexOf(r.stage));
     const names: Record<RestoreStage, string> = {
       boot: 'Restarting Python',
@@ -104,11 +111,13 @@
         <div class="act">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
           <span class="hint"
-            >{exp
-              ? 'Next Python instruction · nothing saved'
-              : restores
-                ? `Next Python instruction · restores to before ${label}`
-                : 'Next Python instruction · data unchanged'}</span
+            >{load
+              ? 'Stays view only'
+              : exp
+                ? 'Next Python instruction · nothing saved'
+                : restores
+                  ? `Next Python instruction · restores to before ${label}`
+                  : 'Next Python instruction · data unchanged'}</span
           >
         </div>
       {:else}

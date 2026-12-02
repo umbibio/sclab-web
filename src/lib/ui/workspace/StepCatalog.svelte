@@ -4,6 +4,7 @@
      highlight, Enter opens the step, Esc closes. Navigation only: any step runs any number of times. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
+  import { dataset } from '../../state/dataset.svelte';
   import { ui } from '../../state/ui.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
@@ -39,7 +40,14 @@
   const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.key)));
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
 
+  /** A Zarr in view only: a step asks to load first (too large: rows disabled). */
+  const lazy = $derived(ui.viewOnly ? dataset.lazy : null);
+
   function pick(name: string) {
+    if (lazy) {
+      if (!lazy.tooLarge) steps.askLoad({ open: name });
+      return;
+    }
     ui.closeCatalog();
     ui.section = 'analyze';
     steps.pick(name);
@@ -95,15 +103,18 @@
           {@const st = steps.status(key)}
           {@const selected = steps.sel === key}
           {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
-          {@const why = r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
+          {@const big = !!lazy?.tooLarge}
+          {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
           <button
             type="button"
             data-sc="row"
             aria-pressed={selected}
-            title="{r.item.label}{text ? ` · ${text}` : ''}"
+            aria-disabled={big || undefined}
+            title={big ? 'Too large to load · view only' : `${r.item.label}${text ? ` · ${text}` : ''}`}
             class:selected
             class:hi={flat[hi] === key}
-            class:unavail={st === 'unavailable'}
+            class:unavail={st === 'unavailable' || big}
+            class:off={big}
             onclick={() => pick(key)}
           >
             <StatusIcon {st} />
@@ -203,6 +214,9 @@
   }
   button.unavail {
     color: var(--sc-faint);
+  }
+  button.off {
+    cursor: not-allowed;
   }
   button.hi {
     background: var(--sc-surface-sunk);

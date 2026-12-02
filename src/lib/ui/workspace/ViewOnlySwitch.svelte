@@ -1,5 +1,8 @@
-<!-- View only switch (TopBar.dc.html): eye icon, label, 26 × 16 track. Disabled with the reason as its tooltip. -->
+<!-- View only switch (TopBar.dc.html): eye icon, label, 26 × 16 track. Disabled with the reason as its tooltip. A Zarr in
+     view only (opened lazily, not loaded): turning it off asks to load the dataset into memory first (LoadDialog). -->
 <script lang="ts">
+  import { dataset } from '../../state/dataset.svelte';
+  import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
@@ -9,7 +12,9 @@
   const dis = $derived(!!reason);
 
   function toggle() {
-    if (!dis) ui.setViewOnly(!on);
+    if (dis) return;
+    if (on && dataset.lazy) steps.askLoad();
+    else ui.setViewOnly(!on);
   }
 </script>
 

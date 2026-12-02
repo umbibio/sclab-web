@@ -2,12 +2,15 @@
      bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
      While the data is restored, a scrim with the job card covers the workspace. -->
 <script lang="ts">
+  import { dataset } from '../../state/dataset.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import { views } from '../../state/views.svelte';
   import DataPage from '../history/DataPage.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
+  import LoadDialog from './LoadDialog.svelte';
+  import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
   import Rail from './Rail.svelte';
   import StepRow from './StepRow.svelte';
@@ -19,8 +22,9 @@
   $effect(() => views.autosave());
 
   const restoring = $derived(steps.job.phase === 'restoring');
-  /** An Excel export started from History & tables: its job card floats above the toasts (Analyze has it in the inspector). */
-  const exportCard = $derived(!!steps.job.export && !restoring);
+  /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
+   *  the inspector). */
+  const exportCard = $derived((!!steps.job.export || !!steps.job.load) && !restoring);
 </script>
 
 {#snippet jobCard()}<JobCard />{/snippet}
@@ -35,6 +39,7 @@
         <div class="work">
           <div class="plotarea">
             <PlotArea />
+            {#if ui.viewOnly && dataset.lazy}<ViewCatalog />{/if}
             <Toasts inset={ui.inspCollapsed && ui.peek ? ui.inspW : 0} />
           </div>
           <Inspector />
@@ -60,6 +65,7 @@
       <div class="scrim-card"><JobCard /></div>
     </div>
   {/if}
+  {#if steps.loadAsk && dataset.lazy}<LoadDialog />{/if}
 </div>
 
 <style>

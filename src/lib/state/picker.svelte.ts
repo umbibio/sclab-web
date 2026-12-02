@@ -1,11 +1,12 @@
 // Data picker (Picker.dc.html): the URL and Local file sources, URL checks, and the selected dataset.
-// URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS.
+// URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS (a .zarr:
+// a GET of its consolidated metadata, zarr.json). A local .zarr is a folder: chosen with a folder input or dropped.
 import type { DatasetSource } from '../backend';
 import { fmtSize } from './clock.svelte';
 
 export type SourceTab = 'url' | 'local';
 export type CheckStatus = 'ok' | 'failed' | 'todo' | 'running';
-export type Format = 'h5ad' | 'h5';
+export type Format = 'h5ad' | 'h5' | 'zarr';
 
 export interface Check {
   name: string;
@@ -13,19 +14,54 @@ export interface Check {
   msg: string;
 }
 
-export const FMT_LONG: Record<Format, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5' };
+export const FMT_LONG: Record<Format, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5', zarr: 'Zarr store (v3)' };
 
 /** Format from a file name or URL path. '' = not supported (yet). */
 export function formatOf(path: string): Format | '' {
   if (/\.h5ad$/i.test(path)) return 'h5ad';
   if (/\.h5$/i.test(path)) return 'h5';
+  if (/\.zarr\/?$/i.test(path)) return 'zarr';
   return '';
 }
 
 function suffixMsg(path: string): string {
-  if (/\.zarr\/?$/i.test(path)) return 'Zarr not supported yet · use .h5ad or .h5';
-  if (/\.gz$/i.test(path)) return 'Gzip files not supported · use .h5ad or .h5';
-  return 'Unsupported suffix · use .h5ad or .h5';
+  if (/\.gz$/i.test(path)) return 'Gzip files not supported · use .h5ad, .h5 or .zarr';
+  return 'Unsupported suffix · use .h5ad, .h5 or .zarr';
+}
+
+/** A local .zarr folder: its files by path inside it. */
+export interface PickedDir {
+  name: string;
+  files: { path: string; file: File }[];
+  bytes: number;
+}
+
+/** A folder input's files (webkitRelativePath "pbmc.zarr/X/zarr.json"): the top folder and the paths inside it. */
+export function dirFromInput(list: FileList | null | undefined): PickedDir | null {
+  const all = [...(list ?? [])];
+  if (!all.length) return null;
+  const name = (all[0].webkitRelativePath || all[0].name).split('/')[0];
+  const files = all.map((f) => ({ path: (f.webkitRelativePath || f.name).split('/').slice(1).join('/'), file: f })).filter((f) => f.path);
+  return { name, files, bytes: files.reduce((s, f) => s + f.file.size, 0) };
+}
+
+/** A dropped folder (DataTransferItem.webkitGetAsEntry), read recursively. */
+export async function dirFromEntry(root: FileSystemDirectoryEntry): Promise<PickedDir> {
+  const files: { path: string; file: File }[] = [];
+  const walk = async (dir: FileSystemDirectoryEntry, prefix: string) => {
+    const reader = dir.createReader();
+    for (;;) {
+      // readEntries returns at most 100 at a time; an empty batch ends the folder
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const e of batch) {
+        if (e.isDirectory) await walk(e as FileSystemDirectoryEntry, `${prefix}${e.name}/`);
+        else files.push({ path: `${prefix}${e.name}`, file: await new Promise<File>((res, rej) => (e as FileSystemFileEntry).file(res, rej)) });
+      }
+    }
+  };
+  await walk(root, '');
+  return { name: root.name, files, bytes: files.reduce((s, f) => s + f.file.size, 0) };
 }
 
 interface UrlParts {
@@ -89,6 +125,8 @@ class Picker {
   private timer: ReturnType<typeof setTimeout> | undefined;
   probe = $state<Probe | null>(null);
   file = $state.raw<File | null>(null);
+  /** a local .zarr folder (instead of a file) */
+  dir = $state.raw<PickedDir | null>(null);
 
   readonly parts = $derived(parseUrl(this.urlText));
 
@@ -141,7 +179,8 @@ class Picker {
     return this.probe?.url === this.urlText.trim() ? this.probe.size : '';
   }
 
-  /** One request: HEAD (GET of the first byte if HEAD is not allowed). */
+  /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
+   *  metadata, what opening it reads first); its size is not reported (many files). */
   async checkUrl() {
     const url = this.urlText.trim();
     clearTimeout(this.timer);
@@ -150,6 +189,22 @@ class Picker {
     this.checking = true;
     this.probe = null;
     try {
+      if (this.parts.fmt === 'zarr') {
+        const meta = `${url.split(/[?#]/)[0].replace(/\/+$/, '')}/zarr.json`;
+        const res = await fetch(meta, { cache: 'no-store' });
+        const consolidated = res.ok && !!((await res.json().catch(() => null)) as { consolidated_metadata?: unknown } | null)?.consolidated_metadata;
+        this.probe = {
+          url,
+          reach: res.ok
+            ? consolidated
+              ? { name: 'Reachable', st: 'ok', msg: 'Zarr consolidated metadata found' }
+              : { name: 'Reachable', st: 'failed', msg: 'No consolidated metadata · write with sclab.io.write_web_zarr' }
+            : { name: 'Reachable', st: 'failed', msg: `${res.status} ${res.statusText || 'Error'} · zarr.json` },
+          cors: res.ok ? { name: 'CORS', st: 'ok', msg: 'Origin allowed' } : { name: 'CORS', st: 'todo', msg: 'Not checked · no file returned' },
+          size: res.ok ? 'Not reported · many files' : '',
+        };
+        return;
+      }
       let res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
       if (res.status === 405 || res.status === 501) res = await fetch(url, { headers: { Range: 'bytes=0-0' }, cache: 'no-store' });
       const len = Number(res.headers.get('Content-Range')?.split('/')[1] ?? res.headers.get('Content-Length'));
@@ -187,12 +242,20 @@ class Picker {
 
   setFile(f: File | null) {
     this.file = f;
+    this.dir = null;
   }
 
-  /** The dataset that Continue opens, from the current tab. */
+  setDir(d: PickedDir | null) {
+    this.dir = d;
+    this.file = null;
+  }
+
+  /** The dataset that Continue opens, from the current tab. A file named .zarr is not a store (a folder is). */
   get source(): DatasetSource | null {
     if (this.tab === 'url') return this.urlOk ? { kind: 'url', url: this.urlText.trim(), name: this.parts.name } : null;
-    return this.file && formatOf(this.file.name) ? { kind: 'file', file: this.file } : null;
+    if (this.dir) return formatOf(this.dir.name) === 'zarr' && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
+    const fmt = this.file ? formatOf(this.file.name) : '';
+    return this.file && fmt && fmt !== 'zarr' ? { kind: 'file', file: this.file } : null;
   }
 }
 

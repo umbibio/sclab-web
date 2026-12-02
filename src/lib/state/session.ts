@@ -37,6 +37,29 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
   }
 }
 
+/** A Zarr after Continue: open it lazily, enter the workspace in view only (HANDOFF "View only": a Zarr that fits can be
+ *  loaded later, a too large one stays view only). Errors show in the dialog. */
+export async function openView() {
+  try {
+    await dataset.openView(workflows.ref);
+    if (dataset.pending) dataset.pending.phase = 'preparing';
+    steps.reset();
+    code.reset();
+    results.reset();
+    tables.reset();
+    plots.reset();
+    plotData.reset();
+    await steps.load();
+    await views.load();
+    dataset.pending = null;
+    ui.section = 'analyze';
+    ui.setViewOnly(true);
+    ui.screen = 'workspace';
+  } catch (e) {
+    dataset.failPending(e);
+  }
+}
+
 /** Cancel while reading: Python cannot stop mid-read, so restart it. Back to the picker. */
 export function cancelReading() {
   dataset.pending = null;

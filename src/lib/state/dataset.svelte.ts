@@ -1,6 +1,8 @@
 // The open dataset and the way there: stage (copy into Python's FS) -> inspect (headers only) ->
 // size check (SizeCheck.dc.html) -> open. Keeps the source and barcode cap so Stop can reopen it.
 import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
+import { estimate } from '../sizing';
+import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 
 /** Progress shown in the picker's Selected data while staging and inspecting. */
@@ -32,6 +34,7 @@ export interface Pending {
 
 export function sourceName(src: DatasetSource): string {
   if (src.kind === 'file') return src.file.name;
+  if (src.kind === 'dir') return src.name;
   if (src.name) return src.name;
   const path = src.url.split(/[?#]/)[0];
   return path.split('/').filter(Boolean).pop() ?? src.url;
@@ -39,7 +42,7 @@ export function sourceName(src: DatasetSource): string {
 
 /** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
 export function sourceWhere(src: DatasetSource): string {
-  if (src.kind === 'file') return 'This computer';
+  if (src.kind !== 'url') return 'This computer';
   const path = src.url.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
   return path.slice(0, path.lastIndexOf('/') + 1) || path;
 }
@@ -48,7 +51,27 @@ const lastLine = (text: string) => text.trim().split('\n').pop() ?? '';
 
 // Plain copies for backend.call params: UI state may be a Svelte proxy, which postMessage cannot clone.
 const plainSource = (s: DatasetSource): DatasetSource =>
-  s.kind === 'file' ? { kind: 'file', file: s.file } : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
+  s.kind === 'file'
+    ? { kind: 'file', file: s.file }
+    : s.kind === 'dir'
+      ? { kind: 'dir', name: s.name, files: s.files.map((f) => ({ path: f.path, file: f.file })) }
+      : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
+
+/** A Zarr opened in view only (dataset.view): what Load reads, and whether it can (data size decides, not format). */
+export interface Lazy {
+  /** bytes dataset.load reads (its progress total, the size the Load dialog names) */
+  bytes: number;
+  /** above the compute threshold (the size check's "over": can't load into the 4 GB): the switch stays locked */
+  tooLarge: boolean;
+  /** "about 15 s" in the Load dialog */
+  seconds: number;
+}
+
+function lazyOf(info: DatasetInfo, source: DatasetSource, summary: DatasetSummary): Lazy {
+  const bytes = info.load_bytes ?? summary.load_bytes ?? 0;
+  const rate = source.kind === 'url' ? LOAD_URL_BYTES_PER_SECOND : LOAD_LOCAL_BYTES_PER_SECOND;
+  return { bytes, tooLarge: estimate(info).over_load, seconds: bytes / rate };
+}
 const plainStaged = (f: StagedFile): StagedFile => ({ path: f.path, name: f.name, bytes: f.bytes });
 
 class Dataset {
@@ -65,6 +88,10 @@ class Dataset {
   opening = $state<Opening | null>(null);
   pending = $state<Pending | null>(null);
   error = $state<ErrorInfo | null>(null);
+  /** Opened lazily and not loaded (a Zarr): view only until Load. null: a compute dataset. */
+  lazy = $state<Lazy | null>(null);
+  /** What dataset.inspect said about the open dataset's source (a Zarr's size, for a reopen after Stop). */
+  private info: DatasetInfo | null = null;
 
   /** Picker Continue: wait for Python, stage the file, read its headers. Then the size check shows. */
   async prepare(source: DatasetSource): Promise<void> {
@@ -89,7 +116,9 @@ class Dataset {
       const stageSecs = (Date.now() - t0) / 1000;
       if (this.opening) Object.assign(this.opening, { label: 'Checking size', done: undefined, total: undefined, lastLine: '' });
       const info = await runtime.backend.call('dataset.inspect', { path: staged.path });
-      this.pending = { source, staged, info, stageSecs, phase: 'check', startedAt: 0, readSecs: 0, lastLine: '', stages: [], error: null };
+      // a Zarr skips the size check: it opens in view only, Load checks the size (session.openView)
+      const zarr = info.format === 'zarr';
+      this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null };
     } catch (e) {
       this.error = toErrorInfo(e);
       throw e;
@@ -126,6 +155,8 @@ class Dataset {
       if (cur && cur.secs == null) cur.secs = (Date.now() - cur.at) / 1000;
       this.source = p.source;
       this.maxBarcodes = maxBarcodes;
+      this.info = p.info;
+      this.lazy = null;
       this.summary = summary;
       this.openHistLen = summary.history.length;
       this.openSecs = p.readSecs;
@@ -135,6 +166,59 @@ class Dataset {
       this.failPending(e);
       throw e;
     }
+  }
+
+  /** A Zarr after prepare(): open it lazily (dataset.view), view only. The caller prepares the workspace after. */
+  async openView(workflow: string): Promise<DatasetSummary> {
+    const p = this.pending;
+    if (!p) throw new Error('Nothing to open');
+    Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: '', stages: [], error: null });
+    try {
+      const summary = await runtime.backend.call(
+        'dataset.view',
+        { staged: plainStaged(p.staged), workflow },
+        {
+          onEvent: (e) => {
+            if (e.type === 'log' && e.text.trim()) p.lastLine = lastLine(e.text);
+            else if (e.type === 'progress' && p.stages[p.stages.length - 1]?.label !== e.label) {
+              const now = Date.now();
+              const cur = p.stages[p.stages.length - 1];
+              if (cur) cur.secs = (now - cur.at) / 1000;
+              p.stages.push({ label: e.label, at: now, secs: null });
+            }
+          },
+        },
+      );
+      p.readSecs = (Date.now() - p.startedAt) / 1000;
+      const cur = p.stages[p.stages.length - 1];
+      if (cur && cur.secs == null) cur.secs = (Date.now() - cur.at) / 1000;
+      this.source = p.source;
+      this.maxBarcodes = null;
+      this.info = p.info;
+      this.summary = summary;
+      this.lazy = summary.lazy ? lazyOf(p.info, p.source, summary) : null;
+      this.openHistLen = summary.history.length;
+      this.openSecs = p.readSecs;
+      this.openShape = [summary.n_obs, summary.n_vars];
+      return summary;
+    } catch (e) {
+      this.failPending(e);
+      throw e;
+    }
+  }
+
+  /** After Stop of a load: open the restaged Zarr lazily again (view only, as before the load). */
+  async reopenView(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
+    const summary = await runtime.backend.call('dataset.view', { staged: plainStaged(staged), workflow });
+    this.summary = summary;
+    if (this.info && this.source) this.lazy = lazyOf(this.info, this.source, summary);
+    return summary;
+  }
+
+  /** dataset.load finished: a compute session from now on (a later reopen reads it whole). */
+  loaded(summary: DatasetSummary) {
+    this.summary = summary;
+    this.lazy = null;
   }
 
   failPending(e: unknown) {
@@ -160,6 +244,8 @@ class Dataset {
   close() {
     this.summary = null;
     this.source = null;
+    this.lazy = null;
+    this.info = null;
     this.maxBarcodes = null;
     this.openSecs = null;
     this.openShape = null;

@@ -10,7 +10,7 @@
   const loadParams = $derived.by(() => {
     const src = dataset.source;
     if (!src) return dataset.summary?.name ?? '';
-    return src.kind === 'file' ? sourceName(src) : src.url.replace(/^[a-z]+:\/\//i, '');
+    return src.kind !== 'url' ? sourceName(src) : src.url.replace(/^[a-z]+:\/\//i, '');
   });
 
   const rows = $derived(
