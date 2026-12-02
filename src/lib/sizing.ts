@@ -84,13 +84,13 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null): 
 // cell-count cutoff) plus a time hint from SLOW_HINT_SECONDS up.
 // TODO: replace with sclab's estimate(step, params, adata) once it lands.
 
-/** Steps with a model: extra peak bytes over the current wasm size (linear in cells: scLab Dev
- *  expects a dense cells x genes matrix, and a quadratic model would block runs that fit) and
- *  seconds (quadratic: exact neighbors). Doublet detection (scrublet under wasm, defaults): MCA D0 after QC, 37,947 cells,
- *  888 -> 3,478 MB wasm, 422 s (Pyodide under node, sclab dev23, 2026-12-02). scLab Dev suspects
- *  scrublet's dense z-scored (cells + 2x simulated) matrix, not the kNN; options pending. */
+/** Steps with a model: extra peak bytes over the current wasm size (linear in cells, a proxy
+ *  for non-zeros) and seconds (quadratic in cells: exact kNN).
+ *  Doublet detection (scrublet defaults, sclab dev24 sparse PCA): MCA D0 after QC, PCA,
+ *  37,947 cells, 1,003 -> 1,980 MB wasm, 218 s (Pyodide under node, 2090bd2, 2026-12-02).
+ *  dev23 was +2,590 MB, 422 s. */
 const STEP_MODELS: Record<string, { cells: number; extra_bytes: number; seconds: number }> = {
-  doublet_detection: { cells: 37_947, extra_bytes: (3478 - 888) * 2 ** 20, seconds: 422 },
+  doublet_detection: { cells: 37_947, extra_bytes: (1980 - 1003) * 2 ** 20, seconds: 218 },
   neighbors: { cells: NEIGHBORS_REF[0], extra_bytes: 0, seconds: NEIGHBORS_REF[1] * CLIENT_MARGIN },
 };
 
