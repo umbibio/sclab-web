@@ -285,16 +285,24 @@ def _session():
     return S.session
 
 
-def _install_for(reason: str | None) -> dict | None:
-    """The on-demand feature that makes an unavailable step available, from its reason
-    ("Needs a doublet detection package, e.g. scrublet: ..."). TODO: structured field from sclab."""
-    if not reason:
+def _install_for(reason: str | None, needs: list | None = None) -> dict | None:
+    """The on-demand feature that makes an unavailable step available: from the step's ``needs``
+    (pip names, sclab after dev23), else by matching module names in its reason ("Needs a
+    doublet detection package, e.g. scrublet: ..."). Only features this build bundles count,
+    so impossible ones (R) never get an offer."""
+    if not reason and not needs:
         return None
     from sclab._compat import FEATURES
 
     for feature, info in S.installable.items():
-        mods = FEATURES[feature].modules if feature in FEATURES else (feature,)
-        if any(m in reason for m in mods) and not _feature_installed(feature):
+        f = FEATURES.get(feature)
+        mods = f.modules if f else (feature,)
+        pips = f.pip if f else (feature,)
+        if needs is not None:
+            hit = any(p in needs for p in pips)
+        else:
+            hit = any(m in (reason or "") for m in mods)
+        if hit and not _feature_installed(feature):
             return {"feature": feature, "label": feature, "bytes": int(info.get("bytes", 0))}
     return None
 
@@ -314,7 +322,7 @@ def steps_list():
     for st in _session().steps():
         if st.get("hidden"):
             continue
-        st["install"] = None if st.get("available") else _install_for(st.get("unavailable"))
+        st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
         out.append(st)
     out.sort(key=lambda st: st["order"])
     return out
@@ -341,7 +349,10 @@ def packages_installed(feature: str, errors: list | None = None):
     if not _feature_installed(feature):
         raise InstallFailed("; ".join(errors or []) or f"Could not install {feature}")
     if S.session is not None:
-        _new_session(S.adata)  # the history lives in adata.uns, so the new session resumes it
+        if hasattr(S.session, "refresh"):  # sclab after dev23: rebuilds unavailable steps in place
+            S.session.refresh()
+        else:
+            _new_session(S.adata)  # the history lives in adata.uns, so the new session resumes it
     return {"feature": feature, "installed": True}
 
 
@@ -378,17 +389,34 @@ def step_action(step: str, action: str, params: dict | None = None):
 
 @method("session.replay")
 def session_replay(entries: list):
-    """Replay recorded history entries on the open dataset (restore without a restore point:
-    the host reopens the source first). Stops at the first failing step (RuntimeError).
-    Uses the processor's apply_step_history, as the dashboard's Load history does."""
-    from sclab.dataset.processor import _history
+    """Apply recorded history entries to the open dataset, after a reopen or a restore point.
+    ``entries``: the whole history, or only the entries still to apply. Failed and cancelled
+    entries are skipped. Stops at the first failing step (RuntimeError)."""
+    from sclab import read_step_history
 
-    proc = _session().processor
-    proc._loaded_step_history = [_history.normalize_entry(e) for e in entries]  # TODO: public Session API
+    session = _session()
+    # sclab replays a whole history and checks that what already ran matches its start; the host
+    # may send only the entries still to apply (one at a time, for "Replaying 2/3"), so prepend
+    # the history the dataset already has unless the entries already include it.
+    done = read_step_history(session.adata)
+    if not _starts_with(entries, done):
+        entries = list(done) + list(entries)
     t0 = time.perf_counter()
-    proc.apply_step_history()
+    if hasattr(session, "replay"):  # sclab after dev23
+        session.replay(entries)
+    else:
+        from sclab.dataset.processor import _history
+
+        proc = session.processor
+        proc._loaded_step_history = [_history.normalize_entry(e) for e in entries]
+        proc.apply_step_history()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
+
+
+def _starts_with(entries: list, done: list) -> bool:
+    key = lambda e: (e.get("step"), json.dumps(e.get("params"), sort_keys=True, default=str))  # noqa: E731
+    return len(entries) >= len(done) and all(key(a) == key(b) for a, b in zip(entries, done))
 
 
 @method("session.code")

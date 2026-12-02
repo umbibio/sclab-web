@@ -84,8 +84,9 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null): 
 // cell-count cutoff) plus a time hint from SLOW_HINT_SECONDS up.
 // TODO: replace with sclab's estimate(step, params, adata) once it lands.
 
-/** Steps with a model: extra peak bytes over the current wasm size, and seconds, both quadratic
- *  in cells. Doublet detection (scrublet under wasm, defaults): MCA D0 after QC, 37,947 cells,
+/** Steps with a model: extra peak bytes over the current wasm size (linear in cells: scLab Dev
+ *  expects a dense cells x genes matrix, and a quadratic model would block runs that fit) and
+ *  seconds (quadratic: exact neighbors). Doublet detection (scrublet under wasm, defaults): MCA D0 after QC, 37,947 cells,
  *  888 -> 3,478 MB wasm, 422 s (Pyodide under node, sclab dev23, 2026-12-02). scLab Dev suspects
  *  scrublet's dense z-scored (cells + 2x simulated) matrix, not the kNN; options pending. */
 const STEP_MODELS: Record<string, { cells: number; extra_bytes: number; seconds: number }> = {
@@ -106,9 +107,9 @@ export interface StepEstimate {
 export function stepEstimate(step: string, cells: number, usedBytes: number): StepEstimate | null {
   const m = STEP_MODELS[step];
   if (!m) return null;
-  const scale = (cells / m.cells) ** 2;
-  const peak = m.extra_bytes ? usedBytes + m.extra_bytes * scale : null;
+  const ratio = cells / m.cells;
+  const peak = m.extra_bytes ? usedBytes + m.extra_bytes * ratio : null;
   const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
-  const t = m.seconds * scale;
+  const t = m.seconds * ratio ** 2;
   return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
 }
