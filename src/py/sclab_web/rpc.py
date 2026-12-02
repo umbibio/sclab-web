@@ -425,6 +425,143 @@ def session_code():
     return {"code": _session().to_code()}
 
 
+# ---------------------------------------------------------------- results
+# Web-side registry, one kind for now: "de", sclab.tools.de's ``uns[key] = {"params", "table"}``
+# (one long table: contrast, [cell_identity], gene, logFC, score, pval, padj, mean_cnd, mean_ref,
+# pct_cnd, pct_ref, then the method's own columns). When sclab's results registry lands, only
+# _find_results changes.
+
+# entity type per column: "gene" (clickable), "number", "text"
+_DE_KINDS = {"gene": "gene", "contrast": "text", "cell_identity": "text"}
+
+
+def _de_table(key: str):
+    import pandas as pd
+
+    entry = S.adata.uns.get(key) if S.adata is not None else None
+    if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
+        raise KeyError(f"No result {key!r}")
+    t = entry["table"]
+    if not isinstance(t, pd.DataFrame):
+        t = pd.DataFrame(t)
+    return entry, t
+
+
+def _plain(v):
+    """JSON-safe scalar: NaN/inf -> None, numpy -> Python."""
+    import math
+
+    import numpy as np
+
+    if isinstance(v, np.generic):
+        v = v.item()
+    if isinstance(v, float) and not math.isfinite(v):
+        return None
+    return v
+
+
+def _find_results() -> list[dict]:
+    out = []
+    if S.adata is None:
+        return out
+    hist = []
+    try:
+        from sclab import read_step_history
+
+        hist = read_step_history(S.adata)
+    except Exception:  # noqa: BLE001
+        pass
+    for key, entry in S.adata.uns.items():
+        if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
+            continue
+        try:
+            _, t = _de_table(str(key))
+        except Exception:  # noqa: BLE001
+            continue
+        if "contrast" not in t.columns or "gene" not in t.columns:
+            continue
+        p = dict(entry["params"])
+        # the history entry that wrote it: the last DE entry whose key_added (or default) is this key
+        hid = None
+        for i, h in enumerate(hist):
+            hp = h.get("params") or {}
+            if h.get("status", "success") == "success" and (hp.get("key_added") == key or (
+                    "Differential" in str(h.get("step")) and key.startswith("differential_expression"))):
+                hid = i
+        identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
+        out.append({
+            "key": str(key),
+            "kind": "de",
+            "name": " · ".join(str(x) for x in ("DE", p.get("group_key"), p.get("method")) if x),
+            "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
+            "history_id": hid,
+            "groups": [str(c) for c in dict.fromkeys(t["contrast"].astype(str))],
+            "identities": identities,
+            "n_rows": int(len(t)),
+            "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
+                        for c in t.columns if c not in ("contrast", "cell_identity")],
+        })
+    return out
+
+
+@method("results.list")
+def results_list():
+    """Results in the open dataset (web-side registry; kinds: "de")."""
+    return _find_results()
+
+
+def _de_rows(key, group, identity=None):
+    _, t = _de_table(key)
+    rows = t[t["contrast"].astype(str) == str(group)]
+    if identity is not None and "cell_identity" in t.columns:
+        rows = rows[rows["cell_identity"].astype(str) == str(identity)]
+    return rows
+
+
+@method("result.table")
+def result_table(key: str, group: str, identity: str | None = None, offset: int = 0, limit: int = 250,
+                 sort: str | None = None, desc: bool = False, query: str | None = None):
+    """One group (contrast) of a result's table, filtered, sorted and paged.
+    Rows are lists in ``columns`` order (contrast/cell_identity dropped)."""
+    rows = _de_rows(key, group, identity)
+    if query:
+        rows = rows[rows["gene"].astype(str).str.contains(query, case=False, regex=False)]
+    if sort and sort in rows.columns:
+        rows = rows.sort_values(sort, ascending=not desc, na_position="last", kind="stable")
+    cols = [c for c in rows.columns if c not in ("contrast", "cell_identity")]
+    page = rows.iloc[int(offset): int(offset) + int(limit)]
+    return {
+        "columns": [str(c) for c in cols],
+        "rows": [[_plain(v) for v in r] for r in page[cols].itertuples(index=False, name=None)],
+        "total": int(len(rows)),
+        "offset": int(offset),
+    }
+
+
+@method("result.volcano")
+def result_volcano(key: str, group: str, identity: str | None = None):
+    """Volcano points for one group: gene, logFC, -log10(padj) (padj 0 clipped to the smallest
+    positive value; genes with no logFC or padj, e.g. logreg, are left out)."""
+    import numpy as np
+
+    rows = _de_rows(key, group, identity)
+    lfc = rows["logFC"].to_numpy(dtype=float)
+    padj = rows["padj"].to_numpy(dtype=float)
+    ok = np.isfinite(lfc) & np.isfinite(padj)
+    pos = padj[ok & (padj > 0)]
+    floor = pos.min() if pos.size else 1e-300
+    y = -np.log10(np.clip(padj[ok], floor, None))
+    return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(),
+            "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist()}
+
+
+@method("result.delete")
+def result_delete(key: str):
+    _de_table(key)
+    del S.adata.uns[key]
+    return {"deleted": key}
+
+
 # ---------------------------------------------------------------- debug
 
 

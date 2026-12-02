@@ -9,6 +9,7 @@ import {
   type Method,
   type PanelState,
   type ParamsOf,
+  type ResultInfo,
   type ResultOf,
   type StepSchema,
 } from './protocol';
@@ -64,6 +65,10 @@ const STEP = (o: Partial<StepSchema> & Pick<StepSchema, 'name' | 'label' | 'orde
   install: null,
   ...o,
 });
+
+const DE_COLS = ['gene', 'logFC', 'score', 'pval', 'padj', 'mean_cnd', 'mean_ref', 'pct_cnd', 'pct_ref'];
+const MOCK_GENES = ['CD3E', 'CD8A', 'MS4A1', 'LYZ', 'NKG7', 'GNLY', 'CD14', 'FCGR3A', 'PPBP', 'IL7R', 'CCR7', 'S100A8', 'HBB', 'CST3', 'FCER1A'];
+const cmpNull = (a: unknown, b: unknown) => (a == null ? 1 : b == null ? -1 : a < b ? -1 : a > b ? 1 : 0);
 
 const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
@@ -131,6 +136,36 @@ export class MockBackend implements Backend {
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** features installed with packages.install (lost on Stop, like the Python process) */
   private installed = new Set<string>();
+  /** DE results by uns key (web-side registry, kind "de") */
+  private results = new Map<string, { info: ResultInfo; rows: Map<string, (string | number | null)[][]> }>();
+
+  /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
+  private addDE(historyId: number, groupKey: string) {
+    const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
+    const genes = Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
+    const groups = Array.from({ length: 8 }, (_, g) => `${g}_vs_rest`);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const rows = new Map<string, (string | number | null)[][]>();
+    for (const g of groups) {
+      const list = genes.map((gene) => {
+        const score = (rnd() - 0.5) * 30 * rnd() ** 3;
+        const lfc = score / 4 + (rnd() - 0.5) * 0.5;
+        const p = Math.min(1, Math.exp(-Math.abs(score) * 2.5) * (0.5 + rnd()));
+        const pctC = rnd();
+        return [gene, +lfc.toFixed(3), +score.toFixed(3), p, Math.min(1, p * 40), +(rnd() * 3).toFixed(3), +(rnd() * 3).toFixed(3), +pctC.toFixed(3), +(pctC * rnd()).toFixed(3)];
+      });
+      list.sort((a, b) => (b[2] as number) - (a[2] as number)); // by score, like cell-level methods
+      rows.set(g, list);
+    }
+    const info: ResultInfo = {
+      key, kind: 'de', name: `DE · ${groupKey} · wilcoxon`, history_id: historyId,
+      params: { method: 'wilcoxon', group_key: groupKey, condition_group: groups.map((g) => g.split('_vs_')[0]), reference_group: 'rest', layer: 'counts_normt_log1p' },
+      groups, identities: [], n_rows: groups.length * genes.length,
+      columns: DE_COLS.map((n) => ({ name: n, kind: n === 'gene' ? 'gene' : 'number' })),
+    };
+    this.results.set(key, { info, rows });
+  }
 
   subscribe(fn: (e: BackendEvent) => void) {
     this.listeners.add(fn);
@@ -252,7 +287,32 @@ export class MockBackend implements Backend {
         await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const entry = { step: p.step, params: p.params, status: 'success' as const };
         MOCK_SUMMARY.history.push(entry);
+        if (p.step === 'Differential expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+        break;
+      case 'results.list':
+        result = [...this.results.values()].map((r) => r.info);
+        break;
+      case 'result.table': {
+        const r = this.results.get(p.key);
+        if (!r) throw new BackendError({ type: 'KeyError', message: `No result ${p.key}` });
+        let rows = r.rows.get(p.group) ?? [];
+        if (p.query) rows = rows.filter((x) => String(x[0]).toLowerCase().includes(String(p.query).toLowerCase()));
+        const ci = DE_COLS.indexOf(p.sort);
+        if (ci >= 0) rows = [...rows].sort((a, b) => cmpNull(a[ci], b[ci]) * (p.desc ? -1 : 1));
+        const off = p.offset ?? 0;
+        result = { columns: DE_COLS, rows: rows.slice(off, off + (p.limit ?? 250)), total: rows.length, offset: off };
+        break;
+      }
+      case 'result.volcano': {
+        const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
+        const ok = rows.filter((x) => x[1] != null && x[4] != null);
+        result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))) };
+        break;
+      }
+      case 'result.delete':
+        this.results.delete(p.key);
+        result = { deleted: p.key };
         break;
       case 'snapshot.status':
         result = { available: true, quota_bytes: 8 * GB, usage_bytes: this.snaps.size * 0.35 * GB, reason: null };

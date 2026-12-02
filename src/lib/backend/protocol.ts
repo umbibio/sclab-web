@@ -81,6 +81,38 @@ export interface ActionSchema {
 
 export type StepCategory = 'pipeline' | 'processing' | 'analysis' | (string & {});
 
+/** Entity type of a result column: "gene" cells are clickable (color the plot by that gene). */
+export type ColumnKind = 'gene' | 'number' | 'text';
+
+/** A result in the open dataset (web-side registry until sclab's lands; one kind: "de"). */
+export interface ResultInfo {
+  /** uns key */
+  key: string;
+  kind: 'de';
+  /** "DE · leiden · wilcoxon" */
+  name: string;
+  /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
+  params: Record<string, unknown>;
+  /** index of the history entry that wrote it, when known */
+  history_id: number | null;
+  /** contrasts in table order: "3_vs_rest", "B_vs_A" */
+  groups: string[];
+  /** cell identities when the DE ran per identity, else [] */
+  identities: string[];
+  n_rows: number;
+  /** table columns (contrast and cell_identity left out) */
+  columns: { name: string; kind: ColumnKind }[];
+}
+
+export interface ResultTable {
+  columns: string[];
+  /** rows in `columns` order; null for NaN */
+  rows: (string | number | null)[][];
+  /** rows matching the query in this group */
+  total: number;
+  offset: number;
+}
+
 /** A feature the app downloads on demand (manifest.json `optional`). */
 export interface InstallOffer {
   /** feature key for packages.install ("scrublet") */
@@ -218,6 +250,16 @@ export interface Methods {
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
   'packages.install': { params: { feature: string }; result: { feature: string; installed: true } };
+  /** Results in the open dataset. */
+  'results.list': { params: Record<string, never>; result: ResultInfo[] };
+  /** One group of a result, searched (gene substring), sorted and paged. */
+  'result.table': {
+    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null };
+    result: ResultTable;
+  };
+  /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
+  'result.volcano': { params: { key: string; group: string; identity?: string | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[] } };
+  'result.delete': { params: { key: string }; result: { deleted: string } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
