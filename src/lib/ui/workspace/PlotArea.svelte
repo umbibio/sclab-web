@@ -16,12 +16,14 @@
   const tabPadj = $derived(act?.kind === 'volcano' ? (results.view(act.key)?.padj ?? null) : null);
   let brushCount = $state(0);
   let figBody = $state<HTMLDivElement>();
+  let volcano = $state<ReturnType<typeof Volcano>>();
 
-  /** Pin on a result figure: a snapshot of what it draws (PNG only, not restorable, not saved in the file). */
+  /** Pin on a result figure: a snapshot of what it draws (PNG only, not restorable, not saved in the file). The picture
+   *  is the canvas now; the PNG is drawn again at the Views dpi by the figure's own drawing. */
   function pinFigure(name: string) {
     const cv = figBody?.querySelector('canvas');
     if (!cv || !cv.width) return;
-    views.snapshot(name, cv, cv.clientWidth, cv.clientHeight);
+    views.snapshot(name, cv, cv.clientWidth, cv.clientHeight, volcano?.snapshot() ?? null);
   }
 
   const all = $derived([
@@ -106,6 +108,7 @@
           </div>
           <div class="figbody" bind:this={figBody}>
             <Volcano
+              bind:this={volcano}
               resultKey={act.key}
               group={act.group}
               identity={act.identity}

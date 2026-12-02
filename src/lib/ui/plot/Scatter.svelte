@@ -7,7 +7,7 @@
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { slotColors, type Encoded } from '../../plot/encode';
-  import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, type Atlas, type Rect, type View } from '../../plot/render';
+  import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
   import type { Positions } from '../../state/plotData.svelte';
 
@@ -280,6 +280,8 @@
     clearTimeout(settleT);
     settleT = setTimeout(() => {
       interacting = false;
+      // a pan or zoom that came back to the whole data is no zoom (a net-zero gesture is not a change)
+      if (zoom && !drag && sameView(view, fit)) zoom = null;
       schedule(true);
     }, SETTLE_MS);
   }
@@ -361,6 +363,7 @@
     const p = local(e);
     const v = view;
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (Math.abs(dy) < 0.5) return; // a sideways or sub-pixel wheel is no zoom step
     const f = Math.exp(Math.max(-1, Math.min(1, dy * 0.0015)));
     const cx = v.x0 + ((Math.min(Math.max(p.x, rect.l), rect.l + rect.w) - rect.l) / rect.w) * (v.x1 - v.x0);
     const cy = v.y0 + ((rect.t + rect.h - Math.min(Math.max(p.y, rect.t), rect.t + rect.h)) / rect.h) * (v.y1 - v.y0);

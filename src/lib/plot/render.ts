@@ -12,6 +12,17 @@ export interface View {
   y1: number;
 }
 
+/** How far two windows may differ to count as the same: each edge within this fraction of the span (a few px of a plot
+ *  is several times more; float noise and sub-pixel moves far less). */
+export const VIEW_TOL = 1e-3;
+
+/** Whether `a` and `b` show the same window up to VIEW_TOL. */
+export function sameView(a: View, b: View, tol = VIEW_TOL): boolean {
+  const tx = Math.abs(b.x1 - b.x0) * tol;
+  const ty = Math.abs(b.y1 - b.y0) * tol;
+  return Math.abs(a.x0 - b.x0) <= tx && Math.abs(a.x1 - b.x1) <= tx && Math.abs(a.y0 - b.y0) <= ty && Math.abs(a.y1 - b.y1) <= ty;
+}
+
 /** The plot rectangle in CSS px. */
 export interface Rect {
   l: number;

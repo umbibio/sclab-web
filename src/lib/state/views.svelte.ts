@@ -11,7 +11,7 @@ import type { DatasetSummary, HistoryEntry, PlotColor, ViewSpec } from '../backe
 import { readTheme } from '../plot/colormaps';
 import { fileSafe, savePng } from '../plot/exportFigure';
 import { saveBytes } from '../download';
-import type { View } from '../plot/render';
+import { sameView, type View } from '../plot/render';
 import { viewCode } from '../plot/viewCode';
 import { drawThumb, encodeView, viewFigure } from '../plot/viewFigure';
 import { dataset } from './dataset.svelte';
@@ -32,6 +32,9 @@ export interface PinnedView {
   spec: ViewSpec;
 }
 
+/** Draws a figure on `ctx` (CSS px, `scale` device px per CSS px), background included. */
+export type FigureRender = (ctx: CanvasRenderingContext2D, scale: number) => void;
+
 /** A result figure's picture (PNG only). */
 export interface Snapshot {
   kind: 'snapshot';
@@ -43,6 +46,8 @@ export interface Snapshot {
   w: number;
   h: number;
   scale: number;
+  /** the figure's drawing as it was at pin time: the PNG is drawn again at the requested dpi; null = resampled pixels */
+  render: FigureRender | null;
 }
 
 export type ViewItem = PinnedView | Snapshot;
@@ -188,6 +193,23 @@ export function stateKey(c: PlotControls, zoom: View | null): string {
   const z = zoom ? [zoom.x0, zoom.x1, zoom.y0, zoom.y1].map(r6) : null;
   const g = c.gene ? [c.gene.gene, c.gene.layer, c.gene.colorscale] : null;
   return JSON.stringify([c.data_key, c.selected_axes_1, c.selected_axes_2, c.log_axes_1, c.log_axes_2, c.color, g, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, z]);
+}
+
+/** Whether a plot tab still shows the state `base` (a `stateKey`): the same controls, and the same zoom up to float noise
+ *  and sub-pixel moves (VIEW_TOL). */
+export function sameState(c: PlotControls, zoom: View | null, base: string): boolean {
+  let b: unknown[];
+  try {
+    b = JSON.parse(base) as unknown[];
+  } catch {
+    return false;
+  }
+  const cur = JSON.parse(stateKey(c, null)) as unknown[];
+  const n = cur.length - 1;
+  if (b.length !== cur.length || JSON.stringify(b.slice(0, n)) !== JSON.stringify(cur.slice(0, n))) return false;
+  const z = b[n] as number[] | null;
+  if (!z || !zoom) return !z && !zoom;
+  return sameView(zoom, { x0: z[0], x1: z[1], y0: z[2], y1: z[3] });
 }
 
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
@@ -423,8 +445,8 @@ class Views {
     toasts.push('success', `${spec.name} updated`);
   }
 
-  /** Pin a result figure: a snapshot of its canvas (PNG only). */
-  async snapshot(name: string, canvas: HTMLCanvasElement, cssW: number, cssH: number) {
+  /** Pin a result figure: a snapshot of its canvas (PNG only, the thumbnail), with `render` to draw it again at any dpi. */
+  async snapshot(name: string, canvas: HTMLCanvasElement, cssW: number, cssH: number, render: FigureRender | null = null) {
     const cv = document.createElement('canvas');
     cv.width = canvas.width;
     cv.height = canvas.height;
@@ -437,7 +459,7 @@ class Views {
       toasts.push('error', "Can't pin · figure not drawn");
       return;
     }
-    const v: Snapshot = { kind: 'snapshot', id: this.newId(), name, png, url: URL.createObjectURL(png), w: cssW, h: cssH, scale: canvas.width / Math.max(1, cssW) };
+    const v: Snapshot = { kind: 'snapshot', id: this.newId(), name, png, url: URL.createObjectURL(png), w: cssW, h: cssH, scale: canvas.width / Math.max(1, cssW), render };
     this.items = [...this.items, v];
     toasts.push('success', `${name} pinned`, this.openAct());
   }
@@ -493,18 +515,13 @@ class Views {
 
   // ---------------------------------------------------------------- code, PNG, thumbnails
 
-  async copyCode(id: string) {
+  /** The Python of a view (the Code dialog); '' when there is none. */
+  code(id: string): string {
     const v = this.view(id);
-    if (!v) return;
-    try {
-      await navigator.clipboard.writeText(viewCode(v.spec, dataset.summary));
-      toasts.push('info', 'Code copied');
-    } catch {
-      toasts.push('error', "Can't copy · clipboard blocked");
-    }
+    return v ? viewCode(v.spec, dataset.summary) : '';
   }
 
-  /** PNG at the Views dpi: a view drawn as the plot's Save draws it, at the size it was pinned at; a snapshot resampled. */
+  /** PNG at the Views dpi: a view drawn as the plot's Save draws it, at the size it was pinned at; a snapshot drawn again at that dpi. */
   async png(id: string) {
     const v = this.items.find((x) => x.id === id);
     if (!v) return;
@@ -513,7 +530,7 @@ class Views {
     try {
       if (v.kind === 'snapshot') {
         toasts.push('info', `Download started · ${file}.png · ${dpi} dpi`);
-        saveBytes(`${file}.png`, new Uint8Array(await (await this.resample(v, dpi / 100)).arrayBuffer()), 'image/png');
+        saveBytes(`${file}.png`, new Uint8Array(await (await this.snapshotPng(v, dpi / 100)).arrayBuffer()), 'image/png');
         return;
       }
       const c = controlsOf(v.spec);
@@ -527,6 +544,23 @@ class Views {
     } catch (e) {
       toasts.push('error', `Can't save figure · ${firstLine(e)}`);
     }
+  }
+
+  /** A snapshot's PNG at `scale` device px per CSS px: drawn again offscreen; the captured pixels are resampled only for a
+   *  figure that can't be drawn again. */
+  private async snapshotPng(v: Snapshot, scale: number): Promise<Blob> {
+    if (v.render) {
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(v.w * scale));
+      cv.height = Math.max(1, Math.round(v.h * scale));
+      const ctx = cv.getContext('2d');
+      if (ctx) {
+        v.render(ctx, cv.width / v.w);
+        const out = await new Promise<Blob | null>((res) => cv.toBlob(res, 'image/png'));
+        if (out) return out;
+      }
+    }
+    return this.resample(v, scale);
   }
 
   private async resample(v: Snapshot, scale: number): Promise<Blob> {

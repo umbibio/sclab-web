@@ -1,6 +1,6 @@
 <!-- Views tab (LayoutB.dc.html, HANDOFF "Pinned views"): the PNG resolution (50–1200 dpi, default 200), then the pinned
      views and snapshots as cards: thumbnail, editable name, summary ("UMAP · 2D · leiden"), problem badges, Restore,
-     Code, PNG, move left/right, delete. The card of the view shown in the current plot tab has the accent border.
+     Code (a dialog with the Python), PNG, move left/right, delete. The card of the view shown in the current plot tab has the accent border.
      Thumbnails are drawn here from the open data, once Python is free; while a step runs they wait (a sweep). -->
 <script lang="ts">
   import { MAIN, plots } from '../../state/plots.svelte';
@@ -8,8 +8,16 @@
   import { DPI_MAX, DPI_MIN, views, type ViewItem } from '../../state/views.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+  import CodeDialog from './CodeDialog.svelte';
 
   let root = $state<HTMLDivElement>();
+  /** the open Code dialog: the view's name and Python, and the button that opened it (focus returns there) */
+  let codeDlg = $state<{ name: string; code: string; opener: HTMLElement } | null>(null);
+
+  function openCode(id: string, name: string, opener: HTMLElement) {
+    const code = views.code(id);
+    if (code) codeDlg = { name, code, opener };
+  }
 
   // draw missing or outdated thumbnails (they depend on the data, the views and the theme)
   $effect(() => {
@@ -110,7 +118,7 @@
                 >
                   Restore
                 </button>
-                <button type="button" class="icon-btn sm" data-sc="btn-icon" aria-label="Code for {name}" title="Code" onclick={() => views.copyCode(v.id)}>
+                <button type="button" class="icon-btn sm" data-sc="btn-icon" aria-label="Code for {name}" title="Code" onclick={(e) => openCode(v.id, name, e.currentTarget)}>
                   <Icon name="code" size={16} />
                 </button>
               {:else}
@@ -154,6 +162,9 @@
     </ul>
   {/if}
 </div>
+{#if codeDlg}
+  <CodeDialog name={codeDlg.name} code={codeDlg.code} opener={codeDlg.opener} onclose={() => (codeDlg = null)} />
+{/if}
 
 <style>
   .views {

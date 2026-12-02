@@ -16,7 +16,7 @@
   import { steps } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
-  import { stateKey, views } from '../../state/views.svelte';
+  import { sameState, views } from '../../state/views.svelte';
   import type { View } from '../../plot/render';
   import Icon from '../Icon.svelte';
   import Scatter from './Scatter.svelte';
@@ -156,7 +156,7 @@
   });
   /** the view this tab shows, if it still exists */
   const linked = $derived(link ? views.view(link.id) : undefined);
-  const changed = $derived(!!link && stateKey(controls, (memo.view as View | null) ?? null) !== link.base);
+  const changed = $derived(!!link && !sameState(controls, (memo.view as View | null) ?? null, link.base));
   const pinOff = $derived(!shown || (!!linked && !changed));
   const pinTip = $derived(!shown ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
 

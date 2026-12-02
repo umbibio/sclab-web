@@ -8,6 +8,7 @@
   import { steps } from '../../state/steps.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { fmtNum } from '../../state/resultKinds';
+  import { clamp, drawVolcano, LFC_CUT, volcanoTheme, type VolcanoDraw, type VolcanoTheme } from '../../plot/volcanoFigure';
 
   let {
     resultKey,
@@ -35,7 +36,6 @@
     onbrush: (b: Brush | null) => void;
   } = $props();
 
-  const LFC_CUT = 1;
   const pCut = $derived(-Math.log10(padj ?? 0.05));
   const DRAG_MIN = 4;
   const mini = $derived(size === 'mini');
@@ -112,15 +112,6 @@
     return { xmax, ymin, ymax };
   });
 
-  const niceStep = (max: number, n: number) => {
-    const raw = max / n;
-    const pow = 10 ** Math.floor(Math.log10(raw));
-    const f = raw / pow;
-    return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
-  };
-
-  const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-  const minus = (n: number) => String(n).replace('-', '−');
 
   /** Pixel positions of the points at the current size. */
   const pos = $derived.by(() => {
@@ -171,182 +162,45 @@
     return d.logfc[i] >= b.x0 && d.logfc[i] <= b.x1 && d.neglog10_padj[i] >= b.y0 && d.neglog10_padj[i] <= b.y1;
   }
 
+  /** What the figure shows now (the hovered point and the box being drawn are not part of a snapshot). */
+  function figure(theme: VolcanoTheme, live: boolean): VolcanoDraw {
+    return {
+      w,
+      h,
+      mini,
+      M: { ...M },
+      d: shown,
+      range,
+      px: pos.px,
+      py: pos.py,
+      cls,
+      byScore,
+      padj,
+      pCut,
+      brush: brush ? { ...brush } : null,
+      drag: live && drag?.moved ? drag : null,
+      hover: live ? (hover ? hover.i : rowIndex) : -1,
+      selIndex,
+      theme,
+    };
+  }
+
   function draw() {
     const cv = canvas;
-    const d = shown;
     if (!cv || w <= 0 || h <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     const ctx = cv.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    const css = getComputedStyle(cv);
-    const v = (name: string) => css.getPropertyValue(name).trim();
-    const C = { frame: v('--sc-plot-frame'), axis: v('--sc-plot-axis'), na: v('--sc-plot-na'), up: v('--sc-de-up'), down: v('--sc-de-down'), ink: v('--sc-overlay'), halo: v('--sc-overlay-halo') };
-    const font = css.fontFamily;
-    const mono = v('--sc-font-mono');
-    const pw = Math.max(10, w - M.l - M.r);
-    const ph = Math.max(10, h - M.t - M.b);
-    const { xmax, ymin, ymax } = range;
-    const X = (x: number) => M.l + ((clamp(x, -xmax, xmax) + xmax) / (2 * xmax)) * pw;
-    const Y = (y: number) => M.t + ph - ((clamp(y, ymin, ymax) - ymin) / (ymax - ymin)) * ph;
+    if (ctx) drawVolcano(ctx, dpr, figure(volcanoTheme(cv), true));
+  }
 
-    ctx.font = `12px ${font}`;
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = C.frame;
-    ctx.strokeRect(M.l + 0.5, M.t + 0.5, pw - 1, ph - 1);
-    ctx.fillStyle = C.axis;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    const xs = mini ? Math.max(1, niceStep(xmax * 2, 4)) : Math.max(1, niceStep(xmax * 2, 8));
-    for (let t = Math.ceil(-xmax / xs) * xs; t <= xmax; t += xs) {
-      if (t === -xmax) continue; // on the frame's corner, it would touch the y-axis labels
-      ctx.fillText(minus(t), X(t), M.t + ph + 3);
-    }
-    const ys = niceStep(ymax - ymin, mini ? 2 : 5);
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
-    for (let t = Math.ceil(ymin / ys) * ys; t <= ymax; t += ys) ctx.fillText(minus(Math.round(t * 10) / 10), M.l - 4, Y(t));
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'bottom';
-    ctx.fillText('logFC', M.l + pw / 2, h - 1);
-    ctx.save();
-    ctx.translate(12, M.t + ph / 2);
-    ctx.rotate(-Math.PI / 2);
-    ctx.textBaseline = 'middle';
-    ctx.fillText(byScore ? 'Score' : '−log10 adj. p', 0, 0);
-    ctx.restore();
-
-    // thresholds
-    ctx.save();
-    ctx.setLineDash([4, 3]);
-    ctx.strokeStyle = C.frame;
-    ctx.beginPath();
-    for (const x of [-LFC_CUT, LFC_CUT]) {
-      if (x > -xmax && x < xmax) {
-        ctx.moveTo(Math.round(X(x)) + 0.5, M.t);
-        ctx.lineTo(Math.round(X(x)) + 0.5, M.t + ph);
-      }
-    }
-    if (!byScore && padj !== null && pCut < ymax) {
-      ctx.moveTo(M.l, Math.round(Y(pCut)) + 0.5);
-      ctx.lineTo(M.l + pw, Math.round(Y(pCut)) + 0.5);
-    }
-    ctx.stroke();
-    ctx.restore();
-    if (!d) return;
-
-    const { px, py } = pos;
-    const n = d.genes.length;
-    const r0 = mini ? 1.4 : 2.1;
-    const r1 = mini ? 1.8 : 2.8;
-    const pass = (want: number, color: string, r: number, alpha: number) => {
-      ctx.fillStyle = color;
-      ctx.globalAlpha = alpha;
-      ctx.beginPath();
-      for (let j = 0; j < n; j++) {
-        if (cls[j] === want) {
-          ctx.moveTo(px[j] + r, py[j]);
-          ctx.arc(px[j], py[j], r, 0, 6.2832);
-        }
-      }
-      ctx.fill();
-      ctx.globalAlpha = 1;
-    };
-    pass(0, C.na, r0, 0.8);
-    pass(-1, C.down, r1, 0.9);
-    pass(1, C.up, r1, 0.9);
-
-    const ring = (x: number, y: number, r: number, wd: number) => {
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 6.2832);
-      ctx.strokeStyle = C.halo;
-      ctx.lineWidth = wd + 4;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, 6.2832);
-      ctx.strokeStyle = C.ink;
-      ctx.lineWidth = wd;
-      ctx.stroke();
-      ctx.lineWidth = 1;
-    };
-
-    // the box (under the labels, which carry their own halo)
-    const rect = (x0: number, y0: number, x1: number, y1: number) => {
-      const a = Math.min(x0, x1);
-      const b = Math.min(y0, y1);
-      ctx.strokeStyle = C.halo;
-      ctx.lineWidth = 5.5;
-      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
-      ctx.strokeStyle = C.ink;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
-      ctx.lineWidth = 1;
-    };
-    if (brush) rect(X(brush.x0), Y(brush.y0), X(brush.x1), Y(brush.y1));
-    if (drag?.moved) rect(drag.x0, drag.y0, drag.x1, drag.y1);
-
-    // full: the 10 most significant genes, labeled with leader lines (ink on a white halo)
-    if (!mini) {
-      const top: number[] = [];
-      for (let i = 0; i < n; i++) if (cls[i]) top.push(i);
-      top.sort((a, b) => (byScore ? Math.abs(d.neglog10_padj[b]) - Math.abs(d.neglog10_padj[a]) : d.neglog10_padj[b] - d.neglog10_padj[a]));
-      ctx.font = `600 12px ${mono}`;
-      ctx.textBaseline = 'middle';
-      const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
-      const offs: number[][] = [];
-      for (const ox of [14, 28, 44, 62, 82, 104]) for (const oy of [0, -12, 12, -24, 24, -38, 38, -54, 54]) offs.push([ox, oy]);
-      let labeled = 0;
-      for (const j of top.slice(0, 60)) {
-        if (labeled >= 10) break;
-        const tw = ctx.measureText(d.genes[j]).width;
-        let best: { lx: number; ly: number; dir: number; box: (typeof placed)[number] } | null = null;
-        const first = d.logfc[j] >= 0 ? 1 : -1;
-        search: for (const [ox, oy] of offs) {
-          for (const dir of [first, -first]) {
-            const lx = px[j] + dir * ox;
-            const ly = py[j] + oy;
-            const box = { x0: dir > 0 ? lx : lx - tw, x1: dir > 0 ? lx + tw : lx, y0: ly - 8, y1: ly + 8 };
-            if (box.x0 < M.l + 2 || box.x1 > M.l + pw - 2 || box.y0 < M.t + 2 || box.y1 > M.t + ph - 2) continue;
-            if (placed.some((p) => box.x0 < p.x1 + 6 && box.x1 > p.x0 - 6 && box.y0 < p.y1 + 3 && box.y1 > p.y0 - 3)) continue;
-            // keep clear of the other points' labels' neighbours only by box; a leader line joins label and point
-            best = { lx, ly, dir, box };
-            break search;
-          }
-        }
-        if (!best) continue;
-        labeled++;
-        placed.push(best.box);
-        const dir = best.dir;
-        ctx.strokeStyle = C.axis;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(px[j] + dir * (r1 + 1), py[j]);
-        ctx.lineTo(best.lx - dir * 2, best.ly);
-        ctx.stroke();
-        ctx.textAlign = dir > 0 ? 'left' : 'right';
-        ctx.strokeStyle = C.halo;
-        ctx.lineWidth = 3;
-        ctx.lineJoin = 'round';
-        ctx.strokeText(d.genes[j], best.lx, best.ly);
-        ctx.fillStyle = C.ink;
-        ctx.fillText(d.genes[j], best.lx, best.ly);
-        ctx.lineWidth = 1;
-      }
-    }
-
-    // hovered point (here, or the table's row): enlarged with a thin ring; selected gene: ink ring on a white halo
-    const hv = hover ? hover.i : rowIndex;
-    if (hv >= 0) {
-      ctx.fillStyle = cls[hv] > 0 ? C.up : cls[hv] < 0 ? C.down : C.na;
-      ctx.beginPath();
-      ctx.arc(px[hv], py[hv], r1 + 2, 0, 6.2832);
-      ctx.fill();
-      ring(px[hv], py[hv], r1 + 2.5, 1);
-    }
-    if (selIndex >= 0) ring(px[selIndex], py[selIndex], mini ? 5 : 7, 1.5);
+  /** The figure as it is now, to be drawn again at any scale (Pin: the PNG is drawn at the Views dpi, not resampled).
+   *  Holds the data and the theme of this moment. */
+  export function snapshot(): ((ctx: CanvasRenderingContext2D, scale: number) => void) | null {
+    if (!canvas || w <= 0 || h <= 0) return null;
+    const fig = figure(volcanoTheme(canvas), false);
+    return (ctx, scale) => drawVolcano(ctx, scale, fig, true);
   }
 
   $effect(() => {
