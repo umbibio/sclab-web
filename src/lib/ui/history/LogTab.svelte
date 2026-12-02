@@ -71,7 +71,7 @@
       {/each}
     {:else if ui.logView === 'events'}
       {#each events as l (l.id)}
-        <div class="ln {l.level ?? ''}"><span class="t">[{fmtClock(l.at)}]</span> {#if l.src === 'toast'}<span class="t">toast ·</span> {/if}{l.text}</div>
+        <div class="ln {l.level ?? ''}"><span class="t">[{fmtClock(l.at)}]</span> {#if l.src === 'toast'}<span class="t tag">toast ·</span>{/if}{l.text}</div>
       {/each}
     {:else}
       {#each errors as l (l.id)}
@@ -149,6 +149,9 @@
   }
   .t {
     color: var(--sc-top-muted);
+  }
+  .tag {
+    margin-right: 1ch;
   }
   .err,
   .error {

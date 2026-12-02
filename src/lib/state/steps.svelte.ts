@@ -21,6 +21,8 @@ export interface RunRecord {
   error?: ErrorInfo;
   /** the install before the run failed: the error is the whole line, the button reads Retry */
   install?: boolean;
+  /** QC/Preprocess: the data was restored to before this step (label), not just left unchanged */
+  restored?: string;
 }
 
 /** A run that did not change the data (Cancel, Stop, or an error). Shown in History & tables; never replayed or exported. */
@@ -494,7 +496,8 @@ class Steps {
     }
   }
 
-  private restoresAfter(name: string): boolean {
+  /** QC and Preprocess are not transactional: after a Cancel or failure the app restores the data. */
+  restoresAfter(name: string): boolean {
     const s = this.schema(name);
     return !!s && stepKeys(s).some((k) => NOT_TRANSACTIONAL.has(k));
   }
@@ -619,10 +622,10 @@ class Steps {
       dataset.summary = summary;
       this.stale = false;
       await this.load();
-      if (o.record) this.runs[ctx.name] = o.record;
+      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step) : ctx.label;
+      if (o.record) this.runs[ctx.name] = { ...o.record, restored: to };
       this.endJob();
 
-      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step) : ctx.label;
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
       const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
       if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);

@@ -94,6 +94,8 @@ export const MOCK_STEPS: StepSchema[] = [
     params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
   STEP({ name: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
+  STEP({ name: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: ['leiden', 'stage'] })] }),
 ];
 
 function mockPanel(step: StepSchema, values: Record<string, unknown> = {}): PanelState {
@@ -125,6 +127,8 @@ export class MockBackend implements Backend {
   private used = 0.4 * GB;
   private name = MOCK_SUMMARY.name;
   private snaps = new Set<string>();
+  /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
+  private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** features installed with packages.install (lost on Stop, like the Python process) */
   private installed = new Set<string>();
 
@@ -162,7 +166,7 @@ export class MockBackend implements Backend {
   }
 
   cancel() {
-    this.cancelled = true;
+    if (!this.hang) this.cancelled = true;
   }
 
   private async work(ms: number, label: string, opts?: CallOptions) {
@@ -245,7 +249,7 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
-        await this.work(4000, `Running ${p.step}`, opts);
+        await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const entry = { step: p.step, params: p.params, status: 'success' as const };
         MOCK_SUMMARY.history.push(entry);
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };

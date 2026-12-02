@@ -15,6 +15,8 @@
     job.action ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action) : steps.label(job.step),
   );
   const native = $derived(job.phase === 'native');
+  /** QC and Preprocess: a Cancel restores the data instead of leaving it unchanged */
+  const restores = $derived(steps.restoresAfter(job.step));
   const r = $derived(job.restore);
   const title = $derived.by(() => {
     switch (job.phase) {
@@ -90,7 +92,7 @@
       {#if canCancel}
         <div class="act">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
-          <span class="hint">Next Python instruction · data unchanged</span>
+          <span class="hint">{restores ? `Next Python instruction · restores to before ${label}` : 'Next Python instruction · data unchanged'}</span>
         </div>
       {:else}
         <div class="act">

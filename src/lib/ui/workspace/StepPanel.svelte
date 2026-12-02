@@ -115,10 +115,13 @@
                 {runLabel}
               </button>
             {/if}
+            {#if !mine && st === 'failed' && run?.restored}
+              <span class="result">Restored to before {run.restored}</span>
+            {/if}
             {#if !mine && st === 'ok'}
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
             {:else if !mine && st === 'cancelled'}
-              <span class="result">Cancelled · data unchanged</span>
+              <span class="result">{run?.restored ? `Cancelled · restored to before ${run.restored}` : 'Cancelled · data unchanged'}</span>
             {/if}
           </div>
 
