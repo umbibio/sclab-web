@@ -23,7 +23,33 @@ let bootPhase: 'download' | 'start' = 'download';
 const post = (m: WireFromWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
 const emit = (event: BackendEvent, id: number | null = current) => post({ kind: 'event', id, event });
 const WASM_LIMIT = 4 * 2 ** 30;
-const memory = () => py && emit({ type: 'memory', used: py._module.HEAPU8.buffer.byteLength, limit: WASM_LIMIT }, null);
+/** Bytes in use now: the program break minus the free bytes malloc holds (dlmalloc's mallinfo, returned through a
+ *  pointer on wasm32). The wasm memory size (`used`) never shrinks, so after a step's peak it overstates what the
+ *  data takes; sclab's estimates are extra memory above this. null if the build doesn't export mallinfo. */
+function liveBytes(): number | null {
+  const m = py?._module;
+  if (!m?._mallinfo || !m._sbrk || !m._malloc) return null;
+  const p = m._malloc(64);
+  if (!p) return null;
+  try {
+    m._mallinfo(p);
+    const fordblks = new Uint32Array(m.HEAPU8.buffer, p, 10)[8]; // struct mallinfo: arena, ordblks, ..., uordblks, fordblks, keepcost
+    const brk = m._sbrk(0) >>> 0;
+    const live = brk - fordblks;
+    return live > 0 && live <= m.HEAPU8.buffer.byteLength ? live : null;
+  } finally {
+    m._free(p);
+  }
+}
+/** Calls after which the allocated bytes are measured again: mallinfo walks the heap (about 20 ms with 0.5 GB in
+ *  use), too slow for every call; the others keep the last measure. */
+const MEASURE = new Set(['dataset.open', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete']);
+let lastLive: number | null = null;
+const memory = (measure = true) => {
+  if (!py) return;
+  if (measure) lastLive = liveBytes();
+  emit({ type: 'memory', used: py._module.HEAPU8.buffer.byteLength, limit: WASM_LIMIT, ...(lastLive != null && { live: lastLive }) }, null);
+};
 
 // ---------------------------------------------------------------- download progress
 
@@ -345,6 +371,8 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'snapshot.list') return ok(await snapshotList());
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id));
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
+  // the size check's heap: what is allocated now, not the wasm size (see liveBytes)
+  if (method === 'estimate.pipeline') return call(method, { ...params, heap_bytes: params.heap_bytes ?? liveBytes() ?? py._module.HEAPU8.buffer.byteLength });
   if (method === 'dataset.open' && params.source) {
     // one-shot: stage, then open
     const staged = await stageDataset(id, params.source);
@@ -373,7 +401,7 @@ async function handle(id: number, method: string, params: unknown) {
     post({ kind: 'response', id, ok: false, error: toError(e) });
   } finally {
     current = null;
-    memory();
+    memory(MEASURE.has(method));
   }
 }
 

@@ -321,6 +321,31 @@ export interface StepResources {
   basis: string;
 }
 
+/** One slot of `estimate.pipeline`: sclab's estimate for the slot's values. */
+export interface PipelineStepEstimate extends StepResources {
+  step: string;
+  /** workflow slot id; null without a workflow */
+  slot: string | null;
+  label: string;
+  /** estimated on a planned input (UMAP and Cluster before Neighbors: a graph of cells x n_neighbors x 1.5 edges) */
+  projected: boolean;
+}
+
+/** `estimate.pipeline`: peak memory of the workflow's slots still to run after `after` (size check after QC). */
+export interface PipelineEstimate {
+  after: string;
+  n_obs: number;
+  steps: PipelineStepEstimate[];
+  /** the heap the host sent (memory in use now) */
+  heap_bytes: number | null;
+  /** the largest step extra, null when no remaining step has a model */
+  peak_extra_bytes: number | null;
+  /** label of the step with that peak */
+  peak_step: string | null;
+  /** heap_bytes + peak_extra_bytes; null when either is unknown */
+  peak_bytes: number | null;
+}
+
 export interface SnapshotStatus {
   /** OPFS with sync access handles in this worker (false on WebKit, see the browser spike) */
   available: boolean;
@@ -523,6 +548,9 @@ export interface Methods {
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
+  /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running
+   *  them; `heap_bytes`: memory in use now (the worker's allocated heap), so the peak = heap + the largest extra. */
+  'estimate.pipeline': { params: { after?: string; heap_bytes?: number | null }; result: PipelineEstimate };
   /** Point positions: two columns of obsm[data_key] (x, y: 0-based positions), or two numeric obs columns (data_key
    *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
   'plot.coords': { params: { data_key: string; x: number | string; y: number | string }; result: PlotCoords };
@@ -559,7 +587,8 @@ export type BackendEvent =
   | { type: 'boot'; phase: BootPhase; status: 'running' | 'ok' | 'skipped' | 'failed'; done?: number; total?: number; message?: string }
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
-  | { type: 'memory'; used: number; limit: number };
+  /** used: the wasm memory size (grows, never shrinks); live: bytes allocated now (malloc), when the host can tell */
+  | { type: 'memory'; used: number; limit: number; live?: number };
 
 // ---------- errors ----------
 

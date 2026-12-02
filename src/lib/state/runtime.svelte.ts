@@ -57,12 +57,14 @@ class Runtime {
   error = $state<ErrorInfo | null>(null);
   startedAt = $state(0);
   endedAt = $state(0);
-  memory = $state<{ used: number; limit: number } | null>(null);
+  /** used: the wasm memory size (the top bar's meter; never shrinks) · live: bytes allocated now, when the backend
+   *  reports it (the base of the size estimates: sclab's are extra memory above what is in use) */
+  memory = $state<{ used: number; limit: number; live?: number } | null>(null);
   private waiters: (() => void)[] = [];
 
   constructor() {
     this.backend.subscribe((e) => {
-      if (e.type === 'memory') this.memory = { used: e.used, limit: e.limit };
+      if (e.type === 'memory') this.memory = { used: e.used, limit: e.limit, live: e.live };
       else if (e.type === 'log') log.backendEvent(e);
     });
     this.instrument(this.backend);
@@ -101,7 +103,7 @@ class Runtime {
 
   private onEvent = (e: BackendEvent) => {
     if (e.type === 'memory') {
-      this.memory = { used: e.used, limit: e.limit };
+      this.memory = { used: e.used, limit: e.limit, live: e.live };
       return;
     }
     if (e.type !== 'boot') return;

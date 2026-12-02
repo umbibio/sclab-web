@@ -12,6 +12,7 @@ import {
   type Method,
   type PanelState,
   type ParamsOf,
+  type PipelineEstimate,
   type ResultInfo,
   type ResultOf,
   type StepSchema,
@@ -27,6 +28,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
 
 const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7' };
+
+/** Cells of the mock dataset as opened (QC and Subsample change them, see `afterQc`). */
+const MOCK_N_OBS = 18518;
 
 export const MOCK_SUMMARY: DatasetSummary = {
   name: 'mock_pbmc.h5ad',
@@ -281,6 +285,12 @@ export const MOCK_STEPS: StepSchema[] = [
     ] }),
   STEP({ name: 'doublet_detection', description: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
+  STEP({ name: 'subsample_cells', description: 'Subsample Cells', label: 'Subsample cells', category: 'processing', short_label: 'Subsample', pipeline: false, order: 80, background: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
+      P({ type: 'Choice', name: 'groupby', label: 'Stratify by', options: { source: 'ObsColumns' } }),
+      P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
+    ] }),
   STEP({ name: 'differential_expression', description: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } })] }),
 ];
@@ -573,6 +583,10 @@ export class MockBackend implements Backend {
   private listeners = new Set<(e: BackendEvent) => void>();
   private cancelled = false;
   private used = 0.4 * GB;
+  /** bytes allocated now (the worker's mallinfo measure): below `used`, which never shrinks */
+  private live = 0.35 * GB;
+  /** Subsample ran since the last QC run or open (estimate.pipeline: 1.4 GB) */
+  private subsampled = false;
   private name = MOCK_SUMMARY.name;
   private snaps = new Set<string>();
   /** uns["sclab"]["views"]: a JSON string, as sclab stores it */
@@ -583,6 +597,10 @@ export class MockBackend implements Backend {
   private xlsxFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('xlsxfail');
   /** `?backend=mock&batches=1`: the data has a batch column (workflow slots with when = "has_batches" join the row) */
   private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
+  /** `?backend=mock&afterqc=near`: size check after QC (HANDOFF mock switch "After QC: fits | near limit"). fits
+   *  (default): the rest of the pipeline peaks at about 1.6 GB, no notice. near: QC leaves 82,140 cells, peak about
+   *  3.4 GB, so the notice shows on the QC panel and the next step's (and Doublet detection is over the limit). */
+  private afterQc: 'fits' | 'near' = typeof location !== 'undefined' && new URLSearchParams(location.search).get('afterqc') === 'near' ? 'near' : 'fits';
   private wf: MockWorkflow = MOCK_BUILTIN[0];
   /** imported workflows (kept for the session), seeded with one that repeats steps */
   private custom: MockWorkflow[] = [MOCK_LAB];
@@ -772,6 +790,33 @@ export class MockBackend implements Backend {
     };
   }
 
+  /** estimate.pipeline: the active slots after QC, Preprocess the peak. Peak about 1.6 GB (fits), 3.4 GB (near, 82,140
+   *  cells), 1.4 GB after Subsample to 20,000 cells (HANDOFF mock values). */
+  private pipelineEstimate(): PipelineEstimate {
+    const n = MOCK_SUMMARY.n_obs;
+    const peak = (this.subsampled ? 1.4 : this.afterQc === 'near' && n > MOCK_N_OBS ? 3.4 : 1.6) * GB;
+    const heap = this.live;
+    const ids = slotIds(this.wf);
+    const qc = this.wf.steps.findIndex((s) => s.step === 'qc');
+    const share: Record<string, number> = { preprocess: 1, pca: 0.08, neighbors: 0.06, umap: 0.15, cluster: 0.2, integration: 0.5 };
+    const steps = this.wf.steps
+      .map((s, i) => ({ s, i }))
+      .filter(({ s, i }) => i > qc && this.holds(s.when))
+      .map(({ s, i }) => {
+        const st = MOCK_STEPS.find((x) => x.name === s.step);
+        const extra = share[s.step] != null ? Math.round((peak - heap) * share[s.step]) : null;
+        return {
+          step: s.step, slot: ids[i], label: s.label ?? st?.label ?? s.step, memory_bytes: extra, seconds_hint: extra == null ? null : Math.round(n / 2000),
+          basis: extra == null ? 'no model' : `~ ${(extra / 1e9).toFixed(2)} GB: mock`, projected: s.step === 'umap' || s.step === 'cluster',
+        };
+      });
+    const top = steps.reduce<(typeof steps)[number] | null>((a, b) => (b.memory_bytes != null && (!a || b.memory_bytes > a.memory_bytes!) ? b : a), null);
+    return {
+      after: 'qc', n_obs: n, steps, heap_bytes: heap,
+      peak_extra_bytes: top?.memory_bytes ?? null, peak_step: top?.label ?? null, peak_bytes: top ? heap + top.memory_bytes! : null,
+    };
+  }
+
   subscribe(fn: (e: BackendEvent) => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -780,7 +825,7 @@ export class MockBackend implements Backend {
     for (const fn of this.listeners) fn(e);
   }
   private memory() {
-    this.emit({ type: 'memory', used: this.used, limit: 4 * GB });
+    this.emit({ type: 'memory', used: this.used, limit: 4 * GB, live: this.live });
   }
 
   async boot(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
@@ -856,6 +901,9 @@ export class MockBackend implements Backend {
         const src = p.source;
         const name = p.staged ? p.staged.name : src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
         this.used = 1.6 * GB;
+        this.live = 1.2 * GB;
+        this.subsampled = false;
+        MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         this.name = name;
         // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
@@ -964,6 +1012,17 @@ export class MockBackend implements Backend {
         // sclab records the step's description ("QC") in the history
         const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         MOCK_SUMMARY.history.push(entry);
+        if (p.step === 'qc') this.subsampled = false;
+        if (p.step === 'qc' && this.afterQc === 'near') {
+          MOCK_SUMMARY.n_obs = 82_140;
+          this.used = 2.6 * GB; // QC's own peak grew the wasm memory
+          this.live = 2.0 * GB;
+        }
+        if (p.step === 'subsample_cells') {
+          MOCK_SUMMARY.n_obs = Math.min(MOCK_SUMMARY.n_obs, Number(p.params?.n) || 20_000);
+          this.live = Math.min(this.live, 1.0 * GB);
+          this.subsampled = true;
+        }
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
         break;
@@ -1110,6 +1169,10 @@ export class MockBackend implements Backend {
       case 'session.replay':
         for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
         result = { ...MOCK_SUMMARY, name: this.name };
+        break;
+      case 'estimate.pipeline':
+        await sleep(150);
+        result = this.pipelineEstimate();
         break;
       case 'session.code':
         result = { code: '# Generated by sclab (mock)\nimport sclab.io\nimport sclab.preprocess\n\nadata = sclab.io.read_adata("data.h5ad")\n' };

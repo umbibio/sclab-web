@@ -758,6 +758,145 @@ def session_code():
     return {"code": _session().to_code()}
 
 
+# ---------------------------------------------------------------- size check after QC
+# The peak memory of the rest of the active workflow, from sclab's per-step estimate
+# (Session.estimate, dev26+: peak memory above the current usage while the step runs).
+
+
+class _Shape:
+    """A sparse matrix as sclab's estimate reads it: its stored values only."""
+
+    def __init__(self, nnz: int):
+        self.nnz = int(nnz)
+
+
+class _WithGraph:
+    """The open AnnData as a later step will see it: plus a kNN graph of ``edges`` edges
+    (shape only; nothing is allocated). Every other attribute is the real data's."""
+
+    def __init__(self, adata, edges: int):
+        self._adata = adata
+        self.obsp = {"connectivities": _Shape(edges)}
+        self.uns = {}
+
+    def __getattr__(self, name):
+        return getattr(self._adata, name)
+
+
+# Stored values of Neighbors' connectivities per cell and neighbor: the union of each cell's
+# k nearest neighbors with the cells that have it among theirs, so between (k-1)/k and
+# 2(k-1)/k. sclab's Neighbors (dev26, defaults, k=20) gave 1.37 on 20k synthetic cells with
+# 8 groups; 1.5 leaves room for less mutual neighborhoods.
+_EDGES_PER_NEIGHBOR = 1.5
+_GRAPH_STEPS = ("umap", "cluster")
+
+
+def _remaining_slots(session, after: str) -> list[dict]:
+    """The slots that run after ``after``'s first slot: the active workflow's slots in its
+    order whose condition holds and whose step can run here; without a workflow, sclab's
+    pipeline steps after it."""
+    listed = session.steps()
+    slots = [
+        {"step": st["name"], "slot": sl["id"], "label": sl["label"], "index": sl["index"], "first": i == 0, "schema": st}
+        for st in listed
+        for i, sl in enumerate(st.get("slots") or [])
+        if sl["active"] and st["available"]
+    ]
+    if not slots:  # no workflow: the pipeline steps in sclab's order
+        slots = [
+            {"step": st["name"], "slot": None, "label": st["label"], "index": st["order"], "first": True, "schema": st}
+            for st in listed
+            if st.get("pipeline") and st["available"]
+        ]
+    slots.sort(key=lambda s: s["index"])
+    at = next((i for i, s in enumerate(slots) if s["step"] == after), None)
+    return slots[at + 1 :] if at is not None else slots
+
+
+def _slot_params(session, s: dict) -> dict:
+    """The values a run of the slot would use: its panel's (the user's changes, the slot's defaults)."""
+    if s["slot"] is None or s["first"]:
+        state = session.panel_state(s["step"])
+    else:
+        state = session.panel_state(s["step"], slot=s["slot"])
+    return {k: p.get("value") for k, p in state["params"].items()}
+
+
+def _graph_edges(adata) -> int:
+    key = adata.uns.get("neighbors", {}).get("connectivities_key", "connectivities")
+    M = adata.obsp[key] if key in adata.obsp else None
+    return int(getattr(M, "nnz", 0) or 0) if M is not None else 0
+
+
+@method("estimate.pipeline")
+def estimate_pipeline(after: str = "qc", heap_bytes: int | None = None):
+    """Peak memory of the steps still to run after ``after`` (a step name, "qc"): each slot of
+    the active workflow after it, estimated by sclab without running it.
+
+    ``heap_bytes``: the memory in use now (the host's measure: in Pyodide the heap's allocated
+    bytes, not the wasm memory size, which never shrinks). ``peak_bytes`` = ``heap_bytes`` plus
+    the largest step extra, since sclab's estimate is the peak above the usage before the step.
+
+    Approximations, on the data as it is now (right after QC):
+    - The heap is taken as constant across the steps. What they add to the data (embeddings,
+      the kNN graph, a normalized X next to the counts) is left out; each step's own peak is
+      far larger than what the earlier ones leave behind.
+    - Steps reading outputs not computed yet: PCA and Integration read the highly variable
+      genes (``mask_var``), which Preprocess has not marked yet, so sclab counts every gene:
+      an upper bound, small next to Preprocess either way. UMAP and Cluster read the kNN
+      graph: before Neighbors it has no edges, so the estimate uses a planned graph of
+      cells x n_neighbors (the preceding Neighbors slot's value) x 1.5 edges ("projected").
+    - Steps sclab has no model for (Subsample, Transfer metadata, ...) count as 0.
+    """
+    from sclab import estimate as sclab_estimate
+
+    session = _session()
+    adata = session.adata
+    n_neighbors = 20
+    out = []
+    for s in _remaining_slots(session, after):
+        name = s["step"]
+        try:
+            params = _slot_params(session, s)
+        except Exception:  # noqa: BLE001 - a panel that can't be built: the step's own values
+            params = None
+        if name == "neighbors" and params:
+            n_neighbors = int(params.get("n_neighbors") or n_neighbors)
+        projected = False
+        try:
+            if name in _GRAPH_STEPS and _graph_edges(adata) == 0:
+                edges = round(adata.n_obs * n_neighbors * _EDGES_PER_NEIGHBOR)
+                est = sclab_estimate(name, params, _WithGraph(adata, edges))
+                projected = True
+            else:
+                est = session.estimate(name, params)
+        except Exception as e:  # noqa: BLE001 - one step's estimate failing must not hide the others
+            est = {"memory_bytes": None, "seconds_hint": None, "basis": f"no estimate: {type(e).__name__}"}
+        out.append(
+            {
+                "step": name,
+                "slot": s["slot"],
+                "label": s["label"],
+                "memory_bytes": est.get("memory_bytes"),
+                "seconds_hint": est.get("seconds_hint"),
+                "basis": est.get("basis") or "",
+                "projected": projected,
+            }
+        )
+    known = [r for r in out if r["memory_bytes"] is not None]
+    top = max(known, key=lambda r: r["memory_bytes"], default=None)
+    extra = top["memory_bytes"] if top else None
+    return {
+        "after": after,
+        "n_obs": int(adata.n_obs),
+        "steps": out,
+        "heap_bytes": heap_bytes,
+        "peak_extra_bytes": extra,
+        "peak_step": top["label"] if top else None,
+        "peak_bytes": None if extra is None or heap_bytes is None else int(heap_bytes) + int(extra),
+    }
+
+
 # ---------------------------------------------------------------- results
 # Web-side registry, one kind for now: "de", sclab.tools.de's ``uns[key] = {"params", "table"}``
 # (one long table: contrast, [cell_identity], gene, logFC, score, pval, padj, mean_cnd, mean_ref,
