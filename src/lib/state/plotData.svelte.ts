@@ -66,6 +66,15 @@ function log10(v: Float32Array): Float32Array {
   return out;
 }
 
+/** A memo key for a zoom set before the tab's data is known (a restored view): the plot adopts it when it draws. */
+export const ZOOM_PENDING = '@pending';
+
+/** A plot tab's pan and zoom (see `PlotData.zoom`); `view` is a render View, null = the whole data. */
+export class ZoomMemo {
+  key = $state('');
+  view = $state.raw<unknown>(null);
+}
+
 const MAX_COORDS = 6;
 const MAX_COLORS = 24;
 
@@ -132,8 +141,15 @@ class PlotData {
   }
 
   /** Pan and zoom of each plot tab (by tab id), kept while the tab is hidden; `key` is the data and axes it
-   *  belongs to (a new data key or axes starts from the whole data). */
-  readonly zoom = new Map<string, { key: string; view: unknown }>();
+   *  belongs to (a new data key or axes starts from the whole data). Reactive: Pin compares it with a view's zoom. */
+  readonly zoom = new Map<string, ZoomMemo>();
+
+  /** The zoom memo of a tab (created empty). */
+  zoomOf(tabId: string): ZoomMemo {
+    let m = this.zoom.get(tabId);
+    if (!m) this.zoom.set(tabId, (m = new ZoomMemo()));
+    return m;
+  }
 
   reset() {
     this.zoom.clear();

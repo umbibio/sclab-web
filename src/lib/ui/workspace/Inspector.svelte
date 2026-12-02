@@ -11,6 +11,7 @@
   import type { IconName } from '../icons';
   import PlotControls from '../plot/PlotControls.svelte';
   import ResultsPanel from '../results/ResultsPanel.svelte';
+  import ViewsPanel from '../views/ViewsPanel.svelte';
   import JobCard from './JobCard.svelte';
   import StepPanel from './StepPanel.svelte';
   import TabPlaceholder from './TabPlaceholder.svelte';
@@ -123,6 +124,8 @@
       <ResultsPanel />
     {:else if tab === 'plot'}
       <PlotControls />
+    {:else if tab === 'views'}
+      <ViewsPanel />
     {:else}
       <TabPlaceholder {tab} />
     {/if}

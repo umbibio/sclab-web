@@ -1,5 +1,5 @@
 <!-- A cell plot (Plot.dc.html): caption "<data> colored by <color> · N cells", the toolbar (Lasso and Box select not
-     built; Pan, Reset view, Pin, Save menu: PNG at the Views dpi or SVG), axis titles, the scatter and the legend
+     built; Pan, Reset view, Pin: a new view, or on a changed restored tab Update or New view; Save menu: PNG at the Views dpi or SVG), axis titles, the scatter and the legend
      (categories with counts, a click highlights one, Cmd/Ctrl+click adds; or a color bar with min and max).
      Fetches positions and colors for its controls (plotData caches them per dataset state); while a step runs it
      keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip. -->
@@ -9,26 +9,24 @@
   import { encode, fmtValue } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
-  import { colorRequest, coordsRequest, plotData, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
+  import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
   import { axisIndex, componentName, embeddings, plots, type PlotControls } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { stateKey, views } from '../../state/views.svelte';
+  import type { View } from '../../plot/render';
   import Icon from '../Icon.svelte';
   import Scatter from './Scatter.svelte';
 
   let { tabId, controls, highlight, name }: { tabId: string; controls: PlotControls; highlight: number[]; name: string } = $props();
 
-  const memo = $derived.by(() => {
-    let m = plotData.zoom.get(tabId);
-    if (!m) plotData.zoom.set(tabId, (m = { key: '', view: null }));
-    return m;
-  });
+  const memo = $derived(plotData.zoomOf(tabId));
 
-  /** PNG resolution: the Views tab's dpi once it exists (requirements §4.8 default 200; 100 = as on screen). */
-  const DPI = 200;
+  /** PNG resolution: the Views tab's (requirements §4.8: 50–1200, default 200; 100 = as on screen). */
+  const DPI = $derived(views.dpi);
   /** the scatter's box inside the figure (Plot.dc.html: inset 52px 8px 28px 28px) */
   const BOX = { l: 28, t: 52, r: 8, b: 28 };
   /** legend rows drawn at most (the rest: "N more") */
@@ -142,7 +140,53 @@
 
   // ---------------------------------------------------------------- toolbar
 
-  let menu = $state<'' | 'save'>('');
+  let menu = $state<'' | 'save' | 'pin'>('');
+
+  // ---- Pin (HANDOFF "Pinned views"): a new view; on a tab restored from a view and changed since, a menu: update that
+  // view or pin a new one; on an unchanged restored tab, disabled.
+
+  /** a restored view's zoom, set before the data was known: adopted once positions arrive (before Scatter mounts) */
+  $effect.pre(() => {
+    if (pos && memo.key === ZOOM_PENDING) memo.key = viewKey;
+  });
+
+  const link = $derived.by(() => {
+    const t = plots.tabs.find((x) => x.id === tabId);
+    return t?.kind === 'color' ? (t.view ?? null) : null;
+  });
+  /** the view this tab shows, if it still exists */
+  const linked = $derived(link ? views.view(link.id) : undefined);
+  const changed = $derived(!!link && stateKey(controls, (memo.view as View | null) ?? null) !== link.base);
+  const pinOff = $derived(!shown || (!!linked && !changed));
+  const pinTip = $derived(!shown ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+
+  function pinState() {
+    const snap = scatter?.snapshot();
+    const c = color;
+    return {
+      controls: { ...controls, gene: controls.gene ? { ...controls.gene } : null },
+      zoom: (memo.view as View | null) ?? null,
+      size: [figW, figH] as [number, number],
+      markerPx: snap?.diameter ?? 0,
+      layer: c?.kind === 'numeric' && c.gene ? (c.layer ?? null) : null,
+    };
+  }
+
+  function pinClick() {
+    if (pinOff) return;
+    if (linked) {
+      menu = menu === 'pin' ? '' : 'pin';
+      return;
+    }
+    menu = '';
+    views.pin(pinState(), link ? tabId : null);
+  }
+
+  function pinChoose(update: boolean) {
+    menu = '';
+    if (update && linked) views.update(linked.id, pinState(), tabId);
+    else views.pin(pinState(), tabId);
+  }
 
   function docDown(e: PointerEvent) {
     if (menu && !(e.target as HTMLElement | null)?.closest?.('[data-plot-menu]')) menu = '';
@@ -238,9 +282,28 @@
       <Icon name="rotate-ccw" size={16} />
     </button>
     <span class="sep" aria-hidden="true"></span>
-    <button type="button" data-sc="btn-icon" class="tb text" aria-label="Pin view" aria-disabled="true" title="Not built yet">
-      <Icon name="pin" size={16} />Pin
-    </button>
+    <span class="menuwrap" data-plot-menu="1">
+      <button
+        type="button"
+        data-sc="btn-icon"
+        class="tb text"
+        class:open={menu === 'pin'}
+        aria-label="Pin view"
+        aria-haspopup={linked ? 'menu' : undefined}
+        aria-expanded={linked ? menu === 'pin' : undefined}
+        aria-disabled={pinOff}
+        title={pinTip}
+        onclick={pinClick}
+      >
+        <Icon name="pin" size={16} />Pin
+      </button>
+      {#if menu === 'pin' && linked && !pinOff}
+        <div class="menu" role="menu" aria-label="Pin view">
+          <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => pinChoose(true)}>Update {linked.spec.name}</button>
+          <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => pinChoose(false)}>New view</button>
+        </div>
+      {/if}
+    </span>
     <span class="menuwrap" data-plot-menu="1">
       <button
         type="button"

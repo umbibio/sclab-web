@@ -9,6 +9,7 @@ import { steps } from './steps.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 
 /** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. */
@@ -24,6 +25,7 @@ export async function openPending(maxBarcodes: number | null) {
     plots.reset();
     plotData.reset();
     await steps.load();
+    await views.load();
     dataset.pending = null;
     ui.section = 'analyze';
     ui.setViewOnly(false);
@@ -47,6 +49,7 @@ export function leaveDataset() {
   tables.reset();
   plots.reset();
   plotData.reset();
+  views.reset();
   toasts.clearShown();
   dataset.close();
   ui.closeCatalog();

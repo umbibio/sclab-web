@@ -4,6 +4,7 @@
 <script lang="ts">
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { views } from '../../state/views.svelte';
   import DataPage from '../history/DataPage.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
@@ -13,6 +14,9 @@
   import Toasts from './Toasts.svelte';
   import TopBar from './TopBar.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
+
+  // pinned views are written to the dataset when they or the data change, once Python is free
+  $effect(() => views.autosave());
 
   const restoring = $derived(steps.job.phase === 'restoring');
   /** An Excel export started from History & tables: its job card floats above the toasts (Analyze has it in the inspector). */

@@ -6,6 +6,7 @@
   import { MAIN, plots } from '../../state/plots.svelte';
   import { groupLabel } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
+  import { views } from '../../state/views.svelte';
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
   import Volcano from '../results/Volcano.svelte';
@@ -14,6 +15,14 @@
   const tabBrush = $derived(act?.kind === 'volcano' ? results.brushOf(act.key, act.group, act.identity) : null);
   const tabPadj = $derived(act?.kind === 'volcano' ? (results.view(act.key)?.padj ?? null) : null);
   let brushCount = $state(0);
+  let figBody = $state<HTMLDivElement>();
+
+  /** Pin on a result figure: a snapshot of what it draws (PNG only, not restorable, not saved in the file). */
+  function pinFigure(name: string) {
+    const cv = figBody?.querySelector('canvas');
+    if (!cv || !cv.width) return;
+    views.snapshot(name, cv, cv.clientWidth, cv.clientHeight);
+  }
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, main: true },
@@ -90,8 +99,12 @@
                 </button>
               </span>
             {/if}
+            <span class="grow" aria-hidden="true"></span>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" title="Snapshot · PNG only" onclick={() => pinFigure(plots.label(act))}>
+              <Icon name="pin" size={16} />Pin
+            </button>
           </div>
-          <div class="figbody">
+          <div class="figbody" bind:this={figBody}>
             <Volcano
               resultKey={act.key}
               group={act.group}
@@ -251,6 +264,9 @@
     gap: var(--sc-s-2);
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
+  }
+  .grow {
+    flex: 1 1 auto;
   }
   .figbody {
     position: relative;

@@ -1,4 +1,4 @@
-<!-- Plot, Select and Views tabs: designed (PlotControls, LayoutB) but not part of milestone 1a. -->
+<!-- Select tab: designed (LayoutB) but not built yet. -->
 <script lang="ts">
   import type { ITab } from '../../state/ui.svelte';
 

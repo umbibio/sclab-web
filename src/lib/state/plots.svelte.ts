@@ -62,6 +62,16 @@ export interface ColorTab {
   controls: PlotControls;
   /** categories highlighted from the legend (indices); web only */
   highlight: number[];
+  /** restored from (or pinned as) a pinned view: the tab is named after it */
+  view?: ViewLink;
+}
+
+/** A plot tab's pinned view: its id and name (a deleted view leaves its last name), and `base`, the tab's state key
+ *  (controls and zoom) when it matched the view: a tab that differs from it is "changed" and Pin asks update or new. */
+export interface ViewLink {
+  id: string;
+  name: string;
+  base: string;
 }
 
 export interface VolcanoTab {
@@ -176,7 +186,9 @@ type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'>;
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
 const tabKey = (t: NewTab) =>
-  t.kind === 'color'
+  t.kind === 'color' && t.view
+    ? `view|${t.view.id}`
+    : t.kind === 'color'
     ? `color|${t.controls.data_key}|${t.controls.selected_axes_1}|${t.controls.selected_axes_2}|${colorTag(t.controls)}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
@@ -236,6 +248,7 @@ class Plots {
   }
 
   label(t: PlotTab): string {
+    if (t.kind === 'color' && t.view) return t.view.name;
     if (t.kind === 'color') {
       const c = colorOf(t.controls);
       return `${plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
@@ -315,6 +328,29 @@ class Plots {
   /** Expand a result figure into its own tab and show it. */
   openVolcano(key: string, group: string, identity: string | null) {
     this.open({ kind: 'volcano', key, group, identity, gene: null }, false);
+  }
+
+  /** Restore a pinned view: a tab named after it with its controls, or the tab already showing it. Returns its id
+   *  and whether it is new. */
+  openView(link: ViewLink, controls: PlotControls): { id: string; fresh: boolean } {
+    const had = this.tabs.find((t) => t.kind === 'color' && t.view?.id === link.id);
+    if (had) {
+      this.current = had.id;
+      return { id: had.id, fresh: false };
+    }
+    return { id: this.open({ kind: 'color', controls: { ...controls }, highlight: [], view: { ...link } }, false), fresh: true };
+  }
+
+  /** Bind a colored tab to a view (pinned from it, or updated): named after it, unchanged from now. The main plot
+   *  follows the data and stays unbound. */
+  linkTab(tabId: string, link: ViewLink) {
+    const t = this.tabs.find((x) => x.id === tabId);
+    if (t?.kind === 'color') t.view = { ...link };
+  }
+
+  /** A view was renamed: the tabs showing it follow. */
+  renameView(id: string, name: string) {
+    for (const t of this.tabs) if (t.kind === 'color' && t.view?.id === id) t.view.name = name;
   }
 
   /** A click on a volcano tab's gene: the tab rings it, then it behaves like a table click. */
