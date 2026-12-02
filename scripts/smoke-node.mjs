@@ -53,9 +53,30 @@ if (data) {
   const ps = await call('step.panel_state', { step: 'qc' });
   console.log('panel qc', JSON.stringify(Object.fromEntries(Object.entries(ps.params).map(([k, v]) => [k, v.value]))), '| unavailable:', ps.unavailable, '| reason:', ps.reason, '| estimate:', JSON.stringify(ps.estimate));
   if (process.env.RUN !== '0' && !s.history.length) {
+    // live = allocated bytes (dlmalloc mallinfo, as worker.ts liveBytes); the wasm buffer only grows (high-water mark)
+    const live = () => {
+      const m = py._module;
+      const p = m._malloc(64);
+      try {
+        m._mallinfo(p);
+        return (m._sbrk(0) >>> 0) - new Uint32Array(m.HEAPU8.buffer, p, 10)[8];
+      } finally {
+        m._free(p);
+      }
+    };
+    const MBs = (b) => `${(b / 2 ** 20).toFixed(0)} MB`;
     for (const step of ['qc', 'preprocess', 'pca']) {
+      if (step === 'preprocess') {
+        const est = (await call('step.panel_state', { step })).estimate;
+        const hvg = (await call('step.panel_state', { step, params: { subset_hvg: true } })).estimate;
+        await call('step.panel_state', { step, params: { subset_hvg: false } });
+        console.log(`preprocess estimate: ${MBs(est.memory_bytes)} extra (${est.basis}) | subset_hvg: ${MBs(hvg.memory_bytes)} (${hvg.basis})`);
+      }
+      const l0 = live();
+      const b0 = py._module.HEAPU8.buffer.byteLength;
       const r = await call('step.run', { step, params: {} });
-      lap(`${step}: ${r.summary.n_obs} x ${r.summary.n_vars} (${mb()})`);
+      const b1 = py._module.HEAPU8.buffer.byteLength;
+      lap(`${step}: ${r.summary.n_obs} x ${r.summary.n_vars} (${mb()}) | live before ${MBs(l0)}, buffer ${MBs(b0)} -> ${MBs(b1)}${b1 > b0 ? `, peak extra >= ${MBs(b1 - l0)}` : ' (no growth: peak under the old high-water mark)'}`);
     }
     const nb = await call('step.panel_state', { step: 'neighbors' });
     console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
