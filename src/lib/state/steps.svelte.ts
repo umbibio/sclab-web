@@ -28,6 +28,7 @@ import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
+import { sizeCheck } from './sizecheck.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -451,11 +452,13 @@ class Steps {
   }
 
   /** Memory and time estimate for the step on the open dataset, null without a model: sclab's (panel_state, for the
-   *  panel's current values), else the app's models (sizing.stepEstimate) for a backend without it. */
+   *  panel's current values), else the app's models (sizing.stepEstimate) for a backend without it. The peak is the
+   *  memory in use now (allocated bytes when the backend reports them; the wasm size never shrinks after a peak)
+   *  plus the step's extra. */
   estimate(name: string): StepEstimate | null {
     const s = this.schema(name);
     const cells = dataset.summary?.n_obs;
-    const used = runtime.memory?.used;
+    const used = runtime.memory ? (runtime.memory.live ?? runtime.memory.used) : undefined;
     if (!s || cells == null || used == null) return null;
     const p = this.panels[name];
     if (p && p.estimate !== undefined) return p.estimate ? fromSclab(p.estimate, used) : null;
@@ -464,6 +467,12 @@ class Steps {
       if (e) return e;
     }
     return null;
+  }
+
+  /** A long step (takes a restore point first; after the size check's Continue anyway, Run carries a warning). */
+  isLong(name: string): boolean {
+    const s = this.schema(name);
+    return !!s && stepKeys(s).some((k) => RESTORE_POINT.has(k));
   }
 
   status(name: string): StepStatus {
@@ -497,6 +506,7 @@ class Steps {
     await this.refreshAll();
     await results.reload(); // open and every restore come through here
     tables.prune();
+    sizeCheck.sync(dataset.summary?.history ?? []);
     if (!this.sel || !this.item(this.sel)) {
       const row = this.row;
       const next = row.find((i) => this.status(i.key) === 'ready') ?? row[0] ?? this.items[0];
@@ -648,8 +658,9 @@ class Steps {
   /**
    * Run a step (or one of its actions): install what it needs, save a restore point before long steps, run.
    * Cancel or failure: transactional steps leave the data unchanged; QC and Preprocess restore.
+   * `overrides`: values sent instead of the form's (the size check's "Subsample to 20k").
    */
-  async run(name: string, action = '') {
+  async run(name: string, action = '', overrides: Record<string, unknown> = {}) {
     if (action ? !this.canAction(name, action) : !this.canRun(name)) return;
     clearTimeout(this.timers[name]);
     const schema = this.schema(name);
@@ -687,7 +698,7 @@ class Steps {
       ctx.snapId = this.snapId; // the latest restore point, from before this step or earlier
       Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
       ctx.started = true;
-      const params = this.params(name) ?? {};
+      const params = { ...(this.params(name) ?? {}), ...overrides };
       const res = action
         ? await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent })
         : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
@@ -703,6 +714,8 @@ class Steps {
       await this.refreshAll();
       await results.reload();
       tables.prune();
+      // after QC: the size check of the rest of the pipeline (notice near the limit); after Subsample: notice cleared
+      if (!action) void sizeCheck.ran(schema?.name ?? name, name, res.summary.history);
     } catch (e) {
       if (this.ctx !== ctx) return;
       const info = toErrorInfo(e);
@@ -1022,6 +1035,7 @@ class Steps {
     this.changed = false;
     this.stale = false;
     this.job = idleJob();
+    sizeCheck.reset();
   }
 }
 

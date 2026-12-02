@@ -1,14 +1,18 @@
 <!-- Step tab (StepPanel.dc.html, States.dc.html "Step failed"): the form from step.panel_state, Run, result,
      reason, warning and the step's action buttons. Re-fetches panel_state when a value changes (steps.setValue).
      A step that can't run here, or needs an install first, shows a muted line under its title (HANDOFF "Steps
-     needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check"). -->
+     needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check").
+     After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { mb, steps } from '../../state/steps.svelte';
+  import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
+  import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import ParamField from './ParamField.svelte';
+  import SizeNotice from './SizeNotice.svelte';
 
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
@@ -30,12 +34,29 @@
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
   const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
   const slow = $derived(est?.seconds != null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
+  /** The size check's notice: on the panel of the QC slot that ran and of the next slot in the row. */
+  const sizeHere = $derived.by(() => {
+    if (!sizeCheck.notice || !sizeCheck.qcKey) return false;
+    if (name === sizeCheck.qcKey) return true;
+    const row = steps.row;
+    const at = row.findIndex((i) => i.key === sizeCheck.qcKey);
+    return at >= 0 && row[at + 1]?.key === name;
+  });
   const memLine = $derived.by(() => {
     if (!est || est.peak_bytes == null) return '';
     if (est.level === 'over') return `Needs about ${gb(est.peak_bytes)} GB · over ${LIMIT_GB} GB limit`;
-    if (est.level === 'warn') return `Peak about ${gb(est.peak_bytes)} / ${LIMIT_GB} GB · may run out of memory`;
+    // the size check's notice already says it on this panel
+    if (est.level === 'warn' && !sizeHere) return `Peak about ${gb(est.peak_bytes)} / ${LIMIT_GB} GB · may run out of memory`;
     return '';
   });
+  /** After the size check's Continue anyway: a warning icon by Run on long steps. */
+  const runWarn = $derived(sizeCheck.runWarn && steps.isLong(name) && est?.level !== 'warn' ? sizeCheck.runWarn : '');
+  const subKey = $derived(steps.items.find((i) => i.step.name === SUBSAMPLE_STEP)?.key ?? '');
+  /** "Subsample…": open the Subsample step's panel (its chip joins the row's right). */
+  function pickSubsample() {
+    if (subKey && !busy && !ui.viewOnly) steps.pick(subKey);
+  }
+  const kernel = () => toasts.push('info', 'Kernel connection · see Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const runLabel = $derived(schema?.install ? 'Install and run' : schema?.run_label || 'Run');
 </script>
@@ -59,6 +80,10 @@
           <Icon name="lock" size={14} />
           {job.export ? 'Locked while exporting Excel' : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
+      {/if}
+
+      {#if sizeHere}
+        <SizeNotice />
       {/if}
 
       {#if !panel}
@@ -90,8 +115,8 @@
                 {sizeLine}
                 {#if est?.level === 'over'}
                   <span class="links">
-                    <button type="button" class="link" data-sc="link" title="Not designed yet">Subsample…</button>
-                    <button type="button" class="link" data-sc="link" title="Not designed yet">Use a kernel</button>
+                    {#if subKey}<button type="button" class="link" data-sc="link" onclick={pickSubsample}>Subsample…</button>{/if}
+                    <button type="button" class="link" data-sc="link" onclick={kernel}>Use a kernel</button>
                   </span>
                 {/if}
               </span>
@@ -114,6 +139,9 @@
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>
+              {#if runWarn}
+                <span class="runwarn" role="img" aria-label={runWarn} title={runWarn}><Icon name="triangle-alert" size={16} /></span>
+              {/if}
             {/if}
             {#if !mine && st === 'failed' && run?.restored}
               <span class="result">Failed · restored to before {run.restored}</span>
@@ -279,6 +307,10 @@
     gap: var(--sc-s-2);
     flex-wrap: wrap;
     padding-top: var(--sc-s-2);
+  }
+  .runwarn {
+    display: inline-flex;
+    color: var(--sc-warn);
   }
   .btn.running {
     gap: var(--sc-s-2);
