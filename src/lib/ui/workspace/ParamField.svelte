@@ -34,6 +34,8 @@
   const kind = $derived(off ? 'disabled' : locked ? 'locked' : 'normal');
   const dis = $derived(off || locked);
   const help = $derived(typeof p.help === 'string' ? p.help : '');
+  // a computed label comes with the panel state; the schema's is then a placeholder object
+  const label = $derived(typeof ps.label === 'string' && ps.label ? ps.label : typeof p.label === 'string' ? p.label : p.name);
 
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
   const min = $derived(num(ps.min) ?? num(p.min));
@@ -77,7 +79,7 @@
     {#if p.type !== 'Bool'}
       <div class="head">
         <label for={uid} class="lbl">
-          {p.label}
+          {label}
           {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
         </label>
         {#if reset}{@render resetBtn(reset)}{/if}
@@ -134,7 +136,7 @@
       <div class="head">
         <label class="bool {kind}">
           <input type="checkbox" checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
-          <span>{p.label}</span>
+          <span>{label}</span>
           {#if help}<span class="cap">{help}</span>{/if}
         </label>
         {#if reset}{@render resetBtn(reset)}{/if}
@@ -157,7 +159,7 @@
         </datalist>
       {/if}
     {:else if p.type === 'Choice' && multiple}
-      <div class="chips" id={uid} role="group" aria-label={p.label}>
+      <div class="chips" id={uid} role="group" aria-label={label}>
         {#each options as [l, v] (l)}
           {@const on = arr.some((x) => same(x, v))}
           <label data-sc="chip" class="chip {kind}" class:on>
@@ -187,7 +189,7 @@
           class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"
-          aria-label="{p.label} from"
+          aria-label="{label} from"
           {min}
           {max}
           value={range[0] ?? ''}
@@ -199,7 +201,7 @@
           class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"
-          aria-label="{p.label} to"
+          aria-label="{label} to"
           {min}
           {max}
           value={range[1] ?? ''}
@@ -214,7 +216,7 @@
 {/if}
 
 {#snippet resetBtn(r: { tip: string; run: () => void })}
-  <button type="button" class="reset" data-sc="btn-icon" aria-label="Reset {p.label}" title={r.tip} onclick={r.run}>
+  <button type="button" class="reset" data-sc="btn-icon" aria-label="Reset {label}" title={r.tip} onclick={r.run}>
     <Icon name="rotate-ccw" size={14} />
   </button>
 {/snippet}

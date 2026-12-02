@@ -565,13 +565,17 @@ class Steps {
   }
 
   /** Params to send: current values, minus hidden params marked omit_hidden. */
-  private params(name: string): Record<string, unknown> | undefined {
+  /** The values the user set (sclab dev26+: params passed are explicit and never follow the data or the workflow, so
+   *  the others are left to sclab: e.g. Neighbors' use_rep fills in X_pca once PCA ran). */
+  private params(name: string, all = false): Record<string, unknown> | undefined {
     const vals = this.values[name];
     if (!vals) return undefined;
     const schema = this.schema(name);
     const panel = this.panels[name];
+    const mine = this.touched.get(name);
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(vals)) {
+      if (!all && !mine?.has(k)) continue;
       const p = schema?.params.find((q) => q.name === k);
       if (p?.omit_hidden && panel?.params[k] && !panel.params[k].visible) continue;
       out[k] = $state.snapshot(v);
@@ -746,7 +750,7 @@ class Steps {
         at: before.length,
         step: schema?.description || name,
         ...this.historySlot(name),
-        params: this.params(name) ?? {},
+        params: this.params(name, true) ?? {}, // what History shows for the attempt
         status: cancelled ? 'cancelled' : 'failed',
         secs: (Date.now() - started) / 1000,
         error: cancelled ? null : errText,
@@ -1014,7 +1018,7 @@ class Steps {
         at: ctx.before.length,
         step: this.schema(ctx.name)?.description || ctx.name,
         ...this.historySlot(ctx.name),
-        params: this.params(ctx.name) ?? {},
+        params: this.params(ctx.name, true) ?? {},
         status: 'stopped',
         secs: (Date.now() - this.job.startedAt) / 1000,
         error: null,

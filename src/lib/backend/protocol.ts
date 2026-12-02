@@ -298,6 +298,8 @@ export interface ParamState {
   options?: [string, unknown][];
   min?: number;
   max?: number;
+  /** the label now, for a param whose schema label is computed ({source: "dynamic"}, e.g. DE's "Override layer (X)") */
+  label?: string;
 }
 
 export interface PanelState {
