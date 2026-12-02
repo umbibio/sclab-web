@@ -82,6 +82,7 @@ export function verdict(info: DatasetInfo, cap: number | null): Verdict {
     openOk: e.level !== 'over',
     openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this browser has ${LIMIT}` : '',
     footNote: e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
-    hvg: e.level === 'warn',
+    // HVG subset row hidden (markup kept) until sclab's estimate() gives Preprocess memory numbers (HANDOFF 2026-12-02)
+    hvg: false,
   };
 }
