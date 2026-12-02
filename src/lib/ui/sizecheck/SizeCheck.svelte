@@ -5,11 +5,12 @@
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
   import { cancelReading, openPending } from '../../state/session';
-  import { DEFAULT_MAX_BARCODES } from '../../sizing';
+  import { runtime } from '../../state/runtime.svelte';
+  import { DEFAULT_MAX_BARCODES, estimate } from '../../sizing';
   import { RESTART_SECONDS, aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
-  import { count, verdict } from './verdict';
+  import { count, verdict, type HvgOption } from './verdict';
 
   const p = $derived(dataset.pending!);
   const info = $derived(p.info);
@@ -19,7 +20,29 @@
   let cap = $state(DEFAULT_MAX_BARCODES);
   /** max_barcodes to send: only when the file has more barcodes than the cap */
   const maxBarcodes = $derived(canCap && info.n_obs! > cap ? cap : null);
-  const v = $derived(verdict(info, maxBarcodes));
+
+  // Keep only HVGs: what it saves comes from sclab's estimate of Preprocess on the file's shape (nothing is read yet)
+  let hvgOption = $state<HvgOption | null>(null);
+  let keepHvg = $state(false);
+  let shapeSeq = 0;
+  $effect(() => {
+    const e = estimate(info, maxBarcodes);
+    const n = ++shapeSeq;
+    if (e.level !== 'warn' || e.cells == null || e.nnz == null || info.n_vars == null) {
+      hvgOption = null;
+      return;
+    }
+    runtime.backend
+      .call('estimate.shape', { n_obs: e.cells, n_vars: info.n_vars, nnz: e.nnz })
+      .then((r) => {
+        if (n !== shapeSeq || r.memory_bytes == null || r.hvg_memory_bytes == null) return;
+        hvgOption = { saved: r.memory_bytes - r.hvg_memory_bytes, nTop: r.n_top_genes };
+      })
+      .catch(() => {}); // no estimate (older sclab): no row
+  });
+  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg));
+  /** sent with Open: only while the row shows */
+  const hvgOn = $derived(v.hvg && keepHvg);
 
   const x = $derived(info.matrices.find((m) => m.name === 'X') ?? info.matrices[0]);
   const facts = $derived([
@@ -151,11 +174,11 @@
         </section>
         {#if v.hvg}
           <div class="hvg">
-            <label title="Needs sclab support">
-              <input type="checkbox" disabled />
+            <label title="Other genes are dropped for this session · DE and gene plots see only kept genes">
+              <input type="checkbox" bind:checked={keepHvg} />
               <span class="hvg-body">
-                <span class="hvg-title"><strong>Subset to highly variable genes first</strong><span class="tag">Later</span></span>
-                <span class="cap">Keeps about 2,000 variable genes · drops the rest · peak on 20k cells: 2.8 to 0.4 GB · recorded in history</span>
+                <strong>Keep only HVGs</strong>
+                <span class="cap">{v.hvgDetail}</span>
               </span>
             </label>
           </div>
@@ -174,7 +197,7 @@
           data-sc="btn-primary"
           disabled={!v.openOk}
           title={v.openTip || undefined}
-          onclick={() => openPending(maxBarcodes)}>Open</button
+          onclick={() => openPending(maxBarcodes, hvgOn)}>Open</button
         >
       </div>
     {:else if p.phase === 'reading' || p.phase === 'preparing'}
@@ -244,7 +267,7 @@
         {#if oom && canCap}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (p.phase = 'check')}>Back to size check</button>
         {/if}
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => openPending(maxBarcodes)}>Try again</button>
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => openPending(maxBarcodes, hvgOn)}>Try again</button>
         <button type="button" class="btn" data-sc="btn-primary" data-autofocus onclick={close}>Choose another dataset</button>
       </div>
     {/if}
@@ -448,8 +471,8 @@
     display: flex;
     align-items: flex-start;
     gap: var(--sc-s-2);
-    cursor: not-allowed;
-    color: var(--sc-faint);
+    cursor: pointer;
+    color: var(--sc-ink);
   }
   .hvg input {
     margin: 2px 0 0;
@@ -464,24 +487,8 @@
     gap: var(--sc-s-1);
     min-width: 0;
   }
-  .hvg-title {
-    display: flex;
-    align-items: center;
-    gap: var(--sc-s-2);
-    flex-wrap: wrap;
-  }
-  .hvg-title strong {
+  .hvg-body strong {
     font-weight: var(--sc-fw-semibold);
-    color: var(--sc-ink-2);
-  }
-  .tag {
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-    line-height: 16px;
-    padding: 0 var(--sc-s-1);
-    border-radius: var(--sc-r-sm);
-    background: var(--sc-surface-sunk);
-    color: var(--sc-ink-2);
   }
   .foot {
     display: flex;

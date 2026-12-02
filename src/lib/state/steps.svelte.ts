@@ -635,6 +635,32 @@ class Steps {
     this.timers[name] = setTimeout(() => this.refreshPanel(name), PANEL_DEBOUNCE_MS);
   }
 
+  // ---------------------------------------------------------------- Preprocess: Keep only HVGs
+
+  /** Preprocess (its first slot in the row, else any) when its panel has "Keep only HVGs" (sclab dev28+). */
+  private hvgItem(): StepItem | undefined {
+    const has = (i: StepItem) => i.step.name === 'preprocess' && i.step.params.some((p) => p.name === 'subset_hvg');
+    return this.row.find(has) ?? this.items.find(has);
+  }
+
+  /** The size notice's "Keep only HVGs" applies: Preprocess has it, it is off, and an HVG method is selected. */
+  get canKeepHvgs(): boolean {
+    const it = this.hvgItem();
+    const vals = it && this.values[it.key];
+    return !!vals && vals.subset_hvg !== true && Array.isArray(vals.hvg_methods) && vals.hvg_methods.length > 0;
+  }
+
+  /** Turn Preprocess's "Keep only HVGs" on as a value the user set (so it is sent), and refresh its panel at once:
+   *  sclab estimates from the panel's values. false: there is nothing to turn on. */
+  async keepOnlyHvgs(): Promise<boolean> {
+    const it = this.hvgItem();
+    if (!it) return false;
+    this.setValue(it.key, 'subset_hvg', true);
+    clearTimeout(this.timers[it.key]);
+    await this.refreshPanel(it.key);
+    return true;
+  }
+
   // ---------------------------------------------------------------- selection
 
   pick(name: string) {

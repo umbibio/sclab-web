@@ -770,10 +770,11 @@ def session_code():
 
 
 class _Shape:
-    """A sparse matrix as sclab's estimate reads it: its stored values only."""
+    """A sparse matrix as sclab's estimate reads it: its stored values (and shape) only."""
 
-    def __init__(self, nnz: int):
+    def __init__(self, nnz: int, shape: tuple[int, int] = (0, 0)):
         self.nnz = int(nnz)
+        self.shape = shape
 
 
 class _WithGraph:
@@ -832,6 +833,52 @@ def _graph_edges(adata) -> int:
     key = adata.uns.get("neighbors", {}).get("connectivities_key", "connectivities")
     M = adata.obsp[key] if key in adata.obsp else None
     return int(getattr(M, "nnz", 0) or 0) if M is not None else 0
+
+
+class _ShapeOnly:
+    """An AnnData of a given shape and stored values for sclab's estimate, which reads shapes only
+    (cells, genes, nnz of the matrix, the layers, ``uns``): nothing is allocated."""
+
+    def __init__(self, n_obs: int, n_vars: int, nnz: int):
+        import pandas as pd
+
+        self.shape = (int(n_obs), int(n_vars))
+        self.n_obs, self.n_vars = self.shape
+        self.X = _Shape(nnz, self.shape)
+        self.layers, self.uns, self.obsp = {}, {}, {}
+        self.obs = pd.DataFrame(index=range(0))
+        self.var = pd.DataFrame(index=range(0))
+
+
+@method("estimate.shape")
+def estimate_shape(n_obs: int, n_vars: int, nnz: int):
+    """Preprocess's extra peak memory on a dataset of this shape, without and with "Keep only
+    HVGs" (``subset_hvg``): the size check before opening, when only the file's headers are known.
+
+    Preprocess on ``nnz`` stored values in X (the cap's share for a raw 10x file), sclab's own
+    estimate on a shape-only AnnData. The HVG numbers assume the Standard workflow's methods and
+    sclab's default N top genes (the estimate's basis says so). ``n_top_genes``: the genes each method
+    keeps (at most the gene count); with several methods in a union, up to that times the methods
+    stay. Any may be None (no model, or a sclab without it)."""
+    from sclab import estimate as sclab_estimate
+
+    adata = _ShapeOnly(n_obs, n_vars, nnz)
+    plain = sclab_estimate("preprocess", {}, adata)
+    kept = sclab_estimate("preprocess", {"subset_hvg": True}, adata)
+    try:
+        from sclab._estimate import _n_hvg
+
+        # one method: its N top genes (sclab's default when none is set)
+        n_top = int(_n_hvg({"subset_hvg": True, "hvg_methods": ["seurat"]}, adata.n_vars)[0])
+    except Exception:  # noqa: BLE001 - a sclab without it: the count is left out
+        n_top = None
+    return {
+        "memory_bytes": plain.get("memory_bytes"),
+        "hvg_memory_bytes": kept.get("memory_bytes"),
+        "n_top_genes": n_top,
+        "basis": plain.get("basis") or "",
+        "hvg_basis": kept.get("basis") or "",
+    }
 
 
 @method("estimate.pipeline")

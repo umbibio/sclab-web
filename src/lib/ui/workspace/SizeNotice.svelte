@@ -1,6 +1,7 @@
 <!-- Size check after QC (StepPanel.dc.html "hasSize", LayoutB sizeAct): an inline warning on the QC panel and the next
      step's panel, never a modal. Subsample to 20k runs sclab's Subsample step (History entry, off-row chip),
-     Continue anyway dismisses it, Use a kernel is a toast for now. -->
+     Keep only HVGs turns on Preprocess's option and estimates again, Continue anyway dismisses it, Use a kernel is a
+     toast for now. -->
 <script lang="ts">
   import { sizeCheck, SUBSAMPLE_N, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -16,6 +17,13 @@
     steps.offId = sub.key; // its chip right of All steps; the panel stays where it is
     steps.run(sub.key, '', { n: SUBSAMPLE_N });
   }
+
+  /** Preprocess's "Keep only HVGs" (a value the user set), then the check again: the notice stays if still near. */
+  async function keepHvgs() {
+    if (off || !(await steps.keepOnlyHvgs())) return;
+    toasts.push('info', 'Preprocess · keep only HVGs on');
+    await sizeCheck.recheck();
+  }
 </script>
 
 <div class="notice" role="status">
@@ -27,6 +35,18 @@
     {#if sub}
       <button type="button" class="btn btn-sm" data-sc={off ? undefined : 'btn-secondary'} disabled={off} title={steps.busy ? 'Locked while running' : undefined} onclick={subsample}>
         Subsample to 20k
+      </button>
+    {/if}
+    {#if steps.canKeepHvgs}
+      <button
+        type="button"
+        class="btn btn-sm"
+        data-sc={off ? undefined : 'btn-secondary'}
+        disabled={off}
+        title={steps.busy ? 'Locked while running' : 'Other genes are dropped for this session · DE and gene plots see only kept genes'}
+        onclick={keepHvgs}
+      >
+        Keep only HVGs
       </button>
     {/if}
     <button type="button" class="btn btn-sm ghost" data-sc="btn-ghost" onclick={() => sizeCheck.continue()}>Continue anyway</button>

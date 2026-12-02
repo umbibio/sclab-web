@@ -56,6 +56,18 @@
   function pickSubsample() {
     if (subKey && !busy && !ui.viewOnly) steps.pick(subKey);
   }
+  /** Preprocess's "Keep only HVGs": a note under the switch, and held off while no HVG method is selected (it stays
+   *  usable when on, so it can be turned off; Run is blocked by the panel's reason). */
+  function hvgField(p: { name: string }): { note: string | null; tip: string; disabled: boolean } | null {
+    if (schema?.name !== 'preprocess' || p.name !== 'subset_hvg') return null;
+    const on = vals.subset_hvg === true;
+    const none = !(Array.isArray(vals.hvg_methods) && vals.hvg_methods.length);
+    return {
+      note: none ? 'Needs an HVG method' : on ? 'Other genes dropped for this session' : '',
+      tip: 'Other genes are dropped for this session · DE and gene plots see only kept genes',
+      disabled: none && !on,
+    };
+  }
   const kernel = () => toasts.push('info', 'Kernel connection · see Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
@@ -92,6 +104,7 @@
       {:else}
         <div class="fields">
           {#each shown as p (p.name)}
+            {@const hvg = hvgField(p)}
             <ParamField
               step={name}
               {p}
@@ -99,6 +112,9 @@
               value={vals[p.name]}
               locked={busy || ui.viewOnly}
               onchange={(v) => steps.setValue(name, p.name, v)}
+              note={hvg?.note ?? null}
+              tip={hvg?.tip ?? ''}
+              disabled={hvg?.disabled ?? false}
             />
           {/each}
           {#if !anyVisible}
