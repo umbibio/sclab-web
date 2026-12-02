@@ -1,17 +1,13 @@
-<!-- Selected data (Picker.dc.html aside): what Continue opens, then the opening progress.
-     The mock's next screen is the size check, which is not built; Continue opens the dataset directly. -->
+<!-- Selected data (Picker.dc.html aside): what Continue opens. Continue copies the file into Python and reads its
+     headers (progress here), then the size check dialog opens (SizeCheck.dc.html). -->
 <script lang="ts">
   import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
-  import { runtime, toErrorInfo, type ErrorInfo } from '../../state/runtime.svelte';
-  import { steps } from '../../state/steps.svelte';
-  import { ui } from '../../state/ui.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import type { StripModel } from '../boot/bootModel';
-
-  let loadError = $state<ErrorInfo | null>(null);
 
   const sel = $derived.by(() => {
     const src = picker.source;
@@ -26,7 +22,7 @@
           { label: 'Size', value: picker.urlSize, mono: true },
           { label: 'Cells × genes', value: 'Known after reading', mono: false },
         ],
-        note: 'Python reads the whole file into browser memory.',
+        note: 'Downloaded into browser memory · then size check',
       };
     }
     const fmt = formatOf(src.file.name) || 'h5ad';
@@ -38,20 +34,21 @@
         { label: 'Size', value: fmtSize(src.file.size), mono: true },
         { label: 'Cells × genes', value: 'Known after reading', mono: false },
       ],
-      note: 'Copied into browser memory.',
+      note: 'Copied into browser memory · then size check',
     };
   });
 
+  /** Empty state: '' while a URL check runs (a spinner shows instead). */
   const noSelText = $derived.by(() => {
-    if (picker.tab === 'local') return 'No file chosen.';
-    if (!picker.urlText.trim()) return 'No dataset selected.';
-    if (picker.parts.ok && picker.checks.some((c) => c.st === 'todo') && !picker.checks.some((c) => c.st === 'failed'))
-      return 'Check the URL first.';
-    return 'URL not usable. Fix the failed checks.';
+    if (picker.tab === 'local') return 'No file chosen';
+    if (!picker.urlText.trim()) return 'No dataset selected';
+    if (picker.busy) return '';
+    if (picker.unchecked) return 'URL not checked';
+    return 'URL not usable · see failed checks';
   });
 
   const continueNote = $derived(
-    !sel ? '' : runtime.status === 'failed' ? 'Retry under Browser runtime, then continue.' : runtime.status === 'booting' ? 'Opens when Python is ready.' : '',
+    !sel ? '' : runtime.status === 'failed' ? 'Retry under Browser runtime, then continue' : runtime.status === 'booting' ? 'Opens when Python is ready' : '',
   );
 
   const strip = $derived.by((): StripModel | null => {
@@ -62,7 +59,7 @@
     return {
       tone: 'run',
       shape: 'running',
-      title: o.label || 'Reading dataset',
+      title: o.label || 'Copying file',
       measure: pct !== undefined ? `${pct}%` : fmtDuration(clock.since(o.startedAt)),
       detail: o.lastLine || (o.total ? `${fmtSize(o.done ?? 0)} of ${fmtSize(o.total)}` : o.name),
       bar: pct !== undefined ? 'det' : 'ind',
@@ -70,27 +67,22 @@
     };
   });
 
-  const err = $derived(loadError ?? dataset.error);
+  const err = $derived(dataset.error);
 
-  async function go() {
+  function go() {
     const src = picker.source;
-    if (!src || dataset.opening) return;
-    loadError = null;
-    try {
-      await dataset.open(src);
-      steps.reset();
-      await steps.load();
-      ui.section = 'analyze';
-      ui.screen = 'workspace';
-    } catch (e) {
-      if (!dataset.error) loadError = toErrorInfo(e);
-    }
+    if (!src || dataset.opening || dataset.pending) return;
+    dataset.prepare(src).catch(() => {
+      /* shown below */
+    });
   }
 </script>
 
 <aside class="sel" aria-label="Selected data">
   <h2 class="panel-title">Selected data</h2>
-  {#if !sel}
+  {#if !sel && picker.tab === 'url' && picker.busy}
+    <p class="muted checking"><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />Checking URL</p>
+  {:else if !sel}
     <p class="muted">{noSelText}</p>
   {:else}
     <strong class="name mono">{sel.name}</strong>
@@ -112,7 +104,7 @@
   {#if err}
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
-      <span><strong>Could not open.</strong> {err.type}: {err.message}</span>
+      <span><strong>Could not open</strong> · {err.type}: {err.message}</span>
     </div>
   {/if}
 
@@ -121,7 +113,7 @@
       type="button"
       class="btn"
       data-sc="btn-primary"
-      disabled={!sel || !!dataset.opening}
+      disabled={!sel || !!dataset.opening || !!dataset.pending}
       title={!sel ? 'No dataset selected' : undefined}
       onclick={go}
     >
@@ -144,6 +136,11 @@
   .muted {
     color: var(--sc-muted);
     line-height: var(--sc-lh-body);
+  }
+  .checking {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
   }
   .name {
     font-weight: var(--sc-fw-semibold);

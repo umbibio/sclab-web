@@ -1,9 +1,10 @@
 // Browser facts the boot and picker screens show (Boot board: "Expected start time", "Browser features").
+import { BOOT_SECONDS, aboutTime } from '../timings';
 
 export type BrowserId = 'chrome' | 'safari' | 'firefox';
 
 export const BROWSERS: Record<BrowserId, { name: string; range: string; note: string }> = {
-  chrome: { name: 'Chrome', range: '30–75 s', note: 'Fastest. Best for large data.' },
+  chrome: { name: 'Chrome', range: aboutTime(BOOT_SECONDS), note: 'Fastest. Best for large data.' },
   safari: { name: 'Safari', range: '30–45 s', note: 'Cannot keep sessions.' },
   firefox: { name: 'Firefox', range: '3–5 min', note: 'Several times slower. Caches fully on repeat visits.' },
 };

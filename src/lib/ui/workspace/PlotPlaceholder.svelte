@@ -26,7 +26,7 @@
             </div>
           {/each}
         </div>
-        {#if !sum.obs.length}<p class="cap">No cell annotations.</p>{/if}
+        {#if !sum.obs.length}<p class="cap">No cell annotations</p>{/if}
       </div>
     {/if}
   </div>

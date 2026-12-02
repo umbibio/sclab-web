@@ -3,15 +3,9 @@
   import type { ITab } from '../../state/ui.svelte';
 
   let { tab }: { tab: ITab } = $props();
-  const TEXT: Record<ITab, string> = {
-    step: '',
-    plot: 'Plot settings are not built yet.',
-    select: 'Selection tools are not built yet.',
-    views: 'Saved views are not built yet.',
-  };
 </script>
 
-<p class="ph">{TEXT[tab]}</p>
+<p class="ph" data-tab={tab}>Not built yet</p>
 
 <style>
   .ph {

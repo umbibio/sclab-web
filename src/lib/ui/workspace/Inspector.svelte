@@ -1,7 +1,8 @@
 <!-- Inspector (LayoutB.dc.html): docked column 340–560 px with a resize handle on its left edge (drag, or arrows
      16 px, Home/End), tabs Step, Plot, Select, Views; or collapsed to a 40 px icon strip whose icons open a floating
-     peek (hover after 150 ms, closes 300 ms after leaving; a click or a press inside keeps it; Pin docks it).
-     Not built: the 1280 px overlay mode and the Results tab. -->
+     peek (hover after 150 ms, closes 300 ms after leaving; a click or a press inside keeps it; Escape or a click
+     outside closes it; Pin docks it). Below 1366 px it starts collapsed (ui.setNarrow, HANDOFF "Laptop inspector").
+     Not built: the Overlay laptop variant and the Results tab. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { steps } from '../../state/steps.svelte';

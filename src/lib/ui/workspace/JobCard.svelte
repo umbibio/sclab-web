@@ -1,46 +1,66 @@
-<!-- Job card (JobCard.dc.html): running (Cancel), cancelling, cannot be interrupted (Stop and restore, Keep waiting),
-     restoring (restart Python, reopen the dataset, rebuild panels).
-     Without cross-origin isolation there is no Cancel (Boot board: "No Cancel. Stop restarts Python…"), so the running
-     card offers Stop directly; that variant is not drawn in the mock. -->
+<!-- Job card (JobCard.dc.html, HANDOFF "Restore after Stop", "Steps needing an extra package"): installing a
+     package, saving a restore point, running (Cancel), cancelling, cannot be interrupted (Stop and restore, Keep
+     waiting), restoring (restart Python, then the restore point, or reopen and replay). Without cross-origin
+     isolation there is no Cancel: the running card shows only Stop, in the warning style. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { steps } from '../../state/steps.svelte';
+  import { steps, type RestoreStage } from '../../state/steps.svelte';
+  import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
 
   const job = $derived(steps.job);
-  const label = $derived(steps.label(job.step));
-  const native = $derived(job.phase === 'native');
-  const title = $derived(
-    job.phase === 'running'
-      ? `${label} running`
-      : job.phase === 'cancelling'
-        ? `Cancelling ${label}`
-        : native
-          ? `${label} cannot be interrupted`
-          : `Restoring to before ${label}`,
+  const label = $derived(
+    job.action ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action) : steps.label(job.step),
   );
+  const native = $derived(job.phase === 'native');
+  const r = $derived(job.restore);
+  const title = $derived.by(() => {
+    switch (job.phase) {
+      case 'installing':
+        return `Installing ${job.install}`;
+      case 'saving':
+        return label;
+      case 'running':
+        return `${label} running`;
+      case 'cancelling':
+        return `Cancelling ${label}`;
+      case 'native':
+        return `${label} cannot be interrupted`;
+      default:
+        if (r?.stop) return `Restoring to before ${r.to}`;
+        return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
+    }
+  });
   const canCancel = runtime.backend.canInterrupt;
-  const dsName = $derived(dataset.source ? sourceName(dataset.source) : '');
+  const stopLine = $derived(`Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · restores to before ${label}`);
+  const dsName = $derived(dataset.source ? sourceName(dataset.source) : 'dataset');
+  const STAGES: Record<string, RestoreStage[]> = {
+    'stop-snapshot': ['boot', 'snapshot'],
+    'stop-replay': ['boot', 'reopen', 'replay'],
+    snapshot: ['snapshot'],
+    replay: ['reopen', 'replay'],
+  };
+  const stages = $derived.by(() => {
+    if (!r) return [];
+    const order = STAGES[(r.stop ? 'stop-' : '') + r.kind];
+    const at = Math.max(0, order.indexOf(r.stage));
+    const names: Record<RestoreStage, string> = {
+      boot: 'Restarting Python',
+      snapshot: 'Reading restore point',
+      reopen: `Reopening ${dsName}`,
+      replay: `Replaying ${r.replay || 'History'}`,
+    };
+    return order.map((k, i) => ({ k, label: names[k], st: (i < at ? 'done' : i === at ? 'cur' : 'todo') as 'done' | 'cur' | 'todo' }));
+  });
+  const pct = $derived(job.progress == null ? null : Math.round(Math.min(1, Math.max(0, job.progress)) * 100));
 </script>
 
-{#snippet stage(state: 'done' | 'cur' | 'todo', text: string, note: string)}
-  <li>
-    {#if state === 'cur'}
-      <Icon name="loader-circle" size={14} spin style="color:var(--sc-run)" />
-    {:else if state === 'done'}
-      <Icon name="check" size={14} style="color:var(--sc-ok)" />
-    {:else}
-      <Icon name="circle" size={14} style="color:var(--sc-field)" />
-    {/if}
-    <span class="grow" class:todo={state === 'todo'}>{text}</span>
-    {#if note}<span class="cap">{note}</span>{/if}
-  </li>
-{/snippet}
-
-{#snippet stopBlock()}
-  <p class="ink2"><strong>Stop</strong> restarts Python (about 1 min) and restores the data to before {label}. The running computation is lost.</p>
+{#snippet bar()}
+  <div class="track" aria-hidden="true">
+    {#if pct != null}<div class="fill" style="width:{pct}%"></div>{:else}<div class="sweep"></div>{/if}
+  </div>
 {/snippet}
 
 <section class="card" class:native role="status" aria-live="polite">
@@ -51,41 +71,59 @@
       <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
     {/if}
     <span class="title">{title}</span>
-    {#if job.phase !== 'restoring'}<span class="elapsed">{clock.since(job.startedAt)} s</span>{/if}
+    {#if job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)} s</span>{/if}
   </div>
 
-  {#if job.phase === 'running'}
+  {#if job.phase === 'installing'}
     <div class="body">
-      <div class="track" aria-hidden="true"><div class="sweep"></div></div>
-      <code>{job.lastLine || ' '}</code>
+      {@render bar()}
+      <span class="line">{pct != null ? `${job.lastLine} · ${pct}%` : job.lastLine}</span>
+    </div>
+  {:else if job.phase === 'running' || job.phase === 'saving'}
+    <div class="body">
+      {@render bar()}
+      {#if job.phase === 'saving'}
+        <span class="line">Saving restore point</span>
+      {:else}
+        <code>{job.lastLine || ' '}</code>
+      {/if}
       {#if canCancel}
         <div class="act">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
-          <span class="hint">Stops at the next Python instruction. Data unchanged.</span>
+          <span class="hint">Next Python instruction · data unchanged</span>
         </div>
       {:else}
-        {@render stopBlock()}
         <div class="act">
-          <button type="button" class="btn" data-sc="btn-danger" onclick={() => steps.stop()}>Stop and restore</button>
+          <button type="button" class="btn warn" title="Cancel unavailable · page not isolated" onclick={() => steps.stop()}>Stop</button>
+          <span class="hint">{stopLine}</span>
         </div>
       {/if}
     </div>
   {:else if job.phase === 'cancelling'}
-    <div class="body ink2">Waiting for the next Python instruction.</div>
+    <div class="body ink2">Waiting for the next Python instruction</div>
   {:else if native}
     <div class="body">
-      <p>Running native code (BLAS, ARPACK, kNN).</p>
-      {@render stopBlock()}
+      <p>In native code · Cancel may not respond</p>
+      <p class="ink2">{stopLine}</p>
       <div class="act wrap">
         <button type="button" class="btn" data-sc="btn-danger" onclick={() => steps.stop()}>Stop and restore</button>
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.wait()}>Keep waiting</button>
       </div>
     </div>
   {:else}
-    <ol class="body">
-      {@render stage(job.stage === 'boot' ? 'cur' : 'done', 'Restart Python', 'runtime from cache, import sclab')}
-      {@render stage(job.stage === 'reopen' ? 'cur' : 'todo', 'Reopen the dataset', dsName)}
-      {@render stage('todo', 'Rebuild panels and plot', '')}
+    <ol class="stages">
+      {#each stages as f (f.k)}
+        <li class:todo={f.st === 'todo'}>
+          {#if f.st === 'cur'}
+            <Icon name="loader-circle" size={14} spin style="color:var(--sc-run)" />
+          {:else if f.st === 'done'}
+            <Icon name="check" size={14} style="color:var(--sc-ok)" />
+          {:else}
+            <Icon name="circle" size={14} style="color:var(--sc-field)" />
+          {/if}
+          <span class="grow">{f.label}</span>
+        </li>
+      {/each}
     </ol>
   {/if}
 </section>
@@ -133,6 +171,25 @@
     background: var(--sc-run-track);
     overflow: hidden;
   }
+  .fill {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--sc-run);
+    transition: width var(--sc-dur-2) linear;
+  }
+  .line {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stages {
+    padding: var(--sc-s-2) var(--sc-s-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
   .sweep {
     width: 30%;
     height: 4px;
@@ -165,18 +222,28 @@
   .ink2 {
     color: var(--sc-ink-2);
   }
-  strong {
-    font-weight: var(--sc-fw-semibold);
+  .btn.warn {
+    background: var(--sc-warn-soft);
+    border-color: var(--sc-warn-line);
+    color: var(--sc-warn-ink);
+  }
+  .btn.warn:hover {
+    border-color: var(--sc-warn);
   }
   li {
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
+    min-height: 24px;
+  }
+  li.todo {
+    color: var(--sc-muted);
   }
   .grow {
     flex: 1 1 auto;
-  }
-  .grow.todo {
-    color: var(--sc-muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

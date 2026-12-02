@@ -1,0 +1,131 @@
+<!-- Toast stack (LayoutB.dc.html, HANDOFF "Messages"): 360 px, radius 8, shadow-2; status icon, one-line message,
+     optional action link, close. In Analyze it sits at the bottom-right of the plot area (left of the inspector,
+     the strip, or the floating tab: `inset`); elsewhere at the page's bottom-right (`page`). -->
+<script lang="ts">
+  import { toasts, type ToastKind } from '../../state/toasts.svelte';
+  import Icon from '../Icon.svelte';
+  import type { IconName } from '../icons';
+
+  let { page = false, inset = 0 }: { page?: boolean; inset?: number } = $props();
+
+  const ICON: Record<ToastKind, [IconName, string]> = {
+    info: ['info', 'var(--sc-muted)'],
+    success: ['circle-check', 'var(--sc-ok)'],
+    warning: ['triangle-alert', 'var(--sc-warn)'],
+    error: ['circle-x', 'var(--sc-danger)'],
+  };
+</script>
+
+{#if toasts.items.length}
+  <div class="host" class:page style={page ? undefined : `right:${16 + inset}px;max-width:calc(100% - ${32 + inset}px)`}>
+    <div
+      class="list"
+      role="region"
+      aria-label="Notifications"
+      aria-live="polite"
+      onpointerenter={() => toasts.hold(true)}
+      onpointerleave={() => toasts.hold(false)}
+      onfocusin={() => toasts.hold(true)}
+      onfocusout={() => toasts.hold(false)}
+    >
+      {#each toasts.items as t (t.id)}
+        <div class="toast" role={t.kind === 'info' || t.kind === 'success' ? 'status' : 'alert'}>
+          <Icon name={ICON[t.kind][0]} size={16} style="flex:0 0 auto;margin-top:8px;color:{ICON[t.kind][1]}" />
+          <span class="text">{t.text}</span>
+          {#if t.act}
+            <button type="button" class="act" data-sc="link" onclick={() => toasts.act(t.id)}>{t.act.label}</button>
+          {/if}
+          <button
+            type="button"
+            class="icon-btn"
+            data-sc="btn-icon"
+            aria-label="Close message: {t.text}"
+            title="Close"
+            onclick={() => toasts.close(t.id, true)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        </div>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .host {
+    position: absolute;
+    z-index: 6;
+    bottom: var(--sc-s-4);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    pointer-events: none;
+  }
+  .host.page {
+    position: fixed;
+    z-index: 40;
+    right: var(--sc-s-4);
+    max-width: calc(100% - 32px);
+  }
+  .list {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--sc-s-2);
+    max-width: 100%;
+  }
+  .toast {
+    pointer-events: auto;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    width: 360px;
+    max-width: 100%;
+    padding: var(--sc-s-1) var(--sc-s-1) var(--sc-s-1) var(--sc-s-3);
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    color: var(--sc-ink);
+    font-size: var(--sc-fs-md);
+    line-height: 20px;
+    animation: toast-in var(--sc-dur-2) ease-out;
+  }
+  .text {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 0;
+    overflow-wrap: anywhere;
+  }
+  .act {
+    flex: 0 0 auto;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-md);
+    background: transparent;
+    color: var(--sc-link);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toast {
+      animation: none;
+    }
+  }
+</style>

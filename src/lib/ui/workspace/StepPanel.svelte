@@ -1,8 +1,11 @@
 <!-- Step tab (StepPanel.dc.html, States.dc.html "Step failed"): the form from step.panel_state, Run, result,
-     reason, warning and the step's action buttons. Re-fetches panel_state when a value changes (steps.setValue). -->
+     reason, warning and the step's action buttons. Re-fetches panel_state when a value changes (steps.setValue).
+     A step that can't run here, or needs an install first, shows a muted line under its title (HANDOFF "Steps
+     needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check"). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
-  import { steps } from '../../state/steps.svelte';
+  import { mb, steps } from '../../state/steps.svelte';
+  import { WASM_LIMIT } from '../../sizing';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import ParamField from './ParamField.svelte';
@@ -16,35 +19,45 @@
   const job = $derived(steps.job);
   const busy = $derived(steps.busy);
   const mine = $derived(busy && job.step === name && job.phase !== 'restoring');
-  const reason = $derived(steps.reason(name));
-  const group = $derived(schema && schema.order >= 1000 ? 'Analysis' : 'Processing');
+  const reasons = $derived(steps.reasons(name));
   const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name]) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
-  const errLine = $derived(run?.st === 'failed' && run.error ? `${run.error.type}: ${run.error.message.split('\n')[0]}` : '');
+  const errLine = $derived(
+    run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
+  );
   const canRun = $derived(steps.canRun(name));
+  const est = $derived(steps.estimate(name));
+  const gb = (b: number) => (b / 2 ** 30).toFixed(1);
+  const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
+  const slow = $derived(est?.seconds != null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
+  const memLine = $derived.by(() => {
+    if (!est || est.peak_bytes == null) return '';
+    if (est.level === 'over') return `Needs about ${gb(est.peak_bytes)} GB · over ${LIMIT_GB} GB limit`;
+    if (est.level === 'warn') return `Peak about ${gb(est.peak_bytes)} / ${LIMIT_GB} GB · may run out of memory`;
+    return '';
+  });
+  const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
+  const runLabel = $derived(schema?.install ? 'Install and run' : schema?.run_label || 'Run');
 </script>
 
 {#if !schema}
-  <p class="pad muted">No step selected.</p>
+  <p class="pad muted">No step selected</p>
 {:else}
   <div class="pad">
-    {#if reason && st === 'unavailable'}
-      <p class="notice">
-        <Icon name="info" size={16} style="color:var(--sc-muted)" />
-        <span>{reason}</span>
-      </p>
-    {/if}
-
     <section class="panel" aria-label="{schema.label} step">
       <div class="title">
         <h3>{schema.label}</h3>
-        <span class="cap">{group}</span>
+        {#if reasons.unavailable}
+          <p class="cap">{reasons.unavailable}</p>
+        {:else if schema.install}
+          <p class="cap">Needs {schema.install.label} · {mb(schema.install.bytes)}</p>
+        {/if}
       </div>
 
       {#if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
-          {mine || !job.step ? 'Locked while running.' : `Locked while ${steps.label(job.step)} runs.`}
+          {mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
       {/if}
 
@@ -63,38 +76,55 @@
             />
           {/each}
           {#if !anyVisible}
-            <p class="muted">No parameters to set.</p>
+            <p class="muted">No parameters</p>
           {/if}
         </div>
 
         <div class="runarea">
+          {#if sizeLine && !mine}
+            <div class="size" class:warn={est?.level === 'warn'} class:over={est?.level === 'over'}>
+              {#if est?.level === 'warn' || est?.level === 'over'}
+                <Icon name="triangle-alert" size={14} style="color:var({est.level === 'over' ? '--sc-danger' : '--sc-warn'});margin-top:2px" />
+              {/if}
+              <span>
+                {sizeLine}
+                {#if est?.level === 'over'}
+                  <span class="links">
+                    <button type="button" class="link" data-sc="link" title="Not designed yet">Subsample…</button>
+                    <button type="button" class="link" data-sc="link" title="Not designed yet">Use a kernel</button>
+                  </span>
+                {/if}
+              </span>
+            </div>
+          {/if}
           <div class="runrow">
             {#if mine}
               <button type="button" class="btn running" disabled>
                 <Icon name="loader-circle" size={16} spin />
-                {job.phase === 'cancelling' ? 'Cancelling…' : 'Running'}
+                {job.phase === 'cancelling' ? 'Cancelling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)} s</span>{/if}
               </button>
             {:else if run?.st === 'failed'}
               <button type="button" class="btn failed" disabled={!canRun} onclick={() => steps.run(name)}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
-                Failed. Run again
+                {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
               <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun} onclick={() => steps.run(name)}>
-                {schema.run_label || 'Run'}
+                {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
+                {runLabel}
               </button>
             {/if}
             {#if !mine && st === 'ok'}
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
             {:else if !mine && st === 'cancelled'}
-              <span class="result">Cancelled. Data unchanged.</span>
+              <span class="result">Cancelled · data unchanged</span>
             {/if}
           </div>
 
           {#if errLine}
             <p class="err" role="alert">{errLine}</p>
-            {#if run?.error?.traceback}
+            {#if run?.error?.traceback && !run.install}
               <details class="tb">
                 <summary>Details</summary>
                 <pre>{run.error.traceback}</pre>
@@ -102,8 +132,8 @@
             {/if}
           {/if}
 
-          {#if reason && st !== 'unavailable' && !busy}
-            <p class="cap">{reason}</p>
+          {#if reasons.blocked && !reasons.unavailable && !busy}
+            <p class="cap">{reasons.blocked}</p>
           {/if}
           {#if panel.warning}
             <p class="warn">
@@ -123,8 +153,9 @@
                   type="button"
                   class="btn"
                   data-sc={a.style === 'danger' ? 'btn-danger' : 'btn-secondary'}
-                  disabled
-                  title={ast?.tooltip || a.tooltip || a.help || 'Not available yet'}
+                  disabled={!steps.canAction(name, a.name)}
+                  title={ast?.tooltip || a.tooltip || a.help || undefined}
+                  onclick={() => steps.run(name, a.name)}
                 >
                   {a.label}
                 </button>
@@ -151,19 +182,45 @@
   .muted {
     color: var(--sc-muted);
   }
-  .notice {
-    align-items: center;
+  .title {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .size {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    padding-top: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-muted);
+  }
+  .size.warn {
+    color: var(--sc-warn-ink);
+  }
+  .size.over {
+    color: var(--sc-danger-ink);
+  }
+  .links {
+    display: inline-flex;
+    gap: var(--sc-s-2);
+    margin-left: var(--sc-s-2);
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--sc-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
   }
   .panel {
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-4);
-  }
-  .title {
-    display: flex;
-    align-items: baseline;
-    gap: var(--sc-s-2);
-    flex-wrap: wrap;
   }
   h3 {
     font-size: var(--sc-fs-lg);

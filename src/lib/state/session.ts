@@ -1,0 +1,38 @@
+// Moves between picker and workspace: open after the size check, cancel a read, leave a dataset.
+import { dataset } from './dataset.svelte';
+import { runtime } from './runtime.svelte';
+import { steps } from './steps.svelte';
+import { toasts } from './toasts.svelte';
+import { ui } from './ui.svelte';
+
+/** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. */
+export async function openPending(maxBarcodes: number | null) {
+  try {
+    await dataset.openPending(maxBarcodes);
+    if (dataset.pending) dataset.pending.phase = 'preparing';
+    steps.reset();
+    await steps.load();
+    dataset.pending = null;
+    ui.section = 'analyze';
+    ui.setViewOnly(false);
+    ui.screen = 'workspace';
+  } catch (e) {
+    dataset.failPending(e);
+  }
+}
+
+/** Cancel while reading: Python cannot stop mid-read, so restart it. Back to the picker. */
+export function cancelReading() {
+  dataset.pending = null;
+  runtime.retry();
+}
+
+/** Top bar dataset name: back to the picker. The caller confirms first if steps ran. */
+export function leaveDataset() {
+  steps.reset();
+  toasts.clearShown();
+  dataset.close();
+  ui.closeCatalog();
+  ui.closePeek();
+  ui.screen = 'picker';
+}

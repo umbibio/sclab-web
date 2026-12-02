@@ -1,14 +1,15 @@
-<!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, notice, plot area and inspector.
-     View only hides the step row and the Step tab. While Stop restores, a scrim with the job card covers the workspace. -->
+<!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, plot area and inspector. Toasts float at the
+     bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
+     While the data is restored, a scrim with the job card covers the workspace. -->
 <script lang="ts">
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
-  import NoticeBar from './NoticeBar.svelte';
   import PlotPlaceholder from './PlotPlaceholder.svelte';
   import Rail from './Rail.svelte';
   import StepRow from './StepRow.svelte';
+  import Toasts from './Toasts.svelte';
   import TopBar from './TopBar.svelte';
 
   const restoring = $derived(steps.job.phase === 'restoring');
@@ -21,16 +22,19 @@
     <div class="content">
       {#if ui.section === 'analyze'}
         {#if !ui.viewOnly}<StepRow />{/if}
-        <NoticeBar />
         <div class="work">
-          <PlotPlaceholder />
+          <div class="plotarea">
+            <PlotPlaceholder />
+            <Toasts inset={ui.inspCollapsed && ui.peek ? ui.inspW : 0} />
+          </div>
           <Inspector />
         </div>
       {:else}
         <div class="page">
           <h2 class="screen-title">{ui.section === 'data' ? 'History & tables' : 'Settings'}</h2>
-          <p class="muted">Not built yet.</p>
+          <p class="muted">Not built yet</p>
         </div>
+        <Toasts page />
       {/if}
     </div>
   </div>
@@ -67,6 +71,13 @@
   .work {
     position: relative;
     flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+  }
+  .plotarea {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
     min-height: 0;
     display: flex;
   }

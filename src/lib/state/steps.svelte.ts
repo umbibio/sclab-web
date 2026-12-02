@@ -1,9 +1,13 @@
 // Steps: the list from `steps.list`, each step's panel state (`step.panel_state`) and form values, run status,
-// the running job (Cancel, then Stop), and the workspace notice.
-// The form renders from panel_state (docs/contracts/step-schema.md); values re-fetch it on change.
-import type { PanelState, StepSchema } from '../backend';
+// the running job (install, restore point, run, Cancel, then Stop) and restore after Stop, Cancel or failure.
+// The form renders from panel_state (docs/contracts/step-schema.md); values re-fetch it on change. Steps that
+// can't run here (`available: false`) or need an install first get a panel built from the schema defaults.
+import { BackendError, type BackendEvent, type DatasetSummary, type HistoryEntry, type ParamSchema, type PanelState, type StepSchema } from '../backend';
+import { stepEstimate, type StepEstimate } from '../sizing';
+import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { dataset } from './dataset.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
+import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
@@ -13,22 +17,37 @@ export interface RunRecord {
   /** seconds; absent for steps found in the dataset history */
   time?: number;
   error?: ErrorInfo;
+  /** the install before the run failed: the error is the whole line, the button reads Retry */
+  install?: boolean;
 }
 
-export type JobPhase = 'idle' | 'running' | 'cancelling' | 'native' | 'restoring';
+export type JobPhase = 'idle' | 'installing' | 'saving' | 'running' | 'cancelling' | 'native' | 'restoring';
+export type RestoreStage = 'boot' | 'snapshot' | 'reopen' | 'replay';
+
+/** How the data comes back (JobCard.dc.html restoring). */
+export interface Restore {
+  /** after Stop: Python restarts first */
+  stop: boolean;
+  kind: 'snapshot' | 'replay';
+  stage: RestoreStage;
+  /** label of the step the data returns to before */
+  to: string;
+  /** "2/3 · PCA" while replaying */
+  replay: string;
+}
 
 export interface Job {
   phase: JobPhase;
   step: string;
+  /** step.action name, '' for step.run */
+  action: string;
   startedAt: number;
   lastLine: string;
-  /** restoring: 'boot' (restart Python), then 'reopen' (read the dataset again) */
-  stage: '' | 'boot' | 'reopen';
-}
-
-export interface Notice {
-  text: string;
-  tone: 'info' | 'danger';
+  /** 0..1 when known (install bytes, progress events, tqdm "NN%|"), else null */
+  progress: number | null;
+  /** installing: what ("scrublet") */
+  install: string;
+  restore: Restore | null;
 }
 
 /** After Cancel, how long to wait for KeyboardInterrupt before offering Stop (JobCard "cannot be interrupted"). */
@@ -36,9 +55,47 @@ const CANCEL_GRACE_MS = 3500;
 /** Debounce for re-fetching panel_state while typing. */
 const PANEL_DEBOUNCE_MS = 200;
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', startedAt: 0, lastLine: '', stage: '' });
+/** "Doublet Detection", "doublet-detection" -> "doublet_detection" */
+const key = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '_');
+/** Steps that save a restore point first (HANDOFF "Restore after Stop": long steps, plus QC and Preprocess). */
+const RESTORE_POINT = new Set(['qc', 'preprocess', 'pca', 'neighbors', 'umap', 'cluster', 'doublet_detection', 'integration', 'de', 'differential_expression']);
+/** Not transactional (yet): after a Cancel or failure the data may be half-changed, so the app restores. */
+const NOT_TRANSACTIONAL = new Set(['qc', 'preprocess']);
 
-export type CatalogGroup = { label: string; steps: StepSchema[]; numbered: boolean };
+const stepKeys = (s: StepSchema) => [...new Set([key(s.name), key(s.description), key(s.label)])];
+const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt' || t === 'Stopped';
+const firstLine = (s: string) => s.split('\n')[0];
+/** Only successful entries are replayed (cancelled and failed ones changed nothing). Older sclab has no status. */
+const replayable = (h: HistoryEntry) => !h.status || h.status === 'success';
+const lastLine = (text: string) =>
+  text
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .pop() ?? '';
+
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null });
+
+class InstallError extends Error {
+  constructor(
+    readonly label: string,
+    readonly info: ErrorInfo,
+  ) {
+    super(info.message);
+  }
+}
+
+/** What a run needs if it has to be undone. */
+interface RunCtx {
+  name: string;
+  label: string;
+  /** history before the step (replay source) */
+  before: HistoryEntry[];
+  /** restore point saved right before this step */
+  snapId: string | null;
+  /** step.run was called (before that the data is untouched) */
+  started: boolean;
+}
 
 class Steps {
   list = $state.raw<StepSchema[]>([]);
@@ -49,31 +106,77 @@ class Steps {
   /** Last step picked from the catalog that is not in the row (its chip sits right of All steps). */
   offId = $state('');
   job = $state<Job>(idleJob());
-  notice = $state<Notice | null>(null);
+  /** A step changed the data since the dataset was opened (leaving loses it). */
+  private changed = $state(false);
+  /** A restore failed or the source is gone: the data in Python is not trustworthy until reopened. */
+  stale = $state(false);
 
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
   private cancelTimer: ReturnType<typeof setTimeout> | null = null;
+  private ctx: RunCtx | null = null;
+  /** The latest restore point (the backend keeps only that one). */
+  private snapId: string | null = null;
+  private snapBytes = 0;
+  /** Wall-clock seconds of the runs made here, by history index (history entries carry no duration). */
+  private durations = new Map<number, number>();
 
   get pipeline(): StepSchema[] {
     return this.list.filter((s) => s.pipeline).sort((a, b) => a.order - b.order);
   }
 
-  /**
-   * Catalog groups: Pipeline (numbered like the chips), then the other steps. The schema has no category yet,
-   * so order < 1000 counts as Processing and order >= 1000 as Analysis (contract: analysis steps are 1000).
-   */
-  get catalog(): CatalogGroup[] {
-    const rest = this.list.filter((s) => !s.pipeline).sort((a, b) => a.order - b.order);
-    return [
-      { label: 'Pipeline', steps: this.pipeline, numbered: true },
-      { label: 'Processing', steps: rest.filter((s) => s.order < 1000), numbered: false },
-      { label: 'Analysis', steps: rest.filter((s) => s.order >= 1000), numbered: false },
-    ].filter((g) => g.steps.length > 0);
+  /** Catalog groups by sclab's category (Pipeline, Processing, Analysis, then any other). Pipeline steps are numbered like the chips. */
+  get catalog(): { id: string; label: string; rows: { step: StepSchema; num: string }[] }[] {
+    const nums = new Map(this.pipeline.map((s, i) => [s.name, String(i + 1)]));
+    const order = ['pipeline', 'processing', 'analysis'];
+    const groups = new Map<string, StepSchema[]>();
+    for (const s of [...this.list].sort((a, b) => a.order - b.order)) {
+      const c = (s.category || 'other').toLowerCase();
+      if (!groups.has(c)) groups.set(c, []);
+      groups.get(c)!.push(s);
+    }
+    const ids = [...groups.keys()].sort((a, b) => {
+      const ia = order.indexOf(a);
+      const ib = order.indexOf(b);
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+    return ids.map((id) => ({
+      id,
+      label: id.charAt(0).toUpperCase() + id.slice(1),
+      rows: groups.get(id)!.map((step) => ({ step, num: nums.get(step.name) ?? '' })),
+    }));
+  }
+
+  /** True when a step changed the data since the dataset was opened (leaving loses it). */
+  get ranSinceOpen(): boolean {
+    return this.changed;
   }
 
   get busy(): boolean {
     return this.job.phase !== 'idle';
+  }
+
+  /** Stop restores from the restore point saved before the running step, else by replay. */
+  get stopKind(): 'snapshot' | 'replay' {
+    return this.ctx?.snapId && this.ctx.snapId === this.snapId ? 'snapshot' : 'replay';
+  }
+
+  /** What Stop would take: the restart, plus the replayed steps (recorded duration, else the size model, else a default). */
+  get stopSeconds(): number {
+    const ctx = this.ctx;
+    if (!ctx || this.stopKind === 'snapshot') return RESTART_SECONDS;
+    let t = RESTART_SECONDS;
+    ctx.before.forEach((h, i) => {
+      if (i < dataset.openHistLen || !replayable(h)) return;
+      const known = this.durations.get(i);
+      if (known != null) {
+        t += known;
+        return;
+      }
+      const s = this.list.find((x) => x.description === h.step || x.name === h.step);
+      t += (s && this.estimate(s.name)?.seconds) || REPLAY_STEP_SECONDS;
+    });
+    return t;
   }
 
   schema(name: string): StepSchema | undefined {
@@ -84,19 +187,50 @@ class Steps {
     return this.schema(name)?.label ?? name;
   }
 
+  /** A history entry's step (sclab key, e.g. "QC") as a label. */
+  historyLabel(step: string): string {
+    return this.list.find((s) => s.description === step || s.name === step)?.label ?? step;
+  }
+
   inRow(name: string): boolean {
     return this.pipeline.some((s) => s.name === name);
   }
 
+  /**
+   * Why a step cannot run. `unavailable`: never here (steps.list `available: false` with no install offer):
+   * grey chip, dashed in the catalog, muted line in the panel. `blocked`: not now (panel_state `reason`, e.g.
+   * "Needs PCA", or `unavailable` for a parameter choice that can't run here): Run disabled, one line under Run.
+   */
+  reasons(name: string): { unavailable: string | null; blocked: string | null } {
+    const s = this.schema(name);
+    const p = this.panels[name];
+    const unavailable = s && !s.available && !s.install ? (s.unavailable ?? 'Not available here') : null;
+    return { unavailable, blocked: p?.unavailable ?? p?.reason ?? null };
+  }
+
   reason(name: string): string | null {
-    return this.panels[name]?.reason ?? null;
+    const r = this.reasons(name);
+    return r.unavailable ?? r.blocked;
+  }
+
+  /** Memory and time estimate for the step on the open dataset (sizing.stepEstimate), null without a model. */
+  estimate(name: string): StepEstimate | null {
+    const s = this.schema(name);
+    const cells = dataset.summary?.n_obs;
+    const used = runtime.memory?.used;
+    if (!s || cells == null || used == null) return null;
+    for (const k of stepKeys(s)) {
+      const e = stepEstimate(k, cells, used);
+      if (e) return e;
+    }
+    return null;
   }
 
   status(name: string): StepStatus {
     if (this.busy && this.job.step === name && this.job.phase !== 'restoring') return 'running';
     const r = this.runs[name];
     if (r) return r.st;
-    if (this.reason(name)) return 'unavailable';
+    if (this.reasons(name).unavailable) return 'unavailable';
     return 'ready';
   }
 
@@ -105,7 +239,7 @@ class Steps {
     const st = this.status(name);
     const r = this.runs[name];
     if (st === 'ok') return r?.time !== undefined ? `Ran ${fmtSec(r.time)}` : 'Ran';
-    if (st === 'ready') return 'Ready';
+    if (st === 'ready') return this.reasons(name).blocked ?? 'Ready';
     if (st === 'running') return `Running ${elapsed} s`;
     if (st === 'cancelled') return 'Cancelled';
     if (st === 'failed') return 'Failed';
@@ -119,12 +253,16 @@ class Steps {
     const list = await runtime.backend.call('steps.list', {});
     this.list = list;
     this.runs = historyRuns(list);
-    await Promise.all(list.map((s) => this.refreshPanel(s.name)));
+    await this.refreshAll();
     if (!this.sel || !this.schema(this.sel)) {
       const pipe = this.pipeline;
       const next = pipe.find((s) => this.status(s.name) === 'ready') ?? pipe[0] ?? list[0];
       this.sel = next?.name ?? '';
     }
+  }
+
+  private refreshAll() {
+    return Promise.all(this.list.map((s) => this.refreshPanel(s.name)));
   }
 
   /** Params to send: current values, minus hidden params marked omit_hidden. */
@@ -144,6 +282,14 @@ class Steps {
 
   async refreshPanel(name: string) {
     const n = (this.seq[name] = (this.seq[name] ?? 0) + 1);
+    const schema = this.schema(name);
+    // unavailable or not installed yet: panel_state would raise, build the form from the schema
+    if (schema && !schema.available) {
+      const panel = defaultPanel(schema, this.values[name]);
+      this.panels[name] = panel;
+      this.values[name] = Object.fromEntries(Object.entries(panel.params).map(([k, p]) => [k, p.value]));
+      return;
+    }
     try {
       const st = await runtime.backend.call('step.panel_state', { step: name, params: this.params(name) });
       if (this.seq[name] !== n) return; // a newer request is on its way
@@ -158,6 +304,7 @@ class Steps {
       const prev = this.panels[name];
       this.panels[name] = {
         params: prev?.params ?? {},
+        unavailable: prev?.unavailable ?? null,
         reason: prev?.reason ?? null,
         warning: prev?.warning ?? null,
         error: `${info.type}: ${info.message}`,
@@ -187,56 +334,263 @@ class Steps {
   // ---------------------------------------------------------------- running
 
   canRun(name: string): boolean {
-    return !this.busy && !ui.viewOnly && !this.reason(name) && runtime.status === 'ready';
+    const r = this.reasons(name);
+    return (
+      !this.busy &&
+      !ui.viewOnly &&
+      !this.stale &&
+      runtime.status === 'ready' &&
+      !r.unavailable &&
+      !r.blocked &&
+      this.estimate(name)?.level !== 'over'
+    );
   }
 
-  async run(name: string) {
-    if (!this.canRun(name)) return;
+  canAction(name: string, action: string): boolean {
+    const a = this.panels[name]?.actions[action];
+    return !!a?.enabled && !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
+  }
+
+  /**
+   * Run a step (or one of its actions): install what it needs, save a restore point before long steps, run.
+   * Cancel or failure: transactional steps leave the data unchanged; QC and Preprocess restore.
+   */
+  async run(name: string, action = '') {
+    if (action ? !this.canAction(name, action) : !this.canRun(name)) return;
     clearTimeout(this.timers[name]);
-    this.notice = null;
-    const params = this.params(name) ?? {};
+    const schema = this.schema(name);
+    const label = action ? (schema?.actions.find((a) => a.name === action)?.label ?? action) : this.label(name);
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    const ctx: RunCtx = { name, label, before, snapId: null, started: false };
+    this.ctx = ctx;
     const started = Date.now();
-    this.job = { phase: 'running', step: name, startedAt: started, lastLine: '', stage: '' };
+    this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
+    const onEvent = (e: BackendEvent) => {
+      if (this.ctx !== ctx) return;
+      if (e.type === 'log' && e.text.trim()) {
+        this.job.lastLine = lastLine(e.text);
+        const pct = [...e.text.matchAll(/(\d{1,3})%\|/g)].pop();
+        if (pct) this.job.progress = Math.min(100, Number(pct[1])) / 100;
+      } else if (e.type === 'progress') {
+        if (!this.job.lastLine) this.job.lastLine = e.label;
+        if (e.total) this.job.progress = (e.done ?? 0) / e.total;
+      }
+    };
     try {
-      const summary = await runtime.backend.call(
-        'step.run',
-        { step: name, params },
+      if (schema?.install && !action) {
+        await this.install(name, schema.install.feature, schema.install.label);
+        if (!this.canRunAfterInstall(name)) {
+          this.endJob(); // still blocked (the panel says why)
+          return;
+        }
+      }
+      if (!action && stepKeys(schema ?? ({ name, description: name, label } as StepSchema)).some((k) => RESTORE_POINT.has(k))) {
+        ctx.snapId = await this.saveRestorePoint(ctx);
+        // Cancel pressed while the restore point was being written
+        if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
+      }
+      Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
+      ctx.started = true;
+      const params = this.params(name) ?? {};
+      const res = action
+        ? await runtime.backend.call('step.action', { step: name, action, params }, { onEvent })
+        : await runtime.backend.call('step.run', { step: name, params }, { onEvent });
+      const secs = (Date.now() - started) / 1000;
+      dataset.summary = res.summary;
+      this.durations.set(res.summary.history.length - 1, secs);
+      this.runs[name] = { st: 'ok', time: secs };
+      this.changed = true;
+      this.endJob();
+      toasts.push('success', `${label} done · ${fmtSec(secs)}`);
+      await this.refreshAll();
+    } catch (e) {
+      if (this.ctx !== ctx) return;
+      const info = toErrorInfo(e);
+      if (info.type === 'Stopped' || this.job.phase === 'restoring') return; // stop() takes over
+      if (e instanceof InstallError) {
+        const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(e.info.message);
+        this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true };
+        this.endJob();
+        return;
+      }
+      const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
+      const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
+      const errText = `${info.type}: ${firstLine(info.message)}`;
+      if (!ctx.started || !this.restoresAfter(name)) {
+        this.runs[name] = record;
+        this.endJob();
+        if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
+        else toasts.push('error', `${label} failed · data unchanged · ${errText}`);
+        return;
+      }
+      await this.restore(ctx, { stop: false, outcome: cancelled ? 'cancelled' : 'failed', errText, record });
+    }
+  }
+
+  private restoresAfter(name: string): boolean {
+    const s = this.schema(name);
+    return !!s && stepKeys(s).some((k) => NOT_TRANSACTIONAL.has(k));
+  }
+
+  /** packages.install, then steps.list again (the step is available now) and its real panel. */
+  private async install(name: string, feature: string, what: string) {
+    Object.assign(this.job, { phase: 'installing', install: what, progress: 0, lastLine: `Installing ${what}` });
+    try {
+      await runtime.backend.call(
+        'packages.install',
+        { feature },
         {
           onEvent: (e) => {
-            if (this.job.step !== name) return;
-            if (e.type === 'log' && e.text.trim()) this.job.lastLine = e.text.trim().split('\n').pop() ?? '';
-            else if (e.type === 'progress' && !this.job.lastLine) this.job.lastLine = e.label;
+            if (e.type === 'progress' && e.total) this.job.progress = (e.done ?? 0) / e.total;
           },
         },
       );
-      const secs = (Date.now() - started) / 1000;
-      dataset.summary = summary;
-      this.runs[name] = { st: 'ok', time: secs };
-      this.endJob();
-      this.notice = { text: `${this.label(name)} done, ${fmtSec(secs)}.`, tone: 'info' };
-      await Promise.all(this.list.map((s) => this.refreshPanel(s.name)));
     } catch (e) {
       const info = toErrorInfo(e);
-      if (info.type === 'Stopped' || this.job.phase === 'restoring') return; // stop() takes over
-      this.endJob();
-      if (info.type === 'Cancelled' || info.type === 'KeyboardInterrupt') {
-        this.runs[name] = { st: 'cancelled' };
-        this.notice = { text: `${this.label(name)} cancelled. Data unchanged.`, tone: 'info' };
-      } else {
-        this.runs[name] = { st: 'failed', error: info };
-      }
+      if (info.type === 'Stopped') throw e;
+      throw new InstallError(what, info);
     }
+    this.list = await runtime.backend.call('steps.list', {});
+    await this.refreshPanel(name);
+  }
+
+  private canRunAfterInstall(name: string): boolean {
+    const r = this.reasons(name);
+    const s = this.schema(name);
+    return !!s?.available && !r.unavailable && !r.blocked && this.estimate(name)?.level !== 'over';
+  }
+
+  /** Restore point before a long step, when browser storage is usable. Skipped silently otherwise (replay is the fallback). */
+  private async saveRestorePoint(ctx: RunCtx): Promise<string | null> {
+    try {
+      const st = await runtime.backend.call('snapshot.status', {});
+      if (!st.available) return null;
+      if (st.quota_bytes != null && st.usage_bytes != null && st.quota_bytes - st.usage_bytes < this.snapBytes) return null;
+    } catch (e) {
+      if (isInterrupt(toErrorInfo(e).type)) throw e;
+      return null;
+    }
+    const s = this.schema(ctx.name);
+    const id = `before-${ctx.before.length}-${key(s?.description || ctx.name)}`;
+    this.job.phase = 'saving';
+    try {
+      const info = await runtime.backend.call('snapshot.save', { id });
+      this.snapId = id;
+      this.snapBytes = info.bytes;
+      return id;
+    } catch (e) {
+      if (isInterrupt(toErrorInfo(e).type)) throw e;
+      return null;
+    }
+  }
+
+  /**
+   * Bring the data back to before `ctx`'s step: from its restore point, else reopen the source and replay
+   * the history before it, one entry at a time. After Stop, Python restarts first.
+   */
+  private async restore(
+    ctx: RunCtx,
+    o: { stop: boolean; outcome: 'cancelled' | 'failed' | 'stopped' | 'reopened'; errText?: string; record?: RunRecord },
+  ) {
+    if (this.cancelTimer) clearTimeout(this.cancelTimer);
+    this.cancelTimer = null;
+    this.ctx = ctx;
+    const useSnap = !!ctx.snapId && ctx.snapId === this.snapId;
+    this.job = {
+      ...this.job,
+      phase: 'restoring',
+      step: ctx.name,
+      progress: null,
+      restore: { stop: o.stop, kind: useSnap ? 'snapshot' : 'replay', stage: o.stop ? 'boot' : useSnap ? 'snapshot' : 'reopen', to: ctx.label, replay: '' },
+    };
+    const r = this.job.restore!;
+    try {
+      if (o.stop) await runtime.restart();
+      let summary: DatasetSummary | null = null;
+      if (useSnap) {
+        r.stage = 'snapshot';
+        try {
+          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId! });
+        } catch (e) {
+          if (toErrorInfo(e).type === 'Stopped') throw e;
+          r.kind = 'replay'; // restore point gone or unreadable: replay instead
+        }
+      }
+      let entries: HistoryEntry[] = [];
+      let lostFrom = -1;
+      if (!summary) {
+        r.stage = 'reopen';
+        let staged;
+        try {
+          staged = await dataset.restage();
+        } catch (e) {
+          if (toErrorInfo(e).type === 'Stopped') throw e;
+          this.sourceLost(ctx, o.stop);
+          return;
+        }
+        summary = await dataset.reopen(staged);
+        entries = ctx.before.slice(dataset.openHistLen).filter(replayable);
+        r.stage = 'replay';
+        for (let i = 0; i < entries.length; i++) {
+          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step)}`;
+          try {
+            summary = await runtime.backend.call('session.replay', { entries: [entries[i]] });
+          } catch (e) {
+            if (toErrorInfo(e).type === 'Stopped') throw e;
+            lostFrom = i;
+            break;
+          }
+        }
+      }
+      dataset.summary = summary;
+      this.stale = false;
+      await this.load();
+      if (o.record) this.runs[ctx.name] = o.record;
+      this.endJob();
+
+      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step) : ctx.label;
+      const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
+      const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
+      if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);
+      else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`);
+      else toasts.push('warning', `Restored to before ${to}${tail}`);
+    } catch (e) {
+      const info = toErrorInfo(e);
+      this.stale = true;
+      this.endJob();
+      toasts.push('error', `Restore failed · ${info.type}: ${firstLine(info.message)}`, {
+        label: 'Reopen dataset',
+        run: () => this.reopenAfterLoss(ctx),
+      });
+    }
+  }
+
+  /** The source can't be read again: the data is not trustworthy until the user reopens it. */
+  private sourceLost(ctx: RunCtx, restarted: boolean) {
+    this.stale = true;
+    this.endJob();
+    toasts.push('warning', restarted ? 'Python restarted · source unavailable' : `Can't restore ${ctx.label} · source unavailable`, {
+      label: 'Reopen dataset',
+      run: () => this.reopenAfterLoss(ctx),
+    });
+  }
+
+  /** Toast "Reopen dataset": reopen the source and replay (Python already restarted, no restore point). */
+  private reopenAfterLoss(ctx: RunCtx) {
+    if (this.busy) return;
+    this.restore({ ...ctx, snapId: null }, { stop: false, outcome: 'reopened' });
   }
 
   private endJob() {
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
+    this.ctx = null;
     this.job = idleJob();
   }
 
   /** Cancel: KeyboardInterrupt at the next Python instruction. If nothing happens, offer Stop. */
   cancel() {
-    if (this.job.phase !== 'running') return;
+    if (this.job.phase !== 'running' && this.job.phase !== 'saving') return;
     this.job.phase = 'cancelling';
     runtime.backend.cancel();
     this.cancelTimer = setTimeout(() => {
@@ -249,55 +603,74 @@ class Steps {
     if (this.job.phase === 'native') this.job.phase = 'running';
   }
 
-  /** Stop: restart Python, then reopen the dataset from its source and reload the panels. */
+  /** Stop: restart Python, then restore to before the running step. */
   async stop() {
-    if (!this.busy || this.job.phase === 'restoring') return;
-    if (this.cancelTimer) clearTimeout(this.cancelTimer);
-    const name = this.job.step;
-    this.job.phase = 'restoring';
-    this.job.stage = 'boot';
-    try {
-      await runtime.restart();
-      this.job.stage = 'reopen';
-      const summary = await dataset.reopen();
-      await this.load();
-      this.endJob();
-      this.notice = { text: `Python restarted. ${summary.name} reopened; ${this.label(name)} not applied.`, tone: 'info' };
-    } catch (e) {
-      const info = toErrorInfo(e);
-      this.endJob();
-      this.notice = { text: `Restore failed. ${info.type}: ${info.message}`, tone: 'danger' };
-    }
+    const ctx = this.ctx;
+    if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing') return;
+    await this.restore(ctx, { stop: true, outcome: 'stopped' });
   }
 
   reset() {
+    for (const t of Object.values(this.timers)) clearTimeout(t);
+    if (this.cancelTimer) clearTimeout(this.cancelTimer);
+    this.cancelTimer = null;
     this.list = [];
     this.panels = {};
     this.values = {};
     this.runs = {};
     this.sel = '';
     this.offId = '';
-    this.notice = null;
+    this.ctx = null;
+    this.snapId = null;
+    this.snapBytes = 0;
+    this.durations.clear();
+    this.changed = false;
+    this.stale = false;
     this.job = idleJob();
   }
 }
 
-/** Steps in the dataset history count as run (no time known); the latest entry per step wins. */
+const isRef = (v: unknown) => typeof v === 'object' && v !== null && 'source' in v;
+
+/** A panel from the schema defaults, for steps without panel_state (unavailable, or not installed yet). */
+function defaultPanel(schema: StepSchema, values: Record<string, unknown> | undefined): PanelState {
+  const params: PanelState['params'] = {};
+  for (const p of schema.params as ParamSchema[]) {
+    const options = Array.isArray(p.options)
+      ? (p.options as unknown[]).map((o): [string, unknown] => (Array.isArray(o) ? [String(o[0]), o[1]] : [String(o), o]))
+      : undefined;
+    params[p.name] = {
+      value: values && p.name in values ? values[p.name] : isRef(p.default) ? null : p.default,
+      visible: p.visible !== false,
+      enabled: p.enabled !== false,
+      ...(options && { options }),
+      ...(typeof p.min === 'number' && { min: p.min }),
+      ...(typeof p.max === 'number' && { max: p.max }),
+    };
+  }
+  return { params, unavailable: null, reason: null, warning: null, error: null, tool: null, running: false, actions: {} };
+}
+
+/** Steps in the dataset history count as run (no time known); the latest successful or failed entry per step wins. */
 function historyRuns(list: StepSchema[]): Record<string, RunRecord> {
   const out: Record<string, RunRecord> = {};
   for (const h of dataset.summary?.history ?? []) {
-    if (!list.some((s) => s.name === h.step)) continue;
-    out[h.step] =
-      h.status === 'failed'
-        ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed.' } }
-        : { st: 'ok' };
+    const s = list.find((x) => x.name === h.step || x.description === h.step);
+    const status = h.status as string | undefined;
+    if (!s || status === 'cancelled') continue;
+    out[s.name] = status === 'failed' ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } } : { st: 'ok' };
   }
   return out;
 }
 
-/** "9.7 s" under 10 s, whole seconds above (mock: "Ran 9.7 s", "UMAP done, 12 s"). */
+/** "9.7 s" under 10 s, whole seconds above (mock: "Ran 9.7 s", "UMAP done · 12 s"). */
 export function fmtSec(s: number): string {
   return s < 10 ? `${s.toFixed(1)} s` : `${Math.round(s)} s`;
+}
+
+/** Download size, "12 MB" (rounded). */
+export function mb(bytes: number): string {
+  return `${Math.max(1, Math.round(bytes / 2 ** 20))} MB`;
 }
 
 export const steps = new Steps();

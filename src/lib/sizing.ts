@@ -1,0 +1,114 @@
+// Memory estimates for the size check, from measurements in Pyodide 314 (wasm32, 4 GB):
+//
+// - sclab spike S2 (20k-cell 10x subsets, full QC -> Leiden): peak 2,794 MB wasm for
+//   40.3 M non-zeros: about 64 bytes per non-zero over the 224 MB baseline. QC is the peak
+//   (copies of X and every layer while subsetting).
+// - sclab-web scripts/measure-qc.mjs (raw 10x .h5, load -> QC, 2026-12-01): 1.1-2.0 GB for
+//   18-36 M non-zeros, about 50 bytes per non-zero over baseline.
+// - Reading an h5ad: ~1.6x the matrices' CSR bytes (D0: 3 x 8.5 M nnz -> +240 MB).
+//
+// These are rough. They decide a traffic light, not an exact number. Revisit after sclab's
+// frugal QC lands.
+import type { DatasetInfo } from './backend/protocol';
+
+export const WASM_LIMIT = 4 * 2 ** 30;
+export const BASELINE = 224 * 2 ** 20; // wasm after `import sclab`
+const CSR_BYTES_PER_NNZ = 8; // float32 data + int32 indices
+const LOAD_FACTOR = 1.6;
+const PIPELINE_BYTES_PER_NNZ = 64;
+/** Neighbors time model, for an information hint only (never a verdict). Calibrated on a quiet
+ *  machine (sclab-web scripts/measure-restore.mjs, Pyodide under node V8, sclab dev22, defaults):
+ *  37,947 cells -> 11.8 s, 64,423 cells -> 31.6 s (exponent ~1.9). Anchored on the larger point
+ *  with exponent 2 and a x1.5 margin for slower client machines (scLab Dev, 2026-12-01).
+ *  The old spike points (473 s at 100k) ran on a loaded machine and are dropped.
+ *  TODO: replace with sclab's estimate(step, params, adata) seconds_hint once it lands. */
+const NEIGHBORS_REF: [cells: number, seconds: number] = [64_423, 31.6];
+const CLIENT_MARGIN = 1.5;
+/** Show the Neighbors hint from this many seconds up. */
+export const SLOW_HINT_SECONDS = 60;
+
+export function neighborsSeconds(cells: number): number {
+  const [c, t] = NEIGHBORS_REF;
+  return CLIENT_MARGIN * t * (cells / c) ** 2;
+}
+export const DEFAULT_MAX_BARCODES = 50_000;
+/** Share of a raw file's non-zeros kept by the top-barcode cap. The top barcodes carry far more
+ *  counts than the empty-droplet tail; 0.9 is a safe upper bound (MCA D0: top 38k of 1.15 M
+ *  barcodes keep 83% of non-zeros after QC). */
+const KEPT_SHARE = 0.9;
+
+/** Memory only. ok: fits · warn: full-pipeline peak at >= 75% of the limit · over: can't load */
+export type Level = 'ok' | 'warn' | 'over';
+
+export interface SizeEstimate {
+  /** non-zeros of X after the barcode cap, if any (null when unknown) */
+  nnz: number | null;
+  load_bytes: number | null;
+  pipeline_bytes: number | null;
+  level: Level;
+  /** cells after the barcode cap (null when unknown) */
+  cells: number | null;
+  /** estimated Neighbors seconds when at least SLOW_HINT_SECONDS, else null (information, not a limit) */
+  neighbors_seconds: number | null;
+  over_load: boolean;
+  over_pipeline: boolean;
+}
+
+/** Estimate load and full-pipeline peak. `maxBarcodes` scales a raw 10x file's non-zeros
+ *  by the kept share of barcodes, assuming the kept (top) barcodes hold most counts: an
+ *  upper bound proportional to cells, never above the file's total. */
+export function estimate(info: DatasetInfo, maxBarcodes: number | null = null): SizeEstimate {
+  const x = info.matrices.find((m) => m.name === 'X') ?? info.matrices[0];
+  const total = info.matrices.reduce((s, m) => s + m.nnz, 0);
+  let nnz = x ? x.nnz : null;
+  let cells = info.n_obs;
+  let all = total;
+  if (maxBarcodes && info.format === '10x-h5' && info.n_obs && nnz != null && info.n_obs > maxBarcodes) {
+    nnz = Math.round(nnz * KEPT_SHARE);
+    all = nnz;
+    cells = maxBarcodes;
+  }
+  const load = all ? BASELINE + LOAD_FACTOR * CSR_BYTES_PER_NNZ * all : null;
+  const pipeline = nnz != null ? BASELINE + PIPELINE_BYTES_PER_NNZ * nnz : null;
+  const over_load = load != null && load > WASM_LIMIT;
+  const over_pipeline = pipeline != null && pipeline > WASM_LIMIT;
+  const near = over_pipeline || (pipeline ?? 0) >= 0.75 * WASM_LIMIT;
+  const level: Level = over_load ? 'over' : near ? 'warn' : 'ok';
+  const t = cells != null ? neighborsSeconds(cells) : 0;
+  const neighbors_seconds = t >= SLOW_HINT_SECONDS ? t : null;
+  return { nnz, cells, load_bytes: load, pipeline_bytes: pipeline, level, neighbors_seconds, over_load, over_pipeline };
+}
+
+// ---------------------------------------------------------------- per-step estimates
+// Panel line above Run (mockups 2026-12-02): a memory verdict like the size check (never a
+// cell-count cutoff) plus a time hint from SLOW_HINT_SECONDS up.
+// TODO: replace with sclab's estimate(step, params, adata) once it lands.
+
+/** Steps with a model: extra peak bytes over the current wasm size, and seconds, both quadratic
+ *  in cells. Doublet detection (scrublet under wasm, defaults): MCA D0 after QC, 37,947 cells,
+ *  888 -> 3,478 MB wasm, 422 s (Pyodide under node, sclab dev23, 2026-12-02). scLab Dev suspects
+ *  scrublet's dense z-scored (cells + 2x simulated) matrix, not the kNN; options pending. */
+const STEP_MODELS: Record<string, { cells: number; extra_bytes: number; seconds: number }> = {
+  doublet_detection: { cells: 37_947, extra_bytes: (3478 - 888) * 2 ** 20, seconds: 422 },
+  neighbors: { cells: NEIGHBORS_REF[0], extra_bytes: 0, seconds: NEIGHBORS_REF[1] * CLIENT_MARGIN },
+};
+
+export interface StepEstimate {
+  /** estimated wasm peak (current + extra); null when the step has no memory model */
+  peak_bytes: number | null;
+  /** ok: no line · warn: peak >= 75% of the limit · over: peak > limit (Run disabled) */
+  level: Level;
+  /** seconds when at least SLOW_HINT_SECONDS, else null */
+  seconds: number | null;
+}
+
+/** null when the step has no model. `usedBytes`: the worker's current wasm size (memory event). */
+export function stepEstimate(step: string, cells: number, usedBytes: number): StepEstimate | null {
+  const m = STEP_MODELS[step];
+  if (!m) return null;
+  const scale = (cells / m.cells) ** 2;
+  const peak = m.extra_bytes ? usedBytes + m.extra_bytes * scale : null;
+  const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
+  const t = m.seconds * scale;
+  return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
+}

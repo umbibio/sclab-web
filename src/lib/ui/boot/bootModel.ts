@@ -51,37 +51,37 @@ export function stripModel(): StripModel {
   if (runtime.status === 'failed') {
     const ph = PHASES[Math.max(0, runtime.failedIndex)];
     const msg = runtime.error ? firstLine(runtime.error.message) : '';
-    return { tone: 'fail', shape: 'failed', title: 'Python did not start', detail: `${FAIL_SHORT[ph]} failed${msg ? `: ${msg}` : ''}.`, action: retry };
+    return { tone: 'fail', shape: 'failed', title: 'Python did not start', detail: `${FAIL_SHORT[ph]} failed${msg ? ` · ${msg}` : ''}`, action: retry };
   }
   if (runtime.status === 'ready') {
     return { tone: 'ok', shape: 'ok', title: 'Python ready', measure: bootTotal(), detail: envLine() };
   }
   const cur = PHASES[runtime.currentIndex];
   if (cur === 'isolation') {
-    return { tone: 'run', shape: 'running', title: 'Installing service worker', detail: 'First visit only. Page reloads once.', bar: 'ind' };
+    return { tone: 'run', shape: 'running', title: 'Installing service worker', detail: 'First visit only · page reloads once', bar: 'ind' };
   }
   if (cur === 'download') {
     const ph = runtime.phases.download;
-    if (ph.total) {
+    if (ph.total && ph.done) {
       const pct = Math.round(((ph.done ?? 0) / ph.total) * 100);
       return {
         tone: 'run',
         shape: 'running',
         title: 'Downloading runtime',
         measure: `${pct}%`,
-        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB. Later visits use the browser cache if available.`,
+        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB · later visits use the browser cache`,
         bar: 'det',
         pct,
       };
     }
-    return { tone: 'run', shape: 'running', title: 'Downloading runtime', detail: 'Later visits use the browser cache if available.', bar: 'ind' };
+    return { tone: 'run', shape: 'running', title: 'Downloading runtime', detail: 'Later visits use the browser cache', bar: 'ind' };
   }
   return {
     tone: 'run',
     shape: 'running',
     title: 'Starting Python',
     measure: fmtDuration(phaseSeconds('start')),
-    detail: `Importing sclab. Expected ${B.range} in ${B.name}.`,
+    detail: `Importing sclab · expected ${B.range} in ${B.name}`,
     bar: 'ind',
   };
 }
@@ -105,23 +105,23 @@ const STATE_TEXT: Record<PhaseStatus, string> = { ok: 'Done', running: 'Running'
 function detailOf(p: BootPhase, st: PhaseStatus): string {
   const ph = runtime.phases[p];
   if (p === 'isolation') {
-    if (st === 'running') return 'Enables cross-origin isolation for instant Cancel.';
-    if (st === 'failed') return 'Service worker install failed.';
-    if (st === 'skipped') return 'Not active: service workers are blocked in this window. Use Stop instead of Cancel.';
-    if (st === 'ok') return 'Installed.';
-    return 'Enables instant Cancel.';
+    if (st === 'running') return 'Cross-origin isolation for instant Cancel';
+    if (st === 'failed') return 'Service worker install failed';
+    if (st === 'skipped') return 'Not active · service workers blocked in this window · Stop instead of Cancel';
+    if (st === 'ok') return 'Installed';
+    return 'For instant Cancel';
   }
   if (p === 'download') {
-    if (st === 'running') return 'Later visits use the browser cache if available.';
-    if (st === 'failed') return 'Download stopped.';
-    if (st === 'ok') return ph.total ? `${fmtMB(ph.total)} MB downloaded.` : '';
+    if (st === 'running') return 'Later visits use the browser cache';
+    if (st === 'failed') return 'Download stopped';
+    if (st === 'ok') return ph.total ? `${fmtMB(ph.total)} MB downloaded` : '';
     return '';
   }
   if (p === 'start') {
-    if (st === 'running') return `Running import sclab. No percentage available. Expected ${B.range} in ${B.name}.`;
-    if (st === 'failed') return 'import sclab failed.';
-    if (st === 'ok') return 'Python and sclab loaded.';
-    return 'Runs import sclab. Shows elapsed time, no percentage.';
+    if (st === 'running') return `Running import sclab · no percentage · expected ${B.range} in ${B.name}`;
+    if (st === 'failed') return 'import sclab failed';
+    if (st === 'ok') return 'Python and sclab loaded';
+    return 'Runs import sclab · elapsed time, no percentage';
   }
   return '';
 }
@@ -129,7 +129,7 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
 function measureOf(p: BootPhase, st: PhaseStatus): string {
   if (st === 'skipped' || st === 'todo') return '';
   const ph = runtime.phases[p];
-  if (p === 'download' && ph.total && (st === 'running' || st === 'failed')) return `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB`;
+  if (p === 'download' && ph.total && (st === 'running' ? !!ph.done : st === 'failed')) return `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB`;
   if (p === 'ready') return st === 'ok' ? bootTotal() : '';
   return fmtDuration(phaseSeconds(p));
 }
@@ -138,7 +138,7 @@ export function phaseRows(): PhaseRow[] {
   return PHASES.map((p, i) => {
     const st = runtime.phases[p].status;
     const ph = runtime.phases[p];
-    const det = p === 'download' && st === 'running' && !!ph.total;
+    const det = p === 'download' && st === 'running' && !!ph.total && !!ph.done;
     return {
       phase: p,
       num: `Phase ${i + 1}`,
@@ -154,26 +154,26 @@ export function phaseRows(): PhaseRow[] {
 }
 
 export function headline(): { title: string; subtitle: string; overall: string; kind: 'running' | 'ok' | 'failed' } {
-  if (runtime.status === 'ready') return { title: 'sclab is ready', subtitle: `Python started in ${bootTotal()}.`, overall: 'Ready', kind: 'ok' };
+  if (runtime.status === 'ready') return { title: 'sclab is ready', subtitle: `Python started in ${bootTotal()}`, overall: 'Ready', kind: 'ok' };
   if (runtime.status === 'failed') {
     const i = Math.max(0, runtime.failedIndex);
     return {
       title: 'sclab could not start',
-      subtitle: `Phase ${i + 1} of 4 failed: ${PHASE_TITLE[PHASES[i]]}.`,
+      subtitle: `Phase ${i + 1} of 4 failed · ${PHASE_TITLE[PHASES[i]]}`,
       overall: `Phase ${i + 1} of 4 failed`,
       kind: 'failed',
     };
   }
   const i = runtime.currentIndex;
   if (PHASES[i] === 'isolation')
-    return { title: 'First-time setup', subtitle: 'Installs a service worker. Later starts are faster.', overall: 'Phase 1 of 4', kind: 'running' };
-  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: 'Downloading the Python runtime.', overall: `Phase ${i + 1} of 4`, kind: 'running' };
-  return { title: 'Starting sclab', subtitle: 'Loading Python in this browser.', overall: `Phase ${i + 1} of 4`, kind: 'running' };
+    return { title: 'First-time setup', subtitle: 'Installs a service worker · later starts are faster', overall: 'Phase 1 of 4', kind: 'running' };
+  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: 'Downloading the Python runtime', overall: `Phase ${i + 1} of 4`, kind: 'running' };
+  return { title: 'Starting sclab', subtitle: 'Loading Python in this browser', overall: `Phase ${i + 1} of 4`, kind: 'running' };
 }
 
 export const CAUSES: { name: string; text: string; phase: BootPhase | '' }[] = [
-  { name: 'Network.', text: 'Download interrupted or blocked by a filter. Check the connection and retry.', phase: 'download' },
-  { name: 'Blocked service worker.', text: 'Private windows can block service workers. Use a normal window.', phase: 'isolation' },
-  { name: 'Out of memory.', text: 'Browser could not allocate memory for Python. Close other tabs or apps and retry.', phase: 'start' },
-  { name: 'Unsupported browser.', text: 'Missing WebAssembly feature. Use a current Chrome, Firefox or Safari.', phase: '' },
+  { name: 'Network', text: 'Download interrupted or blocked by a filter · check the connection, retry', phase: 'download' },
+  { name: 'Blocked service worker', text: 'Private windows can block service workers · use a normal window', phase: 'isolation' },
+  { name: 'Out of memory', text: 'No memory for Python · close other tabs or apps, retry', phase: 'start' },
+  { name: 'Unsupported browser', text: 'Missing WebAssembly feature · use current Chrome, Firefox or Safari', phase: '' },
 ];

@@ -1,5 +1,6 @@
 // Screen, workspace section, inspector geometry and tabs, View only, step catalog, full screen.
 // Behavior follows LayoutB.dc.html (inspector 340–560 px, 40 px strip with peek and pin, catalog on hover/click/Ctrl+K).
+// Laptop (HANDOFF "Laptop inspector", Collapsed variant): below 1366 px the inspector starts as the strip.
 
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'settings';
@@ -9,6 +10,8 @@ export const INSP_MIN = 340;
 export const INSP_MAX = 560;
 export const INSP_DEFAULT = 360;
 export const INSP_KEY_STEP = 16;
+/** Below this window width the inspector starts collapsed to the strip. */
+export const LAPTOP_BELOW = 1366;
 
 export const ITABS: [ITab, string][] = [
   ['step', 'Step'],
@@ -43,6 +46,27 @@ class UI {
 
   fullScreen = $state(false);
 
+  /** Window narrower than LAPTOP_BELOW. */
+  narrow = $state(false);
+  /** Collapsed or docked at wide widths, restored when the window grows back. */
+  private wideCollapsed = false;
+  /** The user pinned (docked) the inspector while narrow: keep it docked when narrow again,
+   *  until they collapse it. */
+  private pinnedNarrow = false;
+
+  /** Crossing LAPTOP_BELOW. Narrowing collapses to the strip (unless the user pinned it while
+   *  narrow); widening restores the wide choice. */
+  setNarrow(narrow: boolean) {
+    if (narrow === this.narrow) return;
+    this.narrow = narrow;
+    if (narrow) {
+      this.wideCollapsed = this.inspCollapsed;
+      if (!this.inspCollapsed && !this.pinnedNarrow) this.collapse(false);
+    } else if (this.inspCollapsed && !this.wideCollapsed) {
+      this.dock(undefined, false);
+    }
+  }
+
   /** Tabs shown: View only hides Step. */
   get tabs(): [ITab, string][] {
     return ITABS.filter(([t]) => !(this.viewOnly && t === 'step'));
@@ -66,13 +90,15 @@ class UI {
     }
   }
 
-  collapse() {
+  collapse(byUser = true) {
+    if (byUser) this.pinnedNarrow = false;
     this.inspCollapsed = true;
     this.peek = '';
     this.peekHovered = false;
   }
 
-  dock(tab?: ITab) {
+  dock(tab?: ITab, byUser = true) {
+    if (byUser && this.narrow) this.pinnedNarrow = true;
     if (tab) this.itab = tab;
     this.inspCollapsed = false;
     this.peek = '';
@@ -126,3 +152,9 @@ class UI {
 }
 
 export const ui = new UI();
+
+if (typeof window !== 'undefined' && window.matchMedia) {
+  const mq = window.matchMedia(`(max-width: ${LAPTOP_BELOW - 0.02}px)`);
+  ui.setNarrow(mq.matches);
+  mq.addEventListener('change', (e) => ui.setNarrow(e.matches));
+}

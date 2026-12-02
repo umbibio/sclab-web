@@ -52,14 +52,14 @@
   {#if !fmt}
     <p class="notice danger">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
-      <span>Unsupported file type. Use .h5ad or .h5.</span>
+      <span>Unsupported file type · use .h5ad or .h5</span>
     </p>
   {/if}
 {/if}
 
 <p class="notice">
   <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px" />
-  <span>Loaded into browser memory (counts against the 4 GB limit). Not uploaded.</span>
+  <span>Loaded into browser memory · counts against the 4 GB limit · not uploaded</span>
 </p>
 
 <style>

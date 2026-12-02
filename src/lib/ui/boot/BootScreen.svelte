@@ -85,7 +85,7 @@
   {#if browser === 'firefox' && !noticeGone}
     <div class="banner" role="status">
       <Icon name="triangle-alert" size={16} style="color:var(--sc-warn)" />
-      <span class="grow">Firefox takes 3–5 min to start Python on first visit, several times slower than Chrome.</span>
+      <span class="grow">Firefox · 3–5 min to start Python on first visit · several times slower than Chrome</span>
       <button type="button" class="btn btn-sm" data-sc="btn-quiet" title="Remembered in this browser" onclick={dismiss}>Dismiss</button>
     </div>
   {/if}
@@ -128,7 +128,7 @@
       {#if runtime.phases.isolation.status === 'running'}
         <div class="first" role="status">
           <Icon name="info" size={16} style="color:var(--sc-muted)" />
-          <span class="grow"><strong>Page reloads once</strong> after the service worker installs. First visit only.</span>
+          <span class="grow"><strong>Page reloads once</strong> after the service worker installs · first visit only</span>
           <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => location.reload()}>Reload now</button>
         </div>
       {/if}
@@ -151,7 +151,7 @@
             <ul class="causes">
               {#each CAUSES as c (c.name)}
                 <li>
-                  <span class="grow"><strong>{c.name}</strong> {c.text}</span>
+                  <span class="grow"><strong>{c.name}</strong> · {c.text}</span>
                   {#if c.phase === PHASES[failIdx]}<span class="tag">likely</span>{/if}
                 </li>
               {/each}
@@ -193,7 +193,7 @@
     <aside aria-label="While you wait">
       <section class="side">
         <h2 class="panel-title">{ready ? 'Open data' : failed ? 'Data picker available' : 'Choose data while Python starts'}</h2>
-        {#if !ready}<p class="sub">URL checks work without Python.</p>{/if}
+        {#if !ready}<p class="sub">URL checks work without Python</p>{/if}
         <button type="button" class="btn" data-sc="btn-primary" onclick={() => (ui.screen = ui.bootReturn)}>
           {ready ? 'Continue to data' : 'Choose data'}
         </button>
@@ -201,7 +201,7 @@
 
       <section class="side">
         <h2 class="panel-title">Expected start time</h2>
-        <p class="cap">Phase 3, timed from the end of the download.</p>
+        <p class="cap">Phase 3 · timed from the end of the download</p>
         <ul class="browsers">
           {#each browserIds as k (k)}
             <li class:here={k === browser}>

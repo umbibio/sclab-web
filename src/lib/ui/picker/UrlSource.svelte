@@ -14,6 +14,12 @@
       : [],
   );
 
+  // check a well-formed URL shortly after typing stops
+  $effect(() => {
+    void picker.urlText;
+    picker.autoCheck();
+  });
+
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter') picker.checkUrl();
   }
@@ -31,11 +37,11 @@
       bind:value={picker.urlText}
       onkeydown={onKey}
     />
-    <button type="button" class="btn" data-sc="btn-secondary" disabled={!picker.parts.ok || picker.checking} onclick={() => picker.checkUrl()}>
+    <button type="button" class="btn" data-sc="btn-secondary" disabled={!picker.parts.ok || picker.busy} onclick={() => picker.checkUrl()}>
       Check URL
     </button>
   </span>
-  <span class="hint">https:// link to .h5ad or 10x .h5.</span>
+  <span class="hint">https:// link to .h5ad or 10x .h5</span>
 </label>
 
 <ul class="checks" aria-label="URL checks">

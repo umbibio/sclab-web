@@ -1,7 +1,8 @@
 <!-- Open data (Picker.dc.html). Sources: URL and Local file. Beside them, the Browser runtime strip
-     (Python boots meanwhile) and Selected data. Backend card, Public bucket, Resume session, Import and
-     Example datasets are not built in this milestone. -->
+     (Python boots meanwhile) and Selected data. Continue leads to the size check dialog over this page.
+     Backend card, Public bucket, Resume session, Import and Example datasets are not built in this milestone. -->
 <script lang="ts">
+  import { dataset } from '../../state/dataset.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -11,6 +12,7 @@
   import LocalSource from './LocalSource.svelte';
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
+  import SizeCheck from '../sizecheck/SizeCheck.svelte';
 
   const TABS: [SourceTab, string][] = [
     ['url', 'URL'],
@@ -67,7 +69,7 @@
           <h2 class="panel-title">Browser runtime</h2>
           <CompactStrip m={strip} />
           {#if runtime.status === 'booting'}
-            <p class="cap">URL checks work without Python.</p>
+            <p class="cap">URL checks work without Python</p>
           {/if}
         </section>
         <SelectedData />
@@ -75,6 +77,10 @@
     </div>
   </main>
 </div>
+
+{#if dataset.pending}
+  <SizeCheck />
+{/if}
 
 <style>
   .page {

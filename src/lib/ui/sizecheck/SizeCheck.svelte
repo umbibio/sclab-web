@@ -1,0 +1,626 @@
+<!-- Size check before opening (SizeCheck.dc.html, Python in this browser only): what the file headers say, the
+     verdict against the 4 GB limit, a barcode cap for raw 10x files, then the opening phases, or an error.
+     Not built: kernel variants, the view-only (Zarr) path except its disabled button, re-check after reading. -->
+<script lang="ts">
+  import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
+  import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
+  import { cancelReading, openPending } from '../../state/session';
+  import { DEFAULT_MAX_BARCODES } from '../../sizing';
+  import { RESTART_SECONDS, aboutTime } from '../../timings';
+  import Icon from '../Icon.svelte';
+  import type { IconName } from '../icons';
+  import { count, verdict } from './verdict';
+
+  const p = $derived(dataset.pending!);
+  const info = $derived(p.info);
+  const raw10x = $derived(info.format === '10x-h5');
+  const canCap = $derived(raw10x && info.can_cap_barcodes && info.n_obs != null);
+
+  let cap = $state(DEFAULT_MAX_BARCODES);
+  /** max_barcodes to send: only when the file has more barcodes than the cap */
+  const maxBarcodes = $derived(canCap && info.n_obs! > cap ? cap : null);
+  const v = $derived(verdict(info, maxBarcodes));
+
+  const x = $derived(info.matrices.find((m) => m.name === 'X') ?? info.matrices[0]);
+  const facts = $derived([
+    { label: 'File size', value: fmtSize(info.bytes), note: 'in browser memory', known: true },
+    {
+      label: raw10x ? 'Barcodes' : 'Cells',
+      value: info.n_obs != null ? fmtInt(info.n_obs) : 'unknown',
+      note: info.n_obs != null ? (raw10x ? 'in file' : 'from the file headers') : 'until the file is read',
+      known: info.n_obs != null,
+    },
+    {
+      label: 'Genes',
+      value: info.n_vars != null ? fmtInt(info.n_vars) : 'unknown',
+      note: info.n_vars != null ? 'from the file headers' : 'until the file is read',
+      known: info.n_vars != null,
+    },
+    { label: 'Non-zeros (nnz)', value: x ? count(x.nnz) : 'unknown', note: x ? `in ${x.name}` : 'until the file is read', known: !!x },
+  ]);
+
+  const LEVEL_ICON: Record<string, [IconName, string]> = {
+    ok: ['check', 'var(--sc-ok)'],
+    warn: ['triangle-alert', 'var(--sc-warn)'],
+    over: ['x', 'var(--sc-danger)'],
+  };
+
+  const stageLabel = $derived(
+    p.phase === 'error' ? 'Could not open' : p.phase === 'check' ? 'Size check before opening' : `Opening ${p.staged.name}`,
+  );
+  const elapsed = $derived(clock.since(p.startedAt));
+  const copyLabel = $derived(p.source.kind === 'url' ? 'Downloading' : 'Copying file');
+  // reading phases as the backend reports them; "Reading" until the first progress label arrives
+  const readStages = $derived(p.stages.length ? p.stages : [{ label: 'Reading', at: p.startedAt, secs: p.phase === 'reading' ? null : p.readSecs }]);
+  const current = $derived(p.phase === 'preparing' ? 'Preparing the workspace' : (readStages[readStages.length - 1]?.label ?? 'Reading'));
+  const phases = $derived([
+    { st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` },
+    ...readStages.map((r) => ({
+      st: r.secs == null && p.phase === 'reading' ? 'now' : 'done',
+      label: r.label,
+      detail: fmtDuration(r.secs ?? clock.since(r.at)),
+    })),
+    { st: p.phase === 'preparing' ? 'now' : 'todo', label: 'Preparing the workspace', detail: '' },
+  ]);
+
+  const err = $derived(p.error);
+  const oom = $derived(!!err && /MemoryError|out of memory/i.test(`${err.type} ${err.message}`));
+
+  let dialog: HTMLElement;
+  $effect(() => {
+    dialog?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+  });
+
+  function close() {
+    dataset.pending = null;
+  }
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && (p.phase === 'check' || p.phase === 'error')) {
+      e.preventDefault();
+      close();
+    }
+  }
+</script>
+
+<svelte:document onkeydown={onKey} />
+
+<div class="scrim">
+  <div bind:this={dialog} class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-dlg-title">
+    <div class="head">
+      <span class="stage">{stageLabel}</span>
+      <h2 id="sc-dlg-title" class="mono">{sourceName(p.source)}</h2>
+      <p class="meta">
+        <span>Source <strong class="mono">{sourceWhere(p.source)}</strong></span>
+        <span>Format <strong>{info.format_label}</strong></span>
+        <span class="path">Detected path <span class="chip">Compute</span></span>
+      </p>
+    </div>
+
+    {#if p.phase === 'check'}
+      <div class="sec">
+        <h3>Known from the file headers</h3>
+        <div class="facts">
+          {#each facts as f (f.label)}
+            <div class="fact">
+              <span class="cap">{f.label}</span>
+              <strong class:unknown={!f.known}>{f.value}</strong>
+              <span class="cap">{f.note}</span>
+            </div>
+          {/each}
+        </div>
+        {#if canCap}
+          <label class="capctl">
+            Keep top
+            <input
+              class="field mono"
+              data-sc="field"
+              type="number"
+              min="1000"
+              max={info.n_obs}
+              step="1000"
+              value={cap}
+              onchange={(e) => {
+                const n = Math.round(Number(e.currentTarget.value));
+                cap = Number.isFinite(n) && n > 0 ? Math.min(n, info.n_obs!) : DEFAULT_MAX_BARCODES;
+                e.currentTarget.value = String(cap);
+              }}
+            />
+            barcodes
+            <span class="cap">of {fmtInt(info.n_obs!)} in file · by total counts</span>
+          </label>
+        {/if}
+      </div>
+
+      <div class="sec verdict-sec">
+        <section aria-label="Verdict" class="verdict {v.level}">
+          <div class="vhead">
+            <Icon name={LEVEL_ICON[v.level][0]} size={16} style="color:{LEVEL_ICON[v.level][1]}" />
+            <strong>{v.head}</strong>
+          </div>
+          <div class="vitems">
+            {#each v.items as it (it.name)}
+              <div class="vitem"><strong>{it.name}</strong><span>{it.text}</span></div>
+            {/each}
+          </div>
+          <div class="vmem">
+            <div class="vmem-line"><span>{v.memLabel}</span><strong>{v.memValue}</strong></div>
+            <div class="vmem-track" role="img" aria-label="{v.memLabel}: {v.memValue}">
+              <div class="vmem-fill" style="width:{v.memPct}%"></div>
+            </div>
+          </div>
+        </section>
+        {#if v.hvg}
+          <div class="hvg">
+            <label title="Needs sclab support">
+              <input type="checkbox" disabled />
+              <span class="hvg-body">
+                <span class="hvg-title"><strong>Subset to highly variable genes first</strong><span class="tag">Later</span></span>
+                <span class="cap">Keeps about 2,000 variable genes · drops the rest · peak on 20k cells: 2.8 to 0.4 GB · recorded in history</span>
+              </span>
+            </label>
+          </div>
+        {/if}
+      </div>
+
+      <div class="foot">
+        <p class="cap grow">{v.footNote}</p>
+        <button type="button" class="btn" data-sc="btn-secondary" data-autofocus onclick={close}>Cancel</button>
+        {#if !v.openOk}
+          <button type="button" class="btn" data-sc="btn-secondary" disabled title="No view-only version of this dataset">Open view-only</button>
+        {/if}
+        <button
+          type="button"
+          class="btn"
+          data-sc="btn-primary"
+          disabled={!v.openOk}
+          title={v.openTip || undefined}
+          onclick={() => openPending(maxBarcodes)}>Open</button
+        >
+      </div>
+    {:else if p.phase === 'reading' || p.phase === 'preparing'}
+      <div class="sec progress">
+        <ol aria-label="Opening phases">
+          {#each phases as ph, i (i)}
+            <li>
+              {#if ph.st === 'done'}
+                <Icon name="check" size={16} style="color:var(--sc-ok)" />
+              {:else if ph.st === 'now'}
+                <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
+              {:else}
+                <Icon name="circle" size={16} style="color:var(--sc-muted)" />
+              {/if}
+              <span class="ph-label {ph.st}">{ph.label}</span>
+              <span class="cap ph-detail">{ph.detail}</span>
+            </li>
+          {/each}
+        </ol>
+        <section class="job" role="status" aria-live="polite">
+          <div class="job-head">
+            <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
+            <strong>{current}</strong>
+            <span class="job-el">{elapsed} s</span>
+          </div>
+          <div class="job-body">
+            <div class="track" aria-hidden="true"><div class="sweep"></div></div>
+            {#if p.lastLine}<code>{p.lastLine}</code>{/if}
+            <div class="job-act">
+              {#if p.phase === 'reading'}
+                <button type="button" class="btn" data-sc="btn-secondary" title="Restarts Python · {aboutTime(RESTART_SECONDS)}" onclick={cancelReading}>Cancel</button>
+              {:else}
+                <button type="button" class="btn" data-sc="btn-secondary" disabled title="Preparing · can't cancel">Cancel</button>
+              {/if}
+            </div>
+          </div>
+        </section>
+      </div>
+    {:else if err}
+      <div class="sec">
+        <div class="errbox" role="alert">
+          <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:3px" />
+          <div class="errtext">
+            <strong>{oom ? 'Out of memory' : "Can't read this file"}</strong>
+            <p>{oom ? '4 GB limit reached · nothing opened' : err.message.split('\n')[0]}</p>
+          </div>
+        </div>
+        <div class="errfacts">
+          <span class="muted">Error</span><span class="mono">{err.type}</span>
+          {#if oom}<span class="muted">Message</span><span class="mono">{err.message.split('\n')[0]}</span>{/if}
+          <span class="muted">File</span><span class="mono">{p.staged.name} · {fmtSize(p.staged.bytes)}</span>
+        </div>
+        <div class="next">
+          <h3>What to do</h3>
+          <ul>
+            {#if oom}
+              {#if canCap}<li>Keep fewer barcodes</li>{/if}
+              <li>Choose a smaller dataset</li>
+            {:else}
+              <li>Supported: .h5ad, 10x .h5</li>
+              <li>Choose another dataset</li>
+            {/if}
+          </ul>
+        </div>
+      </div>
+      <div class="foot end">
+        {#if oom && canCap}
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (p.phase = 'check')}>Back to size check</button>
+        {/if}
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => openPending(maxBarcodes)}>Try again</button>
+        <button type="button" class="btn" data-sc="btn-primary" data-autofocus onclick={close}>Choose another dataset</button>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    overflow: auto;
+    background: var(--sc-scrim);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 40px var(--sc-s-4) 72px;
+  }
+  .dlg {
+    width: 680px;
+    max-width: 100%;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    overflow: hidden;
+  }
+  .head {
+    padding: var(--sc-s-4) var(--sc-s-6) var(--sc-s-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .stage {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-muted);
+  }
+  h2 {
+    font-size: var(--sc-fs-xl);
+    font-weight: var(--sc-fw-semibold);
+    letter-spacing: var(--sc-tracking-tight);
+    line-height: var(--sc-lh-tight);
+    overflow-wrap: anywhere;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--sc-s-4);
+    row-gap: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .meta strong {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .path {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .chip {
+    font-weight: var(--sc-fw-semibold);
+    padding: var(--sc-s-1) 6px;
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-ink-2);
+  }
+  .sec {
+    padding: var(--sc-s-3) var(--sc-s-6);
+    border-top: 1px solid var(--sc-line-soft);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .verdict-sec {
+    gap: var(--sc-s-3);
+  }
+  h3 {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink-2);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: var(--sc-s-3);
+  }
+  .fact {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .fact strong {
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+    line-height: 1.2;
+  }
+  .fact strong.unknown {
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-regular);
+    color: var(--sc-muted);
+  }
+  .capctl {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+    margin-top: var(--sc-s-1);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .capctl input {
+    width: 112px;
+  }
+  .verdict {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-3);
+    padding: var(--sc-s-3) var(--sc-s-4);
+    border-radius: var(--sc-r-md);
+  }
+  .verdict.ok {
+    background: var(--sc-ok-soft);
+    color: var(--sc-ok-ink);
+    --v-line: var(--sc-ok-line);
+    --v-fill: var(--sc-ok);
+  }
+  .verdict.warn {
+    background: var(--sc-warn-soft);
+    color: var(--sc-warn-ink);
+    --v-line: var(--sc-warn-line);
+    --v-fill: var(--sc-warn);
+  }
+  .verdict.over {
+    background: var(--sc-danger-soft);
+    color: var(--sc-danger-ink);
+    --v-line: var(--sc-danger-line);
+    --v-fill: var(--sc-danger);
+  }
+  .vhead {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .vhead strong {
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+    line-height: 1.2;
+  }
+  .vitems {
+    display: flex;
+    flex-direction: column;
+  }
+  .vitem {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: var(--sc-s-2);
+    padding: 6px 0;
+    border-top: 1px solid var(--v-line);
+    line-height: 1.35;
+  }
+  .vitem strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .vmem {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .vmem-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+    font-size: var(--sc-fs-sm);
+  }
+  .vmem-line strong {
+    font-weight: var(--sc-fw-medium);
+  }
+  .vmem-track {
+    height: 6px;
+    border-radius: 2px;
+    background: var(--sc-surface);
+    overflow: hidden;
+  }
+  .vmem-fill {
+    height: 6px;
+    background: var(--v-fill);
+  }
+  .hvg {
+    padding: var(--sc-s-3);
+    background: var(--sc-surface-2);
+    border-radius: var(--sc-r-md);
+  }
+  .hvg label {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    cursor: not-allowed;
+    color: var(--sc-faint);
+  }
+  .hvg input {
+    margin: 2px 0 0;
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--sc-ink);
+  }
+  .hvg-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .hvg-title {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+  }
+  .hvg-title strong {
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink-2);
+  }
+  .tag {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    line-height: 16px;
+    padding: 0 var(--sc-s-1);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-ink-2);
+  }
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+    padding: var(--sc-s-3) var(--sc-s-6);
+    border-top: 1px solid var(--sc-line);
+    background: var(--sc-surface-2);
+  }
+  .foot.end {
+    justify-content: flex-end;
+  }
+  .grow {
+    flex: 1 1 200px;
+  }
+  .progress {
+    padding: var(--sc-s-4) var(--sc-s-6);
+    gap: var(--sc-s-4);
+  }
+  .progress ol {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .progress li {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .ph-label.now {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .ph-label.todo {
+    color: var(--sc-muted);
+  }
+  .ph-detail {
+    margin-left: auto;
+    text-align: right;
+  }
+  .job {
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-lg);
+    overflow: hidden;
+  }
+  .job-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .job-head strong {
+    flex: 1 1 auto;
+    font-weight: var(--sc-fw-semibold);
+  }
+  .job-el {
+    color: var(--sc-run-ink);
+  }
+  .job-body {
+    padding: var(--sc-s-3);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .track {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--sc-run-track);
+    overflow: hidden;
+  }
+  .sweep {
+    height: 4px;
+    width: 30%;
+    border-radius: 2px;
+    background: var(--sc-run);
+    animation: sc-sweep var(--sc-dur-sweep) linear infinite;
+  }
+  code {
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .job-act {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    flex-wrap: wrap;
+  }
+  .errbox {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3);
+    background: var(--sc-danger-soft);
+    border-radius: var(--sc-r-md);
+    color: var(--sc-danger-ink);
+  }
+  .errtext {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .errtext strong {
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .errtext p {
+    line-height: var(--sc-lh-body);
+    overflow-wrap: anywhere;
+  }
+  .errfacts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--sc-s-1) var(--sc-s-4);
+    font-size: var(--sc-fs-sm);
+  }
+  .errfacts .mono {
+    overflow-wrap: anywhere;
+  }
+  .muted {
+    color: var(--sc-muted);
+  }
+  .next {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .next ul {
+    padding-left: var(--sc-s-4);
+    list-style: disc;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    line-height: var(--sc-lh-body);
+  }
+</style>

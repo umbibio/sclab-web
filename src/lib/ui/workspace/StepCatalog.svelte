@@ -1,12 +1,13 @@
-<!-- All steps catalog (LayoutB.dc.html): search, then Pipeline (numbered), Processing and Analysis groups.
-     Arrow keys move the highlight, Enter opens the step, Esc closes. -->
+<!-- All steps catalog (LayoutB.dc.html): search, then groups by sclab's category (Pipeline, Processing, Analysis);
+     pipeline steps numbered like the chips, a download icon on steps installed on demand. Arrow keys move the
+     highlight, Enter opens the step, Esc closes. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
-  import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
   import type { StepSchema } from '../../backend';
+  import { mb, steps } from '../../state/steps.svelte';
 
   let {
     focusOnMount,
@@ -21,8 +22,8 @@
     const q = ui.catQuery.trim().toLowerCase();
     const match = (s: StepSchema) => !q || s.label.toLowerCase().includes(q) || s.short_label.toLowerCase().includes(q);
     return steps.catalog
-      .map((g) => ({ ...g, rows: g.steps.map((s, i) => ({ s, num: g.numbered ? String(i + 1) : '' })).filter((r) => match(r.s)) }))
-      .filter((g) => g.rows.length > 0);
+      .map((g) => ({ ...g, rows: g.rows.filter((r) => match(r.step)).map((r) => ({ s: r.step, num: r.num })) }))
+      .filter((g) => g.rows.length);
   });
   const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.s.name)));
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
@@ -75,14 +76,14 @@
     </span>
   </div>
   <div class="list">
-    {#each groups as g (g.label)}
-      <div role="group" aria-label={g.label}>
+    {#each groups as g (g.id)}
+      <div role="group" aria-label={g.label} class="group">
         <span class="head">{g.label}</span>
         {#each g.rows as r (r.s.name)}
           {@const st = steps.status(r.s.name)}
           {@const selected = steps.sel === r.s.name}
           {@const text = steps.statusText(r.s.name, clock.since(steps.job.startedAt))}
-          {@const why = st === 'unavailable' ? (steps.reason(r.s.name) ?? '') : ''}
+          {@const why = st === 'unavailable' ? (steps.reasons(r.s.name).unavailable ?? '') : ''}
           <button
             type="button"
             data-sc="row"
@@ -97,11 +98,14 @@
             {#if r.num}<span class="num">{r.num}</span>{/if}
             <span class="lbl">{r.s.label}</span>
             {#if why}<span class="why">{why}</span>{/if}
+            {#if r.s.install}
+              <span class="dl" title="Installs {r.s.install.label} · {mb(r.s.install.bytes)}"><Icon name="download" size={14} /></span>
+            {/if}
           </button>
         {/each}
       </div>
     {/each}
-    {#if !groups.length}
+    {#if !flat.length}
       <p class="empty">No steps match</p>
     {/if}
   </div>
@@ -161,6 +165,11 @@
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-semibold);
     line-height: 16px;
+    color: var(--sc-muted);
+  }
+  .dl {
+    flex: 0 0 auto;
+    display: inline-flex;
     color: var(--sc-muted);
   }
   button {

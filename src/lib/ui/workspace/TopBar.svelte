@@ -1,10 +1,11 @@
-<!-- Top bar (TopBar.dc.html): dataset, View only, backend, job chip, memory, full screen.
-     Not built (undesigned or later): switch-dataset and backend-details menus, Saved state, Export, Settings, Source. -->
+<!-- Top bar (TopBar.dc.html): dataset (click: back to the picker, confirmed if steps ran), View only, backend,
+     job chip, memory, full screen. Not built: backend-details menu, Saved state, Export, Settings, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { leaveDataset } from '../../state/session';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Logo from '../common/Logo.svelte';
@@ -22,11 +23,30 @@
     if (job.phase === 'idle') return '';
     const name = steps.label(job.step);
     if (job.phase === 'restoring') return 'Restoring…';
+    if (job.phase === 'installing') return `Installing ${job.install}`;
+    if (job.phase === 'saving') return `${name} · saving restore point`;
     if (job.phase === 'cancelling') return `${name} cancelling…`;
     if (job.phase === 'native') return `${name} not interruptible`;
     return `${name} running ${clock.since(job.startedAt)} s`;
   });
   const viewReason = $derived(job.phase === 'restoring' ? 'Restoring' : steps.busy ? 'Step running' : '');
+
+  let confirming = $state(false);
+
+  function switchDataset() {
+    if (steps.busy) return;
+    if (steps.ranSinceOpen) confirming = !confirming;
+    else leaveDataset();
+  }
+  function onDown(e: PointerEvent) {
+    if (confirming && !(e.target as HTMLElement | null)?.closest?.('[data-leave]')) confirming = false;
+  }
+  function onKey(e: KeyboardEvent) {
+    if (confirming && e.key === 'Escape') {
+      e.preventDefault();
+      confirming = false;
+    }
+  }
 
   async function toggleFs() {
     try {
@@ -44,14 +64,47 @@
   });
 </script>
 
+<svelte:document onpointerdown={onDown} onkeydown={onKey} />
+
 <header>
   <Logo />
   {#if sum}
-    <div class="ds" title={srcTip}>
-      <span class="ds-name">{sum.name}</span>
-      <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
-      <span class="ds-tag mono" title="Dataset location">{label}</span>
-    </div>
+    <span class="ds-wrap" data-leave>
+      <button
+        type="button"
+        data-sc="top-btn"
+        class="ds"
+        aria-label="Dataset {sum.name} · switch dataset"
+        aria-haspopup={steps.ranSinceOpen ? 'dialog' : undefined}
+        aria-expanded={steps.ranSinceOpen ? confirming : undefined}
+        aria-disabled={steps.busy}
+        title={steps.busy ? 'Step running' : srcTip}
+        onclick={switchDataset}
+      >
+        <span class="ds-name">{sum.name}</span>
+        <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
+        <span class="ds-tag mono" title="Dataset location">{label}</span>
+        <Icon name="chevron-down" size={16} />
+      </button>
+      {#if confirming}
+        <div class="confirm" role="alertdialog" aria-label="Leave {sum.name}">
+          <strong>Leave {sum.name}?</strong>
+          <span class="cap">Steps since opening are lost</span>
+          <div class="confirm-act">
+            <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>
+            <button
+              type="button"
+              class="btn"
+              data-sc="btn-danger"
+              onclick={() => {
+                confirming = false;
+                leaveDataset();
+              }}>Leave</button
+            >
+          </div>
+        </div>
+      {/if}
+    </span>
   {/if}
   <ViewOnlySwitch reason={viewReason} />
   <div class="backend" title="Backend">
@@ -94,17 +147,59 @@
     color: var(--sc-top-ink);
     line-height: var(--sc-lh-snug);
   }
-  .ds {
+  .ds-wrap {
+    position: relative;
     flex: 0 8 auto;
+    min-width: 0;
+    display: flex;
+  }
+  .ds {
     min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
     height: var(--sc-h-md);
-    padding: 0 var(--sc-s-3);
+    padding: 0 var(--sc-s-2) 0 var(--sc-s-3);
     border: 1px solid var(--sc-top-line);
     border-radius: var(--sc-r-md);
     background: var(--sc-top-bg);
+    color: var(--sc-top-ink);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    cursor: pointer;
+  }
+  .ds[aria-disabled='true'] {
+    cursor: not-allowed;
+  }
+  .ds :global(svg) {
+    flex: 0 0 auto;
+    color: var(--sc-top-ink-2);
+  }
+  .confirm {
+    position: absolute;
+    z-index: 50;
+    top: calc(100% + var(--sc-s-2));
+    left: 0;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    padding: var(--sc-s-3) var(--sc-s-4);
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    color: var(--sc-ink);
+  }
+  .confirm strong {
+    font-weight: var(--sc-fw-semibold);
+    overflow-wrap: anywhere;
+  }
+  .confirm-act {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sc-s-2);
+    margin-top: var(--sc-s-2);
   }
   .ds-name {
     flex: 0 1 auto;
