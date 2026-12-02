@@ -34,7 +34,18 @@
   const est = $derived(steps.estimate(name));
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
   const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
-  const slow = $derived(est?.seconds != null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
+  /** Integration: a long estimate shows under the Flavor select (tied to it), not in the run area. */
+  const flavorSlow = $derived(schema?.name === 'integration' && est?.seconds != null ? est.seconds : null);
+  const flavorHint = $derived(
+    flavorSlow == null
+      ? ''
+      : flavorSlow > 30 * 60
+        ? 'Very slow in the browser · over 30 min'
+        : `Slow in the browser · about ${Math.max(1, Math.round(flavorSlow / 60))} min`,
+  );
+  const slow = $derived(est?.seconds != null && flavorSlow == null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
+  /** "Use harmony": switches the flavor, other values stay. */
+  const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
   /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
   const sizeSlot = $derived.by(() => {
     if (!sizeCheck.qcKey) return false;
@@ -133,6 +144,18 @@
               tip={hvg?.tip ?? ''}
               disabled={hvg?.disabled ?? false}
             />
+            {#if p.name === 'flavor' && flavorHint}
+              <div class="size warn flavor-hint">
+                <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:2px" />
+                <span>
+                  {flavorHint}
+                  <span class="links">
+                    {#if steps.flavor(name) !== 'harmony'}<button type="button" class="link" data-sc="link" disabled={busy || ui.viewOnly} onclick={useHarmony}>Use harmony</button>{/if}
+                    {#if flavorSlow != null && flavorSlow > 30 * 60}<button type="button" class="link" data-sc="link" onclick={kernel}>Use a kernel</button>{/if}
+                  </span>
+                </span>
+              </div>
+            {/if}
           {/each}
           {#if !anyVisible}
             <p class="muted">No parameters</p>
@@ -295,6 +318,10 @@
     font-size: var(--sc-fs-sm);
     line-height: var(--sc-lh-snug);
     color: var(--sc-muted);
+  }
+  .flavor-hint {
+    padding-top: 0;
+    margin-top: calc(-1 * var(--sc-s-1));
   }
   .links {
     display: inline-flex;

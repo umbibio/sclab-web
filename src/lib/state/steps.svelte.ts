@@ -22,7 +22,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBytes, XLSX_MIME } from '../download';
-import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
+import { fromSclab, rpcaSeconds, SLOW_HINT_SECONDS, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
@@ -465,12 +465,20 @@ class Steps {
     const used = runtime.memory ? (runtime.memory.live ?? runtime.memory.used) : undefined;
     if (!s || cells == null || used == null) return null;
     const p = this.panels[name];
-    if (p && p.estimate !== undefined) return p.estimate ? fromSclab(p.estimate, used) : null;
-    for (const k of stepKeys(s)) {
-      const e = stepEstimate(k, cells, used);
-      if (e) return e;
+    let e: StepEstimate | null = null;
+    if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used) : null;
+    else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used))) break;
+    // stopgap: sclab's estimate underrates rpca in the browser (sizing.rpcaSeconds)
+    if (s.name === 'integration' && this.flavor(name) === 'rpca') {
+      const t = rpcaSeconds(cells);
+      if (t >= SLOW_HINT_SECONDS && t > (e?.seconds ?? 0)) e = { peak_bytes: e?.peak_bytes ?? null, level: e?.level ?? 'ok', seconds: t };
     }
-    return null;
+    return e;
+  }
+
+  /** Integration's flavor as the panel shows it (the user's value, else the panel's). */
+  flavor(name: string): unknown {
+    return this.values[name]?.flavor ?? this.panels[name]?.params?.flavor?.value;
   }
 
   /** A long step (takes a restore point first; after the size check's Continue anyway, Run carries a warning). */
