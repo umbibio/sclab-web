@@ -92,7 +92,10 @@
   }
 </script>
 
-<svelte:document onpointerdown={docDown} onkeydown={docKey} />
+<!-- Escape in the capture phase on window: it runs before the floating inspector's document handler, and stopping
+     it there keeps one Escape from also closing the inspector -->
+<svelte:document onpointerdown={docDown} />
+<svelte:window onkeydowncapture={docKey} />
 
 <header class="head" class:full>
   <div class="line">
