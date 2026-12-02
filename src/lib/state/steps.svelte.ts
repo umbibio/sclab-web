@@ -146,6 +146,14 @@ export interface Job {
   restore: Restore | null;
   /** an Excel export of a result (result.xlsx), not a step: `step` is '' */
   export: ExportJob | null;
+  /** loading a Zarr opened in view only (dataset.load), not a step: `step` is ''; `total`: bytes to read */
+  load: { total: number } | null;
+}
+
+/** What follows a load asked for by a step: open it (catalog, Ctrl+K) or run it. */
+export interface AfterLoad {
+  open?: string;
+  run?: string;
 }
 
 export interface ExportJob {
@@ -160,6 +168,15 @@ export interface ExportJob {
 
 /** Label of the export job in logs, the job card and Stop ("Excel export"). */
 export const EXPORT_LABEL = 'Excel export';
+/** Label of the load job (LayoutB: "Cancelling Loading", "Loading cannot be interrupted"); its card title "Loading dataset". */
+export const LOAD_LABEL = 'Loading';
+export const LOAD_TITLE = 'Loading dataset';
+
+/** "0.9 / 1.8 GB" (MB below 1 GB). */
+export function bytesPair(done: number, total: number): string {
+  if (total >= 2 ** 30) return `${(done / 2 ** 30).toFixed(1)} / ${(total / 2 ** 30).toFixed(1)} GB`;
+  return `${Math.round(done / 2 ** 20)} / ${Math.max(1, Math.round(total / 2 ** 20))} MB`;
+}
 
 /** After Cancel, how long to wait for KeyboardInterrupt before offering Stop (JobCard "cannot be interrupted"). */
 const CANCEL_GRACE_MS = 3500;
@@ -186,7 +203,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null, load: null });
 
 class InstallError extends Error {
   constructor(
@@ -209,6 +226,8 @@ interface RunCtx {
   started: boolean;
   /** an Excel export, not a step: Stop restores the data as it is, nothing goes to History */
   export?: boolean;
+  /** loading a Zarr opened in view only: Stop reopens it in view only */
+  load?: boolean;
 }
 
 class Steps {
@@ -224,6 +243,8 @@ class Steps {
   private changed = $state(false);
   /** A restore failed or the source is gone: the data in Python is not trustworthy until reopened. */
   stale = $state(false);
+  /** The "Load into memory" dialog is open (a Zarr in view only), with what follows the load. */
+  loadAsk = $state<AfterLoad | null>(null);
 
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -714,6 +735,11 @@ class Steps {
    * `overrides`: values sent instead of the form's (the size check's "Subsample to 20k").
    */
   async run(name: string, action = '', overrides: Record<string, unknown> = {}) {
+    // a Zarr in view only: running a step asks to load it first (too large: nothing to do)
+    if (ui.viewOnly && dataset.lazy && !action) {
+      this.askLoad({ run: name });
+      return;
+    }
     if (action ? !this.canAction(name, action) : !this.canRun(name)) return;
     clearTimeout(this.timers[name]);
     const schema = this.schema(name);
@@ -854,6 +880,131 @@ class Steps {
         log.event(`${EXPORT_LABEL} · failed · ${err.type}: ${why}`);
         toasts.push('error', `Can't export Excel · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
       }
+    }
+  }
+
+  // ---------------------------------------------------------------- loading a Zarr opened in view only
+
+  /** Why a Zarr in view only can't be loaded now ('' = it can). */
+  get loadBlock(): string {
+    const lz = dataset.lazy;
+    if (!lz) return 'Loaded';
+    if (lz.tooLarge) return 'Too large to load · view only';
+    if (this.job.phase === 'restoring') return 'Restoring';
+    if (this.busy) return this.job.export ? 'Exporting Excel' : this.job.load ? LOAD_TITLE : 'Step running';
+    if (this.stale || runtime.status !== 'ready') return 'Python not ready';
+    return '';
+  }
+
+  /** Turning View only off, or a step picked or run while a Zarr is in view only: "Load into memory · 1.8 GB · about
+   *  15 s" first (LayoutB askLoad). */
+  askLoad(then: AfterLoad = {}) {
+    if (this.loadBlock) return;
+    ui.closeCatalog();
+    this.loadAsk = then;
+  }
+
+  closeLoadAsk() {
+    this.loadAsk = null;
+  }
+
+  /** The dialog's Load. */
+  confirmLoad() {
+    const then = this.loadAsk ?? {};
+    this.loadAsk = null;
+    void this.loadDataset(then);
+  }
+
+  /**
+   * Read the Zarr opened in view only into memory (`dataset.load`) as the job "Loading dataset": a determinate bar
+   * ("0.9 / 1.8 GB"), Cancel (stays view only), Stop (Python restarts, the Zarr reopens in view only). Then a compute
+   * session: View only off, toast "Dataset loaded", and the step that asked opens or runs. Not in History.
+   */
+  async loadDataset(then: AfterLoad = {}) {
+    if (this.loadBlock) return;
+    const total = dataset.lazy!.bytes;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    const ctx: RunCtx = { name: '', label: LOAD_LABEL, before, snapId: null, started: true, load: true };
+    this.ctx = ctx;
+    const started = Date.now();
+    this.job = { ...idleJob(), phase: 'running', startedAt: started, load: { total }, progress: 0, lastLine: bytesPair(0, total) };
+    log.event(`${LOAD_TITLE} · started · ${fmtSize(total)}`);
+    const mine = () => this.ctx === ctx && this.job.phase !== 'restoring';
+    const onEvent = (e: BackendEvent) => {
+      if (!mine() || e.type !== 'progress' || !e.total) return;
+      this.job.progress = (e.done ?? 0) / e.total;
+      this.job.lastLine = bytesPair(e.done ?? 0, e.total);
+    };
+    try {
+      const summary = await runtime.backend.call('dataset.load', { workflow: workflows.ref }, { onEvent });
+      if (!mine()) return; // stopped, or the dataset was closed
+      dataset.loaded(summary);
+      this.endJob();
+      const secs = (Date.now() - started) / 1000;
+      log.event(`${LOAD_TITLE} · done · ${fmtSec(secs)}`);
+      ui.setViewOnly(false);
+      toasts.push('success', 'Dataset loaded');
+      await this.load(); // panels on the real data now
+      const key = then.run ?? then.open;
+      if (key && this.item(key)) {
+        ui.section = 'analyze';
+        this.pick(key);
+        if (then.run) await this.run(key);
+      }
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type === 'Stopped' || !mine()) return; // stop() takes over
+      this.endJob();
+      if (isInterrupt(err.type)) {
+        log.event(`${LOAD_TITLE} · cancelled`);
+        toasts.push('info', 'Loading cancelled · view only');
+      } else {
+        const why = firstLine(err.message) || err.type;
+        log.event(`${LOAD_TITLE} · failed · ${err.type}: ${why}`);
+        toasts.push('error', `Can't load dataset · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      }
+    }
+  }
+
+  /** Stop during a load (or Reopen after the source was lost): restart Python if asked, reopen the Zarr in view only. */
+  private async reopenLazy(ctx: RunCtx, restart: boolean) {
+    if (this.cancelTimer) clearTimeout(this.cancelTimer);
+    this.cancelTimer = null;
+    this.ctx = ctx;
+    this.job = {
+      ...this.job,
+      phase: 'restoring',
+      progress: null,
+      restore: { stop: restart, kind: 'replay', stage: restart ? 'boot' : 'reopen', to: '', replay: '' },
+    };
+    const r = this.job.restore!;
+    log.event(`Restore · reopen in view only${restart ? ' · after Stop' : ''}`);
+    try {
+      if (restart) await runtime.restart();
+      r.stage = 'reopen';
+      let staged;
+      try {
+        staged = await dataset.restage();
+      } catch (e) {
+        if (toErrorInfo(e).type === 'Stopped') throw e;
+        this.sourceLost(ctx, restart);
+        return;
+      }
+      await dataset.reopenView(staged, workflows.ref);
+      this.stale = false;
+      await this.load();
+      this.endJob();
+      ui.setViewOnly(true);
+      if (restart) toasts.push('warning', 'Loading stopped · view only');
+      else toasts.push('info', 'Dataset reopened · view only');
+    } catch (e) {
+      const info = toErrorInfo(e);
+      this.stale = true;
+      this.endJob();
+      toasts.push('error', `Restore failed · ${info.type}: ${firstLine(info.message)}`, {
+        label: 'Reopen dataset',
+        run: () => this.reopenAfterLoss(ctx),
+      });
     }
   }
 
@@ -1024,6 +1175,10 @@ class Steps {
   /** Toast "Reopen dataset": reopen the source and replay (Python already restarted, no restore point). */
   private reopenAfterLoss(ctx: RunCtx) {
     if (this.busy) return;
+    if (ctx.load) {
+      void this.reopenLazy(ctx, false);
+      return;
+    }
     this.restore({ ...ctx, snapId: null }, { stop: false, outcome: 'reopened' });
   }
 
@@ -1055,6 +1210,10 @@ class Steps {
     const ctx = this.ctx;
     if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing') return;
     log.event(`${ctx.label} · stop requested · restarting Python`);
+    if (ctx.load) {
+      await this.reopenLazy(ctx, true);
+      return;
+    }
     if (!ctx.export) {
       this.attempts.push({
         at: ctx.before.length,
@@ -1091,6 +1250,7 @@ class Steps {
     this.attempts = [];
     this.changed = false;
     this.stale = false;
+    this.loadAsk = null;
     this.job = idleJob();
     sizeCheck.reset();
   }
