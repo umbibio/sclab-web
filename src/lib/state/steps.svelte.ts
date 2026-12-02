@@ -1,14 +1,25 @@
 // Steps: the list from `steps.list`, each step's panel state (`step.panel_state`) and form values, run status,
 // the running job (install, restore point, run, Cancel, then Stop) and restore after Stop, Cancel or failure.
+// The Excel export of a result runs as a job too (Cancel, Stop, Run blocked), but adds nothing to History.
 // The form renders from panel_state (docs/contracts/step-schema.md); values re-fetch it on change. Steps that
 // can't run here (`available: false`) or need an install first get a panel built from the schema defaults.
-import { BackendError, type BackendEvent, type DatasetSummary, type HistoryEntry, type ParamSchema, type PanelState, type StepSchema } from '../backend';
+import {
+  BackendError,
+  type BackendEvent,
+  type DatasetSummary,
+  type HistoryEntry,
+  type ParamSchema,
+  type PanelState,
+  type ResultInfo,
+  type StepSchema,
+} from '../backend';
+import { baseName, saveBytes, XLSX_MIME } from '../download';
 import { stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
-import { results } from './results.svelte';
+import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -68,7 +79,22 @@ export interface Job {
   /** installing: what ("scrublet") */
   install: string;
   restore: Restore | null;
+  /** an Excel export of a result (result.xlsx), not a step: `step` is '' */
+  export: ExportJob | null;
 }
+
+export interface ExportJob {
+  id: number;
+  /** uns key */
+  key: string;
+  /** "DE · leiden · wilcoxon" */
+  name: string;
+  /** contrasts tested (sheets) */
+  contrasts: number;
+}
+
+/** Label of the export job in logs, the job card and Stop ("Excel export"). */
+export const EXPORT_LABEL = 'Excel export';
 
 /** After Cancel, how long to wait for KeyboardInterrupt before offering Stop (JobCard "cannot be interrupted"). */
 const CANCEL_GRACE_MS = 3500;
@@ -95,7 +121,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null });
 
 class InstallError extends Error {
   constructor(
@@ -116,6 +142,8 @@ interface RunCtx {
   snapId: string | null;
   /** step.run was called (before that the data is untouched) */
   started: boolean;
+  /** an Excel export, not a step: Stop restores the data as it is, nothing goes to History */
+  export?: boolean;
 }
 
 class Steps {
@@ -135,6 +163,7 @@ class Steps {
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
   private cancelTimer: ReturnType<typeof setTimeout> | null = null;
+  private exportSeq = 0;
   private ctx: RunCtx | null = null;
   /** The latest restore point (the backend keeps only that one). */
   private snapId: string | null = null;
@@ -499,6 +528,54 @@ class Steps {
     }
   }
 
+  /** Excel export can start: nothing running, Python ready, data trustworthy (View only allowed: it changes nothing). */
+  get canExport(): boolean {
+    return !this.busy && !this.stale && runtime.status === 'ready';
+  }
+
+  /**
+   * All contrasts of a result as .xlsx (`result.xlsx`), run as a job: the job card with elapsed time and Cancel, Run
+   * blocked meanwhile. Not a step: nothing in History; the log's Events record it. Saves the file when done.
+   */
+  async exportExcel(info: ResultInfo) {
+    if (!this.canExport) return;
+    const id = ++this.exportSeq;
+    const n = testedGroups(info).length;
+    const what = `${n} ${n === 1 ? 'contrast' : 'contrasts'}`;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    // Stop restarts Python: the restore brings the data back as it is now
+    const ctx: RunCtx = { name: '', label: EXPORT_LABEL, before, snapId: this.snapId, started: true, export: true };
+    this.ctx = ctx;
+    const started = Date.now();
+    this.job = { ...idleJob(), phase: 'running', startedAt: started, export: { id, key: info.key, name: info.name, contrasts: n } };
+    log.event(`${EXPORT_LABEL} · ${info.name} · started · ${what}`);
+    const mine = () => this.ctx === ctx && this.job.export?.id === id && this.job.phase !== 'restoring';
+    const onEvent = (e: BackendEvent) => {
+      if (mine() && e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
+    };
+    try {
+      const res = await runtime.backend.call('result.xlsx', { key: info.key }, { onEvent });
+      if (!mine()) return; // stopped, or the dataset was closed
+      this.endJob();
+      const secs = (Date.now() - started) / 1000;
+      saveBytes(`${baseName(dataset.summary?.name)}.${res.filename || `${info.key}.xlsx`}`, res.bytes, XLSX_MIME);
+      log.event(`${EXPORT_LABEL} · ${info.name} · done · ${fmtSec(secs)} · ${fmtSize(res.bytes.byteLength)}`);
+      toasts.push('success', `${info.name} saved as Excel`);
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type === 'Stopped' || !mine()) return; // stop() takes over
+      this.endJob();
+      if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
+        log.event(`${EXPORT_LABEL} · cancelled`);
+        toasts.push('info', 'Excel export cancelled · nothing saved');
+      } else {
+        const why = firstLine(err.message) || err.type;
+        log.event(`${EXPORT_LABEL} · failed · ${err.type}: ${why}`);
+        toasts.push('error', `Can't export Excel · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      }
+    }
+  }
+
   /** QC and Preprocess are not transactional: after a Cancel or failure the app restores the data. */
   restoresAfter(name: string): boolean {
     const s = this.schema(name);
@@ -633,6 +710,7 @@ class Steps {
       const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
       if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`);
+      else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${EXPORT_LABEL} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
     } catch (e) {
       const info = toErrorInfo(e);
@@ -672,7 +750,7 @@ class Steps {
   cancel() {
     if (this.job.phase !== 'running' && this.job.phase !== 'saving') return;
     this.job.phase = 'cancelling';
-    log.event(`${this.ctx?.label ?? this.job.step} · cancel requested`);
+    log.event(`${this.ctx?.label || this.job.step} · cancel requested`);
     runtime.backend.cancel();
     this.cancelTimer = setTimeout(() => {
       if (this.job.phase === 'cancelling') this.job.phase = 'native';
@@ -689,15 +767,17 @@ class Steps {
     const ctx = this.ctx;
     if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing') return;
     log.event(`${ctx.label} · stop requested · restarting Python`);
-    this.attempts.push({
-      at: ctx.before.length,
-      step: this.schema(ctx.name)?.description || ctx.name,
-      params: this.params(ctx.name) ?? {},
-      status: 'stopped',
-      secs: (Date.now() - this.job.startedAt) / 1000,
-      error: null,
-      time: new Date().toISOString(),
-    });
+    if (!ctx.export) {
+      this.attempts.push({
+        at: ctx.before.length,
+        step: this.schema(ctx.name)?.description || ctx.name,
+        params: this.params(ctx.name) ?? {},
+        status: 'stopped',
+        secs: (Date.now() - this.job.startedAt) / 1000,
+        error: null,
+        time: new Date().toISOString(),
+      });
+    }
     await this.restore(ctx, { stop: true, outcome: 'stopped' });
   }
 

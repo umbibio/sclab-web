@@ -134,6 +134,8 @@ export class MockBackend implements Backend {
   private snaps = new Set<string>();
   /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
+  /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
+  private xlsxFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('xlsxfail');
   /** features installed with packages.install (lost on Stop, like the Python process) */
   private installed = new Set<string>();
   /** DE results by uns key (web-side registry, kind "de") */
@@ -309,6 +311,13 @@ export class MockBackend implements Backend {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
         const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));
         result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))), y_kind: 'padj' as const };
+        break;
+      }
+      case 'result.xlsx': {
+        if (!this.results.has(p.key)) throw new BackendError({ type: 'KeyError', message: `No result '${p.key}'` });
+        await this.work(this.hang ? 20000 : 5000, 'Writing Excel', opts);
+        if (this.xlsxFail) throw new BackendError({ type: 'ValueError', message: 'Mock export failure\nsecond line', traceback: 'Traceback (mock)\nValueError: Mock export failure' });
+        result = { filename: `${p.key}.xlsx`, bytes: new TextEncoder().encode('mock xlsx (not a real workbook)\n') };
         break;
       }
       case 'result.delete':

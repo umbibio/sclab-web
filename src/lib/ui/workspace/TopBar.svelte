@@ -21,15 +21,20 @@
   const job = $derived(steps.job);
   const jobText = $derived.by(() => {
     if (job.phase === 'idle') return '';
-    const name = steps.label(job.step);
     if (job.phase === 'restoring') return 'Restoring…';
+    if (job.export) {
+      if (job.phase === 'cancelling') return 'Excel export cancelling…';
+      if (job.phase === 'native') return 'Excel export not interruptible';
+      return `Exporting Excel ${clock.since(job.startedAt)} s`;
+    }
+    const name = steps.label(job.step);
     if (job.phase === 'installing') return `Installing ${job.install}`;
     if (job.phase === 'saving') return `${name} · saving restore point`;
     if (job.phase === 'cancelling') return `${name} cancelling…`;
     if (job.phase === 'native') return `${name} not interruptible`;
     return `${name} running ${clock.since(job.startedAt)} s`;
   });
-  const viewReason = $derived(job.phase === 'restoring' ? 'Restoring' : steps.busy ? 'Step running' : '');
+  const viewReason = $derived(job.phase === 'restoring' ? 'Restoring' : job.export ? 'Exporting Excel' : steps.busy ? 'Step running' : '');
 
   let confirming = $state(false);
 

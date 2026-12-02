@@ -14,7 +14,11 @@
   import TopBar from './TopBar.svelte';
 
   const restoring = $derived(steps.job.phase === 'restoring');
+  /** An Excel export started from History & tables: its job card floats above the toasts (Analyze has it in the inspector). */
+  const exportCard = $derived(!!steps.job.export && !restoring);
 </script>
+
+{#snippet jobCard()}<JobCard />{/snippet}
 
 <div class="root">
   <TopBar />
@@ -32,7 +36,7 @@
         </div>
       {:else if ui.section === 'data'}
         <DataPage />
-        <Toasts page />
+        <Toasts page top={exportCard ? jobCard : undefined} />
       {:else}
         <div class="page">
           <h2 class="screen-title">Settings</h2>

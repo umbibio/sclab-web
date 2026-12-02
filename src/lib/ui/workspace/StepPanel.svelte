@@ -57,7 +57,7 @@
       {#if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
-          {mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
+          {job.export ? 'Locked while exporting Excel' : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
       {/if}
 

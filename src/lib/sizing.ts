@@ -116,3 +116,13 @@ export function stepEstimate(step: string, cells: number, usedBytes: number): St
   const t = m.seconds * ratio ** (m.exponent ?? 2);
   return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
 }
+
+/** DE result as .xlsx (result.xlsx): 22.6 MB for 27 contrasts x 8,804 genes = 237,708 rows (sclab dev25, 2026-12-02),
+ *  about 95 bytes per table row. Size hint in the Export menu only. */
+const XLSX_BYTES_PER_ROW = 95;
+
+/** "23 MB" (decimal MB, like the measurement), '' when the row count is unknown. */
+export function xlsxSizeText(rows: number | null | undefined): string {
+  if (!rows || rows <= 0) return '';
+  return `${Math.max(1, Math.round((rows * XLSX_BYTES_PER_ROW) / 1e6))} MB`;
+}

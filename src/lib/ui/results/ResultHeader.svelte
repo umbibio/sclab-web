@@ -1,7 +1,10 @@
 <!-- Header block of a result view (ResultView.dc.html): kind icon, name, time, icon actions (Open in History & tables in the
-     inspector, Export contrast (CSV), Code, Delete with a confirm) and a one-line parameter summary. -->
+     inspector, Export menu: this contrast as CSV or all contrasts as Excel (a job, steps.exportExcel), Code, Delete with
+     a confirm) and a one-line parameter summary. -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { ResultInfo } from '../../backend';
+  import { xlsxSizeText } from '../../sizing';
   import { kindOf } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -13,11 +16,51 @@
   const kind = $derived(kindOf(info));
   const full = $derived(size === 'full');
   const created = $derived(results.created(info));
-  const exporting = $derived(results.exporting === info.key);
+  const exporting = $derived(results.exporting === info.key || steps.job.export?.key === info.key);
   const busy = $derived(steps.busy);
-  const noDelete = $derived(ui.viewOnly ? 'View only' : busy ? 'Step running' : '');
+  const busyWhy = $derived(steps.job.export ? 'Exporting Excel' : 'Step running');
+  const noDelete = $derived(ui.viewOnly ? 'View only' : busy ? busyWhy : '');
+  const xlsxLabel = $derived(['All contrasts', 'Excel', xlsxSizeText(info.n_rows)].filter(Boolean).join(' · '));
 
   let confirming = $state(false);
+  let menuOpen = $state(false);
+  let trigger = $state<HTMLButtonElement>();
+  let menu = $state<HTMLDivElement>();
+
+  const items = () => [...(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+
+  async function openMenu() {
+    confirming = false;
+    menuOpen = true;
+    await tick();
+    items()[0]?.focus();
+  }
+  function closeMenu(refocus: boolean) {
+    menuOpen = false;
+    if (refocus) trigger?.focus();
+  }
+  function menuKey(e: KeyboardEvent) {
+    const list = items();
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    let j = -1;
+    if (e.key === 'ArrowDown') j = (i + 1) % list.length;
+    else if (e.key === 'ArrowUp') j = (i - 1 + list.length) % list.length;
+    else if (e.key === 'Home') j = 0;
+    else if (e.key === 'End') j = list.length - 1;
+    else if (e.key === 'Tab') closeMenu(false);
+    if (j >= 0) {
+      e.preventDefault();
+      list[j]?.focus();
+    }
+  }
+  function csv() {
+    closeMenu(true);
+    results.exportCsv(info);
+  }
+  function excel() {
+    closeMenu(true);
+    steps.exportExcel(info);
+  }
 
   function openFull() {
     results.pick(info.key);
@@ -32,12 +75,19 @@
   }
 
   function docDown(e: PointerEvent) {
-    if (confirming && !(e.target as HTMLElement | null)?.closest?.('[data-del]')) confirming = false;
+    const t = e.target as HTMLElement | null;
+    if (confirming && !t?.closest?.('[data-del]')) confirming = false;
+    if (menuOpen && !t?.closest?.('[data-export]')) closeMenu(false);
   }
   function docKey(e: KeyboardEvent) {
-    if (confirming && e.key === 'Escape') {
+    if (e.key !== 'Escape') return;
+    if (confirming) {
       e.stopPropagation();
       confirming = false;
+    }
+    if (menuOpen) {
+      e.stopPropagation();
+      closeMenu(true);
     }
   }
 </script>
@@ -55,18 +105,30 @@
         <Icon name="history" size={16} />
       </button>
     {/if}
-    <button
-      type="button"
-      data-sc="btn-icon"
-      class="icon-btn"
-      aria-label="Export contrast (CSV)"
-      title={busy ? 'Step running' : 'Export contrast (CSV)'}
-      disabled={busy || !!results.exporting}
-      aria-busy={exporting}
-      onclick={() => results.exportCsv(info)}
-    >
-      <Icon name="download" size={16} />
-    </button>
+    <span class="popwrap" data-export="1">
+      <button
+        bind:this={trigger}
+        type="button"
+        data-sc="btn-icon"
+        class="icon-btn"
+        aria-label="Export"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        title={busy ? busyWhy : 'Export'}
+        disabled={busy || !!results.exporting}
+        aria-busy={exporting}
+        onclick={() => (menuOpen ? closeMenu(false) : openMenu())}
+      >
+        <Icon name="download" size={16} />
+      </button>
+      {#if menuOpen}
+        <!-- svelte-ignore a11y_interactive_supports_focus -->
+        <div class="menu" role="menu" aria-label="Export" bind:this={menu} onkeydown={menuKey}>
+          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={csv}>This contrast · CSV</button>
+          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
+        </div>
+      {/if}
+    </span>
     <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Code" title="Copy code" onclick={() => results.copyCode(info)}>
       <Icon name="code" size={16} />
     </button>
@@ -80,7 +142,10 @@
         aria-expanded={confirming}
         title={noDelete || 'Delete'}
         disabled={!!noDelete}
-        onclick={() => (confirming = !confirming)}
+        onclick={() => {
+          menuOpen = false;
+          confirming = !confirming;
+        }}
       >
         <Icon name="trash-2" size={16} />
       </button>
@@ -152,9 +217,45 @@
   .full .summary {
     padding-right: 0;
   }
-  .delwrap {
+  .delwrap,
+  .popwrap {
     position: relative;
     display: flex;
+  }
+  .menu {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + var(--sc-s-1));
+    right: 0;
+    min-width: 220px;
+    display: flex;
+    flex-direction: column;
+    padding: var(--sc-s-1);
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: var(--sc-h-row);
+    padding: var(--sc-s-1) var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: var(--sc-lh-tight);
+    color: var(--sc-ink);
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .item:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
   }
   .confirm {
     position: absolute;

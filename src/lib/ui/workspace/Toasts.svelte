@@ -1,12 +1,14 @@
 <!-- Toast stack (LayoutB.dc.html, HANDOFF "Messages"): 360 px, radius 8, shadow-2; status icon, one-line message,
      optional action link, close. In Analyze it sits at the bottom-right of the plot area (left of the inspector,
-     the strip, or the floating tab: `inset`); elsewhere at the page's bottom-right (`page`). -->
+     the strip, or the floating tab: `inset`); elsewhere at the page's bottom-right (`page`). `top`: a card floating
+     above the stack (the job card of an Excel export outside Analyze). -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { toasts, type ToastKind } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
 
-  let { page = false, inset = 0 }: { page?: boolean; inset?: number } = $props();
+  let { page = false, inset = 0, top }: { page?: boolean; inset?: number; top?: Snippet } = $props();
 
   const ICON: Record<ToastKind, [IconName, string]> = {
     info: ['info', 'var(--sc-muted)'],
@@ -16,8 +18,9 @@
   };
 </script>
 
-{#if toasts.items.length}
+{#if toasts.items.length || top}
   <div class="host" class:page style={page ? undefined : `right:${16 + inset}px;max-width:calc(100% - ${32 + inset}px)`}>
+    {#if top}<div class="top">{@render top()}</div>{/if}
     <div
       class="list"
       role="region"
@@ -66,6 +69,14 @@
     z-index: 40;
     right: var(--sc-s-4);
     max-width: calc(100% - 32px);
+  }
+  .top {
+    pointer-events: auto;
+    width: 360px;
+    max-width: 100%;
+    margin-bottom: var(--sc-s-2);
+    border-radius: var(--sc-r-lg);
+    box-shadow: var(--sc-shadow-2);
   }
   .list {
     display: flex;

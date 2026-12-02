@@ -1,18 +1,25 @@
 <!-- Job card (JobCard.dc.html, HANDOFF "Restore after Stop", "Steps needing an extra package"): installing a
      package, saving a restore point, running (Cancel), cancelling, cannot be interrupted (Stop and restore, Keep
      waiting), restoring (restart Python, then the restore point, or reopen and replay). Without cross-origin
-     isolation there is no Cancel: the running card shows only Stop, in the warning style. -->
+     isolation there is no Cancel: the running card shows only Stop, in the warning style. An Excel export of a result
+     is a job too: "Exporting Excel · 27 contrasts", elapsed time only (no per-sheet progress), Cancel; nothing saved
+     when cancelled or stopped. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { steps, type RestoreStage } from '../../state/steps.svelte';
+  import { EXPORT_LABEL, steps, type RestoreStage } from '../../state/steps.svelte';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
 
   const job = $derived(steps.job);
+  const exp = $derived(job.export);
   const label = $derived(
-    job.action ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action) : steps.label(job.step),
+    exp
+      ? EXPORT_LABEL
+      : job.action
+        ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action)
+        : steps.label(job.step),
   );
   const native = $derived(job.phase === 'native');
   /** QC and Preprocess: a Cancel restores the data instead of leaving it unchanged */
@@ -25,7 +32,7 @@
       case 'saving':
         return label;
       case 'running':
-        return `${label} running`;
+        return exp ? `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}` : `${label} running`;
       case 'cancelling':
         return `Cancelling ${label}`;
       case 'native':
@@ -36,7 +43,9 @@
     }
   });
   const canCancel = runtime.backend.canInterrupt;
-  const stopLine = $derived(`Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · restores to before ${label}`);
+  const stopLine = $derived(
+    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${exp ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
+  );
   const dsName = $derived(dataset.source ? sourceName(dataset.source) : 'dataset');
   const STAGES: Record<string, RestoreStage[]> = {
     'stop-snapshot': ['boot', 'snapshot'],
@@ -86,13 +95,21 @@
       {@render bar()}
       {#if job.phase === 'saving'}
         <span class="line">Saving restore point</span>
+      {:else if exp && !job.lastLine}
+        <span class="line" title={exp.name}>{exp.name}</span>
       {:else}
         <code>{job.lastLine || ' '}</code>
       {/if}
       {#if canCancel}
         <div class="act">
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
-          <span class="hint">{restores ? `Next Python instruction · restores to before ${label}` : 'Next Python instruction · data unchanged'}</span>
+          <span class="hint"
+            >{exp
+              ? 'Next Python instruction · nothing saved'
+              : restores
+                ? `Next Python instruction · restores to before ${label}`
+                : 'Next Python instruction · data unchanged'}</span
+          >
         </div>
       {:else}
         <div class="act">
