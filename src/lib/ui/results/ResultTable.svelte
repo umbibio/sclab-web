@@ -128,12 +128,18 @@
 
   const rows = $derived(shown ? shown.rows : []);
   const total = $derived(shown?.total ?? 0);
+  /** "· 6 of 8 columns" once the user hides one, as in Observations/Genes */
+  const colsPart = $derived.by(() => {
+    const h = results.hidden[info.key] ?? [];
+    const n = choosable.filter((c) => h.includes(c.name)).length;
+    return n ? ` · ${fmtInt(choosable.length - n)} of ${fmtInt(choosable.length)} columns` : '';
+  });
   const count = $derived.by(() => {
     if (!shown) return '';
-    if (total > PAGE) return `${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}`;
+    if (total > PAGE) return `${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}${colsPart}`;
     const unit = total === 1 ? kind.unit[0] : kind.unit[1];
-    if (groupTotal !== null && total < groupTotal) return `${fmtInt(total)} of ${fmtInt(groupTotal)} ${kind.unit[1]}`;
-    return `${fmtInt(total)} ${unit}`;
+    if (groupTotal !== null && total < groupTotal) return `${fmtInt(total)} of ${fmtInt(groupTotal)} ${kind.unit[1]}${colsPart}`;
+    return `${fmtInt(total)} ${unit}${colsPart}`;
   });
   const canPrev = $derived(view.offset > 0);
   const canNext = $derived(shown ? shown.offset + rows.length < total : false);

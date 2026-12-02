@@ -26,12 +26,36 @@
 
   const nHidden = $derived(columns.filter((c) => hidden.includes(c.name)).length);
 
+  /** Fixed position from the button (an inspector or frame with overflow hidden can't clip it): below when there's
+   *  room, else above; height capped to the space on that side. */
+  let place = $state('');
+  const MENU_W = 260;
+  function measure() {
+    if (!btn) return;
+    const r = btn.getBoundingClientRect();
+    const below = window.innerHeight - r.bottom - 12;
+    const above = r.top - 12;
+    const down = below >= 240 || below >= above;
+    const left = Math.max(8, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - 8));
+    const room = Math.max(120, down ? below : above);
+    place = `left:${left}px;max-height:${room}px;` + (down ? `top:${r.bottom + 4}px;` : `bottom:${window.innerHeight - r.top + 4}px;`);
+  }
   async function toggle() {
     open = !open;
     if (!open) return;
+    measure();
     await tick();
     list?.querySelector<HTMLInputElement>('input')?.focus();
   }
+  // a fixed menu would detach from its button when something behind it scrolls: close instead
+  $effect(() => {
+    if (!open) return;
+    const onScroll = (e: Event) => {
+      if (!wrap?.contains(e.target as Node)) close(false);
+    };
+    document.addEventListener('scroll', onScroll, true);
+    return () => document.removeEventListener('scroll', onScroll, true);
+  });
   function close(refocus: boolean) {
     open = false;
     if (refocus) btn?.focus();
@@ -48,7 +72,7 @@
 </script>
 
 <svelte:document onpointerdown={docDown} />
-<svelte:window onkeydowncapture={winKey} />
+<svelte:window onkeydowncapture={winKey} onresize={() => open && close(false)} />
 
 <span class="wrap" bind:this={wrap}>
   <button
@@ -64,7 +88,7 @@
     onclick={toggle}>Columns</button
   >
   {#if open}
-    <div class="menu" role="group" aria-label="Columns shown">
+    <div class="menu" role="group" aria-label="Columns shown" style={place}>
       <div class="menuhead">
         <span>{columns.length - nHidden} of {columns.length}</span>
         <button type="button" data-sc="btn-ghost" class="link" disabled={!nHidden} onclick={onshowall}>Show all</button>
@@ -90,10 +114,8 @@
     height: var(--sc-h-sm);
   }
   .menu {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 4px);
-    z-index: 30;
+    position: fixed;
+    z-index: 40;
     width: 260px;
     display: flex;
     flex-direction: column;
@@ -127,6 +149,7 @@
     color: var(--sc-faint);
   }
   .list {
+    min-height: 0;
     max-height: 320px;
     overflow: auto;
     padding: 0 var(--sc-s-1) var(--sc-s-1);
