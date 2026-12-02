@@ -97,8 +97,10 @@ export interface ResultInfo {
   history_id: number | null;
   /** ISO end time of that history entry, when known */
   time: string | null;
-  /** contrasts in table order: "3_vs_rest", "B_vs_A" */
+  /** every contrast, in params order: "3_vs_rest", "B_vs_A" (skipped ones included) */
   groups: string[];
+  /** contrasts the params asked for but the table lacks (pseudobulk: too few cells); reason null when unknown */
+  skipped: { group: string; reason: string | null }[];
   /** cell identities when the DE ran per identity, else [] */
   identities: string[];
   n_rows: number;
@@ -260,7 +262,7 @@ export interface Methods {
     result: ResultTable;
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
-  'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[] } };
+  'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
   'result.delete': { params: { key: string }; result: { deleted: string } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };

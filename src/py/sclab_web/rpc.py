@@ -488,6 +488,11 @@ def _find_results() -> list[dict]:
             if h.get("status", "success") == "success" and (hp.get("key_added") == key or (
                     "Differential" in str(h.get("step")) and key.startswith("differential_expression"))):
                 hid = i
+        tested = [str(c) for c in dict.fromkeys(t["contrast"].astype(str))]
+        # contrasts the params asked for but the table lacks (pseudobulk skips groups with too few cells)
+        ref = str(p.get("reference_group", "rest"))
+        expected = [f"{c}_vs_{ref}" for c in (p.get("condition_group") or []) if str(c) != ref]
+        skipped = [c for c in expected if c not in tested]
         identities = sorted(map(str, t["cell_identity"].dropna().unique())) if "cell_identity" in t.columns else []
         out.append({
             "key": str(key),
@@ -497,7 +502,9 @@ def _find_results() -> list[dict]:
             "history_id": hid,
             # ISO end time of the history entry that wrote it, when known
             "time": (hist[hid].get("time") if hid is not None else None),
-            "groups": [str(c) for c in dict.fromkeys(t["contrast"].astype(str))],
+            # every contrast in params order (tested ones first if params give none)
+            "groups": [c for c in expected if c in tested or c in skipped] + [c for c in tested if c not in expected],
+            "skipped": [{"group": c, "reason": None} for c in skipped],
             "identities": identities,
             "n_rows": int(len(t)),
             "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
@@ -545,19 +552,25 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
 
 @method("result.volcano")
 def result_volcano(key: str, group: str, identity: str | None = None, max_padj: float | None = None):
-    """Volcano points for one group: gene, logFC, -log10(padj) (padj 0 clipped to the smallest
-    positive value; genes with no logFC or padj, e.g. logreg, are left out)."""
+    """Volcano points for one group: gene, logFC and y = -log10(padj) (padj 0 clipped to the
+    smallest positive value). Without p-values (logreg) y is the score (``y_kind`` "score").
+    Genes missing either value are left out."""
     import numpy as np
 
     rows = _de_rows(key, group, identity, max_padj)
     lfc = rows["logFC"].to_numpy(dtype=float)
     padj = rows["padj"].to_numpy(dtype=float)
+    if not np.isfinite(padj).any():
+        score = rows["score"].to_numpy(dtype=float)
+        ok = np.isfinite(lfc) & np.isfinite(score)
+        return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(), "logfc": np.round(lfc[ok], 4).tolist(),
+                "neglog10_padj": np.round(score[ok], 4).tolist(), "y_kind": "score"}
     ok = np.isfinite(lfc) & np.isfinite(padj)
     pos = padj[ok & (padj > 0)]
     floor = pos.min() if pos.size else 1e-300
     y = -np.log10(np.clip(padj[ok], floor, None))
     return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(),
-            "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist()}
+            "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist(), "y_kind": "padj"}
 
 
 @method("result.delete")

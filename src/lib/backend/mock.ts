@@ -161,7 +161,7 @@ export class MockBackend implements Backend {
     const info: ResultInfo = {
       key, kind: 'de', name: `DE · ${groupKey} · wilcoxon`, history_id: historyId, time: new Date().toISOString(),
       params: { method: 'wilcoxon', group_key: groupKey, condition_group: groups.map((g) => g.split('_vs_')[0]), reference_group: 'rest', layer: 'counts_normt_log1p' },
-      groups, identities: [], n_rows: groups.length * genes.length,
+      groups: [...groups, '8_vs_rest'], skipped: [{ group: '8_vs_rest', reason: 'too few cells' }], identities: [], n_rows: groups.length * genes.length,
       columns: DE_COLS.map((n) => ({ name: n, kind: n === 'gene' ? 'gene' : 'number' })),
     };
     this.results.set(key, { info, rows });
@@ -308,7 +308,7 @@ export class MockBackend implements Backend {
       case 'result.volcano': {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
         const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));
-        result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))) };
+        result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))), y_kind: 'padj' as const };
         break;
       }
       case 'result.delete':
