@@ -100,6 +100,8 @@
   // ---------------------------------------------------------------- labels
 
   const meta = $derived(controls.data_key === 'metadata');
+  /** obs scatters draw axis ticks; embeddings keep their axis titles only */
+  const ticks = $derived<{ log: [boolean, boolean] } | null>(meta ? { log: [controls.log_axes_1, controls.log_axes_2] } : null);
   const title = $derived(meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : controls.data_key);
   const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const axisTitle = (key: string, log: boolean) => {
@@ -131,6 +133,7 @@
   let figW = $state(0);
   let figH = $state(0);
   let legendW = $state(0);
+  let toolsW = $state(0);
   /** an inspector tab floating over the plot: the legend moves left of it (LayoutB legendInset) */
   const inset = $derived(ui.inspCollapsed && ui.peek ? ui.inspW : 0);
   const reserve = $derived(legend.kind === 'none' ? 0 : legendW + 8);
@@ -172,6 +175,7 @@
       nCells,
       xLabel,
       yLabel,
+      ticks: ticks?.log ?? null,
       legendTitle,
       vmin,
       vmax,
@@ -189,7 +193,7 @@
 
 <svelte:document onpointerdown={docDown} onkeydown={docKey} />
 
-<figure class="fig" bind:clientWidth={figW} bind:clientHeight={figH} style="--legend-inset:{inset}px">
+<figure class="fig" bind:clientWidth={figW} bind:clientHeight={figH} style="--legend-inset:{inset}px;--tools-w:{toolsW}px">
   <figcaption class="cap">
     <strong class="title mono">{title}</strong>
     <span>colored by</span>
@@ -211,6 +215,7 @@
         {viewKey}
         right={reserve}
         dim={loading}
+        {ticks}
         label={aria}
         valueName={color ? legendTitle : ''}
         {memo}
@@ -219,7 +224,7 @@
   </div>
 
 
-  <div class="tools" role="toolbar" aria-label="Plot tools">
+  <div class="tools" role="toolbar" aria-label="Plot tools" bind:clientWidth={toolsW}>
     <button type="button" data-sc="btn-icon" class="tb" aria-label="Lasso select" title="Lasso select · not built yet" disabled>
       <Icon name="lasso" size={16} />
     </button>
@@ -332,7 +337,8 @@
     position: absolute;
     top: var(--sc-s-3);
     left: var(--sc-s-4);
-    right: 320px;
+    /* clear of the toolbar (its measured width) and of a peeking inspector */
+    right: calc(var(--sc-s-2) + var(--tools-w, 252px) + var(--sc-s-3) + var(--legend-inset, 0px));
     display: flex;
     align-items: baseline;
     gap: var(--sc-s-2);
@@ -360,9 +366,13 @@
   .tools {
     position: absolute;
     top: var(--sc-s-2);
-    right: var(--sc-s-2);
+    /* left of a peeking inspector, like the legend; wraps rather than overflowing a narrow plot */
+    right: calc(var(--sc-s-2) + var(--legend-inset, 0px));
+    max-width: calc(100% - 2 * var(--sc-s-2) - var(--legend-inset, 0px));
     z-index: 4;
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--sc-s-1);
     padding: var(--sc-s-1);

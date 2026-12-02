@@ -1,9 +1,11 @@
 // Plot toolbar Save (HANDOFF "Figure export"): the figure as on screen — caption, points, frame, axis titles and
 // legend, without the toolbar — as PNG at the Views dpi (100 = as on screen) or as SVG.
 import { saveBytes, saveText } from '../download';
+import { drawTicks, svgTicks } from './axes';
 import { stops, type PlotTheme } from './colormaps';
 import { slotColors, type Encoded } from './encode';
 import { buildAtlas, drawPoints, svgPoints, type Rect, type View } from './render';
+import { viewTicks } from './ticks';
 
 export interface FigureSpec {
   /** figure size, CSS px */
@@ -24,6 +26,8 @@ export interface FigureSpec {
   nCells: string;
   xLabel: string;
   yLabel: string;
+  /** which axes hold log10 values: draws tick marks and values (obs scatters); null: axis titles only */
+  ticks: [boolean, boolean] | null;
   /** legend title (the column or gene) */
   legendTitle: string;
   /** continuous legend labels */
@@ -91,6 +95,7 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
   ctx.strokeStyle = t.frame;
   ctx.lineWidth = 1;
   ctx.strokeRect(r.l + 0.5, r.t + 0.5, r.w - 1, r.h - 1);
+  if (s.ticks) drawTicks(ctx, viewTicks(s.view, r, s.ticks), r, t, scale, { l: s.box.l, r: s.w });
   // axis titles
   ctx.font = `12px ${t.font}`;
   ctx.fillStyle = t.axis;
@@ -195,6 +200,7 @@ export function saveSvg(name: string, s: FigureSpec) {
   out.push(`<defs><clipPath id="plot"><rect x="${r.l}" y="${r.t}" width="${r.w}" height="${r.h}"/></clipPath></defs>`);
   out.push(`<g clip-path="url(#plot)">${svgPoints(s.x, s.y, s.enc, slotColors(s.enc, t), s.view, r, s.diameter, s.opacity)}</g>`);
   out.push(`<rect x="${r.l + 0.5}" y="${r.t + 0.5}" width="${r.w - 1}" height="${r.h - 1}" fill="none" stroke="${t.frame}"/>`);
+  if (s.ticks) out.push(svgTicks(viewTicks(s.view, r, s.ticks), r, t, { l: s.box.l, r: s.w }));
   out.push(`<text x="${s.w / 2}" y="${s.h - 6}" text-anchor="middle" font-family="${font}" font-size="12" fill="${t.axis}">${esc(s.xLabel)}</text>`);
   out.push(`<text transform="translate(16 ${s.h / 2}) rotate(-90)" text-anchor="middle" font-family="${font}" font-size="12" fill="${t.axis}">${esc(s.yLabel)}</text>`);
   const lg = s.enc.legend;
