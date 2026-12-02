@@ -122,14 +122,63 @@
     return [...by.entries()].sort((a, b) => rank(a[0]) - rank(b[0])).map(([c, rows]) => ({ label: c.charAt(0).toUpperCase() + c.slice(1), rows }));
   });
 
+  // the popover is fixed-positioned under Add step, kept 8 px inside the viewport (the pane never scrolls for it)
+  const CAT_W = 360;
+  const CAT_H = 440;
+  const MARGIN = 8;
+  let catBtn = $state<HTMLButtonElement>();
+  let catPos = $state({ top: 0, left: 0, maxH: CAT_H });
+  function place() {
+    const r = catBtn?.getBoundingClientRect();
+    if (!r) return;
+    const w = Math.min(CAT_W, window.innerWidth - 2 * MARGIN);
+    const left = Math.max(MARGIN, Math.min(r.left, window.innerWidth - MARGIN - w));
+    const below = window.innerHeight - MARGIN - (r.bottom + MARGIN);
+    const above = r.top - 2 * MARGIN;
+    // opens upward when there is little room below and more above
+    if (below < 240 && above > below) {
+      const maxH = Math.min(CAT_H, above);
+      catPos = { top: r.top - MARGIN - maxH, left, maxH };
+    } else catPos = { top: r.bottom + MARGIN, left, maxH: Math.min(CAT_H, Math.max(160, below)) };
+  }
+  $effect(() => {
+    if (!catOpen) return;
+    const on = () => place();
+    window.addEventListener('resize', on);
+    window.addEventListener('scroll', on, true);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.removeEventListener('scroll', on, true);
+    };
+  });
+
   async function toggleCat() {
     catOpen = !catOpen;
     catQuery = '';
     if (catOpen) {
+      place();
       await tick();
-      catInput?.focus();
+      catInput?.focus({ preventScroll: true });
     }
   }
+
+  // ---- a wrapped strip: the connector before the first chip of a row is hidden (it keeps its width, so the wrap
+  // doesn't change) ----
+  let rowStarts = $state<number[]>([]);
+  function measure() {
+    const lis = [...(ol?.querySelectorAll<HTMLElement>('li[data-i]') ?? [])];
+    const out: number[] = [];
+    for (let k = 1; k < lis.length; k++) if (lis[k].offsetTop > lis[k - 1].offsetTop + 2) out.push(Number(lis[k].dataset.i));
+    if (out.join() !== rowStarts.join()) rowStarts = out;
+  }
+  $effect(() => {
+    void chips;
+    if (!ol) return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(ol);
+    void tick().then(measure);
+    return () => ro.disconnect();
+  });
   async function add(step: string) {
     catOpen = false;
     catQuery = '';
@@ -162,8 +211,8 @@
     onpointercancel={(e) => up(e, false)}
   >
     {#each chips as c (c.i)}
-      <li>
-        {#if c.i > 0}<span class="conn" aria-hidden="true"></span>{/if}
+      <li data-i={c.i}>
+        {#if c.i > 0}<span class="conn" class:rowstart={rowStarts.includes(c.i)} aria-hidden="true"></span>{/if}
         {#if dragging && drag!.to === c.i}<span class="drop" class:first={c.i === 0} aria-hidden="true"></span>{/if}
         <button
           type="button"
@@ -190,6 +239,7 @@
   {#if editable}
     <span class="cat" data-ed-cat="1">
       <button
+        bind:this={catBtn}
         type="button"
         class="btn btn-sm"
         data-sc={catOpen ? 'btn-primary' : 'btn-secondary'}
@@ -201,7 +251,7 @@
         <Icon name="plus" size={14} />Add step
       </button>
       {#if catOpen}
-        <div class="panel" role="dialog" aria-label="Add step">
+        <div class="panel" role="dialog" aria-label="Add step" style:top="{catPos.top}px" style:left="{catPos.left}px" style:max-height="{catPos.maxH}px">
           <div class="search">
             <span class="wrap">
               <input bind:this={catInput} class="field" data-sc="field" type="search" placeholder="Search steps" aria-label="Search steps" autocomplete="off" bind:value={catQuery} />
@@ -256,6 +306,9 @@
     width: var(--sc-s-2);
     height: 2px;
     background: var(--sc-line);
+  }
+  .conn.rowstart {
+    visibility: hidden;
   }
   .drop {
     position: absolute;
@@ -351,12 +404,9 @@
     align-items: center;
   }
   .panel {
-    position: absolute;
+    position: fixed;
     z-index: 30;
-    top: calc(100% + var(--sc-s-2));
-    left: 0;
-    width: 360px;
-    max-height: 440px;
+    width: min(360px, calc(100vw - 16px));
     display: flex;
     flex-direction: column;
     background: var(--sc-surface);

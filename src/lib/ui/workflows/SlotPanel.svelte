@@ -26,10 +26,11 @@
   const off = $derived(ro || editor.locked);
   const mine = $derived(editor.issues.filter((q) => q.slot === i));
   const labelErr = $derived(mine.find((q) => q.level === 'error' && q.field === 'label')?.message ?? '');
-  const valueErrs = $derived(
-    Object.fromEntries(mine.filter((q) => q.level === 'error' && q.field.startsWith('defaults.')).map((q) => [q.field.slice(9), q.message])),
-  );
-  const notes = $derived(mine.filter((q) => !(q.level === 'error' && (q.field === 'label' || q.field.startsWith('defaults.')))));
+  // a value error shows under its field; one for a param the form doesn't show stays a note
+  const shownParams = $derived(new Set((st?.params ?? []).map((p) => p.name)));
+  const fieldErr = (q: { level: string; field: string }) => q.level === 'error' && q.field.startsWith('defaults.') && shownParams.has(q.field.slice(9));
+  const valueErrs = $derived(Object.fromEntries(mine.filter(fieldErr).map((q) => [q.field.slice(9), q.message])));
+  const notes = $derived(mine.filter((q) => !(q.level === 'error' && q.field === 'label') && !fieldErr(q)));
   const plot = $derived((slot.plot ?? {}) as Record<string, unknown>);
   const plotSummary = $derived(
     Object.keys(plot).length

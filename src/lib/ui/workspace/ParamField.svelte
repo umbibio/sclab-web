@@ -153,7 +153,7 @@
       />
       {#if suggest.length}
         <datalist id="{uid}-list">
-          {#each suggest as o (o)}<option value={o}></option>{/each}
+          {#each suggest as o, k (k)}<option value={o}></option>{/each}
         </datalist>
       {/if}
     {:else if p.type === 'Choice' && multiple}

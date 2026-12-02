@@ -45,6 +45,10 @@
     follows: boolean;
     free: boolean;
     suggest: string[];
+    /** validate()'s error for this param ('' when none) */
+    error: string;
+    /** set in the workflow: a reset to the step default (or Follow dataset) */
+    reset: { tip: string; run: () => void } | null;
   }
 
   function view(p: ParamSchema): View {
@@ -62,7 +66,8 @@
       (Array.isArray(raw) ? raw : raw && typeof raw === 'object' && !isSource(raw) ? Object.entries(raw as Record<string, unknown>) : []);
     const def = x ? x.default : literal(p.default) ? p.default : null;
     let value = has(p.name) ? values[p.name] : follows ? null : def;
-    if (free) value = Array.isArray(value) ? value.join(', ') : (value ?? '');    const ps: ParamState = {
+    if (free) value = Array.isArray(value) ? value.join(', ') : (value ?? '');
+    const ps: ParamState = {
       value,
       visible: true,
       enabled: true,
@@ -70,7 +75,19 @@
       ...(typeof p.min === 'number' ? { min: p.min } : {}),
       ...(typeof p.max === 'number' ? { max: p.max } : {}),
     };
-    return { p, shown, ps, value, def, follows, free, suggest: free ? (x?.suggest ?? []) : [] };
+    const set = has(p.name);
+    return {
+      p,
+      shown,
+      ps,
+      value,
+      def,
+      follows,
+      free,
+      suggest: free ? [...new Set(x?.suggest ?? [])] : [],
+      error: errors[p.name] ?? '',
+      reset: set && !readOnly ? { tip: follows ? 'Follow dataset' : `Step default: ${fmt(def)}`, run: () => onparam(p.name, undefined) } : null,
+    };
   }
 
   function change(v: View, raw: unknown) {
@@ -98,11 +115,9 @@
       ps={v.ps}
       value={v.value}
       locked={readOnly}
-      error={errors[v.p.name] ?? ''}
+      error={v.error}
       suggest={v.suggest}
-      reset={has(v.p.name) && !readOnly
-        ? { tip: v.follows ? 'Follow dataset' : `Step default: ${fmt(v.def)}`, run: () => onparam(v.p.name, undefined) }
-        : null}
+      reset={v.reset}
       onchange={(x) => change(v, x)}
     />
   {/each}
