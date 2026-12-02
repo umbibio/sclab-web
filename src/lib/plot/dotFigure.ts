@@ -125,7 +125,7 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
     px = clamp((wAvail - rowLabW - 6) / nc, 6, 28);
     colRot = colLabMax > px - 2;
     colLabH = colRot ? Math.min(60, colLabMax * 0.866 + 8) : 16;
-    py = clamp((hAvail - colLabH - 6) / nr, 3, 20); // fit the inspector space (28 groups in 160 px) so the gene labels stay in view
+    py = clamp((hAvail - colLabH - 10) / nr, 3, 20); // fit the inspector space (28 groups in 160 px) so the gene labels stay in view
   } else {
     px = py = DOT_PITCH;
     colRot = colLabMax > DOT_PITCH - 2;
@@ -135,7 +135,7 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
   }
   // rotated column labels run down-left from their column: room for the first ones
   if (colRot) rowLabW = Math.max(rowLabW, Math.ceil(Math.min(colLabMax, mini ? 69 : colLabMax) * 0.5 - px / 2) + 4);
-  const gy = bandTop + (mini ? 2 : 6);
+  const gy = bandTop + (mini ? Math.max(2, Math.ceil(7 - py / 2)) : 6); // room for the first 12 px row label
   const cw = Math.ceil(rowLabW + nc * px + bandRight + (mini ? 8 : 16));
   const ch = Math.ceil(gy + nr * py + colLabH + 4);
   return { W: Math.max(Math.floor(wAvail), cw), H: Math.max(Math.floor(hAvail), ch), cw, ch, genesOnX, cols, rows, gx: rowLabW, gy, px, py, colRot, colLabH, bandsOn, mini };
