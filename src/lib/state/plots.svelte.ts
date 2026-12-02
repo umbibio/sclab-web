@@ -82,17 +82,18 @@ class Plots {
     if (id === MAIN || this.tabs.some((t) => t.id === id)) this.current = id;
   }
 
-  /** Open a tab, or focus the open one with the same identity. `background`: add it without switching. */
-  private open(t: NewTab, background: boolean) {
+  /** Open a tab, or focus the open one with the same identity. `background`: add it without switching. Returns its id. */
+  private open(t: NewTab, background: boolean): string {
     const k = tabKey(t);
     const hit = this.tabs.find((x) => tabKey(x) === k);
     if (hit) {
       if (!background) this.current = hit.id;
-      return;
+      return hit.id;
     }
     const id = `p${++this.seq}`;
     this.tabs = [...this.tabs, { ...t, id }];
     if (!background) this.current = id;
+    return id;
   }
 
   /** What the plot in view is colored by: the current colored tab's color, else the main plot's (tables mark it). */
@@ -104,10 +105,10 @@ class Plots {
   /** The click rule for genes and obs columns, from any table or figure: a cell plot in view (the main plot or a
    *  colored tab) takes the color; from a result figure (volcano) the main plot takes it and comes into view. With
    *  `newTab` (Cmd/Ctrl+click) a background tab instead ("UMAP · CD3E", "UMAP · leiden"). */
-  private pick(color: ColorBy, newTab: boolean) {
+  private pick(color: ColorBy, newTab: boolean): PlotTab | null {
     if (newTab) {
-      this.open({ kind: 'color', color, basis: this.basis }, true);
-      return;
+      const id = this.open({ kind: 'color', color, basis: this.basis }, true);
+      return this.tabs.find((t) => t.id === id) ?? null;
     }
     const cur = this.active;
     if (cur?.kind === 'color') {
@@ -115,20 +116,21 @@ class Plots {
       const same = this.tabs.find((t) => t.id !== cur.id && tabKey(t) === tabKey(next));
       if (same) this.current = same.id; // already open: show that one
       else cur.color = color;
-      return;
+      return null;
     }
     this.colorBy = color;
     this.current = MAIN;
+    return null;
   }
 
   /** Click on a gene (see pick). */
-  pickGene(gene: string, newTab = false) {
-    this.pick({ gene }, newTab);
+  pickGene(gene: string, newTab = false): PlotTab | null {
+    return this.pick({ gene }, newTab);
   }
 
   /** Click on an obs column (see pick). */
-  pickColumn(column: string, newTab = false) {
-    this.pick({ column }, newTab);
+  pickColumn(column: string, newTab = false): PlotTab | null {
+    return this.pick({ column }, newTab);
   }
 
   /** Expand a result figure into its own tab and show it. */
