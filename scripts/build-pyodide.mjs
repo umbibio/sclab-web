@@ -49,6 +49,13 @@ const OPTIONAL = {
   },
   // pseudobulk_deseq2 DE method (sclab extra de-deseq2): pure-Python wheels from PyPI with their deps
   pydeseq2: { pyodide: ['pydeseq2>=0.7.0'] },
+  // pseudobulk_limma DE method: pure-Python wheel, deps (statsmodels, patsy) from the Pyodide distribution
+  pylimma: { pyodide: ['pylimma'] },
+  // pseudobulk_edger DE method: edgepython declares numba (no wasm build); sclab runs it numba-free
+  edgepython: {
+    pyodide: ['statsmodels'],
+    nodeps: { edgepython: ['numpy', 'scipy', 'pandas', 'matplotlib', 'statsmodels'] },
+  },
 };
 
 const pyoDir = join(root, 'node_modules/pyodide');
