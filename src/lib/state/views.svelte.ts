@@ -371,7 +371,7 @@ class Views {
     const c = v.spec.controls;
     if (c.n_dimensions === '1D') return '1D view · notebook only';
     const key = String(c.data_key);
-    if (key !== 'metadata' && !embeddings(dataset.summary).some((o) => o.key === key)) return `${key} missing`;
+    if (key !== 'metadata' && !embeddings(dataset.summary).some((o) => o.key === key)) return `${basisName(key)} missing`;
     return '';
   }
 

@@ -10,7 +10,7 @@
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
   import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
-  import { axisIndex, componentName, embeddings, plots, type PlotControls } from '../../state/plots.svelte';
+  import { axisIndex, basisName, componentName, embeddings, plots, type PlotControls } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -100,7 +100,7 @@
   const meta = $derived(controls.data_key === 'metadata');
   /** obs scatters draw axis ticks; embeddings keep their axis titles only */
   const ticks = $derived<{ log: [boolean, boolean] } | null>(meta ? { log: [controls.log_axes_1, controls.log_axes_2] } : null);
-  const title = $derived(meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : controls.data_key);
+  const title = $derived(meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : basisName(controls.data_key));
   const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const axisTitle = (key: string, log: boolean) => {
     if (meta) return `${key}${log ? ' (log)' : ''}`;

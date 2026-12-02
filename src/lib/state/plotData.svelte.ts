@@ -4,7 +4,7 @@
 // drop and the plot in view fetches again. Only the plot in view fetches (hidden tabs wait until shown).
 import type { PlotColor, PlotCoords } from '../backend';
 import { dataset } from './dataset.svelte';
-import { axisIndex, embeddings, type PlotControls } from './plots.svelte';
+import { axisIndex, basisName, embeddings, type PlotControls } from './plots.svelte';
 import { runtime } from './runtime.svelte';
 
 /** Positions as plotted: log axes applied (values ≤ 0 become NaN), with their finite ranges. */
@@ -37,7 +37,7 @@ export function coordsRequest(c: PlotControls): CoordsRequest | { missing: strin
     return { data_key: 'metadata', x: c.selected_axes_1, y: c.selected_axes_2, log: [c.log_axes_1, c.log_axes_2] };
   }
   const e = embeddings(s).find((o) => o.key === c.data_key);
-  if (!e) return { missing: `data '${c.data_key}' missing` };
+  if (!e) return { missing: `${basisName(c.data_key)} missing` };
   const i = axisIndex(c.data_key, c.selected_axes_1, e.width);
   const j = axisIndex(c.data_key, c.selected_axes_2, e.width);
   if (i < 0 || j < 0) return { missing: `axis '${i < 0 ? c.selected_axes_1 : c.selected_axes_2}' missing` };

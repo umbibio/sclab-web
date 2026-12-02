@@ -3,7 +3,7 @@
 import type { DatasetSummary, PlotColor } from '../backend';
 import { fmtInt } from '../state/clock.svelte';
 import type { Positions } from '../state/plotData.svelte';
-import { axisIndex, componentName, embeddings, type PlotControls } from '../state/plots.svelte';
+import { axisIndex, basisName, componentName, embeddings, type PlotControls } from '../state/plots.svelte';
 import type { PlotTheme } from './colormaps';
 import { encode, fmtValue, slotColors, type Encoded } from './encode';
 import type { FigureSpec } from './exportFigure';
@@ -107,7 +107,7 @@ export function viewFigure(
     x: pos.x,
     y: pos.y,
     enc,
-    title: meta ? `${c.selected_axes_1} × ${c.selected_axes_2}` : c.data_key,
+    title: meta ? `${c.selected_axes_1} × ${c.selected_axes_2}` : basisName(c.data_key),
     colorLabel,
     nCells: fmtInt(pos.n),
     xLabel: axisTitle(c.selected_axes_1, c.log_axes_1),
