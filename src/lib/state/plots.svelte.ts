@@ -84,7 +84,28 @@ export interface VolcanoTab {
   gene: string | null;
 }
 
-export type PlotTab = ColorTab | VolcanoTab;
+/** Genes of an expanded dot plot: the top N per contrast, or the tab's own list. */
+export type DotGenesMode = 'top3' | 'top5' | 'top10' | 'custom';
+
+/** An expanded dot plot: one per result (and cell identity); it spans every contrast. */
+export interface DotTab {
+  id: string;
+  kind: 'dot';
+  key: string;
+  identity: string | null;
+  /** the obs column the groups come from */
+  groupby: string;
+  genes: DotGenesMode;
+  custom: string[];
+  /** groups on x, genes on y */
+  swap: boolean;
+  /** each gene scaled to 0–1 */
+  scale: boolean;
+  /** the gene last clicked here (bold) */
+  gene: string | null;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab;
 
 /** "X_umap" -> "UMAP", "X_2Dumap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", "metadata" or '' -> "Metadata" */
 export function basisName(basis: string): string {
@@ -181,7 +202,7 @@ export function plotTitle(c: PlotControls): string {
   return a.length ? a.join(' × ') : 'Metadata';
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -190,6 +211,8 @@ const tabKey = (t: NewTab) =>
     ? `view|${t.view.id}`
     : t.kind === 'color'
     ? `color|${t.controls.data_key}|${t.controls.selected_axes_1}|${t.controls.selected_axes_2}|${colorTag(t.controls)}`
+    : t.kind === 'dot'
+    ? `dot|${t.key}|${t.identity ?? ''}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
@@ -228,7 +251,7 @@ class Plots {
   /** The controls of the cell plot in view (the main plot or a colored tab); null for a result figure. */
   get shownControls(): PlotControls | null {
     const cur = this.active;
-    if (cur?.kind === 'volcano') return null;
+    if (cur && cur.kind !== 'color') return null;
     return cur?.kind === 'color' ? cur.controls : this.mainControls;
   }
 
@@ -253,6 +276,7 @@ class Plots {
       const c = colorOf(t.controls);
       return `${plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
     }
+    if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -330,6 +354,11 @@ class Plots {
     this.open({ kind: 'volcano', key, group, identity, gene: null }, false);
   }
 
+  /** Expand a result's dot plot into its own tab (grouped by `groupby`, the top 3 genes per contrast) and show it. */
+  openDot(key: string, identity: string | null, groupby: string) {
+    this.open({ kind: 'dot', key, identity, groupby, genes: 'top3', custom: [], swap: false, scale: false, gene: null }, false);
+  }
+
   /** Restore a pinned view: a tab named after it with its controls, or the tab already showing it. Returns its id
    *  and whether it is new. */
   openView(link: ViewLink, controls: PlotControls): { id: string; fresh: boolean } {
@@ -353,10 +382,10 @@ class Plots {
     for (const t of this.tabs) if (t.kind === 'color' && t.view?.id === id) t.view.name = name;
   }
 
-  /** A click on a volcano tab's gene: the tab rings it, then it behaves like a table click. */
+  /** A click on a result figure tab's gene: the tab marks it, then it behaves like a table click. */
   pickGeneFromTab(id: string, gene: string, newTab = false) {
     const t = this.tabs.find((x) => x.id === id);
-    if (t?.kind === 'volcano') t.gene = gene;
+    if (t && t.kind !== 'color') t.gene = gene;
     this.pickGene(gene, newTab);
   }
 

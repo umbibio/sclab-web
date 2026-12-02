@@ -691,6 +691,87 @@ export class MockBackend implements Backend {
     this.results.set(key, { info, rows });
   }
 
+  /** result.dotplot on the mock data: per group of an obs column, each gene's mean and fraction of nonzero cells from
+   *  mockGene; a gene up in a contrast (logFC > 0) is raised in that contrast's group, so the top genes read as markers. */
+  private dotplot(p: ParamsOf<'result.dotplot'>): ResultOf<'result.dotplot'> {
+    const r = this.results.get(p.key);
+    if (!r) throw new BackendError({ type: 'KeyError', message: `No result '${p.key}'` });
+    const obs = (this.obsFrame ??= mockObs());
+    const pl = (this.plotFrame ??= mockPlot(obs));
+    const gcol = String(r.info.params.group_key ?? 'leiden');
+    const groupby = p.groupby || gcol;
+    const col = obs.cols.find((c) => c.name === groupby);
+    const info = MOCK_SUMMARY.obs.find((c) => c.name === groupby);
+    if (!col || !info) throw new BackendError({ type: 'LookupError', message: `column '${groupby}' missing` });
+    const cats = info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : info.kind === 'categorical' ? Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)) : [...new Set(col.values.map(String))].sort();
+    const at = new Map(cats.map((c, j) => [c, j]));
+    const code = Int32Array.from(col.values, (v) => (v === null ? -1 : (at.get(String(v)) ?? -1)));
+    const size = cats.map(() => 0);
+    for (const c of code) if (c >= 0) size[c]++;
+    const used = cats.flatMap((_, j) => (size[j] ? [j] : []));
+
+    let genes: string[] = [];
+    let bands: ResultOf<'result.dotplot'>['bands'] = null;
+    const missing: string[] = [];
+    if (p.genes) {
+      const names = new Map<string, string>();
+      for (const g of [...(this.varFrame ??= mockVar()).index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
+      for (const g of p.genes) {
+        const hit = names.get(g.toLowerCase());
+        if (!hit) missing.push(g);
+        else if (!genes.includes(hit)) genes.push(hit);
+      }
+    } else {
+      const blocks: { label: string; start: number; end: number }[] = [];
+      for (const [c, rows] of r.rows) {
+        const picked = rows.filter((x) => (x[1] as number) > 0).slice(0, p.top ?? 3).map((x) => String(x[0]));
+        blocks.push({ label: c.split('_vs_')[0], start: genes.length, end: genes.length + picked.length });
+        genes.push(...picked);
+      }
+      if (groupby === gcol) bands = blocks;
+      else genes = [...new Set(genes)];
+    }
+
+    const ng = used.length;
+    const mean = new Float32Array(genes.length * ng);
+    const fraction = new Float32Array(genes.length * ng);
+    const done = new Map<string, number>();
+    genes.forEach((g, i) => {
+      const prev = done.get(g);
+      if (prev !== undefined) {
+        mean.copyWithin(i * ng, prev * ng, prev * ng + ng);
+        fraction.copyWithin(i * ng, prev * ng, prev * ng + ng);
+        return;
+      }
+      done.set(g, i);
+      const v = mockGene(pl, g);
+      const sum = cats.map(() => 0);
+      const nz = cats.map(() => 0);
+      for (let k = 0; k < v.length; k++) {
+        if (code[k] < 0) continue;
+        sum[code[k]] += v[k];
+        if (v[k] !== 0) nz[code[k]]++;
+      }
+      used.forEach((j, q) => {
+        let m = sum[j] / size[j];
+        let f = nz[j] / size[j];
+        if (groupby === gcol) {
+          // the result's own groups: low background, raised where the table says the gene is up
+          const row = r.rows.get(`${cats[j]}_vs_rest`)?.find((x) => x[0] === g);
+          const up = row ? Math.max(0, row[1] as number) : 0;
+          m = 0.4 * m + 0.6 * up;
+          f = Math.min(0.97, 0.3 * f + 0.2 * up);
+        }
+        mean[i * ng + q] = m;
+        fraction[i * ng + q] = f;
+      });
+    });
+    return {
+      genes, bands, groupby, groups: used.map((j) => cats[j]), n_cells: used.map((j) => size[j]), mean, fraction,
+      layer: String(r.info.params.layer ?? 'X'), values: String(r.info.params.method ?? '').startsWith('pseudobulk') ? 'log2cpm' : 'layer', missing,
+    };
+  }
+
   subscribe(fn: (e: BackendEvent) => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -983,6 +1064,10 @@ export class MockBackend implements Backend {
         result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))), y_kind: 'padj' as const };
         break;
       }
+      case 'result.dotplot':
+        await sleep(150);
+        result = this.dotplot(p as ParamsOf<'result.dotplot'>);
+        break;
       case 'result.xlsx': {
         if (!this.results.has(p.key)) throw new BackendError({ type: 'KeyError', message: `No result '${p.key}'` });
         await this.work(this.hang ? 20000 : 5000, 'Writing Excel', opts);

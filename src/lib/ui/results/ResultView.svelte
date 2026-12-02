@@ -1,6 +1,7 @@
 <!-- One result, two sizes (ResultView.dc.html). Built from the kind's layout: header, selectors, figure, table.
      compact = stacked in the inspector (figure 160 px, table fills the rest); full = figure and table side by side in
-     History & tables. Selectors are shared by the figure and the table. Dot plot: deferred. -->
+     History & tables. Selectors are shared by the figure and the table. A kind with several figures (DE: volcano, dot
+     plot) shows one at a time, picked with a segmented switch; Expand opens it in a plot tab. -->
 <script lang="ts">
   import type { ResultInfo } from '../../backend';
   import { fmtInt } from '../../state/clock.svelte';
@@ -8,7 +9,9 @@
   import { groupLabel, kindOf } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import Icon from '../Icon.svelte';
-  import { expandFigure, pickEntity, type Origin } from './actions';
+  import { dotLayerText } from '../../plot/dotFigure';
+  import { expandFigure, pickEntity, pickGroup, type Origin } from './actions';
+  import DotPlot from './DotPlot.svelte';
   import ResultHeader from './ResultHeader.svelte';
   import ResultTable from './ResultTable.svelte';
   import Volcano from './Volcano.svelte';
@@ -20,6 +23,9 @@
   const kind = $derived(kindOf(info));
   const view = $derived(results.view(info.key));
   const brush = $derived(view ? results.brushOf(info.key, view.group, view.identity) : null);
+  const fig = $derived(kind.figures.find((f) => f.id === view?.fig) ?? kind.figures[0]);
+  /** the dot plot groups by the result's own column: the top 1 gene per contrast in the inspector, 3 in History & tables */
+  const groupKey = $derived(String(info.params.group_key ?? ''));
   let brushCount = $state(0);
   type Option = { v: string; label: string; disabled?: boolean };
   /** Skipped contrasts stay in the list, disabled, marked in the option text (native popups don't show tooltips). */
@@ -62,23 +68,33 @@
 
     <div class="body" class:full>
       {#if kind.layout.includes('figure')}
-        {#each kind.figures as f (f.id)}
-          <div class="fig" class:full>
-            <div class="figbar">
-              <strong>{f.label}</strong>
-              <span class="grow" aria-hidden="true"></span>
-              <button
-                type="button"
-                data-sc="btn-icon"
-                class="icon-btn"
-                aria-label="Expand {f.label.toLowerCase()}"
-                title="Expand"
-                onclick={() => expandFigure(info.key, view.group, view.identity, from)}
-              >
-                <Icon name="maximize-2" size={16} />
-              </button>
-            </div>
-            <div class="caption">
+        <div class="fig" class:full>
+          <div class="figbar">
+            {#if kind.figures.length > 1}
+              <div class="seg" role="radiogroup" aria-label="Figure">
+                {#each kind.figures as f (f.id)}
+                  <button type="button" data-sc="seg" role="radio" aria-checked={f.id === fig.id} class:on={f.id === fig.id} onclick={() => results.setFig(info.key, f.id)}>{f.label}</button>
+                {/each}
+              </div>
+            {:else}
+              <strong>{fig.label}</strong>
+            {/if}
+            <span class="grow" aria-hidden="true"></span>
+            <button
+              type="button"
+              data-sc="btn-icon"
+              class="icon-btn"
+              aria-label="Expand {fig.label.toLowerCase()}"
+              title="Expand"
+              onclick={() => expandFigure(fig.id, info.key, view.group, view.identity, groupKey, from)}
+            >
+              <Icon name="maximize-2" size={16} />
+            </button>
+          </div>
+          <div class="caption">
+            {#if fig.id === 'dot'}
+              <span>{groupKey} · {dotLayerText(info)}{view.identity !== null ? ` · ${view.identity}` : ''}</span>
+            {:else}
               <span>{groupLabel(view.group)}{view.identity !== null ? ` · ${view.identity}` : ''}</span>
               {#if brush}
                 <span class="chip">
@@ -88,8 +104,20 @@
                   </button>
                 </span>
               {/if}
-            </div>
-            <div class="canvas" class:full>
+            {/if}
+          </div>
+          <div class="canvas" class:full>
+            {#if fig.id === 'dot'}
+              <DotPlot
+                resultKey={info.key}
+                identity={view.identity}
+                genes={{ top: full ? 3 : 1 }}
+                size={full ? 'full' : 'mini'}
+                selected={plots.shownColor?.gene ?? null}
+                onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}
+                ongroup={(column, group, newTab) => pickGroup(column, group, newTab, from)}
+              />
+            {:else}
               <Volcano
                 resultKey={info.key}
                 group={view.group}
@@ -102,9 +130,9 @@
                 onbrush={(b) => results.setBrush(info.key, view.group, view.identity, b)}
                 onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}
               />
-            </div>
+            {/if}
           </div>
-        {/each}
+        </div>
       {/if}
       {#if kind.layout.includes('table')}
         <ResultTable {info} {view} {size} onentity={(type, value, newTab) => pickEntity(type, value, newTab, from)} />
@@ -189,6 +217,34 @@
     align-items: center;
     gap: var(--sc-s-2);
     min-height: var(--sc-h-md);
+  }
+  .seg {
+    display: inline-flex;
+    height: var(--sc-h-md);
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    height: 100%;
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line-strong);
+  }
+  .seg button.on {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
   }
   .figbar strong {
     font-weight: var(--sc-fw-semibold);

@@ -2,11 +2,11 @@
 // page), shared by the compact view (inspector) and the full one (History & tables). The list reloads after each
 // successful step run, restore, or dataset open (steps.load, steps.run). Table pages and volcano points are fetched by
 // the views (`result.table`, `result.volcano`); only the lookup here changes when sclab's registry lands.
-import type { ResultInfo, ResultTable } from '../backend';
+import type { DotPlotData, ResultInfo, ResultTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
 import { plots } from './plots.svelte';
-import { groupLabel, kindOf, type ColumnSpec } from './resultKinds';
+import { groupLabel, kindOf, type ColumnSpec, type FigureSpec } from './resultKinds';
 import { SvelteMap } from 'svelte/reactivity';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
@@ -27,7 +27,16 @@ export interface ResultViewState {
   offset: number;
   /** adjusted p-value cut-off of the table and the volcano's threshold; null = none ("All", or the method gives no p-values) */
   padj: number | null;
+  /** the figure shown (the kind's figures: volcano, dot plot) */
+  fig: FigureSpec['id'];
 }
+
+/** The genes of a dot plot: the top N per contrast, or a list. */
+export type DotGenes = { top: number } | { custom: string[] };
+
+/** Identity of a dot plot's numbers (cache and "last shown" key). */
+export const dotTag = (key: string, identity: string | null, groupby: string | null, genes: DotGenes) =>
+  [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}` : `c:${genes.custom.join(',')}`].join('|');
 
 /** A box drawn on the volcano, in data coordinates: logFC from x0 to x1, -log10 adj. p from y0 to y1. */
 export interface Brush {
@@ -85,11 +94,14 @@ class Results {
   lastTable = new SvelteMap<string, ResultTable & { tag: string }>();
   /** The last volcano points of each group, likewise. */
   lastVolcano = new Map<string, VolcanoData & { tag: string }>();
+  /** The last dot plot numbers of each request (dotTag), likewise. */
+  lastDot = new Map<string, DotPlotData>();
 
   private seq = 0;
   private allCache = new Map<string, Promise<{ columns: string[]; rows: (string | number | null)[][] }>>();
   private sizeCache = new Map<string, Promise<number>>();
   private volcanoCache = new Map<string, Promise<VolcanoData>>();
+  private dotCache = new Map<string, Promise<DotPlotData>>();
 
   get has(): boolean {
     return this.list.length > 0;
@@ -134,7 +146,8 @@ class Results {
       const kind = kindOf(r);
       // a cut-off the user set stays, "All" (null) included
       const padj = kind.padj && kind.hasPValues(r) ? (old ? old.padj : kind.padj[0]) : null;
-      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj };
+      const fig = old && kind.figures.some((f) => f.id === old.fig) ? old.fig : kind.figures[0].id;
+      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj, fig }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig };
     }
     this.brushes = {};
     this.allCache.clear();
@@ -150,9 +163,14 @@ class Results {
     this.list = list;
     this.gen++;
     this.volcanoCache.clear();
+    this.dotCache.clear();
     if (!list.some((r) => r.key === this.sel)) this.sel = list[0]?.key ?? '';
-    // plot tabs of results or groups that are gone
-    plots.keepOnly((t) => t.kind !== 'volcano' || list.some((r) => r.key === t.key && testedGroups(r).includes(t.group)));
+    // plot tabs of results, groups or identities that are gone
+    plots.keepOnly((t) => {
+      if (t.kind === 'volcano') return list.some((r) => r.key === t.key && testedGroups(r).includes(t.group));
+      if (t.kind === 'dot') return list.some((r) => r.key === t.key && (t.identity === null || r.identities.includes(t.identity)));
+      return true;
+    });
   }
 
   reset() {
@@ -165,10 +183,12 @@ class Results {
     this.hoverGene = null;
     this.gen++;
     this.volcanoCache.clear();
+    this.dotCache.clear();
     this.allCache.clear();
     this.sizeCache.clear();
     this.lastTable.clear();
     this.lastVolcano.clear();
+    this.lastDot.clear();
   }
 
   pick(key: string) {
@@ -180,6 +200,12 @@ class Results {
   setGroup(key: string, group: string) {
     const v = this.views[key];
     if (v) Object.assign(v, { group, offset: 0 });
+  }
+
+  /** The figure the result view shows. */
+  setFig(key: string, fig: FigureSpec['id']) {
+    const v = this.views[key];
+    if (v) v.fig = fig;
   }
 
   setIdentity(key: string, identity: string) {
@@ -344,6 +370,19 @@ class Results {
     return p;
   }
 
+  /** Dot plot numbers (`result.dotplot`): per group of `groupby` (null: the result's group column), the genes' mean and
+   *  fraction expressing; cached until the list reloads. */
+  dotplot(key: string, identity: string | null, groupby: string | null, genes: DotGenes): Promise<DotPlotData> {
+    const id = dotTag(key, identity, groupby, genes);
+    let p = this.dotCache.get(id);
+    if (!p) {
+      p = runtime.backend.call('result.dotplot', { key, identity, groupby, ...('top' in genes ? { top: genes.top } : { genes: genes.custom }) });
+      this.dotCache.set(id, p);
+      p.catch(() => this.dotCache.delete(id));
+    }
+    return p;
+  }
+
   // ---------------------------------------------------------------- header actions
 
   /** The rows the table shows (search, cut-off or box applied), null until a page came back for the current group. */
@@ -410,7 +449,7 @@ class Results {
       if (err.type !== 'Stopped') toasts.push('error', `Can't delete · ${err.type}: ${firstLine(err.message)}`);
       return;
     }
-    plots.keepOnly((t) => t.kind !== 'volcano' || t.key !== info.key);
+    plots.keepOnly((t) => t.kind === 'color' || t.key !== info.key);
     toasts.push('info', `${info.name} deleted`);
     await this.reload();
   }

@@ -933,6 +933,137 @@ def result_volcano(key: str, group: str, identity: str | None = None, max_padj: 
             "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist(), "y_kind": "padj"}
 
 
+# per-cell totals of a counts matrix (log2-CPM of the dot plot), by the matrix's identity
+_TOTALS: dict = {}
+
+
+def _cell_totals(X):
+    import numpy as np
+
+    k = (id(X), X.shape)
+    if k not in _TOTALS:
+        _TOTALS.clear()
+        _TOTALS[k] = np.asarray(X.sum(axis=1), dtype=np.float64).ravel()
+    return _TOTALS[k]
+
+
+def _match_genes(var, genes) -> tuple[list[str], list[str]]:
+    """Names of ``genes`` in ``var`` (exact, else the one case-insensitive match), deduplicated in
+    order; and the ones not found."""
+    found, missing, lower = [], [], None
+    for g in map(str, genes):
+        hit = g if g in var else None
+        if hit is None:
+            if lower is None:
+                lower = {}
+                for v in map(str, var):
+                    lower.setdefault(v.lower(), []).append(v)
+            c = lower.get(g.lower(), [])
+            hit = c[0] if len(c) == 1 else None
+        if hit is None:
+            missing.append(g)
+        elif hit not in found:
+            found.append(hit)
+    return found, missing
+
+
+@method("result.dotplot")
+def result_dotplot(key: str, identity: str | None = None, groupby: str | None = None, top: int = 3,
+                   genes: list | None = None):
+    """Dot plot numbers of a DE result: per group of ``groupby`` (None: the result's group column)
+    and gene, the mean and the fraction of cells with a nonzero value (sclab.tools.group_summary).
+    Genes: ``genes`` (custom; unknown names come back in ``missing``), else the top ``top`` genes
+    with logFC > 0 of each tested contrast in the table's order (the method's own), in blocks
+    (``bands``) when ``groupby`` is the result's group column (a gene may repeat), else once each.
+    When the result ran per cell identity, only the cells of ``identity`` count. Values come from
+    the result's layer; for pseudobulk methods (a counts layer) from its log2-CPM. Buffers ``mean``
+    and ``fraction`` (float32, genes x groups, row-major)."""
+    import numpy as np
+    import pandas as pd
+    import scipy.sparse as sp
+    from sclab.tools import group_summary
+
+    _BUFFERS.clear()
+    adata = _adata()
+    t0 = time.perf_counter()
+    entry, t = _de_table(key)
+    p = entry["params"]
+    gcol = str(p.get("group_key") or "")
+    groupby = groupby or gcol
+    if groupby not in adata.obs.columns:
+        raise LookupError(f"column '{groupby}' missing")
+    if (n_groups := adata.obs[groupby].nunique()) > 500:
+        raise ValueError(f"column '{groupby}' has {n_groups} groups")
+    rows = t
+    if identity is not None and "cell_identity" in t.columns:
+        rows = t[t["cell_identity"].astype(str) == str(identity)]
+    var = adata.var_names
+
+    missing, bands = [], None
+    if genes is not None:
+        names, missing = _match_genes(var, genes)
+    else:
+        names, blocks = [], []
+        contrast = rows["contrast"].astype(str)
+        up = rows["logFC"].to_numpy(dtype=float) > 0
+        for c in dict.fromkeys(contrast):
+            picked = [g for g in rows.loc[(contrast == c).to_numpy() & up, "gene"].astype(str) if g in var][: int(top)]
+            blocks.append({"label": c.split("_vs_")[0], "start": len(names), "end": len(names) + len(picked)})
+            names += picked
+        if groupby == gcol:
+            bands = blocks
+        else:
+            names = list(dict.fromkeys(names))
+    uniq = list(dict.fromkeys(names))
+
+    layer = p.get("layer") or "X"
+    if layer != "X" and layer not in adata.layers:
+        layer = _gene_layer(adata)
+    cpm = str(p.get("method", "")).startswith("pseudobulk")
+    cik = p.get("cell_identity_key")
+    subset = identity is not None and cik in adata.obs.columns
+
+    groups, n_cells = [], []
+    mean = np.zeros((len(names), 0), dtype=np.float32)
+    frac = mean
+    if uniq:
+        if not cpm and not subset:
+            df = group_summary(adata, uniq, groupby, layer=layer)
+        else:
+            # a small AnnData of the genes: log2-CPM values and/or the other identities' cells left out
+            import anndata as ad
+
+            X = adata.X if layer == "X" else adata.layers[layer]
+            sub = X[:, var.get_indexer(uniq)]
+            sub = sp.csr_matrix(sub, dtype=np.float64) if sp.issparse(sub) else np.asarray(sub, dtype=np.float64)
+            if cpm:
+                tot = _cell_totals(X)
+                scale = np.divide(1e6, tot, out=np.zeros_like(tot), where=tot > 0)
+                if sp.issparse(sub):
+                    sub = sp.diags(scale) @ sub
+                    sub.data = np.log2(1 + sub.data)
+                else:
+                    sub = np.log2(1 + sub * scale[:, None])
+            col = adata.obs[groupby]
+            if subset:
+                col = col.where((adata.obs[cik].astype(str) == str(identity)).to_numpy())
+            small = ad.AnnData(sub, obs=pd.DataFrame({"g": col.to_numpy()}, index=adata.obs_names),
+                               var=pd.DataFrame(index=uniq))
+            small.obs["g"] = pd.Categorical(small.obs["g"], categories=pd.Categorical(adata.obs[groupby]).categories)
+            df = group_summary(small, uniq, "g")
+        ng, nu = len(df) // len(uniq), len(uniq)
+        first = df.iloc[::nu]
+        groups = [str(g) for g in first["group"]]
+        n_cells = [int(n) for n in first["n_cells"]]
+        at = [uniq.index(g) for g in names]
+        mean = df["mean"].to_numpy(dtype=np.float32).reshape(ng, nu).T[at]
+        frac = df["fraction"].to_numpy(dtype=np.float32).reshape(ng, nu).T[at]
+    _BUFFERS.update(mean=np.ascontiguousarray(mean, dtype=np.float32), fraction=np.ascontiguousarray(frac, dtype=np.float32))
+    return {"genes": names, "bands": bands, "groupby": groupby, "groups": groups, "n_cells": n_cells,
+            "layer": layer, "values": "log2cpm" if cpm else "layer", "missing": missing,
+            "seconds": round(time.perf_counter() - t0, 3)}
+
+
 def _excel_bytes():
     try:  # public path (after dev25)
         from sclab.tools.differential_expression import excel_bytes
@@ -1181,7 +1312,7 @@ _BUFFERS: dict = {}
 
 
 def take_buffers() -> list:
-    """[(name, array)] the last plot.* call left (C-contiguous), then forget them."""
+    """[(name, array)] the last plot.* or result.dotplot call left (C-contiguous), then forget them."""
     out = list(_BUFFERS.items())
     _BUFFERS.clear()
     return out

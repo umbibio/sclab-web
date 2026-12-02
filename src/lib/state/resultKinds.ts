@@ -32,7 +32,7 @@ export interface ColumnSpec {
 }
 
 export interface FigureSpec {
-  id: 'volcano';
+  id: 'volcano' | 'dot';
   label: string;
 }
 
@@ -73,7 +73,10 @@ const DE: KindSpec = {
   unit: ['gene', 'genes'],
   icon: 'chart-scatter',
   layout: ['header', 'selectors', 'figure', 'table'],
-  figures: [{ id: 'volcano', label: 'Volcano' }],
+  figures: [
+    { id: 'volcano', label: 'Volcano' },
+    { id: 'dot', label: 'Dot plot' },
+  ],
   searchPlaceholder: 'Search genes',
   padj: [0.05, 0.01, 0.1],
   hasPValues: (info) => info.params.method !== 'logreg',

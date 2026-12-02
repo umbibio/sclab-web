@@ -1,15 +1,20 @@
 <!-- Plot area (LayoutB.dc.html frame): the plot tab strip (HANDOFF "Plot tabs") over the current tab. The main tab and
-     the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano tab draws the figure. Only the
-     tab in view is mounted, so hidden tabs fetch nothing. Tab strip not built: the overflow menu (tabs scroll instead). -->
+     the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano or dot plot tab draws the figure
+     (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
+     mounted, so hidden tabs fetch nothing. Tab strip not built: the overflow menu (tabs scroll instead). -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { MAIN, plots } from '../../state/plots.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { dotLayerText } from '../../plot/dotFigure';
+  import { MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
   import { groupLabel } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { views } from '../../state/views.svelte';
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
   import Volcano from '../results/Volcano.svelte';
+  import DotPlot from '../results/DotPlot.svelte';
+  import { pickGroup } from '../results/actions';
 
   const act = $derived(plots.active);
   const tabBrush = $derived(act?.kind === 'volcano' ? results.brushOf(act.key, act.group, act.identity) : null);
@@ -17,13 +22,82 @@
   let brushCount = $state(0);
   let figBody = $state<HTMLDivElement>();
   let volcano = $state<ReturnType<typeof Volcano>>();
+  let dot = $state<ReturnType<typeof DotPlot>>();
 
   /** Pin on a result figure: a snapshot of what it draws (PNG only, not restorable, not saved in the file). The picture
-   *  is the canvas now; the PNG is drawn again at the Views dpi by the figure's own drawing. */
+   *  is the canvas now; the PNG is drawn again at the Views dpi by the figure's own drawing. A dot plot is drawn whole
+   *  (not only the scrolled part) with its legend. */
   function pinFigure(name: string) {
+    const d = act?.kind === 'dot' ? dot?.snapshot() : null;
+    if (d) {
+      const dpr = window.devicePixelRatio || 1;
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(d.w * dpr);
+      cv.height = Math.round(d.h * dpr);
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      d.render(ctx, dpr);
+      views.snapshot(name, cv, d.w, d.h, d.render);
+      return;
+    }
     const cv = figBody?.querySelector('canvas');
     if (!cv || !cv.width) return;
     views.snapshot(name, cv, cv.clientWidth, cv.clientHeight, volcano?.snapshot() ?? null);
+  }
+
+  // ---- dot plot tab
+  const GENE_MODES: [DotGenesMode, string][] = [
+    ['top3', 'Top 3 per group'],
+    ['top5', 'Top 5 per group'],
+    ['top10', 'Top 10 per group'],
+    ['custom', 'Custom'],
+  ];
+  /** obs columns a dot plot can group by (not numbers) */
+  const groupCols = $derived((dataset.summary?.obs ?? []).filter((o) => o.kind !== 'numeric').map((o) => o.name));
+  const dotInfo = $derived(act?.kind === 'dot' ? results.list.find((r) => r.key === act.key) : undefined);
+  /** the tab's genes as a request */
+  const dotGenes = $derived(act?.kind === 'dot' ? (act.genes === 'custom' ? { custom: act.custom } : { top: Number(act.genes.slice(3)) }) : { top: 3 });
+  let geneText = $state('');
+  /** custom genes the data doesn't have (the last add) */
+  let notFound = $state<string[]>([]);
+  /** the top gene of each contrast: Custom starts from them (6 at most); the others are offered as "+ gene" */
+  let topOne = $state<string[]>([]);
+
+  $effect(() => {
+    const t = act;
+    if (t?.kind !== 'dot' || t.genes !== 'custom') return;
+    void results.gen;
+    let live = true;
+    results.dotplot(t.key, t.identity, null, { top: 1 }).then(
+      (d) => {
+        if (!live) return;
+        topOne = [...new Set(d.genes)];
+        if (!t.custom.length) t.custom = topOne.slice(0, 6);
+      },
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  });
+
+  function setGenes(t: DotTab, mode: DotGenesMode) {
+    t.genes = mode;
+    notFound = [];
+  }
+
+  function addGene(t: DotTab, text: string) {
+    const g = text.trim();
+    geneText = '';
+    if (!g) return;
+    notFound = [];
+    if (!t.custom.some((x) => x.toLowerCase() === g.toLowerCase())) t.custom = [...t.custom, g];
+  }
+
+  /** The list as the data names it ("cd3e" -> "CD3E"); names it lacks leave the list, named in "Not found". */
+  function resolved(t: DotTab, genes: string[], missing: string[]) {
+    if (missing.length) notFound = missing;
+    if (genes.join('\n') !== t.custom.join('\n')) t.custom = genes;
   }
 
   const all = $derived([
@@ -89,6 +163,79 @@
         <CellPlot tabId={MAIN} controls={plots.mainControls} highlight={plots.mainHighlight} name={plots.mainLabel} />
       {:else if act.kind === 'color'}
         {#key act.id}<CellPlot tabId={act.id} controls={act.controls} highlight={act.highlight} name={plots.label(act)} />{/key}
+      {:else if act.kind === 'dot'}
+        <div class="fig">
+          <div class="dotctl">
+            <label class="lab">
+              Group by
+              <select class="field" data-sc="field" value={act.groupby} onchange={(e) => (act.groupby = e.currentTarget.value)}>
+                {#each groupCols.includes(act.groupby) ? groupCols : [act.groupby, ...groupCols] as c (c)}<option value={c}>{c}</option>{/each}
+              </select>
+            </label>
+            <label class="lab">
+              Genes
+              <select class="field" data-sc="field" value={act.genes} onchange={(e) => setGenes(act, e.currentTarget.value as DotGenesMode)}>
+                {#each GENE_MODES as [v, label] (v)}<option value={v}>{label}</option>{/each}
+              </select>
+            </label>
+            <button type="button" data-sc="chip" class="tchip" class:on={act.swap} aria-pressed={act.swap} onclick={() => (act.swap = !act.swap)}>Swap axes</button>
+            <button type="button" data-sc="chip" class="tchip" class:on={act.scale} aria-pressed={act.scale} title="Each gene scaled to 0–1" onclick={() => (act.scale = !act.scale)}>
+              Scale per gene
+            </button>
+            {#if dotInfo}<span class="muted">{dotLayerText(dotInfo)}</span>{/if}
+            <span class="grow" aria-hidden="true"></span>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" title="Snapshot · PNG only" onclick={() => pinFigure(plots.label(act))}>
+              <Icon name="pin" size={16} />Pin
+            </button>
+          </div>
+          {#if act.genes === 'custom'}
+            <div class="custom" role="group" aria-label="Genes">
+              {#each act.custom as g (g)}
+                <span class="chip">
+                  <span class="chiplabel mono">{g}</span>
+                  <button type="button" data-sc="btn-icon" class="chipx" aria-label="Remove {g}" title="Remove" onclick={() => (act.custom = act.custom.filter((x) => x !== g))}>
+                    <Icon name="x" size={14} />
+                  </button>
+                </span>
+              {/each}
+              <input
+                class="field mono addgene"
+                data-sc="field"
+                type="text"
+                placeholder="Add gene"
+                aria-label="Add gene"
+                autocomplete="off"
+                bind:value={geneText}
+                onchange={(e) => addGene(act, e.currentTarget.value)}
+              />
+              {#if notFound.length}<span class="muted">Not found · {notFound.join(', ')}</span>{/if}
+              {#each topOne.filter((g) => !act.custom.includes(g)) as g (g)}
+                <button type="button" class="btn btn-sm mono sugg" data-sc="btn-secondary" aria-label="Add {g}" onclick={() => addGene(act, g)}>
+                  <Icon name="plus" size={14} />{g}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <div class="figbody">
+            {#key act.id}
+              <DotPlot
+                bind:this={dot}
+                resultKey={act.key}
+                identity={act.identity}
+                groupby={act.groupby}
+                genes={dotGenes}
+                size="full"
+                swap={act.swap}
+                scale={act.scale}
+                legend
+                selected={act.gene ?? plots.colorBy?.gene ?? null}
+                onpick={(gene, newTab) => plots.pickGeneFromTab(act.id, gene, newTab)}
+                ongroup={(column, group, newTab) => pickGroup(column, group, newTab, 'inspector')}
+                onresolved={(genes, missing) => act.kind === 'dot' && resolved(act, genes, missing)}
+              />
+            {/key}
+          </div>
+        </div>
       {:else}
         <div class="fig">
           <div class="figcap">
@@ -275,5 +422,77 @@
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
+  }
+  .dotctl {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2) var(--sc-s-3);
+    padding-bottom: var(--sc-s-2);
+  }
+  .lab {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+  }
+  .lab select {
+    width: auto;
+    min-width: 128px;
+    max-width: 220px;
+  }
+  .tchip {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: var(--sc-h-sm);
+    margin-bottom: 2px;
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .tchip.on {
+    border-color: var(--sc-ink);
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+  }
+  .muted {
+    margin-bottom: 6px;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    white-space: nowrap;
+  }
+  .custom {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+    padding-bottom: var(--sc-s-2);
+  }
+  .custom .muted {
+    margin-bottom: 0;
+  }
+  .addgene {
+    width: 144px;
+    height: var(--sc-h-sm);
+    font-size: var(--sc-fs-sm);
+  }
+  .sugg {
+    gap: var(--sc-s-1);
+    padding: 0 var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
   }
 </style>

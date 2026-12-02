@@ -112,6 +112,28 @@ export interface ResultInfo {
   columns: { name: string; kind: ColumnKind }[];
 }
 
+/** Dot plot numbers of a DE result (`result.dotplot`, sclab.tools.group_summary). */
+export interface DotPlotData {
+  /** in plot order; a gene repeats across bands */
+  genes: string[];
+  /** blocks of genes by contrast ("3" for 3_vs_rest) when grouped by the result's own column, else null */
+  bands: { label: string; start: number; end: number }[] | null;
+  groupby: string;
+  /** groups with cells, in category order */
+  groups: string[];
+  n_cells: number[];
+  /** genes x groups, row-major, float32 */
+  mean: Float32Array;
+  /** fraction of the group's cells with a nonzero value, likewise */
+  fraction: Float32Array;
+  /** the layer read ("X" for X) */
+  layer: string;
+  /** "layer": the layer's values; "log2cpm": log2-CPM of the counts layer (pseudobulk methods) */
+  values: 'layer' | 'log2cpm';
+  /** custom genes not in the data */
+  missing: string[];
+}
+
 export interface ResultTable {
   columns: string[];
   /** rows in `columns` order; null for NaN */
@@ -481,6 +503,13 @@ export interface Methods {
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
+  /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order); groups of
+   *  `groupby` (null: the result's group column); only the cells of `identity` when per identity. Typed arrays,
+   *  transferred. LookupError "column 'x' missing". */
+  'result.dotplot': {
+    params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null };
+    result: DotPlotData;
+  };
   'result.delete': { params: { key: string }; result: { deleted: string } };
   /** A page of adata.obs: the cell barcode ("cell"), then the columns. */
   'obs.table': { params: FrameQuery; result: FrameTable };
