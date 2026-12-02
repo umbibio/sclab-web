@@ -13,7 +13,20 @@
 
 {#if !lazyErr}{message}{:else if dataset.lazy?.tooLarge}Too large to load · view only{:else}Needs the dataset loaded · <button
     type="button"
-    class="link"
-    data-sc="link"
+    class="load"
     onclick={() => steps.askLoad({})}>Load</button
   >{/if}
+
+<style>
+  /* a plain link, clickable inside captions that ignore the pointer */
+  .load {
+    pointer-events: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--sc-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+</style>

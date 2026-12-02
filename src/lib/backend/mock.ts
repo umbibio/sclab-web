@@ -1207,6 +1207,8 @@ export class MockBackend implements Backend {
           if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
+          // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend
+          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `layer '${layer}' not loaded · view only` });
           let v = mockGene(pl, p.gene);
           if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
           else if (layer === 'X') {

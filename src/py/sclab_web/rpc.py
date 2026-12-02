@@ -466,7 +466,14 @@ class _Ticker:
         now = time.perf_counter()
         if S.progress is not None and (now - self.last >= 0.1 or self.done >= self.total):
             self.last = now
-            S.progress(self.label, self.done, self.total)
+            try:
+                S.progress(self.label, self.done, self.total)
+            except Exception as e:  # noqa: BLE001 - progress is cosmetic
+                # Cancel's interrupt landing inside the call into JS surfaces as a ConversionError
+                # (the KeyboardInterrupt is consumed there): treat it as the Cancel it was
+                if type(e).__name__ == "ConversionError":
+                    raise KeyboardInterrupt from e
+                print(f"progress hook: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 def _read_array(arr, tick):
