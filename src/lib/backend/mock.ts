@@ -292,7 +292,10 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
     ] }),
   STEP({ name: 'differential_expression', description: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } })] }),
+    params: [
+      P({ type: 'Choice', name: 'method', label: 'Method', default: 'wilcoxon', options: ['wilcoxon', 't-test', 'pseudobulk_deseq2'] }),
+      P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } }),
+    ] }),
 ];
 
 /** The mock dataset as sclab's schema Sources see it: layers, categorical obs columns (with `&batches=1` a "batch"
@@ -995,15 +998,16 @@ export class MockBackend implements Backend {
         result = { name: p.name };
         break;
       case 'packages.install': {
-        if (p.feature !== 'scrublet') throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
+        const sizes: Record<string, number> = { scrublet: 12_637_394, pydeseq2: 740_819 };
+        const total = sizes[p.feature];
+        if (!total) throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
-        const total = 12_637_394;
         for (let i = 1; i <= 10; i++) {
           await sleep(150);
-          opts?.onEvent?.({ type: 'progress', label: 'Installing scrublet', done: (total * i) / 10, total });
+          opts?.onEvent?.({ type: 'progress', label: `Installing ${p.feature}`, done: (total * i) / 10, total });
         }
-        this.installed.add('scrublet');
-        result = { feature: 'scrublet', installed: true };
+        this.installed.add(p.feature);
+        result = { feature: p.feature, installed: true };
         break;
       }
       case 'step.panel_state': {
@@ -1015,7 +1019,12 @@ export class MockBackend implements Backend {
         if (p.slot && !slot) throw new BackendError({ type: 'ValueError', message: `Slot '${p.slot}' is not a slot of '${step.name}'` });
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
-        result = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
+        const panel = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
+        // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
+        const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
+        result = deseq
+          ? { ...panel, unavailable: panel.unavailable ?? 'Needs pydeseq2', needs: ['pydeseq2'], install: { feature: 'pydeseq2', label: 'pydeseq2', bytes: 740_819 } }
+          : { ...panel, needs: [], install: null };
         break;
       }
       case 'step.run':

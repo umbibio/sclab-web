@@ -58,7 +58,8 @@
   }
   const kernel = () => toasts.push('info', 'Kernel connection · see Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
-  const runLabel = $derived(schema?.install ? 'Install and run' : schema?.run_label || 'Run');
+  const offer = $derived(steps.installOffer(name));
+  const runLabel = $derived(offer ? 'Install and run' : schema?.run_label || 'Run');
 </script>
 
 {#if !schema}
@@ -70,8 +71,8 @@
         <h3>{steps.label(name)}</h3>
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
-        {:else if schema.install}
-          <p class="cap">Needs {schema.install.label} · {mb(schema.install.bytes)}</p>
+        {:else if offer}
+          <p class="cap">Needs {offer.label} · {mb(offer.bytes)}</p>
         {/if}
       </div>
 

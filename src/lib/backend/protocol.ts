@@ -314,6 +314,11 @@ export interface PanelState {
   /** sclab's estimate (dev26+) for a run with these values: peak memory above the current heap and a rough
    *  single-threaded time; both null for a step without a model. null while the step can't run; absent before dev26. */
   estimate?: StepResources | null;
+  /** distributions the current params need that aren't installed (dev27+, e.g. ["pydeseq2"] for DE's
+   *  pseudobulk_deseq2), [] otherwise */
+  needs?: string[];
+  /** the app can install them on demand (a bundled feature): Run reads "Install and run" */
+  install?: InstallOffer | null;
 }
 
 export interface StepResources {

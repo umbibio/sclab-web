@@ -15,6 +15,7 @@ import {
   type DatasetSummary,
   type HistoryEntry,
   type ParamSchema,
+  type InstallOffer,
   type PanelState,
   type ResultInfo,
   type StepSchema,
@@ -443,6 +444,9 @@ class Steps {
     const p = this.panels[key];
     let unavailable = s && !s.available && !s.install ? (s.unavailable ?? 'Not available here') : null;
     if (!unavailable && it && !it.active) unavailable = whenReason(it.when);
+    // a parameter choice whose package the app can install (DE's pseudobulk_deseq2): its message (panel `unavailable`)
+    // doesn't block, Install and run does; other reasons still do
+    if (p?.install) return { unavailable, blocked: p.reason ?? null };
     return { unavailable, blocked: p?.unavailable ?? p?.reason ?? null };
   }
 
@@ -637,6 +641,12 @@ class Steps {
 
   // ---------------------------------------------------------------- running
 
+  /** What to install before a run: the step's (steps.list, a step not installed) or its current params' (panel_state
+   *  `needs`, a method not installed). */
+  installOffer(name: string): InstallOffer | null {
+    return this.schema(name)?.install ?? this.panels[name]?.install ?? null;
+  }
+
   canRun(name: string): boolean {
     const r = this.reasons(name);
     return (
@@ -683,8 +693,9 @@ class Steps {
       }
     };
     try {
-      if (schema?.install && !action) {
-        await this.install(name, schema.install.feature, schema.install.label);
+      const offer = this.installOffer(name);
+      if (offer && !action) {
+        await this.install(name, offer.feature, offer.label);
         if (!this.canRunAfterInstall(name)) {
           this.endJob(); // still blocked (the panel says why)
           return;

@@ -250,8 +250,8 @@ def dataset_inspect(path: str):
 def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
-    it: workflows live in the app, not in the data (sclab still stores one in uns["sclab"], which
-    must not win); None: the one stored in the file, else Standard."""
+    it: workflows live in the app, not in the data (sclab dev27+ stores none and ignores an old
+    copy); None: Standard."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
@@ -688,9 +688,15 @@ def packages_installed(feature: str, errors: list | None = None):
 
 @method("step.panel_state")
 def step_panel_state(step: str, params: dict | None = None, slot: str | None = None):
+    """The panel's state; ``install``: the bundled feature that provides what the current params
+    need (sclab's ``needs``, dev27+; e.g. pydeseq2 for DE's pseudobulk_deseq2), else None."""
     if slot is None:
-        return _session().panel_state(step, params)
-    return _session().panel_state(step, params, slot=slot)
+        state = _session().panel_state(step, params)
+    else:
+        state = _session().panel_state(step, params, slot=slot)
+    needs = state.get("needs")
+    state["install"] = _install_for(None, needs) if needs else None
+    return state
 
 
 @method("step.run")

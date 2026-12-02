@@ -48,6 +48,8 @@ if (data) {
   console.log(`obs: ${s.obs.length} columns | history: ${s.history.map((h) => h.step).join(' → ') || '(none)'}`);
   const steps = await call('steps.list');
   console.log('steps', steps.map((x) => `${x.order}:${x.name}[${x.category}]${x.available ? '' : ' (unavailable)'}`).join(' '));
+  const de = await call('step.panel_state', { step: 'differential_expression', params: { method: 'pseudobulk_deseq2' } });
+  console.log('panel DE deseq2: needs', JSON.stringify(de.needs), '| install', JSON.stringify(de.install), '| reason', de.reason);
   const ps = await call('step.panel_state', { step: 'qc' });
   console.log('panel qc', JSON.stringify(Object.fromEntries(Object.entries(ps.params).map(([k, v]) => [k, v.value]))), '| unavailable:', ps.unavailable, '| reason:', ps.reason, '| estimate:', JSON.stringify(ps.estimate));
   if (process.env.RUN !== '0' && !s.history.length) {
