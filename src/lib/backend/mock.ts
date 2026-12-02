@@ -159,7 +159,7 @@ export class MockBackend implements Backend {
       rows.set(g, list);
     }
     const info: ResultInfo = {
-      key, kind: 'de', name: `DE · ${groupKey} · wilcoxon`, history_id: historyId,
+      key, kind: 'de', name: `DE · ${groupKey} · wilcoxon`, history_id: historyId, time: new Date().toISOString(),
       params: { method: 'wilcoxon', group_key: groupKey, condition_group: groups.map((g) => g.split('_vs_')[0]), reference_group: 'rest', layer: 'counts_normt_log1p' },
       groups, identities: [], n_rows: groups.length * genes.length,
       columns: DE_COLS.map((n) => ({ name: n, kind: n === 'gene' ? 'gene' : 'number' })),
@@ -297,6 +297,7 @@ export class MockBackend implements Backend {
         const r = this.results.get(p.key);
         if (!r) throw new BackendError({ type: 'KeyError', message: `No result ${p.key}` });
         let rows = r.rows.get(p.group) ?? [];
+        if (p.max_padj != null) rows = rows.filter((x) => x[4] != null && (x[4] as number) <= p.max_padj);
         if (p.query) rows = rows.filter((x) => String(x[0]).toLowerCase().includes(String(p.query).toLowerCase()));
         const ci = DE_COLS.indexOf(p.sort);
         if (ci >= 0) rows = [...rows].sort((a, b) => cmpNull(a[ci], b[ci]) * (p.desc ? -1 : 1));
@@ -306,7 +307,7 @@ export class MockBackend implements Backend {
       }
       case 'result.volcano': {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
-        const ok = rows.filter((x) => x[1] != null && x[4] != null);
+        const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));
         result = { genes: ok.map((x) => x[0]), logfc: ok.map((x) => x[1]), neglog10_padj: ok.map((x) => -Math.log10(Math.max(x[4] as number, 1e-300))) };
         break;
       }

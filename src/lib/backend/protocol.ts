@@ -95,6 +95,8 @@ export interface ResultInfo {
   params: Record<string, unknown>;
   /** index of the history entry that wrote it, when known */
   history_id: number | null;
+  /** ISO end time of that history entry, when known */
+  time: string | null;
   /** contrasts in table order: "3_vs_rest", "B_vs_A" */
   groups: string[];
   /** cell identities when the DE ran per identity, else [] */
@@ -254,11 +256,11 @@ export interface Methods {
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
   /** One group of a result, searched (gene substring), sorted and paged. */
   'result.table': {
-    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null };
+    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null; max_padj?: number | null };
     result: ResultTable;
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
-  'result.volcano': { params: { key: string; group: string; identity?: string | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[] } };
+  'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[] } };
   'result.delete': { params: { key: string }; result: { deleted: string } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };

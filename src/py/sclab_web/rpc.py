@@ -495,6 +495,8 @@ def _find_results() -> list[dict]:
             "name": " · ".join(str(x) for x in ("DE", p.get("group_key"), p.get("method")) if x),
             "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
             "history_id": hid,
+            # ISO end time of the history entry that wrote it, when known
+            "time": (hist[hid].get("time") if hid is not None else None),
             "groups": [str(c) for c in dict.fromkeys(t["contrast"].astype(str))],
             "identities": identities,
             "n_rows": int(len(t)),
@@ -510,20 +512,23 @@ def results_list():
     return _find_results()
 
 
-def _de_rows(key, group, identity=None):
+def _de_rows(key, group, identity=None, max_padj=None):
     _, t = _de_table(key)
     rows = t[t["contrast"].astype(str) == str(group)]
     if identity is not None and "cell_identity" in t.columns:
         rows = rows[rows["cell_identity"].astype(str) == str(identity)]
+    if max_padj is not None:  # NaN padj (logreg) never passes
+        rows = rows[rows["padj"] <= float(max_padj)]
     return rows
 
 
 @method("result.table")
 def result_table(key: str, group: str, identity: str | None = None, offset: int = 0, limit: int = 250,
-                 sort: str | None = None, desc: bool = False, query: str | None = None):
+                 sort: str | None = None, desc: bool = False, query: str | None = None,
+                 max_padj: float | None = None):
     """One group (contrast) of a result's table, filtered, sorted and paged.
     Rows are lists in ``columns`` order (contrast/cell_identity dropped)."""
-    rows = _de_rows(key, group, identity)
+    rows = _de_rows(key, group, identity, max_padj)
     if query:
         rows = rows[rows["gene"].astype(str).str.contains(query, case=False, regex=False)]
     if sort and sort in rows.columns:
@@ -539,12 +544,12 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
 
 
 @method("result.volcano")
-def result_volcano(key: str, group: str, identity: str | None = None):
+def result_volcano(key: str, group: str, identity: str | None = None, max_padj: float | None = None):
     """Volcano points for one group: gene, logFC, -log10(padj) (padj 0 clipped to the smallest
     positive value; genes with no logFC or padj, e.g. logreg, are left out)."""
     import numpy as np
 
-    rows = _de_rows(key, group, identity)
+    rows = _de_rows(key, group, identity, max_padj)
     lfc = rows["logFC"].to_numpy(dtype=float)
     padj = rows["padj"].to_numpy(dtype=float)
     ok = np.isfinite(lfc) & np.isfinite(padj)
