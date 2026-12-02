@@ -22,8 +22,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: resolve(root, '../sclab') },
-    // pinned sclab commit: 0.5.0.dev25 (develop 4c658e1; the tag is local to scLab Dev's checkout)
-    ref: { type: 'string', default: '4c658e1' },
+    // pinned sclab commit: 0.5.0.dev26 (develop 2b9f702; the tag is local to scLab Dev's checkout)
+    ref: { type: 'string', default: '2b9f702' },
     wheel: { type: 'string' },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },
@@ -47,6 +47,8 @@ const OPTIONAL = {
     pyodide: ['scikit-image'],
     nodeps: { scrublet: ['numpy', 'scipy', 'scikit-learn', 'scikit-image', 'matplotlib', 'pandas'] },
   },
+  // pseudobulk_deseq2 DE method (sclab extra de-deseq2): pure-Python wheels from PyPI with their deps
+  pydeseq2: { pyodide: ['pydeseq2>=0.7.0'] },
 };
 
 const pyoDir = join(root, 'node_modules/pyodide');
@@ -172,7 +174,7 @@ const fileBytes = (k) => statSync(join(out, packages[k].file_name)).size;
 // On-demand features: the packages to load and the bytes beyond what boot already loaded.
 const optional = {};
 for (const [feature, opt] of Object.entries(OPTIONAL)) {
-  const names = [...(opt.pyodide ?? []), ...Object.keys(opt.nodeps ?? {})];
+  const names = [...(opt.pyodide ?? []).map(depName), ...Object.keys(opt.nodeps ?? {})];
   const extraKeys = [...closure(names)].filter((k) => !needed.has(k));
   optional[feature] = { packages: names, bytes: extraKeys.reduce((s, k) => s + fileBytes(k), 0) };
 }

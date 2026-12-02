@@ -82,7 +82,7 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null): 
 // ---------------------------------------------------------------- per-step estimates
 // Panel line above Run (mockups 2026-12-02): a memory verdict like the size check (never a
 // cell-count cutoff) plus a time hint from SLOW_HINT_SECONDS up.
-// TODO: replace with sclab's estimate(step, params, adata) once it lands.
+// sclab's estimate (panel_state "estimate", dev26+) wins; these models only serve a backend without it.
 
 /** Steps with a model: extra peak bytes over the current wasm size (linear in cells, a proxy
  *  for non-zeros) and seconds (quadratic in cells: exact kNN).
@@ -106,7 +106,17 @@ export interface StepEstimate {
   seconds: number | null;
 }
 
-/** null when the step has no model. `usedBytes`: the worker's current wasm size (memory event). */
+/** From sclab's estimate (panel_state, dev26+): null when it has no model. `usedBytes`: the current wasm size. */
+export function fromSclab(r: { memory_bytes: number | null; seconds_hint: number | null }, usedBytes: number): StepEstimate | null {
+  if (r.memory_bytes == null && r.seconds_hint == null) return null;
+  const peak = r.memory_bytes != null ? usedBytes + r.memory_bytes : null;
+  const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
+  const t = r.seconds_hint;
+  return { peak_bytes: peak, level, seconds: t != null && t >= SLOW_HINT_SECONDS ? t : null };
+}
+
+/** The app's own models, for a backend without sclab's estimate (the mock). null when the step has no model.
+ *  `usedBytes`: the worker's current wasm size (memory event). */
 export function stepEstimate(step: string, cells: number, usedBytes: number): StepEstimate | null {
   const m = STEP_MODELS[step];
   if (!m) return null;

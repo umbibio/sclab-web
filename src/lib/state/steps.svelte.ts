@@ -21,7 +21,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBytes, XLSX_MIME } from '../download';
-import { stepEstimate, type StepEstimate } from '../sizing';
+import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
@@ -450,12 +450,15 @@ class Steps {
     return r.unavailable ?? r.blocked;
   }
 
-  /** Memory and time estimate for the step on the open dataset (sizing.stepEstimate), null without a model. */
+  /** Memory and time estimate for the step on the open dataset, null without a model: sclab's (panel_state, for the
+   *  panel's current values), else the app's models (sizing.stepEstimate) for a backend without it. */
   estimate(name: string): StepEstimate | null {
     const s = this.schema(name);
     const cells = dataset.summary?.n_obs;
     const used = runtime.memory?.used;
     if (!s || cells == null || used == null) return null;
+    const p = this.panels[name];
+    if (p && p.estimate !== undefined) return p.estimate ? fromSclab(p.estimate, used) : null;
     for (const k of stepKeys(s)) {
       const e = stepEstimate(k, cells, used);
       if (e) return e;

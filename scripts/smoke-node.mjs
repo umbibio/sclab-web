@@ -49,14 +49,14 @@ if (data) {
   const steps = await call('steps.list');
   console.log('steps', steps.map((x) => `${x.order}:${x.name}[${x.category}]${x.available ? '' : ' (unavailable)'}`).join(' '));
   const ps = await call('step.panel_state', { step: 'qc' });
-  console.log('panel qc', JSON.stringify(Object.fromEntries(Object.entries(ps.params).map(([k, v]) => [k, v.value]))), '| unavailable:', ps.unavailable, '| reason:', ps.reason);
+  console.log('panel qc', JSON.stringify(Object.fromEntries(Object.entries(ps.params).map(([k, v]) => [k, v.value]))), '| unavailable:', ps.unavailable, '| reason:', ps.reason, '| estimate:', JSON.stringify(ps.estimate));
   if (process.env.RUN !== '0' && !s.history.length) {
     for (const step of ['qc', 'preprocess', 'pca']) {
       const r = await call('step.run', { step, params: {} });
       lap(`${step}: ${r.summary.n_obs} x ${r.summary.n_vars} (${mb()})`);
     }
     const nb = await call('step.panel_state', { step: 'neighbors' });
-    console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason);
+    console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
     py.FS.mkdirTree('/snap');
     await call('snapshot.write', { path: '/snap/p.h5ad' });
     const back = await call('snapshot.read', { path: '/snap/p.h5ad' });

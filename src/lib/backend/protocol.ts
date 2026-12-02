@@ -287,6 +287,16 @@ export interface PanelState {
   tool: string | null;
   running: boolean;
   actions: Record<string, { enabled: boolean; tooltip: string }>;
+  /** sclab's estimate (dev26+) for a run with these values: peak memory above the current heap and a rough
+   *  single-threaded time; both null for a step without a model. null while the step can't run; absent before dev26. */
+  estimate?: StepResources | null;
+}
+
+export interface StepResources {
+  memory_bytes: number | null;
+  seconds_hint: number | null;
+  /** the model in words ("~ 0.9 GB: X 38k×20k, 120M nnz"), "no model" without one */
+  basis: string;
 }
 
 export interface SnapshotStatus {
