@@ -1,6 +1,6 @@
 // Workflows (sclab.workflows, LayoutB.dc.html workflow picker): the active one, the built-ins, and the custom ones
 // (imported, saved, or made on the Workflows page). Workflows live in the app, never in the dataset: the custom list
-// and the choice are kept here (and in sessionStorage for the browser session), and every dataset open, reopen and
+// and the choice are kept here (and in localStorage, one key per workflow, so they outlive the tab), and every dataset open, reopen and
 // restore passes the choice explicitly (`ref`; Standard by default), so a workflow stored in a file never wins.
 // Python's list is a copy: a restart (Stop) or a page reload loses it, and load() sends the app's list back.
 // Switching keeps the values the user changed ("Standard · 2 changed values kept").
@@ -22,7 +22,10 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 /** "My workflow" -> "my_workflow.toml" */
 export const tomlFileName = (name: string) => `${name.trim().replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'workflow'}.toml`;
 
-const STORE = 'sclab-web.workflows';
+const OLD_STORE = 'sclab-web.workflows'; // sessionStorage blob of earlier builds, read once
+const PREFIX = 'sclab-web.workflow:'; // one key per custom workflow, by name
+const ORDER = 'sclab-web.workflows.order';
+const REF = 'sclab-web.workflows.ref';
 const DEFAULT_REF = 'standard';
 
 interface Stored {
@@ -30,22 +33,64 @@ interface Stored {
   custom: WorkflowInfo[];
 }
 
-function readStore(): Stored {
-  try {
-    const raw = typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(STORE);
-    const v = raw ? (JSON.parse(raw) as Partial<Stored>) : null;
-    if (v && typeof v.ref === 'string' && v.ref && Array.isArray(v.custom)) {
-      const custom = v.custom.filter((w) => w && typeof w.name === 'string' && typeof w.toml === 'string');
-      return { ref: v.ref, custom };
+/** localStorage when it works (workflows outlive the tab), else sessionStorage, else nothing. */
+function pickStorage(): { store: Storage | null; lasting: boolean } {
+  for (const [get, lasting] of [
+    [() => localStorage, true],
+    [() => sessionStorage, false],
+  ] as const) {
+    try {
+      const s = get();
+      const k = `${PREFIX}__probe`;
+      s.setItem(k, '1');
+      s.removeItem(k);
+      return { store: s, lasting };
+    } catch {
+      // blocked or private mode: try the next
     }
-  } catch {
-    // no storage (private mode, blocked): the session's choice lives in memory only
   }
-  return { ref: DEFAULT_REF, custom: [] };
+  return { store: null, lasting: false };
+}
+
+const valid = (w: unknown): w is WorkflowInfo =>
+  !!w && typeof (w as WorkflowInfo).name === 'string' && typeof (w as WorkflowInfo).toml === 'string';
+
+function readStore(store: Storage | null): Stored {
+  const out: Stored = { ref: DEFAULT_REF, custom: [] };
+  if (!store) return out;
+  try {
+    const byName = new Map<string, WorkflowInfo>();
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (!k?.startsWith(PREFIX) || k === `${PREFIX}__probe`) continue;
+      const w = JSON.parse(store.getItem(k) ?? 'null');
+      if (valid(w)) byName.set(w.name, w);
+    }
+    // earlier builds kept one blob in sessionStorage: carry its workflows over once
+    const old = typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(OLD_STORE);
+    if (old) {
+      const v = JSON.parse(old) as Partial<Stored>;
+      for (const w of Array.isArray(v.custom) ? v.custom : []) if (valid(w) && !byName.has(w.name)) byName.set(w.name, w);
+      if (typeof v.ref === 'string' && v.ref && !store.getItem(REF)) store.setItem(REF, v.ref);
+      sessionStorage.removeItem(OLD_STORE);
+    }
+    const order = JSON.parse(store.getItem(ORDER) ?? '[]') as unknown;
+    const names = Array.isArray(order) ? order.filter((n): n is string => typeof n === 'string' && byName.has(n)) : [];
+    for (const n of byName.keys()) if (!names.includes(n)) names.push(n);
+    out.custom = names.map((n) => byName.get(n)!);
+    out.ref = store.getItem(REF) || DEFAULT_REF;
+  } catch {
+    // unreadable: start from the built-ins
+  }
+  return out;
 }
 
 class Workflows {
-  #stored = readStore();
+  #storage = pickStorage();
+  #stored = readStore(this.#storage.store);
+  /** names this tab wrote or read: only those are removed from storage (another tab's new ones stay) */
+  #known = new Set(this.#stored.custom.map((w) => w.name));
+  #warned = false;
   #active = $state.raw<WorkflowInfo | null>(null);
   #custom = $state.raw<WorkflowInfo[]>(this.#stored.custom);
   /** The choice: a built-in's key, else the custom workflow's TOML. */
@@ -81,8 +126,23 @@ class Workflows {
   }
 
   private persist() {
+    const store = this.#storage.store;
+    if (!this.#storage.lasting && !this.#warned && this.#custom.length) {
+      this.#warned = true;
+      toasts.push('warning', 'Workflows not saved · browser storage unavailable · export .toml to keep them');
+    }
+    if (!store) return;
     try {
-      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(STORE, JSON.stringify({ ref: this.#ref, custom: this.#custom }));
+      store.setItem(REF, this.#ref);
+      const names = this.#custom.map((w) => w.name);
+      for (const w of this.#custom) {
+        const k = PREFIX + w.name;
+        const v = JSON.stringify(w);
+        if (store.getItem(k) !== v) store.setItem(k, v);
+      }
+      for (const n of this.#known) if (!names.includes(n)) store.removeItem(PREFIX + n);
+      this.#known = new Set(names);
+      store.setItem(ORDER, JSON.stringify(names));
     } catch {
       // storage full or blocked: kept in memory for this page
     }
