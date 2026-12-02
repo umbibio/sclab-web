@@ -57,6 +57,8 @@ if (data) {
     }
     const nb = await call('step.panel_state', { step: 'neighbors' });
     console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
+    const pe = await call('estimate.pipeline', { after: 'qc' });
+    console.log('pipeline after qc: peak', pe.peak_bytes, 'at', pe.peak_step, '| heap', pe.heap_bytes, '|', pe.steps.map((x) => `${x.step}:${x.memory_bytes}`).join(' '));
     py.FS.mkdirTree('/snap');
     await call('snapshot.write', { path: '/snap/p.h5ad' });
     const back = await call('snapshot.read', { path: '/snap/p.h5ad' });
