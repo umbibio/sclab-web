@@ -20,6 +20,18 @@
   }: { focusOnMount: boolean; onenter: (e: PointerEvent) => void; onleave: () => void; onpin: () => void } = $props();
 
   let input: HTMLInputElement;
+  let panel: HTMLDivElement;
+  /** Shift left so the panel stays 8 px inside the viewport ("All steps" can sit near the right edge). */
+  let shift = $state(0);
+  $effect(() => {
+    const fit = () => {
+      const anchor = (panel.offsetParent as HTMLElement | null)?.getBoundingClientRect().left ?? 0;
+      shift = Math.min(0, window.innerWidth - 8 - (anchor + panel.offsetWidth));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  });
 
   const groups = $derived.by(() => {
     const q = ui.catQuery.trim().toLowerCase();
@@ -70,7 +82,7 @@
   });
 </script>
 
-<div data-catalog role="dialog" aria-label="All steps" tabindex="-1" class="panel" onpointerenter={onenter} onpointerleave={onleave} onpointerdown={onpin}>
+<div data-catalog role="dialog" aria-label="All steps" tabindex="-1" class="panel" bind:this={panel} style:left="{shift}px" onpointerenter={onenter} onpointerleave={onleave} onpointerdown={onpin}>
   <div class="search">
     <span class="wrap">
       <input
