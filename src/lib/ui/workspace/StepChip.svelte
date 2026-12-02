@@ -1,10 +1,13 @@
 <!-- Pipeline chip (LayoutB.dc.html step row): status icon, number, short label. One chip per workflow slot (a
      repeated step is labeled by its slot, "Neighbors · PCA"). Current = accent-soft with a 2 px accent edge (border
      plus inset); unavailable = dashed, with the reason in the tooltip. The label is capped at 180 px with an
-     ellipsis; the tooltip always carries the full label. -->
+     ellipsis; the tooltip always carries the full label. A workflow slot's chip has a context menu (right-click, the
+     ContextMenu key or Shift+F10): Remove from workflow (ChipMenu). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import ChipMenu from './ChipMenu.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
   let { item, num = '', removable = false }: { item: StepItem; num?: string; removable?: boolean } = $props();
@@ -13,23 +16,54 @@
   const selected = $derived(steps.sel === item.key);
   const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
   const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}`);
+
+  let chip: HTMLButtonElement;
+  let menuAt = $state<{ x: number; y: number } | null>(null);
+  const hasMenu = $derived(!!item.slot && !ui.viewOnly);
+
+  function onContext(e: MouseEvent) {
+    if (!hasMenu) return;
+    e.preventDefault();
+    // the ContextMenu key fires contextmenu too, with no pointer position: open under the chip then
+    if (e.button !== 2 || (!e.clientX && !e.clientY)) openBelow();
+    else menuAt = { x: e.clientX, y: e.clientY };
+  }
+  function onKey(e: KeyboardEvent) {
+    if (!hasMenu || !(e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) return;
+    e.preventDefault();
+    openBelow();
+  }
+  function openBelow() {
+    const r = chip.getBoundingClientRect();
+    menuAt = { x: r.left, y: r.bottom + 4 };
+  }
+  function closeMenu(refocus: boolean) {
+    menuAt = null;
+    if (refocus) chip?.focus();
+  }
 </script>
 
 <button
+  bind:this={chip}
   type="button"
   data-sc="pipe"
   aria-pressed={selected}
+  aria-haspopup={hasMenu ? 'menu' : undefined}
+  aria-expanded={hasMenu ? !!menuAt : undefined}
   aria-label="{num ? `${num} ` : ''}{item.label}{text ? `, ${text}` : ''}"
   title={tip}
   class:selected
   class:unavail={st === 'unavailable'}
   class:removable
   onclick={() => steps.pick(item.key)}
+  oncontextmenu={onContext}
+  onkeydown={onKey}
 >
   <StatusIcon {st} size={14} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
 </button>
+{#if menuAt}<ChipMenu key={item.key} x={menuAt.x} y={menuAt.y} onclose={closeMenu} />{/if}
 
 <style>
   button {

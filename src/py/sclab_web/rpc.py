@@ -420,23 +420,27 @@ def workflow_list():
     from sclab.workflows import builtin
 
     active = _active_info()
+    builtins = builtin()
     custom = dict(S.custom)
-    if active is not None and active["key"] is None:
-        custom.setdefault(active["name"], active["toml"])
+    # the dataset's own workflow joins the custom ones, unless it is an edited built-in or custom one
+    names = {wf.name for wf in builtins.values()} | set(custom)
+    if active is not None and active["key"] is None and active["name"] not in names:
+        custom[active["name"]] = active["toml"]
     return {
         "active": active,
-        "builtin": [_wf_info(wf, key) for key, wf in builtin().items()],
+        "builtin": [_wf_info(wf, key) for key, wf in builtins.items()],
         "custom": [_wf_info(_parse_workflow(t)) for t in custom.values()],
     }
 
 
 @method("workflow.set")
-def workflow_set(key: str | None = None, toml: str | None = None):
-    """Make a built-in (``key``) or a workflow file's text (``toml``; then kept in this session's
-    list) the active workflow; neither: none. Values the user changed stay, untouched ones take
-    the new defaults (sclab's rule). ValueError for a file that is not a valid workflow, and then
-    nothing changes. Returns the active workflow, the steps in its order, and the file's warnings
-    (a step not installed, an unknown parameter: ignored)."""
+def workflow_set(key: str | None = None, toml: str | None = None, keep: bool = True):
+    """Make a built-in (``key``) or a workflow file's text (``toml``) the active workflow;
+    neither: none. ``keep``: add the file to this session's list of imported workflows (not when
+    the host only restores the one chosen, which may be an edited copy). Values the user changed
+    stay, untouched ones take the new defaults (sclab's rule). ValueError for a file that is not a
+    valid workflow, and then nothing changes. Returns the active workflow, the steps in its order,
+    and the file's warnings (a step not installed, an unknown parameter: ignored)."""
     session = _session()
     wf = _parse_workflow(toml) if toml is not None else _parse_workflow(key) if key else None
     session.set_workflow(wf)
@@ -445,9 +449,104 @@ def workflow_set(key: str | None = None, toml: str | None = None):
         schemas = session.steps()
         labels = {st["name"]: st["label"] for st in schemas}
         warnings = [_problem_text(wf, p, labels) for p in wf.validate(schemas) if p["level"] == "warning"]
-        if toml is not None:
+        if toml is not None and keep:
             S.custom[wf.name] = toml
     return {"workflow": _active_info(), "steps": steps_list(), "warnings": warnings}
+
+
+def _edited_copy():
+    """A copy of the active workflow to edit (sclab's Workflow is plain data)."""
+    from sclab.workflows import Workflow
+
+    wf = _session().workflow
+    if wf is None:
+        raise ValueError("No workflow")
+    return Workflow.from_dict(wf.to_dict())
+
+
+@method("workflow.add_slot")
+def workflow_add_slot(step: str):
+    """"New <step>": add a slot of ``step`` to the active workflow, which is stored with the
+    dataset (adata.uns["sclab"]["workflow"]); a built-in stays as it is. The slot goes after the
+    step's last slot (else after the last slot of a step ordered before it) and is labeled
+    "<Step> · 2", the next free number. Returns the workflow, the steps and the new slot."""
+    session = _session()
+    schemas = {st["name"]: st for st in session.steps()}
+    if step not in schemas:
+        raise KeyError(f"No step {step!r}")
+    wf = _edited_copy()
+    mine = [i for i, s in enumerate(wf.steps) if s.step == step]
+    if mine:
+        at = mine[-1] + 1
+    else:
+        order = schemas[step]["order"]
+        before = [i for i, s in enumerate(wf.steps) if s.step in schemas and schemas[s.step]["order"] <= order]
+        at = before[-1] + 1 if before else 0
+    base = schemas[step]["label"]
+    label = None
+    if mine:  # a further slot: "<Step> · n", n the next free number
+        taken = {s.label for s in wf.steps if s.label}
+        n = len(mine) + 1
+        while f"{base} · {n}" in taken:
+            n += 1
+        label = f"{base} · {n}"
+    slot = wf.add_slot(step, index=at, **({"label": label} if label else {}))
+    session.set_workflow(wf)
+    return {"workflow": _active_info(), "steps": steps_list(), "slot": {"id": slot.id, "label": slot.label or base}}
+
+
+@method("workflow.remove_slot")
+def workflow_remove_slot(slot: str):
+    """Remove a slot from the active workflow (stored with the dataset), only while it has not run:
+    ValueError if the history has an entry from it."""
+    from sclab import read_step_history
+
+    session = _session()
+    wf = _edited_copy()
+    ids = wf.ids()
+    i = wf.index(slot)
+    st = next((s for s in session.steps() if s["name"] == wf.steps[i].step), None)
+    first = next(sid for sid, s in zip(ids, wf.steps) if s.step == wf.steps[i].step)
+    keys = {wf.steps[i].step} | ({st["description"]} if st else set())
+    for e in read_step_history(session.adata):
+        if e.get("step") in keys and (e.get("slot") or first) == ids[i]:
+            raise ValueError(f"{wf.steps[i].label or (st or {}).get('label', slot)} ran · can't remove it")
+    removed = wf.remove_slot(slot)
+    session.set_workflow(wf)
+    label = removed.label or (st["label"] if st else removed.step)
+    return {"workflow": _active_info(), "steps": steps_list(), "slot": {"id": ids[i], "label": label}}
+
+
+def _from_data(param: dict) -> bool:
+    """A param whose options come from the data (a schema Source: columns, layers, groups, ...):
+    its value only makes sense for this dataset. Options a step computes itself ("dynamic": the
+    installed methods, e.g. Integration's flavors) are not from the data."""
+    options = param.get("options")
+    return isinstance(options, dict) and options.get("source") not in (None, "dynamic")
+
+
+@method("workflow.export")
+def workflow_export(name: str, values: dict | None = None):
+    """"Save current as workflow": the active workflow (added slots included) named ``name``, with
+    ``values`` ({slot id: {param: value}}, the values the user changed) as its slots' defaults.
+    Values of params whose options come from the data are left out, so they follow the dataset;
+    so are None values (TOML has none). ValueError if the result has errors (validate())."""
+    session = _session()
+    schemas = session.steps()
+    by_name = {st["name"]: st for st in schemas}
+    wf = _edited_copy()
+    wf.name = name
+    for sid, slot in zip(wf.ids(), wf.steps):
+        params = {p["name"]: p for p in (by_name.get(slot.step) or {}).get("params") or []}
+        for key, value in ((values or {}).get(sid) or {}).items():
+            p = params.get(key)
+            if p is None or value is None or _from_data(p):
+                continue
+            slot.defaults[key] = value
+    if errors := wf.errors(schemas):
+        labels = {st["name"]: st["label"] for st in schemas}
+        raise ValueError(" · ".join(_problem_text(wf, p, labels) for p in errors))
+    return {"toml": wf.to_toml()}
 
 
 def _problem_text(wf, p: dict, labels: dict) -> str:
@@ -456,7 +555,11 @@ def _problem_text(wf, p: dict, labels: dict) -> str:
     if p["slot"] is None or msg.startswith("Step "):
         return msg
     slot = wf.steps[p["slot"]]
-    return f"{slot.label or labels.get(slot.step, slot.step)} · {msg[:1].lower()}{msg[1:]}"
+    msg = f"{msg[:1].lower()}{msg[1:]}"
+    field = p.get("field") or ""
+    if field.startswith("defaults.") and field[9:] not in msg:  # "PCA · n_comps must be an integer"
+        msg = f"{field[9:]} {msg}"
+    return f"{slot.label or labels.get(slot.step, slot.step)} · {msg}"
 
 
 @method("packages.offer")

@@ -1,18 +1,21 @@
-<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name; the menu lists the
-     built-in and custom workflows ("N steps": slots whose condition holds) and Import… (a .toml file). Switching
-     keeps the values the user changed. Hidden in view-only mode (the row hides it).
-     Not built: Save current as workflow… (sclab can't build a workflow from the current state), Edit workflows…
-     (the Workflows page is not approved). -->
+<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name ("Standard · edited"
+     after New <step> or Remove from workflow); the menu lists the built-in and custom workflows ("N steps": slots
+     whose condition holds; picking the original drops the edits), Import… (a .toml file) and Save current as
+     workflow… (SaveWorkflowDialog). Switching keeps the values the user changed. Hidden in view-only mode (the row
+     hides it).
+     Not built: Edit workflows… (the Workflows page is not approved). -->
 <script lang="ts">
   import type { WorkflowInfo } from '../../backend';
   import { steps } from '../../state/steps.svelte';
   import { workflows } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
+  import SaveWorkflowDialog from './SaveWorkflowDialog.svelte';
 
   let open = $state(false);
   let file: HTMLInputElement;
+  let trigger: HTMLButtonElement;
 
-  const name = $derived(workflows.active?.name ?? '');
+  const name = $derived(workflows.label);
   const locked = $derived(steps.busy || workflows.switching);
   const groups = $derived(
     [
@@ -32,6 +35,15 @@
     file.click();
   }
 
+  function saveClick() {
+    open = false;
+    workflows.saveOpen = true;
+  }
+  function saveClose() {
+    workflows.saveOpen = false;
+    trigger?.focus();
+  }
+
   function picked() {
     const f = file.files?.[0];
     if (f) workflows.importFile(f);
@@ -40,18 +52,23 @@
   function docDown(e: PointerEvent) {
     if (open && !(e.target as HTMLElement | null)?.closest?.('[data-wf-menu]')) open = false;
   }
+  // capture phase on window: runs before the floating inspector's Escape, and stops it there
   function docKey(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
       open = false;
+      trigger?.focus();
     }
   }
 </script>
 
-<svelte:document onpointerdown={docDown} onkeydown={docKey} />
+<svelte:document onpointerdown={docDown} />
+<svelte:window onkeydowncapture={docKey} />
 
 <span class="wf" data-wf-menu="1">
   <button
+    bind:this={trigger}
     type="button"
     class="btn pick"
     class:open
@@ -89,8 +106,10 @@
       {/each}
       <span class="sep" role="separator"></span>
       <button type="button" data-sc="row" role="menuitem" class="item" disabled={locked} onclick={importClick}>Import…</button>
+      <button type="button" data-sc="row" role="menuitem" class="item" disabled={locked} onclick={saveClick}>Save current as workflow…</button>
     </div>
   {/if}
+  {#if workflows.saveOpen}<SaveWorkflowDialog onclose={saveClose} />{/if}
   <input bind:this={file} type="file" accept=".toml,application/toml,text/plain" hidden onchange={picked} />
 </span>
 

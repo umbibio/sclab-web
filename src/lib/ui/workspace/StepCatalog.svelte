@@ -1,14 +1,16 @@
 <!-- All steps catalog (LayoutB.dc.html): search, then the active workflow's slots under its name (numbered like the
      chips; a slot whose condition fails is unnumbered and dashed, with the reason), then the other steps by sclab's
      category (Processing, Analysis, ...); a download icon on steps installed on demand. Arrow keys move the
-     highlight, Enter opens the step, Esc closes.
-     Not built: "New <step>" (an extra slot outside the workflow: sclab runs slots of the active workflow only). -->
+     highlight, Enter opens the step, Esc closes. "New <step>" (under the step's category, for steps the workflow
+     lists) adds another slot of it to the workflow stored with this dataset. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { workflows } from '../../state/workflows.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
-  import { mb, steps, type StepItem } from '../../state/steps.svelte';
+  import { mb, steps, type CatalogRow } from '../../state/steps.svelte';
 
   let {
     focusOnMount,
@@ -21,14 +23,26 @@
 
   const groups = $derived.by(() => {
     const q = ui.catQuery.trim().toLowerCase();
-    const match = (i: StepItem) =>
-      !q || i.label.toLowerCase().includes(q) || i.short.toLowerCase().includes(q) || i.step.label.toLowerCase().includes(q);
-    return steps.catalog.map((g) => ({ ...g, rows: g.rows.filter((r) => match(r.item)) })).filter((g) => g.rows.length);
+    const match = ({ item: i, add }: CatalogRow) =>
+      add
+        ? `new ${i.step.label}`.toLowerCase().includes(q)
+        : !q || i.label.toLowerCase().includes(q) || i.short.toLowerCase().includes(q) || i.step.label.toLowerCase().includes(q);
+    return steps.catalog
+      .map((g) => ({ ...g, rows: g.rows.filter((r) => (!r.add || !ui.viewOnly) && match(r)) }))
+      .filter((g) => g.rows.length);
   });
-  const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.item.key)));
+  const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.key)));
+  const canAdd = $derived(!steps.busy && !workflows.switching && !steps.stale && runtime.status === 'ready');
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
 
   function pick(name: string) {
+    if (name.startsWith('new:')) {
+      if (!canAdd) return;
+      ui.closeCatalog();
+      ui.section = 'analyze';
+      void workflows.addSlot(name.slice(4));
+      return;
+    }
     ui.closeCatalog();
     ui.section = 'analyze';
     steps.pick(name);
@@ -79,30 +93,45 @@
     {#each groups as g (g.id)}
       <div role="group" aria-label={g.label} class="group">
         <span class="head">{g.label}</span>
-        {#each g.rows as r (r.item.key)}
-          {@const key = r.item.key}
-          {@const st = steps.status(key)}
-          {@const selected = steps.sel === key}
-          {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
-          {@const why = r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
-          <button
-            type="button"
-            data-sc="row"
-            aria-pressed={selected}
-            title="{r.item.label}{text ? ` · ${text}` : ''}"
-            class:selected
-            class:hi={flat[hi] === key}
-            class:unavail={st === 'unavailable'}
-            onclick={() => pick(key)}
-          >
-            <StatusIcon {st} />
-            {#if r.num}<span class="num">{r.num}</span>{/if}
-            <span class="lbl">{r.item.label}</span>
-            {#if why}<span class="why">{why}</span>{/if}
-            {#if r.item.step.install}
-              <span class="dl" title="Installs {r.item.step.install.label} · {mb(r.item.step.install.bytes)}"><Icon name="download" size={14} /></span>
-            {/if}
-          </button>
+        {#each g.rows as r (r.key)}
+          {@const key = r.key}
+          {#if r.add}
+            <button
+              type="button"
+              data-sc="row"
+              class="new"
+              class:hi={flat[hi] === key}
+              disabled={!canAdd}
+              title="New {r.item.step.label}"
+              onclick={() => pick(key)}
+            >
+              <span class="plus"><Icon name="plus" size={16} /></span>
+              <span class="lbl">New {r.item.step.label}</span>
+            </button>
+          {:else}
+            {@const st = steps.status(key)}
+            {@const selected = steps.sel === key}
+            {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
+            {@const why = r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
+            <button
+              type="button"
+              data-sc="row"
+              aria-pressed={selected}
+              title="{r.item.label}{text ? ` · ${text}` : ''}"
+              class:selected
+              class:hi={flat[hi] === key}
+              class:unavail={st === 'unavailable'}
+              onclick={() => pick(key)}
+            >
+              <StatusIcon {st} />
+              {#if r.num}<span class="num">{r.num}</span>{/if}
+              <span class="lbl">{r.item.label}</span>
+              {#if why}<span class="why">{why}</span>{/if}
+              {#if r.item.step.install}
+                <span class="dl" title="Installs {r.item.step.install.label} · {mb(r.item.step.install.bytes)}"><Icon name="download" size={14} /></span>
+              {/if}
+            </button>
+          {/if}
         {/each}
       </div>
     {/each}
@@ -201,6 +230,18 @@
   }
   button.selected.hi {
     background: var(--sc-accent-soft-hover);
+  }
+  button.new {
+    color: var(--sc-muted);
+  }
+  button.new:disabled {
+    cursor: default;
+    color: var(--sc-faint);
+  }
+  .plus {
+    flex: 0 0 auto;
+    display: inline-flex;
+    width: 16px;
   }
   .num {
     flex: 0 0 auto;

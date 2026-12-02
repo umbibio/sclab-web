@@ -50,6 +50,15 @@ export interface StepItem {
   short: string;
 }
 
+/** A catalog row: an item, or "New <step>" (`add`: another slot of the item's step; key "new:<step>"). */
+export interface CatalogRow {
+  key: string;
+  item: StepItem;
+  add: boolean;
+  num: string;
+  why: string;
+}
+
 /** Why a slot whose condition fails leaves the row (catalog reason). */
 export function whenReason(when: string | null): string {
   if (when === 'has_batches') return 'Needs a batch column';
@@ -255,24 +264,30 @@ class Steps {
    * Analysis, then any other; pipeline steps the workflow doesn't list go under Processing). Without one: by
    * category (Pipeline, Processing, Analysis, ...), pipeline steps numbered like the chips.
    */
-  get catalog(): { id: string; label: string; rows: { item: StepItem; num: string; why: string }[] }[] {
+  get catalog(): { id: string; label: string; rows: CatalogRow[] }[] {
     const slots = this.slotted;
     const nums = new Map(this.row.map((it, i) => [it.key, String(i + 1)]));
-    const out: { id: string; label: string; rows: { item: StepItem; num: string; why: string }[] }[] = [];
+    const out: { id: string; label: string; rows: CatalogRow[] }[] = [];
     if (slots.length) {
       out.push({
         id: 'workflow',
-        label: workflows.active?.name ?? 'Workflow',
-        rows: slots.map((item) => ({ item, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
+        label: workflows.label || 'Workflow',
+        rows: slots.map((item) => ({ key: item.key, item, add: false, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
       });
     }
     const order = ['pipeline', 'processing', 'analysis'];
-    const groups = new Map<string, StepItem[]>();
-    for (const it of this.items.filter((i) => i.index === null).sort((a, b) => a.step.order - b.step.order)) {
+    const groups = new Map<string, CatalogRow[]>();
+    const join = (it: StepItem, row: CatalogRow) => {
       let c = (it.step.category || 'other').toLowerCase();
       if (slots.length && c === 'pipeline') c = 'processing';
       if (!groups.has(c)) groups.set(c, []);
-      groups.get(c)!.push(it);
+      groups.get(c)!.push(row);
+    };
+    // the other steps, and "New <step>" (another slot) for each available step the workflow lists, in sclab's order
+    const firsts = this.items.filter((i) => i.index === null || (i.key === i.step.name && i.step.available));
+    for (const it of firsts.sort((a, b) => a.step.order - b.step.order)) {
+      if (it.index === null) join(it, { key: it.key, item: it, add: false, num: nums.get(it.key) ?? '', why: '' });
+      else join(it, { key: `new:${it.step.name}`, item: it, add: true, num: '', why: '' });
     }
     const ids = [...groups.keys()].sort((a, b) => {
       const ia = order.indexOf(a);
@@ -283,7 +298,7 @@ class Steps {
       out.push({
         id,
         label: id.charAt(0).toUpperCase() + id.slice(1),
-        rows: groups.get(id)!.map((item) => ({ item, num: nums.get(item.key) ?? '', why: '' })),
+        rows: groups.get(id)!,
       });
     }
     return out;
@@ -479,8 +494,53 @@ class Steps {
    * first slot. Returns the new workflow, the file's warnings, and how many changed values of its slots stay.
    */
   async setWorkflow(params: { key?: string; toml?: string }): Promise<{ workflow: WorkflowInfo | null; warnings: string[]; kept: number }> {
+    const res = await this.changeWorkflow(() => runtime.backend.call('workflow.set', params));
+    return { workflow: res.workflow, warnings: res.warnings, kept: res.kept };
+  }
+
+  /** "New <step>": add a slot of the step to the active workflow (stored with the dataset) and select it. */
+  async addSlot(step: string): Promise<{ workflow: WorkflowInfo | null; label: string }> {
+    const res = await this.changeWorkflow(() => runtime.backend.call('workflow.add_slot', { step }));
+    const it = this.items.find((i) => i.slot === res.slot.id);
+    if (it) this.pick(it.key);
+    return { workflow: res.workflow, label: it?.label ?? res.slot.label };
+  }
+
+  /** Remove a slot that has not run from the active workflow. */
+  async removeSlot(key: string): Promise<{ workflow: WorkflowInfo | null; label: string } | null> {
+    const it = this.item(key);
+    if (!it?.slot) return null;
+    const label = it.label;
+    const res = await this.changeWorkflow(() => runtime.backend.call('workflow.remove_slot', { slot: it.slot! }));
+    return { workflow: res.workflow, label };
+  }
+
+  /** The slot has a history entry (it ran, failed or was cancelled): it stays in the workflow. */
+  hasRun(key: string): boolean {
+    return (dataset.summary?.history ?? []).some((h) => this.keyOf(h) === key);
+  }
+
+  /** "Remove from workflow" is offered while the slot has not run and nothing runs. */
+  canRemove(key: string): boolean {
+    return !!this.item(key)?.slot && !this.hasRun(key) && !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready';
+  }
+
+  /** The values the user changed, by workflow slot id (Save current as workflow). */
+  changedBySlot(): Record<string, Record<string, unknown>> {
+    const out: Record<string, Record<string, unknown>> = {};
+    for (const it of this.slotted) {
+      const names = this.touched.get(it.key);
+      const vals = this.values[it.key];
+      if (!names?.size || !vals) continue;
+      out[it.slot!] = Object.fromEntries([...names].filter((n) => n in vals).map((n) => [n, $state.snapshot(vals[n])]));
+    }
+    return out;
+  }
+
+  /** Apply a workflow change from the backend: new step list, statuses, selection, panels. */
+  private async changeWorkflow<R extends { workflow: WorkflowInfo | null; steps: StepSchema[] }>(call: () => Promise<R>): Promise<R & { warnings: string[]; kept: number }> {
     const before = this.item(this.sel);
-    const res = await runtime.backend.call('workflow.set', params);
+    const res = await call();
     this.setList(res.steps);
     // the runs made here keep their times; slots new to this workflow get their status from the history
     this.runs = { ...this.historyRuns(), ...this.runs };
@@ -489,7 +549,7 @@ class Steps {
     if (this.sel && !this.inRow(this.sel)) this.offId = this.sel;
     const kept = this.slotted.reduce((n, i) => n + (this.touched.get(i.key)?.size ?? 0), 0);
     await this.refreshAll();
-    return { workflow: res.workflow, warnings: res.warnings, kept };
+    return { ...res, warnings: (res as { warnings?: string[] }).warnings ?? [], kept };
   }
 
   private refreshAll() {

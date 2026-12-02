@@ -279,7 +279,15 @@ export interface Methods {
   'workflow.list': { params: Record<string, never>; result: { active: WorkflowInfo | null; builtin: WorkflowInfo[]; custom: WorkflowInfo[] } };
   /** Switch workflow: a built-in by `key`, or a workflow file's `toml` text (import). Values the user changed stay,
    *  untouched ones take the new defaults. ValueError (nothing changes) for a file that isn't a valid workflow. */
-  'workflow.set': { params: { key?: string | null; toml?: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; warnings: string[] } };
+  'workflow.set': { params: { key?: string | null; toml?: string; keep?: boolean }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; warnings: string[] } };
+  /** "New <step>": another slot of the step in the active workflow (stored with the dataset; a built-in stays as it is),
+   *  after the step's last slot, labeled "<Step> · 2". */
+  'workflow.add_slot': { params: { step: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; slot: { id: string; label: string } } };
+  /** Remove a slot from the active workflow; ValueError if it has a history entry. */
+  'workflow.remove_slot': { params: { slot: string }; result: { workflow: WorkflowInfo | null; steps: StepSchema[]; slot: { id: string; label: string } } };
+  /** Save as workflow: the active workflow named `name`, with `values` ({slot id: {param: value}}, the values the user
+   *  changed) as defaults; params whose options come from the data are left out. ValueError if it doesn't validate. */
+  'workflow.export': { params: { name: string; values: Record<string, Record<string, unknown>> }; result: { toml: string } };
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };

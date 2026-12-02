@@ -177,6 +177,9 @@ const MOCK_LAB: MockWorkflow = {
     { step: 'Cluster', id: 'cluster_int', label: 'Cluster · integrated', when: 'has_batches', defaults: { resolution: 0.8 } }],
 };
 
+/** Params whose options come from the data (columns, layers, groups): Save as workflow leaves their values out. */
+const MOCK_DATA_PARAMS = new Set(['layer', 'groupby', 'reference_batch']);
+
 /** Slot ids as sclab gives them: the slot's id, else the step's name, then "<step>_2", ... */
 function slotIds(w: MockWorkflow): string[] {
   const taken = new Set(w.steps.filter((s) => s.id).map((s) => s.id!));
@@ -296,12 +299,14 @@ export class MockBackend implements Backend {
     return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));
   }
 
-  private setWorkflow(p: { key?: string | null; toml?: string }) {
+  /** `keep`: a TOML joins the custom workflows (not an edited built-in, nor when re-applied after a restore). */
+  private setWorkflow(p: { key?: string | null; toml?: string; keep?: boolean }) {
     let w: MockWorkflow | undefined;
     if (p.toml != null) {
       w = parseToml(p.toml);
       const parsed = w;
-      this.custom = [...this.custom.filter((c) => c.name !== parsed.name), parsed];
+      if (p.keep !== false && !MOCK_BUILTIN.some((b) => b.name === parsed.name))
+        this.custom = [...this.custom.filter((c) => c.name !== parsed.name), parsed];
     } else {
       w = MOCK_BUILTIN.find((b) => b.key === p.key);
       if (!w) throw new BackendError({ type: 'KeyError', message: `No built-in workflow '${p.key}'` });
@@ -457,6 +462,56 @@ export class MockBackend implements Backend {
         await sleep(300);
         const warnings = this.setWorkflow(p);
         result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), warnings };
+        break;
+      }
+      case 'workflow.add_slot': {
+        // a copy (stored with the dataset, as sclab's set_workflow): after the step's last slot, labeled "<Step> · n"
+        await sleep(200);
+        const st = MOCK_STEPS.find((x) => x.name === p.step);
+        if (!st) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
+        const steps = [...this.wf.steps];
+        const last = steps.map((s) => s.step).lastIndexOf(st.name);
+        const at = last >= 0 ? last + 1 : steps.reduce((i, s, k) => ((MOCK_STEPS.find((x) => x.name === s.step)?.order ?? 999) <= st.order ? k + 1 : i), 0);
+        const labels = new Set(steps.map((s) => s.label).filter(Boolean));
+        let n = steps.filter((s) => s.step === st.name).length + 1;
+        while (labels.has(`${st.label} · ${n}`)) n++;
+        const ids = new Set(slotIds(this.wf));
+        let id = `${st.name}_${n}`;
+        for (let k = n; ids.has(id); ) id = `${st.name}_${++k}`;
+        const slot: MockSlot = last >= 0 ? { step: st.name, id, label: `${st.label} · ${n}` } : { step: st.name };
+        steps.splice(at, 0, slot);
+        this.wf = { ...this.wf, key: null, steps };
+        const sid = slotIds(this.wf)[at];
+        result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), slot: { id: sid, label: slot.label ?? st.label } };
+        break;
+      }
+      case 'workflow.remove_slot': {
+        await sleep(200);
+        const ids = slotIds(this.wf);
+        const i = ids.indexOf(p.slot);
+        if (i < 0) throw new BackendError({ type: 'KeyError', message: `No slot '${p.slot}'` });
+        const s = this.wf.steps[i];
+        const label = s.label ?? MOCK_STEPS.find((x) => x.name === s.step)?.label ?? s.step;
+        const first = this.slotsOf(s.step)[0]?.id;
+        if (MOCK_SUMMARY.history.some((h) => h.step === s.step && ((h as { slot?: string }).slot ?? first) === p.slot))
+          throw new BackendError({ type: 'ValueError', message: `${label} ran · can't remove it` });
+        this.wf = { ...this.wf, key: null, steps: this.wf.steps.filter((_, k) => k !== i) };
+        result = { workflow: this.wfInfo(this.wf), steps: this.stepsList(), slot: { id: p.slot, label } };
+        break;
+      }
+      case 'workflow.export': {
+        // the user's changed values become the slots' defaults; values that come from the data are left out
+        await sleep(150);
+        const ids = slotIds(this.wf);
+        const steps = this.wf.steps.map((s, i) => {
+          const st = MOCK_STEPS.find((x) => x.name === s.step);
+          const vals = Object.entries(p.values?.[ids[i]] ?? {}).filter(([k, v]) => {
+            const q = st?.params.find((x) => x.name === k);
+            return q && v != null && !MOCK_DATA_PARAMS.has(k) && !(typeof q.default === 'object' && q.default !== null);
+          });
+          return vals.length ? { ...s, defaults: { ...(s.defaults ?? {}), ...Object.fromEntries(vals) } } : s;
+        });
+        result = { toml: toToml({ ...this.wf, key: null, name: p.name, steps }) };
         break;
       }
       case 'packages.install': {
