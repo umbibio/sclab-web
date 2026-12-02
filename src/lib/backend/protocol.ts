@@ -50,6 +50,11 @@ export interface DatasetSummary {
   obsp: string[];
   uns_keys: string[];
   history: HistoryEntry[];
+  /** opened lazily (a Zarr through `dataset.view`): obs, var, obsm and uns read, X and the layers not (view only until
+   *  `dataset.load`); absent or false for a dataset read whole */
+  lazy?: boolean;
+  /** lazy only: bytes `dataset.load` reads (its progress total) */
+  load_bytes?: number;
 }
 
 export interface EnvInfo {
@@ -460,10 +465,13 @@ export interface ViewSpec {
 
 // ---------- methods ----------
 
-/** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. */
+/** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
+ *  .zarr store), its files by path inside it ("X/zarr.json"); the host mounts it read-only, nothing is copied. A .zarr
+ *  `url` is read in place, piece by piece, not downloaded. */
 export type DatasetSource =
   | { kind: 'url'; url: string; name?: string }
-  | { kind: 'file'; file: File };
+  | { kind: 'file'; file: File }
+  | { kind: 'dir'; name: string; files: { path: string; file: File }[] };
 
 /** A file the backend holds in its file system, ready to inspect or open. */
 export interface StagedFile {
@@ -482,7 +490,7 @@ export interface MatrixInfo {
 }
 
 export interface DatasetInfo {
-  format: 'h5ad' | '10x-h5' | 'other';
+  format: 'h5ad' | '10x-h5' | 'zarr' | 'other';
   /** e.g. "AnnData .h5ad, gzip" */
   format_label: string;
   bytes: number;
@@ -494,6 +502,10 @@ export interface DatasetInfo {
   obsm: string[];
   /** true when sclab's read_adata accepts max_barcodes for this file */
   can_cap_barcodes: boolean;
+  /** zarr: bytes `dataset.load` would read (X, layers, obsp, varm, varp) */
+  load_bytes?: number;
+  /** zarr: the store has X/csc, so a gene's values read without loading (sclab.io.write_web_zarr) */
+  gene_columns?: boolean;
 }
 
 export interface Methods {
@@ -509,6 +521,13 @@ export interface Methods {
     result: DatasetSummary;
   };
   'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
+  /** Open a .zarr lazily (a staged folder, or a URL read in place): view only, summary `lazy: true`. Plots, obs/var
+   *  tables, colors by obs column or gene (X's column from the store's X/csc), views and results read; steps refuse
+   *  ("Dataset not loaded · view only") until `dataset.load`. `workflow`: as dataset.open. */
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null }; result: DatasetSummary };
+  /** Read the lazily opened dataset whole: progress events "Loading dataset" (done/total bytes, total = `load_bytes`).
+   *  Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute session (`lazy: false`). */
+  'dataset.load': { params: { workflow?: string | null }; result: DatasetSummary };
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };

@@ -614,6 +614,15 @@ export class MockBackend implements Backend {
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
   private xlsxFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('xlsxfail');
+  /** `?backend=mock&loadfail=1`: dataset.load (a Zarr opened in view only) fails halfway */
+  private loadFail = typeof location !== 'undefined' && new URLSearchParams(location.search).has('loadfail');
+  /** a Zarr opened in view only (dataset.view), not loaded yet; and what dataset.load reads (the last inspect's) */
+  private lazy = false;
+  private lazyBytes = 1.8 * 1e9;
+
+  private summary(): DatasetSummary {
+    return { ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}) };
+  }
   /** `?backend=mock&batches=1`: the data has a batch column (workflow slots with when = "has_batches" join the row) */
   private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
   /** `?backend=mock&afterqc=near`: size check after QC (HANDOFF mock switch "After QC: fits | near limit"). fits
@@ -907,6 +916,17 @@ export class MockBackend implements Backend {
         break;
       case 'dataset.stage': {
         const src = p.source;
+        if (src.kind === 'dir') {
+          // a local .zarr folder: mounted, not copied
+          result = { path: `/zarr/${src.name}`, name: src.name, bytes: (src.files as { file: File }[]).reduce((s, f) => s + f.file.size, 0) };
+          break;
+        }
+        if (src.kind === 'url' && /\.zarr\/?$/i.test(src.url)) {
+          // read in place
+          const name = src.name ?? src.url.replace(/\/+$/, '').split('/').pop();
+          result = { path: src.url, name, bytes: 0 };
+          break;
+        }
         await this.work(400, src.kind === 'url' ? 'Downloading' : 'Reading file', opts);
         const name = src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
         result = { path: `/data/${name}`, name, bytes: src.kind === 'file' ? src.file.size : 94_859_278 };
@@ -914,9 +934,18 @@ export class MockBackend implements Backend {
       }
       case 'dataset.inspect': {
         // name hints pick a size class: "raw"/".h5" -> raw 10x with many barcodes, "big" -> over the limit
-        const name: string = p.path.split('/').pop();
+        const name: string = p.path.replace(/\/+$/, '').split('/').pop();
         const nnz = (m: number) => Math.round(m * 1e6);
-        if (/\.h5$/.test(name))
+        if (/\.zarr$/i.test(name)) {
+          // a Zarr opens in view only: "big" -> too large to load (1.2 M cells), else it fits (Load reads 1.8 GB)
+          const big = /big/.test(name);
+          const n_obs = big ? 1_200_000 : 120_000;
+          const x = big ? nnz(1440) : Math.round((1.8 * GB) / 8); // fits: Load reads 1.8 GB
+          this.lazyBytes = x * 8 + 4 * (n_obs + 1);
+          result = { format: 'zarr', format_label: 'Zarr store (v3)', bytes: big ? 14.8e9 : 1.1e9, n_obs, n_vars: 36_601,
+            matrices: [{ name: 'X', nnz: x, dtype: 'float32', sparse: true }], obsm: ['X_pca', 'X_umap'], can_cap_barcodes: false,
+            load_bytes: this.lazyBytes, gene_columns: true };
+        } else if (/\.h5$/.test(name))
           result = { format: '10x-h5', format_label: '10x Genomics .h5', bytes: 34_045_991, n_obs: 1_146_696, n_vars: 9857,
             matrices: [{ name: 'X', nnz: nnz(18.1), dtype: 'int32', sparse: true }], obsm: [], can_cap_barcodes: true };
         else if (/near|warm/.test(name)) {
@@ -943,6 +972,7 @@ export class MockBackend implements Backend {
         this.hvgSubset = false;
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         this.name = name;
+        this.lazy = false;
         // the workflow chosen in the app (the host always sends it); none sent: Standard
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
@@ -950,8 +980,48 @@ export class MockBackend implements Backend {
         result = { ...MOCK_SUMMARY, name };
         break;
       }
+      case 'dataset.view': {
+        await this.work(600, 'Reading metadata', opts);
+        const name = p.staged ? p.staged.name : (p.source.name ?? p.source.file?.name ?? 'dataset.zarr');
+        this.used = 0.6 * GB; // obs, var, obsm, uns only
+        this.live = 0.5 * GB;
+        this.subsampled = false;
+        this.hvgSubset = false;
+        MOCK_SUMMARY.n_obs = MOCK_N_OBS;
+        this.name = name;
+        this.lazy = true;
+        this.panelMemory.clear();
+        this.useWorkflow(p.workflow);
+        this.views = MOCK_VIEWS;
+        result = this.summary();
+        break;
+      }
+      case 'dataset.load': {
+        // about 6 s, progress in bytes; `&loadfail=1` fails halfway, `&hang=1` never lands a Cancel
+        if (!this.lazy) {
+          result = this.summary();
+          break;
+        }
+        this.cancelled = false;
+        const total = this.lazyBytes;
+        const n = 30;
+        const ms = this.hang ? 20000 : 6000;
+        for (let i = 0; i <= n; i++) {
+          if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
+          if (this.loadFail && i === n / 2)
+            throw new BackendError({ type: 'OSError', message: 'connection reset while reading X/12.0', traceback: 'Traceback (mock)\nOSError: connection reset while reading X/12.0' });
+          opts?.onEvent?.({ type: 'progress', label: 'Loading dataset', done: Math.round((total * i) / n), total });
+          if (i < n) await sleep(ms / n);
+        }
+        this.lazy = false;
+        this.used = 2.2 * GB;
+        this.live = 2.0 * GB;
+        if (p.workflow) this.useWorkflow(p.workflow);
+        result = this.summary();
+        break;
+      }
       case 'dataset.summary':
-        result = { ...MOCK_SUMMARY, name: this.name };
+        result = this.summary();
         break;
       case 'steps.list':
         result = this.stepsList();
@@ -1052,6 +1122,7 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
+        if (this.lazy) throw new BackendError({ type: 'RuntimeError', message: 'Dataset not loaded · view only' });
         await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
         // sclab records the step's description ("QC") in the history

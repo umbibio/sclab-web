@@ -1,0 +1,238 @@
+// Node smoke test of the Zarr view-only path on the self-hosted bundle (public/pyodide/), on synthetic data only:
+// writes a small store with sclab.io.write_web_zarr, then calls the RPC methods the worker calls, the way it calls them
+// (dataset.inspect, dataset.view, plot.* through take_buffers, views.save, dataset.load with the progress hook, Cancel
+// through the interrupt buffer). With URL=1 the store is also served over HTTP from this process and opened by URL
+// (sclab's FetchStore: needs JSPI in this node).
+//
+//   node scripts/smoke-zarr.mjs            # local store (MEMFS)
+//   URL=1 node scripts/smoke-zarr.mjs      # plus the same over http://127.0.0.1
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const t0 = performance.now();
+const lap = (what) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${what}`);
+const assert = (ok, what) => {
+  if (!ok) throw new Error(`FAILED: ${what}`);
+  console.log(`ok · ${what}`);
+};
+
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+const pydir = join(root, 'src/py/sclab_web');
+for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(pydir, f), 'utf8'));
+const interrupt = new Uint8Array(new SharedArrayBuffer(1));
+py.setInterruptBuffer(interrupt);
+await py.runPythonAsync('import sclab, sclab_web');
+lap('import sclab');
+
+// as worker.ts boot: the progress hook, set through the module (destroyed only after the call)
+const events = [];
+let onProgress = null;
+{
+  const mod = py.pyimport('sclab_web.rpc');
+  try {
+    mod.set_progress((label, done, total) => {
+      events.push({ label, done: Number(done), total: Number(total) });
+      onProgress?.(Number(done), Number(total));
+    });
+  } finally {
+    mod.destroy();
+  }
+}
+
+const call = async (method, params = {}) => {
+  interrupt[0] = 0; // as worker.ts call()
+  const dispatch = py.pyimport('sclab_web').dispatch;
+  let out;
+  try {
+    out = await dispatch(method, JSON.stringify(params));
+  } finally {
+    dispatch.destroy?.();
+  }
+  const res = JSON.parse(out);
+  if (!res.ok) {
+    const e = new Error(`${method}: ${res.error.type}: ${res.error.message}`);
+    e.type = res.error.type;
+    e.tb = res.error.traceback;
+    throw e;
+  }
+  return res.result;
+};
+// as worker.ts withBuffers: take the arrays through the module proxy, destroy after
+const buffers = () => {
+  const mod = py.pyimport('sclab_web.rpc');
+  let list;
+  try {
+    list = mod.take_buffers();
+  } finally {
+    mod.destroy();
+  }
+  const out = {};
+  for (const pair of list) {
+    const name = pair.get(0);
+    const arr = pair.get(1);
+    const buf = arr.getBuffer();
+    out[name] = buf.data.slice();
+    buf.release();
+    arr.destroy();
+    pair.destroy();
+  }
+  list.destroy();
+  return out;
+};
+
+// ---- synthetic data: 4,000 cells x 600 genes, a counts layer, UMAP, leiden; written as a web Zarr
+await py.runPythonAsync(`
+import numpy as np, scipy.sparse as sp, pandas as pd, anndata as ad
+from sclab.io import write_web_zarr
+rng = np.random.default_rng(0)
+n, g = 4000, 600
+counts = sp.random(n, g, density=0.08, format="csr", dtype=np.float32, random_state=0)
+counts.data = np.ceil(counts.data * 20)
+obs = pd.DataFrame({"leiden": pd.Categorical(rng.integers(0, 6, n).astype(str)), "total_counts": np.asarray(counts.sum(1)).ravel()},
+                   index=[f"cell{i}" for i in range(n)])
+var = pd.DataFrame({"gene_ids": [f"ENSG{i:05d}" for i in range(g)]}, index=[f"G{i}" for i in range(g)])
+src = ad.AnnData(X=counts.copy(), obs=obs, var=var, obsm={"X_umap": rng.random((n, 2)).astype(np.float32)}, layers={"counts": counts})
+write_web_zarr(src, "/data/synth.zarr")
+`);
+lap('wrote /data/synth.zarr');
+
+const path = '/data/synth.zarr';
+const info = await call('dataset.inspect', { path });
+console.log('inspect', JSON.stringify(info));
+assert(info.format === 'zarr' && info.n_obs === 4000 && info.n_vars === 600, 'inspect: zarr, shape');
+assert(info.load_bytes > 0 && info.gene_columns === true, 'inspect: load_bytes, X/csc');
+
+const s = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
+lap(`dataset.view: ${s.n_obs} x ${s.n_vars}, lazy ${s.lazy}, load ${s.load_bytes} B, layers ${s.layers}`);
+assert(s.lazy === true && s.load_bytes === info.load_bytes, 'view: lazy summary');
+assert(s.obsm.some((o) => o.key === 'X_umap') && s.obs.some((o) => o.name === 'leiden'), 'view: obs and obsm read');
+
+const steps = await call('steps.list');
+assert(steps.length > 0, `view: steps.list (${steps.length} steps)`);
+const qcPanel = await call('step.panel_state', { step: 'qc' });
+console.log('qc panel (view only): reason', qcPanel.reason, '| unavailable', qcPanel.unavailable);
+
+await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+const xy = buffers();
+assert(xy.x.length === 4000, 'view: plot.coords X_umap');
+
+const gene = 'ENSG00007'; // gene_ids promoted to var_names, as read_adata
+const col = await call('plot.color', { gene });
+const v = buffers().values;
+const want = JSON.parse(await py.runPythonAsync(`import json; json.dumps(src.X[:, 7].toarray().ravel().tolist())`));
+assert(col.layer === 'X' && v.length === 4000 && want.every((w, i) => Math.abs(w - v[i]) < 1e-6), `view: plot.color gene ${gene} from X/csc`);
+await call('plot.color', { column: 'leiden' });
+assert(buffers().codes.length === 4000, 'view: plot.color leiden');
+
+let refused = null;
+await call('step.run', { step: 'qc', params: {} }).catch((e) => (refused = e.message));
+assert(/not loaded/.test(refused ?? ''), `view: step.run refused (${refused})`);
+
+await call('views.save', { views: [{ v: 3, id: 'v1', name: 'UMAP', source: 'controls', controls: { data_key: 'X_umap' } }] });
+
+// ---- Cancel: the interrupt lands between pieces; the view-only session stays
+onProgress = (done, total) => {
+  if (done > 0) interrupt[0] = 2; // lands in the next piece, or in the reads after the last
+};
+let cancelled = null;
+await call('dataset.load', { workflow: 'standard' }).catch((e) => {
+  cancelled = e.type;
+  if (e.type !== 'Cancelled') console.log(e.message, e.tb);
+});
+onProgress = null;
+assert(cancelled === 'Cancelled', `load cancelled (${cancelled})`);
+const after = await call('dataset.summary');
+assert(after.lazy === true, 'after Cancel: still view only');
+
+// ---- load
+events.length = 0;
+const tl = performance.now();
+const loaded = await call('dataset.load', { workflow: 'standard' });
+const secs = (performance.now() - tl) / 1000;
+lap(`dataset.load: ${loaded.n_obs} x ${loaded.n_vars} in ${secs.toFixed(2)} s · ${(info.load_bytes / 2 ** 20 / secs).toFixed(0)} MB/s · ${events.length} progress events`);
+const last = events[events.length - 1];
+assert(loaded.lazy === false && last && last.done === last.total && last.total === info.load_bytes, 'load: progress to load_bytes');
+assert(loaded.layers.includes('counts') && loaded.x_sparse, 'load: layers and sparse X');
+const same = await py.runPythonAsync(`
+import sclab_web.rpc as r
+a = r.S.adata
+bool(abs(a.X - src.X).sum() == 0 and abs(a.layers["counts"] - src.layers["counts"]).sum() == 0
+     and list(a.var_names[:3]) == ["ENSG00000", "ENSG00001", "ENSG00002"] and a.obs["leiden"].equals(src.obs["leiden"]))
+`);
+assert(same === true, 'load: X, counts, var_names, obs as written');
+const kept = await call('views.load');
+assert(kept.views.length === 1 && kept.views[0].id === 'v1', 'load: views pinned while view only kept');
+const qc = await call('step.run', { step: 'qc', params: {} });
+lap(`qc after load: ${qc.summary.n_obs} x ${qc.summary.n_vars}`);
+await call('plot.color', { gene });
+assert(buffers().values.length === qc.summary.n_obs, 'after load: plot.color gene from memory');
+
+// ---- restore after Stop: a loaded Zarr reopens whole (dataset.open: sclab's read_adata), a stopped load lazily again
+const reopened = await call('dataset.open', { path, name: 'synth.zarr', workflow: 'standard' });
+assert(reopened.lazy === false && reopened.n_obs === 4000 && reopened.layers.includes('counts'), 'reopen whole: dataset.open on the store');
+const again = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
+assert(again.lazy === true, 'reopen in view only: dataset.view again');
+
+// ---- over HTTP (sclab's FetchStore through JSPI)
+if (process.env.URL === '1') {
+  const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-zarr-'));
+  const copy = (from, to) => {
+    for (const name of py.FS.readdir(from)) {
+      if (name === '.' || name === '..') continue;
+      const f = `${from}/${name}`;
+      if (py.FS.isDir(py.FS.stat(f).mode)) {
+        mkdirSync(join(to, name), { recursive: true });
+        copy(f, join(to, name));
+      } else writeFileSync(join(to, name), py.FS.readFile(f));
+    }
+  };
+  mkdirSync(join(out, 'synth.zarr'));
+  copy(path, join(out, 'synth.zarr'));
+  const server = createServer((req, res) => {
+    const file = join(out, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+    let st;
+    try {
+      st = statSync(file);
+    } catch {
+      res.writeHead(404).end();
+      return;
+    }
+    const body = readFileSync(file);
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range ?? '');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (range) {
+      const a = range[1] === '' ? st.size - Number(range[2]) : Number(range[1]);
+      const b = range[1] === '' || range[2] === '' ? st.size - 1 : Number(range[2]);
+      res.writeHead(206, { 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Content-Length': b - a + 1 }).end(body.subarray(a, b + 1));
+    } else res.writeHead(200, { 'Content-Length': st.size }).end(body);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${server.address().port}/synth.zarr`;
+  try {
+    const ui = await call('dataset.inspect', { path: url });
+    assert(ui.n_obs === 4000 && ui.load_bytes === info.load_bytes && ui.bytes === 0, 'URL: inspect');
+    const us = await call('dataset.view', { path: url, name: 'synth.zarr', workflow: 'standard' });
+    assert(us.lazy === true, 'URL: view');
+    await call('plot.color', { gene });
+    assert(buffers().values.length === 4000, 'URL: plot.color gene over HTTP');
+    const ul = await call('dataset.load', {});
+    assert(ul.lazy === false && ul.n_obs === 4000, 'URL: load');
+  } catch (e) {
+    console.log(e.message, e.tb ?? '');
+    throw e;
+  } finally {
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+console.log('SMOKE ZARR OK');

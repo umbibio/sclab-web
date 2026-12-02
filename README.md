@@ -19,7 +19,11 @@ and freezes the result to `public/pyodide/sclab-lock.json`. The first run needs 
 
 - `?backend=mock`: UI without Python (fake boot, mock dataset and step panels). Add `&batches=1` for a dataset with a
   batch column (workflow slots with `when = "has_batches"` join the row), `&hang=1` for a Cancel that never lands.
+  A `.zarr` folder or URL opens in view only: a name with `big` is too large to load, any other fits (Load reads
+  1.8 GB in about 6 s); `&loadfail=1` makes that load fail halfway.
 - `npm run smoke [file.h5ad]`: checks the Python RPC layer on the bundle under node.
+- `npm run smoke:zarr`: the Zarr view-only path (open lazily, color by gene, Cancel, load) on a synthetic store;
+  `URL=1` also reads it over HTTP (needs JSPI in node).
 - `node scripts/measure-qc.mjs <raw.h5>`: load → QC time and peak wasm memory.
 
 ## Layout
