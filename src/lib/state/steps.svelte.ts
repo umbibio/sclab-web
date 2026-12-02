@@ -21,6 +21,21 @@ export interface RunRecord {
   install?: boolean;
 }
 
+/** A run that did not change the data (Cancel, or an error). Shown in History & tables; never replayed or exported. */
+export interface RunAttempt {
+  /** history length before the run: the attempt sits before the entry at this index */
+  at: number;
+  /** sclab's step key ("QC") */
+  step: string;
+  params: Record<string, unknown>;
+  status: 'cancelled' | 'failed';
+  /** wall-clock seconds */
+  secs: number;
+  error: string | null;
+  /** ISO 8601, end of the run */
+  time: string;
+}
+
 export type JobPhase = 'idle' | 'installing' | 'saving' | 'running' | 'cancelling' | 'native' | 'restoring';
 export type RestoreStage = 'boot' | 'snapshot' | 'reopen' | 'replay';
 
@@ -123,6 +138,11 @@ class Steps {
   private snapBytes = 0;
   /** Wall-clock seconds of the runs made here, by history index (history entries carry no duration). */
   private durations = new Map<number, number>();
+  /** What the runs made here left behind, by history index: seconds and the shape after (for History & tables). */
+  private runInfo = $state<Record<number, { secs: number; shape: [number, number] }>>({});
+  /** Cancelled and failed runs of this session. sclab records them in the history too; the app keeps its own list
+   *  because a restore (replay or restore point) drops them from the dataset's history. */
+  attempts = $state<RunAttempt[]>([]);
 
   get pipeline(): StepSchema[] {
     return this.list.filter((s) => s.pipeline).sort((a, b) => a.order - b.order);
@@ -153,6 +173,22 @@ class Steps {
   /** True when a step changed the data since the dataset was opened (leaving loses it). */
   get ranSinceOpen(): boolean {
     return this.changed;
+  }
+
+  /** History index the latest restore point sits right before (entries from there on are replayed on restore), or null
+   *  without one (no browser storage, or no long step ran yet). */
+  get restorePointAt(): number | null {
+    return this.snapId ? this.snapAt : null;
+  }
+
+  /** Seconds a run made here took, by history index. */
+  duration(i: number): number | undefined {
+    return this.runInfo[i]?.secs;
+  }
+
+  /** Shape after a run made here, by history index. */
+  shapeAfter(i: number): [number, number] | undefined {
+    return this.runInfo[i]?.shape;
   }
 
   get busy(): boolean {
@@ -413,6 +449,7 @@ class Steps {
       const secs = (Date.now() - started) / 1000;
       dataset.summary = res.summary;
       this.durations.set(res.summary.history.length - 1, secs);
+      this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
       this.runs[name] = { st: 'ok', time: secs };
       this.changed = true;
       this.endJob();
@@ -431,6 +468,15 @@ class Steps {
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
       const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
       const errText = `${info.type}: ${firstLine(info.message)}`;
+      this.attempts.push({
+        at: before.length,
+        step: schema?.description || name,
+        params: this.params(name) ?? {},
+        status: cancelled ? 'cancelled' : 'failed',
+        secs: (Date.now() - started) / 1000,
+        error: cancelled ? null : errText,
+        time: new Date().toISOString(),
+      });
       if (!ctx.started || !this.restoresAfter(name)) {
         this.runs[name] = record;
         this.endJob();
@@ -645,6 +691,8 @@ class Steps {
     this.snapAt = 0;
     this.snapBytes = 0;
     this.durations.clear();
+    this.runInfo = {};
+    this.attempts = [];
     this.changed = false;
     this.stale = false;
     this.job = idleJob();

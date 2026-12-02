@@ -59,6 +59,9 @@ class Dataset {
   summary = $state.raw<DatasetSummary | null>(null);
   /** History entries the file itself carried when opened: a reopen has them already, replay starts after. */
   openHistLen = 0;
+  /** Seconds the first read took and the shape it gave (the "load" row of History & tables). */
+  openSecs = $state<number | null>(null);
+  openShape = $state<[number, number] | null>(null);
   opening = $state<Opening | null>(null);
   pending = $state<Pending | null>(null);
   error = $state<ErrorInfo | null>(null);
@@ -125,6 +128,8 @@ class Dataset {
       this.maxBarcodes = maxBarcodes;
       this.summary = summary;
       this.openHistLen = summary.history.length;
+      this.openSecs = p.readSecs;
+      this.openShape = [summary.n_obs, summary.n_vars];
       return summary;
     } catch (e) {
       this.failPending(e);
@@ -156,6 +161,8 @@ class Dataset {
     this.summary = null;
     this.source = null;
     this.maxBarcodes = null;
+    this.openSecs = null;
+    this.openShape = null;
     this.pending = null;
   }
 }

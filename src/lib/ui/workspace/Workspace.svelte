@@ -4,6 +4,7 @@
 <script lang="ts">
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import DataPage from '../history/DataPage.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
   import PlotPlaceholder from './PlotPlaceholder.svelte';
@@ -29,9 +30,12 @@
           </div>
           <Inspector />
         </div>
+      {:else if ui.section === 'data'}
+        <DataPage />
+        <Toasts page />
       {:else}
         <div class="page">
-          <h2 class="screen-title">{ui.section === 'data' ? 'History & tables' : 'Settings'}</h2>
+          <h2 class="screen-title">Settings</h2>
           <p class="muted">Not built yet</p>
         </div>
         <Toasts page />

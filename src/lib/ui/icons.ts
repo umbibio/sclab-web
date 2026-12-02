@@ -2,6 +2,7 @@
 // sclab-web-mockups/layouts/project/_icons-lucide.txt plus the ones the boards draw.
 // Only the inner markup is kept; Icon.svelte wraps it in the v2 `svg.sc-i` frame (1.5 px non-scaling stroke).
 import {
+  Archive,
   ChartColumn,
   ChartScatter,
   Check,
@@ -41,6 +42,7 @@ import {
 } from 'lucide-static';
 
 const RAW = {
+  archive: Archive,
   'chart-column': ChartColumn,
   'chart-scatter': ChartScatter,
   check: Check,

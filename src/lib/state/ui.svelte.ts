@@ -4,6 +4,8 @@
 
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'settings';
+/** Tabs of History & tables (Secondary.dc.html). */
+export type SecTab = 'history' | 'code' | 'obs' | 'genes' | 'results' | 'citations' | 'log';
 export type ITab = 'step' | 'plot' | 'select' | 'views';
 
 export const INSP_MIN = 340;
@@ -12,6 +14,16 @@ export const INSP_DEFAULT = 360;
 export const INSP_KEY_STEP = 16;
 /** Below this window width the inspector starts collapsed to the strip. */
 export const LAPTOP_BELOW = 1366;
+
+export const SEC_TABS: [SecTab, string][] = [
+  ['history', 'History'],
+  ['code', 'Code'],
+  ['obs', 'Observations'],
+  ['genes', 'Genes'],
+  ['results', 'Results'],
+  ['citations', 'Citations'],
+  ['log', 'Log'],
+];
 
 export const ITABS: [ITab, string][] = [
   ['step', 'Step'],
@@ -27,6 +39,22 @@ class UI {
   /** Where "Startup details" came from, so its "Choose data" button goes back there. */
   bootReturn = $state<Screen>('picker');
   section = $state<Section>('analyze');
+  /** History & tables: the tab in view. */
+  secTab = $state<SecTab>('history');
+
+  /** Rail click: a section always opens on its first tab (LayoutB). */
+  goto(section: Section) {
+    this.section = section;
+    this.secTab = 'history';
+  }
+
+  /** History & tables on the Log tab: the hook for the bell's "Open log" and error toasts (not built yet). */
+  openLog() {
+    this.closeCatalog();
+    this.closePeek();
+    this.section = 'data';
+    this.secTab = 'log';
+  }
 
   viewOnly = $state(false);
   private viewPrevTab: ITab | '' = '';

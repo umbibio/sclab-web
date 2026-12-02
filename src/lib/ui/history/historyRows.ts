@@ -1,0 +1,135 @@
+// History rows for History & tables: the dataset's history (sclab records failed and cancelled runs too)
+// merged with this session's own cancelled/failed attempts (a restore drops them from the dataset's history).
+import type { HistoryEntry } from '../../backend';
+import { fmtInt } from '../../state/clock.svelte';
+import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
+
+export type RowStatus = 'success' | 'failed' | 'cancelled';
+
+export interface HistRow {
+  id: string;
+  /** 0 is the load row */
+  n: number;
+  step: string;
+  params: string;
+  status: RowStatus;
+  time: string;
+  shape: string;
+  /** the latest restore point sits right before this row's step */
+  rp: boolean;
+  /** end of the run, local time (tooltip of the Time cell) */
+  at: string;
+  error: string | null;
+}
+
+export interface RowSource {
+  entries: HistoryEntry[];
+  attempts: RunAttempt[];
+  /** the "load" row: where the data came from, and what the first read took */
+  load: { params: string; secs: number | null; shape: [number, number] | null } | null;
+  label: (step: string) => string;
+  duration: (i: number) => number | undefined;
+  shapeAfter: (i: number) => [number, number] | undefined;
+  /** history index the latest restore point sits right before */
+  restorePointAt: number | null;
+}
+
+type Shape = [number, number] | null | undefined;
+
+const key = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '_');
+const fmtShape = (s: Shape) => (s ? `${fmtInt(s[0])} × ${fmtInt(s[1])}` : '—');
+const fmtAt = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString() : '');
+
+function fmtValue(v: unknown): string {
+  if (v === null || v === undefined) return 'None';
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
+  if (Array.isArray(v)) {
+    if (v.length === 2 && v.every((x) => typeof x === 'number')) return `${v[0]}–${v[1]}`;
+    return `[${v.map(fmtValue).join(', ')}]`;
+  }
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
+}
+
+/** "min_counts=50, min_genes=5", or "defaults" without parameters. */
+export function fmtParams(p: Record<string, unknown> | null | undefined): string {
+  const e = Object.entries(p ?? {});
+  return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
+}
+
+const statusOf = (e: HistoryEntry): RowStatus => {
+  const s = e.status as string | undefined;
+  return s === 'failed' || s === 'cancelled' ? s : 'success';
+};
+
+export function historyRows(src: RowSource): HistRow[] {
+  const { entries, attempts } = src;
+  // An attempt the dataset's history carries too shows as that entry (the first unmatched one of the same step
+  // and status at or after the attempt's position); the attempt then only supplies the duration.
+  const matched = new Map<number, RunAttempt>();
+  const used = new Set<RunAttempt>();
+  for (const a of attempts) {
+    for (let j = Math.max(0, a.at); j < entries.length; j++) {
+      if (matched.has(j) || statusOf(entries[j]) !== a.status || key(entries[j].step) !== key(a.step)) continue;
+      matched.set(j, a);
+      used.add(a);
+      break;
+    }
+  }
+  const pending = attempts.filter((a) => !used.has(a)).sort((a, b) => a.at - b.at);
+
+  const rows: HistRow[] = [];
+  let shape: Shape = src.load?.shape ?? null;
+  if (src.load) {
+    rows.push({
+      id: 'load',
+      n: 0,
+      step: 'load',
+      params: src.load.params,
+      status: 'success',
+      time: src.load.secs != null ? fmtSec(src.load.secs) : '—',
+      shape: fmtShape(src.load.shape),
+      rp: false,
+      at: '',
+      error: null,
+    });
+  }
+  const push = (r: Omit<HistRow, 'n' | 'shape'>, own: Shape) => {
+    // a cancelled or failed run changed nothing: the shape stays as it was
+    if (r.status === 'success') shape = own ?? null;
+    rows.push({ ...r, n: src.load ? rows.length : rows.length + 1, shape: fmtShape(r.status === 'success' ? own : (own ?? shape)) });
+  };
+  const emitAttempts = (upTo: number) => {
+    while (pending.length && pending[0].at <= upTo) {
+      const a = pending.shift()!;
+      push(
+        { id: `a${rows.length}`, step: src.label(a.step), params: fmtParams(a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
+        null,
+      );
+    }
+  };
+  entries.forEach((e, i) => {
+    emitAttempts(i);
+    const st = statusOf(e);
+    const a = matched.get(i);
+    const secs = a?.secs ?? src.duration(i);
+    push(
+      {
+        id: `e${i}`,
+        step: src.label(e.step),
+        params: fmtParams(e.params),
+        status: st,
+        time: secs != null ? fmtSec(secs) : '—',
+        rp: st === 'success' && src.restorePointAt === i,
+        at: fmtAt(e.time ?? a?.time),
+        error: e.error ?? a?.error ?? null,
+      },
+      e.shape_after ?? (st === 'success' ? src.shapeAfter(i) : undefined),
+    );
+  });
+  emitAttempts(Infinity);
+  return rows;
+}
+
+/** The entries that count: cancelled and failed runs stay out of exports (sclab's generated code skips them). */
+export const successful = (entries: HistoryEntry[]) => entries.filter((e) => statusOf(e) === 'success');

@@ -19,7 +19,7 @@
       title={label}
       aria-current={ui.section === id ? 'page' : undefined}
       class:on={ui.section === id}
-      onclick={() => (ui.section = id)}
+      onclick={() => ui.goto(id)}
     >
       <Icon name={icon} size={20} />
       <span>{label}</span>

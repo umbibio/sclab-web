@@ -1,0 +1,149 @@
+<!-- History tab (Secondary.dc.html): one row per run. Cancelled and failed runs are muted rows with a status tag and no
+     restore-point icon. The latest restore point's row carries the archive icon. -->
+<script lang="ts">
+  import { dataset, sourceName } from '../../state/dataset.svelte';
+  import { steps } from '../../state/steps.svelte';
+  import Icon from '../Icon.svelte';
+  import StatusIcon from '../common/StatusIcon.svelte';
+  import { historyRows } from './historyRows';
+
+  const loadParams = $derived.by(() => {
+    const src = dataset.source;
+    if (!src) return dataset.summary?.name ?? '';
+    return src.kind === 'file' ? sourceName(src) : src.url.replace(/^[a-z]+:\/\//i, '');
+  });
+
+  const rows = $derived(
+    historyRows({
+      entries: dataset.summary?.history ?? [],
+      attempts: steps.attempts,
+      load: dataset.summary ? { params: loadParams, secs: dataset.openSecs, shape: dataset.openShape } : null,
+      label: (s) => steps.historyLabel(s),
+      duration: (i) => steps.duration(i),
+      shapeAfter: (i) => steps.shapeAfter(i),
+      restorePointAt: steps.restorePointAt,
+    }),
+  );
+</script>
+
+<table aria-label="Step history">
+  <colgroup>
+    <col style="width: 40px" />
+    <col style="width: 150px" />
+    <col />
+    <col style="width: 116px" />
+    <col style="width: 80px" />
+    <col style="width: 140px" />
+  </colgroup>
+  <thead>
+    <tr>
+      <th class="r">#</th>
+      <th>Step</th>
+      <th>Parameters</th>
+      <th>Status</th>
+      <th class="r">Time</th>
+      <th class="r">Shape after</th>
+    </tr>
+  </thead>
+  <tbody>
+    {#each rows as r (r.id)}
+      <tr data-sc="row" class:muted={r.status !== 'success'}>
+        <td class="r n">{r.n}</td>
+        <td class="step">
+          {r.step}
+          {#if r.rp}
+            <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
+          {/if}
+        </td>
+        <td class="params">{r.params}</td>
+        <td class="stat">
+          <span class="badge {r.status}" title={r.error ?? undefined}>
+            <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status}
+          </span>
+        </td>
+        <td class="r" title={r.at || undefined}>{r.time}</td>
+        <td class="r">{r.shape}</td>
+      </tr>
+    {/each}
+  </tbody>
+</table>
+
+<style>
+  table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    font-size: var(--sc-fs-md);
+    font-variant-numeric: tabular-nums;
+  }
+  th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    min-height: var(--sc-h-row);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    background: var(--sc-surface-2);
+    border-bottom: 1px solid var(--sc-line);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    text-align: left;
+    color: var(--sc-muted);
+  }
+  td {
+    padding: 6px var(--sc-s-3);
+    border-top: 1px solid var(--sc-line-soft);
+    vertical-align: middle;
+  }
+  tbody tr:first-child td {
+    border-top: 0;
+  }
+  .r {
+    text-align: right;
+  }
+  .n {
+    color: var(--sc-muted);
+  }
+  tr.muted {
+    color: var(--sc-muted);
+  }
+  .step {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .rp {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-left: var(--sc-s-1);
+    color: var(--sc-muted);
+  }
+  .params {
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    overflow-wrap: anywhere;
+  }
+  .stat {
+    padding-top: var(--sc-s-1);
+    padding-bottom: var(--sc-s-1);
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    height: 24px;
+    padding: 0 var(--sc-s-2);
+    border-radius: var(--sc-r-sm);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+  }
+  .badge.success {
+    background: var(--sc-ok-soft);
+    color: var(--sc-ok-ink);
+  }
+  .badge.cancelled {
+    background: var(--sc-surface-sunk);
+    color: var(--sc-ink-2);
+  }
+  .badge.failed {
+    background: var(--sc-danger-soft);
+    color: var(--sc-danger-ink);
+  }
+</style>
