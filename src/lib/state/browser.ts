@@ -3,10 +3,12 @@ import { BOOT_SECONDS, aboutTime } from '../timings';
 
 export type BrowserId = 'chrome' | 'safari' | 'firefox';
 
-export const BROWSERS: Record<BrowserId, { name: string; range: string; note: string }> = {
+/** `range`: expected boot time, null when not measured with the current bundle (live progress only;
+ *  mockups 2026-12-02: the old Safari/Firefox ranges were for the pre-slim bundle). */
+export const BROWSERS: Record<BrowserId, { name: string; range: string | null; note: string }> = {
   chrome: { name: 'Chrome', range: aboutTime(BOOT_SECONDS), note: 'Fastest. Best for large data.' },
-  safari: { name: 'Safari', range: '30–45 s', note: 'Cannot keep sessions.' },
-  firefox: { name: 'Firefox', range: '3–5 min', note: 'Several times slower. Caches fully on repeat visits.' },
+  safari: { name: 'Safari', range: null, note: 'Cannot keep sessions.' },
+  firefox: { name: 'Firefox', range: null, note: '' },
 };
 
 export function detectBrowser(ua = navigator.userAgent): BrowserId {

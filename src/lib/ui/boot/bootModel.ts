@@ -81,7 +81,7 @@ export function stripModel(): StripModel {
     shape: 'running',
     title: 'Starting Python',
     measure: fmtDuration(phaseSeconds('start')),
-    detail: `Importing sclab · expected ${B.range} in ${B.name}`,
+    detail: B.range ? `Importing sclab · expected ${B.range} in ${B.name}` : 'Importing sclab',
     bar: 'ind',
   };
 }
@@ -118,7 +118,7 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
     return '';
   }
   if (p === 'start') {
-    if (st === 'running') return `Running import sclab · no percentage · expected ${B.range} in ${B.name}`;
+    if (st === 'running') return `Running import sclab · no percentage${B.range ? ` · expected ${B.range} in ${B.name}` : ''}`;
     if (st === 'failed') return 'import sclab failed';
     if (st === 'ok') return 'Python and sclab loaded';
     return 'Runs import sclab · elapsed time, no percentage';

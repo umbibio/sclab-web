@@ -12,8 +12,6 @@
   import { CAUSES, bootTotal, headline, phaseRows } from './bootModel';
   import Notices from './Notices.svelte';
 
-  const NOTICE_KEY = 'sclab.notice.firefox.dismissed';
-
   const head = $derived(headline());
   const rows = $derived(phaseRows());
   const ready = $derived(runtime.status === 'ready');
@@ -30,24 +28,8 @@
   });
   const failText = $derived(runtime.error ? `${runtime.error.type}: ${runtime.error.message}` : '');
 
-  let noticeGone = $state(readDismissed());
   let copied = $state(false);
 
-  function readDismissed(): boolean {
-    try {
-      return localStorage.getItem(NOTICE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  }
-  function dismiss() {
-    noticeGone = true;
-    try {
-      localStorage.setItem(NOTICE_KEY, '1');
-    } catch {
-      /* not remembered */
-    }
-  }
 
   async function copyDetails() {
     const e = runtime.error;
@@ -74,7 +56,8 @@
     failed: 'var(--sc-danger-ink)',
     ok: 'var(--sc-ok-ink)',
   };
-  const browserIds: BrowserId[] = ['chrome', 'safari', 'firefox'];
+  // only browsers with a measured boot time (others show live progress)
+  const browserIds: BrowserId[] = (['chrome', 'safari', 'firefox'] as BrowserId[]).filter((k) => BROWSERS[k].range);
 </script>
 
 <div class="page">
@@ -82,13 +65,6 @@
     <a href="#notices">Third-party notices</a>
   </AppHeader>
 
-  {#if browser === 'firefox' && !noticeGone}
-    <div class="banner" role="status">
-      <Icon name="triangle-alert" size={16} style="color:var(--sc-warn)" />
-      <span class="grow">Firefox · 3–5 min to start Python on first visit · several times slower than Chrome</span>
-      <button type="button" class="btn btn-sm" data-sc="btn-quiet" title="Remembered in this browser" onclick={dismiss}>Dismiss</button>
-    </div>
-  {/if}
 
   <main>
     <section class="board" aria-label="Boot progress">
@@ -225,16 +201,6 @@
     display: flex;
     flex-direction: column;
     background: var(--sc-canvas);
-  }
-  .banner {
-    display: flex;
-    align-items: center;
-    gap: var(--sc-s-2);
-    padding: var(--sc-s-2) var(--sc-s-4);
-    background: var(--sc-warn-soft);
-    color: var(--sc-warn-ink);
-    border-bottom: 1px solid var(--sc-warn-line);
-    font-weight: var(--sc-fw-medium);
   }
   .grow {
     flex: 1 1 280px;
