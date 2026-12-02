@@ -1313,6 +1313,103 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
             "na_code": na_code, "n_na": int((codes < 0).sum()), "seconds": round(time.perf_counter() - t0, 3)}
 
 
+# ---------------------------------------------------------------- pinned views
+# sclab's pinned views (sclab.dataset.plotter._views, spec version 3) are stored in
+# ``adata.uns["sclab"]["views"]`` as a JSON string, so they travel with the h5ad file and views
+# pinned in the notebook show in the app and back. That module imports ipywidgets and plotly
+# (not in Pyodide), so the format is read and written here; the app builds the specs.
+# The app adds ``"web": {"history_success": n}``: the number of successful history entries when
+# pinned. Its "data changed since pin" badge checks the later ones against what the view reads;
+# here it also gives sclab's ``history_hash``, so the notebook sees the same pin point.
+
+_VIEWS_UNS = "sclab"
+_OLD_MARKER_PX = 8.0  # sclab views < v3: the marker diameter in px
+
+
+def _changed_steps(entries: list) -> list:
+    """The entries that changed the data, as sclab's ProcessorCore.data_hash: no plot-only
+    steps (Gene Expression) and no "load"."""
+    steps = getattr(getattr(S.session, "processor", None), "steps", None) or {}
+    return [e for e in entries if e.get("step") != "load" and not getattr(steps.get(e.get("step")), "plot_only", False)]
+
+
+def _succeeded_history() -> list:
+    from sclab.dataset.processor import _history
+
+    return _history.succeeded(_history.loads_uns(_adata()))
+
+
+def _upgrade_view(v: dict) -> dict:
+    """A version < 3 spec as version 3 (sclab _views._upgrade): marker size in px -> multiplier."""
+    if isinstance(v.get("v"), int) and v["v"] >= 3:
+        return v
+    controls = dict(v["controls"])
+    try:
+        px = float(controls.get("marker_size", _OLD_MARKER_PX))
+    except (TypeError, ValueError):
+        px = _OLD_MARKER_PX
+    controls["marker_size"] = px / _OLD_MARKER_PX
+    controls.setdefault("plot_height_auto", controls.get("plot_height") == 600)
+    return {**v, "v": 3, "controls": controls, "settings": {**v.get("settings", {}), "marker_px": px}}
+
+
+@method("views.load")
+def views_load():
+    """The pinned views stored in the dataset (malformed entries dropped), as spec v3. A view
+    pinned in the notebook has no ``web.history_success``: it is the longest history prefix whose
+    hash is the view's ``history_hash``; None when none matches (pinned on other data)."""
+    from sclab.dataset.processor import _history
+
+    raw = (_adata().uns.get(_VIEWS_UNS) or {}).get("views")
+    try:
+        views = json.loads(raw) if raw else []
+    except (TypeError, ValueError):
+        views = []
+    if not isinstance(views, list):
+        views = []
+    views = [
+        {**_upgrade_view(v), "source": v.get("source", "controls")}
+        for v in views
+        if isinstance(v, dict) and isinstance(v.get("controls"), dict) and v.get("source", "controls") in ("controls", "gene")
+    ]
+    succ = None
+    for v in views:
+        web = v.get("web") if isinstance(v.get("web"), dict) else {}
+        if isinstance(web.get("history_success"), int):
+            continue
+        if succ is None:
+            succ = _succeeded_history()
+        at = None
+        for k in range(len(succ), -1, -1):
+            if _history.history_hash(_changed_steps(succ[:k])) == v.get("history_hash"):
+                at = k
+                break
+        v["web"] = {**web, "history_success": at}
+    return {"views": views}
+
+
+@method("views.save")
+def views_save(views: list):
+    """Store the pinned views in the dataset (snapshots never are). Fills sclab's ``history_hash``
+    from each view's ``web.history_success``."""
+    from sclab.dataset.processor import _history
+
+    succ = _succeeded_history()
+    saved = []
+    for v in views:
+        if not isinstance(v, dict) or v.get("source") not in ("controls", "gene"):
+            continue
+        k = (v.get("web") or {}).get("history_success")
+        if isinstance(k, int) and 0 <= k <= len(succ):
+            v = {**v, "history_hash": _history.history_hash(_changed_steps(succ[:k]))}
+        saved.append(v)
+    uns = _adata().uns
+    if not isinstance(uns.get(_VIEWS_UNS), dict):
+        uns[_VIEWS_UNS] = {}
+    uns[_VIEWS_UNS]["views"] = json.dumps(saved)
+    return {"saved": len(saved)}
+
+
 # ---------------------------------------------------------------- debug
 
 

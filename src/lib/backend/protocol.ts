@@ -344,6 +344,40 @@ export type PlotColor =
       column: string;
     };
 
+/** A pinned view as sclab stores it in `uns["sclab"]["views"]` (sclab.dataset.plotter._views, spec version 3), so views
+ *  round-trip with the notebook. Keys the app doesn't use are kept as they are. */
+export interface ViewSpec {
+  v: number;
+  id: string;
+  name: string;
+  /** ISO 8601 */
+  created?: string;
+  /** "controls": the plot controls; "gene": colored by `gene` (sclab's Gene Expression plots) */
+  source: 'controls' | 'gene';
+  /** sclab's PlotterControls values (data_key, n_dimensions, selected_axes_1…, color, marker_size, …) */
+  controls: Record<string, unknown>;
+  /** the zoom: plotly axis ranges (log10 units on log axes), or a 3D camera; null: the whole data */
+  ranges?: { x?: [number, number] | null; y?: [number, number] | null; camera?: unknown } | null;
+  dragmode?: string | null;
+  /** what drew it ("plotly"; "jscatter": no zoom synced back; "sclab-web") */
+  backend?: string;
+  /** sclab: the steps that changed the data when pinned (views.save fills it from web.history_success) */
+  history_hash?: string;
+  n_obs?: number;
+  settings?: { min_size?: number; marker_px?: number };
+  gene?: { gene: string; layer: string; colorscale: string | null };
+  /** the app's own fields */
+  web?: {
+    /** successful history entries when pinned; null: pinned on other data (no prefix of the history matches) */
+    history_success?: number | null;
+    /** figure size on screen, CSS px */
+    size?: [number, number];
+    /** color scale of numeric obs columns (null: viridis) */
+    colorscale?: string | null;
+  };
+  [key: string]: unknown;
+}
+
 // ---------- methods ----------
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. */
@@ -456,6 +490,10 @@ export interface Methods {
   /** Colors: an obs column, or a gene in a layer (null: the log-normalized unscaled data, else X). LookupError
    *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing". */
   'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
+  /** Pinned views stored in the dataset; a notebook view gets `web.history_success` from its history_hash. */
+  'views.load': { params: Record<string, never>; result: { views: ViewSpec[] } };
+  /** Store the pinned views in the dataset (uns["sclab"]["views"]); fills each view's history_hash. */
+  'views.save': { params: { views: ViewSpec[] }; result: { saved: number } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
   'debug.sleep': { params: { seconds: number }; result: { slept: number } };
   /** Restore points (OPFS). status: is it usable here, and how much room is left. */
