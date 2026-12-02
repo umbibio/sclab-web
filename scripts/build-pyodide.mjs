@@ -1,6 +1,6 @@
 // Build the self-hosted Pyodide + sclab bundle into public/pyodide/.
 //
-// 1. Build the sclab wheel from a sclab git ref (default: develop), from a clean `git archive`
+// 1. Build the sclab wheel from a sclab git ref (default: the pinned commit below), from a clean `git archive`
 //    so uncommitted changes in the sclab checkout don't leak in. Or pass a prebuilt wheel.
 // 2. Install it once with micropip under node, freeze the environment to a lock file, prune
 //    the lock to what got installed, and copy every wheel next to the runtime.
@@ -22,7 +22,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: resolve(root, '../sclab') },
-    ref: { type: 'string', default: 'develop' },
+    // pinned sclab commit: 0.5.0.dev23 (develop 480d556; the tag is local to scLab Dev's checkout)
+    ref: { type: 'string', default: '480d556' },
     wheel: { type: 'string' },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },
@@ -31,6 +32,22 @@ const { values: args } = parseArgs({
 // Packages the app loads at boot (dependencies come from the lock). scikit-misc: HVG flavor
 // seurat_v3_paper (the dashboard default), not a sclab dependency.
 const PACKAGES = ['sclab', 'h5py', 'zarr', 'scikit-misc'];
+// sclab is installed with deps=False plus its core dependencies only: the notebook dashboard's
+// (ipywidgets, plotly, itables, anywidget, IPython) aren't needed by the headless Session and
+// sclab imports them lazily (recipe from scLab Dev; keep in sync with sclab's pyproject).
+const SCLAB_CORE_DEPS = ['anndata>=0.11', 'igraph>=0.10.8', 'matplotlib>=3.8.0', 'numpy>=1.26.4', 'pandas>=2.1.1',
+  'requests>=2.31.0', 'scikit-learn>=1.6.0', 'scipy>=1.13', 'svgpathtools>=1.6.1', 'tqdm>=4.60.0', 'xlsxwriter>=3.0.5'];
+
+// Packages installed on demand (not at boot), keyed by sclab feature (sclab._compat.FEATURES).
+// `pyodide`: from the Pyodide distribution, with their deps; `nodeps`: pure-Python wheels from PyPI
+// installed with deps=False (their declared deps include packages with no wasm build), each with
+// the deps it really needs at run time. Recipe: sclab._compat.install_command under Pyodide.
+const OPTIONAL = {
+  scrublet: {
+    pyodide: ['scikit-image'],
+    nodeps: { scrublet: ['numpy', 'scipy', 'scikit-learn', 'scikit-image', 'matplotlib', 'pandas'] },
+  },
+};
 
 const pyoDir = join(root, 'node_modules/pyodide');
 const pyoVersion = JSON.parse(readFileSync(join(pyoDir, 'package.json'), 'utf8')).version;
@@ -65,10 +82,49 @@ const extra = PACKAGES.filter((p) => p !== 'sclab').map((p) => `"${p}"`).join(',
 await py.runPythonAsync(`
 import micropip
 await micropip.install("typing-extensions>=4.16", reinstall=True)  # anndata needs >=4.16
-await micropip.install(["emfs:/wheels/${basename(wheel)}", ${extra}])
+await micropip.install(${JSON.stringify(SCLAB_CORE_DEPS)})
+await micropip.install([${extra}])
+await micropip.install(${JSON.stringify(Object.values(OPTIONAL).flatMap((o) => o.pyodide))})
 `);
+// freeze before sclab: freeze() resolves sclab's declared dependencies, which include the
+// dashboard packages we leave out; sclab's own lock entry is added below with the core deps.
 const lock = JSON.parse(py.runPython('import micropip; micropip.freeze()'));
 const canon = (s) => s.toLowerCase().replace(/[-_.]+/g, '-');
+const depName = (req) => canon(req.split(/[<>=!~;\[ ]/)[0]);
+const { createHash } = await import('node:crypto');
+/** Local wheels (sclab, deps=False extras) by lock key, copied into the bundle below. */
+const localWheels = {};
+/** Install a wheel with deps=False and write its lock entry by hand (freeze() can't: its declared
+ *  deps aren't all installed). */
+async function addNoDeps(key, path, depends) {
+  py.FS.writeFile(`/wheels/${basename(path)}`, readFileSync(path));
+  await py.runPythonAsync(`import micropip; await micropip.install("emfs:/wheels/${basename(path)}", deps=False)`);
+  const meta = py.runPython(`import importlib.metadata as m; d = m.distribution(${JSON.stringify(key)}); [d.version, (d.read_text("top_level.txt") or "").split()]`).toJs();
+  lock.packages[key] = {
+    name: key,
+    version: meta[0],
+    file_name: `emfs:/wheels/${basename(path)}`,
+    install_dir: 'site',
+    sha256: createHash('sha256').update(readFileSync(path)).digest('hex'),
+    package_type: 'package',
+    imports: meta[1].length ? meta[1] : [key],
+    depends: depends.map(depName),
+  };
+  localWheels[key] = path;
+}
+await addNoDeps('sclab', wheel, SCLAB_CORE_DEPS);
+lock.packages.sclab.imports = ['sclab'];
+for (const opt of Object.values(OPTIONAL)) {
+  for (const [name, deps] of Object.entries(opt.nodeps ?? {})) {
+    const info = await (await fetch(`https://pypi.org/pypi/${name}/json`)).json();
+    const whl = info.urls.find((u) => u.packagetype === 'bdist_wheel' && u.filename.endsWith('-none-any.whl'));
+    if (!whl) throw new Error(`${name}: no pure-Python wheel on PyPI`);
+    const path = join(tmp, whl.filename);
+    if (!existsSync(path)) writeFileSync(path, Buffer.from(await (await fetch(whl.url)).arrayBuffer()));
+    console.log(`${name}: ${whl.filename} (deps=False)`);
+    await addNoDeps(name, path, deps);
+  }
+}
 const installed = new Set(
   py.runPython("import importlib.metadata as m; [d.metadata['Name'] for d in m.distributions()]").toJs().map(canon),
 );
@@ -88,7 +144,7 @@ for (const [key, pkg] of Object.entries(lock.packages)) {
   const src = pkg.file_name;
   const name = basename(src.replace(/^emfs:/, ''));
   const dest = join(out, name);
-  if (src.startsWith('emfs:')) copyFileSync(wheel, dest);
+  if (src.startsWith('emfs:')) copyFileSync(localWheels[key], dest);
   else if (/^https?:/.test(src)) writeFileSync(dest, Buffer.from(await (await fetch(src)).arrayBuffer()));
   else if (existsSync(join(cacheDir, name))) copyFileSync(join(cacheDir, name), dest);
   else writeFileSync(dest, Buffer.from(await (await fetch(CDN + name)).arrayBuffer()));
@@ -99,23 +155,36 @@ const lockOut = { ...lock, packages };
 writeFileSync(join(out, 'sclab-lock.json'), JSON.stringify(lockOut));
 
 // Bytes the browser downloads at boot: the runtime + every package reachable from PACKAGES.
-const needed = new Set();
-const visit = (n) => {
-  const key = canon(n);
-  const entry = Object.entries(packages).find(([k, p]) => canon(k) === key || canon(p.name) === key);
-  if (!entry || needed.has(entry[0])) return;
-  needed.add(entry[0]);
-  for (const d of entry[1].depends ?? []) visit(d);
+const closure = (names) => {
+  const seen = new Set();
+  const visit = (n) => {
+    const key = canon(n);
+    const entry = Object.entries(packages).find(([k, p]) => canon(k) === key || canon(p.name) === key);
+    if (!entry || seen.has(entry[0])) return;
+    seen.add(entry[0]);
+    for (const d of entry[1].depends ?? []) visit(d);
+  };
+  names.forEach(visit);
+  return seen;
 };
-PACKAGES.forEach(visit);
+const needed = closure(PACKAGES);
+const fileBytes = (k) => statSync(join(out, packages[k].file_name)).size;
+// On-demand features: the packages to load and the bytes beyond what boot already loaded.
+const optional = {};
+for (const [feature, opt] of Object.entries(OPTIONAL)) {
+  const names = [...(opt.pyodide ?? []), ...Object.keys(opt.nodeps ?? {})];
+  const extraKeys = [...closure(names)].filter((k) => !needed.has(k));
+  optional[feature] = { packages: names, bytes: extraKeys.reduce((s, k) => s + fileBytes(k), 0) };
+}
 const runtimeBytes = [...runtime, 'sclab-lock.json'].reduce((s, f) => s + statSync(join(out, f)).size, 0);
-const loadBytes = [...needed].reduce((s, k) => s + statSync(join(out, packages[k].file_name)).size, 0);
+const loadBytes = [...needed].reduce((s, k) => s + fileBytes(k), 0);
 const manifest = {
   pyodide: pyoVersion,
   sclab: sclabVersion,
   sclab_commit: sclabCommit,
   packages: PACKAGES,
   total_bytes: runtimeBytes + loadBytes,
+  optional,
   built: new Date().toISOString(),
 };
 writeFileSync(join(out, 'manifest.json'), JSON.stringify(manifest, null, 2));

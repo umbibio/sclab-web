@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- Dev-only (npm run dev → /bench/snapshot.html): restore-point round trip on the real Pyodide
+     backend: boot → open the chosen file → snapshot.status/save/list/restore/delete. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Snapshot bench</title>
+  </head>
+  <body>
+    <input type="file" id="file" />
+    <pre id="out">pick a file (boot starts now)</pre>
+    <script type="module">
+      import { createBackend } from '/src/lib/backend/index.ts';
+      const out = document.getElementById('out');
+      const log = (k, v) => (out.textContent += `\n${k}: ${JSON.stringify(v)}`);
+      const be = createBackend();
+      const t = () => performance.now();
+      let t0 = t();
+      const booted = be.boot(() => {}).then((env) => log('booted', { env, s: +((t() - t0) / 1000).toFixed(1) }));
+      document.getElementById('file').onchange = async (ev) => {
+        try {
+          await booted;
+          const file = ev.target.files[0];
+          t0 = t();
+          const s = await be.call('dataset.open', { source: { kind: 'file', file } });
+          log('open', { shape: [s.n_obs, s.n_vars], s: +((t() - t0) / 1000).toFixed(1) });
+          log('status', await be.call('snapshot.status', {}));
+          await be.call('snapshot.delete', {});
+          const saved = await be.call('snapshot.save', { id: 'before-1-PCA' });
+          log('save', saved);
+          log('list', await be.call('snapshot.list', {}));
+          t0 = t();
+          const r = await be.call('snapshot.restore', { id: 'before-1-PCA' });
+          log('restore', { shape: [r.n_obs, r.n_vars], layers: r.layers, obsm: r.obsm.map((o) => o.key), s: +((t() - t0) / 1000).toFixed(2) });
+          log('delete', await be.call('snapshot.delete', {}));
+          log('list after delete', await be.call('snapshot.list', {}));
+          document.title = 'Snapshot bench done';
+        } catch (e) {
+          log('ERROR', { type: e.type, message: e.message });
+          document.title = 'Snapshot bench failed';
+        }
+      };
+    </script>
+  </body>
+</html>

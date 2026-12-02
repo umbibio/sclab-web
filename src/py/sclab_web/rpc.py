@@ -20,14 +20,28 @@ from typing import Any, Callable
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
-class Session:
-    """Process-wide state: the open dataset."""
+class State:
+    """Process-wide state: the open dataset, wrapped in a headless sclab Session."""
 
-    adata = None
+    session = None  # sclab.session.Session
+    # features the host can install on demand: {"scrublet": {"packages": [...], "bytes": n}}
+    installable: dict = {}
     name: str | None = None
+    source: str | None = None
+    max_barcodes: int | None = None
+
+    @property
+    def adata(self):
+        return None if self.session is None else self.session.adata
 
 
-S = Session()
+S = State()
+
+
+def _new_session(adata):
+    from sclab.session import Session
+
+    S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes)
 
 
 def method(name: str):
@@ -124,11 +138,11 @@ def summary(adata=None, name=None) -> dict:
         kind, extra = _obs_kind(adata.obs[col])
         obs.append({"name": str(col), "kind": kind, "dtype": str(adata.obs[col].dtype), **extra})
     try:
-        from sclab.dataset.processor._history import loads_uns
+        from sclab import read_step_history
 
         hist = [
             {k: e.get(k) for k in ("step", "params", "status", "error", "time", "shape_before", "shape_after")}
-            for e in loads_uns(adata)
+            for e in read_step_history(adata)
         ]
     except Exception as e:  # a malformed history must not block opening the dataset
         print(f"Could not read the step history: {type(e).__name__}: {e}", file=sys.stderr)
@@ -152,16 +166,106 @@ def summary(adata=None, name=None) -> dict:
     }
 
 
-@method("dataset.open")
-def dataset_open(path: str, name: str | None = None):
-    """Read a file the host already put at ``path`` (the host handles URLs and uploads)."""
+def _cap_supported() -> bool:
+    """read_adata(max_barcodes=...) works on wasm32 from the release that added the headless
+    Session (dev22 had the parameter but failed on wasm32; the fix shipped with Session)."""
+    import importlib.util
+
+    return importlib.util.find_spec("sclab.session") is not None
+
+
+def _matrix_info(name: str, node) -> dict | None:
+    """nnz/dtype of an AnnData matrix element in an h5ad, from its headers only."""
+    import h5py
+
+    if isinstance(node, h5py.Dataset):
+        shape = node.shape
+        return {"name": name, "nnz": int(shape[0] * shape[1]) if len(shape) == 2 else 0, "dtype": str(node.dtype), "sparse": False}
+    if isinstance(node, h5py.Group) and "data" in node:
+        return {"name": name, "nnz": int(node["data"].shape[0]), "dtype": str(node["data"].dtype), "sparse": True}
+    return None
+
+
+@method("dataset.inspect")
+def dataset_inspect(path: str):
+    """Cheap facts for the size check: shape, non-zeros per matrix, format. Reads headers only."""
+    import os
+
+    import h5py
     from sclab.io import read_adata
 
+    size = os.path.getsize(path)
+    info = {"format": "other", "format_label": "", "bytes": size, "n_obs": None, "n_vars": None,
+            "matrices": [], "obsm": [], "can_cap_barcodes": False}
+    if not h5py.is_hdf5(path):
+        info["format_label"] = path.rsplit(".", 1)[-1]
+        return info
+    with h5py.File(path, "r") as f:
+        if "matrix" in f and "shape" in f["matrix"]:  # 10x Genomics HDF5
+            n_vars, n_obs = (int(x) for x in f["matrix/shape"][()])
+            data = f["matrix/data"]
+            info.update(format="10x-h5", format_label="10x Genomics .h5", n_obs=n_obs, n_vars=n_vars,
+                        matrices=[{"name": "X", "nnz": int(data.shape[0]), "dtype": str(data.dtype), "sparse": True}],
+                        can_cap_barcodes=_cap_supported())
+            return info
+        if "X" in f or "obs" in f:  # AnnData h5ad
+            comp = None
+            x = f.get("X")
+            if x is not None:
+                ds = x if isinstance(x, h5py.Dataset) else x.get("data")
+                comp = getattr(ds, "compression", None)
+                shape = x.attrs.get("shape") if isinstance(x, h5py.Group) else x.shape
+                if shape is not None:
+                    info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
+                m = _matrix_info("X", x)
+                if m:
+                    info["matrices"].append(m)
+            for k in f.get("layers", {}):
+                m = _matrix_info(k, f["layers"][k])
+                if m:
+                    info["matrices"].append(m)
+            info["obsm"] = list(f.get("obsm", {}).keys())
+            info["format"] = "h5ad"
+            info["format_label"] = "AnnData .h5ad" + (f", {comp}" if comp else "")
+            return info
+    info["format_label"] = "HDF5"
+    return info
+
+
+@method("dataset.open")
+def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = None):
+    """Read a file the host already staged at ``path`` (the host handles URLs and uploads)."""
+    from sclab.io import read_adata
+
+    cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
-    S.adata = None  # free the old dataset before reading the new one
-    S.adata = read_adata(path)
+    S.session = None  # free the old dataset before reading the new one
     S.name = name or path.rsplit("/", 1)[-1]
-    print(f"Read {S.name}: {S.adata.n_obs} x {S.adata.n_vars} in {time.perf_counter() - t0:.1f} s")
+    # the generated code reads the file by its original name, not the staging path
+    S.source, S.max_barcodes = S.name, cap
+    adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    _new_session(adata)
+    print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
+    return summary()
+
+
+@method("snapshot.write")
+def snapshot_write(path: str):
+    """Write the open dataset to ``path`` (uncompressed h5ad: fast to write and read back)."""
+    if S.adata is None:
+        raise RuntimeError("No dataset is open")
+    t0 = time.perf_counter()
+    S.adata.write_h5ad(path)
+    return {"seconds": round(time.perf_counter() - t0, 2)}
+
+
+@method("snapshot.read")
+def snapshot_read(path: str):
+    """Replace the open dataset with the snapshot at ``path`` (the name stays)."""
+    from anndata import read_h5ad
+
+    S.session = None
+    _new_session(read_h5ad(path))  # the history travels in uns["sclab"], so the session resumes it
     return summary()
 
 
@@ -171,66 +275,126 @@ def dataset_summary():
 
 
 # ---------------------------------------------------------------- steps
+# The protocol names steps by their schema ``name`` ("qc"); Session resolves names (e486b65+).
+# panel_state on a step that's unavailable here raises RuntimeError: check steps()["unavailable"].
 
-# Until sclab's headless core lands, steps can't be instantiated without the dashboard
-# (ipywidgets). steps.list uses the static schema; panel_state is a static stand-in.
+
+def _session():
+    if S.session is None:
+        raise RuntimeError("No dataset is open")
+    return S.session
 
 
-def _step_classes():
-    from sclab.examples import processor_steps as ps
+def _install_for(reason: str | None) -> dict | None:
+    """The on-demand feature that makes an unavailable step available, from its reason
+    ("Needs a doublet detection package, e.g. scrublet: ..."). TODO: structured field from sclab."""
+    if not reason:
+        return None
+    from sclab._compat import FEATURES
 
-    classes = [getattr(ps, n) for n in ps.__all__]
-    return [c for c in classes if getattr(c, "params", None) is not None]
+    for feature, info in S.installable.items():
+        mods = FEATURES[feature].modules if feature in FEATURES else (feature,)
+        if any(m in reason for m in mods) and not _feature_installed(feature):
+            return {"feature": feature, "label": feature, "bytes": int(info.get("bytes", 0))}
+    return None
+
+
+def _feature_installed(feature: str) -> bool:
+    import importlib.util
+
+    from sclab._compat import FEATURES
+
+    mods = FEATURES[feature].modules if feature in FEATURES else (feature,)
+    return all(importlib.util.find_spec(m) is not None for m in mods)
 
 
 @method("steps.list")
 def steps_list():
-    from sclab.dataset.processor.schema import step_schema
-
-    # Combine is a sub-step of Doublet Detection (its Combine + Drop action), not its own step.
-    # Until the schema marks it (hidden=True, coming from sclab), skip it by name.
-    out = [step_schema(c) for c in _step_classes()]
-    out = [s for s in out if not s.get("hidden") and s["name"] != "combine_doublets"]
-    out.sort(key=lambda s: s["order"])
+    out = []
+    for st in _session().steps():
+        if st.get("hidden"):
+            continue
+        st["install"] = None if st.get("available") else _install_for(st.get("unavailable"))
+        out.append(st)
+    out.sort(key=lambda st: st["order"])
     return out
+
+
+@method("packages.offer")
+def packages_offer(optional: dict):
+    """The host tells which features it can install (manifest.json ``optional``)."""
+    S.installable = dict(optional or {})
+    return {"features": sorted(S.installable)}
+
+
+class InstallFailed(RuntimeError):
+    pass
+
+
+@method("packages.installed")
+def packages_installed(feature: str, errors: list | None = None):
+    """After the host loaded the feature's packages: check the imports and rebuild the session
+    so steps that needed them become available (sclab checks availability when it builds them)."""
+    import importlib
+
+    importlib.invalidate_caches()
+    if not _feature_installed(feature):
+        raise InstallFailed("; ".join(errors or []) or f"Could not install {feature}")
+    if S.session is not None:
+        _new_session(S.adata)  # the history lives in adata.uns, so the new session resumes it
+    return {"feature": feature, "installed": True}
 
 
 @method("step.panel_state")
 def step_panel_state(step: str, params: dict | None = None):
-    """Static stand-in: values from defaults, static options only. Replaced once steps run
-    headless (then: ``step.panel_state(params)``)."""
-    from sclab.dataset.processor.schema import Choice, IntRange, Source, option_pairs
-
-    cls = next((c for c in _step_classes() if c.name == step), None)
-    if cls is None:
-        raise KeyError(f"Unknown step {step!r}")
-    values = dict(params or {})
-    state = {}
-    for p in cls.params:
-        default = None if callable(p.default) or isinstance(p.default, Source) else p.default
-        v = values.get(p.name, default)
-        s: dict[str, Any] = {"value": v, "visible": True, "enabled": True}
-        if isinstance(p, Choice):
-            opts = [] if callable(p.options) else option_pairs(p.options)
-            s["options"] = [list(o) for o in opts]
-        elif isinstance(p, IntRange):
-            s["min"] = None if callable(p.min) else p.min
-            s["max"] = None if callable(p.max) else p.max
-        state[p.name] = s
-    return {
-        "params": state,
-        "reason": "Running steps needs sclab's headless core (not available yet)",
-        "warning": None,
-        "error": None,
-        "tool": None,
-        "running": False,
-        "actions": {a.name: {"enabled": False, "tooltip": ""} for a in cls.actions},
-    }
+    return _session().panel_state(step, params)
 
 
 @method("step.run")
-def step_run(step: str, params: dict):
-    raise NotImplementedError("Running steps needs sclab's headless core (not available yet)")
+def step_run(step: str, params: dict | None = None):
+    """Run a step. Returns the new dataset summary and the history entry."""
+    t0 = time.perf_counter()
+    entry = _session().run(step, params)
+    _raise_if_failed(entry)
+    print(f"{step} done in {time.perf_counter() - t0:.1f} s")
+    return {"summary": summary(), "entry": entry}
+
+
+class StepFailed(RuntimeError):
+    """A step recorded a failed run (Session.run returns it instead of raising)."""
+
+
+def _raise_if_failed(entry):
+    if entry and entry.get("status") == "failed":
+        raise StepFailed(entry.get("error") or f"{entry.get('step')} failed")
+
+
+@method("step.action")
+def step_action(step: str, action: str, params: dict | None = None):
+    entry = _session().run_action(step, action, params)
+    _raise_if_failed(entry)
+    return {"summary": summary(), "entry": entry}
+
+
+@method("session.replay")
+def session_replay(entries: list):
+    """Replay recorded history entries on the open dataset (restore without a restore point:
+    the host reopens the source first). Stops at the first failing step (RuntimeError).
+    Uses the processor's apply_step_history, as the dashboard's Load history does."""
+    from sclab.dataset.processor import _history
+
+    proc = _session().processor
+    proc._loaded_step_history = [_history.normalize_entry(e) for e in entries]  # TODO: public Session API
+    t0 = time.perf_counter()
+    proc.apply_step_history()
+    print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
+    return summary()
+
+
+@method("session.code")
+def session_code():
+    """The Python script that reproduces the analysis (same as the dashboard's)."""
+    return {"code": _session().to_code()}
 
 
 # ---------------------------------------------------------------- debug

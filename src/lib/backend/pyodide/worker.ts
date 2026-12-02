@@ -2,11 +2,11 @@
 // Pyodide Web Worker. Boots the self-hosted runtime (public/pyodide/, built by
 // scripts/build-pyodide.mjs), installs the locked package set, imports sclab and serves
 // requests by calling sclab_web.rpc.dispatch. Messages: see WireToWorker / WireFromWorker.
-import type { BackendErrorInfo, BackendEvent, EnvInfo, WireFromWorker, WireToWorker } from '../protocol';
+import type { BackendErrorInfo, BackendEvent, EnvInfo, SnapshotInfo, SnapshotStatus, StagedFile, WireFromWorker, WireToWorker } from '../protocol';
 
 declare const self: DedicatedWorkerGlobalScope;
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+/* eslint-disable @typescript-eslint/no-explicit-any */
 type Pyodide = any;
 
 const PY_FILES = import.meta.glob('../../../py/sclab_web/*.py', { query: '?raw', import: 'default', eager: true }) as Record<
@@ -27,8 +27,8 @@ const memory = () => py && emit({ type: 'memory', used: py._module.HEAPU8.buffer
 
 // ---------------------------------------------------------------- download progress
 
-/** Count bytes of every fetch under `base` so the boot screen can show "38 of 71 MB". */
-function trackFetch(base: string, total: number) {
+/** Count bytes of every fetch under `base` (boot screen "38 of 54 MB", package installs). */
+function trackFetch(base: string, report: (done: number) => void) {
   const orig = self.fetch.bind(self);
   let done = 0;
   let last = 0;
@@ -36,7 +36,7 @@ function trackFetch(base: string, total: number) {
     const now = performance.now();
     if (force || now - last > 100) {
       last = now;
-      emit({ type: 'boot', phase: 'download', status: 'running', done, total }, null);
+      report(done);
     }
   };
   self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -73,19 +73,25 @@ interface Manifest {
   sclab: string;
   total_bytes: number;
   packages: string[];
+  /** Features installed on demand: packages to load and extra download bytes. */
+  optional?: Record<string, { packages: string[]; bytes: number }>;
 }
+
+let manifest: Manifest | null = null;
+let baseAbs = '';
 
 async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> {
   const abs = new URL(base, self.location.href).href;
-  const manifest: Manifest = await (await fetch(abs + 'manifest.json', { cache: 'no-cache' })).json();
+  baseAbs = abs;
+  manifest = (await (await fetch(abs + 'manifest.json', { cache: 'no-cache' })).json()) as Manifest;
 
   emit({ type: 'boot', phase: 'download', status: 'running', done: 0, total: manifest.total_bytes }, null);
-  const untrack = trackFetch(abs, manifest.total_bytes);
+  const untrack = trackFetch(abs, (done) => emit({ type: 'boot', phase: 'download', status: 'running', done, total: manifest!.total_bytes }, null));
   const { loadPyodide } = await import(/* @vite-ignore */ abs + 'pyodide.mjs');
   py = await loadPyodide({ indexURL: abs, lockFileURL: abs + 'sclab-lock.json', packageBaseUrl: abs });
   py.setStdout({ batched: (text: string) => emit({ type: 'log', stream: 'stdout', text }) });
   py.setStderr({ batched: (text: string) => emit({ type: 'log', stream: 'stderr', text }) });
-  await py.loadPackage(manifest.packages, { messageCallback: () => {}, errorCallback: (m: string) => emit({ type: 'log', stream: 'stderr', text: m }, null) });
+  await py.loadPackage(manifest!.packages, { messageCallback: () => {}, errorCallback: (m: string) => emit({ type: 'log', stream: 'stderr', text: m }, null) });
   const done = untrack();
   emit({ type: 'boot', phase: 'download', status: 'ok', done, total: done }, null);
 
@@ -99,6 +105,7 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
     py.setInterruptBuffer(interrupt);
   }
   await py.runPythonAsync('import sclab, sclab_web');
+  await call('packages.offer', { optional: manifest!.optional ?? {} });
   const res = JSON.parse(await call('env.info', {}));
   if (!res.ok) throw res.error;
   emit({ type: 'boot', phase: 'start', status: 'ok' }, null);
@@ -118,9 +125,10 @@ async function call(method: string, params: unknown): Promise<string> {
   }
 }
 
-/** JS-side part of dataset.open: put the bytes in the Pyodide FS, then let Python read them. */
-async function openDataset(id: number, params: { source: { kind: 'url'; url: string; name?: string } | { kind: 'file'; file: File } }) {
-  const src = params.source;
+type Source = { kind: 'url'; url: string; name?: string } | { kind: 'file'; file: File };
+
+/** dataset.stage (JS only): put the bytes in the Pyodide FS (MEMFS lives in the JS heap, not wasm). */
+async function stageDataset(id: number, src: Source): Promise<StagedFile> {
   let name: string;
   let bytes: Uint8Array;
   if (src.kind === 'file') {
@@ -150,18 +158,162 @@ async function openDataset(id: number, params: { source: { kind: 'url'; url: str
     }
   }
   py.FS.mkdirTree('/data');
-  // one dataset at a time: drop earlier files so MEMFS doesn't keep them in the JS heap
+  // one staged file at a time: drop earlier ones so MEMFS doesn't keep them in the JS heap
   for (const f of py.FS.readdir('/data')) if (f !== '.' && f !== '..') py.FS.unlink(`/data/${f}`);
   const path = `/data/${name.replace(/[/\\]/g, '_')}`;
   py.FS.writeFile(path, bytes);
-  emit({ type: 'progress', label: 'Reading dataset' }, id);
-  return call('dataset.open', { path, name });
+  return { path, name, bytes: bytes.byteLength };
+}
+
+const ok = (result: unknown) => JSON.stringify({ ok: true, result });
+
+// ---------------------------------------------------------------- restore points (OPFS)
+// The h5ad goes Python -> MEMFS (JS heap) -> OPFS file, so it's in the JS heap once, briefly.
+// Chrome: ~200-260 MB/s write, ~850 MB/s read (bench/opfs.html). WebKit: OPFS unusable here.
+
+const SNAP_DIR = 'sclab-restore-points';
+
+async function snapDir(): Promise<FileSystemDirectoryHandle> {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(SNAP_DIR, { create: true });
+}
+
+async function snapshotStatus(): Promise<SnapshotStatus> {
+  const sync = typeof (self as any).FileSystemSyncAccessHandle !== 'undefined';
+  if (!navigator.storage?.getDirectory || !sync)
+    return { available: false, quota_bytes: null, usage_bytes: null, reason: 'No OPFS sync access in this browser' };
+  try {
+    const dir = await snapDir();
+    const fh = await dir.getFileHandle('.probe', { create: true });
+    const h = await (fh as any).createSyncAccessHandle();
+    h.close();
+    await dir.removeEntry('.probe');
+    const e = await navigator.storage.estimate();
+    return { available: true, quota_bytes: e.quota ?? null, usage_bytes: e.usage ?? null, reason: null };
+  } catch (e) {
+    return { available: false, quota_bytes: null, usage_bytes: null, reason: String((e as Error)?.message ?? e) };
+  }
+}
+
+const snapName = (id: string) => `${id.replace(/[^\w.-]/g, '_')}.h5ad`;
+
+async function snapshotSave(id: string): Promise<SnapshotInfo> {
+  const t0 = performance.now();
+  const tmp = `/snap/${snapName(id)}`;
+  py.FS.mkdirTree('/snap');
+  const res = JSON.parse(await call('snapshot.write', { path: tmp }));
+  if (!res.ok) throw res.error;
+  try {
+    const data: Uint8Array = py.FS.readFile(tmp);
+    const est = await navigator.storage.estimate();
+    if (est.quota != null && est.usage != null && est.quota - est.usage < data.byteLength * 1.1)
+      throw { type: 'QuotaExceeded', message: `Restore point needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
+    const fh = await (await snapDir()).getFileHandle(snapName(id), { create: true });
+    const h = await (fh as any).createSyncAccessHandle();
+    try {
+      h.truncate(0);
+      const n = h.write(data, { at: 0 });
+      h.flush();
+      if (n !== data.byteLength) throw { type: 'QuotaExceeded', message: `Short write: ${n} of ${data.byteLength} bytes` };
+    } finally {
+      h.close();
+    }
+    // Stop only ever restores the latest restore point: drop the older ones once this one is safe
+    const dir = await snapDir();
+    for (const s of await snapshotList()) if (s.id !== id) await dir.removeEntry(snapName(s.id)).catch(() => {});
+    return { id, bytes: data.byteLength, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
+  } finally {
+    py.FS.unlink(tmp);
+  }
+}
+
+async function snapshotRestore(id: string): Promise<string> {
+  const fh = await (await snapDir()).getFileHandle(snapName(id));
+  const h = await (fh as any).createSyncAccessHandle();
+  let buf: Uint8Array;
+  try {
+    buf = new Uint8Array(h.getSize());
+    h.read(buf, { at: 0 });
+  } finally {
+    h.close();
+  }
+  py.FS.mkdirTree('/snap');
+  const tmp = `/snap/${snapName(id)}`;
+  py.FS.writeFile(tmp, buf);
+  try {
+    return await call('snapshot.read', { path: tmp });
+  } finally {
+    py.FS.unlink(tmp);
+  }
+}
+
+async function snapshotList(): Promise<SnapshotInfo[]> {
+  const out: SnapshotInfo[] = [];
+  for await (const [name, handle] of (await snapDir() as any).entries()) {
+    if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
+    out.push({ id: name.slice(0, -5), bytes: (await handle.getFile()).size });
+  }
+  return out;
+}
+
+async function snapshotDelete(id?: string): Promise<{ deleted: number }> {
+  const dir = await snapDir();
+  if (id) {
+    await dir.removeEntry(snapName(id)).catch(() => {});
+    return { deleted: 1 };
+  }
+  let n = 0;
+  for (const s of await snapshotList()) {
+    await dir.removeEntry(snapName(s.id));
+    n++;
+  }
+  return { deleted: n };
+}
+
+/** packages.install (JS + Python): load a feature's packages from the bundle, then let Python
+ *  check the imports and rebuild the session. Progress label "Installing <feature>". */
+async function installFeature(id: number, feature: string): Promise<string> {
+  const opt = manifest?.optional?.[feature];
+  if (!opt) return JSON.stringify({ ok: false, error: { type: 'InstallFailed', message: `${feature} is not in this build` } });
+  const label = `Installing ${feature}`;
+  emit({ type: 'progress', label, done: 0, total: opt.bytes }, id);
+  const errors: string[] = [];
+  const untrack = trackFetch(baseAbs, (done) => emit({ type: 'progress', label, done, total: opt.bytes }, id));
+  try {
+    await py.loadPackage(opt.packages, { messageCallback: () => {}, errorCallback: (m: string) => errors.push(m) });
+  } catch (e) {
+    errors.push(String(e));
+  } finally {
+    untrack();
+  }
+  return call('packages.installed', { feature, errors });
+}
+
+async function route(id: number, method: string, params: any): Promise<string> {
+  if (method === 'packages.install') return installFeature(id, params.feature);
+  if (method === 'snapshot.status') return ok(await snapshotStatus());
+  if (method === 'snapshot.save') return ok(await snapshotSave(params.id));
+  if (method === 'snapshot.restore') return snapshotRestore(params.id);
+  if (method === 'snapshot.list') return ok(await snapshotList());
+  if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id));
+  if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
+  if (method === 'dataset.open' && params.source) {
+    // one-shot: stage, then open
+    const staged = await stageDataset(id, params.source);
+    emit({ type: 'progress', label: 'Reading dataset' }, id);
+    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null });
+  }
+  if (method === 'dataset.open') {
+    emit({ type: 'progress', label: 'Reading dataset' }, id);
+    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null });
+  }
+  return call(method, params);
 }
 
 async function handle(id: number, method: string, params: unknown) {
   current = id;
   try {
-    const out = method === 'dataset.open' ? await openDataset(id, params as never) : await call(method, params);
+    const out = await route(id, method, params);
     const res = JSON.parse(out);
     post(res.ok ? { kind: 'response', id, ok: true, result: res.result } : { kind: 'response', id, ok: false, error: res.error });
   } catch (e) {

@@ -13,6 +13,14 @@ import {
   type WireFromWorker,
 } from '../protocol';
 
+/** Plain copy of request params: UI state may hold Svelte proxies, which postMessage can't
+ *  clone. Files and Blobs pass through (they're cloneable and must not be copied). */
+function plain(v: unknown): unknown {
+  if (v === null || typeof v !== 'object' || v instanceof Blob || ArrayBuffer.isView(v) || v instanceof ArrayBuffer) return v;
+  if (Array.isArray(v)) return v.map(plain);
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]));
+}
+
 interface Pending {
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
@@ -65,7 +73,7 @@ export class PyodideBackend implements Backend {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts });
-      this.worker!.postMessage({ kind: 'request', id, method, params });
+      this.worker!.postMessage({ kind: 'request', id, method, params: plain(params) });
     });
   }
 

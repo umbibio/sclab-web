@@ -49,6 +49,22 @@ export const MOCK_SUMMARY: DatasetSummary = {
   ],
 };
 
+const STEP = (o: Partial<StepSchema> & Pick<StepSchema, 'name' | 'label' | 'order'>): StepSchema => ({
+  description: o.label,
+  short_label: o.label,
+  category: o.order < 1000 ? (o.pipeline ? 'pipeline' : 'processing') : 'analysis',
+  hidden: false,
+  available: true,
+  unavailable: null,
+  pipeline: false,
+  background: false,
+  run_label: 'Run',
+  params: [],
+  actions: [],
+  install: null,
+  ...o,
+});
+
 const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
   visible: true,
@@ -59,25 +75,25 @@ const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params
 });
 
 export const MOCK_STEPS: StepSchema[] = [
-  { name: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Choice', name: 'layer', label: 'Layer', default: { source: 'CountsLayer' } }),
       P({ type: 'Int', name: 'min_counts', label: 'Min counts', default: 500, min: 0 }),
       P({ type: 'Int', name: 'min_genes', label: 'Min genes', default: 200, min: 0 }),
       P({ type: 'Int', name: 'min_cells', label: 'Min cells', default: 3, min: 0 }),
-    ] },
-  { name: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 })] },
-  { name: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Int', name: 'n_comps', label: 'N components', default: 30, min: 2, max: 100 })] },
-  { name: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [], params: [] },
-  { name: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 })] },
-  { name: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] },
-  { name: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] },
-  { name: 'Doublet Detection', label: 'Doublet Detection', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] },
+    ] }),
+  STEP({ name: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 })] }),
+  STEP({ name: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Int', name: 'n_comps', label: 'N components', default: 30, min: 2, max: 100 })] }),
+  STEP({ name: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [], params: [] }),
+  STEP({ name: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 })] }),
+  STEP({ name: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] }),
+  STEP({ name: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
+  STEP({ name: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
 ];
 
 function mockPanel(step: StepSchema, values: Record<string, unknown> = {}): PanelState {
@@ -94,8 +110,10 @@ function mockPanel(step: StepSchema, values: Record<string, unknown> = {}): Pane
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
-  const reason = step.name === 'Doublet Detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
-  return { params, reason, warning: null, error: null, tool: null, running: false, actions: {} };
+  const unavailable = step.name === 'Doublet Detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
+  // blocked by inputs: Neighbors before PCA ran
+  const reason = step.name === 'Neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
+  return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
 }
 
 export class MockBackend implements Backend {
@@ -106,6 +124,9 @@ export class MockBackend implements Backend {
   private cancelled = false;
   private used = 0.4 * GB;
   private name = MOCK_SUMMARY.name;
+  private snaps = new Set<string>();
+  /** features installed with packages.install (lost on Stop, like the Python process) */
+  private installed = new Set<string>();
 
   subscribe(fn: (e: BackendEvent) => void) {
     this.listeners.add(fn);
@@ -136,6 +157,7 @@ export class MockBackend implements Backend {
 
   async stop(onEvent: (e: BackendEvent) => void) {
     this.cancelled = true;
+    this.installed.clear();
     return this.boot(onEvent);
   }
 
@@ -161,10 +183,33 @@ export class MockBackend implements Backend {
       case 'env.info':
         result = ENV;
         break;
+      case 'dataset.stage': {
+        const src = p.source;
+        await this.work(400, src.kind === 'url' ? 'Downloading' : 'Reading file', opts);
+        const name = src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
+        result = { path: `/data/${name}`, name, bytes: src.kind === 'file' ? src.file.size : 94_859_278 };
+        break;
+      }
+      case 'dataset.inspect': {
+        // name hints pick a size class: "raw"/".h5" -> raw 10x with many barcodes, "big" -> over the limit
+        const name: string = p.path.split('/').pop();
+        const nnz = (m: number) => Math.round(m * 1e6);
+        if (/\.h5$/.test(name))
+          result = { format: '10x-h5', format_label: '10x Genomics .h5', bytes: 34_045_991, n_obs: 1_146_696, n_vars: 9857,
+            matrices: [{ name: 'X', nnz: nnz(18.1), dtype: 'int32', sparse: true }], obsm: [], can_cap_barcodes: true };
+        else if (/big/.test(name))
+          result = { format: 'h5ad', format_label: 'AnnData .h5ad, gzip', bytes: 3.1 * 2 ** 30, n_obs: 200_000, n_vars: 33_538,
+            matrices: [{ name: 'X', nnz: nnz(420), dtype: 'float32', sparse: true }], obsm: [], can_cap_barcodes: false };
+        else
+          result = { format: 'h5ad', format_label: 'AnnData .h5ad, gzip', bytes: 94_859_278, n_obs: 18_518, n_vars: 8799,
+            matrices: ['X', 'counts', 'counts_log1p'].map((n) => ({ name: n, nnz: nnz(8.5), dtype: 'float32', sparse: true })),
+            obsm: ['X_2Dumap', 'X_3Dumap', 'X_pca'], can_cap_barcodes: false };
+        break;
+      }
       case 'dataset.open': {
         await this.work(800, 'Reading file', opts);
         const src = p.source;
-        const name = src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
+        const name = p.staged ? p.staged.name : src.kind === 'file' ? src.file.name : (src.name ?? src.url.split('/').pop());
         this.used = 1.6 * GB;
         this.name = name;
         result = { ...MOCK_SUMMARY, name };
@@ -174,8 +219,25 @@ export class MockBackend implements Backend {
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       case 'steps.list':
-        result = MOCK_STEPS;
+        // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
+        result = MOCK_STEPS.map((st) =>
+          st.name === 'Doublet Detection' && !this.installed.has('scrublet')
+            ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 } }
+            : st,
+        );
         break;
+      case 'packages.install': {
+        if (p.feature !== 'scrublet') throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
+        const total = 12_637_394;
+        for (let i = 1; i <= 10; i++) {
+          await sleep(150);
+          opts?.onEvent?.({ type: 'progress', label: 'Installing scrublet', done: (total * i) / 10, total });
+        }
+        this.installed.add('scrublet');
+        result = { feature: 'scrublet', installed: true };
+        break;
+      }
       case 'step.panel_state': {
         const step = MOCK_STEPS.find((s) => s.name === p.step);
         if (!step) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
@@ -184,8 +246,43 @@ export class MockBackend implements Backend {
       }
       case 'step.run':
         await this.work(4000, `Running ${p.step}`, opts);
-        MOCK_SUMMARY.history.push({ step: p.step, params: p.params, status: 'success' });
+        const entry = { step: p.step, params: p.params, status: 'success' as const };
+        MOCK_SUMMARY.history.push(entry);
+        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+        break;
+      case 'snapshot.status':
+        result = { available: true, quota_bytes: 8 * GB, usage_bytes: this.snaps.size * 0.35 * GB, reason: null };
+        break;
+      case 'snapshot.save':
+        await this.work(1500, 'Saving restore point', opts);
+        this.snaps.clear(); // only the latest is kept
+        this.snaps.add(p.id);
+        result = { id: p.id, bytes: 0.35 * GB, seconds: 1.5 };
+        break;
+      case 'snapshot.restore':
+        if (!this.snaps.has(p.id)) throw new BackendError({ type: 'NotFoundError', message: `No restore point ${p.id}` });
+        await this.work(800, 'Reading restore point', opts);
         result = { ...MOCK_SUMMARY, name: this.name };
+        break;
+      case 'snapshot.list':
+        result = [...this.snaps].map((id) => ({ id, bytes: 0.35 * GB }));
+        break;
+      case 'snapshot.delete': {
+        const n = p.id ? Number(this.snaps.delete(p.id)) : this.snaps.size;
+        if (!p.id) this.snaps.clear();
+        result = { deleted: n };
+        break;
+      }
+      case 'step.action':
+        await this.work(1000, `${p.action}`, opts);
+        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: p.step, params: p.params ?? {}, status: 'success' } };
+        break;
+      case 'session.replay':
+        for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
+        result = { ...MOCK_SUMMARY, name: this.name };
+        break;
+      case 'session.code':
+        result = { code: '# Generated by sclab (mock)\nimport sclab.io\nimport sclab.preprocess\n\nadata = sclab.io.read_adata("data.h5ad")\n' };
         break;
       case 'debug.sleep':
         await this.work(p.seconds * 1000, 'Sleeping', opts);

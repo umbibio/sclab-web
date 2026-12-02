@@ -30,23 +30,58 @@ const call = async (method, params = {}) => {
 };
 const mb = () => `${(py._module.HEAPU8.buffer.byteLength / 2 ** 20).toFixed(0)} MB wasm`;
 
+await call('packages.offer', { optional: manifest.optional ?? {} });
 console.log('env.info', await call('env.info'));
-const steps = await call('steps.list');
-console.log('steps.list', steps.map((s) => `${s.order}:${s.short_label}${s.pipeline ? '*' : ''}`).join(' '));
-const ps = await call('step.panel_state', { step: steps[0].name });
-console.log('panel_state', steps[0].name, Object.keys(ps.params).join(','), '| reason:', ps.reason);
 console.log('debug.sleep', await call('debug.sleep', { seconds: 0.2 }));
 
 const data = process.argv[2];
 if (data) {
   py.FS.mkdirTree('/data');
-  py.FS.writeFile(`/data/${basename(data)}`, readFileSync(data));
-  lap(`wrote ${basename(data)} to MEMFS (${mb()})`);
-  const s = await call('dataset.open', { path: `/data/${basename(data)}`, name: basename(data) });
+  const path = `/data/${basename(data)}`;
+  py.FS.writeFile(path, readFileSync(data));
+  const info = await call('dataset.inspect', { path });
+  console.log('inspect', JSON.stringify(info));
+  const s = await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
   lap(`dataset.open (${mb()})`);
-  console.log(`${s.name}: ${s.n_obs} x ${s.n_vars}, X ${s.x_dtype}${s.x_sparse ? ' sparse' : ''}`);
-  console.log(`layers: ${s.layers.join(', ')} | obsm: ${s.obsm.map((o) => `${o.key}(${o.width})`).join(', ')} | obsp: ${s.obsp.join(', ')}`);
-  console.log(`obs (${s.obs.length}): ${s.obs.map((o) => `${o.name}:${o.kind}${o.n_categories ? `[${o.n_categories}]` : ''}`).join(', ')}`);
-  console.log(`history (${s.history.length}): ${s.history.map((h) => h.step).join(' → ')}`);
+  console.log(`${s.name}: ${s.n_obs} x ${s.n_vars}, X ${s.x_dtype}${s.x_sparse ? ' sparse' : ''} (${s.x_name ?? 'X'})`);
+  console.log(`layers: ${s.layers.join(', ')} | obsm: ${s.obsm.map((o) => `${o.key}(${o.width})`).join(', ')}`);
+  console.log(`obs: ${s.obs.length} columns | history: ${s.history.map((h) => h.step).join(' → ') || '(none)'}`);
+  const steps = await call('steps.list');
+  console.log('steps', steps.map((x) => `${x.order}:${x.name}[${x.category}]${x.available ? '' : ' (unavailable)'}`).join(' '));
+  const ps = await call('step.panel_state', { step: 'qc' });
+  console.log('panel qc', JSON.stringify(Object.fromEntries(Object.entries(ps.params).map(([k, v]) => [k, v.value]))), '| unavailable:', ps.unavailable, '| reason:', ps.reason);
+  if (process.env.RUN !== '0' && !s.history.length) {
+    for (const step of ['qc', 'preprocess', 'pca']) {
+      const r = await call('step.run', { step, params: {} });
+      lap(`${step}: ${r.summary.n_obs} x ${r.summary.n_vars} (${mb()})`);
+    }
+    const nb = await call('step.panel_state', { step: 'neighbors' });
+    console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason);
+    py.FS.mkdirTree('/snap');
+    await call('snapshot.write', { path: '/snap/p.h5ad' });
+    const back = await call('snapshot.read', { path: '/snap/p.h5ad' });
+    console.log(`snapshot round trip: ${back.n_obs} x ${back.n_vars}, history ${back.history.map((h) => h.step).join(' → ')}`);
+    // replay: reopen the source, replay the history recorded so far
+    const hist = back.history;
+    await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
+    const rep = await call('session.replay', { entries: hist });
+    lap(`replay ${hist.length} steps: ${rep.n_obs} x ${rep.n_vars}, history ${rep.history.map((h) => h.step).join(' → ')}`);
+    const code = (await call('session.code')).code;
+    console.log(`code: ${code.split('\n').length} lines, read_adata: ${/read_adata\([^)]*\)/.exec(code)?.[0]}`);
+    // on-demand install: a step offering one becomes available after packages.install
+    const offer = (await call('steps.list')).find((x) => x.install);
+    if (offer) {
+      const { feature, bytes } = offer.install;
+      console.log(`install offer: ${offer.name} needs ${feature} (${(bytes / 2 ** 20).toFixed(1)} MB)`);
+      const errors = [];
+      await py.loadPackage(manifest.optional[feature].packages, { messageCallback: () => {}, errorCallback: (m) => errors.push(m) });
+      await call('packages.installed', { feature, errors });
+      const after = (await call('steps.list')).find((x) => x.name === offer.name);
+      lap(`installed ${feature}: ${offer.name} available=${after.available}, history kept ${(await call('dataset.summary')).history.length}`);
+      if (!after.available) throw new Error(`${offer.name} still unavailable: ${after.unavailable}`);
+      const r = await call('step.run', { step: offer.name, params: {} });
+      lap(`${offer.name}: ${r.entry.status}, obs ${r.summary.obs.map((o) => o.name).filter((n) => /scrublet|doublet/i.test(n)).join(', ')} (${mb()})`);
+    }
+  }
 }
-console.log("SMOKE OK");
+console.log('SMOKE OK');

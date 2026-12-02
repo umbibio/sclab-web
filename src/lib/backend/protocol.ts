@@ -79,10 +79,33 @@ export interface ActionSchema {
   style: 'danger' | 'info' | '';
 }
 
+export type StepCategory = 'pipeline' | 'processing' | 'analysis' | (string & {});
+
+/** A feature the app downloads on demand (manifest.json `optional`). */
+export interface InstallOffer {
+  /** feature key for packages.install ("scrublet") */
+  feature: string;
+  /** what to name it in the UI ("scrublet") */
+  label: string;
+  /** extra download */
+  bytes: number;
+}
+
 export interface StepSchema {
+  /** protocol key ("qc") */
   name: string;
+  /** sclab's key in history and codegen ("QC") */
+  description: string;
   label: string;
   short_label: string;
+  category: StepCategory;
+  hidden: boolean;
+  /** can run in this environment; when false, `unavailable` says why (e.g. "Notebook only…") */
+  available: boolean;
+  unavailable: string | null;
+  /** Unavailable now, but the app can install what it needs (`packages.install`): show the
+   *  step normally, Run reads "Install and run". null otherwise. */
+  install: InstallOffer | null;
   pipeline: boolean;
   order: number;
   background: boolean;
@@ -103,12 +126,35 @@ export interface ParamState {
 
 export interface PanelState {
   params: Record<string, ParamState>;
+  /** can't run in this environment (missing package, notebook-only): grey chip, banner */
+  unavailable: string | null;
+  /** blocked by current inputs (e.g. "Needs PCA"): Run disabled, one line under Run */
   reason: string | null;
   warning: string | null;
   error: string | null;
   tool: string | null;
   running: boolean;
   actions: Record<string, { enabled: boolean; tooltip: string }>;
+}
+
+export interface SnapshotStatus {
+  /** OPFS with sync access handles in this worker (false on WebKit, see the browser spike) */
+  available: boolean;
+  quota_bytes: number | null;
+  usage_bytes: number | null;
+  reason: string | null;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  bytes: number;
+  /** seconds: Python write + OPFS copy */
+  seconds?: number;
+}
+
+export interface StepResult {
+  summary: DatasetSummary;
+  entry: HistoryEntry & { versions?: Record<string, string | null> };
 }
 
 // ---------- methods ----------
@@ -118,15 +164,74 @@ export type DatasetSource =
   | { kind: 'url'; url: string; name?: string }
   | { kind: 'file'; file: File };
 
+/** A file the backend holds in its file system, ready to inspect or open. */
+export interface StagedFile {
+  path: string;
+  name: string;
+  bytes: number;
+}
+
+/** Cheap facts about a staged file, read from its headers without loading the matrix. */
+export interface MatrixInfo {
+  name: string;
+  /** non-zeros (n_obs * n_vars for a dense matrix) */
+  nnz: number;
+  dtype: string;
+  sparse: boolean;
+}
+
+export interface DatasetInfo {
+  format: 'h5ad' | '10x-h5' | 'other';
+  /** e.g. "AnnData .h5ad, gzip" */
+  format_label: string;
+  bytes: number;
+  /** cells (barcodes for a raw 10x .h5); null when unknown without loading */
+  n_obs: number | null;
+  n_vars: number | null;
+  /** X, then layers */
+  matrices: MatrixInfo[];
+  obsm: string[];
+  /** true when sclab's read_adata accepts max_barcodes for this file */
+  can_cap_barcodes: boolean;
+}
+
 export interface Methods {
   'env.info': { params: Record<string, never>; result: EnvInfo };
-  'dataset.open': { params: { source: DatasetSource }; result: DatasetSummary };
+  /** Copy a source into the backend's file system (no Python). */
+  'dataset.stage': { params: { source: DatasetSource }; result: StagedFile };
+  'dataset.inspect': { params: { path: string }; result: DatasetInfo };
+  /** Open a staged file, or stage + open a source in one call. */
+  'dataset.open': {
+    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null };
+    result: DatasetSummary;
+  };
   'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
   'step.panel_state': { params: { step: string; params?: Record<string, unknown> }; result: PanelState };
-  'step.run': { params: { step: string; params: Record<string, unknown> }; result: DatasetSummary };
+  /** Raises ValueError (input check) or RuntimeError (unavailable). */
+  'step.run': { params: { step: string; params: Record<string, unknown> }; result: StepResult };
+  'step.action': { params: { step: string; action: string; params?: Record<string, unknown> }; result: StepResult };
+  /** Restore without a restore point: after reopening the source, replay these history
+   *  entries (e.g. the summary's history up to the stopped step). */
+  'session.replay': { params: { entries: HistoryEntry[] }; result: DatasetSummary };
+  /** Download and load a feature's packages (progress events "Installing <feature>"), then
+   *  rebuild the session so its steps become available: call steps.list again. Fails with
+   *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
+  'packages.install': { params: { feature: string }; result: { feature: string; installed: true } };
+  /** The script that reproduces the analysis (same as the notebook dashboard's). */
+  'session.code': { params: Record<string, never>; result: { code: string } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
   'debug.sleep': { params: { seconds: number }; result: { slept: number } };
+  /** Restore points (OPFS). status: is it usable here, and how much room is left. */
+  'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };
+  /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest
+   *  is kept: older restore points are deleted once this one is saved. */
+  'snapshot.save': { params: { id: string }; result: SnapshotInfo };
+  /** Replace the open dataset with restore point `id`. */
+  'snapshot.restore': { params: { id: string }; result: DatasetSummary };
+  'snapshot.list': { params: Record<string, never>; result: SnapshotInfo[] };
+  /** Delete one restore point, or all with no id. */
+  'snapshot.delete': { params: { id?: string }; result: { deleted: number } };
 }
 
 export type Method = keyof Methods;

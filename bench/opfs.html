@@ -1,0 +1,58 @@
+<!doctype html>
+<!-- Dev-only benchmark (served by `npm run dev` at /bench/opfs.html, not part of the build):
+     OPFS sync access from a dedicated worker, the path a restore-point snapshot would take
+     (bytes in the worker's JS heap -> OPFS file -> back). Sizes in MB via ?mb=100,300,600. -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>OPFS bench</title>
+  </head>
+  <body>
+    <pre id="out">running…</pre>
+    <script type="module">
+      const sizes = (new URLSearchParams(location.search).get('mb') ?? '100,300,600').split(',').map(Number);
+      const src = `
+        self.onmessage = async ({ data: sizes }) => {
+          const res = { syncAccessHandle: typeof FileSystemSyncAccessHandle !== 'undefined', runs: [] };
+          try {
+            const root = await navigator.storage.getDirectory();
+            for (const mb of sizes) {
+              const buf = new Uint8Array(mb * 2 ** 20);
+              for (let i = 0; i < buf.length; i += 4096) buf[i] = i & 255;
+              let t = performance.now();
+              const fh = await root.getFileHandle('bench.bin', { create: true });
+              let h = await fh.createSyncAccessHandle();
+              h.truncate(0);
+              const n = h.write(buf, { at: 0 });
+              h.flush();
+              h.close();
+              const write_s = (performance.now() - t) / 1000;
+              t = performance.now();
+              h = await fh.createSyncAccessHandle();
+              const back = new Uint8Array(h.getSize());
+              h.read(back, { at: 0 });
+              h.close();
+              const read_s = (performance.now() - t) / 1000;
+              const ok = n === buf.length && back.length === buf.length && back[4096] === buf[4096];
+              res.runs.push({ mb, write_s: +write_s.toFixed(2), read_s: +read_s.toFixed(2), ok });
+              await root.removeEntry('bench.bin');
+            }
+            const e = await navigator.storage.estimate();
+            res.quota_gb = +(e.quota / 2 ** 30).toFixed(1);
+            res.persisted = await navigator.storage.persisted();
+          } catch (e) {
+            res.error = String(e);
+          }
+          postMessage(res);
+        };`;
+      const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+      w.onmessage = ({ data }) => {
+        data.userAgent = navigator.userAgent;
+        data.crossOriginIsolated = crossOriginIsolated;
+        document.getElementById('out').textContent = JSON.stringify(data, null, 2);
+        document.title = 'OPFS bench done';
+      };
+      w.postMessage(sizes);
+    </script>
+  </body>
+</html>
