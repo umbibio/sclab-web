@@ -249,34 +249,71 @@ const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params
 });
 
 export const MOCK_STEPS: StepSchema[] = [
-  STEP({ name: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'qc', description: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
     params: [
-      P({ type: 'Choice', name: 'layer', label: 'Layer', default: { source: 'CountsLayer' } }),
+      P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'Layers' }, default: { source: 'CountsLayer' } }),
       P({ type: 'Int', name: 'min_counts', label: 'Min counts', default: 500, min: 0 }),
       P({ type: 'Int', name: 'min_genes', label: 'Min genes', default: 200, min: 0 }),
       P({ type: 'Int', name: 'min_cells', label: 'Min cells', default: 3, min: 0 }),
     ] }),
-  STEP({ name: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'preprocess', description: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 })] }),
-  STEP({ name: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'pca', description: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Int', name: 'n_comps', label: 'N components', default: 30, min: 2, max: 100 })] }),
-  STEP({ name: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'harmony', options: ['harmony', 'rpca', 'cca'] })] }),
-  STEP({ name: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'integration', description: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Choice', name: 'group_by', label: 'Group by', options: { source: 'ObsColumns' }, default: { source: 'BatchKey' } }),
+      P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'harmony', options: ['harmony', 'rpca', 'cca'] }),
+    ] }),
+  STEP({ name: 'neighbors', description: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 }),
       P({ type: 'Bool', name: 'group_by_batch', label: 'Group by batch', default: false }),
     ] }),
-  STEP({ name: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] }),
-  STEP({ name: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] }),
+  STEP({ name: 'cluster', description: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
-  STEP({ name: 'Transfer metadata', label: 'Transfer metadata', short_label: 'Transfer', pipeline: true, order: 65, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', default: 'pbmc_a', options: ['pbmc_a', 'pbmc_b'] })] }),
-  STEP({ name: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
+  STEP({ name: 'transfer_metadata', description: 'Transfer metadata', label: 'Transfer metadata', short_label: 'Transfer', pipeline: true, order: 65, background: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Choice', name: 'group_key', label: 'Group key', options: { source: 'ObsColumns' }, default: { source: 'BatchKey' } }),
+      P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', options: { source: 'ObsValues', param: 'group_key' } }),
+    ] }),
+  STEP({ name: 'doublet_detection', description: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
-  STEP({ name: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: ['leiden', 'stage'] })] }),
+  STEP({ name: 'differential_expression', description: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
+    params: [P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } })] }),
 ];
+
+/** The mock dataset as sclab's schema Sources see it: layers, categorical obs columns (with `&batches=1` a "batch"
+ *  column too), a column's values. `values`: the panel's values (ObsValues follows its column param). */
+const isSource = (x: unknown): x is { source: string; param?: string } => !!x && typeof x === 'object' && !Array.isArray(x) && 'source' in x;
+function mockSource(src: { source: string; param?: string }, values: Record<string, unknown> = {}, batches = false): [string, unknown][] {
+  const pairs = (xs: string[]) => xs.map((x): [string, unknown] => [x, x]);
+  const columns = [...MOCK_SUMMARY.obs.filter((c) => c.kind === 'categorical').map((c) => c.name), ...(batches ? ['batch'] : [])];
+  switch (src.source) {
+    case 'Layers':
+      return [['X', null], ...pairs(MOCK_SUMMARY.layers)];
+    case 'ObsColumns':
+      return pairs(columns);
+    case 'ObsValues':
+    case 'BatchValues': {
+      // no batch column (without &batches=1): the stage column stands in, so the editor still has values to offer
+      const col = src.source === 'BatchValues' ? (batches ? 'batch' : 'stage') : (values[src.param ?? ''] ?? (batches ? 'batch' : 'stage'));
+      if (col === 'batch') return pairs(['pbmc_a', 'pbmc_b']);
+      if (col === 'stage') return pairs(STAGES);
+      if (col === 'leiden') return pairs(Array.from({ length: 28 }, (_, k) => String(k)));
+      return [];
+    }
+    default:
+      return [];
+  }
+}
+/** A Source default on the mock dataset (CountsLayer: "counts"; BatchKey: the batch column, if any). */
+function mockSourceDefault(src: { source: string }, batches = false): unknown {
+  if (src.source === 'CountsLayer') return 'counts';
+  if (src.source === 'BatchKey') return batches ? 'batch' : null;
+  return null;
+}
 
 /** A panel. `defaults`: the workflow slot's; a value still at the previous default follows a new one, as in sclab
  *  (`memory` holds the last default per param of this slot's values). */
@@ -285,6 +322,7 @@ function mockPanel(
   values: Record<string, unknown> = {},
   defaults: Record<string, unknown> = {},
   memory: Map<string, unknown> = new Map(),
+  batches = false,
 ): PanelState {
   const params: PanelState['params'] = {};
   for (const p of step.params) {
@@ -294,18 +332,19 @@ function mockPanel(
     memory.set(p.name, def);
     let value = values[p.name] === undefined || JSON.stringify(values[p.name]) === JSON.stringify(prev) ? def : values[p.name];
     value ??= p.default;
-    if (p.name === 'layer') {
-      options = [['X', null], ...MOCK_SUMMARY.layers.map((l): [string, unknown] => [l, l])];
-      if (typeof value === 'object' && value !== null) value = 'counts';
+    if (isSource(value)) value = mockSourceDefault(value, batches);
+    if (isSource(p.options)) {
+      // ObsValues follows its column param (resolved above)
+      options = mockSource(p.options, Object.fromEntries(Object.entries(params).map(([k, x]) => [k, x.value])), batches);
     } else if (Array.isArray(p.options)) {
       options = (p.options as string[]).map((o): [string, unknown] => [o, o]);
     }
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
-  const unavailable = step.name === 'Doublet Detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
+  const unavailable = step.name === 'doublet_detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
   // blocked by inputs: Neighbors before PCA ran
-  const reason = step.name === 'Neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
+  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
   return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
 }
 
@@ -329,26 +368,27 @@ interface MockWorkflow {
 const PIPE = (...names: string[]): MockSlot[] => names.map((step) => ({ step }));
 const MOCK_BUILTIN: MockWorkflow[] = [
   { key: 'standard', name: 'Standard', description: 'QC to clustering; with batches, Seurat rPCA integration and metadata transfer',
-    steps: [...PIPE('QC', 'Preprocess', 'PCA'), { step: 'Integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
-      ...PIPE('Neighbors', 'UMAP', 'Cluster'), { step: 'Transfer metadata', when: 'has_batches' }] },
+    steps: [...PIPE('qc', 'preprocess', 'pca'), { step: 'integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
+      ...PIPE('neighbors', 'umap', 'cluster'), { step: 'transfer_metadata', when: 'has_batches' }] },
   { key: 'transfer_metadata', name: 'Transfer metadata', description: 'Map labels from a reference sample onto the other samples',
-    steps: [...PIPE('QC', 'Preprocess', 'PCA'), { step: 'Integration', when: 'has_batches', defaults: { flavor: 'cca' } },
-      { step: 'Neighbors', defaults: { group_by_batch: true } }, { step: 'Transfer metadata', when: 'has_batches' }] },
+    steps: [...PIPE('qc', 'preprocess', 'pca'), { step: 'integration', when: 'has_batches', defaults: { flavor: 'cca' } },
+      { step: 'neighbors', defaults: { group_by_batch: true } }, { step: 'transfer_metadata', when: 'has_batches' }] },
 ];
 /** As if imported earlier: Neighbors and UMAP before and after integration (the second ones need batches: `&batches=1`). */
 const MOCK_LAB: MockWorkflow = {
   key: null, name: 'Lab integration', description: 'Neighbors and UMAP before and after integration',
-  steps: [...PIPE('QC', 'Preprocess', 'PCA'),
-    { step: 'Neighbors', id: 'neighbors_pca', label: 'Neighbors · PCA' },
-    { step: 'UMAP', id: 'umap_pca', label: 'UMAP · PCA' },
-    { step: 'Integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
-    { step: 'Neighbors', id: 'neighbors_int', label: 'Neighbors · integrated', when: 'has_batches', defaults: { n_neighbors: 30 } },
-    { step: 'UMAP', id: 'umap_int', label: 'UMAP · integrated', when: 'has_batches' },
-    { step: 'Cluster', id: 'cluster_int', label: 'Cluster · integrated', when: 'has_batches', defaults: { resolution: 0.8 } }],
+  steps: [...PIPE('qc', 'preprocess', 'pca'),
+    { step: 'neighbors', id: 'neighbors_pca', label: 'Neighbors · PCA' },
+    { step: 'umap', id: 'umap_pca', label: 'UMAP · PCA' },
+    { step: 'integration', when: 'has_batches', defaults: { flavor: 'rpca' } },
+    { step: 'neighbors', id: 'neighbors_int', label: 'Neighbors · integrated', when: 'has_batches', defaults: { n_neighbors: 30 } },
+    { step: 'umap', id: 'umap_int', label: 'UMAP · integrated', when: 'has_batches' },
+    { step: 'cluster', id: 'cluster_int', label: 'Cluster · integrated', when: 'has_batches', defaults: { resolution: 0.8 } }],
 };
 
-/** Params whose options come from the data (columns, layers, groups): Save as workflow leaves their values out. */
-const MOCK_DATA_PARAMS = new Set(['layer', 'groupby', 'reference_batch']);
+/** A param whose options come from the data (columns, layers, groups; sclab's _from_data): Save as workflow leaves its
+ *  value out, the workflow editor types it as text with this dataset's values as suggestions. */
+const fromData = (q: { options?: unknown; default?: unknown }) => isSource(q.options) || isSource(q.default);
 
 /** Slot ids as sclab gives them: the slot's id, else the step's name, then "<step>_2", ... */
 function slotIds(w: MockWorkflow): string[] {
@@ -543,7 +583,7 @@ export class MockBackend implements Backend {
   private stepsList(): StepSchema[] {
     // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
     const known = MOCK_STEPS.map((st) =>
-      st.name === 'Doublet Detection' && !this.installed.has('scrublet')
+      st.name === 'doublet_detection' && !this.installed.has('scrublet')
         ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 } }
         : st,
     );
@@ -742,7 +782,7 @@ export class MockBackend implements Backend {
           const st = MOCK_STEPS.find((x) => x.name === s.step);
           const vals = Object.entries(p.values?.[ids[i]] ?? {}).filter(([k, v]) => {
             const q = st?.params.find((x) => x.name === k);
-            return q && v != null && !MOCK_DATA_PARAMS.has(k) && !(typeof q.default === 'object' && q.default !== null);
+            return q && v != null && !fromData(q);
           });
           return vals.length ? { ...s, defaults: { ...(s.defaults ?? {}), ...Object.fromEntries(vals) } } : s;
         });
@@ -763,12 +803,18 @@ export class MockBackend implements Backend {
         result = mockChecked(mockEdit(p.draft, p.ops ?? []));
         break;
       case 'workflow.form': {
+        // as rpc workflow.form: data options are typed (free) with this dataset's values as suggestions
         const st = MOCK_STEPS.find((x) => x.name === p.step);
-        const suggest: Record<string, string[]> = { layer: ['counts', 'counts_log1p'], groupby: ['leiden', 'stage'], reference_batch: ['pbmc_a', 'pbmc_b'] };
+        const panel = st ? mockPanel(st, {}, {}, new Map(), this.batches) : null;
+        const cur = Object.fromEntries(Object.entries(panel?.params ?? {}).map(([k, x]) => [k, x.value]));
         result = {
           params: (st?.params ?? []).map((q) => {
-            const follows = MOCK_DATA_PARAMS.has(q.name) || (typeof q.default === 'object' && q.default !== null);
-            return { name: q.name, follows, free: follows, options: null, default: follows ? null : q.default, suggest: suggest[q.name] ?? [] };
+            const free = isSource(q.options);
+            const follows = fromData(q);
+            const suggest = isSource(q.options)
+              ? [...new Set(mockSource(q.options, cur, this.batches).map(([, v]) => v).filter((v): v is string => typeof v === 'string' && !!v))]
+              : [];
+            return { name: q.name, follows, free, options: null, default: follows ? null : q.default, suggest };
           }),
         };
         break;
@@ -804,15 +850,16 @@ export class MockBackend implements Backend {
         if (p.slot && !slot) throw new BackendError({ type: 'ValueError', message: `Slot '${p.slot}' is not a slot of '${step.name}'` });
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
-        result = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own));
+        result = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
         break;
       }
       case 'step.run':
         await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
-        const entry = { step: p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
+        // sclab records the step's description ("QC") in the history
+        const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         MOCK_SUMMARY.history.push(entry);
-        if (p.step === 'Differential expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
+        if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
         break;
       case 'results.list':
@@ -949,7 +996,7 @@ export class MockBackend implements Backend {
       }
       case 'step.action':
         await this.work(1000, `${p.action}`, opts);
-        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: p.step, params: p.params ?? {}, status: 'success' } };
+        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params ?? {}, status: 'success' } };
         break;
       case 'session.replay':
         for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);

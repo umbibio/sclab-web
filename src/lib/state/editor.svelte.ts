@@ -217,6 +217,11 @@ class Editor {
     return this.chain;
   }
 
+  /** Resolves when the queued edits are done. */
+  settled(): Promise<unknown> {
+    return this.chain;
+  }
+
   setMeta(field: 'name' | 'description', value: string) {
     void this.edit([field === 'name' ? { op: 'meta', name: value } : { op: 'meta', description: value }]);
   }

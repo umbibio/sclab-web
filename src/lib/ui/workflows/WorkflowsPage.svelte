@@ -43,6 +43,38 @@
 
   const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+  // the name commits while typing (debounced), so the dirty dot and Save follow; the field keeps what is typed until
+  // it loses focus (a round trip never overwrites newer keystrokes)
+  const NAME_MS = 250;
+  let nameText = $state('');
+  let nameFocus = false;
+  let nameTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const n = d?.name ?? '';
+    if (!nameFocus) nameText = n;
+  });
+  function nameInput(v: string) {
+    nameText = v;
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => editor.setMeta('name', v), NAME_MS);
+  }
+  function nameFlush() {
+    clearTimeout(nameTimer);
+    nameTimer = undefined;
+    if (d && nameText !== d.name) editor.setMeta('name', nameText);
+  }
+  async function nameBlur() {
+    nameFlush();
+    nameFocus = false;
+    await editor.settled();
+    if (!nameFocus) nameText = editor.draft?.name ?? '';
+  }
+  // another workflow opened: drop a pending name edit of the last one
+  $effect(() => {
+    void editor.editId;
+    return () => clearTimeout(nameTimer);
+  });
+
   function pickFile() {
     file.value = '';
     file.click();
@@ -104,7 +136,7 @@
             >
               <span class="wline">
                 {#if w.builtin}<span class="lock" role="img" aria-label="Built-in"><Icon name="lock" size={14} /></span>{/if}
-                <span class="wname">{w.name}</span>
+                {#if w.name.trim()}<span class="wname">{w.name}</span>{:else}<span class="wname untitled">Untitled</span>{/if}
                 {#if w.dirty}<span class="dot" role="img" aria-label="Unsaved changes"></span>{/if}
                 {#if w.isDefault}<span class="tag">Default</span>{/if}
               </span>
@@ -138,9 +170,13 @@
                 class:bad={!!nameErr}
                 data-sc="field"
                 aria-label="Name"
-                value={d.name}
+                placeholder="Untitled"
+                value={nameText}
                 disabled={off}
-                onchange={(e) => editor.setMeta('name', e.currentTarget.value)}
+                onfocus={() => (nameFocus = true)}
+                oninput={(e) => nameInput(e.currentTarget.value)}
+                onchange={nameFlush}
+                onblur={nameBlur}
               />
             {/key}
             {#if editor.dirty && !ro}<span class="dot" role="img" aria-label="Unsaved changes" title="Unsaved changes"></span>{/if}
@@ -326,6 +362,9 @@
   }
   .wrow.on .wname {
     font-weight: var(--sc-fw-semibold);
+  }
+  .wname.untitled {
+    color: var(--sc-muted);
   }
   .dot {
     display: inline-block;
