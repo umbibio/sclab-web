@@ -257,7 +257,7 @@
         <span class="val mono">{fmtX(c.marker_size)}</span></label
       >
       <label class="check"
-        ><input type="checkbox" checked={c.emphasize_values} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
+        ><input type="checkbox" checked={c.emphasize_values} disabled={!continuous} title={continuous ? undefined : 'For numbers and genes'} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
         cells</label
       >
     </fieldset>
