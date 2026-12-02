@@ -1,0 +1,197 @@
+<!-- One result, two sizes (ResultView.dc.html). Built from the kind's layout: header, selectors, figure, table.
+     compact = stacked in the inspector (figure 160 px, table fills the rest); full = figure and table side by side in
+     History & tables. Selectors are shared by the figure and the table. Dot plot: deferred. -->
+<script lang="ts">
+  import type { ResultInfo } from '../../backend';
+  import { plots } from '../../state/plots.svelte';
+  import { groupLabel, kindOf } from '../../state/resultKinds';
+  import { results } from '../../state/results.svelte';
+  import Icon from '../Icon.svelte';
+  import { expandFigure, pickEntity, type Origin } from './actions';
+  import ResultHeader from './ResultHeader.svelte';
+  import ResultTable from './ResultTable.svelte';
+  import Volcano from './Volcano.svelte';
+
+  let { info, size }: { info: ResultInfo; size: 'compact' | 'full' } = $props();
+
+  const full = $derived(size === 'full');
+  const from: Origin = $derived(full ? 'data' : 'inspector');
+  const kind = $derived(kindOf(info));
+  const view = $derived(results.view(info.key));
+  const selectors = $derived([
+    { id: 'group', label: 'Contrast', value: view?.group ?? '', options: info.groups.map((g) => ({ v: g, label: groupLabel(g) })) },
+    ...(info.identities.length
+      ? [{ id: 'identity', label: 'Cell identity', value: view?.identity ?? '', options: info.identities.map((g) => ({ v: g, label: g })) }]
+      : []),
+  ]);
+
+  function select(id: string, value: string) {
+    if (id === 'group') results.setGroup(info.key, value);
+    else results.setIdentity(info.key, value);
+  }
+</script>
+
+{#if view}
+  <section class="rv" class:full aria-label={info.name}>
+    {#if kind.layout.includes('header')}<ResultHeader {info} {size} />{/if}
+
+    {#if kind.layout.includes('selectors')}
+      <div class="sel" class:full>
+        {#each selectors as s (s.id)}
+          <label>
+            {s.label}
+            <select data-sc="field" class="field" value={s.value} onchange={(e) => select(s.id, e.currentTarget.value)}>
+              {#each s.options as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+            </select>
+          </label>
+        {/each}
+      </div>
+    {/if}
+
+    <div class="body" class:full>
+      {#if kind.layout.includes('figure')}
+        {#each kind.figures as f (f.id)}
+          <div class="fig" class:full>
+            <div class="figbar">
+              <strong>{f.label}</strong>
+              <span class="grow" aria-hidden="true"></span>
+              <button
+                type="button"
+                data-sc="btn-icon"
+                class="icon-btn"
+                aria-label="Expand {f.label.toLowerCase()}"
+                title="Expand"
+                onclick={() => expandFigure(info.key, view.group, view.identity, from)}
+              >
+                <Icon name="maximize-2" size={16} />
+              </button>
+            </div>
+            <div class="caption"><span>{groupLabel(view.group)}{view.identity !== null ? ` · ${view.identity}` : ''}</span></div>
+            <div class="canvas" class:full>
+              <Volcano
+                resultKey={info.key}
+                group={view.group}
+                identity={view.identity}
+                size={full ? 'full' : 'mini'}
+                selected={plots.colorBy?.gene ?? null}
+                onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}
+              />
+            </div>
+          </div>
+        {/each}
+      {/if}
+      {#if kind.layout.includes('table')}
+        <ResultTable {info} {view} {size} onentity={(type, value, newTab) => pickEntity(type, value, newTab, from)} />
+      {/if}
+    </div>
+  </section>
+{/if}
+
+<style>
+  .rv {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+    background: var(--sc-surface);
+    font-variant-numeric: tabular-nums;
+  }
+  .rv.full {
+    overflow: hidden;
+  }
+  .sel {
+    flex: 0 0 auto;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-2) var(--sc-s-3) var(--sc-s-3);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .sel.full {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2) var(--sc-s-3);
+    padding: var(--sc-s-2) var(--sc-s-4) var(--sc-s-3);
+  }
+  .sel label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    min-width: 0;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+  }
+  .sel.full label {
+    flex: 0 0 auto;
+  }
+  .sel.full select {
+    width: auto;
+    min-width: 144px;
+  }
+  .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .body.full {
+    flex-direction: row;
+  }
+  .fig {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .fig.full {
+    flex: 1 1 50%;
+    min-width: 0;
+    min-height: 0;
+    padding: var(--sc-s-2) var(--sc-s-4) var(--sc-s-4);
+    border-bottom: 0;
+    border-right: 1px solid var(--sc-line-soft);
+  }
+  .figbar {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-md);
+  }
+  .figbar strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .caption {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    flex-wrap: wrap;
+    min-height: var(--sc-h-sm);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+  }
+  .canvas {
+    position: relative;
+    flex: 0 0 auto;
+    height: 160px;
+    overflow: hidden;
+  }
+  .canvas.full {
+    flex: 1 1 0;
+    min-height: 160px;
+    height: auto;
+  }
+  .rv :global(.pane) {
+    min-height: 200px;
+  }
+  .rv.full :global(.pane) {
+    flex: 1 1 50%;
+    min-height: 0;
+  }
+</style>

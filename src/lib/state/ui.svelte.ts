@@ -2,11 +2,14 @@
 // Behavior follows LayoutB.dc.html (inspector 340–560 px, 40 px strip with peek and pin, catalog on hover/click/Ctrl+K).
 // Laptop (HANDOFF "Laptop inspector", Collapsed variant): below 1366 px the inspector starts as the strip.
 
+import { results } from './results.svelte';
+
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'settings';
 /** Tabs of History & tables (Secondary.dc.html). */
 export type SecTab = 'history' | 'code' | 'obs' | 'genes' | 'results' | 'citations' | 'log';
-export type ITab = 'step' | 'plot' | 'select' | 'views';
+/** `results` joins the tabs once the first result exists (LayoutB). */
+export type ITab = 'step' | 'plot' | 'select' | 'views' | 'results';
 
 export const INSP_MIN = 340;
 export const INSP_MAX = 560;
@@ -33,6 +36,9 @@ export const ITABS: [ITab, string][] = [
   ['select', 'Select'],
   ['views', 'Views'],
 ];
+
+/** The Results tab, last, shown only while there is a result. */
+export const RESULTS_TAB: [ITab, string] = ['results', 'Results'];
 
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -100,14 +106,17 @@ class UI {
     }
   }
 
-  /** Tabs shown: View only hides Step. */
+  /** Tabs shown: View only hides Step; Results appears with the first result. */
   get tabs(): [ITab, string][] {
-    return ITABS.filter(([t]) => !(this.viewOnly && t === 'step'));
+    const list = ITABS.filter(([t]) => !(this.viewOnly && t === 'step'));
+    return results.has ? [...list, RESULTS_TAB] : list;
   }
 
-  /** The tab in effect (View only never shows Step). */
+  /** The tab in effect (View only never shows Step; Results needs a result). */
   get tab(): ITab {
-    return this.viewOnly && this.itab === 'step' ? 'plot' : this.itab;
+    if (this.viewOnly && this.itab === 'step') return 'plot';
+    if (this.itab === 'results' && !results.has) return 'plot';
+    return this.itab;
   }
 
   setWidth(w: number) {

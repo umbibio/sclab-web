@@ -1,6 +1,6 @@
 <!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Observations,
      Genes, Results, Citations, Log). The download group sits at the right of the History tab.
-     Built: History, Code, Log, Results (empty). Placeholders: Observations, Genes, Citations. -->
+     Built: History, Code, Log, Results. Placeholders: Observations, Genes, Citations. -->
 <script lang="ts">
   import { baseName, saveText } from '../../download';
   import { code } from '../../state/code.svelte';
@@ -11,6 +11,7 @@
   import HistoryTab from './HistoryTab.svelte';
   import LogTab from './LogTab.svelte';
   import { successful } from './historyRows';
+  import ResultsPage from '../results/ResultsPage.svelte';
   import TabNote from './TabNote.svelte';
 
   const base = $derived(baseName(dataset.summary?.name));
@@ -79,10 +80,7 @@
       {:else if ui.secTab === 'log'}
         <LogTab />
       {:else if ui.secTab === 'results'}
-        <div class="empty">
-          <strong>No results</strong>
-          <span class="cap">Added by analysis steps</span>
-        </div>
+        <ResultsPage />
       {:else}
         <TabNote text={NOTE[ui.secTab] ?? ''} />
       {/if}
@@ -156,12 +154,5 @@
     overflow: auto;
     display: flex;
     flex-direction: column;
-  }
-  .empty {
-    padding: var(--sc-s-6) var(--sc-s-4);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-1);
-    align-items: flex-start;
   }
 </style>

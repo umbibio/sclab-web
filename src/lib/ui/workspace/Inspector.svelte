@@ -2,21 +2,22 @@
      16 px, Home/End), tabs Step, Plot, Select, Views; or collapsed to a 40 px icon strip whose icons open a floating
      peek (hover after 150 ms, closes 300 ms after leaving; a click or a press inside keeps it; Escape or a click
      outside closes it; Pin docks it). Below 1366 px it starts collapsed (ui.setNarrow, HANDOFF "Laptop inspector").
-     Not built: the Overlay laptop variant and the Results tab. -->
+     The Results tab joins once a result exists. Not built: the Overlay laptop variant. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { steps } from '../../state/steps.svelte';
-  import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, ui, type ITab } from '../../state/ui.svelte';
+  import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
+  import ResultsPanel from '../results/ResultsPanel.svelte';
   import JobCard from './JobCard.svelte';
   import StepPanel from './StepPanel.svelte';
   import TabPlaceholder from './TabPlaceholder.svelte';
 
   const PEEK_OPEN_MS = 150;
   const PEEK_CLOSE_MS = 300;
-  const STRIP_ICON: Record<ITab, IconName> = { step: 'sliders-horizontal', plot: 'palette', select: 'lasso', views: 'layout-grid' };
-  const TITLE = Object.fromEntries(ITABS) as Record<ITab, string>;
+  const STRIP_ICON: Record<ITab, IconName> = { step: 'sliders-horizontal', plot: 'palette', select: 'lasso', views: 'layout-grid', results: 'chart-column' };
+  const TITLE = Object.fromEntries([...ITABS, RESULTS_TAB]) as Record<ITab, string>;
 
   let dragging = $state(false);
   let drag = { x: 0, w: 0 };
@@ -112,10 +113,12 @@
 <svelte:document onpointerdown={docDown} onkeydown={docKey} />
 
 {#snippet body(tab: ITab)}
-  <div class="body">
+  <div class="body" class:fill={tab === 'results'}>
     {#if showJob}<div class="jobwrap"><JobCard /></div>{/if}
     {#if tab === 'step'}
       <StepPanel />
+    {:else if tab === 'results'}
+      <ResultsPanel />
     {:else}
       <TabPlaceholder {tab} />
     {/if}
@@ -280,6 +283,12 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+  }
+  /* the result view sizes itself and scrolls its table */
+  .body.fill {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
   .jobwrap {
     padding: var(--sc-s-3) var(--sc-s-3) 0;

@@ -8,6 +8,7 @@ import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
+import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -302,12 +303,13 @@ class Steps {
 
   // ---------------------------------------------------------------- loading
 
-  /** Load steps and every panel for the open dataset. Keeps form values the user changed. */
+  /** Load steps and every panel for the open dataset, and its results. Keeps form values the user changed. */
   async load() {
     const list = await runtime.backend.call('steps.list', {});
     this.list = list;
     this.runs = historyRuns(list);
     await this.refreshAll();
+    await results.reload(); // open and every restore come through here
     if (!this.sel || !this.schema(this.sel)) {
       const pipe = this.pipeline;
       const next = pipe.find((s) => this.status(s.name) === 'ready') ?? pipe[0] ?? list[0];
@@ -461,6 +463,7 @@ class Steps {
       log.event(`${label} · done · ${fmtSec(secs)}`);
       toasts.push('success', `${label} done · ${fmtSec(secs)}`);
       await this.refreshAll();
+      await results.reload();
     } catch (e) {
       if (this.ctx !== ctx) return;
       const info = toErrorInfo(e);

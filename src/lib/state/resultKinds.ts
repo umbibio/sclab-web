@@ -1,0 +1,121 @@
+// Result kinds (HANDOFF "Results are generic, not DE-specific"). Web-side registry shaped like the one sclab will
+// get: per kind a layout (the blocks of a result view), the figures it can expand into a plot tab, and a spec per
+// column. The entity type of a column (what a click acts on) comes with the result (ResultInfo.columns[].kind), so
+// when sclab's registry lands only the lookup (results.list) changes, not this file's consumers.
+import type { ResultInfo } from '../backend';
+import type { IconName } from '../ui/icons';
+
+export type Block = 'header' | 'selectors' | 'figure' | 'table';
+export type CellFormat = 'text' | 'num' | 'p' | 'pct';
+
+/** "3_vs_rest" -> the condition "3" and the reference "rest". */
+export interface GroupParts {
+  cnd: string;
+  ref: string;
+}
+
+export interface ColumnSpec {
+  /** backend column name */
+  name: string;
+  label: (g: GroupParts) => string;
+  /** header in the inspector, where width is short */
+  short?: string;
+  title?: string;
+  format: CellFormat;
+  /** direction of the first click on the header */
+  firstSort: 'asc' | 'desc';
+  /** grid width in the inspector / in History & tables */
+  w: string;
+  wf?: string;
+  /** shown in History & tables only */
+  full?: boolean;
+}
+
+export interface FigureSpec {
+  id: 'volcano';
+  label: string;
+}
+
+export interface KindSpec {
+  label: string;
+  unit: [string, string];
+  icon: IconName;
+  layout: Block[];
+  figures: FigureSpec[];
+  searchPlaceholder: string;
+  /** in column order; columns the result does not have are left out, extra columns of the method are not shown */
+  columns: ColumnSpec[];
+  /** one-line parameter summary of the header */
+  summary(info: ResultInfo): string;
+  /** how to read the result in Python */
+  code(info: ResultInfo, group: string, identity: string | null): string;
+}
+
+export function groupParts(group: string): GroupParts {
+  const i = group.indexOf('_vs_');
+  return i < 0 ? { cnd: group, ref: 'rest' } : { cnd: group.slice(0, i), ref: group.slice(i + 4) };
+}
+
+/** "3_vs_rest" -> "3 vs rest" */
+export const groupLabel = (group: string) => group.replace('_vs_', ' vs ');
+
+const q = (s: string) => JSON.stringify(s);
+
+const DE: KindSpec = {
+  label: 'Differential expression',
+  unit: ['gene', 'genes'],
+  icon: 'chart-scatter',
+  layout: ['header', 'selectors', 'figure', 'table'],
+  figures: [{ id: 'volcano', label: 'Volcano' }],
+  searchPlaceholder: 'Search genes',
+  columns: [
+    { name: 'gene', label: () => 'gene', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
+    { name: 'score', label: () => 'score', format: 'num', firstSort: 'desc', w: '52px', wf: '72px' },
+    { name: 'logFC', label: () => 'logFC', format: 'num', firstSort: 'desc', w: '52px', wf: '72px' },
+    { name: 'pval', label: () => 'p-value', short: 'p', format: 'p', firstSort: 'asc', w: '64px', wf: '80px' },
+    { name: 'padj', label: () => 'adj. p-value', short: 'adj. p', format: 'p', firstSort: 'asc', w: '64px', wf: '96px' },
+    { name: 'pct_cnd', label: () => '% in group', format: 'pct', firstSort: 'desc', w: '72px', wf: '88px', full: true },
+    { name: 'pct_ref', label: (g) => (g.ref === 'rest' ? '% in rest' : `% in ${g.ref}`), format: 'pct', firstSort: 'desc', w: '72px', wf: '88px', full: true },
+    { name: 'mean_cnd', label: () => 'mean in group', format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
+    { name: 'mean_ref', label: (g) => (g.ref === 'rest' ? 'mean in rest' : `mean in ${g.ref}`), format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
+  ],
+  summary(info) {
+    const p = info.params;
+    const parts = [
+      p.group_key ? String(p.group_key) : '',
+      `vs ${p.reference_group ?? 'rest'}`,
+      p.method ? String(p.method) : '',
+      p.layer ? String(p.layer) : '',
+      p.cell_identity_key ? `by ${p.cell_identity_key}` : '',
+    ];
+    return parts.filter(Boolean).join(' · ');
+  },
+  code(info, group, identity) {
+    const rows = [`df = adata.uns[${q(info.key)}]["table"]`, `df = df[df["contrast"] == ${q(group)}]`];
+    if (identity !== null) rows.push(`df = df[df["cell_identity"] == ${q(identity)}]`);
+    return rows.join('\n') + '\n';
+  },
+};
+
+export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE };
+
+export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
+
+// ---------------------------------------------------------------- cell text
+
+/** Compact numbers: 2 decimals, whole above 1,000, scientific below 0.01. */
+export function fmtNum(v: number): string {
+  if (v === 0) return '0';
+  const a = Math.abs(v);
+  if (a < 0.01) return v.toExponential(1);
+  if (a >= 1000) return Math.round(v).toLocaleString('en-US');
+  return v.toFixed(2);
+}
+
+export function fmtCell(v: string | number | null, format: CellFormat): string {
+  if (v === null) return '–';
+  if (typeof v === 'string') return v;
+  if (format === 'p') return v === 0 ? '0' : v.toExponential(1);
+  if (format === 'pct') return `${Math.round(v * 100)}%`;
+  return fmtNum(v);
+}
