@@ -1,8 +1,11 @@
 // Size check after QC (HANDOFF "Size check after QC", approved 2026-12-02): after a QC run, sclab estimates the peak
 // memory of the rest of the active workflow (`estimate.pipeline`); at >= 75% of the 4 GB browser limit an inline
 // notice shows on the QC panel and the next step's panel (SizeNotice). Its actions: Subsample to 20k (sclab's
-// "Subsample Cells" step: History entry, off-row chip; clears the notice), Continue anyway (dismisses; Run on long
-// steps then carries a warning icon), Use a kernel (a toast for now).
+// "Subsample Cells" step: History entry, off-row chip), Continue anyway (dismisses until the next QC or Subsample run
+// changes the data; Run on long steps then carries a warning icon), Use a kernel (a toast for now).
+//
+// A Subsample run (from the notice or the catalog) estimates again: still >= 75% of the limit brings the notice back
+// with the new numbers. A cleared notice must never hide a real risk (design owner, 2026-12-02).
 //
 // The limit is RAM, never a cell count. Not a modal, never blocks Run.
 import { runtime } from './runtime.svelte';
@@ -17,20 +20,22 @@ export const SUBSAMPLE_N = 20_000;
 /** Warn from this share of the limit (as the size check and the per-step line). */
 const WARN = 0.75;
 
-/** '' nothing to say · notice: near the limit, shown · continued: dismissed with Continue anyway · subsampled */
+/** '' nothing to say · notice: near the limit, shown · continued: dismissed with Continue anyway · subsampled: checked
+ *  again after Subsample, fits */
 export type SizeState = '' | 'notice' | 'continued' | 'subsampled';
 
 const isStep = (h: HistoryEntry | undefined, description: string) => !!h && h.step === description && (!h.status || h.status === 'success');
 
 class SizeCheck {
   state = $state<SizeState>('');
-  /** estimated peak of the remaining pipeline (bytes), from the check after the latest QC run */
+  /** estimated peak of the remaining pipeline (bytes), from the check after the latest QC or Subsample run */
   peak = $state<number | null>(null);
   /** the item (chip) whose QC run the check followed: the notice shows on its panel and the next row slot's */
   qcKey = $state('');
-  /** history index of that QC entry, and of the Subsample entry that cleared the notice */
+  /** history index of that QC entry, and of the latest Subsample entry checked (with the peak before it) */
   private qcAt = -1;
   private subAt = -1;
+  private prevPeak: number | null = null;
   private qcStep = 'QC';
   private subStep = 'Subsample Cells';
   private seq = 0;
@@ -49,11 +54,14 @@ class SizeCheck {
   /** A step ran here (not a replay). `step`: sclab's name; `key`: the item; `history`: the history after the run. */
   async ran(step: string, key: string, history: HistoryEntry[]) {
     if (step === SUBSAMPLE_STEP) {
-      if (this.state === 'notice' || this.state === 'continued') {
-        this.state = 'subsampled';
-        this.subAt = history.length - 1;
-        this.subStep = history[this.subAt]?.step ?? this.subStep;
-      }
+      // no QC check to follow (Subsample before any QC): nothing was shown, QC will estimate
+      if (this.qcAt < 0) return;
+      const n = ++this.seq;
+      this.prevPeak = this.peak;
+      this.subAt = history.length - 1;
+      this.subStep = history[this.subAt]?.step ?? this.subStep;
+      // the old state stays until the new estimate is in: a notice shows its old numbers, a dismissed one stays dismissed
+      await this.estimate(n, 'subsampled');
       return;
     }
     if (step !== QC_STEP) return;
@@ -64,13 +72,19 @@ class SizeCheck {
     this.qcAt = history.length - 1;
     this.qcStep = history[this.qcAt]?.step ?? this.qcStep;
     this.subAt = -1;
+    this.prevPeak = null;
+    await this.estimate(n, '');
+  }
+
+  /** Estimate the rest of the pipeline; >= 75% of the limit shows the notice, else `fits`. Fails: no change. */
+  private async estimate(n: number, fits: SizeState) {
     try {
       const r = await runtime.backend.call('estimate.pipeline', { after: QC_STEP });
       if (n !== this.seq || r.peak_bytes == null) return;
       this.peak = r.peak_bytes;
-      this.state = r.peak_bytes >= WARN * WASM_LIMIT ? 'notice' : '';
+      this.state = r.peak_bytes >= WARN * WASM_LIMIT ? 'notice' : fits;
     } catch {
-      // no estimate (older sclab, no dataset): no notice
+      // no estimate (older sclab, no dataset): QC leaves no notice, Subsample keeps what was shown
     }
   }
 
@@ -78,17 +92,19 @@ class SizeCheck {
     if (this.state === 'notice') this.state = 'continued';
   }
 
-  /** After a restore or reopen: drop the notice if its QC run is gone; bring it back if the Subsample run that cleared
-   *  it is gone. */
+  /** After a restore or reopen: drop the notice if its QC run is gone; go back to the state before the Subsample run if
+   *  that run is gone. */
   sync(history: HistoryEntry[]) {
     if (!this.state && this.qcAt < 0) return;
     if (!isStep(history[this.qcAt], this.qcStep)) {
       this.reset();
       return;
     }
-    if (this.state === 'subsampled' && !isStep(history[this.subAt], this.subStep)) {
+    if (this.subAt >= 0 && !isStep(history[this.subAt], this.subStep)) {
+      this.peak = this.prevPeak;
       this.state = this.peak != null && this.peak >= WARN * WASM_LIMIT ? 'notice' : '';
       this.subAt = -1;
+      this.prevPeak = null;
     }
   }
 
@@ -99,6 +115,7 @@ class SizeCheck {
     this.qcKey = '';
     this.qcAt = -1;
     this.subAt = -1;
+    this.prevPeak = null;
   }
 }
 

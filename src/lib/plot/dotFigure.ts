@@ -149,9 +149,9 @@ export interface DotDraw {
   M: DotMatrix;
   /** each gene scaled to 0–1 */
   scale: boolean;
-  /** bold labels: the selected gene and group */
+  /** bold labels: the selected gene, and the groups the main plot highlights */
   selGene: string | null;
-  selGroup: string | null;
+  selGroups: string[];
   /** the hovered cell (gene, group indices) */
   hover: { gi: number; ci: number } | null;
   /** draw the legend right of the plot (a snapshot: the tab shows it beside the canvas) */
@@ -212,7 +212,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
       const r = L.genesOnX ? j : i;
       const cx = L.gx + (c + 0.5) * L.px;
       const cy = L.gy + (r + 0.5) * L.py;
-      const rad = Math.max(0.8, rmax * Math.sqrt(f));
+      const rad = Math.max(L.mini ? 1.5 : 0.8, rmax * Math.sqrt(f)); // inspector: a dot stays visible at 28 groups
       ctx.beginPath();
       ctx.arc(cx, cy, rad, 0, 6.2832);
       ctx.fillStyle = colors[Math.round(t * (colors.length - 1))];
@@ -226,7 +226,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
   }
 
   const lab = (text: string, isGene: boolean) => {
-    const on = isGene ? text === p.selGene : text === p.selGroup;
+    const on = isGene ? text === p.selGene : p.selGroups.includes(text);
     ctx.font = `${on ? '600 ' : ''}12px ${isGene ? C.mono : C.font}`;
     ctx.fillStyle = on ? C.ink : C.axis;
   };

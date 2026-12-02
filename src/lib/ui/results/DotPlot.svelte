@@ -1,6 +1,7 @@
 <!-- Dot plot of a DE result (LayoutB deDot): per group of an obs column (default: the result's own), the genes' fraction
      expressing (dot size) and mean (color), from `result.dotplot` (sclab.tools.group_summary). Genes: the top N per
-     contrast (in bands over the gene blocks when grouped by the result's column) or a list. mini = the result view in the
+     contrast among those passing the result's adj. p cut-off (in bands over the gene blocks when grouped by the result's
+     column), with a note when fewer pass, or a list. Group labels the main plot highlights are bold. mini = the result view in the
      inspector (cells fit the space); full = History & tables and the plot tab (22 px cells, the area scrolls), with the
      legend beside it when `legend`. Hover shows the numbers; a click on a dot or a gene acts like a table click
      (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl. -->
@@ -10,6 +11,8 @@
   import { gradient } from '../../plot/colormaps';
   import { fmtCell, fmtNum } from '../../state/resultKinds';
   import { dotTag, results, type DotGenes } from '../../state/results.svelte';
+  import { plotData } from '../../state/plotData.svelte';
+  import { plots } from '../../state/plots.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
 
@@ -23,7 +26,6 @@
     scale = false,
     legend = false,
     selected = null,
-    selGroup = null,
     onpick,
     ongroup,
     onresolved,
@@ -37,9 +39,8 @@
     swap?: boolean;
     scale?: boolean;
     legend?: boolean;
-    /** gene and group shown bold */
+    /** gene shown bold (the groups come from the main plot's highlight) */
     selected?: string | null;
-    selGroup?: string | null;
     onpick: (gene: string, newTab: boolean) => void;
     ongroup: (column: string, group: string, newTab: boolean) => void;
     /** a custom list as the data names it (exact names, once each), and the names it lacks */
@@ -85,6 +86,47 @@
 
   const M = $derived(shown ? dotMatrix(shown) : null);
 
+  /** Group labels shown bold: the categories the main plot highlights (legend or group-label click) when it is colored by
+   *  this plot's group column. The highlight holds category indices; the names come from the plot's colors. */
+  let selGroups = $state.raw<string[]>([]);
+  $effect(() => {
+    const col = shown?.groupby;
+    const by = plots.shownColor;
+    const hl = [...plots.highlight];
+    void results.gen;
+    if (!col || by?.column !== col || !hl.length) {
+      selGroups = [];
+      return;
+    }
+    let live = true;
+    plotData.color(plotData.dataId(), { column: col }).then(
+      (c) => {
+        if (live) selGroups = c.kind === 'categorical' ? hl.map((k) => c.categories[k]).filter((x) => x !== undefined) : [];
+      },
+      () => {
+        if (live) selGroups = [];
+      },
+    );
+    return () => {
+      live = false;
+    };
+  });
+
+  /** Top genes: when fewer pass the result's adj. p cut-off than asked for, a muted note under the plot. One contrast
+   *  short: its numbers; several: how many and the fewest asked for, the numbers in the tooltip. */
+  const cap = $derived.by(() => {
+    const d = data && data.tag === tag ? data : null;
+    if (!d || !('top' in genes) || genes.padj === null) return null;
+    const short = d.short ?? [];
+    if (!short.length) return null;
+    const cut = `adj. p ≤ ${genes.padj}`;
+    const gk = String(results.list.find((r) => r.key === resultKey)?.params.group_key ?? '');
+    const title = short.map((x) => `${x.label}: ${x.found} of ${x.wanted}`).join(' · ');
+    if (!d.genes.length) return { text: `No genes pass ${cut}`, title };
+    if (short.length === 1) return { text: `${gk ? `${gk} ` : ''}${short[0].label} · ${short[0].found} of ${short[0].wanted} genes pass ${cut}`, title };
+    return { text: `${short.length} groups · fewer than ${short[0].wanted} genes pass ${cut}`, title };
+  });
+
   let wrap = $state<HTMLDivElement>();
   let canvas = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -121,11 +163,11 @@
 
   function figure(t: DotTheme, live: boolean): DotDraw | null {
     if (!L || !M) return null;
-    return { w: L.W, h: L.H, L, M, scale, selGene: selected, selGroup, hover: live ? hover : null, legend: false, theme: t };
+    return { w: L.W, h: L.H, L, M, scale, selGene: selected, selGroups, hover: live ? hover : null, legend: false, theme: t };
   }
 
   $effect(() => {
-    void [L, M, hover, scale, selected, selGroup, theme];
+    void [L, M, hover, scale, selected, selGroups, theme];
     const cv = canvas;
     const fig = theme ? figure(theme, true) : null;
     if (!cv) return;
@@ -150,7 +192,7 @@
     const lay = dotLayout(ctx, M, 0, 0, mini, swap, t);
     const fw = lay.cw + 16 + LEGEND_W;
     const fh = Math.max(lay.ch, LEGEND_H + 8);
-    const fig: DotDraw = { w: fw, h: fh, L: { ...lay, W: fw, H: fh }, M, scale, selGene: selected, selGroup, hover: null, legend: true, theme: t };
+    const fig: DotDraw = { w: fw, h: fh, L: { ...lay, W: fw, H: fh }, M, scale, selGene: selected, selGroups, hover: null, legend: true, theme: t };
     return { w: fw, h: fh, render: (c, s) => drawDot(c, s, fig, true) };
   }
 
@@ -206,6 +248,7 @@
 </script>
 
 <div class="dot" class:full={!mini}>
+  <div class="main">
   <div class="wrap" bind:this={wrap} aria-busy={loading} onscroll={leave}>
     <div class="inner">
       <canvas bind:this={canvas} aria-label={aria} class:pick={pointer} style="width:{L?.W ?? 0}px;height:{L?.H ?? 0}px" onpointermove={move} onpointerleave={leave} onclick={click}></canvas>
@@ -217,6 +260,8 @@
       {/if}
     </div>
     {#if note}<p class="note danger">{note}</p>{/if}
+  </div>
+  {#if cap}<p class="cap" title={cap.title}>{cap.text}</p>{/if}
   </div>
   {#if loading && !error}
     <div class="computing" role="status">
@@ -246,6 +291,24 @@
     min-height: 0;
     display: flex;
     gap: var(--sc-s-4);
+  }
+  .main {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .cap {
+    flex: 0 0 auto;
+    margin: 0;
+    font-size: var(--sc-fs-sm);
+    line-height: 16px;
+    color: var(--sc-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .wrap {
     position: relative;

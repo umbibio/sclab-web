@@ -31,12 +31,13 @@ export interface ResultViewState {
   fig: FigureSpec['id'];
 }
 
-/** The genes of a dot plot: the top N per contrast, or a list. */
-export type DotGenes = { top: number } | { custom: string[] };
+/** The genes of a dot plot: the top N per contrast among those passing the result's adj. p cut-off (`padj`; null: no
+ *  limit), or a list. */
+export type DotGenes = { top: number; padj: number | null } | { custom: string[] };
 
 /** Identity of a dot plot's numbers (cache and "last shown" key). */
 export const dotTag = (key: string, identity: string | null, groupby: string | null, genes: DotGenes) =>
-  [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}` : `c:${genes.custom.join(',')}`].join('|');
+  [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}@${genes.padj ?? 'all'}` : `c:${genes.custom.join(',')}`].join('|');
 
 /** A box drawn on the volcano, in data coordinates: logFC from x0 to x1, -log10 adj. p from y0 to y1. */
 export interface Brush {
@@ -376,7 +377,7 @@ class Results {
     const id = dotTag(key, identity, groupby, genes);
     let p = this.dotCache.get(id);
     if (!p) {
-      p = runtime.backend.call('result.dotplot', { key, identity, groupby, ...('top' in genes ? { top: genes.top } : { genes: genes.custom }) });
+      p = runtime.backend.call('result.dotplot', { key, identity, groupby, ...('top' in genes ? { top: genes.top, max_padj: genes.padj } : { genes: genes.custom }) });
       this.dotCache.set(id, p);
       p.catch(() => this.dotCache.delete(id));
     }

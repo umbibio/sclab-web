@@ -56,7 +56,8 @@
   const groupCols = $derived((dataset.summary?.obs ?? []).filter((o) => o.kind !== 'numeric').map((o) => o.name));
   const dotInfo = $derived(act?.kind === 'dot' ? results.list.find((r) => r.key === act.key) : undefined);
   /** the tab's genes as a request */
-  const dotGenes = $derived(act?.kind === 'dot' ? (act.genes === 'custom' ? { custom: act.custom } : { top: Number(act.genes.slice(3)) }) : { top: 3 });
+  const dotPadj = $derived(act?.kind === 'dot' ? (results.view(act.key)?.padj ?? null) : null);
+  const dotGenes = $derived(act?.kind === 'dot' ? (act.genes === 'custom' ? { custom: act.custom } : { top: Number(act.genes.slice(3)), padj: dotPadj }) : { top: 3, padj: null });
   let geneText = $state('');
   /** custom genes the data doesn't have (the last add) */
   let notFound = $state<string[]>([]);
@@ -68,7 +69,7 @@
     if (t?.kind !== 'dot' || t.genes !== 'custom') return;
     void results.gen;
     let live = true;
-    results.dotplot(t.key, t.identity, null, { top: 1 }).then(
+    results.dotplot(t.key, t.identity, null, { top: 1, padj: results.view(t.key)?.padj ?? null }).then(
       (d) => {
         if (!live) return;
         topOne = [...new Set(d.genes)];

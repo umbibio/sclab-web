@@ -111,7 +111,7 @@
               <DotPlot
                 resultKey={info.key}
                 identity={view.identity}
-                genes={{ top: full ? 3 : 1 }}
+                genes={{ top: full ? 3 : 1, padj: view.padj }}
                 size={full ? 'full' : 'mini'}
                 selected={plots.shownColor?.gene ?? null}
                 onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}

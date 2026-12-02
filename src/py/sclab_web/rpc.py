@@ -1108,12 +1108,15 @@ def _match_genes(var, genes) -> tuple[list[str], list[str]]:
 
 @method("result.dotplot")
 def result_dotplot(key: str, identity: str | None = None, groupby: str | None = None, top: int = 3,
-                   genes: list | None = None):
+                   genes: list | None = None, max_padj: float | None = None):
     """Dot plot numbers of a DE result: per group of ``groupby`` (None: the result's group column)
     and gene, the mean and the fraction of cells with a nonzero value (sclab.tools.group_summary).
     Genes: ``genes`` (custom; unknown names come back in ``missing``), else the top ``top`` genes
     with logFC > 0 of each tested contrast in the table's order (the method's own), in blocks
     (``bands``) when ``groupby`` is the result's group column (a gene may repeat), else once each.
+    ``max_padj`` (the table's adj. p cut-off; None: none) limits those to the genes that pass it,
+    as ``result.table`` does; ``short`` names the contrasts where fewer than ``top`` pass although
+    more would without the cut-off: ``{label, found, wanted}``.
     When the result ran per cell identity, only the cells of ``identity`` count. Values come from
     the result's layer; for pseudobulk methods (a counts layer) from its log2-CPM. Buffers ``mean``
     and ``fraction`` (float32, genes x groups, row-major)."""
@@ -1138,15 +1141,21 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
         rows = t[t["cell_identity"].astype(str) == str(identity)]
     var = adata.var_names
 
-    missing, bands = [], None
+    missing, bands, short = [], None, []
     if genes is not None:
         names, missing = _match_genes(var, genes)
     else:
         names, blocks = [], []
-        contrast = rows["contrast"].astype(str)
-        up = rows["logFC"].to_numpy(dtype=float) > 0
-        for c in dict.fromkeys(contrast):
-            picked = [g for g in rows.loc[(contrast == c).to_numpy() & up, "gene"].astype(str) if g in var][: int(top)]
+        n = int(top)
+
+        def ups(c, cut):  # the contrast's genes up in it, in the table's order, in the data
+            r = _de_rows(key, c, identity, cut)
+            return [g for g in r.loc[r["logFC"].to_numpy(dtype=float) > 0, "gene"].astype(str) if g in var]
+
+        for c in dict.fromkeys(rows["contrast"].astype(str)):
+            picked = ups(c, max_padj)[:n]
+            if max_padj is not None and len(picked) < min(n, len(ups(c, None))):
+                short.append({"label": c.split("_vs_")[0], "found": len(picked), "wanted": n})
             blocks.append({"label": c.split("_vs_")[0], "start": len(names), "end": len(names) + len(picked)})
             names += picked
         if groupby == gcol:
@@ -1199,7 +1208,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
         frac = df["fraction"].to_numpy(dtype=np.float32).reshape(ng, nu).T[at]
     _BUFFERS.update(mean=np.ascontiguousarray(mean, dtype=np.float32), fraction=np.ascontiguousarray(frac, dtype=np.float32))
     return {"genes": names, "bands": bands, "groupby": groupby, "groups": groups, "n_cells": n_cells,
-            "layer": layer, "values": "log2cpm" if cpm else "layer", "missing": missing,
+            "layer": layer, "values": "log2cpm" if cpm else "layer", "missing": missing, "short": short,
             "seconds": round(time.perf_counter() - t0, 3)}
 
 

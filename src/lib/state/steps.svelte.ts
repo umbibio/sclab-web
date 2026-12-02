@@ -714,7 +714,7 @@ class Steps {
       await this.refreshAll();
       await results.reload();
       tables.prune();
-      // after QC: the size check of the rest of the pipeline (notice near the limit); after Subsample: notice cleared
+      // after QC or Subsample: the size check of the rest of the pipeline (notice at >= 75% of the limit)
       if (!action) void sizeCheck.ran(schema?.name ?? name, name, res.summary.history);
     } catch (e) {
       if (this.ctx !== ctx) return;

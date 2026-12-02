@@ -599,8 +599,12 @@ export class MockBackend implements Backend {
   private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
   /** `?backend=mock&afterqc=near`: size check after QC (HANDOFF mock switch "After QC: fits | near limit"). fits
    *  (default): the rest of the pipeline peaks at about 1.6 GB, no notice. near: QC leaves 82,140 cells, peak about
-   *  3.4 GB, so the notice shows on the QC panel and the next step's (and Doublet detection is over the limit). */
-  private afterQc: 'fits' | 'near' = typeof location !== 'undefined' && new URLSearchParams(location.search).get('afterqc') === 'near' ? 'near' : 'fits';
+   *  3.4 GB, so the notice shows on the QC panel and the next step's (and Doublet detection is over the limit).
+   *  stillnear: as near, but Subsample leaves the peak at 3.1 GB, so the notice comes back with the new numbers. */
+  private afterQc: 'fits' | 'near' | 'stillnear' = (() => {
+    const v = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('afterqc') : null;
+    return v === 'near' || v === 'stillnear' ? v : 'fits';
+  })();
   private wf: MockWorkflow = MOCK_BUILTIN[0];
   /** imported workflows (kept for the session), seeded with one that repeats steps */
   private custom: MockWorkflow[] = [MOCK_LAB];
@@ -689,9 +693,11 @@ export class MockBackend implements Backend {
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
     const rows = new Map<string, (string | number | null)[][]>();
-    for (const g of groups) {
+    // contrasts 2 and 5 are weak: fewer genes pass a strict adj. p (the dot plot's "3 of 5 genes pass" note)
+    const weak: Record<number, number> = { 2: 0.25, 5: 0.2 };
+    for (const [gi, g] of groups.entries()) {
       const list = genes.map((gene) => {
-        const score = (rnd() - 0.5) * 30 * rnd() ** 3;
+        const score = (rnd() - 0.5) * 30 * rnd() ** 3 * (weak[gi] ?? 1);
         const lfc = score / 4 + (rnd() - 0.5) * 0.5;
         const p = Math.min(1, Math.exp(-Math.abs(score) * 2.5) * (0.5 + rnd()));
         const pctC = rnd();
@@ -731,6 +737,7 @@ export class MockBackend implements Backend {
     let genes: string[] = [];
     let bands: ResultOf<'result.dotplot'>['bands'] = null;
     const missing: string[] = [];
+    const short: { label: string; found: number; wanted: number }[] = [];
     if (p.genes) {
       const names = new Map<string, string>();
       for (const g of [...(this.varFrame ??= mockVar()).index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
@@ -741,8 +748,12 @@ export class MockBackend implements Backend {
       }
     } else {
       const blocks: { label: string; start: number; end: number }[] = [];
+      const n = p.top ?? 3;
       for (const [c, rows] of r.rows) {
-        const picked = rows.filter((x) => (x[1] as number) > 0).slice(0, p.top ?? 3).map((x) => String(x[0]));
+        // as result.table: only the genes that pass the cut-off (a null padj never does), in the table's order
+        const up = rows.filter((x) => (x[1] as number) > 0);
+        const picked = (p.max_padj != null ? up.filter((x) => x[4] != null && (x[4] as number) <= p.max_padj!) : up).slice(0, n).map((x) => String(x[0]));
+        if (p.max_padj != null && picked.length < Math.min(n, up.length)) short.push({ label: c.split('_vs_')[0], found: picked.length, wanted: n });
         blocks.push({ label: c.split('_vs_')[0], start: genes.length, end: genes.length + picked.length });
         genes.push(...picked);
       }
@@ -786,15 +797,16 @@ export class MockBackend implements Backend {
     });
     return {
       genes, bands, groupby, groups: used.map((j) => cats[j]), n_cells: used.map((j) => size[j]), mean, fraction,
-      layer: String(r.info.params.layer ?? 'X'), values: String(r.info.params.method ?? '').startsWith('pseudobulk') ? 'log2cpm' : 'layer', missing,
+      layer: String(r.info.params.layer ?? 'X'), values: String(r.info.params.method ?? '').startsWith('pseudobulk') ? 'log2cpm' : 'layer', missing, short,
     };
   }
 
   /** estimate.pipeline: the active slots after QC, Preprocess the peak. Peak about 1.6 GB (fits), 3.4 GB (near, 82,140
-   *  cells), 1.4 GB after Subsample to 20,000 cells (HANDOFF mock values). */
+   *  cells), 1.4 GB after Subsample to 20,000 cells (3.1 GB with afterqc=stillnear) (HANDOFF mock values). */
   private pipelineEstimate(): PipelineEstimate {
     const n = MOCK_SUMMARY.n_obs;
-    const peak = (this.subsampled ? 1.4 : this.afterQc === 'near' && n > MOCK_N_OBS ? 3.4 : 1.6) * GB;
+    const big = this.afterQc !== 'fits' && n > MOCK_N_OBS;
+    const peak = (this.subsampled ? (this.afterQc === 'stillnear' ? 3.1 : 1.4) : big ? 3.4 : 1.6) * GB;
     const heap = this.live;
     const ids = slotIds(this.wf);
     const qc = this.wf.steps.findIndex((s) => s.step === 'qc');
@@ -1013,7 +1025,7 @@ export class MockBackend implements Backend {
         const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         MOCK_SUMMARY.history.push(entry);
         if (p.step === 'qc') this.subsampled = false;
-        if (p.step === 'qc' && this.afterQc === 'near') {
+        if (p.step === 'qc' && this.afterQc !== 'fits') {
           MOCK_SUMMARY.n_obs = 82_140;
           this.used = 2.6 * GB; // QC's own peak grew the wasm memory
           this.live = 2.0 * GB;

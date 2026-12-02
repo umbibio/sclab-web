@@ -132,6 +132,8 @@ export interface DotPlotData {
   values: 'layer' | 'log2cpm';
   /** custom genes not in the data */
   missing: string[];
+  /** top genes: contrasts where fewer than `wanted` pass the adj. p cut-off although more would without it */
+  short?: { label: string; found: number; wanted: number }[];
 }
 
 export interface ResultTable {
@@ -528,11 +530,12 @@ export interface Methods {
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
-  /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order); groups of
+  /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order, only genes
+   *  that pass `max_padj` when given: the result table's cut-off); groups of
    *  `groupby` (null: the result's group column); only the cells of `identity` when per identity. Typed arrays,
    *  transferred. LookupError "column 'x' missing". */
   'result.dotplot': {
-    params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null };
+    params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null; max_padj?: number | null };
     result: DotPlotData;
   };
   'result.delete': { params: { key: string }; result: { deleted: string } };
