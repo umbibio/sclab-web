@@ -253,6 +253,41 @@ export interface StepResult {
   entry: HistoryEntry & { versions?: Record<string, string | null> };
 }
 
+/** Point positions of a scatter (`plot.coords`): one per cell, float32, NaN for missing. */
+export interface PlotCoords {
+  n: number;
+  x: Float32Array;
+  y: Float32Array;
+  /** finite min and max; null when every value is missing */
+  x_range: [number, number] | null;
+  y_range: [number, number] | null;
+}
+
+/** Per-cell colors (`plot.color`): numbers (an obs column, or a gene in a layer) or category codes. */
+export type PlotColor =
+  | {
+      kind: 'numeric';
+      /** float32, NaN for missing */
+      values: Float32Array;
+      range: [number, number] | null;
+      n_nan: number;
+      column?: string;
+      gene?: string;
+      /** the layer read ("X" for X) and its caption name (X: what it holds, e.g. "counts_log1p_scale") */
+      layer?: string;
+      layer_label?: string;
+    }
+  | {
+      kind: 'categorical';
+      /** category index per cell; `na_code` (the type's top value) for missing */
+      codes: Uint8Array | Uint16Array;
+      categories: string[];
+      counts: number[];
+      na_code: number;
+      n_na: number;
+      column: string;
+    };
+
 // ---------- methods ----------
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. */
@@ -352,6 +387,12 @@ export interface Methods {
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
+  /** Point positions: two columns of obsm[data_key] (x, y: 0-based positions), or two numeric obs columns (data_key
+   *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
+  'plot.coords': { params: { data_key: string; x: number | string; y: number | string }; result: PlotCoords };
+  /** Colors: an obs column, or a gene in a layer (null: the log-normalized unscaled data, else X). LookupError
+   *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing". */
+  'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
   'debug.sleep': { params: { seconds: number }; result: { slept: number } };
   /** Restore points (OPFS). status: is it usable here, and how much room is left. */

@@ -131,6 +131,79 @@ function mockVar(): MockFrame {
   return { index, cols };
 }
 
+// ---------- synthetic plot data (plot.coords, plot.color), consistent with mockObs ----------
+// A UMAP with one blob per leiden cluster, a PCA (30 components) of the same clusters, genes high in 1-3 clusters
+// picked by the name's hash (as Plot.dc.html fakes expression).
+
+interface MockPlot {
+  n: number;
+  cluster: Uint16Array;
+  umap: [Float32Array, Float32Array];
+  pca: Float32Array[];
+}
+
+function mockPlot(obs: MockFrame): MockPlot {
+  const rnd = mockRandom(5);
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd() || 1e-9)) * Math.cos(2 * Math.PI * rnd());
+  const n = obs.index.length;
+  const leiden = obs.cols.find((c) => c.name === 'leiden');
+  const k = MOCK_SUMMARY.obs.find((c) => c.name === 'leiden')?.n_categories ?? 1;
+  const cluster = Uint16Array.from(leiden?.rank ?? new Array(n).fill(0));
+  // cluster centers on a golden-angle spiral, each with its own spread and tilt
+  const centers = Array.from({ length: k }, (_, j) => {
+    const r = 2.2 * Math.sqrt(j + 1);
+    const a = j * 2.39996;
+    return { x: r * Math.cos(a), y: r * Math.sin(a), sx: 0.5 + 0.7 * rnd(), sy: 0.4 + 0.6 * rnd(), t: rnd() * Math.PI, bend: (rnd() - 0.5) * 0.4 };
+  });
+  const ux = new Float32Array(n);
+  const uy = new Float32Array(n);
+  const pca = Array.from({ length: 30 }, () => new Float32Array(n));
+  for (let i = 0; i < n; i++) {
+    const c = centers[cluster[i] % k];
+    const g1 = gauss() * c.sx;
+    const g2 = gauss() * c.sy + c.bend * g1 * g1;
+    ux[i] = c.x + g1 * Math.cos(c.t) - g2 * Math.sin(c.t);
+    uy[i] = c.y + g1 * Math.sin(c.t) + g2 * Math.cos(c.t);
+    for (let d = 0; d < 30; d++) {
+      const base = d === 0 ? c.x * 3 : d === 1 ? c.y * 3 : d < 6 ? Math.sin(cluster[i] * (d + 1)) * 6 : 0;
+      pca[d][i] = base + gauss() * (8 / (d + 2));
+    }
+  }
+  return { n, cluster, umap: [ux, uy], pca };
+}
+
+function hashStr(s: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+  return h >>> 0;
+}
+
+/** A gene's log-normalized expression per cell: high in 1-3 clusters chosen by its name, sparse elsewhere. */
+function mockGene(p: MockPlot, gene: string): Float32Array {
+  const h = hashStr(gene);
+  const k = Math.max(...p.cluster) + 1;
+  const hot = new Set(Array.from({ length: 1 + (h % 3) }, (_, j) => hashStr(`${gene}:${j}`) % k));
+  const rnd = mockRandom(1 + (h % 2147483646));
+  const top = 2.5 + 2.5 * rnd();
+  const v = new Float32Array(p.n);
+  for (let i = 0; i < p.n; i++) {
+    const r = rnd();
+    if (hot.has(p.cluster[i])) v[i] = r > 0.15 ? top * (0.35 + 0.65 * rnd()) : 0;
+    else v[i] = r < 0.04 ? 0.3 + 0.7 * rnd() : 0;
+  }
+  return v;
+}
+
+const finiteRange = (v: Float32Array): [number, number] | null => {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const a of v) {
+    if (a < lo) lo = a;
+    if (a > hi) hi = a;
+  }
+  return lo <= hi ? [lo, hi] : null;
+};
+
 /** The obs.table / var.table contract on a mock frame. */
 function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: FrameQuery): FrameTable {
   const shown = p.columns ? f.cols.filter((c) => p.columns!.includes(c.name)) : f.cols;
@@ -423,6 +496,7 @@ export class MockBackend implements Backend {
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
+  private plotFrame: MockPlot | null = null;
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
   private addDE(historyId: number, groupKey: string) {
@@ -673,6 +747,63 @@ export class MockBackend implements Backend {
         const cell = (v: Cell) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
         const lines = [t.columns.map((c) => c.name), ...t.rows].map((r) => r.map(cell).join(','));
         result = { text: lines.join('\n') + '\n', rows: t.total };
+        break;
+      }
+      case 'plot.coords': {
+        await sleep(30);
+        const obs = (this.obsFrame ??= mockObs());
+        const pl = (this.plotFrame ??= mockPlot(obs));
+        let x: Float32Array;
+        let y: Float32Array;
+        if (p.data_key === 'metadata') {
+          const col = (name: string) => {
+            const c = obs.cols.find((o) => o.name === name && o.kind === 'number');
+            if (!c) throw new BackendError({ type: 'LookupError', message: `column '${name}' missing` });
+            return Float32Array.from(c.values, (v) => (v === null ? NaN : Number(v)));
+          };
+          x = col(p.x);
+          y = col(p.y);
+        } else {
+          const m = p.data_key === 'X_umap' ? pl.umap : p.data_key === 'X_pca' ? pl.pca : null;
+          if (!m) throw new BackendError({ type: 'LookupError', message: `data '${p.data_key}' missing` });
+          x = m[p.x].slice();
+          y = m[p.y].slice();
+        }
+        result = { n: pl.n, x, y, x_range: finiteRange(x), y_range: finiteRange(y) };
+        break;
+      }
+      case 'plot.color': {
+        await sleep(30);
+        const obs = (this.obsFrame ??= mockObs());
+        const pl = (this.plotFrame ??= mockPlot(obs));
+        if (p.gene) {
+          if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
+          const layer = p.layer ?? 'counts_log1p';
+          if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
+          let v = mockGene(pl, p.gene);
+          if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
+          else if (layer === 'X') {
+            const mean = v.reduce((a, b) => a + b, 0) / v.length;
+            const sd = Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / v.length) || 1;
+            v = v.map((a) => (a - mean) / sd);
+          }
+          result = { kind: 'numeric', values: v, range: finiteRange(v), n_nan: 0, gene: p.gene, layer, layer_label: layer === 'X' ? MOCK_SUMMARY.x_name : layer };
+          break;
+        }
+        const col = obs.cols.find((o) => o.name === p.column);
+        const info = MOCK_SUMMARY.obs.find((o) => o.name === p.column);
+        if (!col || !info) throw new BackendError({ type: 'LookupError', message: `column '${p.column}' missing` });
+        if (info.kind === 'numeric') {
+          const v = Float32Array.from(col.values, (a) => (a === null ? NaN : Number(a)));
+          result = { kind: 'numeric', values: v, range: finiteRange(v), n_nan: v.filter(Number.isNaN).length, column: p.column };
+          break;
+        }
+        const categories = info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j));
+        const at = new Map(categories.map((c, j) => [c, j]));
+        const codes = Uint8Array.from(col.values, (a) => (a === null ? 255 : (at.get(String(a)) ?? 255)));
+        const counts = categories.map(() => 0);
+        for (const c of codes) if (c !== 255) counts[c]++;
+        result = { kind: 'categorical', codes, categories, counts, na_code: 255, n_na: codes.filter((c) => c === 255).length, column: p.column };
         break;
       }
       case 'result.volcano': {

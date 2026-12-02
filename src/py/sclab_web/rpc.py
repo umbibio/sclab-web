@@ -1046,6 +1046,177 @@ def var_csv(sort: str | None = None, desc: bool = False, query: str | None = Non
     return _frame_csv("var", _adata().var, "gene", sort, desc, query, columns)
 
 
+# ---------------------------------------------------------------- plot
+# Scatter data for the plot area. Numbers travel as bytes, not JSON lists: a handler leaves numpy
+# arrays in _BUFFERS and returns their metadata; the host takes them right after the call
+# (take_buffers) and sends them as typed arrays (the Pyodide worker transfers them). Coordinates and
+# values are float32 with NaN for missing; categorical codes are uint8 (< 255 categories) or uint16,
+# with the type's top value (``na_code``) for missing. The bases and plottable columns are the
+# dataset summary's obsm and obs.
+
+_BUFFERS: dict = {}
+
+
+def take_buffers() -> list:
+    """[(name, array)] the last plot.* call left (C-contiguous), then forget them."""
+    out = list(_BUFFERS.items())
+    _BUFFERS.clear()
+    return out
+
+
+def _finite_range(v) -> list | None:
+    import numpy as np
+
+    ok = np.isfinite(v)
+    if not ok.any():
+        return None
+    return [float(v[ok].min()), float(v[ok].max())]
+
+
+def _obs_numbers(adata, column: str):
+    """A numeric or boolean obs column as float32 (NaN for missing); ValueError for other kinds."""
+    import numpy as np
+    import pandas as pd
+
+    if column not in adata.obs.columns:
+        raise LookupError(f"column '{column}' missing")
+    s = adata.obs[column]
+    if isinstance(s.dtype, pd.CategoricalDtype) or not (pd.api.types.is_numeric_dtype(s.dtype) or pd.api.types.is_bool_dtype(s.dtype)):
+        raise ValueError(f"column '{column}' is not numeric")
+    return np.ascontiguousarray(s.to_numpy(dtype=np.float32, na_value=np.nan))
+
+
+@method("plot.coords")
+def plot_coords(data_key: str, x, y):
+    """Point positions: two components of ``adata.obsm[data_key]`` (``x``, ``y``: 0-based column
+    positions), or two numeric obs columns (``data_key`` "metadata", ``x``/``y`` column names).
+    Buffers ``x`` and ``y`` (float32, NaN for missing)."""
+    import numpy as np
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+
+    adata = _adata()
+    t0 = time.perf_counter()
+    if data_key == "metadata":
+        xs, ys = _obs_numbers(adata, str(x)), _obs_numbers(adata, str(y))
+    else:
+        if data_key not in adata.obsm:
+            raise LookupError(f"data '{data_key}' missing")
+        m = adata.obsm[data_key]
+        m = m.to_numpy() if hasattr(m, "to_numpy") else np.asarray(m)
+        if m.ndim != 2:
+            raise ValueError(f"data '{data_key}' is not a matrix")
+        i, j = int(x), int(y)
+        if not (0 <= i < m.shape[1] and 0 <= j < m.shape[1]):
+            raise ValueError(f"data '{data_key}' has {m.shape[1]} components")
+        xs = np.ascontiguousarray(m[:, i], dtype=np.float32)
+        ys = np.ascontiguousarray(m[:, j], dtype=np.float32)
+    _BUFFERS.update(x=xs, y=ys)
+    return {"n": int(adata.n_obs), "x_range": _finite_range(xs), "y_range": _finite_range(ys),
+            "seconds": round(time.perf_counter() - t0, 3)}
+
+
+def _gene_layer(adata) -> str:
+    """The layer a gene is colored from by default: the log-normalized unscaled data (as the Gene
+    Expression step), else X."""
+    try:
+        from sclab.utils import unscaled_layer
+    except ImportError:
+        return "X"
+    try:
+        return unscaled_layer(adata)
+    except Exception:  # noqa: BLE001 - odd uns contents: plain X
+        return "X"
+
+
+def _gene_values(adata, gene: str, layer: str):
+    """One gene's values in every cell, float32. Reads the gene's column without slicing a view."""
+    import numpy as np
+    import scipy.sparse as sp
+
+    if gene not in adata.var_names:
+        raise LookupError(f"gene '{gene}' missing")
+    loc = adata.var_names.get_loc(gene)
+    if isinstance(loc, slice):
+        j = int(loc.start or 0)
+    elif isinstance(loc, (int, np.integer)):
+        j = int(loc)
+    else:  # a duplicated name: the first
+        j = int(np.flatnonzero(loc)[0])
+    if layer != "X" and layer not in adata.layers:
+        raise LookupError(f"layer '{layer}' missing")
+    X = adata.X if layer == "X" else adata.layers[layer]
+    if X is None:
+        raise LookupError("X missing")
+    if sp.issparse(X):
+        if X.format == "csr":
+            # CSR: one pass over the indices beats scipy's column slicing
+            X = sp.csr_matrix(X) if not isinstance(X, sp.csr_matrix) else X
+            hit = np.flatnonzero(X.indices == j)
+            out = np.zeros(X.shape[0], dtype=np.float32)
+            rows = np.searchsorted(X.indptr, hit, side="right") - 1
+            out[rows] = X.data[hit]
+            return out
+        return np.asarray(X[:, j].toarray(), dtype=np.float32).ravel()
+    return np.ascontiguousarray(np.asarray(X[:, j]), dtype=np.float32).ravel()
+
+
+@method("plot.color")
+def plot_color(column: str | None = None, gene: str | None = None, layer: str | None = None):
+    """Per-cell colors: an obs ``column`` or a ``gene``'s values in ``layer`` (None: the default
+    layer, see _gene_layer; "X" for X). Numbers: buffer ``values`` (float32, NaN for missing).
+    Categorical, boolean and text columns: buffer ``codes`` (uint8/uint16, ``na_code`` for missing)
+    with the ``categories`` and their ``counts``. A missing gene, layer or column raises LookupError
+    ("gene 'XIST' missing")."""
+    import numpy as np
+    import pandas as pd
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+
+    adata = _adata()
+    t0 = time.perf_counter()
+    if gene:
+        lay = layer or _gene_layer(adata)
+        v = _gene_values(adata, gene, lay)
+        _BUFFERS.update(values=v)
+        from sclab.utils import x_name
+
+        label = (x_name(adata) or "X") if lay == "X" else lay
+        return {"kind": "numeric", "gene": gene, "layer": lay, "layer_label": label, "range": _finite_range(v),
+                "n_nan": int(np.isnan(v).sum()), "seconds": round(time.perf_counter() - t0, 3)}
+    if not column:
+        raise ValueError("Nothing to color by")
+    if column not in adata.obs.columns:
+        raise LookupError(f"column '{column}' missing")
+    s = adata.obs[column]
+    dt = s.dtype
+    if not isinstance(dt, pd.CategoricalDtype) and pd.api.types.is_numeric_dtype(dt) and not pd.api.types.is_bool_dtype(dt):
+        v = np.ascontiguousarray(s.to_numpy(dtype=np.float32, na_value=np.nan))
+        _BUFFERS.update(values=v)
+        return {"kind": "numeric", "column": column, "range": _finite_range(v), "n_nan": int(np.isnan(v).sum()),
+                "seconds": round(time.perf_counter() - t0, 3)}
+    if isinstance(dt, pd.CategoricalDtype):
+        codes = s.cat.codes.to_numpy().astype(np.int64)
+        cats = [str(c) for c in dt.categories]
+    elif pd.api.types.is_bool_dtype(dt):
+        na = pd.isna(s).to_numpy()
+        codes = np.where(na, -1, s.fillna(False).to_numpy(dtype=bool).astype(np.int64))
+        cats = ["False", "True"]
+    else:  # text: its distinct values, sorted
+        codes, uniq = _factorize(s)
+        codes = np.asarray(codes, dtype=np.int64)
+        cats = [str(c) for c in uniq]
+    if len(cats) >= 65535:
+        raise ValueError(f"column '{column}' has {len(cats):,} values")
+    dtype = np.uint8 if len(cats) < 255 else np.uint16
+    na_code = int(np.iinfo(dtype).max)
+    counts = np.bincount(codes[codes >= 0], minlength=len(cats))
+    out = np.where(codes < 0, na_code, codes).astype(dtype)
+    _BUFFERS.update(codes=np.ascontiguousarray(out))
+    return {"kind": "categorical", "column": column, "categories": cats, "counts": counts.tolist(),
+            "na_code": na_code, "n_na": int((codes < 0).sum()), "seconds": round(time.perf_counter() - t0, 3)}
+
+
 # ---------------------------------------------------------------- debug
 
 

@@ -1,0 +1,461 @@
+<!-- The cell scatter (Plot.dc.html canvas): points on a 2D canvas, device pixel ratio aware, colors from the design
+     tokens. Drag pans, the wheel zooms around the pointer (both keep the color; a new data key or axes reset the view).
+     While panning or zooming a large plot, the last full drawing is moved as a bitmap and redrawn once the gesture
+     settles. Hover rings the topmost point under the pointer and shows its value. -->
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { readTheme, type PlotTheme } from '../../plot/colormaps';
+  import { slotColors, type Encoded } from '../../plot/encode';
+  import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, type Atlas, type Rect, type View } from '../../plot/render';
+  import type { Positions } from '../../state/plotData.svelte';
+
+  let {
+    pos,
+    enc,
+    markerSize = 1,
+    opacity = 1,
+    equal = false,
+    hover: hoverOn = true,
+    viewKey,
+    right = 0,
+    dim = false,
+    label,
+    valueName,
+    memo,
+  }: {
+    pos: Positions;
+    enc: Encoded;
+    /** multiplier of the automatic marker size */
+    markerSize?: number;
+    opacity?: number;
+    equal?: boolean;
+    hover?: boolean;
+    /** a new value resets the view (data key and axes) */
+    viewKey: string;
+    /** px kept free on the right (the legend) */
+    right?: number;
+    dim?: boolean;
+    /** aria label */
+    label: string;
+    /** what the tooltip names the value by (gene or column); '' = no tooltip */
+    valueName: string;
+    /** where the pan and zoom outlive this component (a hidden tab) */
+    memo?: { key: string; view: unknown };
+  } = $props();
+
+  const PAD = 10;
+  const SETTLE_MS = 140;
+  /** a full drawing slower than this moves the bitmap while panning or zooming */
+  const SLOW_MS = 12;
+
+  let wrap = $state<HTMLDivElement>();
+  let canvas = $state<HTMLCanvasElement>();
+  let w = $state(0);
+  let h = $state(0);
+  let dpr = $state(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1);
+  /** bumped when the theme may have changed */
+  let themeTick = $state(0);
+  /** the user's window (pan/zoom); null = fit the data */
+  let zoom = $state.raw<View | null>(null);
+  let hoverI = $state(-1);
+  let hoverAt = $state<{ x: number; y: number } | null>(null);
+
+  const rect = $derived<Rect>({ l: PAD, t: PAD, w: Math.max(10, w - 2 * PAD - right), h: Math.max(10, h - 2 * PAD) });
+  const fit = $derived(fitView(pos.x_range, pos.y_range, rect, equal));
+  const view = $derived(zoom ? (equal ? equalize(zoom, rect) : zoom) : fit);
+  const diameter = $derived(autoMarkerSize(pos.n, rect.w, rect.h) * markerSize);
+  const grid = $derived(buildGrid(pos.x, pos.y, pos.x_range, pos.y_range));
+  /** draw position of each point (topmost = highest) */
+  const rank = $derived.by(() => {
+    const r = new Uint32Array(enc.n);
+    for (let j = 0; j < enc.order.length; j++) r[enc.order[j]] = j;
+    return r;
+  });
+
+  let lastKey = '';
+  $effect.pre(() => {
+    if (viewKey !== lastKey) {
+      // the first time: the window this tab had, if it showed the same data
+      zoom = !lastKey && memo?.key === viewKey ? (memo.view as View | null) : null;
+      lastKey = viewKey;
+      hoverI = -1;
+    }
+  });
+
+  $effect(() => {
+    if (memo) {
+      memo.key = viewKey;
+      memo.view = zoom;
+    }
+  });
+
+  // size and pixel ratio
+  $effect(() => {
+    if (!wrap) return;
+    const ro = new ResizeObserver(() => {
+      w = wrap!.clientWidth;
+      h = wrap!.clientHeight;
+      dpr = window.devicePixelRatio || 1;
+    });
+    ro.observe(wrap);
+    w = wrap.clientWidth;
+    h = wrap.clientHeight;
+    // a moved window or a browser zoom changes the ratio without a resize
+    let mq: MediaQueryList | null = null;
+    const onDpr = () => {
+      dpr = window.devicePixelRatio || 1;
+      watchDpr();
+    };
+    const watchDpr = () => {
+      mq?.removeEventListener('change', onDpr);
+      mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      mq.addEventListener('change', onDpr);
+    };
+    watchDpr();
+    // theme: a class, style or data attribute on <html>/<body>, or the system scheme
+    const bump = () => themeTick++;
+    const mo = new MutationObserver(bump);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    scheme.addEventListener('change', bump);
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+      mq?.removeEventListener('change', onDpr);
+      scheme.removeEventListener('change', bump);
+    };
+  });
+
+  // ---------------------------------------------------------------- drawing
+
+  let theme: PlotTheme | null = null;
+  let atlas: Atlas | null = null;
+  let atlasKey = '';
+  /** the last full drawing of the points (device px) and the view it shows */
+  let layer: HTMLCanvasElement | null = null;
+  let layerView: View | null = null;
+  let renderMs = 0;
+  let interacting = false;
+  let settleT: ReturnType<typeof setTimeout> | undefined;
+  let frame = 0;
+
+  function ensureLayer(W: number, H: number) {
+    if (!layer) layer = document.createElement('canvas');
+    if (layer.width !== W || layer.height !== H) {
+      layer.width = W;
+      layer.height = H;
+    }
+    return layer;
+  }
+
+  /** Draw every point into the layer for the current view. */
+  function renderLayer() {
+    if (!canvas || !theme) return;
+    const t0 = performance.now();
+    const W = Math.round(w * dpr);
+    const H = Math.round(h * dpr);
+    const L = ensureLayer(W, H);
+    const ctx = L.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const colors = slotColors(enc, theme);
+    const key = `${colors.join(',')}|${!!enc.size}|${diameter.toFixed(3)}|${dpr}`;
+    if (!atlas || key !== atlasKey) {
+      atlas = buildAtlas(colors, !!enc.size, diameter, dpr);
+      atlasKey = key;
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.l * dpr, rect.t * dpr, rect.w * dpr, rect.h * dpr);
+    ctx.clip();
+    drawPoints(ctx, pos.x, pos.y, enc, atlas, view, rect, dpr, opacity);
+    ctx.restore();
+    layerView = view;
+    renderMs = performance.now() - t0;
+  }
+
+  /** Put the layer on screen (moved to the current view if it was drawn for another), then the frame and the hover ring. */
+  function composite() {
+    const cv = canvas;
+    if (!cv || !layer || !layerView || !theme) return;
+    const W = Math.round(w * dpr);
+    const H = Math.round(h * dpr);
+    if (cv.width !== W) cv.width = W;
+    if (cv.height !== H) cv.height = H;
+    const ctx = cv.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const lv = layerView;
+    const v = view;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.l * dpr, rect.t * dpr, rect.w * dpr, rect.h * dpr);
+    ctx.clip();
+    if (lv === v) ctx.drawImage(layer, 0, 0);
+    else {
+      // data -> screen is linear: the layer drawn for lv, shown for v
+      const a = (lv.x1 - lv.x0) / (v.x1 - v.x0);
+      const b = rect.l + ((lv.x0 - v.x0) / (v.x1 - v.x0)) * rect.w - a * rect.l;
+      const c = (lv.y1 - lv.y0) / (v.y1 - v.y0);
+      const bottom = rect.t + rect.h;
+      const d = bottom - ((lv.y0 - v.y0) / (v.y1 - v.y0)) * rect.h - c * bottom;
+      ctx.setTransform(a, 0, 0, c, b * dpr, d * dpr);
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(layer, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+    }
+    ctx.restore();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.strokeStyle = theme.frame;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
+    const i = hoverI;
+    if (hoverOn && i >= 0 && i < pos.n) {
+      const p = toScreen(i);
+      if (p) {
+        const r = Math.max(3, diameter / 2 + 2);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = theme.halo;
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = theme.overlay;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+    }
+  }
+
+  function toScreen(i: number): { x: number; y: number } | null {
+    const v = view;
+    const x = rect.l + ((pos.x[i] - v.x0) / (v.x1 - v.x0)) * rect.w;
+    const y = rect.t + rect.h - ((pos.y[i] - v.y0) / (v.y1 - v.y0)) * rect.h;
+    return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+  }
+
+  /** Redraw on the next frame: `full` draws the points again (else only the composite). */
+  let wantFull = false;
+  function schedule(full: boolean) {
+    wantFull ||= full;
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!canvas || w <= 0 || h <= 0) return;
+      if (wantFull || !layer) {
+        // while panning or zooming a slow plot, move the bitmap; draw again once it settles
+        if (!(interacting && renderMs > SLOW_MS && layer)) renderLayer();
+        wantFull = false;
+      }
+      composite();
+    });
+  }
+
+  // a full drawing when what is drawn changes
+  $effect(() => {
+    void [pos, enc, view, diameter, opacity, w, h, dpr, rect];
+    if (!canvas) return;
+    void themeTick;
+    theme = readTheme(canvas);
+    schedule(true);
+  });
+
+  // the hover ring only
+  $effect(() => {
+    void [hoverI, hoverOn];
+    schedule(false);
+  });
+
+  function settle() {
+    clearTimeout(settleT);
+    settleT = setTimeout(() => {
+      interacting = false;
+      schedule(true);
+    }, SETTLE_MS);
+  }
+
+  onDestroy(() => {
+    cancelAnimationFrame(frame);
+    clearTimeout(settleT);
+  });
+
+  // ---------------------------------------------------------------- interaction
+
+  let drag: { x: number; y: number; v: View; moved: boolean } | null = null;
+  let panning = $state(false);
+
+  const local = (e: MouseEvent) => {
+    const r = canvas!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const p = local(e);
+    drag = { x: p.x, y: p.y, v: view, moved: false };
+    canvas!.setPointerCapture(e.pointerId);
+  }
+
+  function move(e: PointerEvent) {
+    const p = local(e);
+    if (drag) {
+      const dx = p.x - drag.x;
+      const dy = p.y - drag.y;
+      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      drag.moved = true;
+      panning = true;
+      interacting = true;
+      hoverI = -1;
+      hoverAt = null;
+      const kx = (drag.v.x1 - drag.v.x0) / rect.w;
+      const ky = (drag.v.y1 - drag.v.y0) / rect.h;
+      zoom = { x0: drag.v.x0 - dx * kx, x1: drag.v.x1 - dx * kx, y0: drag.v.y0 + dy * ky, y1: drag.v.y1 + dy * ky };
+      settle(); // a held drag that stops moving draws again too
+      return;
+    }
+    hoverMove(p.x, p.y);
+  }
+
+  let hoverFrame = 0;
+  let hoverWant: { x: number; y: number } | null = null;
+  function hoverMove(x: number, y: number) {
+    if (!hoverOn || !grid) return;
+    hoverWant = { x, y };
+    if (hoverFrame) return;
+    hoverFrame = requestAnimationFrame(() => {
+      hoverFrame = 0;
+      const q = hoverWant;
+      if (!q || !grid) return;
+      const inside = q.x >= rect.l && q.x <= rect.l + rect.w && q.y >= rect.t && q.y <= rect.t + rect.h;
+      const r = Math.max(3, diameter / 2) + 1;
+      const i = inside ? pick(grid, pos.x, pos.y, rank, view, rect, q.x, q.y, r, Math.max(8, r + 4)) : -1;
+      hoverI = i;
+      hoverAt = i >= 0 ? toScreen(i) : null;
+    });
+  }
+
+  function up() {
+    if (drag?.moved) settle();
+    drag = null;
+    panning = false;
+  }
+
+  function leave() {
+    hoverI = -1;
+    hoverAt = null;
+    hoverWant = null;
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    const p = local(e);
+    const v = view;
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    const f = Math.exp(Math.max(-1, Math.min(1, dy * 0.0015)));
+    const cx = v.x0 + ((Math.min(Math.max(p.x, rect.l), rect.l + rect.w) - rect.l) / rect.w) * (v.x1 - v.x0);
+    const cy = v.y0 + ((rect.t + rect.h - Math.min(Math.max(p.y, rect.t), rect.t + rect.h)) / rect.h) * (v.y1 - v.y0);
+    interacting = true;
+    hoverI = -1;
+    hoverAt = null;
+    zoom = { x0: cx - (cx - v.x0) * f, x1: cx + (v.x1 - cx) * f, y0: cy - (cy - v.y0) * f, y1: cy + (v.y1 - cy) * f };
+    settle();
+  }
+
+  // the wheel listener must not be passive (it keeps the page from scrolling)
+  $effect(() => {
+    const cv = canvas;
+    if (!cv) return;
+    cv.addEventListener('wheel', wheel, { passive: false });
+    return () => cv.removeEventListener('wheel', wheel);
+  });
+
+  /** Back to the whole data (toolbar Reset view). */
+  export function resetView() {
+    zoom = null;
+  }
+
+  /** Whether the view is zoomed or panned. */
+  export function zoomed(): boolean {
+    return zoom !== null;
+  }
+
+  /** What an export needs to draw this plot as it is. */
+  export function snapshot() {
+    return { view, rect, diameter, opacity, w, h, theme: canvas ? readTheme(canvas) : null };
+  }
+
+  const tip = $derived.by(() => {
+    if (hoverI < 0 || !hoverAt || !valueName || !hoverOn) return null;
+    const flip = hoverAt.x > w - 160;
+    return {
+      value: enc.valueText(hoverI),
+      style: `${flip ? `right:${Math.round(w - hoverAt.x + 12)}px` : `left:${Math.round(hoverAt.x + 12)}px`};top:${Math.max(2, Math.round(hoverAt.y - 12))}px`,
+    };
+  });
+</script>
+
+<div class="wrap" bind:this={wrap}>
+  <canvas
+    bind:this={canvas}
+    aria-label={label}
+    class:dim
+    class:panning
+    style="width:{w}px;height:{h}px"
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={up}
+    onpointerleave={leave}
+  ></canvas>
+  {#if tip}
+    <div class="tip" role="tooltip" style={tip.style}>
+      <span class="name">{valueName}</span>
+      <strong>{tip.value}</strong>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .wrap {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+  canvas {
+    display: block;
+    touch-action: none;
+    cursor: grab;
+  }
+  canvas.panning {
+    cursor: grabbing;
+  }
+  canvas.dim {
+    opacity: 0.6;
+  }
+  .tip {
+    position: absolute;
+    z-index: 3;
+    pointer-events: none;
+    display: flex;
+    align-items: baseline;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-1) var(--sc-s-2);
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    font-size: var(--sc-fs-sm);
+    line-height: 16px;
+    color: var(--sc-ink);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .name {
+    font-family: var(--sc-font-mono);
+    color: var(--sc-muted);
+  }
+  .tip strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+</style>

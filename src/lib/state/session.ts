@@ -1,6 +1,7 @@
 // Moves between picker and workspace: open after the size check, cancel a read, leave a dataset.
 import { code } from './code.svelte';
 import { dataset } from './dataset.svelte';
+import { plotData } from './plotData.svelte';
 import { plots } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime } from './runtime.svelte';
@@ -19,6 +20,7 @@ export async function openPending(maxBarcodes: number | null) {
     results.reset();
     tables.reset();
     plots.reset();
+    plotData.reset();
     await steps.load();
     dataset.pending = null;
     ui.section = 'analyze';
@@ -42,6 +44,7 @@ export function leaveDataset() {
   results.reset();
   tables.reset();
   plots.reset();
+  plotData.reset();
   toasts.clearShown();
   dataset.close();
   ui.closeCatalog();

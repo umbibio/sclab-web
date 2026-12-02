@@ -7,7 +7,7 @@
   import DataPage from '../history/DataPage.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
-  import PlotPlaceholder from './PlotPlaceholder.svelte';
+  import PlotArea from './PlotArea.svelte';
   import Rail from './Rail.svelte';
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
@@ -29,7 +29,7 @@
         {#if !ui.viewOnly}<StepRow />{/if}
         <div class="work">
           <div class="plotarea">
-            <PlotPlaceholder />
+            <PlotArea />
             <Toasts inset={ui.inspCollapsed && ui.peek ? ui.inspW : 0} />
           </div>
           <Inspector />
