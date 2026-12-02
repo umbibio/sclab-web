@@ -51,17 +51,25 @@
   $effect(() => {
     if (!open) return;
     const onScroll = (e: Event) => {
-      if (!wrap?.contains(e.target as Node)) close(false);
+      const t = e.target as Element | null;
+      if (!wrap?.contains(t) && !(t instanceof Element && t.closest('[data-colmenu]'))) close(false);
     };
     document.addEventListener('scroll', onScroll, true);
     return () => document.removeEventListener('scroll', onScroll, true);
   });
+  /** Render the open menu at the end of <body>: the inspector is its own stacking context, so no z-index inside it
+   *  can lift the menu above the step bar on a short window. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
   function close(refocus: boolean) {
     open = false;
     if (refocus) btn?.focus();
   }
   function docDown(e: PointerEvent) {
-    if (open && wrap && !wrap.contains(e.target as Node)) close(false);
+    const t = e.target as Element | null;
+    if (open && wrap && !wrap.contains(t) && !t?.closest?.('[data-colmenu]')) close(false);
   }
   function winKey(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
@@ -88,7 +96,7 @@
     onclick={toggle}>Columns</button
   >
   {#if open}
-    <div class="menu" role="group" aria-label="Columns shown" style={place}>
+    <div class="menu" role="group" aria-label="Columns shown" style={place} use:portal data-colmenu data-popover>
       <div class="menuhead">
         <span>{columns.length - nHidden} of {columns.length}</span>
         <button type="button" data-sc="btn-ghost" class="link" disabled={!nHidden} onclick={onshowall}>Show all</button>
@@ -115,7 +123,7 @@
   }
   .menu {
     position: fixed;
-    z-index: 40;
+    z-index: 90;
     width: 260px;
     display: flex;
     flex-direction: column;

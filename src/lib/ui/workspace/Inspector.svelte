@@ -87,7 +87,8 @@
   function docDown(e: PointerEvent) {
     if (!ui.peek) return;
     const t = e.target as HTMLElement | null;
-    if (!t?.closest?.('[data-peek]')) {
+    // [data-popover]: menus rendered at the end of <body> on behalf of something inside the inspector
+    if (!t?.closest?.('[data-peek], [data-popover]')) {
       clearTimers();
       ui.closePeek();
     } else if (ui.peekHovered && t.closest('[data-peek-panel]')) {
