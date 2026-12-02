@@ -37,13 +37,44 @@ export interface Verdict {
   openOk: boolean;
   openTip: string;
   footNote: string;
-  /** "Subset to highly variable genes first" applies (shown disabled until sclab supports it) */
+  /** the "Keep only HVGs" row shows: the file may run out of memory and sclab's estimate says it saves memory */
   hvg: boolean;
+  /** "Keeps about 2,000 genes · peak 3.4 → 1.9 GB · recorded in history" */
+  hvgDetail: string;
 }
 
-/** `cap`: barcodes kept from a raw 10x file, or null for all. */
-export function verdict(info: DatasetInfo, cap: number | null): Verdict {
-  const e = estimate(info, cap);
+/** What "Keep only HVGs" does to this file, from sclab's estimate on its shape (`estimate.shape`). */
+export interface HvgOption {
+  /** bytes it takes off Preprocess's peak */
+  saved: number;
+  /** N top genes (per method); null if unknown */
+  nTop: number | null;
+}
+
+/** "3.4 → 1.9 GB" (one unit when both are GB) */
+function fromTo(a: number, b: number): string {
+  if (a < 2 ** 30 || b < 2 ** 30) return `${gb(a)} → ${gb(b)}`;
+  return `${(a / 2 ** 30).toFixed(1)} → ${gb(b)}`;
+}
+
+function hvgDetail(from: number | null, to: number | null, nTop: number | null): string {
+  return [
+    nTop != null ? `Keeps about ${fmtInt(nTop)} genes` : 'Keeps the highly variable genes',
+    from != null && to != null ? `peak ${fromTo(from, to)}` : '',
+    'recorded in history',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/** `cap`: barcodes kept from a raw 10x file, or null for all. `hvg`: the Keep only HVGs option (null: no estimate, no
+ *  row); `keepHvg`: it is checked, so the peak is the reduced one. */
+export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false): Verdict {
+  const plain = estimate(info, cap);
+  // the row is for files near the limit that it helps; checked, it stays even when the reduced peak fits
+  const showHvg = !!hvg && hvg.saved > 0 && plain.level === 'warn';
+  const reduced = showHvg ? estimate(info, cap, hvg.saved) : plain;
+  const e = showHvg && keepHvg ? reduced : plain;
   const head = {
     ok: 'Fits this browser',
     warn: 'May run out of memory',
@@ -82,7 +113,7 @@ export function verdict(info: DatasetInfo, cap: number | null): Verdict {
     openOk: e.level !== 'over',
     openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this browser has ${LIMIT}` : '',
     footNote: e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
-    // HVG subset row hidden (markup kept) until sclab's estimate() gives Preprocess memory numbers (HANDOFF 2026-12-02)
-    hvg: false,
+    hvg: showHvg,
+    hvgDetail: showHvg ? hvgDetail(plain.pipeline_bytes, reduced.pipeline_bytes, hvg.nTop) : '',
   };
 }

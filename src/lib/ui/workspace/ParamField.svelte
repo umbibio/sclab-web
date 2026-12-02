@@ -1,7 +1,9 @@
 <!-- One step parameter (StepPanel.dc.html), from the schema plus its panel_state entry.
      Looks: normal; locked (value frozen while a step runs, text stays readable); disabled (enabled false: does not apply).
      The workflow editor's defaults form (StepPanel mode "defaults") adds a reset to the step default, the validation
-     error under the field and, for a text field, the dataset's values as suggestions. -->
+     error under the field and, for a text field, the dataset's values as suggestions.
+     A switch can carry a muted `note` under it (replacing its inline help text, which moves to the `tip` tooltip) and be
+     held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
@@ -17,6 +19,9 @@
     error = '',
     reset = null,
     suggest = [],
+    note = null,
+    tip = '',
+    disabled = false,
   }: {
     step: string;
     p: ParamSchema;
@@ -27,10 +32,13 @@
     error?: string;
     reset?: { tip: string; run: () => void } | null;
     suggest?: string[];
+    note?: string | null;
+    tip?: string;
+    disabled?: boolean;
   } = $props();
 
   const uid = $derived(`p-${step}-${p.name}`.replace(/\s+/g, '_'));
-  const off = $derived(!ps.enabled);
+  const off = $derived(!ps.enabled || disabled);
   const kind = $derived(off ? 'disabled' : locked ? 'locked' : 'normal');
   const dis = $derived(off || locked);
   const help = $derived(typeof p.help === 'string' ? p.help : '');
@@ -134,13 +142,14 @@
       {/if}
     {:else if p.type === 'Bool'}
       <div class="head">
-        <label class="bool {kind}">
+        <label class="bool {kind}" title={tip || undefined}>
           <input type="checkbox" checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
           <span>{label}</span>
-          {#if help}<span class="cap">{help}</span>{/if}
+          {#if help && note === null}<span class="cap">{help}</span>{/if}
         </label>
         {#if reset}{@render resetBtn(reset)}{/if}
       </div>
+      {#if note}<span class="cap note">{note}</span>{/if}
     {:else if p.type === 'Text'}
       <input
         id={uid}
@@ -299,6 +308,9 @@
     font-size: var(--sc-fs-sm);
     min-width: 36px;
     text-align: right;
+  }
+  .note {
+    padding-left: calc(16px + var(--sc-s-2));
   }
   .bool {
     display: flex;

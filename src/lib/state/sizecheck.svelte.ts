@@ -1,7 +1,8 @@
 // Size check after QC (HANDOFF "Size check after QC", approved 2026-12-02): after a QC run, sclab estimates the peak
 // memory of the rest of the active workflow (`estimate.pipeline`); at >= 75% of the 4 GB browser limit an inline
 // notice shows on the QC panel and the next step's panel (SizeNotice). Its actions: Subsample to 20k (sclab's
-// "Subsample Cells" step: History entry, off-row chip), Continue anyway (dismisses until the next QC or Subsample run
+// "Subsample Cells" step: History entry, off-row chip), Keep only HVGs (Preprocess's subset_hvg on, estimated again
+// with it), Continue anyway (dismisses until the next QC or Subsample run
 // changes the data; Run on long steps then carries a warning icon), Use a kernel (a toast for now).
 //
 // A Subsample run (from the notice or the catalog) estimates again: still >= 75% of the limit brings the notice back
@@ -86,6 +87,13 @@ class SizeCheck {
     } catch {
       // no estimate (older sclab, no dataset): QC leaves no notice, Subsample keeps what was shown
     }
+  }
+
+  /** Preprocess's "Keep only HVGs" was turned on: estimate again with its values, as after a Subsample run: still
+   *  >= 75% of the limit keeps the notice up with the new numbers, else it goes. */
+  async recheck() {
+    if (this.qcAt < 0) return;
+    await this.estimate(++this.seq, '');
   }
 
   continue() {

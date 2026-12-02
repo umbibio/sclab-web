@@ -12,8 +12,9 @@ import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
 
-/** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. */
-export async function openPending(maxBarcodes: number | null) {
+/** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. `keepHvg`: the size
+ *  check's "Keep only HVGs" was checked: Preprocess starts with it on (a value the user set). */
+export async function openPending(maxBarcodes: number | null, keepHvg = false) {
   try {
     // the workflow chosen in the app (Standard by default), never one stored in the file
     await dataset.openPending(maxBarcodes, workflows.ref);
@@ -25,6 +26,7 @@ export async function openPending(maxBarcodes: number | null) {
     plots.reset();
     plotData.reset();
     await steps.load();
+    if (keepHvg) await steps.keepOnlyHvgs();
     await views.load();
     dataset.pending = null;
     ui.section = 'analyze';

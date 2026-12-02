@@ -355,6 +355,18 @@ export interface PipelineEstimate {
   peak_bytes: number | null;
 }
 
+/** `estimate.shape`: Preprocess on a dataset of a given shape, without and with "Keep only HVGs" (size check before opening). */
+export interface ShapeEstimate {
+  /** Preprocess's extra peak memory (sclab's estimate); null without a model */
+  memory_bytes: number | null;
+  /** the same with subset_hvg on; null without a model, equal to memory_bytes when sclab has no subset_hvg */
+  hvg_memory_bytes: number | null;
+  /** N top genes per method (sclab's default when none is set), at most the gene count; null if unknown */
+  n_top_genes: number | null;
+  basis: string;
+  hvg_basis: string;
+}
+
 export interface SnapshotStatus {
   /** OPFS with sync access handles in this worker (false on WebKit, see the browser spike) */
   available: boolean;
@@ -561,6 +573,9 @@ export interface Methods {
   /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running
    *  them; `heap_bytes`: memory in use now (the worker's allocated heap), so the peak = heap + the largest extra. */
   'estimate.pipeline': { params: { after?: string; heap_bytes?: number | null }; result: PipelineEstimate };
+  /** Size check before opening: Preprocess's estimate on a shape (cells, genes, stored values of X; nothing is read),
+   *  without and with "Keep only HVGs". sclab's own estimate on a shape-only AnnData. */
+  'estimate.shape': { params: { n_obs: number; n_vars: number; nnz: number }; result: ShapeEstimate };
   /** Point positions: two columns of obsm[data_key] (x, y: 0-based positions), or two numeric obs columns (data_key
    *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
   'plot.coords': { params: { data_key: string; x: number | string; y: number | string }; result: PlotCoords };

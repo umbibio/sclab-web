@@ -23,6 +23,7 @@ import {
   type WorkflowIssue,
   type ViewSpec,
 } from './protocol';
+import { BASELINE } from '../sizing';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -262,7 +263,14 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Int', name: 'min_cells', label: 'Min cells', default: 3, min: 0 }),
     ] }),
   STEP({ name: 'preprocess', description: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 })] }),
+    params: [
+      P({ type: 'Choice', name: 'hvg_methods', label: 'HVG methods', multiple: true, default: ['seurat'], options: ['seurat', 'cell_ranger', 'seurat_v3', 'seurat_v3_paper'],
+        help: 'Select none to skip highly variable genes' }),
+      P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 }),
+      // sclab dev28: drops the other genes (and their layers) before normalize/log/scale
+      P({ type: 'Bool', name: 'subset_hvg', label: 'Keep only HVGs', default: false,
+        help: 'Saves memory: the other genes are dropped from this session (differential expression and gene plots use only the kept genes)' }),
+    ] }),
   STEP({ name: 'pca', description: 'PCA', label: 'PCA', short_label: 'PCA', pipeline: true, order: 30, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Int', name: 'n_comps', label: 'N components', default: 30, min: 2, max: 100 })] }),
   STEP({ name: 'integration', description: 'Integration', label: 'Integration', short_label: 'Integration', pipeline: true, order: 35, background: false, run_label: 'Run', actions: [],
@@ -358,7 +366,10 @@ function mockPanel(
   }
   const unavailable = step.name === 'doublet_detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
   // blocked by inputs: Neighbors before PCA ran
-  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
+  const noHvgMethod = step.name === 'preprocess' && params.subset_hvg?.value === true && !(Array.isArray(params.hvg_methods?.value) && params.hvg_methods.value.length);
+  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA')
+    ? 'Needs PCA'
+    : noHvgMethod ? "'Keep only HVGs' needs at least one HVG method" : null;
   return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
 }
 
@@ -590,6 +601,8 @@ export class MockBackend implements Backend {
   private live = 0.35 * GB;
   /** Subsample ran since the last QC run or open (estimate.pipeline: 1.4 GB) */
   private subsampled = false;
+  /** Preprocess's "Keep only HVGs" as the last panel_state set it (sclab keeps the step's values): the pipeline peak halves */
+  private hvgSubset = false;
   private name = MOCK_SUMMARY.name;
   private snaps = new Set<string>();
   /** uns["sclab"]["views"]: a JSON string, as sclab stores it */
@@ -809,7 +822,8 @@ export class MockBackend implements Backend {
   private pipelineEstimate(): PipelineEstimate {
     const n = MOCK_SUMMARY.n_obs;
     const big = this.afterQc !== 'fits' && n > MOCK_N_OBS;
-    const peak = (this.subsampled ? (this.afterQc === 'stillnear' ? 3.1 : 1.4) : big ? 3.4 : 1.6) * GB;
+    // Keep only HVGs: the peak about halves (3.4 -> 1.7 GB)
+    const peak = (this.subsampled ? (this.afterQc === 'stillnear' ? 3.1 : 1.4) : big ? 3.4 : 1.6) * GB * (this.hvgSubset ? 0.5 : 1);
     const heap = this.live;
     const ids = slotIds(this.wf);
     const qc = this.wf.steps.findIndex((s) => s.step === 'qc');
@@ -902,7 +916,12 @@ export class MockBackend implements Backend {
         if (/\.h5$/.test(name))
           result = { format: '10x-h5', format_label: '10x Genomics .h5', bytes: 34_045_991, n_obs: 1_146_696, n_vars: 9857,
             matrices: [{ name: 'X', nnz: nnz(18.1), dtype: 'int32', sparse: true }], obsm: [], can_cap_barcodes: true };
-        else if (/big/.test(name))
+        else if (/near|warm/.test(name)) {
+          // may run out of memory: full-pipeline peak 3.8 GB ("near", 100,000 cells) or 3.4 GB ("warm", 48,210 cells)
+          const near = /near/.test(name);
+          result = { format: 'h5ad', format_label: 'AnnData .h5ad, gzip', bytes: 1.4 * 2 ** 30, n_obs: near ? 100_000 : 48_210, n_vars: near ? 33_538 : 31_053,
+            matrices: [{ name: 'X', nnz: Math.round(((near ? 3.8 : 3.4) * GB - BASELINE) / 64), dtype: 'float32', sparse: true }], obsm: [], can_cap_barcodes: false };
+        } else if (/big/.test(name))
           result = { format: 'h5ad', format_label: 'AnnData .h5ad, gzip', bytes: 3.1 * 2 ** 30, n_obs: 200_000, n_vars: 33_538,
             matrices: [{ name: 'X', nnz: nnz(420), dtype: 'float32', sparse: true }], obsm: [], can_cap_barcodes: false };
         else
@@ -918,6 +937,7 @@ export class MockBackend implements Backend {
         this.used = 1.6 * GB;
         this.live = 1.2 * GB;
         this.subsampled = false;
+        this.hvgSubset = false;
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         this.name = name;
         // the workflow chosen in the app (the host always sends it); none sent: Standard
@@ -1020,6 +1040,7 @@ export class MockBackend implements Backend {
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const panel = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
+        if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
         result = deseq
@@ -1191,6 +1212,17 @@ export class MockBackend implements Backend {
         for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
+      case 'estimate.shape': {
+        // Preprocess on this shape: Keep only HVGs about halves the full-pipeline peak (3.8 -> 1.9 GB, 3.4 -> 1.7 GB)
+        await sleep(120);
+        const pipeline = BASELINE + 64 * Number(p.nnz);
+        const memory = Math.round(0.9 * pipeline);
+        result = {
+          memory_bytes: memory, hvg_memory_bytes: Math.round(memory - pipeline / 2), n_top_genes: Math.min(2000, Number(p.n_vars)),
+          basis: `~ ${(memory / 1e9).toFixed(2)} GB: mock`, hvg_basis: `~ ${((memory - pipeline / 2) / 1e9).toFixed(2)} GB: mock, keeping ≤4k HVGs (2000 assumed × 2 methods)`,
+        };
+        break;
+      }
       case 'estimate.pipeline':
         await sleep(150);
         result = this.pipelineEstimate();
