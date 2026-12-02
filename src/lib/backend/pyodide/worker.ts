@@ -304,8 +304,40 @@ async function resultXlsx(key: string): Promise<{ result: { filename: string; by
   }
 }
 
-async function route(id: number, method: string, params: any): Promise<string | { result: unknown }> {
+/** plot.*: the handler leaves numpy arrays in sclab_web.rpc's buffers and returns their metadata; the arrays go to the
+ *  page as typed arrays (copied out of the wasm heap once, then transferred), not as JSON lists. */
+async function withBuffers(method: string, params: unknown): Promise<{ result: unknown; transfer: Transferable[] } | string> {
+  const out = await call(method, params);
+  const res = JSON.parse(out);
+  if (!res.ok) return out;
+  const mod = py.pyimport('sclab_web.rpc');
+  const take = mod.take_buffers;
+  mod.destroy();
+  const list = take();
+  const arrays: Record<string, ArrayBufferView> = {};
+  try {
+    for (const pair of list) {
+      const name: string = pair.get(0);
+      const arr = pair.get(1);
+      const buf = arr.getBuffer();
+      try {
+        arrays[name] = buf.data.slice();
+      } finally {
+        buf.release();
+        arr.destroy();
+        pair.destroy();
+      }
+    }
+  } finally {
+    list.destroy();
+    take.destroy();
+  }
+  return { result: { ...res.result, ...arrays }, transfer: Object.values(arrays).map((a) => a.buffer as ArrayBuffer) };
+}
+
+async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'result.xlsx') return resultXlsx(params.key);
+  if (method === 'plot.coords' || method === 'plot.color') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id));
@@ -332,7 +364,7 @@ async function handle(id: number, method: string, params: unknown) {
     const out = await route(id, method, params);
     if (typeof out !== 'string') {
       const bytes = (out.result as { bytes?: Uint8Array }).bytes;
-      post({ kind: 'response', id, ok: true, result: out.result }, bytes ? [bytes.buffer] : []);
+      post({ kind: 'response', id, ok: true, result: out.result }, out.transfer ?? (bytes ? [bytes.buffer] : []));
       return;
     }
     const res = JSON.parse(out);

@@ -1,0 +1,101 @@
+// Color scales of the cell plot as 256-entry lookup tables, and the categorical palette. Oryel (genes, the default
+// continuous scale) and viridis (numeric obs columns), stops as in Plot.dc.html. The palette and the NA/point/overlay
+// colors come from the design tokens (--sc-cat-1 … 20, --sc-plot-*), read from CSS at draw time so a theme applies.
+import type { Colorscale } from '../state/plots.svelte';
+
+type RGB = [number, number, number];
+
+/** Oryel stops (plotly's carto "Oryel"), light to dark: Plot.dc.html ORY. */
+const ORYEL: RGB[] = [
+  [237, 229, 207],
+  [224, 194, 162],
+  [211, 156, 131],
+  [193, 118, 111],
+  [166, 84, 97],
+  [129, 55, 83],
+  [84, 31, 63],
+];
+
+/** viridis, the 10 stops of the --sc-viridis token. */
+const VIRIDIS: RGB[] = ['#440154', '#482878', '#3E4A89', '#31688E', '#26828E', '#1F9E89', '#35B779', '#6DCD59', '#B4DE2C', '#FDE725'].map(
+  (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)],
+);
+
+const STOPS: Record<Colorscale, RGB[]> = { Oryel: ORYEL, viridis: VIRIDIS };
+
+export const LUT_SIZE = 256;
+
+const luts = new Map<Colorscale, string[]>();
+
+/** 256 CSS colors from low to high. */
+export function lut(scale: Colorscale): string[] {
+  let out = luts.get(scale);
+  if (out) return out;
+  const stops = STOPS[scale];
+  out = [];
+  for (let i = 0; i < LUT_SIZE; i++) {
+    const t = (i / (LUT_SIZE - 1)) * (stops.length - 1);
+    const k = Math.min(stops.length - 2, Math.floor(t));
+    const f = t - k;
+    const a = stops[k];
+    const b = stops[k + 1];
+    out.push(`rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`);
+  }
+  luts.set(scale, out);
+  return out;
+}
+
+/** CSS gradient of a scale, low at the bottom (`to top`) or left (`to right`). */
+export function gradient(scale: Colorscale, dir: 'to top' | 'to right' = 'to top'): string {
+  return `linear-gradient(${dir},${STOPS[scale].map((c) => `rgb(${c.join(',')})`).join(',')})`;
+}
+
+/** Gradient stops for SVG/canvas: [offset 0–1, css color]. */
+export function stops(scale: Colorscale): [number, string][] {
+  const s = STOPS[scale];
+  return s.map((c, i) => [i / (s.length - 1), `rgb(${c.join(',')})`]);
+}
+
+export const PALETTE_SIZE = 20;
+
+/** Fallbacks when a token can't be read (tokens.css values). */
+const CAT_FALLBACK = ['#2463C8', '#C08A0E', '#32AF59', '#C24A1D', '#8F73B9', '#35BFEE', '#F176AB', '#834837', '#0D867F', '#A9BC36', '#3D3F8F', '#EBAD8D', '#6B8359', '#75527E', '#A65B73', '#286956', '#CFA3C9', '#6F9BEC', '#78A683', '#B86F9E'];
+
+/** Plot colors from the design tokens, as computed on `el` (so a theme on an ancestor applies). */
+export interface PlotTheme {
+  bg: string;
+  frame: string;
+  axis: string;
+  ink: string;
+  muted: string;
+  line: string;
+  surface: string;
+  point: string;
+  na: string;
+  overlay: string;
+  halo: string;
+  cat: string[];
+  font: string;
+  mono: string;
+}
+
+export function readTheme(el: Element): PlotTheme {
+  const css = getComputedStyle(el);
+  const v = (name: string, fb: string) => css.getPropertyValue(name).trim() || fb;
+  return {
+    bg: v('--sc-plot-bg', '#FFFFFF'),
+    frame: v('--sc-plot-frame', '#E2E4E8'),
+    axis: v('--sc-plot-axis', '#53575E'),
+    ink: v('--sc-ink', '#1B1E23'),
+    muted: v('--sc-muted', '#53575E'),
+    line: v('--sc-line', '#CDD0D5'),
+    surface: v('--sc-surface', '#FFFFFF'),
+    point: v('--sc-plot-point', '#858991'),
+    na: v('--sc-plot-na', '#C9CDD3'),
+    overlay: v('--sc-overlay', '#1B1E23'),
+    halo: v('--sc-overlay-halo', '#FFFFFF'),
+    cat: CAT_FALLBACK.map((fb, i) => v(`--sc-cat-${i + 1}`, fb)),
+    font: v('--sc-font-ui', 'system-ui, sans-serif'),
+    mono: v('--sc-font-mono', 'ui-monospace, monospace'),
+  };
+}

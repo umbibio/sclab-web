@@ -9,6 +9,7 @@
   import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
+  import PlotControls from '../plot/PlotControls.svelte';
   import ResultsPanel from '../results/ResultsPanel.svelte';
   import JobCard from './JobCard.svelte';
   import StepPanel from './StepPanel.svelte';
@@ -120,6 +121,8 @@
       <StepPanel />
     {:else if tab === 'results'}
       <ResultsPanel />
+    {:else if tab === 'plot'}
+      <PlotControls />
     {:else}
       <TabPlaceholder {tab} />
     {/if}
