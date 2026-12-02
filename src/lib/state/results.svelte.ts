@@ -39,8 +39,13 @@ export interface Brush {
 export interface VolcanoData {
   genes: string[];
   logfc: number[];
+  /** y: -log10 adj. p, or the score where the method gives no p-values */
   neglog10_padj: number[];
+  y_kind: 'padj' | 'score';
 }
+
+/** The contrasts that have rows (the others were skipped, e.g. too few cells). */
+export const testedGroups = (info: ResultInfo) => info.groups.filter((g) => !info.skipped.some((s) => s.group === g));
 
 const firstLine = (s: string) => s.split('\n')[0];
 
@@ -112,7 +117,7 @@ class Results {
     const views: Record<string, ResultViewState> = {};
     for (const r of list) {
       const old = this.views[r.key];
-      const group = old && r.groups.includes(old.group) ? old.group : (r.groups[0] ?? '');
+      const group = old && testedGroups(r).includes(old.group) ? old.group : (testedGroups(r)[0] ?? '');
       const identity = old && old.identity !== null && r.identities.includes(old.identity) ? old.identity : (r.identities[0] ?? null);
       const kind = kindOf(r);
       const padj = kind.padj && kind.hasPValues(r) ? (old?.padj ?? kind.padj[0]) : null;
@@ -127,7 +132,7 @@ class Results {
     this.volcanoCache.clear();
     if (!list.some((r) => r.key === this.sel)) this.sel = list[0]?.key ?? '';
     // plot tabs of results or groups that are gone
-    plots.keepOnly((t) => t.kind !== 'volcano' || list.some((r) => r.key === t.key && r.groups.includes(t.group)));
+    plots.keepOnly((t) => t.kind !== 'volcano' || list.some((r) => r.key === t.key && testedGroups(r).includes(t.group)));
   }
 
   reset() {
@@ -163,10 +168,11 @@ class Results {
   }
 
   /** Header click: sort by the column, first in its own direction, then the other way. */
-  sortBy(key: string, column: string, first: 'asc' | 'desc') {
+  sortBy(key: string, column: string, first: 'asc' | 'desc', base?: { column: string; desc: boolean }) {
     const v = this.views[key];
     if (!v) return;
-    if (v.sort === column) v.desc = !v.desc;
+    if (v.sort === null && base?.column === column) Object.assign(v, { sort: column, desc: !base.desc }); // the default order, reversed
+    else if (v.sort === column) v.desc = !v.desc;
     else Object.assign(v, { sort: column, desc: first === 'desc' });
     v.offset = 0;
   }

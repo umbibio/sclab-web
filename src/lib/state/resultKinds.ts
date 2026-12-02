@@ -48,6 +48,8 @@ export interface KindSpec {
   padj: number[] | null;
   /** The result has p-values (logreg gives none): without them there is no padj selector and no cut-off. */
   hasPValues(info: ResultInfo): boolean;
+  /** The column the method's own row order follows (shown as the sort arrow until a header is clicked). */
+  defaultSort(info: ResultInfo): { column: string; desc: boolean };
   /** in column order; columns the result does not have are left out, extra columns of the method are not shown */
   columns: ColumnSpec[];
   /** one-line parameter summary of the header */
@@ -75,6 +77,8 @@ const DE: KindSpec = {
   searchPlaceholder: 'Search genes',
   padj: [0.05, 0.01, 0.1],
   hasPValues: (info) => info.params.method !== 'logreg',
+  // cell-level methods rank by score; pseudobulk methods (pseudobulk_edger, pseudobulk_limma) by p-value
+  defaultSort: (info) => (String(info.params.method ?? '').startsWith('pseudobulk') ? { column: 'pval', desc: false } : { column: 'score', desc: true }),
   columns: [
     { name: 'gene', label: () => 'gene', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
     { name: 'score', label: () => 'score', format: 'num', firstSort: 'desc', w: '52px', wf: '72px' },
@@ -83,8 +87,8 @@ const DE: KindSpec = {
     { name: 'padj', label: () => 'adj. p-value', short: 'adj. p', format: 'p', firstSort: 'asc', w: '64px', wf: '96px' },
     { name: 'pct_cnd', label: () => '% in group', format: 'pct', firstSort: 'desc', w: '72px', wf: '88px', full: true },
     { name: 'pct_ref', label: (g) => (g.ref === 'rest' ? '% in rest' : `% in ${g.ref}`), format: 'pct', firstSort: 'desc', w: '72px', wf: '88px', full: true },
-    { name: 'mean_cnd', label: () => 'mean in group', format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
-    { name: 'mean_ref', label: (g) => (g.ref === 'rest' ? 'mean in rest' : `mean in ${g.ref}`), format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
+    { name: 'mean_cnd', label: () => 'Mean in group', format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
+    { name: 'mean_ref', label: (g) => (g.ref === 'rest' ? 'Mean in rest' : `Mean in ${g.ref}`), format: 'num', firstSort: 'desc', w: '80px', wf: '96px', full: true },
   ],
   summary(info) {
     const p = info.params;

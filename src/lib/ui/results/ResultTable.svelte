@@ -28,6 +28,8 @@
   const full = $derived(size === 'full');
   const kind = $derived(kindOf(info));
   const parts = $derived(groupParts(view.group));
+  /** the sort the rows show: the clicked column, else the method's own order */
+  const eff = $derived(view.sort !== null ? { column: view.sort, desc: view.desc } : kind.defaultSort(info));
   const cols = $derived(kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && (full || !c.full)));
   const grid = $derived(cols.map((c) => (full ? (c.wf ?? c.w) : c.w)).join(' '));
   /** entity type by column name (from the result, not the registry) */
@@ -153,7 +155,7 @@
   );
 
   function sortLabel(name: string) {
-    return view.sort === name ? (view.desc ? 'descending' : 'ascending') : 'none';
+    return eff.column === name ? (eff.desc ? 'descending' : 'ascending') : 'none';
   }
 
   function pick(e: MouseEvent, row: (string | number | null)[]) {
@@ -189,12 +191,12 @@
               type="button"
               data-sc="btn-ghost"
               class="hbtn"
-              class:on={view.sort === c.name}
+              class:on={eff.column === c.name}
               title={c.title ?? (c.short ? c.label(parts) : undefined)}
-              onclick={() => results.sortBy(info.key, c.name, c.firstSort)}
+              onclick={() => results.sortBy(info.key, c.name, c.firstSort, kind.defaultSort(info))}
             >
               <span class="hlabel">{(!full && c.short) || c.label(parts)}</span>
-              {#if view.sort === c.name}<Icon name={view.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
+              {#if eff.column === c.name}<Icon name={eff.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
             </button>
           </span>
         {/each}

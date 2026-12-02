@@ -1,5 +1,5 @@
 <!-- Header block of a result view (ResultView.dc.html): kind icon, name, time, icon actions (Open in History & tables in the
-     inspector, Export CSV, Code, Delete with a confirm) and a one-line parameter summary. -->
+     inspector, Export contrast (CSV), Code, Delete with a confirm) and a one-line parameter summary. -->
 <script lang="ts">
   import type { ResultInfo } from '../../backend';
   import { kindOf } from '../../state/resultKinds';
@@ -59,8 +59,8 @@
       type="button"
       data-sc="btn-icon"
       class="icon-btn"
-      aria-label="Export CSV"
-      title={busy ? 'Step running' : 'Export CSV'}
+      aria-label="Export contrast (CSV)"
+      title={busy ? 'Step running' : 'Export contrast (CSV)'}
       disabled={busy || !!results.exporting}
       aria-busy={exporting}
       onclick={() => results.exportCsv(info)}

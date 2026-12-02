@@ -21,13 +21,19 @@
   const view = $derived(results.view(info.key));
   const brush = $derived(view ? results.brushOf(info.key, view.group, view.identity) : null);
   let brushCount = $state(0);
-  const selectors = $derived([
-    { id: 'group', label: 'Contrast', value: view?.group ?? '', options: info.groups.map((g) => ({ v: g, label: groupLabel(g) })) },
-    ...(kind.padj && view?.padj != null
-      ? [{ id: 'padj', label: 'adj. p ≤', value: String(view.padj), options: kind.padj.map((x) => ({ v: String(x), label: String(x) })) }]
-      : []),
+  type Option = { v: string; label: string; disabled?: boolean; title?: string };
+  /** Skipped contrasts stay in the list, disabled, with the reason. */
+  const notTested = (g: string) => {
+    const s = info.skipped.find((x) => x.group === g);
+    return s ? { disabled: true, title: s.reason ? `Not tested · ${s.reason}` : 'Not tested' } : {};
+  };
+  const selectors = $derived<{ id: string; label: string; value: string; options: Option[] }[]>([
     ...(info.identities.length
       ? [{ id: 'identity', label: 'Cell identity', value: view?.identity ?? '', options: info.identities.map((g) => ({ v: g, label: g })) }]
+      : []),
+    { id: 'group', label: 'Contrast', value: view?.group ?? '', options: info.groups.map((g) => ({ v: g, label: groupLabel(g), ...notTested(g) })) },
+    ...(kind.padj && view?.padj != null
+      ? [{ id: 'padj', label: 'adj. p ≤', value: String(view.padj), options: kind.padj.map((x) => ({ v: String(x), label: String(x) })) }]
       : []),
   ]);
 
@@ -48,7 +54,7 @@
           <label>
             {s.label}
             <select data-sc="field" class="field" value={s.value} onchange={(e) => select(s.id, e.currentTarget.value)}>
-              {#each s.options as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+              {#each s.options as o (o.v)}<option value={o.v} disabled={o.disabled} title={o.title}>{o.label}</option>{/each}
             </select>
           </label>
         {/each}

@@ -48,6 +48,8 @@
 
   const tag = $derived(`${resultKey}|${group}|${identity ?? ''}`);
   const shown = $derived(data && data.tag === tag ? data : (results.lastVolcano.get(tag) ?? null));
+  /** y is the score (methods without p-values): no cut-off line, y may be negative */
+  const byScore = $derived(shown?.y_kind === 'score');
 
   // fetch when the group changes or the list reloads; while a step runs, Python is busy: wait
   $effect(() => {
@@ -103,10 +105,11 @@
   /** Axis ranges: symmetric x, y from 0; the extremes beyond the 99.9th percentile sit on the frame. */
   const range = $derived.by(() => {
     const d = shown;
-    if (!d || !d.genes.length) return { xmax: 2, ymax: 2 };
+    if (!d || !d.genes.length) return { xmax: 2, ymin: 0, ymax: 2 };
     const xmax = Math.max(2, Math.ceil(quantile(d.logfc.map(Math.abs), 0.999)));
     const ymax = Math.max(2, Math.ceil(quantile(d.neglog10_padj, 0.999)));
-    return { xmax, ymax };
+    const ymin = d.y_kind === 'score' ? Math.min(0, Math.floor(quantile(d.neglog10_padj, 0.001))) : 0;
+    return { xmax, ymin, ymax };
   });
 
   const niceStep = (max: number, n: number) => {
@@ -128,10 +131,10 @@
     if (d && w > 0 && h > 0) {
       const pw = Math.max(10, w - M.l - M.r);
       const ph = Math.max(10, h - M.t - M.b);
-      const { xmax, ymax } = range;
+      const { xmax, ymin, ymax } = range;
       for (let i = 0; i < n; i++) {
         px[i] = M.l + ((clamp(d.logfc[i], -xmax, xmax) + xmax) / (2 * xmax)) * pw;
-        py[i] = M.t + ph - (clamp(d.neglog10_padj[i], 0, ymax) / ymax) * ph;
+        py[i] = M.t + ph - ((clamp(d.neglog10_padj[i], ymin, ymax) - ymin) / (ymax - ymin)) * ph;
       }
     }
     return { px, py };
@@ -142,7 +145,7 @@
     const d = shown;
     const n = d ? d.genes.length : 0;
     const c = new Int8Array(n);
-    if (d) for (let i = 0; i < n; i++) c[i] = d.neglog10_padj[i] >= pCut && Math.abs(d.logfc[i]) >= LFC_CUT ? (d.logfc[i] > 0 ? 1 : -1) : 0;
+    if (d) for (let i = 0; i < n; i++) c[i] = (d.y_kind === 'score' || d.neglog10_padj[i] >= pCut) && Math.abs(d.logfc[i]) >= LFC_CUT ? (d.logfc[i] > 0 ? 1 : -1) : 0;
     return c;
   });
 
@@ -186,9 +189,9 @@
     const mono = v('--sc-font-mono');
     const pw = Math.max(10, w - M.l - M.r);
     const ph = Math.max(10, h - M.t - M.b);
-    const { xmax, ymax } = range;
+    const { xmax, ymin, ymax } = range;
     const X = (x: number) => M.l + ((clamp(x, -xmax, xmax) + xmax) / (2 * xmax)) * pw;
-    const Y = (y: number) => M.t + ph - (clamp(y, 0, ymax) / ymax) * ph;
+    const Y = (y: number) => M.t + ph - ((clamp(y, ymin, ymax) - ymin) / (ymax - ymin)) * ph;
 
     ctx.font = `12px ${font}`;
     ctx.lineWidth = 1;
@@ -202,10 +205,10 @@
       if (t === -xmax) continue; // on the frame's corner, it would touch the y-axis labels
       ctx.fillText(minus(t), X(t), M.t + ph + 3);
     }
-    const ys = niceStep(ymax, mini ? 2 : 5);
+    const ys = niceStep(ymax - ymin, mini ? 2 : 5);
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    for (let t = 0; t <= ymax; t += ys) ctx.fillText(String(Math.round(t * 10) / 10), M.l - 4, Y(t));
+    for (let t = Math.ceil(ymin / ys) * ys; t <= ymax; t += ys) ctx.fillText(minus(Math.round(t * 10) / 10), M.l - 4, Y(t));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
     ctx.fillText('logFC', M.l + pw / 2, h - 1);
@@ -213,7 +216,7 @@
     ctx.translate(12, M.t + ph / 2);
     ctx.rotate(-Math.PI / 2);
     ctx.textBaseline = 'middle';
-    ctx.fillText('−log10 adj. p', 0, 0);
+    ctx.fillText(byScore ? 'Score' : '−log10 adj. p', 0, 0);
     ctx.restore();
 
     // thresholds
@@ -227,7 +230,7 @@
         ctx.lineTo(Math.round(X(x)) + 0.5, M.t + ph);
       }
     }
-    if (pCut < ymax) {
+    if (!byScore && pCut < ymax) {
       ctx.moveTo(M.l, Math.round(Y(pCut)) + 0.5);
       ctx.lineTo(M.l + pw, Math.round(Y(pCut)) + 0.5);
     }
@@ -270,11 +273,26 @@
       ctx.lineWidth = 1;
     };
 
+    // the box (under the labels, which carry their own halo)
+    const rect = (x0: number, y0: number, x1: number, y1: number) => {
+      const a = Math.min(x0, x1);
+      const b = Math.min(y0, y1);
+      ctx.strokeStyle = C.halo;
+      ctx.lineWidth = 5.5;
+      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.strokeStyle = C.ink;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
+      ctx.lineWidth = 1;
+    };
+    if (brush) rect(X(brush.x0), Y(brush.y0), X(brush.x1), Y(brush.y1));
+    if (drag?.moved) rect(drag.x0, drag.y0, drag.x1, drag.y1);
+
     // full: the 10 most significant genes, labeled with leader lines (ink on a white halo)
     if (!mini) {
       const top: number[] = [];
       for (let i = 0; i < n; i++) if (cls[i]) top.push(i);
-      top.sort((a, b) => d.neglog10_padj[b] - d.neglog10_padj[a]);
+      top.sort((a, b) => (byScore ? Math.abs(d.neglog10_padj[b]) - Math.abs(d.neglog10_padj[a]) : d.neglog10_padj[b] - d.neglog10_padj[a]));
       ctx.font = `600 12px ${mono}`;
       ctx.textBaseline = 'middle';
       const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
@@ -318,21 +336,6 @@
         ctx.lineWidth = 1;
       }
     }
-
-    // the box
-    const rect = (x0: number, y0: number, x1: number, y1: number) => {
-      const a = Math.min(x0, x1);
-      const b = Math.min(y0, y1);
-      ctx.strokeStyle = C.halo;
-      ctx.lineWidth = 5.5;
-      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
-      ctx.strokeStyle = C.ink;
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(a, b, Math.abs(x1 - x0), Math.abs(y1 - y0));
-      ctx.lineWidth = 1;
-    };
-    if (brush) rect(X(brush.x0), Y(brush.y0), X(brush.x1), Y(brush.y1));
-    if (drag?.moved) rect(drag.x0, drag.y0, drag.x1, drag.y1);
 
     // hovered point (here, or the table's row): enlarged with a thin ring; selected gene: ink ring on a white halo
     const hv = hover ? hover.i : rowIndex;
@@ -408,9 +411,10 @@
     dragged = true; // the click that follows is the end of the drag
     const pw = Math.max(10, w - M.l - M.r);
     const ph = Math.max(10, h - M.t - M.b);
-    const { xmax, ymax } = range;
-    const toX = (px: number) => (clamp(px, M.l, M.l + pw) - M.l) / pw * 2 * xmax - xmax;
-    const toY = (py: number) => ((M.t + ph - clamp(py, M.t, M.t + ph)) / ph) * ymax;
+    const { xmax, ymin, ymax } = range;
+    // an edge on the frame reaches past it: points beyond the axis range sit on the frame and belong to the box
+    const toX = (px: number) => (px <= M.l ? -Infinity : px >= M.l + pw ? Infinity : ((px - M.l) / pw) * 2 * xmax - xmax);
+    const toY = (py: number) => (py >= M.t + ph ? -Infinity : py <= M.t ? Infinity : ymin + ((M.t + ph - py) / ph) * (ymax - ymin));
     const xa = toX(d.x0);
     const xb = toX(d.x1);
     const ya = toY(d.y0);
@@ -438,12 +442,12 @@
     const flip = hover.x > w - 150;
     return {
       gene: shown.genes[i],
-      lines: [`logFC ${fmtNum(shown.logfc[i])}`, `adj. p ${(10 ** -shown.neglog10_padj[i]).toExponential(1)}`],
+      lines: [`logFC ${fmtNum(shown.logfc[i])}`, shown.y_kind === 'score' ? `score ${fmtNum(shown.neglog10_padj[i])}` : `adj. p ${(10 ** -shown.neglog10_padj[i]).toExponential(1)}`],
       style: `${flip ? `right:${Math.round(w - hover.x + 12)}px` : `left:${Math.round(hover.x + 12)}px`};top:${Math.max(2, Math.round(hover.y - 12))}px`,
     };
   });
 
-  const note = $derived(error || (shown && !shown.genes.length ? 'No p-values' : ''));
+  const note = $derived(error || (shown && !shown.genes.length ? 'No points' : ''));
 </script>
 
 <div class="wrap" bind:this={wrap} aria-busy={loading}>
