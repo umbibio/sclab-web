@@ -87,7 +87,7 @@
     {#if p.type === 'Int'}
       <input
         id={uid}
-        class="field mono {kind}" class:bad={!!error}
+        class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
         data-sc="field"
         type="number"
         {min}
@@ -119,7 +119,7 @@
       {:else}
         <input
           id={uid}
-          class="field mono {kind}" class:bad={!!error}
+          class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"
           {min}
@@ -142,7 +142,7 @@
     {:else if p.type === 'Text'}
       <input
         id={uid}
-        class="field {kind}" class:bad={!!error}
+        class="field {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
         data-sc="field"
         type="text"
         value={value ?? ''}
@@ -169,7 +169,7 @@
     {:else if p.type === 'Choice'}
       <select
         id={uid}
-        class="field {kind}" class:bad={!!error}
+        class="field {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
         data-sc="field"
         value={selIndex}
         disabled={dis}
@@ -184,7 +184,7 @@
       <div class="range">
         <input
           id={uid}
-          class="field mono {kind}" class:bad={!!error}
+          class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"
           aria-label="{p.label} from"
@@ -196,7 +196,7 @@
         />
         <span class="cap">to</span>
         <input
-          class="field mono {kind}" class:bad={!!error}
+          class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"
           aria-label="{p.label} to"
