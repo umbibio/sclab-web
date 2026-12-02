@@ -793,6 +793,25 @@ def _plain(v):
     return v
 
 
+def _registry_tables() -> dict[str, dict] | None:
+    """sclab's results registry (dev26+): the uns keys of its table results -> their record
+    (``history`` index, ``created``). None before dev26 (the scan below decides alone)."""
+    try:
+        from sclab import read_results
+    except ImportError:
+        return None
+    try:
+        recs = read_results(S.adata)
+    except Exception:  # noqa: BLE001
+        return None
+    out = {}
+    for r in recs:
+        loc = r.get("location") or {}
+        if r.get("kind") == "table" and isinstance(loc.get("uns"), str):
+            out[loc["uns"]] = r
+    return out
+
+
 def _find_results() -> list[dict]:
     out = []
     if S.adata is None:
@@ -804,7 +823,10 @@ def _find_results() -> list[dict]:
         hist = read_step_history(S.adata)
     except Exception:  # noqa: BLE001
         pass
-    for key, entry in S.adata.uns.items():
+    registry = _registry_tables()
+    keys = list(registry) if registry is not None else list(S.adata.uns.keys())
+    for key in keys:
+        entry = S.adata.uns.get(key)
         if not (isinstance(entry, dict) and "params" in entry and "table" in entry):
             continue
         try:
@@ -814,13 +836,17 @@ def _find_results() -> list[dict]:
         if "contrast" not in t.columns or "gene" not in t.columns:
             continue
         p = dict(entry["params"])
-        # the history entry that wrote it: the last DE entry whose key_added (or default) is this key
-        hid = None
-        for i, h in enumerate(hist):
-            hp = h.get("params") or {}
-            if h.get("status", "success") == "success" and (hp.get("key_added") == key or (
-                    "Differential" in str(h.get("step")) and key.startswith("differential_expression"))):
-                hid = i
+        rec = (registry or {}).get(key)
+        hid = rec.get("history") if rec else None
+        if hid is None:
+            # before the registry: the last DE entry whose key_added (or default) is this key
+            for i, h in enumerate(hist):
+                hp = h.get("params") or {}
+                if h.get("status", "success") == "success" and (hp.get("key_added") == key or (
+                        "Differential" in str(h.get("step")) and key.startswith("differential_expression"))):
+                    hid = i
+        if hid is not None and not (0 <= hid < len(hist)):
+            hid = None
         tested = [str(c) for c in dict.fromkeys(t["contrast"].astype(str))]
         # contrasts the params asked for but the table lacks (pseudobulk skips groups with too few cells)
         ref = str(p.get("reference_group", "rest"))
@@ -834,7 +860,7 @@ def _find_results() -> list[dict]:
             "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
             "history_id": hid,
             # ISO end time of the history entry that wrote it, when known
-            "time": (hist[hid].get("time") if hid is not None else None),
+            "time": (hist[hid].get("time") if hid is not None else None) or (rec or {}).get("created"),
             # every contrast in params order (tested ones first if params give none)
             "groups": [c for c in expected if c in tested or c in skipped] + [c for c in tested if c not in expected],
             "skipped": [{"group": c, "reason": None} for c in skipped],
@@ -848,7 +874,8 @@ def _find_results() -> list[dict]:
 
 @method("results.list")
 def results_list():
-    """Results in the open dataset (web-side registry; kinds: "de")."""
+    """Results in the open dataset (kinds: "de"): DE tables from sclab's results registry (dev26+;
+    older sclab: a scan of uns), with the web's own fields (contrasts, columns, skipped)."""
     return _find_results()
 
 
