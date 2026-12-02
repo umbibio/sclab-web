@@ -14,6 +14,7 @@
   import { plotData } from '../../state/plotData.svelte';
   import { plots } from '../../state/plots.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
+  import NeedsLoad from '../workspace/NeedsLoad.svelte';
   import { steps } from '../../state/steps.svelte';
 
   let {
@@ -259,7 +260,7 @@
         </div>
       {/if}
     </div>
-    {#if note}<p class="note danger">{note}</p>{/if}
+    {#if note}<p class="note danger"><NeedsLoad message={note} /></p>{/if}
   </div>
   {#if cap}<p class="cap" title={cap.title}>{cap.text}</p>{/if}
   </div>

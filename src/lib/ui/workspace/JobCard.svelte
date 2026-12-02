@@ -109,16 +109,14 @@
       {/if}
       {#if canCancel}
         <div class="act">
-          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
-          <span class="hint"
-            >{load
-              ? 'Stays view only'
-              : exp
+          <button type="button" class="btn" data-sc="btn-secondary" title={load ? 'Stays view only' : undefined} onclick={() => steps.cancel()}>Cancel</button>
+          {#if !load}<span class="hint"
+            >{exp
                 ? 'Next Python instruction · nothing saved'
                 : restores
                   ? `Next Python instruction · restores to before ${label}`
                   : 'Next Python instruction · data unchanged'}</span
-          >
+          >{/if}
         </div>
       {:else}
         <div class="act">

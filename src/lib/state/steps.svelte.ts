@@ -1003,7 +1003,7 @@ class Steps {
       await this.load();
       this.endJob();
       ui.setViewOnly(true);
-      if (restart) toasts.push('warning', 'Loading stopped · view only');
+      if (restart) toasts.push('info', 'Loading cancelled · view only');
       else toasts.push('info', 'Dataset reopened · view only');
     } catch (e) {
       const info = toErrorInfo(e);

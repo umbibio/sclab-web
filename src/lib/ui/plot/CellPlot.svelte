@@ -13,6 +13,7 @@
   import { axisIndex, basisName, componentName, embeddings, plots, type PlotControls } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
+  import NeedsLoad from '../workspace/NeedsLoad.svelte';
   import { steps } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -243,7 +244,7 @@
     <span>colored by</span>
     <strong class="mono color">{colorLabel}</strong>
     {#if nCells}<span><span class="ink">{nCells}</span> cells</span>{/if}
-    {#if shown?.colorError}<span class="warn">{shown.colorError}</span>{/if}
+    {#if shown?.colorError}<span class="warn"><NeedsLoad message={shown.colorError} /></span>{/if}
   </figcaption>
 
   <div class="box" style="inset:{BOX.t}px {BOX.r}px {BOX.b}px {BOX.l}px">
@@ -371,7 +372,7 @@
   {/if}
 
   {#if note || (!shown && loading)}
-    <p class="note" class:danger={!!error && !('missing' in creq)}>{note || 'Loading'}</p>
+    <p class="note" class:danger={!!error && !('missing' in creq)}>{#if note}<NeedsLoad message={note} />{:else}Loading{/if}</p>
   {/if}
 </figure>
 
