@@ -17,7 +17,8 @@ and freezes the result to `public/pyodide/sclab-lock.json`. The first run needs 
 (PyPI and cdn.jsdelivr.net). Options: `--ref <git ref>`, `--sclab-repo <path>`,
 `--wheel <file.whl>`.
 
-- `?backend=mock`: UI without Python (fake boot, mock dataset and step panels).
+- `?backend=mock`: UI without Python (fake boot, mock dataset and step panels). Add `&batches=1` for a dataset with a
+  batch column (workflow slots with `when = "has_batches"` join the row), `&hang=1` for a Cancel that never lands.
 - `npm run smoke [file.h5ad]`: checks the Python RPC layer on the bundle under node.
 - `node scripts/measure-qc.mjs <raw.h5>`: load → QC time and peak wasm memory.
 

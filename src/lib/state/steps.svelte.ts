@@ -2,7 +2,22 @@
 // the running job (install, restore point, run, Cancel, then Stop) and restore after Stop, Cancel or failure.
 // The form renders from panel_state (docs/contracts/step-schema.md); values re-fetch it on change. Steps that
 // can't run here (`available: false`) or need an install first get a panel built from the schema defaults.
-import { BackendError, type BackendEvent, type DatasetSummary, type HistoryEntry, type ParamSchema, type PanelState, type StepSchema } from '../backend';
+//
+// Workflow (sclab.workflows): `steps.list` comes in the active workflow's order and each step carries its `slots`.
+// The unit of the row, catalog, panel, values and status is an item: one per workflow slot, one per step outside
+// the workflow. An item's key mirrors where sclab keeps its values: a step's first slot (and the step outside the
+// workflow) uses the step's own values, keyed by the step's name; a further slot ("Neighbors · integrated") keeps its
+// own, keyed by its slot id. History entries name the slot only when it is not the step's first (sclab's rule).
+import {
+  BackendError,
+  type BackendEvent,
+  type DatasetSummary,
+  type HistoryEntry,
+  type ParamSchema,
+  type PanelState,
+  type StepSchema,
+  type WorkflowInfo,
+} from '../backend';
 import { stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
@@ -12,8 +27,53 @@ import { results } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { workflows } from './workflows.svelte';
 
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
+
+/** A workflow slot, or a step outside the workflow: a chip or catalog row with its own values, status and panel. */
+export interface StepItem {
+  /** state key: the step's name for its first slot and outside the workflow, else the slot id */
+  key: string;
+  step: StepSchema;
+  /** workflow slot id, sent as `slot`; null outside the workflow */
+  slot: string | null;
+  /** position in the workflow; null outside it */
+  index: number | null;
+  /** the slot's condition holds (always true outside the workflow) */
+  active: boolean;
+  when: string | null;
+  label: string;
+  short: string;
+}
+
+/** Why a slot whose condition fails leaves the row (catalog reason). */
+export function whenReason(when: string | null): string {
+  if (when === 'has_batches') return 'Needs a batch column';
+  if (when === 'has_counts') return 'Needs counts';
+  return when ?? '';
+}
+
+/** Items of a step list: its slots (the first keyed by the step's name), or the step itself. */
+function itemsOf(list: StepSchema[]): StepItem[] {
+  const names = new Set(list.map((s) => s.name));
+  const out: StepItem[] = [];
+  for (const s of list) {
+    const short = s.short_label || s.label;
+    const slots = s.slots ?? [];
+    if (!slots.length) {
+      out.push({ key: s.name, step: s, slot: null, index: null, active: true, when: null, label: s.label, short });
+      continue;
+    }
+    slots.forEach((sl, i) => {
+      // a further slot's id that happens to be another step's name must not take that step's state
+      const key = i === 0 ? s.name : names.has(sl.id) ? `slot:${sl.id}` : sl.id;
+      const own = sl.label && sl.label !== s.label;
+      out.push({ key, step: s, slot: sl.id, index: sl.index, active: sl.active, when: sl.when, label: sl.label || s.label, short: own ? sl.label : short });
+    });
+  }
+  return out;
+}
 
 export interface RunRecord {
   st: 'ok' | 'failed' | 'cancelled';
@@ -32,6 +92,8 @@ export interface RunAttempt {
   at: number;
   /** sclab's step key ("QC") */
   step: string;
+  /** workflow slot id, when not the step's first slot (as in the history) */
+  slot?: string;
   params: Record<string, unknown>;
   status: 'cancelled' | 'failed' | 'stopped';
   /** wall-clock seconds */
@@ -149,30 +211,65 @@ class Steps {
    *  because a restore (replay or restore point) drops them from the dataset's history. */
   attempts = $state<RunAttempt[]>([]);
 
-  get pipeline(): StepSchema[] {
-    return this.list.filter((s) => s.pipeline).sort((a, b) => a.order - b.order);
+  /** Every slot and every step outside the workflow. */
+  items = $derived(itemsOf(this.list));
+  /** Values the user changed, by item key (counted when switching workflow: they stay). */
+  private touched = new Map<string, Set<string>>();
+
+  /** The active workflow's slots in its order (inactive ones included); [] without a workflow. */
+  get slotted(): StepItem[] {
+    return this.items.filter((i) => i.index !== null).sort((a, b) => a.index! - b.index!);
   }
 
-  /** Catalog groups by sclab's category (Pipeline, Processing, Analysis, then any other). Pipeline steps are numbered like the chips. */
-  get catalog(): { id: string; label: string; rows: { step: StepSchema; num: string }[] }[] {
-    const nums = new Map(this.pipeline.map((s, i) => [s.name, String(i + 1)]));
+  /** The step row: the workflow's slots whose condition holds; without a workflow, sclab's pipeline steps. */
+  get row(): StepItem[] {
+    const slots = this.slotted;
+    if (slots.length) return slots.filter((i) => i.active);
+    return this.items.filter((i) => i.step.pipeline).sort((a, b) => a.step.order - b.step.order);
+  }
+
+  /**
+   * Catalog groups. With a workflow: its slots first under its name (numbered like the chips; a slot whose
+   * condition fails is unnumbered, with the reason), then the other steps by sclab's category (Processing,
+   * Analysis, then any other; pipeline steps the workflow doesn't list go under Processing). Without one: by
+   * category (Pipeline, Processing, Analysis, ...), pipeline steps numbered like the chips.
+   */
+  get catalog(): { id: string; label: string; rows: { item: StepItem; num: string; why: string }[] }[] {
+    const slots = this.slotted;
+    const nums = new Map(this.row.map((it, i) => [it.key, String(i + 1)]));
+    const out: { id: string; label: string; rows: { item: StepItem; num: string; why: string }[] }[] = [];
+    if (slots.length) {
+      out.push({
+        id: 'workflow',
+        label: workflows.active?.name ?? 'Workflow',
+        rows: slots.map((item) => ({ item, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
+      });
+    }
     const order = ['pipeline', 'processing', 'analysis'];
-    const groups = new Map<string, StepSchema[]>();
-    for (const s of [...this.list].sort((a, b) => a.order - b.order)) {
-      const c = (s.category || 'other').toLowerCase();
+    const groups = new Map<string, StepItem[]>();
+    for (const it of this.items.filter((i) => i.index === null).sort((a, b) => a.step.order - b.step.order)) {
+      let c = (it.step.category || 'other').toLowerCase();
+      if (slots.length && c === 'pipeline') c = 'processing';
       if (!groups.has(c)) groups.set(c, []);
-      groups.get(c)!.push(s);
+      groups.get(c)!.push(it);
     }
     const ids = [...groups.keys()].sort((a, b) => {
       const ia = order.indexOf(a);
       const ib = order.indexOf(b);
       return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     });
-    return ids.map((id) => ({
-      id,
-      label: id.charAt(0).toUpperCase() + id.slice(1),
-      rows: groups.get(id)!.map((step) => ({ step, num: nums.get(step.name) ?? '' })),
-    }));
+    for (const id of ids) {
+      out.push({
+        id,
+        label: id.charAt(0).toUpperCase() + id.slice(1),
+        rows: groups.get(id)!.map((item) => ({ item, num: nums.get(item.key) ?? '', why: '' })),
+      });
+    }
+    return out;
+  }
+
+  item(key: string): StepItem | undefined {
+    return this.items.find((i) => i.key === key);
   }
 
   /** True when a step changed the data since the dataset was opened (leaving loses it). */
@@ -234,32 +331,64 @@ class Steps {
     return t;
   }
 
-  schema(name: string): StepSchema | undefined {
-    return this.list.find((s) => s.name === name);
+  /** The step of an item (by key). */
+  schema(key: string): StepSchema | undefined {
+    return this.item(key)?.step;
   }
 
-  label(name: string): string {
-    return this.schema(name)?.label ?? name;
+  /** An item's label: the slot's ("Neighbors · PCA"), else the step's. */
+  label(key: string): string {
+    return this.item(key)?.label ?? key;
   }
 
-  /** A history entry's step (sclab key, e.g. "QC") as a label. */
-  historyLabel(step: string): string {
-    return this.list.find((s) => s.description === step || s.name === step)?.label ?? step;
+  /** Slot labels seen in this session, by slot id (History rows of slots from a workflow switched away from). */
+  private slotLabels = new Map<string, string>();
+
+  /** A history entry's step (sclab key, e.g. "QC") and slot as a label: the slot's label, else the step's. */
+  historyLabel(step: string, slot?: string | null): string {
+    const s = this.list.find((x) => x.description === step || x.name === step);
+    if (!s) return step;
+    if (!slot) return this.item(s.name)?.label ?? s.label;
+    const own = this.items.find((i) => i.step === s && i.slot === slot);
+    return own?.label ?? this.slotLabels.get(slot) ?? `${s.label} · ${slot}`;
   }
 
-  inRow(name: string): boolean {
-    return this.pipeline.some((s) => s.name === name);
+  /** Items in the dataset history count as run (no time known); the latest successful or failed entry per item wins. */
+  private historyRuns(): Record<string, RunRecord> {
+    const out: Record<string, RunRecord> = {};
+    for (const h of dataset.summary?.history ?? []) {
+      const key = this.keyOf(h);
+      const status = h.status as string | undefined;
+      if (!key || status === 'cancelled') continue;
+      out[key] = status === 'failed' ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } } : { st: 'ok' };
+    }
+    return out;
+  }
+
+  /** The item a history entry belongs to: its slot, else the step's first slot (or the step). */
+  private keyOf(h: { step: string; slot?: string | null }): string | undefined {
+    const s = this.list.find((x) => x.name === h.step || x.description === h.step);
+    if (!s) return undefined;
+    if (!h.slot) return s.name;
+    return this.items.find((i) => i.step === s && i.slot === h.slot)?.key;
+  }
+
+  inRow(key: string): boolean {
+    return this.row.some((i) => i.key === key);
   }
 
   /**
-   * Why a step cannot run. `unavailable`: never here (steps.list `available: false` with no install offer):
-   * grey chip, dashed in the catalog, muted line in the panel. `blocked`: not now (panel_state `reason`, e.g.
-   * "Needs PCA", or `unavailable` for a parameter choice that can't run here): Run disabled, one line under Run.
+   * Why a step cannot run. `unavailable`: never here (steps.list `available: false` with no install offer), or a
+   * workflow slot whose condition fails ("Needs a batch column"): grey chip, dashed in the catalog, muted line in
+   * the panel. `blocked`: not now (panel_state `reason`, e.g. "Needs PCA", or `unavailable` for a parameter choice
+   * that can't run here): Run disabled, one line under Run.
    */
-  reasons(name: string): { unavailable: string | null; blocked: string | null } {
-    const s = this.schema(name);
-    const p = this.panels[name];
-    const unavailable = s && !s.available && !s.install ? (s.unavailable ?? 'Not available here') : null;
+  reasons(key: string): { unavailable: string | null; blocked: string | null } {
+    const it = this.item(key);
+    const s = it?.step;
+    const p = this.panels[key];
+    let unavailable = s && !s.available && !s.install ? (s.unavailable ?? 'Not available here') : null;
+    if (!unavailable && it && !it.active) unavailable = whenReason(it.when);
     return { unavailable, blocked: p?.unavailable ?? p?.reason ?? null };
   }
 
@@ -283,6 +412,7 @@ class Steps {
 
   status(name: string): StepStatus {
     if (this.busy && this.job.step === name && this.job.phase !== 'restoring') return 'running';
+    if (this.item(name)?.active === false) return 'unavailable'; // its workflow condition fails
     const r = this.runs[name];
     if (r) return r.st;
     if (this.reasons(name).unavailable) return 'unavailable';
@@ -303,22 +433,46 @@ class Steps {
 
   // ---------------------------------------------------------------- loading
 
-  /** Load steps and every panel for the open dataset, and its results. Keeps form values the user changed. */
+  /** Load steps and every panel for the open dataset, the workflows, and its results. Keeps form values the user changed. */
   async load() {
-    const list = await runtime.backend.call('steps.list', {});
-    this.list = list;
-    this.runs = historyRuns(list);
+    const [list] = await Promise.all([runtime.backend.call('steps.list', {}), workflows.load()]);
+    this.setList(list);
+    this.runs = this.historyRuns();
     await this.refreshAll();
     await results.reload(); // open and every restore come through here
-    if (!this.sel || !this.schema(this.sel)) {
-      const pipe = this.pipeline;
-      const next = pipe.find((s) => this.status(s.name) === 'ready') ?? pipe[0] ?? list[0];
-      this.sel = next?.name ?? '';
+    if (!this.sel || !this.item(this.sel)) {
+      const row = this.row;
+      const next = row.find((i) => this.status(i.key) === 'ready') ?? row[0] ?? this.items[0];
+      this.sel = next?.key ?? '';
     }
   }
 
+  private setList(list: StepSchema[]) {
+    this.list = list;
+    for (const i of this.items) if (i.slot && i.label !== i.step.label) this.slotLabels.set(i.slot, i.label);
+  }
+
+  /**
+   * Switch workflow (a built-in by key, or a workflow file's text). sclab keeps the values the user changed and
+   * moves the untouched ones to the new defaults. The current step stays if listed, else moves to the same step's
+   * first slot. Returns the new workflow, the file's warnings, and how many changed values of its slots stay.
+   */
+  async setWorkflow(params: { key?: string; toml?: string }): Promise<{ workflow: WorkflowInfo | null; warnings: string[]; kept: number }> {
+    const before = this.item(this.sel);
+    const res = await runtime.backend.call('workflow.set', params);
+    this.setList(res.steps);
+    // the runs made here keep their times; slots new to this workflow get their status from the history
+    this.runs = { ...this.historyRuns(), ...this.runs };
+    if (!this.item(this.sel)) this.sel = before?.step.name ?? this.row[0]?.key ?? '';
+    if (this.offId && !this.item(this.offId)) this.offId = '';
+    if (this.sel && !this.inRow(this.sel)) this.offId = this.sel;
+    const kept = this.slotted.reduce((n, i) => n + (this.touched.get(i.key)?.size ?? 0), 0);
+    await this.refreshAll();
+    return { workflow: res.workflow, warnings: res.warnings, kept };
+  }
+
   private refreshAll() {
-    return Promise.all(this.list.map((s) => this.refreshPanel(s.name)));
+    return Promise.all(this.items.map((i) => this.refreshPanel(i.key)));
   }
 
   /** Params to send: current values, minus hidden params marked omit_hidden. */
@@ -336,6 +490,13 @@ class Steps {
     return out;
   }
 
+  /** step.run / step.panel_state target of an item: the step, and its workflow slot if it is one. */
+  private target(key: string): { step: string; slot?: string } {
+    const it = this.item(key);
+    if (!it) return { step: key };
+    return it.slot ? { step: it.step.name, slot: it.slot } : { step: it.step.name };
+  }
+
   async refreshPanel(name: string) {
     const n = (this.seq[name] = (this.seq[name] ?? 0) + 1);
     const schema = this.schema(name);
@@ -347,7 +508,7 @@ class Steps {
       return;
     }
     try {
-      const st = await runtime.backend.call('step.panel_state', { step: name, params: this.params(name) });
+      const st = await runtime.backend.call('step.panel_state', { ...this.target(name), params: this.params(name) });
       if (this.seq[name] !== n) return; // a newer request is on its way
       this.panels[name] = st;
       const vals: Record<string, unknown> = {};
@@ -373,6 +534,8 @@ class Steps {
 
   setValue(name: string, key: string, value: unknown) {
     (this.values[name] ??= {})[key] = value;
+    if (!this.touched.has(name)) this.touched.set(name, new Set());
+    this.touched.get(name)!.add(key);
     // a failed run's error stays until an input changes (States: step failed)
     if (this.runs[name]?.st === 'failed') delete this.runs[name];
     clearTimeout(this.timers[name]);
@@ -451,8 +614,8 @@ class Steps {
       ctx.started = true;
       const params = this.params(name) ?? {};
       const res = action
-        ? await runtime.backend.call('step.action', { step: name, action, params }, { onEvent })
-        : await runtime.backend.call('step.run', { step: name, params }, { onEvent });
+        ? await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent })
+        : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
       const secs = (Date.now() - started) / 1000;
       dataset.summary = res.summary;
       this.durations.set(res.summary.history.length - 1, secs);
@@ -482,6 +645,7 @@ class Steps {
       this.attempts.push({
         at: before.length,
         step: schema?.description || name,
+        ...this.historySlot(name),
         params: this.params(name) ?? {},
         status: cancelled ? 'cancelled' : 'failed',
         secs: (Date.now() - started) / 1000,
@@ -497,6 +661,12 @@ class Steps {
       }
       await this.restore(ctx, { stop: false, outcome: cancelled ? 'cancelled' : 'failed', errText, record });
     }
+  }
+
+  /** An item's slot as the history records it: only a further slot (its key is not the step's name). */
+  private historySlot(key: string): { slot?: string } {
+    const it = this.item(key);
+    return it?.slot && it.key !== it.step.name ? { slot: it.slot } : {};
   }
 
   /** QC and Preprocess are not transactional: after a Cancel or failure the app restores the data. */
@@ -523,7 +693,7 @@ class Steps {
       if (info.type === 'Stopped') throw e;
       throw new InstallError(what, info);
     }
-    this.list = await runtime.backend.call('steps.list', {});
+    this.setList(await runtime.backend.call('steps.list', {}));
     await this.refreshPanel(name);
   }
 
@@ -593,6 +763,8 @@ class Steps {
           if (toErrorInfo(e).type === 'Stopped') throw e;
           r.kind = 'replay'; // restore point gone or unreadable: reopen and replay instead
         }
+        // the restore point carries the workflow active when it was saved; keep the one chosen since
+        if (summary) await workflows.reapply();
       }
       if (!summary) {
         r.stage = 'reopen';
@@ -604,7 +776,7 @@ class Steps {
           this.sourceLost(ctx, o.stop);
           return;
         }
-        summary = await dataset.reopen(staged);
+        summary = await dataset.reopen(staged, workflows.ref);
       }
       // replay forward to just before the step (from the restore point, or from the source)
       const entries = ctx.before.slice(from).filter(replayable);
@@ -612,7 +784,7 @@ class Steps {
       if (entries.length) {
         r.stage = 'replay';
         for (let i = 0; i < entries.length; i++) {
-          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step)}`;
+          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step, entries[i].slot)}`;
           try {
             summary = await runtime.backend.call('session.replay', { entries: [entries[i]] });
           } catch (e) {
@@ -625,7 +797,7 @@ class Steps {
       dataset.summary = summary;
       this.stale = false;
       await this.load();
-      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step) : ctx.label;
+      const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step, entries[lostFrom].slot) : ctx.label;
       if (o.record) this.runs[ctx.name] = { ...o.record, restored: to };
       this.endJob();
 
@@ -692,6 +864,7 @@ class Steps {
     this.attempts.push({
       at: ctx.before.length,
       step: this.schema(ctx.name)?.description || ctx.name,
+      ...this.historySlot(ctx.name),
       params: this.params(ctx.name) ?? {},
       status: 'stopped',
       secs: (Date.now() - this.job.startedAt) / 1000,
@@ -709,6 +882,8 @@ class Steps {
     this.panels = {};
     this.values = {};
     this.runs = {};
+    this.touched.clear();
+    this.slotLabels.clear();
     this.sel = '';
     this.offId = '';
     this.ctx = null;
@@ -743,18 +918,6 @@ function defaultPanel(schema: StepSchema, values: Record<string, unknown> | unde
     };
   }
   return { params, unavailable: null, reason: null, warning: null, error: null, tool: null, running: false, actions: {} };
-}
-
-/** Steps in the dataset history count as run (no time known); the latest successful or failed entry per step wins. */
-function historyRuns(list: StepSchema[]): Record<string, RunRecord> {
-  const out: Record<string, RunRecord> = {};
-  for (const h of dataset.summary?.history ?? []) {
-    const s = list.find((x) => x.name === h.step || x.description === h.step);
-    const status = h.status as string | undefined;
-    if (!s || status === 'cancelled') continue;
-    out[s.name] = status === 'failed' ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } } : { st: 'ok' };
-  }
-  return out;
 }
 
 /** "9.7 s" under 10 s, whole seconds above (mock: "Ran 9.7 s", "UMAP done · 12 s"). */
