@@ -40,6 +40,10 @@ class SizeCheck {
   private qcStep = 'QC';
   private subStep = 'Subsample Cells';
   private seq = 0;
+  /** After the notice's Keep only HVGs: the history length then (a Preprocess entry from there on ends the marker) and
+   *  Preprocess's history name; -1 none. Reactive: the panel's marker line reads it. */
+  private hvgAt = $state(-1);
+  private hvgStep = 'Preprocess';
 
   /** "Peak about 3.4 / 4 GB · may run out of memory" while the notice is up, else '' */
   get notice(): string {
@@ -96,6 +100,20 @@ class SizeCheck {
     await this.estimate(++this.seq, '');
   }
 
+  /** Keep only HVGs was pressed in the notice (`at`: the history length now). The check estimates again; when the notice
+   *  goes, a muted line stays where it was (`hvgMarked`) until Preprocess has run. */
+  markHvg(at: number, step: string) {
+    this.hvgAt = at;
+    this.hvgStep = step;
+  }
+
+  /** The marker line shows: no notice, Keep only HVGs was pressed, and no Preprocess run since (`history`: the open
+   *  dataset's). The panel adds that the option is still on. */
+  hvgMarked(history: HistoryEntry[] | undefined): boolean {
+    if (this.hvgAt < 0 || this.state === 'notice' || !history) return false;
+    return !history.slice(this.hvgAt).some((h) => isStep(h, this.hvgStep));
+  }
+
   continue() {
     if (this.state === 'notice') this.state = 'continued';
   }
@@ -104,6 +122,7 @@ class SizeCheck {
    *  that run is gone. */
   sync(history: HistoryEntry[]) {
     if (!this.state && this.qcAt < 0) return;
+    if (history.length < this.hvgAt) this.hvgAt = -1; // restored to before the press
     if (!isStep(history[this.qcAt], this.qcStep)) {
       this.reset();
       return;
@@ -124,6 +143,7 @@ class SizeCheck {
     this.qcAt = -1;
     this.subAt = -1;
     this.prevPeak = null;
+    this.hvgAt = -1;
   }
 }
 

@@ -37,10 +37,16 @@ export interface Verdict {
   openOk: boolean;
   openTip: string;
   footNote: string;
-  /** the "Keep only HVGs" row shows: the file may run out of memory and sclab's estimate says it saves memory */
+  /** the "Keep only HVGs" row shows: the file may run out of memory (or is too large) and sclab's estimate says it saves memory */
   hvg: boolean;
-  /** "Keeps about 2,000 genes · peak 3.4 → 1.9 GB · recorded in history" */
+  /** "Keeps about 2,000 genes · peak 3.4 → 1.9 GB · recorded in history" (several methods: "Keeps 2,000+ genes") */
   hvgDetail: string;
+  /** the row is there but can't be checked: even the reduced peak is over the limit */
+  hvgDisabled: boolean;
+  /** checked, and counted in the verdict (never while disabled) */
+  hvgChecked: boolean;
+  /** the row's tooltip: what it does, or why it is disabled ("Still over 4 GB · peak 12.5 GB") */
+  hvgTip: string;
 }
 
 /** What "Keep only HVGs" does to this file, from sclab's estimate on its shape (`estimate.shape`). */
@@ -49,6 +55,8 @@ export interface HvgOption {
   saved: number;
   /** N top genes (per method); null if unknown */
   nTop: number | null;
+  /** HVG methods Preprocess starts with; several keep the union, at least `nTop`; null if unknown */
+  nMethods: number | null;
 }
 
 /** "3.4 → 1.9 GB" (one unit when both are GB) */
@@ -57,9 +65,9 @@ function fromTo(a: number, b: number): string {
   return `${(a / 2 ** 30).toFixed(1)} → ${gb(b)}`;
 }
 
-function hvgDetail(from: number | null, to: number | null, nTop: number | null): string {
+function hvgDetail(from: number | null, to: number | null, nTop: number | null, nMethods: number | null): string {
   return [
-    nTop != null ? `Keeps about ${fmtInt(nTop)} genes` : 'Keeps the highly variable genes',
+    nTop == null ? 'Keeps the highly variable genes' : (nMethods ?? 1) > 1 ? `Keeps ${fmtInt(nTop)}+ genes` : `Keeps about ${fmtInt(nTop)} genes`,
     from != null && to != null ? `peak ${fromTo(from, to)}` : '',
     'recorded in history',
   ]
@@ -71,10 +79,13 @@ function hvgDetail(from: number | null, to: number | null, nTop: number | null):
  *  row); `keepHvg`: it is checked, so the peak is the reduced one. */
 export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false): Verdict {
   const plain = estimate(info, cap);
-  // the row is for files near the limit that it helps; checked, it stays even when the reduced peak fits
-  const showHvg = !!hvg && hvg.saved > 0 && plain.level === 'warn';
+  // the row is for files near the limit or over it that it helps; checked, it stays even when the reduced peak fits
+  const showHvg = !!hvg && hvg.saved > 0 && plain.level !== 'ok';
   const reduced = showHvg ? estimate(info, cap, hvg.saved) : plain;
-  const e = showHvg && keepHvg ? reduced : plain;
+  // still over the limit with it: the row stays, disabled (a checked box then counts for nothing)
+  const hvgDisabled = showHvg && reduced.level === 'over';
+  const hvgChecked = showHvg && keepHvg && !hvgDisabled;
+  const e = hvgChecked ? reduced : plain;
   const head = {
     ok: 'Fits this browser',
     warn: 'May run out of memory',
@@ -114,6 +125,11 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this browser has ${LIMIT}` : '',
     footNote: e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
     hvg: showHvg,
-    hvgDetail: showHvg ? hvgDetail(plain.pipeline_bytes, reduced.pipeline_bytes, hvg.nTop) : '',
+    hvgDetail: showHvg ? hvgDetail(plain.pipeline_bytes, reduced.pipeline_bytes, hvg.nTop, hvg.nMethods) : '',
+    hvgDisabled,
+    hvgChecked,
+    hvgTip: hvgDisabled
+      ? `Still over ${LIMIT}${reduced.pipeline_bytes != null ? ` · peak ${gb(reduced.pipeline_bytes)}` : ''}`
+      : 'Other genes are dropped for this session · DE and gene plots see only kept genes',
   };
 }

@@ -647,7 +647,20 @@ class Steps {
   get canKeepHvgs(): boolean {
     const it = this.hvgItem();
     const vals = it && this.values[it.key];
-    return !!vals && vals.subset_hvg !== true && Array.isArray(vals.hvg_methods) && vals.hvg_methods.length > 0;
+    return !!vals && vals.subset_hvg !== true && hasHvgMethod(vals);
+  }
+
+  /** The key of Preprocess's item (the chip "Change" opens), '' without it. */
+  get hvgKey(): string {
+    return this.hvgItem()?.key ?? '';
+  }
+
+  /** Preprocess's "Keep only HVGs" is on and in effect: set, with an HVG method selected (the panel shows it off
+   *  while no method is, keeping the value). */
+  get keepHvgsOn(): boolean {
+    const it = this.hvgItem();
+    const vals = it && this.values[it.key];
+    return !!vals && vals.subset_hvg === true && hasHvgMethod(vals);
   }
 
   /** Turn Preprocess's "Keep only HVGs" on as a value the user set (so it is sent), and refresh its panel at once:
@@ -740,6 +753,9 @@ class Steps {
       Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
       ctx.started = true;
       const params = { ...(this.params(name) ?? {}), ...overrides };
+      // "Keep only HVGs" is shown off while no HVG method is selected (the value is kept for when one is): sclab refuses
+      // it without a method, so it is not sent then
+      if (!action && schema?.name === 'preprocess' && params.subset_hvg === true && !hasHvgMethod(this.values[name])) delete params.subset_hvg;
       const res = action
         ? await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent })
         : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
@@ -1107,6 +1123,11 @@ export function fmtSec(s: number): string {
 }
 
 /** Download size, "12 MB" (rounded). */
+/** Preprocess's values name at least one HVG method. */
+export function hasHvgMethod(vals: Record<string, unknown> | undefined): boolean {
+  return Array.isArray(vals?.hvg_methods) && vals.hvg_methods.length > 0;
+}
+
 export function mb(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 2 ** 20))} MB`;
 }

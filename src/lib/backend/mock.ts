@@ -264,7 +264,7 @@ export const MOCK_STEPS: StepSchema[] = [
     ] }),
   STEP({ name: 'preprocess', description: 'Preprocess', label: 'Preprocess', short_label: 'Preprocess', pipeline: true, order: 20, background: false, run_label: 'Run', actions: [],
     params: [
-      P({ type: 'Choice', name: 'hvg_methods', label: 'HVG methods', multiple: true, default: ['seurat'], options: ['seurat', 'cell_ranger', 'seurat_v3', 'seurat_v3_paper'],
+      P({ type: 'Choice', name: 'hvg_methods', label: 'HVG methods', multiple: true, default: ['seurat', 'seurat_v3_paper'], options: ['seurat', 'cell_ranger', 'seurat_v3', 'seurat_v3_paper'],
         help: 'Select none to skip highly variable genes' }),
       P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 }),
       // sclab dev28: drops the other genes (and their layers) before normalize/log/scale
@@ -366,10 +366,7 @@ function mockPanel(
   }
   const unavailable = step.name === 'doublet_detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
   // blocked by inputs: Neighbors before PCA ran
-  const noHvgMethod = step.name === 'preprocess' && params.subset_hvg?.value === true && !(Array.isArray(params.hvg_methods?.value) && params.hvg_methods.value.length);
-  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA')
-    ? 'Needs PCA'
-    : noHvgMethod ? "'Keep only HVGs' needs at least one HVG method" : null;
+  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
   return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
 }
 
@@ -589,6 +586,12 @@ const MOCK_VIEWS = JSON.stringify([
     ranges: null, dragmode: 'pan', backend: 'plotly', history_hash: 'mock-pca', n_obs: 18518, settings: { marker_px: 4.1 }, web: { history_success: 3 },
   },
 ]);
+
+/** The HVG methods Preprocess starts with (the schema's default): the size check's "Keeps N genes" or "N+" */
+function defaultHvgMethods(): number {
+  const d = MOCK_STEPS.find((s) => s.name === 'preprocess')?.params.find((q) => q.name === 'hvg_methods')?.default;
+  return Array.isArray(d) ? d.length : 1;
+}
 
 export class MockBackend implements Backend {
   readonly kind = 'mock' as const;
@@ -1219,6 +1222,7 @@ export class MockBackend implements Backend {
         const memory = Math.round(0.9 * pipeline);
         result = {
           memory_bytes: memory, hvg_memory_bytes: Math.round(memory - pipeline / 2), n_top_genes: Math.min(2000, Number(p.n_vars)),
+          n_methods: defaultHvgMethods(),
           basis: `~ ${(memory / 1e9).toFixed(2)} GB: mock`, hvg_basis: `~ ${((memory - pipeline / 2) / 1e9).toFixed(2)} GB: mock, keeping ≤4k HVGs (2000 assumed × 2 methods)`,
         };
         break;

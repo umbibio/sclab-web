@@ -3,7 +3,8 @@
      Keep only HVGs turns on Preprocess's option and estimates again, Continue anyway dismisses it, Use a kernel is a
      toast for now. -->
 <script lang="ts">
-  import { sizeCheck, SUBSAMPLE_N, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { sizeCheck,SUBSAMPLE_N, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { steps } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -22,6 +23,8 @@
   async function keepHvgs() {
     if (off || !(await steps.keepOnlyHvgs())) return;
     toasts.push('info', 'Preprocess · keep only HVGs on');
+    // the notice may go: a muted line stays in its place until Preprocess has run (StepPanel)
+    sizeCheck.markHvg(dataset.summary?.history.length ?? 0, steps.schema(steps.hvgKey)?.description ?? 'Preprocess');
     await sizeCheck.recheck();
   }
 </script>

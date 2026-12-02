@@ -850,6 +850,19 @@ class _ShapeOnly:
         self.var = pd.DataFrame(index=range(0))
 
 
+def _default_hvg_methods() -> int | None:
+    """How many HVG methods Preprocess starts with (its ``hvg_methods`` default), None if unknown."""
+    try:
+        import inspect
+
+        from sclab.preprocess import preprocess
+
+        d = inspect.signature(preprocess).parameters["hvg_methods"].default
+        return 1 if isinstance(d, str) else len(d)
+    except Exception:  # noqa: BLE001 - a sclab without it: the row says "about"
+        return None
+
+
 @method("estimate.shape")
 def estimate_shape(n_obs: int, n_vars: int, nnz: int):
     """Preprocess's extra peak memory on a dataset of this shape, without and with "Keep only
@@ -873,6 +886,7 @@ def estimate_shape(n_obs: int, n_vars: int, nnz: int):
     except Exception:  # noqa: BLE001 - a sclab without it: the count is left out
         n_top = None
     return {
+        "n_methods": _default_hvg_methods(),
         "memory_bytes": plain.get("memory_bytes"),
         "hvg_memory_bytes": kept.get("memory_bytes"),
         "n_top_genes": n_top,

@@ -28,7 +28,7 @@
   $effect(() => {
     const e = estimate(info, maxBarcodes);
     const n = ++shapeSeq;
-    if (e.level !== 'warn' || e.cells == null || e.nnz == null || info.n_vars == null) {
+    if (e.level === 'ok' || e.cells == null || e.nnz == null || info.n_vars == null) {
       hvgOption = null;
       return;
     }
@@ -36,13 +36,13 @@
       .call('estimate.shape', { n_obs: e.cells, n_vars: info.n_vars, nnz: e.nnz })
       .then((r) => {
         if (n !== shapeSeq || r.memory_bytes == null || r.hvg_memory_bytes == null) return;
-        hvgOption = { saved: r.memory_bytes - r.hvg_memory_bytes, nTop: r.n_top_genes };
+        hvgOption = { saved: r.memory_bytes - r.hvg_memory_bytes, nTop: r.n_top_genes, nMethods: r.n_methods ?? null };
       })
       .catch(() => {}); // no estimate (older sclab): no row
   });
   const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg));
   /** sent with Open: only while the row shows */
-  const hvgOn = $derived(v.hvg && keepHvg);
+  const hvgOn = $derived(v.hvgChecked);
 
   const x = $derived(info.matrices.find((m) => m.name === 'X') ?? info.matrices[0]);
   const facts = $derived([
@@ -174,8 +174,8 @@
         </section>
         {#if v.hvg}
           <div class="hvg">
-            <label title="Other genes are dropped for this session · DE and gene plots see only kept genes">
-              <input type="checkbox" bind:checked={keepHvg} />
+            <label class:off={v.hvgDisabled} title={v.hvgTip}>
+              <input type="checkbox" checked={v.hvgChecked} disabled={v.hvgDisabled} onchange={(e) => (keepHvg = e.currentTarget.checked)} />
               <span class="hvg-body">
                 <strong>Keep only HVGs</strong>
                 <span class="cap">{v.hvgDetail}</span>
@@ -473,6 +473,10 @@
     gap: var(--sc-s-2);
     cursor: pointer;
     color: var(--sc-ink);
+  }
+  .hvg label.off {
+    cursor: not-allowed;
+    color: var(--sc-faint);
   }
   .hvg input {
     margin: 2px 0 0;

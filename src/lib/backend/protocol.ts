@@ -363,6 +363,8 @@ export interface ShapeEstimate {
   hvg_memory_bytes: number | null;
   /** N top genes per method (sclab's default when none is set), at most the gene count; null if unknown */
   n_top_genes: number | null;
+  /** HVG methods Preprocess starts with: 1 keeps about `n_top_genes`, several keep at least that (their union); null if unknown */
+  n_methods?: number | null;
   basis: string;
   hvg_basis: string;
 }

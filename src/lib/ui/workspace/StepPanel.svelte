@@ -5,7 +5,8 @@
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
-  import { mb, steps } from '../../state/steps.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { hasHvgMethod, mb, steps } from '../../state/steps.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -34,14 +35,21 @@
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
   const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
   const slow = $derived(est?.seconds != null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
-  /** The size check's notice: on the panel of the QC slot that ran and of the next slot in the row. */
-  const sizeHere = $derived.by(() => {
-    if (!sizeCheck.notice || !sizeCheck.qcKey) return false;
+  /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
+  const sizeSlot = $derived.by(() => {
+    if (!sizeCheck.qcKey) return false;
     if (name === sizeCheck.qcKey) return true;
     const row = steps.row;
     const at = row.findIndex((i) => i.key === sizeCheck.qcKey);
     return at >= 0 && row[at + 1]?.key === name;
   });
+  /** The notice shows there... */
+  const sizeHere = $derived(!!sizeCheck.notice && sizeSlot);
+  /** ...and after its Keep only HVGs, once the notice is gone, a muted line stands in its place until Preprocess has run
+   *  (not while the option is off again, nor on the Preprocess panel, which has the switch). */
+  const hvgMark = $derived(
+    sizeSlot && schema?.name !== 'preprocess' && steps.keepHvgsOn && sizeCheck.hvgMarked(dataset.summary?.history),
+  );
   const memLine = $derived.by(() => {
     if (!est || est.peak_bytes == null) return '';
     if (est.level === 'over') return `Needs about ${gb(est.peak_bytes)} GB · over ${LIMIT_GB} GB limit`;
@@ -56,17 +64,21 @@
   function pickSubsample() {
     if (subKey && !busy && !ui.viewOnly) steps.pick(subKey);
   }
-  /** Preprocess's "Keep only HVGs": a note under the switch, and held off while no HVG method is selected (it stays
-   *  usable when on, so it can be turned off; Run is blocked by the panel's reason). */
-  function hvgField(p: { name: string }): { note: string | null; tip: string; disabled: boolean } | null {
+  /** Preprocess's "Keep only HVGs": a note under the switch while on; with no HVG method selected it is disabled and
+   *  shown off (the value is kept: selecting a method again shows it as it was), tooltip "Needs an HVG method". */
+  function hvgField(p: { name: string }): { note: string | null; tip: string; disabled: boolean; value: unknown } | null {
     if (schema?.name !== 'preprocess' || p.name !== 'subset_hvg') return null;
-    const on = vals.subset_hvg === true;
-    const none = !(Array.isArray(vals.hvg_methods) && vals.hvg_methods.length);
+    if (!hasHvgMethod(vals)) return { note: '', tip: 'Needs an HVG method', disabled: true, value: false };
     return {
-      note: none ? 'Needs an HVG method' : on ? 'Other genes dropped for this session' : '',
+      note: vals.subset_hvg === true ? 'Other genes dropped for this session' : '',
       tip: 'Other genes are dropped for this session · DE and gene plots see only kept genes',
-      disabled: none && !on,
+      disabled: false,
+      value: vals.subset_hvg,
     };
+  }
+  /** "Change" on the marker line: the Preprocess panel. */
+  function pickPreprocess() {
+    if (steps.hvgKey) steps.pick(steps.hvgKey);
   }
   const kernel = () => toasts.push('info', 'Kernel connection · see Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
@@ -97,6 +109,11 @@
 
       {#if sizeHere}
         <SizeNotice />
+      {:else if hvgMark}
+        <p class="mark">
+          <span>Preprocess · keep only HVGs on</span>
+          <button type="button" class="link" data-sc="link" onclick={pickPreprocess}>Change</button>
+        </p>
       {/if}
 
       {#if !panel}
@@ -109,7 +126,7 @@
               step={name}
               {p}
               ps={panel.params[p.name]}
-              value={vals[p.name]}
+              value={hvg ? hvg.value : vals[p.name]}
               locked={busy || ui.viewOnly}
               onchange={(v) => steps.setValue(name, p.name, v)}
               note={hvg?.note ?? null}
@@ -270,6 +287,14 @@
   }
   .size.over {
     color: var(--sc-danger-ink);
+  }
+  .mark {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-muted);
   }
   .links {
     display: inline-flex;
