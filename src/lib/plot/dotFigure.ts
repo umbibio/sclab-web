@@ -231,7 +231,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     ctx.fillStyle = on ? C.ink : C.axis;
   };
   // row labels (left)
-  const step = L.py < 10 ? 2 : 1;
+  const step = Math.max(1, Math.ceil(13 / L.py)); // 12 px labels: thin them when rows are shorter (28 groups in the inspector)
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   for (let r = 0; r < L.rows.length; r += step) {
