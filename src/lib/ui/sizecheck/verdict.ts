@@ -37,7 +37,7 @@ export interface Verdict {
   openOk: boolean;
   openTip: string;
   footNote: string;
-  /** the "Keep only HVGs" row shows: the file may run out of memory (or is too large) and sclab's estimate says it saves memory */
+  /** the "Keep only HVGs" row shows: it can change the outcome (the file may run out of memory, or the reduced peak decides the verdict) */
   hvg: boolean;
   /** "Keeps about 2,000 genes · peak 3.4 → 1.9 GB · recorded in history" (several methods: "Keeps 2,000+ genes") */
   hvgDetail: string;
@@ -79,10 +79,13 @@ function hvgDetail(from: number | null, to: number | null, nTop: number | null, 
  *  row); `keepHvg`: it is checked, so the peak is the reduced one. */
 export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false): Verdict {
   const plain = estimate(info, cap);
-  // the row is for files near the limit or over it that it helps; checked, it stays even when the reduced peak fits
-  const showHvg = !!hvg && hvg.saved > 0 && plain.level !== 'ok';
-  const reduced = showHvg ? estimate(info, cap, hvg.saved) : plain;
-  // still over the limit with it: the row stays, disabled (a checked box then counts for nothing)
+  // the row shows only where it can change the outcome: "warn", or "over" when the reduced peak decides the verdict
+  // (today "over" means the load alone is over the limit, which Keep only HVGs can't help, so no row there);
+  // checked, it stays even when the reduced peak fits
+  const helps = !!hvg && hvg.saved > 0 && plain.level !== 'ok';
+  const reduced = helps ? estimate(info, cap, hvg.saved) : plain;
+  const showHvg = helps && (plain.level === 'warn' || reduced.level !== 'over');
+  // shown yet still over the limit with it: disabled (a checked box then counts for nothing)
   const hvgDisabled = showHvg && reduced.level === 'over';
   const hvgChecked = showHvg && keepHvg && !hvgDisabled;
   const e = hvgChecked ? reduced : plain;
