@@ -58,7 +58,8 @@ const PANEL_DEBOUNCE_MS = 200;
 /** "Doublet Detection", "doublet-detection" -> "doublet_detection" */
 const key = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '_');
 /** Steps that save a restore point first (HANDOFF "Restore after Stop": long steps, plus QC and Preprocess). */
-const RESTORE_POINT = new Set(['qc', 'preprocess', 'pca', 'neighbors', 'umap', 'cluster', 'doublet_detection', 'integration', 'de', 'differential_expression']);
+/** Long steps take a restore point first; short ones (QC, Preprocess) restore from the latest one and replay forward. */
+const RESTORE_POINT = new Set(['pca', 'neighbors', 'umap', 'cluster', 'doublet_detection', 'integration', 'de', 'differential_expression']);
 /** Not transactional (yet): after a Cancel or failure the data may be half-changed, so the app restores. */
 const NOT_TRANSACTIONAL = new Set(['qc', 'preprocess']);
 
@@ -91,7 +92,7 @@ interface RunCtx {
   label: string;
   /** history before the step (replay source) */
   before: HistoryEntry[];
-  /** restore point saved right before this step */
+  /** the latest restore point when the step started (null: restore by reopening the source) */
   snapId: string | null;
   /** step.run was called (before that the data is untouched) */
   started: boolean;
@@ -117,6 +118,8 @@ class Steps {
   private ctx: RunCtx | null = null;
   /** The latest restore point (the backend keeps only that one). */
   private snapId: string | null = null;
+  /** History length when the latest restore point was saved (entries after it are replayed). */
+  private snapAt = 0;
   private snapBytes = 0;
   /** Wall-clock seconds of the runs made here, by history index (history entries carry no duration). */
   private durations = new Map<number, number>();
@@ -158,16 +161,27 @@ class Steps {
 
   /** Stop restores from the restore point saved before the running step, else by replay. */
   get stopKind(): 'snapshot' | 'replay' {
-    return this.ctx?.snapId && this.ctx.snapId === this.snapId ? 'snapshot' : 'replay';
+    return this.ctx && this.useSnap(this.ctx) ? 'snapshot' : 'replay';
+  }
+
+  /** Restore from the latest restore point (then replay forward), not by reopening the source. */
+  private useSnap(ctx: RunCtx): boolean {
+    return !!ctx.snapId && ctx.snapId === this.snapId && this.snapAt <= ctx.before.length;
+  }
+
+  /** History index replay starts from: the restore point's position, else the source's. */
+  private replayFrom(ctx: RunCtx, snap: boolean): number {
+    return snap ? this.snapAt : dataset.openHistLen;
   }
 
   /** What Stop would take: the restart, plus the replayed steps (recorded duration, else the size model, else a default). */
   get stopSeconds(): number {
     const ctx = this.ctx;
-    if (!ctx || this.stopKind === 'snapshot') return RESTART_SECONDS;
+    if (!ctx) return RESTART_SECONDS;
+    const from = this.replayFrom(ctx, this.useSnap(ctx));
     let t = RESTART_SECONDS;
     ctx.before.forEach((h, i) => {
-      if (i < dataset.openHistLen || !replayable(h)) return;
+      if (i < from || !replayable(h)) return;
       const known = this.durations.get(i);
       if (known != null) {
         t += known;
@@ -385,10 +399,11 @@ class Steps {
         }
       }
       if (!action && stepKeys(schema ?? ({ name, description: name, label } as StepSchema)).some((k) => RESTORE_POINT.has(k))) {
-        ctx.snapId = await this.saveRestorePoint(ctx);
+        await this.saveRestorePoint(ctx);
         // Cancel pressed while the restore point was being written
         if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
       }
+      ctx.snapId = this.snapId; // the latest restore point, from before this step or earlier
       Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
       ctx.started = true;
       const params = this.params(name) ?? {};
@@ -476,6 +491,7 @@ class Steps {
     try {
       const info = await runtime.backend.call('snapshot.save', { id });
       this.snapId = id;
+      this.snapAt = ctx.before.length;
       this.snapBytes = info.bytes;
       return id;
     } catch (e) {
@@ -495,7 +511,7 @@ class Steps {
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
     this.ctx = ctx;
-    const useSnap = !!ctx.snapId && ctx.snapId === this.snapId;
+    const useSnap = this.useSnap(ctx);
     this.job = {
       ...this.job,
       phase: 'restoring',
@@ -507,17 +523,17 @@ class Steps {
     try {
       if (o.stop) await runtime.restart();
       let summary: DatasetSummary | null = null;
+      let from = this.replayFrom(ctx, false);
       if (useSnap) {
         r.stage = 'snapshot';
         try {
           summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId! });
+          from = this.replayFrom(ctx, true);
         } catch (e) {
           if (toErrorInfo(e).type === 'Stopped') throw e;
-          r.kind = 'replay'; // restore point gone or unreadable: replay instead
+          r.kind = 'replay'; // restore point gone or unreadable: reopen and replay instead
         }
       }
-      let entries: HistoryEntry[] = [];
-      let lostFrom = -1;
       if (!summary) {
         r.stage = 'reopen';
         let staged;
@@ -529,7 +545,11 @@ class Steps {
           return;
         }
         summary = await dataset.reopen(staged);
-        entries = ctx.before.slice(dataset.openHistLen).filter(replayable);
+      }
+      // replay forward to just before the step (from the restore point, or from the source)
+      const entries = ctx.before.slice(from).filter(replayable);
+      let lostFrom = -1;
+      if (entries.length) {
         r.stage = 'replay';
         for (let i = 0; i < entries.length; i++) {
           r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step)}`;
@@ -569,10 +589,10 @@ class Steps {
   private sourceLost(ctx: RunCtx, restarted: boolean) {
     this.stale = true;
     this.endJob();
-    toasts.push('warning', restarted ? 'Python restarted · source unavailable' : `Can't restore ${ctx.label} · source unavailable`, {
-      label: 'Reopen dataset',
-      run: () => this.reopenAfterLoss(ctx),
-    });
+    // without a restart, only QC/Preprocess restore: they may have half-modified the data
+    const reopen = { label: 'Reopen dataset', run: () => this.reopenAfterLoss(ctx) };
+    if (restarted) toasts.push('warning', 'Python restarted · source unavailable', reopen);
+    else toasts.push('error', `Can't restore ${ctx.label} · source unavailable · data may be incomplete`, reopen);
   }
 
   /** Toast "Reopen dataset": reopen the source and replay (Python already restarted, no restore point). */
@@ -622,6 +642,7 @@ class Steps {
     this.offId = '';
     this.ctx = null;
     this.snapId = null;
+    this.snapAt = 0;
     this.snapBytes = 0;
     this.durations.clear();
     this.changed = false;
