@@ -29,6 +29,8 @@ export interface HistoryEntry {
   time?: string | null;
   shape_before?: [number, number] | null;
   shape_after?: [number, number] | null;
+  /** workflow slot id it ran from, when not the step's first slot (sclab >= dev25) */
+  slot?: string;
 }
 
 export interface DatasetSummary {
@@ -127,6 +129,18 @@ export interface InstallOffer {
   bytes: number;
 }
 
+export interface WorkflowSlot {
+  id: string;
+  /** position in the workflow */
+  index: number;
+  label: string;
+  /** condition such as "has_batches", or null */
+  when: string | null;
+  /** whether `when` holds for the open data */
+  active: boolean;
+  defaults: Record<string, unknown>;
+}
+
 export interface StepSchema {
   /** protocol key ("qc") */
   name: string;
@@ -142,6 +156,9 @@ export interface StepSchema {
   /** Unavailable now, but the app can install what it needs (`packages.install`): show the
    *  step normally, Run reads "Install and run". null otherwise. */
   install: InstallOffer | null;
+  /** The active workflow's slots for this step (sclab >= dev25), in workflow order; [] when the
+   *  workflow doesn't list it. A step listed twice has two slots, each with its own values. */
+  slots?: WorkflowSlot[];
   pipeline: boolean;
   order: number;
   background: boolean;
@@ -243,9 +260,9 @@ export interface Methods {
   };
   'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
   'steps.list': { params: Record<string, never>; result: StepSchema[] };
-  'step.panel_state': { params: { step: string; params?: Record<string, unknown> }; result: PanelState };
+  'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
-  'step.run': { params: { step: string; params: Record<string, unknown> }; result: StepResult };
+  'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   'step.action': { params: { step: string; action: string; params?: Record<string, unknown> }; result: StepResult };
   /** Restore without a restore point: after reopening the source, replay these history
    *  entries (e.g. the summary's history up to the stopped step). */
@@ -264,6 +281,8 @@ export interface Methods {
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
   'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
   'result.delete': { params: { key: string }; result: { deleted: string } };
+  /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
+  'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */

@@ -357,15 +357,18 @@ def packages_installed(feature: str, errors: list | None = None):
 
 
 @method("step.panel_state")
-def step_panel_state(step: str, params: dict | None = None):
-    return _session().panel_state(step, params)
+def step_panel_state(step: str, params: dict | None = None, slot: str | None = None):
+    if slot is None:
+        return _session().panel_state(step, params)
+    return _session().panel_state(step, params, slot=slot)
 
 
 @method("step.run")
-def step_run(step: str, params: dict | None = None):
-    """Run a step. Returns the new dataset summary and the history entry."""
+def step_run(step: str, params: dict | None = None, slot: str | None = None):
+    """Run a step (from a workflow slot, if given). Returns the new dataset summary and the
+    history entry (its "slot" names the slot unless it is the step's first)."""
     t0 = time.perf_counter()
-    entry = _session().run(step, params)
+    entry = _session().run(step, params) if slot is None else _session().run(step, params, slot=slot)
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     return {"summary": summary(), "entry": entry}
@@ -571,6 +574,25 @@ def result_volcano(key: str, group: str, identity: str | None = None, max_padj: 
     y = -np.log10(np.clip(padj[ok], floor, None))
     return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(),
             "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist(), "y_kind": "padj"}
+
+
+def _excel_bytes():
+    try:  # public path (after dev25)
+        from sclab.tools.differential_expression import excel_bytes
+    except ImportError:
+        from sclab.examples.processor_steps._differential_expression import excel_bytes
+    return excel_bytes
+
+
+@method("result.xlsx_write")
+def result_xlsx_write(key: str, path: str):
+    """Write result ``key`` as .xlsx to ``path`` (MEMFS); the worker reads the bytes (result.xlsx)."""
+    entry = S.adata.uns.get(key)
+    if not isinstance(entry, dict) or "table" not in entry:
+        raise KeyError(f"No result {key!r}")
+    with open(path, "wb") as f:
+        f.write(_excel_bytes()(entry))
+    return {"filename": f"{key}.xlsx"}
 
 
 @method("result.delete")

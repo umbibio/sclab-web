@@ -289,7 +289,23 @@ async function installFeature(id: number, feature: string): Promise<string> {
   return call('packages.installed', { feature, errors });
 }
 
-async function route(id: number, method: string, params: any): Promise<string> {
+/** result.xlsx: sclab writes the workbook to MEMFS; the bytes go to the page as a transfer, not JSON. */
+async function resultXlsx(key: string): Promise<{ result: { filename: string; bytes: Uint8Array } } | string> {
+  const path = `/export/${key.replace(/[^\w.-]/g, '_')}.xlsx`;
+  py.FS.mkdirTree('/export');
+  const out = await call('result.xlsx_write', { key, path });
+  const res = JSON.parse(out);
+  if (!res.ok) return out;
+  try {
+    const bytes: Uint8Array = py.FS.readFile(path);
+    return { result: { filename: res.result.filename, bytes } };
+  } finally {
+    py.FS.unlink(path);
+  }
+}
+
+async function route(id: number, method: string, params: any): Promise<string | { result: unknown }> {
+  if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id));
@@ -314,6 +330,11 @@ async function handle(id: number, method: string, params: unknown) {
   current = id;
   try {
     const out = await route(id, method, params);
+    if (typeof out !== 'string') {
+      const bytes = (out.result as { bytes?: Uint8Array }).bytes;
+      post({ kind: 'response', id, ok: true, result: out.result }, bytes ? [bytes.buffer] : []);
+      return;
+    }
     const res = JSON.parse(out);
     post(res.ok ? { kind: 'response', id, ok: true, result: res.result } : { kind: 'response', id, ok: false, error: res.error });
   } catch (e) {
