@@ -9,7 +9,7 @@
   import type { ParamSchema } from '../../backend';
   import { plots } from '../../state/plots.svelte';
   import { AS_DRAWN, COUNTS_DROP, MANUAL, pseudotime, START_MODES } from '../../state/pseudotime.svelte';
-  import { steps } from '../../state/steps.svelte';
+  import { isLoadFirst, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
@@ -24,7 +24,10 @@
   const mode = $derived(pseudotime.startMode(key));
   const locked = $derived(steps.busy || ui.viewOnly);
   const lockWhy = $derived(ui.viewOnly ? 'Not available for view-only data' : steps.busy ? 'Locked while running' : '');
-  const data = $derived(pseudotime.startPlot[key]);
+  // the plot and the drop describe the last run's pseudotime: hidden while the panel blocks the next run (e.g. the path
+  // redrawn open), so they don't read as what Run would do
+  const blocked = $derived(!!panel?.reason && !isLoadFirst(panel.reason));
+  const data = $derived(blocked ? undefined : pseudotime.startPlot[key]);
   const why = $derived(pseudotime.startWhy[key] ?? '');
   const marker = $derived(pseudotime.startMarker(key));
 
