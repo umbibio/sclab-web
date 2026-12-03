@@ -173,6 +173,19 @@ export const EXPORT_LABEL = 'Excel export';
 export const LOAD_LABEL = 'Loading';
 export const LOAD_TITLE = 'Loading dataset';
 
+/** sclab's reason for what needs a Zarr opened in view only loaded first (sclab dev31 lazy Session: a step that reads X,
+ *  a layer without a gene-major copy in the store, ...); rpc's own refusals while view only start with it too. */
+export const LOAD_FIRST = 'Load the data into memory first';
+export const isLoadFirst = (message: string | null | undefined): boolean => !!message?.includes(LOAD_FIRST);
+
+/** In view only, every step asks to load the dataset first (design pending: whether the steps sclab runs on the lazy
+ *  data run without loading: Neighbors, UMAP, Cluster, Transfer Metadata, Guided Pseudotime, Attach Metadata, Gene
+ *  Expression). true: sclab's per-step `needs_load` decides (see `needsLoad`). */
+const LAZY_STEPS_RUN = false;
+
+/** Step actions that drop cells: hidden while a Zarr is in view only (sclab can't keep or drop cells before loading). */
+const DROPS_CELLS = new Set(['drop_doublets']);
+
 /** "0.9 / 1.8 GB" (MB below 1 GB). */
 export function bytesPair(done: number, total: number): string {
   if (total >= 2 ** 30) return `${(done / 2 ** 30).toFixed(1)} / ${(total / 2 ** 30).toFixed(1)} GB`;
@@ -271,6 +284,9 @@ class Steps {
   items = $derived(itemsOf(this.list));
   /** Values the user changed, by item key (counted when switching workflow: they stay). */
   private touched = new Map<string, Set<string>>();
+  /** Values set since the item's panel was last requested: the edit in progress, whose sclab reason ("Gene 'XYZ' not
+   *  found") shows; a value set before that is no longer offered is dropped instead (see refreshPanel). */
+  private fresh = new Map<string, Set<string>>();
 
   /** The active workflow's slots in its order (inactive ones included); [] without a workflow. */
   get slotted(): StepItem[] {
@@ -617,8 +633,10 @@ class Steps {
     return it.slot ? { step: it.step.name, slot: it.slot } : { step: it.step.name };
   }
 
-  async refreshPanel(name: string) {
+  async refreshPanel(name: string, unset: string[] = []): Promise<void> {
     const n = (this.seq[name] = (this.seq[name] ?? 0) + 1);
+    const fresh = this.fresh.get(name);
+    this.fresh.delete(name);
     const schema = this.schema(name);
     // unavailable or not installed yet: panel_state would raise, build the form from the schema
     if (schema && !schema.available) {
@@ -628,8 +646,22 @@ class Steps {
       return;
     }
     try {
-      const st = await runtime.backend.call('step.panel_state', { ...this.target(name), params: this.params(name) });
-      if (this.seq[name] !== n) return; // a newer request is on its way
+      const st = await runtime.backend.call('step.panel_state', { ...this.target(name), params: this.params(name), ...(unset.length ? { unset } : {}) });
+      if (this.seq[name] !== n) {
+        // a newer request is on its way: it answers for these edits too
+        if (fresh) for (const k of fresh) this.markFresh(name, k);
+        return;
+      }
+      // sclab dev32: a value set earlier that the options no longer offer (DE's reference after another Group by, a
+      // layer or column gone after a run or a restore, a workflow switch) blocks the run ("Reference 'B' not found"):
+      // drop it here and in sclab (which keeps every value sent), so the param follows its default again; ask again
+      const mine = this.touched.get(name);
+      const stale = Object.entries(st.params).filter(([k, p]) => p.reason && mine?.has(k) && !fresh?.has(k));
+      if (stale.length) {
+        for (const [k] of stale) mine!.delete(k);
+        log.event(`${this.label(name)} · ${stale.map(([, p]) => p.reason).join(' · ')} · reset`);
+        return this.refreshPanel(name, stale.map(([k]) => k));
+      }
       this.panels[name] = st;
       const vals: Record<string, unknown> = {};
       for (const [k, p] of Object.entries(st.params)) vals[k] = p.value;
@@ -652,10 +684,16 @@ class Steps {
     }
   }
 
+  private markFresh(name: string, key: string) {
+    if (!this.fresh.has(name)) this.fresh.set(name, new Set());
+    this.fresh.get(name)!.add(key);
+  }
+
   setValue(name: string, key: string, value: unknown) {
     (this.values[name] ??= {})[key] = value;
     if (!this.touched.has(name)) this.touched.set(name, new Set());
     this.touched.get(name)!.add(key);
+    this.markFresh(name, key);
     // a failed run's error stays until an input changes (States: step failed)
     if (this.runs[name]?.st === 'failed') delete this.runs[name];
     clearTimeout(this.timers[name]);
@@ -730,6 +768,18 @@ class Steps {
     );
   }
 
+  /** A Zarr in view only: the step asks to load the dataset first. Every step for now (LAZY_STEPS_RUN); later sclab's
+   *  per-step `needs_load` (panel_state), unknown until the panel came: true. */
+  needsLoad(name: string): boolean {
+    if (!dataset.lazy) return false;
+    return LAZY_STEPS_RUN ? (this.panels[name]?.needs_load ?? true) : true;
+  }
+
+  /** A step action button shows: not the ones that drop cells while a Zarr is in view only. */
+  actionShown(action: string): boolean {
+    return !(dataset.lazy && DROPS_CELLS.has(action));
+  }
+
   canAction(name: string, action: string): boolean {
     const a = this.panels[name]?.actions[action];
     return !!a?.enabled && !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
@@ -742,7 +792,7 @@ class Steps {
    */
   async run(name: string, action = '', overrides: Record<string, unknown> = {}) {
     // a Zarr in view only: running a step asks to load it first (too large: nothing to do)
-    if (ui.viewOnly && dataset.lazy && !action) {
+    if (ui.viewOnly && !action && this.needsLoad(name)) {
       this.askLoad({ run: name });
       return;
     }
@@ -1247,6 +1297,7 @@ class Steps {
     this.values = {};
     this.runs = {};
     this.touched.clear();
+    this.fresh.clear();
     this.slotLabels.clear();
     this.sel = '';
     this.offId = '';

@@ -1,7 +1,7 @@
-// Node smoke test of the Zarr view-only path on the self-hosted bundle (public/pyodide/), on synthetic data only:
-// writes a small store with sclab.io.write_web_zarr, then calls the RPC methods the worker calls, the way it calls them
-// (dataset.inspect, dataset.view, plot.* through take_buffers, views.save, dataset.load with the progress hook, Cancel
-// through the interrupt buffer). With URL=1 the store is also served over HTTP from this process and opened by URL
+// Node smoke test of the Zarr view-only path (sclab's lazy Session) on the self-hosted bundle (public/pyodide/), on
+// synthetic data only: writes a small store with sclab.io.write_web_zarr, then calls the RPC methods the worker calls,
+// the way it calls them (dataset.inspect, dataset.view, step panels, plot.* and result.dotplot through take_buffers,
+// views.save, dataset.load with the progress hook, Cancel through the interrupt buffer). With URL=1 the store is also served over HTTP from this process and opened by URL
 // (sclab's FetchStore: needs JSPI in this node).
 //
 //   node scripts/smoke-zarr.mjs            # local store (MEMFS)
@@ -90,7 +90,8 @@ const buffers = () => {
   return out;
 };
 
-// ---- synthetic data: 4,000 cells x 600 genes, a counts layer, UMAP, leiden; written as a web Zarr
+// ---- synthetic data: 4,000 cells x 600 genes, a counts layer, a lognorm layer with a gene-major copy, UMAP, leiden,
+// grp; DE results in uns (made up: one per cluster, one per cell identity, one pseudobulk); written as a web Zarr
 await py.runPythonAsync(`
 import numpy as np, scipy.sparse as sp, pandas as pd, anndata as ad
 from sclab.io import write_web_zarr
@@ -98,11 +99,29 @@ rng = np.random.default_rng(0)
 n, g = 4000, 600
 counts = sp.random(n, g, density=0.08, format="csr", dtype=np.float32, random_state=0)
 counts.data = np.ceil(counts.data * 20)
-obs = pd.DataFrame({"leiden": pd.Categorical(rng.integers(0, 6, n).astype(str)), "total_counts": np.asarray(counts.sum(1)).ravel()},
-                   index=[f"cell{i}" for i in range(n)])
+lognorm = counts.copy()
+lognorm.data = np.log1p(lognorm.data)
+obs = pd.DataFrame({"leiden": pd.Categorical(rng.integers(0, 6, n).astype(str)), "grp": pd.Categorical(rng.choice(["A", "B"], n)),
+                    "total_counts": np.asarray(counts.sum(1)).ravel()}, index=[f"cell{i}" for i in range(n)])
 var = pd.DataFrame({"gene_ids": [f"ENSG{i:05d}" for i in range(g)]}, index=[f"G{i}" for i in range(g)])
-src = ad.AnnData(X=counts.copy(), obs=obs, var=var, obsm={"X_umap": rng.random((n, 2)).astype(np.float32)}, layers={"counts": counts})
-write_web_zarr(src, "/data/synth.zarr")
+src = ad.AnnData(X=counts.copy(), obs=obs, var=var, obsm={"X_umap": rng.random((n, 2)).astype(np.float32)},
+                 layers={"counts": counts, "lognorm": lognorm})
+ids = list(var["gene_ids"])
+cols = ["contrast", "gene", "logFC", "score", "pval", "padj"]
+def de(groups, layer, method, identity=None):
+    rows = [(f"{c}_vs_rest", ids[7 * i + k], 2.0 - k / 10, 9.0 - k, 1e-6, 1e-5) for i, c in enumerate(groups) for k in range(4)]
+    t = pd.DataFrame(rows, columns=cols)
+    if identity is not None:
+        t.insert(1, "cell_identity", ["0", "1"] * (len(t) // 2))
+    return {"params": {"method": method, "layer": layer, "condition_group": list(groups), "reference_group": "rest",
+                       **({"cell_identity_key": identity} if identity else {})}, "table": t}
+src.uns["de_leiden"] = {**de("012345", "lognorm", "wilcoxon")}
+src.uns["de_leiden"]["params"]["group_key"] = "leiden"
+src.uns["de_grp"] = de("AB", "X", "wilcoxon", identity="leiden")
+src.uns["de_grp"]["params"]["group_key"] = "grp"
+src.uns["de_pb"] = de("AB", "counts", "pseudobulk_edger")
+src.uns["de_pb"]["params"]["group_key"] = "grp"
+write_web_zarr(src, "/data/synth.zarr", csc_layers=["lognorm"])
 `);
 lap('wrote /data/synth.zarr');
 
@@ -119,8 +138,17 @@ assert(s.obsm.some((o) => o.key === 'X_umap') && s.obs.some((o) => o.name === 'l
 
 const steps = await call('steps.list');
 assert(steps.length > 0, `view: steps.list (${steps.length} steps)`);
+// sclab says per step whether it needs X loaded
+const LOAD_FIRST = /^Load the data into memory first/;
 const qcPanel = await call('step.panel_state', { step: 'qc' });
-console.log('qc panel (view only): reason', qcPanel.reason, '| unavailable', qcPanel.unavailable);
+assert(qcPanel.needs_load === true && LOAD_FIRST.test(qcPanel.reason ?? ''), `view: QC needs the data loaded (${qcPanel.reason})`);
+const lazyOk = [];
+for (const st of steps.filter((x) => x.available)) {
+  const ps = await call('step.panel_state', { step: st.name });
+  if (!ps.needs_load) lazyOk.push(`${st.name}${ps.reason ? ` (${ps.reason})` : ''}`);
+}
+console.log(`steps runnable in view only: ${lazyOk.join(', ')}`);
+assert(lazyOk.some((x) => x.startsWith('neighbors')) && lazyOk.some((x) => x.startsWith('gene_expression')), 'view: Neighbors, Gene Expression lazy-ok');
 
 await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
 const xy = buffers();
@@ -131,12 +159,33 @@ const col = await call('plot.color', { gene });
 const v = buffers().values;
 const want = JSON.parse(await py.runPythonAsync(`import json; json.dumps(src.X[:, 7].toarray().ravel().tolist())`));
 assert(col.layer === 'X' && v.length === 4000 && want.every((w, i) => Math.abs(w - v[i]) < 1e-6), `view: plot.color gene ${gene} from X/csc`);
+const lgene = await call('plot.color', { gene, layer: 'lognorm' });
+const lv = buffers().values;
+const lwant = JSON.parse(await py.runPythonAsync(`json.dumps(src.layers["lognorm"][:, 7].toarray().ravel().tolist())`));
+assert(lgene.layer === 'lognorm' && lwant.every((w, i) => Math.abs(w - lv[i]) < 1e-6), 'view: plot.color gene from layers/lognorm/csc');
+let noCopy = null;
+await call('plot.color', { gene, layer: 'counts' }).catch((e) => (noCopy = e.message));
+assert(/Load the data into memory first/.test(noCopy ?? ''), `view: a layer without a gene-major copy (${noCopy})`);
+await call('plot.coords', { data_key: 'metadata', x: 'total_counts', y: gene, gene_y: true, layer: 'lognorm' });
+assert(buffers().y.length === 4000, 'view: plot.coords gene_y from the store');
 await call('plot.color', { column: 'leiden' });
 assert(buffers().codes.length === 4000, 'view: plot.color leiden');
 
+// dot plots in view only (group_summary on the lazy AnnData; per identity from gene_values), compared after load
+const dots = {};
+for (const [k, args] of Object.entries({ leiden: { key: 'de_leiden' }, ident: { key: 'de_grp', identity: '0' }, other: { key: 'de_leiden', groupby: 'grp', genes: [gene, 'ENSG00100', 'nope'] } })) {
+  const r = await call('result.dotplot', args);
+  dots[k] = { r, b: buffers() };
+}
+assert(dots.leiden.r.genes.length === 18 && dots.leiden.r.groups.length === 6 && dots.leiden.r.layer === 'lognorm', 'view: dot plot de_leiden (lognorm)');
+assert(dots.ident.r.groups.join() === 'A,B' && dots.other.r.missing.join() === 'nope', 'view: dot plot per identity, other groupby');
+let pb = null;
+await call('result.dotplot', { key: 'de_pb' }).catch((e) => (pb = e.message));
+assert(/Load the data into memory first/.test(pb ?? ''), `view: pseudobulk dot plot needs loading (${pb})`);
+
 let refused = null;
 await call('step.run', { step: 'qc', params: {} }).catch((e) => (refused = e.message));
-assert(/not loaded/.test(refused ?? ''), `view: step.run refused (${refused})`);
+assert(/Load the data into memory first/.test(refused ?? ''), `view: step.run refused by sclab (${refused})`);
 
 await call('views.save', { views: [{ v: 3, id: 'v1', name: 'UMAP', source: 'controls', controls: { data_key: 'X_umap' } }] });
 
@@ -163,8 +212,20 @@ lap(`dataset.load: ${loaded.n_obs} x ${loaded.n_vars} in ${secs.toFixed(2)} s ·
 const last = events[events.length - 1];
 assert(loaded.lazy === false && last && last.done === last.total && last.total === info.load_bytes, 'load: progress to load_bytes');
 assert(loaded.layers.includes('counts') && loaded.x_sparse, 'load: layers and sparse X');
-const same = await py.runPythonAsync(`
+const inMemory = await py.runPythonAsync(`
 import sclab_web.rpc as r
+a = r.S.adata
+int(sum(m.data.nbytes + m.indices.nbytes + m.indptr.nbytes for m in (a.X, *(a.layers[k] for k in ("counts", "lognorm")))))
+`);
+assert(inMemory === info.load_bytes, `load: load_bytes is the in-memory size (int32 upcast: ${inMemory} B)`);
+for (const [k, args] of Object.entries({ leiden: { key: 'de_leiden' }, ident: { key: 'de_grp', identity: '0' }, other: { key: 'de_leiden', groupby: 'grp', genes: [gene, 'ENSG00100', 'nope'] } })) {
+  const r = await call('result.dotplot', args);
+  const b = buffers();
+  const same = (x, y) => x.length === y.length && x.every((v, i) => Math.abs(v - y[i]) < 1e-5);
+  assert(JSON.stringify(r.genes) === JSON.stringify(dots[k].r.genes) && same(b.mean, dots[k].b.mean) && same(b.fraction, dots[k].b.fraction),
+    `load: dot plot ${k} as in view only`);
+}
+const same = await py.runPythonAsync(`
 a = r.S.adata
 bool(abs(a.X - src.X).sum() == 0 and abs(a.layers["counts"] - src.layers["counts"]).sum() == 0
      and list(a.var_names[:3]) == ["ENSG00000", "ENSG00001", "ENSG00002"] and a.obs["leiden"].equals(src.obs["leiden"]))

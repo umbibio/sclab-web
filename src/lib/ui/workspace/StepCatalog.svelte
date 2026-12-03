@@ -40,11 +40,11 @@
   const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.key)));
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
 
-  /** A Zarr in view only: a step asks to load first (too large: rows disabled). */
+  /** A Zarr in view only: a step asks to load first (too large: rows disabled). Every step for now (steps.needsLoad). */
   const lazy = $derived(ui.viewOnly ? dataset.lazy : null);
 
   function pick(name: string) {
-    if (lazy) {
+    if (lazy && steps.needsLoad(name)) {
       if (!lazy.tooLarge) steps.askLoad({ open: name });
       return;
     }
@@ -103,7 +103,7 @@
           {@const st = steps.status(key)}
           {@const selected = steps.sel === key}
           {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
-          {@const big = !!lazy?.tooLarge}
+          {@const big = !!lazy?.tooLarge && steps.needsLoad(key)}
           {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
           <button
             type="button"

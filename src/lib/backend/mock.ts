@@ -25,7 +25,7 @@ import {
   type ViewSpec,
 } from './protocol';
 import { BASELINE } from '../sizing';
-import { GP, GP_STEP, gpReason, MockPseudotime } from './mockPseudotime';
+import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime } from './mockPseudotime';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -247,6 +247,13 @@ function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: F
   };
 }
 
+/** Gene Expression's color scales: some of sclab's static list (dev32: plotly's sequential scales and their _r, 132). */
+const MOCK_COLORSCALES = ['Aggrnyl', 'Blues', 'Cividis', 'Inferno', 'Magma', 'Oryel', 'Oryel_r', 'Plasma', 'Reds', 'Sunset', 'Viridis', 'Viridis_r'];
+/** sclab's reason for a step that reads X while a Zarr opened lazily is not loaded */
+const LOAD_FIRST = 'Load the data into memory first';
+/** The steps sclab runs on a Zarr not loaded yet (lazy_ok, dev31); the others give LOAD_FIRST. */
+const LAZY_OK = new Set(['neighbors', 'umap', 'cluster', 'transfer_metadata', 'guided_pseudotime', 'attach_metadata', 'gene_expression', 'combine_doublets']);
+
 const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
   visible: true,
@@ -316,7 +323,8 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Text', name: 'gene_input', label: 'Gene', default: '', placeholder: 'Type gene name' }),
       P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
       P({ type: 'Choice', name: 'time_key', label: 'Horizontal axis', options: { source: 'dynamic' } }),
-      P({ type: 'Choice', name: 'colorscale', label: 'Color scale', options: ['Oryel', 'Viridis'], default: 'Oryel' }),
+      // sclab dev32 lists plotly's 132 sequential scales (and their _r) statically; a few of them here
+      P({ type: 'Choice', name: 'colorscale', label: 'Color scale', options: MOCK_COLORSCALES, default: 'Oryel' }),
     ] }),
   STEP({ name: 'differential_expression', description: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
     params: [
@@ -382,7 +390,15 @@ function mockPanel(
     } else if (Array.isArray(p.options)) {
       options = (p.options as string[]).map((o): [string, unknown] => [o, o]);
     }
-    params[p.name] = { value, visible: true, enabled: true, ...(options && { options }),
+    // sclab dev32: a value the caller set that is not offered becomes None and gives the param a reason, which blocks
+    let unknown: string | undefined;
+    const set = values[p.name];
+    const dynamic = isSource(p.options) && p.options.source === 'dynamic'; // adaptMock lists those
+    if (options && !dynamic && !p.multiple && set != null && !options.some(([, v]) => JSON.stringify(v) === JSON.stringify(set))) {
+      unknown = `${p.label} '${String(set)}' not found`;
+      value = null;
+    }
+    params[p.name] = { value, visible: true, enabled: true, ...(options && { options }), ...(unknown && { reason: unknown }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
   const unavailable = step.name === 'doublet_detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
@@ -772,7 +788,11 @@ export class MockBackend implements Backend {
     const ps = panel.params;
     if (step === 'gene_expression') {
       const layers: [string, unknown][] = [[`X (${MOCK_SUMMARY.x_name})`, 'X'], ...MOCK_SUMMARY.layers.map((l): [string, unknown] => [l, l])];
-      ps.layer = { ...ps.layer, options: layers, value: values.layer ?? 'counts_log1p' };
+      // sclab dev32: X before Preprocess, then the log-normalized layer
+      const pre = MOCK_SUMMARY.history.some((h) => h.step === 'Preprocess' && h.status !== 'failed');
+      const lay = values.layer;
+      const known = lay == null || layers.some(([, v]) => v === lay);
+      ps.layer = { ...ps.layer, options: layers, value: known ? (lay ?? (pre ? 'counts_log1p' : 'X')) : null, ...(known ? {} : { reason: `Layer '${String(lay)}' not found` }) };
       const num = MOCK_SUMMARY.obs.filter((c) => c.kind === 'numeric').map((c): [string, unknown] => [c.name, c.name]);
       ps.time_key = { ...ps.time_key, options: [['(none)', null], ...num], value: values.time_key ?? null };
       const reason = ps.gene_input.value ? null : 'Choose a gene';
@@ -1250,6 +1270,11 @@ export class MockBackend implements Backend {
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
         if (step.name === GP) panel.reason = gpReason(panel);
+        // sclab's order: X not loaded (a Zarr in view only, for the steps that read it), a value not offered, the step's
+        const unknown = Object.values(panel.params).find((x) => x.reason)?.reason ?? null;
+        const needsLoad = this.lazy && !LAZY_OK.has(step.name);
+        panel.reason = needsLoad ? LOAD_FIRST : (unknown ?? panel.reason);
+        panel.needs_load = needsLoad;
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
@@ -1259,7 +1284,8 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
-        if (this.lazy) throw new BackendError({ type: 'RuntimeError', message: 'Dataset not loaded · view only' });
+        // sclab refuses the steps that read X while it is not loaded
+        if (this.lazy && !LAZY_OK.has(p.step)) throw valueError(LOAD_FIRST);
         // Gene Expression (plot only) and Attach Metadata are quick; sclab records their resolved values
         const quick = p.step === 'gene_expression' || p.step === 'attach_metadata';
         await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
@@ -1274,7 +1300,15 @@ export class MockBackend implements Backend {
         }
         // sclab records the step's description ("QC") in the history
         const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
-        if (p.step === GP) this.addPseudotime(p.params ?? {}); // raises (no history entry) for a path it can't use
+        if (p.step === GP) {
+          try {
+            this.addPseudotime(p.params ?? {}); // raises (no history entry) for a path it can't use
+          } catch (e) {
+            // sclab records the failed run; rpc raises StepFailed with its error ("ValueError: ...")
+            if (e instanceof BackendError && e.message === AUTO_FAILED) throw new BackendError({ type: 'StepFailed', message: `ValueError: ${AUTO_FAILED}` });
+            throw e;
+          }
+        }
         MOCK_SUMMARY.history.push(entry);
         if (p.step === 'qc') this.subsampled = false;
         if (p.step === 'qc' && this.afterQc !== 'fits') {
@@ -1357,7 +1391,7 @@ export class MockBackend implements Backend {
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
           // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend
-          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `layer '${layer}' not loaded · view only` });
+          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
           let v = mockGene(pl, p.gene);
           if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
           else if (layer === 'X') {

@@ -50,10 +50,11 @@ export interface DatasetSummary {
   obsp: string[];
   uns_keys: string[];
   history: HistoryEntry[];
-  /** opened lazily (a Zarr through `dataset.view`): obs, var, obsm and uns read, X and the layers not (view only until
-   *  `dataset.load`); absent or false for a dataset read whole */
+  /** opened lazily (a Zarr through `dataset.view`, sclab's lazy Session): everything read but X and the layers (view
+   *  only until `dataset.load`); absent or false for a dataset read whole */
   lazy?: boolean;
-  /** lazy only: bytes `dataset.load` reads (its progress total) */
+  /** lazy only: what X and the layers take loaded (sclab's bytes_to_load and the int32 index upcast; `dataset.load`'s
+   *  progress total) */
   load_bytes?: number;
 }
 
@@ -306,6 +307,9 @@ export interface ParamState {
   max?: number;
   /** the label now, for a param whose schema label is computed ({source: "dynamic"}, e.g. DE's "Override layer (X)") */
   label?: string;
+  /** sclab dev32: the value sent for it is not offered ("Reference 'B' not found"); the value is then null (a choice) or
+   *  the default (a text with options), and the panel's `reason` is the first such reason, which blocks the run */
+  reason?: string;
 }
 
 export interface PanelState {
@@ -327,6 +331,9 @@ export interface PanelState {
   needs?: string[];
   /** the app can install them on demand (a bundled feature): Run reads "Install and run" */
   install?: InstallOffer | null;
+  /** a Zarr in view only: sclab's `reason` says the step needs X loaded first ("Load the data into memory first", sclab
+   *  dev31 lazy Session); false for the steps that run on the lazy data (Neighbors, UMAP, Cluster, ...) */
+  needs_load?: boolean;
 }
 
 export interface StepResources {
@@ -558,7 +565,7 @@ export interface DatasetInfo {
   obsm: string[];
   /** true when sclab's read_adata accepts max_barcodes for this file */
   can_cap_barcodes: boolean;
-  /** zarr: bytes `dataset.load` would read (X, layers, obsp, varm, varp) */
+  /** zarr: what X and the layers would take loaded (`dataset.load`; the summary's `load_bytes`) */
   load_bytes?: number;
   /** zarr: the store has X/csc, so a gene's values read without loading (sclab.io.write_web_zarr) */
   gene_columns?: boolean;
@@ -577,12 +584,14 @@ export interface Methods {
     result: DatasetSummary;
   };
   'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
-  /** Open a .zarr lazily (a staged folder, or a URL read in place): view only, summary `lazy: true`. Plots, obs/var
-   *  tables, colors by obs column or gene (X's column from the store's X/csc), views and results read; steps refuse
-   *  ("Dataset not loaded · view only") until `dataset.load`. `workflow`: as dataset.open. */
+  /** Open a .zarr lazily (a staged folder, or a URL read in place; sclab's lazy Session): view only, summary `lazy:
+   *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
+   *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
+   *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
   'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null }; result: DatasetSummary };
-  /** Read the lazily opened dataset whole: progress events "Loading dataset" (done/total bytes, total = `load_bytes`).
-   *  Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute session (`lazy: false`). */
+  /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
+   *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
+   *  session (`lazy: false`). */
   'dataset.load': { params: { workflow?: string | null }; result: DatasetSummary };
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
@@ -606,7 +615,9 @@ export interface Methods {
   'workflow.keep': { params: { toml: string; old_name?: string | null }; result: WorkflowInfo };
   /** Forget a custom workflow (deleted in the editor). */
   'workflow.forget': { params: { name: string }; result: { name: string } };
-  'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string }; result: PanelState };
+  /** `unset`: values the app dropped (sclab dev32 said they are no longer offered): sclab forgets them, so they follow
+   *  their defaults again (a headless Session keeps every value it was sent). */
+  'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string; unset?: string[] }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   'step.action': { params: { step: string; action: string; params?: Record<string, unknown> }; result: StepResult };
@@ -629,7 +640,8 @@ export interface Methods {
   /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order, only genes
    *  that pass `max_padj` when given: the result table's cut-off); groups of
    *  `groupby` (null: the result's group column); only the cells of `identity` when per identity. Typed arrays,
-   *  transferred. LookupError "column 'x' missing". */
+   *  transferred. LookupError "column 'x' missing". In view only from the store's gene-major copies; a pseudobulk
+   *  result (log2-CPM) or a layer without a copy: RuntimeError "Load the data into memory first · ...". */
   'result.dotplot': {
     params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null; max_padj?: number | null };
     result: DotPlotData;
@@ -657,7 +669,8 @@ export interface Methods {
    *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
   'plot.coords': { params: { data_key: string; x: number | string; y: number | string; gene_y?: boolean; layer?: string | null }; result: PlotCoords };
   /** Colors: an obs column, or a gene in a layer (null: the log-normalized unscaled data, else X). LookupError
-   *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing". */
+   *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing"; in view only, a layer without a gene-major copy
+   *  in the store: "Load the data into memory first · ...". */
   'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
   /** Pinned views stored in the dataset; a notebook view gets `web.history_success` from its history_hash. */
   'views.load': { params: Record<string, never>; result: { views: ViewSpec[] } };

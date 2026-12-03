@@ -31,9 +31,9 @@ class State:
     max_barcodes: int | None = None
     # workflows imported this session: {name: TOML text}
     custom: dict = {}
-    # a Zarr opened lazily (dataset.view): its group and what X would take to read; None once
-    # loaded (dataset.load) or for a dataset read whole
-    lazy: "_Lazy | None" = None
+    # a Zarr opened lazily (dataset.view): its root group (sclab.io.open_zarr), for gene values and
+    # what the store holds; None once loaded (dataset.load) or for a dataset read whole
+    store = None
     # host hook for progress of long reads: progress(label, done, total) (the Pyodide worker
     # sets a JS function: a "progress" event of the running request); None: print nothing
     progress: Callable | None = None
@@ -190,11 +190,11 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
-    lz = S.lazy
-    if lz is not None and adata is S.adata:
-        # X and the layers are empty placeholders: what the store holds instead
-        out.update(x_dtype=lz.x_dtype, x_sparse=lz.x_sparse, layers=list(lz.layers), obsp=list(lz.obsp), lazy=True,
-                   load_bytes=lz.load_bytes)
+    store = _lazy_store() if adata is S.adata else None
+    if store is not None:
+        # X is not loaded: what the store holds (layer_keys lists the store's layers already)
+        x_dtype, x_sparse = _store_x(store)
+        out.update(x_dtype=x_dtype, x_sparse=x_sparse, lazy=True, load_bytes=_load_bytes())
     return out
 
 
@@ -275,7 +275,7 @@ def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = 
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
-    S.session = S.lazy = None  # free the old dataset before reading the new one
+    S.session = S.store = None  # free the old dataset before reading the new one
     S.name = name or path.rsplit("/", 1)[-1]
     # the generated code reads the file by its original name, not the staging path
     S.source, S.max_barcodes = S.name, cap
@@ -300,7 +300,7 @@ def snapshot_read(path: str, workflow: str | None = None):
     one chosen in the app (see dataset.open), not the one the snapshot stored."""
     from anndata import read_h5ad
 
-    S.session = S.lazy = None
+    S.session = S.store = None
     _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
     return summary()
 
@@ -311,298 +311,223 @@ def dataset_summary():
 
 
 # ---------------------------------------------------------------- Zarr: view only, then load
-# A .zarr (a local folder the host mounted read-only, or an http(s) URL) opens lazily: obs, var,
-# obsm and uns are read; X, the layers, obsp, varm and varp are not. Empty sparse placeholders of
-# the right shape stand in for X and the layers, because sclab's Session needs an X. Color by gene
-# reads one column (sclab.io.gene_values: the store's X/csc). dataset.load then reads the rest,
-# with progress in bytes, cancellable between pieces (KeyboardInterrupt); until it returns, the
-# lazy session stays as it was. Steps and anything that reads X refuse to run before it.
+# A .zarr (a local folder the host mounted read-only, or an http(s) URL) opens lazily on sclab's lazy
+# Session (dev31): sclab.io.read_adata(path, lazy=True) reads everything but X and the layers, which
+# stay in the store until Session.load_x reads them in place (dataset.load), with progress in bytes,
+# cancellable from the progress callback (KeyboardInterrupt) and callable again after a cancel. Until
+# then sclab gives the steps that read X the reason "Load the data into memory first"; the others run
+# (the app still asks to load before any step: a design decision pending). A gene's values come from
+# the store's gene-major copies (sclab.io.gene_values, sclab.tools.group_summary).
 
-# sclab.io.read_adata's default: a var column promoted to the index
-_VAR_NAMES = "gene_ids"
-# pieces read between progress reports (and chances for Cancel to land)
-_PIECE_BYTES = 32 << 20
+# sclab's reason for a step (or a read) that needs X loaded (sclab._io.LOAD_FIRST)
+_LOAD_FIRST = "Load the data into memory first"
+_SPARSE = ("csr_matrix", "csc_matrix")
 
 
 def _is_zarr(path) -> bool:
     return str(path).rstrip("/").lower().endswith(".zarr")
 
 
-def _open_group(path):
-    """The store's root group, read-only: a local path or an http(s) URL (sclab's reader: a
-    FetchStore in Pyodide, which needs JSPI)."""
-    try:  # TODO(scLab Dev): a public way to open the group read_adata reads
-        from sclab._io import _zarr_group
-    except ImportError:
-        import zarr
-
-        return zarr.open_group(path, mode="r")
-    return _zarr_group(path)
+def _lazy_store():
+    """The open store of a dataset opened lazily and not loaded yet (see dataset.view), else None."""
+    s = S.session
+    if s is None or S.store is None or s.bytes_to_load is None:
+        return None
+    return S.store
 
 
-def _is_array(node) -> bool:
-    import zarr
-
-    return isinstance(node, zarr.Array)
-
-
-def _arrays_of(node) -> list:
-    """The zarr arrays an element's values live in: itself, or a sparse matrix's three."""
-    if _is_array(node):
-        return [node]
-    if node.attrs.get("encoding-type") in ("csr_matrix", "csc_matrix"):
-        return [node[k] for k in ("data", "indices", "indptr")]
-    return []
+def _x_and_layers(group) -> dict:
+    """{"X": X, "layers/<name>": layer}: the elements of a store that load_x reads."""
+    out = {"X": group["X"]} if "X" in group else {}
+    if "layers" in group:
+        out.update({f"layers/{k}": group["layers"][k] for k in group["layers"]})
+    return out
 
 
-def _elem_bytes(node) -> int:
-    return int(sum(a.nbytes for a in _arrays_of(node)))
+def _arrays_of(elem) -> list:
+    """The arrays an element's values live in: a sparse matrix's three, or itself."""
+    enc = elem.attrs.get("encoding-type")
+    if enc in _SPARSE:
+        return [elem[k] for k in ("data", "indices", "indptr")]
+    return [elem] if enc == "array" else []
 
 
-class _Lazy:
-    """What a lazily opened store holds beyond what was read."""
+def _upcast_bytes(group) -> int:
+    """What sclab's int32 upcast of sparse indices adds in memory (dev31: write_web_zarr keeps them
+    uint16/uint32, read_adata and load_x cast them to int32, int64 when needed).
+    TODO(sclab dev33): bytes_to_load gives the in-memory size including the upcast; drop this then."""
+    import numpy as np
 
-    def __init__(self, group, path: str):
-        import numpy as np
-
-        self.group, self.path = group, path
-        keys = set(group.keys())
-        x = group["X"] if "X" in keys else None
-        self.has_x = x is not None
-        self.x_sparse = bool(x is not None and not _is_array(x))
-        data = None if x is None else (x if _is_array(x) else x["data"])
-        self.x_dtype = str(np.dtype(data.dtype)) if data is not None else "float32"
-        self.x_csc = bool(self.x_sparse and "csc" in set(x.keys()))
-        sub = lambda k: sorted(group[k].keys()) if k in keys else []  # noqa: E731
-        self.layers, self.obsp = sub("layers"), sub("obsp")
-        # what dataset.load reads piece by piece (the rest is small, read whole)
-        self.bulk = ([("X", x)] if x is not None else []) + [
-            (f"{k}/{name}", group[k][name]) for k in ("layers", "obsp", "varm", "varp") for name in sub(k)
-        ]
-        self.load_bytes = sum(_elem_bytes(n) for _, n in self.bulk)
-
-    def matrices(self) -> list:
-        """X, then the layers: dataset.inspect's ``matrices``."""
-        out = []
-        for name, node in self.bulk:
-            if name != "X" and not name.startswith("layers/"):
-                continue
-            arrs = _arrays_of(node)
-            if not arrs:
-                continue
-            sparse = len(arrs) == 3
-            shape = arrs[0].shape
-            nnz = int(shape[0]) if sparse else int(_prod(shape))
-            out.append({"name": name.split("/", 1)[-1], "nnz": nnz, "dtype": str(arrs[0].dtype), "sparse": sparse})
-        return out
-
-    def shape(self) -> tuple[int | None, int | None]:
-        for name, node in self.bulk:
-            if name != "X":
-                continue
-            shape = node.shape if _is_array(node) else node.attrs.get("shape")
-            if shape is not None:
-                return int(shape[0]), int(shape[1])
-        return None, None
+    extra = 0
+    for elem in _x_and_layers(group).values():
+        if elem.attrs.get("encoding-type") not in _SPARSE:
+            continue
+        nnz = int(elem["data"].shape[0])
+        big = max(nnz, *(int(n) for n in elem.attrs["shape"])) > np.iinfo(np.int32).max
+        for k in ("indices", "indptr"):
+            a = elem[k]
+            if np.dtype(a.dtype) not in (np.int32, np.int64):
+                extra += max(0, (8 if big else 4) - np.dtype(a.dtype).itemsize) * int(a.shape[0])
+    return extra
 
 
-def _prod(shape) -> int:
-    n = 1
-    for s in shape:
-        n *= int(s)
-    return n
+def _store_load_bytes(group) -> int:
+    """What X and the layers take loaded: their decoded size (sclab's Session.bytes_to_load) plus
+    the index upcast."""
+    return int(sum(a.nbytes for e in _x_and_layers(group).values() for a in _arrays_of(e))) + _upcast_bytes(group)
+
+
+def _load_bytes() -> int:
+    """dataset.load's total: the open session's bytes_to_load plus the index upcast (see _upcast_bytes)."""
+    return int(S.session.bytes_to_load or 0) + _upcast_bytes(S.store)
+
+
+def _store_x(group) -> tuple[str, bool]:
+    """X's dtype and sparseness in the store."""
+    import numpy as np
+
+    x = group["X"] if "X" in group else None
+    if x is None:
+        return "float32", False
+    sparse = x.attrs.get("encoding-type") in _SPARSE
+    return str(np.dtype((x["data"] if sparse else x).dtype)), sparse
 
 
 def _zarr_inspect(path: str) -> dict:
-    """dataset.inspect of a .zarr: shape, non-zeros and the bytes dataset.load would read, from the
-    store's metadata (one request with consolidated metadata). ``bytes``: what the folder takes on
-    disk (0 for a URL: unknown without listing)."""
+    """dataset.inspect of a .zarr: shape, non-zeros and what dataset.load would take, from the store's
+    metadata (sclab.io.open_zarr: one request with consolidated metadata). ``bytes``: what the folder
+    takes on disk (0 for a URL: unknown without listing)."""
     import os
 
-    group = _open_group(path)
-    lz = _Lazy(group, path)
+    import numpy as np
+    from sclab.io import open_zarr
+
+    group = open_zarr(path)
     size = 0
     if not str(path).startswith(("http://", "https://")):
         for root, _dirs, files in os.walk(path):
             size += sum(os.path.getsize(os.path.join(root, f)) for f in files)
-    n_obs, n_vars = lz.shape()
+    matrices, n_obs, n_vars = [], None, None
+    for name, elem in _x_and_layers(group).items():
+        arrs = _arrays_of(elem)
+        if not arrs:
+            continue
+        sparse = len(arrs) == 3
+        shape = tuple(elem.attrs["shape"]) if sparse else tuple(elem.shape)
+        if name == "X":
+            n_obs, n_vars = int(shape[0]), int(shape[1])
+        nnz = int(arrs[0].shape[0]) if sparse else int(np.prod(shape))
+        matrices.append({"name": name.split("/", 1)[-1], "nnz": nnz, "dtype": str(arrs[0].dtype), "sparse": sparse})
     fmt = getattr(getattr(group, "metadata", None), "zarr_format", None)
     return {"format": "zarr", "format_label": f"Zarr store (v{fmt})" if fmt else "Zarr store", "bytes": size,
-            "n_obs": n_obs, "n_vars": n_vars, "matrices": lz.matrices(),
-            "obsm": sorted(group["obsm"].keys()) if "obsm" in set(group.keys()) else [],
-            "can_cap_barcodes": False, "load_bytes": lz.load_bytes, "gene_columns": lz.x_csc}
+            "n_obs": n_obs, "n_vars": n_vars, "matrices": matrices,
+            "obsm": sorted(group["obsm"].keys()) if "obsm" in group else [],
+            "can_cap_barcodes": False, "load_bytes": _store_load_bytes(group), "gene_columns": "X/csc" in group}
 
 
-def _promote_var_names(adata) -> None:
-    if _VAR_NAMES in adata.var:
-        adata.var = adata.var.set_index(_VAR_NAMES)
+def _load_progress(label: str, load_bytes: int):
+    """Session.load_x's progress callback: reports to the host hook at most every 0.1 s (and at the
+    end), in the bytes of ``load_bytes`` (the size the app names; TODO(sclab dev33): sclab's total will
+    be that). Cancel's interrupt landing inside the call into JS surfaces as a ConversionError (the
+    KeyboardInterrupt is consumed there): raised as the KeyboardInterrupt it was, which cancels."""
+    last = [0.0]
 
-
-def _lazy_adata(lz: _Lazy):
-    """obs, var, obsm and uns; empty placeholders for X and the layers."""
-    import anndata as ad
-    import numpy as np
-    import scipy.sparse as sp
-    from anndata.io import read_elem
-
-    g = lz.group
-    keys = set(g.keys())
-    parts = {k: read_elem(g[k]) for k in ("obs", "var", "obsm", "uns") if k in keys}
-    n_obs, n_vars = len(parts["obs"]), len(parts["var"])
-    empty = lambda: sp.csr_matrix((n_obs, n_vars), dtype=np.dtype(lz.x_dtype))  # noqa: E731
-    adata = ad.AnnData(X=empty(), layers={k: empty() for k in lz.layers}, **parts)
-    _promote_var_names(adata)
-    return adata
-
-
-class _Ticker:
-    """Progress in bytes through the host hook, at most every 0.1 s (and at the end)."""
-
-    def __init__(self, label: str, total: int):
-        self.label, self.total, self.done, self.last = label, int(total), 0, 0.0
-
-    def __call__(self, n: int):
-        self.done += int(n)
+    def progress(done: int, total: int):
         now = time.perf_counter()
-        if S.progress is not None and (now - self.last >= 0.1 or self.done >= self.total):
-            self.last = now
-            try:
-                S.progress(self.label, self.done, self.total)
-            except Exception as e:  # noqa: BLE001 - progress is cosmetic
-                # Cancel's interrupt landing inside the call into JS surfaces as a ConversionError
-                # (the KeyboardInterrupt is consumed there): treat it as the Cancel it was
-                if type(e).__name__ == "ConversionError":
-                    raise KeyboardInterrupt from e
-                print(f"progress hook: {type(e).__name__}: {e}", file=sys.stderr)
+        if S.progress is None or (now - last[0] < 0.1 and done < total):
+            return
+        last[0] = now
+        shown = int(done * load_bytes / total) if total else load_bytes
+        try:
+            S.progress(label, shown, load_bytes)
+        except Exception as e:  # noqa: BLE001 - progress is cosmetic
+            if type(e).__name__ == "ConversionError":
+                raise KeyboardInterrupt from e
+            print(f"progress hook: {type(e).__name__}: {e}", file=sys.stderr)
 
-
-def _read_array(arr, tick):
-    """A zarr array into memory, in pieces of whole shards (or chunks) of about _PIECE_BYTES."""
-    import numpy as np
-
-    out = np.empty(arr.shape, dtype=arr.dtype)
-    n = out.shape[0] if out.ndim else 0
-    if not n or not out.size:
-        tick(out.nbytes)
-        return out
-    row = out.nbytes // n
-    unit = int((getattr(arr, "shards", None) or arr.chunks)[0])
-    step = unit * max(1, _PIECE_BYTES // max(1, row * unit))
-    for a in range(0, n, step):
-        b = min(n, a + step)
-        out[a:b] = arr[a:b]
-        tick((b - a) * row)
-    return out
-
-
-def _read_counted(node, tick):
-    """One element whole: a sparse matrix or an array piece by piece, anything else at once."""
-    import scipy.sparse as sp
-    from anndata.io import read_elem
-
-    if _is_array(node):
-        return _read_array(node, tick)
-    enc = node.attrs.get("encoding-type")
-    if enc in ("csr_matrix", "csc_matrix"):
-        data, indices, indptr = (_read_array(node[k], tick) for k in ("data", "indices", "indptr"))
-        cls = sp.csr_matrix if enc == "csr_matrix" else sp.csc_matrix
-        return cls((data, indices, indptr), shape=tuple(node.attrs["shape"]))
-    return read_elem(node)
-
-
-def _read_whole(lz: _Lazy):
-    """The store as sclab.io.read_adata reads it, the big elements piece by piece with progress.
-    TODO(scLab Dev): read_adata with a progress callback would replace this."""
-    import anndata as ad
-    from anndata.io import read_elem
-
-    g = lz.group
-    keys = set(g.keys())
-    tick = _Ticker("Loading dataset", lz.load_bytes)
-    tick(0)
-    read = {name: _read_counted(node, tick) for name, node in lz.bulk}
-    parts = {k: read_elem(g[k]) for k in ("obs", "var", "obsm", "uns") if k in keys}
-    for k in ("layers", "obsp", "varm", "varp"):
-        parts[k] = {name.split("/", 1)[1]: v for name, v in read.items() if name.startswith(k + "/")}
-    if "raw" in keys and not _is_array(g["raw"]) and "X" in set(g["raw"].keys()):  # anndata writes an empty array for no raw
-        parts["raw"] = read_elem(g["raw"])
-    adata = ad.AnnData(X=read.get("X"), **parts)
-    _promote_var_names(adata)
-    return adata
+    return progress
 
 
 def _need_loaded():
     if S.adata is None:
         raise RuntimeError("No dataset is open")
-    if S.lazy is not None:
-        raise RuntimeError("Dataset not loaded · view only")
+    if _lazy_store() is not None:
+        raise RuntimeError(_LOAD_FIRST)
 
 
 @method("dataset.view")
 def dataset_view(path: str, name: str | None = None, workflow: str | None = None):
     """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
     until dataset.load. ``workflow``: as dataset.open."""
+    from sclab.io import open_zarr, read_adata
+
     t0 = time.perf_counter()
-    S.session = S.lazy = None
+    S.session = S.store = None
     S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
     S.source, S.max_barcodes = S.name, None
-    lz = _Lazy(_open_group(path), path)
-    adata = _lazy_adata(lz)
+    adata = read_adata(path, lazy=True)
     _new_session(adata, workflow)
-    S.lazy = lz
+    S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()
 
 
 @method("dataset.load")
 def dataset_load(workflow: str | None = None):
-    """Read the lazily opened store whole: progress "Loading dataset" in bytes (``load_bytes`` of
-    the summary). Cancel (KeyboardInterrupt) leaves the view-only session as it was. Views pinned
-    while view only are kept. ``workflow``: the one chosen in the app; None: the session's."""
-    lz = S.lazy
-    if lz is None:
+    """Load X and the layers of the lazily opened store in place (Session.load_x): progress "Loading
+    dataset" in bytes (``load_bytes`` of the summary). Cancel (KeyboardInterrupt) leaves it view only, as
+    it was, and Load can run again; a Cancel that lands after the read leaves it loaded. ``workflow``:
+    the one chosen in the app (set if it differs from the session's); None: the session's."""
+    if _lazy_store() is None:
         return summary()
+    s = S.session
     t0 = time.perf_counter()
-    adata = _read_whole(lz)
-    views = (S.adata.uns.get(_VIEWS_UNS) or {}).get("views") if S.adata is not None else None
-    if views is not None:
-        if not isinstance(adata.uns.get(_VIEWS_UNS), dict):
-            adata.uns[_VIEWS_UNS] = {}
-        adata.uns[_VIEWS_UNS]["views"] = views
-    old = S.session
-    wf = workflow if workflow is not None else (old.workflow if old is not None else None)
-    S.session = None
+    total = _load_bytes()
     try:
-        _new_session(adata, wf)
-    except BaseException:
-        S.session = old
-        raise
-    S.lazy = None
-    print(f"Loaded {S.name}: {adata.n_obs} x {adata.n_vars}, {lz.load_bytes / 2**20:.0f} MB in {time.perf_counter() - t0:.1f} s")
+        s.load_x(progress=_load_progress("Loading dataset", total))
+    except KeyboardInterrupt:
+        if s.bytes_to_load is not None:
+            raise
+        s.dataset.load_adata(s.adata, copy=False)  # the counts layer, as load_x ends (idempotent)
+    S.store = None
+    if workflow is not None:
+        wf = _parse_workflow(workflow)
+        if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
+            s.set_workflow(wf)
+    a = s.adata
+    print(f"Loaded {S.name}: {a.n_obs} x {a.n_vars}, {total / 2**20:.0f} MB in {time.perf_counter() - t0:.1f} s")
     return summary()
 
 
-def _lazy_gene(adata, gene: str, layer: str | None):
-    """A gene's values from the store (view only): X's column, through the store's X/csc."""
+def _gene_index(adata, gene: str) -> int:
+    """The column of ``gene`` in ``adata`` (a duplicated name: the first); LookupError if missing."""
     import numpy as np
 
-    if layer not in (None, "X"):
-        raise LookupError(f"layer '{layer}' not loaded · view only")
     if gene not in adata.var_names:
         raise LookupError(f"gene '{gene}' missing")
     loc = adata.var_names.get_loc(gene)
-    j = int(loc.start or 0) if isinstance(loc, slice) else int(loc) if isinstance(loc, (int, np.integer)) else int(np.flatnonzero(loc)[0])
-    lz = S.lazy
-    x = lz.group["X"] if lz.has_x else None
-    if x is not None and _is_array(x):
-        v = x[:, j]
-    elif lz.x_csc:
-        from sclab.io import gene_values
+    if isinstance(loc, slice):
+        return int(loc.start or 0)
+    if isinstance(loc, (int, np.integer)):
+        return int(loc)
+    return int(np.flatnonzero(loc)[0])
 
-        v = gene_values(lz.group, j)
-    else:
-        raise LookupError("gene values need the store's X/csc · load to color by gene")
-    return np.ascontiguousarray(v, dtype=np.float32)
+
+def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
+    """(layer, values) of a gene while view only: sclab.io.gene_values from the store's gene-major
+    copy of X or the layer (``layer`` None: the default layer, else X if the store has no copy of it)."""
+    import numpy as np
+    from sclab.io import gene_values
+
+    j = _gene_index(adata, gene)  # by position: var_names may be a promoted column, not the store's index
+    lay = layer or _gene_layer(adata)
+    for cand in (lay, "X") if layer is None and lay != "X" else (lay,):
+        try:
+            v = gene_values(S.store, j, None if cand == "X" else cand)
+        except KeyError:  # no gene-major copy of it in the store
+            continue
+        return cand, np.ascontiguousarray(v, dtype=np.float32)
+    raise LookupError(f"{_LOAD_FIRST} · no gene-major copy of {lay} in the store")
 
 
 # ---------------------------------------------------------------- steps
@@ -999,17 +924,36 @@ def packages_installed(feature: str, errors: list | None = None):
     return {"feature": feature, "installed": True}
 
 
+def _unset(step: str, slot: str | None, names: list) -> None:
+    """Forget values a caller set for ``step`` (its ``slot``'s), so they follow their defaults again: a
+    headless Session keeps every value ever passed, and since dev32 one no longer offered (DE's
+    reference after another group by, a layer gone) is a reason ("Reference 'B' not found") until
+    another value replaces it. TODO(scLab Dev): a public Session API to unset values."""
+    session = _session()
+    st = session._step(step)
+    with session._in_slot(st, slot):
+        st.values = {k: v for k, v in st.values.items() if k not in set(names)}
+
+
 @method("step.panel_state")
-def step_panel_state(step: str, params: dict | None = None, slot: str | None = None):
+def step_panel_state(step: str, params: dict | None = None, slot: str | None = None, unset: list | None = None):
     """The panel's state; ``install``: the bundled feature that provides what the current params
-    need (sclab's ``needs``, dev27+; e.g. pydeseq2 for DE's pseudobulk_deseq2), else None."""
+    need (sclab's ``needs``, dev27+; e.g. pydeseq2 for DE's pseudobulk_deseq2), else None.
+    ``unset``: params whose values the app dropped (no longer offered): they follow their defaults
+    again (see _unset)."""
+    if unset:
+        _unset(step, slot, unset)
     if slot is None:
         state = _session().panel_state(step, params)
     else:
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
-    state["reason"] = _REASONS.get(state.get("reason"), state.get("reason"))
+    reason = state.get("reason")
+    state["reason"] = _REASONS.get(reason, reason)
+    # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
+    # memory first", also with a cause after it); the others run on the lazy data
+    state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
     return _adapt_panel(step, state)
 
 
@@ -1020,8 +964,8 @@ _REASONS = {"Draw a path first (Start drawing or Automatic drawing)": "Draw a pa
 @method("step.run")
 def step_run(step: str, params: dict | None = None, slot: str | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary and the
-    history entry (its "slot" names the slot unless it is the step's first)."""
-    _need_loaded()
+    history entry (its "slot" names the slot unless it is the step's first). While view only, sclab
+    refuses the steps that need X loaded (ValueError "Load the data into memory first")."""
     t0 = time.perf_counter()
     entry = _session().run(step, params) if slot is None else _session().run(step, params, slot=slot)
     _raise_if_failed(entry)
@@ -1040,7 +984,7 @@ def _raise_if_failed(entry):
 
 @method("step.action")
 def step_action(step: str, action: str, params: dict | None = None):
-    _need_loaded()
+    """A step's action button. While view only, sclab refuses dropping cells (ValueError)."""
     entry = _session().run_action(step, action, params)
     _raise_if_failed(entry)
     return {"summary": summary(), "entry": entry}
@@ -1494,6 +1438,22 @@ def _match_genes(var, genes) -> tuple[list[str], list[str]]:
     return found, missing
 
 
+def _lazy_columns(adata, genes: list, layer: str):
+    """Columns ``genes`` of X or ``layer`` while view only (CSR), from the store's gene-major copy
+    (sclab.io.gene_values per gene); RuntimeError if the store has none."""
+    import numpy as np
+    import scipy.sparse as sp
+    from sclab.io import gene_values
+
+    cols = []
+    for g in genes:
+        try:
+            cols.append(gene_values(S.store, _gene_index(adata, g), None if layer == "X" else layer))
+        except KeyError as e:
+            raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
+    return sp.csr_matrix(np.column_stack(cols)) if cols else sp.csr_matrix((adata.n_obs, 0))
+
+
 @method("result.dotplot")
 def result_dotplot(key: str, identity: str | None = None, groupby: str | None = None, top: int = 3,
                    genes: list | None = None, max_padj: float | None = None):
@@ -1507,15 +1467,19 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     more would without the cut-off: ``{label, found, wanted}``.
     When the result ran per cell identity, only the cells of ``identity`` count. Values come from
     the result's layer; for pseudobulk methods (a counts layer) from its log2-CPM. Buffers ``mean``
-    and ``fraction`` (float32, genes x groups, row-major)."""
+    and ``fraction`` (float32, genes x groups, row-major).
+    View only (a Zarr not loaded): the genes come from the store's gene-major copies; log2-CPM needs
+    every gene's counts, and a layer without a copy can't be read: RuntimeError "Load the data into
+    memory first · ..." then."""
     import numpy as np
     import pandas as pd
     import scipy.sparse as sp
     from sclab.tools import group_summary
+    from sclab.utils import layer_keys
 
     _BUFFERS.clear()
-    _need_loaded()  # TODO: from the store's X/csc while view only
     adata = _adata()
+    lazy = _lazy_store() is not None
     t0 = time.perf_counter()
     entry, t = _de_table(key)
     p = entry["params"]
@@ -1554,24 +1518,34 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     uniq = list(dict.fromkeys(names))
 
     layer = p.get("layer") or "X"
-    if layer != "X" and layer not in adata.layers:
+    if layer != "X" and layer not in layer_keys(adata):  # layer_keys: also the store's while view only
         layer = _gene_layer(adata)
     cpm = str(p.get("method", "")).startswith("pseudobulk")
     cik = p.get("cell_identity_key")
     subset = identity is not None and cik in adata.obs.columns
+    if lazy and cpm and uniq:
+        raise RuntimeError(f"{_LOAD_FIRST} · log2-CPM reads every gene")
 
     groups, n_cells = [], []
     mean = np.zeros((len(names), 0), dtype=np.float32)
     frac = mean
     if uniq:
         if not cpm and not subset:
-            df = group_summary(adata, uniq, groupby, layer=layer)
+            try:
+                df = group_summary(adata, uniq, groupby, layer=layer)
+            except KeyError as e:
+                if not lazy:
+                    raise
+                raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
         else:
             # a small AnnData of the genes: log2-CPM values and/or the other identities' cells left out
             import anndata as ad
 
-            X = adata.X if layer == "X" else adata.layers[layer]
-            sub = X[:, var.get_indexer(uniq)]
+            if lazy:
+                sub = _lazy_columns(adata, uniq, layer)
+            else:
+                X = adata.X if layer == "X" else adata.layers[layer]
+                sub = X[:, var.get_indexer(uniq)]
             sub = sp.csr_matrix(sub, dtype=np.float64) if sp.issparse(sub) else np.asarray(sub, dtype=np.float64)
             if cpm:
                 tot = _cell_totals(X)
@@ -1891,8 +1865,8 @@ def plot_coords(data_key: str, x, y, gene_y: bool = False, layer: str | None = N
     adata = _adata()
     t0 = time.perf_counter()
     if data_key == "metadata" and gene_y:
-        if S.lazy is not None:
-            xs, ys = _obs_numbers(adata, str(x)), _lazy_gene(adata, str(y), layer)
+        if _lazy_store() is not None:  # view only: the gene from the store
+            xs, ys = _obs_numbers(adata, str(x)), _lazy_gene(adata, str(y), layer)[1]
         else:
             xs, ys = _obs_numbers(adata, str(x)), _gene_values(adata, str(y), layer or _gene_layer(adata))
     elif data_key == "metadata":
@@ -1932,15 +1906,7 @@ def _gene_values(adata, gene: str, layer: str):
     import numpy as np
     import scipy.sparse as sp
 
-    if gene not in adata.var_names:
-        raise LookupError(f"gene '{gene}' missing")
-    loc = adata.var_names.get_loc(gene)
-    if isinstance(loc, slice):
-        j = int(loc.start or 0)
-    elif isinstance(loc, (int, np.integer)):
-        j = int(loc)
-    else:  # a duplicated name: the first
-        j = int(np.flatnonzero(loc)[0])
+    j = _gene_index(adata, gene)
     if layer != "X" and layer not in adata.layers:
         raise LookupError(f"layer '{layer}' missing")
     X = adata.X if layer == "X" else adata.layers[layer]
@@ -1965,7 +1931,8 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
     layer, see _gene_layer; "X" for X). Numbers: buffer ``values`` (float32, NaN for missing).
     Categorical, boolean and text columns: buffer ``codes`` (uint8/uint16, ``na_code`` for missing)
     with the ``categories`` and their ``counts``. A missing gene, layer or column raises LookupError
-    ("gene 'XIST' missing")."""
+    ("gene 'XIST' missing"). View only (a Zarr not loaded): the gene from the store's gene-major copy of
+    the layer (see _lazy_gene)."""
     import numpy as np
     import pandas as pd
 
@@ -1974,8 +1941,8 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
     adata = _adata()
     t0 = time.perf_counter()
     if gene:
-        if S.lazy is not None:  # view only: X's column from the store
-            lay, v = "X", _lazy_gene(adata, gene, layer)
+        if _lazy_store() is not None:  # view only: the gene from the store
+            lay, v = _lazy_gene(adata, gene, layer)
         else:
             lay = layer or _gene_layer(adata)
             v = _gene_values(adata, gene, lay)
@@ -2234,63 +2201,59 @@ def _round(a, digits: int = 4) -> list:
 def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0, roughness: float = 0.0,
                       min_snr: float = 0.25):
     """Each component of ``use_rep`` along the drawn path and the fitted curve, with its SNR: the
-    notebook's "Plot signal" (GuidedPseudotime.send_signal_plot) for these values. The path's
-    positions come from sclab's drawn_path functions without writing ``obs["drawn_path"]``."""
+    notebook's "Plot signal" for these values (sclab.tools.cellflow.drawn_path, then path_signal), on a
+    scratch AnnData of the plotted coordinates and ``use_rep``, so ``obs["drawn_path"]`` of the data is
+    not written. The first 16 components; at most 4000 cells (a sample)."""
+    import anndata as ad
     import numpy as np
-
-    from sclab.tools.cellflow._drawn_path import filter_by_residue, project_path
-    from sclab.tools.cellflow.utils.interpolate import NDBSpline
+    import pandas as pd
+    from sclab.tools.cellflow import drawn_path, path_signal
 
     adata = _adata()
     if use_rep not in adata.obsm:
         raise LookupError(f"data '{use_rep}' missing")
-    position, residue, closed = project_path(adata, guide["path"], guide.get("basis"), guide.get("dims", (0, 1)))
-    t = filter_by_residue(position, residue, residue_threshold).clip(0, 1).to_numpy(dtype=float)
-    X = adata.obsm[use_rep]
-    X = np.asarray(X.to_numpy() if hasattr(X, "to_numpy") else X, dtype=float)
-    near = np.isfinite(t)
+    basis, dims = guide.get("basis"), list(guide.get("dims", (0, 1)))
+    obs = adata.obs[dims] if basis is None else pd.DataFrame(index=adata.obs_names)
+    obsm = {k: adata.obsm[k] for k in dict.fromkeys(k for k in (basis, use_rep) if k is not None)}
+    scratch = ad.AnnData(obs=obs, obsm=obsm)
+    near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold)
     if near.sum() < 4:
         raise ValueError("Too few cells near the path")
-    t, X = t[near], X[near]
-    F = NDBSpline(t_range=(0.0, 1.0), periodic=bool(closed), roughness=roughness)
-    F.fit(t, X)
-    var = X.var(axis=0)
-    snr = F(t).var(axis=0) / np.where(var > 0, var, np.inf)
-    snr = snr / snr.max() if snr.max() > 0 else snr
-    xs = np.linspace(0.0, 1.0, 200)
-    Y = F(xs)
+    cells, curve, snr = path_signal(scratch, use_rep, roughness=roughness)
+    t = cells["drawn_path"].to_numpy(dtype=float)
+    X = cells.drop(columns="drawn_path").to_numpy(dtype=float)
     n = int(t.size)
     pick = np.arange(n)
     if n > _SIGNAL_CELLS:
         pick = np.sort(np.random.default_rng(0).choice(n, _SIGNAL_CELLS, replace=False))
     ndims = min(X.shape[1], _SIGNAL_DIMS)
+    snr = np.nan_to_num(snr.to_numpy(dtype=float), nan=0.0, posinf=0.0, neginf=0.0)  # a constant component: 0/0
     return {
-        "use_rep": use_rep, "periodic": bool(closed), "min_snr": float(min_snr), "n_cells": n, "shown": int(pick.size),
-        "t": _round(t[pick]), "t_curve": _round(xs),
-        "dims": [{"name": f"Dim {i + 1}", "snr": float(snr[i]), "values": _round(X[pick, i]), "curve": _round(Y[:, i])}
+        "use_rep": use_rep, "periodic": bool(scratch.uns["drawn_path"]["path_is_closed"]), "min_snr": float(min_snr),
+        "n_cells": n, "shown": int(pick.size), "t": _round(t[pick]), "t_curve": _round(curve.index.to_numpy()),
+        "dims": [{"name": str(curve.columns[i]), "snr": float(snr[i]), "values": _round(X[pick, i]),
+                  "curve": _round(curve.iloc[:, i].to_numpy())}
                  for i in range(ndims)],
     }
 
 
 @method("pseudotime.curve")
 def pseudotime_curve(key: str):
-    """The fitted path through the cells in pseudotime order (obsm["<key>_path"]), as the notebook
-    draws it after a run (GuidedPseudotime.send_fitted_pseudotime_plot), thinned to 512 points."""
+    """The fitted path through the cells in pseudotime order (sclab.tools.cellflow.pseudotime_curve),
+    as the notebook draws it after a run, thinned to 512 points."""
     import numpy as np
+    from sclab.tools.cellflow import pseudotime_curve as fitted_curve
 
     adata = _adata()
     info = adata.uns.get(key)
     if key not in adata.obs or f"{key}_path" not in adata.obsm or not isinstance(info, dict):
         raise LookupError(f"pseudotime '{key}' missing")
-    t = adata.obs[key].to_numpy(dtype=float)
-    P = np.asarray(adata.obsm[f"{key}_path"], dtype=float)
-    order = np.flatnonzero(np.isfinite(t))
-    order = order[np.argsort(t[order], kind="stable")]
-    if order.size > _CURVE_POINTS:
-        order = order[np.unique(np.linspace(0, order.size - 1, _CURVE_POINTS).round().astype(int))]
+    P = fitted_curve(adata, key).to_numpy(dtype=float)
+    if len(P) > _CURVE_POINTS:
+        P = P[np.unique(np.linspace(0, len(P) - 1, _CURVE_POINTS).round().astype(int))]
     params = info.get("params", {})
     return {"key": key, "use_rep": str(params.get("use_rep", "")), "periodic": bool(info.get("periodic", False)),
-            "points": _round(P[order])}
+            "points": _round(P)}
 
 
 @method("pseudotime.estimate_start")

@@ -14,6 +14,7 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import GeneField from './GeneField.svelte';
+  import NeedsLoad from './NeedsLoad.svelte';
   import ParamField from './ParamField.svelte';
   import PathControls from './PathControls.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
@@ -34,6 +35,8 @@
   /** Guided Pseudotime: the path control stands for its `guide` param; Run waits for a path and for drawing to end */
   const gp = $derived(schema?.name === GP);
   const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
+  /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). */
+  const shownActions = $derived((schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
   const blockedLine = $derived(gp && pseudotime.drawing?.key === name ? '' : gpBlock || reasons.blocked);
   const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name] && !(gp && p.name === 'guide')) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
@@ -243,7 +246,7 @@
           {/if}
 
           {#if blockedLine && !reasons.unavailable && !busy}
-            <p class="cap">{blockedLine}</p>
+            <p class="cap"><NeedsLoad message={blockedLine} /></p>
           {/if}
           {#if panel.warning}
             <p class="warn">
@@ -255,9 +258,9 @@
             <p class="err" role="alert">{panel.error}</p>
           {/if}
 
-          {#if schema.actions.length}
+          {#if shownActions.length}
             <div class="actions">
-              {#each schema.actions as a (a.name)}
+              {#each shownActions as a (a.name)}
                 {@const ast = panel.actions[a.name]}
                 <button
                   type="button"

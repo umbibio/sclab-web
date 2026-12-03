@@ -70,12 +70,18 @@ function vertices(path: string): [number, number][][] {
   return out;
 }
 
+/** sclab's auto_path error on data it can't fit a cycle through (e.g. separate clusters) */
+export const AUTO_FAILED = 'Automatic drawing could not find a path through the data; draw it by hand';
+
 /** Each cell's position along the guide (0–1, NaN far from it) and whether the path is closed. */
 function positions(b: MockBases, g: PseudotimeGuide, threshold: number): { t: Float32Array; closed: boolean } {
   const cols = columns(b, g.basis);
   const [xs, ys] = [cols[g.dims[0]], cols[g.dims[1]]];
   const t = new Float32Array(b.n).fill(NaN);
   if (g.path === 'auto') {
+    // `?backend=mock&autofail=1`: as sclab dev32 on clustered data (the fitted cycle has empty stretches)
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('autofail'))
+      throw new BackendError({ type: 'ValueError', message: AUTO_FAILED });
     let cx = 0;
     let cy = 0;
     for (let i = 0; i < b.n; i++) (cx += xs[i]), (cy += ys[i]);
@@ -89,7 +95,8 @@ function positions(b: MockBases, g: PseudotimeGuide, threshold: number): { t: Fl
   if (v.length < 3) throw new BackendError({ type: 'ValueError', message: 'The path needs at least 2 segments' });
   const seg = v.slice(1).map((q, k) => Math.hypot(q[0] - v[k][0], q[1] - v[k][1]));
   const total = seg.reduce((a, c) => a + c, 0) || 1;
-  const closed = Math.hypot(v[0][0] - v[v.length - 1][0], v[0][1] - v[v.length - 1][1]) / total < 0.01;
+  // closed when its ends are within 5% of its length (sclab dev32's CLOSED_TOLERANCE)
+  const closed = Math.hypot(v[0][0] - v[v.length - 1][0], v[0][1] - v[v.length - 1][1]) / total < 0.05;
   let lox = Infinity, hix = -Infinity, loy = Infinity, hiy = -Infinity;
   for (let i = 0; i < b.n; i++) (lox = Math.min(lox, xs[i])), (hix = Math.max(hix, xs[i])), (loy = Math.min(loy, ys[i])), (hiy = Math.max(hiy, ys[i]));
   const near = 0.18 * Math.hypot(hix - lox, hiy - loy) * threshold;
