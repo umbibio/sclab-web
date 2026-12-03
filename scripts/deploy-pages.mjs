@@ -1,6 +1,7 @@
 // Build the app for the git server's pages proxy and commit it to the `pages` branch:
 //   https://pages.local.agents/OWNER/REPO/branch/pages/index.html     the latest deploy
 //   https://pages.local.agents/OWNER/REPO/commit/<pages sha>/index.html  a given deploy
+//   https://pages.local.agents/OWNER/REPO/tag/pages-v<version>/index.html  a version's first deploy
 // (the proxy serves a branch's or commit's files as is; only public repositories render). The build's base is
 // relative ('./'), so each deploy only loads its own files under whatever URL it is served from.
 //
@@ -83,8 +84,25 @@ try {
     git(['update-ref', ref, commit]);
     console.log(`${opt.branch} -> ${commit.slice(0, 7)}: ${msg.split('\n')[0]} (${files.length} files)`);
   }
+  // the deployed version's own URL: tag pages-v<version> on the first deploy of a version (later deploys of the same
+  // version keep the first one; bump to get a new tag)
+  const app = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+  const vtag = `pages-v${app}`;
+  let tagged = '';
+  try {
+    git(['fetch', '-q', opt.remote, `refs/tags/${vtag}:refs/tags/${vtag}`]);
+  } catch {
+    /* not on the remote */
+  }
+  if (!git(['tag', '-l', vtag])) {
+    git(['tag', '-a', vtag, ref, '-m', `sclab-web ${app} deployed`]);
+    tagged = vtag;
+  } else if (git(['rev-parse', `${vtag}^{commit}`]) !== git(['rev-parse', ref])) {
+    console.warn(`${vtag} stays on its first deploy: bump the version for a new one`);
+  }
   if (opt.push) {
-    git(['push', opt.remote, `${ref}:${ref}`]);
+    git(['push', opt.remote, `${ref}:${ref}`, ...(tagged ? [`refs/tags/${tagged}`] : [])]);
+    console.log(`version: ${opt.host}/${m[1]}/${m[2]}/tag/${vtag}/index.html`);
     const sha = git(['rev-parse', '--short', ref]);
     console.log(`live at ${opt.host}${base}index.html\nthis deploy: ${opt.host}/${m[1]}/${m[2]}/commit/${sha}/index.html`);
   } else console.log(`not pushed (--push): would be live at ${opt.host}${base}`);
