@@ -39,6 +39,9 @@ export class PyodideBackend implements Backend {
   private listeners = new Set<(e: BackendEvent) => void>();
   private bootEvents: ((e: BackendEvent) => void) | null = null;
   private bootWait: { resolve: (env: EnvInfo) => void; reject: (e: unknown) => void } | null = null;
+  /** Attach Metadata's tables (table.upload), by name: written again after Stop restarts Python, so a replayed
+   *  history can read them. */
+  private tables = new Map<string, ParamsOf<'table.upload'>>();
 
   constructor(private readonly base: string) {}
 
@@ -71,9 +74,14 @@ export class PyodideBackend implements Backend {
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.worker) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
-    return new Promise((resolve, reject) => {
+    const res = new Promise<ResultOf<M>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts });
       this.worker!.postMessage({ kind: 'request', id, method, params: plain(params) });
+    });
+    if (method !== 'table.upload') return res;
+    return res.then((r) => {
+      this.tables.set((r as ResultOf<'table.upload'>).name, params as ParamsOf<'table.upload'>);
+      return r;
     });
   }
 
@@ -89,7 +97,10 @@ export class PyodideBackend implements Backend {
     this.bootWait = null;
     for (const p of this.pending.values()) p.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
     this.pending.clear();
-    return this.boot(onEvent);
+    return this.boot(onEvent).then(async (env) => {
+      for (const p of this.tables.values()) await this.call('table.upload', p).catch(() => {});
+      return env;
+    });
   }
 
   private onMessage(m: WireFromWorker) {

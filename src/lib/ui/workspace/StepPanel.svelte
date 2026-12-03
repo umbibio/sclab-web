@@ -12,8 +12,10 @@
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+  import GeneField from './GeneField.svelte';
   import ParamField from './ParamField.svelte';
   import SizeNotice from './SizeNotice.svelte';
+  import TableField from './TableField.svelte';
 
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
@@ -133,6 +135,11 @@
         <div class="fields">
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
+            {#if schema.name === 'attach_metadata' && p.name === 'path'}
+              <TableField step={name} label={p.label} values={vals} locked={busy || ui.viewOnly} set={(k, v) => steps.setValue(name, k, v)} />
+            {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
+              <GeneField step={name} label={p.label} value={vals[p.name]} locked={busy || ui.viewOnly} onchange={(v) => steps.setValue(name, p.name, v)} />
+            {:else}
             <ParamField
               step={name}
               {p}
@@ -144,6 +151,7 @@
               tip={hvg?.tip ?? ''}
               disabled={hvg?.disabled ?? false}
             />
+            {/if}
             {#if p.name === 'flavor' && flavorHint}
               <div class="size warn flavor-hint">
                 <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:2px" />

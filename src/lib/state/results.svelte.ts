@@ -450,7 +450,7 @@ class Results {
       if (err.type !== 'Stopped') toasts.push('error', `Can't delete · ${err.type}: ${firstLine(err.message)}`);
       return;
     }
-    plots.keepOnly((t) => t.kind === 'color' || t.key !== info.key);
+    plots.keepOnly((t) => t.kind === 'color' || t.kind === 'expr' || t.key !== info.key);
     toasts.push('info', `${info.name} deleted`);
     await this.reload();
   }

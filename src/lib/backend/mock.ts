@@ -16,6 +16,7 @@ import {
   type ResultInfo,
   type ResultOf,
   type StepSchema,
+  type TablePreview,
   type CheckedDraft,
   type DraftOp,
   type DraftSlot,
@@ -298,6 +299,23 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
       P({ type: 'Choice', name: 'groupby', label: 'Stratify by', options: { source: 'ObsColumns' } }),
       P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
+    ] }),
+  // sclab dev30: headless; their panels get app wording and options from rpc (see `adaptMock`)
+  STEP({ name: 'attach_metadata', description: 'Attach Metadata', label: 'Attach metadata', short_label: 'Metadata', category: 'processing', order: 5, run_label: 'Attach metadata',
+    params: [
+      P({ type: 'Text', name: 'path', label: 'Table', default: '', placeholder: 'pick a file' }),
+      P({ type: 'Choice', name: 'target', label: 'Target', default: 'obs', options: ['obs', 'var'] }),
+      P({ type: 'Choice', name: 'on', label: 'Table key', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'key', label: 'Dataset key', options: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'columns', label: 'Columns', multiple: true, options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Bool', name: 'overwrite', label: 'Overwrite', default: false }),
+    ] }),
+  STEP({ name: 'gene_expression', description: 'Gene Expression', label: 'Gene expression', short_label: 'Expression', order: 1000, run_label: 'Plot expression',
+    params: [
+      P({ type: 'Text', name: 'gene_input', label: 'Gene', default: '', placeholder: 'Type gene name' }),
+      P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'time_key', label: 'Horizontal axis', options: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'colorscale', label: 'Color scale', options: ['Oryel', 'Viridis'], default: 'Oryel' }),
     ] }),
   STEP({ name: 'differential_expression', description: 'Differential expression', label: 'Differential expression', short_label: 'DE', order: 1000, pipeline: false, run_label: 'Run', actions: [],
     params: [
@@ -708,6 +726,98 @@ export class MockBackend implements Backend {
   /** DE results by uns key (web-side registry, kind "de") */
   private results = new Map<string, { info: ResultInfo; rows: Map<string, (string | number | null)[][]> }>();
 
+  /** Attach Metadata's tables (table.upload), by path: their text */
+  private tables = new Map<string, string>();
+  /** obs columns Attach Metadata added: their categories (dropped on open) */
+  private attached = new Map<string, string[]>();
+
+  /** A table as the mock reads it: header and rows (.csv by commas, .tsv/.txt by tabs). Throws the reason. */
+  private readTable(path: string): { columns: string[]; rows: string[][] } {
+    const text = this.tables.get(path);
+    if (text === undefined) throw valueError('No such file or directory');
+    if (!/\.(csv|tsv|txt)$/i.test(path)) throw valueError(/\.xlsx$/i.test(path) ? 'Needs openpyxl' : 'use a .csv, .tsv, .txt, .xlsx, .csv.gz, .tsv.gz, .txt.gz file');
+    const sep = /\.csv$/i.test(path) ? ',' : '\t';
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    if (!lines.length) throw valueError('No columns to parse from file');
+    const columns = lines[0].split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+    return { columns, rows: lines.slice(1).map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''))) };
+  }
+
+  /** table.preview on the mock: the real header and first rows; synthetic match counts (the barcode-like key column
+   *  matches all cells but 44; a dataset key column matches all; another column with repeats can't be matched). */
+  private preview(p: ParamsOf<'table.preview'>): TablePreview {
+    const t = this.readTable(p.path);
+    const target = p.target === 'var' ? 'var' : 'obs';
+    const total = target === 'obs' ? MOCK_SUMMARY.n_obs : MOCK_SUMMARY.n_vars;
+    const valueLike = (j: number) => t.rows.slice(0, 20).some((r) => /^[ACGT]{8,}(-\d+)?$/.test(r[j] ?? ''));
+    const nameLike = (c: string) => /^(barcodes?|cell_?(id|barcode)s?|cells?|index|obs_names|gene_?(id|name)s?|genes?|var_names)$/i.test(c);
+    const barcodeLike = (c: string, j: number) => valueLike(j) || nameLike(c);
+    const guess = t.columns.find((_, j) => valueLike(j)) ?? t.columns.find(nameLike) ?? t.columns[0];
+    const on = p.on && t.columns.includes(p.on) ? p.on : guess;
+    const j = t.columns.indexOf(on);
+    const vals = t.rows.map((r) => r[j] ?? '');
+    const dup = [...new Set(vals.filter((v, i) => vals.indexOf(v) !== i))];
+    const out = { name: p.path.split('/').pop() ?? p.path, columns: t.columns, rows: t.rows.slice(0, 3), n_rows: t.rows.length, on,
+      noun: target === 'obs' ? 'cells' : 'genes', total } as const;
+    if (dup.length)
+      return { ...out, matched: null, problem: `${dup.length} keys appear more than once in table column '${on}': ${dup.slice(0, 5).map((d) => `'${d}'`).join(', ')}${dup.length > 5 ? ', ...' : ''}` };
+    return { ...out, matched: p.key ? total : barcodeLike(on, j) ? Math.max(0, total - 44) : 0, problem: null };
+  }
+
+  /** The Attach Metadata and Gene Expression panels as rpc's _adapt_panel leaves them. */
+  private adaptMock(step: string, panel: PanelState, values: Record<string, unknown> = {}): PanelState {
+    const ps = panel.params;
+    if (step === 'gene_expression') {
+      const layers: [string, unknown][] = [[`X (${MOCK_SUMMARY.x_name})`, 'X'], ...MOCK_SUMMARY.layers.map((l): [string, unknown] => [l, l])];
+      ps.layer = { ...ps.layer, options: layers, value: values.layer ?? 'counts_log1p' };
+      const num = MOCK_SUMMARY.obs.filter((c) => c.kind === 'numeric').map((c): [string, unknown] => [c.name, c.name]);
+      ps.time_key = { ...ps.time_key, options: [['(none)', null], ...num], value: values.time_key ?? null };
+      const reason = ps.gene_input.value ? null : 'Choose a gene';
+      return { ...panel, reason, tool: '' };
+    }
+    if (step !== 'attach_metadata') return panel;
+    const path = String(values.path ?? '');
+    const target = values.target === 'var' ? 'var' : 'obs';
+    ps.target = { ...ps.target, options: [['cells (obs)', 'obs'], ['genes (var)', 'var']] };
+    let t: { columns: string[] } | null = null;
+    try {
+      t = path ? this.readTable(path) : null;
+    } catch {
+      t = null;
+    }
+    const on = t && typeof values.on === 'string' && t.columns.includes(values.on) ? values.on : (t?.columns[0] ?? null);
+    const others = (t?.columns ?? []).filter((c) => c !== on);
+    const keys = target === 'obs' ? MOCK_SUMMARY.obs.filter((c) => c.kind !== 'numeric').map((c) => c.name) : ['gene_ids'];
+    ps.on = { ...ps.on, label: 'Key column', options: [['', null], ...(t?.columns ?? []).map((c): [string, unknown] => [c, c])], value: on };
+    ps.key = { ...ps.key, options: [[`${target}_names (index)`, null], ...keys.map((c): [string, unknown] => [c, c])], value: values.key ?? null };
+    ps.columns = { ...ps.columns, options: others.map((c): [string, unknown] => [c, c]), value: Array.isArray(values.columns) ? values.columns.filter((c) => others.includes(String(c))) : others };
+    let reason: string | null = null;
+    if (!t) reason = 'Choose a table file';
+    else if (on && this.preview({ path, on, key: (values.key as string) ?? null, target }).problem) reason = 'Choose another key column';
+    else if (!(ps.columns.value as unknown[]).length) reason = "Choose the 'Columns' to add";
+    return { ...panel, reason, tool: 'Python · sclab.preprocess.add_metadata' };
+  }
+
+  /** Attach Metadata's run on the mock: the table's columns join obs as categories, the cells' values cycling the
+   *  table's rows (44 cells without one). */
+  private attach(values: Record<string, unknown>) {
+    const t = this.readTable(String(values.path));
+    if (values.target === 'var') return;
+    const obs = (this.obsFrame ??= mockObs());
+    for (const name of (values.columns as string[]) ?? []) {
+      const j = t.columns.indexOf(name);
+      let col = name;
+      for (let i = 1; !values.overwrite && MOCK_SUMMARY.obs.some((c) => c.name === col); i++) col = `${name}_${i}`;
+      const cells = obs.index.map((_, i): Cell => (i < 44 || !t.rows.length ? null : (t.rows[i % t.rows.length][j] ?? null)));
+      const cats = [...new Set(cells.filter((v): v is string => v !== null && v !== ''))].sort();
+      const at = new Map(cats.map((c, k) => [c, k]));
+      obs.cols = obs.cols.filter((c) => c.name !== col);
+      obs.cols.push({ name: col, kind: 'text', dtype: 'category', values: cells.map((v) => (v === '' ? null : v)), rank: cells.map((v) => (v === null ? -1 : (at.get(String(v)) ?? -1))) });
+      MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'categorical', dtype: 'category', n_categories: cats.length }];
+      this.attached.set(col, cats);
+    }
+  }
+
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
@@ -755,7 +865,7 @@ export class MockBackend implements Backend {
     const col = obs.cols.find((c) => c.name === groupby);
     const info = MOCK_SUMMARY.obs.find((c) => c.name === groupby);
     if (!col || !info) throw new BackendError({ type: 'LookupError', message: `column '${groupby}' missing` });
-    const cats = info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : info.kind === 'categorical' ? Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)) : [...new Set(col.values.map(String))].sort();
+    const cats = this.attached.get(info.name) ?? (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : info.kind === 'categorical' ? Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)) : [...new Set(col.values.map(String))].sort());
     const at = new Map(cats.map((c, j) => [c, j]));
     const code = Int32Array.from(col.values, (v) => (v === null ? -1 : (at.get(String(v)) ?? -1)));
     const size = cats.map(() => 0);
@@ -971,6 +1081,9 @@ export class MockBackend implements Backend {
         this.subsampled = false;
         this.hvgSubset = false;
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
+        MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !this.attached.has(c.name));
+        if (this.obsFrame) this.obsFrame.cols = this.obsFrame.cols.filter((c) => !this.attached.has(c.name));
+        this.attached.clear();
         this.name = name;
         this.lazy = false;
         // the workflow chosen in the app (the host always sends it); none sent: Standard
@@ -1112,7 +1225,7 @@ export class MockBackend implements Backend {
         if (p.slot && !slot) throw new BackendError({ type: 'ValueError', message: `Slot '${p.slot}' is not a slot of '${step.name}'` });
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
-        const panel = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
+        const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
@@ -1123,10 +1236,20 @@ export class MockBackend implements Backend {
       }
       case 'step.run':
         if (this.lazy) throw new BackendError({ type: 'RuntimeError', message: 'Dataset not loaded · view only' });
-        await this.work(this.hang ? 20000 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
+        // Gene Expression (plot only) and Attach Metadata are quick; sclab records their resolved values
+        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata';
+        await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
+        let params = p.params;
+        if (quick) {
+          const st = MOCK_STEPS.find((s) => s.name === p.step)!;
+          const panel = this.adaptMock(st.name, mockPanel(st, p.params), p.params);
+          if (panel.reason) throw valueError(panel.reason);
+          params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
+          if (p.step === 'attach_metadata') this.attach(params);
+        }
         // sclab records the step's description ("QC") in the history
-        const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
+        const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         MOCK_SUMMARY.history.push(entry);
         if (p.step === 'qc') this.subsampled = false;
         if (p.step === 'qc' && this.afterQc !== 'fits') {
@@ -1189,7 +1312,8 @@ export class MockBackend implements Backend {
             return Float32Array.from(c.values, (v) => (v === null ? NaN : Number(v)));
           };
           x = col(p.x);
-          y = col(p.y);
+          // the Gene Expression step's plot: a gene on y
+          y = p.gene_y ? mockGene(pl, p.y) : col(p.y);
         } else {
           const m = p.data_key === 'X_umap' ? pl.umap : p.data_key === 'X_pca' ? pl.pca : null;
           if (!m) throw new BackendError({ type: 'LookupError', message: `data '${p.data_key}' missing` });
@@ -1227,7 +1351,7 @@ export class MockBackend implements Backend {
           result = { kind: 'numeric', values: v, range: finiteRange(v), n_nan: v.filter(Number.isNaN).length, column: p.column };
           break;
         }
-        const categories = info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j));
+        const categories = this.attached.get(info.name) ?? (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)));
         const at = new Map(categories.map((c, j) => [c, j]));
         const codes = Uint8Array.from(col.values, (a) => (a === null ? 255 : (at.get(String(a)) ?? 255)));
         const counts = categories.map(() => 0);
@@ -1321,6 +1445,30 @@ export class MockBackend implements Backend {
         result = { saved: saved.length };
         break;
       }
+      case 'table.upload': {
+        await sleep(150);
+        let name: string;
+        let text: string;
+        if (p.file) {
+          name = p.name;
+          text = /\.gz$/i.test(name) ? await new Response((p.file as Blob).stream().pipeThrough(new DecompressionStream('gzip'))).text() : await (p.file as Blob).text();
+          name = name.replace(/\.gz$/i, '');
+        } else {
+          // a URL: a synthetic table of the mock's barcodes (all cells but the first 44), as if downloaded
+          name = p.name ?? (String(p.url).split('/').pop() || 'annotations.csv');
+          const obs = (this.obsFrame ??= mockObs());
+          const types = ['CD4 T', 'B', 'Monocyte', 'NK', 'CD8 T'];
+          text = ['barcode,cell_type,donor', ...obs.index.slice(44).map((b, i) => `${b},${types[i % types.length]},D${1 + (i % 3)}`)].join('\n');
+        }
+        const path = `uploads/${name.replace(/[/\\]/g, '_')}`;
+        this.tables.set(path, text);
+        result = { path, name: path.slice('uploads/'.length), bytes: text.length };
+        break;
+      }
+      case 'table.preview':
+        await sleep(60);
+        result = this.preview(p as ParamsOf<'table.preview'>);
+        break;
       case 'debug.sleep':
         await this.work(p.seconds * 1000, 'Sleeping', opts);
         result = { slept: p.seconds };
