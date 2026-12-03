@@ -77,7 +77,8 @@ try {
   } else {
     const head = git(['rev-parse', '--short', 'HEAD']);
     const sclab = JSON.parse(readFileSync(manifest, 'utf8')).sclab ?? '';
-    const msg = `Deploy ${head}${sclab ? ` (sclab ${sclab})` : ''}\n\nmain: ${git(['rev-parse', 'HEAD'])}`;
+    const app = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+    const msg = `Deploy ${app} (${head})${sclab ? ` · sclab ${sclab}` : ''}\n\nmain: ${git(['rev-parse', 'HEAD'])}`;
     const commit = git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', msg]);
     git(['update-ref', ref, commit]);
     console.log(`${opt.branch} -> ${commit.slice(0, 7)}: ${msg.split('\n')[0]} (${files.length} files)`);

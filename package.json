@@ -1,7 +1,7 @@
 {
   "name": "sclab-web",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.0-dev.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,8 @@
     "build:pyodide": "node scripts/build-pyodide.mjs",
     "smoke": "node scripts/smoke-node.mjs",
     "smoke:zarr": "node scripts/smoke-zarr.mjs",
-    "deploy:pages": "node scripts/deploy-pages.mjs"
+    "deploy:pages": "node scripts/deploy-pages.mjs",
+    "bump": "node scripts/bump.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

@@ -2,6 +2,7 @@
      with Retry and likely causes; versions and browser features when ready; aside with the way back to the picker,
      expected start times and About. -->
 <script lang="ts">
+  import { version } from '../../../../package.json';
   import { BROWSERS, browser, browserFeatures, type BrowserId } from '../../state/browser';
   import { PHASES, PHASE_TITLE, runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -21,7 +22,10 @@
   const versions = $derived.by(() => {
     const env = runtime.env;
     if (!env) return [];
-    const v: { label: string; value: string; id: boolean }[] = [{ label: 'sclab', value: env.sclab, id: true }];
+    const v: { label: string; value: string; id: boolean }[] = [
+      { label: 'sclab-web', value: version, id: true },
+      { label: 'sclab', value: env.sclab, id: true },
+    ];
     if (env.pyodide) v.push({ label: 'Pyodide', value: env.pyodide, id: true });
     v.push({ label: 'Python', value: env.python, id: true }, { label: 'Start time', value: bootTotal(), id: false });
     return v;
