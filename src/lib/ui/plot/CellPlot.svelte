@@ -573,8 +573,8 @@
   .drawbar {
     position: absolute;
     z-index: 5;
-    /* over the figure's header (its controls are locked while drawing), not over the points */
-    top: 4px;
+    /* as LayoutB (top 60px), on one row so it covers as little of the plot as it can */
+    top: 60px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
