@@ -41,7 +41,10 @@
   const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
   /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). */
   const shownActions = $derived((schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
-  const blockedLine = $derived(gp && pseudotime.drawing?.key === name ? '' : gpBlock || reasons.blocked);
+  /** a Start that needs a closed path on an open one: sclab's reason shows under Start, Run's line points there */
+  const blockedLine = $derived(
+    gp && pseudotime.drawing?.key === name ? '' : gpBlock || (gp && pseudotime.startOpenWhy(name) ? 'Fix Start above' : reasons.blocked),
+  );
   const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name] && !(gp && GP_OWN.has(p.name))) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
   const errLine = $derived(

@@ -712,6 +712,8 @@ export interface Methods {
   /** Guided Pseudotime's Start plot for the pseudotime in obs[`key`] and the panel's Smoothing (sclab's
    *  estimate_start; nothing changes in the data). null for an open path's pseudotime; LookupError when there is none;
    *  "Load the data into memory first" for a Zarr in view only without total_counts. */
+  /** sclab's closed check of a drawn path (ends within 5% of its length); "auto" is closed */
+  'pseudotime.path_closed': { params: { path: string }; result: boolean };
   'pseudotime.estimate_start': { params: { key: string; smoothing?: number }; result: PseudotimeStart | null };
   /** Restore points (OPFS). status: is it usable here, and how much room is left. */
   'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };

@@ -2197,6 +2197,15 @@ def _round(a, digits: int = 4) -> list:
     return np.round(np.asarray(a, dtype=np.float64), digits).tolist()
 
 
+@method("pseudotime.path_closed")
+def pseudotime_path_closed(path: str) -> bool:
+    """Whether a drawn path (or "auto") is closed by sclab's own check: its ends within CLOSED_TOLERANCE (5%) of its
+    length, so a near-closed drawing counts. TODO(sclab): a public path_is_closed (asked); private module until then."""
+    from sclab.tools.cellflow._drawn_path import path_is_closed
+
+    return bool(path_is_closed(path))
+
+
 @method("pseudotime.signal")
 def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0, roughness: float = 0.0,
                       min_snr: float = 0.25):

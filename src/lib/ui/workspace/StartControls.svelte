@@ -30,6 +30,11 @@
   const data = $derived(blocked ? undefined : pseudotime.startPlot[key]);
   const why = $derived(pseudotime.startWhy[key] ?? '');
   const marker = $derived(pseudotime.startMarker(key));
+  /** an open path: Total counts drop and Manual can't be chosen; one chosen before keeps, with sclab's reason here */
+  const open = $derived(pseudotime.isClosed(key) === false);
+  const openWhy = $derived(pseudotime.startOpenWhy(key));
+  const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
+  const segWhy = (m: string) => lockWhy || (m !== AS_DRAWN && open ? NEEDS_CLOSED : '');
 
   // Smoothing: a slider over log10 of sclab's range, in its steps (0.25: four per decade); set on release
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);
@@ -72,13 +77,16 @@
           data-sc="seg"
           class:on={mode === m}
           aria-checked={mode === m}
-          disabled={!!lockWhy}
-          title={lockWhy || undefined}
+          disabled={!!segWhy(m)}
+          title={segWhy(m) || undefined}
           onclick={() => pseudotime.setStart(key, m)}>{m}</button
         >
       {/each}
     </div>
   </div>
+  {#if openWhy}
+    <p class="cap">{openWhy}</p>
+  {/if}
 
   {#if mode === COUNTS_DROP && sm?.visible}
     <div class="param">

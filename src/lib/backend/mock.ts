@@ -25,7 +25,7 @@ import {
   type ViewSpec,
 } from './protocol';
 import { BASELINE } from '../sizing';
-import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime } from './mockPseudotime';
+import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -1546,6 +1546,9 @@ export class MockBackend implements Backend {
       case 'pseudotime.curve':
         await sleep(60);
         result = this.gp.curve(p.key);
+        break;
+      case 'pseudotime.path_closed':
+        result = pathClosed({ path: (p as ParamsOf<'pseudotime.path_closed'>).path, basis: '', dims: [0, 1] });
         break;
       case 'pseudotime.estimate_start':
         await sleep(150);

@@ -85,7 +85,7 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
 }
 
 /** "auto", or drawn with its ends within 5% of its length (sclab dev32's CLOSED_TOLERANCE). */
-function pathClosed(g: PseudotimeGuide): boolean {
+export function pathClosed(g: PseudotimeGuide): boolean {
   if (g.path === 'auto') return true;
   const v = vertices(g.path).flat();
   if (v.length < 3) return false;

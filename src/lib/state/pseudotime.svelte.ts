@@ -128,6 +128,8 @@ class Pseudotime {
   startPlot = $state.raw<Record<string, PseudotimeStart>>({});
   startWhy = $state.raw<Record<string, string>>({});
   private startSeq: Record<string, number> = {};
+  /** sclab's closed check per drawn path string (pseudotime.path_closed): a near-closed drawing counts */
+  closedPaths = $state.raw<Record<string, boolean>>({});
 
   /** The Guided Pseudotime item whose path the main plot shows: the selected one, else the step's first. */
   get key(): string {
@@ -234,6 +236,31 @@ class Pseudotime {
 
   /** Why the step can't run now beyond sclab's reason ('' = it can): drawing, or Draw without a path (sclab would
    *  fall back to an obs["drawn_path"] left by an earlier run, which a replay can't rebuild). */
+  /** Whether the path of `key` is closed by sclab's check; null: no path, or not known yet. */
+  isClosed(key: string): boolean | null {
+    const g = this.guide(key);
+    if (!g) return null;
+    if (g.path === 'auto') return true;
+    return this.closedPaths[g.path] ?? null;
+  }
+
+  /** Ask sclab whether `path` is closed (once per path string). */
+  async checkClosed(path: string) {
+    if (path === 'auto' || path in this.closedPaths) return;
+    try {
+      const closed = await runtime.backend.call('pseudotime.path_closed', { path });
+      this.closedPaths = { ...this.closedPaths, [path]: closed };
+    } catch (e) {
+      log.event(`Guided Pseudotime · path closed check · ${toErrorInfo(e).message.split('\n')[0]}`);
+    }
+  }
+
+  /** sclab's reason when a Start other than As drawn is chosen on an open path ('' = none): shown under Start. */
+  startOpenWhy(key: string): string {
+    if (this.isClosed(key) !== false || this.startMode(key) === AS_DRAWN) return '';
+    return steps.panels[key]?.reason || "The path is open: choose Start 'As drawn'";
+  }
+
   runBlock(key: string): string {
     if (this.drawing?.key === key) return 'Finish or abandon drawing first';
     if (this.mode(key) === 'draw' && !this.guide(key)) return 'Draw a path first';
@@ -451,6 +478,7 @@ class Pseudotime {
     for (const k of Object.keys(this.startSeq)) this.startSeq[k]++;
     this.startPlot = {};
     this.startWhy = {};
+    this.closedPaths = {};
   }
 }
 
@@ -469,6 +497,15 @@ $effect.root(() => {
   });
   $effect(() => {
     for (const it of steps.items) if (it.step.name === GP) pseudotime.followRep(it.key);
+  });
+  // sclab's closed check for each drawn path (the label, Start's choices); Python must be up
+  $effect(() => {
+    if (runtime.status !== 'ready') return;
+    for (const it of steps.items) {
+      if (it.step.name !== GP) continue;
+      const g = pseudotime.guide(it.key);
+      if (g && g.path !== 'auto') untrack(() => void pseudotime.checkClosed(g.path));
+    }
   });
   // the Start plot of the item the main plot follows: fitted again (debounced) when Smoothing, Key added or the data
   // change (dataset.summary is replaced only then), not on every panel refresh

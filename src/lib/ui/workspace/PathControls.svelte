@@ -22,8 +22,8 @@
     const where = axes(guide.basis, guide.dims);
     if (guide.path === 'auto') return `Closed path around the cells · ${where}`;
     const pts = parsePath(guide.path).flat();
-    // a stroke that ended near its start was snapped onto it: the path is closed
-    const closed = pts.length > 3 && pts[0][0] === pts.at(-1)![0] && pts[0][1] === pts.at(-1)![1];
+    // sclab's closed check (ends within 5% of the length), so a near-closed drawing reads closed
+    const closed = pseudotime.isClosed(key) === true;
     return `Drawn · ${closed ? 'closed · ' : ''}${pts.length} points · ${where}`;
   });
 </script>
