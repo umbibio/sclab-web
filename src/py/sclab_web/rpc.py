@@ -354,8 +354,8 @@ def _arrays_of(elem) -> list:
 
 def _upcast_bytes(group) -> int:
     """What sclab's int32 upcast of sparse indices adds in memory (dev31: write_web_zarr keeps them
-    uint16/uint32, read_adata and load_x cast them to int32, int64 when needed).
-    TODO(sclab dev33): bytes_to_load gives the in-memory size including the upcast; drop this then."""
+    uint16/uint32, read_adata and load_x cast them to int32, int64 when needed). Mirrors what sclab's
+    bytes_to_load counts, for stores not opened yet (no public sclab helper for a bare store)."""
     import numpy as np
 
     extra = 0
@@ -372,14 +372,14 @@ def _upcast_bytes(group) -> int:
 
 
 def _store_load_bytes(group) -> int:
-    """What X and the layers take loaded: their decoded size (sclab's Session.bytes_to_load) plus
-    the index upcast."""
+    """What X and the layers take loaded, before a Session is open: their decoded size plus the index
+    upcast (as sclab's Session.bytes_to_load)."""
     return int(sum(a.nbytes for e in _x_and_layers(group).values() for a in _arrays_of(e))) + _upcast_bytes(group)
 
 
 def _load_bytes() -> int:
-    """dataset.load's total: the open session's bytes_to_load plus the index upcast (see _upcast_bytes)."""
-    return int(S.session.bytes_to_load or 0) + _upcast_bytes(S.store)
+    """dataset.load's total: the open session's bytes_to_load (memory, index upcast included)."""
+    return int(S.session.bytes_to_load or 0)
 
 
 def _store_x(group) -> tuple[str, bool]:
@@ -427,8 +427,8 @@ def _zarr_inspect(path: str) -> dict:
 
 def _load_progress(label: str, load_bytes: int):
     """Session.load_x's progress callback: reports to the host hook at most every 0.1 s (and at the
-    end), in the bytes of ``load_bytes`` (the size the app names; TODO(sclab dev33): sclab's total will
-    be that). Cancel's interrupt landing inside the call into JS surfaces as a ConversionError (the
+    end), in the bytes of ``load_bytes`` (the memory size the app names; sclab's total is the decoded bytes
+    read, which can be smaller, so done is scaled). Cancel's interrupt landing inside the call into JS surfaces as a ConversionError (the
     KeyboardInterrupt is consumed there): raised as the KeyboardInterrupt it was, which cancels."""
     last = [0.0]
 
