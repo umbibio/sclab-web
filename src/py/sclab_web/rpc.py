@@ -928,11 +928,8 @@ def _unset(step: str, slot: str | None, names: list) -> None:
     """Forget values a caller set for ``step`` (its ``slot``'s), so they follow their defaults again: a
     headless Session keeps every value ever passed, and since dev32 one no longer offered (DE's
     reference after another group by, a layer gone) is a reason ("Reference 'B' not found") until
-    another value replaces it. TODO(scLab Dev): a public Session API to unset values."""
-    session = _session()
-    st = session._step(step)
-    with session._in_slot(st, slot):
-        st.values = {k: v for k, v in st.values.items() if k not in set(names)}
+    another value replaces it (sclab's Session.unset, dev34)."""
+    _session().unset(step, list(names), slot=slot)
 
 
 @method("step.panel_state")
