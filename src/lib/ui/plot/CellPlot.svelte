@@ -573,7 +573,8 @@
   .drawbar {
     position: absolute;
     z-index: 5;
-    top: 60px;
+    /* over the figure's header (its controls are locked while drawing), not over the points */
+    top: 4px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
@@ -581,9 +582,10 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    white-space: nowrap;
     gap: var(--sc-s-2);
-    padding: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) var(--sc-s-3);
+    padding: var(--sc-s-1) var(--sc-s-1) var(--sc-s-1) var(--sc-s-3);
     background: var(--sc-surface);
     color: var(--sc-ink);
     border: 1px solid var(--sc-line);

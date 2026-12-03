@@ -21,8 +21,10 @@
     if (!guide) return '';
     const where = axes(guide.basis, guide.dims);
     if (guide.path === 'auto') return `Closed path around the cells · ${where}`;
-    const n = parsePath(guide.path).reduce((k, s) => k + s.length, 0);
-    return `Drawn · ${n} points · ${where}`;
+    const pts = parsePath(guide.path).flat();
+    // a stroke that ended near its start was snapped onto it: the path is closed
+    const closed = pts.length > 3 && pts[0][0] === pts.at(-1)![0] && pts[0][1] === pts.at(-1)![1];
+    return `Drawn · ${closed ? 'closed · ' : ''}${pts.length} points · ${where}`;
   });
 </script>
 
