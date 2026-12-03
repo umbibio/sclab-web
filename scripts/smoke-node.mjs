@@ -131,5 +131,36 @@ if (data) {
       lap(`${offer.name}: ${r.entry.status}, obs ${r.summary.obs.map((o) => o.name).filter((n) => /scrublet|doublet/i.test(n)).join(', ')} (${mb()})`);
     }
   }
+  // Attach Metadata: a table of the cells (barcodes in its 2nd column, the first 10 cells left out), written as the
+  // worker's table.upload does (uploads/ under the working directory), then previewed, run and replayed
+  {
+    const cells = (await call('obs.table', { limit: 100_000, columns: [] })).rows.map((r) => String(r[0]));
+    const text = ['group,barcode,label', ...cells.slice(10).map((c, i) => `g${i % 3},${c},L${i % 4}`)].join('\n') + '\n';
+    py.FS.mkdirTree(`${py.FS.cwd()}/uploads`);
+    py.FS.writeFile(`${py.FS.cwd()}/uploads/smoke_meta.csv`, new TextEncoder().encode(text));
+    const tpath = 'uploads/smoke_meta.csv';
+    const pv = await call('table.preview', { path: tpath });
+    console.log(`table.preview: key column ${pv.on}, ${pv.matched} of ${pv.total} ${pv.noun} matched`);
+    if (pv.on !== 'barcode' || pv.matched !== cells.length - 10) throw new Error('table.preview: wrong key column or match');
+    const dup = await call('step.panel_state', { step: 'attach_metadata', params: { path: tpath, on: 'group' } });
+    console.log(`attach panel on a repeated column: ${dup.reason}`);
+    const am = await call('step.run', { step: 'attach_metadata', params: { path: tpath, on: pv.on } });
+    console.log(`attach_metadata: ${am.entry.status}, obs + ${am.summary.obs.map((o) => o.name).filter((n) => /^(group|label)/.test(n)).join(', ')}`);
+    // Gene Expression: plot only (history, no data change), then the "<gene> vs <column>" plot's coordinates
+    const gp = await call('step.panel_state', { step: 'gene_expression' });
+    const gene = (await call('var.table', { limit: 1, columns: [] })).rows[0][0];
+    const layer = gp.params.layer.value ?? gp.params.layer.options[0][1];
+    const ge = await call('step.run', { step: 'gene_expression', params: { gene_input: gene, layer } });
+    console.log(`gene_expression: ${ge.entry.status}, ${JSON.stringify(ge.entry.params)}, horizontal axis ${gp.params.time_key.options.map((o) => o[0]).join(', ')}`);
+    const xcol = am.summary.obs.find((o) => o.kind === 'numeric')?.name;
+    if (xcol) {
+      const pc = await call('plot.coords', { data_key: 'metadata', x: xcol, y: gene, gene_y: true, layer });
+      console.log(`plot.coords ${gene} vs ${xcol}: n ${pc.n}, y ${JSON.stringify(pc.y_range)}`);
+    }
+    const hist = (await call('dataset.summary')).history;
+    await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
+    const rep = await call('session.replay', { entries: hist });
+    lap(`replay with the table: ${rep.history.map((h) => h.step).join(' → ')}`);
+  }
 }
 console.log('SMOKE OK');

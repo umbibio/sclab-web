@@ -3,6 +3,8 @@
      (categories with counts, a click highlights one, Cmd/Ctrl+click adds; or a color bar with min and max).
      Fetches positions and colors for its controls (plotData caches them per dataset state); while a step runs it
      keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip.
+     `geneY`: the Gene Expression step's plot ("CD3E vs total_counts", see plots.exprControls): the gene on y, not
+     pinnable.
      The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
      drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning. -->
 <script lang="ts">
@@ -11,7 +13,7 @@
   import { encode, fmtValue } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
-  import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
+  import { colorRequest, coordsRequest, exprRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
   import { axisIndex, basisName, componentName, embeddings, MAIN, plots, type PlotControls } from '../../state/plots.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -25,7 +27,13 @@
   import Icon from '../Icon.svelte';
   import Scatter from './Scatter.svelte';
 
-  let { tabId, controls, highlight, name }: { tabId: string; controls: PlotControls; highlight: number[]; name: string } = $props();
+  let {
+    tabId,
+    controls,
+    highlight,
+    name,
+    geneY = false,
+  }: { tabId: string; controls: PlotControls; highlight: number[]; name: string; geneY?: boolean } = $props();
 
   const memo = $derived(plotData.zoomOf(tabId));
 
@@ -42,7 +50,7 @@
   /** legend rows drawn at most (the rest: "N more") */
   const LEGEND_MAX = 300;
 
-  const creq = $derived(coordsRequest(controls));
+  const creq = $derived(geneY ? exprRequest(controls) : coordsRequest(controls));
   const kreq = $derived(colorRequest(controls));
   const ckey = $derived(JSON.stringify(creq));
   const kkey = $derived(JSON.stringify(kreq));
@@ -110,7 +118,9 @@
   const meta = $derived(controls.data_key === 'metadata');
   /** obs scatters draw axis ticks; embeddings keep their axis titles only */
   const ticks = $derived<{ log: [boolean, boolean] } | null>(meta ? { log: [controls.log_axes_1, controls.log_axes_2] } : null);
-  const title = $derived(meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : basisName(controls.data_key));
+  const title = $derived(
+    geneY ? `${controls.selected_axes_2} vs ${controls.selected_axes_1}` : meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : basisName(controls.data_key),
+  );
   const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const axisTitle = (key: string, log: boolean) => {
     if (meta) return `${key}${log ? ' (log)' : ''}`;
@@ -167,8 +177,8 @@
   /** the view this tab shows, if it still exists */
   const linked = $derived(link ? views.view(link.id) : undefined);
   const changed = $derived(!!link && !sameState(controls, (memo.view as View | null) ?? null, link.base));
-  const pinOff = $derived(!shown || (!!linked && !changed));
-  const pinTip = $derived(!shown ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+  const pinOff = $derived(geneY || !shown || (!!linked && !changed));
+  const pinTip = $derived(geneY ? "Can't pin · gene on an axis" : !shown ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
 
   function pinState() {
     const snap = scatter?.snapshot();

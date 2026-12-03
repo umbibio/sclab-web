@@ -6,7 +6,7 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
-  import { MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
+  import { exprControls, MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
   import { groupLabel } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { views } from '../../state/views.svelte';
@@ -166,6 +166,8 @@
         <CellPlot tabId={MAIN} controls={plots.mainControls} highlight={plots.mainHighlight} name={plots.mainLabel} />
       {:else if act.kind === 'color'}
         {#key act.id}<CellPlot tabId={act.id} controls={act.controls} highlight={act.highlight} name={plots.label(act)} />{/key}
+      {:else if act.kind === 'expr'}
+        {#key act.id}<CellPlot tabId={act.id} controls={exprControls(act.expr)} highlight={[]} name={plots.label(act)} geneY />{/key}
       {:else if act.kind === 'signal'}
         {#if pseudotime.signal[act.step]}
           <SignalFigure data={pseudotime.signal[act.step]} />

@@ -230,7 +230,27 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
   return { path, name, bytes: bytes.byteLength };
 }
 
-const ok = (result: unknown) => JSON.stringify({ ok: true, result });
+/** table.upload (JS only): Attach Metadata's table, written to uploads/ under Python's working directory. The step
+ *  gets the relative path (what its generated code records). A file of the same name is replaced. */
+async function uploadTable(p: { file: Blob; name: string } | { url: string; name?: string }): Promise<StagedFile> {
+  let name: string;
+  let bytes: Uint8Array;
+  if ('file' in p) {
+    name = p.name;
+    bytes = new Uint8Array(await p.file.arrayBuffer());
+  } else {
+    name = p.name ?? decodeURIComponent(new URL(p.url, self.location.href).pathname.split('/').pop() || 'table.csv');
+    const res = await fetch(p.url);
+    if (!res.ok) throw { type: 'HTTPError', message: `HTTP ${res.status}` } satisfies BackendErrorInfo;
+    bytes = new Uint8Array(await res.arrayBuffer());
+  }
+  const safe = name.replace(/[/\\]/g, '_');
+  py.FS.mkdirTree(`${py.FS.cwd()}/uploads`);
+  py.FS.writeFile(`${py.FS.cwd()}/uploads/${safe}`, bytes);
+  return { path: `uploads/${safe}`, name: safe, bytes: bytes.byteLength };
+}
+
+const ok =(result: unknown) => JSON.stringify({ ok: true, result });
 
 // ---------------------------------------------------------------- restore points (OPFS)
 // The h5ad goes Python -> MEMFS (JS heap) -> OPFS file, so it's in the JS heap once, briefly.
@@ -414,6 +434,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'snapshot.list') return ok(await snapshotList());
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id));
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
+  if (method === 'table.upload') return ok(await uploadTable(params));
   // the size check's heap: what is allocated now, not the wasm size (see liveBytes)
   if (method === 'estimate.pipeline') return call(method, { ...params, heap_bytes: params.heap_bytes ?? liveBytes() ?? py._module.HEAPU8.buffer.byteLength });
   if (method === 'dataset.open' && params.source) {

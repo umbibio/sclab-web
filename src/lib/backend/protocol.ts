@@ -517,6 +517,25 @@ export interface StagedFile {
   bytes: number;
 }
 
+/** A metadata table as Attach Metadata previews it (`table.preview`). */
+export interface TablePreview {
+  /** file name */
+  name: string;
+  columns: string[];
+  /** the first rows (3), as text */
+  rows: string[][];
+  n_rows: number;
+  /** the key column: as asked, else the one matching the most cells (genes), else the first */
+  on: string;
+  noun: 'cells' | 'genes';
+  /** cells (genes) in the dataset */
+  total: number;
+  /** of them with a row in the table; null with a `problem` */
+  matched: number | null;
+  /** why the table can't be matched on `on` (a key twice) */
+  problem: string | null;
+}
+
 /** Cheap facts about a staged file, read from its headers without loading the matrix. */
 export interface MatrixInfo {
   name: string;
@@ -636,7 +655,7 @@ export interface Methods {
   'estimate.shape': { params: { n_obs: number; n_vars: number; nnz: number }; result: ShapeEstimate };
   /** Point positions: two columns of obsm[data_key] (x, y: 0-based positions), or two numeric obs columns (data_key
    *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
-  'plot.coords': { params: { data_key: string; x: number | string; y: number | string }; result: PlotCoords };
+  'plot.coords': { params: { data_key: string; x: number | string; y: number | string; gene_y?: boolean; layer?: string | null }; result: PlotCoords };
   /** Colors: an obs column, or a gene in a layer (null: the log-normalized unscaled data, else X). LookupError
    *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing". */
   'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
@@ -667,6 +686,12 @@ export interface Methods {
   'snapshot.list': { params: Record<string, never>; result: SnapshotInfo[] };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string }; result: { deleted: number } };
+  /** Attach Metadata's table (JS only in the worker): a picked file, or one downloaded from `url`, written to
+   *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. */
+  'table.upload': { params: { file: Blob; name: string } | { url: string; name?: string }; result: StagedFile };
+  /** Attach Metadata's preview of a table matched on column `on` (null: the barcode-like column) to the cell (gene)
+   *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. */
+  'table.preview': { params: { path: string; on?: string | null; key?: string | null; target?: string | null }; result: TablePreview };
 }
 
 export type Method = keyof Methods;

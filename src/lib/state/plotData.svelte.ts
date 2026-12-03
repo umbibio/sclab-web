@@ -22,6 +22,8 @@ export interface CoordsRequest {
   x: number | string;
   y: number | string;
   log: [boolean, boolean];
+  /** metadata: `y` is a gene, its values in `layer` (the Gene Expression step's plot) */
+  gene_y?: { layer: string | null };
 }
 
 /** A color request: an obs column or a gene in a layer (null: the default layer). */
@@ -42,6 +44,15 @@ export function coordsRequest(c: PlotControls): CoordsRequest | { missing: strin
   const j = axisIndex(c.data_key, c.selected_axes_2, e.width);
   if (i < 0 || j < 0) return { missing: `axis '${i < 0 ? c.selected_axes_1 : c.selected_axes_2}' missing` };
   return { data_key: c.data_key, x: i, y: j, log: [false, false] };
+}
+
+/** The Gene Expression step's plot (see `exprControls`): the gene's values (y) against a numeric obs column (x). */
+export function exprRequest(c: PlotControls): CoordsRequest | { missing: string } {
+  const x = c.selected_axes_1;
+  const col = (dataset.summary?.obs ?? []).find((o) => o.name === x);
+  if (!col) return { missing: `column '${x}' missing` };
+  if (col.kind !== 'numeric') return { missing: `column '${x}' not numeric` };
+  return { data_key: 'metadata', x, y: c.gene?.gene ?? '', log: [c.log_axes_1, false], gene_y: { layer: c.gene?.layer ?? null } };
 }
 
 export function colorRequest(c: PlotControls): ColorRequest | null {
@@ -120,8 +131,9 @@ class PlotData {
   /** Positions for `r` on dataset state `id` (fetched once per state). */
   positions(id: number, r: CoordsRequest): Promise<Positions> {
     this.fresh(id);
-    const key = `${r.data_key}|${r.x}|${r.y}`;
-    const raw = () => this.remember(this.coords, key, MAX_COORDS, () => runtime.backend.call('plot.coords', { data_key: r.data_key, x: r.x, y: r.y }));
+    const key = `${r.data_key}|${r.x}|${r.y}${r.gene_y ? `|gene|${r.gene_y.layer ?? ''}` : ''}`;
+    const params = { data_key: r.data_key, x: r.x, y: r.y, ...(r.gene_y && { gene_y: true, layer: r.gene_y.layer }) };
+    const raw = () => this.remember(this.coords, key, MAX_COORDS, () => runtime.backend.call('plot.coords', params));
     if (!r.log[0] && !r.log[1]) return raw();
     // log axes: the same arrays each time (the scatter keeps its index while only the color changes)
     return this.remember(this.logged, `${key}|${r.log}`, MAX_COORDS, async () => {

@@ -27,6 +27,7 @@ import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
+import { plots } from './plots.svelte';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { sizeCheck } from './sizecheck.svelte';
@@ -804,6 +805,8 @@ class Steps {
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
       toasts.push('success', `${label} done · ${fmtSec(secs)}`);
+      // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
+      if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
       await results.reload();
       tables.prune();

@@ -1010,7 +1010,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
     state["reason"] = _REASONS.get(state.get("reason"), state.get("reason"))
-    return state
+    return _adapt_panel(step, state)
 
 
 # sclab's reasons that name the notebook's buttons, in the app's words
@@ -1878,9 +1878,11 @@ def _obs_numbers(adata, column: str):
 
 
 @method("plot.coords")
-def plot_coords(data_key: str, x, y):
+def plot_coords(data_key: str, x, y, gene_y: bool = False, layer: str | None = None):
     """Point positions: two components of ``adata.obsm[data_key]`` (``x``, ``y``: 0-based column
     positions), or two numeric obs columns (``data_key`` "metadata", ``x``/``y`` column names).
+    ``gene_y`` (metadata only): ``y`` is a gene, its values in ``layer`` (None: the default, as
+    plot.color), for the Gene Expression step's "<gene> vs <column>" plot.
     Buffers ``x`` and ``y`` (float32, NaN for missing)."""
     import numpy as np
 
@@ -1888,7 +1890,12 @@ def plot_coords(data_key: str, x, y):
 
     adata = _adata()
     t0 = time.perf_counter()
-    if data_key == "metadata":
+    if data_key == "metadata" and gene_y:
+        if S.lazy is not None:
+            xs, ys = _obs_numbers(adata, str(x)), _lazy_gene(adata, str(y), layer)
+        else:
+            xs, ys = _obs_numbers(adata, str(x)), _gene_values(adata, str(y), layer or _gene_layer(adata))
+    elif data_key == "metadata":
         xs, ys = _obs_numbers(adata, str(x)), _obs_numbers(adata, str(y))
     else:
         if data_key not in adata.obsm:
@@ -2106,6 +2113,105 @@ def views_save(views: list):
         uns[_VIEWS_UNS] = {}
     uns[_VIEWS_UNS]["views"] = json.dumps(saved)
     return {"saved": len(saved)}
+
+
+# ---------------------------------------------------------------- Attach Metadata and Gene Expression
+# Both steps run headless since sclab dev30; their panels need a little more than the schema: the
+# table's preview and match counts (Attach Metadata), and app wording for their reasons and options.
+# The host writes an uploaded table into ``uploads/`` under the working directory (worker
+# table.upload) and passes that relative path as the step's ``path``, which the generated code records.
+
+_PREVIEW_ROWS = 3
+
+
+def _table_error(e: BaseException, path: str) -> str:
+    """Why a table can't be read or matched, without the path: "No such file or directory"."""
+    import os
+
+    if isinstance(e, OSError) and e.strerror:
+        return e.strerror
+    msg = str(e.args[0] if isinstance(e, KeyError) and e.args else e).strip() or type(e).__name__
+    for prefix in (f"Cannot read {os.path.basename(path)}: ", f"Cannot use {path}: "):
+        msg = msg.removeprefix(prefix)
+    return msg.split("\n")[0]
+
+
+def _table_keys(adata, key: str | None, target: str) -> set:
+    """The cell (gene) keys a table's key column is matched to, as text: the names, or column ``key``."""
+    import pandas as pd
+
+    frame = getattr(adata, target)
+    values = pd.Series(frame.index if key is None or key not in frame.columns else frame[key].to_numpy())
+    return set(values.dropna().astype(str))
+
+
+@method("table.preview")
+def table_preview(path: str, on: str | None = None, key: str | None = None, target: str = "obs"):
+    """A metadata table as the Attach Metadata panel previews it: ``columns``, the first rows as
+    text (``rows``), ``n_rows``, the key column ``on`` (None or not a column: the one whose values
+    match the most cell (gene) keys, else the first: the barcode-like column) and the match:
+    ``matched`` of ``total`` cells (genes; ``noun``) have a row, or ``problem`` when the table can't
+    be matched on ``on`` (a key twice). An unreadable table raises ValueError with the reason."""
+    import os
+
+    from sclab.preprocess._add_metadata import match_metadata, read_table
+
+    adata = _adata()
+    target = "var" if target == "var" else "obs"
+    try:
+        table = read_table(path)
+    except (OSError, ImportError, ValueError) as e:
+        raise ValueError(_table_error(e, path)) from None
+    columns = [str(c) for c in table.columns]
+    if not columns:
+        raise ValueError("No columns")
+    if on is None or on not in columns:
+        keys = _table_keys(adata, key, target)
+        hits = [int(table[c].dropna().astype(str).isin(keys).sum()) for c in table.columns]
+        best = max(range(len(hits)), key=lambda i: (hits[i], -i))
+        on = columns[best] if hits[best] else columns[0]
+    head = table.head(_PREVIEW_ROWS)
+    head = head.astype(object).where(head.notna(), "")
+    out = {"name": os.path.basename(path), "columns": columns, "rows": [[str(v) for v in r] for r in head.itertuples(index=False)],
+           "n_rows": int(len(table)), "on": on, "noun": "cells" if target == "obs" else "genes",
+           "total": int(getattr(adata, f"n_{target}")), "matched": None, "problem": None}
+    try:
+        _, _, matched = match_metadata(adata, read_table(path, on=on), on, key, target)
+    except (OSError, ImportError, KeyError, ValueError) as e:
+        out["problem"] = _table_error(e, path)
+        return out
+    out["matched"] = int(matched.sum())
+    return out
+
+
+def _adapt_panel(step: str, state: dict) -> dict:
+    """App wording and options for the panels of Gene Expression and Attach Metadata."""
+    p = state.get("params") or {}
+    if step == "gene_expression":
+        # the app searches the genes itself (var.table): not all of them on every refresh
+        if "gene_input" in p:
+            p["gene_input"].pop("options", None)
+        tk = p.get("time_key")
+        if tk and tk.get("options") is not None and S.adata is not None:
+            # the scatter's horizontal axis: numeric columns; "(none)" colors the main plot
+            obs = S.adata.obs
+            num = {str(c) for c in obs.columns if _obs_kind(obs[c])[0] == "numeric"}
+            tk["options"] = [["(none)", None] if v is None else [lab, v] for lab, v in tk["options"] if v is None or v in num]
+    elif step == "attach_metadata":
+        if "on" in p:
+            p["on"]["label"] = "Key column"
+        reason = state.get("reason") or ""
+        readable = len((p.get("on") or {}).get("options") or []) > 1  # sclab lists no columns for an unreadable table
+        if reason.startswith("Pick a table file"):
+            state["reason"] = "Choose a table file"
+        elif reason.startswith("Cannot use "):
+            # the panel says why under the picker (unreadable) or in the match line (a key twice: table.preview)
+            state["reason"] = "Choose another key column" if readable else "Choose a table file"
+        elif reason == "Choose the 'Table key' column":
+            state["reason"] = "Choose a key column"
+        elif reason.startswith(("No cells match", "No genes match")):
+            state["reason"] = reason.split(":")[0] + " · choose another dataset key"
+    return state
 
 
 # ---------------------------------------------------------------- Guided Pseudotime

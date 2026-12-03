@@ -113,7 +113,29 @@ export interface SignalTab {
   step: string;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | SignalTab;
+/** The Gene Expression step's scatter: a gene's values (y) against a numeric obs column (x), colored by the gene. */
+export interface ExprSpec {
+  gene: string;
+  /** null: the default layer */
+  layer: string | null;
+  /** the obs column on x */
+  x: string;
+  colorscale: Colorscale | null;
+}
+
+/** "CD3E vs total_counts": the Gene Expression step run with a horizontal axis. Not a view: it has no plot controls
+ *  and can't be pinned (a gene on an axis). */
+export interface ExprTab {
+  id: string;
+  kind: 'expr';
+  expr: ExprSpec;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab;
+
+/** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
+export const colorscaleOf = (s: unknown): Colorscale | null =>
+  typeof s === 'string' && s ? (/^viridis$/i.test(s) ? 'viridis' : 'Oryel') : null;
 
 /** "X_umap" -> "UMAP", "X_2Dumap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", "metadata" or '' -> "Metadata" */
 export function basisName(basis: string): string {
@@ -200,6 +222,11 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
   };
 }
 
+/** The controls an expression tab draws with: metadata, x the column, y named after the gene, colored by it. */
+export function exprControls(e: ExprSpec): PlotControls {
+  return { ...freshControls('metadata', [e.x, e.gene]), log_axes_2: false, gene: { gene: e.gene, layer: e.layer, colorscale: e.colorscale } };
+}
+
 /** The color of a controls set. */
 export const colorOf = (c: PlotControls): ColorBy | null => (c.gene ? { gene: c.gene.gene } : c.color ? { column: c.color } : null);
 
@@ -210,7 +237,7 @@ export function plotTitle(c: PlotControls): string {
   return a.length ? a.join(' × ') : 'Metadata';
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<SignalTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -221,6 +248,8 @@ const tabKey = (t: NewTab) =>
     ? `color|${t.controls.data_key}|${t.controls.selected_axes_1}|${t.controls.selected_axes_2}|${colorTag(t.controls)}`
     : t.kind === 'dot'
     ? `dot|${t.key}|${t.identity ?? ''}`
+    : t.kind === 'expr'
+    ? `expr|${t.expr.gene}|${t.expr.x}|${t.expr.layer ?? ''}`
     : t.kind === 'signal'
     ? `signal|${t.step}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
@@ -287,6 +316,7 @@ class Plots {
       return `${plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
     }
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
+    if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
     if (t.kind === 'signal') return 'Pseudotime · signal';
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
@@ -363,6 +393,29 @@ class Plots {
   /** Expand a result figure into its own tab and show it. */
   openVolcano(key: string, group: string, identity: string | null) {
     this.open({ kind: 'volcano', key, group, identity, gene: null }, false);
+  }
+
+  /** The Gene Expression step's run (its recorded params): its plot (see showExpression). */
+  showGeneStep(params: Record<string, unknown>) {
+    // sclab offers genes annotated ("CD3E - name"), as its dashboard
+    const gene = String(params.gene_input ?? '').split(' ')[0];
+    if (!gene) return;
+    const layer = typeof params.layer === 'string' && params.layer ? params.layer : null;
+    const x = typeof params.time_key === 'string' ? params.time_key : '';
+    this.showExpression({ gene, layer, x, colorscale: colorscaleOf(params.colorscale) });
+  }
+
+  /** The Gene Expression step's plot: with a horizontal axis its own tab ("CD3E vs total_counts", the color scale
+   *  follows a new run), else the main plot colored by the gene in its layer (as the plot controls' gene chip). */
+  showExpression(e: ExprSpec) {
+    if (e.x) {
+      const id = this.open({ kind: 'expr', expr: { ...e } }, false);
+      const t = this.tabs.find((x) => x.id === id);
+      if (t?.kind === 'expr') t.expr.colorscale = e.colorscale;
+      return;
+    }
+    this.setMain({ ...this.mainControls, gene: { gene: e.gene, layer: e.layer, colorscale: e.colorscale } });
+    this.current = MAIN;
   }
 
   /** Expand a result's dot plot into its own tab (grouped by `groupby`, the top 3 genes per contrast) and show it. */
