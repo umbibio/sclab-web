@@ -1,6 +1,8 @@
 // Build the app for the git server's pages proxy and commit it to the `pages` branch:
-//   https://pages.local.agents/OWNER/REPO/branch/pages/
-// (the proxy serves a branch's files as is; only public repositories render).
+//   https://pages.local.agents/OWNER/REPO/branch/pages/index.html     the latest deploy
+//   https://pages.local.agents/OWNER/REPO/commit/<pages sha>/index.html  a given deploy
+// (the proxy serves a branch's or commit's files as is; only public repositories render). The build's base is
+// relative ('./'), so each deploy only loads its own files under whatever URL it is served from.
 //
 //   node scripts/deploy-pages.mjs [--push] [--remote origin] [--branch pages]
 //
@@ -35,7 +37,7 @@ const manifest = join(root, 'public/pyodide/manifest.json');
 if (!existsSync(manifest)) throw new Error('no Pyodide bundle: run npm run build:pyodide first');
 if (git(['status', '--porcelain', '--untracked-files=no'])) console.warn('warning: uncommitted changes are deployed too');
 
-execFileSync('npx', ['vite', 'build', '--base', base], { cwd: root, stdio: 'inherit' });
+execFileSync('npx', ['vite', 'build', '--base', './'], { cwd: root, stdio: 'inherit' });
 const dist = join(root, 'dist');
 
 // research data never leaves the machine (see .gitignore)
@@ -75,14 +77,15 @@ try {
   } else {
     const head = git(['rev-parse', '--short', 'HEAD']);
     const sclab = JSON.parse(readFileSync(manifest, 'utf8')).sclab ?? '';
-    const msg = `Deploy ${head}${sclab ? ` (sclab ${sclab})` : ''}`;
+    const msg = `Deploy ${head}${sclab ? ` (sclab ${sclab})` : ''}\n\nmain: ${git(['rev-parse', 'HEAD'])}`;
     const commit = git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', msg]);
     git(['update-ref', ref, commit]);
-    console.log(`${opt.branch} -> ${commit.slice(0, 7)}: ${msg} (${files.length} files)`);
+    console.log(`${opt.branch} -> ${commit.slice(0, 7)}: ${msg.split('\n')[0]} (${files.length} files)`);
   }
   if (opt.push) {
     git(['push', opt.remote, `${ref}:${ref}`]);
-    console.log(`live at ${opt.host}${base}`);
+    const sha = git(['rev-parse', '--short', ref]);
+    console.log(`live at ${opt.host}${base}index.html\nthis deploy: ${opt.host}/${m[1]}/${m[2]}/commit/${sha}/index.html`);
   } else console.log(`not pushed (--push): would be live at ${opt.host}${base}`);
 } finally {
   rmSync(tmp, { recursive: true, force: true });

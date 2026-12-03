@@ -9,5 +9,6 @@ export * from './protocol';
 export function createBackend(search = location.search): Backend {
   const kind = new URLSearchParams(search).get('backend');
   if (kind === 'mock') return new MockBackend();
-  return new PyodideBackend(`${import.meta.env.BASE_URL}pyodide/`);
+  // absolute against the page: a relative base ('./', the pages deploy) would otherwise resolve against the worker's URL
+  return new PyodideBackend(new URL(`${import.meta.env.BASE_URL}pyodide/`, document.baseURI).href);
 }
