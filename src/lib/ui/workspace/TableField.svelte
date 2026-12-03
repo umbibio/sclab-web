@@ -32,6 +32,9 @@
   let url = $state('');
   let input = $state<HTMLInputElement>();
   let seq = 0;
+  /** a failed upload (Replace file with an unreadable one) keeps its error over the previous table until the request
+   *  changes: busy going false would otherwise reload the previous table and clear it */
+  let failedAsk = '';
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
@@ -54,6 +57,8 @@
       return;
     }
     if (busy) return; // an upload sets the values, then asks itself
+    if (a === failedAsk) return;
+    failedAsk = '';
     timer = setTimeout(() => void load(JSON.parse(a)), 120);
   });
 
@@ -92,6 +97,7 @@
       preview = null;
       errName = shownName;
       error = firstLine(e);
+      failedAsk = ask;
     } finally {
       busy = false;
     }
@@ -169,7 +175,7 @@
   {:else if preview}
     {@const cols = `repeat(${preview.columns.length}, minmax(0, 1fr))`}
     <div class="pv">
-      <span class="cap">{preview.name} · first {preview.rows.length} rows</span>
+      <span class="cap pcap"><span class="pname" title={preview.name}>{preview.name}</span>&nbsp;· first {preview.rows.length === 1 ? 'row' : `${preview.rows.length} rows`}</span>
       <div class="grid mono" role="table" aria-label="{preview.name} · first {preview.rows.length} rows">
         <div class="tr head" role="row" style:grid-template-columns={cols}>
           {#each preview.columns as c, j (j)}<span role="columnheader" title={c}>{c}</span>{/each}
@@ -190,6 +196,16 @@
 </div>
 
 <style>
+  .pcap {
+    display: flex;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .pname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .param {
     display: flex;
     flex-direction: column;
