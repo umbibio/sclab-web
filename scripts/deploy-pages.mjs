@@ -1,0 +1,89 @@
+// Build the app for the git server's pages proxy and commit it to the `pages` branch:
+//   https://pages.local.agents/OWNER/REPO/branch/pages/
+// (the proxy serves a branch's files as is; only public repositories render).
+//
+//   node scripts/deploy-pages.mjs [--push] [--remote origin] [--branch pages]
+//
+// Needs the Pyodide bundle (npm run build:pyodide). The build goes to dist/; the branch gets dist/ as its whole tree
+// (one commit per deploy on top of the last; unchanged files, e.g. the bundle's wheels, are stored once). Refuses to
+// deploy anything that looks like research data.
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+
+const { values: opt } = parseArgs({
+  options: {
+    push: { type: 'boolean', default: false },
+    remote: { type: 'string', default: 'origin' },
+    branch: { type: 'string', default: 'pages' },
+    host: { type: 'string', default: 'https://pages.local.agents' },
+  },
+});
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const git = (args, env = {}) => execFileSync('git', args, { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+// OWNER/REPO from the remote's URL (https://host/OWNER/REPO.git or git@host:OWNER/REPO.git)
+const url = git(['remote', 'get-url', opt.remote]);
+const m = url.match(/[/:]([^/:]+)\/([^/]+?)(?:\.git)?$/);
+if (!m) throw new Error(`can't read OWNER/REPO from ${opt.remote} (${url})`);
+const base = `/${m[1]}/${m[2]}/branch/${opt.branch}/`;
+
+const manifest = join(root, 'public/pyodide/manifest.json');
+if (!existsSync(manifest)) throw new Error('no Pyodide bundle: run npm run build:pyodide first');
+if (git(['status', '--porcelain', '--untracked-files=no'])) console.warn('warning: uncommitted changes are deployed too');
+
+execFileSync('npx', ['vite', 'build', '--base', base], { cwd: root, stdio: 'inherit' });
+const dist = join(root, 'dist');
+
+// research data never leaves the machine (see .gitignore)
+const DATA = /\.(h5ad|h5|hdf5|loom|mtx|mtx\.gz|csv\.gz|tsv\.gz|xlsx)$|\.zarr(\/|$)/i;
+const files = [];
+const walk = (d) => {
+  for (const f of readdirSync(d)) {
+    const p = join(d, f);
+    if (statSync(p).isDirectory()) walk(p);
+    else files.push(relative(dist, p));
+  }
+};
+walk(dist);
+const bad = files.filter((f) => DATA.test(f));
+if (bad.length) throw new Error(`refusing to deploy data-like files: ${bad.join(', ')}`);
+
+// dist/ as the branch's tree, through a scratch index (the checkout and its index stay untouched)
+const tmp = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'pages-'));
+const env = { GIT_INDEX_FILE: join(tmp, 'index') };
+try {
+  git(['--work-tree', dist, 'add', '-A', '-f', '.'], env);
+  const tree = git(['write-tree'], env);
+  const ref = `refs/heads/${opt.branch}`;
+  let parent = '';
+  try {
+    git(['fetch', '-q', opt.remote, `${opt.branch}:${ref}`]);
+  } catch {
+    /* no such branch on the remote yet */
+  }
+  try {
+    parent = git(['rev-parse', '--verify', '-q', ref]);
+  } catch {
+    /* first deploy */
+  }
+  if (parent && git(['rev-parse', `${parent}^{tree}`]) === tree) {
+    console.log(`${opt.branch} already has this build (${parent.slice(0, 7)})`);
+  } else {
+    const head = git(['rev-parse', '--short', 'HEAD']);
+    const sclab = JSON.parse(readFileSync(manifest, 'utf8')).sclab ?? '';
+    const msg = `Deploy ${head}${sclab ? ` (sclab ${sclab})` : ''}`;
+    const commit = git(['commit-tree', tree, ...(parent ? ['-p', parent] : []), '-m', msg]);
+    git(['update-ref', ref, commit]);
+    console.log(`${opt.branch} -> ${commit.slice(0, 7)}: ${msg} (${files.length} files)`);
+  }
+  if (opt.push) {
+    git(['push', opt.remote, `${ref}:${ref}`]);
+    console.log(`live at ${opt.host}${base}`);
+  } else console.log(`not pushed (--push): would be live at ${opt.host}${base}`);
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

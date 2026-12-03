@@ -10,7 +10,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
     "build:pyodide": "node scripts/build-pyodide.mjs",
     "smoke": "node scripts/smoke-node.mjs",
-    "smoke:zarr": "node scripts/smoke-zarr.mjs"
+    "smoke:zarr": "node scripts/smoke-zarr.mjs",
+    "deploy:pages": "node scripts/deploy-pages.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
