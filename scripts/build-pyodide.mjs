@@ -49,6 +49,8 @@ const OPTIONAL = {
   },
   // pseudobulk_deseq2 DE method (sclab extra de-deseq2): pure-Python wheels from PyPI with their deps
   pydeseq2: { pyodide: ['pydeseq2>=0.7.0'] },
+  // Attach Metadata with an .xlsx table (loaded on upload of one, no offer)
+  openpyxl: { pyodide: ['openpyxl'] },
   // pseudobulk_limma DE method: pure-Python wheel, deps (statsmodels, patsy) from the Pyodide distribution
   pylimma: { pyodide: ['pylimma'] },
   // pseudobulk_edger DE method: edgepython declares numba (no wasm build); sclab runs it numba-free

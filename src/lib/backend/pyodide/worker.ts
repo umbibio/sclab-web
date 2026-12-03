@@ -245,6 +245,9 @@ async function uploadTable(p: { file: Blob; name: string } | { url: string; name
     bytes = new Uint8Array(await res.arrayBuffer());
   }
   const safe = name.replace(/[/\\]/g, '_');
+  // an Excel table needs openpyxl (about 0.3 MB, on demand: optional feature "openpyxl")
+  const xl = manifest?.optional?.openpyxl;
+  if (/\.xlsx$/i.test(safe) && xl) await py.loadPackage(xl.packages, { messageCallback: () => {} });
   py.FS.mkdirTree(`${py.FS.cwd()}/uploads`);
   py.FS.writeFile(`${py.FS.cwd()}/uploads/${safe}`, bytes);
   return { path: `uploads/${safe}`, name: safe, bytes: bytes.byteLength };
