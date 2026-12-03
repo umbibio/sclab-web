@@ -88,7 +88,9 @@
     <p class="cap">{openWhy}</p>
   {/if}
 
-  {#if mode === COUNTS_DROP && sm?.visible}
+  {#if openWhy}
+    <!-- an open path: the chosen mode's controls do nothing until As drawn or a closed path -->
+  {:else if mode === COUNTS_DROP && sm?.visible}
     <div class="param">
       <label for="smoothing-{key}" class="lbl">{smLabel}</label>
       <div class="slider">
