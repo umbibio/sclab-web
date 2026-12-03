@@ -2197,8 +2197,8 @@ def _round(a, digits: int = 4) -> list:
 @method("pseudotime.path_closed")
 def pseudotime_path_closed(path: str) -> bool:
     """Whether a drawn path (or "auto") is closed by sclab's own check: its ends within CLOSED_TOLERANCE (5%) of its
-    length, so a near-closed drawing counts. TODO(sclab): a public path_is_closed (asked); private module until then."""
-    from sclab.tools.cellflow._drawn_path import path_is_closed
+    length, so a near-closed drawing counts (sclab.tools.cellflow.path_is_closed, dev35)."""
+    from sclab.tools.cellflow import path_is_closed
 
     return bool(path_is_closed(path))
 
@@ -2233,7 +2233,7 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
     if n > _SIGNAL_CELLS:
         pick = np.sort(np.random.default_rng(0).choice(n, _SIGNAL_CELLS, replace=False))
     ndims = min(X.shape[1], _SIGNAL_DIMS)
-    snr = np.nan_to_num(snr.to_numpy(dtype=float), nan=0.0, posinf=0.0, neginf=0.0)  # a constant component: 0/0
+    snr = snr.to_numpy(dtype=float)  # a constant component: 0 (sclab dev35)
     return {
         "use_rep": use_rep, "periodic": bool(scratch.uns["drawn_path"]["path_is_closed"]), "min_snr": float(min_snr),
         "n_cells": n, "shown": int(pick.size), "t": _round(t[pick]), "t_curve": _round(curve.index.to_numpy()),
