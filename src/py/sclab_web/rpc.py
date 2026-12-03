@@ -1009,7 +1009,12 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
+    state["reason"] = _REASONS.get(state.get("reason"), state.get("reason"))
     return state
+
+
+# sclab's reasons that name the notebook's buttons, in the app's words
+_REASONS = {"Draw a path first (Start drawing or Automatic drawing)": "Draw a path first"}
 
 
 @method("step.run")
@@ -2101,6 +2106,102 @@ def views_save(views: list):
         uns[_VIEWS_UNS] = {}
     uns[_VIEWS_UNS]["views"] = json.dumps(saved)
     return {"saved": len(saved)}
+
+
+# ---------------------------------------------------------------- Guided Pseudotime
+# sclab's step runs headless (dev30): its ``guide`` param is the path drawn on the plot. The
+# notebook's buttons around it (Plot signal, the fitted curve, Estimate pseudotime start) are
+# widget callbacks, not step actions, so they are here: the signal and the curve change nothing.
+
+_SIGNAL_DIMS = 16  # the notebook's signal plot shows at most this many components
+_SIGNAL_CELLS = 4000  # cells drawn per panel (a sample beyond that)
+_CURVE_POINTS = 512
+
+
+def _round(a, digits: int = 4) -> list:
+    import numpy as np
+
+    return np.round(np.asarray(a, dtype=np.float64), digits).tolist()
+
+
+@method("pseudotime.signal")
+def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0, roughness: float = 0.0,
+                      min_snr: float = 0.25):
+    """Each component of ``use_rep`` along the drawn path and the fitted curve, with its SNR: the
+    notebook's "Plot signal" (GuidedPseudotime.send_signal_plot) for these values. The path's
+    positions come from sclab's drawn_path functions without writing ``obs["drawn_path"]``."""
+    import numpy as np
+
+    from sclab.tools.cellflow._drawn_path import filter_by_residue, project_path
+    from sclab.tools.cellflow.utils.interpolate import NDBSpline
+
+    adata = _adata()
+    if use_rep not in adata.obsm:
+        raise LookupError(f"data '{use_rep}' missing")
+    position, residue, closed = project_path(adata, guide["path"], guide.get("basis"), guide.get("dims", (0, 1)))
+    t = filter_by_residue(position, residue, residue_threshold).clip(0, 1).to_numpy(dtype=float)
+    X = adata.obsm[use_rep]
+    X = np.asarray(X.to_numpy() if hasattr(X, "to_numpy") else X, dtype=float)
+    near = np.isfinite(t)
+    if near.sum() < 4:
+        raise ValueError("Too few cells near the path")
+    t, X = t[near], X[near]
+    F = NDBSpline(t_range=(0.0, 1.0), periodic=bool(closed), roughness=roughness)
+    F.fit(t, X)
+    var = X.var(axis=0)
+    snr = F(t).var(axis=0) / np.where(var > 0, var, np.inf)
+    snr = snr / snr.max() if snr.max() > 0 else snr
+    xs = np.linspace(0.0, 1.0, 200)
+    Y = F(xs)
+    n = int(t.size)
+    pick = np.arange(n)
+    if n > _SIGNAL_CELLS:
+        pick = np.sort(np.random.default_rng(0).choice(n, _SIGNAL_CELLS, replace=False))
+    ndims = min(X.shape[1], _SIGNAL_DIMS)
+    return {
+        "use_rep": use_rep, "periodic": bool(closed), "min_snr": float(min_snr), "n_cells": n, "shown": int(pick.size),
+        "t": _round(t[pick]), "t_curve": _round(xs),
+        "dims": [{"name": f"Dim {i + 1}", "snr": float(snr[i]), "values": _round(X[pick, i]), "curve": _round(Y[:, i])}
+                 for i in range(ndims)],
+    }
+
+
+@method("pseudotime.curve")
+def pseudotime_curve(key: str):
+    """The fitted path through the cells in pseudotime order (obsm["<key>_path"]), as the notebook
+    draws it after a run (GuidedPseudotime.send_fitted_pseudotime_plot), thinned to 512 points."""
+    import numpy as np
+
+    adata = _adata()
+    info = adata.uns.get(key)
+    if key not in adata.obs or f"{key}_path" not in adata.obsm or not isinstance(info, dict):
+        raise LookupError(f"pseudotime '{key}' missing")
+    t = adata.obs[key].to_numpy(dtype=float)
+    P = np.asarray(adata.obsm[f"{key}_path"], dtype=float)
+    order = np.flatnonzero(np.isfinite(t))
+    order = order[np.argsort(t[order], kind="stable")]
+    if order.size > _CURVE_POINTS:
+        order = order[np.unique(np.linspace(0, order.size - 1, _CURVE_POINTS).round().astype(int))]
+    params = info.get("params", {})
+    return {"key": key, "use_rep": str(params.get("use_rep", "")), "periodic": bool(info.get("periodic", False)),
+            "points": _round(P[order])}
+
+
+@method("pseudotime.estimate_start")
+def pseudotime_estimate_start(key: str):
+    """The notebook's "Estimate pseudotime start" on obs[key]: a periodic pseudotime shifted so
+    that 0 sits at a density minimum. sclab records no history entry for it."""
+    from sclab.tools.cellflow._pseudotime._pseudotime import estimate_periodic_pseudotime_start
+
+    _need_loaded()
+    adata = _adata()
+    info = adata.uns.get(key)
+    if key not in adata.obs or not isinstance(info, dict):
+        raise LookupError(f"pseudotime '{key}' missing")
+    if not info.get("periodic"):
+        raise ValueError("Closed paths only")
+    estimate_periodic_pseudotime_start(adata, time_key=key)
+    return summary()
 
 
 # ---------------------------------------------------------------- debug

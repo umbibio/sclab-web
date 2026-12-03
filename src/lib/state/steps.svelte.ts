@@ -245,6 +245,8 @@ class Steps {
   stale = $state(false);
   /** The "Load into memory" dialog is open (a Zarr in view only), with what follows the load. */
   loadAsk = $state<AfterLoad | null>(null);
+  /** Called after a step run (not an action) succeeds, with its item key (Guided Pseudotime shows its fit). */
+  ranHooks: ((key: string) => void)[] = [];
 
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -807,6 +809,7 @@ class Steps {
       tables.prune();
       // after QC or Subsample: the size check of the rest of the pipeline (notice at >= 75% of the limit)
       if (!action) void sizeCheck.ran(schema?.name ?? name, name, res.summary.history);
+      if (!action) for (const f of this.ranHooks) f(name);
     } catch (e) {
       if (this.ctx !== ctx) return;
       const info = toErrorInfo(e);

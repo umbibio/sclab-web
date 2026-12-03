@@ -105,7 +105,15 @@ export interface DotTab {
   gene: string | null;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab;
+/** Guided Pseudotime's Plot signal (pseudotime.signal), for a step item. */
+export interface SignalTab {
+  id: string;
+  kind: 'signal';
+  /** the step item key */
+  step: string;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | SignalTab;
 
 /** "X_umap" -> "UMAP", "X_2Dumap" -> "UMAP", "X_pca_harmony" -> "PCA harmony", "metadata" or '' -> "Metadata" */
 export function basisName(basis: string): string {
@@ -202,7 +210,7 @@ export function plotTitle(c: PlotControls): string {
   return a.length ? a.join(' × ') : 'Metadata';
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<SignalTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -213,6 +221,8 @@ const tabKey = (t: NewTab) =>
     ? `color|${t.controls.data_key}|${t.controls.selected_axes_1}|${t.controls.selected_axes_2}|${colorTag(t.controls)}`
     : t.kind === 'dot'
     ? `dot|${t.key}|${t.identity ?? ''}`
+    : t.kind === 'signal'
+    ? `signal|${t.step}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
@@ -277,6 +287,7 @@ class Plots {
       return `${plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
     }
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
+    if (t.kind === 'signal') return 'Pseudotime · signal';
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -359,6 +370,11 @@ class Plots {
     this.open({ kind: 'dot', key, identity, groupby, genes: 'top3', custom: [], swap: false, scale: false, gene: null }, false);
   }
 
+  /** Guided Pseudotime's Plot signal of a step item in its own tab, shown. */
+  openSignal(step: string) {
+    this.open({ kind: 'signal', step }, false);
+  }
+
   /** Restore a pinned view: a tab named after it with its controls, or the tab already showing it. Returns its id
    *  and whether it is new. */
   openView(link: ViewLink, controls: PlotControls): { id: string; fresh: boolean } {
@@ -385,7 +401,7 @@ class Plots {
   /** A click on a result figure tab's gene: the tab marks it, then it behaves like a table click. */
   pickGeneFromTab(id: string, gene: string, newTab = false) {
     const t = this.tabs.find((x) => x.id === id);
-    if (t && t.kind !== 'color') t.gene = gene;
+    if (t && (t.kind === 'volcano' || t.kind === 'dot')) t.gene = gene;
     this.pickGene(gene, newTab);
   }
 

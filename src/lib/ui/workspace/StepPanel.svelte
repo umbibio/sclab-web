@@ -2,7 +2,8 @@
      reason, warning and the step's action buttons. Re-fetches panel_state when a value changes (steps.setValue).
      A step that can't run here, or needs an install first, shows a muted line under its title (HANDOFF "Steps
      needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check").
-     After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice). -->
+     After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
+     Guided Pseudotime: its path (PathControls) instead of the `guide` param, first; its actions (PseudotimeActions). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -13,6 +14,9 @@
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import ParamField from './ParamField.svelte';
+  import PathControls from './PathControls.svelte';
+  import PseudotimeActions from './PseudotimeActions.svelte';
+  import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
 
   const name = $derived(steps.sel);
@@ -25,7 +29,11 @@
   const busy = $derived(steps.busy);
   const mine = $derived(busy && job.step === name && job.phase !== 'restoring');
   const reasons = $derived(steps.reasons(name));
-  const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name]) : []);
+  /** Guided Pseudotime: the path control stands for its `guide` param; Run waits for a path and for drawing to end */
+  const gp = $derived(schema?.name === GP);
+  const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
+  const blockedLine = $derived(gp && pseudotime.drawing?.key === name ? '' : gpBlock || reasons.blocked);
+  const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name] && !(gp && p.name === 'guide')) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
   const errLine = $derived(
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
@@ -130,6 +138,7 @@
       {#if !panel}
         <p class="muted">Loading…</p>
       {:else}
+        {#if gp}<PathControls key={name} />{/if}
         <div class="fields">
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
@@ -187,12 +196,12 @@
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)} s</span>{/if}
               </button>
             {:else if run?.st === 'failed' && !run.restored}
-              <button type="button" class="btn failed" disabled={!canRun} onclick={() => steps.run(name)}>
+              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun} onclick={() => steps.run(name)}>
+              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>
@@ -225,8 +234,8 @@
             {/if}
           {/if}
 
-          {#if reasons.blocked && !reasons.unavailable && !busy}
-            <p class="cap">{reasons.blocked}</p>
+          {#if blockedLine && !reasons.unavailable && !busy}
+            <p class="cap">{blockedLine}</p>
           {/if}
           {#if panel.warning}
             <p class="warn">
@@ -255,6 +264,8 @@
               {/each}
             </div>
           {/if}
+
+          {#if gp}<PseudotimeActions key={name} />{/if}
 
           {#if panel.tool}
             <p class="tool mono">{panel.tool}</p>

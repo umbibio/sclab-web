@@ -2,7 +2,9 @@
      built; Pan, Reset view, Pin: a new view, or on a changed restored tab Update or New view; Save menu: PNG at the Views dpi or SVG), axis titles, the scatter and the legend
      (categories with counts, a click highlights one, Cmd/Ctrl+click adds; or a color bar with min and max).
      Fetches positions and colors for its controls (plotData caches them per dataset state); while a step runs it
-     keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip. -->
+     keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip.
+     The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
+     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning. -->
 <script lang="ts">
   import type { PlotColor } from '../../backend';
   import { gradient } from '../../plot/colormaps';
@@ -10,7 +12,8 @@
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
   import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
-  import { axisIndex, basisName, componentName, embeddings, plots, type PlotControls } from '../../state/plots.svelte';
+  import { axisIndex, basisName, componentName, embeddings, MAIN, plots, type PlotControls } from '../../state/plots.svelte';
+  import { pseudotime } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
@@ -25,6 +28,12 @@
   let { tabId, controls, highlight, name }: { tabId: string; controls: PlotControls; highlight: number[]; name: string } = $props();
 
   const memo = $derived(plotData.zoomOf(tabId));
+
+  /** Guided Pseudotime on the main plot: the path being drawn, the drawn path, the fitted curve */
+  const isMain = $derived(tabId === MAIN);
+  const drawing = $derived(isMain && !!pseudotime.drawing);
+  const overlays = $derived(isMain ? pseudotime.overlays(controls) : []);
+  const pathTag = $derived(isMain ? pseudotime.tag(controls) : '');
 
   /** PNG resolution: the Views tab's (requirements §4.8: 50–1200, default 200; 100 = as on screen). */
   const DPI = $derived(views.dpi);
@@ -264,6 +273,8 @@
         label={aria}
         valueName={color ? legendTitle : ''}
         {memo}
+        {overlays}
+        ondraw={drawing ? (pts) => pseudotime.addStroke(pts) : null}
       />
     {/if}
   </div>
@@ -328,6 +339,26 @@
       {/if}
     </span>
   </div>
+
+  {#if drawing}
+    <div class="drawframe" aria-hidden="true"></div>
+    <div class="drawbar" role="toolbar" aria-label="Drawing a path">
+      <Icon name="pen" size={16} style="color:var(--sc-ink-2)" />
+      <span class="drawtitle">Drawing a path: drag on the plot</span>
+      <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!pseudotime.vertices} onclick={() => pseudotime.clear()}>Clear</button>
+      <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => pseudotime.abandon()}>Abandon</button>
+      <button
+        type="button"
+        class="btn btn-sm"
+        data-sc="btn-primary"
+        disabled={pseudotime.vertices < 3}
+        title={pseudotime.vertices < 3 ? 'Drag on the plot first' : undefined}
+        onclick={() => pseudotime.finish()}>Finish</button
+      >
+    </div>
+  {:else if pathTag}
+    <span class="ptag">{pathTag}</span>
+  {/if}
 
   {#if shown}
     <span class="xlab">{xLabel}</span>
@@ -520,6 +551,56 @@
     line-height: var(--sc-h-row);
     color: var(--sc-ink);
     white-space: nowrap;
+  }
+  .drawframe {
+    position: absolute;
+    inset: 0;
+    border: 2px dashed var(--sc-overlay);
+    border-radius: var(--sc-r-lg);
+    pointer-events: none;
+    z-index: 3;
+  }
+  .drawbar {
+    position: absolute;
+    z-index: 5;
+    top: 60px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 32px);
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) var(--sc-s-3);
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-lg);
+    font-size: var(--sc-fs-md);
+  }
+  .drawtitle {
+    font-weight: var(--sc-fw-semibold);
+    margin-right: var(--sc-s-1);
+  }
+  .ptag {
+    position: absolute;
+    left: 44px;
+    bottom: 40px;
+    z-index: 2;
+    box-sizing: border-box;
+    height: 24px;
+    padding: 0 var(--sc-s-2);
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+    pointer-events: none;
   }
   .xlab {
     position: absolute;

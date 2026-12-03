@@ -2,13 +2,15 @@
      each keeps its own). Axes: Data (Metadata or an embedding; a change resets the axes), Dimensions (2D only for
      now), X and Y (components of the embedding, or numeric obs columns). Color: the obs column, or a gene (search,
      then a removable chip; the column shows "gene"), its layer and the color scale. Size: marker size, emphasize.
-     Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Histogram, Plot size. -->
+     Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Histogram, Plot size.
+     Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { axisKey, basisName, colorColumns, COLORSCALES, componentName, embeddings, numericColumns, plots, type Colorscale } from '../../state/plots.svelte';
   import Icon from '../Icon.svelte';
+  import { pseudotime } from '../../state/pseudotime.svelte';
 
   const c = $derived(plots.shownControls);
   const s = $derived(dataset.summary);
@@ -119,8 +121,12 @@
 {#if !c}
   <p class="none">Result figure · no plot controls</p>
 {:else}
-  <form class="pc" aria-label="Plot controls" onsubmit={(e) => e.preventDefault()}>
+  <form class="pc" aria-label="Plot controls" title={pseudotime.drawing ? 'Locked while drawing a path' : undefined} onsubmit={(e) => e.preventDefault()}>
     <strong class="head">Plot</strong>
+    {#if pseudotime.drawing}
+      <p class="drawlock" role="status"><Icon name="lock" size={14} />Locked while drawing · finish or abandon to change</p>
+    {/if}
+    <fieldset class="all" disabled={!!pseudotime.drawing}>
 
     <fieldset>
       <legend>Axes</legend>
@@ -272,6 +278,7 @@
       <label class="check"><input type="checkbox" checked={c.aspect_equal} onchange={(e) => plots.update({ aspect_equal: e.currentTarget.checked })} /> Equal aspect</label>
       <label class="check"><input type="checkbox" checked={c.enable_hover_info} onchange={(e) => plots.update({ enable_hover_info: e.currentTarget.checked })} /> Hover info</label>
     </fieldset>
+    </fieldset>
   </form>
 {/if}
 
@@ -279,6 +286,20 @@
   .none {
     padding: var(--sc-s-4) var(--sc-s-3);
     color: var(--sc-muted);
+  }
+  .all {
+    display: contents;
+  }
+  .drawlock {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    background: var(--sc-surface-sunk);
+    border-radius: var(--sc-r-md);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink);
   }
   .pc {
     box-sizing: border-box;

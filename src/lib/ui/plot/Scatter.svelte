@@ -1,7 +1,10 @@
 <!-- The cell scatter (Plot.dc.html canvas): points on a 2D canvas, device pixel ratio aware, colors from the design
      tokens. Drag pans, the wheel zooms around the pointer (both keep the color; a new data key or axes reset the view).
      While panning or zooming a large plot, the last full drawing is moved as a bitmap and redrawn once the gesture
-     settles. Hover rings the topmost point under the pointer and shows its value. -->
+     settles. Hover rings the topmost point under the pointer and shows its value. Lines over the points (`overlays`, data
+     coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo. With `ondraw`,
+     a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
+     near its start closes on it. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
@@ -10,6 +13,7 @@
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
   import type { Positions } from '../../state/plotData.svelte';
+  import type { Overlay, Pt } from '../../state/pseudotime.svelte';
 
   let {
     pos,
@@ -25,6 +29,8 @@
     label,
     valueName,
     memo,
+    overlays = [],
+    ondraw = null,
   }: {
     pos: Positions;
     enc: Encoded;
@@ -46,7 +52,14 @@
     valueName: string;
     /** where the pan and zoom outlive this component (a hidden tab) */
     memo?: { key: string; view: unknown };
+    overlays?: Overlay[];
+    /** drawing mode: a drag draws a stroke, handed over on release */
+    ondraw?: ((pts: Pt[]) => void) | null;
   } = $props();
+
+  /** drawing: a vertex every this many px of drag; a stroke ending this close to its start closes */
+  const DRAW_STEP_PX = 8;
+  const CLOSE_PX = 16;
 
   const PAD = 10;
   const SETTLE_MS = 140;
@@ -218,6 +231,7 @@
     ctx.lineWidth = 1;
     ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
     if (ticks) drawTicks(ctx, viewTicks(v, rect, ticks.log), rect, theme, dpr, { l: 0, r: w });
+    drawOverlays(ctx);
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
       const p = toScreen(i);
@@ -235,6 +249,67 @@
         ctx.stroke();
       }
     }
+  }
+
+  const sx = (x: number) => rect.l + ((x - view.x0) / (view.x1 - view.x0)) * rect.w;
+  const sy = (y: number) => rect.t + rect.h - ((y - view.y0) / (view.y1 - view.y0)) * rect.h;
+  const dataAt = (px: number, py: number): Pt => [
+    view.x0 + ((px - rect.l) / rect.w) * (view.x1 - view.x0),
+    view.y0 + ((rect.t + rect.h - py) / rect.h) * (view.y1 - view.y0),
+  ];
+
+  /** The overlays and the stroke being drawn: ink on a white halo, clipped to the plot. */
+  function drawOverlays(ctx: CanvasRenderingContext2D) {
+    if (!theme) return;
+    const lines: Overlay[] = live ? [...overlays, { pts: live, draft: true }] : overlays;
+    if (!lines.length) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.l, rect.t, rect.w, rect.h);
+    ctx.clip();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const o of lines) {
+      const pts = o.pts.map(([x, y]) => [sx(x), sy(y)]).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
+      if (pts.length < 2) continue;
+      const path = () => {
+        ctx.beginPath();
+        pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        if (o.arrow) {
+          // an arrowhead along the last stretch of the curve (direction of increasing pseudotime)
+          const [ex, ey] = pts[pts.length - 1];
+          let j = pts.length - 2;
+          while (j > 0 && Math.hypot(ex - pts[j][0], ey - pts[j][1]) < 10) j--;
+          const a = Math.atan2(ey - pts[j][1], ex - pts[j][0]);
+          ctx.moveTo(ex - 9 * Math.cos(a - 0.45), ey - 9 * Math.sin(a - 0.45));
+          ctx.lineTo(ex, ey);
+          ctx.lineTo(ex - 9 * Math.cos(a + 0.45), ey - 9 * Math.sin(a + 0.45));
+        }
+      };
+      ctx.setLineDash([]);
+      path();
+      ctx.strokeStyle = theme.halo;
+      ctx.lineWidth = 6.5;
+      ctx.stroke();
+      ctx.setLineDash(o.draft ? [6, 5] : []);
+      path();
+      ctx.strokeStyle = theme.overlay;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (o.dots) {
+        for (const [x, y] of pts) {
+          ctx.beginPath();
+          ctx.arc(x, y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = theme.halo;
+          ctx.fill();
+          ctx.strokeStyle = theme.overlay;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
   }
 
   function toScreen(i: number): { x: number; y: number } | null {
@@ -270,9 +345,9 @@
     schedule(true);
   });
 
-  // the hover ring only
+  // the hover ring and the overlays only
   $effect(() => {
-    void [hoverI, hoverOn];
+    void [hoverI, hoverOn, overlays];
     schedule(false);
   });
 
@@ -295,6 +370,9 @@
 
   let drag: { x: number; y: number; v: View; moved: boolean } | null = null;
   let panning = $state(false);
+  /** the stroke being drawn (data coordinates) and its last vertex on screen */
+  let live: Pt[] | null = null;
+  let liveAt = { x: 0, y: 0, x0: 0, y0: 0 };
 
   const local = (e: MouseEvent) => {
     const r = canvas!.getBoundingClientRect();
@@ -304,12 +382,29 @@
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     const p = local(e);
+    if (ondraw) {
+      live = [dataAt(p.x, p.y)];
+      liveAt = { x: p.x, y: p.y, x0: p.x, y0: p.y };
+      hoverI = -1;
+      hoverAt = null;
+      canvas!.setPointerCapture(e.pointerId);
+      return;
+    }
     drag = { x: p.x, y: p.y, v: view, moved: false };
     canvas!.setPointerCapture(e.pointerId);
   }
 
   function move(e: PointerEvent) {
     const p = local(e);
+    if (live) {
+      if (Math.hypot(p.x - liveAt.x, p.y - liveAt.y) < DRAW_STEP_PX) return;
+      live.push(dataAt(p.x, p.y));
+      liveAt.x = p.x;
+      liveAt.y = p.y;
+      schedule(false);
+      return;
+    }
+    if (ondraw) return;
     if (drag) {
       const dx = p.x - drag.x;
       const dy = p.y - drag.y;
@@ -346,7 +441,20 @@
     });
   }
 
-  function up() {
+  function up(e?: PointerEvent) {
+    if (live) {
+      const pts = live;
+      live = null;
+      if (e?.type === 'pointerup') {
+        const p = local(e);
+        if (Math.hypot(p.x - liveAt.x, p.y - liveAt.y) >= 2) pts.push(dataAt(p.x, p.y));
+        // ends near the start: a closed path
+        if (pts.length >= 4 && Math.hypot(p.x - liveAt.x0, p.y - liveAt.y0) < CLOSE_PX) pts[pts.length - 1] = [...pts[0]];
+        if (pts.length >= 2) ondraw?.(pts);
+      }
+      schedule(false);
+      return;
+    }
     if (drag?.moved) settle();
     drag = null;
     panning = false;
@@ -413,6 +521,7 @@
     aria-label={label}
     class:dim
     class:panning
+    class:drawing={!!ondraw}
     style="width:{w}px;height:{h}px"
     onpointerdown={down}
     onpointermove={move}
@@ -441,6 +550,9 @@
   }
   canvas.panning {
     cursor: grabbing;
+  }
+  canvas.drawing {
+    cursor: crosshair;
   }
   canvas.dim {
     opacity: 0.6;

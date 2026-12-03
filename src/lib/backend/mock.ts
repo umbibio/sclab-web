@@ -24,6 +24,7 @@ import {
   type ViewSpec,
 } from './protocol';
 import { BASELINE } from '../sizing';
+import { GP, GP_STEP, gpReason, MockPseudotime } from './mockPseudotime';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -305,6 +306,8 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'groupby', label: 'Group by', default: 'leiden', options: { source: 'ObsColumns' } }),
     ] }),
 ];
+// Guided Pseudotime (sclab dev30: headless; mockPseudotime.ts)
+MOCK_STEPS.push(GP_STEP);
 
 /** The mock dataset as sclab's schema Sources see it: layers, categorical obs columns (with `&batches=1` a "batch"
  *  column too), a column's values. `values`: the panel's values (ObsValues follows its column param). */
@@ -712,6 +715,7 @@ export class MockBackend implements Backend {
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
   private plotFrame: MockPlot | null = null;
+  private gp = new MockPseudotime();
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
   private addDE(historyId: number, groupKey: string) {
@@ -856,6 +860,25 @@ export class MockBackend implements Backend {
       after: 'qc', n_obs: n, steps, heap_bytes: heap,
       peak_extra_bytes: top?.memory_bytes ?? null, peak_step: top?.label ?? null, peak_bytes: top ? heap + top.memory_bytes! : null,
     };
+  }
+
+  /** Guided Pseudotime's run: obs[key] (and key_path_residue) and obsm[key_path] in the mock dataset. */
+  private addPseudotime(params: Record<string, unknown>) {
+    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
+    const { key, t, width } = this.gp.run(pl, params);
+    this.setObsNumbers(key, t);
+    this.setObsNumbers(`${key}_path_residue`, t.map((v) => (Number.isFinite(v) ? Math.abs(Math.sin(v * 40)) * 0.3 : NaN)));
+    if (!MOCK_SUMMARY.obsm.some((o) => o.key === `${key}_path`)) MOCK_SUMMARY.obsm.push({ key: `${key}_path`, width });
+  }
+
+  /** A numeric obs column (NaN: missing), added or replaced. */
+  private setObsNumbers(name: string, v: Float32Array) {
+    const obs = (this.obsFrame ??= mockObs());
+    const col = { name, kind: 'number' as const, dtype: 'float64', values: Array.from(v, (a) => (Number.isFinite(a) ? +a.toFixed(4) : null)) };
+    const at = obs.cols.findIndex((c) => c.name === name);
+    if (at >= 0) obs.cols[at] = col;
+    else obs.cols.push(col);
+    if (!MOCK_SUMMARY.obs.some((o) => o.name === name)) MOCK_SUMMARY.obs.push({ name, kind: 'numeric', dtype: 'float64' });
   }
 
   subscribe(fn: (e: BackendEvent) => void) {
@@ -1113,6 +1136,7 @@ export class MockBackend implements Backend {
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const panel = mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches);
+        if (step.name === GP) panel.reason = gpReason(panel);
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
@@ -1127,6 +1151,7 @@ export class MockBackend implements Backend {
         const first = this.slotsOf(p.step)[0]?.id;
         // sclab records the step's description ("QC") in the history
         const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
+        if (p.step === GP) this.addPseudotime(p.params ?? {}); // raises (no history entry) for a path it can't use
         MOCK_SUMMARY.history.push(entry);
         if (p.step === 'qc') this.subsampled = false;
         if (p.step === 'qc' && this.afterQc !== 'fits') {
@@ -1191,7 +1216,7 @@ export class MockBackend implements Backend {
           x = col(p.x);
           y = col(p.y);
         } else {
-          const m = p.data_key === 'X_umap' ? pl.umap : p.data_key === 'X_pca' ? pl.pca : null;
+          const m = p.data_key === 'X_umap' ? pl.umap : p.data_key === 'X_pca' ? pl.pca : this.gp.coords(p.data_key);
           if (!m) throw new BackendError({ type: 'LookupError', message: `data '${p.data_key}' missing` });
           x = m[p.x].slice();
           y = m[p.y].slice();
@@ -1324,6 +1349,19 @@ export class MockBackend implements Backend {
       case 'debug.sleep':
         await this.work(p.seconds * 1000, 'Sleeping', opts);
         result = { slept: p.seconds };
+        break;
+      case 'pseudotime.signal':
+        await sleep(400);
+        result = this.gp.signal((this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs()))), p as ParamsOf<'pseudotime.signal'>);
+        break;
+      case 'pseudotime.curve':
+        await sleep(60);
+        result = this.gp.curve(p.key);
+        break;
+      case 'pseudotime.estimate_start':
+        await sleep(300);
+        this.setObsNumbers(p.key, this.gp.estimateStart(p.key));
+        result = { ...MOCK_SUMMARY, name: this.name };
         break;
       default:
         throw new BackendError({ type: 'NotImplementedError', message: `Unknown method ${method}` });

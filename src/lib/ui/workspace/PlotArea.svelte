@@ -12,6 +12,8 @@
   import { views } from '../../state/views.svelte';
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
+  import SignalFigure from '../plot/SignalFigure.svelte';
+  import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
   import DotPlot from '../results/DotPlot.svelte';
   import { pickGroup } from '../results/actions';
@@ -164,6 +166,12 @@
         <CellPlot tabId={MAIN} controls={plots.mainControls} highlight={plots.mainHighlight} name={plots.mainLabel} />
       {:else if act.kind === 'color'}
         {#key act.id}<CellPlot tabId={act.id} controls={act.controls} highlight={act.highlight} name={plots.label(act)} />{/key}
+      {:else if act.kind === 'signal'}
+        {#if pseudotime.signal[act.step]}
+          <SignalFigure data={pseudotime.signal[act.step]} />
+        {:else}
+          <p class="gone">Plot signal again to show it</p>
+        {/if}
       {:else if act.kind === 'dot'}
         <div class="fig">
           <div class="dotctl">
@@ -418,6 +426,11 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .gone {
+    margin: auto;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
   }
   .figbody {
     position: relative;

@@ -67,7 +67,8 @@ export interface EnvInfo {
 export type SourceRef = { source: string };
 
 export interface ParamSchema {
-  type: 'Int' | 'Float' | 'Bool' | 'Text' | 'Choice' | 'IntRange';
+  /** 'Data': a value the UI builds itself, not a form field (Guided Pseudotime's `guide`, the path drawn on the plot) */
+  type: 'Int' | 'Float' | 'Bool' | 'Text' | 'Choice' | 'IntRange' | 'Data';
   name: string;
   label: string;
   help: string;
@@ -463,6 +464,42 @@ export interface ViewSpec {
   [key: string]: unknown;
 }
 
+/** Guided Pseudotime's `guide` param (sclab.tools.cellflow.drawn_path's arguments): SVG path data in the plot's
+ *  coordinates ("M x,y L x,y ..."; strokes concatenated), or "auto" (a closed path fitted around the cells), drawn on
+ *  columns `dims` of obsm[`basis`]. */
+export interface PseudotimeGuide {
+  path: string;
+  basis: string;
+  dims: [number, number];
+}
+
+/** `pseudotime.signal`: each component of `use_rep` (the first 16) along the drawn path, with the curve the fit draws
+ *  through it (as the notebook's Plot signal). Cells far from the path are left out; at most `shown` cells. */
+export interface PseudotimeSignal {
+  use_rep: string;
+  /** the path is closed: the fit is periodic */
+  periodic: boolean;
+  min_snr: number;
+  /** cells near the path, and how many of them are drawn */
+  n_cells: number;
+  shown: number;
+  /** each shown cell's position along the path (0–1) */
+  t: number[];
+  /** curve positions (0–1) */
+  t_curve: number[];
+  dims: { name: string; snr: number; values: number[]; curve: number[] }[];
+}
+
+/** `pseudotime.curve`: the fitted path (obsm["<key>_path"]) through the cells in pseudotime order, at most 512 points,
+ *  every component of `use_rep`. */
+export interface PseudotimeCurve {
+  key: string;
+  use_rep: string;
+  periodic: boolean;
+  /** points x components */
+  points: number[][];
+}
+
 // ---------- methods ----------
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
@@ -609,6 +646,17 @@ export interface Methods {
   'views.save': { params: { views: ViewSpec[] }; result: { saved: number } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
   'debug.sleep': { params: { seconds: number }; result: { slept: number } };
+  /** Guided Pseudotime's Plot signal for the panel's values (nothing changes in the data). ValueError for a path sclab
+   *  can't use. */
+  'pseudotime.signal': {
+    params: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; roughness?: number; min_snr?: number };
+    result: PseudotimeSignal;
+  };
+  /** The fitted curve of the pseudotime in obs[`key`] (Plot fitted curve). LookupError when there is none. */
+  'pseudotime.curve': { params: { key: string }; result: PseudotimeCurve };
+  /** Estimate start: shift a periodic pseudotime so 0 sits at a density minimum (sclab's
+   *  estimate_periodic_pseudotime_start; not recorded in the history). ValueError for an open path. */
+  'pseudotime.estimate_start': { params: { key: string }; result: DatasetSummary };
   /** Restore points (OPFS). status: is it usable here, and how much room is left. */
   'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest

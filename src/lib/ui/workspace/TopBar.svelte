@@ -12,6 +12,7 @@
   import Icon from '../Icon.svelte';
   import MemoryMeter from './MemoryMeter.svelte';
   import ViewOnlySwitch from './ViewOnlySwitch.svelte';
+  import { pseudotime } from '../../state/pseudotime.svelte';
 
   const sum = $derived(dataset.summary);
   const src = $derived(dataset.source);
@@ -53,7 +54,9 @@
             ? LOAD_TITLE
             : steps.busy
               ? 'Step running'
-              : '',
+              : pseudotime.drawing
+                ? 'Drawing a path'
+                : '',
   );
 
   let confirming = $state(false);
