@@ -13,6 +13,7 @@
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
   import SignalFigure from '../plot/SignalFigure.svelte';
+  import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
   import DotPlot from '../results/DotPlot.svelte';
@@ -173,6 +174,12 @@
           <SignalFigure data={pseudotime.signal[act.step]} />
         {:else}
           <p class="gone">Plot signal again to show it</p>
+        {/if}
+      {:else if act.kind === 'start'}
+        {#if pseudotime.startPlot[act.step]}
+          <div class="startfig"><StartFigure data={pseudotime.startPlot[act.step]} marker={pseudotime.startMarker(act.step)} /></div>
+        {:else if pseudotime.startWhy[act.step]}
+          <p class="gone">{pseudotime.startWhy[act.step]}</p>
         {/if}
       {:else if act.kind === 'dot'}
         <div class="fig">
@@ -428,6 +435,13 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .startfig {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: var(--sc-s-2) var(--sc-s-3) var(--sc-s-3);
   }
   .gone {
     margin: auto;

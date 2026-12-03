@@ -507,6 +507,29 @@ export interface PseudotimeCurve {
   points: number[][];
 }
 
+/** `pseudotime.estimate_start`: log1p total counts per cell along a periodic pseudotime as computed (a start a run
+ *  applied undone), the smoothed curve, and the steepest drop sclab finds there (sclab.tools.cellflow.estimate_start). */
+export interface PseudotimeStart {
+  key: string;
+  smoothing: number;
+  /** cells with a pseudotime, and how many of them are drawn */
+  n_cells: number;
+  shown: number;
+  /** each shown cell's pseudotime (0–1) and log1p total counts */
+  t: number[];
+  y: number[];
+  /** the smoothed curve: 201 positions (0–1) and its values */
+  t_curve: number[];
+  curve: number[];
+  /** the drop on this axis */
+  position: number;
+  /** apply_start's arguments for it: where 0 goes (on the reversed axis if `flip`), and the direction reversed */
+  offset: number;
+  flip: boolean;
+  confidence: number;
+  low_confidence: boolean;
+}
+
 // ---------- methods ----------
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
@@ -686,9 +709,10 @@ export interface Methods {
   };
   /** The fitted curve of the pseudotime in obs[`key`] (Plot fitted curve). LookupError when there is none. */
   'pseudotime.curve': { params: { key: string }; result: PseudotimeCurve };
-  /** Estimate start: shift a periodic pseudotime so 0 sits at a density minimum (sclab's
-   *  estimate_periodic_pseudotime_start; not recorded in the history). ValueError for an open path. */
-  'pseudotime.estimate_start': { params: { key: string }; result: DatasetSummary };
+  /** Guided Pseudotime's Start plot for the pseudotime in obs[`key`] and the panel's Smoothing (sclab's
+   *  estimate_start; nothing changes in the data). null for an open path's pseudotime; LookupError when there is none;
+   *  "Load the data into memory first" for a Zarr in view only without total_counts. */
+  'pseudotime.estimate_start': { params: { key: string; smoothing?: number }; result: PseudotimeStart | null };
   /** Restore points (OPFS). status: is it usable here, and how much room is left. */
   'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest

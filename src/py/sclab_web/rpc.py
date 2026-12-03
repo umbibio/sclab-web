@@ -2183,8 +2183,8 @@ def _adapt_panel(step: str, state: dict) -> dict:
 
 # ---------------------------------------------------------------- Guided Pseudotime
 # sclab's step runs headless (dev30): its ``guide`` param is the path drawn on the plot. The
-# notebook's buttons around it (Plot signal, the fitted curve, Estimate pseudotime start) are
-# widget callbacks, not step actions, so they are here: the signal and the curve change nothing.
+# notebook's buttons around it (Plot signal, the fitted curve, Plot start) are widget callbacks,
+# not step actions, so they are here: they change nothing.
 
 _SIGNAL_DIMS = 16  # the notebook's signal plot shows at most this many components
 _SIGNAL_CELLS = 4000  # cells drawn per panel (a sample beyond that)
@@ -2257,20 +2257,43 @@ def pseudotime_curve(key: str):
 
 
 @method("pseudotime.estimate_start")
-def pseudotime_estimate_start(key: str):
-    """The notebook's "Estimate pseudotime start" on obs[key]: a periodic pseudotime shifted so
-    that 0 sits at a density minimum. sclab records no history entry for it."""
-    from sclab.tools.cellflow._pseudotime._pseudotime import estimate_periodic_pseudotime_start
+def pseudotime_estimate_start(key: str, smoothing: float = 1e-4):
+    """Guided Pseudotime's Start plot (sclab.tools.cellflow.estimate_start, the notebook's "Plot
+    start"): log1p total counts per cell along the pseudotime in obs[key] as computed (a start a
+    run applied is undone), the smoothed curve (201 points) and the drop it finds: ``position`` on
+    that axis, ``offset`` and ``flip`` for apply_start. Changes nothing. At most 4000 cells (a
+    sample). None for an open path's pseudotime. The counts: obs["total_counts"], else the
+    dataset's counts layer, which a Zarr in view only must load first (as sclab's step says for
+    "Total counts drop")."""
+    import numpy as np
+    from sclab.tools.cellflow import estimate_start
+    from sclab.tools.cellflow._pseudotime._pseudotime import LOG_COUNTS
+    from sclab.utils import layer_keys
 
-    _need_loaded()
     adata = _adata()
     info = adata.uns.get(key)
     if key not in adata.obs or not isinstance(info, dict):
         raise LookupError(f"pseudotime '{key}' missing")
     if not info.get("periodic"):
-        raise ValueError("Closed paths only")
-    estimate_periodic_pseudotime_start(adata, time_key=key)
-    return summary()
+        return None
+    if "total_counts" not in adata.obs and _lazy_store() is not None:
+        raise RuntimeError(_LOAD_FIRST)
+    layer = _session().dataset.counts_layer  # the layer the step sums (GuidedPseudotime._counts_layer)
+    found = estimate_start(adata, key, smoothing=float(smoothing),
+                           layer=layer if layer in layer_keys(adata) else None)
+    t = found.cells[key].to_numpy(dtype=float)
+    y = found.cells[LOG_COUNTS].to_numpy(dtype=float)
+    n = int(t.size)
+    pick = np.arange(n)
+    if n > _SIGNAL_CELLS:
+        pick = np.sort(np.random.default_rng(0).choice(n, _SIGNAL_CELLS, replace=False))
+    return {
+        "key": key, "smoothing": float(smoothing), "n_cells": n, "shown": int(pick.size),
+        "t": _round(t[pick]), "y": _round(y[pick]),
+        "t_curve": _round(found.curve.index.to_numpy()), "curve": _round(found.curve[LOG_COUNTS].to_numpy()),
+        "position": float(found.position), "offset": float(found.offset), "flip": bool(found.flip),
+        "confidence": float(found.confidence), "low_confidence": bool(found.low_confidence),
+    }
 
 
 # ---------------------------------------------------------------- debug

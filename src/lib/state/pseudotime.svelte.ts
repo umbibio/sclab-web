@@ -4,18 +4,35 @@
 // plot to it and records its axes. While drawing, the plot controls and the View only switch are locked and the drag
 // draws instead of panning; Finish turns the strokes into SVG path data in data coordinates.
 // The notebook's buttons around the step are widget callbacks in sclab, not step actions: Plot signal (a plot tab),
-// the fitted curve (drawn over the main plot) and Estimate start come from rpc's pseudotime.* methods.
-import { BackendError, type PseudotimeCurve, type PseudotimeGuide, type PseudotimeSignal } from '../backend';
+// the fitted curve (drawn over the main plot) and the Start plot come from rpc's pseudotime.* methods.
+// Start (sclab dev33, closed paths): where the pseudotime starts, the step's `start` param ("As drawn", "Total counts
+// drop": the steepest drop of the total counts with its `smoothing`, "Manual": `start_offset` and `flip`), applied by
+// the run. Its plot (pseudotime.estimate_start: log1p total counts along the pseudotime as computed) follows the
+// pseudotime in the data and Smoothing; its marker follows the mode, and Offset and Flip in Manual.
+import { untrack } from 'svelte';
+import type { PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { axisIndex, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { steps } from './steps.svelte';
+import { isLoadFirst, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
 /** sclab's step name. */
 export const GP = 'guided_pseudotime';
+
+/** The step's `start` choices (sclab's GuidedPseudotime AS_DRAWN, COUNTS_DROP, MANUAL). */
+export const AS_DRAWN = 'As drawn';
+export const COUNTS_DROP = 'Total counts drop';
+export const MANUAL = 'Manual';
+export const START_MODES = [AS_DRAWN, COUNTS_DROP, MANUAL] as const;
+/** sclab's default `smoothing` */
+const SMOOTHING = 1e-4;
+/** Wait after the last Smoothing or data change before fitting again. */
+const START_DEBOUNCE_MS = 250;
+
+const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
 
 export type Pt = [number, number];
 
@@ -107,6 +124,10 @@ class Pseudotime {
   curveOn = $state(false);
   /** an action in flight ('' = none) */
   pending = $state('');
+  /** the Start plot per step item, and why it can't show ('' = it can) */
+  startPlot = $state.raw<Record<string, PseudotimeStart>>({});
+  startWhy = $state.raw<Record<string, string>>({});
+  private startSeq: Record<string, number> = {};
 
   /** The Guided Pseudotime item whose path the main plot shows: the selected one, else the step's first. */
   get key(): string {
@@ -266,7 +287,7 @@ class Pseudotime {
   }
 
   /** Why an action is off ('' = on). */
-  actionBlock(key: string, action: 'signal' | 'curve' | 'start'): string {
+  actionBlock(key: string, action: 'signal' | 'curve'): string {
     if (ui.viewOnly) return 'Not available for view-only data';
     if (steps.busy || this.pending) return 'Locked while running';
     if (runtime.status !== 'ready') return 'Python not ready';
@@ -276,7 +297,6 @@ class Pseudotime {
       return this.basisProblem(key) || steps.reasons(key).blocked || '';
     }
     if (!this.fitted(this.keyAdded(key))) return 'Compute pseudotime first';
-    if (action === 'start' && this.curve?.key === this.keyAdded(key) && !this.curve.periodic) return 'Closed paths only';
     return '';
   }
 
@@ -341,20 +361,80 @@ class Pseudotime {
     return this.curveOn && this.curve?.key === this.keyAdded(key);
   }
 
-  /** Estimate start: a periodic pseudotime shifted so 0 sits at a density minimum (not in History: sclab records no
-   *  entry for it). */
-  async estimateStart(key: string) {
-    if (this.actionBlock(key, 'start')) return;
+  // ---------------------------------------------------------------- start
+
+  startMode(key: string): string {
+    const v = steps.values[key]?.start;
+    return typeof v === 'string' && v ? v : AS_DRAWN;
+  }
+
+  smoothing(key: string): number {
+    return num(steps.values[key]?.smoothing, SMOOTHING);
+  }
+
+  /** Start: sets the param; from "Total counts drop" to "Manual", Offset and Flip start from the drop found (as sclab's
+   *  panel does). Locked while a step runs and in view only. */
+  setStart(key: string, mode: string) {
+    if (steps.busy || ui.viewOnly) return;
+    const prev = this.startMode(key);
+    if (mode === prev) return;
+    const found = this.startPlot[key];
+    if (prev === COUNTS_DROP && mode === MANUAL && found) {
+      steps.setValue(key, 'start_offset', found.offset);
+      steps.setValue(key, 'flip', found.flip);
+    }
+    steps.setValue(key, 'start', mode);
+  }
+
+  /** Where the pseudotime starts on the plot's axis (the pseudotime as computed): the drop found, or Manual's Offset
+   *  (counted on the reversed axis when flipped); null: As drawn, or no plot. */
+  startMarker(key: string): number | null {
+    const d = this.startPlot[key];
+    if (!d) return null;
+    const mode = this.startMode(key);
+    if (mode === COUNTS_DROP) return d.position;
+    if (mode !== MANUAL) return null;
+    const v = steps.values[key] ?? {};
+    const offset = num(v.start_offset, 0);
+    return v.flip === true ? (((-offset % 1) + 1) % 1) : offset;
+  }
+
+  /** What the Start plot of `key` should be now: '' = leave it (As drawn, a run or Python busy), 'clear' (no
+   *  pseudotime in the data), else what it is fitted for. */
+  startWanted(key: string): string {
+    if (!key || this.startMode(key) === AS_DRAWN || steps.busy || runtime.status !== 'ready') return '';
     const name = this.keyAdded(key);
-    const res = await this.act('start', 'Estimate start', async () => {
-      const s = await runtime.backend.call('pseudotime.estimate_start', { key: name });
-      if (!s) throw new BackendError({ type: 'Error', message: 'No result' });
-      return s;
-    });
-    if (!res) return;
-    dataset.summary = res;
-    log.event(`Guided Pseudotime · start estimated · ${name}`);
-    toasts.push('success', 'Pseudotime start estimated · not in History');
+    if (!this.fitted(name)) return 'clear';
+    return `${name}|${this.smoothing(key)}`;
+  }
+
+  /** Fit the Start plot (pseudotime.estimate_start) for the pseudotime and Smoothing of `key`; the latest call wins. */
+  async loadStart(key: string) {
+    const name = this.keyAdded(key);
+    const smoothing = this.smoothing(key);
+    const n = (this.startSeq[key] = (this.startSeq[key] ?? 0) + 1);
+    let res: PseudotimeStart | null = null;
+    let why = '';
+    try {
+      res = await runtime.backend.call('pseudotime.estimate_start', { key: name, smoothing });
+    } catch (e) {
+      const info = toErrorInfo(e);
+      if (info.type === 'Stopped') return;
+      why = info.message.split('\n')[0] || info.type;
+      if (!isLoadFirst(why)) log.event(`Guided Pseudotime · Start · ${info.type}: ${why}`);
+    }
+    if (this.startSeq[key] !== n) return;
+    const { [key]: _, ...rest } = this.startPlot;
+    this.startPlot = res ? { ...rest, [key]: res } : rest;
+    this.startWhy = { ...this.startWhy, [key]: why };
+  }
+
+  clearStart(key: string) {
+    this.startSeq[key] = (this.startSeq[key] ?? 0) + 1;
+    if (!(key in this.startPlot) && !this.startWhy[key]) return;
+    const { [key]: _, ...rest } = this.startPlot;
+    this.startPlot = rest;
+    this.startWhy = { ...this.startWhy, [key]: '' };
   }
 
   /** After a run of the step: the main plot shows the fit (as the notebook does). */
@@ -368,6 +448,9 @@ class Pseudotime {
     this.signal = {};
     this.curve = null;
     this.curveOn = false;
+    for (const k of Object.keys(this.startSeq)) this.startSeq[k]++;
+    this.startPlot = {};
+    this.startWhy = {};
   }
 }
 
@@ -386,5 +469,21 @@ $effect.root(() => {
   });
   $effect(() => {
     for (const it of steps.items) if (it.step.name === GP) pseudotime.followRep(it.key);
+  });
+  // the Start plot of the item the main plot follows: fitted again (debounced) when Smoothing, Key added or the data
+  // change (dataset.summary is replaced only then), not on every panel refresh
+  const startFor = $derived(pseudotime.key);
+  const startWant = $derived(pseudotime.startWanted(startFor));
+  $effect(() => {
+    const key = startFor;
+    const want = startWant;
+    void dataset.summary;
+    if (!want) return;
+    if (want === 'clear') {
+      untrack(() => pseudotime.clearStart(key));
+      return;
+    }
+    const t = setTimeout(() => untrack(() => void pseudotime.loadStart(key)), START_DEBOUNCE_MS);
+    return () => clearTimeout(t);
   });
 });

@@ -1,6 +1,6 @@
 <!-- Guided Pseudotime's action buttons (StepPanel.dc.html `pseudotime` actions): Plot signal (a plot tab), Plot fitted
-     curve (over the main plot; again: hide it), Estimate start (closed paths). Secondary buttons; off with the reason as
-     their tooltip, locked in view only. -->
+     curve (over the main plot; again: hide it). Secondary buttons; off with the reason as their tooltip, locked in view
+     only. The start is the panel's Start (StartControls). -->
 <script lang="ts">
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -11,7 +11,6 @@
   const actions = $derived([
     { id: 'signal' as const, label: 'Plot signal', run: () => pseudotime.plotSignal(key) },
     { id: 'curve' as const, label: pseudotime.curveShown(key) ? 'Hide fitted curve' : 'Plot fitted curve', run: () => pseudotime.toggleCurve(key) },
-    { id: 'start' as const, label: 'Estimate start', run: () => pseudotime.estimateStart(key) },
   ]);
 </script>
 

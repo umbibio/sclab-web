@@ -995,10 +995,17 @@ export class MockBackend implements Backend {
   /** Guided Pseudotime's run: obs[key] (and key_path_residue) and obsm[key_path] in the mock dataset. */
   private addPseudotime(params: Record<string, unknown>) {
     const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
-    const { key, t, width } = this.gp.run(pl, params);
+    const { key, t, width } = this.gp.run(pl, params, this.totalCounts());
     this.setObsNumbers(key, t);
     this.setObsNumbers(`${key}_path_residue`, t.map((v) => (Number.isFinite(v) ? Math.abs(Math.sin(v * 40)) * 0.3 : NaN)));
     if (!MOCK_SUMMARY.obsm.some((o) => o.key === `${key}_path`)) MOCK_SUMMARY.obsm.push({ key: `${key}_path`, width });
+  }
+
+  /** obs total_counts per cell (0 without it). */
+  private totalCounts(): number[] {
+    const obs = (this.obsFrame ??= mockObs());
+    const col = obs.cols.find((c) => c.name === 'total_counts');
+    return col ? col.values.map((v) => Number(v) || 0) : new Array(obs.index.length).fill(0);
   }
 
   /** A numeric obs column (NaN: missing), added or replaced. */
@@ -1269,12 +1276,12 @@ export class MockBackend implements Backend {
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
-        if (step.name === GP) panel.reason = gpReason(panel);
+        if (step.name === GP) panel.reason = gpReason(panel, this.lazy, MOCK_SUMMARY.obs.some((o) => o.name === 'total_counts'));
         // sclab's order: X not loaded (a Zarr in view only, for the steps that read it), a value not offered, the step's
         const unknown = Object.values(panel.params).find((x) => x.reason)?.reason ?? null;
         const needsLoad = this.lazy && !LAZY_OK.has(step.name);
         panel.reason = needsLoad ? LOAD_FIRST : (unknown ?? panel.reason);
-        panel.needs_load = needsLoad;
+        panel.needs_load = needsLoad || panel.reason === LOAD_FIRST;
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
@@ -1541,9 +1548,10 @@ export class MockBackend implements Backend {
         result = this.gp.curve(p.key);
         break;
       case 'pseudotime.estimate_start':
-        await sleep(300);
-        this.setObsNumbers(p.key, this.gp.estimateStart(p.key));
-        result = { ...MOCK_SUMMARY, name: this.name };
+        await sleep(150);
+        // rpc: the counts layer is summed without obs total_counts, which a Zarr in view only must load first
+        if (this.lazy && !MOCK_SUMMARY.obs.some((o) => o.name === 'total_counts')) throw new BackendError({ type: 'RuntimeError', message: LOAD_FIRST });
+        result = this.gp.estimateStart(p.key, p.smoothing ?? 1e-4, this.totalCounts());
         break;
       default:
         throw new BackendError({ type: 'NotImplementedError', message: `Unknown method ${method}` });

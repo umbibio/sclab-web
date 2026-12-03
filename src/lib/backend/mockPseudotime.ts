@@ -1,9 +1,24 @@
 // Mock Guided Pseudotime (sclab dev30's headless step): its schema, its panel reason, and a run that writes
 // obs["pseudotime"] (each cell's position along the drawn path, or its angle around the cells for "auto") and
 // obsm["pseudotime_path"] (a running mean of "Use representation" in pseudotime order); the rpc pseudotime.* methods.
-import { BackendError, type PanelState, type PseudotimeCurve, type PseudotimeGuide, type PseudotimeSignal, type StepSchema } from './protocol';
+// Start (sclab dev33): the run applies the start param to obs (as apply_start); pseudotime.estimate_start fits a mock
+// log1p total counts (the cells' counts, a slow rise along the pseudotime and a sudden drop at 0.62, reversed on an
+// Automatic path so its start comes out flipped) with a running mean that widens with Smoothing (wide: low confidence).
+import {
+  BackendError,
+  type PanelState,
+  type PseudotimeCurve,
+  type PseudotimeGuide,
+  type PseudotimeSignal,
+  type PseudotimeStart,
+  type StepSchema,
+} from './protocol';
 
 export const GP = 'guided_pseudotime';
+const AS_DRAWN = 'As drawn';
+const COUNTS_DROP = 'Total counts drop';
+const MANUAL = 'Manual';
+const LOAD_FIRST = 'Load the data into memory first';
 
 const P = (o: Record<string, unknown> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
@@ -37,6 +52,10 @@ export const GP_STEP: StepSchema = {
     P({ type: 'Float', name: 'min_snr', label: 'SNR', default: 0.25, min: 0, max: 1, step: 0.05 }),
     P({ type: 'Text', name: 'key_added', label: 'Key added', default: 'pseudotime' }),
     P({ type: 'Data', name: 'guide', label: 'Path', help: "The path drawn on the plot: {'path', 'basis', 'dims'}" }),
+    P({ type: 'Choice', name: 'start', label: 'Start', default: AS_DRAWN, options: [AS_DRAWN, COUNTS_DROP, MANUAL], help: "Where a closed path's pseudotime starts" }),
+    P({ type: 'Float', name: 'smoothing', label: 'Smoothing', default: 1e-4, min: 1e-7, max: 1e-2, step: 0.25, log: true, visible: { source: 'dynamic' } }),
+    P({ type: 'Float', name: 'start_offset', label: 'Start offset', default: 0, min: 0, max: 0.999, step: 0.001, visible: { source: 'dynamic' } }),
+    P({ type: 'Bool', name: 'flip', label: 'Reverse direction', default: false, visible: { source: 'dynamic' } }),
   ],
 };
 
@@ -49,9 +68,30 @@ export interface MockBases {
 
 const isGuide = (g: unknown): g is PseudotimeGuide => !!g && typeof g === 'object' && typeof (g as PseudotimeGuide).path === 'string';
 
-/** sclab's validate, in the app's words (rpc rewrites "Draw a path first (Start drawing or Automatic drawing)"). */
-export function gpReason(panel: PanelState): string | null {
-  return isGuide(panel.params.guide?.value) ? null : 'Draw a path first';
+/** sclab's validate, in the app's words (rpc rewrites "Draw a path first (Start drawing or Automatic drawing)"), and
+ *  its params' visibility: Smoothing with "Total counts drop", Start offset and Reverse direction with "Manual".
+ *  `lazy`: a Zarr in view only; `counts`: obs has total_counts (else the counts layer is summed: load first). */
+export function gpReason(panel: PanelState, lazy = false, counts = true): string | null {
+  const ps = panel.params;
+  const start = ps.start?.value ?? AS_DRAWN;
+  if (ps.smoothing) ps.smoothing.visible = start === COUNTS_DROP;
+  if (ps.start_offset) ps.start_offset.visible = start === MANUAL;
+  if (ps.flip) ps.flip.visible = start === MANUAL;
+  const g = ps.guide?.value;
+  if (!isGuide(g)) return 'Draw a path first';
+  if (start !== AS_DRAWN && !pathClosed(g)) return "The path is open: choose Start 'As drawn'";
+  if (start === COUNTS_DROP && lazy && !counts) return LOAD_FIRST;
+  return null;
+}
+
+/** "auto", or drawn with its ends within 5% of its length (sclab dev32's CLOSED_TOLERANCE). */
+function pathClosed(g: PseudotimeGuide): boolean {
+  if (g.path === 'auto') return true;
+  const v = vertices(g.path).flat();
+  if (v.length < 3) return false;
+  let total = 0;
+  for (let k = 1; k < v.length; k++) total += Math.hypot(v[k][0] - v[k - 1][0], v[k][1] - v[k - 1][1]);
+  return Math.hypot(v[0][0] - v[v.length - 1][0], v[0][1] - v[v.length - 1][1]) / (total || 1) < 0.05;
 }
 
 function columns(b: MockBases, key: string): Float32Array[] {
@@ -145,11 +185,21 @@ function smooth(x: Float32Array, order: number[], w: number, closed: boolean): F
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
 
 export class MockPseudotime {
-  /** the last run: obs[key] and obsm[key_path] (columns of use_rep) */
-  private fit: { key: string; t: Float32Array; path: Float32Array[]; use_rep: string; periodic: boolean } | null = null;
+  /** the last run: obs[key] (`t`, its start applied) and obsm[key_path] (columns of use_rep); `computed`: the
+   *  pseudotime before the start, which estimate_start fits; `auto`: an Automatic path (its counts run backwards) */
+  private fit: {
+    key: string;
+    t: Float32Array;
+    computed: Float32Array;
+    auto: boolean;
+    path: Float32Array[];
+    use_rep: string;
+    periodic: boolean;
+  } | null = null;
 
-  /** step.run: pseudotime per cell (Float32Array, NaN off the path) for mock.ts to add as an obs column. */
-  run(b: MockBases, params: Record<string, unknown>): { key: string; t: Float32Array; width: number } {
+  /** step.run: pseudotime per cell (Float32Array, NaN off the path) for mock.ts to add as an obs column; a closed
+   *  path's start applied as sclab's apply_start (Total counts drop: the drop found). `counts`: total counts per cell. */
+  run(b: MockBases, params: Record<string, unknown>, counts: ArrayLike<number> = []): { key: string; t: Float32Array; width: number } {
     const g = params.guide;
     if (!isGuide(g)) throw new BackendError({ type: 'ValueError', message: 'Draw a path first' });
     const key = typeof params.key_added === 'string' && params.key_added ? params.key_added : 'pseudotime';
@@ -159,8 +209,19 @@ export class MockPseudotime {
     const order = ordered(t);
     const w = Math.max(5, Math.round(order.length / 25));
     const path = columns(b, use_rep).map((x) => smooth(x, order, w, closed));
-    this.fit = { key, t, path, use_rep, periodic: closed };
-    return { key, t, width: path.length };
+    this.fit = { key, t, computed: t, auto: g.path === 'auto', path, use_rep, periodic: closed };
+    const start = typeof params.start === 'string' ? params.start : AS_DRAWN;
+    if (closed && start !== AS_DRAWN) {
+      let offset = Number(params.start_offset ?? 0) || 0;
+      let flip = params.flip === true;
+      if (start === COUNTS_DROP) {
+        const found = this.estimateStart(key, Number(params.smoothing ?? 1e-4) || 1e-4, counts)!;
+        offset = found.offset;
+        flip = found.flip;
+      }
+      this.fit.t = t.map((v) => (Number.isFinite(v) ? ((((flip ? -v : v) - offset) % 1) + 1) % 1 : v));
+    }
+    return { key, t: this.fit.t, width: path.length };
   }
 
   /** plot.coords of obsm["<key>_path"], else null. */
@@ -210,16 +271,63 @@ export class MockPseudotime {
     return { key, use_rep: f.use_rep, periodic: f.periodic, points: pick.map((i) => f.path.map((c) => r4(c[i]))) };
   }
 
-  /** Estimate start: the pseudotime shifted so 0 sits where the fewest cells are (the new values, for obs). */
-  estimateStart(key: string): Float32Array {
+  /** pseudotime.estimate_start: the Start plot of obs[key] as computed (null: an open path's). `counts`: total counts
+   *  per cell. As sclab: 100 bins of pseudotime, their means smoothed (here a circular running mean, wider with
+   *  `smoothing`), the steepest drop; flipped when the steepest rise is over 2x steeper. At most 4000 cells shown. */
+  estimateStart(key: string, smoothing: number, counts: ArrayLike<number>): PseudotimeStart | null {
     const f = this.fit;
     if (!f || f.key !== key) throw new BackendError({ type: 'LookupError', message: `pseudotime '${key}' missing` });
-    if (!f.periodic) throw new BackendError({ type: 'ValueError', message: 'Closed paths only' });
-    const bins = new Array(64).fill(0);
-    for (const v of f.t) if (Number.isFinite(v)) bins[Math.min(63, Math.floor(v * 64))]++;
-    const start = bins.indexOf(Math.min(...bins)) / 64;
-    f.t = f.t.map((v) => (Number.isFinite(v) ? (((v - start) % 1) + 1) % 1 : v));
-    return f.t;
+    if (!f.periodic) return null;
+    const DROP = 0.62;
+    const NB = 100;
+    const cells = ordered(f.computed);
+    const tv = cells.map((i) => f.computed[i] % 1);
+    const mean = cells.reduce((a, i) => a + Math.log1p(Number(counts[i]) || 0), 0) / (cells.length || 1);
+    // the cells' own spread, a slow rise over the cycle and the drop at DROP (backwards on an Automatic path)
+    const yv = cells.map((i, k) => {
+      const u = f.auto ? (((DROP - tv[k]) % 1) + 1) % 1 : (((tv[k] - DROP) % 1) + 1) % 1;
+      return 8 + 0.3 * (Math.log1p(Number(counts[i]) || 0) - mean) + 1.2 * u;
+    });
+    const sum = new Float64Array(NB);
+    const n = new Float64Array(NB);
+    tv.forEach((t, k) => {
+      const b = Math.min(NB - 1, Math.floor(t * NB));
+      sum[b] += yv[k];
+      n[b]++;
+    });
+    const means = Array.from(sum, (s, b) => (n[b] ? s / n[b] : NaN));
+    // empty bins: the nearest filled one before
+    for (let b = 0; b < 2 * NB; b++) if (!Number.isFinite(means[b % NB])) means[b % NB] = means[(b + NB - 1) % NB];
+    // half width in bins: 1 at the default 1e-4, ~19 at 3e-3 (confidence ~0.6), 37 at 1e-2
+    const h = Math.min(45, Math.max(0, Math.round(4 * Math.sqrt(smoothing / 1e-4)) - 3));
+    const sm = means.map((_, b) => {
+      let s = 0;
+      for (let j = -h; j <= h; j++) s += means[(((b + j) % NB) + NB) % NB];
+      return s / (2 * h + 1);
+    });
+    const at = (t: number) => {
+      const x = t * NB - 0.5;
+      const b0 = Math.floor(x);
+      const w = x - b0;
+      return sm[((b0 % NB) + NB) % NB] * (1 - w) + sm[(((b0 + 1) % NB) + NB) % NB] * w;
+    };
+    const slope = sm.map((v, b) => (sm[(b + 1) % NB] - v) * NB);
+    let drop = -Math.min(...slope);
+    let rise = Math.max(...slope);
+    const flip = rise > 2 * drop;
+    if (flip) [drop, rise] = [rise, drop];
+    const edge = flip ? slope.indexOf(Math.max(...slope)) : slope.indexOf(Math.min(...slope));
+    const position = r4(((edge + 1) / NB) % 1);
+    const confidence = drop > 0 ? Math.min(1, Math.max(0, 1 - rise / drop)) : 0;
+    const stride = Math.max(1, Math.ceil(cells.length / 4000));
+    const shown = cells.map((_, k) => k).filter((k) => k % stride === 0);
+    const tc = Array.from({ length: 201 }, (_, k) => k / 200);
+    return {
+      key, smoothing, n_cells: cells.length, shown: shown.length,
+      t: shown.map((k) => r4(tv[k])), y: shown.map((k) => r4(yv[k])),
+      t_curve: tc.map(r4), curve: tc.map((t) => r4(at(t))),
+      position, offset: flip ? r4((1 - position) % 1) : position, flip, confidence: r4(confidence), low_confidence: confidence < 0.6,
+    };
   }
 
   reset() {

@@ -113,6 +113,14 @@ export interface SignalTab {
   step: string;
 }
 
+/** Guided Pseudotime's Start plot (pseudotime.estimate_start) larger, for a step item. */
+export interface StartTab {
+  id: string;
+  kind: 'start';
+  /** the step item key */
+  step: string;
+}
+
 /** The Gene Expression step's scatter: a gene's values (y) against a numeric obs column (x), colored by the gene. */
 export interface ExprSpec {
   gene: string;
@@ -131,7 +139,7 @@ export interface ExprTab {
   expr: ExprSpec;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab;
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab | StartTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -237,7 +245,7 @@ export function plotTitle(c: PlotControls): string {
   return a.length ? a.join(' × ') : 'Metadata';
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'> | Omit<StartTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -252,6 +260,8 @@ const tabKey = (t: NewTab) =>
     ? `expr|${t.expr.gene}|${t.expr.x}|${t.expr.layer ?? ''}`
     : t.kind === 'signal'
     ? `signal|${t.step}`
+    : t.kind === 'start'
+    ? `start|${t.step}`
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
@@ -318,6 +328,7 @@ class Plots {
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
     if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
     if (t.kind === 'signal') return 'Pseudotime · signal';
+    if (t.kind === 'start') return 'Pseudotime · start';
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -426,6 +437,11 @@ class Plots {
   /** Guided Pseudotime's Plot signal of a step item in its own tab, shown. */
   openSignal(step: string) {
     this.open({ kind: 'signal', step }, false);
+  }
+
+  /** Guided Pseudotime's Start plot of a step item, larger, in its own tab, shown. */
+  openStart(step: string) {
+    this.open({ kind: 'start', step }, false);
   }
 
   /** Restore a pinned view: a tab named after it with its controls, or the tab already showing it. Returns its id
