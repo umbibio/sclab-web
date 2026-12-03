@@ -22,7 +22,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBytes, XLSX_MIME } from '../download';
-import { fromSclab, rpcaSeconds, SLOW_HINT_SECONDS, stepEstimate, type StepEstimate } from '../sizing';
+import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
@@ -492,11 +492,6 @@ class Steps {
     let e: StepEstimate | null = null;
     if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used) : null;
     else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used))) break;
-    // stopgap: sclab's estimate underrates rpca in the browser (sizing.rpcaSeconds)
-    if (s.name === 'integration' && this.flavor(name) === 'rpca') {
-      const t = rpcaSeconds(cells);
-      if (t >= SLOW_HINT_SECONDS && t > (e?.seconds ?? 0)) e = { peak_bytes: e?.peak_bytes ?? null, level: e?.level ?? 'ok', seconds: t };
-    }
     return e;
   }
 

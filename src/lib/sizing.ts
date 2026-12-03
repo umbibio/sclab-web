@@ -27,10 +27,6 @@ const CLIENT_MARGIN = 1.5;
 /** Show the Neighbors hint from this many seconds up. */
 export const SLOW_HINT_SECONDS = 60;
 
-/** Integration with rpca under Pyodide, measured (2026-12-02, 2 batches): 666 s at 10k cells; 38k did not finish in
- *  20 min. Linear in cells (a lower bound: the 38k run fits it). Stopgap until sclab's estimate carries rpca's real
- *  cost: then drop this and the generic time line carries it. */
-export const rpcaSeconds = (cells: number) => 666 * (cells / 10_000);
 
 export function neighborsSeconds(cells: number): number {
   const [c, t] = NEIGHBORS_REF;
