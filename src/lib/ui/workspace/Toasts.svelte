@@ -10,6 +10,17 @@
 
   let { page = false, inset = 0, top }: { page?: boolean; inset?: number; top?: Snippet } = $props();
 
+  import { ui } from '../../state/ui.svelte';
+
+  let host = $state<HTMLDivElement>();
+  /** While drawing a path (Analyze): the stack's bottom 8 px above the drawing pill. */
+  const lift = $derived.by(() => {
+    const ceil = ui.toastCeil;
+    const box = host?.offsetParent?.getBoundingClientRect();
+    if (page || ceil == null || !box) return null;
+    return Math.max(16, box.bottom - ceil + 8);
+  });
+
   const ICON: Record<ToastKind, [IconName, string]> = {
     info: ['info', 'var(--sc-muted)'],
     success: ['circle-check', 'var(--sc-ok)'],
@@ -19,7 +30,12 @@
 </script>
 
 {#if toasts.items.length || top}
-  <div class="host" class:page style={page ? undefined : `right:${16 + inset}px;max-width:calc(100% - ${32 + inset}px)`}>
+  <div
+    class="host"
+    class:page
+    bind:this={host}
+    style={page ? undefined : `right:${16 + inset}px;max-width:calc(100% - ${32 + inset}px)${lift != null ? `;bottom:${lift}px` : ''}`}
+  >
     {#if top}<div class="top">{@render top()}</div>{/if}
     <div
       class="list"

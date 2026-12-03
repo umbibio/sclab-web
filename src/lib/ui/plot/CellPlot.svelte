@@ -40,6 +40,22 @@
   /** Guided Pseudotime on the main plot: the path being drawn, the drawn path, the fitted curve */
   const isMain = $derived(tabId === MAIN);
   const drawing = $derived(isMain && !!pseudotime.drawing);
+  let drawbar = $state<HTMLDivElement>();
+  // toasts rise above the drawing pill (as above the floating job card)
+  $effect(() => {
+    const el = drawbar;
+    if (!drawing || !el) return;
+    const at = () => (ui.toastCeil = el.getBoundingClientRect().top);
+    at();
+    const ro = new ResizeObserver(at);
+    ro.observe(el.parentElement ?? el);
+    window.addEventListener('resize', at);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', at);
+      ui.toastCeil = null;
+    };
+  });
   const overlays = $derived(isMain ? pseudotime.overlays(controls) : []);
   const pathTag = $derived(isMain ? pseudotime.tag(controls) : '');
 
@@ -363,7 +379,7 @@
 
   {#if drawing}
     <div class="drawframe" aria-hidden="true"></div>
-    <div class="drawbar" role="toolbar" aria-label="Drawing a path">
+    <div class="drawbar" bind:this={drawbar} role="toolbar" aria-label="Drawing a path">
       <Icon name="pen" size={14} style="color:var(--sc-ink-2)" />
       <span class="drawtitle">Drawing · drag on the plot</span>
       <span class="drawsep" aria-hidden="true"></span>

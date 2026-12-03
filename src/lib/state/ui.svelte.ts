@@ -74,6 +74,8 @@ class UI {
   inspCollapsed = $state(false);
   /** Collapsed inspector: the tab floating over the plot ('' = none). */
   peek = $state<ITab | ''>('');
+  /** While drawing a path: the top of the drawing pill (viewport px); the toast stack sits 8 px above it. */
+  toastCeil = $state<number | null>(null);
   /** A hover-opened peek closes when the pointer leaves; a clicked one stays. */
   peekHovered = $state(false);
 
