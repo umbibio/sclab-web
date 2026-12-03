@@ -1,6 +1,7 @@
 # Guided Pseudotime in stages
 
-Status: proposal (user decisions 2026-12-03). Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
+Status: accepted by scLab Dev with the param names below (2026-12-03); sclab implementation in progress. Extra reason:
+"Draw needs exactly 2 components". User decisions 2026-12-03. Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
 UI, sclab-web.
 
 Guided Pseudotime stays **one step** (`guided_pseudotime`, one Run, one history entry). Its panel has three sections,
