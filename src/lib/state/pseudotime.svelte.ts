@@ -54,24 +54,64 @@ interface Drawing {
   prev: PseudotimeGuide | null;
 }
 
-/** sclab smooths a path of 5+ vertices and projects every cell on 100 points per vertex (cells x points in memory):
- *  a drawn path keeps at most this many vertices. */
-const MAX_VERTICES = 24;
+/** sclab smooths a path of 5+ vertices and projects every cell on 100 points per vertex (time grows with cells x
+ *  points: ~0.09 s per vertex at 40k cells, native, sclab dev36): a drawn path keeps at most this many vertices,
+ *  chosen where it bends (simplify). */
+const MAX_VERTICES = 40;
 
 const isGuide = (g: unknown): g is PseudotimeGuide =>
   !!g && typeof g === 'object' && typeof (g as PseudotimeGuide).path === 'string' && Array.isArray((g as PseudotimeGuide).dims);
 
-/** Strokes as SVG path data ("M x,y L x,y ..." per stroke), thinned to MAX_VERTICES; decimals by the values' size. */
-export function pathData(strokes: Pt[][]): string {
-  const kept = strokes.filter((s) => s.length >= 2);
-  const total = kept.reduce((n, s) => n + s.length, 0);
-  const step = Math.max(1, Math.ceil(total / MAX_VERTICES));
-  const thin = kept.map((s) => {
-    if (step === 1) return s;
-    const out = s.filter((_, i) => i % step === 0);
-    if (out[out.length - 1] !== s[s.length - 1]) out.push(s[s.length - 1]);
-    return out;
+/** Distance from p to the segment a–b (to a when a and b are the same point: a closed stroke). */
+function segDist(p: Pt, a: Pt, b: Pt): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+
+/** The strokes' vertices that keep their shape, at most `budget` in all: from each stroke's ends, the sample farthest
+ *  from the simplified line is added, over all strokes, until the budget is spent (greedy Douglas–Peucker), so the
+ *  vertices go where the path bends and a straight run keeps its ends only. */
+export function simplify(strokes: Pt[][], budget = MAX_VERTICES): Pt[][] {
+  const total = strokes.reduce((n, s) => n + s.length, 0);
+  if (total <= budget) return strokes;
+  const keep = strokes.map((s) => {
+    const k = new Uint8Array(s.length);
+    k[0] = k[s.length - 1] = 1;
+    return k;
   });
+  // open spans (stroke, i, j) with their farthest sample; small enough to scan for the largest each round
+  type Span = { s: number; i: number; j: number; at: number; d: number };
+  const span = (s: number, i: number, j: number): Span => {
+    const pts = strokes[s];
+    let at = -1;
+    let d = -1;
+    for (let m = i + 1; m < j; m++) {
+      const e = segDist(pts[m], pts[i], pts[j]);
+      if (e > d) [d, at] = [e, m];
+    }
+    return { s, i, j, at, d };
+  };
+  const open = strokes.map((s, k) => span(k, 0, s.length - 1)).filter((sp) => sp.at >= 0);
+  let left = budget - 2 * strokes.length;
+  while (left > 0 && open.length) {
+    let b = 0;
+    for (let k = 1; k < open.length; k++) if (open[k].d > open[b].d) b = k;
+    const { s, i, j, at, d } = open[b];
+    if (d <= 0) break;
+    open.splice(b, 1);
+    keep[s][at] = 1;
+    left--;
+    for (const sp of [span(s, i, at), span(s, at, j)]) if (sp.at >= 0) open.push(sp);
+  }
+  return strokes.map((s, k) => s.filter((_, i) => keep[k][i]));
+}
+
+/** Strokes as SVG path data ("M x,y L x,y ..." per stroke), simplified to MAX_VERTICES; decimals by the values' size. */
+export function pathData(strokes: Pt[][]): string {
+  const thin = simplify(strokes.filter((s) => s.length >= 2));
   let m = 0;
   for (const s of thin) for (const [x, y] of s) m = Math.max(m, Math.abs(x), Math.abs(y));
   const dec = Math.min(10, Math.max(2, 5 - Math.ceil(Math.log10(m || 1))));
