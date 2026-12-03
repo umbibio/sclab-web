@@ -94,7 +94,8 @@
       set('on', pv.on);
     } catch (e) {
       if (k !== seq || toErrorInfo(e).type === 'Stopped') return;
-      preview = null;
+      // a table already in use stays (its preview too): the error says so
+      if (!path) preview = null;
       errName = shownName;
       error = firstLine(e);
       failedAsk = ask;
@@ -171,7 +172,7 @@
     </div>
   </div>
   {#if error}
-    <span class="err" role="alert">Can't read {errName} · {error}</span>
+    <span class="err" role="alert">Can't read {errName} · {error}{#if preview && path}&nbsp;· still using {preview.name}{/if}</span>
   {:else if preview}
     {@const cols = `repeat(${preview.columns.length}, minmax(0, 1fr))`}
     <div class="pv">

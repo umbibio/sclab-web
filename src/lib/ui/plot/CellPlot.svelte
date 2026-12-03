@@ -215,6 +215,17 @@
     if (e.key === 'Escape' && menu) {
       e.preventDefault();
       menu = '';
+      return;
+    }
+    // drawing a path: Escape abandons, Enter finishes (not while typing in a field)
+    if (drawing && !(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        pseudotime.abandon();
+      } else if (e.key === 'Enter' && pseudotime.vertices >= 3) {
+        e.preventDefault();
+        pseudotime.finish();
+      }
     }
   }
 
@@ -353,18 +364,19 @@
   {#if drawing}
     <div class="drawframe" aria-hidden="true"></div>
     <div class="drawbar" role="toolbar" aria-label="Drawing a path">
-      <Icon name="pen" size={16} style="color:var(--sc-ink-2)" />
-      <span class="drawtitle">Drawing a path: drag on the plot</span>
-      <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!pseudotime.vertices} onclick={() => pseudotime.clear()}>Clear</button>
-      <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => pseudotime.abandon()}>Abandon</button>
+      <Icon name="pen" size={14} style="color:var(--sc-ink-2)" />
+      <span class="drawtitle">Drawing · drag on the plot</span>
+      <span class="drawsep" aria-hidden="true"></span>
       <button
         type="button"
         class="btn btn-sm"
         data-sc="btn-primary"
         disabled={pseudotime.vertices < 3}
-        title={pseudotime.vertices < 3 ? 'Drag on the plot first' : undefined}
+        title={pseudotime.vertices < 3 ? 'Drag on the plot first' : 'Finish · Enter'}
         onclick={() => pseudotime.finish()}>Finish</button
       >
+      <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!pseudotime.vertices} onclick={() => pseudotime.clear()}>Clear</button>
+      <button type="button" class="btn btn-sm" data-sc="btn-secondary" title="Abandon · Escape" onclick={() => pseudotime.abandon()}>Abandon</button>
     </div>
   {:else if pathTag}
     <span class="ptag">{pathTag}</span>
@@ -573,24 +585,37 @@
   .drawbar {
     position: absolute;
     z-index: 5;
-    /* as LayoutB (top 60px), on one row so it covers as little of the plot as it can */
-    top: 60px;
+    /* a pill at the bottom center of the plot: clear of the plot toolbar (top) and toasts (bottom right); only the
+       pill takes the pointer, so drawing reaches right up to it */
+    bottom: 36px;
     left: 50%;
     transform: translateX(-50%);
     max-width: calc(100% - 32px);
+    height: 32px;
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    justify-content: center;
     flex-wrap: nowrap;
     white-space: nowrap;
-    gap: var(--sc-s-2);
-    padding: var(--sc-s-1) var(--sc-s-1) var(--sc-s-1) var(--sc-s-3);
+    gap: var(--sc-s-1);
+    padding: 0 var(--sc-s-1) 0 var(--sc-s-3);
     background: var(--sc-surface);
     color: var(--sc-ink);
     border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-lg);
-    font-size: var(--sc-fs-md);
+    border-radius: 999px;
+    box-shadow: var(--sc-shadow-md, 0 2px 8px rgb(0 0 0 / 0.12));
+    font-size: var(--sc-fs-sm);
+    pointer-events: auto;
+  }
+  .drawbar .btn {
+    height: 24px;
+    border-radius: 999px;
+  }
+  .drawsep {
+    width: 1px;
+    align-self: stretch;
+    margin: 6px var(--sc-s-1);
+    background: var(--sc-line);
   }
   .drawtitle {
     font-weight: var(--sc-fw-semibold);
