@@ -2205,11 +2205,12 @@ def pseudotime_path_closed(path: str) -> bool:
 
 @method("pseudotime.signal")
 def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0, roughness: float = 0.0,
-                      min_snr: float = 0.25):
+                      min_snr: float = 0.25, cells_key: str | None = None, cells_values: list | None = None):
     """Each component of ``use_rep`` along the drawn path and the fitted curve, with its SNR: the
     notebook's "Plot signal" for these values (sclab.tools.cellflow.drawn_path, then path_signal), on a
     scratch AnnData of the plotted coordinates and ``use_rep``, so ``obs["drawn_path"]`` of the data is
-    not written. The first 16 components; at most 4000 cells (a sample)."""
+    not written. Only the cells of the step's Cells stage (``cells_key`` one of ``cells_values``; all categories when
+    empty, sclab dev36). The first 16 components; at most 4000 cells (a sample)."""
     import anndata as ad
     import numpy as np
     import pandas as pd
@@ -2222,12 +2223,20 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
     obs = adata.obs[dims] if basis is None else pd.DataFrame(index=adata.obs_names)
     obsm = {k: adata.obsm[k] for k in dict.fromkeys(k for k in (basis, use_rep) if k is not None)}
     scratch = ad.AnnData(obs=obs, obsm=obsm)
-    near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold)
+    cells = None
+    if cells_key is not None:
+        if cells_key not in adata.obs:
+            raise LookupError(f"Subset by '{cells_key}' not found")
+        column = adata.obs[cells_key]
+        cells = (column.isin(cells_values) if cells_values else column.notna()).to_numpy()
+        if not cells.any():
+            raise ValueError("No cells selected")
+    near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold, cells=cells)
     if near.sum() < 4:
         raise ValueError("Too few cells near the path")
-    cells, curve, snr = path_signal(scratch, use_rep, roughness=roughness)
-    t = cells["drawn_path"].to_numpy(dtype=float)
-    X = cells.drop(columns="drawn_path").to_numpy(dtype=float)
+    found, curve, snr = path_signal(scratch, use_rep, roughness=roughness, cells=cells)
+    t = found["drawn_path"].to_numpy(dtype=float)
+    X = found.drop(columns="drawn_path").to_numpy(dtype=float)
     n = int(t.size)
     pick = np.arange(n)
     if n > _SIGNAL_CELLS:

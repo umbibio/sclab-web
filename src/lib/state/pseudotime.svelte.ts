@@ -356,6 +356,8 @@ class Pseudotime {
         residue_threshold: num(v.residue_threshold, 1),
         roughness: num(v.roughness, 0),
         min_snr: num(v.min_snr, 0.25),
+        cells_key: typeof v.cells_key === 'string' ? v.cells_key : null,
+        cells_values: Array.isArray(v.cells_values) ? (v.cells_values as unknown[]) : null,
       }),
     );
     if (!res) return;

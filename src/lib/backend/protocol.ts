@@ -704,7 +704,7 @@ export interface Methods {
   /** Guided Pseudotime's Plot signal for the panel's values (nothing changes in the data). ValueError for a path sclab
    *  can't use. */
   'pseudotime.signal': {
-    params: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; roughness?: number; min_snr?: number };
+    params: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; roughness?: number; min_snr?: number; cells_key?: string | null; cells_values?: unknown[] | null };
     result: PseudotimeSignal;
   };
   /** The fitted curve of the pseudotime in obs[`key`] (Plot fitted curve). LookupError when there is none. */

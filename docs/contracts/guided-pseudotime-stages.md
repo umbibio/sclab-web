@@ -1,7 +1,10 @@
 # Guided Pseudotime in stages
 
-Status: accepted by scLab Dev with the param names below (2026-12-03); sclab implementation in progress. Extra reason:
-"Draw needs exactly 2 components". User decisions 2026-12-03. Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
+Status: in sclab 0.5.0.dev36 (develop 612539f), pinned. `cells_values` empty means all categories; `order_rep` and
+`order_dims` None mean the guide's; the subset argument is `cells` (a positional boolean mask) on drawn_path,
+path_signal, estimate_start and pseudotime. Extra reasons: "Draw needs exactly 2 components", "Subset by 'x' not
+found", "Categories 'x' not found", "Choose an 'Embedding'", "Embedding 'x' not found". The panel layout waits on
+the mockup; until then the app hides the order_* params. User decisions 2026-12-03. Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
 UI, sclab-web.
 
 Guided Pseudotime stays **one step** (`guided_pseudotime`, one Run, one history entry). Its panel has three sections,

@@ -37,7 +37,8 @@
   /** Guided Pseudotime: the path control stands for its `guide` param; Run waits for a path and for drawing to end */
   const gp = $derived(schema?.name === GP);
   /** its params the path and start controls stand for */
-  const GP_OWN = new Set(['guide', 'start', 'smoothing', 'start_offset', 'flip']);
+  // order_*: headless until the stages panel is designed (the drawn path sets them through the guide)
+  const GP_OWN = new Set(['guide', 'start', 'smoothing', 'start_offset', 'flip', 'order_method', 'order_rep', 'order_dims']);
   const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
   /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). */
   const shownActions = $derived((schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
