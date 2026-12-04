@@ -115,9 +115,9 @@ def _json_default(x):
 
 
 def _single_threaded_mmread() -> None:
-    """SciPy's Matrix Market reader (10x mtx folders, through scanpy's read_10x_mtx) starts threads by default
-    (PARALLELISM 0 = all cores), which this Pyodide can't: wasm aborts ("unreachable", a fatal error that kills
-    Python). One thread reads fine."""
+    """SciPy's Matrix Market reader and writer start threads by default (PARALLELISM 0 = all cores), which this
+    Pyodide can't: wasm aborts ("unreachable", a fatal error that kills Python). One thread works. sclab dev39 sets
+    it itself before reading an mtx folder; this also covers any other mmread/mmwrite."""
     try:
         import scipy.io._fast_matrix_market as fmm
 
