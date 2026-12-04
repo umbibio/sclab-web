@@ -149,7 +149,10 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
   } finally {
     rpc.destroy();
   }
-  await call('packages.offer', { optional: manifest!.optional ?? {} });
+  // packages.list: the core packages and the bundle's versions (name -> version, depends), from the lock Pyodide loaded
+  const lock = (await (await fetch(abs + 'sclab-lock.json')).json()) as { packages: Record<string, { version: string; depends?: string[] }> };
+  const versions = Object.fromEntries(Object.entries(lock.packages).map(([k, p]) => [k, { version: p.version, depends: p.depends ?? [] }]));
+  await call('packages.offer', { optional: manifest!.optional ?? {}, core: manifest!.packages, lock: versions });
   const res = JSON.parse(await call('env.info', {}));
   if (!res.ok) throw res.error;
   emit({ type: 'boot', phase: 'start', status: 'ok' }, null);

@@ -26,6 +26,11 @@ class State:
     session = None  # sclab.session.Session
     # features the host can install on demand: {"scrublet": {"packages": [...], "bytes": n}}
     installable: dict = {}
+    # the bundle's always-loaded packages (names) and its lock {name: {"version", "depends"}}, for packages.list
+    core: list = []
+    lock: dict = {}
+    # feature -> {step name: None} of steps seen needing it while unavailable (kept after the install, see _note_need)
+    needed: dict = {}
     name: str | None = None
     source: str | None = None
     max_barcodes: int | None = None
@@ -583,6 +588,8 @@ def steps_list():
         if st.get("hidden"):
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
+        if st["install"]:
+            _note_need(st["install"]["feature"], st["name"])
         out.append(st)
     if not any("slots" in st for st in out):  # sclab before workflows: category order
         out.sort(key=lambda st: st["order"])
@@ -896,10 +903,129 @@ def workflow_forget(name: str):
 
 
 @method("packages.offer")
-def packages_offer(optional: dict):
-    """The host tells which features it can install (manifest.json ``optional``)."""
+def packages_offer(optional: dict, core: list | None = None, lock: dict | None = None):
+    """The host tells which features it can install (manifest.json ``optional``), and for
+    packages.list what the bundle holds: ``core`` (manifest ``packages``, loaded at boot) and its
+    ``lock`` ({name: {"version", "depends"}}), the versions of what is not installed yet."""
     S.installable = dict(optional or {})
+    S.core = list(core or [])
+    S.lock = {_canon(k): v for k, v in (lock or {}).items()}
     return {"features": sorted(S.installable)}
+
+
+def _canon(name: str) -> str:
+    import re
+
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _version(name: str) -> str | None:
+    """The installed version of a distribution, else the bundle's (lock), else None."""
+    from importlib import metadata
+
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return (S.lock.get(_canon(name)) or {}).get("version")
+
+
+def _closure(names) -> list[str]:
+    """``names`` and what they depend on, by the lock; the given names first, the rest sorted."""
+    first = [_canon(n) for n in names]
+    seen: dict[str, None] = {}
+    todo = list(first)
+    while todo:
+        n = todo.pop(0)
+        if n in seen:
+            continue
+        seen[n] = None
+        todo += [_canon(d) for d in (S.lock.get(n) or {}).get("depends", [])]
+    return first + sorted(n for n in seen if n not in first)
+
+
+def _note_need(feature: str, step: str) -> None:
+    """Remember that ``step`` needed ``feature`` while it was unavailable: sclab only says so
+    until the install, and packages.list lists the steps of installed features too."""
+    S.needed.setdefault(feature, {})[step] = None
+
+
+# the steps that need a feature when sclab does not say (Feature has no ``steps`` yet): for what
+# was never seen unavailable (installed before a dataset opened, or no dataset open)
+_FEATURE_STEPS = {
+    "scrublet": ("doublet_detection",),
+    "pydeseq2": ("differential_expression",),
+    "pylimma": ("differential_expression",),
+    "edgepython": ("differential_expression",),
+    "openpyxl": ("attach_metadata",),
+}
+
+
+def _step_titles() -> dict[str, str]:
+    """Step name -> the title the app shows: sclab's registered steps (their modules stay
+    unimported), then the session's own."""
+    from sclab._methods_registry import get_sclab_methods
+    from sclab.dataset.processor.schema import step_title
+
+    out = {}
+    for methods in get_sclab_methods(load=False).values():
+        for m in methods:
+            out[m.name] = step_title(m)
+    if S.session is not None:
+        for st in S.session.steps():
+            out[st["name"]] = st["label"]
+    return out
+
+
+def _used_by(feature: str, titles: dict[str, str], live: dict[str, set]) -> list[dict]:
+    """The steps that need ``feature``: those unavailable now for it (``live``, sclab's ``needs``),
+    those seen so before (S.needed), ``Feature.steps`` if sclab has it, else _FEATURE_STEPS."""
+    from sclab._compat import FEATURES
+
+    names = dict.fromkeys(live.get(feature, ()))
+    names.update(S.needed.get(feature, {}))
+    names.update(dict.fromkeys(getattr(FEATURES.get(feature), "steps", None) or _FEATURE_STEPS.get(feature, ())))
+    return [{"step": n, "title": titles.get(n, n)} for n in names if n in titles]
+
+
+@method("packages.list")
+def packages_list():
+    """What the bundle holds, for Settings: sclab, Python and Pyodide versions, the always-loaded
+    ``core`` packages, and per on-demand feature its packages (with what they pull in), download
+    bytes, whether it is installed and the steps that need it (``used_by``). Works without a
+    dataset: ``used_by`` is then from Feature.steps / _FEATURE_STEPS only."""
+    from sclab._compat import FEATURES
+
+    live: dict[str, set] = {}
+    if S.session is not None:
+        for st in S.session.steps():
+            if st.get("available") or st.get("hidden"):
+                continue
+            for feature in S.installable:
+                f = FEATURES.get(feature)
+                if any(p in (st.get("needs") or ()) for p in (f.pip if f else (feature,))):
+                    live.setdefault(feature, set()).add(st["name"])
+                    _note_need(feature, st["name"])
+    titles = _step_titles()
+    core = _closure(S.core)
+    seen = set(core)
+    features = []
+    for feature, info in S.installable.items():
+        pkgs = info.get("packages", [])
+        names = [n for n in _closure(pkgs) if n not in seen] if S.lock else list(pkgs)
+        features.append(
+            {
+                "feature": feature,
+                "packages": [{"name": n, "version": _version(n)} for n in names],
+                "bytes": int(info.get("bytes", 0)),
+                "installed": _feature_installed(feature),
+                "used_by": _used_by(feature, titles, live),
+            }
+        )
+    return {
+        **env_info(),
+        "core": [{"name": n, "version": _version(n)} for n in core],
+        "features": features,
+    }
 
 
 class InstallFailed(RuntimeError):
@@ -946,6 +1072,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
+    if state["install"]:
+        _note_need(state["install"]["feature"], step)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
