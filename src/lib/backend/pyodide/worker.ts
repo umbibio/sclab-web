@@ -60,6 +60,19 @@ const memory = (measure = true) => {
   if (measure) lastLive = liveBytes();
   emit({ type: 'memory', used: py._module.HEAPU8.buffer.byteLength, limit: WASM_LIMIT, ...(lastLive != null && { live: lastLive }) }, null);
 };
+/** After the last request, once things settle: measure again, so "in use" also follows calls that aren't measured
+ *  (plots, panels, tables). Python only runs on requests, so once is enough. No gc.collect: measured on synthetic
+ *  data through QC → UMAP, it freed under 0.2 MB and took 0.3-0.8 s (reference counting frees the data already). */
+const SETTLE_MS = 10_000;
+let pending = 0;
+let settleTimer: ReturnType<typeof setTimeout> | null = null;
+function settleLater() {
+  if (settleTimer) clearTimeout(settleTimer);
+  settleTimer = setTimeout(() => {
+    settleTimer = null;
+    if (pending === 0) queue = queue.then(() => pending === 0 && memory(true));
+  }, SETTLE_MS);
+}
 
 // ---------------------------------------------------------------- download progress
 
@@ -474,6 +487,8 @@ async function handle(id: number, method: string, params: unknown) {
   } finally {
     current = null;
     memory(MEASURE.has(method));
+    pending--;
+    settleLater();
   }
 }
 
@@ -496,6 +511,7 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
     );
   } else if (m.kind === 'request') {
     // one request at a time: Python is single-threaded
+    pending++;
     queue = queue.then(() => handle(m.id, m.method, m.params));
   }
 };
