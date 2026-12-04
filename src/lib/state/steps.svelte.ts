@@ -27,6 +27,7 @@ import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
+import { packages } from './packages.svelte';
 import { plots } from './plots.svelte';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -549,6 +550,7 @@ class Steps {
   async load() {
     const [list] = await Promise.all([runtime.backend.call('steps.list', {}), workflows.load()]);
     this.setList(list);
+    void packages.refresh(); // `used_by` follows the open dataset
     this.runs = this.historyRuns();
     await this.refreshAll();
     await results.reload(); // open and every restore come through here
@@ -1083,15 +1085,7 @@ class Steps {
   private async install(name: string, feature: string, what: string) {
     Object.assign(this.job, { phase: 'installing', install: what, progress: 0, lastLine: `Installing ${what}` });
     try {
-      await runtime.backend.call(
-        'packages.install',
-        { feature },
-        {
-          onEvent: (e) => {
-            if (e.type === 'progress' && e.total) this.job.progress = (e.done ?? 0) / e.total;
-          },
-        },
-      );
+      await packages.install(feature, (p) => (this.job.progress = p));
     } catch (e) {
       const info = toErrorInfo(e);
       if (info.type === 'Stopped') throw e;
