@@ -1,0 +1,724 @@
+// WebGL2 point renderer of the 3D scatter: one draw call for all points (round, antialiased sprites, depth test, a mild
+// depth cue), an orbit camera driven by the pointer, picking, and a 2D overlay canvas with the axis gizmo and the
+// hover ring. No dependencies; the math lives in camera3d.ts.
+//
+// Data flow: positions (normalized once, uploaded once) and the per-point style (color, size bucket, "behind" flag,
+// uploaded when the colors change) are separate buffers, so a recolor never touches the positions. Both are also kept
+// on the CPU: the positions for picking, the style to rebuild the buffers after a lost context. Frames are drawn on
+// demand (one rAF per change), not continuously.
+import type { PlotTheme } from './colormaps';
+import { SIZE_FACTORS, slotColors, type Encoded } from './encode';
+import {
+  type CameraState,
+  FAR,
+  type Normalization,
+  type Vec3,
+  DIST_MAX,
+  DIST_MIN,
+  eyeOf,
+  gizmoAxes,
+  homeCamera,
+  lerpCamera,
+  nearOf,
+  normalize,
+  orbit,
+  pan,
+  pickPoint,
+  project,
+  radiusOf,
+  sameCamera,
+  sizeScale,
+  viewProj,
+  zoom,
+} from './camera3d';
+
+export type { CameraState } from './camera3d';
+
+/** Pushed away from the eye (normalized units) when drawn "behind": NA and de-emphasized points yield to colored ones. */
+const BEHIND_PUSH = 0.03;
+/** bucket of "all 1×" (SIZE_FACTORS has 8 buckets) */
+const PLAIN = SIZE_FACTORS.length;
+const FACTORS = [...SIZE_FACTORS, 1];
+const EASE_MS = 450;
+const AXIS_COLORS = ['#E5484D', '#30A46C', '#3E63DD'];
+/** the pointer must travel this far (px) before a press is a drag */
+const DRAG_PX = 3;
+
+const VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec4 a_color;
+layout(location=2) in vec2 a_aux; // size bucket, behind flag
+uniform mat4 u_vp;
+uniform vec3 u_fwd;
+uniform float u_size, u_dist, u_near, u_span, u_cue, u_maxPs, u_push;
+uniform vec3 u_bg;
+uniform float u_f[${FACTORS.length}];
+out vec3 v_rgb;
+out float v_edge;
+void main() {
+  vec3 p = a_pos + u_fwd * (a_aux.y * u_push);
+  vec4 c = u_vp * vec4(p, 1.0);
+  gl_Position = c;
+  float w = max(c.w, 1e-4);
+  float ps = clamp(u_size * u_f[int(a_aux.x + 0.5)] * clamp(sqrt(u_dist / w), 0.6, 1.8), 1.0, u_maxPs);
+  gl_PointSize = ps;
+  // the cue fades toward the background instead of using alpha: points stay opaque, so no sorting is needed
+  v_rgb = mix(a_color.rgb, u_bg, clamp((w - u_near) / u_span, 0.0, 1.0) * u_cue);
+  v_edge = min(0.9, 1.2 / ps);
+}`;
+
+const FS = `#version 300 es
+precision mediump float;
+in vec3 v_rgb;
+in float v_edge;
+uniform float u_cut;
+out vec4 o;
+void main() {
+  float r = length(gl_PointCoord * 2.0 - 1.0);
+  float a = 1.0 - smoothstep(1.0 - v_edge, 1.0, r);
+  if (a <= u_cut) discard;
+  o = vec4(v_rgb, a);
+}`;
+
+// ---------------------------------------------------------------------------------------------- colors
+
+const cssCache = new Map<string, [number, number, number]>();
+let probe: CanvasRenderingContext2D | null = null;
+
+/** CSS color to 0–255 RGB (rgb() and #rrggbb directly, anything else through a canvas). */
+export function cssRGB(css: string): [number, number, number] {
+  let c = cssCache.get(css);
+  if (c) return c;
+  const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(css) ?? /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(css);
+  if (m) c = css[0] === '#' ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [+m[1], +m[2], +m[3]];
+  else {
+    probe ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    probe.clearRect(0, 0, 1, 1);
+    probe.fillStyle = '#000';
+    probe.fillStyle = css;
+    probe.fillRect(0, 0, 1, 1);
+    const d = probe.getImageData(0, 0, 1, 1).data;
+    c = [d[0], d[1], d[2]];
+  }
+  if (cssCache.size > 600) cssCache.clear();
+  cssCache.set(css, c);
+  return c;
+}
+
+/** What the 2D scatter shows for `enc` under `theme`, as the 3D renderer takes it: the same slot colors (palette,
+ *  scale, NA grey), size buckets and, instead of draw order (depth decides here), a flag for the NA slot. */
+export function styleOf(enc: Encoded, theme: PlotTheme): { rgba: Uint8Array; size: Uint8Array | null; behind: Uint8Array | null } {
+  const table = slotColors(enc, theme).map(cssRGB);
+  const n = enc.n;
+  const rgba = new Uint8Array(4 * n);
+  for (let i = 0; i < n; i++) {
+    const c = table[enc.slot[i]] ?? table[0];
+    rgba[4 * i] = c[0];
+    rgba[4 * i + 1] = c[1];
+    rgba[4 * i + 2] = c[2];
+    rgba[4 * i + 3] = 255;
+  }
+  let behind: Uint8Array | null = null;
+  if (enc.palette.kind !== 'point') {
+    // the last slot is NA (also what a legend highlight greys out)
+    behind = new Uint8Array(n);
+    const na = enc.nSlots - 1;
+    for (let i = 0; i < n; i++) behind[i] = enc.slot[i] === na ? 1 : 0;
+  }
+  return { rgba, size: enc.size, behind };
+}
+
+// ---------------------------------------------------------------------------------------------- renderer
+
+export interface Scatter3DOptions {
+  canvas: HTMLCanvasElement;
+  /** a 2D canvas stacked on top (pointer-events: none): axis gizmo and hover ring */
+  overlay: HTMLCanvasElement;
+  /** the cell under the pointer (-1: none) and its position in CSS px */
+  onhover?: (i: number, at: { x: number; y: number } | null) => void;
+  /** the camera moved (once per frame at most): for saving views */
+  oncamera?: (c: CameraState) => void;
+  /** a frame was drawn, `dt` ms after the previous one */
+  onframe?: (dt: number) => void;
+}
+
+export interface Style {
+  /** marker diameter, CSS px */
+  size: number;
+  theme: PlotTheme;
+  /** names of the x, y, z axes on the gizmo */
+  labels: [string, string, string];
+  /** how far the back of the data fades toward the background (0–1) */
+  cue: number;
+}
+
+export type Fit = 'snap' | 'ease' | 'keep';
+
+export function webgl2Available(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return !!gl;
+  } catch {
+    return false;
+  }
+}
+
+export class Scatter3D {
+  private cv: HTMLCanvasElement;
+  private ov: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private gl!: WebGL2RenderingContext;
+  private prog!: WebGLProgram;
+  private vao: WebGLVertexArrayObject | null = null;
+  private posBuf: WebGLBuffer | null = null;
+  private attrBuf: WebGLBuffer | null = null;
+  private u: Record<string, WebGLUniformLocation | null> = {};
+  private msaa = false;
+  private maxPs = 64;
+  private lost = false;
+  private dead = false;
+  private opts: Scatter3DOptions;
+
+  // data (CPU side kept for picking and context restore)
+  private n = 0;
+  private pos = new Float32Array(0);
+  /** 8 bytes per point: rgba, size bucket, behind flag, 2 spare (keeps the stride aligned) */
+  private attr = new Uint8Array(0);
+  private posDirty = false;
+  private attrDirty = false;
+  private norm: Normalization | null = null;
+  private radius = 0.87;
+
+  // view
+  private w = 1;
+  private h = 1;
+  private dpr = 1;
+  private cam: CameraState = homeCamera(0.87, 1);
+  private emitted: CameraState | null = null;
+  /** the camera still shows the framing of the data (the user hasn't moved it): a resize re-frames */
+  private framed = true;
+  private anim: { from: CameraState; to: CameraState; t0: number } | null = null;
+  private spin = 0;
+  private style: Style | null = null;
+  private hoverI = -1;
+  private frame = 0;
+  private last = 0;
+
+  constructor(o: Scatter3DOptions) {
+    this.opts = o;
+    this.cv = o.canvas;
+    this.ov = o.overlay;
+    this.ctx = this.ov.getContext('2d')!;
+    if (!this.initGL()) throw new Error('WebGL2 is not available');
+    this.cv.addEventListener('webglcontextlost', this.onLost);
+    this.cv.addEventListener('webglcontextrestored', this.onRestored);
+    this.cv.addEventListener('pointerdown', this.onDown);
+    this.cv.addEventListener('pointermove', this.onMove);
+    this.cv.addEventListener('pointerup', this.onUp);
+    this.cv.addEventListener('pointercancel', this.onUp);
+    this.cv.addEventListener('pointerleave', this.onLeave);
+    this.cv.addEventListener('dblclick', this.onDbl);
+    this.cv.addEventListener('contextmenu', this.onCtx);
+    this.cv.addEventListener('wheel', this.onWheel, { passive: false });
+  }
+
+  // ---- gl setup
+
+  private initGL(): boolean {
+    const gl = this.cv.getContext('webgl2', { antialias: true, alpha: false, depth: true, powerPreference: 'high-performance' });
+    if (!gl) return false;
+    this.gl = gl;
+    const sh = (type: number, src: string) => {
+      const s = gl.createShader(type)!;
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
+      return s;
+    };
+    const p = gl.createProgram()!;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) ?? 'link');
+    this.prog = p;
+    this.u = {};
+    for (const k of ['u_vp', 'u_fwd', 'u_size', 'u_dist', 'u_near', 'u_span', 'u_cue', 'u_maxPs', 'u_push', 'u_bg', 'u_f', 'u_cut']) this.u[k] = gl.getUniformLocation(p, k);
+    this.maxPs = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] || 64;
+    // multisampled canvas: antialias the sprite edges with alpha-to-coverage (depth stays exact, no blending order);
+    // without samples fall back to blending with a cut so the faded corners of a near sprite don't hide a far one
+    this.msaa = (gl.getParameter(gl.SAMPLES) as number) > 1;
+
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    this.posBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+    this.attrBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.attrBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 8, 0);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, false, 8, 4);
+    gl.bindVertexArray(null);
+    // a new context has nothing uploaded
+    this.posDirty = this.attrDirty = true;
+    return true;
+  }
+
+  private onLost = (e: Event) => {
+    e.preventDefault();
+    if (this.dead) return;
+    this.lost = true;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+  };
+
+  private onRestored = () => {
+    if (this.dead) return;
+    if (!this.initGL()) return;
+    this.lost = false;
+    this.resize(this.w, this.h, this.dpr);
+  };
+
+  // ---- data
+
+  /**
+   * Set the points. Their robust bounds (0.5–99.5 percentiles) are fitted to the unit box: `aspect` 'equal' keeps
+   * the axes' proportions, 'cube' stretches each to the box. `fit`: what the camera does (the first data always
+   * snaps) — 'ease' glides to the framing of the new data keeping the angles, 'keep' leaves it.
+   */
+  setPoints(x: Float32Array, y: Float32Array, z: Float32Array, o: { aspect?: 'equal' | 'cube'; fit?: Fit } = {}) {
+    const n = Math.min(x.length, y.length, z.length);
+    const first = this.n === 0;
+    if (this.pos.length !== 3 * n) this.pos = new Float32Array(3 * n);
+    this.norm = normalize(x.subarray(0, n), y.subarray(0, n), z.subarray(0, n), this.pos, o.aspect ?? 'equal');
+    this.radius = radiusOf(this.norm.half);
+    if (this.n !== n) {
+      // new length: the old style no longer matches (a plain gray until setColors)
+      this.attr = new Uint8Array(8 * n);
+      for (let i = 0; i < n; i++) {
+        this.attr[8 * i] = this.attr[8 * i + 1] = this.attr[8 * i + 2] = 133;
+        this.attr[8 * i + 3] = 255;
+        this.attr[8 * i + 4] = PLAIN;
+      }
+      this.attrDirty = true;
+    }
+    this.n = n;
+    this.posDirty = true;
+    this.clearHover();
+    const fit = first ? 'snap' : (o.fit ?? 'ease');
+    if (fit !== 'keep') {
+      const home = homeCamera(this.radius, this.w / this.h);
+      this.go(first ? home : { ...this.cam, dist: home.dist, target: home.target }, fit === 'ease');
+    }
+    this.render();
+  }
+
+  /** The number of points set. */
+  get count(): number {
+    return this.n;
+  }
+
+  /** Colors (rgba, 4 per point), size buckets (index into SIZE_FACTORS) and the "behind" flags; only these are re-uploaded. */
+  setColors(rgba: Uint8Array, size: Uint8Array | null = null, behind: Uint8Array | null = null) {
+    const n = this.n;
+    if (rgba.length !== 4 * n) return; // for other data than the positions: wait for the matching colors
+    const a = this.attr;
+    for (let i = 0; i < n; i++) {
+      const j = 8 * i;
+      const k = 4 * i;
+      a[j] = rgba[k];
+      a[j + 1] = rgba[k + 1];
+      a[j + 2] = rgba[k + 2];
+      a[j + 3] = rgba[k + 3];
+      a[j + 4] = size ? size[i] : PLAIN;
+      a[j + 5] = behind ? behind[i] : 0;
+    }
+    this.attrDirty = true;
+    this.render();
+  }
+
+  setStyle(s: Style) {
+    this.style = s;
+    this.render();
+  }
+
+  /** Auto-rotation in rad/s (0 = off); keeps drawing continuously while on. */
+  setSpin(radPerSec: number) {
+    this.spin = radPerSec;
+    this.render();
+  }
+
+  resize(w: number, h: number, dpr: number) {
+    this.w = Math.max(1, w);
+    this.h = Math.max(1, h);
+    this.dpr = dpr || 1;
+    const W = Math.round(this.w * this.dpr);
+    const H = Math.round(this.h * this.dpr);
+    if (this.cv.width !== W) this.cv.width = W;
+    if (this.cv.height !== H) this.cv.height = H;
+    if (this.ov.width !== W) this.ov.width = W;
+    if (this.ov.height !== H) this.ov.height = H;
+    if (this.framed && !this.anim && this.n) {
+      const home = homeCamera(this.radius, this.w / this.h);
+      this.cam = { ...this.cam, dist: home.dist, target: home.target };
+    }
+    this.render();
+  }
+
+  // ---- camera
+
+  getCamera(): CameraState {
+    return { ...this.cam, target: [...this.cam.target] as Vec3 };
+  }
+
+  /** Set the camera (clamped); `animate` glides there. */
+  setCamera(c: CameraState, animate = false) {
+    this.go(c, animate);
+    this.framed = false;
+  }
+
+  private go(c: CameraState, animate: boolean) {
+    this.framed = true;
+    const to: CameraState = { ...c, dist: Math.min(DIST_MAX, Math.max(DIST_MIN, c.dist)), target: [...c.target] as Vec3 };
+    if (animate && !sameCamera(this.cam, to)) this.anim = { from: this.cam, to, t0: performance.now() };
+    else {
+      this.anim = null;
+      this.cam = to;
+    }
+    this.render();
+  }
+
+  /** The framing of the data from the default angle. */
+  reset(animate = true) {
+    this.go(homeCamera(this.radius, this.w / this.h), animate);
+  }
+
+  // ---- picking
+
+  /** pick radius (CSS px) of a point at view depth `depth`: its drawn radius plus slack, at least 3.5 */
+  private radiusAt = (depth: number) => Math.max(3.5, ((this.style?.size ?? 2) * 1.1) / 2 * sizeScale(depth, this.cam.dist) + 2);
+
+  /** The point under (x, y) in CSS px, -1 if none: CPU projection of all points, nearest to the eye within its
+   *  drawn radius + a few px. Cheaper to keep than an id buffer (no second pass or readback) and as accurate here. */
+  pick(x: number, y: number): number {
+    if (!this.n) return -1;
+    const d = this.style?.size ?? 2;
+    return pickPoint(this.pos, viewProj(this.cam, this.w, this.h), this.w, this.h, x, y, this.radiusAt, ((d * 1.5) / 2) * 1.8 + 3, nearOf(this.cam.dist));
+  }
+
+  /** Position of point `i` on screen (CSS px), null if it is off. */
+  screenOf(i: number): { x: number; y: number } | null {
+    if (i < 0 || i >= this.n) return null;
+    const p = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]], this.w, this.h, nearOf(this.cam.dist));
+    return p && Number.isFinite(p.x) && p.depth < FAR ? { x: p.x, y: p.y } : null;
+  }
+
+  setHover(i: number) {
+    if (i === this.hoverI) return;
+    this.hoverI = i;
+    this.render();
+  }
+
+  // ---- drawing
+
+  /** Draw on the next frame. */
+  render() {
+    if (this.frame || this.lost || this.dead) return;
+    this.frame = requestAnimationFrame(this.draw);
+  }
+
+  private draw = (now: number) => {
+    this.frame = 0;
+    if (this.lost || this.dead) return;
+    const dt = this.last ? now - this.last : 0;
+    this.last = now;
+    let more = false;
+    if (this.anim) {
+      const t = Math.min(1, (now - this.anim.t0) / EASE_MS);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      this.cam = lerpCamera(this.anim.from, this.anim.to, e);
+      if (t >= 1) this.anim = null;
+      else more = true;
+    }
+    if (this.spin) {
+      this.cam = { ...this.cam, yaw: this.cam.yaw + (this.spin * Math.min(dt, 100)) / 1000 };
+      more = true;
+    }
+    this.drawGL();
+    this.drawOverlay();
+    if (!this.emitted || !sameCamera(this.emitted, this.cam, 1e-6)) {
+      this.emitted = this.getCamera();
+      this.opts.oncamera?.(this.emitted);
+    }
+    this.opts.onframe?.(dt);
+    if (more) this.render();
+    else this.last = 0;
+  };
+
+  private drawGL() {
+    const gl = this.gl;
+    const st = this.style;
+    const bg = st ? cssRGB(st.theme.bg) : [255, 255, 255];
+    const W = gl.drawingBufferWidth;
+    const H = gl.drawingBufferHeight;
+    gl.viewport(0, 0, W, H);
+    gl.clearColor(bg[0] / 255, bg[1] / 255, bg[2] / 255, 1);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (!this.n) return;
+    if (this.posDirty) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.pos, gl.STATIC_DRAW);
+      this.posDirty = false;
+    }
+    if (this.attrDirty) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.attrBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.attr, gl.DYNAMIC_DRAW);
+      this.attrDirty = false;
+    }
+    if (this.msaa) {
+      gl.disable(gl.BLEND);
+      gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    } else {
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    const c = this.cam;
+    const vp = viewProj(c, this.w, this.h);
+    const e = eyeOf(c);
+    const fwd = [0, 1, 2].map((k) => (c.target[k] - e[k]) / c.dist);
+    const u = this.u;
+    gl.useProgram(this.prog);
+    gl.uniformMatrix4fv(u.u_vp, false, vp);
+    gl.uniform3f(u.u_fwd, fwd[0], fwd[1], fwd[2]);
+    gl.uniform1f(u.u_size, (st?.size ?? 2) * (W / this.w));
+    gl.uniform1f(u.u_dist, c.dist);
+    gl.uniform1f(u.u_near, c.dist - this.radius);
+    gl.uniform1f(u.u_span, 2 * this.radius);
+    gl.uniform1f(u.u_cue, st?.cue ?? 0.4);
+    gl.uniform1f(u.u_maxPs, this.maxPs);
+    gl.uniform1f(u.u_push, BEHIND_PUSH);
+    gl.uniform3f(u.u_bg, bg[0] / 255, bg[1] / 255, bg[2] / 255);
+    gl.uniform1fv(u.u_f, FACTORS);
+    gl.uniform1f(u.u_cut, this.msaa ? 0 : 0.3);
+    gl.bindVertexArray(this.vao);
+    gl.drawArrays(gl.POINTS, 0, this.n);
+    gl.bindVertexArray(null);
+  }
+
+  private drawOverlay() {
+    const ctx = this.ctx;
+    const st = this.style;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.ov.width, this.ov.height);
+    if (!st) return;
+    ctx.setTransform(this.ov.width / this.w, 0, 0, this.ov.height / this.h, 0, 0);
+    const p = this.hoverI >= 0 ? this.screenOf(this.hoverI) : null;
+    if (p) {
+      const depth = project(viewProj(this.cam, this.w, this.h), [this.pos[3 * this.hoverI], this.pos[3 * this.hoverI + 1], this.pos[3 * this.hoverI + 2]], this.w, this.h)?.depth ?? this.cam.dist;
+      const r = Math.max(3, (st.size / 2) * sizeScale(depth, this.cam.dist) + 2);
+      for (const [color, width] of [[st.theme.halo, 4], [st.theme.overlay, 1.5]] as const) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.stroke();
+      }
+    }
+    drawGizmo(ctx, this.cam, st.labels, st.theme, 18, this.h - 18, 30);
+  }
+
+  // ---- pointer
+
+  private pointers = new Map<number, { x: number; y: number }>();
+  private dragging = false;
+  private moved = false;
+  private mode: 'orbit' | 'pan' = 'orbit';
+  private pinch = 0;
+  /** how long the last hover pick took (ms) */
+  lastPickMs = 0;
+  /** hover picking on or off */
+  hoverEnabled = true;
+  private hoverWant: { x: number; y: number } | null = null;
+  private hoverFrame = 0;
+
+  private local(e: MouseEvent) {
+    const r = this.cv.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  private spread(): number {
+    const [a, b] = [...this.pointers.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  private stopAnim() {
+    this.anim = null;
+    this.spin = 0;
+  }
+
+  private onDown = (e: PointerEvent) => {
+    this.cv.setPointerCapture(e.pointerId);
+    this.pointers.set(e.pointerId, this.local(e));
+    this.mode = e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+    this.dragging = true;
+    this.moved = false;
+    if (this.pointers.size === 2) this.pinch = this.spread();
+    this.stopAnim();
+    this.framed = false;
+    this.clearHover();
+  };
+
+  private onMove = (e: PointerEvent) => {
+    const p = this.local(e);
+    const prev = this.pointers.get(e.pointerId);
+    if (!prev) {
+      this.hoverMove(p.x, p.y);
+      return;
+    }
+    const dx = p.x - prev.x;
+    const dy = p.y - prev.y;
+    this.pointers.set(e.pointerId, p);
+    if (!this.moved && Math.hypot(dx, dy) < DRAG_PX && this.pointers.size === 1) {
+      // not a drag yet: keep the old position so a slow drag still adds up
+      this.pointers.set(e.pointerId, prev);
+      return;
+    }
+    this.moved = true;
+    if (this.pointers.size >= 2) {
+      // two fingers: pinch zooms, their midpoint's movement pans
+      const s = this.spread();
+      if (this.pinch > 0 && s > 0) this.cam = zoom(this.cam, this.pinch / s);
+      this.pinch = s;
+      this.cam = pan(this.cam, dx / 2, dy / 2, this.w, this.h);
+    } else if (this.mode === 'pan') this.cam = pan(this.cam, dx, dy, this.w, this.h);
+    else this.cam = orbit(this.cam, dx, dy);
+    this.render();
+  };
+
+  private onUp = (e: PointerEvent) => {
+    this.pointers.delete(e.pointerId);
+    if (this.pointers.size === 1) this.pinch = 0;
+    if (!this.pointers.size) this.dragging = false;
+  };
+
+  private onLeave = () => this.clearHover();
+
+  private onDbl = () => this.reset(true);
+
+  private onCtx = (e: Event) => e.preventDefault();
+
+  private onWheel = (e: WheelEvent) => {
+    e.preventDefault();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+    if (Math.abs(dy) < 0.5) return;
+    this.stopAnim();
+    this.framed = false;
+    this.cam = zoom(this.cam, Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
+    this.clearHover();
+    this.render();
+  };
+
+  private clearHover() {
+    this.hoverWant = null;
+    if (this.hoverI >= 0) {
+      this.hoverI = -1;
+      this.opts.onhover?.(-1, null);
+      this.render();
+    }
+  }
+
+  /** Hover is picked at most once per frame, and not while a drag or an animation moves the points. */
+  private hoverMove(x: number, y: number) {
+    if (!this.hoverEnabled) return;
+    this.hoverWant = { x, y };
+    if (this.hoverFrame) return;
+    this.hoverFrame = requestAnimationFrame(() => {
+      this.hoverFrame = 0;
+      const q = this.hoverWant;
+      if (!q || this.dragging || this.anim || this.spin || this.lost || this.dead) return;
+      const t0 = performance.now();
+      const i = this.pick(q.x, q.y);
+      this.lastPickMs = performance.now() - t0;
+      const at = i >= 0 ? this.screenOf(i) : null;
+      const shown = at ? i : -1;
+      if (shown !== this.hoverI) {
+        this.hoverI = shown;
+        this.render();
+        this.opts.onhover?.(shown, at);
+      }
+    });
+  }
+
+  // ---- teardown
+
+  destroy() {
+    this.dead = true;
+    cancelAnimationFrame(this.frame);
+    cancelAnimationFrame(this.hoverFrame);
+    const cv = this.cv;
+    cv.removeEventListener('webglcontextlost', this.onLost);
+    cv.removeEventListener('webglcontextrestored', this.onRestored);
+    cv.removeEventListener('pointerdown', this.onDown);
+    cv.removeEventListener('pointermove', this.onMove);
+    cv.removeEventListener('pointerup', this.onUp);
+    cv.removeEventListener('pointercancel', this.onUp);
+    cv.removeEventListener('pointerleave', this.onLeave);
+    cv.removeEventListener('dblclick', this.onDbl);
+    cv.removeEventListener('contextmenu', this.onCtx);
+    cv.removeEventListener('wheel', this.onWheel);
+    // browsers cap live contexts (~16): give it back now
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+}
+
+/** The orientation gizmo: the three axes as the camera sees them, from (x, y) CSS px, each `len` px at most. Axes
+ *  pointing away are fainter and drawn first. */
+export function drawGizmo(ctx: CanvasRenderingContext2D, cam: CameraState, labels: string[], theme: PlotTheme, x: number, y: number, len: number) {
+  const axes = gizmoAxes(cam)
+    .map((a, i) => ({ ...a, i }))
+    .sort((a, b) => b.depth - a.depth);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.font = `${theme.fsSm}px ${theme.font}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  for (const a of axes) {
+    const ex = x + a.x * len;
+    const ey = y + a.y * len;
+    ctx.globalAlpha = a.depth > 0.2 ? 0.45 : 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(ex, ey);
+    ctx.strokeStyle = theme.halo;
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+    ctx.strokeStyle = AXIS_COLORS[a.i];
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (labels[a.i]) {
+      // the label sits past the tip; an axis pointing at the viewer has no direction, so it goes up-right
+      const m = Math.hypot(a.x, a.y);
+      const ux = m > 0.15 ? a.x / m : 0.7;
+      const uy = m > 0.15 ? a.y / m : -0.7;
+      const tx = ex + ux * 5;
+      const ty = ey + uy * 5;
+      const half = ctx.measureText(labels[a.i]).width / 2;
+      const lx = tx + ux * half;
+      const ly = ty + uy * 6;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = theme.halo;
+      ctx.strokeText(labels[a.i], lx, ly);
+      ctx.fillStyle = theme.muted;
+      ctx.fillText(labels[a.i], lx, ly);
+    }
+  }
+  ctx.restore();
+}
