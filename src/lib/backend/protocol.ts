@@ -601,7 +601,7 @@ export interface MatrixInfo {
 }
 
 export interface DatasetInfo {
-  format: 'h5ad' | '10x-h5' | 'zarr' | 'other';
+  format: 'h5ad' | '10x-h5' | 'zarr' | 'mtx' | 'other';
   /** e.g. "AnnData .h5ad, gzip" */
   format_label: string;
   bytes: number;
@@ -617,6 +617,10 @@ export interface DatasetInfo {
   load_bytes?: number;
   /** zarr: the store has X/csc, so a gene's values read without loading (sclab.io.write_web_zarr) */
   gene_columns?: boolean;
+  /** mtx folder: the file names it still lacks to be read ([] = readable; sclab.io.mtx_missing) */
+  missing?: string[];
+  /** mtx folder: why it can't be read as one dataset (several prefixes) */
+  problem?: string;
 }
 
 export interface Methods {

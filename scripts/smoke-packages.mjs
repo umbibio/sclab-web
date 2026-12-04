@@ -60,8 +60,8 @@ check(Object.keys(manifest.optional).every((k) => feat(l, k)), 'every manifest f
 check(l.features.every((f) => f.packages.length && f.packages.every((p) => p.version)), 'every feature package has a version (from the lock)');
 check(l.features.every((f) => !f.installed), 'nothing installed');
 check(!feat(l, 'scrublet').packages.some((p) => l.core.some((c) => c.name === p.name)), 'feature packages exclude core ones');
-check(feat(l, 'scrublet').used_by[0]?.title === 'Doublet detection', 'scrublet used_by from the fallback, titled by sclab');
-check(feat(l, 'pydeseq2').used_by[0]?.step === 'differential_expression', 'pydeseq2 used_by fallback');
+check(feat(l, 'scrublet').used_by[0]?.title === 'Doublet detection', 'scrublet used_by from Feature.steps, titled by sclab');
+check(feat(l, 'pydeseq2').used_by[0]?.step === 'differential_expression', 'pydeseq2 used_by from Feature.steps');
 
 console.log('\n2. no dataset, openpyxl installed');
 await install('openpyxl');
@@ -87,7 +87,7 @@ l = await call('packages.list');
 console.log('    ' + show(l));
 const doublet = (await call('steps.list')).find((x) => x.name === 'doublet_detection');
 check(doublet && !doublet.available && doublet.install?.feature === 'scrublet', 'steps.list: doublet detection unavailable, offers scrublet (unchanged)');
-check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection' && u.title === 'Doublet detection'), 'scrublet used_by live from sclab needs');
+check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection' && u.title === 'Doublet detection'), 'scrublet used_by with a dataset open');
 check(!feat(l, 'scrublet').installed, 'scrublet not installed');
 
 console.log('\n4. DE method needing pydeseq2, then installed');
@@ -104,7 +104,7 @@ await install('scrublet');
 l = await call('packages.list');
 console.log('    ' + show(l));
 check(feat(l, 'scrublet').installed, 'scrublet installed');
-check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection'), 'scrublet used_by kept (remembered) after the install');
+check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection'), 'scrublet used_by kept after the install');
 const after = (await call('steps.list')).find((x) => x.name === 'doublet_detection');
 check(after.available, 'steps.list: doublet detection available now');
 check(feat(l, 'scrublet').packages.find((p) => p.name === 'scrublet').version === lock.packages.scrublet.version, 'scrublet version equals the bundle');

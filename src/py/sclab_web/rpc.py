@@ -29,8 +29,6 @@ class State:
     # the bundle's always-loaded packages (names) and its lock {name: {"version", "depends"}}, for packages.list
     core: list = []
     lock: dict = {}
-    # feature -> {step name: None} of steps seen needing it while unavailable (kept after the install, see _note_need)
-    needed: dict = {}
     name: str | None = None
     source: str | None = None
     max_barcodes: int | None = None
@@ -116,9 +114,23 @@ def _json_default(x):
 # ---------------------------------------------------------------- env
 
 
+def _single_threaded_mmread() -> None:
+    """SciPy's Matrix Market reader (10x mtx folders, through scanpy's read_10x_mtx) starts threads by default
+    (PARALLELISM 0 = all cores), which this Pyodide can't: wasm aborts ("unreachable", a fatal error that kills
+    Python). One thread reads fine."""
+    try:
+        import scipy.io._fast_matrix_market as fmm
+
+        fmm.PARALLELISM = 1
+    except (ImportError, AttributeError):
+        pass
+
+
 @method("env.info")
 def env_info():
     import sclab
+
+    _single_threaded_mmread()  # the host calls env.info once at boot
 
     try:
         import pyodide  # type: ignore
@@ -232,6 +244,8 @@ def dataset_inspect(path: str):
 
     if _is_zarr(path):
         return _zarr_inspect(path)
+    if os.path.isdir(path):
+        return _mtx_inspect(path)
     size = os.path.getsize(path)
     info = {"format": "other", "format_label": "", "bytes": size, "n_obs": None, "n_vars": None,
             "matrices": [], "obsm": [], "can_cap_barcodes": False}
@@ -267,6 +281,56 @@ def dataset_inspect(path: str):
             info["format_label"] = "AnnData .h5ad" + (f", {comp}" if comp else "")
             return info
     info["format_label"] = "HDF5"
+    return info
+
+
+def _mtx_header(path) -> tuple[int, int, int] | None:
+    """A Matrix Market file's size line (rows, cols, non-zeros), read past its comments; None if unreadable."""
+    import gzip
+
+    try:
+        with (gzip.open if str(path).endswith(".gz") else open)(path, "rt") as f:
+            for line in f:
+                if line.startswith("%") or not line.strip():
+                    continue
+                r, c, n = (int(x) for x in line.split()[:3])
+                return r, c, n
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _mtx_inspect(path: str) -> dict:
+    """A folder for the size check: a 10x mtx folder (matrix, features or genes, barcodes; a common prefix such as
+    GSM123_ allowed, sclab dev38), its shape from the headers, its non-zeros from the matrix's size line, and
+    ``missing``: the file names it still lacks (sclab.io.mtx_missing), or ``problem`` (several datasets in one
+    folder). Not an mtx folder: format "other"."""
+    import os
+    from pathlib import Path
+
+    from sclab._io import peek_shape
+    from sclab.io import mtx_missing
+
+    files = [p for p in Path(path).iterdir() if p.is_file()]
+    info = {"format": "other", "format_label": "Folder", "bytes": int(sum(p.stat().st_size for p in files)),
+            "n_obs": None, "n_vars": None, "matrices": [], "obsm": [], "can_cap_barcodes": False}
+    mtx = [p for p in files if p.name.lower().endswith((".mtx", ".mtx.gz"))]
+    if not mtx:
+        return info
+    info.update(format="mtx", format_label="10x mtx folder")
+    try:
+        info["missing"] = list(mtx_missing(path))
+    except ValueError as e:  # several prefixes: one dataset per folder
+        info["missing"], info["problem"] = [], str(e).split(": ", 1)[-1]
+        return info
+    if info["missing"]:
+        return info
+    shape = peek_shape(path)
+    if shape:
+        info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
+    head = _mtx_header(mtx[0])
+    if head:
+        info["matrices"] = [{"name": "X", "nnz": head[2], "dtype": "float32", "sparse": True}]
     return info
 
 
@@ -588,8 +652,6 @@ def steps_list():
         if st.get("hidden"):
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
-        if st["install"]:
-            _note_need(st["install"]["feature"], st["name"])
         out.append(st)
     if not any("slots" in st for st in out):  # sclab before workflows: category order
         out.sort(key=lambda st: st["order"])
@@ -943,23 +1005,6 @@ def _closure(names) -> list[str]:
     return first + sorted(n for n in seen if n not in first)
 
 
-def _note_need(feature: str, step: str) -> None:
-    """Remember that ``step`` needed ``feature`` while it was unavailable: sclab only says so
-    until the install, and packages.list lists the steps of installed features too."""
-    S.needed.setdefault(feature, {})[step] = None
-
-
-# the steps that need a feature when sclab does not say (Feature has no ``steps`` yet): for what
-# was never seen unavailable (installed before a dataset opened, or no dataset open)
-_FEATURE_STEPS = {
-    "scrublet": ("doublet_detection",),
-    "pydeseq2": ("differential_expression",),
-    "pylimma": ("differential_expression",),
-    "edgepython": ("differential_expression",),
-    "openpyxl": ("attach_metadata",),
-}
-
-
 def _step_titles() -> dict[str, str]:
     """Step name -> the title the app shows: sclab's registered steps (their modules stay
     unimported), then the session's own."""
@@ -976,14 +1021,11 @@ def _step_titles() -> dict[str, str]:
     return out
 
 
-def _used_by(feature: str, titles: dict[str, str], live: dict[str, set]) -> list[dict]:
-    """The steps that need ``feature``: those unavailable now for it (``live``, sclab's ``needs``),
-    those seen so before (S.needed), ``Feature.steps`` if sclab has it, else _FEATURE_STEPS."""
+def _used_by(feature: str, titles: dict[str, str]) -> list[dict]:
+    """The steps that need ``feature``: sclab's ``Feature.steps`` (dev38; kept in sync with its registry by a test)."""
     from sclab._compat import FEATURES
 
-    names = dict.fromkeys(live.get(feature, ()))
-    names.update(S.needed.get(feature, {}))
-    names.update(dict.fromkeys(getattr(FEATURES.get(feature), "steps", None) or _FEATURE_STEPS.get(feature, ())))
+    names = getattr(FEATURES.get(feature), "steps", None) or ()
     return [{"step": n, "title": titles.get(n, n)} for n in names if n in titles]
 
 
@@ -992,19 +1034,7 @@ def packages_list():
     """What the bundle holds, for Settings: sclab, Python and Pyodide versions, the always-loaded
     ``core`` packages, and per on-demand feature its packages (with what they pull in), download
     bytes, whether it is installed and the steps that need it (``used_by``). Works without a
-    dataset: ``used_by`` is then from Feature.steps / _FEATURE_STEPS only."""
-    from sclab._compat import FEATURES
-
-    live: dict[str, set] = {}
-    if S.session is not None:
-        for st in S.session.steps():
-            if st.get("available") or st.get("hidden"):
-                continue
-            for feature in S.installable:
-                f = FEATURES.get(feature)
-                if any(p in (st.get("needs") or ()) for p in (f.pip if f else (feature,))):
-                    live.setdefault(feature, set()).add(st["name"])
-                    _note_need(feature, st["name"])
+    dataset."""
     titles = _step_titles()
     core = _closure(S.core)
     seen = set(core)
@@ -1018,7 +1048,7 @@ def packages_list():
                 "packages": [{"name": n, "version": _version(n)} for n in names],
                 "bytes": int(info.get("bytes", 0)),
                 "installed": _feature_installed(feature),
-                "used_by": _used_by(feature, titles, live),
+                "used_by": _used_by(feature, titles),
             }
         )
     return {
@@ -1072,8 +1102,6 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
-    if state["install"]:
-        _note_need(state["install"]["feature"], step)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
