@@ -64,6 +64,31 @@ export interface EnvInfo {
   pyodide: string | null;
 }
 
+export interface PackageVersion {
+  name: string;
+  /** installed version, else the bundle's; null when unknown */
+  version: string | null;
+}
+
+/** An on-demand feature of the bundle (manifest.json `optional`), see `packages.list`. */
+export interface PackageFeature {
+  /** key for packages.install ("scrublet") */
+  feature: string;
+  /** what it downloads: its packages and what they pull in beyond the core */
+  packages: PackageVersion[];
+  /** extra download */
+  bytes: number;
+  installed: boolean;
+  /** steps that need it (sclab's own word while unavailable, else a fallback); [] when none is known */
+  used_by: { step: string; title: string }[];
+}
+
+export interface PackageList extends EnvInfo {
+  /** the always-loaded packages: the bundle's and what they depend on */
+  core: PackageVersion[];
+  features: PackageFeature[];
+}
+
 /** Step parameter schema, see docs/contracts/step-schema.md. */
 export type SourceRef = { source: string };
 
@@ -651,6 +676,9 @@ export interface Methods {
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
   'packages.install': { params: { feature: string }; result: { feature: string; installed: true } };
+  /** The bundle for Settings: versions, the core packages and every on-demand feature with its install state. Works
+   *  without a dataset (`used_by` is then sclab's per-feature step list or a fallback). */
+  'packages.list': { params: Record<string, never>; result: PackageList };
   /** Results in the open dataset. */
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
   /** One group of a result, searched (gene substring), sorted and paged. */

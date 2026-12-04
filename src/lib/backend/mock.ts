@@ -7,6 +7,8 @@ import {
   type ColumnKind,
   type DatasetSummary,
   type EnvInfo,
+  type PackageList,
+  type PackageVersion,
   type FrameQuery,
   type FrameTable,
   type Method,
@@ -31,6 +33,21 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
 
 const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7' };
+
+/** The bundle's core packages and on-demand features (a real manifest's shape; versions as of dev37). */
+const pv = (name: string, version: string) => ({ name, version });
+const MOCK_CORE: PackageVersion[] = [
+  pv('sclab', '0.5.0.dev37'), pv('h5py', '3.13.0'), pv('zarr', '3.2.1'), pv('scikit-misc', '0.5.3'), pv('anndata', '0.13.4'),
+  pv('numpy', '2.4.6'), pv('pandas', '3.0.2'), pv('scipy', '1.18.0'), pv('scikit-learn', '1.8.0'), pv('matplotlib', '3.10.8'),
+];
+const MOCK_FEATURES: { feature: string; bytes: number; packages: PackageVersion[]; used_by: { step: string; title: string }[] }[] = [
+  { feature: 'scrublet', bytes: 12_637_394, packages: [pv('scikit-image', '0.26.0'), pv('scrublet', '0.2.3'), pv('imageio', '2.37.3'), pv('networkx', '3.6.1')],
+    used_by: [{ step: 'doublet_detection', title: 'Doublet detection' }] },
+  { feature: 'pydeseq2', bytes: 740_819, packages: [pv('pydeseq2', '0.7.0'), pv('formulaic', '1.2.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
+  { feature: 'openpyxl', bytes: 268_969, packages: [pv('openpyxl', '3.1.5'), pv('et-xmlfile', '2.0.0')], used_by: [{ step: 'attach_metadata', title: 'Attach metadata' }] },
+  { feature: 'pylimma', bytes: 8_557_436, packages: [pv('pylimma', '0.3.0'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
+  { feature: 'edgepython', bytes: 8_528_261, packages: [pv('edgepython', '0.5.1'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
+];
 
 /** Cells of the mock dataset as opened (QC and Subsample change them, see `afterQc`). */
 const MOCK_N_OBS = 18518;
@@ -1254,8 +1271,7 @@ export class MockBackend implements Backend {
         result = { name: p.name };
         break;
       case 'packages.install': {
-        const sizes: Record<string, number> = { scrublet: 12_637_394, pydeseq2: 740_819 };
-        const total = sizes[p.feature];
+        const total = MOCK_FEATURES.find((f) => f.feature === p.feature)?.bytes;
         if (!total) throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
         for (let i = 1; i <= 10; i++) {
@@ -1266,6 +1282,13 @@ export class MockBackend implements Backend {
         result = { feature: p.feature, installed: true };
         break;
       }
+      case 'packages.list':
+        result = {
+          ...ENV,
+          core: MOCK_CORE,
+          features: MOCK_FEATURES.map((f) => ({ ...f, installed: this.installed.has(f.feature) })),
+        } satisfies PackageList;
+        break;
       case 'step.panel_state': {
         const step = MOCK_STEPS.find((s) => s.name === p.step);
         if (!step) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
