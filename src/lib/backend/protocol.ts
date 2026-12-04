@@ -709,6 +709,9 @@ export interface Methods {
   };
   /** The fitted curve of the pseudotime in obs[`key`] (Plot fitted curve). LookupError when there is none. */
   'pseudotime.curve': { params: { key: string }; result: PseudotimeCurve };
+  /** PCA's "Plot variance ratio": the explained variance ratio per component and its running total (adata.uns.pca).
+   *  LookupError "Run PCA first" without it. */
+  'pca.variance': { params: Record<string, never>; result: { ratio: number[]; cumulative: number[] } };
   /** Guided Pseudotime's Start plot for the pseudotime in obs[`key`] and the panel's Smoothing (sclab's
    *  estimate_start; nothing changes in the data). null for an open path's pseudotime; LookupError when there is none;
    *  "Load the data into memory first" for a Zarr in view only without total_counts. */

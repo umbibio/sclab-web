@@ -27,7 +27,7 @@ import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
-import { plots } from './plots.svelte';
+import { embeddings, plots } from './plots.svelte';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { sizeCheck } from './sizecheck.svelte';
@@ -775,6 +775,19 @@ class Steps {
     return LAZY_STEPS_RUN ? (this.panels[name]?.needs_load ?? true) : true;
   }
 
+  /** Step actions the app draws itself instead of running sclab's (a notebook figure: plotly isn't bundled). True when
+   *  `action` is one: it ran here. */
+  async viewAction(name: string, action: string): Promise<boolean> {
+    if (action !== 'plot_variance_ratio') return false;
+    try {
+      plots.openVariance(await runtime.backend.call('pca.variance', {}));
+    } catch (e) {
+      const info = toErrorInfo(e);
+      toasts.push('error', `Can't plot variance ratio · ${firstLine(info.message) || info.type}`);
+    }
+    return true;
+  }
+
   /** A step action button shows: not the ones that drop cells while a Zarr is in view only. */
   actionShown(action: string): boolean {
     return !(dataset.lazy && DROPS_CELLS.has(action));
@@ -791,6 +804,7 @@ class Steps {
    * `overrides`: values sent instead of the form's (the size check's "Subsample to 20k").
    */
   async run(name: string, action = '', overrides: Record<string, unknown> = {}) {
+    if (action && this.canAction(name, action) && (await this.viewAction(name, action))) return;
     // a Zarr in view only: running a step asks to load it first (too large: nothing to do)
     if (ui.viewOnly && !action && this.needsLoad(name)) {
       this.askLoad({ run: name });
@@ -842,7 +856,9 @@ class Steps {
         ? await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent })
         : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
       const secs = (Date.now() - started) / 1000;
+      const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
       dataset.summary = res.summary;
+      if (!action) plots.showStepEmbedding(embeddingsBefore, schema?.name ?? name);
       this.durations.set(res.summary.history.length - 1, secs);
       this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
       this.runs[name] = { st: 'ok', time: secs };

@@ -121,6 +121,13 @@ export interface StartTab {
   step: string;
 }
 
+/** PCA's "Plot variance ratio": the explained variance per component (pca.variance). */
+export interface VarianceTab {
+  id: string;
+  kind: 'variance';
+  data: { ratio: number[]; cumulative: number[] };
+}
+
 /** The Gene Expression step's scatter: a gene's values (y) against a numeric obs column (x), colored by the gene. */
 export interface ExprSpec {
   gene: string;
@@ -139,7 +146,7 @@ export interface ExprTab {
   expr: ExprSpec;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab | StartTab;
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab | StartTab | VarianceTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -245,7 +252,7 @@ export function plotTitle(c: PlotControls): string {
   return a.length ? a.join(' × ') : 'Metadata';
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'> | Omit<StartTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -262,6 +269,8 @@ const tabKey = (t: NewTab) =>
     ? `signal|${t.step}`
     : t.kind === 'start'
     ? `start|${t.step}`
+    : t.kind === 'variance'
+    ? 'variance'
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
@@ -329,6 +338,7 @@ class Plots {
     if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
     if (t.kind === 'signal') return 'Pseudotime · signal';
     if (t.kind === 'start') return 'Pseudotime · start';
+    if (t.kind === 'variance') return 'PCA · variance ratio';
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -439,6 +449,13 @@ class Plots {
     this.open({ kind: 'signal', step }, false);
   }
 
+  /** PCA's variance ratio in its own tab, shown (replaces the one open: a PCA run changes it). */
+  openVariance(data: VarianceTab['data']) {
+    const had = this.tabs.find((t) => t.kind === 'variance');
+    if (had) this.close(had.id);
+    this.open({ kind: 'variance', data }, false);
+  }
+
   /** Guided Pseudotime's Start plot of a step item, larger, in its own tab, shown. */
   openStart(step: string) {
     this.open({ kind: 'start', step }, false);
@@ -484,6 +501,26 @@ class Plots {
       this.mainHighlight = [];
     }
     this.main = next;
+  }
+
+  /** After a step wrote an embedding (new, or re-run in place): the main plot shows it, as the notebook dashboard
+   *  does, even if the user had picked other data. `before`: the embedding keys before the run; `step`: the step's
+   *  name (PCA re-run writes X_pca, UMAP X_umap). */
+  showStepEmbedding(before: string[], step: string) {
+    const s = dataset.summary;
+    // embeddings by AnnData's convention (X_pca, X_umap, X_pca_harmony): not a pseudotime's fitted path
+    const now = embeddings(s).map((o) => o.key).filter((k) => k.startsWith('X_'));
+    const added = now.filter((k) => !before.includes(k));
+    const own = now.find((k) => k.toLowerCase() === `x_${step.toLowerCase()}`);
+    const key = added.find((k) => /umap/i.test(k)) ?? added[0] ?? own;
+    if (!key) return;
+    this.focus(MAIN);
+    const cur = this.mainControls;
+    if (cur.data_key === key) return;
+    const axes = defaultAxes(s, key);
+    // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
+    this.followData = key === autoDataKey(s);
+    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], log_axes_1: false, log_axes_2: false };
   }
 
   /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis

@@ -1543,6 +1543,15 @@ export class MockBackend implements Backend {
         await sleep(400);
         result = this.gp.signal((this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs()))), p as ParamsOf<'pseudotime.signal'>);
         break;
+      case 'pca.variance': {
+        await sleep(40);
+        const ratio = Array.from({ length: 50 }, (_, i) => 0.12 * Math.exp(-i / 6) + 0.004);
+        const sum = ratio.reduce((a, b) => a + b, 0);
+        const norm = ratio.map((r) => (r / sum) * 0.82);
+        let run = 0;
+        result = { ratio: norm, cumulative: norm.map((r) => (run += r)) };
+        break;
+      }
       case 'pseudotime.curve':
         await sleep(60);
         result = this.gp.curve(p.key);

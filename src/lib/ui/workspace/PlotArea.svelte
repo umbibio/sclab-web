@@ -13,6 +13,7 @@
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
   import SignalFigure from '../plot/SignalFigure.svelte';
+  import VarianceFigure from '../plot/VarianceFigure.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
@@ -175,6 +176,8 @@
         {:else}
           <p class="gone">Plot signal again to show it</p>
         {/if}
+      {:else if act.kind === 'variance'}
+        <div class="startfig"><VarianceFigure data={act.data} /></div>
       {:else if act.kind === 'start'}
         {#if pseudotime.startPlot[act.step]}
           <div class="startfig"><StartFigure data={pseudotime.startPlot[act.step]} marker={pseudotime.startMarker(act.step)} /></div>

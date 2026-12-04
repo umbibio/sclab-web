@@ -2178,6 +2178,22 @@ def _adapt_panel(step: str, state: dict) -> dict:
     return state
 
 
+# ---------------------------------------------------------------- PCA
+
+
+@method("pca.variance")
+def pca_variance():
+    """PCA's "Plot variance ratio" (a plotly figure in the notebook; plotly isn't bundled): the explained variance
+    ratio per component from ``adata.uns["pca"]``, and its running total, for the app's own figure."""
+    import numpy as np
+
+    pca = _adata().uns.get("pca", {})
+    if "variance_ratio" not in pca:
+        raise LookupError("Run PCA first")
+    ratio = np.asarray(pca["variance_ratio"], dtype=np.float64)
+    return {"ratio": _round(ratio, 6), "cumulative": _round(np.cumsum(ratio), 6)}
+
+
 # ---------------------------------------------------------------- Guided Pseudotime
 # sclab's step runs headless (dev30): its ``guide`` param is the path drawn on the plot. The
 # notebook's buttons around it (Plot signal, the fitted curve, Plot start) are widget callbacks,
