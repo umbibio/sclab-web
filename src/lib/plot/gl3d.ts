@@ -532,7 +532,10 @@ export class Scatter3D {
         ctx.stroke();
       }
     }
-    drawGizmo(ctx, this.cam, st.labels, st.theme, 18, this.h - 18, 30);
+    // the origin leaves room for a label on any side: the axis (30) plus the widest label
+    ctx.font = `${st.theme.fsSm}px ${st.theme.font}`;
+    const room = 30 + 10 + Math.max(0, ...st.labels.map((l) => ctx.measureText(l).width));
+    drawGizmo(ctx, this.cam, st.labels, st.theme, room, this.h - room, 30);
   }
 
   // ---- pointer

@@ -188,6 +188,7 @@
 
 <style>
   .page {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -198,6 +199,7 @@
   }
   .bar {
     display: flex;
+    flex-wrap: wrap; /* the controls wrap, so the page (and the plot) can get narrower than them */
     align-items: center;
     gap: 14px;
     padding: 8px 12px;
