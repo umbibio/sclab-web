@@ -54,10 +54,10 @@ interface Drawing {
   prev: PseudotimeGuide | null;
 }
 
-/** sclab smooths a path of 5+ vertices and projects every cell on 100 points per vertex (time grows with cells x
- *  points: ~0.09 s per vertex at 40k cells, native, sclab dev36): a drawn path keeps at most this many vertices,
- *  chosen where it bends (simplify). */
-const MAX_VERTICES = 40;
+/** sclab resamples a drawn path evenly along its length before smoothing it, and finds each cell's nearest path points
+ *  with a KD-tree (dev37): more vertices cost little (~1 s at 200 vertices and 40k cells, native). A drawn path keeps
+ *  at most this many vertices, chosen where it bends (simplify). */
+const MAX_VERTICES = 150;
 
 const isGuide = (g: unknown): g is PseudotimeGuide =>
   !!g && typeof g === 'object' && typeof (g as PseudotimeGuide).path === 'string' && Array.isArray((g as PseudotimeGuide).dims);
