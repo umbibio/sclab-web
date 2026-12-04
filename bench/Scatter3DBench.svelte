@@ -77,13 +77,14 @@
     return { x, y, z, code, value };
   }
 
-  let genMs = $state(0);
-  const data = $derived.by(() => {
+  // the generation time rides along with the data: state can't be written inside a $derived
+  const gen = $derived.by(() => {
     const t0 = performance.now();
     const d = make(n, outliers, nanPos, seed);
-    genMs = performance.now() - t0;
-    return d;
+    return { d, ms: performance.now() - t0 };
   });
+  const data = $derived(gen.d);
+  const genMs = $derived(gen.ms);
 
   const names = ['ring 1', 'ring 2', 'ring 3', 'ring 4', 'ring 5', 'ring 6', 'blob A', 'blob B', 'blob C'];
 
