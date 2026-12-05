@@ -86,7 +86,12 @@ console.log(`  opened ${s.n_obs} x ${s.n_vars}`);
 l = await call('packages.list');
 console.log('    ' + show(l));
 const doublet = (await call('steps.list')).find((x) => x.name === 'doublet_detection');
-check(doublet && !doublet.available && doublet.install?.feature === 'scrublet', 'steps.list: doublet detection unavailable, offers scrublet (unchanged)');
+check(doublet && doublet.available && !doublet.install, 'steps.list: doublet detection available with nothing installed (sclab dev40 lists every flavor)');
+const ddScrublet = await call('step.panel_state', { step: 'doublet_detection', params: { flavor: 'scrublet' } });
+check(ddScrublet.install?.feature === 'scrublet', 'panel: flavor scrublet offers scrublet');
+check(ddScrublet.params.flavor.options.some((o) => o[0] === 'scrublet · not installed'), 'panel: "scrublet · not installed"');
+const ddKernel = await call('step.panel_state', { step: 'doublet_detection', params: { flavor: 'doubletdetection' } });
+check(!ddKernel.install && ddKernel.reason === 'doubletdetection · needs a Jupyter kernel', 'panel: a flavor the bundle lacks needs a kernel, no offer');
 check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection' && u.title === 'Doublet detection'), 'scrublet used_by with a dataset open');
 check(!feat(l, 'scrublet').installed, 'scrublet not installed');
 
@@ -105,8 +110,8 @@ l = await call('packages.list');
 console.log('    ' + show(l));
 check(feat(l, 'scrublet').installed, 'scrublet installed');
 check(feat(l, 'scrublet').used_by.some((u) => u.step === 'doublet_detection'), 'scrublet used_by kept after the install');
-const after = (await call('steps.list')).find((x) => x.name === 'doublet_detection');
-check(after.available, 'steps.list: doublet detection available now');
+const after = await call('step.panel_state', { step: 'doublet_detection', params: { flavor: 'scrublet' } });
+check(!after.install && !after.reason && after.params.flavor.options.some((o) => o[0] === 'scrublet'), 'panel: scrublet installed, plain label, no offer');
 check(feat(l, 'scrublet').packages.find((p) => p.name === 'scrublet').version === lock.packages.scrublet.version, 'scrublet version equals the bundle');
 
 console.log('\n6. an unknown feature fails cleanly');

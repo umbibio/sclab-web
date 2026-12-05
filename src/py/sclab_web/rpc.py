@@ -632,6 +632,52 @@ def _install_for(reason: str | None, needs: list | None = None) -> dict | None:
     return None
 
 
+def _bundled_feature(needs: list) -> str | None:
+    """The bundled on-demand feature that provides ``needs`` (pip names), installed or not; None if this build
+    can't install them (R, packages not built for Pyodide)."""
+    from sclab._compat import FEATURES
+
+    for feature in S.installable:
+        f = FEATURES.get(feature)
+        if any(p in needs for p in (f.pip if f else (feature,))):
+            return feature
+    return None
+
+
+_NOT_INSTALLED = "not installed"
+_KERNEL = "needs a Jupyter kernel"
+
+
+def _label_options(state: dict) -> None:
+    """Choices whose options need packages (sclab's ``option_needs``, dev40: every option listed, [] = nothing to
+    install): "scrublet · not installed" when the bundle can install it, "doubletdetection · needs a Jupyter kernel"
+    when it can't. A selected kernel-only option is why Run is disabled ("<option> · needs a Jupyter kernel");
+    a selected installable one is Install and run (``install``)."""
+    kernel_only = False
+    for p in (state.get("params") or {}).values():
+        needs_by = p.get("option_needs")
+        if not isinstance(needs_by, dict) or not p.get("options"):
+            continue
+        labels = {}
+        opts = []
+        for o in p["options"]:
+            label, value = (o[0], o[1]) if isinstance(o, (list, tuple)) else (str(o), o)
+            needs = needs_by.get(value) if isinstance(value, str) else None
+            if needs:
+                label = f"{label} · {_NOT_INSTALLED if _bundled_feature(needs) else _KERNEL}"
+            labels[value if isinstance(value, str) else None] = label
+            opts.append([label, value])
+        p["options"] = opts
+        value = p.get("value")
+        shown = p.get("visible", True) is not False  # a hidden param (scDblFinder's backend) blocks nothing
+        # the first such param says why (the flavor, not scDblFinder's backend after it)
+        if not kernel_only and shown and isinstance(value, str) and needs_by.get(value) and not _bundled_feature(needs_by[value]):
+            kernel_only = True
+            state["install"] = None
+            state["unavailable"] = labels.get(value, f"{value} · {_KERNEL}")
+            state["reason"] = state["unavailable"]
+
+
 def _feature_installed(feature: str) -> bool:
     import importlib.util
 
@@ -1102,6 +1148,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
     state["install"] = _install_for(None, needs) if needs else None
+    _label_options(state)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into

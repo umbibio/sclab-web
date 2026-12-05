@@ -9,6 +9,7 @@
   import { clock } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { hasHvgMethod, mb, steps } from '../../state/steps.svelte';
+  import { packages } from '../../state/packages.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -116,6 +117,12 @@
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(offer ? 'Install and run' : schema?.run_label || 'Run');
+  /** "Needs scrublet + 7 deps · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
+  const offerLine = $derived.by(() => {
+    if (!offer) return '';
+    const n = (packages.feature(offer.feature)?.packages.length ?? 1) - 1;
+    return `Needs ${offer.label}${n > 0 ? ` + ${n} dep${n === 1 ? '' : 's'}` : ''} · ${mb(offer.bytes)}`;
+  });
 </script>
 
 {#if !schema}
@@ -128,7 +135,7 @@
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if offer}
-          <p class="cap">Needs {offer.label} · {mb(offer.bytes)}</p>
+          <p class="cap">{offerLine}</p>
         {/if}
       </div>
 
