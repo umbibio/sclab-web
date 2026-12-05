@@ -1427,6 +1427,12 @@ export class MockBackend implements Backend {
           if (!m) throw new BackendError({ type: 'LookupError', message: `data '${p.data_key}' missing` });
           x = m[p.x].slice();
           y = m[p.y].slice();
+          if (p.z != null) {
+            if (!m[p.z]) throw new BackendError({ type: 'ValueError', message: `data '${p.data_key}' has ${m.length} components` });
+            const z = m[p.z].slice();
+            result = { n: pl.n, x, y, x_range: finiteRange(x), y_range: finiteRange(y), z, z_range: finiteRange(z) };
+            break;
+          }
         }
         result = { n: pl.n, x, y, x_range: finiteRange(x), y_range: finiteRange(y) };
         break;

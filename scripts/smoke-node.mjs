@@ -81,8 +81,7 @@ if (data) {
     const nb = await call('step.panel_state', { step: 'neighbors' });
     console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
     // the worker's buffer path (worker.ts withBuffers): call take_buffers through the module, destroy after
-    await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1 });
-    {
+    const takeBuffers = () => {
       const mod = py.pyimport('sclab_web.rpc');
       let list;
       try {
@@ -90,19 +89,38 @@ if (data) {
       } finally {
         mod.destroy();
       }
-      const got = [];
+      const got = {};
       for (const pair of list) {
         const name = pair.get(0);
         const arr = pair.get(1);
         const buf = arr.getBuffer();
-        got.push(`${name}:${buf.data.slice().length}`);
+        got[name] = buf.data.slice();
         buf.release();
         arr.destroy();
         pair.destroy();
       }
       list.destroy();
-      console.log('plot.coords buffers', got.join(' '));
+      return got;
+    };
+    const sizes = (b) => Object.entries(b).map(([k, v]) => `${k}:${v.length}`).join(' ');
+    await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1 });
+    console.log('plot.coords buffers', sizes(takeBuffers()));
+    // 3D: a third component (the 3D plot); 1D: one component on both axes (the 1D plot's variable)
+    const c3 = await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1, z: 2 });
+    const b3 = takeBuffers();
+    if (!b3.z || b3.z.length !== c3.n || !c3.z_range) throw new Error(`plot.coords z: ${sizes(b3)} ${JSON.stringify(c3)}`);
+    console.log('plot.coords 3D buffers', sizes(b3), 'z_range', JSON.stringify(c3.z_range));
+    await call('plot.coords', { data_key: 'X_pca', x: 3, y: 3 });
+    const b1 = takeBuffers();
+    if (b1.x.length !== c3.n || b1.x.some((v, i) => v !== b1.y[i])) throw new Error('plot.coords 1D: x and y differ');
+    console.log('plot.coords 1D buffers', sizes(b1));
+    try {
+      await call('plot.coords', { data_key: 'metadata', x: 'total_counts', y: 'n_genes_by_counts', z: 0 });
+      throw new Error('plot.coords: z on metadata should fail');
+    } catch (e) {
+      if (!/A third axis needs an embedding/.test(String(e))) throw e;
     }
+    takeBuffers();
     const pe = await call('estimate.pipeline', { after: 'qc' });
     console.log('pipeline after qc: peak', pe.peak_bytes, 'at', pe.peak_step, '| heap', pe.heap_bytes, '|', pe.steps.map((x) => `${x.step}:${x.memory_bytes}`).join(' '));
     py.FS.mkdirTree('/snap');

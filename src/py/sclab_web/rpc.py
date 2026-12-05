@@ -2063,12 +2063,13 @@ def _obs_numbers(adata, column: str):
 
 
 @method("plot.coords")
-def plot_coords(data_key: str, x, y, gene_y: bool = False, layer: str | None = None):
+def plot_coords(data_key: str, x, y, gene_y: bool = False, layer: str | None = None, z=None):
     """Point positions: two components of ``adata.obsm[data_key]`` (``x``, ``y``: 0-based column
     positions), or two numeric obs columns (``data_key`` "metadata", ``x``/``y`` column names).
     ``gene_y`` (metadata only): ``y`` is a gene, its values in ``layer`` (None: the default, as
-    plot.color), for the Gene Expression step's "<gene> vs <column>" plot.
-    Buffers ``x`` and ``y`` (float32, NaN for missing)."""
+    plot.color), for the Gene Expression step's "<gene> vs <column>" plot. ``z`` (embeddings only):
+    a third component, for the 3D plot.
+    Buffers ``x`` and ``y`` (and ``z``; float32, NaN for missing)."""
     import numpy as np
 
     _BUFFERS.clear()  # nothing left over from a call that failed
@@ -2089,11 +2090,18 @@ def plot_coords(data_key: str, x, y, gene_y: bool = False, layer: str | None = N
         m = m.to_numpy() if hasattr(m, "to_numpy") else np.asarray(m)
         if m.ndim != 2:
             raise ValueError(f"data '{data_key}' is not a matrix")
-        i, j = int(x), int(y)
-        if not (0 <= i < m.shape[1] and 0 <= j < m.shape[1]):
+        cols = [int(x), int(y)] + ([] if z is None else [int(z)])
+        if not all(0 <= c < m.shape[1] for c in cols):
             raise ValueError(f"data '{data_key}' has {m.shape[1]} components")
-        xs = np.ascontiguousarray(m[:, i], dtype=np.float32)
-        ys = np.ascontiguousarray(m[:, j], dtype=np.float32)
+        xs = np.ascontiguousarray(m[:, cols[0]], dtype=np.float32)
+        ys = np.ascontiguousarray(m[:, cols[1]], dtype=np.float32)
+        if z is not None:
+            zs = np.ascontiguousarray(m[:, cols[2]], dtype=np.float32)
+            _BUFFERS.update(x=xs, y=ys, z=zs)
+            return {"n": int(adata.n_obs), "x_range": _finite_range(xs), "y_range": _finite_range(ys),
+                    "z_range": _finite_range(zs), "seconds": round(time.perf_counter() - t0, 3)}
+    if z is not None:
+        raise ValueError("A third axis needs an embedding")
     _BUFFERS.update(x=xs, y=ys)
     return {"n": int(adata.n_obs), "x_range": _finite_range(xs), "y_range": _finite_range(ys),
             "seconds": round(time.perf_counter() - t0, 3)}

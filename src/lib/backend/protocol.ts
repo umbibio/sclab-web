@@ -435,6 +435,9 @@ export interface PlotCoords {
   /** finite min and max; null when every value is missing */
   x_range: [number, number] | null;
   y_range: [number, number] | null;
+  /** the third axis (3D, when `z` was asked for) */
+  z?: Float32Array;
+  z_range?: [number, number] | null;
 }
 
 /** Per-cell colors (`plot.color`): numbers (an obs column, or a gene in a layer) or category codes. */
@@ -735,8 +738,9 @@ export interface Methods {
    *  without and with "Keep only HVGs". sclab's own estimate on a shape-only AnnData. */
   'estimate.shape': { params: { n_obs: number; n_vars: number; nnz: number }; result: ShapeEstimate };
   /** Point positions: two columns of obsm[data_key] (x, y: 0-based positions), or two numeric obs columns (data_key
-   *  "metadata", x, y: names). Typed arrays, transferred. LookupError "data 'X_umap' missing". */
-  'plot.coords': { params: { data_key: string; x: number | string; y: number | string; gene_y?: boolean; layer?: string | null }; result: PlotCoords };
+   *  "metadata", x, y: names); `z`: a third column of obsm[data_key] (3D). Typed arrays, transferred. LookupError
+   *  "data 'X_umap' missing". */
+  'plot.coords': { params: { data_key: string; x: number | string; y: number | string; z?: number | null; gene_y?: boolean; layer?: string | null }; result: PlotCoords };
   /** Colors: an obs column, or a gene in a layer (null: the log-normalized unscaled data, else X). LookupError
    *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing"; in view only, a layer without a gene-major copy
    *  in the store: "Load the data into memory first · ...". */
