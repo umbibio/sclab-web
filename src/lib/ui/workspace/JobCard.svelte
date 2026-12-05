@@ -9,7 +9,7 @@
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { EXPORT_LABEL, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
+  import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
 
@@ -18,7 +18,7 @@
   const load = $derived(job.load);
   const label = $derived(
     exp
-      ? EXPORT_LABEL
+      ? exportLabel(exp)
       : load
         ? LOAD_LABEL
         : job.action
@@ -37,7 +37,8 @@
         return label;
       case 'running':
         if (load) return LOAD_TITLE;
-        return exp ? `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}` : `${label} running`;
+        if (!exp) return `${label} running`;
+        return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
       case 'cancelling':
         return `Cancelling ${label}`;
       case 'native':

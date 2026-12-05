@@ -9,7 +9,7 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { kindOf } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
-  import { steps } from '../../state/steps.svelte';
+  import { exportWhat, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
@@ -20,7 +20,7 @@
   const created = $derived(results.created(info));
   const exporting = $derived(results.exporting === info.key || steps.job.export?.key === info.key);
   const busy = $derived(steps.busy);
-  const busyWhy = $derived(steps.job.export ? 'Exporting Excel' : 'Step running');
+  const busyWhy = $derived(steps.job.export ? `Exporting ${exportWhat(steps.job.export)}` : 'Step running');
   const noDelete = $derived(ui.viewOnly ? 'View only' : busy ? busyWhy : '');
   const xlsxLabel = $derived(['All contrasts', 'Excel', xlsxSizeText(info.n_rows)].filter(Boolean).join(' · '));
 

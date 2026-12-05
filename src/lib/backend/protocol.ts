@@ -712,6 +712,8 @@ export interface Methods {
   'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
+  /** The open dataset with every result as .h5ad bytes (anndata write_h5ad, uncompressed); not for a Zarr in view only. */
+  'dataset.export_h5ad': { params: Record<string, never>; result: { bytes: Uint8Array } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
   /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running

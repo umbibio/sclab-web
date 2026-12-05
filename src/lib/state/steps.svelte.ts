@@ -1,6 +1,6 @@
 // Steps: the list from `steps.list`, each step's panel state (`step.panel_state`) and form values, run status,
 // the running job (install, restore point, run, Cancel, then Stop) and restore after Stop, Cancel or failure.
-// The Excel export of a result runs as a job too (Cancel, Stop, Run blocked), but adds nothing to History.
+// The Excel export of a result and the .h5ad export of the dataset run as jobs too (Cancel, Stop, Run blocked), but add nothing to History.
 // The form renders from panel_state (docs/contracts/step-schema.md); values re-fetch it on change. Steps that
 // can't run here (`available: false`) or need an install first get a panel built from the schema defaults.
 //
@@ -21,7 +21,7 @@ import {
   type StepSchema,
   type WorkflowInfo,
 } from '../backend';
-import { baseName, saveBytes, XLSX_MIME } from '../download';
+import { baseName, saveBlob, saveBytes, XLSX_MIME } from '../download';
 import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
@@ -146,7 +146,7 @@ export interface Job {
   /** installing: what ("scrublet") */
   install: string;
   restore: Restore | null;
-  /** an Excel export of a result (result.xlsx), not a step: `step` is '' */
+  /** an Excel export of a result (result.xlsx) or the dataset as .h5ad (dataset.export_h5ad), not a step: `step` is '' */
   export: ExportJob | null;
   /** loading a Zarr opened in view only (dataset.load), not a step: `step` is ''; `total`: bytes to read */
   load: { total: number } | null;
@@ -160,16 +160,21 @@ export interface AfterLoad {
 
 export interface ExportJob {
   id: number;
-  /** uns key */
+  kind: 'excel' | 'h5ad';
+  /** uns key ('' for .h5ad) */
   key: string;
-  /** "DE · leiden · wilcoxon" */
+  /** "DE · leiden · wilcoxon"; the file name for .h5ad */
   name: string;
-  /** contrasts tested (sheets) */
+  /** contrasts tested (sheets); 0 for .h5ad */
   contrasts: number;
 }
 
-/** Label of the export job in logs, the job card and Stop ("Excel export"). */
-export const EXPORT_LABEL = 'Excel export';
+/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad"). */
+export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : 'Excel');
+/** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export"). */
+export const exportLabel = (e: Pick<ExportJob, 'kind'>) => `${exportWhat(e)} export`;
+const EXCEL_LABEL = exportLabel({ kind: 'excel' });
+const H5AD_LABEL = exportLabel({ kind: 'h5ad' });
 /** Label of the load job (LayoutB: "Cancelling Loading", "Loading cannot be interrupted"); its card title "Loading dataset". */
 export const LOAD_LABEL = 'Loading';
 export const LOAD_TITLE = 'Loading dataset';
@@ -239,7 +244,7 @@ interface RunCtx {
   snapId: string | null;
   /** step.run was called (before that the data is untouched) */
   started: boolean;
-  /** an Excel export, not a step: Stop restores the data as it is, nothing goes to History */
+  /** an export, not a step: Stop restores the data as it is, nothing goes to History */
   export?: boolean;
   /** loading a Zarr opened in view only: Stop reopens it in view only */
   load?: boolean;
@@ -267,6 +272,8 @@ class Steps {
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
   private cancelTimer: ReturnType<typeof setTimeout> | null = null;
   private exportSeq = 0;
+  /** The latest .h5ad export, for the toast's Download (one at a time: it can be large). */
+  private exportBlob: { id: number; blob: Blob } | null = null;
   private ctx: RunCtx | null = null;
   /** The latest restore point (the backend keeps only that one). */
   private snapId: string | null = null;
@@ -928,11 +935,11 @@ class Steps {
     const what = `${n} ${n === 1 ? 'contrast' : 'contrasts'}`;
     const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
     // Stop restarts Python: the restore brings the data back as it is now
-    const ctx: RunCtx = { name: '', label: EXPORT_LABEL, before, snapId: this.snapId, started: true, export: true };
+    const ctx: RunCtx = { name: '', label: EXCEL_LABEL, before, snapId: this.snapId, started: true, export: true };
     this.ctx = ctx;
     const started = Date.now();
-    this.job = { ...idleJob(), phase: 'running', startedAt: started, export: { id, key: info.key, name: info.name, contrasts: n } };
-    log.event(`${EXPORT_LABEL} · ${info.name} · started · ${what}`);
+    this.job = { ...idleJob(), phase: 'running', startedAt: started, export: { id, kind: 'excel', key: info.key, name: info.name, contrasts: n } };
+    log.event(`${EXCEL_LABEL} · ${info.name} · started · ${what}`);
     const mine = () => this.ctx === ctx && this.job.export?.id === id && this.job.phase !== 'restoring';
     const onEvent = (e: BackendEvent) => {
       if (mine() && e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
@@ -943,19 +950,78 @@ class Steps {
       this.endJob();
       const secs = (Date.now() - started) / 1000;
       saveBytes(`${baseName(dataset.summary?.name)}.${res.filename || `${info.key}.xlsx`}`, res.bytes, XLSX_MIME);
-      log.event(`${EXPORT_LABEL} · ${info.name} · done · ${fmtSec(secs)} · ${fmtSize(res.bytes.byteLength)}`);
+      log.event(`${EXCEL_LABEL} · ${info.name} · done · ${fmtSec(secs)} · ${fmtSize(res.bytes.byteLength)}`);
       toasts.push('success', `${info.name} saved as Excel`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !mine()) return; // stop() takes over
       this.endJob();
       if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
-        log.event(`${EXPORT_LABEL} · cancelled`);
+        log.event(`${EXCEL_LABEL} · cancelled`);
         toasts.push('info', 'Excel export cancelled · nothing saved');
       } else {
         const why = firstLine(err.message) || err.type;
-        log.event(`${EXPORT_LABEL} · failed · ${err.type}: ${why}`);
+        log.event(`${EXCEL_LABEL} · failed · ${err.type}: ${why}`);
         toasts.push('error', `Can't export Excel · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      }
+    }
+  }
+
+  /** Why the dataset can't be exported as .h5ad now ('' = it can): a Zarr in view only has to be loaded first. */
+  get exportH5adBlock(): string {
+    if (this.job.export) return `Exporting ${exportWhat(this.job.export)}`;
+    if (this.busy) return 'Step running';
+    if (this.stale || runtime.status !== 'ready') return 'Python not ready';
+    if (dataset.lazy) return LOAD_FIRST;
+    return '';
+  }
+
+  /**
+   * The dataset with every result as `<name>.h5ad` (`dataset.export_h5ad`), run as a job like the Excel export: job card
+   * with elapsed time and Cancel, Run blocked meanwhile, nothing in History, logged under Events. The file is saved when
+   * done; the toast "Export ready: <file>" keeps it for another Download until the next export.
+   */
+  async exportH5ad() {
+    if (this.exportH5adBlock) return;
+    const id = ++this.exportSeq;
+    const file = `${baseName(dataset.summary?.name)}.h5ad`;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    const ctx: RunCtx = { name: '', label: H5AD_LABEL, before, snapId: this.snapId, started: true, export: true };
+    this.ctx = ctx;
+    const started = Date.now();
+    this.job = { ...idleJob(), phase: 'running', startedAt: started, export: { id, kind: 'h5ad', key: '', name: file, contrasts: 0 } };
+    log.event(`${H5AD_LABEL} · ${file} · started`);
+    const mine = () => this.ctx === ctx && this.job.export?.id === id && this.job.phase !== 'restoring';
+    const onEvent = (e: BackendEvent) => {
+      if (mine() && e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
+    };
+    try {
+      const res = await runtime.backend.call('dataset.export_h5ad', {}, { onEvent });
+      if (!mine()) return; // stopped, or the dataset was closed
+      this.endJob();
+      const secs = (Date.now() - started) / 1000;
+      const blob = new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' });
+      this.exportBlob = { id, blob };
+      saveBlob(file, blob);
+      log.event(`${H5AD_LABEL} · ${file} · done · ${fmtSec(secs)} · ${fmtSize(blob.size)}`);
+      toasts.push('success', `Export ready: ${file}`, {
+        label: 'Download',
+        run: () => {
+          if (this.exportBlob?.id === id) saveBlob(file, this.exportBlob.blob);
+          else toasts.push('info', 'Newer export made · export again');
+        },
+      });
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type === 'Stopped' || !mine()) return; // stop() takes over
+      this.endJob();
+      if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
+        log.event(`${H5AD_LABEL} · cancelled`);
+        toasts.push('info', '.h5ad export cancelled · nothing saved');
+      } else {
+        const why = firstLine(err.message) || err.type;
+        log.event(`${H5AD_LABEL} · failed · ${err.type}: ${why}`);
+        toasts.push('error', `Can't export .h5ad · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
       }
     }
   }
@@ -968,7 +1034,7 @@ class Steps {
     if (!lz) return 'Loaded';
     if (lz.tooLarge) return 'Too large to load · view only';
     if (this.job.phase === 'restoring') return 'Restoring';
-    if (this.busy) return this.job.export ? 'Exporting Excel' : this.job.load ? LOAD_TITLE : 'Step running';
+    if (this.busy) return this.job.export ? `Exporting ${exportWhat(this.job.export)}` : this.job.load ? LOAD_TITLE : 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     return '';
   }
@@ -1218,7 +1284,7 @@ class Steps {
       const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
       if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`);
-      else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${EXPORT_LABEL} stopped · nothing saved${tail}`);
+      else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
     } catch (e) {
       const info = toErrorInfo(e);

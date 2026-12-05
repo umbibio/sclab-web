@@ -417,6 +417,23 @@ async function resultXlsx(key: string): Promise<{ result: { filename: string; by
   }
 }
 
+/** dataset.export_h5ad: anndata writes the file to MEMFS; the bytes go to the page as a transfer, then the file is freed. */
+async function datasetExportH5ad(): Promise<{ result: { bytes: Uint8Array } } | string> {
+  const path = '/export/dataset.h5ad';
+  py.FS.mkdirTree('/export');
+  try {
+    const out = await call('dataset.export_h5ad', { path });
+    if (!JSON.parse(out).ok) return out;
+    return { result: { bytes: py.FS.readFile(path) } };
+  } finally {
+    try {
+      py.FS.unlink(path);
+    } catch {
+      /* never written */
+    }
+  }
+}
+
 /** plot.*, result.dotplot: the handler leaves numpy arrays in sclab_web.rpc's buffers and returns their metadata; the arrays go to the
  *  page as typed arrays (copied out of the wasm heap once, then transferred), not as JSON lists. */
 async function withBuffers(method: string, params: unknown): Promise<{ result: unknown; transfer: Transferable[] } | string> {
@@ -454,6 +471,7 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
 
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'result.xlsx') return resultXlsx(params.key);
+  if (method === 'dataset.export_h5ad') return datasetExportH5ad();
   if (method === 'plot.coords' || method === 'plot.color' || method === 'result.dotplot') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
