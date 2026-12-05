@@ -295,6 +295,8 @@ class Steps {
   /** Values set since the item's panel was last requested: the edit in progress, whose sclab reason ("Gene 'XYZ' not
    *  found") shows; a value set before that is no longer offered is dropped instead (see refreshPanel). */
   private fresh = new Map<string, Set<string>>();
+  /** Values the user dropped (unsetValue), sent as `unset` with the next panel_state. */
+  private unsets = new Map<string, Set<string>>();
 
   /** The active workflow's slots in its order (inactive ones included); [] without a workflow. */
   get slotted(): StepItem[] {
@@ -646,6 +648,11 @@ class Steps {
     const n = (this.seq[name] = (this.seq[name] ?? 0) + 1);
     const fresh = this.fresh.get(name);
     this.fresh.delete(name);
+    const dropped = this.unsets.get(name);
+    if (dropped) {
+      unset = [...new Set([...unset, ...dropped])];
+      this.unsets.delete(name);
+    }
     const schema = this.schema(name);
     // unavailable or not installed yet: panel_state would raise, build the form from the schema
     if (schema && !schema.available) {
@@ -698,7 +705,20 @@ class Steps {
     this.fresh.get(name)!.add(key);
   }
 
+  /** Forget a value the user set: it follows sclab's default again (Guided Pseudotime's Categories "All" follow the
+   *  column's categories). Sent as `unset` with the next panel_state. */
+  unsetValue(name: string, key: string) {
+    this.touched.get(name)?.delete(key);
+    this.fresh.get(name)?.delete(key);
+    if (!this.unsets.has(name)) this.unsets.set(name, new Set());
+    this.unsets.get(name)!.add(key);
+    if (this.runs[name]?.st === 'failed') delete this.runs[name];
+    clearTimeout(this.timers[name]);
+    this.timers[name] = setTimeout(() => this.refreshPanel(name), PANEL_DEBOUNCE_MS);
+  }
+
   setValue(name: string, key: string, value: unknown) {
+    this.unsets.get(name)?.delete(key);
     (this.values[name] ??= {})[key] = value;
     if (!this.touched.has(name)) this.touched.set(name, new Set());
     this.touched.get(name)!.add(key);

@@ -1169,7 +1169,11 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
 
 
 # sclab's reasons that name the notebook's buttons, in the app's words
-_REASONS = {"Draw a path first (Start drawing or Automatic drawing)": "Draw a path first"}
+_REASONS = {
+    "Draw a path first (Start drawing or Automatic drawing)": "Draw a path first",
+    # Order's Draw (sclab dev42), in the panel's words (StepPanel.dc.html pseudotime)
+    "Draw needs exactly 2 components": "Draw uses 2 components",
+}
 
 
 @method("step.run")
@@ -2003,6 +2007,18 @@ def obs_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: 
     return _frame_table("obs", _adata().obs, "cell", "text", offset, limit, sort, desc, query, columns)
 
 
+@method("obs.value_counts")
+def obs_value_counts(column: str):
+    """Cells per value of an obs column (Guided Pseudotime's Cells: "<category> · <count>"): each value as text
+    (as sclab's option labels show it) with its count; missing values left out."""
+    obs = _adata().obs
+    if column not in obs.columns:
+        raise LookupError(f"column '{column}' missing")
+    counts = obs[column].value_counts(dropna=True, sort=False)
+    counts = counts[counts > 0]
+    return {"values": [str(v) for v in counts.index], "counts": [int(n) for n in counts.to_numpy()]}
+
+
 @method("var.table")
 def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
               query: str | None = None, columns: list | None = None):
@@ -2447,8 +2463,9 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
     """Each component of ``use_rep`` along the drawn path and the fitted curve, with its SNR: the
     notebook's "Plot signal" for these values (sclab.tools.cellflow.drawn_path, then path_signal), on a
     scratch AnnData of the plotted coordinates and ``use_rep``, so ``obs["drawn_path"]`` of the data is
-    not written. Only the cells of the step's Cells stage (``cells_key`` one of ``cells_values``; all categories when
-    empty, sclab dev36). The first 16 components; at most 4000 cells (a sample)."""
+    not written. Only the cells of the step's Cells stage (``cells_key`` one of ``cells_values``;
+    None: all categories; an empty list: none, "No cells selected", as sclab dev42's step). The first 16 components;
+    at most 4000 cells (a sample)."""
     import anndata as ad
     import numpy as np
     import pandas as pd
@@ -2466,7 +2483,7 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
         if cells_key not in adata.obs:
             raise LookupError(f"Subset by '{cells_key}' not found")
         column = adata.obs[cells_key]
-        cells = (column.isin(cells_values) if cells_values else column.notna()).to_numpy()
+        cells = (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
         if not cells.any():
             raise ValueError("No cells selected")
     near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold, cells=cells)

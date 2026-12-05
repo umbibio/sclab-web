@@ -723,6 +723,9 @@ export interface Methods {
   'result.delete': { params: { key: string }; result: { deleted: string } };
   /** A page of adata.obs: the cell barcode ("cell"), then the columns. */
   'obs.table': { params: FrameQuery; result: FrameTable };
+  /** Cells per value of an obs column, values as text (missing left out); Guided Pseudotime's Cells. LookupError
+   *  "column 'x' missing". */
+  'obs.value_counts': { params: { column: string }; result: { values: string[]; counts: number[] } };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
   /** Every row of the Observations table as CSV text (searched, sorted, `columns` shown; the index first). */

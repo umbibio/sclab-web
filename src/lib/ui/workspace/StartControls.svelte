@@ -1,14 +1,16 @@
-<!-- Guided Pseudotime's Start (sclab dev33; approved design), under its Path: where a closed path's pseudotime starts.
-     "Start: As drawn | Total counts drop | Manual" sets the step's `start` param. Total counts drop: Smoothing (a log
-     slider), the inline Start plot (cells, the smoothed curve, a marker at the drop; Expand opens it in a plot tab), the
-     drop found and, when sclab is unsure of it, an amber line (Run stays enabled). Manual: Offset and Flip (sclab's
-     start_offset and flip), and the plot when there is one, its marker following Offset. The plot needs a pseudotime
-     in the data (a run); a reason why it can't show (e.g. a Zarr in view only without total counts) shows instead.
-     Visibility of the params follows sclab's panel_state; locked while a step runs and in view only. -->
+<!-- Guided Pseudotime's Start (sclab dev33; approved design), at the end of its Fit section: where a closed path's
+     pseudotime starts. "Start: As drawn | Total counts drop | Manual" sets the step's `start` param. Total counts drop:
+     Smoothing (a log slider), the inline Start plot (cells, the smoothed curve, a marker at the drop; Expand opens it in
+     a plot tab), the drop found and, when sclab is unsure of it, an amber line (Run stays enabled). Manual: the plot when
+     there is one, its marker following Offset, then Offset and Reverse direction (sclab's start_offset and flip). The
+     plot needs a pseudotime in the data (a run); a reason why it can't show (e.g. a Zarr in view only without total
+     counts) shows instead. An open path: the modes other than As drawn are off; one chosen before keeps, with the amber
+     "Needs a closed path · …" under Start. Visibility of the params follows sclab's panel_state; locked while a step
+     runs and in view only. -->
 <script lang="ts">
   import type { ParamSchema } from '../../backend';
   import { plots } from '../../state/plots.svelte';
-  import { AS_DRAWN, COUNTS_DROP, MANUAL, pseudotime, START_MODES } from '../../state/pseudotime.svelte';
+  import { AS_DRAWN, COUNTS_DROP, MANUAL, NEEDS_CLOSED, pseudotime, START_MODES } from '../../state/pseudotime.svelte';
   import { isLoadFirst, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -33,7 +35,6 @@
   /** an open path: Total counts drop and Manual can't be chosen; one chosen before keeps, with sclab's reason here */
   const open = $derived(pseudotime.isClosed(key) === false);
   const openWhy = $derived(pseudotime.startOpenWhy(key));
-  const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
   const segWhy = (m: string) => lockWhy || (m !== AS_DRAWN && open ? NEEDS_CLOSED : '');
 
   // Smoothing: a slider over log10 of sclab's range, in its steps (0.25: four per decade); set on release
@@ -53,12 +54,12 @@
     steps.setValue(key, 'smoothing', Number((10 ** e).toPrecision(3)));
   }
 
-  /** Offset and Flip: sclab's start_offset and flip, under the design's names */
+  /** Offset and Reverse direction: sclab's start_offset and flip, under the design's names */
   const manual = $derived(
     (
       [
         ['start_offset', 'Offset'],
-        ['flip', 'Flip'],
+        ['flip', 'Reverse direction'],
       ] as const
     )
       .map(([name, label]) => ({ name, p: param(name), ps: panel?.params[name] ? { ...panel.params[name], label } : undefined }))
@@ -85,55 +86,59 @@
     </div>
   </div>
   {#if openWhy}
-    <p class="cap">{openWhy}</p>
-  {/if}
-
-  {#if openWhy}
+    <p class="low" role="status">
+      <Icon name="triangle-alert" size={14} />
+      <span>{openWhy}</span>
+    </p>
     <!-- an open path: the chosen mode's controls do nothing until As drawn or a closed path -->
-  {:else if mode === COUNTS_DROP && sm?.visible}
-    <div class="param">
-      <label for="smoothing-{key}" class="lbl">{smLabel}</label>
-      <div class="slider">
-        <input
-          id="smoothing-{key}"
-          type="range"
-          min={lo}
-          max={hi}
-          step={smStep}
-          value={exp}
-          disabled={locked || !sm.enabled}
-          oninput={(e) => (drag = Number(e.currentTarget.value))}
-          onchange={(e) => setSmoothing(Number(e.currentTarget.value))}
-        />
-        <span class="val mono">{sci(10 ** exp)}</span>
+  {:else}
+    {#if mode === COUNTS_DROP && sm?.visible}
+      <div class="param">
+        <label for="smoothing-{key}" class="lbl">{smLabel}</label>
+        <div class="slider">
+          <input
+            id="smoothing-{key}"
+            type="range"
+            min={lo}
+            max={hi}
+            step={smStep}
+            value={exp}
+            disabled={locked || !sm.enabled}
+            oninput={(e) => (drag = Number(e.currentTarget.value))}
+            onchange={(e) => setSmoothing(Number(e.currentTarget.value))}
+          />
+          <span class="val mono">{sci(10 ** exp)}</span>
+        </div>
+        <span class="cap mono">Range {sci(10 ** lo)}–{sci(10 ** hi)}</span>
       </div>
-      <span class="cap mono">Range {sci(10 ** lo)}–{sci(10 ** hi)}</span>
-    </div>
-  {:else if mode === MANUAL && panel}
-    {#each manual as f (f.name)}
-      <ParamField step={key} p={f.p!} ps={f.ps!} value={steps.values[key]?.[f.name]} {locked} onchange={(v) => steps.setValue(key, f.name, v)} />
-    {/each}
-  {/if}
+    {/if}
 
-  {#if mode !== AS_DRAWN}
-    {#if data}
-      <div class="plot">
-        <StartFigure {data} {marker} compact />
-        <button type="button" class="icon-btn expand" data-sc="btn-icon" aria-label="Expand" title="Expand" onclick={() => plots.openStart(key)}>
-          <Icon name="maximize-2" size={14} />
-        </button>
-      </div>
-      {#if mode === COUNTS_DROP}
-        <p class="cap">Drop at {data.position.toFixed(2)} · direction {data.flip ? 'flipped' : 'kept'}</p>
-        {#if data.low_confidence}
-          <p class="low">
-            <Icon name="triangle-alert" size={14} />
-            <span>Low confidence · check the plot</span>
-          </p>
+    {#if mode !== AS_DRAWN}
+      {#if data}
+        <div class="plot">
+          <StartFigure {data} {marker} compact />
+          <button type="button" class="icon-btn expand" data-sc="btn-icon" aria-label="Expand" title="Expand" onclick={() => plots.openStart(key)}>
+            <Icon name="maximize-2" size={14} />
+          </button>
+        </div>
+        {#if mode === COUNTS_DROP}
+          <p class="cap">Drop at {data.position.toFixed(2)} · direction {data.flip ? 'flipped' : 'kept'}</p>
+          {#if data.low_confidence}
+            <p class="low">
+              <Icon name="triangle-alert" size={14} />
+              <span>Low confidence · check the plot</span>
+            </p>
+          {/if}
         {/if}
+      {:else if why}
+        <p class="cap"><NeedsLoad message={why} /></p>
       {/if}
-    {:else if why}
-      <p class="cap"><NeedsLoad message={why} /></p>
+    {/if}
+
+    {#if mode === MANUAL && panel}
+      {#each manual as f (f.name)}
+        <ParamField step={key} p={f.p!} ps={f.ps!} value={steps.values[key]?.[f.name]} {locked} onchange={(v) => steps.setValue(key, f.name, v)} />
+      {/each}
     {/if}
   {/if}
 </div>
@@ -143,14 +148,12 @@
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-2);
-    padding-bottom: var(--sc-s-4);
-    border-bottom: 1px solid var(--sc-line-soft);
   }
   .head {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: var(--sc-s-2) var(--sc-s-3);
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sc-s-1);
   }
   .lab,
   .lbl {
