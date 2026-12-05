@@ -1,6 +1,9 @@
 <!-- Selected data (Picker.dc.html aside): what Continue opens. Continue copies the file into Python and reads its
      headers (progress here), then the size check dialog opens (SizeCheck.dc.html). A .zarr (URL or folder) is the
-     view-only path: read in place, it opens in view only (no size check; Load checks the size). -->
+     view-only path: read in place, it opens in view only (no size check; Load checks the size). A 10x mtx folder (S3
+     listing, local folder or folder URL) shows its three roles: a select each (prefilled by detection, collapsed to
+     "10x mtx · 3 files · Change" when all were found) or, for a folder URL, what probing found. The reason Continue is
+     off sits under it. -->
 <script lang="ts">
   import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
