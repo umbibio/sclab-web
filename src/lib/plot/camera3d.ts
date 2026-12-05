@@ -217,8 +217,27 @@ export function lerpCamera(a: CameraState, b: CameraState, t: number): CameraSta
   };
 }
 
+const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
+
+/** A camera as plain JSON for a pinned view (`web.camera`): rounded, the yaw within ±π. */
+export function cameraToJSON(c: CameraState): CameraState {
+  const yaw = c.yaw - Math.round(c.yaw / (2 * Math.PI)) * 2 * Math.PI;
+  return { yaw: r5(yaw), pitch: r5(c.pitch), dist: r5(c.dist), target: [r5(c.target[0]), r5(c.target[1]), r5(c.target[2])] };
+}
+
+/** A camera read back from JSON (a stored view), clamped into the camera's limits; null when it isn't one. */
+export function cameraFromJSON(u: unknown): CameraState | null {
+  if (!u || typeof u !== 'object') return null;
+  const o = u as Record<string, unknown>;
+  const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const t = o.target;
+  if (!fin(o.yaw) || !fin(o.pitch) || !fin(o.dist) || !Array.isArray(t) || t.length !== 3 || !t.every(fin)) return null;
+  return { yaw: o.yaw, pitch: clamp(o.pitch, -PITCH_MAX, PITCH_MAX), dist: clamp(o.dist, DIST_MIN, DIST_MAX), target: [t[0], t[1], t[2]] };
+}
+
+/** The same camera up to `tol` (the yaw by the short way round). */
 export const sameCamera = (a: CameraState, b: CameraState, tol = 1e-4): boolean =>
-  Math.abs(a.yaw - b.yaw) < tol &&
+  Math.abs(a.yaw - b.yaw - Math.round((a.yaw - b.yaw) / (2 * Math.PI)) * 2 * Math.PI) < tol &&
   Math.abs(a.pitch - b.pitch) < tol &&
   Math.abs(a.dist - b.dist) < tol * a.dist &&
   [0, 1, 2].every((i) => Math.abs(a.target[i] - b.target[i]) < tol);
