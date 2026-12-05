@@ -1,5 +1,5 @@
 // Save text or bytes as a file through the browser (no server round trip).
-function saveBlob(filename: string, blob: Blob) {
+export function saveBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

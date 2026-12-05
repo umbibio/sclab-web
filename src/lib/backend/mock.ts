@@ -1465,6 +1465,11 @@ export class MockBackend implements Backend {
         result = { filename: `${p.key}.xlsx`, bytes: new TextEncoder().encode('mock xlsx (not a real workbook)\n') };
         break;
       }
+      case 'dataset.export_h5ad':
+        await this.work(this.hang ? 20000 : 3000, 'Writing .h5ad', opts);
+        if (this.xlsxFail) throw new BackendError({ type: 'ValueError', message: 'Mock export failure\nsecond line', traceback: 'Traceback (mock)\nValueError: Mock export failure' });
+        result = { bytes: new TextEncoder().encode('mock h5ad (not a real file)\n') };
+        break;
       case 'result.delete':
         this.results.delete(p.key);
         result = { deleted: p.key };

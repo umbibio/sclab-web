@@ -363,6 +363,16 @@ def snapshot_write(path: str):
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
+@method("dataset.export_h5ad")
+def dataset_export_h5ad(path: str):
+    """Write the open dataset (every result included) to ``path`` (MEMFS) as .h5ad; the worker reads
+    the bytes and frees the file. Uncompressed, like snapshots: fast to write and to read back."""
+    _need_loaded()
+    t0 = time.perf_counter()
+    S.adata.write_h5ad(path)
+    return {"seconds": round(time.perf_counter() - t0, 2)}
+
+
 @method("snapshot.read")
 def snapshot_read(path: str, workflow: str | None = None):
     """Replace the open dataset with the snapshot at ``path`` (the name stays). ``workflow``: the

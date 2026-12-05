@@ -2,7 +2,7 @@
 // boots like the worker does, then calls the RPC methods. Optional: a dataset to open.
 //
 //   node scripts/smoke-node.mjs [path/to/data.h5ad]
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -109,6 +109,28 @@ if (data) {
     await call('snapshot.write', { path: '/snap/p.h5ad' });
     const back = await call('snapshot.read', { path: '/snap/p.h5ad' });
     console.log(`snapshot round trip: ${back.n_obs} x ${back.n_vars}, history ${back.history.map((h) => h.step).join(' → ')}`);
+    // .h5ad export (mirrors the worker's datasetExportH5ad): MEMFS file -> bytes -> unlink; then the bytes reopen as the same dataset
+    const keys = () =>
+      JSON.parse(
+        py.runPython(`
+import json, sclab_web.rpc as r
+a = r.S.adata
+json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var": sorted(map(str, a.var.columns)), "obsm": sorted(map(str, a.obsm.keys())), "layers": sorted(map(str, a.layers.keys())), "uns": sorted(map(str, a.uns.keys()))})`),
+      );
+    const keysBefore = keys();
+    py.FS.mkdirTree('/export');
+    await call('dataset.export_h5ad', { path: '/export/dataset.h5ad' });
+    const exported = py.FS.readFile('/export/dataset.h5ad');
+    py.FS.unlink('/export/dataset.h5ad');
+    if (py.FS.analyzePath('/export/dataset.h5ad').exists) throw new Error('export file not freed');
+    lap(`export_h5ad: ${(exported.byteLength / 2 ** 20).toFixed(2)} MB, obsm ${keysBefore.obsm.join(',')}, uns ${keysBefore.uns.join(',')}`);
+    if (process.env.SMOKE_EXPORT_OUT) writeFileSync(process.env.SMOKE_EXPORT_OUT, exported);
+    py.FS.writeFile('/snap/exported.h5ad', exported);
+    const reopened = await call('snapshot.read', { path: '/snap/exported.h5ad' });
+    const keysAfter = keys();
+    if (JSON.stringify(keysBefore) !== JSON.stringify(keysAfter)) throw new Error(`export round trip differs:\n${JSON.stringify(keysBefore)}\n${JSON.stringify(keysAfter)}`);
+    if (reopened.history.length !== back.history.length) throw new Error('export round trip lost history');
+    console.log(`export round trip ok: ${reopened.n_obs} x ${reopened.n_vars}, history ${reopened.history.map((h) => h.step).join(' → ')}, keys equal`);
     // replay: reopen the source, replay the history recorded so far
     const hist = back.history;
     await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });

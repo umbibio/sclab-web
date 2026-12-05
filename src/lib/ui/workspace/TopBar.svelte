@@ -1,12 +1,12 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: back to the picker, confirmed if steps ran), View only, backend,
-     job chip, memory, full screen. Not built: backend-details menu, Saved state, Export, Settings, Source. -->
+     job chip, memory, full screen. Export (the dataset as .h5ad, a job). Not built: backend-details menu, Saved state, Settings, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { leaveDataset } from '../../state/session';
-  import { LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
+  import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
@@ -26,9 +26,9 @@
     if (job.phase === 'idle') return '';
     if (job.phase === 'restoring') return 'Restoring…';
     if (job.export) {
-      if (job.phase === 'cancelling') return 'Excel export cancelling…';
-      if (job.phase === 'native') return 'Excel export not interruptible';
-      return `Exporting Excel ${clock.since(job.startedAt)} s`;
+      if (job.phase === 'cancelling') return `${exportLabel(job.export)} cancelling…`;
+      if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
+      return `Exporting ${exportWhat(job.export)} ${clock.since(job.startedAt)} s`;
     }
     if (job.load) {
       if (job.phase === 'cancelling') return `${LOAD_LABEL} cancelling…`;
@@ -49,7 +49,7 @@
       : job.phase === 'restoring'
         ? 'Restoring'
         : job.export
-          ? 'Exporting Excel'
+          ? `Exporting ${exportWhat(job.export)}`
           : job.load
             ? LOAD_TITLE
             : steps.busy
@@ -58,6 +58,8 @@
                 ? 'Drawing a path'
                 : '',
   );
+
+  const exportBlock = $derived(steps.exportH5adBlock);
 
   let confirming = $state(false);
 
@@ -149,6 +151,18 @@
     </span>
   {/if}
   <MemoryMeter />
+  {#if sum}
+    <button
+      type="button"
+      class="btn export"
+      data-sc="btn-primary"
+      aria-disabled={!!exportBlock}
+      title={exportBlock || 'Export'}
+      onclick={() => {
+        if (!exportBlock) void steps.exportH5ad();
+      }}>Export</button
+    >
+  {/if}
   <button
     type="button"
     data-sc="top-btn"
@@ -288,6 +302,9 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .export {
+    padding: 0 var(--sc-s-4);
   }
   .fs {
     flex: 0 0 auto;

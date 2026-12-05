@@ -8,7 +8,7 @@
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { hasHvgMethod, mb, steps } from '../../state/steps.svelte';
+  import { exportWhat, hasHvgMethod, mb, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
@@ -142,7 +142,7 @@
       {#if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
-          {job.export ? 'Locked while exporting Excel' : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
+          {job.export ? `Locked while exporting ${exportWhat(job.export)}` : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
       {/if}
 
