@@ -154,7 +154,13 @@ export function parseBucket(input: string, endpoint?: string): S3Location | stri
     return mk(origin, decodeURIComponent(bucket), segs.join('/'), 'path'); // s3.region.amazonaws.com/bucket
   }
 
-  if (!ep) return NOT_S3;
+  if (!ep) {
+    // any other https host without an endpoint: path-style (https://host/bucket/prefix, as MinIO, Ceph, Garage serve)
+    const segs = path.replace(/^\/+/, '').split('/');
+    const bucket = segs.shift() ?? '';
+    if (!bucket) return 'No bucket in the URL · use https://host/bucket or add the endpoint';
+    return mk(origin, decodeURIComponent(bucket), segs.join('/'), 'path');
+  }
   const epHost = new URL(ep).hostname.toLowerCase();
   if (host === epHost && u.origin === ep) {
     const segs = path.replace(/^\/+/, '').split('/');

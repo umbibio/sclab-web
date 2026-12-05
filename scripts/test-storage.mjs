@@ -42,9 +42,11 @@ eq(P('https://minio.example.org/bucket1/data/x', 'https://minio.example.org'), l
 eq(P('https://bucket1.s3.example.org/data', 'https://s3.example.org'), loc('https://bucket1.s3.example.org', 'bucket1', 'data/', 'virtual'), 'virtual-host on a compatible endpoint');
 eq(P('x_bucket', 'https://s3.wasabisys.com').bucket, 'x_bucket', 'compatible bucket names are lenient');
 eq(P('b1/x', 'http://127.0.0.1:9000'), loc('http://127.0.0.1:9000', 'b1', 'x/', 'path'), 'http allowed for loopback');
+eq(P('https://s3.example.org/sclab-data/'), loc('https://s3.example.org', 'sclab-data', '', 'path'), 'https host without endpoint: path-style');
+eq(P('https://minio.example.org/b1/data/x'), loc('https://minio.example.org', 'b1', 'data/x/', 'path'), 'https host without endpoint: bucket + prefix');
 for (const [input, endpoint, what] of [
   ['', undefined, 'empty'],
-  ['https://example.org/bucket/x', undefined, 'non-S3 URL without endpoint'],
+  ['https://example.org/', undefined, 'https host without bucket or endpoint'],
   ['https://other.org/bucket/x', 'https://minio.example.org', 'URL off the endpoint'],
   ['ftp://x/y', undefined, 'other scheme'],
   ['s3://', undefined, 's3:// without bucket'],
