@@ -3,8 +3,8 @@
      A step that can't run here, or needs an install first, shows a muted line under its title (HANDOFF "Steps
      needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check").
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
-     Guided Pseudotime: its path (PathControls) instead of the `guide` param, first, then its Start (StartControls) instead
-     of the start params; its actions (PseudotimeActions). -->
+     Guided Pseudotime: its three sections, Cells · Order · Fit with Start at its end (PseudotimeSections), instead of the
+     generic fields; its actions (PseudotimeActions). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -18,9 +18,8 @@
   import GeneField from './GeneField.svelte';
   import NeedsLoad from './NeedsLoad.svelte';
   import ParamField from './ParamField.svelte';
-  import PathControls from './PathControls.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
-  import StartControls from './StartControls.svelte';
+  import PseudotimeSections from './PseudotimeSections.svelte';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
   import TableField from './TableField.svelte';
@@ -35,19 +34,15 @@
   const busy = $derived(steps.busy);
   const mine = $derived(busy && job.step === name && job.phase !== 'restoring');
   const reasons = $derived(steps.reasons(name));
-  /** Guided Pseudotime: the path control stands for its `guide` param; Run waits for a path and for drawing to end */
+  /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
+   *  sections' reasons */
   const gp = $derived(schema?.name === GP);
-  /** its params the path and start controls stand for */
-  // order_*: headless until the stages panel is designed (the drawn path sets them through the guide)
-  const GP_OWN = new Set(['guide', 'start', 'smoothing', 'start_offset', 'flip', 'order_method', 'order_rep', 'order_dims']);
   const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
   /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). */
   const shownActions = $derived((schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
-  /** a Start that needs a closed path on an open one: sclab's reason shows under Start, Run's line points there */
-  const blockedLine = $derived(
-    gp && pseudotime.drawing?.key === name ? '' : gpBlock || (gp && pseudotime.startOpenWhy(name) ? 'Fix Start above' : reasons.blocked),
-  );
-  const shown = $derived(schema && panel ? schema.params.filter((p) => panel.params[p.name] && !(gp && GP_OWN.has(p.name))) : []);
+  /** Guided Pseudotime: the first section's reason ("Fix Start above" for Start's) */
+  const blockedLine = $derived(gp ? pseudotime.runLine(name) : reasons.blocked);
+  const shown = $derived(schema && panel && !gp ? schema.params.filter((p) => panel.params[p.name]) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
   const errLine = $derived(
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
@@ -161,7 +156,9 @@
       {#if !panel}
         <p class="muted">Loading…</p>
       {:else}
-        {#if gp}<PathControls key={name} /><StartControls key={name} />{/if}
+        {#if gp}
+          <PseudotimeSections key={name} />
+        {:else}
         <div class="fields">
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
@@ -199,6 +196,7 @@
             <p class="muted">No parameters</p>
           {/if}
         </div>
+        {/if}
 
         <div class="runarea">
           {#if sizeLine && !mine}

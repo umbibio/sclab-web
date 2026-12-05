@@ -1,0 +1,489 @@
+<!-- Guided Pseudotime's panel (StepPanel.dc.html `pseudotime`, `ptItems`; docs/contracts/guided-pseudotime-stages.md):
+     three sections, Cells · Order · Fit (Start ends Fit), each a collapsible with a header (chevron and name; all open
+     by default). Collapsed, a section shows a one-line status; a section that blocks Run shows its reason there in
+     amber, open or not.
+     Cells: "Cells from" (sclab's categorical/text obs columns, "(all cells)" first) and "Categories" (checkboxes
+     "<category> · <count>", with All and None).
+     Order: Method Draw | Auto, Embedding, Components (one select per axis, "Component X", "Component Y"; picking one the
+     other select holds swaps the two; Auto may add more), Filter by distance, and in Draw the path row ("Draw path",
+     "Redraw" once a path exists, and its line). Locked while drawing.
+     Fit: Fit on (a non-PCA embedding: "Fit on UMAP · distances not preserved"), Roughness, SNR, Key added, then Start
+     (StartControls). Locked while a step runs and in view only. -->
+<script lang="ts">
+  import type { ParamSchema } from '../../backend';
+  import { basisName, componentName, embeddings } from '../../state/plots.svelte';
+  import { dataset } from '../../state/dataset.svelte';
+  import { pseudotime, SECTIONS, type Section } from '../../state/pseudotime.svelte';
+  import { steps } from '../../state/steps.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import Icon from '../Icon.svelte';
+  import ParamField from './ParamField.svelte';
+  import StartControls from './StartControls.svelte';
+
+  let { key }: { key: string } = $props();
+
+  const panel = $derived(steps.panels[key]);
+  const schema = $derived(steps.schema(key));
+  const vals = $derived(steps.values[key] ?? {});
+  const param = (name: string): ParamSchema | undefined => schema?.params.find((p) => p.name === name);
+  const locked = $derived(steps.busy || ui.viewOnly);
+  const lockWhy = $derived(pseudotime.lockReason());
+  const why = $derived(pseudotime.sections(key));
+  const drawingHere = $derived(pseudotime.drawing?.key === key);
+
+  const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
+
+  // ---- Cells
+  const cellsKey = $derived(pseudotime.cellsKey(key));
+  const columnOptions = $derived(
+    ((panel?.params.cells_key?.options ?? []) as [string, unknown][]).map(([l, v]): [string, string | null] =>
+      v == null ? ['(all cells)', null] : [l, String(v)],
+    ),
+  );
+  const columnIndex = $derived(columnOptions.findIndex(([, v]) => v === cellsKey));
+  const categories = $derived(((panel?.params.cells_values?.options ?? []) as [string, unknown][]).map(([l, v]) => ({ label: l, value: v })));
+  const kept = $derived(pseudotime.cellsValues(key));
+  const counts = $derived(pseudotime.countsOf(cellsKey));
+  function toggleCat(v: unknown, on: boolean) {
+    pseudotime.setCellsValues(
+      key,
+      categories.map((c) => c.value).filter((x) => (same(x, v) ? on : kept.some((k) => same(k, x)))),
+    );
+  }
+
+  // ---- Order
+  const mode = $derived(pseudotime.mode(key));
+  const orderLock = $derived(pseudotime.orderLock(key));
+  const orderOff = $derived(!!orderLock);
+  const rep = $derived(pseudotime.orderRep(key));
+  const dims = $derived(pseudotime.orderDims(key));
+  /** embeddings to order on (2 columns at least), the current one kept when sclab's options lack it */
+  const reps = $derived.by(() => {
+    const e = embeddings(dataset.summary);
+    return rep && !e.some((o) => o.key === rep) ? [...e, { key: rep, width: 0 }] : e;
+  });
+  const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);
+  const comps = $derived(Array.from({ length: Math.max(width, ...dims.map((d) => d + 1)) }, (_, i) => i));
+  const dimsWarn = $derived(why.order === 'Auto uses 2 components for now' || why.order === 'Draw uses 2 components' ? why.order : '');
+  const stale = $derived(why.order.startsWith('Draw the path again'));
+  const guide = $derived(pseudotime.drawnGuide(key));
+  const drawWhy = $derived(lockWhy || (pseudotime.drawing && !drawingHere ? 'Drawing a path' : '') || pseudotime.basisProblem(key));
+  const axisLabel = (j: number) => (j === 0 ? 'Component X' : j === 1 ? 'Component Y' : `Component ${j + 1}`);
+
+  // ---- Fit
+  const useRep = $derived(typeof vals.use_rep === 'string' ? vals.use_rep : '');
+  const fitOptions = $derived(((panel?.params.use_rep?.options ?? []) as [string, unknown][]).filter(([, v]) => typeof v === 'string').map(([, v]) => v as string));
+  const fitNote = $derived(useRep && !/pca/i.test(useRep) ? `Fit on ${basisName(useRep)} · distances not preserved` : '');
+
+  /** sclab's params under the panel's names */
+  const field = (name: string, label?: string) => {
+    const p = param(name);
+    const ps = panel?.params[name];
+    return p && ps ? { p, ps: label ? { ...ps, label } : ps } : null;
+  };
+  const SEG_LABELS: [string, 'draw' | 'auto'][] = [
+    ['Draw', 'draw'],
+    ['Auto', 'auto'],
+  ];
+</script>
+
+<div class="secs">
+  {#each SECTIONS as [sec, title], hi (sec)}
+    {@const open = !pseudotime.isCollapsed(key, sec)}
+    {@const reason = why[sec as Section]}
+    <section class="sec" class:rule={hi > 0} aria-label={title}>
+      <div class="headwrap">
+        <button type="button" class="head" data-sc="row" aria-expanded={open} onclick={() => pseudotime.toggleSection(key, sec)}>
+          <Icon name="chevron-down" size={16} class={open ? 'chev' : 'chev shut'} />
+          <span>{title}</span>
+        </button>
+        {#if !open || reason}
+          {@const text = reason || pseudotime.status(key, sec)}
+          <span role="status" class="status" class:warn={!!reason} title={text}>{text}</span>
+        {/if}
+      </div>
+
+      {#if open}
+        {#if sec === 'cells'}
+          <div class="param">
+            <label class="lbl" for="gp-cells-{key}">Cells from</label>
+            <select
+              id="gp-cells-{key}"
+              class="field {locked ? 'locked' : 'normal'}"
+              data-sc="field"
+              value={columnIndex}
+              disabled={locked}
+              onchange={(e) => pseudotime.setCellsKey(key, columnOptions[Number(e.currentTarget.value)]?.[1] ?? null)}
+            >
+              {#if columnIndex < 0}<option value={-1} disabled></option>{/if}
+              {#each columnOptions as [l], i (i)}<option value={i}>{l}</option>{/each}
+            </select>
+          </div>
+          {#if cellsKey}
+            <div class="param">
+              <div class="lblrow">
+                <span class="lbl" id="gp-cats-{key}">Categories</span>
+                <span class="grow"></span>
+                <button type="button" class="link" data-sc="link" disabled={locked} onclick={() => pseudotime.setCellsAll(key, true)}>All</button>
+                <button type="button" class="link" data-sc="link" disabled={locked} onclick={() => pseudotime.setCellsAll(key, false)}>None</button>
+              </div>
+              <div class="chips" role="group" aria-labelledby="gp-cats-{key}">
+                {#each categories as c (c.label)}
+                  {@const on = kept.some((k) => same(k, c.value))}
+                  {@const n = counts?.[c.label] ?? counts?.[String(c.value)]}
+                  <label data-sc="chip" class="chip {locked ? 'locked' : 'normal'}" class:on>
+                    <input type="checkbox" checked={on} disabled={locked} onchange={(e) => toggleCat(c.value, e.currentTarget.checked)} />
+                    {c.label}{n != null ? ` · ${fmtN(n)}` : ''}
+                  </label>
+                {/each}
+              </div>
+              {#if why.cells}{@render warnLine(why.cells)}{/if}
+            </div>
+          {/if}
+        {:else if sec === 'order'}
+          <div class="param">
+            <span class="lbl" id="gp-method-{key}">Method</span>
+            <div class="seg" role="radiogroup" aria-labelledby="gp-method-{key}">
+              {#each SEG_LABELS as [label, m] (m)}
+                <button
+                  type="button"
+                  role="radio"
+                  data-sc="seg"
+                  class:on={mode === m}
+                  aria-checked={mode === m}
+                  disabled={orderOff}
+                  title={orderLock || undefined}
+                  onclick={() => pseudotime.setMode(key, m)}>{label}</button
+                >
+              {/each}
+            </div>
+          </div>
+          <div class="param">
+            <label class="lbl" for="gp-rep-{key}">Embedding</label>
+            <select
+              id="gp-rep-{key}"
+              class="field {orderOff ? 'locked' : 'normal'}"
+              data-sc="field"
+              value={rep}
+              disabled={orderOff}
+              title={orderLock || undefined}
+              onchange={(e) => pseudotime.setOrderRep(key, e.currentTarget.value)}
+            >
+              {#each reps as o (o.key)}<option value={o.key}>{basisName(o.key)}</option>{/each}
+            </select>
+          </div>
+          <div class="param">
+            <span class="lbl" id="gp-comps-{key}">Components</span>
+            <div class="comps" role="group" aria-labelledby="gp-comps-{key}">
+              {#each dims as d, j (j)}
+                <span class="comp">
+                  <select
+                    class="field {orderOff ? 'locked' : 'normal'}"
+                    data-sc="field"
+                    aria-label={axisLabel(j)}
+                    value={d}
+                    disabled={orderOff}
+                    title={orderLock || undefined}
+                    onchange={(e) => pseudotime.setOrderDim(key, j, Number(e.currentTarget.value))}
+                  >
+                    {#each comps as c (c)}<option value={c}>{componentName(rep, c)}</option>{/each}
+                  </select>
+                  {#if mode === 'auto' && j >= 2 && !orderOff}
+                    <button type="button" class="icon-btn drop" data-sc="btn-icon" aria-label="Remove {componentName(rep, d)}" title="Remove" onclick={() => pseudotime.dropOrderDim(key, j)}>
+                      <Icon name="x" size={14} />
+                    </button>
+                  {/if}
+                </span>
+              {/each}
+              {#if mode === 'auto' && !orderOff && dims.length < width}
+                <button type="button" class="link" data-sc="link" onclick={() => pseudotime.addOrderDim(key)}>+ component</button>
+              {/if}
+            </div>
+            {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
+          </div>
+          {@const dist = field('residue_threshold')}
+          {#if dist}
+            <ParamField step={key} p={dist.p} ps={dist.ps} value={vals.residue_threshold} locked={locked || drawingHere} onchange={(v) => steps.setValue(key, 'residue_threshold', v)} />
+          {/if}
+          {#if mode === 'draw'}
+            <div class="param">
+              <div class="pathrow">
+                {#if !drawingHere}
+                  <button type="button" class="btn" data-sc="btn-secondary" disabled={!!drawWhy} title={drawWhy || undefined} onclick={() => pseudotime.start(key)}>
+                    <Icon name={lockWhy ? 'lock' : 'pen'} size={16} />
+                    {guide ? 'Redraw' : 'Draw path'}
+                  </button>
+                {/if}
+                <span class="muted">{pseudotime.pathText(key)}</span>
+              </div>
+              {#if stale}{@render warnLine(why.order)}{/if}
+            </div>
+          {/if}
+        {:else}
+          <div class="param">
+            <label class="lbl" for="gp-fit-{key}">Fit on</label>
+            <select
+              id="gp-fit-{key}"
+              class="field {locked ? 'locked' : 'normal'}"
+              data-sc="field"
+              value={useRep}
+              disabled={locked}
+              onchange={(e) => steps.setValue(key, 'use_rep', e.currentTarget.value)}
+            >
+              {#if !fitOptions.includes(useRep)}<option value={useRep} disabled>{useRep ? basisName(useRep) : ''}</option>{/if}
+              {#each fitOptions as o (o)}<option value={o}>{basisName(o)}</option>{/each}
+            </select>
+            {#if fitNote}<span class="muted">{fitNote}</span>{/if}
+          </div>
+          {#each [['roughness', ''], ['min_snr', ''], ['key_added', '']] as [name] (name)}
+            {@const f = field(name)}
+            {#if f}
+              <ParamField step={key} p={f.p} ps={f.ps} value={vals[name]} {locked} onchange={(v) => steps.setValue(key, name, v)} />
+            {/if}
+          {/each}
+          <StartControls {key} />
+        {/if}
+      {/if}
+    </section>
+  {/each}
+</div>
+
+{#snippet warnLine(text: string)}
+  <span role="status" class="warnline">
+    <Icon name="triangle-alert" size={14} />
+    <span>{text}</span>
+  </span>
+{/snippet}
+
+<style>
+  .secs {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-field-gap);
+  }
+  .sec {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-field-gap);
+  }
+  .sec.rule {
+    padding-top: var(--sc-s-3);
+    border-top: 1px solid var(--sc-line-soft);
+  }
+  .headwrap {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    box-sizing: border-box;
+    width: calc(100% + 8px);
+    height: var(--sc-h-sm);
+    margin: 0 -4px;
+    padding: 0 4px;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink);
+    text-align: left;
+  }
+  .head:hover {
+    background: var(--sc-surface-sunk);
+  }
+  .head :global(.chev) {
+    flex: 0 0 auto;
+    color: var(--sc-ink-2);
+  }
+  .head :global(.chev.shut) {
+    transform: rotate(-90deg);
+  }
+  .status {
+    display: block;
+    padding-left: 20px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .status.warn {
+    color: var(--sc-warn-ink);
+  }
+  .param {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .lbl {
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .lblrow {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .grow {
+    flex: 1 1 auto;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .link:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .lblrow .link + .link {
+    margin-left: var(--sc-s-2);
+  }
+  .field.locked {
+    background: var(--sc-surface-2);
+    border-color: var(--sc-line-soft);
+    color: var(--sc-ink);
+    cursor: not-allowed;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    height: var(--sc-h-sm);
+    padding: 0 var(--sc-s-2);
+    border-radius: var(--sc-r-sm);
+    border: 1px solid var(--sc-line-strong);
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+    font-weight: var(--sc-fw-medium);
+    line-height: var(--sc-lh-tight);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .chip input {
+    margin: 0;
+    width: 14px;
+    height: 14px;
+    accent-color: var(--sc-ink);
+  }
+  .chip.normal.on {
+    background: var(--sc-ink);
+    border-color: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .chip.normal.on input {
+    accent-color: var(--sc-on-accent);
+  }
+  .chip.locked {
+    background: var(--sc-surface-2);
+    border-color: var(--sc-line-soft);
+    cursor: not-allowed;
+  }
+  .chip.locked.on {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(64px, auto));
+    justify-self: start;
+    width: max-content;
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: 1;
+    cursor: pointer;
+    background: var(--sc-surface);
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line-strong);
+  }
+  .seg button.on {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .seg button:disabled {
+    cursor: not-allowed;
+    color: var(--sc-faint);
+  }
+  .seg button.on:disabled {
+    background: var(--sc-surface-sunk);
+    color: var(--sc-muted);
+  }
+  .comps {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .comp {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .comp select {
+    width: 96px;
+  }
+  .drop {
+    width: 20px;
+    height: 20px;
+  }
+  .pathrow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2) var(--sc-s-3);
+  }
+  .muted {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .warnline {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-warn-ink);
+  }
+  .warnline :global(svg) {
+    flex: 0 0 auto;
+    margin-top: 1px;
+    color: var(--sc-warn);
+  }
+</style>

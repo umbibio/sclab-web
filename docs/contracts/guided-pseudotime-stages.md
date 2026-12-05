@@ -3,8 +3,10 @@
 Status: in sclab 0.5.0.dev36 (develop 612539f), pinned. `cells_values` empty means all categories; `order_rep` and
 `order_dims` None mean the guide's; the subset argument is `cells` (a positional boolean mask) on drawn_path,
 path_signal, estimate_start and pseudotime. Extra reasons: "Draw needs exactly 2 components", "Subset by 'x' not
-found", "Categories 'x' not found", "Choose an 'Embedding'", "Embedding 'x' not found". The panel layout waits on
-the mockup; until then the app hides the order_* params. User decisions 2026-12-03. Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
+found", "Categories 'x' not found", "Choose an 'Embedding'", "Embedding 'x' not found". Pinned dev42 (2026-12-05):
+`cells_values` empty means none ("No cells selected"); unset, it follows the default, all categories (the app's
+"All" unsets it). The app's panel follows the mock (StepPanel.dc.html `pseudotime`: Cells · Order · Fit); rpc's
+`obs.value_counts` gives the category counts. User decisions 2026-12-03. Owners: sclab API, scLab Dev; panel layout, SCLab Web Mockups; RPC and
 UI, sclab-web.
 
 Guided Pseudotime stays **one step** (`guided_pseudotime`, one Run, one history entry). Its panel has three sections,

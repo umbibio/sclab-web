@@ -803,6 +803,23 @@ export class MockBackend implements Backend {
   /** The Attach Metadata and Gene Expression panels as rpc's _adapt_panel leaves them. */
   private adaptMock(step: string, panel: PanelState, values: Record<string, unknown> = {}): PanelState {
     const ps = panel.params;
+    if (step === GP) {
+      // sclab dev42's Cells: a text or categorical obs column (none: all cells) and its categories (sorted; not set:
+      // all; a caller's list: those offered); Order's embedding: an obsm key (none: the path's)
+      const cols = this.gpColumns();
+      const key = typeof values.cells_key === 'string' && values.cells_key ? values.cells_key : null;
+      const col = key ? cols.find((c) => c.name === key) : undefined;
+      ps.cells_key = { ...ps.cells_key, options: [['', null], ...cols.map((c): [string, unknown] => [c.name, c.name])], value: col ? key : null,
+        ...(key && !col ? { reason: `Subset by '${key}' not found` } : {}) };
+      const offered = col ? [...new Set(col.values.filter((v) => v != null).map(String))].sort() : [];
+      const given = Array.isArray(values.cells_values) ? values.cells_values.map(String) : [];
+      ps.cells_values = { ...ps.cells_values, options: offered.map((v): [string, unknown] => [v, v]),
+        value: 'cells_values' in values ? offered.filter((v) => given.includes(v)) : offered };
+      ps.order_rep = { ...ps.order_rep, options: [['', null], ...MOCK_SUMMARY.obsm.map((o): [string, unknown] => [o.key, o.key])],
+        value: typeof values.order_rep === 'string' ? values.order_rep : null };
+      ps.order_dims = { ...ps.order_dims, value: Array.isArray(values.order_dims) ? values.order_dims : null };
+      return panel;
+    }
     if (step === 'gene_expression') {
       const layers: [string, unknown][] = [[`X (${MOCK_SUMMARY.x_name})`, 'X'], ...MOCK_SUMMARY.layers.map((l): [string, unknown] => [l, l])];
       // sclab dev32: X before Preprocess, then the log-normalized layer
@@ -1009,10 +1026,28 @@ export class MockBackend implements Backend {
     };
   }
 
+  /** Guided Pseudotime's Cells columns: the categorical and text obs columns (sclab's ObsColumns). */
+  private gpColumns(): MockFrame['cols'] {
+    const kinds = new Map(MOCK_SUMMARY.obs.map((o) => [o.name, o.kind]));
+    return (this.obsFrame ??= mockObs()).cols.filter((c) => kinds.get(c.name) === 'categorical' || kinds.get(c.name) === 'text');
+  }
+
+  /** Cells' mask (cells_key one of cells_values; null: all cells). */
+  private gpCells(params: { cells_key?: unknown; cells_values?: unknown }): boolean[] | null {
+    const key = typeof params.cells_key === 'string' && params.cells_key ? params.cells_key : null;
+    if (!key) return null;
+    const col = this.gpColumns().find((c) => c.name === key);
+    if (!col) throw new BackendError({ type: 'LookupError', message: `Subset by '${key}' not found` });
+    const keep = new Set(Array.isArray(params.cells_values) ? params.cells_values.map(String) : col.values.map(String));
+    const mask = col.values.map((v) => v != null && keep.has(String(v)));
+    if (!mask.some(Boolean)) throw valueError('No cells selected');
+    return mask;
+  }
+
   /** Guided Pseudotime's run: obs[key] (and key_path_residue) and obsm[key_path] in the mock dataset. */
   private addPseudotime(params: Record<string, unknown>) {
     const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
-    const { key, t, width } = this.gp.run(pl, params, this.totalCounts());
+    const { key, t, width } = this.gp.run(pl, params, this.totalCounts(), this.gpCells(params));
     this.setObsNumbers(key, t);
     this.setObsNumbers(`${key}_path_residue`, t.map((v) => (Number.isFinite(v) ? Math.abs(Math.sin(v * 40)) * 0.3 : NaN)));
     if (!MOCK_SUMMARY.obsm.some((o) => o.key === `${key}_path`)) MOCK_SUMMARY.obsm.push({ key: `${key}_path`, width });
@@ -1392,6 +1427,15 @@ export class MockBackend implements Backend {
         await sleep(60);
         result = frameTable((this.obsFrame ??= mockObs()), 'cell', 'text', p);
         break;
+      case 'obs.value_counts': {
+        await sleep(30);
+        const col = (this.obsFrame ??= mockObs()).cols.find((c) => c.name === p.column);
+        if (!col) throw new BackendError({ type: 'LookupError', message: `column '${p.column}' missing` });
+        const n = new Map<string, number>();
+        for (const v of col.values) if (v != null) n.set(String(v), (n.get(String(v)) ?? 0) + 1);
+        result = { values: [...n.keys()], counts: [...n.values()] };
+        break;
+      }
       case 'var.table':
         await sleep(40);
         result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
@@ -1588,7 +1632,7 @@ export class MockBackend implements Backend {
         break;
       case 'pseudotime.signal':
         await sleep(400);
-        result = this.gp.signal((this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs()))), p as ParamsOf<'pseudotime.signal'>);
+        result = this.gp.signal((this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs()))), p as ParamsOf<'pseudotime.signal'>, this.gpCells(p as ParamsOf<'pseudotime.signal'>));
         break;
       case 'pca.variance': {
         await sleep(40);

@@ -19,6 +19,8 @@ const AS_DRAWN = 'As drawn';
 const COUNTS_DROP = 'Total counts drop';
 const MANUAL = 'Manual';
 const LOAD_FIRST = 'Load the data into memory first';
+const DRAW = 'Draw';
+const AUTO = 'Auto';
 
 const P = (o: Record<string, unknown> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
@@ -46,6 +48,12 @@ export const GP_STEP: StepSchema = {
   run_label: 'Compute pseudotime',
   actions: [],
   params: [
+    // sclab dev42's stages: Cells (options and values: mock.ts adaptMock), Order
+    P({ type: 'Choice', name: 'cells_key', label: 'Subset by', options: [] }),
+    P({ type: 'Choice', name: 'cells_values', label: 'Categories', multiple: true, options: [], visible: { source: 'dynamic' } }),
+    P({ type: 'Choice', name: 'order_method', label: 'Order', default: DRAW, options: [DRAW, AUTO] }),
+    P({ type: 'Choice', name: 'order_rep', label: 'Embedding', options: [], help: "Where the path is drawn (Draw) or fitted (Auto); none: the path's" }),
+    P({ type: 'Data', name: 'order_dims', label: 'Components', help: "The embedding's columns (positions): 2; none: the path's" }),
     P({ type: 'Float', name: 'residue_threshold', label: 'Filter by distance', default: 1, min: 0.001, max: 1, log: true }),
     P({ type: 'Choice', name: 'use_rep', label: 'Use representation', default: 'X_pca', options: ['X_pca', 'X_umap'] }),
     P({ type: 'Float', name: 'roughness', label: 'Roughness', default: 0, min: 0, max: 3, step: 0.05 }),
@@ -77,11 +85,30 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
   if (ps.smoothing) ps.smoothing.visible = start === COUNTS_DROP;
   if (ps.start_offset) ps.start_offset.visible = start === MANUAL;
   if (ps.flip) ps.flip.visible = start === MANUAL;
+  if (ps.cells_values) ps.cells_values.visible = ps.cells_key?.value != null;
+  // Cells (sclab dev42): an empty subset
+  if (ps.cells_key?.value != null && !(ps.cells_values?.value as unknown[] | undefined)?.length) return 'No cells selected';
+  // Order: as sclab's _order_problem (rpc rewrites "Draw needs exactly 2 components")
   const g = ps.guide?.value;
-  if (!isGuide(g)) return 'Draw a path first';
-  if (start !== AS_DRAWN && !pathClosed(g)) return "The path is open: choose Start 'As drawn'";
+  const o = gpOrder(Object.fromEntries(Object.entries(ps).map(([k, s]) => [k, s.value])));
+  if (o.method === DRAW && !isGuide(g)) return 'Draw a path first';
+  if (o.rep == null) return "Choose an 'Embedding'";
+  if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Auto uses 2 components for now';
+  if (o.method === DRAW && isGuide(g) && (g.basis !== o.rep || JSON.stringify([...g.dims]) !== JSON.stringify(o.dims))) return 'Draw the path again: the embedding changed';
+  const closed = o.method === AUTO || (isGuide(g) && pathClosed(g));
+  if (start !== AS_DRAWN && !closed) return "The path is open: choose Start 'As drawn'";
   if (start === COUNTS_DROP && lazy && !counts) return LOAD_FIRST;
   return null;
+}
+
+/** Order's method, embedding and components, as sclab's _order: a guide of "auto" is Auto; no order_rep /
+ *  order_dims: the guide's. */
+export function gpOrder(v: Record<string, unknown>): { method: string; rep: string | null; dims: number[] } {
+  const g = isGuide(v.guide) ? v.guide : null;
+  const method = g?.path === 'auto' ? AUTO : v.order_method === AUTO ? AUTO : DRAW;
+  const rep = typeof v.order_rep === 'string' && v.order_rep ? v.order_rep : (g?.basis ?? null);
+  const dims = Array.isArray(v.order_dims) ? (v.order_dims as number[]) : g ? [...g.dims] : [0, 1];
+  return { method, rep, dims };
 }
 
 /** "auto", or drawn with its ends within 5% of its length (sclab dev32's CLOSED_TOLERANCE). */
@@ -113,8 +140,15 @@ function vertices(path: string): [number, number][][] {
 /** sclab's auto_path error on data it can't fit a cycle through (e.g. separate clusters) */
 export const AUTO_FAILED = 'Automatic drawing could not find a path through the data; draw it by hand';
 
-/** Each cell's position along the guide (0–1, NaN far from it) and whether the path is closed. */
-function positions(b: MockBases, g: PseudotimeGuide, threshold: number): { t: Float32Array; closed: boolean } {
+/** Each cell's position along the guide (0–1, NaN far from it and outside `cells`: Cells' subset) and whether the
+ *  path is closed. */
+function positions(b: MockBases, g: PseudotimeGuide, threshold: number, cells: ArrayLike<boolean> | null = null): { t: Float32Array; closed: boolean } {
+  const out = positionsAll(b, g, threshold);
+  if (cells) for (let i = 0; i < out.t.length; i++) if (!cells[i]) out.t[i] = NaN;
+  return out;
+}
+
+function positionsAll(b: MockBases, g: PseudotimeGuide, threshold: number): { t: Float32Array; closed: boolean } {
   const cols = columns(b, g.basis);
   const [xs, ys] = [cols[g.dims[0]], cols[g.dims[1]]];
   const t = new Float32Array(b.n).fill(NaN);
@@ -199,12 +233,13 @@ export class MockPseudotime {
 
   /** step.run: pseudotime per cell (Float32Array, NaN off the path) for mock.ts to add as an obs column; a closed
    *  path's start applied as sclab's apply_start (Total counts drop: the drop found). `counts`: total counts per cell. */
-  run(b: MockBases, params: Record<string, unknown>, counts: ArrayLike<number> = []): { key: string; t: Float32Array; width: number } {
-    const g = params.guide;
-    if (!isGuide(g)) throw new BackendError({ type: 'ValueError', message: 'Draw a path first' });
+  run(b: MockBases, params: Record<string, unknown>, counts: ArrayLike<number> = [], cells: ArrayLike<boolean> | null = null): { key: string; t: Float32Array; width: number } {
+    const o = gpOrder(params);
+    const g: PseudotimeGuide | null = o.method === AUTO ? { path: 'auto', basis: o.rep ?? 'X_pca', dims: [o.dims[0] ?? 0, o.dims[1] ?? 1] } : isGuide(params.guide) ? params.guide : null;
+    if (!g) throw new BackendError({ type: 'ValueError', message: 'Draw a path first' });
     const key = typeof params.key_added === 'string' && params.key_added ? params.key_added : 'pseudotime';
     const use_rep = typeof params.use_rep === 'string' ? params.use_rep : 'X_pca';
-    const { t, closed } = positions(b, g, Number(params.residue_threshold ?? 1));
+    const { t, closed } = positions(b, g, Number(params.residue_threshold ?? 1), cells);
     if (!t.some(Number.isFinite)) throw new BackendError({ type: 'ValueError', message: 'No cells near the path' });
     const order = ordered(t);
     const w = Math.max(5, Math.round(order.length / 25));
@@ -229,8 +264,8 @@ export class MockPseudotime {
     return this.fit && dataKey === `${this.fit.key}_path` ? this.fit.path : null;
   }
 
-  signal(b: MockBases, p: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; min_snr?: number }): PseudotimeSignal {
-    const { t, closed } = positions(b, p.guide, p.residue_threshold ?? 1);
+  signal(b: MockBases, p: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; min_snr?: number }, cells: ArrayLike<boolean> | null = null): PseudotimeSignal {
+    const { t, closed } = positions(b, p.guide, p.residue_threshold ?? 1, cells);
     const order = ordered(t);
     if (order.length < 4) throw new BackendError({ type: 'ValueError', message: 'Too few cells near the path' });
     const cols = columns(b, p.use_rep).slice(0, 16);

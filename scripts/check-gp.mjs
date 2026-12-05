@@ -1,0 +1,172 @@
+// Node Pyodide check of Guided Pseudotime (sclab dev42's stages) through the rpc (as the worker calls it): a dense drawn
+// path (150 vertices, closed, wiggly), panel reason, run, Signal, Start plot, path_closed, a cell subset; then the
+// stages panel: Cells (obs.value_counts, the category filter, "No cells selected", All by unset), Order (Auto, the
+// components reasons, a stale path) and runs with a subset, Draw and Auto, as the app sends them (only the values
+// the user set, so each panel_state passes explicit values: a headless Session keeps every value passed).
+//   node scripts/check-gp.mjs <sclab-web root> <synthetic.h5ad>
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [root, data] = process.argv.slice(2);
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const t0 = performance.now();
+const lap = (w) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${w}`);
+const assert = (ok, w) => { if (!ok) throw new Error(`FAILED: ${w}`); console.log(`ok · ${w}`); };
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+for (const f of readdirSync(join(root, 'src/py/sclab_web')).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(root, 'src/py/sclab_web', f), 'utf8'));
+await py.runPythonAsync('import sclab, sclab_web');
+lap('sclab ' + py.runPython('sclab.__version__'));
+const call = async (method, params = {}) => {
+  const dispatch = py.pyimport('sclab_web').dispatch;
+  let out;
+  try { out = await dispatch(method, JSON.stringify(params)); } finally { dispatch.destroy?.(); }
+  const res = JSON.parse(out);
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
+  return res.result;
+};
+py.FS.mkdirTree('/data');
+const path = `/data/${basename(data)}`;
+py.FS.writeFile(path, readFileSync(data));
+await call('dataset.open', { path, name: basename(data) });
+for (const step of ['qc', 'preprocess', 'pca', 'neighbors', 'umap']) lap(`${step}: ${(await call('step.run', { step, params: {} })).entry.status}`);
+const pca = JSON.parse(await py.runPythonAsync(`
+import json, numpy as np, sclab_web.rpc as r
+P = r.S.adata.obsm["X_pca"][:, :2]
+c = np.median(P, axis=0); rad = float(np.median(np.linalg.norm(P - c, axis=1)))
+json.dumps({"c": c.tolist(), "r": rad})`));
+const N = 150;
+const pts = Array.from({ length: N }, (_, i) => {
+  const a = ((i % (N - 1)) / (N - 1)) * 2 * Math.PI;
+  const r = pca.r * (1 + 0.08 * Math.sin(12 * a));
+  return `${(pca.c[0] + r * Math.cos(a)).toFixed(4)},${(pca.c[1] + r * Math.sin(a)).toFixed(4)}`;
+});
+const guide = { path: 'M ' + pts.join(' L '), basis: 'X_pca', dims: [0, 1] };
+const GP = 'guided_pseudotime';
+assert((await call('pseudotime.path_closed', { path: guide.path })) === true, '150-vertex closed path is closed');
+const ps = await call('step.panel_state', { step: GP, params: { use_rep: 'X_pca', guide, order_rep: null } });
+assert(!ps.reason, `panel: no reason (${ps.reason})`);
+let t = performance.now();
+const run = await call('step.run', { step: GP, params: { use_rep: 'X_pca', guide, order_rep: null, start: 'Total counts drop' } });
+lap(`run (150 vertices, Total counts drop): ${run.entry.status} in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+assert(run.entry.status === 'success', 'run succeeds');
+t = performance.now();
+const sig = await call('pseudotime.signal', { use_rep: 'X_pca', guide });
+lap(`signal: ${sig.n_cells} cells, periodic ${sig.periodic}, ${((performance.now() - t) / 1000).toFixed(1)} s`);
+assert(sig.periodic && sig.n_cells > 100, 'signal on the dense path');
+const est = await call('pseudotime.estimate_start', { key: 'pseudotime' });
+lap(`start: drop at ${est.position.toFixed(3)}, confidence ${est.confidence.toFixed(2)}`);
+const curve = await call('pseudotime.curve', { key: 'pseudotime' });
+assert(curve.points.length > 10, 'fitted curve');
+await py.runPythonAsync(`
+import pandas as pd, numpy as np, sclab_web.rpc as r
+a = r.S.adata
+a.obs["half"] = pd.Categorical(np.where(np.arange(a.n_obs) % 2 == 0, "even", "odd"))`);
+const sub = await call('pseudotime.signal', { use_rep: 'X_pca', guide, cells_key: 'half', cells_values: ['even'] });
+assert(sub.n_cells < sig.n_cells, `signal on a subset: ${sub.n_cells} of ${sig.n_cells}`);
+
+// ---------------------------------------------------------------- stages (sclab dev42)
+const nObs = Number(await py.runPythonAsync('import sclab_web.rpc as r; r.S.adata.n_obs'));
+// Cells: the category counts the panel shows, and its options
+const vc = await call('obs.value_counts', { column: 'batch' });
+lap(`batch: ${vc.values.map((v, i) => `${v} ${vc.counts[i]}`).join(', ')}`);
+assert(vc.counts.reduce((a, b) => a + b, 0) === nObs && vc.values.length >= 2, 'value counts cover every cell');
+const one = vc.values[0];
+const nOne = vc.counts[0];
+// the app's base values: everything the panel may have set, explicit (cells_values left to unset: explicit null is none)
+const vals0 = { use_rep: 'X_pca', guide, start: 'As drawn', cells_key: null, order_method: 'Draw', order_rep: 'X_pca', order_dims: [0, 1], key_added: 'pseudotime' };
+const panel = (params, unset) => call('step.panel_state', { step: GP, params: { ...vals0, ...params }, ...(unset ? { unset } : {}) });
+let st = await panel({}, ['cells_values']);
+assert(!st.reason, `stages panel: no reason (${st.reason})`);
+const colOpts = st.params.cells_key.options;
+assert(colOpts[0][1] === null && colOpts.some(([, v]) => v === 'batch'), `Cells from: none first, then batch (${JSON.stringify(colOpts.slice(0, 4))})`);
+assert(st.params.cells_values.visible === false, 'Categories hidden without a column');
+st = await panel({ cells_key: 'batch' }, ['cells_values']);
+assert(!st.reason && st.params.cells_values.visible, 'a column: no reason, Categories shown');
+assert(JSON.stringify(st.params.cells_values.value) === JSON.stringify(vc.values.slice().sort()), `Categories follow the default: all (${JSON.stringify(st.params.cells_values.value)})`);
+assert(st.params.cells_values.options.every(([l]) => vc.values.includes(l)), 'category labels match the counts keys');
+st = await panel({ cells_key: 'batch', cells_values: [] });
+assert(st.reason === 'No cells selected', `None: "${st.reason}"`);
+st = await panel({ cells_key: 'batch', cells_values: [one] });
+assert(!st.reason, `one category: no reason (${st.reason})`);
+st = await panel({ cells_key: 'batch' }, ['cells_values']);
+assert(st.params.cells_values.value.length === vc.values.length, 'All (unset) again: every category');
+// Order: reasons
+st = await panel({ order_method: 'Auto', order_dims: [0, 1, 2] }, ['cells_values']);
+assert(st.reason === 'Auto uses 2 components for now', `Auto with 3 components: "${st.reason}"`);
+st = await panel({ order_method: 'Draw', order_dims: [0] });
+assert(st.reason === 'Draw uses 2 components', `Draw with 1 component: "${st.reason}"`);
+st = await panel({ order_method: 'Draw', order_dims: [1, 0] });
+assert(st.reason === 'Draw the path again: the embedding changed', `stale path (components swapped): "${st.reason}"`);
+st = await panel({ order_method: 'Auto', order_dims: [0, 1], guide: null });
+assert(!st.reason, `Auto without a path: no reason (${st.reason})`);
+st = await panel({ order_method: 'Auto', order_dims: [0, 1], guide: null, start: 'Total counts drop' });
+assert(!st.reason, `Auto is closed: Start other than As drawn has no reason (${st.reason})`);
+const umapKey = py.runPython('import sclab_web.rpc as r; next(k for k in r.S.adata.obsm if "umap" in k.lower())');
+st = await panel({ use_rep: umapKey, order_dims: [0, 1] });
+assert(!st.reason, `Fit on ${umapKey}: no reason (${st.reason})`);
+assert(st.params.use_rep.options.some(([, v]) => v === umapKey) && st.params.order_rep.options.some(([, v]) => v === umapKey), 'Fit on and Embedding offer UMAP');
+st = await panel({ order_rep: umapKey, order_dims: [0, 1] });
+assert(st.reason === 'Draw the path again: the embedding changed', `path drawn on PCA, Order on UMAP: "${st.reason}"`);
+
+// runs as the app sends them: only the values the user set
+const nan = async (key) =>
+  JSON.parse(await py.runPythonAsync(`
+import json, numpy as np, sclab_web.rpc as r
+a = r.S.adata
+t = a.obs["${key}"].to_numpy(dtype=float)
+inside = (a.obs["batch"].astype(str) == ${JSON.stringify(String(one))}).to_numpy()
+json.dumps({"finite": int(np.isfinite(t).sum()), "outside": int(np.isfinite(t[~inside]).sum()), "inside": int(np.isfinite(t[inside]).sum())})`));
+let res = await call('step.run', { step: GP, params: { ...vals0, cells_key: 'batch', cells_values: [one], key_added: 'pt_sub' } });
+assert(res.entry.status === 'success', 'run: Draw on one batch');
+let n = await nan('pt_sub');
+lap(`Draw on ${one}: ${n.inside} of ${nOne} cells with a pseudotime, ${n.outside} outside`);
+assert(n.outside === 0 && n.inside > 0 && n.inside <= nOne, 'cells outside the subset get NaN');
+const rec = res.entry.params;
+assert(rec.order_method === 'Draw' && rec.order_rep === 'X_pca' && JSON.stringify(rec.order_dims) === '[0,1]', `history records Order (${rec.order_method}, ${rec.order_rep}, ${JSON.stringify(rec.order_dims)})`);
+// Auto: sclab dev42's auto_path orders the cells by their angle around the origin (periodic_parameter), so it fails on
+// this ring in PCA (not centered at 0: "Automatic drawing could not find a path"). It fails as a run (StepFailed), and
+// works on the same ring centered (X_ring: each cell's angle around the PCA ring's middle, as cos and sin)
+let threw = '';
+try {
+  await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_pca', order_dims: [0, 1], key_added: 'pt_auto' } });
+} catch (e) {
+  threw = e.message;
+}
+lap(`Auto on PCA: ${threw || 'success'}`);
+assert(!threw || threw.includes('StepFailed'), 'Auto on PCA: a run that fails is a StepFailed');
+await py.runPythonAsync(`
+import numpy as np, sclab_web.rpc as r
+a = r.S.adata
+P = a.obsm["X_pca"][:, :2]
+c = np.median(P, axis=0)
+ang = np.arctan2(P[:, 1] - c[1], P[:, 0] - c[0])
+rng = np.random.default_rng(0)
+a.obsm["X_ring"] = np.column_stack([np.cos(ang), np.sin(ang)]) * (1 + 0.05 * rng.standard_normal((a.n_obs, 1)))`);
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_ring', order_dims: [0, 1], cells_key: 'batch', cells_values: [one], key_added: 'pt_auto', start: 'Total counts drop' } });
+assert(res.entry.status === 'success', 'run: Auto on one batch (X_ring), Fit on PCA, Total counts drop');
+n = await nan('pt_auto');
+lap(`Auto on ${one}: ${n.inside} of ${nOne} cells, ${n.outside} outside`);
+assert(n.outside === 0 && n.inside > nOne / 2, 'Auto orders the subset only');
+const est2 = await call('pseudotime.estimate_start', { key: 'pt_auto' });
+assert(est2 && est2.n_cells === n.inside, `Start plot of the subset (${est2?.n_cells} cells)`);
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_auto_all' } });
+n = await nan('pt_auto_all');
+assert(res.entry.status === 'success' && n.finite > nOne, `Auto on all cells: ${n.finite} cells`);
+// Plot signal: Auto's path, and the subset
+const sigAuto = await call('pseudotime.signal', { use_rep: 'X_pca', guide: { path: 'auto', basis: 'X_ring', dims: [0, 1] }, cells_key: 'batch', cells_values: [one] });
+assert(sigAuto.periodic && sigAuto.n_cells <= nOne && sigAuto.n_cells > nOne / 2, `signal on Auto's path, one batch: ${sigAuto.n_cells} cells`);
+threw = '';
+try {
+  await call('pseudotime.signal', { use_rep: 'X_pca', guide, cells_key: 'batch', cells_values: [] });
+} catch (e) {
+  threw = e.message;
+}
+assert(threw.includes('No cells selected'), `signal with no category: ${threw}`);
+const sigAll = await call('pseudotime.signal', { use_rep: 'X_pca', guide, cells_key: 'batch', cells_values: null });
+assert(sigAll.n_cells === sig.n_cells, 'signal with cells_values null: all categories');
+console.log('CHECK GP OK');

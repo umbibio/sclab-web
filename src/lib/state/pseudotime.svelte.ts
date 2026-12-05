@@ -1,8 +1,14 @@
-// Guided Pseudotime (StepPanel.dc.html `pseudotime`, LayoutB drawing mode): the path, drawn on the main plot or "auto",
-// is the step's `guide` param ({path, basis, dims}: sclab.tools.cellflow.drawn_path's arguments), set as a value the
-// user changed so it goes with every panel_state and run. The basis is "Use representation": drawing switches the main
-// plot to it and records its axes. While drawing, the plot controls and the View only switch are locked and the drag
-// draws instead of panning; Finish turns the strokes into SVG path data in data coordinates.
+// Guided Pseudotime (StepPanel.dc.html `pseudotime`, LayoutB drawing mode; docs/contracts/guided-pseudotime-stages.md):
+// one step whose panel has three sections, Cells · Order · Fit (Start ends Fit), as sclab dev42's stages.
+// Cells: `cells_key` (an obs column, null: all cells) and `cells_values` (its categories; "All" leaves the value unset,
+// so it follows sclab's default, every category of the column). Order: `order_method` (Draw | Auto), `order_rep` and
+// `order_dims` (the embedding and its 2 components, set together and explicitly once the user touches Order), and the
+// drawn path, the step's `guide` param ({path, basis, dims}: sclab.tools.cellflow.drawn_path's arguments), set as a
+// value the user changed so it goes with every panel_state and run. Drawing switches the main plot to Order's embedding
+// and components; a path drawn on other axes is stale (sclab's "Draw the path again: the embedding changed"). Auto
+// keeps the drawn path (Draw brings it back); a legacy guide of "auto" reads as Auto. While drawing, the plot controls
+// and the View only switch are locked and the drag draws instead of panning; Finish turns the strokes into SVG path
+// data in data coordinates.
 // The notebook's buttons around the step are widget callbacks in sclab, not step actions: Plot signal (a plot tab),
 // the fitted curve (drawn over the main plot) and the Start plot come from rpc's pseudotime.* methods.
 // Start (sclab dev33, closed paths): where the pseudotime starts, the step's `start` param ("As drawn", "Total counts
@@ -13,7 +19,7 @@ import { untrack } from 'svelte';
 import type { PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
-import { axisIndex, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
+import { axisIndex, axisKey, basisName, componentName, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { isLoadFirst, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -27,6 +33,37 @@ export const AS_DRAWN = 'As drawn';
 export const COUNTS_DROP = 'Total counts drop';
 export const MANUAL = 'Manual';
 export const START_MODES = [AS_DRAWN, COUNTS_DROP, MANUAL] as const;
+/** The step's `order_method` choices (sclab dev42's DRAW, AUTO_ORDER). */
+export const DRAW = 'Draw';
+export const AUTO = 'Auto';
+
+/** The panel's sections (stages), in order. */
+export const SECTIONS = [
+  ['cells', 'Cells'],
+  ['order', 'Order'],
+  ['fit', 'Fit'],
+] as const;
+export type Section = (typeof SECTIONS)[number][0];
+
+/** sclab's reasons by the section they belong to (the rest: Run's line only). */
+const isCellsReason = (r: string) => r === 'No cells selected' || r.startsWith('Subset by ') || r.startsWith('Categories ');
+const ORDER_REASONS = new Set([
+  'Draw a path first',
+  'Draw the path again: the embedding changed',
+  'Draw uses 2 components',
+  'Draw needs exactly 2 components',
+  'Auto uses 2 components for now',
+  "Choose an 'Embedding'",
+]);
+const isOrderReason = (r: string) =>
+  ORDER_REASONS.has(r) || /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column)/.test(r);
+/** Start other than As drawn on an open path (Draw) or, should Auto ever be open, in Auto */
+export const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
+const NEEDS_CLOSED_AUTO = 'Needs a closed path · use Draw in Order';
+/** Order's controls while drawing */
+export const LOCKED_DRAWING = 'Locked while drawing, so the path matches the plot. Finish or abandon drawing to change.';
+
+const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
 /** sclab's default `smoothing` */
 const SMOOTHING = 1e-4;
 /** Wait after the last Smoothing or data change before fitting again. */
@@ -155,7 +192,7 @@ export function parsePath(path: string): Pt[][] {
 
 class Pseudotime {
   drawing = $state<Drawing | null>(null);
-  /** the last drawn path per step item: Draw after Auto brings it back */
+  /** the last drawn path per step item: Draw after a legacy Automatic guide brings it back */
   private drawn: Record<string, PseudotimeGuide> = {};
   /** Plot signal per step item, shown in its plot tab */
   signal = $state.raw<Record<string, PseudotimeSignal>>({});
@@ -170,6 +207,11 @@ class Pseudotime {
   private startSeq: Record<string, number> = {};
   /** sclab's closed check per drawn path string (pseudotime.path_closed): a near-closed drawing counts */
   closedPaths = $state.raw<Record<string, boolean>>({});
+  /** collapsed sections, by "<item key>|<section>" (all open by default) */
+  collapsed = $state.raw<Record<string, boolean>>({});
+  /** cells per category of an obs column (obs.value_counts), for Cells; dropped when the data changes */
+  counts = $state.raw<Record<string, Record<string, number>>>({});
+  private countsAsked = new Set<string>();
 
   /** The Guided Pseudotime item whose path the main plot shows: the selected one, else the step's first. */
   get key(): string {
@@ -177,18 +219,181 @@ class Pseudotime {
     return steps.items.find((i) => i.step.name === GP)?.key ?? '';
   }
 
+  /** The step's `guide` (a drawn path, or a legacy "auto"). */
   guide(key: string): PseudotimeGuide | null {
     const g = steps.values[key]?.guide;
     return isGuide(g) ? g : null;
   }
 
+  /** The drawn path ('auto' is not one). */
+  drawnGuide(key: string): PseudotimeGuide | null {
+    const g = this.guide(key);
+    return g && g.path !== 'auto' ? g : null;
+  }
+
+  /** Order's method: a legacy guide of "auto" is Auto (as sclab's _order). */
   mode(key: string): 'draw' | 'auto' {
-    return this.guide(key)?.path === 'auto' ? 'auto' : 'draw';
+    if (this.guide(key)?.path === 'auto') return 'auto';
+    return steps.values[key]?.order_method === AUTO ? 'auto' : 'draw';
   }
 
   private useRep(key: string): string {
     const v = steps.values[key]?.use_rep;
     return typeof v === 'string' ? v : '';
+  }
+
+  // ---------------------------------------------------------------- Cells
+
+  /** Cells' column (null: all cells). */
+  cellsKey(key: string): string | null {
+    const v = steps.values[key]?.cells_key;
+    return typeof v === 'string' && v ? v : null;
+  }
+
+  /** The categories kept (the panel's value: every category while it follows the default). */
+  cellsValues(key: string): unknown[] {
+    const v = steps.values[key]?.cells_values;
+    return Array.isArray(v) ? v : [];
+  }
+
+  /** A new column: its categories follow sclab's default again (all). */
+  setCellsKey(key: string, column: string | null) {
+    if (this.lockReason()) return;
+    steps.setValue(key, 'cells_key', column);
+    steps.unsetValue(key, 'cells_values');
+  }
+
+  /** All: follow the default (every category, also after the column's categories change); None: []. */
+  setCellsAll(key: string, all: boolean) {
+    if (this.lockReason()) return;
+    if (all) steps.unsetValue(key, 'cells_values');
+    else steps.setValue(key, 'cells_values', []);
+  }
+
+  setCellsValues(key: string, values: unknown[]) {
+    if (!this.lockReason()) steps.setValue(key, 'cells_values', values);
+  }
+
+  /** Cells per category of `column` (text keys), loading them once per data; null until known. */
+  countsOf(column: string | null): Record<string, number> | null {
+    if (!column) return null;
+    const c = this.counts[column];
+    if (!c && !this.countsAsked.has(column) && runtime.status === 'ready') {
+      this.countsAsked.add(column);
+      // asked from a template: outside it
+      queueMicrotask(() => void this.loadCounts(column));
+    }
+    return c ?? null;
+  }
+
+  private async loadCounts(column: string) {
+    try {
+      const r = await runtime.backend.call('obs.value_counts', { column });
+      const m: Record<string, number> = {};
+      r.values.forEach((v, i) => (m[v] = r.counts[i]));
+      this.counts = { ...this.counts, [column]: m };
+    } catch (e) {
+      log.event(`Guided Pseudotime · categories of ${column} · ${toErrorInfo(e).message.split('\n')[0]}`);
+    }
+  }
+
+  dropCounts() {
+    this.countsAsked.clear();
+    if (Object.keys(this.counts).length) this.counts = {};
+  }
+
+  /** Cells taking part (null: not known yet). */
+  nCells(key: string): number | null {
+    const n = dataset.summary?.n_obs ?? 0;
+    const col = this.cellsKey(key);
+    if (!col) return n;
+    const c = this.countsOf(col);
+    if (!c) return null;
+    return this.cellsValues(key).reduce<number>((a, v) => a + (c[String(v)] ?? 0), 0);
+  }
+
+  // ---------------------------------------------------------------- Order
+
+  /** Order's embedding: `order_rep`, else the path's (sclab: none = the guide's), else PCA, else the first. */
+  orderRep(key: string): string {
+    const v = steps.values[key]?.order_rep;
+    if (typeof v === 'string' && v) return v;
+    const g = this.guide(key);
+    if (g?.basis) return g.basis;
+    const e = embeddings(dataset.summary);
+    return (e.find((o) => o.key === 'X_pca') ?? e.find((o) => o.key.startsWith('X_')) ?? e[0])?.key ?? '';
+  }
+
+  /** Order's components (0-based): `order_dims`, else the path's, else the first two. */
+  orderDims(key: string): number[] {
+    const v = steps.values[key]?.order_dims;
+    if (Array.isArray(v) && v.length && v.every((d) => Number.isInteger(d))) return v as number[];
+    const g = this.guide(key);
+    return g ? [...g.dims] : [0, 1];
+  }
+
+  /** "PC1 × PC2" */
+  axesText(rep: string, dims: number[]): string {
+    return dims.map((d) => componentName(rep, d)).join(' × ');
+  }
+
+  private width(rep: string): number {
+    return embeddings(dataset.summary).find((o) => o.key === rep)?.width ?? 0;
+  }
+
+  /** Embedding and components, set together and explicitly. */
+  private setOrder(key: string, rep: string, dims: number[]) {
+    steps.setValue(key, 'order_rep', rep || null);
+    steps.setValue(key, 'order_dims', [...dims]);
+  }
+
+  /** Why Order's controls can't change now ('' = they can). */
+  orderLock(key: string): string {
+    return this.lockReason() || (this.drawing?.key === key ? LOCKED_DRAWING : '');
+  }
+
+  /** Method: Draw keeps (or brings back) the drawn path; Auto fits a closed path around the cells on the embedding.
+   *  Draw takes 2 components (the first two kept). */
+  setMode(key: string, mode: 'draw' | 'auto') {
+    if (this.lockReason() || mode === this.mode(key)) return;
+    if (this.drawing?.key === key) this.abandon(true);
+    const rep = this.orderRep(key);
+    const dims = this.orderDims(key);
+    if (this.guide(key)?.path === 'auto') steps.setValue(key, 'guide', this.drawn[key] ?? null);
+    steps.setValue(key, 'order_method', mode === 'auto' ? AUTO : DRAW);
+    this.setOrder(key, rep, mode === 'draw' ? dims.slice(0, 2) : dims);
+  }
+
+  /** Embedding: the components kept when it has them, else its first two (as many as before). */
+  setOrderRep(key: string, rep: string) {
+    if (this.orderLock(key)) return;
+    const dims = this.orderDims(key);
+    const w = this.width(rep);
+    this.setOrder(key, rep, dims.every((d) => d < w) ? dims : dims.map((_, i) => i).filter((i) => i < Math.max(2, w)));
+  }
+
+  /** Component `j`: one another select holds swaps with it. */
+  setOrderDim(key: string, j: number, d: number) {
+    if (this.orderLock(key)) return;
+    const nd = [...this.orderDims(key)];
+    const o = nd.indexOf(d);
+    if (o >= 0 && o !== j) nd[o] = nd[j];
+    nd[j] = d;
+    this.setOrder(key, this.orderRep(key), nd);
+  }
+
+  /** Auto: one more component (the first not chosen); sclab takes 2 for now. */
+  addOrderDim(key: string) {
+    if (this.orderLock(key)) return;
+    const nd = this.orderDims(key);
+    const w = this.width(this.orderRep(key));
+    const next = Array.from({ length: w }, (_, i) => i).find((i) => !nd.includes(i));
+    if (next !== undefined) this.setOrder(key, this.orderRep(key), [...nd, next]);
+  }
+
+  dropOrderDim(key: string, j: number) {
+    if (this.orderLock(key)) return;
+    this.setOrder(key, this.orderRep(key), this.orderDims(key).filter((_, i) => i !== j));
   }
 
   /** Why the Path control can't start drawing or switch now ('' = it can). */
@@ -198,41 +403,26 @@ class Pseudotime {
     return '';
   }
 
-  /** Why the use_rep can't be drawn on ('' = it can). */
+  /** Why Order's embedding can't be drawn on ('' = it can). */
   basisProblem(key: string): string {
-    const rep = this.useRep(key);
-    const e = embeddings(dataset.summary).find((o) => o.key === rep);
-    if (!rep || !e) return "Choose a 'Use representation'";
+    const rep = this.orderRep(key);
+    if (!rep || !this.width(rep)) return "Choose an 'Embedding'";
+    if (this.orderDims(key).length !== 2) return 'Draw uses 2 components';
     return '';
   }
 
-  /** Path: Draw keeps (or brings back) a drawn path; Auto fits a closed path around the cells of "Use representation". */
-  setMode(key: string, mode: 'draw' | 'auto') {
-    if (this.lockReason() || mode === this.mode(key)) return;
-    if (this.drawing?.key === key) this.abandon(true);
-    const g = this.guide(key);
-    if (g && g.path !== 'auto') this.drawn[key] = g;
-    if (mode === 'auto') steps.setValue(key, 'guide', { path: 'auto', basis: this.useRep(key), dims: [0, 1] });
-    else steps.setValue(key, 'guide', this.drawn[key] ?? null);
-  }
-
-  /** Auto follows "Use representation". */
-  followRep(key: string) {
-    const g = this.guide(key);
-    const rep = this.useRep(key);
-    if (g?.path === 'auto' && rep && g.basis !== rep && !this.basisProblem(key)) steps.setValue(key, 'guide', { path: 'auto', basis: rep, dims: [0, 1] });
-  }
-
-  /** Start drawing: the main plot shows "Use representation" (its axes kept if it already does). */
+  /** Start drawing: the main plot shows Order's embedding and components. */
   start(key: string) {
     if (this.lockReason() || this.basisProblem(key) || this.drawing) return;
-    const rep = this.useRep(key);
+    const rep = this.orderRep(key);
+    const [d0, d1] = this.orderDims(key);
     plots.focus(MAIN);
+    // a new data key resets the axes: then the components
     if (plots.mainControls.data_key !== rep) plots.update({ data_key: rep });
     const c = plots.mainControls;
-    const width = embeddings(dataset.summary).find((o) => o.key === rep)?.width ?? 2;
-    const dims: [number, number] = [Math.max(0, axisIndex(rep, c.selected_axes_1, width)), Math.max(0, axisIndex(rep, c.selected_axes_2, width))];
-    this.drawing = { key, basis: rep, dims, strokes: [], prev: this.guide(key) };
+    const ax: [string, string] = [axisKey(rep, d0), axisKey(rep, d1)];
+    if (c.selected_axes_1 !== ax[0] || c.selected_axes_2 !== ax[1]) plots.update({ selected_axes_1: ax[0], selected_axes_2: ax[1] });
+    this.drawing = { key, basis: rep, dims: [d0, d1], strokes: [], prev: this.guide(key) };
     this.curveOn = false;
     log.event('Guided Pseudotime · drawing a path');
   }
@@ -258,7 +448,7 @@ class Pseudotime {
     if (!quiet) toasts.push('info', 'Drawing abandoned');
   }
 
-  finish() {
+  async finish() {
     const d = this.drawing;
     if (!d) return;
     const path = pathData(d.strokes);
@@ -271,16 +461,18 @@ class Pseudotime {
     this.drawing = null;
     this.drawn[d.key] = guide;
     steps.setValue(d.key, 'guide', guide);
-    toasts.push('info', 'Path saved');
+    // the path's axes are Order's (explicit, as the run records them)
+    this.setOrder(d.key, d.basis, d.dims);
+    await this.checkClosed(path);
+    const closed = this.closedPaths[path];
+    toasts.push('info', closed === undefined ? 'Path saved' : `Path saved · ${closed ? 'closed' : 'open'}`);
   }
 
-  /** Why the step can't run now beyond sclab's reason ('' = it can): drawing, or Draw without a path (sclab would
-   *  fall back to an obs["drawn_path"] left by an earlier run, which a replay can't rebuild). */
-  /** Whether the path of `key` is closed by sclab's check; null: no path, or not known yet. */
+  /** Whether the Order path of `key` is closed by sclab's check (Auto's is); null: no path, or not known yet. */
   isClosed(key: string): boolean | null {
-    const g = this.guide(key);
+    if (this.mode(key) === 'auto') return true;
+    const g = this.drawnGuide(key);
     if (!g) return null;
-    if (g.path === 'auto') return true;
     return this.closedPaths[g.path] ?? null;
   }
 
@@ -295,16 +487,73 @@ class Pseudotime {
     }
   }
 
-  /** sclab's reason when a Start other than As drawn is chosen on an open path ('' = none): shown under Start. */
+  /** A Start other than As drawn on an open path ('' = none): shown under Start and in Fit's header. */
   startOpenWhy(key: string): string {
     if (this.isClosed(key) !== false || this.startMode(key) === AS_DRAWN) return '';
-    return steps.panels[key]?.reason || "The path is open: choose Start 'As drawn'";
+    return this.mode(key) === 'auto' ? NEEDS_CLOSED_AUTO : NEEDS_CLOSED;
   }
 
+  /** What blocks Run, per section ('' = nothing): sclab's reason in the section it belongs to; Order without a drawn
+   *  path (sclab would fall back to an obs["drawn_path"] left by an earlier run, which a replay can't rebuild); Start
+   *  on an open path. */
+  sections(key: string): Record<Section, string> {
+    const r = steps.panels[key]?.reason ?? '';
+    const cells = isCellsReason(r) ? r : '';
+    // none for Order while its path is being drawn
+    const drawing = this.drawing?.key === key;
+    const order = drawing ? '' : this.mode(key) === 'draw' && !this.drawnGuide(key) ? 'Draw a path first' : isOrderReason(r) ? r : '';
+    return { cells, order, fit: this.startOpenWhy(key) };
+  }
+
+  /** A section's one-line status (shown collapsed). */
+  status(key: string, sec: Section): string {
+    if (sec === 'cells') {
+      const n = this.nCells(key);
+      const all = dataset.summary?.n_obs ?? 0;
+      return n === null ? `${fmtN(all)} cells` : `${fmtN(n)} of ${fmtN(all)} cells`;
+    }
+    if (sec === 'order') {
+      const rep = this.orderRep(key);
+      if (this.mode(key) === 'auto') return `Auto · ${basisName(rep)} · ${this.axesText(rep, this.orderDims(key))}`;
+      return this.pathText(key);
+    }
+    const mode = this.startMode(key);
+    const offset = num(steps.values[key]?.start_offset, 0);
+    const start = mode === COUNTS_DROP ? 'total counts drop' : mode === MANUAL ? `manual ${offset.toFixed(2)}` : 'as drawn';
+    return `${basisName(this.useRep(key))} · start: ${start}`;
+  }
+
+  /** Draw's path line: "Drawn · closed · 24 points · PC1 × PC2", "No path", "Drawing on the plot". */
+  pathText(key: string): string {
+    if (this.drawing?.key === key) return 'Drawing on the plot';
+    const g = this.drawnGuide(key);
+    if (!g) return 'No path';
+    const closed = this.isClosed(key);
+    const n = parsePath(g.path).flat().length;
+    return ['Drawn', closed === null ? '' : closed ? 'closed' : 'open', `${n} points`, this.axesText(g.basis, g.dims)].filter(Boolean).join(' · ');
+  }
+
+  isCollapsed(key: string, sec: Section): boolean {
+    return !!this.collapsed[`${key}|${sec}`];
+  }
+
+  toggleSection(key: string, sec: Section) {
+    const k = `${key}|${sec}`;
+    this.collapsed = { ...this.collapsed, [k]: !this.collapsed[k] };
+  }
+
+  /** Why Run is off beyond sclab's reason ('' = it isn't): drawing, or a section's reason (Cells, then Order). */
   runBlock(key: string): string {
     if (this.drawing?.key === key) return 'Finish or abandon drawing first';
-    if (this.mode(key) === 'draw' && !this.guide(key)) return 'Draw a path first';
-    return '';
+    const s = this.sections(key);
+    return s.cells || s.order;
+  }
+
+  /** The line under Run: the first section's reason, "Fix Start above" for Start's, else sclab's reason. */
+  runLine(key: string): string {
+    if (this.drawing?.key === key) return '';
+    const s = this.sections(key);
+    return s.cells || s.order || (s.fit ? 'Fix Start above' : (steps.reasons(key).blocked ?? ''));
   }
 
   // ---------------------------------------------------------------- overlays on the main plot
@@ -322,8 +571,9 @@ class Pseudotime {
       return out;
     }
     const key = this.key;
-    const g = key ? this.guide(key) : null;
-    if (g && g.path !== 'auto' && on(g.basis, g.dims)) for (const s of parsePath(g.path)) out.push({ pts: s, dots: true });
+    // the drawn path while Order draws (Auto keeps it for Draw, not shown)
+    const g = key && this.mode(key) === 'draw' ? this.drawnGuide(key) : null;
+    if (g && on(g.basis, g.dims)) for (const s of parsePath(g.path)) out.push({ pts: s, dots: true });
     const cv = this.curve;
     if (this.curveOn && cv && cv.use_rep === c.data_key && ax[0] >= 0 && ax[1] >= 0 && this.fitted(cv.key)) {
       const pts = cv.points.filter((p) => p.length > Math.max(ax[0], ax[1])).map((p): Pt => [p[ax[0]], p[ax[1]]]);
@@ -360,8 +610,8 @@ class Pseudotime {
     if (runtime.status !== 'ready') return 'Python not ready';
     if (this.drawing?.key === key) return 'Finish or abandon drawing first';
     if (action === 'signal') {
-      if (!this.guide(key)) return 'Draw a path first';
-      return this.basisProblem(key) || steps.reasons(key).blocked || '';
+      const s = this.sections(key);
+      return s.order || s.cells || steps.reasons(key).blocked || this.basisProblem(key) || '';
     }
     if (!this.fitted(this.keyAdded(key))) return 'Compute pseudotime first';
     return '';
@@ -384,20 +634,29 @@ class Pseudotime {
     }
   }
 
-  /** Plot signal: each component along the path, in a plot tab. */
+  /** Order's path as drawn_path takes it: the drawn guide (Draw), or "auto" on Order's embedding and components. */
+  private orderGuide(key: string): PseudotimeGuide | null {
+    if (this.mode(key) === 'draw') return this.drawnGuide(key);
+    const [d0 = 0, d1 = 1] = this.orderDims(key);
+    return { path: 'auto', basis: this.orderRep(key), dims: [d0, d1] };
+  }
+
+  /** Plot signal: each component along Order's path, for the cells of Cells, in a plot tab. */
   async plotSignal(key: string) {
     if (this.actionBlock(key, 'signal')) return;
+    const guide = this.orderGuide(key);
+    if (!guide) return;
     const v = steps.values[key] ?? {};
-    const num = (x: unknown, d: number) => (typeof x === 'number' && Number.isFinite(x) ? x : d);
+    const cellsKey = this.cellsKey(key);
     const res = await this.act('signal', 'Plot signal', () =>
       runtime.backend.call('pseudotime.signal', {
         use_rep: this.useRep(key),
-        guide: $state.snapshot(this.guide(key)!) as PseudotimeGuide,
+        guide: $state.snapshot(guide) as PseudotimeGuide,
         residue_threshold: num(v.residue_threshold, 1),
         roughness: num(v.roughness, 0),
         min_snr: num(v.min_snr, 0.25),
-        cells_key: typeof v.cells_key === 'string' ? v.cells_key : null,
-        cells_values: Array.isArray(v.cells_values) ? (v.cells_values as unknown[]) : null,
+        cells_key: cellsKey,
+        cells_values: cellsKey ? ($state.snapshot(this.cellsValues(key)) as unknown[]) : null,
       }),
     );
     if (!res) return;
@@ -521,14 +780,15 @@ class Pseudotime {
     this.startPlot = {};
     this.startWhy = {};
     this.closedPaths = {};
+    this.dropCounts();
   }
 }
 
 export const pseudotime = new Pseudotime();
 steps.ranHooks.push((key) => pseudotime.ran(key));
 
-// a new or closed dataset (steps.reset empties the list) starts over; a drawing whose data went away ends; Auto follows
-// Use representation
+// a new or closed dataset (steps.reset empties the list) starts over; a drawing whose data went away ends; Cells'
+// counts are asked again when the data changes
 $effect.root(() => {
   $effect(() => {
     if (!steps.list.length) pseudotime.reset();
@@ -538,7 +798,8 @@ $effect.root(() => {
     if (d && !embeddings(dataset.summary).some((o) => o.key === d.basis)) pseudotime.abandon(true);
   });
   $effect(() => {
-    for (const it of steps.items) if (it.step.name === GP) pseudotime.followRep(it.key);
+    void dataset.summary;
+    untrack(() => pseudotime.dropCounts());
   });
   // sclab's closed check for each drawn path (the label, Start's choices); Python must be up
   $effect(() => {
