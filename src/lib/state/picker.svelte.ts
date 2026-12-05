@@ -187,6 +187,8 @@ interface Probe {
   reach: Check;
   cors: Check;
   size: string;
+  /** Content-Length in bytes, 0 when not reported */
+  bytes: number;
 }
 
 /** Delay before the automatic URL check, after the last keystroke. */
@@ -309,6 +311,11 @@ class Picker {
     return this.probe?.url === this.urlText.trim() ? this.probe.size : '';
   }
 
+  /** The URL check's Content-Length in bytes, 0 when unknown. */
+  get urlBytes(): number {
+    return this.probe?.url === this.urlText.trim() ? this.probe.bytes : 0;
+  }
+
   /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
    *  metadata, what opening it reads first); its size is not reported (many files). A folder: each 10x mtx file by name. */
   async checkUrl() {
@@ -339,6 +346,7 @@ class Picker {
             : { name: 'Reachable', st: 'failed', msg: `${res.status} ${res.statusText || 'Error'} · zarr.json` },
           cors: res.ok ? { name: 'CORS', st: 'ok', msg: 'Origin allowed' } : { name: 'CORS', st: 'todo', msg: 'Not checked · no file returned' },
           size: res.ok ? 'Not reported · many files' : '',
+          bytes: 0,
         };
         return;
       }
@@ -351,6 +359,7 @@ class Picker {
           reach: { name: 'Reachable', st: 'ok', msg: `${res.status} ${res.statusText || 'OK'}` },
           cors: { name: 'CORS', st: 'ok', msg: 'Origin allowed' },
           size: len > 0 ? `${fmtSize(len)} (Content-Length)` : 'Not reported',
+          bytes: len > 0 ? len : 0,
         };
       } else {
         this.probe = {
@@ -358,6 +367,7 @@ class Picker {
           reach: { name: 'Reachable', st: 'failed', msg: `${res.status} ${res.statusText || 'Error'}` },
           cors: { name: 'CORS', st: 'todo', msg: 'Not checked · no file returned' },
           size: '',
+          bytes: 0,
         };
       }
     } catch {
@@ -371,6 +381,7 @@ class Picker {
           msg: 'Blocked or no answer · server must allow this site (CORS)',
         },
         size: '',
+        bytes: 0,
       };
     } finally {
       this.checking = false;

@@ -2,6 +2,7 @@
 // size check (SizeCheck.dc.html) -> open. Keeps the source and barcode cap so Stop can reopen it.
 import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
 import { estimate } from '../sizing';
+import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mtxheader';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 
@@ -15,6 +16,8 @@ export interface Opening {
   done?: number;
   total?: number;
   lastLine: string;
+  /** reading a remote matrix's header (nothing downloaded yet) */
+  header?: boolean;
 }
 
 /** The size check dialog: verdict, then reading, then preparing the workspace; or an error. */
@@ -30,6 +33,11 @@ export interface Pending {
   /** reading phases as the backend reports them (progress labels), oldest first; `secs` once done */
   stages: { label: string; at: number; secs: number | null }[];
   error: ErrorInfo | null;
+  /** a remote 10x mtx folder checked from its matrix header: `staged` has no `path` until Open downloads it, `info`
+   *  is the header's (replaced by the staged folder's own when it is read) */
+  deferred: boolean;
+  /** the download Open runs, while it runs (`total` unknown: no Content-Length for some file) */
+  dl: { done: number; total?: number } | null;
 }
 
 export function sourceName(src: DatasetSource): string {
@@ -102,6 +110,31 @@ class Dataset {
     this.pending = null;
     this.opening = { name: sourceName(source), waiting: runtime.status !== 'ready', startedAt: Date.now(), label: '', lastLine: '' };
     try {
+      // a remote 10x mtx folder: the size check from the matrix's header, nothing downloaded until Open
+      const remote = remoteMtxMatrix(source);
+      if (remote) {
+        Object.assign(this.opening, { waiting: false, header: true, startedAt: Date.now() });
+        const header = await readMtxHeader(remote.url).catch(() => null);
+        if (header) {
+          this.pending = {
+            source,
+            staged: { path: '', name: sourceName(source), bytes: remote.bytes },
+            info: mtxInfoFromHeader(header, remote.bytes),
+            stageSecs: 0,
+            phase: 'check',
+            startedAt: 0,
+            readSecs: 0,
+            lastLine: '',
+            stages: [],
+            error: null,
+            deferred: true,
+            dl: null,
+          };
+          return;
+        }
+        // header unreadable (CORS on Range, not a matrix, ...): the old way, download first, then check
+        Object.assign(this.opening, { waiting: runtime.status !== 'ready', header: false });
+      }
       await runtime.whenReady();
       const t0 = Date.now();
       if (this.opening) Object.assign(this.opening, { waiting: false, startedAt: t0 });
@@ -125,7 +158,7 @@ class Dataset {
       }
       // a Zarr skips the size check: it opens in view only, Load checks the size (session.openView)
       const zarr = info.format === 'zarr';
-      this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null };
+      this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null, deferred: false, dl: null };
     } catch (e) {
       this.error = toErrorInfo(e);
       throw e;
@@ -140,6 +173,7 @@ class Dataset {
     if (!p) throw new Error('Nothing to open');
     Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: '', stages: [], error: null });
     try {
+      if (p.deferred) await this.stageDeferred(p);
       const summary = await runtime.backend.call(
         'dataset.open',
         { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow },
@@ -173,6 +207,39 @@ class Dataset {
       this.failPending(e);
       throw e;
     }
+  }
+
+  /** Open of a header-checked remote mtx folder: download it (progress `p.dl`), then read the staged folder's headers
+   *  again (its own shape wins over the header's). Stages: Downloading, Reading 10x mtx; dataset.open's follow. */
+  private async stageDeferred(p: Pending): Promise<void> {
+    if (p.staged.path) {
+      // staged by an earlier try (out of memory, Try again): no second download
+      p.stages = [{ label: 'Downloading', at: p.startedAt, secs: p.stageSecs }];
+      return;
+    }
+    await runtime.whenReady();
+    const t0 = Date.now();
+    const files = p.source.kind === 'mtx' ? p.source.files : [];
+    p.dl = { done: 0, total: files.length && files.every((f) => f.bytes) ? files.reduce((n, f) => n + f.bytes!, 0) : undefined };
+    p.stages = [{ label: 'Downloading', at: t0, secs: null }];
+    const staged = await runtime.backend.call(
+      'dataset.stage',
+      { source: plainSource(p.source) },
+      {
+        onEvent: (e) => {
+          if (e.type === 'progress') p.dl = { done: e.done ?? 0, total: e.total };
+        },
+      },
+    );
+    const t1 = Date.now();
+    p.stageSecs = (t1 - t0) / 1000;
+    p.stages[0].secs = p.stageSecs;
+    p.dl = null;
+    p.stages.push({ label: 'Reading 10x mtx', at: t1, secs: null });
+    const info = await runtime.backend.call('dataset.inspect', { path: staged.path });
+    if (info.format === 'mtx' && (info.problem || info.missing?.length)) throw new Error(info.problem ?? `Missing ${info.missing!.join(', ')}`);
+    p.staged = staged;
+    p.info = info;
   }
 
   /** A Zarr after prepare(): open it lazily (dataset.view), view only. The caller prepares the workspace after. */

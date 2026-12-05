@@ -23,10 +23,10 @@ await build({
 });
 
 // what the modules expect from a browser
-globalThis.location = { protocol: 'http:' };
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { picker, s3, lastUsed } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -60,12 +60,12 @@ try {
   s3.list();
   eq([s3.formError, s3.status], ['', 'listing'], 's3: listing starts');
   await until(() => s3.status === 'listed', 'root listing');
-  eq(s3.rows.map((r) => [r.name, r.kind, r.badge, r.openable, r.size]).slice(0, 3), [['GSM5123-pbmc', 'dir', '', false, null], ['lung-subset.zarr', 'dir', 'Zarr · view only', true, null], ['mixed', 'dir', '', false, null]], 's3: folder rows have no size and no mtx badge; a .zarr keeps its name badge');
-  eq(s3.rows.filter((r) => r.kind === 'file').map((r) => [r.name, r.badge, r.openable]), [['README.md', '', false], ['cell annotations.csv', '', false], ['pbmc-10k_filtered.h5', '10x h5', true]], 's3: file rows and badges');
+  eq(s3.rows.map((r) => [r.name, r.kind, r.badge, r.openable, r.size]).slice(0, 3), [['GSM5123-pbmc', 'dir', '', false, null], ['commented-mtx', 'dir', '', false, null], ['lung-subset.zarr', 'dir', 'Zarr · view only', true, null]], 's3: folder rows have no size and no mtx badge; a .zarr keeps its name badge');
+  eq(s3.rows.filter((r) => r.kind === 'file').map((r) => [r.name, r.badge, r.openable]), [['README.md', '', false], ['cell annotations.csv', '', false], ['huge-claimed.h5ad', '.h5ad', true], ['pbmc-10k_filtered.h5', '10x h5', true]], 's3: file rows and badges');
   eq([s3.crumbs, s3.bar], [[{ label: 'demo', prefix: '' }], null], 's3: root has one crumb and no mtx bar');
   eq(s3.recents.map((r) => [r.bucket, r.prefix]), [['demo', '']], 's3: listed bucket goes to recent');
   eq(JSON.parse(store.get('sclab.s3.recent')).length, 1, 's3: recent persisted');
-  eq(s3.loaded, 11, 's3: item count (8 folders, 3 files)');
+  eq(s3.loaded, 13, 's3: item count (9 folders, 4 files)');
   s3.q = 'MIXED';
   eq(s3.rows.map((r) => r.name), ['mixed'], 's3: filter is case-insensitive over loaded rows');
   s3.q = '';
@@ -78,6 +78,10 @@ try {
   const h5Row = s3.rows.find((r) => r.name === 'pbmc-10k_filtered.h5');
   s3.select(h5Row);
   eq([s3.isSelected(zarrRow), s3.isSelected(h5Row), picker.s3Object.fmt, picker.s3Object.size], [false, true, 'h5', 20], 's3: file object with its listing size');
+  s3.select(s3.rows.find((r) => r.name === 'huge-claimed.h5ad'));
+  eq([picker.s3Object.fmt, picker.s3Object.size, earlyWarning(picker.s3Object.size) !== null], ['h5ad', 400 * 2 ** 20, true], 's3: a 400 MB h5ad warns from the listing size');
+  s3.select(h5Row);
+  eq(earlyWarning(picker.s3Object.size), null, 's3: the 20-byte .h5 shows no line');
   s3.select(s3.rows.find((r) => r.name === 'README.md')); // not openable: ignored
   eq(picker.s3Object.name, 'pbmc-10k_filtered.h5', 's3: a non-openable row selects nothing');
 
@@ -198,8 +202,17 @@ try {
   eq([picker.tab, picker.parts.fmt, picker.urlNames, picker.urlNamesOpen], ['url', 'h5ad', { matrix: '', features: '', barcodes: '' }, false], 'url: Paste an object URL moves to the URL tab and clears the names');
   await picker.checkUrl();
   eq([picker.urlOk, picker.source.kind, picker.source.url.endsWith('/locked/data/pbmc.h5ad')], [true, 'url', true], 'url: object URL checks and opens as before');
+  // early warning: the URL check's Content-Length (bytes) and the S3 listing's size feed the aside's line
+  eq(picker.urlBytes, 10, 'url: the checked object reports its bytes (10)');
+  eq(earlyWarning(picker.urlBytes), null, 'early: a 10-byte file shows no line');
+  picker.urlText = `${fake.origin}/demo/huge-claimed.h5ad`;
+  eq([picker.urlBytes, picker.urlSize], [0, ''], 'url: bytes are of the checked URL only, none before the check');
+  await picker.checkUrl();
+  eq([picker.urlBytes, earlyWarning(picker.urlBytes) !== null, earlyWarningText(earlyWarning(picker.urlBytes))], [400 * 2 ** 20, true, 'Likely too large · about 4.7 GB needed · 3.8 GB free'], 'early: URL tab, 400 MB Content-Length warns');
   picker.urlText = `${fake.origin}/demo/pbmc-10k_filtered.h5`;
   eq(picker.parts.fmt, 'h5', 'url: .h5 file');
+  await picker.checkUrl();
+  eq([picker.urlBytes, earlyWarning(picker.urlBytes)], [20, null], 'early: a small .h5 shows no line');
   picker.urlText = 'http://127.0.0.1:1/data/x.csv';
   eq([picker.parts.ok, picker.checks[1].msg], [false, 'Unsupported suffix · use .h5ad, .h5, .zarr or a 10x mtx folder'], 'url: a file with another suffix is not a folder');
   picker.urlText = 'http://127.0.0.1:1';
@@ -208,6 +221,43 @@ try {
   eq(picker.parts.fmt, 'zarr', 'url: .zarr/ stays a Zarr');
   picker.urlText = 'http://127.0.0.1:1/data/dir?x=1#y';
   eq(picker.parts.fmt, 'mtx', 'url: a path without a suffix (query ignored) is a folder');
+
+  // ---------- remote 10x mtx: size check from the matrix header, download at Open (mock backend) ----------
+  await runtime.boot();
+  picker.tab = 'url';
+  picker.urlText = `${fake.origin}/demo/pbmc-10k-mtx/`;
+  picker.urlNames = { matrix: '', features: '', barcodes: '' };
+  await picker.checkUrl();
+  const stageCalls = [];
+  const realCall = runtime.backend.call.bind(runtime.backend);
+  runtime.backend.call = (method, params, opts) => (stageCalls.push(method), realCall(method, params, opts));
+  await dataset.prepare(picker.source);
+  let pend = dataset.pending;
+  eq([pend.deferred, pend.phase, pend.staged.path, pend.staged.bytes > 0, stageCalls], [true, 'check', '', true, []], 'mtx remote: the size check shows from the header, nothing staged or inspected');
+  eq([pend.info.format, pend.info.n_obs, pend.info.n_vars, pend.info.matrices[0].nnz > 1000, pend.info.missing, pend.info.bytes === pend.staged.bytes], ['mtx', 300, 400, true, [], true], 'mtx remote: shape from the header, cells = columns');
+  eq(fake.requests.some((r) => r === 'GET /demo/pbmc-10k-mtx/matrix.mtx.gz'), true, 'mtx remote: the matrix was asked for (Range)');
+  const seen = [];
+  const watch = setInterval(() => pend.dl && seen.push(pend.dl.done / (pend.dl.total ?? 1)), 5);
+  const opened = await dataset.openPending(null, 'standard').catch((e) => e);
+  clearInterval(watch);
+  eq(opened instanceof Error ? opened.message : opened.n_obs > 0, true, 'mtx remote: Open stages, inspects and opens');
+  eq(stageCalls.slice(0, 3), ['dataset.stage', 'dataset.inspect', 'dataset.open'], 'mtx remote: stage, then inspect the staged folder, then open');
+  eq([pend.staged.path !== '', pend.info.n_obs, pend.dl, pend.stages.map((s) => s.label)[0], pend.stages.map((s) => s.label)[1]], [true, 9000, null, 'Downloading', 'Reading 10x mtx'], 'mtx remote: the staged folder\'s own shape replaces the header\'s; stages Downloading, Reading 10x mtx');
+  eq(seen.length > 0 && seen.every((x) => x >= 0 && x <= 1), true, 'mtx remote: download progress reached the pending state');
+  eq([pend.stages[0].secs != null, pend.stageSecs > 0], [true, true], 'mtx remote: the Downloading stage has its time');
+  dataset.close();
+  // a header that can't be read (404): the old way, download first, then check
+  stageCalls.length = 0;
+  const bad = { kind: 'mtx', name: 'gone-mtx', files: ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz'].map((name) => ({ name, url: `${fake.origin}/demo/gone/${name}` })) };
+  await dataset.prepare(bad);
+  eq([dataset.pending.deferred, dataset.pending.staged.path !== '', stageCalls.slice(0, 2)], [false, true, ['dataset.stage', 'dataset.inspect']], 'mtx remote: an unreadable header falls back to staging first');
+  dataset.close();
+  // a local folder keeps today's flow: staged before the size check, no header request
+  stageCalls.length = 0;
+  const before = fake.requests.length;
+  await dataset.prepare({ kind: 'mtx', name: 'local-mtx', files: ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz'].map((name) => ({ name, file: new File([new Uint8Array(3)], name) })) });
+  eq([dataset.pending.deferred, stageCalls.slice(0, 2), fake.requests.length], [false, ['dataset.stage', 'dataset.inspect'], before], 'mtx local: staged first, no request');
+  dataset.close();
 
   // ---------- Local tab ----------
   const F = (path, size = 3) => ({ path, file: new File([new Uint8Array(size)], path.split('/').pop()) });

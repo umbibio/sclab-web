@@ -10,6 +10,7 @@
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
   import { loadEstimate } from '../../storage/mtx';
   import { runtime } from '../../state/runtime.svelte';
+  import { EARLY_WARNING_NOTE, earlyWarning, earlyWarningText } from '../../sizing';
   import { openView } from '../../state/session';
   import Icon from '../Icon.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
@@ -22,6 +23,8 @@
     mode?: string;
     rows: { label: string; value: string; mono: boolean }[];
     note: string;
+    /** a remote .h5ad / 10x .h5 whose byte size says it likely won't fit: shown under the Size row */
+    early?: string;
   }
 
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
@@ -41,12 +44,17 @@
       rows: [
         { label: 'Source', value: local ? 'This computer' : v.where, mono: !local },
         { label: 'Size', value: m.unset.length ? `${size} · ${have} of 3 files` : size, mono: true },
-        { label: 'Cells × genes', value: 'Known after reading', mono: false },
+        { label: 'Cells × genes', value: local ? 'Known after reading' : 'From matrix header', mono: false },
       ],
-      note: local ? 'Copied into browser memory · then size check' : 'Downloaded into browser memory · then size check',
+      note: local ? 'Copied into browser memory · then size check' : 'Header read first · size check · then download',
     };
   });
   const blocked = $derived(mtx?.model.blocked ?? '');
+  /** The early warning line for a remote file of `bytes` ('' when it fits or the size is unknown). */
+  const earlyOf = (bytes: number | null | undefined) => {
+    const w = earlyWarning(bytes);
+    return w ? earlyWarningText(w) : '';
+  };
   const sel = $derived.by((): Sel | null => {
     if (mtxSel) return mtxSel;
     const src = picker.source;
@@ -63,6 +71,7 @@
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
         note: view ? VIEW_NOTE : 'Downloaded into browser memory · then size check',
+        ...(!view && earlyOf(obj.size) ? { early: earlyOf(obj.size) } : {}),
       };
     }
     if (!src) return null;
@@ -79,6 +88,7 @@
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
         note: view ? VIEW_NOTE : 'Downloaded into browser memory · then size check',
+        ...(!view && earlyOf(picker.urlBytes) ? { early: earlyOf(picker.urlBytes) } : {}),
       };
     }
     if (src.kind === 'dir') {
@@ -131,7 +141,7 @@
     return {
       tone: 'run',
       shape: 'running',
-      title: o.label || 'Copying file',
+      title: o.label || (o.header ? 'Reading matrix header' : 'Copying file'),
       measure: pct !== undefined ? `${pct}%` : fmtDuration(clock.since(o.startedAt)),
       detail: o.lastLine || (o.total ? `${fmtSize(o.done ?? 0)} of ${fmtSize(o.total)}` : o.name),
       bar: pct !== undefined ? 'det' : 'ind',
@@ -218,6 +228,15 @@
           <dt>{r.label}</dt>
           <dd class:mono={r.mono}>{r.value}</dd>
         </div>
+        {#if r.label === 'Size' && sel.early}
+          <div class="early" role="note">
+            <Icon name="triangle-alert" size={16} style="color:var(--sc-warn);flex:0 0 auto;margin-top:2px" />
+            <span class="early-text">
+              <strong>{sel.early}</strong>
+              <span class="early-note">{EARLY_WARNING_NOTE}</span>
+            </span>
+          </div>
+        {/if}
       {/each}
     </dl>
     <p class="note">{sel.note}</p>
@@ -387,6 +406,26 @@
     display: grid;
     grid-template-columns: 104px minmax(0, 1fr);
     gap: var(--sc-s-2);
+  }
+  dl div.early {
+    display: flex;
+    gap: var(--sc-s-2);
+    align-items: flex-start;
+  }
+  .early-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .early-text strong {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-warn-ink);
+    overflow-wrap: anywhere;
+  }
+  .early-note {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
   }
   dt {
     color: var(--sc-muted);

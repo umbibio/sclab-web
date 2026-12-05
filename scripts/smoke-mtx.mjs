@@ -12,6 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = join(root, 'public/pyodide') + '/';
 const mtx = await import(pathToFileURL(join(root, 'src/lib/storage/mtx.ts')).href);
 const s3 = await import(pathToFileURL(join(root, 'src/lib/storage/s3.ts')).href);
+const mtxHeader = await import(pathToFileURL(join(root, 'src/lib/storage/mtxheader.ts')).href);
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
 const t0 = performance.now();
 const lap = (what) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${what}`);
@@ -81,6 +82,10 @@ try {
     eq(py.FS.readdir(path).filter((x) => x[0] !== '.').sort(), expectFiles, `${folder}: staged under standard names`);
     const info = await call('dataset.inspect', { path });
     eq([info.format, info.missing, info.problem ?? null, info.n_obs, info.n_vars], ['mtx', [], null, 300, 400], `${folder}: inspect reads shape, nothing missing`);
+    // the size check's info built from the matrix header (before any download) equals what inspect says of the staged folder
+    const hdr = await mtxHeader.readMtxHeader(s3.objectUrl(loc, `${folder}/${roles.matrix}`));
+    const fromHeader = mtxHeader.mtxInfoFromHeader(hdr, info.bytes);
+    eq(fromHeader, { ...info, missing: [] }, `${folder}: info from the matrix header matches inspect of the staged folder`);
     const s = await call('dataset.open', { path, name: folder });
     eq([s.name, s.n_obs, s.n_vars], [folder, 300, 400], `${folder}: dataset.open`);
     lap(`${folder}: ${s.n_obs} x ${s.n_vars} (staged ${plan.map((p) => `${p.from}->${p.to}`).join(', ')})`);

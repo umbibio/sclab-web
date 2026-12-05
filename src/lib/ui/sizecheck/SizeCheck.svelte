@@ -46,7 +46,9 @@
 
   const x = $derived(info.matrices.find((m) => m.name === 'X') ?? info.matrices[0]);
   const facts = $derived([
-    { label: 'File size', value: fmtSize(info.bytes), note: 'in browser memory', known: true },
+    p.deferred
+      ? { label: 'Download', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'nothing downloaded yet', known: info.bytes > 0 }
+      : { label: 'File size', value: fmtSize(info.bytes), note: 'in browser memory', known: true },
     {
       label: raw10x ? 'Barcodes' : 'Cells',
       value: info.n_obs != null ? fmtInt(info.n_obs) : 'unknown',
@@ -75,11 +77,26 @@
   const copyLabel = $derived(p.source.kind === 'url' ? 'Downloading' : 'Copying file');
   // reading phases as the backend reports them; "Reading" until the first progress label arrives
   const readStages = $derived(p.stages.length ? p.stages : [{ label: 'Reading', at: p.startedAt, secs: p.phase === 'reading' ? null : p.readSecs }]);
-  const current = $derived(p.phase === 'preparing' ? 'Preparing the workspace' : (readStages[readStages.length - 1]?.label ?? 'Reading'));
+  /** the remote mtx download in progress: "Downloading · 142 / 172 MB", or "Downloading · 142 MB" when the total is unknown */
+  const dl = $derived(p.phase === 'reading' ? p.dl : null);
+  const dlPct = $derived(dl?.total ? Math.min(100, (dl.done / dl.total) * 100) : null);
+  const current = $derived(
+    p.phase === 'preparing'
+      ? 'Preparing the workspace'
+      : dl
+        ? `Downloading · ${dl.total ? `${fmtSize(dl.done)} / ${fmtSize(dl.total)}` : fmtSize(dl.done)}`
+        : (readStages[readStages.length - 1]?.label ?? 'Reading'),
+  );
+  /** "From matrix header · 11,834 × 18,210 · 24.1M non-zeros" over the facts of a remote mtx folder */
+  const headerLine = $derived(
+    p.deferred && info.n_obs != null && info.n_vars != null && x
+      ? `From matrix header · ${fmtInt(info.n_obs)} × ${fmtInt(info.n_vars)} · ${count(x.nnz)} non-zeros`
+      : 'Known from the file headers',
+  );
   /** a Zarr: nothing copied, no size check; it opens in view only */
   const zarr = $derived(info.format === 'zarr');
   const phases = $derived([
-    ...(zarr ? [] : [{ st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` }]),
+    ...(zarr || p.deferred ? [] : [{ st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` }]),
     ...readStages.map((r) => ({
       st: r.secs == null && p.phase === 'reading' ? 'now' : 'done',
       label: r.label,
@@ -123,7 +140,7 @@
 
     {#if p.phase === 'check'}
       <div class="sec">
-        <h3>Known from the file headers</h3>
+        <h3>{headerLine}</h3>
         <div class="facts">
           {#each facts as f (f.label)}
             <div class="fact">
@@ -188,7 +205,7 @@
       </div>
 
       <div class="foot">
-        <p class="cap grow">{v.footNote}</p>
+        <p class="cap grow">{p.deferred && v.openOk ? 'Open downloads the folder · then reads it' : v.footNote}</p>
         <button type="button" class="btn" data-sc="btn-secondary" data-autofocus onclick={close}>Cancel</button>
         {#if !v.openOk}
           <button type="button" class="btn" data-sc="btn-secondary" disabled title="No view-only version of this dataset">Open view-only</button>
@@ -226,11 +243,13 @@
             <span class="job-el">{elapsed} s</span>
           </div>
           <div class="job-body">
-            <div class="track" aria-hidden="true"><div class="sweep"></div></div>
+            <div class="track" aria-hidden="true">
+              {#if dlPct != null}<div class="fill" style="width:{dlPct}%"></div>{:else}<div class="sweep"></div>{/if}
+            </div>
             {#if p.lastLine}<code>{p.lastLine}</code>{/if}
             <div class="job-act">
               {#if p.phase === 'reading'}
-                <button type="button" class="btn" data-sc="btn-secondary" title="Restarts Python · {aboutTime(RESTART_SECONDS)}" onclick={cancelReading}>Cancel</button>
+                <button type="button" class="btn" data-sc="btn-secondary" title="Restarts Python · {aboutTime(RESTART_SECONDS)}" onclick={cancelReading}>{dl ? 'Cancel · nothing loaded' : 'Cancel'}</button>
               {:else}
                 <button type="button" class="btn" data-sc="btn-secondary" disabled title="Preparing · can't cancel">Cancel</button>
               {/if}
@@ -566,6 +585,12 @@
     border-radius: 2px;
     background: var(--sc-run-track);
     overflow: hidden;
+  }
+  .fill {
+    height: 4px;
+    border-radius: 2px;
+    background: var(--sc-run);
+    transition: width var(--sc-dur-fast, 120ms) linear;
   }
   .sweep {
     height: 4px;

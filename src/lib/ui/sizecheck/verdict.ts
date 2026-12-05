@@ -2,14 +2,10 @@
 // Fragments joined by " · ", no trailing periods.
 import type { DatasetInfo } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
-import { WASM_LIMIT, estimate, type Level } from '../../sizing';
+import { WASM_LIMIT, estimate, gb, type Level } from '../../sizing';
 
+export { gb };
 
-/** "1.7 GB", "640 MB" */
-export function gb(bytes: number): string {
-  if (bytes < 2 ** 30) return `${Math.round(bytes / 2 ** 20)} MB`;
-  return `${(bytes / 2 ** 30).toFixed(1).replace(/\.0$/, '')} GB`;
-}
 
 /** "25.4M", "2.41B", "840k" */
 export function count(n: number): string {

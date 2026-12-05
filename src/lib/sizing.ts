@@ -33,6 +33,45 @@ export function neighborsSeconds(cells: number): number {
   return CLIENT_MARGIN * t * (cells / c) ** 2;
 }
 export const DEFAULT_MAX_BARCODES = 50_000;
+
+/** "1.7 GB", "640 MB" */
+export function gb(bytes: number): string {
+  if (bytes < 2 ** 30) return `${Math.round(bytes / 2 ** 20)} MB`;
+  return `${(bytes / 2 ** 30).toFixed(1).replace(/\.0$/, '')} GB`;
+}
+
+// ---------------------------------------------------------------- early warning, before a download
+// The exact check needs the file's headers, which a remote .h5ad / 10x .h5 only gives once downloaded. Before that the
+// Selected data aside can say "likely too large" from the byte size alone (S3 listing, the URL check's Content-Length).
+//
+// Peak extra memory over baseline = PIPELINE_BYTES_PER_NNZ (64) x non-zeros, and non-zeros = file bytes / bytes per
+// non-zero in the file. An uncompressed h5ad holds about 8 bytes per non-zero (float32 data + int32 indices); a
+// gzip-compressed one (and every 10x .h5, which is gzip) about 5, so it expands more. The compression is not known
+// before the download, so the conservative 5.3 B/nnz is used for both: 64 / 5.3 = 12 bytes of peak per file byte.
+// An uncompressed h5ad is then overestimated by up to 1.5x; the exact size check after the download is unchanged.
+export const EARLY_PEAK_PER_FILE_BYTE = 12;
+
+export interface EarlyWarning {
+  /** estimated peak extra memory (bytes) */
+  needed: number;
+  /** wasm memory free after `import sclab` (bytes) */
+  free: number;
+}
+
+/** The warning for a remote .h5ad / 10x .h5 of `bytes`: null when the estimate fits the free memory or the size is
+ *  unknown (0, null: no Content-Length). */
+export function earlyWarning(bytes: number | null | undefined): EarlyWarning | null {
+  if (!bytes || bytes <= 0) return null;
+  const needed = EARLY_PEAK_PER_FILE_BYTE * bytes;
+  const free = WASM_LIMIT - BASELINE;
+  return needed > free ? { needed, free } : null;
+}
+
+/** "Likely too large · about 9.4 GB needed · 3.1 GB free" */
+export function earlyWarningText(w: EarlyWarning): string {
+  return `Likely too large · about ${gb(w.needed)} needed · ${gb(w.free)} free`;
+}
+export const EARLY_WARNING_NOTE = 'Estimate from file size · exact check after download';
 /** Share of a raw file's non-zeros kept by the top-barcode cap. The top barcodes carry far more
  *  counts than the empty-droplet tail; 0.9 is a safe upper bound (MCA D0: top 38k of 1.15 M
  *  barcodes keep 83% of non-zeros after QC). */
