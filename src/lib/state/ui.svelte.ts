@@ -6,6 +6,15 @@ import { results } from './results.svelte';
 
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
+/** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
+export type SetSection = 'packages' | 'appearance' | 'storage' | 'memory' | 'about';
+export const SET_SECS: [SetSection, string][] = [
+  ['packages', 'Packages'],
+  ['appearance', 'Appearance'],
+  ['storage', 'Storage'],
+  ['memory', 'Memory'],
+  ['about', 'About'],
+];
 /** Tabs of History & tables (Secondary.dc.html). */
 export type SecTab = 'history' | 'code' | 'obs' | 'genes' | 'results' | 'citations' | 'log';
 /** `results` joins the tabs once the first result exists (LayoutB). */
@@ -47,6 +56,8 @@ class UI {
   /** Where "Startup details" came from, so its "Choose data" button goes back there. */
   bootReturn = $state<Screen>('picker');
   section = $state<Section>('analyze');
+  /** Settings: the section in view (Packages first). */
+  setSec = $state<SetSection>('packages');
   /** History & tables: the tab in view, kept for the session (a rail click comes back to it). */
   secTab = $state<SecTab>('history');
   /** Log tab: the chip in view. */
@@ -55,6 +66,14 @@ class UI {
   /** Rail click: History & tables opens on the tab it showed last. */
   goto(section: Section) {
     this.section = section;
+  }
+
+  /** Open Settings (the top bar's button, the step panel's "Packages" link) on a section. */
+  openSettings(sec: SetSection = 'packages') {
+    this.closeCatalog();
+    this.closePeek();
+    this.setSec = sec;
+    this.section = 'settings';
   }
 
   /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts (not built yet). */

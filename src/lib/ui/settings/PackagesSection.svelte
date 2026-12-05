@@ -1,0 +1,368 @@
+<!-- Settings > Packages (LayoutB.dc.html): the optional packages (install on demand, this session only; Install, Retry,
+     Cancel) and the read-only core list. Status is shared with the step panel's install line and job (state/packages).
+     "Install at startup" (a proposal) is not built: STARTUP_ENABLED stays false in the state module. -->
+<script lang="ts">
+  import { packages, type FeatureState } from '../../state/packages.svelte';
+  import { toErrorInfo } from '../../state/runtime.svelte';
+  import { mb } from '../../state/steps.svelte';
+  import { toasts } from '../../state/toasts.svelte';
+  import Icon from '../Icon.svelte';
+
+  const features = $derived(packages.features);
+  const core = $derived(packages.info?.core ?? []);
+
+  let open = $state<Record<string, boolean>>({});
+  let coreOpen = $state(false);
+
+  /** the feature's own package (named like it, else the first); the rest is what it pulls in beyond the core */
+  const own = (f: FeatureState) => f.packages.find((p) => p.name === f.feature) ?? f.packages[0];
+  const deps = (f: FeatureState) => f.packages.filter((p) => p !== own(f));
+  const plural = (n: number) => `${n} dep${n === 1 ? '' : 's'}`;
+  const usedBy = (f: FeatureState) => [...new Set(f.used_by.map((u) => u.title))].join(', ') || '—';
+  const download = (f: FeatureState) => `${mb(f.bytes)}${deps(f).length ? ` · ${plural(deps(f).length)}` : ''}`;
+  const pct = (f: FeatureState) => Math.round(Math.min(1, Math.max(0, f.progress)) * 100);
+
+  async function install(f: FeatureState) {
+    try {
+      await packages.install(f.feature);
+      toasts.push('success', `${f.feature} installed`);
+    } catch (e) {
+      const type = toErrorInfo(e).type;
+      if (type === 'Cancelled') toasts.push('info', 'Install cancelled · nothing installed');
+      // a failure shows in the row (Failed · reason, Retry); Stop restarts Python and clears it
+      else if (type !== 'Stopped') toasts.push('error', `Can't install ${f.feature} · ${packages.feature(f.feature)?.message ?? 'failed'}`, { label: 'Retry', run: () => void install(f) });
+    }
+  }
+</script>
+
+<section aria-labelledby="set-packages">
+  <h3 id="set-packages">Packages</h3>
+  <div class="notes">
+    <p>Installed packages last for this session</p>
+    <p class="muted">Reloading the page clears installs</p>
+  </div>
+
+  <h4 id="set-optional">Optional packages</h4>
+  {#if !packages.info}
+    <p class="muted">Loading…</p>
+  {:else}
+    <div role="table" aria-labelledby="set-optional" class="table">
+      <div role="rowgroup">
+        <div role="row" class="row head">
+          <span role="columnheader" aria-label="Details"></span>
+          <span role="columnheader">Name</span>
+          <span role="columnheader">Used by</span>
+          <span role="columnheader">Version</span>
+          <span role="columnheader">Download</span>
+          <span role="columnheader">Status</span>
+          <span role="columnheader" aria-label="Action"></span>
+        </div>
+      </div>
+      <div role="rowgroup">
+        {#each features as f (f.feature)}
+          {@const isOpen = !!open[f.feature]}
+          <div role="row" class="row">
+            <span role="cell">
+              <button
+                type="button"
+                class="chev"
+                data-sc="btn-ghost"
+                title="Details"
+                aria-expanded={isOpen}
+                aria-label="Details · {f.feature}"
+                onclick={() => (open[f.feature] = !isOpen)}
+              >
+                <Icon name="chevron-right" size={16} class="chev-i {isOpen ? 'turned' : ''}" />
+              </button>
+            </span>
+            <span role="cell" class="name">{f.feature}</span>
+            <span role="cell" class="used">{usedBy(f)}</span>
+            <span role="cell" class="mono">{own(f)?.version ?? '—'}</span>
+            <span role="cell" class="dl">{download(f)}</span>
+            <span role="cell" class="status">
+              <span class="st {f.status}">
+                {#if f.status === 'installed'}<Icon name="circle-check" size={16} />{/if}
+                {#if f.status === 'failed'}<Icon name="circle-x" size={16} />{/if}
+                {f.status === 'installed'
+                  ? 'Installed'
+                  : f.status === 'installing'
+                    ? `Installing · ${pct(f)}%`
+                    : f.status === 'failed'
+                      ? `Failed · ${f.message}`
+                      : 'Not installed'}
+              </span>
+              {#if f.status === 'installing'}
+                <span
+                  class="track"
+                  role="progressbar"
+                  aria-label="Installing {f.feature}"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={pct(f)}><span class="fill" style="width:{pct(f)}%"></span></span
+                >
+              {/if}
+            </span>
+            <span role="cell" class="act">
+              {#if f.status === 'installing'}
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  data-sc="btn-secondary"
+                  aria-label="Cancel installing {f.feature}"
+                  disabled={!packages.canCancel(f.feature)}
+                  title={packages.canCancel(f.feature) ? undefined : 'Waiting for another install'}
+                  onclick={() => packages.cancel(f.feature)}>Cancel</button
+                >
+              {:else if f.status !== 'installed'}
+                <button
+                  type="button"
+                  class="btn btn-sm"
+                  data-sc="btn-secondary"
+                  aria-label="{f.status === 'failed' ? 'Retry' : 'Install'} {f.feature}"
+                  onclick={() => void install(f)}>{f.status === 'failed' ? 'Retry' : 'Install'}</button
+                >
+              {/if}
+            </span>
+          </div>
+          {#if isOpen}
+            <div role="row">
+              <div role="cell" aria-colspan="7" class="detail">
+                {#if deps(f).length}
+                  <div class="deps">
+                    <span class="deps-head">Includes {plural(deps(f).length)}</span>
+                    <span class="mono">{deps(f).map((d) => `${d.name} ${d.version ?? ''}`.trim()).join(' · ')}</span>
+                    <span class="muted">Core packages not counted</span>
+                  </div>
+                {:else}
+                  <span class="muted">No other packages</span>
+                {/if}
+              </div>
+            </div>
+          {/if}
+        {/each}
+      </div>
+    </div>
+
+    <button
+      type="button"
+      class="btn core-btn"
+      data-sc="btn-ghost"
+      aria-expanded={coreOpen}
+      aria-controls="set-core"
+      onclick={() => (coreOpen = !coreOpen)}
+    >
+      <Icon name="chevron-right" size={16} class="chev-i {coreOpen ? 'turned' : ''}" />Core packages · {core.length}
+    </button>
+    {#if coreOpen}
+      <div id="set-core" class="core">
+        <p class="muted">Loaded with the app · read-only</p>
+        <div role="table" aria-label="Core packages" class="core-grid">
+          {#each core as c (c.name)}
+            <div role="row" class="core-row"><span role="cell">{c.name}</span><span role="cell" class="core-ver">{c.version ?? '—'}</span></div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-3);
+  }
+  h3 {
+    margin: 0;
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+    line-height: var(--sc-lh-tight);
+  }
+  h4 {
+    margin: var(--sc-s-2) 0 0;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+    line-height: var(--sc-lh-tight);
+  }
+  p {
+    margin: 0;
+    line-height: var(--sc-lh-body);
+  }
+  .notes {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .muted {
+    color: var(--sc-muted);
+  }
+  .mono {
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .table {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-lg);
+    overflow: hidden;
+  }
+  .row {
+    display: grid;
+    grid-template-columns: 28px 136px minmax(0, 1fr) 64px 120px 176px 72px;
+    column-gap: var(--sc-s-3);
+    align-items: center;
+    min-height: 52px;
+    padding: var(--sc-s-2) var(--sc-s-3) var(--sc-s-2) var(--sc-s-1);
+    border-top: 1px solid var(--sc-line-soft);
+  }
+  .row.head {
+    min-height: var(--sc-h-md);
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top: 0;
+    background: var(--sc-surface-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+  }
+  .chev {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .chev :global(.chev-i),
+  .core-btn :global(.chev-i) {
+    display: block;
+    transition: transform var(--sc-dur-2);
+  }
+  .chev :global(.turned),
+  .core-btn :global(.turned) {
+    transform: rotate(90deg);
+  }
+  .name {
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+    overflow-wrap: anywhere;
+  }
+  .used {
+    min-width: 0;
+    color: var(--sc-ink);
+    line-height: var(--sc-lh-snug);
+  }
+  .dl {
+    min-width: 0;
+    color: var(--sc-ink-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .status {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sc-s-1);
+  }
+  .st {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+    color: var(--sc-muted);
+  }
+  .st.installed {
+    color: var(--sc-ok-ink);
+    font-weight: var(--sc-fw-medium);
+  }
+  .st.failed {
+    color: var(--sc-danger-ink);
+    font-weight: var(--sc-fw-medium);
+  }
+  .st.installing {
+    color: var(--sc-run-ink);
+  }
+  .st :global(svg) {
+    flex: 0 0 auto;
+  }
+  .track {
+    display: block;
+    width: 100%;
+    max-width: 140px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--sc-line-soft);
+    overflow: hidden;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--sc-run);
+  }
+  .act {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-3);
+    padding: var(--sc-s-1) var(--sc-s-3) var(--sc-s-3) calc(var(--sc-s-1) + 28px + var(--sc-s-3));
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+  }
+  .deps {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .deps-head {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .core-btn {
+    align-self: flex-start;
+    gap: var(--sc-s-1);
+    margin-left: calc(-1 * var(--sc-s-2));
+    padding: 0 var(--sc-s-2) 0 var(--sc-s-1);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .core {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .core-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: var(--sc-s-6);
+  }
+  .core-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+    padding: 6px 0;
+    border-bottom: 1px solid var(--sc-line-soft);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+  }
+  .core-ver {
+    color: var(--sc-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+</style>

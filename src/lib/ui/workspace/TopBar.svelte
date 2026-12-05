@@ -1,5 +1,5 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: back to the picker, confirmed if steps ran), View only, backend,
-     job chip, memory, full screen. Not built: backend-details menu, Saved state, Export, Settings, Source. -->
+     job chip, memory, full screen, Settings. Not built: backend-details menu, Saved state, Export, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
@@ -158,6 +158,9 @@
     onclick={toggleFs}
   >
     <Icon name={ui.fullScreen ? 'minimize' : 'maximize'} size={16} />
+  </button>
+  <button type="button" data-sc="top-btn" class="fs" aria-label="Settings" title="Settings" onclick={() => ui.openSettings()}>
+    <Icon name="settings-2" size={16} />
   </button>
 </header>
 

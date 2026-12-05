@@ -1352,14 +1352,15 @@ export function fmtSec(s: number): string {
   return s < 10 ? `${s.toFixed(1)} s` : `${Math.round(s)} s`;
 }
 
-/** Download size, "12 MB" (rounded). */
+/** Download size: "12.6 MB", "0.7 MB" (one decimal under 100 MB), "120 MB". */
 /** Preprocess's values name at least one HVG method. */
 export function hasHvgMethod(vals: Record<string, unknown> | undefined): boolean {
   return Array.isArray(vals?.hvg_methods) && vals.hvg_methods.length > 0;
 }
 
 export function mb(bytes: number): string {
-  return `${Math.max(1, Math.round(bytes / 2 ** 20))} MB`;
+  const m = bytes / 2 ** 20;
+  return `${m < 100 ? m.toFixed(1) : Math.round(m)} MB`;
 }
 
 export const steps = new Steps();

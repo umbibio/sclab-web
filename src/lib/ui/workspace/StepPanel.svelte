@@ -135,7 +135,10 @@
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if offer}
-          <p class="cap">{offerLine}</p>
+          <p class="cap">
+            {offerLine} ·
+            <button type="button" class="link" data-sc="link" onclick={() => ui.openSettings('packages')}>Packages</button>
+          </p>
         {/if}
       </div>
 

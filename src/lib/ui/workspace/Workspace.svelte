@@ -16,6 +16,7 @@
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
   import TopBar from './TopBar.svelte';
+  import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
 
   // pinned views are written to the dataset when they or the data change, once Python is free
@@ -51,10 +52,7 @@
         <WorkflowsPage />
         <Toasts page />
       {:else}
-        <div class="page">
-          <h2 class="screen-title">Settings</h2>
-          <p class="muted">Not built yet</p>
-        </div>
+        <SettingsPage />
         <Toasts page />
       {/if}
     </div>
@@ -102,15 +100,6 @@
     min-width: 0;
     min-height: 0;
     display: flex;
-  }
-  .page {
-    padding: var(--sc-s-4);
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-2);
-  }
-  .muted {
-    color: var(--sc-muted);
   }
   .scrim {
     position: absolute;
