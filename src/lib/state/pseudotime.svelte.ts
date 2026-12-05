@@ -53,7 +53,7 @@ const ORDER_REASONS = new Set([
   'Draw uses 2 components',
   'Draw needs exactly 2 components',
   'Auto uses 2 components for now',
-  "Choose an 'Embedding'",
+  'Choose an embedding',
 ]);
 const isOrderReason = (r: string) =>
   ORDER_REASONS.has(r) || /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column)/.test(r);
@@ -61,7 +61,7 @@ const isOrderReason = (r: string) =>
 export const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
 const NEEDS_CLOSED_AUTO = 'Needs a closed path · use Draw in Order';
 /** Order's controls while drawing */
-export const LOCKED_DRAWING = 'Locked while drawing, so the path matches the plot. Finish or abandon drawing to change.';
+export const LOCKED_DRAWING = 'Locked while drawing · finish or abandon to change';
 
 const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
 /** sclab's default `smoothing` */
@@ -406,7 +406,7 @@ class Pseudotime {
   /** Why Order's embedding can't be drawn on ('' = it can). */
   basisProblem(key: string): string {
     const rep = this.orderRep(key);
-    if (!rep || !this.width(rep)) return "Choose an 'Embedding'";
+    if (!rep || !this.width(rep)) return 'Choose an embedding';
     if (this.orderDims(key).length !== 2) return 'Draw uses 2 components';
     return '';
   }
