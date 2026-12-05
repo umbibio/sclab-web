@@ -456,7 +456,7 @@ class Picker {
     return {
       mode: 'probe',
       name: this.parts.name,
-      where: this.parts.host,
+      where: `${this.parts.host}/${this.parts.name}/`,
       short: false,
       model: probeModel(res),
       tried: res.tried,

@@ -171,7 +171,7 @@ try {
   eq([picker.mtxView, picker.source], [null, null], 'url: nothing selected before probing');
   await picker.checkUrl();
   eq(picker.checks.map((c) => [c.name, c.st, c.msg]).slice(2), [['CORS', 'ok', 'Origin allowed'], ['Matrix', 'ok', 'matrix.mtx.gz · found'], ['Features', 'ok', 'features.tsv.gz · found'], ['Barcodes', 'ok', 'barcodes.tsv.gz · found']], 'url: probed checks');
-  eq([picker.urlOk, picker.mtxView.mode, picker.mtxView.short, picker.mtxView.model.blocked, picker.mtxView.name, picker.mtxView.where], [true, 'probe', false, '', 'pbmc-10k-mtx', `${fake.origin.replace('http://', '')}/demo`], 'url: aside shows what probing found');
+  eq([picker.urlOk, picker.mtxView.mode, picker.mtxView.short, picker.mtxView.model.blocked, picker.mtxView.name, picker.mtxView.where], [true, 'probe', false, '', 'pbmc-10k-mtx', `${fake.origin.replace('http://', '')}/demo/pbmc-10k-mtx/`], 'url: aside shows what probing found');
   src = picker.source;
   eq([src.kind, src.name, src.files.map((f) => f.name), src.files.every((f) => f.url.startsWith(`${fake.origin}/demo/pbmc-10k-mtx/`) && f.bytes > 0)], ['mtx', 'pbmc-10k-mtx', ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz'], true], 'url: mtx source with download URLs and sizes');
   // a missing role fails its check only; the URL stays usable and the aside names it
