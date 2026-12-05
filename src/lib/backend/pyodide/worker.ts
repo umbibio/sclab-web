@@ -205,10 +205,74 @@ function mountDir(src: Extract<DatasetSource, { kind: 'dir' }>): StagedFile {
   return { path: `${ZARR_ROOT}/${name}`, name: src.name, bytes: src.files.reduce((s, f) => s + f.file.size, 0) };
 }
 
+/** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent. */
+async function download(url: string, progress: (done: number, total: number | undefined) => void): Promise<Uint8Array> {
+  const res = await fetch(url);
+  if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${url}: HTTP ${res.status}` } satisfies BackendErrorInfo;
+  const total = Number(res.headers.get('Content-Length')) || undefined;
+  const chunks: Uint8Array[] = [];
+  let done = 0;
+  const reader = res.body!.getReader();
+  for (;;) {
+    const { done: end, value } = await reader.read();
+    if (end) break;
+    chunks.push(value);
+    done += value.byteLength;
+    progress(done, total);
+  }
+  const bytes = new Uint8Array(done);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return bytes;
+}
+
+/** Empty `dir` (files and folders): one staged dataset at a time, so MEMFS doesn't keep old ones in the JS heap. */
+function clearDir(dir: string) {
+  py.FS.mkdirTree(dir);
+  for (const f of py.FS.readdir(dir)) {
+    if (f === '.' || f === '..') continue;
+    const p = `${dir}/${f}`;
+    if (py.FS.isDir(py.FS.stat(p).mode)) {
+      clearDir(p);
+      py.FS.rmdir(p);
+    } else py.FS.unlink(p);
+  }
+}
+
+/** A 10x mtx folder: its files (read from disk or downloaded) written into one MEMFS folder under the standard names
+ *  the caller gave them. A file goes to MEMFS as soon as it is read, so the JS heap holds one at a time. */
+async function stageMtx(id: number, src: Extract<DatasetSource, { kind: 'mtx' }>): Promise<StagedFile> {
+  clearDir('/data');
+  const name = src.name.replace(/\/+$/, '').replace(/[/\\]/g, '_') || 'mtx';
+  const dir = `/data/${name}`;
+  py.FS.mkdirTree(dir);
+  const known = src.files.every((f) => f.bytes || f.file);
+  const total = known ? src.files.reduce((s, f) => s + (f.file ? f.file.size : f.bytes!), 0) : undefined;
+  let before = 0;
+  let bytes = 0;
+  for (const f of src.files) {
+    let data: Uint8Array;
+    if (f.file) {
+      emit({ type: 'progress', label: 'Reading files', done: before, total }, id);
+      data = new Uint8Array(await f.file.arrayBuffer());
+    } else if (f.url) {
+      data = await download(f.url, (done) => emit({ type: 'progress', label: 'Downloading', done: before + done, total }, id));
+    } else throw { type: 'ValueError', message: `No source for ${f.name}` } satisfies BackendErrorInfo;
+    py.FS.writeFile(`${dir}/${f.name}`, data);
+    before += data.byteLength;
+    bytes += data.byteLength;
+  }
+  return { path: dir, name: src.name.replace(/\/+$/, ''), bytes };
+}
+
 /** dataset.stage (JS only): put the bytes in the Pyodide FS (MEMFS lives in the JS heap, not wasm). A .zarr is not
  *  copied: a folder is mounted read-only, a URL is read in place by Python (sclab's FetchStore). */
 async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile> {
   if (src.kind === 'dir') return mountDir(src);
+  if (src.kind === 'mtx') return stageMtx(id, src);
   if (src.kind === 'url' && isZarr(src.url)) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0 };
   let name: string;
   let bytes: Uint8Array;
@@ -218,29 +282,9 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
     bytes = new Uint8Array(await src.file.arrayBuffer());
   } else {
     name = src.name ?? decodeURIComponent(new URL(src.url, self.location.href).pathname.split('/').pop() || 'dataset');
-    const res = await fetch(src.url);
-    if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${src.url}: HTTP ${res.status}` } satisfies BackendErrorInfo;
-    const total = Number(res.headers.get('Content-Length')) || undefined;
-    const chunks: Uint8Array[] = [];
-    let done = 0;
-    const reader = res.body!.getReader();
-    for (;;) {
-      const { done: end, value } = await reader.read();
-      if (end) break;
-      chunks.push(value);
-      done += value.byteLength;
-      emit({ type: 'progress', label: 'Downloading', done, total }, id);
-    }
-    bytes = new Uint8Array(done);
-    let at = 0;
-    for (const c of chunks) {
-      bytes.set(c, at);
-      at += c.byteLength;
-    }
+    bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id));
   }
-  py.FS.mkdirTree('/data');
-  // one staged file at a time: drop earlier ones so MEMFS doesn't keep them in the JS heap
-  for (const f of py.FS.readdir('/data')) if (f !== '.' && f !== '..') py.FS.unlink(`/data/${f}`);
+  clearDir('/data');
   const path = `/data/${name.replace(/[/\\]/g, '_')}`;
   py.FS.writeFile(path, bytes);
   return { path, name, bytes: bytes.byteLength };

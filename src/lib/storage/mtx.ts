@@ -116,41 +116,73 @@ export function checkRoles(roles: MtxRoles): string | null {
   return null;
 }
 
+export const ROLE_LABEL: Record<MtxRole, string> = { matrix: 'Matrix', features: 'Features', barcodes: 'Barcodes' };
+/** The standard names as one line per role, for "not found" texts. */
+export const STD_SHOWN: Record<MtxRole, string> = {
+  matrix: 'matrix.mtx(.gz)',
+  features: 'features.tsv(.gz) or genes.tsv',
+  barcodes: 'barcodes.tsv(.gz)',
+};
+
+/** The files to put in one folder for sclab: each chosen file under its standard name, whatever
+ *  prefix or name it had. A role missing from `roles` is left out (check with `checkRoles` first). */
+export function stagePlan(roles: MtxRoles): { role: MtxRole; from: string; to: string }[] {
+  return MTX_ROLES.filter((r) => roles[r]).map((role) => ({ role, from: roles[role]!, to: standardName(role, roles) }));
+}
+
 // --- plain https folder (no listing) ---
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 export interface MtxProbe extends MtxDetection {
-  /** the folder URL with a trailing slash; file URLs are `base + name` */
+  /** the folder URL with a trailing slash; file URLs are `base + encodeURIComponent(name)` */
   base: string;
   /** set when no request got an answer, e.g. "Can't probe · server doesn't allow this site" */
   error?: string;
+  /** bytes of each found file by name, when the server says (a browser hides Content-Length unless exposed) */
+  sizes: Record<string, number>;
+  /** per role, the name looked for: the one typed, else the standard v3 name ("Missing <name>") */
+  tried: Record<MtxRole, string>;
 }
 
 /** Whether `url` exists, by HEAD; a server that rejects HEAD (405/501) or a browser that can't make
  *  it gets a GET with `Range: bytes=0-0`, whose body is dropped at once. A 200 HTML page is a
- *  catch-all route, not a file. null: no answer at all. */
-async function exists(url: string, f: FetchLike): Promise<boolean | null> {
+ *  catch-all route, not a file. `ok` null: no answer at all. `size`: 0 when unknown. */
+async function exists(url: string, f: FetchLike): Promise<{ ok: boolean | null; size: number }> {
   const isFile = (r: Response) => (r.ok || r.status === 416) && !/text\/html/i.test(r.headers.get('content-type') ?? '');
+  const sizeOf = (r: Response) => {
+    const total = Number(/\/(\d+)\s*$/.exec(r.headers.get('content-range') ?? '')?.[1]);
+    if (total > 0) return total;
+    const len = Number(r.headers.get('content-length'));
+    return r.status !== 206 && len > 0 ? len : 0;
+  };
   let head: Response | null = null;
   try {
     head = await f(url, { method: 'HEAD', credentials: 'omit' });
   } catch {
     // fall through to GET
   }
-  if (head && head.status !== 405 && head.status !== 501) return isFile(head);
+  if (head && head.status !== 405 && head.status !== 501) return { ok: isFile(head), size: isFile(head) ? sizeOf(head) : 0 };
   try {
     const r = await f(url, { method: 'GET', headers: { Range: 'bytes=0-0' }, credentials: 'omit' });
     await r.body?.cancel().catch(() => {});
-    return isFile(r);
+    return { ok: isFile(r), size: isFile(r) ? sizeOf(r) : 0 };
   } catch {
-    return head ? false : null;
+    return { ok: head ? false : null, size: 0 };
   }
 }
 
 /** Detects a 10x folder at a plain https URL without a listing: tries the standard v3 names, then
- *  the legacy ones. Result shaped like `detectMtx` (over the names found), plus the `base` URL. */
-export async function probeMtxUrl(folderUrl: string, opts: { fetch?: FetchLike } = {}): Promise<MtxProbe> {
+ *  the legacy ones. `names` (the "Other file names" fields) replaces the search for a role by that
+ *  one name: a role it names that isn't there is missing even if the standard name is. Result
+ *  shaped like `detectMtx` (over the names found), plus the `base` URL, sizes and what was tried. */
+export async function probeMtxUrl(folderUrl: string, opts: { fetch?: FetchLike; names?: MtxRoles } = {}): Promise<MtxProbe> {
   const f: FetchLike = opts.fetch ?? ((u, i) => fetch(u, i));
+  const typed: MtxRoles = {};
+  for (const r of MTX_ROLES) {
+    const t = opts.names?.[r]?.trim();
+    if (t) typed[r] = t;
+  }
+  const tried = Object.fromEntries(MTX_ROLES.map((r) => [r, typed[r] ?? V3_NAMES[r]])) as Record<MtxRole, string>;
   let base: string;
   try {
     const u = new URL(folderUrl.trim());
@@ -158,21 +190,53 @@ export async function probeMtxUrl(folderUrl: string, opts: { fetch?: FetchLike }
     u.hash = '';
     base = u.href.replace(/\/*$/, '/');
   } catch {
-    return { ...detectMtx([]), base: folderUrl, error: 'Not a URL' };
+    return { ...detectMtx([]), base: folderUrl, error: 'Not a URL', sizes: {}, tried };
   }
+  const sizes: Record<string, number> = {};
   const found: string[] = [];
   let answered = false;
-  for (const set of [V3_NAMES, LEGACY_NAMES]) {
-    const names = Object.values(set);
-    const res = await Promise.all(names.map((n) => exists(base + n, f)));
-    res.forEach((r, i) => {
-      if (r !== null) answered = true;
-      if (r) found.push(names[i]);
+  const look = async (names: string[]): Promise<boolean[]> => {
+    const res = await Promise.all(names.map((n) => exists(base + encodeURIComponent(n), f)));
+    return res.map((r, i) => {
+      if (r.ok !== null) answered = true;
+      if (r.ok) {
+        found.push(names[i]);
+        if (r.size) sizes[names[i]] = r.size;
+      }
+      return !!r.ok;
     });
-    if (names.every((n) => found.includes(n))) break;
+  };
+  if (Object.keys(typed).length < MTX_ROLES.length) {
+    for (const set of [V3_NAMES, LEGACY_NAMES]) {
+      const names = Object.values(set);
+      await look(names);
+      if (names.every((n) => found.includes(n))) break;
+    }
   }
   const detection = detectMtx(found);
-  return { ...detection, base, ...(answered ? {} : { error: "Can't probe · server doesn't allow this site" }) };
+  const roles: MtxRoles = { ...detection.roles };
+  if (detection.status === 'no') {
+    // no matrix to anchor on: still report a features or barcodes file that answered
+    if (detection.candidates.features[0]) roles.features = detection.candidates.features[0];
+    if (detection.candidates.barcodes[0]) roles.barcodes = detection.candidates.barcodes[0];
+  }
+  for (const r of MTX_ROLES) {
+    const name = typed[r];
+    if (!name) continue;
+    delete roles[r];
+    if ((await look([name]))[0]) roles[r] = name;
+  }
+  const missing = MTX_ROLES.filter((r) => !roles[r]);
+  return {
+    ...detection,
+    status: !roles.matrix ? 'no' : missing.length ? 'maybe' : 'mtx',
+    roles,
+    missing,
+    base,
+    sizes,
+    tried,
+    ...(answered ? {} : { error: "Can't probe · server doesn't allow this site" }),
+  };
 }
 
 // --- local folder pick ---
@@ -197,4 +261,76 @@ export function detectLocalMtx<T extends { name: string; webkitRelativePath?: st
   return [...groups]
     .map(([folder, fs]) => ({ folder, files: fs, ...detectMtx(fs.map((f) => f.name)) }))
     .sort((a, b) => (a.folder < b.folder ? -1 : a.folder > b.folder ? 1 : 0));
+}
+
+/** Which folder of a picked local selection is the dataset: the picked folder itself if it holds mtx files,
+ *  else the first complete mtx folder, else the first "maybe". null: none. */
+export function pickLocalGroup<T>(groups: LocalMtxGroup<T>[]): LocalMtxGroup<T> | null {
+  const root = groups.find((g) => !g.folder.includes('/'));
+  if (root && root.status !== 'no') return root;
+  return groups.find((g) => g.status === 'mtx') ?? groups.find((g) => g.status === 'maybe') ?? null;
+}
+
+// --- the roles a user chose, for the picker ---
+
+/** A file in a folder the roles are chosen from (a listing or a picked local folder). */
+export interface MtxFile {
+  name: string;
+  /** bytes, 0 when unknown */
+  size: number;
+}
+
+const listJoin = (a: string[]) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
+
+export interface MtxRoleRow {
+  role: MtxRole;
+  label: string;
+  /** the chosen file's name ('' when none) */
+  value: string;
+  /** its size in bytes, 0 when unknown */
+  size: number;
+}
+export interface MtxRolesModel {
+  roles: MtxRoleRow[];
+  /** why Open is off, '' when the chosen files can be read as one dataset */
+  blocked: string;
+  /** bytes of the chosen files (those with a known size) */
+  bytes: number;
+  matrixBytes: number;
+  /** roles without a file */
+  unset: MtxRole[];
+}
+
+function rows(picks: MtxRoles, sizeOf: (name: string) => number) {
+  const roles: MtxRoleRow[] = MTX_ROLES.map((role) => ({ role, label: ROLE_LABEL[role], value: picks[role] ?? '', size: picks[role] ? sizeOf(picks[role]!) : 0 }));
+  return {
+    roles,
+    bytes: roles.reduce((s, r) => s + r.size, 0),
+    matrixBytes: roles[0].size,
+    unset: roles.filter((r) => !r.value).map((r) => r.role),
+  };
+}
+
+/** Roles picked from a folder's files (the selects of the aside): sizes from the listing, and the reason
+ *  Open is off ("Choose the matrix and barcodes files", or `checkRoles`' text) or ''. */
+export function selectModel(files: MtxFile[], picks: MtxRoles): MtxRolesModel {
+  const size = new Map(files.map((f) => [f.name, f.size]));
+  const m = rows(picks, (n) => size.get(n) ?? 0);
+  const blocked = m.unset.length ? `Choose the ${listJoin(m.unset)} file${m.unset.length > 1 ? 's' : ''}` : (checkRoles(picks) ?? '');
+  return { ...m, blocked };
+}
+
+/** What probing a plain https folder found (the list of the aside): sizes from the probe, and the reason
+ *  Open is off ("Set the features file name under Other file names", or `checkRoles`' text) or ''. */
+export function probeModel(p: Pick<MtxProbe, 'roles' | 'sizes'>): MtxRolesModel {
+  const m = rows(p.roles, (n) => p.sizes[n] ?? 0);
+  const blocked = m.unset.length
+    ? `Set the ${listJoin(m.unset)} file name${m.unset.length > 1 ? 's' : ''} under Other file names`
+    : (checkRoles(p.roles) ?? '');
+  return { ...m, blocked };
+}
+
+/** "about 0.9 GB" in memory for a matrix file of `matrixBytes` (about 5.4x its size), '' when unknown. */
+export function loadEstimate(matrixBytes: number): string {
+  return matrixBytes > 0 ? `about ${Math.max(0.1, (matrixBytes * 5.4) / 2 ** 30).toFixed(1)} GB` : '';
 }

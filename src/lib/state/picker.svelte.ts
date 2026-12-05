@@ -1,22 +1,44 @@
-// Data picker (Picker.dc.html): the URL and Local file sources, URL checks, and the selected dataset.
+// Data picker (Picker.dc.html): the S3, URL and Local file sources, URL checks, and the selected dataset.
 // URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS (a .zarr:
-// a GET of its consolidated metadata, zarr.json). A local .zarr is a folder: chosen with a folder input or dropped.
-import type { DatasetSource } from '../backend';
+// a GET of its consolidated metadata, zarr.json; a folder URL: each 10x mtx file probed by name). A local .zarr or 10x
+// mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
+// (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
+import type { DatasetSource, MtxSourceFile } from '../backend';
+import {
+  MTX_ROLES,
+  STD_SHOWN,
+  detectLocalMtx,
+  probeMtxUrl,
+  probeModel,
+  selectModel,
+  stagePlan,
+  type MtxDetection,
+  type MtxFile,
+  type MtxProbe,
+  type MtxRole,
+  type MtxRoles,
+  type MtxRolesModel,
+  pickLocalGroup,
+  ROLE_LABEL,
+} from '../storage/mtx';
 import { fmtSize } from './clock.svelte';
 
-export type SourceTab = 'url' | 'local';
+export type SourceTab = 's3' | 'url' | 'local';
 export type CheckStatus = 'ok' | 'failed' | 'todo' | 'running';
-export type Format = 'h5ad' | 'h5' | 'zarr';
+export type Format = 'h5ad' | 'h5' | 'zarr' | 'mtx';
 
 export interface Check {
   name: string;
   st: CheckStatus;
   msg: string;
+  /** a 10x mtx file check: a failed one doesn't fail the URL, it names what the aside still needs */
+  role?: boolean;
 }
 
-export const FMT_LONG: Record<Format, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5', zarr: 'Zarr store (v3)' };
+export const FMT_LONG: Record<Format, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5', zarr: 'Zarr store (v3)', mtx: '10x mtx · matrix, features, barcodes' };
 
-/** Format from a file name or URL path. '' = not supported (yet). */
+/** Format from a file name or URL path. '' = not supported (yet). A folder (10x mtx) is told apart from a path by
+ *  `parseUrl`, a picked folder by its files. */
 export function formatOf(path: string): Format | '' {
   if (/\.h5ad$/i.test(path)) return 'h5ad';
   if (/\.h5$/i.test(path)) return 'h5';
@@ -25,11 +47,11 @@ export function formatOf(path: string): Format | '' {
 }
 
 function suffixMsg(path: string): string {
-  if (/\.gz$/i.test(path)) return 'Gzip files not supported · use .h5ad, .h5 or .zarr';
-  return 'Unsupported suffix · use .h5ad, .h5 or .zarr';
+  if (/\.gz$/i.test(path)) return 'Gzip files not supported · use .h5ad, .h5, .zarr or a 10x mtx folder';
+  return 'Unsupported suffix · use .h5ad, .h5, .zarr or a 10x mtx folder';
 }
 
-/** A local .zarr folder: its files by path inside it. */
+/** A local folder: its files by path inside it (a .zarr store, or a 10x mtx folder and what is around it). */
 export interface PickedDir {
   name: string;
   files: { path: string; file: File }[];
@@ -64,6 +86,52 @@ export async function dirFromEntry(root: FileSystemDirectoryEntry): Promise<Pick
   return { name: root.name, files, bytes: files.reduce((s, f) => s + f.file.size, 0) };
 }
 
+// ---------- 10x mtx folder choice (S3 folder, local folder) ----------
+
+/** A folder with 10x mtx files, from a listing or a picked folder: the files it holds (to pick the roles from)
+ *  and the roles chosen so far (detection fills them in). */
+export interface MtxChoice {
+  origin: 's3' | 'local';
+  /** the folder's name, no slash */
+  name: string;
+  /** "s3.example.org/bucket/dir/" for the size check's Source line, '' for a local folder */
+  where: string;
+  files: (MtxFile & { file?: File; url?: string })[];
+  det: MtxDetection;
+  picks: MtxRoles;
+  /** the role selects are open (always for "Maybe 10x mtx"; "Change" opens them for a detected folder) */
+  expanded: boolean;
+}
+
+/** What the aside shows for a 10x mtx folder: the roles (a select each, or what probing found), why Open is off. */
+export interface MtxView {
+  /** `select`: a listing or local folder, roles picked from its files; `probe`: a plain https folder */
+  mode: 'select' | 'probe';
+  name: string;
+  where: string;
+  /** every role found (the "10x mtx · 3 files · Change" line) and the selects closed */
+  short: boolean;
+  model: MtxRolesModel;
+  /** probe mode: the name each role was looked for under, shown as "Missing <name>" */
+  tried: Record<MtxRole, string>;
+  /** select mode: the folder's file names to pick from */
+  options: string[];
+}
+
+/** What the S3 tab selected besides a folder: one object (a file, or a .zarr folder read in place). */
+export interface S3Object {
+  name: string;
+  /** https URL the app opens it from */
+  url: string;
+  /** "s3.example.org/bucket/dir/" */
+  where: string;
+  fmt: Format;
+  /** bytes from the listing, null for a folder (no size without a request per folder) */
+  size: number | null;
+}
+
+// ---------- URL ----------
+
 interface UrlParts {
   ok: boolean;
   path: string;
@@ -71,6 +139,13 @@ interface UrlParts {
   name: string;
   fmt: Format | '';
   checks: Check[];
+}
+
+/** A folder URL: a path with a trailing `/` or a last segment without a file suffix. */
+function isFolderPath(path: string): boolean {
+  if (path.indexOf('/') <= 0) return false;
+  const last = path.replace(/\/+$/, '').split('/').pop() ?? '';
+  return /\/$/.test(path) || !/\.[a-z0-9]+$/i.test(last);
 }
 
 /** Scheme and suffix, from the text alone. */
@@ -81,7 +156,7 @@ function parseUrl(text: string): UrlParts {
   // http:// works only when this page is itself served over http (local development)
   const httpOk = http && location.protocol === 'http:';
   const path = u.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
-  const fmt = formatOf(path);
+  const fmt: Format | '' = formatOf(path) || (isFolderPath(path) ? 'mtx' : '');
   const checks: Check[] = [
     {
       name: 'Scheme',
@@ -94,13 +169,14 @@ function parseUrl(text: string): UrlParts {
             ? 'http:// blocked on an https page · use https://'
             : 'Not a URL · must start with https://',
     },
-    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt ? FMT_LONG[fmt] : suffixMsg(path) },
+    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt === 'mtx' ? 'Folder · probed for 10x mtx files by name' : fmt ? FMT_LONG[fmt] : suffixMsg(path) },
   ];
+  const segs = path.split('/').filter(Boolean);
   return {
     ok: (https || httpOk) && !!fmt,
     path,
-    host: path.split('/')[0],
-    name: decodeURIComponent(path.split('/').filter(Boolean).pop() ?? path),
+    host: fmt === 'mtx' ? path.replace(/\/+$/, '').split('/').slice(0, -1).join('/') : path.split('/')[0],
+    name: decodeURIComponent(segs.pop() ?? path),
     fmt,
     checks,
   };
@@ -115,24 +191,47 @@ interface Probe {
 
 /** Delay before the automatic URL check, after the last keystroke. */
 const AUTO_CHECK_MS = 600;
+const NO_NAMES = (): Record<MtxRole, string> => ({ matrix: '', features: '', barcodes: '' });
 
 class Picker {
-  tab = $state<SourceTab>('url');
+  tab = $state<SourceTab>('s3');
   urlText = $state('');
   checking = $state(false);
-  /** URL waiting for the automatic check */
+  /** URL (and typed mtx file names) waiting for the automatic check */
   queued = $state('');
   private timer: ReturnType<typeof setTimeout> | undefined;
   probe = $state<Probe | null>(null);
+  /** a folder URL: what probing found, for the URL (and names) it was run for */
+  mtxProbe = $state.raw<{ key: string; result: MtxProbe } | null>(null);
+  /** "Other file names": a file name per role for a folder URL (empty = the standard name) */
+  urlNames = $state<Record<MtxRole, string>>(NO_NAMES());
+  urlNamesOpen = $state(false);
   file = $state.raw<File | null>(null);
-  /** a local .zarr folder (instead of a file) */
+  /** a local folder that is not a 10x mtx one: a .zarr (the folder is the store), or one to say no to */
   dir = $state.raw<PickedDir | null>(null);
+  /** a local 10x mtx folder */
+  localMtx = $state<MtxChoice | null>(null);
+  /** the S3 tab's selection: an object, or a 10x mtx folder (never both) */
+  s3Object = $state.raw<S3Object | null>(null);
+  s3Mtx = $state<MtxChoice | null>(null);
 
   readonly parts = $derived(parseUrl(this.urlText));
+
+  /** The URL and the typed file names a check belongs to. */
+  private get key(): string {
+    const url = this.urlText.trim();
+    return this.parts.fmt === 'mtx' ? `${url}\n${MTX_ROLES.map((r) => this.urlNames[r].trim()).join('\n')}` : url;
+  }
+
+  /** Probe for a folder URL, if it is the current one. */
+  get urlMtx(): MtxProbe | null {
+    return this.mtxProbe && this.mtxProbe.key === this.key ? this.mtxProbe.result : null;
+  }
 
   /** Checks shown under the URL field. Reachable and CORS wait for Check URL. */
   get checks(): Check[] {
     const p = this.parts;
+    if (p.fmt === 'mtx') return this.mtxChecks();
     const probe = this.probe?.url === this.urlText.trim() ? this.probe : null;
     if (!p.ok) {
       const why = 'Fix the URL first';
@@ -146,33 +245,64 @@ class Picker {
     return [...p.checks, probe.reach, probe.cors];
   }
 
+  /** Folder URL: Scheme, Suffix, CORS, then a check per file. A missing file doesn't fail the URL; the aside names it. */
+  private mtxChecks(): Check[] {
+    const p = this.parts;
+    const res = this.urlMtx;
+    const waiting = !p.ok ? 'Fix the URL first' : this.busy ? 'Checking' : 'Not checked';
+    const st: CheckStatus = p.ok && this.busy ? 'running' : 'todo';
+    const out: Check[] = [...p.checks];
+    if (!p.ok || !res) {
+      out.push({ name: 'CORS', st, msg: waiting });
+      for (const r of MTX_ROLES) out.push({ name: ROLE_LABEL[r], st, msg: waiting, role: true });
+      return out;
+    }
+    if (res.error) {
+      out.push({ name: 'CORS', st: 'failed', msg: 'Blocked or no answer · server must allow this site (CORS)' });
+      for (const r of MTX_ROLES) out.push({ name: ROLE_LABEL[r], st: 'todo', msg: 'Not checked · no answer', role: true });
+      return out;
+    }
+    out.push({ name: 'CORS', st: 'ok', msg: 'Origin allowed' });
+    for (const r of MTX_ROLES) {
+      const found = res.roles[r];
+      const typed = this.urlNames[r].trim();
+      out.push({ name: ROLE_LABEL[r], st: found ? 'ok' : 'failed', msg: found ? `${found} · found` : `${typed || STD_SHOWN[r]} · not found`, role: true });
+    }
+    return out;
+  }
+
   /** A check is running or queued for the current URL. */
   get busy(): boolean {
     const url = this.urlText.trim();
-    return this.checking || (!!url && this.queued === url);
+    return this.checking || (!!url && this.queued === this.key);
+  }
+
+  private get checked(): boolean {
+    return this.parts.fmt === 'mtx' ? !!this.urlMtx : this.probe?.url === this.urlText.trim();
   }
 
   /** The URL parses but has not been checked, and no check is coming. */
   get unchecked(): boolean {
-    return this.parts.ok && !this.busy && this.probe?.url !== this.urlText.trim();
+    return this.parts.ok && !this.busy && !this.checked;
   }
 
-  /** Called on every URL edit: check a well-formed URL shortly after typing stops. */
+  /** Called on every URL (or file name) edit: check a well-formed URL shortly after typing stops. */
   autoCheck() {
     clearTimeout(this.timer);
-    const url = this.urlText.trim();
-    if (!this.parts.ok || this.probe?.url === url) {
+    const key = this.key;
+    if (!this.parts.ok || this.checked) {
       this.queued = '';
       return;
     }
-    this.queued = url;
+    this.queued = key;
     this.timer = setTimeout(() => {
-      if (this.urlText.trim() === url) this.checkUrl();
+      if (this.key === key) this.checkUrl();
     }, AUTO_CHECK_MS);
   }
 
+  /** The URL is usable: every check but the folder's per-file ones passed. */
   get urlOk(): boolean {
-    return this.checks.every((c) => c.st === 'ok');
+    return this.checks.every((c) => c.st === 'ok' || (c.role && this.parts.fmt === 'mtx'));
   }
 
   get urlSize(): string {
@@ -180,7 +310,7 @@ class Picker {
   }
 
   /** One request: HEAD (GET of the first byte if HEAD is not allowed). A .zarr: GET of its zarr.json (consolidated
-   *  metadata, what opening it reads first); its size is not reported (many files). */
+   *  metadata, what opening it reads first); its size is not reported (many files). A folder: each 10x mtx file by name. */
   async checkUrl() {
     const url = this.urlText.trim();
     clearTimeout(this.timer);
@@ -188,7 +318,14 @@ class Picker {
     if (!this.parts.ok || this.checking) return;
     this.checking = true;
     this.probe = null;
+    const key = this.key;
     try {
+      if (this.parts.fmt === 'mtx') {
+        const names: MtxRoles = {};
+        for (const r of MTX_ROLES) names[r] = this.urlNames[r];
+        this.mtxProbe = { key, result: await probeMtxUrl(url, { names }) };
+        return;
+      }
       if (this.parts.fmt === 'zarr') {
         const meta = `${url.split(/[?#]/)[0].replace(/\/+$/, '')}/zarr.json`;
         const res = await fetch(meta, { cache: 'no-store' });
@@ -237,25 +374,141 @@ class Picker {
       };
     } finally {
       this.checking = false;
+      // the URL (or a name) changed while this ran
+      if (this.key !== key) this.autoCheck();
     }
+  }
+
+  /** Open an object URL (the S3 tab's "Paste an object URL"): the URL tab, with it checked. */
+  useUrl(url: string) {
+    this.urlText = url;
+    this.urlNames = NO_NAMES();
+    this.urlNamesOpen = false;
+    this.tab = 'url';
   }
 
   setFile(f: File | null) {
     this.file = f;
     this.dir = null;
+    this.localMtx = null;
   }
 
+  /** A picked or dropped folder: a .zarr store, or a folder of 10x mtx files (the picked folder itself if it holds
+   *  them, else the first mtx folder inside it). Anything else is kept so the card can say no. */
   setDir(d: PickedDir | null) {
-    this.dir = d;
     this.file = null;
+    this.dir = null;
+    this.localMtx = null;
+    if (!d) return;
+    if (formatOf(d.name) !== 'zarr') {
+      const groups = detectLocalMtx(d.files.map((f) => ({ name: f.path.split('/').pop()!, webkitRelativePath: `${d.name}/${f.path}`, file: f.file })));
+      const g = pickLocalGroup(groups);
+      if (g) {
+        this.localMtx = {
+          origin: 'local',
+          name: g.folder.split('/').pop() || d.name,
+          where: '',
+          files: g.files.map((f) => ({ name: f.name, size: f.file.size, file: f.file })),
+          det: { status: g.status, roles: g.roles, missing: g.missing, prefix: g.prefix, candidates: g.candidates },
+          picks: { ...g.roles },
+          expanded: false,
+        };
+        return;
+      }
+    }
+    this.dir = d;
+  }
+
+  /** The S3 tab picked one object (null: none). */
+  setS3Object(o: S3Object | null) {
+    this.s3Object = o;
+    this.s3Mtx = null;
+  }
+
+  /** The S3 tab picked the folder it is in as one 10x mtx dataset, from the files its listing holds. */
+  setS3Mtx(c: MtxChoice | null) {
+    this.s3Mtx = c;
+    this.s3Object = null;
+  }
+
+  /** The 10x mtx folder of the current tab, if it is one (S3 or local; a folder URL has its own `mtxView`). */
+  private get choice(): MtxChoice | null {
+    return this.tab === 's3' ? this.s3Mtx : this.tab === 'local' ? this.localMtx : null;
+  }
+
+  /** The aside's 10x mtx block for the current tab, null when the selection is not a 10x mtx folder. */
+  get mtxView(): MtxView | null {
+    const none = { matrix: '', features: '', barcodes: '' };
+    const c = this.choice;
+    if (c) {
+      return {
+        mode: 'select',
+        name: c.name,
+        where: c.where,
+        short: c.det.status === 'mtx' && !c.expanded,
+        model: selectModel(c.files, c.picks),
+        tried: none,
+        options: c.files.map((f) => f.name),
+      };
+    }
+    const res = this.tab === 'url' && this.parts.fmt === 'mtx' && this.urlOk ? this.urlMtx : null;
+    if (!res) return null;
+    return {
+      mode: 'probe',
+      name: this.parts.name,
+      where: this.parts.host,
+      short: false,
+      model: probeModel(res),
+      tried: res.tried,
+      options: [],
+    };
+  }
+
+  /** Role select changed (S3 or local folder). */
+  setRole(role: MtxRole, name: string) {
+    const c = this.choice;
+    if (!c) return;
+    c.picks = { ...c.picks, ...(name ? { [role]: name } : { [role]: undefined }) };
+  }
+
+  /** "Change" on a detected folder: open the role selects. */
+  expandMtx() {
+    const c = this.choice;
+    if (c) c.expanded = true;
+  }
+
+  private mtxSource(c: MtxChoice): DatasetSource | null {
+    if (selectModel(c.files, c.picks).blocked) return null;
+    const files: MtxSourceFile[] = stagePlan(c.picks).map(({ from, to }) => {
+      const f = c.files.find((x) => x.name === from)!;
+      return { name: to, ...(f.file ? { file: f.file } : { url: f.url }), ...(f.size ? { bytes: f.size } : {}) };
+    });
+    return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), files };
   }
 
   /** The dataset that Continue opens, from the current tab. A file named .zarr is not a store (a folder is). */
   get source(): DatasetSource | null {
-    if (this.tab === 'url') return this.urlOk ? { kind: 'url', url: this.urlText.trim(), name: this.parts.name } : null;
+    if (this.tab === 'url') {
+      if (!this.urlOk) return null;
+      if (this.parts.fmt !== 'mtx') return { kind: 'url', url: this.urlText.trim(), name: this.parts.name };
+      const res = this.urlMtx;
+      if (!res || probeModel(res).blocked) return null;
+      const files: MtxSourceFile[] = stagePlan(res.roles).map(({ from, to }) => ({
+        name: to,
+        url: res.base + encodeURIComponent(from),
+        ...(res.sizes[from] ? { bytes: res.sizes[from] } : {}),
+      }));
+      return { kind: 'mtx', name: this.parts.name, where: `${this.parts.host}/${this.parts.name}/`, files };
+    }
+    if (this.tab === 's3') {
+      if (this.s3Mtx) return this.mtxSource(this.s3Mtx);
+      const o = this.s3Object;
+      return o ? { kind: 'url', url: o.url, name: o.name } : null;
+    }
+    if (this.localMtx) return this.mtxSource(this.localMtx);
     if (this.dir) return formatOf(this.dir.name) === 'zarr' && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
     const fmt = this.file ? formatOf(this.file.name) : '';
-    return this.file && fmt && fmt !== 'zarr' ? { kind: 'file', file: this.file } : null;
+    return this.file && fmt && fmt !== 'zarr' && fmt !== 'mtx' ? { kind: 'file', file: this.file } : null;
   }
 }
 

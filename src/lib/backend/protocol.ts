@@ -563,7 +563,19 @@ export interface PseudotimeStart {
 export type DatasetSource =
   | { kind: 'url'; url: string; name?: string }
   | { kind: 'file'; file: File }
-  | { kind: 'dir'; name: string; files: { path: string; file: File }[] };
+  | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
+  | { kind: 'mtx'; name: string; where?: string; files: MtxSourceFile[] };
+
+/** One file of a 10x mtx folder, under the standard name sclab reads (`matrix.mtx.gz`, `features.tsv.gz`, `genes.tsv`,
+ *  ...), whatever it was called where it came from. The host puts the files into one folder (`dataset.stage`): a `file`
+ *  is read from disk, a `url` is downloaded. `bytes` (when known) gives the download its total. `where` of the source:
+ *  the size check's Source line ("s3.example.org/bucket/dir/"); none for a local folder. */
+export interface MtxSourceFile {
+  name: string;
+  file?: File;
+  url?: string;
+  bytes?: number;
+}
 
 /** A file the backend holds in its file system, ready to inspect or open. */
 export interface StagedFile {

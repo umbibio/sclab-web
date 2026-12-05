@@ -1,22 +1,44 @@
 <!-- URL tab (Picker.dc.html): field and Check URL, the four checks, then format, data path and size. -->
 <script lang="ts">
+  import { MTX_ROLES, ROLE_LABEL, standardName } from '../../storage/mtx';
+  import { fmtSize } from '../../state/clock.svelte';
   import { FMT_LONG, picker } from '../../state/picker.svelte';
+  import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
   const checks = $derived(picker.checks);
+  const isMtx = $derived(picker.parts.fmt === 'mtx');
+  const view = $derived(picker.mtxView);
+  /** a folder URL after probing: the chosen files, for the Size fact */
+  const mtxSize = $derived.by(() => {
+    const m = view?.model;
+    if (!m) return 'Known after probing';
+    const found = m.roles.filter((r) => r.value).length;
+    const known = m.bytes > 0 ? fmtSize(m.bytes) : 'Size not reported';
+    return found < 3 ? `${known} (${found} of 3 files)` : known;
+  });
   const facts = $derived(
     picker.urlOk && picker.parts.fmt
       ? [
           { label: 'Detected format', value: FMT_LONG[picker.parts.fmt] },
-          { label: 'Data path', value: picker.parts.fmt === 'zarr' ? 'View only · read in place · load to compute' : 'Compute (all steps)' },
-          { label: 'Size', value: picker.urlSize },
+          {
+            label: 'Data path',
+            value: picker.parts.fmt === 'zarr' ? 'View only · read in place · load to compute' : isMtx ? 'Compute · loads into memory' : 'Compute (all steps)',
+          },
+          { label: 'Size', value: isMtx ? mtxSize : picker.urlSize },
         ]
       : [],
   );
+  /** roles probing didn't find: plain https has no listing, so only standard names (or typed ones) are tried */
+  const probed = $derived(isMtx && !!picker.urlMtx && !picker.urlMtx.error);
+  const someMissing = $derived(probed && picker.urlMtx!.missing.length > 0);
 
-  // check a well-formed URL shortly after typing stops
+  // check a well-formed URL shortly after typing stops (a folder URL: and after the file names change)
   $effect(() => {
     void picker.urlText;
+    void picker.urlNames.matrix;
+    void picker.urlNames.features;
+    void picker.urlNames.barcodes;
     picker.autoCheck();
   });
 
@@ -41,7 +63,7 @@
       Check URL
     </button>
   </span>
-  <span class="hint">https:// link to .h5ad, 10x .h5 or .zarr</span>
+  <span class="hint">https:// link to .h5ad (plain or gzip), 10x .h5, .zarr, or a 10x mtx folder</span>
 </label>
 
 <ul class="checks" aria-label="URL checks">
@@ -53,6 +75,31 @@
     </li>
   {/each}
 </ul>
+
+{#if isMtx}
+  <div class="names">
+    {#if someMissing}
+      <span class="hint">No listing over https · only standard file names</span>
+    {/if}
+    <button type="button" class="btn btn-sm disc" data-sc="btn-quiet" aria-expanded={picker.urlNamesOpen} onclick={() => (picker.urlNamesOpen = !picker.urlNamesOpen)}>
+      <Icon name={picker.urlNamesOpen ? 'chevron-down' : 'chevron-right'} size={16} />
+      Other file names
+    </button>
+    {#if picker.urlNamesOpen}
+      <div class="namebox">
+        <div class="namefields">
+          {#each MTX_ROLES as r (r)}
+            <label class="lbl">
+              {ROLE_LABEL[r]}
+              <input class="field mono" data-sc="field" type="text" spellcheck="false" placeholder={standardName(r, {})} bind:value={picker.urlNames[r]} onkeydown={onKey} />
+            </label>
+          {/each}
+        </div>
+        <span class="hint">File names in this folder · empty uses the standard name · Check URL to probe</span>
+      </div>
+    {/if}
+  </div>
+{/if}
 
 {#if facts.length}
   <dl class="facts">
@@ -116,6 +163,33 @@
     min-width: 0;
     color: var(--sc-ink-2);
     line-height: var(--sc-lh-body);
+  }
+  .names {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .disc {
+    align-self: flex-start;
+    margin-left: calc(-1 * var(--sc-s-1));
+    padding: 0 var(--sc-s-1);
+    color: var(--sc-ink-2);
+  }
+  .namebox {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3);
+    background: var(--sc-surface-2);
+    border-radius: var(--sc-r-md);
+  }
+  .namefields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+  }
+  .namefields .lbl {
+    flex: 1 1 180px;
   }
   .facts {
     display: grid;

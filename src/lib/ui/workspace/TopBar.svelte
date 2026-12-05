@@ -17,7 +17,17 @@
   const sum = $derived(dataset.summary);
   const src = $derived(dataset.source);
   const srcTip = $derived(
-    src ? (src.kind === 'url' ? src.url : src.kind === 'dir' ? `Local folder: ${src.name}` : `Local file: ${src.file.name}`) : '',
+    src
+      ? src.kind === 'url'
+        ? src.url
+        : src.kind === 'dir'
+          ? `Local folder: ${src.name}`
+          : src.kind === 'mtx'
+            ? src.where
+              ? `10x mtx folder: ${src.where}`
+              : `Local folder: ${src.name}`
+            : `Local file: ${src.file.name}`
+      : '',
   );
   const label = runtime.backend.label;
 

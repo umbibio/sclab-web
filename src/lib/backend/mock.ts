@@ -1104,6 +1104,13 @@ export class MockBackend implements Backend {
           result = { path: `/zarr/${src.name}`, name: src.name, bytes: (src.files as { file: File }[]).reduce((s, f) => s + f.file.size, 0) };
           break;
         }
+        if (src.kind === 'mtx') {
+          // a 10x mtx folder: its files copied into one folder under the standard names
+          await this.work(400, src.files.some((f: { url?: string }) => f.url) ? 'Downloading' : 'Reading files', opts);
+          const name = String(src.name).replace(/\/+$/, '');
+          result = { path: `/data/${name}`, name, bytes: (src.files as { file?: File; bytes?: number }[]).reduce((s, f) => s + (f.file?.size ?? f.bytes ?? 6e6), 0) };
+          break;
+        }
         if (src.kind === 'url' && /\.zarr\/?$/i.test(src.url)) {
           // read in place
           const name = src.name ?? src.url.replace(/\/+$/, '').split('/').pop();
@@ -1128,6 +1135,10 @@ export class MockBackend implements Backend {
           result = { format: 'zarr', format_label: 'Zarr store (v3)', bytes: big ? 14.8e9 : 1.1e9, n_obs, n_vars: 36_601,
             matrices: [{ name: 'X', nnz: x, dtype: 'float32', sparse: true }], obsm: ['X_pca', 'X_umap'], can_cap_barcodes: false,
             load_bytes: this.lazyBytes, gene_columns: true };
+        } else if (/mtx/i.test(name) && !/\.(h5ad|h5)$/i.test(name)) {
+          // a staged 10x mtx folder: shape from the headers, readable ("missing" empty)
+          result = { format: 'mtx', format_label: '10x mtx folder', bytes: 24_000_000, n_obs: 9_000, n_vars: 33_538,
+            matrices: [{ name: 'X', nnz: nnz(12), dtype: 'float32', sparse: true }], obsm: [], can_cap_barcodes: false, missing: [] };
         } else if (/\.h5$/.test(name))
           result = { format: '10x-h5', format_label: '10x Genomics .h5', bytes: 34_045_991, n_obs: 1_146_696, n_vars: 9857,
             matrices: [{ name: 'X', nnz: nnz(18.1), dtype: 'int32', sparse: true }], obsm: [], can_cap_barcodes: true };

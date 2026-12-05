@@ -1,5 +1,6 @@
-<!-- Local file tab (Picker.dc.html): drop zone or the chosen file, and where the file goes. A .zarr is a folder: chosen
-     with "Choose a .zarr folder" or dropped; it is read in place (view only), not copied. -->
+<!-- Local file tab (Picker.dc.html): drop zone or the chosen file or folder, and where it goes. A .zarr is a folder: chosen
+     with "Choose a folder" or dropped; it is read in place (view only), not copied. A folder of 10x mtx files is one
+     dataset (badge, "N files · size"); its roles are chosen in Selected data, and it is copied into browser memory. -->
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
   import { FMT_LONG, dirFromEntry, dirFromInput, formatOf, picker } from '../../state/picker.svelte';
@@ -9,10 +10,29 @@
   let folder: HTMLInputElement;
   let over = $state(false);
 
-  const picked = $derived(picker.dir ? { name: picker.dir.name, bytes: picker.dir.bytes } : picker.file ? { name: picker.file.name, bytes: picker.file.size } : null);
-  const fmt = $derived(picked ? formatOf(picked.name) : '');
-  /** a file named .zarr is not a store; a folder must be one */
-  const bad = $derived(!picked ? '' : picker.dir ? (fmt === 'zarr' ? '' : 'Unsupported folder · use a .zarr folder') : !fmt || fmt === 'zarr' ? 'Unsupported file type · use .h5ad, .h5 or a .zarr folder' : '');
+  const mtx = $derived(picker.localMtx);
+  const picked = $derived(
+    mtx
+      ? { name: `${mtx.name}/`, bytes: mtx.files.reduce((s, f) => s + f.size, 0) }
+      : picker.dir
+        ? { name: picker.dir.name, bytes: picker.dir.bytes }
+        : picker.file
+          ? { name: picker.file.name, bytes: picker.file.size }
+          : null,
+  );
+  const fmt = $derived(mtx ? 'mtx' : picked ? formatOf(picked.name) : '');
+  /** a file named .zarr is not a store; a folder must be one (or hold 10x mtx files) */
+  const bad = $derived(
+    !picked || mtx
+      ? ''
+      : picker.dir
+        ? fmt === 'zarr'
+          ? ''
+          : 'Unsupported folder · use a .zarr or 10x mtx folder'
+        : !fmt || fmt === 'zarr'
+          ? 'Unsupported file type · use .h5ad, .h5 or a folder'
+          : '',
+  );
 
   function take(files: FileList | null | undefined) {
     const f = files?.[0];
@@ -36,7 +56,7 @@
   class="visually-hidden"
   type="file"
   webkitdirectory
-  aria-label="Choose a .zarr folder"
+  aria-label="Choose a folder"
   tabindex="-1"
   onchange={(e) => picker.setDir(dirFromInput(e.currentTarget.files))}
 />
@@ -55,19 +75,22 @@
     ondrop={onDrop}
   >
     <Icon name="upload" size={24} style="color:var(--sc-muted)" />
-    <strong>Drop an .h5ad, .h5 or .zarr here</strong>
-    <span class="or">or</span>
+    <strong>Drop a file or folder here</strong>
+    <span class="cap">Files: .h5ad, 10x .h5 · folders: .zarr, 10x mtx</span>
     <span class="choose">
       <button type="button" class="btn" data-sc="btn-primary" onclick={() => input.click()}>Choose a file</button>
-      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a .zarr folder</button>
+      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>
     </span>
   </div>
 {:else}
   <div class="file">
-    <Icon name={picker.dir ? 'folder' : 'file-text'} size={20} style="color:var(--sc-muted)" />
+    <Icon name={picker.dir || mtx ? 'folder' : 'file-text'} size={20} style="color:var(--sc-muted)" />
     <div class="meta">
-      <strong class="mono">{picked.name}</strong>
-      <span class="cap">{fmtSize(picked.bytes)}{fmt ? `, ${FMT_LONG[fmt]}` : ''}</span>
+      <span class="namerow">
+        <strong class="mono">{picked.name}</strong>
+        {#if mtx}<span class="badge" class:maybe={mtx.det.status === 'maybe'}>{mtx.det.status === 'mtx' ? '10x mtx' : 'Maybe 10x mtx'}</span>{/if}
+      </span>
+      <span class="cap">{mtx ? `${mtx.files.length} files · ${fmtSize(picked.bytes)}` : `${fmtSize(picked.bytes)}${fmt ? `, ${FMT_LONG[fmt]}` : ''}`}</span>
     </div>
     <button type="button" class="btn btn-sm" data-sc="btn-quiet" onclick={() => picker.setFile(null)}>Remove</button>
   </div>
@@ -82,7 +105,7 @@
 <p class="notice">
   <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px" />
   <span
-    >{picker.dir ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the 4 GB limit · not uploaded'}</span
+    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the 4 GB limit · not uploaded'}</span
   >
 </p>
 
@@ -107,9 +130,6 @@
   .drop strong {
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
-  }
-  .or {
-    color: var(--sc-muted);
   }
   .choose {
     display: flex;
@@ -139,5 +159,28 @@
   }
   .notice {
     line-height: var(--sc-lh-body);
+  }
+  .namerow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .badge {
+    display: inline-block;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    line-height: 16px;
+    padding: 1px 6px;
+    border-radius: var(--sc-r-sm);
+    white-space: nowrap;
+    border: 1px solid var(--sc-line);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-ink-2);
+  }
+  .badge.maybe {
+    border-style: dashed;
+    border-color: var(--sc-field);
+    background: var(--sc-surface);
   }
 </style>

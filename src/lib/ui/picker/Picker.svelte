@@ -1,6 +1,6 @@
-<!-- Open data (Picker.dc.html). Sources: URL and Local file. Beside them, the Browser runtime strip
+<!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Beside them, the Browser runtime strip
      (Python boots meanwhile) and Selected data. Continue leads to the size check dialog over this page.
-     Backend card, Public bucket, Resume session, Import and Example datasets are not built in this milestone. -->
+     Backend card, Resume session, Import and Example datasets are not built in this milestone. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
@@ -10,11 +10,13 @@
   import CompactStrip from '../boot/CompactStrip.svelte';
   import { stripModel } from '../boot/bootModel';
   import LocalSource from './LocalSource.svelte';
+  import S3Source from './S3Source.svelte';
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
 
   const TABS: [SourceTab, string][] = [
+    ['s3', 'S3'],
     ['url', 'URL'],
     ['local', 'Local file'],
   ];
@@ -56,7 +58,9 @@
           {/each}
         </div>
         <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
-          {#if picker.tab === 'url'}
+          {#if picker.tab === 's3'}
+            <S3Source />
+          {:else if picker.tab === 'url'}
             <UrlSource />
           {:else}
             <LocalSource />
