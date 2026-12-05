@@ -212,7 +212,7 @@
 
 <svelte:document onkeydown={onKey} onpointerdown={onDown} />
 
-<div class="row" role="navigation" aria-label="Step selector">
+<div class="row" role="navigation" aria-label="Step selector" data-steprow="1">
   {#if workflows.active && !ui.viewOnly}
     <WorkflowPicker />
     <span class="divider" aria-hidden="true"></span>
@@ -300,8 +300,8 @@
     gap: var(--sc-s-2);
     height: 40px;
     padding: 0 var(--sc-s-4);
-    background: var(--sc-surface);
-    border-bottom: 1px solid var(--sc-line-soft);
+    background: var(--sc-steprow-bg, var(--sc-surface));
+    border-bottom: 1px solid var(--sc-steprow-line, var(--sc-line-soft));
   }
   .strip {
     position: relative;
@@ -340,21 +340,21 @@
     border: 0;
     display: flex;
     align-items: center;
-    color: var(--sc-muted);
+    color: var(--sc-steprow-ink-2, var(--sc-muted));
     cursor: pointer;
   }
   .edge:hover {
-    color: var(--sc-ink);
+    color: var(--sc-steprow-ink, var(--sc-ink));
   }
   .edge.l {
     left: 0;
     justify-content: flex-start;
-    background: linear-gradient(to right, var(--sc-surface) 50%, transparent);
+    background: linear-gradient(to right, var(--sc-steprow-bg, var(--sc-surface)) 50%, transparent);
   }
   .edge.r {
     right: 0;
     justify-content: flex-end;
-    background: linear-gradient(to left, var(--sc-surface) 50%, transparent);
+    background: linear-gradient(to left, var(--sc-steprow-bg, var(--sc-surface)) 50%, transparent);
   }
   li {
     display: flex;
@@ -365,17 +365,17 @@
     flex: 0 0 auto;
     width: var(--sc-s-2);
     height: 2px;
-    background: var(--sc-line);
+    background: var(--sc-steprow-connector, var(--sc-line));
   }
   .conn.ok {
-    background: var(--sc-ok);
+    background: var(--sc-steprow-ok, var(--sc-ok));
   }
   .divider {
     flex: 0 0 auto;
     width: 1px;
     height: 20px;
     margin: 0 var(--sc-s-1);
-    background: var(--sc-line-soft);
+    background: var(--sc-steprow-divider, var(--sc-line-soft));
   }
   .cat {
     position: relative;
@@ -400,10 +400,23 @@
     border: 0;
     border-radius: var(--sc-r-sm);
     background: transparent;
-    color: var(--sc-muted);
+    color: var(--sc-chip-num, var(--sc-muted));
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+  .off:has(:global([data-chip-st='current'])) .x {
+    color: var(--sc-chip-current-num, var(--sc-accent-ink));
+  }
+  /* All steps: the step row's own secondary and primary (a dark or tinted band sets them) */
+  .cat .btn[data-sc~='btn-secondary'] {
+    background: var(--sc-steprow-btn-bg, var(--sc-surface));
+    border-color: var(--sc-steprow-btn-line, var(--sc-line-strong));
+    color: var(--sc-steprow-btn-ink, var(--sc-ink));
+  }
+  .cat .btn[data-sc~='btn-primary'] {
+    background: var(--sc-steprow-primary, var(--sc-primary, var(--sc-ink)));
+    color: var(--sc-steprow-on-primary, var(--sc-on-primary, var(--sc-on-accent)));
   }
 </style>

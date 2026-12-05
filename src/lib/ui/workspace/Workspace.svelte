@@ -88,11 +88,13 @@
     flex-direction: column;
     background: var(--sc-surface);
   }
+  /* behind the plot card and the inspector: white, or tinted in Indigo cards (work-bg) */
   .work {
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
     display: flex;
+    background: var(--sc-work-bg, var(--sc-surface));
   }
   .plotarea {
     position: relative;

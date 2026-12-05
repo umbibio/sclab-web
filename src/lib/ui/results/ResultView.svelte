@@ -151,6 +151,11 @@
     background: var(--sc-surface);
     font-variant-numeric: tabular-nums;
   }
+  /* in the inspector: the inspector's own surface, with the figure and the table on the theme's data surface (insp-data-bg) */
+  .rv:not(.full) {
+    background: var(--sc-insp-bg, var(--sc-surface));
+    --grid-bg: var(--sc-insp-data-bg, var(--sc-surface));
+  }
   .rv.full {
     overflow: hidden;
   }
@@ -298,11 +303,13 @@
     flex: 0 0 auto;
     height: 160px;
     overflow: hidden;
+    background: var(--sc-insp-data-bg, transparent);
   }
   .canvas.full {
     flex: 1 1 0;
     min-height: 160px;
     height: auto;
+    background: transparent;
   }
   .rv :global(.pane) {
     min-height: 200px;

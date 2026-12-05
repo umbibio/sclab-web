@@ -54,8 +54,8 @@ ul {
   background: transparent;
 }
 .btn[data-sc~='btn-primary'] {
-  background: var(--sc-ink);
-  color: var(--sc-on-accent);
+  background: var(--sc-primary, var(--sc-ink));
+  color: var(--sc-on-primary, var(--sc-on-accent));
 }
 .btn[data-sc~='btn-secondary'] {
   background: var(--sc-surface);

@@ -12,7 +12,7 @@
   ];
 </script>
 
-<nav aria-label="Workspace sections">
+<nav aria-label="Workspace sections" data-rail="1">
   {#each ITEMS as [id, label, icon] (id)}
     <button
       type="button"
@@ -36,8 +36,8 @@
     flex-direction: column;
     gap: var(--sc-s-1);
     padding: var(--sc-s-2) var(--sc-s-1);
-    background: var(--sc-surface-2);
-    border-right: 1px solid var(--sc-line-soft);
+    background: var(--sc-rail-bg, var(--sc-surface-2));
+    border-right: 1px solid var(--sc-rail-line, var(--sc-line-soft));
   }
   button {
     min-height: 60px;
@@ -49,7 +49,7 @@
     border: 0;
     border-radius: var(--sc-r-md);
     background: transparent;
-    color: var(--sc-ink-2);
+    color: var(--sc-rail-ink, var(--sc-ink-2));
     font-family: inherit;
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
@@ -58,7 +58,7 @@
     cursor: pointer;
   }
   button.on {
-    background: var(--sc-accent-soft);
-    color: var(--sc-accent-ink);
+    background: var(--sc-rail-active-bg, var(--sc-accent-soft));
+    color: var(--sc-rail-active-ink, var(--sc-accent-ink));
   }
 </style>

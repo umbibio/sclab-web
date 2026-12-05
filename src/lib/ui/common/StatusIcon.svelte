@@ -8,7 +8,9 @@
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
 
-  let { st, size = 16 }: { st: Status; size?: number } = $props();
+  /** chip: the step row's chips draw their icons in the theme's chip-ico roles (light on a dark band); the current chip keeps
+   *  the status colours. */
+  let { st, size = 16, chip }: { st: Status; size?: number; chip?: 'current' | 'other' } = $props();
 
   const MAP: Record<Status, [IconName, string]> = {
     ok: ['check', 'var(--sc-ok)'],
@@ -20,7 +22,19 @@
     todo: ['circle', 'var(--sc-muted)'],
     skipped: ['minus', 'var(--sc-muted)'],
   };
+  // chip roles (LayoutB.dc.html CHIP_ICO); statuses without a role of their own use chip-ico
+  const CHIP: Record<Status, string> = {
+    ok: 'var(--sc-chip-ico-ok, var(--sc-ok))',
+    running: 'var(--sc-chip-ico-run, var(--sc-run))',
+    failed: 'var(--sc-chip-ico-danger, var(--sc-danger))',
+    ready: 'var(--sc-chip-ico, var(--sc-muted))',
+    cancelled: 'var(--sc-chip-ico, var(--sc-muted))',
+    unavailable: 'var(--sc-chip-ico-faint, var(--sc-faint))',
+    todo: 'var(--sc-chip-ico, var(--sc-muted))',
+    skipped: 'var(--sc-chip-ico, var(--sc-muted))',
+  };
   const m = $derived(MAP[st]);
+  const color = $derived(chip === 'other' ? CHIP[st] : m[1]);
 </script>
 
-<Icon name={m[0]} {size} spin={st === 'running'} style="color:{m[1]}" />
+<Icon name={m[0]} {size} spin={st === 'running'} style="color:{color}" />

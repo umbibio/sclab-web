@@ -22,13 +22,14 @@
     font-size: var(--sc-fs-lg);
     letter-spacing: var(--sc-tracking-tight);
   }
+  /* mark, mark-2 and mark-3 default to accent, run and ok; a theme can recolour them (Indigo + apricot: gold) */
   .a {
-    fill: var(--sc-top-accent);
+    fill: var(--sc-top-mark, var(--sc-top-accent));
   }
   .r {
-    fill: var(--sc-top-run);
+    fill: var(--sc-top-mark-2, var(--sc-top-run));
   }
   .o {
-    fill: var(--sc-top-ok);
+    fill: var(--sc-top-mark-3, var(--sc-top-ok));
   }
 </style>

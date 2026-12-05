@@ -1,14 +1,13 @@
 <!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (Packages, Appearance, Storage, Memory, About) and one
      section at a time, content at most 880 px. Reached from the rail's Settings item, the top bar's Settings button and
-     the step panel's "Packages" link. Built: Packages, About. Appearance (themes: undecided), Storage and Memory are
-     placeholders. -->
+     the step panel's "Packages" link. Built: Packages, Appearance (themes), About. Storage and Memory are placeholders. -->
 <script lang="ts">
   import { SET_SECS, ui, type SetSection } from '../../state/ui.svelte';
   import AboutSection from './AboutSection.svelte';
+  import AppearanceSection from './AppearanceSection.svelte';
   import PackagesSection from './PackagesSection.svelte';
 
   const LATER: Partial<Record<SetSection, string>> = {
-    appearance: 'Themes · coming later',
     storage: 'S3 connections · coming later',
     memory: 'Memory limits · coming later',
   };
@@ -44,6 +43,8 @@
     <div class="col">
       {#if ui.setSec === 'packages'}
         <PackagesSection />
+      {:else if ui.setSec === 'appearance'}
+        <AppearanceSection />
       {:else if ui.setSec === 'about'}
         <AboutSection />
       {:else}
@@ -95,8 +96,8 @@
     cursor: pointer;
   }
   nav button.on {
-    background: var(--sc-accent-soft);
-    color: var(--sc-accent-ink);
+    background: var(--sc-rail-active-bg, var(--sc-accent-soft));
+    color: var(--sc-rail-active-ink, var(--sc-accent-ink));
     font-weight: var(--sc-fw-semibold);
   }
   .main {

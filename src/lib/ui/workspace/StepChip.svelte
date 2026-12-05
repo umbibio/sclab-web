@@ -1,7 +1,8 @@
 <!-- Pipeline chip (LayoutB.dc.html step row): status icon, number, short label. One chip per workflow slot (a
      repeated step is labeled by its slot, "Neighbors · PCA"). Current = accent-soft with a 2 px accent edge (border
      plus inset); unavailable = dashed, with the reason in the tooltip. The label is capped at 180 px with an
-     ellipsis; the tooltip always carries the full label. -->
+     ellipsis; the tooltip always carries the full label. Colours come from the theme's chip roles (chip-*; the defaults are
+     today's white chips): current, done (ran), todo, off (unavailable). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
@@ -13,20 +14,24 @@
   const selected = $derived(steps.sel === item.key);
   const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
   const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}`);
+  /** which chip role the state sheet's hover rules key on */
+  const kind = $derived(selected ? 'current' : st === 'unavailable' ? 'off' : st === 'ok' ? 'done' : 'todo');
 </script>
 
 <button
   type="button"
   data-sc="pipe"
+  data-chip-st={kind}
   aria-pressed={selected}
   aria-label="{num ? `${num} ` : ''}{item.label}{text ? `, ${text}` : ''}"
   title={tip}
   class:selected
   class:unavail={st === 'unavailable'}
+  class:done={kind === 'done'}
   class:removable
   onclick={() => steps.pick(item.key)}
 >
-  <StatusIcon {st} size={14} />
+  <StatusIcon {st} size={14} chip={selected ? 'current' : 'other'} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
 </button>
@@ -40,9 +45,9 @@
     height: var(--sc-h-sm);
     padding: 0 var(--sc-s-2);
     border-radius: var(--sc-r-sm);
-    border: 1px solid var(--sc-line);
-    background: var(--sc-surface);
-    color: var(--sc-ink);
+    border: 1px solid var(--sc-chip-line, var(--sc-line));
+    background: var(--sc-chip-bg, var(--sc-surface));
+    color: var(--sc-chip-ink, var(--sc-ink));
     cursor: pointer;
     white-space: nowrap;
     font-family: inherit;
@@ -52,24 +57,33 @@
   button.removable {
     padding-right: 28px;
   }
+  .done {
+    border-color: var(--sc-chip-done-line, var(--sc-line));
+    background: var(--sc-chip-done-bg, var(--sc-surface));
+    color: var(--sc-chip-done-ink, var(--sc-ink));
+  }
   .unavail {
     border-style: dashed;
-    border-color: var(--sc-line-strong);
-    background: var(--sc-surface-2);
-    color: var(--sc-ink-2);
+    border-color: var(--sc-chip-off-line, var(--sc-line-strong));
+    background: var(--sc-chip-off-bg, var(--sc-surface-2));
+    color: var(--sc-chip-off-ink, var(--sc-ink-2));
   }
   .selected {
-    background: var(--sc-accent-soft);
-    border: 1px solid var(--sc-accent);
-    box-shadow: inset 0 0 0 1px var(--sc-accent);
+    background: var(--sc-chip-current-bg, var(--sc-accent-soft));
+    border: 1px solid var(--sc-chip-current-line, var(--sc-accent));
+    box-shadow: inset 0 0 0 1px var(--sc-chip-current-line, var(--sc-accent));
+    color: var(--sc-chip-current-ink, var(--sc-ink));
   }
   .num {
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-medium);
-    color: var(--sc-muted);
+    color: var(--sc-chip-num, var(--sc-muted));
+  }
+  .done .num {
+    color: var(--sc-chip-done-num, var(--sc-muted));
   }
   .selected .num {
-    color: var(--sc-accent-ink);
+    color: var(--sc-chip-current-num, var(--sc-accent-ink));
   }
   .lbl {
     min-width: 0;
