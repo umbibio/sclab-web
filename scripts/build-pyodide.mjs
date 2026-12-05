@@ -22,8 +22,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: resolve(root, '../sclab') },
-    // pinned sclab commit: 0.5.0.dev40 (develop 7e5ec10; the tag is local to scLab Dev's checkout)
-    ref: { type: 'string', default: '7e5ec10' },
+    // pinned sclab commit: 0.5.0.dev41 (develop ec49014; the tag is local to scLab Dev's checkout)
+    ref: { type: 'string', default: 'ec49014' },
     wheel: { type: 'string' },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },
@@ -58,6 +58,8 @@ const OPTIONAL = {
     pyodide: ['statsmodels'],
     nodeps: { edgepython: ['numpy', 'scipy', 'pandas', 'matplotlib', 'statsmodels'] },
   },
+  // Doublet Detection's scDblFinder without R (backend "python"): sclab dev41's default flavor in an empty browser
+  'scDblFinder-py': { pyodide: ['pyscdblfinder', 'igraph'] },
 };
 
 const pyoDir = join(root, 'node_modules/pyodide');
