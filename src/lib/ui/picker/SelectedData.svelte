@@ -5,15 +5,63 @@
   import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
+  import { loadEstimate } from '../../storage/mtx';
   import { runtime } from '../../state/runtime.svelte';
   import { openView } from '../../state/session';
   import Icon from '../Icon.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
   import type { StripModel } from '../boot/bootModel';
 
+  interface Sel {
+    name: string;
+    view: boolean;
+    /** the mode badge's text when it isn't "Compute path" (a 10x mtx folder: "Loads into memory · about 0.9 GB") */
+    mode?: string;
+    rows: { label: string; value: string; mono: boolean }[];
+    note: string;
+  }
+
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
-  const sel = $derived.by(() => {
+  /** a 10x mtx folder (S3 listing, local folder or folder URL): its roles, and why Continue is off */
+  const mtx = $derived(picker.mtxView);
+  const mtxSel = $derived.by((): Sel | null => {
+    const v = mtx;
+    if (!v) return null;
+    const m = v.model;
+    const have = 3 - m.unset.length;
+    const size = m.bytes > 0 ? fmtSize(m.bytes) : have ? 'Not reported' : 'Known after choosing files';
+    const local = picker.tab === 'local';
+    return {
+      name: `${v.name}/`,
+      view: false,
+      mode: `Loads into memory${loadEstimate(m.matrixBytes) ? ` · ${loadEstimate(m.matrixBytes)}` : ''}`,
+      rows: [
+        { label: 'Source', value: local ? 'This computer' : v.where, mono: !local },
+        { label: 'Size', value: m.unset.length ? `${size} · ${have} of 3 files` : size, mono: true },
+        { label: 'Cells × genes', value: 'Known after reading', mono: false },
+      ],
+      note: local ? 'Copied into browser memory · then size check' : 'Downloaded into browser memory · then size check',
+    };
+  });
+  const blocked = $derived(mtx?.model.blocked ?? '');
+  const sel = $derived.by((): Sel | null => {
+    if (mtxSel) return mtxSel;
     const src = picker.source;
+    const obj = picker.tab === 's3' ? picker.s3Object : null;
+    if (obj) {
+      const view = obj.fmt === 'zarr';
+      return {
+        name: obj.fmt === 'zarr' ? `${obj.name}/` : obj.name,
+        view,
+        rows: [
+          { label: 'Source', value: obj.where, mono: true },
+          { label: 'Format', value: FMT_LONG[obj.fmt], mono: false },
+          { label: 'Size', value: obj.size != null ? fmtSize(obj.size) : 'Not reported · many files', mono: obj.size != null },
+          { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
+        ],
+        note: view ? VIEW_NOTE : 'Downloaded into browser memory · then size check',
+      };
+    }
     if (!src) return null;
     if (src.kind === 'url') {
       const fmt = picker.parts.fmt || 'h5ad';
@@ -43,6 +91,7 @@
         note: VIEW_NOTE,
       };
     }
+    if (src.kind === 'mtx') return null; // shown by mtxSel
     const fmt = formatOf(src.file.name) || 'h5ad';
     return {
       name: src.file.name,
@@ -60,6 +109,7 @@
   /** Empty state: '' while a URL check runs (a spinner shows instead). */
   const noSelText = $derived.by(() => {
     if (picker.tab === 'local') return 'No file chosen';
+    if (picker.tab === 's3') return 'No dataset selected';
     if (!picker.urlText.trim()) return 'No dataset selected';
     if (picker.busy) return '';
     if (picker.unchecked) return 'URL not checked';
@@ -67,7 +117,7 @@
   });
 
   const continueNote = $derived(
-    !sel ? '' : runtime.status === 'failed' ? 'Retry under Browser runtime, then continue' : runtime.status === 'booting' ? 'Opens when Python is ready' : '',
+    !sel ? '' : blocked ? blocked : runtime.status === 'failed' ? 'Retry under Browser runtime, then continue' : runtime.status === 'booting' ? 'Opens when Python is ready' : '',
   );
 
   const strip = $derived.by((): StripModel | null => {
@@ -114,7 +164,50 @@
     {#if sel.view}
       <span class="mode view"><Icon name="eye" size={14} />View-only path</span>
     {:else}
-      <span class="mode">Compute path</span>
+      <span class="mode">{sel.mode || 'Compute path'}</span>
+    {/if}
+    {#if mtx}
+      {#if mtx.short}
+        <div class="short">
+          <Icon name="check" size={16} style="color:var(--sc-ok)" />
+          <span>10x mtx · 3 files</span>
+          <span class="dot" aria-hidden="true">·</span>
+          <button type="button" class="linkbtn" aria-label="Change the 10x mtx files" onclick={() => picker.expandMtx()}>Change</button>
+        </div>
+      {:else if mtx.mode === 'select'}
+        <div role="group" aria-label="10x mtx files" class="roles">
+          <span class="head">{FMT_LONG.mtx}</span>
+          {#each mtx.model.roles as m (m.role)}
+            <label class="role">
+              {m.label}
+              <select class="field mono" data-sc="field" class:empty={!m.value} onchange={(e) => picker.setRole(m.role, e.currentTarget.value)}>
+                <option value="" selected={!m.value}>Choose a file</option>
+                {#each mtx.options as o (o)}<option value={o} selected={o === m.value}>{o}</option>{/each}
+              </select>
+              <span class="rsize">{m.size ? fmtSize(m.size) : ''}</span>
+            </label>
+          {/each}
+        </div>
+      {:else}
+        <div class="roles">
+          <span class="head">{FMT_LONG.mtx}</span>
+          <ul aria-label="10x mtx files">
+            {#each mtx.model.roles as m (m.role)}
+              <li class="prole">
+                <span class="rl">{m.label}</span>
+                <span class="found">
+                  <Icon name={m.value ? 'check' : 'x'} size={16} style="color:{m.value ? 'var(--sc-ok)' : 'var(--sc-danger)'};flex:0 0 auto;margin-top:2px" />
+                  {#if m.value}
+                    <span class="mono fname">{m.value}</span>
+                  {:else}
+                    <span class="miss">Missing {mtx.tried[m.role]}</span>
+                  {/if}
+                </span>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
     {/if}
     <dl>
       {#each sel.rows as r (r.label)}
@@ -142,13 +235,14 @@
       type="button"
       class="btn"
       data-sc="btn-primary"
-      disabled={!sel || !!dataset.opening || !!dataset.pending}
+      disabled={!sel || !!blocked || !!dataset.opening || !!dataset.pending}
       title={!sel ? 'No dataset selected' : undefined}
+      aria-describedby={continueNote ? 'continue-note' : undefined}
       onclick={go}
     >
       Continue
     </button>
-    {#if continueNote}<span class="cap">{continueNote}</span>{/if}
+    {#if continueNote}<span id="continue-note" class="cap" class:why={!!blocked}>{continueNote}</span>{/if}
   </div>
 </aside>
 
@@ -174,6 +268,90 @@
   .name {
     font-weight: var(--sc-fw-semibold);
     overflow-wrap: anywhere;
+  }
+  .short {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .dot {
+    color: var(--sc-faint);
+  }
+  .linkbtn {
+    padding: 0 2px;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .roles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .head {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-muted);
+  }
+  .role {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr) auto;
+    gap: var(--sc-s-2);
+    align-items: center;
+    color: var(--sc-muted);
+  }
+  .role select {
+    font-size: var(--sc-fs-sm);
+  }
+  .role select.empty {
+    font-family: inherit;
+    color: var(--sc-muted);
+  }
+  .rsize {
+    min-width: 44px;
+    text-align: right;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    white-space: nowrap;
+  }
+  .roles ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .prole {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: var(--sc-s-2);
+  }
+  .rl {
+    color: var(--sc-muted);
+  }
+  .found {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-1);
+    min-width: 0;
+  }
+  .fname {
+    font-size: var(--sc-fs-sm);
+    padding-top: 1px;
+    overflow-wrap: anywhere;
+  }
+  .miss {
+    color: var(--sc-danger-ink);
+    font-weight: var(--sc-fw-medium);
+    overflow-wrap: anywhere;
+  }
+  .why {
+    color: var(--sc-ink);
+    font-weight: var(--sc-fw-medium);
   }
   .mode {
     align-self: flex-start;

@@ -34,7 +34,7 @@ export interface Pending {
 
 export function sourceName(src: DatasetSource): string {
   if (src.kind === 'file') return src.file.name;
-  if (src.kind === 'dir') return src.name;
+  if (src.kind === 'dir' || src.kind === 'mtx') return src.name;
   if (src.name) return src.name;
   const path = src.url.split(/[?#]/)[0];
   return path.split('/').filter(Boolean).pop() ?? src.url;
@@ -42,6 +42,7 @@ export function sourceName(src: DatasetSource): string {
 
 /** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
 export function sourceWhere(src: DatasetSource): string {
+  if (src.kind === 'mtx') return src.where ?? 'This computer';
   if (src.kind !== 'url') return 'This computer';
   const path = src.url.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
   return path.slice(0, path.lastIndexOf('/') + 1) || path;
@@ -55,7 +56,9 @@ const plainSource = (s: DatasetSource): DatasetSource =>
     ? { kind: 'file', file: s.file }
     : s.kind === 'dir'
       ? { kind: 'dir', name: s.name, files: s.files.map((f) => ({ path: f.path, file: f.file })) }
-      : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
+      : s.kind === 'mtx'
+        ? { kind: 'mtx', name: s.name, ...(s.where ? { where: s.where } : {}), files: s.files.map((f) => ({ name: f.name, file: f.file, url: f.url, bytes: f.bytes })) }
+        : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
 
 /** A Zarr opened in view only (dataset.view): what Load reads, and whether it can (data size decides, not format). */
 export interface Lazy {
@@ -116,6 +119,10 @@ class Dataset {
       const stageSecs = (Date.now() - t0) / 1000;
       if (this.opening) Object.assign(this.opening, { label: 'Checking size', done: undefined, total: undefined, lastLine: '' });
       const info = await runtime.backend.call('dataset.inspect', { path: staged.path });
+      // an mtx folder sclab can't read as one dataset (the picker names the files, so this is a bad header or a clash)
+      if (info.format === 'mtx' && (info.problem || info.missing?.length)) {
+        throw new Error(info.problem ?? `Missing ${info.missing!.join(', ')}`);
+      }
       // a Zarr skips the size check: it opens in view only, Load checks the size (session.openView)
       const zarr = info.format === 'zarr';
       this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null };
