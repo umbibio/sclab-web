@@ -148,6 +148,8 @@
     min-height: 0;
     overflow: auto;
     border-top: 1px solid var(--sc-line-soft);
+    /* --grid-bg: set by a host whose tables sit on a themed data surface (the inspector's result tables) */
+    background: var(--grid-bg, transparent);
   }
   .scroll.dim .row.body {
     opacity: 0.6;
@@ -189,7 +191,7 @@
     min-height: var(--sc-h-row);
     border: 0;
     border-top: 1px solid var(--sc-line-soft);
-    background: var(--sc-surface);
+    background: var(--grid-bg, var(--sc-surface));
     font-family: inherit;
     font-size: var(--sc-fs-md);
     font-variant-numeric: tabular-nums;

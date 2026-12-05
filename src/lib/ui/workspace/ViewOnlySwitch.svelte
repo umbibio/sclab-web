@@ -54,14 +54,15 @@
     white-space: nowrap;
     color: var(--sc-top-ink-2);
   }
+  /* bar roles (TopBar.dc.html): the slate view tones, the field and disabled tones, all light on a dark bar */
   button.on {
-    color: var(--sc-view-ink);
+    color: var(--sc-top-view-ink, var(--sc-view-ink));
   }
   button.on :global(.eye) {
-    color: var(--sc-view);
+    color: var(--sc-top-view, var(--sc-view));
   }
   button.dis {
-    color: var(--sc-faint);
+    color: var(--sc-top-faint, var(--sc-faint));
     cursor: not-allowed;
   }
   .track {
@@ -71,7 +72,7 @@
     width: 26px;
     height: 16px;
     border-radius: 3px;
-    border: 1px solid var(--sc-field);
+    border: 1px solid var(--sc-top-field, var(--sc-field));
     background: var(--sc-top-bg);
   }
   .knob {
@@ -81,25 +82,25 @@
     width: 10px;
     height: 10px;
     border-radius: 2px;
-    background: var(--sc-field);
+    background: var(--sc-top-field, var(--sc-field));
   }
   .on .track {
-    border-color: var(--sc-ink);
-    background: var(--sc-ink);
+    border-color: var(--sc-top-on, var(--sc-ink));
+    background: var(--sc-top-on, var(--sc-ink));
   }
   .on .knob {
     left: 12px;
     background: var(--sc-top-bg);
   }
   .dis .track {
-    border-color: var(--sc-line);
+    border-color: var(--sc-top-dis-line, var(--sc-line));
   }
   .dis .knob {
-    background: var(--sc-line);
+    background: var(--sc-top-dis-line, var(--sc-line));
   }
   .dis.on .track {
-    border-color: var(--sc-gray-8);
-    background: var(--sc-gray-8);
+    border-color: var(--sc-top-dis, var(--sc-gray-8));
+    background: var(--sc-top-dis, var(--sc-gray-8));
   }
   .dis.on .knob {
     background: var(--sc-top-bg);

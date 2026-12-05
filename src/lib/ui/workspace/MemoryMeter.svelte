@@ -44,7 +44,7 @@
     width: 64px;
     height: 4px;
     border-radius: 2px;
-    background: var(--sc-run-track);
+    background: var(--sc-top-track, var(--sc-run-track));
     overflow: hidden;
   }
   .bar {
@@ -62,11 +62,12 @@
   .warn :global(svg) {
     color: var(--sc-warn-ink);
   }
+  /* danger uses the bar's own red (light on a dark bar); amber has no bar role yet */
   .danger .bar {
-    background: var(--sc-danger);
+    background: var(--sc-top-danger, var(--sc-danger));
   }
   .danger .text,
   .danger :global(svg) {
-    color: var(--sc-danger-ink);
+    color: var(--sc-top-danger, var(--sc-danger-ink));
   }
 </style>

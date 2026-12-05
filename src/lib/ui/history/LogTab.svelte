@@ -135,20 +135,20 @@
     margin: var(--sc-s-2) var(--sc-s-3) var(--sc-s-3);
     padding: var(--sc-s-3);
     overflow: auto;
-    background: var(--sc-top-bg);
+    background: var(--sc-surface);
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);
     font-family: var(--sc-font-mono);
     font-size: var(--sc-fs-sm);
     line-height: var(--sc-lh-code);
-    color: var(--sc-top-ink-2);
+    color: var(--sc-ink-2);
   }
   .ln {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .t {
-    color: var(--sc-top-muted);
+    color: var(--sc-muted);
   }
   .tag {
     margin-right: 1ch;

@@ -95,8 +95,8 @@
     cursor: pointer;
   }
   nav button.on {
-    background: var(--sc-accent-soft);
-    color: var(--sc-accent-ink);
+    background: var(--sc-rail-active-bg, var(--sc-accent-soft));
+    color: var(--sc-rail-active-ink, var(--sc-accent-ink));
     font-weight: var(--sc-fw-semibold);
   }
   .main {

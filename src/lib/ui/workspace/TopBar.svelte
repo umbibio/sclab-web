@@ -165,7 +165,7 @@
     <button
       type="button"
       class="btn export"
-      data-sc="btn-primary"
+      data-sc="btn-primary top-primary"
       aria-disabled={!!exportBlock}
       title={exportBlock || 'Export'}
       onclick={() => {
@@ -198,7 +198,7 @@
     min-height: 56px;
     padding: var(--sc-s-2) var(--sc-s-4);
     background: var(--sc-top-bg);
-    border-bottom: 1px solid var(--sc-top-line);
+    border-bottom: 1px solid var(--sc-top-edge, var(--sc-top-line));
     color: var(--sc-top-ink);
     line-height: var(--sc-lh-snug);
   }
@@ -316,8 +316,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .export {
+  /* Export: the bar's own primary (top-primary), a light button on a dark bar */
+  .btn.export {
     padding: 0 var(--sc-s-4);
+  }
+  .btn.export:not([aria-disabled='true']) {
+    background: var(--sc-top-primary, var(--sc-ink));
+    color: var(--sc-top-on-primary, var(--sc-on-accent));
   }
   .fs {
     flex: 0 0 auto;

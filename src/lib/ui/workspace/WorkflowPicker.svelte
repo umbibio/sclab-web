@@ -131,11 +131,11 @@
     padding: 0 6px 0 var(--sc-s-2);
     gap: var(--sc-s-1);
     background: transparent;
-    color: var(--sc-ink);
+    color: var(--sc-steprow-ink, var(--sc-ink));
   }
   .pick:hover,
   .pick.open {
-    background: var(--sc-surface-sunk);
+    background: var(--sc-steprow-hover, var(--sc-surface-sunk));
   }
   .name {
     min-width: 0;

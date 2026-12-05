@@ -23,7 +23,7 @@
     padding: var(--sc-s-2) var(--sc-s-4);
     background: var(--sc-top-bg);
     color: var(--sc-top-ink);
-    border-bottom: 1px solid var(--sc-top-line);
+    border-bottom: 1px solid var(--sc-top-edge, var(--sc-top-line));
   }
   .label {
     color: var(--sc-top-ink-2);
@@ -33,7 +33,7 @@
   }
   header :global(a),
   header :global(.link) {
-    color: var(--sc-link);
+    color: var(--sc-top-link, var(--sc-link));
     font-size: var(--sc-fs-md);
   }
   header :global(.link) {
@@ -46,6 +46,6 @@
     cursor: pointer;
   }
   header :global(.link:hover) {
-    color: var(--sc-link-hover);
+    color: var(--sc-top-ink, var(--sc-link-hover));
   }
 </style>

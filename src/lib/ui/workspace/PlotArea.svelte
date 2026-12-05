@@ -131,7 +131,7 @@
 
 <div class="area">
   <div class="frame">
-    <div class="strip">
+    <div class="strip" data-tabs="plot">
       <div role="tablist" aria-label="Plots" class="list">
         {#each all as t, i (t.id)}
           <span class="tabwrap">
@@ -319,7 +319,8 @@
   .strip {
     flex: 0 0 auto;
     display: flex;
-    border-bottom: 1px solid var(--sc-line-soft);
+    background: var(--sc-plottabs-bg, var(--sc-surface));
+    border-bottom: 1px solid var(--sc-plottabs-line, var(--sc-line-soft));
     overflow-x: auto;
     scrollbar-width: thin;
   }
@@ -350,16 +351,18 @@
     font-weight: var(--sc-fw-medium);
     line-height: 1;
     white-space: nowrap;
-    color: var(--sc-muted);
+    color: var(--sc-plottab-ink, var(--sc-muted));
     cursor: pointer;
   }
   .tab.x {
     padding-right: 32px;
   }
   .tab.on {
-    border-bottom-color: var(--sc-accent);
+    border-bottom-color: var(--sc-plottab-mark, var(--sc-accent));
+    background: var(--sc-plottab-active-bg, transparent);
+    box-shadow: var(--sc-tab-shadow, none);
     font-weight: var(--sc-fw-semibold);
-    color: var(--sc-ink);
+    color: var(--sc-plottab-active-ink, var(--sc-ink));
   }
   .label {
     min-width: 0;

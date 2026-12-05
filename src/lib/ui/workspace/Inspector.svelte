@@ -153,7 +153,7 @@
       onpointercancel={up}
       onkeydown={key}
     ></div>
-    <div class="tabbar">
+    <div class="tabbar" data-tabs="insp">
       <div role="tablist" aria-label="Inspector" class="tabs">
         {#each ui.tabs as [id, label] (id)}
           <button type="button" data-sc="tab" role="tab" aria-selected={ui.tab === id} class:on={ui.tab === id} onclick={() => ui.openTab(id)}>
@@ -222,7 +222,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: var(--sc-surface);
+    background: var(--sc-insp-bg, var(--sc-surface));
     border-left: 1px solid var(--sc-line-soft);
   }
   .resize {
@@ -253,7 +253,8 @@
     flex: 0 0 auto;
     display: flex;
     align-items: stretch;
-    border-bottom: 1px solid var(--sc-line-soft);
+    background: var(--sc-insp-tabs-bg, transparent);
+    border-bottom: 1px solid var(--sc-insp-tabs-line, var(--sc-line-soft));
   }
   .tabs {
     flex: 1 1 auto;
@@ -271,14 +272,17 @@
     font-family: inherit;
     font-size: var(--sc-fs-md);
     font-weight: var(--sc-fw-medium);
-    color: var(--sc-muted);
+    color: var(--sc-insp-tab-ink, var(--sc-muted));
     cursor: pointer;
     white-space: nowrap;
   }
+  /* the active tab: underline, or in the tinted-panel themes a folder tab (cap and side hairlines through tab-shadow) joined to the area below */
   .tabs button.on {
-    border-bottom-color: var(--sc-accent);
+    border-bottom-color: var(--sc-insp-tab-mark, var(--sc-accent));
+    background: var(--sc-insp-tab-active-bg, transparent);
+    box-shadow: var(--sc-tab-shadow, none);
     font-weight: var(--sc-fw-semibold);
-    color: var(--sc-ink);
+    color: var(--sc-insp-tab-active-ink, var(--sc-ink));
   }
   .tools {
     flex: 0 0 auto;
@@ -310,7 +314,7 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    background: var(--sc-surface);
+    background: var(--sc-insp-bg, var(--sc-surface));
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-xl);
     box-shadow: var(--sc-shadow-2);
@@ -322,7 +326,8 @@
     gap: var(--sc-s-2);
     height: 40px;
     padding: 0 var(--sc-s-1) 0 var(--sc-s-4);
-    border-bottom: 1px solid var(--sc-line-soft);
+    background: var(--sc-insp-tabs-bg, transparent);
+    border-bottom: 1px solid var(--sc-insp-tabs-line, var(--sc-line-soft));
   }
   .peek-head strong {
     flex: 1 1 auto;
@@ -337,7 +342,7 @@
     align-items: center;
     gap: var(--sc-s-1);
     padding: var(--sc-s-1) 0;
-    background: var(--sc-surface-2);
+    background: var(--sc-insp-strip-bg, var(--sc-surface-2));
     border-left: 1px solid var(--sc-line-soft);
   }
   .div {

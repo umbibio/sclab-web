@@ -268,6 +268,8 @@
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-md);
     overflow: hidden;
+    /* the preview is a data surface of the inspector (insp-data-bg) */
+    background: var(--sc-insp-data-bg, transparent);
     font-size: var(--sc-fs-sm);
     font-variant-numeric: tabular-nums;
   }
