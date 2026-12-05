@@ -1,8 +1,8 @@
-<!-- Selected data (Picker.dc.html aside): what Continue opens. Continue copies the file into Python and reads its
+<!-- Selected data (Picker.dc.html aside): what Open opens. Open copies the file into Python and reads its
      headers (progress here), then the size check dialog opens (SizeCheck.dc.html). A .zarr (URL or folder) is the
      view-only path: read in place, it opens in view only (no size check; Load checks the size). A 10x mtx folder (S3
      listing, local folder or folder URL) shows its three roles: a select each (prefilled by detection, collapsed to
-     "10x mtx · 3 files · Change" when all were found) or, for a folder URL, what probing found. The reason Continue is
+     "10x mtx · 3 files · Change" when all were found) or, for a folder URL, what probing found. The reason Open is
      off sits under it. -->
 <script lang="ts">
   import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
@@ -25,7 +25,7 @@
   }
 
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
-  /** a 10x mtx folder (S3 listing, local folder or folder URL): its roles, and why Continue is off */
+  /** a 10x mtx folder (S3 listing, local folder or folder URL): its roles, and why Open is off */
   const mtx = $derived(picker.mtxView);
   const mtxSel = $derived.by((): Sel | null => {
     const v = mtx;
@@ -243,7 +243,7 @@
       aria-describedby={continueNote ? 'continue-note' : undefined}
       onclick={go}
     >
-      Continue
+      Open
     </button>
     {#if continueNote}<span id="continue-note" class="cap" class:why={!!blocked}>{continueNote}</span>{/if}
   </div>

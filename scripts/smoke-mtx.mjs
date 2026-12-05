@@ -91,7 +91,7 @@ try {
   await run('pbmc-renamed', { matrix: 'counts.mtx.gz', features: 'genes_renamed.tsv.gz', barcodes: 'cells.tsv.gz' }, ['barcodes.tsv.gz', 'features.tsv.gz', 'matrix.mtx.gz']); // roles chosen by hand
   const r5 = await s3.listFolder({ ...loc, prefix: 'pbmc-5k-mtx/' });
   eq(mtx.checkRoles(mtx.detectMtx(r5.files.map((f) => f.name)).roles), 'No barcodes file', 'pbmc-5k-mtx: the missing barcodes file is caught before staging');
-  // the same incomplete folder staged anyway: inspect names what is missing (the app never gets here: Continue is off)
+  // the same incomplete folder staged anyway: inspect names what is missing (the app never gets here: Open is off)
   const part = await stage('partial', ['matrix.mtx.gz', 'features.tsv.gz'].map((x) => ({ name: x, url: s3.objectUrl(loc, `pbmc-5k-mtx/${x}`) })));
   const pinfo = await call('dataset.inspect', { path: part });
   eq([pinfo.format, pinfo.missing.length > 0], ['mtx', true], 'partial folder: inspect says what is missing');

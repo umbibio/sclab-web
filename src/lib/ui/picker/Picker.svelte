@@ -1,5 +1,5 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Beside them, the Browser runtime strip
-     (Python boots meanwhile) and Selected data. Continue leads to the size check dialog over this page.
+     (Python boots meanwhile) and Selected data. Open leads to the size check dialog over this page.
      Backend card, Resume session, Import and Example datasets are not built in this milestone. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';

@@ -486,7 +486,7 @@ class Picker {
     return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), files };
   }
 
-  /** The dataset that Continue opens, from the current tab. A file named .zarr is not a store (a folder is). */
+  /** The dataset that Open opens, from the current tab. A file named .zarr is not a store (a folder is). */
   get source(): DatasetSource | null {
     if (this.tab === 'url') {
       if (!this.urlOk) return null;

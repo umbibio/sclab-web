@@ -94,9 +94,9 @@ try {
   picker.expandMtx();
   eq(picker.mtxView.short, false, 's3: Change opens the selects');
   picker.setRole('barcodes', 'features.tsv.gz');
-  eq([picker.mtxView.model.blocked, picker.source], ['Features and barcodes are the same file', null], 's3: same file twice blocks Continue');
+  eq([picker.mtxView.model.blocked, picker.source], ['Features and barcodes are the same file', null], 's3: same file twice blocks Open');
   picker.setRole('barcodes', '');
-  eq(picker.mtxView.model.blocked, 'Choose the barcodes file', 's3: unset role blocks Continue');
+  eq(picker.mtxView.model.blocked, 'Choose the barcodes file', 's3: unset role blocks Open');
   picker.setRole('barcodes', 'barcodes.tsv.gz');
   eq(picker.source.kind, 'mtx', 's3: fixed again');
 
@@ -108,7 +108,7 @@ try {
   await listed('pbmc-5k-mtx/');
   eq(s3.bar, { kind: 'maybe', text: 'Maybe 10x mtx', action: 'Choose files' }, 's3: bar for a Maybe folder');
   await s3.selectHere();
-  eq([picker.mtxView.short, picker.mtxView.model.blocked, picker.source], [false, 'Choose the barcodes file', null], 's3: Maybe folder opens the selects, Continue blocked');
+  eq([picker.mtxView.short, picker.mtxView.model.blocked, picker.source], [false, 'Choose the barcodes file', null], 's3: Maybe folder opens the selects, Open blocked');
   eq(picker.mtxView.options, ['features.tsv.gz', 'matrix.mtx.gz'], 's3: selects list the folder files');
   // renamed: only the matrix is recognized; the user assigns the rest
   await listed('pbmc-renamed/');
@@ -178,7 +178,7 @@ try {
   picker.urlText = `${fake.origin}/demo/pbmc-5k-mtx/`;
   await picker.checkUrl();
   eq(picker.checks.map((c) => [c.name, c.st, c.msg]).slice(2), [['CORS', 'ok', 'Origin allowed'], ['Matrix', 'ok', 'matrix.mtx.gz · found'], ['Features', 'ok', 'features.tsv.gz · found'], ['Barcodes', 'failed', 'barcodes.tsv(.gz) · not found']], 'url: a missing file');
-  eq([picker.urlOk, picker.mtxView.model.blocked, picker.mtxView.tried.barcodes, picker.source], [true, 'Set the barcodes file name under Other file names', 'barcodes.tsv.gz', null], 'url: Missing <name>, reason under Continue, no source');
+  eq([picker.urlOk, picker.mtxView.model.blocked, picker.mtxView.tried.barcodes, picker.source], [true, 'Set the barcodes file name under Other file names', 'barcodes.tsv.gz', null], 'url: Missing <name>, reason under Open, no source');
   // Other file names
   picker.urlText = `${fake.origin}/demo/pbmc-renamed/`;
   await picker.checkUrl();
