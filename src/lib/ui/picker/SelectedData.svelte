@@ -5,7 +5,7 @@
      "10x mtx · 3 files · Change" when all were found) or, for a folder URL, what probing found. The reason Open is
      off sits under it. -->
 <script lang="ts">
-  import { clock, fmtDuration, fmtSize } from '../../state/clock.svelte';
+  import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
   import { loadEstimate } from '../../storage/mtx';
@@ -44,11 +44,18 @@
       rows: [
         { label: 'Source', value: local ? 'This computer' : v.where, mono: !local },
         { label: 'Size', value: m.unset.length ? `${size} · ${have} of 3 files` : size, mono: true },
-        { label: 'Cells × genes', value: local ? 'Known after reading' : 'From matrix header', mono: false },
+        { label: 'Cells × genes', value: local ? 'Known after reading' : headerShape(), mono: false },
       ],
-      note: local ? 'Copied into browser memory · then size check' : 'Header read first · size check · then download',
+      note: local ? 'Copied into browser memory · then size check' : 'Size check from matrix header · then download',
     };
   });
+  /** a remote mtx folder's shape: read from the matrix header when Open is pressed */
+  function headerShape(): string {
+    if (dataset.opening?.header) return 'Reading matrix header';
+    const p = dataset.pending;
+    if (p?.deferred) return `${fmtInt(p.info.n_obs ?? 0)} × ${fmtInt(p.info.n_vars ?? 0)} · from header`;
+    return 'Known after reading';
+  }
   const blocked = $derived(mtx?.model.blocked ?? '');
   /** The early warning line for a remote file of `bytes` ('' when it fits or the size is unknown). */
   const earlyOf = (bytes: number | null | undefined) => {

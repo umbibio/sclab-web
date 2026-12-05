@@ -47,7 +47,7 @@
   const x = $derived(info.matrices.find((m) => m.name === 'X') ?? info.matrices[0]);
   const facts = $derived([
     p.deferred
-      ? { label: 'Download', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'nothing downloaded yet', known: info.bytes > 0 }
+      ? { label: 'Download size', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'not downloaded yet', known: info.bytes > 0 }
       : { label: 'File size', value: fmtSize(info.bytes), note: 'in browser memory', known: true },
     {
       label: raw10x ? 'Barcodes' : 'Cells',
@@ -205,7 +205,7 @@
       </div>
 
       <div class="foot">
-        <p class="cap grow">{p.deferred && v.openOk ? 'Open downloads the folder · then reads it' : v.footNote}</p>
+        <p class="cap grow">{p.deferred && v.openOk ? (info.bytes > 0 ? `Open downloads ${fmtSize(info.bytes)} · then reads it` : 'Open downloads the folder · then reads it') : v.footNote}</p>
         <button type="button" class="btn" data-sc="btn-secondary" data-autofocus onclick={close}>Cancel</button>
         {#if !v.openOk}
           <button type="button" class="btn" data-sc="btn-secondary" disabled title="No view-only version of this dataset">Open view-only</button>
