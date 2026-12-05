@@ -1,14 +1,34 @@
 <!-- Inspector Plot tab (PlotControls.dc.html): the controls of the cell plot in view (the main plot or a colored tab;
-     each keeps its own). Axes: Data (Metadata or an embedding; a change resets the axes), Dimensions (2D only for
-     now), X and Y (components of the embedding, or numeric obs columns). Color: the obs column, or a gene (search,
-     then a removable chip; the column shows "gene"), its layer and the color scale. Size: marker size, emphasize.
-     Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Histogram, Plot size.
+     each keeps its own). Axes: Data (Metadata or an embedding; a change resets the axes), Dimensions (1D | 2D | 3D; 3D
+     needs an embedding with 3 components, the reason under the switch), X and Y (components of the embedding, or
+     numeric obs columns), in 3D X, Y and Z (picking another axis's component swaps the two), in 1D the Variable (a
+     component, a numeric obs column or a gene: search, then a removable chip with its layer). Color: the obs column, or
+     a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
+     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip). Size: marker size, emphasize.
+     Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
      Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { axisKey, basisName, colorColumns, COLORSCALES, componentName, embeddings, numericColumns, plots, type Colorscale } from '../../state/plots.svelte';
+  import {
+    axisKey,
+    basisName,
+    BIN_OPTS,
+    colorColumns,
+    COLORSCALES,
+    componentName,
+    dim3Reason,
+    DIMS,
+    dimsOf,
+    distOf,
+    embeddings,
+    groupColumns,
+    numericColumns,
+    plots,
+    varParts,
+    type Colorscale,
+  } from '../../state/plots.svelte';
   import Icon from '../Icon.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
 
@@ -27,6 +47,25 @@
     const width = emb.find((o) => o.key === c.data_key)?.width ?? 2;
     return Array.from({ length: width }, (_, i) => ({ v: axisKey(c.data_key, i), label: componentName(c.data_key, i) }));
   });
+  const dims = $derived(c ? dimsOf(c, s) : '2D');
+  /** why 3D is off ('' = it isn't) */
+  const d3Why = $derived(c ? dim3Reason(s, c.data_key) : '');
+  const ax3 = $derived(c ? [c.selected_axes_1, c.selected_axes_2, c.selected_axes_3] : []);
+  const dist = $derived(c ? distOf(c, s) : null);
+  const gene1 = $derived(dist && varParts(dist.v)?.t === 'gene' ? varParts(dist.v)!.name : '');
+  const var1Opts = $derived.by(() => {
+    if (!c) return [];
+    const comps = meta ? [] : axisOpts.map((o) => ({ v: `comp:${o.v}`, label: o.label }));
+    return [...(gene1 ? [{ v: `gene:${gene1}`, label: 'gene' }] : []), ...comps, ...numericColumns(s).map((v) => ({ v: `obs:${v}`, label: v }))];
+  });
+  const groupOpts = $derived([{ v: '', label: 'none' }, ...groupColumns(s).map((v) => ({ v, label: v }))]);
+  const grouped = $derived(!!dist?.group);
+  const shapes = $derived<[string, string][]>(grouped ? [['violin', 'Violin'], ['strip', 'Strip']] : [['hist', 'Histogram'], ['density', 'Density']]);
+  const shapeNow = $derived(grouped ? dist?.gkind : dist?.hist);
+  function pickShape(v: string) {
+    if (grouped) plots.setDist({ gkind: v as 'violin' | 'strip' });
+    else plots.setDist({ hist: v as 'hist' | 'density' });
+  }
   const withCurrent = (opts: { v: string; label: string }[], v: string) => (v && !opts.some((o) => o.v === v) ? [...opts, { v, label: v }] : opts);
 
   const columns = $derived.by(() => {
@@ -89,7 +128,8 @@
   }
 
   function choose(gene: string) {
-    plots.update({ gene: { gene, layer: c?.gene?.layer ?? null, colorscale: c?.gene?.colorscale ?? null } });
+    if (dims === '1D') plots.setDist({ v: `gene:${gene}` });
+    else plots.update({ gene: { gene, layer: c?.gene?.layer ?? null, colorscale: c?.gene?.colorscale ?? null } });
     q = '';
     hits = [];
     open = false;
@@ -118,74 +158,7 @@
   const fmtX = (v: number) => `×${v.toFixed(1)}`;
 </script>
 
-{#if !c}
-  <p class="none">Result figure · no plot controls</p>
-{:else}
-  <form class="pc" aria-label="Plot controls" title={pseudotime.drawing ? 'Locked while drawing a path' : undefined} onsubmit={(e) => e.preventDefault()}>
-    <strong class="head">Plot</strong>
-    {#if pseudotime.drawing}
-      <p class="drawlock" role="status"><Icon name="lock" size={14} />Locked while drawing · finish or abandon to change</p>
-    {/if}
-    <fieldset class="all" disabled={!!pseudotime.drawing}>
-
-    <fieldset>
-      <legend>Axes</legend>
-      <label class="lab"
-        >Data
-        <select class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
-          {#each dataOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-        </select>
-      </label>
-      <div class="seg" role="radiogroup" aria-label="Dimensions">
-        <button type="button" role="radio" data-sc="seg" aria-checked="false" disabled title="Not built yet">1D</button>
-        <button type="button" role="radio" data-sc="seg" aria-checked="true" class="on">2D</button>
-        <button type="button" role="radio" data-sc="seg" aria-checked="false" disabled title="Not built yet">3D</button>
-      </div>
-      <div class="two">
-        <label class="lab"
-          >X axis
-          <select class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
-            {#each withCurrent(axisOpts, c.selected_axes_1) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-          </select>
-        </label>
-        <label class="lab"
-          >Y axis
-          <select class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
-            {#each withCurrent(axisOpts, c.selected_axes_2) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-          </select>
-        </label>
-      </div>
-    </fieldset>
-
-    <fieldset>
-      <legend>Color</legend>
-      <label class="lab"
-        >Column
-        <select
-          class="field"
-          data-sc="field"
-          value={c.gene ? '\u0000gene' : (c.color ?? '')}
-          onchange={(e) => {
-            const v = e.currentTarget.value;
-            if (v !== '\u0000gene') plots.update({ color: v || null, gene: null });
-          }}
-        >
-          {#if c.gene}<option value={'\u0000gene'}>gene</option>{/if}
-          <option value="">none</option>
-          {#each columns as col (col)}<option value={col}>{col}</option>{/each}
-        </select>
-      </label>
-      {#if c.gene}
-        <div class="lab" role="group" aria-label="Gene">
-          Gene
-          <span class="chip">
-            <span class="chiptext mono" title={c.gene.gene}>{c.gene.gene}</span>
-            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {c.gene.gene}" title="Clear" onclick={() => plots.clearGene()}>
-              <Icon name="x" size={14} />
-            </button>
-          </span>
-        </div>
-      {:else}
+{#snippet geneSearch()}
         <label class="lab"
           >Gene
           <span class="searchwrap">
@@ -224,6 +197,161 @@
             {/if}
           </span>
         </label>
+{/snippet}
+
+{#if !c}
+  <p class="none">Result figure · no plot controls</p>
+{:else}
+  <form class="pc" aria-label="Plot controls" title={pseudotime.drawing ? 'Locked while drawing a path' : undefined} onsubmit={(e) => e.preventDefault()}>
+    <strong class="head">Plot</strong>
+    {#if pseudotime.drawing}
+      <p class="drawlock" role="status"><Icon name="lock" size={14} />Locked while drawing · finish or abandon to change</p>
+    {/if}
+    <fieldset class="all" disabled={!!pseudotime.drawing}>
+
+    <fieldset>
+      <legend>Axes</legend>
+      <label class="lab"
+        >Data
+        <select class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
+          {#each dataOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+        </select>
+      </label>
+      <div class="seg" role="radiogroup" aria-label="Dimensions">
+        {#each DIMS as d (d)}
+          {@const off = d === '3D' && !!d3Why}
+          <button
+            type="button"
+            role="radio"
+            data-sc="seg"
+            aria-checked={dims === d}
+            aria-disabled={off}
+            aria-describedby={d === '3D' && off ? 'pc-dim3-why' : undefined}
+            title={off ? d3Why : undefined}
+            class:on={dims === d}
+            class:off
+            onclick={() => !off && plots.setDims(d)}>{d}</button
+          >
+        {/each}
+      </div>
+      {#if d3Why}<span class="why" id="pc-dim3-why">{d3Why}</span>{/if}
+      {#if dims === '3D'}
+        <div class="three">
+          {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
+            <label class="lab"
+              >{label}
+              <select class="field" data-sc="field" value={ax3[i]} onchange={(e) => plots.setAxis3(i as 0 | 1 | 2, e.currentTarget.value)}>
+                {#each withCurrent(axisOpts, ax3[i]) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+              </select>
+            </label>
+          {/each}
+        </div>
+      {:else if dims === '1D' && dist}
+        <label class="lab"
+          >Variable
+          <select
+            class="field"
+            data-sc="field"
+            value={dist.v}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              if (!v.startsWith('gene:')) plots.setDist({ v });
+            }}
+          >
+            {#each withCurrent(var1Opts, dist.v) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+        {#if gene1}
+          <div class="lab" role="group" aria-label="Gene">
+            Gene
+            <span class="chip">
+              <span class="chiptext mono" title={gene1}>{gene1}</span>
+              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {gene1}" title="Clear" onclick={() => plots.setDist({ v: '', layer: null })}>
+                <Icon name="x" size={14} />
+              </button>
+            </span>
+          </div>
+          <label class="lab"
+            >Layer
+            <select class="field" data-sc="field" value={dist.layer ?? defaultLayer} onchange={(e) => plots.setDist({ layer: e.currentTarget.value })}>
+              {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+            </select>
+          </label>
+        {:else}
+          {@render geneSearch()}
+        {/if}
+      {:else}
+      <div class="two">
+        <label class="lab"
+          >X axis
+          <select class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
+            {#each withCurrent(axisOpts, c.selected_axes_1) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+        <label class="lab"
+          >Y axis
+          <select class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
+            {#each withCurrent(axisOpts, c.selected_axes_2) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+      </div>
+      {/if}
+    </fieldset>
+
+    {#if dims === '1D' && dist}
+    <fieldset>
+      <legend>Distribution</legend>
+      <label class="lab"
+        >Group by
+        <select class="field" data-sc="field" value={dist.group ?? ''} onchange={(e) => plots.setDist({ group: e.currentTarget.value || null })}>
+          {#each groupOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+        </select>
+      </label>
+      <div class="seg two-seg" role="radiogroup" aria-label={grouped ? 'Group shape' : 'Distribution shape'}>
+        {#each shapes as [v, label] (v)}
+          <button type="button" role="radio" data-sc="seg" aria-checked={shapeNow === v} class:on={shapeNow === v} onclick={() => pickShape(v)}>{label}</button>
+        {/each}
+      </div>
+      {#if !grouped && dist.hist === 'hist'}
+        <label class="lab"
+          >Bins
+          <select class="field" data-sc="field" value={dist.bins} onchange={(e) => plots.setDist({ bins: e.currentTarget.value })}>
+            {#each BIN_OPTS as v (v)}<option value={v}>{v}</option>{/each}
+          </select>
+        </label>
+      {/if}
+    </fieldset>
+    {:else}
+    <fieldset>
+      <legend>Color</legend>
+      <label class="lab"
+        >Column
+        <select
+          class="field"
+          data-sc="field"
+          value={c.gene ? '\u0000gene' : (c.color ?? '')}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (v !== '\u0000gene') plots.update({ color: v || null, gene: null });
+          }}
+        >
+          {#if c.gene}<option value={'\u0000gene'}>gene</option>{/if}
+          <option value="">none</option>
+          {#each columns as col (col)}<option value={col}>{col}</option>{/each}
+        </select>
+      </label>
+      {#if c.gene}
+        <div class="lab" role="group" aria-label="Gene">
+          Gene
+          <span class="chip">
+            <span class="chiptext mono" title={c.gene.gene}>{c.gene.gene}</span>
+            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {c.gene.gene}" title="Clear" onclick={() => plots.clearGene()}>
+              <Icon name="x" size={14} />
+            </button>
+          </span>
+        </div>
+      {:else}
+        {@render geneSearch()}
       {/if}
       <div class="two">
         <label class="lab"
@@ -255,6 +383,9 @@
       </div>
     </fieldset>
 
+    {/if}
+
+    {#if dims !== '1D'}
     <fieldset>
       <legend>Size</legend>
       <label class="row"
@@ -267,6 +398,7 @@
         cells</label
       >
     </fieldset>
+    {/if}
 
     <fieldset>
       <legend>Appearance</legend>
@@ -372,9 +504,24 @@
   .seg button + button {
     border-left: 1px solid var(--sc-line-strong);
   }
-  .seg button:disabled {
+  .seg button:disabled,
+  .seg button.off {
+    background: var(--sc-surface-2, var(--sc-surface-sunk));
     color: var(--sc-faint);
     cursor: not-allowed;
+  }
+  .seg.two-seg {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .why {
+    margin-top: calc(-1 * var(--sc-s-2));
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .three {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--sc-s-2);
   }
   .seg button.on {
     background: var(--sc-ink);

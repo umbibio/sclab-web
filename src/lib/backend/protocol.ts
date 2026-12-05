@@ -495,6 +495,10 @@ export interface ViewSpec {
     size?: [number, number];
     /** color scale of numeric obs columns (null: viridis) */
     colorscale?: string | null;
+    /** 1D: the plot's settings (variable, histogram or density, bins, group column, violin or strip) */
+    dist?: { v: string; layer: string | null; hist: 'hist' | 'density'; bins: string; group: string | null; gkind: 'violin' | 'strip' };
+    /** 3D: the camera (yaw, pitch, distance, target in the plot's normalized units) */
+    camera?: { yaw: number; pitch: number; dist: number; target: [number, number, number] };
   };
   [key: string]: unknown;
 }

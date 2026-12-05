@@ -30,17 +30,45 @@ export interface GeneSpec {
   colorscale: Colorscale | null;
 }
 
-/** A cell plot's controls, named as sclab's pinned views store them. 2D only for now. */
+export type Dims = '1D' | '2D' | '3D';
+export const DIMS: Dims[] = ['1D', '2D', '3D'];
+
+/** Histogram bins of the 1D plot ("auto": Freedman–Diaconis, 10–80). */
+export const BIN_OPTS = ['auto', '20', '50', '100', '200'];
+
+/** The 1D plot's settings (PlotControls.dc.html "Distribution"; web only). */
+export interface DistSpec {
+  /** the variable: 'comp:<axis key>' (a component of the data), 'obs:<column>' (a numeric column) or 'gene:<gene>' */
+  v: string;
+  /** a gene variable's layer (null: the default) */
+  layer: string | null;
+  /** ungrouped: histogram or density */
+  hist: 'hist' | 'density';
+  /** BIN_OPTS */
+  bins: string;
+  /** a categorical obs column; null = none */
+  group: string | null;
+  /** grouped: violins or strips */
+  gkind: 'violin' | 'strip';
+}
+
+/** A cell plot's controls, named as sclab's pinned views store them (`dist` is the app's own). */
 export interface PlotControls {
   /** "metadata" (numeric obs columns as axes) or an obsm key ("X_umap", "X_pca") */
   data_key: string;
-  n_dimensions: '2D';
+  /** 1D: one variable's distribution (`dist`); 3D: three components of an embedding (axes 1–3) */
+  n_dimensions: Dims;
   /** embedding: sclab's column name ("X_UMAP 1", "X_PCA 3"); metadata: an obs column */
   selected_axes_1: string;
   selected_axes_2: string;
+  /** 3D only ('' otherwise) */
+  selected_axes_3: string;
   /** log10 axis (values ≤ 0 left out); on by default for count columns */
   log_axes_1: boolean;
   log_axes_2: boolean;
+  log_axes_3: boolean;
+  /** the 1D settings; null until 1D is first opened */
+  dist: DistSpec | null;
   /** obs column; null = none */
   color: string | null;
   gene: GeneSpec | null;
@@ -181,6 +209,134 @@ export function axisIndex(dataKey: string, key: string, width: number): number {
 const LOG_COLUMNS = new Set(['total_counts', 'n_genes_by_counts', 'n_genes', 'n_counts']);
 export const logByDefault = (column: string) => LOG_COLUMNS.has(column);
 
+/** Columns of an embedding (0 when the data key isn't one). */
+export const widthOf = (s: DatasetSummary | null, dataKey: string): number => embeddings(s).find((o) => o.key === dataKey)?.width ?? 0;
+
+/** Why 3D is off for a data key ('' = it isn't): it needs an embedding with 3 components or more. */
+export function dim3Reason(s: DatasetSummary | null, dataKey: string): string {
+  if (dataKey === 'metadata') return '3D needs an embedding';
+  const n = widthOf(s, dataKey);
+  if (n >= 3) return '';
+  const name = basisName(dataKey);
+  return `${name} has ${n} components · run ${name} with 3`;
+}
+
+/** Group by columns of the 1D plot: categorical, boolean and text obs columns. */
+export function groupColumns(s: DatasetSummary | null): string[] {
+  return (s?.obs ?? []).filter((c) => c.kind !== 'numeric').map((c) => c.name);
+}
+
+/** A 1D variable's parts: kind and name ('comp:X_PCA 1' -> comp, X_PCA 1). */
+export function varParts(v: string): { t: 'comp' | 'obs' | 'gene'; name: string } | null {
+  const m = /^(comp|obs|gene):(.+)$/.exec(v);
+  return m ? { t: m[1] as 'comp' | 'obs' | 'gene', name: m[2] } : null;
+}
+
+/** A 1D variable as the plot names it: "PC1", "total_counts", "CD3E". */
+export function varName(dataKey: string, v: string, width = Infinity): string {
+  const p = varParts(v);
+  if (!p) return '';
+  if (p.t !== 'comp') return p.name;
+  const i = axisIndex(dataKey, p.name, width);
+  return i >= 0 ? componentName(dataKey, i) : p.name;
+}
+
+const DIST_DEFAULT: Omit<DistSpec, 'v'> = { layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' };
+
+/** The 1D variable by default: the first component of an embedding, or metadata's X axis column. */
+function defaultVar(s: DatasetSummary | null, c: PlotControls): string {
+  if (c.data_key !== 'metadata') return widthOf(s, c.data_key) ? `comp:${axisKey(c.data_key, 0)}` : '';
+  const num = numericColumns(s);
+  const col = num.includes(c.selected_axes_1) ? c.selected_axes_1 : (num[0] ?? '');
+  return col ? `obs:${col}` : '';
+}
+
+/** Whether a 1D variable can be read here (a gene is checked when read). */
+function varOk(s: DatasetSummary | null, c: PlotControls, v: string): boolean {
+  const p = varParts(v);
+  if (!p) return false;
+  if (p.t === 'comp') return c.data_key !== 'metadata' && axisIndex(c.data_key, p.name, widthOf(s, c.data_key)) >= 0;
+  if (p.t === 'obs') return numericColumns(s).includes(p.name);
+  return true;
+}
+
+/** The 1D settings of `c` resolved against the open data: a variable that exists, a group column that exists. */
+export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summary): DistSpec {
+  const d: DistSpec = { ...DIST_DEFAULT, v: '', ...(c.dist ?? {}) };
+  if (!varOk(s, c, d.v)) d.v = defaultVar(s, c);
+  if (d.group && !groupColumns(s).includes(d.group)) d.group = null;
+  if (!BIN_OPTS.includes(d.bins)) d.bins = 'auto';
+  return d;
+}
+
+/** The dimensions `c` can show here: 3D falls back to 2D without an embedding of 3 components. */
+export function dimsOf(c: PlotControls, s: DatasetSummary | null = dataset.summary): Dims {
+  const d = c.n_dimensions ?? '2D';
+  return d === '3D' && dim3Reason(s, c.data_key) ? '2D' : d;
+}
+
+/** `c` with its 3D axes valid: three distinct components of the embedding (the first three otherwise). */
+function fix3D(c: PlotControls, s: DatasetSummary | null): PlotControls {
+  if (dimsOf(c, s) !== '3D') return c.n_dimensions === '3D' ? { ...c, n_dimensions: '2D' } : c;
+  const w = widthOf(s, c.data_key);
+  const idx = [c.selected_axes_1, c.selected_axes_2, c.selected_axes_3].map((a) => axisIndex(c.data_key, a, w));
+  if (idx.every((i) => i >= 0) && new Set(idx).size === 3) return c;
+  return { ...c, ...first3(c.data_key) };
+}
+
+const first3 = (dataKey: string) => ({
+  selected_axes_1: axisKey(dataKey, 0),
+  selected_axes_2: axisKey(dataKey, 1),
+  selected_axes_3: axisKey(dataKey, 2),
+  log_axes_1: false,
+  log_axes_2: false,
+  log_axes_3: false,
+});
+
+/** `c` as it can show here: 3D only with three components (its axes valid), else 2D. */
+export const resolveDims = (c: PlotControls, s: DatasetSummary | null = dataset.summary): PlotControls => fix3D(c, s);
+
+/** Entering 1D keeps what the color showed (LayoutB enter1D): a gene becomes the variable, a numeric column too; a
+ *  categorical column becomes Group by. */
+function enter1D(c: PlotControls, s: DatasetSummary | null): PlotControls {
+  const d = distOf(c, s);
+  const col = s?.obs.find((o) => o.name === c.color);
+  if (c.gene) {
+    d.v = `gene:${c.gene.gene}`;
+    d.layer = c.gene.layer;
+  } else if (col?.kind === 'numeric') d.v = `obs:${col.name}`;
+  else {
+    if (varParts(d.v)?.t === 'gene') d.v = defaultVar(s, c);
+    if (col) d.group = col.name;
+  }
+  return { ...c, n_dimensions: '1D', dist: d };
+}
+
+/** Leaving 1D (LayoutB leave1D): a gene variable colors the plot, else the group column, else a numeric variable; a
+ *  component leaves the color as it was. */
+function leave1D(c: PlotControls, s: DatasetSummary | null): PlotControls {
+  const d = distOf(c, s);
+  const p = varParts(d.v);
+  if (p?.t === 'gene') return { ...c, gene: { gene: p.name, layer: d.layer, colorscale: c.gene?.colorscale ?? null } };
+  if (d.group) return { ...c, color: d.group, gene: null };
+  if (p?.t === 'obs') return { ...c, color: p.name, gene: null };
+  return c;
+}
+
+/** `c` switched to dimensions `d` (3D only where it can be: see dim3Reason). 3D starts on the first three
+ *  components; back from 3D, X and Y are the first two 3D axes. */
+export function withDims(c: PlotControls, d: Dims, s: DatasetSummary | null = dataset.summary): PlotControls {
+  const cur = dimsOf(c, s);
+  if (d === cur || (d === '3D' && dim3Reason(s, c.data_key))) return c;
+  const next = cur === '1D' ? leave1D(c, s) : c;
+  if (d === '1D') return enter1D(next, s);
+  if (d === '3D') return { ...next, n_dimensions: '3D', ...first3(c.data_key) };
+  return { ...next, n_dimensions: '2D' };
+}
+
+/** What the legend highlight belongs to (1D: the group column; else the color): a change clears it. */
+const legendKey = (c: PlotControls) => (c.n_dimensions === '1D' ? `g|${c.dist?.group ?? ''}` : c.gene ? `gene|${c.gene.gene}` : `c|${c.color ?? ''}`);
+
 /** Embeddings that can be plotted in 2D. */
 export function embeddings(s: DatasetSummary | null): { key: string; width: number }[] {
   return (s?.obsm ?? []).filter((o) => o.width >= 2);
@@ -224,8 +380,11 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     n_dimensions: '2D',
     selected_axes_1: axes[0],
     selected_axes_2: axes[1],
+    selected_axes_3: '',
     log_axes_1: dataKey === 'metadata' && logByDefault(axes[0]),
     log_axes_2: dataKey === 'metadata' && logByDefault(axes[1]),
+    log_axes_3: false,
+    dist: null,
     color: null,
     gene: null,
     marker_size: 1,
@@ -250,6 +409,17 @@ export function plotTitle(c: PlotControls): string {
   if (c.data_key !== 'metadata') return basisName(c.data_key);
   const a = [c.selected_axes_1, c.selected_axes_2].filter(Boolean);
   return a.length ? a.join(' × ') : 'Metadata';
+}
+
+/** A plot named by what it shows in 1D and 3D (LayoutB mainTabLabel): "total_counts · histogram", "PC1 by leiden",
+ *  "PCA · 3D"; null in 2D. */
+export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.summary): string | null {
+  const d = dimsOf(c, s);
+  if (d === '3D') return `${basisName(c.data_key)} · 3D`;
+  if (d !== '1D') return null;
+  const dist = distOf(c, s);
+  const v = varName(c.data_key, dist.v, widthOf(s, c.data_key)) || 'none';
+  return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
 type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'>;
@@ -303,7 +473,7 @@ class Plots {
       const leiden = s?.obs.find((o) => o.name === 'leiden') ? 'leiden' : null;
       if (c.color !== leiden) c = { ...c, color: leiden };
     }
-    return c;
+    return fix3D(c, s);
   }
 
   /** The controls of the cell plot in view (the main plot or a colored tab); null for a result figure. */
@@ -325,14 +495,17 @@ class Plots {
 
   /** Name of the main tab: what it shows. */
   get mainLabel(): string {
-    return plotTitle(this.mainControls);
+    const c = this.mainControls;
+    return dimsTitle(c) ?? plotTitle(c);
   }
 
   label(t: PlotTab): string {
     if (t.kind === 'color' && t.view) return t.view.name;
     if (t.kind === 'color') {
       const c = colorOf(t.controls);
-      return `${plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
+      const d = dimsOf(t.controls);
+      if (d === '1D') return dimsTitle(t.controls)!;
+      return `${d === '3D' ? dimsTitle(t.controls) : plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
     }
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
     if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
@@ -496,10 +669,8 @@ class Plots {
   private setMain(next: PlotControls) {
     const cur = this.mainControls;
     if (next.data_key !== cur.data_key || next.selected_axes_1 !== cur.selected_axes_1 || next.selected_axes_2 !== cur.selected_axes_2) this.followData = false;
-    if (next.color !== cur.color || next.gene?.gene !== cur.gene?.gene) {
-      this.followColor = false;
-      this.mainHighlight = [];
-    }
+    if (next.color !== cur.color || next.gene?.gene !== cur.gene?.gene) this.followColor = false;
+    if (legendKey(next) !== legendKey(cur)) this.mainHighlight = [];
     this.main = next;
   }
 
@@ -526,14 +697,15 @@ class Plots {
   /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis
    *  takes its default log scale. */
   update(patch: Partial<PlotControls>) {
-    const cur = this.active;
-    const base = cur?.kind === 'color' ? cur.controls : cur ? null : this.mainControls;
+    const base = this.shownBase();
     if (!base) return;
     const s = dataset.summary;
     let next: PlotControls = { ...base, ...patch };
     if (patch.data_key !== undefined && patch.data_key !== base.data_key) {
       const axes = defaultAxes(s, patch.data_key);
-      next = { ...next, selected_axes_1: axes[0], selected_axes_2: axes[1] };
+      next = { ...next, selected_axes_1: axes[0], selected_axes_2: axes[1], selected_axes_3: '' };
+      // 3D on other data: its first three components (2D when it has fewer)
+      if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
     }
     if (next.data_key === 'metadata') {
       if (next.selected_axes_1 !== base.selected_axes_1 || next.data_key !== base.data_key) next.log_axes_1 = logByDefault(next.selected_axes_1);
@@ -541,10 +713,44 @@ class Plots {
     } else {
       next.log_axes_1 = next.log_axes_2 = false;
     }
+    this.commit(next);
+  }
+
+  /** The controls the plot controls edit: the colored tab in view, else the main plot's; null for a result figure. */
+  private shownBase(): PlotControls | null {
+    const cur = this.active;
+    return cur?.kind === 'color' ? cur.controls : cur ? null : this.mainControls;
+  }
+
+  private commit(next: PlotControls) {
+    const cur = this.active;
     if (cur?.kind === 'color') {
-      if (colorOf(next)?.gene !== colorOf(cur.controls)?.gene || next.color !== cur.controls.color) cur.highlight = [];
+      if (legendKey(next) !== legendKey(cur.controls)) cur.highlight = [];
       cur.controls = next;
-    } else this.setMain(next);
+    } else if (!cur) this.setMain(next);
+  }
+
+  /** Dimensions of the cell plot in view (the Dimensions switch). */
+  setDims(d: Dims) {
+    const base = this.shownBase();
+    if (base) this.commit(withDims(base, d));
+  }
+
+  /** 3D axis `i` (0–2) to component `key`; the axis holding it already takes this axis's component (LayoutB setAx3). */
+  setAxis3(i: 0 | 1 | 2, key: string) {
+    const base = this.shownBase();
+    if (!base) return;
+    const ax = [base.selected_axes_1, base.selected_axes_2, base.selected_axes_3];
+    const o = ax.indexOf(key);
+    if (o >= 0 && o !== i) ax[o] = ax[i];
+    ax[i] = key;
+    this.commit({ ...base, selected_axes_1: ax[0], selected_axes_2: ax[1], selected_axes_3: ax[2] });
+  }
+
+  /** Change the 1D settings of the cell plot in view. */
+  setDist(patch: Partial<DistSpec>) {
+    const base = this.shownBase();
+    if (base) this.commit({ ...base, dist: { ...distOf(base), ...patch } });
   }
 
   /** Categories highlighted on the cell plot in view. */

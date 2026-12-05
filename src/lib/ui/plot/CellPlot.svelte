@@ -5,16 +5,35 @@
      keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip.
      `geneY`: the Gene Expression step's plot ("CD3E vs total_counts", see plots.exprControls): the gene on y, not
      pinnable.
+     Dimensions (controls.n_dimensions): 2D the scatter; 3D three components of an embedding (WebGL, Scatter3D: drag
+     rotates, Shift+drag pans, the wheel zooms; Lasso and Box select "2D only"); 1D one variable's distribution
+     (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
+     value axis selects a range of cells, Escape clears it). The hint pill at the bottom left says how to use 1D and 3D.
      The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
-     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning. -->
+     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D). -->
 <script lang="ts">
   import type { PlotColor } from '../../backend';
+  import type { CameraState } from '../../plot/camera3d';
   import { gradient } from '../../plot/colormaps';
+  import { countFinite, countIn, rangeLabel } from '../../plot/dist1d';
+  import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
-  import { colorRequest, coordsRequest, exprRequest, plotData, ZOOM_PENDING, type ColorRequest, type CoordsRequest, type Positions } from '../../state/plotData.svelte';
-  import { axisIndex, basisName, componentName, embeddings, MAIN, plots, type PlotControls } from '../../state/plots.svelte';
+  import {
+    colorRequest,
+    coordsRequest,
+    distRequest,
+    exprRequest,
+    plotData,
+    ZOOM_PENDING,
+    type ColorRequest,
+    type CoordsRequest,
+    type DistRequest,
+    type Positions,
+    type Values,
+  } from '../../state/plotData.svelte';
+  import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, type PlotControls } from '../../state/plots.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
@@ -24,8 +43,11 @@
   import { ui } from '../../state/ui.svelte';
   import { sameState, views } from '../../state/views.svelte';
   import type { View } from '../../plot/render';
+  import { readTheme } from '../../plot/colormaps';
   import Icon from '../Icon.svelte';
+  import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
+  import Scatter3D from './Scatter3D.svelte';
 
   let {
     tabId,
@@ -56,20 +78,28 @@
       ui.toastCeil = null;
     };
   });
-  const overlays = $derived(isMain ? pseudotime.overlays(controls) : []);
-  const pathTag = $derived(isMain ? pseudotime.tag(controls) : '');
+
+  /** what the plot shows: 1D, 2D or 3D (a path is drawn in 2D; the expression plot is 2D) */
+  const dims = $derived(geneY || drawing ? '2D' : dimsOf(controls));
+  const is1 = $derived(dims === '1D');
+  const is3 = $derived(dims === '3D');
+
+  const overlays = $derived(isMain && dims === '2D' ? pseudotime.overlays(controls) : []);
+  const pathTag = $derived(isMain && dims === '2D' ? pseudotime.tag(controls) : '');
 
   /** PNG resolution: the Views tab's (requirements §4.8: 50–1200, default 200; 100 = as on screen). */
   const DPI = $derived(views.dpi);
-  /** the scatter's box inside the figure (Plot.dc.html: inset 52px 8px 28px 28px) */
-  const BOX = { l: 28, t: 52, r: 8, b: 28 };
+  /** the plot's box inside the figure (Plot.dc.html: inset 52px 8px 28px 28px; 1D 40px at the bottom) */
+  const BOX = $derived({ l: 28, t: 52, r: 8, b: is1 ? 40 : 28 });
   /** legend rows drawn at most (the rest: "N more") */
   const LEGEND_MAX = 300;
 
   const creq = $derived(geneY ? exprRequest(controls) : coordsRequest(controls));
   const kreq = $derived(colorRequest(controls));
+  const dreq = $derived(is1 ? distRequest(controls) : null);
   const ckey = $derived(JSON.stringify(creq));
   const kkey = $derived(JSON.stringify(kreq));
+  const dkey = $derived(dreq ? JSON.stringify(dreq) : '');
 
   interface Shown {
     pos: Positions;
@@ -77,16 +107,58 @@
     /** the color asked for could not be read ("gene 'XIST' missing") */
     colorError: string;
   }
+  /** 1D: the variable's values and the group column's categories */
+  interface Shown1 {
+    values: Values;
+    group: Extract<PlotColor, { kind: 'categorical' }> | null;
+    groupError: string;
+    key: string;
+  }
   let shown = $state.raw<Shown | null>(null);
+  let shown1 = $state.raw<Shown1 | null>(null);
   let error = $state('');
   let loading = $state(false);
   let seq = 0;
 
   const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 
+  const failed = (n: number) => (e: unknown) => {
+    if (n !== seq) return;
+    loading = false;
+    const info = toErrorInfo(e);
+    if (info.type !== 'Stopped') {
+      error = firstLine(e);
+      shown = null;
+      shown1 = null;
+    }
+  };
+
   // fetch for the controls and the dataset state; while a step runs, Python is busy: keep what is shown
   $effect(() => {
     const id = plotData.dataId();
+    if (dkey) {
+      const r = JSON.parse(dkey) as DistRequest | { missing: string };
+      if ('missing' in r || !id) {
+        seq++;
+        loading = false;
+        shown1 = null;
+        error = '';
+        return;
+      }
+      if (steps.busy) return;
+      const n = ++seq;
+      loading = true;
+      const group = r.group
+        ? plotData.color(id, { column: r.group }).then((c) => ({ c: c.kind === 'categorical' ? c : null, e: '' }), (e) => ({ c: null, e: firstLine(e) }))
+        : Promise.resolve({ c: null, e: '' });
+      Promise.all([plotData.values(id, r.values), group]).then(([values, g]) => {
+        if (n !== seq) return;
+        shown1 = { values, group: g.c, groupError: g.e, key: JSON.stringify(r.values) };
+        error = '';
+        loading = false;
+      }, failed(n));
+      return;
+    }
     const r = JSON.parse(ckey) as CoordsRequest | { missing: string };
     const k = JSON.parse(kkey) as ColorRequest | null;
     if ('missing' in r || !id) {
@@ -100,34 +172,45 @@
     const n = ++seq;
     loading = true;
     const color = k ? plotData.color(id, k).then((c) => ({ c, e: '' }), (e) => ({ c: null, e: firstLine(e) })) : Promise.resolve({ c: null, e: '' });
-    Promise.all([plotData.positions(id, r), color]).then(
-      ([pos, col]) => {
-        if (n !== seq) return;
-        shown = { pos, color: col.c, colorError: col.e };
-        error = '';
-        loading = false;
-      },
-      (e) => {
-        if (n !== seq) return;
-        loading = false;
-        const info = toErrorInfo(e);
-        if (info.type !== 'Stopped') {
-          error = firstLine(e);
-          shown = null;
-        }
-      },
-    );
+    Promise.all([plotData.positions(id, r), color]).then(([pos, col]) => {
+      if (n !== seq) return;
+      shown = { pos, color: col.c, colorError: col.e };
+      error = '';
+      loading = false;
+    }, failed(n));
   });
 
   /** its own derived: a recolor keeps the same positions, so Scatter keeps its hover index */
   const pos = $derived(shown?.pos ?? null);
   /** zoom is kept per controls and per positions: other data (a new dataset, a rerun step) fits again */
-  const viewKey = $derived(pos ? `${ckey}|${pos.n}|${pos.x_range}|${pos.y_range}` : ckey);
+  const viewKey = $derived(pos ? `${ckey}|${pos.n}|${pos.x_range}|${pos.y_range}${pos.z_range ? `|${pos.z_range}` : ''}` : ckey);
   const color = $derived(shown?.color ?? null);
   const isGene = $derived(color?.kind === 'numeric' && !!color.gene);
   const scale = $derived(isGene ? (controls.gene?.colorscale ?? 'Oryel') : (controls.colorscale ?? 'viridis'));
   const emphasize = $derived(controls.emphasize_values);
   const enc = $derived(shown ? encode(shown.pos.n, color, { highlight, colorscale: scale, emphasize, gene: isGene }) : null);
+
+  // ---------------------------------------------------------------- 1D
+
+  const dist = $derived(distOf(controls));
+  const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
+  const grouped = $derived(is1 && !!shown1?.group);
+  const distInput = $derived<DistInput | null>(
+    shown1 ? { values: shown1.values.values, log: shown1.values.log, group: shown1.group ? { codes: shown1.group.codes, categories: shown1.group.categories } : null } : null,
+  );
+  /** 1D grouped: the groups as a categorical legend (category colors, highlight as in 2D) */
+  const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight, colorscale: 'viridis', emphasize: false, gene: false }) : null);
+  const varShort = $derived(varName(controls.data_key, dist.v, width));
+  const valueLabel = $derived(shown1 ? shown1.values.label || varShort : varShort);
+  /** the range selected on this variable */
+  const range = $derived(is1 && shown1 && memo.range?.key === shown1.key ? memo.range : null);
+
+  function setRange(lo: number, hi: number) {
+    const s = shown1;
+    if (!s) return;
+    const v = s.values.values;
+    memo.range = { key: s.key, lo, hi, n: countIn(v, lo, hi), total: countFinite(v), text: rangeLabel(varShort, lo, hi, s.values.log) };
+  }
 
   // ---------------------------------------------------------------- labels
 
@@ -135,32 +218,54 @@
   /** obs scatters draw axis ticks; embeddings keep their axis titles only */
   const ticks = $derived<{ log: [boolean, boolean] } | null>(meta ? { log: [controls.log_axes_1, controls.log_axes_2] } : null);
   const title = $derived(
-    geneY ? `${controls.selected_axes_2} vs ${controls.selected_axes_1}` : meta ? `${controls.selected_axes_1} × ${controls.selected_axes_2}` : basisName(controls.data_key),
+    is1
+      ? varShort || 'none'
+      : geneY
+        ? `${controls.selected_axes_2} vs ${controls.selected_axes_1}`
+        : meta
+          ? `${controls.selected_axes_1} × ${controls.selected_axes_2}`
+          : basisName(controls.data_key),
   );
-  const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const axisTitle = (key: string, log: boolean) => {
     if (meta) return `${key}${log ? ' (log)' : ''}`;
     const i = axisIndex(controls.data_key, key, width);
     return i >= 0 ? componentName(controls.data_key, i) : key;
   };
-  const xLabel = $derived(axisTitle(controls.selected_axes_1, controls.log_axes_1));
-  const yLabel = $derived(axisTitle(controls.selected_axes_2, controls.log_axes_2));
+  const axes3 = $derived<[string, string, string]>([axisTitle(controls.selected_axes_1, false), axisTitle(controls.selected_axes_2, false), axisTitle(controls.selected_axes_3, false)]);
+  const xLabel = $derived(
+    is1 ? (grouped ? (dist.group ?? '') : valueLabel) : is3 ? '' : axisTitle(controls.selected_axes_1, controls.log_axes_1),
+  );
+  const yLabel = $derived(
+    is1 ? (grouped ? valueLabel : dist.hist === 'density' ? 'Density' : 'Cells') : is3 ? '' : axisTitle(controls.selected_axes_2, controls.log_axes_2),
+  );
   /** the color as the caption names it: "<gene> · <layer>", the column, or "none" */
   const colorLabel = $derived.by(() => {
+    if (is1) return dist.group ?? '';
     const c = color;
     if (c?.kind === 'numeric' && c.gene) return `${c.gene} · ${c.layer_label ?? c.layer ?? 'X'}`;
     if (c) return c.column ?? '';
     const k = kreq;
     return k ? ('gene' in k ? k.gene : k.column) : 'none';
   });
-  const legendTitle = $derived(color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''));
-  const nCells = $derived(shown ? fmtInt(shown.pos.n) : '');
-  const legend = $derived(enc?.legend ?? { kind: 'none' as const });
+  /** "colored by", "grouped by", or nothing (1D ungrouped) */
+  const capMid = $derived(is1 ? (grouped ? 'grouped by' : '') : 'colored by');
+  const legendTitle = $derived(is1 ? (dist.group ?? '') : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''));
+  const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
+  const legend = $derived(is1 ? (genc?.legend ?? { kind: 'none' as const }) : (enc?.legend ?? { kind: 'none' as const }));
   const vmin = $derived(legend.kind === 'continuous' ? fmtValue(legend.min) : '');
   const vmax = $derived(legend.kind === 'continuous' ? fmtValue(legend.max) : '');
   const catItems = $derived(legend.kind === 'categorical' ? legend.items.filter((it) => it.count > 0) : []);
-  const note = $derived('missing' in creq ? creq.missing : error || (!shown && steps.busy ? 'Waiting for step' : ''));
-  const aria = $derived(`${title}, colored by ${colorLabel}`);
+  const missing = $derived(is1 ? (dreq && 'missing' in dreq ? dreq.missing : '') : 'missing' in creq ? creq.missing : '');
+  const has = $derived(is1 ? !!shown1 : !!shown);
+  const note = $derived(missing || error || (!has && steps.busy ? 'Waiting for step' : ''));
+  const aria = $derived(
+    is1
+      ? grouped
+        ? `${dist.gkind === 'strip' ? 'Strip plot' : 'Violin plot'} of ${valueLabel} by ${dist.group}`
+        : `${dist.hist === 'density' ? 'Density' : 'Histogram'} of ${valueLabel}`
+      : `${is3 ? `${title} 3D, ${axes3.join(' × ')}` : title}, colored by ${colorLabel}`,
+  );
+  const subError = $derived(is1 ? (shown1?.groupError ?? '') : (shown?.colorError ?? ''));
 
   // ---------------------------------------------------------------- layout
 
@@ -173,6 +278,10 @@
   const reserve = $derived(legend.kind === 'none' ? 0 : legendW + 8);
 
   let scatter = $state<ReturnType<typeof Scatter>>();
+  let scatter3 = $state<ReturnType<typeof Scatter3D>>();
+  let dist1 = $state<ReturnType<typeof Dist1D>>();
+  let boxW = $state(0);
+  let boxH = $state(0);
 
   // ---------------------------------------------------------------- toolbar
 
@@ -192,16 +301,19 @@
   });
   /** the view this tab shows, if it still exists */
   const linked = $derived(link ? views.view(link.id) : undefined);
-  const changed = $derived(!!link && !sameState(controls, (memo.view as View | null) ?? null, link.base));
-  const pinOff = $derived(geneY || !shown || (!!linked && !changed));
-  const pinTip = $derived(geneY ? "Can't pin · gene on an axis" : !shown ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+  const zoomNow = $derived(dims === '2D' ? ((memo.view as View | null) ?? null) : null);
+  const camNow = $derived(is3 ? ((memo.cam as CameraState | null) ?? null) : null);
+  const changed = $derived(!!link && !sameState(controls, zoomNow, link.base, camNow));
+  const pinOff = $derived(geneY || !has || (!!linked && !changed));
+  const pinTip = $derived(geneY ? "Can't pin · gene on an axis" : !has ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
 
   function pinState() {
-    const snap = scatter?.snapshot();
+    const snap = dims === '2D' ? scatter?.snapshot() : null;
     const c = color;
     return {
-      controls: { ...controls, gene: controls.gene ? { ...controls.gene } : null },
-      zoom: (memo.view as View | null) ?? null,
+      controls: { ...controls, gene: controls.gene ? { ...controls.gene } : null, dist: controls.dist ? { ...controls.dist } : null },
+      zoom: zoomNow,
+      camera: camNow,
       size: [figW, figH] as [number, number],
       markerPx: snap?.diameter ?? 0,
       layer: c?.kind === 'numeric' && c.gene ? (c.layer ?? null) : null,
@@ -233,8 +345,15 @@
       menu = '';
       return;
     }
+    const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
+    // 1D: Escape clears the range selection
+    if (e.key === 'Escape' && range && !typing) {
+      e.preventDefault();
+      memo.range = null;
+      return;
+    }
     // drawing a path: Escape abandons, Enter finishes (not while typing in a field)
-    if (drawing && !(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]')) {
+    if (drawing && !typing) {
       if (e.key === 'Escape') {
         e.preventDefault();
         pseudotime.abandon();
@@ -245,33 +364,52 @@
     }
   }
 
+  function resetView() {
+    if (is3) scatter3?.resetView();
+    else if (dims === '2D') scatter?.resetView();
+  }
+
+  /** 1D and 3D: the plot as drawn at `scale` (CSS size of the box) */
+  function raster(scale: number): FigureSpec['raster'] | null {
+    if (is3) return scatter3?.capture(scale) ?? null;
+    if (!is1 || !dist1 || !boxW || !boxH) return null;
+    const cv = document.createElement('canvas');
+    cv.width = Math.round(boxW * scale);
+    cv.height = Math.round(boxH * scale);
+    const ctx = cv.getContext('2d');
+    if (!ctx) return null;
+    dist1.paint(ctx, boxW, boxH, scale, readTheme(document.body));
+    return { canvas: cv, w: boxW, h: boxH };
+  }
+
   async function save(kind: 'png' | 'svg') {
     menu = '';
-    const snap = scatter?.snapshot();
-    if (!snap?.theme || !shown || !enc) return;
-    const spec: FigureSpec = {
-      w: figW,
-      h: figH,
-      box: { l: BOX.l, t: BOX.t },
-      rect: snap.rect,
-      view: snap.view,
-      diameter: snap.diameter,
-      opacity: snap.opacity,
-      theme: snap.theme,
-      x: shown.pos.x,
-      y: shown.pos.y,
-      enc,
-      title,
-      colorLabel,
-      nCells,
-      xLabel,
-      yLabel,
-      ticks: ticks?.log ?? null,
-      legendTitle,
-      vmin,
-      vmax,
-    };
     const file = fileSafe(name);
+    const common = { w: figW, h: figH, box: { l: BOX.l, t: BOX.t }, title, colorLabel, nCells, xLabel, yLabel, legendTitle, vmin, vmax, capMid };
+    let spec: FigureSpec;
+    if (dims === '2D') {
+      const snap = scatter?.snapshot();
+      if (!snap?.theme || !shown || !enc) return;
+      spec = { ...common, rect: snap.rect, view: snap.view, diameter: snap.diameter, opacity: snap.opacity, theme: snap.theme, x: shown.pos.x, y: shown.pos.y, enc, ticks: ticks?.log ?? null };
+    } else {
+      if (kind === 'svg') return;
+      const r = raster(DPI / 100);
+      if (!r) return;
+      const e = is3 ? enc : genc;
+      spec = {
+        ...common,
+        rect: { l: 0, t: 0, w: r.w, h: r.h },
+        view: { x0: 0, x1: 1, y0: 0, y1: 1 },
+        diameter: 0,
+        opacity: 1,
+        theme: readTheme(document.body),
+        x: new Float32Array(0),
+        y: new Float32Array(0),
+        enc: e ?? encode(0, null, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false }),
+        ticks: null,
+        raster: r,
+      };
+    }
     toasts.push('info', kind === 'png' ? `Download started · ${file}.png · ${DPI} dpi` : `Download started · ${file}.svg`);
     try {
       if (kind === 'png') await savePng(file, spec, DPI);
@@ -280,6 +418,8 @@
       toasts.push('error', `Can't save figure · ${firstLine(e)}`);
     }
   }
+
+  const pct = (n: number, total: number) => (total ? ((n / total) * 100).toFixed(1) : '0.0');
 </script>
 
 <svelte:document onpointerdown={docDown} onkeydown={docKey} />
@@ -287,14 +427,51 @@
 <figure class="fig" bind:clientWidth={figW} bind:clientHeight={figH} style="--legend-inset:{inset}px;--tools-w:{toolsW}px">
   <figcaption class="cap">
     <strong class="title mono">{title}</strong>
-    <span>colored by</span>
-    <strong class="mono color">{colorLabel}</strong>
+    {#if capMid}
+      <span>{capMid}</span>
+      <strong class="mono color">{colorLabel}</strong>
+    {/if}
     {#if nCells}<span><span class="ink">{nCells}</span> cells</span>{/if}
-    {#if shown?.colorError}<span class="warn"><NeedsLoad message={shown.colorError} /></span>{/if}
+    {#if subError}<span class="warn"><NeedsLoad message={subError} /></span>{/if}
   </figcaption>
 
-  <div class="box" style="inset:{BOX.t}px {BOX.r}px {BOX.b}px {BOX.l}px">
-    {#if pos && enc}
+  <div class="box" style="inset:{BOX.t}px {BOX.r}px {BOX.b}px {BOX.l}px" bind:clientWidth={boxW} bind:clientHeight={boxH}>
+    {#if is1}
+      {#if distInput}
+        <Dist1D
+          bind:this={dist1}
+          input={distInput}
+          hist={dist.hist}
+          bins={dist.bins}
+          gkind={dist.gkind}
+          {highlight}
+          band={range ? [range.lo, range.hi] : null}
+          right={reserve}
+          dim={loading}
+          label={aria}
+          onrange={setRange}
+        />
+      {/if}
+    {:else if is3}
+      {#if pos?.z && enc}
+        <Scatter3D
+          bind:this={scatter3}
+          x={pos.x}
+          y={pos.y}
+          z={pos.z}
+          {enc}
+          labels={axes3}
+          markerSize={controls.marker_size}
+          aspect={controls.aspect_equal ? 'equal' : 'cube'}
+          hover={controls.enable_hover_info}
+          {viewKey}
+          label={aria}
+          valueName={color ? legendTitle : ''}
+          dim={loading}
+          {memo}
+        />
+      {/if}
+    {:else if pos && enc}
       <Scatter
         bind:this={scatter}
         {pos}
@@ -318,16 +495,41 @@
 
 
   <div class="tools" role="toolbar" aria-label="Plot tools" bind:clientWidth={toolsW}>
-    <button type="button" data-sc="btn-icon" class="tb" aria-label="Lasso select" title="Lasso select · not built yet" disabled>
-      <Icon name="lasso" size={16} />
-    </button>
-    <button type="button" data-sc="btn-icon" class="tb" aria-label="Box select" title="Box select · not built yet" disabled>
-      <Icon name="square-dashed" size={16} />
-    </button>
-    <button type="button" data-sc="btn-icon" class="tb on" aria-label="Pan" title="Pan · drag · scroll to zoom" aria-pressed="true">
+    {#if !is1}
+      <button
+        type="button"
+        data-sc="btn-icon"
+        class="tb"
+        aria-label={is3 ? 'Lasso select · 2D only' : 'Lasso select'}
+        title={is3 ? 'Lasso select · 2D only' : 'Lasso select · not built yet'}
+        disabled
+      >
+        <Icon name="lasso" size={16} />
+      </button>
+      <button
+        type="button"
+        data-sc="btn-icon"
+        class="tb"
+        aria-label={is3 ? 'Box select · 2D only' : 'Box select'}
+        title={is3 ? 'Box select · 2D only' : 'Box select · not built yet'}
+        disabled
+      >
+        <Icon name="square-dashed" size={16} />
+      </button>
+    {/if}
+    <button
+      type="button"
+      data-sc="btn-icon"
+      class="tb"
+      class:on={dims === '2D'}
+      aria-label="Pan"
+      title={is3 ? 'Pan · Shift+drag · scroll to zoom' : is1 ? 'Pan · 2D and 3D' : 'Pan · drag · scroll to zoom'}
+      aria-pressed={dims === '2D'}
+      disabled={is1}
+    >
       <Icon name="move" size={16} />
     </button>
-    <button type="button" data-sc="btn-icon" class="tb" aria-label="Reset view" title="Reset view" onclick={() => scatter?.resetView()}>
+    <button type="button" data-sc="btn-icon" class="tb" aria-label="Reset view" title="Reset view" disabled={is1} onclick={resetView}>
       <Icon name="rotate-ccw" size={16} />
     </button>
     <span class="sep" aria-hidden="true"></span>
@@ -363,7 +565,7 @@
         title="Save figure"
         aria-haspopup="menu"
         aria-expanded={menu === 'save'}
-        disabled={!shown}
+        disabled={!has}
         onclick={() => (menu = menu === 'save' ? '' : 'save')}
       >
         <Icon name="download" size={16} />
@@ -371,7 +573,15 @@
       {#if menu === 'save'}
         <div class="menu" role="menu" aria-label="Save figure">
           <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => save('png')}>PNG · {DPI} dpi</button>
-          <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => save('svg')}>SVG</button>
+          <button
+            type="button"
+            data-sc="row"
+            role="menuitem"
+            class="item"
+            aria-disabled={dims !== '2D'}
+            title={dims !== '2D' ? 'SVG · 2D only' : undefined}
+            onclick={() => dims === '2D' && save('svg')}>SVG{dims !== '2D' ? ' · 2D only' : ''}</button
+          >
         </div>
       {/if}
     </span>
@@ -398,7 +608,27 @@
     <span class="ptag">{pathTag}</span>
   {/if}
 
-  {#if shown}
+  {#if has && (is1 || is3)}
+    <!-- the hint pill (Plot.dc.html): 1D range drag (horizontal for a histogram or density, vertical for groups); 3D rotate -->
+    <div class="pill" class:low={is1} role="status">
+      <Icon name={is3 ? 'rotate-3d' : grouped ? 'move-vertical' : 'move-horizontal'} size={14} />
+      {#if is3}
+        <span class="phead">Drag to rotate</span>
+        <span>Shift+drag to pan · Scroll to zoom</span>
+      {:else if range}
+        <span class="phead">{fmtInt(range.n)} cells ({pct(range.n, range.total)}%) · {range.text}</span>
+        <span>Drag again to replace the range</span>
+        <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={() => (memo.range = null)}>
+          <Icon name="x" size={14} />
+        </button>
+      {:else}
+        <span class="phead">No selection</span>
+        <span>Drag along the axis to select</span>
+      {/if}
+    </div>
+  {/if}
+
+  {#if has && (xLabel || yLabel)}
     <span class="xlab">{xLabel}</span>
     <span class="ylab">{yLabel}</span>
   {/if}
@@ -440,8 +670,8 @@
     </div>
   {/if}
 
-  {#if note || (!shown && loading)}
-    <p class="note" class:danger={!!error && !('missing' in creq)}>{#if note}<NeedsLoad message={note} />{:else}Loading{/if}</p>
+  {#if note || (!has && loading)}
+    <p class="note" class:danger={!!error && !missing}>{#if note}<NeedsLoad message={note} />{:else}Loading{/if}</p>
   {/if}
 </figure>
 
@@ -654,6 +884,54 @@
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink);
     pointer-events: none;
+  }
+  .pill {
+    position: absolute;
+    z-index: 2;
+    left: var(--sc-s-8, 32px);
+    bottom: var(--sc-s-6, 24px);
+    max-width: calc(100% - 64px);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    box-sizing: border-box;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-3);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .pill.low {
+    bottom: 4px;
+  }
+  .phead {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pillx {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    margin-right: calc(-1 * var(--sc-s-2));
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .item[aria-disabled='true'] {
+    color: var(--sc-faint);
+    cursor: not-allowed;
   }
   .xlab {
     position: absolute;

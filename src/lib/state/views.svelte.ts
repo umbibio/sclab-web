@@ -11,12 +11,13 @@ import type { DatasetSummary, HistoryEntry, PlotColor, ViewSpec } from '../backe
 import { readTheme } from '../plot/colormaps';
 import { fileSafe, savePng } from '../plot/exportFigure';
 import { saveBytes } from '../download';
+import { cameraFromJSON, cameraToJSON, sameCamera, type CameraState } from '../plot/camera3d';
 import { sameView, type View } from '../plot/render';
 import { viewCode } from '../plot/viewCode';
 import { drawThumb, encodeView, viewFigure } from '../plot/viewFigure';
 import { dataset } from './dataset.svelte';
 import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
-import { basisName, COLORSCALES, embeddings, freshControls, plots, type Colorscale, type PlotControls } from './plots.svelte';
+import { BIN_OPTS, basisName, COLORSCALES, dimsOf, distOf, embeddings, freshControls, plots, varName, widthOf, type Colorscale, type DistSpec, type PlotControls } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -60,8 +61,10 @@ export interface Badge {
 /** What Pin captures from a cell plot. */
 export interface PinState {
   controls: PlotControls;
-  /** the user's pan and zoom; null = the whole data */
+  /** the user's pan and zoom (2D); null = the whole data */
   zoom: View | null;
+  /** the 3D camera; null = the framing of the data */
+  camera: CameraState | null;
   /** figure size, CSS px */
   size: [number, number];
   /** marker diameter drawn, px */
@@ -81,7 +84,7 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   pca: ['obsm:X_pca'],
   integration: (p) => [`obsm:${p.use_rep || 'X_pca'}_${p.flavor ?? ''}${p.flavor ? '' : '*'}`],
   neighbors: [],
-  umap: ['obsm:X_umap', 'obsm:X_2Dumap'],
+  umap: ['obsm:X_umap', 'obsm:X_2Dumap', 'obsm:X_3Dumap'],
   cluster: ['obs:leiden'],
   transfer_metadata: ['obs:transferred_*'],
   doublet_detection: (p) => (p.flavor ? [`obs:${p.flavor}_*`] : []),
@@ -125,16 +128,36 @@ const successes = (s: DatasetSummary | null) => (s?.history ?? []).filter(ok).le
 const num = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
 const scaleOf = (v: unknown): Colorscale | null => (COLORSCALES.includes(v as Colorscale) ? (v as Colorscale) : null);
 
-/** A view's plot controls (2D: a 1D or 3D notebook view shows its first two axes). */
+/** The 1D settings of a view: the app's own (web.dist), else from a notebook view (sclab's 1D histogram: axis 1 is the
+ *  variable, a categorical color groups it, histogram_nbins). */
+function distSpecOf(spec: ViewSpec): DistSpec | null {
+  const w = spec.web?.dist;
+  if (w && typeof w === 'object') return w as DistSpec;
+  const c = spec.controls;
+  if (c.n_dimensions !== '1D') return null;
+  const ax = String(c.selected_axes_1 ?? '');
+  const color = typeof c.color === 'string' ? c.color : '';
+  const cat = (dataset.summary?.obs ?? []).some((o) => o.name === color && o.kind !== 'numeric');
+  const nb = String(c.histogram_nbins ?? '');
+  return { v: `${c.data_key === 'metadata' ? 'obs' : 'comp'}:${ax}`, layer: null, hist: 'hist', bins: BIN_OPTS.includes(nb) ? nb : 'auto', group: cat ? color : null, gkind: 'violin' };
+}
+
+const dimsIn = (v: unknown) => (v === '1D' || v === '3D' ? v : '2D');
+
+/** A view's plot controls (1D, 2D or 3D as pinned; 3D shows in 2D on data without its components). */
 export function controlsOf(spec: ViewSpec): PlotControls {
   const c = spec.controls;
   const gene = spec.source === 'gene' && spec.gene ? spec.gene : null;
   return {
     ...freshControls(String(c.data_key ?? 'metadata')),
+    n_dimensions: dimsIn(c.n_dimensions),
     selected_axes_1: String(c.selected_axes_1 ?? ''),
     selected_axes_2: String(c.selected_axes_2 ?? ''),
+    selected_axes_3: String(c.selected_axes_3 ?? ''),
     log_axes_1: !!c.log_axes_1,
     log_axes_2: !!c.log_axes_2,
+    log_axes_3: !!c.log_axes_3,
+    dist: distSpecOf(spec),
     color: typeof c.color === 'string' && c.color ? c.color : null,
     gene: gene ? { gene: gene.gene, layer: gene.layer ?? null, colorscale: scaleOf(gene.colorscale) } : null,
     marker_size: num(c.marker_size, 1),
@@ -148,8 +171,10 @@ export function controlsOf(spec: ViewSpec): PlotControls {
 
 function specOf(p: PinState, base: { id: string; name: string; created: string }): ViewSpec {
   const c = p.controls;
-  const z = p.zoom;
   const s = dataset.summary;
+  const dims = dimsOf(c, s);
+  const z = dims === '2D' ? p.zoom : null;
+  const dist = dims === '1D' ? distOf(c, s) : null;
   return {
     v: 3,
     id: base.id,
@@ -159,9 +184,11 @@ function specOf(p: PinState, base: { id: string; name: string; created: string }
     // every control sclab's thumbnails and code read; the notebook keeps its own figure size (web.size is ours)
     controls: {
       data_key: c.data_key,
-      n_dimensions: '2D',
+      n_dimensions: dims,
       selected_axes_1: c.selected_axes_1,
       selected_axes_2: c.selected_axes_2,
+      ...(dims === '3D' && { selected_axes_3: c.selected_axes_3, log_axes_3: false }),
+      ...(dist && dist.bins !== 'auto' && { histogram_nbins: Number(dist.bins) }),
       log_axes_1: c.log_axes_1,
       log_axes_2: c.log_axes_2,
       color: c.color,
@@ -182,34 +209,47 @@ function specOf(p: PinState, base: { id: string; name: string; created: string }
     n_obs: s?.n_obs ?? 0,
     settings: { marker_px: Math.round(p.markerPx * 100) / 100 },
     ...(c.gene ? { gene: { gene: c.gene.gene, layer: c.gene.layer ?? p.layer ?? 'X', colorscale: c.gene.colorscale ?? 'Oryel' } } : {}),
-    web: { history_success: successes(s), size: [Math.round(p.size[0]), Math.round(p.size[1])], colorscale: c.colorscale },
+    web: {
+      history_success: successes(s),
+      size: [Math.round(p.size[0]), Math.round(p.size[1])],
+      colorscale: c.colorscale,
+      ...(dist && { dist }),
+      ...(dims === '3D' && p.camera && { camera: cameraToJSON(p.camera) }),
+    },
   };
 }
 
 const r6 = (v: number) => Number(v.toPrecision(6));
 
-/** What a plot tab shows, for "changed since restore or pin": its controls and its zoom. */
-export function stateKey(c: PlotControls, zoom: View | null): string {
-  const z = zoom ? [zoom.x0, zoom.x1, zoom.y0, zoom.y1].map(r6) : null;
+/** What a plot tab shows, for "changed since restore or pin": its controls, its zoom (2D) and its camera (3D). */
+export function stateKey(c: PlotControls, zoom: View | null, cam: CameraState | null = null): string {
+  const dims = dimsOf(c);
+  const z = dims === '2D' && zoom ? [zoom.x0, zoom.x1, zoom.y0, zoom.y1].map(r6) : null;
+  const k = dims === '3D' && cam ? cameraToJSON(cam) : null;
   const g = c.gene ? [c.gene.gene, c.gene.layer, c.gene.colorscale] : null;
-  return JSON.stringify([c.data_key, c.selected_axes_1, c.selected_axes_2, c.log_axes_1, c.log_axes_2, c.color, g, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, z]);
+  const d = dims === '1D' ? distOf(c) : null;
+  const a3 = dims === '3D' ? c.selected_axes_3 : '';
+  return JSON.stringify([c.data_key, dims, c.selected_axes_1, c.selected_axes_2, a3, c.log_axes_1, c.log_axes_2, c.color, g, d, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, z, k]);
 }
 
-/** Whether a plot tab still shows the state `base` (a `stateKey`): the same controls, and the same zoom up to float noise
- *  and sub-pixel moves (VIEW_TOL). */
-export function sameState(c: PlotControls, zoom: View | null, base: string): boolean {
+/** Whether a plot tab still shows the state `base` (a `stateKey`): the same controls, and the same zoom and camera up to
+ *  float noise and sub-pixel moves (VIEW_TOL). */
+export function sameState(c: PlotControls, zoom: View | null, base: string, cam: CameraState | null = null): boolean {
   let b: unknown[];
   try {
     b = JSON.parse(base) as unknown[];
   } catch {
     return false;
   }
-  const cur = JSON.parse(stateKey(c, null)) as unknown[];
-  const n = cur.length - 1;
+  const cur = JSON.parse(stateKey(c, zoom, cam)) as unknown[];
+  const n = cur.length - 2;
   if (b.length !== cur.length || JSON.stringify(b.slice(0, n)) !== JSON.stringify(cur.slice(0, n))) return false;
   const z = b[n] as number[] | null;
-  if (!z || !zoom) return !z && !zoom;
-  return sameView(zoom, { x0: z[0], x1: z[1], y0: z[2], y1: z[3] });
+  const zc = cur[n] as number[] | null;
+  if (!!z !== !!zc || (z && zc && !sameView({ x0: zc[0], x1: zc[1], y0: zc[2], y1: zc[3] }, { x0: z[0], x1: z[1], y0: z[2], y1: z[3] }))) return false;
+  const k = cameraFromJSON(b[n + 1]);
+  const kc = cameraFromJSON(cur[n + 1]);
+  return !k || !kc ? !k && !kc : sameCamera(k, kc, 1e-3);
 }
 
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
@@ -340,12 +380,17 @@ class Views {
 
   // ---------------------------------------------------------------- badges and summary
 
-  /** "UMAP · 2D · leiden" */
+  /** "UMAP · 2D · leiden", "PCA · 1D · PC1 by leiden" (LayoutB) */
   summary(v: ViewItem): string {
     if (v.kind === 'snapshot') return 'Snapshot · PNG only';
-    const c = v.spec.controls;
-    const color = v.spec.source === 'gene' ? v.spec.gene?.gene : c.color;
-    return `${basisName(String(c.data_key))} · 2D · ${color || 'none'}`;
+    const c = controlsOf(v.spec);
+    const d = c.n_dimensions;
+    if (d === '1D') {
+      const dist = distOf(c);
+      return `${basisName(c.data_key)} · 1D · ${varName(c.data_key, dist.v, widthOf(dataset.summary, c.data_key)) || 'none'}${dist.group ? ` by ${dist.group}` : ''}`;
+    }
+    const color = c.gene?.gene ?? c.color;
+    return `${basisName(c.data_key)} · ${d} · ${color || 'none'}`;
   }
 
   /** Steps that ran successfully after the pin and wrote something the view reads (labels, once each, in run order);
@@ -366,10 +411,9 @@ class Views {
     return out;
   }
 
-  /** The data the view needs is gone: Restore is disabled (data key missing, or a 1D view). */
+  /** The data the view needs is gone: Restore is disabled (data key missing). */
   blocked(v: PinnedView): string {
     const c = v.spec.controls;
-    if (c.n_dimensions === '1D') return '1D view · notebook only';
     const key = String(c.data_key);
     if (key !== 'metadata' && !embeddings(dataset.summary).some((o) => o.key === key)) return `${basisName(key)} missing`;
     return '';
@@ -385,6 +429,11 @@ class Views {
   zoomOf(v: PinnedView): View | null {
     const r = v.spec.ranges;
     return !this.stale(v) && r?.x && r?.y ? { x0: r.x[0], x1: r.x[1], y0: r.y[0], y1: r.y[1] } : null;
+  }
+
+  /** The view's saved 3D camera, unless the data changed since pin (the framing then); null = the framing. */
+  cameraOf(v: PinnedView): CameraState | null {
+    return this.stale(v) ? null : cameraFromJSON(v.spec.web?.camera);
   }
 
   badges(v: ViewItem): Badge[] {
@@ -407,7 +456,7 @@ class Views {
       const ch = this.changes(spec);
       if (ch === null) b('data changed since pin', 'Pinned on other data');
       else if (ch.length) b('data changed since pin', `${ch.join(', ')} ran after pin`);
-      if (c.n_dimensions === '3D') b('3D shown in 2D');
+      if (c.n_dimensions === '3D' && dimsOf(controlsOf(spec)) !== '3D') b('3D shown in 2D', 'Fewer than 3 components now');
     }
     if (spec.backend === 'jscatter' && c.n_dimensions === '2D' && !spec.ranges) b('zoom not saved', 'Drawn by jscatter · no zoom synced');
     return out;
@@ -430,7 +479,7 @@ class Views {
     const spec = specOf(p, { id: this.newId(), name: this.nextName(), created: new Date().toISOString().replace(/\.\d+Z$/, 'Z') });
     const v: PinnedView = { kind: 'view', id: spec.id, spec };
     this.items = [...this.items, v];
-    if (tabId) plots.linkTab(tabId, { id: v.id, name: spec.name, base: stateKey(p.controls, p.zoom) });
+    if (tabId) plots.linkTab(tabId, { id: v.id, name: spec.name, base: stateKey(p.controls, p.zoom, p.camera) });
     toasts.push('success', `${spec.name} pinned`, this.openAct());
     return v;
   }
@@ -441,7 +490,7 @@ class Views {
     if (!old) return;
     const spec = specOf(p, { id, name: old.spec.name, created: old.spec.created ?? '' });
     this.items = this.items.map((v) => (v.id === id ? { kind: 'view', id, spec } : v));
-    plots.linkTab(tabId, { id, name: spec.name, base: stateKey(p.controls, p.zoom) });
+    plots.linkTab(tabId, { id, name: spec.name, base: stateKey(p.controls, p.zoom, p.camera) });
     toasts.push('success', `${spec.name} updated`);
   }
 
@@ -470,11 +519,14 @@ class Views {
     if (!v || this.blocked(v)) return;
     const controls = controlsOf(v.spec);
     const zoom = this.zoomOf(v);
-    const { id: tabId, fresh } = plots.openView({ id, name: v.spec.name, base: stateKey(controls, zoom) }, controls);
+    const cam = this.cameraOf(v);
+    const { id: tabId, fresh } = plots.openView({ id, name: v.spec.name, base: stateKey(controls, zoom, cam) }, controls);
     if (fresh) {
       const memo = plotData.zoomOf(tabId);
       memo.key = zoom ? ZOOM_PENDING : '';
       memo.view = zoom;
+      memo.camKey = cam ? ZOOM_PENDING : '';
+      memo.cam = cam;
     }
     ui.section = 'analyze';
   }
@@ -578,7 +630,7 @@ class Views {
   }
 
   private thumbKey(v: PinnedView): string {
-    return `${plotData.dataId()}|${stateKey(controlsOf(v.spec), this.zoomOf(v))}`;
+    return `${plotData.dataId()}|${stateKey(controlsOf(v.spec), this.zoomOf(v), this.cameraOf(v))}`;
   }
 
   /** A view's thumbnail is out of date (drawn for other data or another state). */
