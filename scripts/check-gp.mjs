@@ -128,17 +128,15 @@ lap(`Draw on ${one}: ${n.inside} of ${nOne} cells with a pseudotime, ${n.outside
 assert(n.outside === 0 && n.inside > 0 && n.inside <= nOne, 'cells outside the subset get NaN');
 const rec = res.entry.params;
 assert(rec.order_method === 'Draw' && rec.order_rep === 'X_pca' && JSON.stringify(rec.order_dims) === '[0,1]', `history records Order (${rec.order_method}, ${rec.order_rep}, ${JSON.stringify(rec.order_dims)})`);
-// Auto: sclab dev42's auto_path orders the cells by their angle around the origin (periodic_parameter), so it fails on
-// this ring in PCA (not centered at 0: "Automatic drawing could not find a path"). It fails as a run (StepFailed), and
-// works on the same ring centered (X_ring: each cell's angle around the PCA ring's middle, as cos and sin)
-let threw = '';
-try {
-  await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_pca', order_dims: [0, 1], key_added: 'pt_auto' } });
-} catch (e) {
-  threw = e.message;
-}
-lap(`Auto on PCA: ${threw || 'success'}`);
-assert(!threw || threw.includes('StepFailed'), 'Auto on PCA: a run that fails is a StepFailed');
+// Auto on PCA: sclab dev43 takes the angles around the cells' mean (dev42 used the origin and failed on this ring)
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_pca', order_dims: [0, 1], key_added: 'pt_auto_pca' } });
+n = await nan('pt_auto_pca');
+lap(`Auto on PCA: ${res.entry.status}, ${n.finite} cells`);
+assert(res.entry.status === 'success' && n.finite > nOne, 'Auto on PCA (an off-centre ring) runs');
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: umapKey, order_dims: [0, 1], cells_key: 'batch', cells_values: [one], key_added: 'pt_auto_umap' } });
+n = await nan('pt_auto_umap');
+assert(res.entry.status === 'success' && n.outside === 0 && n.inside > nOne / 2, `Auto on UMAP, one batch: ${n.inside} cells`);
+// a centred ring too (X_ring: each cell's angle around the PCA ring's middle, as cos and sin)
 await py.runPythonAsync(`
 import numpy as np, sclab_web.rpc as r
 a = r.S.adata
@@ -160,7 +158,7 @@ assert(res.entry.status === 'success' && n.finite > nOne, `Auto on all cells: ${
 // Plot signal: Auto's path, and the subset
 const sigAuto = await call('pseudotime.signal', { use_rep: 'X_pca', guide: { path: 'auto', basis: 'X_ring', dims: [0, 1] }, cells_key: 'batch', cells_values: [one] });
 assert(sigAuto.periodic && sigAuto.n_cells <= nOne && sigAuto.n_cells > nOne / 2, `signal on Auto's path, one batch: ${sigAuto.n_cells} cells`);
-threw = '';
+let threw = '';
 try {
   await call('pseudotime.signal', { use_rep: 'X_pca', guide, cells_key: 'batch', cells_values: [] });
 } catch (e) {
