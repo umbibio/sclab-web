@@ -137,8 +137,9 @@ export interface Scatter3DOptions {
   overlay: HTMLCanvasElement;
   /** the cell under the pointer (-1: none) and its position in CSS px */
   onhover?: (i: number, at: { x: number; y: number } | null) => void;
-  /** the camera moved (once per frame at most): for saving views */
-  oncamera?: (c: CameraState) => void;
+  /** the camera moved (once per frame at most): for saving views. `framed`: it shows the framing of the data (the
+   *  user hasn't moved it, or reset it) */
+  oncamera?: (c: CameraState, framed: boolean) => void;
   /** a frame was drawn, `dt` ms after the previous one */
   onframe?: (dt: number) => void;
 }
@@ -452,7 +453,7 @@ export class Scatter3D {
     this.drawOverlay();
     if (!this.emitted || !sameCamera(this.emitted, this.cam, 1e-6)) {
       this.emitted = this.getCamera();
-      this.opts.oncamera?.(this.emitted);
+      this.opts.oncamera?.(this.emitted, this.framed);
     }
     this.opts.onframe?.(dt);
     if (more) this.render();
@@ -536,6 +537,34 @@ export class Scatter3D {
     ctx.font = `${st.theme.fsSm}px ${st.theme.font}`;
     const room = 30 + 10 + Math.max(0, ...st.labels.map((l) => ctx.measureText(l).width));
     drawGizmo(ctx, this.cam, st.labels, st.theme, room, this.h - room, 30);
+  }
+
+  /** The view drawn now at `scale` device px per CSS px (the PNG export): the points and the gizmo on the background,
+   *  as a 2D canvas of the view's CSS size × scale. Null without a context. */
+  capture(scale: number): HTMLCanvasElement | null {
+    if (this.lost || this.dead) return null;
+    const { w, h, dpr } = this;
+    const out = document.createElement('canvas');
+    out.width = Math.round(w * scale);
+    out.height = Math.round(h * scale);
+    const ctx = out.getContext('2d');
+    if (!ctx) return null;
+    const max = (this.gl.getParameter(this.gl.MAX_RENDERBUFFER_SIZE) as number) || 4096;
+    const sc = Math.min(scale, max / Math.max(w, h));
+    const hover = this.hoverI;
+    this.hoverI = -1;
+    this.resize(w, h, sc);
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    // drawn and read in the same task: the drawing buffer is still there
+    this.drawGL();
+    this.drawOverlay();
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this.cv, 0, 0, out.width, out.height);
+    ctx.drawImage(this.ov, 0, 0, out.width, out.height);
+    this.hoverI = hover;
+    this.resize(w, h, dpr);
+    return out;
   }
 
   // ---- pointer

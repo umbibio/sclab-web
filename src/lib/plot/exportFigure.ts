@@ -33,6 +33,10 @@ export interface FigureSpec {
   /** continuous legend labels */
   vmin: string;
   vmax: string;
+  /** the caption's middle words ("colored by", "grouped by"; '' = none, the color label left out too) */
+  capMid?: string;
+  /** 1D and 3D: the plot as drawn at the export scale (`w` × `h` CSS px at the box), instead of the points */
+  raster?: { canvas: HTMLCanvasElement; w: number; h: number };
 }
 
 /** "UMAP · CD3E" -> "UMAP_CD3E" (LayoutB fileSafe). */
@@ -78,9 +82,22 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
     x += ctx.measureText(text).width + 8;
   };
   seg(s.title, `600 16px ${t.mono}`, t.ink);
-  seg('colored by', `12px ${t.font}`, t.muted);
-  seg(s.colorLabel, `500 12px ${t.mono}`, t.ink);
+  const mid = s.capMid ?? 'colored by';
+  if (mid) {
+    seg(mid, `12px ${t.font}`, t.muted);
+    seg(s.colorLabel, `500 12px ${t.mono}`, t.ink);
+  }
   seg(`${s.nCells} cells`, `12px ${t.font}`, t.muted);
+  if (s.raster) {
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(s.raster.canvas, s.box.l * scale, s.box.t * scale, s.raster.w * scale, s.raster.h * scale);
+    ctx.restore();
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    axisTitles(ctx, s);
+    legend(ctx, s);
+    return;
+  }
   // points, clipped to the plot rect
   const r: Rect = { l: s.box.l + s.rect.l, t: s.box.t + s.rect.t, w: s.rect.w, h: s.rect.h };
   ctx.save();
@@ -96,7 +113,12 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
   ctx.lineWidth = 1;
   ctx.strokeRect(r.l + 0.5, r.t + 0.5, r.w - 1, r.h - 1);
   if (s.ticks) drawTicks(ctx, viewTicks(s.view, r, s.ticks), r, t, scale, { l: s.box.l, r: s.w });
-  // axis titles
+  axisTitles(ctx, s);
+  legend(ctx, s);
+}
+
+function axisTitles(ctx: CanvasRenderingContext2D, s: FigureSpec) {
+  const t = s.theme;
   ctx.font = `12px ${t.font}`;
   ctx.fillStyle = t.axis;
   ctx.textAlign = 'center';
@@ -109,7 +131,10 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
   ctx.fillText(s.yLabel, 0, 0);
   ctx.restore();
   ctx.textAlign = 'left';
-  // legend
+}
+
+function legend(ctx: CanvasRenderingContext2D, s: FigureSpec) {
+  const t = s.theme;
   const lg = s.enc.legend;
   const right = s.w - LEGEND_RIGHT;
   if (lg.kind === 'categorical') {

@@ -1,12 +1,14 @@
 <!-- The cell scatter in 3D (WebGL2, see plot/gl3d.ts): the same encoded colors as Scatter, an orbit camera (drag turns,
      shift- or right-drag pans, the wheel or a pinch zooms, double-click frames the data again), the hover tooltip and
-     an axis gizmo in the corner. Without WebGL2 a quiet message instead. Not used by the app yet. -->
+     an axis gizmo in the corner. Without WebGL2 a quiet message instead. `memo` keeps the camera while the tab is
+     hidden (and brings a pinned view's): null while it shows the framing of the data. -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import type { Encoded } from '../../plot/encode';
   import { Scatter3D, styleOf, webgl2Available, type CameraState } from '../../plot/gl3d';
   import { autoMarkerSize } from '../../plot/render';
+  import { ZOOM_PENDING } from '../../state/plotData.svelte';
 
   let {
     x,
@@ -21,6 +23,8 @@
     label,
     valueName = '',
     spin = 0,
+    dim = false,
+    memo,
     onhover,
     oncamera,
     onframe,
@@ -44,6 +48,9 @@
     valueName?: string;
     /** auto-rotation, rad/s */
     spin?: number;
+    dim?: boolean;
+    /** where the camera outlives this component: `camKey` the viewKey it belongs to (ZOOM_PENDING: the next data) */
+    memo?: { camKey: string; cam: unknown };
     /** the cell under the pointer, -1 when none; `at`: its position in CSS px */
     onhover?: (index: number, at: { x: number; y: number } | null) => void;
     /** the camera moved (to save views) */
@@ -123,7 +130,13 @@
           hoverAt = at;
           onhover?.(i, at);
         },
-        oncamera: (c) => oncamera?.(c),
+        oncamera: (c, framed) => {
+          if (memo && memo.camKey !== ZOOM_PENDING) {
+            memo.camKey = untrack(() => viewKey);
+            memo.cam = framed ? null : c;
+          }
+          oncamera?.(c);
+        },
         onframe: (dt) => onframe?.(dt),
       });
     } catch {
@@ -148,6 +161,12 @@
     if (!r) return;
     const key = untrack(() => viewKey);
     r.setPoints(X, Y, Z, { aspect: A, fit: key !== lastKey ? 'ease' : 'keep' });
+    // the camera kept for this data (a hidden tab shown again, a restored view)
+    const m = untrack(() => memo);
+    if (m && key !== lastKey) {
+      if (m.cam && (m.camKey === key || m.camKey === ZOOM_PENDING)) r.setCamera(m.cam as CameraState);
+      m.camKey = key;
+    }
     lastKey = key;
   });
 
@@ -191,6 +210,12 @@
     r?.setCamera(c, animate);
   }
 
+  /** The view at `scale` device px per CSS px (PNG export) and its CSS size. */
+  export function capture(scale: number): { canvas: HTMLCanvasElement; w: number; h: number } | null {
+    const c = r?.capture(scale);
+    return c ? { canvas: c, w, h } : null;
+  }
+
   const tip = $derived.by(() => {
     if (hoverI < 0 || !hoverAt || !valueName || !hoverOn) return null;
     const flip = hoverAt.x > w - 160;
@@ -201,7 +226,7 @@
   });
 </script>
 
-<div class="wrap" bind:this={wrap}>
+<div class="wrap" class:dim bind:this={wrap}>
   {#if supported && !failed}
     <canvas bind:this={cv} aria-label={label} style="width:{w}px;height:{h}px"></canvas>
     <canvas bind:this={ov} class="overlay" aria-hidden="true" style="width:{w}px;height:{h}px"></canvas>
@@ -235,6 +260,9 @@
   }
   .overlay {
     pointer-events: none;
+  }
+  .wrap.dim canvas {
+    opacity: 0.6;
   }
   .none {
     position: absolute;
