@@ -11,6 +11,7 @@ import {
   type ParamsOf,
   type ResultOf,
   type WireFromWorker,
+  type WireToWorker,
 } from '../protocol';
 
 /** Plain copy of request params: UI state may hold Svelte proxies, which postMessage can't
@@ -88,6 +89,10 @@ export class PyodideBackend implements Backend {
   cancel() {
     // SIGINT (2): Pyodide raises KeyboardInterrupt at the next bytecode check
     if (this.interrupt) this.interrupt[0] = 2;
+  }
+
+  cancelInstall() {
+    this.worker?.postMessage({ kind: 'cancel-install' } satisfies WireToWorker);
   }
 
   stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {

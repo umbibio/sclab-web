@@ -1073,6 +1073,12 @@ export class MockBackend implements Backend {
     if (!this.hang) this.cancelled = true;
   }
 
+  private installCancelled = false;
+
+  cancelInstall() {
+    this.installCancelled = true;
+  }
+
   private async work(ms: number, label: string, opts?: CallOptions) {
     this.cancelled = false;
     const steps = 20;
@@ -1274,8 +1280,10 @@ export class MockBackend implements Backend {
         const total = MOCK_FEATURES.find((f) => f.feature === p.feature)?.bytes;
         if (!total) throw new BackendError({ type: 'InstallFailed', message: `${p.feature} is not in this build` });
         if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new BackendError({ type: 'InstallFailed', message: 'offline' });
+        this.installCancelled = false;
         for (let i = 1; i <= 10; i++) {
           await sleep(150);
+          if (this.installCancelled) throw new BackendError({ type: 'Cancelled', message: 'Install cancelled' });
           opts?.onEvent?.({ type: 'progress', label: `Installing ${p.feature}`, done: (total * i) / 10, total });
         }
         this.installed.add(p.feature);

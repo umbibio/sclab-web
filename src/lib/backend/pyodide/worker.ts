@@ -77,7 +77,7 @@ function settleLater() {
 // ---------------------------------------------------------------- download progress
 
 /** Count bytes of every fetch under `base` (boot screen "38 of 54 MB", package installs). */
-function trackFetch(base: string, report: (done: number) => void) {
+function trackFetch(base: string, report: (done: number) => void, signal?: AbortSignal) {
   const orig = self.fetch.bind(self);
   let done = 0;
   let last = 0;
@@ -89,8 +89,8 @@ function trackFetch(base: string, report: (done: number) => void) {
     }
   };
   self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const res = await orig(input, init);
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const res = await orig(input, signal && url.startsWith(base) ? { ...init, signal } : init);
     if (!url.startsWith(base) || !res.body) return res;
     const reader = res.body.getReader();
     const stream = new ReadableStream({
@@ -374,6 +374,9 @@ async function snapshotDelete(id?: string): Promise<{ deleted: number }> {
   return { deleted: n };
 }
 
+/** the running packages.install's downloads, aborted by Cancel */
+let installAbort: AbortController | null = null;
+
 /** packages.install (JS + Python): load a feature's packages from the bundle, then let Python
  *  check the imports and rebuild the session. Progress label "Installing <feature>". */
 async function installFeature(id: number, feature: string): Promise<string> {
@@ -382,15 +385,21 @@ async function installFeature(id: number, feature: string): Promise<string> {
   const label = `Installing ${feature}`;
   emit({ type: 'progress', label, done: 0, total: opt.bytes }, id);
   const errors: string[] = [];
-  const untrack = trackFetch(baseAbs, (done) => emit({ type: 'progress', label, done, total: opt.bytes }, id));
+  // Cancel (`cancel-install`) aborts the package downloads: loadPackage rejects, nothing more is loaded
+  const abort = (installAbort = new AbortController());
+  const untrack = trackFetch(baseAbs, (done) => emit({ type: 'progress', label, done, total: opt.bytes }, id), abort.signal);
   try {
     await py.loadPackage(opt.packages, { messageCallback: () => {}, errorCallback: (m: string) => errors.push(m) });
   } catch (e) {
     errors.push(String(e));
   } finally {
     untrack();
+    installAbort = null;
   }
-  return call('packages.installed', { feature, errors });
+  const out = await call('packages.installed', { feature, errors });
+  // cancelled too late to matter: the feature is installed after all
+  if (abort.signal.aborted && !JSON.parse(out).ok) return JSON.stringify({ ok: false, error: { type: 'Cancelled', message: 'Install cancelled' } });
+  return out;
 }
 
 /** result.xlsx: sclab writes the workbook to MEMFS; the bytes go to the page as a transfer, not JSON. */
@@ -512,6 +521,9 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
         post({ kind: 'boot-failed', error });
       },
     );
+  } else if (m.kind === 'cancel-install') {
+    // not queued: the install holds the queue while it downloads
+    installAbort?.abort();
   } else if (m.kind === 'request') {
     // one request at a time: Python is single-threaded
     pending++;

@@ -52,6 +52,8 @@ class Packages {
   /** features to install at startup (STARTUP_ENABLED only) */
   startup = $state<string[]>(readStartup());
   private running = new Map<string, Promise<void>>();
+  /** features installing, in the order the backend gets them (the first is the one downloading) */
+  private order = $state<string[]>([]);
   private seq = 0;
 
   /** The features with their status; [] until the list is read. */
@@ -86,9 +88,26 @@ class Packages {
   install(feature: string, onProgress?: (p: number) => void): Promise<void> {
     const running = this.running.get(feature);
     if (running) return running;
-    const p = this.run(feature, onProgress).finally(() => this.running.delete(feature));
+    this.order.push(feature);
+    const p = this.run(feature, onProgress).finally(() => {
+      this.running.delete(feature);
+      this.order = this.order.filter((f) => f !== feature);
+    });
     this.running.set(feature, p);
     return p;
+  }
+
+  /**
+   * Cancel the install that is running: its downloads stop, nothing is installed and the status goes back to "not
+   * installed" (the install rejects with type 'Cancelled'). Only the one the backend is on can be cancelled; one waiting
+   * behind it can't (`canCancel`).
+   */
+  cancel(feature: string) {
+    if (this.canCancel(feature)) runtime.backend.cancelInstall();
+  }
+
+  canCancel(feature: string): boolean {
+    return this.attempts[feature]?.state === 'installing' && this.order[0] === feature;
   }
 
   /** Install again after a failure; the status carries the error. */

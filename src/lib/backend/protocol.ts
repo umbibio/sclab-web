@@ -806,7 +806,9 @@ export class BackendError extends Error {
 
 export type WireToWorker =
   | { kind: 'boot'; base: string; interruptBuffer?: SharedArrayBuffer }
-  | { kind: 'request'; id: number; method: Method; params: unknown };
+  | { kind: 'request'; id: number; method: Method; params: unknown }
+  /** abort the running packages.install's downloads (it rejects with type 'Cancelled') */
+  | { kind: 'cancel-install' };
 
 export type WireFromWorker =
   | { kind: 'response'; id: number; ok: true; result: unknown }

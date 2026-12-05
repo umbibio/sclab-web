@@ -24,6 +24,9 @@ export interface Backend {
   /** Ask running Python to stop (KeyboardInterrupt). The call rejects with type 'Cancelled'. No-op if !canInterrupt. */
   cancel(): void;
 
+  /** Abort the running `packages.install` (its downloads): the call rejects with type 'Cancelled', nothing is installed. */
+  cancelInstall(): void;
+
   /**
    * Hard stop: discard the runtime and start a fresh one. Pending calls reject with type
    * 'Stopped'. The caller restores state (e.g. reopens the dataset) after it resolves.
