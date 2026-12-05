@@ -11,6 +11,8 @@
     "build:pyodide": "node scripts/build-pyodide.mjs",
     "smoke": "node scripts/smoke-node.mjs",
     "smoke:zarr": "node scripts/smoke-zarr.mjs",
+    "smoke:mtx": "node scripts/smoke-mtx.mjs",
+    "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "bump": "node scripts/bump.mjs"
   },

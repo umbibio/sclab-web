@@ -59,7 +59,7 @@
   }
   const recentLabel = (r: Recent) => r.bucket + (r.prefix ? `/${r.prefix.replace(/\/+$/, '')}` : '');
 
-  const isCurrent = (r: Recent) => !!loc && loc.bucket === r.bucket && new URL(loc.endpoint).host.endsWith(new URL(r.endpoint).host.replace(/^[^.]+\./, '')) && loc.prefix === r.prefix;
+  const isCurrent = (r: Recent) => !!loc && loc.bucket === r.bucket && s3.status !== 'idle';
 
   function onRow(r: Row) {
     if (r.kind === 'dir' && !r.zarr) s3.go(r.key);
@@ -326,6 +326,7 @@
     color: var(--sc-muted);
   }
   .btn[data-sc~='btn-ghost'] {
+    background: transparent;
     color: var(--sc-faint);
     cursor: not-allowed;
   }
