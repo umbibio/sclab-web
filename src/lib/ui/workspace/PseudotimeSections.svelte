@@ -60,7 +60,8 @@
   const dims = $derived(pseudotime.orderDims(key));
   /** embeddings to order on (2 columns at least), the current one kept when sclab's options lack it */
   const reps = $derived.by(() => {
-    const e = embeddings(dataset.summary);
+    // not Guided Pseudotime's own outputs (<key>_path, <key>_path_derivative): they aren't embeddings to order on
+    const e = embeddings(dataset.summary).filter((o) => !/_path(_derivative)?$/.test(o.key) || o.key === rep);
     return rep && !e.some((o) => o.key === rep) ? [...e, { key: rep, width: 0 }] : e;
   });
   const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);

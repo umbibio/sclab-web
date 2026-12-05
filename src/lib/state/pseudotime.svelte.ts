@@ -19,7 +19,7 @@ import { untrack } from 'svelte';
 import type { PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
-import { axisIndex, axisKey, basisName, componentName, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
+import { axisIndex, axisKey, basisName, componentName, dimsOf, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { isLoadFirst, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -417,6 +417,8 @@ class Pseudotime {
     const rep = this.orderRep(key);
     const [d0, d1] = this.orderDims(key);
     plots.focus(MAIN);
+    // drawing is 2D only: a 1D or 3D main plot goes back to 2D first (its title follows)
+    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
     // a new data key resets the axes: then the components
     if (plots.mainControls.data_key !== rep) plots.update({ data_key: rep });
     const c = plots.mainControls;
