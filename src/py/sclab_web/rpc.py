@@ -366,10 +366,11 @@ def snapshot_write(path: str):
 @method("dataset.export_h5ad")
 def dataset_export_h5ad(path: str):
     """Write the open dataset (every result included) to ``path`` (MEMFS) as .h5ad; the worker reads
-    the bytes and frees the file. Uncompressed, like snapshots: fast to write and to read back."""
+    the bytes and frees the file. gzip-compressed (user decision 2026-12-05): about a third of the
+    size, slower to write than the uncompressed snapshots."""
     _need_loaded()
     t0 = time.perf_counter()
-    S.adata.write_h5ad(path)
+    S.adata.write_h5ad(path, compression="gzip")
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
