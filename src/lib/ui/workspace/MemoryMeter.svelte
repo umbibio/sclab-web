@@ -55,14 +55,14 @@
   .text {
     color: var(--sc-top-ink);
   }
+  /* warn and danger use the bar's own amber and red (light on a dark bar) */
   .warn .bar {
-    background: var(--sc-warn);
+    background: var(--sc-top-warn, var(--sc-warn));
   }
   .warn .text,
   .warn :global(svg) {
-    color: var(--sc-warn-ink);
+    color: var(--sc-top-warn, var(--sc-warn-ink));
   }
-  /* danger uses the bar's own red (light on a dark bar); amber has no bar role yet */
   .danger .bar {
     background: var(--sc-top-danger, var(--sc-danger));
   }

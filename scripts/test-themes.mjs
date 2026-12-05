@@ -147,7 +147,7 @@ const CHECKS = [
   ['Current step line', 'step-current-line', 'step-current', 3], ['Focus ring', 'focus', 'canvas', 3], ['Bar text', 'top-ink', 'top-bg', 4.5],
   ['Bar secondary', 'top-ink-2', 'top-bg', 4.5], ['Bar link', 'top-link', 'top-bg', 4.5], ['Export label', 'top-on-primary', 'top-primary', 4.5],
   ['Export edge', 'top-primary', 'top-bg', 3], ['Job chip', 'top-run-ink', 'top-run-soft', 4.5], ['Running icon', 'top-run', 'top-bg', 3],
-  ['Saved icon', 'top-ok', 'top-bg', 3], ['Logo mark', 'top-mark', 'top-bg', 3],
+  ['Saved icon', 'top-ok', 'top-bg', 3], ['Memory warning', 'top-warn', 'top-bg', 4.5], ['Warning fill', 'top-warn', 'top-track', 3], ['Logo mark', 'top-mark', 'top-bg', 3],
   ['Step row text', 'steprow-ink', 'steprow-bg', 4.5], ['Chip label', 'chip-ink', 'chip-bg', 4.5], ['Chip number', 'chip-num', 'chip-bg', 4.5],
   ['Done chip', 'chip-done-ink', 'chip-done-bg', 4.5], ['Done icon', 'chip-ico-ok', 'chip-done-bg', 3], ['Chip icon', 'chip-ico', 'chip-bg', 3],
   ['Current chip ring', 'chip-current-line', 'chip-current-bg', 3], ['Step row focus', 'steprow-focus', 'steprow-bg', 3], ['All steps', 'steprow-btn-ink', 'steprow-btn-bg', 4.5],
