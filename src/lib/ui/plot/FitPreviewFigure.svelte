@@ -72,7 +72,7 @@
       <span>{fp.summary}</span>
       {#if fp.stale}<span class="tag">Out of date</span>{/if}
     </div>
-    <span class="axis">x: initial order 0–1 · y: component value{wraps ? ' · order wraps' : ''}</span>
+    <span class="axis">x: initial order 0–1 · y: component value{wraps ? ' · order wraps' : ''}{fp.data.columns.length > MAX_PANELS ? ` · first ${MAX_PANELS} shown` : ''}</span>
     <div class="grid">
       {#each panels as p (p.title)}
         <div class="panel" class:off={!p.used}>

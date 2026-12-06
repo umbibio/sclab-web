@@ -1159,7 +1159,8 @@
     width: 6px;
     height: 6px;
     margin: 0 1px;
-    background: var(--sc-plot-na);
+    background: var(--sc-gray-9);
+    opacity: 0.7;
   }
   .note {
     position: absolute;

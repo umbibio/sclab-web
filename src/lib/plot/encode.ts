@@ -43,9 +43,11 @@ export interface Encoded {
 export const FADE_ALPHA = 0.35;
 /** Size of a cell not used (outside Cells, or too far from the curve): 60% of the marker. */
 export const UNUSED_SIZE = 0.6;
+/** Opacity of a cell not used (--sc-gray-9 at 70%, Mockups 2026-12-06). */
+export const UNUSED_ALPHA = 0.7;
 
 /** Guided Pseudotime's cell use over `e`: `unused` cells (1: outside the Cells selection, or with no order) small and
- *  in the NA grey, drawn first (behind); `faded` cells (1: outside the fit subset) in their color at 35%. */
+ *  in --sc-gray-9 at 70%, drawn first (behind); `faded` cells (1: outside the fit subset) in their color at 35%. */
 export function withUse(e: Encoded, unused: Uint8Array | null, faded: Uint8Array | null): Encoded {
   if (!unused && !faded) return e;
   const n = e.n;
@@ -201,7 +203,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
 export function slotColors(e: Encoded, theme: PlotTheme): string[] {
   const base = e.palette.kind === 'point' ? [theme.point] : e.palette.kind === 'cat' ? [...theme.cat, theme.na] : [...lut(e.palette.scale), theme.na];
   if (!e.use) return base;
-  return [...base, ...(e.use.fade ? base.map((c) => withAlpha(c, FADE_ALPHA)) : []), theme.na];
+  return [...base, ...(e.use.fade ? base.map((c) => withAlpha(c, FADE_ALPHA)) : []), withAlpha(theme.unused, UNUSED_ALPHA)];
 }
 
 /** Size factor per bucket of `e.size` ([1] without sizes). */

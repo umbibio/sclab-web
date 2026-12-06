@@ -93,6 +93,8 @@ export interface PlotTheme {
   cat: string[];
   font: string;
   mono: string;
+  /** Guided Pseudotime's "not used" cells (--sc-gray-9, drawn at UNUSED_ALPHA; not the NA grey: Mockups 2026-12-06) */
+  unused: string;
   /** small text size (--sc-fs-sm), px */
   fsSm: number;
 }
@@ -110,6 +112,7 @@ export function readTheme(el: Element): PlotTheme {
     surface: v('--sc-surface', '#FFFFFF'),
     point: v('--sc-plot-point', '#858991'),
     na: v('--sc-plot-na', '#C9CDD3'),
+    unused: v('--sc-gray-9', '#858991'),
     overlay: v('--sc-overlay', '#1B1E23'),
     halo: v('--sc-overlay-halo', '#FFFFFF'),
     cat: CAT_FALLBACK.map((fb, i) => v(`--sc-cat-${i + 1}`, fb)),
