@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = join(root, 'public/pyodide') + '/';
@@ -51,14 +52,7 @@ let onProgress = null;
 
 const call = async (method, params = {}) => {
   interrupt[0] = 0; // as worker.ts call()
-  const dispatch = py.pyimport('sclab_web').dispatch;
-  let out;
-  try {
-    out = await dispatch(method, JSON.stringify(params));
-  } finally {
-    dispatch.destroy?.();
-  }
-  const res = JSON.parse(out);
+  const res = JSON.parse(await rpcReply(py, method, params));
   if (!res.ok) {
     const e = new Error(`${method}: ${res.error.type}: ${res.error.message}`);
     e.type = res.error.type;
@@ -67,28 +61,8 @@ const call = async (method, params = {}) => {
   }
   return res.result;
 };
-// as worker.ts withBuffers: take the arrays through the module proxy, destroy after
-const buffers = () => {
-  const mod = py.pyimport('sclab_web.rpc');
-  let list;
-  try {
-    list = mod.take_buffers();
-  } finally {
-    mod.destroy();
-  }
-  const out = {};
-  for (const pair of list) {
-    const name = pair.get(0);
-    const arr = pair.get(1);
-    const buf = arr.getBuffer();
-    out[name] = buf.data.slice();
-    buf.release();
-    arr.destroy();
-    pair.destroy();
-  }
-  list.destroy();
-  return out;
-};
+// as worker.ts withBuffers: the arrays come as MEMFS files
+const buffers = () => takeBuffers(py);
 
 // ---- synthetic data: 4,000 cells x 600 genes, a counts layer, a lognorm layer with a gene-major copy, UMAP, leiden,
 // grp; DE results in uns (made up: one per cluster, one per cell identity, one pseudobulk); written as a web Zarr

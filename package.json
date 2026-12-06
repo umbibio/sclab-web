@@ -16,7 +16,8 @@
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
-    "bump": "node scripts/bump.mjs"
+    "bump": "node scripts/bump.mjs",
+    "test:heap": "node scripts/test-heap-2gb.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

@@ -7,6 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startFakeS3 } from './fake-s3.mjs';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = join(root, 'public/pyodide') + '/';
@@ -27,14 +28,9 @@ for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.write
 await py.runPythonAsync('import sclab, sclab_web');
 lap('python ready');
 const call = async (method, params = {}) => {
-  const d = py.pyimport('sclab_web').dispatch;
-  try {
-    const res = JSON.parse(await d(method, JSON.stringify(params)));
-    if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
-    return res.result;
-  } finally {
-    d.destroy?.();
-  }
+  const res = JSON.parse(await rpcReply(py, method, params));
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
+  return res.result;
 };
 await call('packages.offer', { optional: manifest.optional ?? {} });
 

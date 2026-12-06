@@ -175,15 +175,42 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
 
 // ---------------------------------------------------------------- requests
 
-async function call(method: string, params: unknown): Promise<string> {
-  if (interrupt) interrupt[0] = 0;
-  const dispatch = py.pyimport('sclab_web').dispatch;
+// Replies and plot buffers come back through MEMFS files, never as Python str/bytes/buffers: Pyodide 314.0.7 copies
+// those from the wrong place once they lie above 2 GB of the wasm heap (the address is taken as a signed int), so a
+// reply turns to garbage after the heap passes 2 GB. Files are copied correctly. JS -> Python strings are fine.
+const utf8 = new TextDecoder();
+let replySeq = 0;
+
+/** A MEMFS file's bytes, then the file is removed. */
+function takeFile(path: string): Uint8Array {
   try {
-    return await dispatch(method, JSON.stringify(params ?? {}));
+    return py.FS.readFile(path) as Uint8Array;
   } finally {
-    dispatch.destroy?.();
+    try {
+      py.FS.unlink(path);
+    } catch {
+      /* not written */
+    }
   }
 }
+
+async function call(method: string, params: unknown): Promise<string> {
+  if (interrupt) interrupt[0] = 0;
+  const path = `/tmp/rpc-reply-${++replySeq}.json`;
+  const dispatchTo = py.pyimport('sclab_web').dispatch_to;
+  try {
+    await dispatchTo(method, JSON.stringify(params ?? {}), path);
+    return utf8.decode(takeFile(path));
+  } finally {
+    dispatchTo.destroy?.();
+  }
+}
+
+/** numpy dtype str -> typed array (the dtypes plot.* and result.dotplot leave: float32, uint8, uint16; the rest for safety). */
+const TYPED: Record<string, new (b: ArrayBuffer, o: number, n: number) => ArrayBufferView> = {
+  '<f4': Float32Array, '<f8': Float64Array, '|u1': Uint8Array, '|b1': Uint8Array, '|i1': Int8Array,
+  '<u2': Uint16Array, '<i2': Int16Array, '<u4': Uint32Array, '<i4': Int32Array,
+};
 
 const isZarr = (path: string) => /\.zarr\/?$/i.test(path.split(/[?#]/)[0]);
 const urlName = (url: string) => decodeURIComponent(new URL(url, self.location.href).pathname.replace(/\/+$/, '').split('/').pop() || 'dataset');
@@ -485,30 +512,25 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
   const res = JSON.parse(out);
   if (!res.ok) return out;
   // call through the module: an attribute proxy is borrowed from it and dies with it (Pyodide destroys borrowed
-  // proxies with their parent), so the module is destroyed only after the call
+  // proxies with their parent), so the module is destroyed only after the call. The arrays come as files (see call).
+  const prefix = `/tmp/rpc-buffers-${++replySeq}`;
   const mod = py.pyimport('sclab_web.rpc');
-  let list;
+  let count: number;
   try {
-    list = mod.take_buffers();
+    count = Number(mod.take_buffers_to(prefix));
   } finally {
     mod.destroy();
   }
+  const meta = JSON.parse(utf8.decode(takeFile(`${prefix}.json`))) as { name: string; dtype: string; n: number }[];
   const arrays: Record<string, ArrayBufferView> = {};
-  try {
-    for (const pair of list) {
-      const name: string = pair.get(0);
-      const arr = pair.get(1);
-      const buf = arr.getBuffer();
-      try {
-        arrays[name] = buf.data.slice();
-      } finally {
-        buf.release();
-        arr.destroy();
-        pair.destroy();
-      }
-    }
-  } finally {
-    list.destroy();
+  for (let i = 0; i < count; i++) {
+    const bytes = takeFile(`${prefix}.${i}`);
+    const { name, dtype, n } = meta[i];
+    const T = TYPED[dtype];
+    if (!T) throw new Error(`Unexpected buffer dtype ${dtype} (${name})`);
+    // its own ArrayBuffer at offset 0 (aligned, transferable)
+    const own = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
+    arrays[name] = new T(own, 0, n);
   }
   return { result: { ...res.result, ...arrays }, transfer: Object.values(arrays).map((a) => a.buffer as ArrayBuffer) };
 }

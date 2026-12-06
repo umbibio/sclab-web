@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = join(root, 'public/pyodide') + '/';
@@ -30,7 +31,7 @@ await py.runPythonAsync('import sclab, sclab_web');
 lap('sclab imported');
 
 const call = async (method, params = {}) => {
-  const res = JSON.parse(await py.pyimport('sclab_web').dispatch(method, JSON.stringify(params)));
+  const res = JSON.parse(await rpcReply(py, method, params));
   if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}\n${res.error.traceback ?? ''}`);
   return res.result;
 };

@@ -73,6 +73,17 @@ def method(name: str):
     return deco
 
 
+async def dispatch_to(name: str, params_json: str, out_path: str) -> int:
+    """dispatch, with the reply written to ``out_path`` (UTF-8) instead of returned; returns its length.
+    The host reads replies this way: Pyodide 314.0.7 copies a str, bytes or buffer that lies above 2 GB of the
+    wasm heap into JS from the wrong place (the address is taken as a signed int), so a plain dispatch reply
+    arrives as garbage once the heap passes 2 GB; files are copied correctly."""
+    out = await dispatch(name, params_json)
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(out)
+    return len(out)
+
+
 async def dispatch(name: str, params_json: str) -> str:
     """Run one method. Returns ``{"ok": true, "result": ...}`` or ``{"ok": false, "error": ...}``."""
     try:
@@ -2054,6 +2065,20 @@ def take_buffers() -> list:
     out = list(_BUFFERS.items())
     _BUFFERS.clear()
     return out
+
+
+def take_buffers_to(prefix: str) -> int:
+    """take_buffers, written to files for the host (see dispatch_to): ``<prefix>.<i>`` holds array i's bytes,
+    ``<prefix>.json`` lists [{name, dtype (numpy's str, e.g. "<f4"), n}] in that order. Returns how many arrays."""
+    items = take_buffers()
+    meta = []
+    for i, (name, arr) in enumerate(items):
+        with open(f"{prefix}.{i}", "wb") as f:
+            f.write(arr.data if arr.flags.c_contiguous else arr.tobytes())
+        meta.append({"name": name, "dtype": arr.dtype.str, "n": int(arr.size)})
+    with open(f"{prefix}.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+    return len(items)
 
 
 def _finite_range(v) -> list | None:

@@ -5,9 +5,10 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const base = join(root, 'public/pyodide') + '/';
+const base = (process.env.SMOKE_BUNDLE ? resolve(process.env.SMOKE_BUNDLE) : join(root, 'public/pyodide')) + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
 const t0 = performance.now();
 const lap = (what) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${what}`);
@@ -24,7 +25,7 @@ await py.runPythonAsync('import sclab, sclab_web');
 lap('import sclab');
 
 const call = async (method, params = {}) => {
-  const res = JSON.parse(await py.pyimport('sclab_web').dispatch(method, JSON.stringify(params)));
+  const res = JSON.parse(await rpcReply(py, method, params));
   if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}\n${res.error.traceback ?? ''}`);
   return res.result;
 };
@@ -80,38 +81,16 @@ if (data) {
     }
     const nb = await call('step.panel_state', { step: 'neighbors' });
     console.log('panel neighbors: unavailable', nb.unavailable, '| reason', nb.reason, '| estimate', JSON.stringify(nb.estimate));
-    // the worker's buffer path (worker.ts withBuffers): call take_buffers through the module, destroy after
-    const takeBuffers = () => {
-      const mod = py.pyimport('sclab_web.rpc');
-      let list;
-      try {
-        list = mod.take_buffers();
-      } finally {
-        mod.destroy();
-      }
-      const got = {};
-      for (const pair of list) {
-        const name = pair.get(0);
-        const arr = pair.get(1);
-        const buf = arr.getBuffer();
-        got[name] = buf.data.slice();
-        buf.release();
-        arr.destroy();
-        pair.destroy();
-      }
-      list.destroy();
-      return got;
-    };
     const sizes = (b) => Object.entries(b).map(([k, v]) => `${k}:${v.length}`).join(' ');
     await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1 });
-    console.log('plot.coords buffers', sizes(takeBuffers()));
+    console.log('plot.coords buffers', sizes(takeBuffers(py)));
     // 3D: a third component (the 3D plot); 1D: one component on both axes (the 1D plot's variable)
     const c3 = await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1, z: 2 });
-    const b3 = takeBuffers();
+    const b3 = takeBuffers(py);
     if (!b3.z || b3.z.length !== c3.n || !c3.z_range) throw new Error(`plot.coords z: ${sizes(b3)} ${JSON.stringify(c3)}`);
     console.log('plot.coords 3D buffers', sizes(b3), 'z_range', JSON.stringify(c3.z_range));
     await call('plot.coords', { data_key: 'X_pca', x: 3, y: 3 });
-    const b1 = takeBuffers();
+    const b1 = takeBuffers(py);
     if (b1.x.length !== c3.n || b1.x.some((v, i) => v !== b1.y[i])) throw new Error('plot.coords 1D: x and y differ');
     console.log('plot.coords 1D buffers', sizes(b1));
     try {
@@ -120,7 +99,7 @@ if (data) {
     } catch (e) {
       if (!/A third axis needs an embedding/.test(String(e))) throw e;
     }
-    takeBuffers();
+    takeBuffers(py);
     const pe = await call('estimate.pipeline', { after: 'qc' });
     console.log('pipeline after qc: peak', pe.peak_bytes, 'at', pe.peak_step, '| heap', pe.heap_bytes, '|', pe.steps.map((x) => `${x.step}:${x.memory_bytes}`).join(' '));
     py.FS.mkdirTree('/snap');

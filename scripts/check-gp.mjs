@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 const [root, data] = process.argv.slice(2);
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
@@ -22,10 +23,7 @@ for (const f of readdirSync(join(root, 'src/py/sclab_web')).filter((f) => f.ends
 await py.runPythonAsync('import sclab, sclab_web');
 lap('sclab ' + py.runPython('sclab.__version__'));
 const call = async (method, params = {}) => {
-  const dispatch = py.pyimport('sclab_web').dispatch;
-  let out;
-  try { out = await dispatch(method, JSON.stringify(params)); } finally { dispatch.destroy?.(); }
-  const res = JSON.parse(out);
+  const res = JSON.parse(await rpcReply(py, method, params));
   if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
   return res.result;
 };
@@ -173,6 +171,22 @@ res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_
 n = await nan('pt_pc_fit');
 lap(`Principal curve fit on ${one}: ${res.entry.status}, ${n.finite} cells ordered`);
 assert(res.entry.status === 'success' && n.finite > nOne, 'fit subset: every selected cell still gets an order');
+// sclab dev45: order_dims = the columns to search; unset = the first min(10, n), recorded explicitly; panel_state loop_fit
+const tLf = Date.now();
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: null, order_fit_key: null, key_added: 'pt_pc_k' } });
+n = await nan('pt_pc_k');
+const kRec = res.entry.params.order_dims;
+lap(`Principal curve, dims unset: ${res.entry.status} in ${((Date.now() - tLf) / 1000).toFixed(1)} s, ${n.finite} cells, recorded ${JSON.stringify(kRec)}`);
+assert(res.entry.status === 'success' && Array.isArray(kRec) && kRec.length >= 2 && kRec.length <= 10, 'history records the searched components');
+st = await panel({ order_method: 'Auto', order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: null, order_fit_key: null, key_added: 'pt_pc_k' });
+const lf = st.loop_fit;
+assert(lf && lf.rep === 'X_pca' && JSON.stringify(lf.columns) === JSON.stringify(kRec), `loop_fit on ${lf?.rep}, columns ${JSON.stringify(lf?.columns)}`);
+assert(Array.isArray(lf.curve) && lf.curve.length === 256 && lf.curve[0].length === kRec.length, `loop_fit curve ${lf.curve?.length} × ${lf.curve?.[0]?.length}`);
+assert(Array.isArray(lf.plane) && lf.plane.length === 2 && lf.centre.length === kRec.length && lf.axes.length === 2, `loop_fit plane ${JSON.stringify(lf.plane)}, hole ${lf.hole?.toFixed?.(3)}, n_holes ${lf.n_holes}`);
+lap(`loop_fit JSON ${JSON.stringify(lf).length} chars`);
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_polar' } });
+st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], key_added: 'pt_polar' });
+assert(res.entry.status === 'success' && st.loop_fit == null, 'loop_fit back to none after Polar');
 // Plot signal: Auto's path, and the subset
 const sigAuto = await call('pseudotime.signal', { use_rep: 'X_pca', guide: { path: 'auto', basis: 'X_ring', dims: [0, 1] }, cells_key: 'batch', cells_values: [one] });
 assert(sigAuto.periodic && sigAuto.n_cells <= nOne && sigAuto.n_cells > nOne / 2, `signal on Auto's path, one batch: ${sigAuto.n_cells} cells`);
