@@ -902,6 +902,8 @@ class Pseudotime {
       this.pending = '';
     }
     if (!ok) return;
+    // the preview's curve replaces a run's fitted-curve overlay (two loops on one plot are confusing)
+    this.curveOn = false;
     const kind = this.mode(key) === 'draw' ? 'draw' : this.isPrincipal(key) ? 'principal' : 'polar';
     const counts = steps.panels[key]?.order_counts;
     const r = kind === 'principal' ? this.result(key) : null;
