@@ -53,7 +53,7 @@ function liveBytes(): number | null {
 }
 /** Calls after which the allocated bytes are measured again: mallinfo walks the heap (about 20 ms with 0.5 GB in
  *  use), too slow for every call; the others keep the last measure. */
-const MEASURE = new Set(['dataset.open', 'dataset.view', 'dataset.load', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete']);
+const MEASURE = new Set(['dataset.open', 'dataset.view', 'dataset.load', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete', 'merge.stage', 'merge.create', 'merge.release']);
 let lastLive: number | null = null;
 const memory = (measure = true) => {
   if (!py) return;
@@ -347,10 +347,14 @@ const ok =(result: unknown) => JSON.stringify({ ok: true, result });
 // Chrome: ~200-260 MB/s write, ~850 MB/s read (bench/opfs.html). WebKit: OPFS unusable here.
 
 const SNAP_DIR = 'sclab-restore-points';
+/** Copies of the datasets left by a switch (requirements 4.13): kept until unloaded or removed, never cleaned up by a
+ *  restore point. */
+const DATASET_DIR = 'sclab-datasets';
+type SnapDir = 'restore' | 'datasets';
 
-async function snapDir(): Promise<FileSystemDirectoryHandle> {
+async function snapDir(which: SnapDir = 'restore'): Promise<FileSystemDirectoryHandle> {
   const root = await navigator.storage.getDirectory();
-  return root.getDirectoryHandle(SNAP_DIR, { create: true });
+  return root.getDirectoryHandle(which === 'datasets' ? DATASET_DIR : SNAP_DIR, { create: true });
 }
 
 async function snapshotStatus(): Promise<SnapshotStatus> {
@@ -372,7 +376,7 @@ async function snapshotStatus(): Promise<SnapshotStatus> {
 
 const snapName = (id: string) => `${id.replace(/[^\w.-]/g, '_')}.h5ad`;
 
-async function snapshotSave(id: string): Promise<SnapshotInfo> {
+async function snapshotSave(id: string, which: SnapDir = 'restore'): Promise<SnapshotInfo> {
   const t0 = performance.now();
   const tmp = `/snap/${snapName(id)}`;
   py.FS.mkdirTree('/snap');
@@ -382,8 +386,8 @@ async function snapshotSave(id: string): Promise<SnapshotInfo> {
     const data: Uint8Array = py.FS.readFile(tmp);
     const est = await navigator.storage.estimate();
     if (est.quota != null && est.usage != null && est.quota - est.usage < data.byteLength * 1.1)
-      throw { type: 'QuotaExceeded', message: `Restore point needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
-    const fh = await (await snapDir()).getFileHandle(snapName(id), { create: true });
+      throw { type: 'QuotaExceeded', message: `${which === 'datasets' ? 'Browser copy' : 'Restore point'} needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
+    const fh = await (await snapDir(which)).getFileHandle(snapName(id), { create: true });
     const h = await (fh as any).createSyncAccessHandle();
     try {
       h.truncate(0);
@@ -393,56 +397,84 @@ async function snapshotSave(id: string): Promise<SnapshotInfo> {
     } finally {
       h.close();
     }
-    // Stop only ever restores the latest restore point: drop the older ones once this one is safe
-    const dir = await snapDir();
-    for (const s of await snapshotList()) if (s.id !== id) await dir.removeEntry(snapName(s.id)).catch(() => {});
+    // Stop only ever restores the latest restore point: drop the older ones once this one is safe (dataset copies stay)
+    if (which === 'restore') {
+      const dir = await snapDir();
+      for (const s of await snapshotList()) if (s.id !== id) await dir.removeEntry(snapName(s.id)).catch(() => {});
+    }
     return { id, bytes: data.byteLength, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
   } finally {
     py.FS.unlink(tmp);
   }
 }
 
-async function snapshotRestore(id: string, workflow: string | null): Promise<string> {
-  const fh = await (await snapDir()).getFileHandle(snapName(id));
+/** A snapshot's bytes, read from OPFS. */
+async function snapshotBytes(id: string, which: SnapDir = 'restore'): Promise<Uint8Array> {
+  const fh = await (await snapDir(which)).getFileHandle(snapName(id));
   const h = await (fh as any).createSyncAccessHandle();
-  let buf: Uint8Array;
   try {
-    buf = new Uint8Array(h.getSize());
+    const buf = new Uint8Array(h.getSize());
     h.read(buf, { at: 0 });
+    return buf;
   } finally {
     h.close();
   }
+}
+
+/** A snapshot copied to MEMFS (`/snap/<id>.h5ad`) for `use`, then the file is freed. */
+async function withSnapshotFile<T>(id: string, which: SnapDir, use: (path: string) => Promise<T>): Promise<T> {
+  const buf = await snapshotBytes(id, which);
   py.FS.mkdirTree('/snap');
   const tmp = `/snap/${snapName(id)}`;
   py.FS.writeFile(tmp, buf);
   try {
-    return await call('snapshot.read', { path: tmp, workflow });
+    return await use(tmp);
   } finally {
     py.FS.unlink(tmp);
   }
 }
 
-async function snapshotList(): Promise<SnapshotInfo[]> {
+/** `own`: a dataset copy's name, source and barcode cap (a restore point keeps the open dataset's). */
+async function snapshotRestore(id: string, workflow: string | null, which: SnapDir = 'restore', own: Record<string, unknown> = {}): Promise<string> {
+  return withSnapshotFile(id, which, (path) => call('snapshot.read', { path, workflow, ...own }));
+}
+
+async function snapshotList(which: SnapDir = 'restore'): Promise<SnapshotInfo[]> {
   const out: SnapshotInfo[] = [];
-  for await (const [name, handle] of (await snapDir() as any).entries()) {
+  for await (const [name, handle] of (await snapDir(which) as any).entries()) {
     if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
     out.push({ id: name.slice(0, -5), bytes: (await handle.getFile()).size });
   }
   return out;
 }
 
-async function snapshotDelete(id?: string): Promise<{ deleted: number }> {
-  const dir = await snapDir();
+async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<{ deleted: number }> {
+  const dir = await snapDir(which);
   if (id) {
     await dir.removeEntry(snapName(id)).catch(() => {});
     return { deleted: 1 };
   }
   let n = 0;
-  for (const s of await snapshotList()) {
+  for (const s of await snapshotList(which)) {
     await dir.removeEntry(snapName(s.id));
     n++;
   }
   return { deleted: n };
+}
+
+/** merge.stage (JS + Python): a merge input that is not the open dataset, from its browser copy or its source, staged
+ *  to MEMFS and read by Python (merge.add_input), then the staged file is freed (one at a time in the JS heap). */
+async function mergeStage(id: number, p: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null }): Promise<string> {
+  emit({ type: 'progress', label: `Reading ${p.name}` }, id);
+  if (p.snapshot) return withSnapshotFile(p.snapshot, 'datasets', (path) => call('merge.add_input', { key: p.key, path }));
+  if (!p.source) throw { type: 'ValueError', message: `No source for ${p.name}` } satisfies BackendErrorInfo;
+  const staged = await stageDataset(id, p.source);
+  try {
+    return await call('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null });
+  } finally {
+    // a staged copy in /data (a folder mounted or a URL read in place is not a copy)
+    if (staged.path.startsWith('/data/')) clearDir('/data');
+  }
 }
 
 /** the running packages.install's downloads, aborted by Cancel */
@@ -541,10 +573,15 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'plot.coords' || method === 'plot.color' || method === 'result.dotplot') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
-  if (method === 'snapshot.save') return ok(await snapshotSave(params.id));
-  if (method === 'snapshot.restore') return snapshotRestore(params.id, params.workflow ?? null);
-  if (method === 'snapshot.list') return ok(await snapshotList());
-  if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id));
+  if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir));
+  if (method === 'snapshot.restore') {
+    const { id: snap, workflow, dir, ...own } = params;
+    return snapshotRestore(snap, workflow ?? null, dir, own);
+  }
+  if (method === 'snapshot.list') return ok(await snapshotList(params.dir));
+  if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
+  if (method === 'snapshot.bytes') return { result: { bytes: await snapshotBytes(params.id, params.dir) } };
+  if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
   if (method === 'table.upload') return ok(await uploadTable(params));
   // the size check's heap: what is allocated now, not the wasm size (see liveBytes)

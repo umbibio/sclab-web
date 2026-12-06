@@ -4,7 +4,9 @@
      isolation there is no Cancel: the running card shows only Stop, in the warning style. An Excel export of a result
      is a job too: "Exporting Excel · 27 contrasts", elapsed time only (no per-sheet progress), Cancel; nothing saved
      when cancelled or stopped. Loading a Zarr opened in view only is a job too: "Loading dataset", a determinate bar with
-     "0.9 / 1.8 GB", Cancel (stays view only); Stop restarts Python and reopens it in view only ("Restoring session"). -->
+     "0.9 / 1.8 GB", Cancel (stays view only); Stop restarts Python and reopens it in view only ("Restoring session").
+     Switching and merging datasets are jobs too: "Switching dataset" (no Cancel: the data changes hands) and "Merging
+     datasets" (Cancel; Stop restores the open dataset, nothing written), with their line. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
@@ -16,10 +18,15 @@
   const job = $derived(steps.job);
   const exp = $derived(job.export);
   const load = $derived(job.load);
+  const dsJob = $derived(job.dataset);
   const label = $derived(
     exp
       ? exportLabel(exp)
-      : load
+      : dsJob
+        ? dsJob.kind === 'merge'
+          ? 'Merge'
+          : 'Switch'
+        : load
         ? LOAD_LABEL
         : job.action
           ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action)
@@ -36,6 +43,7 @@
       case 'saving':
         return label;
       case 'running':
+        if (dsJob) return dsJob.title;
         if (load) return LOAD_TITLE;
         if (!exp) return `${label} running`;
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
@@ -51,7 +59,7 @@
   });
   const canCancel = runtime.backend.canInterrupt;
   const stopLine = $derived(
-    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${load ? 'back to view only' : exp ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
+    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${load ? 'back to view only' : exp || dsJob ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
   );
   const dsName = $derived(dataset.source ? sourceName(dataset.source) : 'dataset');
   const STAGES: Record<string, RestoreStage[]> = {
@@ -103,16 +111,22 @@
       {@render bar()}
       {#if job.phase === 'saving'}
         <span class="line">Saving restore point</span>
+      {:else if dsJob}
+        <span class="line" title={job.lastLine}>{job.lastLine}</span>
       {:else if exp && !job.lastLine}
         <span class="line" title={exp.name}>{exp.name}</span>
       {:else}
         <code>{job.lastLine || ' '}</code>
       {/if}
-      {#if canCancel}
+      {#if dsJob && !dsJob.cancel}
+        <!-- switching: nothing to cancel -->
+      {:else if canCancel}
         <div class="act">
           <button type="button" class="btn" data-sc="btn-secondary" title={load ? 'Stays view only' : undefined} onclick={() => steps.cancel()}>Cancel</button>
           {#if !load}<span class="hint"
-            >{exp
+            >{dsJob
+                ? 'Next Python instruction · nothing written'
+                : exp
                 ? 'Next Python instruction · nothing saved'
                 : restores
                   ? `Next Python instruction · restores to before ${label}`

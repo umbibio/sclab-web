@@ -1,13 +1,14 @@
-// Moves between picker and workspace: open after the size check, cancel a read, leave a dataset.
+// Moves between picker and workspace: open after the size check, cancel a read. A dataset opened while another is
+// current (the switcher's "Add dataset…") leaves that one first: written to browser storage if it changed.
 import { code } from './code.svelte';
 import { dataset } from './dataset.svelte';
+import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
 import { plots } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { tables } from './tables.svelte';
-import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { views } from './views.svelte';
 import { workflows } from './workflows.svelte';
@@ -16,6 +17,7 @@ import { workflows } from './workflows.svelte';
  *  check's "Keep only HVGs" was checked: Preprocess starts with it on (a value the user set). */
 export async function openPending(maxBarcodes: number | null, keepHvg = false) {
   try {
+    await leaveCurrent();
     // the workflow chosen in the app (Standard by default), never one stored in the file
     await dataset.openPending(maxBarcodes, workflows.ref);
     if (dataset.pending) dataset.pending.phase = 'preparing';
@@ -25,6 +27,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
     tables.reset();
     plots.reset();
     plotData.reset();
+    await datasets.opened();
     await steps.load();
     if (keepHvg) await steps.keepOnlyHvgs();
     await views.load();
@@ -41,6 +44,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
  *  loaded later, a too large one stays view only). Errors show in the dialog. */
 export async function openView() {
   try {
+    await leaveCurrent();
     await dataset.openView(workflows.ref);
     if (dataset.pending) dataset.pending.phase = 'preparing';
     steps.reset();
@@ -49,6 +53,7 @@ export async function openView() {
     tables.reset();
     plots.reset();
     plotData.reset();
+    await datasets.opened();
     await steps.load();
     await views.load();
     dataset.pending = null;
@@ -60,24 +65,17 @@ export async function openView() {
   }
 }
 
+/** The current dataset (if any) leaves memory before the new one is read: "Saving <name> to browser storage" in the
+ *  dialog while it is written. A failure leaves it current and shows in the dialog. */
+async function leaveCurrent() {
+  const p = dataset.pending;
+  await datasets.beforeOpen((line) => {
+    if (p) Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: line });
+  });
+}
+
 /** Cancel while reading: Python cannot stop mid-read, so restart it. Back to the picker. */
 export function cancelReading() {
   dataset.pending = null;
   runtime.retry();
-}
-
-/** Top bar dataset name: back to the picker. The caller confirms first if steps ran. */
-export function leaveDataset() {
-  steps.reset();
-  code.reset();
-  results.reset();
-  tables.reset();
-  plots.reset();
-  plotData.reset();
-  views.reset();
-  toasts.clearShown();
-  dataset.close();
-  ui.closeCatalog();
-  ui.closePeek();
-  ui.screen = 'picker';
 }

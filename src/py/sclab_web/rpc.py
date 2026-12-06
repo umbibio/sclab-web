@@ -385,14 +385,35 @@ def dataset_export_h5ad(path: str):
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
+_KEEP = object()
+
+
 @method("snapshot.read")
-def snapshot_read(path: str, workflow: str | None = None):
-    """Replace the open dataset with the snapshot at ``path`` (the name stays). ``workflow``: the
-    one chosen in the app (see dataset.open), not the one the snapshot stored."""
+def snapshot_read(path: str, workflow: str | None = None, name: str | None = None, source=_KEEP, max_barcodes=_KEEP):
+    """Replace the open dataset with the snapshot at ``path``. ``workflow``: the one chosen in the app
+    (see dataset.open), not the one the snapshot stored. A restore point keeps the name, source and
+    barcode cap; a dataset's browser copy (the switcher) gives its own ``name``, ``source`` (what the
+    generated code reads; None for a merge) and ``max_barcodes``."""
     from anndata import read_h5ad
 
     S.session = S.store = None
+    if name:
+        S.name = name
+    if source is not _KEEP:
+        S.source = source
+    if max_barcodes is not _KEEP:
+        S.max_barcodes = max_barcodes
     _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
+    return summary()
+
+
+@method("dataset.rename")
+def dataset_rename(name: str):
+    """The open dataset's name (summaries, the export file name); the source the code reads stays."""
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Name required")
+    S.name = name
     return summary()
 
 
@@ -2649,6 +2670,282 @@ def pseudotime_estimate_start(key: str, smoothing: float = 1e-4):
         "position": float(found.position), "offset": float(found.offset), "flip": bool(found.flip),
         "confidence": float(found.confidence), "low_confidence": bool(found.low_confidence),
     }
+
+
+# ---------------------------------------------------------------- datasets: size and merge (requirements 4.13)
+# One dataset is in memory at a time; a merge loads its inputs together, temporarily. The host reads each input that
+# is not the open dataset (its browser copy or its source, staged to the file system) with merge.add_input, previews
+# the merge (merge.preview: sclab.preprocess.merge_preview), then creates it (merge.create: sclab's merge_datasets,
+# whose history starts with one "merge" entry naming the parents). The merged dataset becomes the open one and the
+# inputs are freed; merge.release frees them without merging. An input's label column, if it has one, is replaced.
+
+_MERGE: dict = {}  # input key -> AnnData read for a merge (never the open dataset)
+_CURRENT = "current"  # the input key of the open dataset
+_MERGE_COUNTS = "counts"  # the counts layer of the merge's parts and of the result
+
+
+def _matrix_bytes(m) -> int:
+    import scipy.sparse as sp
+
+    if m is None:
+        return 0
+    if sp.issparse(m):
+        return int(sum(getattr(m, k).nbytes for k in ("data", "indices", "indptr") if hasattr(m, k)))
+    return int(getattr(m, "nbytes", 0) or 0)
+
+
+def _adata_bytes(adata) -> int:
+    """Memory the dataset's arrays and tables take (X, layers, obsm, obsp, varm, obs, var)."""
+    from sclab.utils import layer_keys
+
+    n = _matrix_bytes(adata.X) + sum(_matrix_bytes(adata.layers[k]) for k in layer_keys(adata))
+    for m in (adata.obsm, adata.obsp, adata.varm):
+        n += sum(_matrix_bytes(v) for v in m.values())
+    for df in (adata.obs, adata.var):
+        n += int(df.memory_usage(deep=True).sum())
+    return n
+
+
+@method("dataset.bytes")
+def dataset_bytes():
+    """The open dataset's size in memory (a Zarr in view only: what loading reads)."""
+    if S.adata is None:
+        raise RuntimeError("No dataset is open")
+    if _lazy_store() is not None:
+        return {"bytes": _load_bytes()}
+    return {"bytes": _adata_bytes(S.adata)}
+
+
+def _counts_matrix(adata, layer: str | None = None):
+    """The raw counts of ``adata``: ``layer``, else the counts layer sclab stored, else "counts", else X."""
+    from sclab.utils import layer_keys
+
+    keys = layer_keys(adata)
+    uns = adata.uns.get("sclab", {}) if hasattr(adata.uns, "get") else {}
+    stored = uns.get("settings", {}).get("counts_layer") if isinstance(uns, dict) else None
+    for k in (layer, stored, "counts"):
+        if k and k in keys:
+            return adata.layers[k]
+    return adata.X
+
+
+def _merge_part(adata, label: str, layer: str | None = None):
+    """What a merge reads of ``adata``, without copying its data: obs (the label column dropped: replaced), var, the
+    counts, and the history (sclab records each parent's history hash and source)."""
+    from anndata import AnnData
+
+    obs = adata.obs.drop(columns=[label]) if label in adata.obs.columns else adata.obs
+    uns = adata.uns.get("sclab", {}) if hasattr(adata.uns, "get") else {}
+    hist = uns.get("history") if isinstance(uns, dict) else None
+    return AnnData(obs=obs, var=adata.var, layers={_MERGE_COUNTS: _counts_matrix(adata, layer)}, uns={"sclab": {"history": hist}} if hist else {})
+
+
+def _merge_inputs(inputs: list, label: str) -> list[tuple[dict, Any, Any]]:
+    """(input, part, original) per input, in order. ``inputs``: ``{key, value, name}``; key "current" is the open
+    dataset, the others were read by merge.add_input."""
+    out = []
+    for i in inputs:
+        key = i.get("key")
+        if key == _CURRENT:
+            _need_loaded()
+            orig, layer = S.adata, getattr(S.session.dataset, "counts_layer", None)
+        else:
+            orig, layer = _MERGE.get(key), None
+            if orig is None:
+                raise LookupError(f"{i.get('name') or key} not read")
+        out.append((i, _merge_part(orig, label, layer), orig))
+    return out
+
+
+def _merge_values(inputs: list) -> list[str]:
+    values = [str(i.get("value", "")).strip() for i in inputs]
+    if any(not v for v in values):
+        raise ValueError("Values required")
+    if len(set(values)) < len(values):
+        raise ValueError("Values must differ")
+    return values
+
+
+@method("merge.add_input")
+def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
+    """Read a merge input staged at ``path`` (a browser copy, or the dataset's source) and keep it under ``key``
+    until merge.create or merge.release. Replaces an input of the same key."""
+    from sclab.io import read_adata
+
+    if key == _CURRENT:
+        raise ValueError("The open dataset is already in memory")
+    _MERGE.pop(key, None)
+    t0 = time.perf_counter()
+    cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
+    adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    _MERGE[key] = adata
+    print(f"Read merge input {key}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
+    return {"key": key, "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "bytes": _adata_bytes(adata)}
+
+
+@method("merge.release")
+def merge_release(keep: list | None = None):
+    """Free the merge inputs read so far, except those in ``keep``."""
+    keep = set(keep or [])
+    gone = [k for k in _MERGE if k not in keep]
+    for k in gone:
+        del _MERGE[k]
+    return {"released": len(gone), "kept": sorted(_MERGE)}
+
+
+def _expected_genes(X, p: float):
+    """Median detected genes per cell after binomial thinning with keep probability ``p``: a gene with ``c`` counts
+    stays detected with probability 1 - (1 - p)^c (its expected value per cell)."""
+    import numpy as np
+    import scipy.sparse as sp
+
+    if X.shape[0] == 0:
+        return 0.0
+    if sp.issparse(X):
+        X = X.tocsr()
+        Y = X.copy()
+        Y.data = 1.0 - np.power(1.0 - p, Y.data.astype(np.float64))
+        per_cell = np.asarray(Y.sum(axis=1)).ravel()
+    else:
+        A = np.asarray(X, dtype=np.float64)
+        per_cell = (1.0 - np.power(1.0 - p, A)).sum(axis=1)
+    return float(np.median(per_cell))
+
+
+_ID_KIND = {"ensembl": "Ensembl", "symbol": "Symbols"}
+_COUNTS_CHECK = {"ok": "Integer", "not integer": "Not integer", "missing": "Missing"}
+
+
+@method("merge.preview")
+def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equalize_depth: bool = False):
+    """What merge.create would make of ``inputs`` (``{key, value, name}``: ``value`` is the cells' value in the
+    label column; key "current" is the open dataset, the others come from merge.add_input): sclab's
+    merge_preview, per input (cells, genes, ID kind, genes dropped and filled, counts check, median counts and
+    genes per cell over the genes kept, depth ratio to the shallowest; with equalize_depth, the medians expected
+    after thinning), the result's shape, and the blocking errors and warnings."""
+    import numpy as np
+    import pandas as pd
+    from sclab.preprocess import merge_preview as sclab_preview
+
+    label = str(label or "").strip()
+    if not label:
+        raise ValueError("Label column required")
+    if join not in ("inner", "outer"):
+        raise ValueError(f"Unknown join {join!r}")
+    values = _merge_values(inputs)
+    parts = _merge_inputs(inputs, label)
+    adatas = {v: p for v, (_, p, _) in zip(values, parts)}
+    pv = sclab_preview(adatas, join=join, label=label, counts_layer=_MERGE_COUNTS, equalize_depth=bool(equalize_depth))
+
+    union = shared_ix = None
+    for p in adatas.values():
+        names = pd.Index(p.var_names)
+        union = names if union is None else union.union(names, sort=False)
+        shared_ix = names if shared_ix is None else shared_ix.intersection(names, sort=False)
+    union = pd.Index([]) if union is None else union
+    shared = int(pv["shared_genes"])
+    medians = [pv["datasets"][v].get("median_counts") for v in values]
+    known = [m for m in medians if m is not None]
+    low = min(known) if known else 0.0
+    errors: list[str] = []
+    warnings: list[str] = []
+    if len(inputs) < 2:
+        errors.append("Choose at least 2 datasets")
+    if join == "inner" and shared == 0:
+        errors.append("No shared genes")
+    rows = []
+    for (i, part, orig), v in zip(parts, values):
+        info = pv["datasets"][v]
+        name = str(i.get("name") or v)
+        row = {
+            "key": i.get("key"),
+            "name": name,
+            "value": v,
+            "n_obs": int(info["n_obs"]),
+            "n_vars": int(info["n_vars"]),
+            "id_kind": _ID_KIND.get(info["id_kind"], str(info["id_kind"])),
+            "genes_dropped": int(info["genes_dropped"]),
+            "genes_filled": int(info["genes_filled"]),
+            "counts": _COUNTS_CHECK.get(info["counts"], str(info["counts"])),
+            "median_counts": info.get("median_counts"),
+            "median_genes": info.get("median_genes"),
+            "depth_ratio": info.get("depth_ratio"),
+            "label_replaced": bool(label in orig.obs.columns),
+        }
+        if not part.var_names.is_unique:
+            errors.append(f"{name} · gene names not unique")
+        if info["counts"] != "ok":
+            (errors if equalize_depth else warnings).append(f"{name} · counts not integer" + (" · can't equalize depth" if equalize_depth else ""))
+        elif equalize_depth and low > 0 and row["median_counts"]:
+            # expected after thinning to the shallowest: median counts scale by p (the order of the cells holds)
+            p = low / row["median_counts"]
+            X = part.layers[_MERGE_COUNTS]
+            if join == "inner" and part.var_names.is_unique:  # outer: every gene of its own is kept
+                X = X[:, np.sort(part.var_names.get_indexer(pd.Index(part.var_names).intersection(shared_ix)))]
+            row["median_counts"] = low
+            row["median_genes"] = _expected_genes(X, p) if p < 1 else row["median_genes"]
+            row["depth_ratio"] = 1.0
+        if join == "inner" and row["n_vars"] and row["genes_dropped"] > row["n_vars"] / 2:
+            warnings.append(f"{name} · inner join drops {row['genes_dropped']:,} of {row['n_vars']:,} genes")
+        rows.append(row)
+    if equalize_depth and known and low == 0:
+        errors.append("Median counts 0 · can't equalize depth")
+    if len({r["id_kind"] for r in rows}) > 1:
+        errors.append("Ensembl IDs and symbols mixed · genes won't match")
+    ratios = [m / low for m in known] if low > 0 else []
+    max_ratio = max(ratios) if ratios else 1.0
+    if not equalize_depth and max_ratio >= 2:
+        warnings.append(f"Depth differs {max_ratio:.1f}× · Equalize depth thins to {low:,.0f} median counts")
+    for r in rows:
+        if r["label_replaced"]:
+            warnings.append(f"{r['name']} already has '{label}' · values replaced")
+    for col in pv.get("obs_conflicts", {}):
+        warnings.append(f"Column '{col}' differs between datasets")
+    return {
+        "n_obs": int(pv["n_obs"]),
+        "n_vars": int(pv["n_vars"]),
+        "shared_genes": shared,
+        "union_genes": int(len(union)),
+        "join": join,
+        "label": label,
+        "equalize_depth": bool(equalize_depth),
+        "min_median_counts": float(low),
+        "max_depth_ratio": float(max_ratio),
+        "datasets": rows,
+        "errors": errors,
+        "warnings": warnings,
+    }
+
+
+@method("merge.create")
+def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sample", equalize_depth: bool = False,
+                 workflow: str | None = None, random_state: int = 0):
+    """Merge ``inputs`` (as merge.preview) with sclab's merge_datasets into a new dataset ``name``, which becomes the
+    open one: X and its "counts" layer are the inputs' counts, the label column is its batch key, and its history
+    holds one "merge" entry (parents, join, label, equalize_depth, ...). The inputs are freed. ValueError with
+    sclab's reasons if the preview has errors; a Cancel (KeyboardInterrupt) leaves everything as it was."""
+    from sclab.preprocess import merge_datasets
+
+    label = str(label or "").strip()
+    if not label:
+        raise ValueError("Label column required")
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Name required")
+    values = _merge_values(inputs)
+    parts = _merge_inputs(inputs, label)
+    adatas = {v: p for v, (_, p, _) in zip(values, parts)}
+    t0 = time.perf_counter()
+    merged = merge_datasets(adatas, join=join, label=label, counts_layer=_MERGE_COUNTS, equalize_depth=bool(equalize_depth), random_state=int(random_state))
+    # the label column is the batch key (Session reads it from the stored settings, as the dashboard writes them)
+    merged.uns.setdefault("sclab", {})["settings"] = {"batch_key": label, "counts_layer": _MERGE_COUNTS}
+    del adatas, parts
+    _MERGE.clear()
+    S.session = S.store = None  # the open dataset was an input: free it
+    S.name, S.source, S.max_barcodes = name, None, None
+    _new_session(merged, workflow)
+    print(f"Merged {len(values)} datasets: {merged.n_obs} x {merged.n_vars} in {time.perf_counter() - t0:.1f} s")
+    return summary()
 
 
 # ---------------------------------------------------------------- debug

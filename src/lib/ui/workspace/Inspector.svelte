@@ -26,7 +26,8 @@
   let openT: ReturnType<typeof setTimeout> | undefined;
   let closeT: ReturnType<typeof setTimeout> | undefined;
 
-  const showJob = $derived(steps.busy && steps.job.phase !== 'restoring');
+  // restoring, switching or merging datasets: the workspace's scrim shows the card
+  const showJob = $derived(steps.busy && steps.job.phase !== 'restoring' && !steps.job.dataset);
 
   // ---- resize
   function down(e: PointerEvent) {

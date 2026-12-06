@@ -460,6 +460,55 @@ export interface SnapshotInfo {
   seconds?: number;
 }
 
+/** Where a snapshot lives (OPFS): restore points (only the latest is kept) or the copies of datasets left by a switch. */
+export type SnapshotDir = 'restore' | 'datasets';
+
+/** A merge input (merge.preview, merge.create): `key` "current" is the open dataset, the others were read by
+ *  merge.stage; `value` is its cells' value in the label column; `name` the dataset's name (rows and messages). */
+export interface MergeInput {
+  key: string;
+  value: string;
+  name: string;
+}
+
+/** One input of a merge preview (sclab merge_preview). Medians over the genes kept; with equalize_depth, the medians
+ *  expected after thinning (depth ratio 1). */
+export interface MergeRow {
+  key: string;
+  name: string;
+  value: string;
+  n_obs: number;
+  n_vars: number;
+  /** "Symbols" or "Ensembl" */
+  id_kind: string;
+  genes_dropped: number;
+  genes_filled: number;
+  /** "Integer", "Not integer" or "Missing" */
+  counts: string;
+  median_counts: number | null;
+  median_genes: number | null;
+  depth_ratio: number | null;
+  /** the input has the label column already: its values are replaced */
+  label_replaced: boolean;
+}
+
+export interface MergePreview {
+  n_obs: number;
+  n_vars: number;
+  shared_genes: number;
+  union_genes: number;
+  join: 'inner' | 'outer';
+  label: string;
+  equalize_depth: boolean;
+  /** the lowest median counts per cell (what Equalize depth thins to) */
+  min_median_counts: number;
+  max_depth_ratio: number;
+  datasets: MergeRow[];
+  /** block Create */
+  errors: string[];
+  warnings: string[];
+}
+
 export interface StepResult {
   summary: DatasetSummary;
   entry: HistoryEntry & { versions?: Record<string, string | null> };
@@ -818,12 +867,41 @@ export interface Methods {
   'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest
    *  is kept: older restore points are deleted once this one is saved. */
-  'snapshot.save': { params: { id: string }; result: SnapshotInfo };
+  'snapshot.save': { params: { id: string; dir?: SnapshotDir }; result: SnapshotInfo };
   /** Replace the open dataset with restore point `id`, with `workflow` (the one chosen in the app; see dataset.open). */
-  'snapshot.restore': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
-  'snapshot.list': { params: Record<string, never>; result: SnapshotInfo[] };
+  /** A dataset's browser copy (dir "datasets") gives its own `name`, `source` (what the generated code reads; null for a
+   *  merge) and `max_barcodes`; a restore point keeps the open dataset's. */
+  'snapshot.restore': {
+    params: { id: string; workflow?: string | null; dir?: SnapshotDir; name?: string; source?: string | null; max_barcodes?: number | null };
+    result: DatasetSummary;
+  };
+  /** The open dataset's name (summaries, the export file name). */
+  'dataset.rename': { params: { name: string }; result: DatasetSummary };
+  'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
   /** Delete one restore point, or all with no id. */
-  'snapshot.delete': { params: { id?: string }; result: { deleted: number } };
+  'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
+  /** A snapshot's file (uncompressed .h5ad) as bytes: Export… of a dataset kept in browser storage. */
+  'snapshot.bytes': { params: { id: string; dir?: SnapshotDir }; result: { bytes: Uint8Array } };
+  /** The open dataset's size in memory (a Zarr in view only: the bytes loading reads). */
+  'dataset.bytes': { params: Record<string, never>; result: { bytes: number } };
+  /** A merge input that is not the open dataset, read into Python (with the others, temporarily): from its browser copy
+   *  (`snapshot`, an id in the datasets folder) or its `source` (with the barcode cap it was opened with). Progress
+   *  "Reading <name>". Kept until merge.create or merge.release. */
+  'merge.stage': {
+    params: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null };
+    result: { key: string; n_obs: number; n_vars: number; bytes: number };
+  };
+  /** Free the merge inputs read so far, except `keep`. */
+  'merge.release': { params: { keep?: string[] }; result: { released: number; kept: string[] } };
+  /** What merge.create would make (sclab merge_preview): per input, the result's shape, errors and warnings.
+   *  ValueError "Values must differ", "Values required", "Label column required"; LookupError "<name> not read". */
+  'merge.preview': { params: { inputs: MergeInput[]; join: 'inner' | 'outer'; label: string; equalize_depth: boolean }; result: MergePreview };
+  /** Merge the inputs into dataset `name` (sclab merge_datasets), the open one from now on: one "merge" History entry,
+   *  the label column as its batch key; the inputs are freed. Cancel leaves everything as it was. */
+  'merge.create': {
+    params: { inputs: MergeInput[]; name: string; join: 'inner' | 'outer'; label: string; equalize_depth: boolean; workflow?: string | null };
+    result: DatasetSummary;
+  };
   /** Attach Metadata's table (JS only in the worker): a picked file, or one downloaded from `url`, written to
    *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. */
   'table.upload': { params: { file: Blob; name: string } | { url: string; name?: string }; result: StagedFile };

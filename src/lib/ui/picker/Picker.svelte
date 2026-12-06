@@ -1,8 +1,10 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Beside them, the Browser runtime strip
      (Python boots meanwhile) and Selected data. Open leads to the size check dialog over this page.
-     Backend card, Resume session, Import and Example datasets are not built in this milestone. -->
+     Backend card, Resume session, Import and Example datasets are not built in this milestone. Reached from the
+     switcher's "Add dataset…" too: "Back to <dataset>" returns to it (the dataset stays until another one opens). -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -22,6 +24,8 @@
   ];
 
   const strip = $derived(stripModel());
+  /** the dataset Back returns to: the current one, else the one left for an open that failed */
+  const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
 
   function details(hash = '') {
     ui.bootReturn = 'picker';
@@ -32,6 +36,9 @@
 
 <div class="page">
   <AppHeader label="Open data">
+    {#if backTo}
+      <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
+    {/if}
     <button type="button" class="link" onclick={() => details()}>Startup details</button>
     <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
   </AppHeader>

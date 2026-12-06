@@ -60,7 +60,7 @@ export function sourceWhere(src: DatasetSource): string {
 const lastLine = (text: string) => text.trim().split('\n').pop() ?? '';
 
 // Plain copies for backend.call params: UI state may be a Svelte proxy, which postMessage cannot clone.
-const plainSource = (s: DatasetSource): DatasetSource =>
+export const plainSource = (s: DatasetSource): DatasetSource =>
   s.kind === 'file'
     ? { kind: 'file', file: s.file }
     : s.kind === 'dir'
@@ -319,6 +319,35 @@ class Dataset {
     const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow });
     this.summary = summary;
     return summary;
+  }
+
+  /** What dataset.inspect said about the open dataset's source (kept by the switcher with the dataset). */
+  get sourceInfo(): DatasetInfo | null {
+    return this.info;
+  }
+
+  /** The switcher made another dataset the open one (from its browser copy, its source, or a merge with no source):
+   *  its source, barcode cap and summary, and what a reopen after Stop needs (the history its source already had). A
+   *  lazy summary (a Zarr reopened from its source) is view only again. */
+  adopt(o: {
+    source: DatasetSource | null;
+    info: DatasetInfo | null;
+    maxBarcodes: number | null;
+    summary: DatasetSummary;
+    openHistLen: number;
+    openSecs: number | null;
+    openShape: [number, number] | null;
+  }) {
+    this.source = o.source;
+    this.info = o.info;
+    this.maxBarcodes = o.maxBarcodes;
+    this.summary = o.summary;
+    this.openHistLen = o.openHistLen;
+    this.openSecs = o.openSecs;
+    this.openShape = o.openShape;
+    this.lazy = o.summary.lazy && o.info && o.source ? lazyOf(o.info, o.source, o.summary) : null;
+    this.pending = null;
+    this.error = null;
   }
 
   /** Back to the picker: forget the open dataset (Python keeps it until the next open). */

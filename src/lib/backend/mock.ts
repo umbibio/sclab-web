@@ -662,6 +662,10 @@ export class MockBackend implements Backend {
   private hvgSubset = false;
   private name = MOCK_SUMMARY.name;
   private snaps = new Set<string>();
+  /** dataset copies left by a switch (snapshot dir "datasets"): id -> what the dataset was */
+  private dsSnaps = new Map<string, DatasetSummary>();
+  /** merge inputs read so far (merge.stage), by key */
+  private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string }>();
   /** uns["sclab"]["views"]: a JSON string, as sclab stores it */
   private views = MOCK_VIEWS;
   /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
@@ -1557,21 +1561,112 @@ export class MockBackend implements Backend {
         result = { available: true, quota_bytes: 8 * GB, usage_bytes: this.snaps.size * 0.35 * GB, reason: null };
         break;
       case 'snapshot.save':
+        if (p.dir === 'datasets') {
+          await this.work(1200, 'Saving to browser storage', opts);
+          this.dsSnaps.set(p.id, this.summary());
+          result = { id: p.id, bytes: 0.4 * GB, seconds: 1.2 };
+          break;
+        }
         await this.work(1500, 'Saving restore point', opts);
         this.snaps.clear(); // only the latest is kept
         this.snaps.add(p.id);
         result = { id: p.id, bytes: 0.35 * GB, seconds: 1.5 };
         break;
       case 'snapshot.restore':
+        if (p.dir === 'datasets') {
+          const s = this.dsSnaps.get(p.id);
+          if (!s) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.id}` });
+          await this.work(800, 'Reading browser copy', opts);
+          this.name = p.name ?? s.name;
+          this.lazy = false;
+          this.useWorkflow(p.workflow);
+          result = { ...s, name: this.name, lazy: false };
+          break;
+        }
         if (!this.snaps.has(p.id)) throw new BackendError({ type: 'NotFoundError', message: `No restore point ${p.id}` });
         await this.work(800, 'Reading restore point', opts);
         this.useWorkflow(p.workflow);
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       case 'snapshot.list':
-        result = [...this.snaps].map((id) => ({ id, bytes: 0.35 * GB }));
+        result = p.dir === 'datasets' ? [...this.dsSnaps.keys()].map((id) => ({ id, bytes: 0.4 * GB })) : [...this.snaps].map((id) => ({ id, bytes: 0.35 * GB }));
         break;
+      case 'snapshot.bytes':
+        result = { bytes: new TextEncoder().encode('mock h5ad (not a real file)\n') };
+        break;
+      case 'dataset.rename':
+        this.name = p.name;
+        result = this.summary();
+        break;
+      case 'dataset.bytes':
+        result = { bytes: this.lazy ? this.lazyBytes : Math.round(1.1 * GB) };
+        break;
+      case 'merge.stage':
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${p.name}` });
+        await this.work(900, `Reading ${p.name}`, opts);
+        this.mergeIn.set(p.key, { n_obs: 4212, n_vars: 20_138, name: p.name });
+        result = { key: p.key, n_obs: 4212, n_vars: 20_138, bytes: 0.4 * GB };
+        break;
+      case 'merge.release': {
+        const keep = new Set<string>(p.keep ?? []);
+        const gone = [...this.mergeIn.keys()].filter((k) => !keep.has(k));
+        for (const k of gone) this.mergeIn.delete(k);
+        result = { released: gone.length, kept: [...this.mergeIn.keys()] };
+        break;
+      }
+      case 'merge.preview':
+      case 'merge.create': {
+        // `inputs`: the open dataset (MOCK_SUMMARY's shape) and inputs read by merge.stage (4,212 x 20,138 each)
+        const ins = p.inputs as { key: string; value: string; name: string }[];
+        const vals = ins.map((i) => String(i.value).trim());
+        if (vals.some((v) => !v)) throw new BackendError({ type: 'ValueError', message: 'Values required' });
+        if (new Set(vals).size < vals.length) throw new BackendError({ type: 'ValueError', message: 'Values must differ' });
+        const shape = (i: { key: string; name: string }) => {
+          if (i.key === 'current') return { n_obs: MOCK_SUMMARY.n_obs, n_vars: MOCK_SUMMARY.n_vars };
+          const m = this.mergeIn.get(i.key);
+          if (!m) throw new BackendError({ type: 'LookupError', message: `${i.name} not read` });
+          return m;
+        };
+        const shapes = ins.map(shape);
+        const shared = Math.round(Math.min(...shapes.map((x) => x.n_vars)) * 0.92);
+        const union = Math.round(Math.max(...shapes.map((x) => x.n_vars)) * 1.04);
+        const n_obs = shapes.reduce((a, x) => a + x.n_obs, 0);
+        const n_vars = p.join === 'inner' ? shared : union;
+        if (method === 'merge.create') {
+          await this.work(3000, 'Merging', opts);
+          this.mergeIn.clear();
+          this.name = p.name;
+          this.lazy = false;
+          this.useWorkflow(p.workflow);
+          const entry = { step: 'merge', status: 'success', error: null, time: new Date().toISOString(), shape_before: null, shape_after: [n_obs, n_vars],
+            params: { parents: ins.map((i, k) => ({ name: vals[k], history_hash: '0', source: null })), join: p.join, label: p.label, keys: vals, index_unique: '-', counts_layer: 'counts', equalize_depth: !!p.equalize_depth, random_state: 0 } };
+          result = { ...MOCK_SUMMARY, name: p.name, n_obs, n_vars, history: [entry], obsm: [], layers: ['counts'],
+            obs: [{ name: p.label, kind: 'categorical', dtype: 'category', n_categories: ins.length }] };
+          break;
+        }
+        await sleep(300);
+        const med = ins.map((_, k) => [2845, 6310, 4102][k % 3]);
+        const low = Math.min(...med);
+        const rows = ins.map((i, k) => ({ key: i.key, name: i.name, value: vals[k], ...shapes[k], id_kind: 'Symbols',
+          genes_dropped: p.join === 'inner' ? shapes[k].n_vars - shared : 0, genes_filled: p.join === 'outer' ? union - shapes[k].n_vars : 0, counts: 'Integer',
+          median_counts: p.equalize_depth ? low : med[k], median_genes: Math.round(([1120, 2246, 1580][k % 3] * (p.equalize_depth ? low / med[k] : 1))),
+          depth_ratio: p.equalize_depth ? 1 : med[k] / low, label_replaced: i.key === 'current' && MOCK_SUMMARY.obs.some((o) => o.name === p.label) }));
+        const maxR = Math.max(...med) / low;
+        const warnings = [
+          ...(!p.equalize_depth && maxR >= 2 ? [`Depth differs ${maxR.toFixed(1)}× · Equalize depth thins to ${low.toLocaleString('en-US')} median counts`] : []),
+          ...rows.filter((r) => r.label_replaced).map((r) => `${r.name} already has '${p.label}' · values replaced`),
+        ];
+        result = { n_obs, n_vars, shared_genes: shared, union_genes: union, join: p.join, label: p.label, equalize_depth: !!p.equalize_depth,
+          min_median_counts: low, max_depth_ratio: maxR, datasets: rows, errors: [], warnings };
+        break;
+      }
       case 'snapshot.delete': {
+        if (p.dir === 'datasets') {
+          const n = p.id ? Number(this.dsSnaps.delete(p.id)) : this.dsSnaps.size;
+          if (!p.id) this.dsSnaps.clear();
+          result = { deleted: n };
+          break;
+        }
         const n = p.id ? Number(this.snaps.delete(p.id)) : this.snaps.size;
         if (!p.id) this.snaps.clear();
         result = { deleted: n };

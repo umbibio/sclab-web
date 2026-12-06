@@ -150,6 +150,16 @@ export interface Job {
   export: ExportJob | null;
   /** loading a Zarr opened in view only (dataset.load), not a step: `step` is ''; `total`: bytes to read */
   load: { total: number } | null;
+  /** switching or merging datasets (datasets.svelte.ts), not a step: `step` is ''; the line is `lastLine` */
+  dataset: DatasetJob | null;
+}
+
+/** A dataset job: "Switching dataset" (no Cancel: the data in Python changes hands), "Merging datasets" (Cancel, and
+ *  Stop restores the open dataset as it is: nothing written). */
+export interface DatasetJob {
+  kind: 'switch' | 'merge';
+  title: string;
+  cancel: boolean;
 }
 
 /** What follows a load asked for by a step: open it (catalog, Ctrl+K) or run it. */
@@ -223,7 +233,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null, load: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null, load: null, dataset: null });
 
 class InstallError extends Error {
   constructor(
@@ -267,6 +277,8 @@ class Steps {
   loadAsk = $state<AfterLoad | null>(null);
   /** Called after a step run (not an action) succeeds, with its item key (Guided Pseudotime shows its fit). */
   ranHooks: ((key: string) => void)[] = [];
+  /** Called after the open dataset was exported as .h5ad (the switcher marks it Saved). */
+  exportedHooks: (() => void)[] = [];
 
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -1026,6 +1038,7 @@ class Steps {
       const blob = new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' });
       this.exportBlob = { id, blob };
       saveBlob(file, blob);
+      for (const h of this.exportedHooks) h();
       log.event(`${H5AD_LABEL} · ${file} · done · ${fmtSec(secs)} · ${fmtSize(blob.size)}`);
       toasts.push('success', `Export ready: ${file}`, {
         label: 'Download',
@@ -1347,9 +1360,35 @@ class Steps {
     this.job = idleJob();
   }
 
+  // ---------------------------------------------------------------- dataset jobs (switch, merge)
+
+  /** Start a dataset job (datasets.svelte.ts runs it): the job card shows `d.title` and `line` (set `job.lastLine` as it
+   *  goes). With `d.cancel`, Cancel interrupts Python and Stop restores the open dataset as it is (like an export: nothing
+   *  goes to History). Returns the job's start time, for `datasetJobIs`. */
+  beginDatasetJob(d: DatasetJob, line: string): number {
+    const startedAt = Date.now();
+    if (d.cancel) {
+      const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+      this.ctx = { name: '', label: d.kind === 'merge' ? 'Merge' : 'Switch', before, snapId: this.snapId, started: true, export: true };
+    } else this.ctx = null;
+    this.job = { ...idleJob(), phase: 'running', startedAt, dataset: d, lastLine: line };
+    log.event(`${d.title} · started`);
+    return startedAt;
+  }
+
+  /** The dataset job started at `startedAt` still runs (not stopped and restored, not replaced). */
+  datasetJobIs(startedAt: number): boolean {
+    return !!this.job.dataset && this.job.startedAt === startedAt && this.job.phase !== 'restoring';
+  }
+
+  endDatasetJob() {
+    if (this.job.dataset) this.endJob();
+  }
+
   /** Cancel: KeyboardInterrupt at the next Python instruction. If nothing happens, offer Stop. */
   cancel() {
     if (this.job.phase !== 'running' && this.job.phase !== 'saving') return;
+    if (this.job.dataset && !this.job.dataset.cancel) return;
     this.job.phase = 'cancelling';
     log.event(`${this.ctx?.label || this.job.step} · cancel requested`);
     runtime.backend.cancel();
@@ -1387,10 +1426,11 @@ class Steps {
     await this.restore(ctx, { stop: true, outcome: 'stopped' });
   }
 
-  reset() {
+  /** Forget the open dataset's steps. `keepJob`: a dataset job (switch, merge) keeps running across it. */
+  reset(keepJob = false) {
     for (const t of Object.values(this.timers)) clearTimeout(t);
-    if (this.cancelTimer) clearTimeout(this.cancelTimer);
-    this.cancelTimer = null;
+    if (!keepJob && this.cancelTimer) clearTimeout(this.cancelTimer);
+    if (!keepJob) this.cancelTimer = null;
     this.list = [];
     this.panels = {};
     this.values = {};
@@ -1410,7 +1450,7 @@ class Steps {
     this.changed = false;
     this.stale = false;
     this.loadAsk = null;
-    this.job = idleJob();
+    if (!keepJob) this.job = idleJob();
     sizeCheck.reset();
   }
 }
