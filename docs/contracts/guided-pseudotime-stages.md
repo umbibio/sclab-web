@@ -111,3 +111,25 @@ Spec: SCLab Web Mockups' HANDOFF, Guided Pseudotime, "Order · Auto method" (the
   `obs["drawn_path"]` (one number; dev48's Principal curve orders every selected cell, so it is 0 and the "too far"
   part never shows), and for Open `flipped`: the curve reversed when the panel's Start at would flip the direction
   (sclab's rule: the start cells' mean order above 0.5), as the next run would.
+
+## Previews (sclab dev49, in the app 2026-12-06)
+
+Spec: SCLab Web Mockups' HANDOFF, Guided Pseudotime, "Previews". None adds a History entry or changes Run.
+
+- Actions on the step, through `step.action` (`Session.run_action`; `entry` is null): `preview_order` (Cells and Order
+  as a run does them: `obs["drawn_path"]`, `uns["drawn_path"]`, the Order cache and the curves; Open reports progress
+  "Fitting path · i of 3", passed by rpc as for a run) and `preview_fits` (Fit on along the current order, kept as
+  panel_state `fit_preview`; writes nothing). Disabled with sclab's reason (the action's tooltip): the Cells and Order
+  reasons, "Preview the order first" (no `obs["drawn_path"]`), "Choose a 'Use representation'". The app runs them as
+  jobs without a run status, a History attempt or a "done" toast.
+- panel_state: `polar_fit` (Polar's curve, centre, zero angle, counterclockwise), `loop_fit` / `path_fit` (now also from
+  a preview), `fit_preview` (null after any run or `preview_order`). rpc adds `order_counts` {`ordered`, `too_far`}: the
+  panel's Cells selection against `obs["drawn_path"]`, and `too_far` on whichever curve is present.
+- rpc `pseudotime.fit_dots`: the fit preview's dots, the first 16 columns of Fit on against `obs["drawn_path"]` for at
+  most 1,500 cells of the Cells selection with an order, as buffers (`t`, `values`; see the worker's withBuffers).
+- The app: Cells greys the cells outside the selection (and fades the cells outside Principal curve's fit subset) while
+  the step's panel is in view and the main plot shows Order's embedding; Preview order colors the cells by
+  `obs["drawn_path"]` (cyclic for a closed order, viridis for an open one; Color by order, off after a run) and shows
+  the curve (Show curve) and the block "Curve through N cells"; Preview fits opens "Pseudotime · fit preview" (small
+  multiples, the SNR slider as min SNR, live). Both are "Out of date" once the settings they were made from change.
+  Plot signal is gone (Preview fits replaces it); rpc's `pseudotime.signal` stays for scripts.

@@ -10,7 +10,7 @@
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
-  import { slotColors, type Encoded } from '../../plot/encode';
+  import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
   import type { Positions } from '../../state/plotData.svelte';
@@ -181,9 +181,10 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, H);
     const colors = slotColors(enc, theme);
-    const key = `${colors.join(',')}|${!!enc.size}|${diameter.toFixed(3)}|${dpr}`;
+    const factors = factorsOf(enc);
+    const key = `${colors.join(',')}|${factors.join(',')}|${diameter.toFixed(3)}|${dpr}`;
     if (!atlas || key !== atlasKey) {
-      atlas = buildAtlas(colors, !!enc.size, diameter, dpr);
+      atlas = buildAtlas(colors, factors, diameter, dpr);
       atlasKey = key;
     }
     ctx.save();
@@ -274,7 +275,7 @@
       const pts = o.pts.map(([x, y]) => [sx(x), sy(y)]).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
       if (pts.length < 2) continue;
       if (o.curve) {
-        drawCurve(ctx, pts, o.curve === 'closed');
+        drawCurve(ctx, pts, o.curve, o.centre ? [sx(o.centre[0]), sy(o.centre[1])] : null);
         continue;
       }
       const path = () => {
@@ -319,9 +320,12 @@
 
   /** Principal curve (Plot.dc.html drawCurve, drawOpenCurve), in screen px: 2 px ink at 70%, no halo; a "start" tick
    *  across vertex 0 with its label (outside a closed curve, before an open one's start); a chevron a sixth of the way
-   *  round (closed) or an arrowhead at the end (open), pointing where the order increases. */
-  function drawCurve(ctx: CanvasRenderingContext2D, pts: number[][], closed: boolean) {
+   *  round (closed) or an arrowhead at the end (open), pointing where the order increases. Polar (drawPolarCurve): the
+   *  same line, a crosshair at the centre, a dashed ray from it through vertex 0 (the zero angle) labelled "start", and
+   *  a chevron showing the direction. */
+  function drawCurve(ctx: CanvasRenderingContext2D, pts: number[][], kind: 'closed' | 'open' | 'polar', centre: number[] | null) {
     if (!theme) return;
+    const closed = kind !== 'open';
     const n = pts.length;
     // a closed curve repeats its first vertex at the end
     const at = (i: number) => (closed ? pts[(((i % (n - 1)) + (n - 1)) % (n - 1))] : pts[Math.max(0, Math.min(n - 1, i))]);
@@ -357,6 +361,37 @@
     pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.stroke();
     ctx.globalAlpha = 1;
+    if (kind === 'polar' && centre && Number.isFinite(centre[0]) && Number.isFinite(centre[1])) {
+      const [cx, cy] = centre;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 8, cy);
+      ctx.lineTo(cx + 8, cy);
+      ctx.moveTo(cx, cy - 8);
+      ctx.lineTo(cx, cy + 8);
+      ctx.stroke();
+      // the zero angle: from the centre through vertex 0, a little past the curve
+      const [vx, vy] = pts[0];
+      const l = Math.hypot(vx - cx, vy - cy) || 1;
+      const [ux, uy] = [(vx - cx) / l, (vy - cy) / l];
+      const [ex, ey] = [vx + 16 * ux, vy + 16 * uy];
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(cx + 8 * ux, cy + 8 * uy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = `11px ${theme.font}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = ux < -0.3 ? 'right' : ux > 0.3 ? 'left' : 'center';
+      ctx.fillText('start', ex + 4 * ux, ey + (Math.abs(ux) > 0.3 ? 0 : 8 * Math.sign(uy || 1)));
+      // direction: a chevron on the curve, where the order grows (counterclockwise from the zero angle)
+      ctx.lineWidth = 2;
+      const k = Math.round((n - 1) / 2.7);
+      chevron(pts[k], tan(k), 0.4);
+      ctx.restore();
+      return;
+    }
     // start tick across the curve at vertex 0
     const s0 = pts[0];
     const u0 = tan(0);

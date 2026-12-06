@@ -9,8 +9,8 @@
 // keeps the drawn path (Draw brings it back); a legacy guide of "auto" reads as Auto. While drawing, the plot controls
 // and the View only switch are locked and the drag draws instead of panning; Finish turns the strokes into SVG path
 // data in data coordinates.
-// The notebook's buttons around the step are widget callbacks in sclab, not step actions: Plot signal (a plot tab),
-// the fitted curve (drawn over the main plot) and the Start plot come from rpc's pseudotime.* methods.
+// The notebook's buttons around the step are widget callbacks in sclab, not step actions: the fitted curve (drawn over
+// the main plot) and the Start plot come from rpc's pseudotime.* methods.
 // Start (sclab dev33, closed paths): where the pseudotime starts, the step's `start` param ("As drawn", "Total counts
 // drop": the steepest drop of the total counts with its `smoothing`, "Manual": `start_offset` and `flip`), applied by
 // the run. Its plot (pseudotime.estimate_start: log1p total counts along the pseudotime as computed) follows the
@@ -21,8 +21,15 @@
 // Closed | Open). Open uses its components as they are, takes only Start "As drawn", and Start at (`root_key`,
 // `root_values`: none by default) sets its direction. After a Principal curve run, panel_state's `loop_fit` / `path_fit`
 // give the result block and the Show curve overlay, while Order still holds the run's embedding and components.
+// Previews (sclab dev49; HANDOFF "Previews"): none adds a History entry. Cells: live greying of the cells outside the
+// selection (and, for Principal curve, the fit subset at 35%) while the step's panel is in view and the main plot shows
+// Order's embedding. Order: "Preview order" (step action preview_order: Cells and Order only, obs["drawn_path"]) colors
+// the cells by the initial order (Color by order; a run turns it off), draws Polar's curve (panel_state polar_fit) or
+// Principal curve's, and shows its block ("Curve through N cells"). Fit: "Preview fits" (preview_fits: panel_state
+// fit_preview) opens the plot tab "Pseudotime · fit preview" (dots from rpc's pseudotime.fit_dots); the SNR slider is
+// its min SNR, live. Both read "Out of date" ("Update preview") once the settings they were made from change.
 import { untrack } from 'svelte';
-import type { LoopFit, PathFit, PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
+import type { FitDots, FitPreview, LoopFit, PathFit, PolarFit, PseudotimeCurve, PseudotimeGuide, PseudotimeStart } from '../backend';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { axisIndex, axisKey, basisName, componentName, dimsOf, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
@@ -100,9 +107,52 @@ export interface Overlay {
   dots?: boolean;
   arrow?: boolean;
   /** Principal curve's fitted curve (Show curve): 2 px ink at 70%, no halo, a "start" tick at vertex 0 and a chevron a
-   *  sixth of the way round (closed) or an arrowhead at the end (open) */
-  curve?: 'closed' | 'open';
+   *  sixth of the way round (closed) or an arrowhead at the end (open); Polar's (preview): the same line, the centre
+   *  crosshair, a dashed "start" ray from the centre through vertex 0 and a chevron showing the direction */
+  curve?: 'closed' | 'open' | 'polar';
+  /** Polar: the centre on the plotted pair */
+  centre?: Pt;
 }
+
+/** An Order preview: what it was made from (the Cells and Order settings) and what it found. */
+export interface OrderPreview {
+  sig: string;
+  kind: 'polar' | 'principal' | 'draw';
+  /** an open order (Principal curve Open, an open drawn path): sequential colors */
+  open: boolean;
+  /** selected cells with an order, and without one */
+  ordered: number;
+  tooFar: number;
+  /** Principal curve: "Loop in PC2 × PC5 · refined in 4 components" or "Path in 10 components" */
+  resLine: string;
+}
+
+/** What the main plot shows of Guided Pseudotime's cell use (CellPlot): the Cells selection (cells outside it small
+ *  and grey), Principal curve's fit subset (selected cells outside it at 35%), the initial order as colors, and the
+ *  corner legend's levels. */
+export interface CellUse {
+  cells: { column: string; values: string[] } | null;
+  fit: { column: string; values: string[] } | null;
+  order: { scale: 'twilight' | 'viridis'; flip: boolean } | null;
+  legend: ('fit' | 'ordered' | 'unused')[];
+}
+
+/** The fit preview for the panel and its tab: sclab's fit_preview with the SNR slider as min SNR (live). */
+export interface FitPreviewShown {
+  data: FitPreview;
+  minSnr: number;
+  used: number;
+  /** "9 of 16 components used · min SNR 0.30" */
+  summary: string;
+  stale: boolean;
+}
+
+/** Enabled tooltips (sclab's action help) when the panel has none */
+const PREVIEW_ORDER_HELP = 'Order the cells (stages Cells and Order) without fitting';
+/** obs column of the initial order (sclab's) */
+export const ORDER_COLUMN = 'drawn_path';
+/** A category value as plot.color names it (Python's str: True, not true). */
+const catText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
 
 /** Principal curve's result for the panel and the plot (panel_state loop_fit / path_fit, still valid for Order). */
 export interface OrderResult {
@@ -233,8 +283,16 @@ class Pseudotime {
   drawing = $state<Drawing | null>(null);
   /** the last drawn path per step item: Draw after a legacy Automatic guide brings it back */
   private drawn: Record<string, PseudotimeGuide> = {};
-  /** Plot signal per step item, shown in its plot tab */
-  signal = $state.raw<Record<string, PseudotimeSignal>>({});
+  /** Order previews per step item */
+  orderPrev = $state.raw<Record<string, OrderPreview>>({});
+  /** who made the last Order of each item: a run or a preview (its curve in loop_fit / path_fit is the preview's) */
+  orderBy = $state.raw<Record<string, 'run' | 'preview'>>({});
+  /** Color by order: on after an Order preview, off after a run */
+  colorOrder = $state(false);
+  /** Fit previews per step item: the settings they were made from */
+  fitPrev = $state.raw<Record<string, { sig: string }>>({});
+  /** Preview fits' dots per step item */
+  fitDots = $state.raw<Record<string, FitDots>>({});
   /** the fitted curve over the main plot, and whether it shows */
   curve = $state.raw<PseudotimeCurve | null>(null);
   curveOn = $state(false);
@@ -527,7 +585,8 @@ class Pseudotime {
     if (!this.orderLock(key)) steps.setValue(key, `${prefix}_values`, values);
   }
 
-  /** Principal curve's last run, while Order still holds its embedding, components and Shape (null: none). */
+  /** Principal curve's last Order (a run's or a preview's), while Order still holds its embedding, components and
+   *  Shape (null: none). */
   result(key: string): OrderResult | null {
     if (!key || !this.isPrincipal(key)) return null;
     const p = steps.panels[key];
@@ -549,10 +608,20 @@ class Pseudotime {
     };
   }
 
+  /** Polar's last Order (panel_state polar_fit), while Order is Polar on its embedding and components (null: none). */
+  polarFit(key: string): PolarFit | null {
+    if (!key || this.mode(key) !== 'auto' || this.autoMethod(key) !== 'polar') return null;
+    const f = steps.panels[key]?.polar_fit;
+    if (!f || !Array.isArray(f.curve) || !Array.isArray(f.columns) || !Array.isArray(f.centre)) return null;
+    const sorted = (a: number[]) => JSON.stringify([...a].sort((x, y) => x - y));
+    if (f.rep !== this.orderRep(key) || sorted(f.columns) !== sorted(this.orderDims(key))) return null;
+    return f;
+  }
+
   /** Why Show curve can't draw now ('' = it can): the main plot shows another embedding, or a component the curve
    *  wasn't fitted in ("Curve isn't fitted in PC15"). */
   curveOff(key: string): string {
-    const r = this.result(key);
+    const r = this.result(key) ?? this.polarFit(key);
     if (!r) return '';
     const c = plots.mainControls;
     if (c.data_key !== r.rep) {
@@ -739,6 +808,238 @@ class Pseudotime {
     return s.cells || s.order || (s.fit ? 'Fix Start above' : (steps.reasons(key).blocked ?? ''));
   }
 
+  // ---------------------------------------------------------------- previews
+
+  /** The step's panel of `key` is in view: Analyze, the Step tab on this item, the inspector docked or peeking. */
+  stepOpen(key: string): boolean {
+    return !!key && ui.section === 'analyze' && ui.tab === 'step' && steps.sel === key && (!ui.inspCollapsed || ui.peek === 'step');
+  }
+
+  /** What the Cells settings are (the previews' staleness). */
+  private cellsSig(key: string): string {
+    const v = steps.values[key] ?? {};
+    const col = this.cellsKey(key);
+    return JSON.stringify([col, col ? (v.cells_values ?? null) : null]);
+  }
+
+  /** What the Cells and Order settings are: an Order preview made from others is out of date. */
+  orderSig(key: string): string {
+    const v = steps.values[key] ?? {};
+    const auto = this.mode(key) === 'auto';
+    const pr = this.isPrincipal(key);
+    const open = this.isOpenShape(key);
+    const fitKey = this.subsetKey(key, 'order_fit');
+    return JSON.stringify([
+      this.cellsSig(key),
+      this.mode(key),
+      auto ? this.autoMethod(key) : '',
+      pr ? (open ? OPEN : CLOSED) : '',
+      this.orderRep(key),
+      this.orderDims(key),
+      pr ? [fitKey, fitKey ? (v.order_fit_values ?? null) : null] : null,
+      open ? [this.subsetKey(key, 'root'), v.root_values ?? null] : null,
+      v.residue_threshold ?? null,
+      auto ? null : (this.drawnGuide(key)?.path ?? null),
+    ]);
+  }
+
+  /** ... and Fit on and Roughness (not SNR: the fit preview's min SNR, live). */
+  private fitSig(key: string): string {
+    const v = steps.values[key] ?? {};
+    return JSON.stringify([this.orderSig(key), v.use_rep ?? null, v.roughness ?? null]);
+  }
+
+  /** The Order preview is out of date: Cells or Order changed since. */
+  orderStale(key: string): boolean {
+    const p = this.orderPrev[key];
+    return !!p && p.sig !== this.orderSig(key);
+  }
+
+  /** Why an action of the step can't start now ('' = it can): drawing, view only, a step running, Python. */
+  private actLock(): string {
+    if (this.drawing) return 'Finish or abandon drawing first';
+    if (ui.viewOnly) return 'Not available for view-only data';
+    if (steps.busy || this.pending) return 'Locked while running';
+    if (runtime.status !== 'ready') return 'Python not ready';
+    return '';
+  }
+
+  /** Why Preview order is off ('' = on): a lock, the first section reason, else sclab's (the action's tooltip). */
+  previewOrderBlock(key: string): string {
+    const lock = this.actLock();
+    if (lock) return lock;
+    const s = this.sections(key);
+    if (s.cells || s.order) return s.cells || s.order;
+    const a = steps.panels[key]?.actions?.preview_order;
+    if (!a) return 'Preview not available';
+    return a.enabled ? '' : a.tooltip || 'Preview not available';
+  }
+
+  /** Preview order's tooltip: why it's off, else what it does. */
+  previewOrderTip(key: string): string {
+    return this.previewOrderBlock(key) || steps.panels[key]?.actions?.preview_order?.tooltip || PREVIEW_ORDER_HELP;
+  }
+
+  /** Why Preview fits is off ('' = on): a lock, else sclab's ("Preview the order first", "Choose a 'Use
+   *  representation'", the Cells reason). */
+  previewFitsBlock(key: string): string {
+    const lock = this.actLock();
+    if (lock) return lock;
+    const a = steps.panels[key]?.actions?.preview_fits;
+    if (!a) return 'Preview not available';
+    return a.enabled ? '' : a.tooltip || 'Preview not available';
+  }
+
+  /** Preview order: Cells and Order as a run does them, no history. Then the main plot shows Order's embedding (Principal
+   *  curve Closed: the loop plane; else Order's first two components) colored by the initial order, with the curve. */
+  async previewOrder(key: string) {
+    if (this.previewOrderBlock(key)) return;
+    this.pending = 'order';
+    let ok = false;
+    try {
+      ok = await steps.run(key, 'preview_order');
+    } finally {
+      this.pending = '';
+    }
+    if (!ok) return;
+    const kind = this.mode(key) === 'draw' ? 'draw' : this.isPrincipal(key) ? 'principal' : 'polar';
+    const counts = steps.panels[key]?.order_counts;
+    const r = kind === 'principal' ? this.result(key) : null;
+    this.orderPrev = {
+      ...this.orderPrev,
+      [key]: {
+        sig: this.orderSig(key),
+        kind,
+        open: kind === 'principal' ? this.isOpenShape(key) : kind === 'draw' ? this.isClosed(key) === false : false,
+        ordered: counts?.ordered ?? 0,
+        tooFar: counts?.too_far ?? 0,
+        resLine: r ? this.resultLine(r) : '',
+      },
+    };
+    this.orderBy = { ...this.orderBy, [key]: 'preview' };
+    this.colorOrder = true;
+    this.orderCurveOn = true;
+    const rep = this.orderRep(key);
+    if (!embeddings(dataset.summary).some((o) => o.key === rep)) return;
+    const pair = r && !r.open && r.plane.length === 2 ? r.plane : this.orderDims(key).slice(0, 2);
+    plots.focus(MAIN);
+    if (dimsOf(plots.mainControls) !== '2D') plots.setDims('2D');
+    if (plots.mainControls.data_key !== rep) plots.update({ data_key: rep });
+    if (pair.length === 2) {
+      const ax: [string, string] = [axisKey(rep, pair[0]), axisKey(rep, pair[1])];
+      const c = plots.mainControls;
+      if (c.selected_axes_1 !== ax[0] || c.selected_axes_2 !== ax[1]) plots.update({ selected_axes_1: ax[0], selected_axes_2: ax[1] });
+    }
+  }
+
+  /** Preview fits: Fit on along the current order (sclab's fit_preview), and its dots; opens its plot tab. */
+  async previewFits(key: string) {
+    if (this.previewFitsBlock(key)) return;
+    this.pending = 'fit';
+    try {
+      if (!(await steps.run(key, 'preview_fits'))) return;
+      this.fitPrev = { ...this.fitPrev, [key]: { sig: this.fitSig(key) } };
+      const cellsKey = this.cellsKey(key);
+      try {
+        const dots = await runtime.backend.call('pseudotime.fit_dots', {
+          use_rep: this.useRep(key),
+          cells_key: cellsKey,
+          cells_values: cellsKey ? ($state.snapshot(this.cellsValues(key)) as unknown[]) : null,
+        });
+        this.fitDots = { ...this.fitDots, [key]: dots };
+      } catch (e) {
+        const info = toErrorInfo(e);
+        if (info.type !== 'Stopped') log.event(`Guided Pseudotime · fit preview dots · ${info.type}: ${info.message.split('\n')[0]}`);
+      }
+      plots.openFitPreview(key);
+    } finally {
+      this.pending = '';
+    }
+  }
+
+  /** The fit preview of `key` (sclab's, until a run or an Order preview resets it), with the SNR slider as min SNR. */
+  fitPreview(key: string): FitPreviewShown | null {
+    const d = steps.panels[key]?.fit_preview;
+    if (!d || !Array.isArray(d.snr) || !Array.isArray(d.columns)) return null;
+    const minSnr = num(steps.values[key]?.min_snr, d.min_snr);
+    const used = d.snr.filter((x) => x >= minSnr).length;
+    const p = this.fitPrev[key];
+    return {
+      data: d,
+      minSnr,
+      used,
+      summary: `${used} of ${d.columns.length} components used · min SNR ${minSnr.toFixed(2)}`,
+      stale: !!p && (p.sig !== this.fitSig(key) || this.orderStale(key)),
+    };
+  }
+
+  /** "Loop in PC2 × PC5 · refined in 4 components" (Closed) or "Path in 10 components" (Open). */
+  resultLine(r: OrderResult): string {
+    return r.open ? `Path in ${r.dims.length} components` : `Loop in ${this.axesText(r.rep, r.plane)} · refined in ${r.dims.length} components`;
+  }
+
+  /** Order's result block: the run's (Principal curve, still valid, not since replaced by a preview), else the Order
+   *  preview's. `curve`: Show curve; `color`: Color by order (a preview exists). */
+  orderBlock(key: string): { run: boolean; line: string; line2: string; sub: string; curve: boolean; color: boolean; stale: boolean } | null {
+    const prev = this.orderPrev[key] ?? null;
+    const r = this.result(key);
+    if (r && this.orderBy[key] !== 'preview') {
+      const ring = r.open || r.ring == null ? '' : `Ring score ${r.ring.toFixed(2)}`;
+      const far = r.tooFar > 0 ? `${fmtN(r.tooFar)} too far from the curve` : '';
+      return { run: true, line: this.resultLine(r), line2: '', sub: [ring, far].filter(Boolean).join(' · '), curve: true, color: !!prev, stale: false };
+    }
+    if (!prev) return null;
+    const draw = prev.kind === 'draw';
+    const what = draw ? 'path' : 'curve';
+    return {
+      run: false,
+      line: `${draw ? 'Path' : 'Curve'} through ${fmtN(prev.ordered)} cells`,
+      line2: prev.tooFar > 0 ? `${fmtN(prev.tooFar)} too far from the ${what}` : '',
+      sub: prev.kind === 'principal' ? prev.resLine : '',
+      curve: !draw,
+      color: true,
+      stale: this.orderStale(key),
+    };
+  }
+
+  /** Color by order: on or off. */
+  toggleColorOrder() {
+    this.colorOrder = !this.colorOrder;
+  }
+
+  /** The main plot's cell use for controls `c` (null: none): while the step's panel is in view and the plot shows
+   *  Order's embedding in 2D, not while drawing. */
+  cellUse(c: PlotControls): CellUse | null {
+    const key = this.key;
+    if (!key || this.drawing || !this.stepOpen(key)) return null;
+    if (c.data_key !== this.orderRep(key) || dimsOf(c) !== '2D') return null;
+    const p = steps.panels[key];
+    const strict = (opts: unknown, kept: unknown[]) => {
+      const all = ((opts ?? []) as [string, unknown][]).map(([, v]) => catText(v));
+      const on = kept.map(catText);
+      return all.length > 0 && all.some((x) => !on.includes(x)) ? on : null;
+    };
+    const ck = this.cellsKey(key);
+    const cv = ck ? strict(p?.params.cells_values?.options, this.cellsValues(key)) : null;
+    const cells = ck && cv ? { column: ck, values: cv } : null;
+    const fk = this.isPrincipal(key) ? this.subsetKey(key, 'order_fit') : null;
+    const r = p?.reason ?? '';
+    const fitOk = !!fk && !r.startsWith("Fit subset by '") && !r.startsWith("Fit categories '") && !!p?.params.order_fit_values?.visible;
+    const fv = fitOk ? strict(p?.params.order_fit_values?.options, this.subsetValues(key, 'order_fit')) : null;
+    const fit = fk && fv ? { column: fk, values: fv } : null;
+    const prev = this.orderPrev[key];
+    const hasOrder = !!dataset.summary?.obs.some((o) => o.name === ORDER_COLUMN);
+    const order =
+      this.colorOrder && prev && hasOrder
+        ? { scale: prev.kind === 'polar' || !prev.open ? ('twilight' as const) : ('viridis' as const), flip: prev.kind === 'principal' && prev.open && !!p?.path_fit?.flipped }
+        : null;
+    const far = order ? (p?.order_counts?.too_far ?? prev?.tooFar ?? 0) : 0;
+    const secShown = !this.isCollapsed(key, 'cells') || !this.isCollapsed(key, 'order');
+    const legend: CellUse['legend'] = secShown && (cells || fit || far > 0) ? (fit ? ['fit', 'ordered', 'unused'] : ['ordered', 'unused']) : [];
+    if (!cells && !fit && !order && !legend.length) return null;
+    return { cells, fit, order, legend };
+  }
+
   // ---------------------------------------------------------------- overlays on the main plot
 
   /** What the main plot draws over the cells for `c` (its controls): the path being drawn, else the selected step's
@@ -763,8 +1064,20 @@ class Pseudotime {
       if (cv.periodic && pts.length) pts.push(pts[0]);
       if (pts.length >= 2) out.push({ pts, arrow: true });
     }
-    // Principal curve (Show curve): projected onto the plotted pair of its embedding, when both are among its columns
-    const r = key && this.orderCurveOn ? this.result(key) : null;
+    // Principal curve (Show curve): projected onto the plotted pair of its embedding, when both are among its columns;
+    // a preview's only while the step's panel is in view
+    const blk = key && this.orderCurveOn ? this.orderBlock(key) : null;
+    const shown = !!blk && blk.curve && (blk.run || this.stepOpen(key));
+    const r = shown ? this.result(key) : null;
+    const pf = shown && !r ? this.polarFit(key) : null;
+    if (pf && pf.rep === c.data_key) {
+      const [i, j] = [pf.columns.indexOf(ax[0]), pf.columns.indexOf(ax[1])];
+      if (i >= 0 && j >= 0) {
+        const pts = pf.curve.map((p): Pt => [p[i], p[j]]);
+        if (pts.length) pts.push(pts[0]);
+        if (pts.length >= 2) out.push({ pts, curve: 'polar', centre: [pf.centre[i], pf.centre[j]] });
+      }
+    }
     if (r && r.rep === c.data_key) {
       const [i, j] = [r.columns.indexOf(ax[0]), r.columns.indexOf(ax[1])];
       if (i >= 0 && j >= 0) {
@@ -797,16 +1110,12 @@ class Pseudotime {
     return typeof v === 'string' && v ? v : 'pseudotime';
   }
 
-  /** Why an action is off ('' = on). */
-  actionBlock(key: string, action: 'signal' | 'curve'): string {
+  /** Why Plot fitted curve is off ('' = on). */
+  actionBlock(key: string): string {
     if (ui.viewOnly) return 'Not available for view-only data';
     if (steps.busy || this.pending) return 'Locked while running';
     if (runtime.status !== 'ready') return 'Python not ready';
     if (this.drawing?.key === key) return 'Finish or abandon drawing first';
-    if (action === 'signal') {
-      const s = this.sections(key);
-      return s.order || s.cells || steps.reasons(key).blocked || this.basisProblem(key) || '';
-    }
     if (!this.fitted(this.keyAdded(key))) return 'Compute pseudotime first';
     return '';
   }
@@ -826,36 +1135,6 @@ class Pseudotime {
     } finally {
       this.pending = '';
     }
-  }
-
-  /** Order's path as drawn_path takes it: the drawn guide (Draw), or "auto" on Order's embedding and components. */
-  private orderGuide(key: string): PseudotimeGuide | null {
-    if (this.mode(key) === 'draw') return this.drawnGuide(key);
-    const [d0 = 0, d1 = 1] = this.orderDims(key);
-    return { path: 'auto', basis: this.orderRep(key), dims: [d0, d1] };
-  }
-
-  /** Plot signal: each component along Order's path, for the cells of Cells, in a plot tab. */
-  async plotSignal(key: string) {
-    if (this.actionBlock(key, 'signal')) return;
-    const guide = this.orderGuide(key);
-    if (!guide) return;
-    const v = steps.values[key] ?? {};
-    const cellsKey = this.cellsKey(key);
-    const res = await this.act('signal', 'Plot signal', () =>
-      runtime.backend.call('pseudotime.signal', {
-        use_rep: this.useRep(key),
-        guide: $state.snapshot(guide) as PseudotimeGuide,
-        residue_threshold: num(v.residue_threshold, 1),
-        roughness: num(v.roughness, 0),
-        min_snr: num(v.min_snr, 0.25),
-        cells_key: cellsKey,
-        cells_values: cellsKey ? ($state.snapshot(this.cellsValues(key)) as unknown[]) : null,
-      }),
-    );
-    if (!res) return;
-    this.signal = { ...this.signal, [key]: res };
-    plots.openSignal(key);
   }
 
   /** The fitted curve over the main plot, which shows "Use representation" colored by the pseudotime. */
@@ -965,6 +1244,9 @@ class Pseudotime {
     if (steps.schema(key)?.name !== GP) return;
     const principal = this.isPrincipal(key);
     this.orderCurveOn = true;
+    // the run's Order replaces a preview's; Color by order goes off (the plot shows the pseudotime)
+    this.orderBy = { ...this.orderBy, [key]: 'run' };
+    this.colorOrder = false;
     await this.showCurve(key, !principal);
     const r = principal ? this.result(key) : null;
     const c = plots.mainControls;
@@ -982,7 +1264,11 @@ class Pseudotime {
   reset() {
     this.drawing = null;
     this.drawn = {};
-    this.signal = {};
+    this.orderPrev = {};
+    this.orderBy = {};
+    this.colorOrder = false;
+    this.fitPrev = {};
+    this.fitDots = {};
     this.curve = null;
     this.curveOn = false;
     this.orderCurveOn = true;

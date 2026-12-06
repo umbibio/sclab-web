@@ -1,5 +1,6 @@
 // Color scales of the cell plot as 256-entry lookup tables, and the categorical palette. Oryel (genes, the default
-// continuous scale) and viridis (numeric obs columns), stops as in Plot.dc.html. The palette and the NA/point/overlay
+// continuous scale), viridis (numeric obs columns) and the cyclic twilight (Guided Pseudotime's initial order of a
+// closed path), stops as in Plot.dc.html. The palette and the NA/point/overlay
 // colors come from the design tokens (--sc-cat-1 … 20, --sc-plot-*), read from CSS at draw time so a theme applies.
 import type { Colorscale } from '../state/plots.svelte';
 
@@ -21,7 +22,22 @@ const VIRIDIS: RGB[] = ['#440154', '#482878', '#3E4A89', '#31688E', '#26828E', '
   (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)],
 );
 
-const STOPS: Record<Colorscale, RGB[]> = { Oryel: ORYEL, viridis: VIRIDIS };
+/** Cyclic, twilight-like (ends meet, no near-white seam): Guided Pseudotime's initial order of a closed path
+ *  (Plot.dc.html TWI). Not offered as a color scale of the plot controls. */
+const TWILIGHT: RGB[] = [
+  [168, 140, 186],
+  [112, 150, 196],
+  [92, 120, 186],
+  [94, 67, 165],
+  [66, 18, 87],
+  [71, 19, 64],
+  [142, 44, 80],
+  [186, 102, 87],
+  [196, 130, 120],
+  [168, 140, 186],
+];
+
+const STOPS: Record<Colorscale, RGB[]> = { Oryel: ORYEL, viridis: VIRIDIS, twilight: TWILIGHT };
 
 export const LUT_SIZE = 256;
 
@@ -101,4 +117,20 @@ export function readTheme(el: Element): PlotTheme {
     mono: v('--sc-font-mono', 'ui-monospace, monospace'),
     fsSm: parseFloat(v('--sc-fs-sm', '12px')) || 12,
   };
+}
+
+let probe: CanvasRenderingContext2D | null = null;
+
+/** `css` (any CSS color) at opacity `a`, as rgba(); `css` itself when it can't be read. */
+export function withAlpha(css: string, a: number): string {
+  probe ??= typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
+  if (!probe) return css;
+  probe.fillStyle = '#000';
+  probe.fillStyle = css;
+  const v = String(probe.fillStyle);
+  if (/^#[0-9a-f]{6}$/i.test(v)) return `rgba(${parseInt(v.slice(1, 3), 16)},${parseInt(v.slice(3, 5), 16)},${parseInt(v.slice(5, 7), 16)},${a})`;
+  const m = /^rgba?\(([^)]+)\)$/.exec(v);
+  if (!m) return css;
+  const [r, g, b, a0 = '1'] = m[1].split(',').map((x) => x.trim());
+  return `rgba(${r},${g},${b},${Number(a0) * a})`;
 }
