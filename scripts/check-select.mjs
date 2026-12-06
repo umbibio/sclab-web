@@ -1,0 +1,131 @@
+// Node Pyodide check of cell selection → sclab's filter_rows / apply_label through the rpc (as the worker calls it,
+// replies through MEMFS files): the app's own box / lasso geometry (src/lib/plot/select.ts) gives the same cells as
+// sclab's shape_mask on the same embedding; selection.count (dry run, reasons); selection.store (a mask);
+// filter_rows Keep and Drop with filters, a shape and a mask (n_obs, history entry, "No cells left" changes nothing);
+// apply_label into a new column and a boolean column (reason text); replay of the history on the reopened file;
+// the generated code.
+//   node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
+
+const [root, data] = process.argv.slice(2);
+if (!root || !data) {
+  console.error('usage: node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>');
+  process.exit(2);
+}
+const { inBox, inPolygon, countMask } = await import(pathToFileURL(join(root, 'src/lib/plot/select.ts')).href);
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const t0 = performance.now();
+const lap = (w) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${w}`);
+const assert = (ok, w) => {
+  if (!ok) throw new Error(`FAILED: ${w}`);
+  console.log(`ok · ${w}`);
+};
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+for (const f of readdirSync(join(root, 'src/py/sclab_web')).filter((f) => f.endsWith('.py')))
+  py.FS.writeFile(`${dir}/${f}`, readFileSync(join(root, 'src/py/sclab_web', f), 'utf8'));
+await py.runPythonAsync('import sclab, sclab_web');
+lap('sclab ' + py.runPython('sclab.__version__'));
+
+const call = async (method, params = {}) => {
+  const res = JSON.parse(await rpcReply(py, method, params));
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
+  return res.result;
+};
+const fails = async (method, params) => {
+  const res = JSON.parse(await rpcReply(py, method, params));
+  return res.ok ? null : res.error;
+};
+
+py.FS.mkdirTree('/data');
+const path = `/data/${basename(data)}`;
+py.FS.writeFile(path, readFileSync(data));
+
+let s = await call('dataset.open', { path, name: basename(data) });
+for (const step of ['qc', 'preprocess', 'pca']) {
+  const r = await call('step.run', { step, params: {} });
+  assert(r.entry.status === 'success', step);
+}
+const N = (await call('dataset.summary')).n_obs;
+lap(`${N} cells after QC → Preprocess → PCA`);
+
+// positions as the plot gets them
+await call('plot.coords', { data_key: 'X_pca', x: 0, y: 1 });
+const { x, y } = takeBuffers(py);
+assert(x.length === N, 'plot.coords x has n_obs values');
+let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+for (let i = 0; i < N; i++) {
+  lo = [Math.min(lo[0], x[i]), Math.min(lo[1], y[i])];
+  hi = [Math.max(hi[0], x[i]), Math.max(hi[1], y[i])];
+}
+const at = (fx, fy) => [lo[0] + fx * (hi[0] - lo[0]), lo[1] + fy * (hi[1] - lo[1])];
+
+// box: app geometry vs sclab
+const [bx0, by0] = at(0.1, 0.1), [bx1, by1] = at(0.45, 0.6);
+const box = { type: 'box', basis: 'X_pca', dims: [0, 1], x: [bx0, bx1], y: [by0, by1] };
+const appBox = countMask(inBox(x, y, bx0, bx1, by0, by1));
+let c = await call('selection.count', { shape: box });
+assert(c.reason === null && c.selected === appBox, `box: sclab ${c.selected} = app ${appBox}`);
+// lasso
+const poly = [at(0.2, 0.2), at(0.8, 0.25), at(0.6, 0.5), at(0.85, 0.85), at(0.15, 0.7)];
+const lasso = { type: 'lasso', basis: 'X_pca', dims: [0, 1], polygon: poly };
+const appLasso = countMask(inPolygon(x, y, poly));
+c = await call('selection.count', { shape: lasso });
+assert(c.reason === null && c.selected === appLasso, `lasso: sclab ${c.selected} = app ${appLasso}`);
+// filters ∩ shape, drop
+c = await call('selection.count', { shape: lasso, drop: true });
+assert(c.kept === N - appLasso, `drop dry run keeps ${c.kept}`);
+c = await call('selection.count', { filters: { total_counts: { ge: 0 } } });
+assert(c.selected === N, 'ge filter (all cells)');
+c = await call('selection.count', { filters: { nope: { isin: ['a'] } } });
+assert(c.reason && c.selected === 0, `missing column reason: ${c.reason}`);
+c = await call('selection.count', { filters: { total_counts: { ge: 1e12 } } });
+assert(c.reason === 'No cells left', 'nothing selected → No cells left');
+
+// "No cells left" on run changes nothing
+const err = await fails('step.run', { step: 'filter_rows', params: { filters: { total_counts: { ge: 1e12 } } } });
+assert(err && /No cells left/.test(err.message), `filter_rows refuses: ${err?.message}`);
+assert((await call('dataset.summary')).n_obs === N, 'n_obs unchanged after the refusal');
+
+// Keep the lasso
+let r = await call('step.run', { step: 'filter_rows', params: { shape: lasso, n: appLasso } });
+assert(r.entry.status === 'success' && r.summary.n_obs === appLasso, `Keep lasso → ${r.summary.n_obs} cells`);
+// a mask on the kept cells: drop the first 10
+const sid = (await call('selection.store', { indices: [...Array(10).keys()] })).id;
+c = await call('selection.count', { mask: sid, drop: true });
+assert(c.selected === 10 && c.kept === appLasso - 10, `mask ${sid}: drop 10`);
+r = await call('step.run', { step: 'filter_rows', params: { mask: sid, n: 10, drop: true } });
+assert(r.summary.n_obs === appLasso - 10, `Drop mask → ${r.summary.n_obs} cells`);
+assert(await fails('selection.store', { indices: [1e9] }), 'selection.store rejects an out-of-range index');
+
+// apply_label: new column, then a boolean column
+const sid2 = (await call('selection.store', { indices: [0, 1, 2, 3, 4] })).id;
+r = await call('step.run', { step: 'apply_label', params: { column: 'picked', label: 'yes', mask: sid2, n: 5 } });
+assert(r.entry.status === 'success', 'apply_label into a new column');
+const e2 = await fails('step.run', { step: 'apply_label', params: { column: 'total_counts', label: 'x', mask: sid2, n: 5 } });
+assert(e2 && /labels go into categorical or boolean columns/.test(e2.message), `numeric column refused: ${e2?.message}`);
+
+const hist = (await call('dataset.summary')).history ?? [];
+const steps = (Array.isArray(hist) ? hist : []).map((h) => h.step ?? h).join(' → ');
+console.log('history', steps);
+
+// replay on the reopened file: the lasso Keep (a shape replays from the data). A mask entry can't replay yet: its mask
+// lives in the dataset's uns, not in the history entry (asked scLab Dev, 2026-12-06), so stop before the first one.
+const all = JSON.parse(await py.runPythonAsync('import json, sclab; json.dumps(sclab.read_step_history(sclab_web.rpc._session().adata), default=str)'));
+const firstMask = all.findIndex((e) => e.params?.mask);
+await call('dataset.open', { path, name: basename(data) });
+const rs = await call('session.replay', { entries: all.slice(0, firstMask) });
+assert(rs.n_obs === appLasso, `replay of the shape Keep → ${rs.n_obs} cells (expected ${appLasso})`);
+const miss = await fails('session.replay', { entries: all });
+console.log(`known gap · mask replay: ${miss ? miss.message.slice(0, 120) : 'replays now (gap closed)'}`);
+const code = await call('session.code');
+const text = typeof code === 'string' ? code : JSON.stringify(code);
+assert(/filter_rows|select|apply_label|picked/.test(text), 'generated code mentions the selection steps');
+lap('SELECT OK');

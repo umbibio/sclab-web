@@ -834,6 +834,13 @@ export interface Methods {
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string; unset?: string[] }; result: PanelState };
   /** Raises ValueError (input check) or RuntimeError (unavailable). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
+  /** sclab dev50 Session.store_selection: an arbitrary selection ("as mask", positions in obs order) → its id for filter_rows / apply_label params.mask */
+  'selection.store': { params: { indices: number[] }; result: { id: string } };
+  /** sclab dev50 Session.selection_count: dry run of filter_rows (reason: "No cells left", "Load the data into memory first", a missing column) */
+  'selection.count': {
+    params: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, unknown> | null; mask?: string | null; drop?: boolean };
+    result: { selected: number; kept: number; reason: string | null };
+  };
   'step.action': { params: { step: string; action: string; params?: Record<string, unknown> }; result: StepResult };
   /** Restore without a restore point: after reopening the source, replay these history
    *  entries (e.g. the summary's history up to the stopped step). */

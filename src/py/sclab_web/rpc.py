@@ -1311,6 +1311,29 @@ def step_action(step: str, action: str, params: dict | None = None):
     return {"summary": summary(), "entry": entry}
 
 
+@method("selection.store")
+def selection_store(indices: list):
+    """Store an arbitrary cell selection (several shapes, log axes: "as mask") in the dataset for filter_rows /
+    apply_label: ``indices`` the selected cells' positions in obs order. Returns ``{"id"}`` (sclab dev50
+    Session.store_selection: a new id per call, saved in uns["sclab"]["selections"]; pass it as params["mask"])."""
+    import numpy as np
+
+    session = _session()
+    mask = np.zeros(session.adata.n_obs, dtype=bool)
+    idx = np.asarray(indices, dtype=np.int64)
+    if idx.size and (idx.min() < 0 or idx.max() >= mask.size):
+        raise ValueError(f"cell index out of range (n_obs {mask.size})")
+    mask[idx] = True
+    return {"id": session.store_selection(mask)}
+
+
+@method("selection.count")
+def selection_count(filters: dict | None = None, shape: dict | None = None, mask: str | None = None, drop: bool = False):
+    """Dry run of filter_rows (sclab dev50 Session.selection_count): ``{"selected", "kept", "reason"}``, reason None,
+    "No cells left", "Load the data into memory first" (counts still given), or a missing column / selection."""
+    return _session().selection_count(filters=filters, shape=shape, mask=mask, drop=bool(drop))
+
+
 @method("session.replay")
 def session_replay(entries: list):
     """Apply recorded history entries to the open dataset, after a reopen or a restore point.
