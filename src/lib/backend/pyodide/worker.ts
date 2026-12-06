@@ -537,7 +537,7 @@ async function datasetExportH5ad(): Promise<{ result: { bytes: Uint8Array } } | 
   }
 }
 
-/** plot.*, result.dotplot: the handler leaves numpy arrays in sclab_web.rpc's buffers and returns their metadata; the arrays go to the
+/** plot.*, result.dotplot, pseudotime.fit_dots: the handler leaves numpy arrays in sclab_web.rpc's buffers and returns their metadata; the arrays go to the
  *  page as typed arrays (copied out of the wasm heap once, then transferred), not as JSON lists. */
 async function withBuffers(method: string, params: unknown): Promise<{ result: unknown; transfer: Transferable[] } | string> {
   const out = await call(method, params);
@@ -570,7 +570,7 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
-  if (method === 'plot.coords' || method === 'plot.color' || method === 'result.dotplot') return withBuffers(method, params);
+  if (method === 'plot.coords' || method === 'plot.color' || method === 'result.dotplot' || method === 'pseudotime.fit_dots') return withBuffers(method, params);
   if (method === 'packages.install') return installFeature(id, params.feature);
   if (method === 'snapshot.status') return ok(await snapshotStatus());
   if (method === 'snapshot.save') return ok(await snapshotSave(params.id, params.dir));

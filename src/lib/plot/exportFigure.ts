@@ -3,7 +3,7 @@
 import { saveBytes, saveText } from '../download';
 import { drawTicks, svgTicks } from './axes';
 import { stops, type PlotTheme } from './colormaps';
-import { slotColors, type Encoded } from './encode';
+import { factorsOf, slotColors, type Encoded } from './encode';
 import { buildAtlas, drawPoints, svgPoints, type Rect, type View } from './render';
 import { viewTicks } from './ticks';
 
@@ -105,7 +105,7 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
   ctx.beginPath();
   ctx.rect(r.l * scale, r.t * scale, r.w * scale, r.h * scale);
   ctx.clip();
-  const atlas = buildAtlas(slotColors(s.enc, t), !!s.enc.size, s.diameter, scale);
+  const atlas = buildAtlas(slotColors(s.enc, t), factorsOf(s.enc), s.diameter, scale);
   drawPoints(ctx, s.x, s.y, s.enc, atlas, s.view, r, scale, s.opacity);
   ctx.restore();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);

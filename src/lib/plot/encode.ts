@@ -7,7 +7,7 @@
 // shuffle; a counting sort keeps it O(n).
 import type { PlotColor } from '../backend';
 import type { Colorscale } from '../state/plots.svelte';
-import { lut, LUT_SIZE, PALETTE_SIZE, type PlotTheme } from './colormaps';
+import { lut, LUT_SIZE, PALETTE_SIZE, withAlpha, type PlotTheme } from './colormaps';
 
 /** Size factors relative to the marker size: bucket 0 = 0 or missing (sclab's "Min. size" 0.3), then 0.6–1.5 by rank. */
 export const SIZE_FACTORS = [0.3, 0.6, 0.75, 0.9, 1.05, 1.2, 1.35, 1.5];
@@ -32,6 +32,36 @@ export interface Encoded {
   legend: Legend;
   /** the value under the pointer, as text ("3", "1.27", "NA") */
   valueText: (i: number) => string;
+  /** size factor per bucket of `size` (default SIZE_FACTORS) */
+  factors?: number[];
+  /** Guided Pseudotime's cell use (withUse): the `base` slots of the palette, then (`fade`) the same faded, then the
+   *  "not used" grey */
+  use?: { base: number; fade: boolean };
+}
+
+/** Opacity of a selected cell outside Principal curve's fit subset (HANDOFF Previews: 35%). */
+export const FADE_ALPHA = 0.35;
+/** Size of a cell not used (outside Cells, or too far from the curve): 60% of the marker. */
+export const UNUSED_SIZE = 0.6;
+
+/** Guided Pseudotime's cell use over `e`: `unused` cells (1: outside the Cells selection, or with no order) small and
+ *  in the NA grey, drawn first (behind); `faded` cells (1: outside the fit subset) in their color at 35%. */
+export function withUse(e: Encoded, unused: Uint8Array | null, faded: Uint8Array | null): Encoded {
+  if (!unused && !faded) return e;
+  const n = e.n;
+  const base = e.nSlots;
+  const U = base * (faded ? 2 : 1);
+  const slot = new Uint16Array(n);
+  for (let i = 0; i < n; i++) slot[i] = unused?.[i] ? U : faded?.[i] ? base + e.slot[i] : e.slot[i];
+  const plain = e.size ? (e.factors ?? SIZE_FACTORS) : [1];
+  const factors = [...plain, UNUSED_SIZE];
+  const size = new Uint8Array(n);
+  for (let i = 0; i < n; i++) size[i] = unused?.[i] ? plain.length : e.size ? e.size[i] : 0;
+  const order = new Uint32Array(n);
+  let k = 0;
+  if (unused) for (let j = 0; j < n; j++) if (unused[e.order[j]]) order[k++] = e.order[j];
+  for (let j = 0; j < n; j++) if (!unused?.[e.order[j]]) order[k++] = e.order[j];
+  return { ...e, nSlots: U + 1, slot, size, factors, order, use: { base, fade: !!faded } };
 }
 
 const shuffles = new Map<number, Uint32Array>();
@@ -169,7 +199,12 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
 
 /** CSS color of every slot under `theme`. */
 export function slotColors(e: Encoded, theme: PlotTheme): string[] {
-  if (e.palette.kind === 'point') return [theme.point];
-  if (e.palette.kind === 'cat') return [...theme.cat, theme.na];
-  return [...lut(e.palette.scale), theme.na];
+  const base = e.palette.kind === 'point' ? [theme.point] : e.palette.kind === 'cat' ? [...theme.cat, theme.na] : [...lut(e.palette.scale), theme.na];
+  if (!e.use) return base;
+  return [...base, ...(e.use.fade ? base.map((c) => withAlpha(c, FADE_ALPHA)) : []), theme.na];
+}
+
+/** Size factor per bucket of `e.size` ([1] without sizes). */
+export function factorsOf(e: Encoded): number[] {
+  return e.size ? (e.factors ?? SIZE_FACTORS) : [1];
 }

@@ -19,7 +19,8 @@ export type ColorBy = { gene: string; column?: undefined } | { column: string; g
 /** The color's name: the gene or the column. */
 export const colorName = (c: ColorBy) => c.gene ?? c.column;
 
-export type Colorscale = 'Oryel' | 'viridis';
+/** 'twilight' (cyclic) only for Guided Pseudotime's initial order: not in COLORSCALES */
+export type Colorscale = 'Oryel' | 'viridis' | 'twilight';
 export const COLORSCALES: Colorscale[] = ['viridis', 'Oryel'];
 
 /** Pinned views' `gene`: a gene colors the plot instead of `color`. `layer` null: the default (the log-normalized
@@ -133,10 +134,10 @@ export interface DotTab {
   gene: string | null;
 }
 
-/** Guided Pseudotime's Plot signal (pseudotime.signal), for a step item. */
-export interface SignalTab {
+/** Guided Pseudotime's fit preview (Preview fits: panel_state fit_preview, pseudotime.fit_dots), for a step item. */
+export interface FitPreviewTab {
   id: string;
-  kind: 'signal';
+  kind: 'fitpreview';
   /** the step item key */
   step: string;
 }
@@ -174,7 +175,7 @@ export interface ExprTab {
   expr: ExprSpec;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | SignalTab | StartTab | VarianceTab;
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -422,7 +423,7 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<SignalTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'>;
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -435,8 +436,8 @@ const tabKey = (t: NewTab) =>
     ? `dot|${t.key}|${t.identity ?? ''}`
     : t.kind === 'expr'
     ? `expr|${t.expr.gene}|${t.expr.x}|${t.expr.layer ?? ''}`
-    : t.kind === 'signal'
-    ? `signal|${t.step}`
+    : t.kind === 'fitpreview'
+    ? `fitpreview|${t.step}`
     : t.kind === 'start'
     ? `start|${t.step}`
     : t.kind === 'variance'
@@ -509,7 +510,7 @@ class Plots {
     }
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
     if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
-    if (t.kind === 'signal') return 'Pseudotime · signal';
+    if (t.kind === 'fitpreview') return 'Pseudotime · fit preview';
     if (t.kind === 'start') return 'Pseudotime · start';
     if (t.kind === 'variance') return 'PCA · variance ratio';
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
@@ -617,9 +618,9 @@ class Plots {
     this.open({ kind: 'dot', key, identity, groupby, genes: 'top3', custom: [], swap: false, scale: false, gene: null }, false);
   }
 
-  /** Guided Pseudotime's Plot signal of a step item in its own tab, shown. */
-  openSignal(step: string) {
-    this.open({ kind: 'signal', step }, false);
+  /** Guided Pseudotime's fit preview of a step item in its own tab, shown. */
+  openFitPreview(step: string) {
+    this.open({ kind: 'fitpreview', step }, false);
   }
 
   /** PCA's variance ratio in its own tab, shown (replaces the one open: a PCA run changes it). */

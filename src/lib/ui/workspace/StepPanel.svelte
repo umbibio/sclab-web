@@ -8,7 +8,7 @@
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { exportWhat, hasHvgMethod, mb, steps } from '../../state/steps.svelte';
+  import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
@@ -38,8 +38,9 @@
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
   const gpBlock = $derived(gp ? pseudotime.runBlock(name) : '');
-  /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). */
-  const shownActions = $derived((schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
+  /** Drop doublets is hidden while a Zarr is in view only (sclab keeps or drops cells only once loaded). Guided
+   *  Pseudotime's (Preview order, Preview fits) sit in its sections. */
+  const shownActions = $derived(gp ? [] : (schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
   /** Guided Pseudotime: the first section's reason ("Fix Start above" for Start's) */
   const blockedLine = $derived(gp ? pseudotime.runLine(name) : reasons.blocked);
   const shown = $derived(schema && panel && !gp ? schema.params.filter((p) => panel.params[p.name]) : []);
@@ -216,7 +217,7 @@
             </div>
           {/if}
           <div class="runrow">
-            {#if mine}
+            {#if mine && !(job.action in PREVIEWS)}
               <button type="button" class="btn running" disabled>
                 <Icon name="loader-circle" size={16} spin />
                 {job.phase === 'cancelling' ? 'Cancelling…' : job.phase === 'installing' ? 'Installing' : 'Running'}

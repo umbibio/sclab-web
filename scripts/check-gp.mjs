@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { rpcReply } from './pyfiles.mjs';
+import { rpcReply, takeBuffers } from './pyfiles.mjs';
 const [root, data] = process.argv.slice(2);
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
@@ -247,4 +247,80 @@ try {
 assert(threw.includes('No cells selected'), `signal with no category: ${threw}`);
 const sigAll = await call('pseudotime.signal', { use_rep: 'X_pca', guide, cells_key: 'batch', cells_values: null });
 assert(sigAll.n_cells === sig.n_cells, 'signal with cells_values null: all categories');
+
+// ---------------------------------------------------------------- previews (sclab dev49): preview_order / preview_fits
+// step.action, no history entry; panel_state polar_fit / loop_fit / path_fit / fit_preview; rpc's order_counts and
+// pseudotime.fit_dots (buffers, as the worker's withBuffers)
+await py.runPythonAsync(`
+import sclab_web.rpc as r
+a = r.S.adata
+a.obs.drop(columns=["drawn_path"], inplace=True, errors="ignore")
+a.uns.pop("drawn_path", None)`);
+const hist = async () => (await call('dataset.summary')).history.length;
+const act = (action, params) => call('step.action', { step: GP, action, params });
+const polarV = { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_shape: 'Closed', root_key: null, order_fit_key: null, order_rep: 'X_ring', order_dims: [0, 1], cells_key: 'batch', cells_values: [one], key_added: 'pt_prev' };
+st = await panel(polarV);
+assert(st.actions.preview_order?.enabled === true, `preview_order enabled (${JSON.stringify(st.actions.preview_order)})`);
+assert(st.actions.preview_fits?.enabled === false && st.actions.preview_fits.tooltip === 'Preview the order first', `preview_fits before an order: "${st.actions.preview_fits?.tooltip}"`);
+assert(st.order_counts === undefined, 'no order_counts without drawn_path');
+let h0 = await hist();
+t = performance.now();
+res = await act('preview_order', polarV);
+lap(`preview_order Polar: ${((performance.now() - t) / 1000).toFixed(1)} s`);
+assert(res.entry === null && res.summary.history.length === h0 && (await hist()) === h0, 'preview_order adds no history entry');
+assert(res.summary.obs.some((o) => o.name === 'drawn_path'), 'preview_order writes obs["drawn_path"] (in the summary)');
+n = await nan('drawn_path');
+assert(n.outside === 0 && n.inside > nOne / 2, `drawn_path for the Cells selection only: ${n.inside} of ${nOne}`);
+st = await panel(polarV);
+const pol = st.polar_fit;
+assert(pol && pol.rep === 'X_ring' && JSON.stringify(pol.columns) === '[0,1]' && pol.centre.length === 2, `polar_fit on ${pol?.rep} ${JSON.stringify(pol?.columns)}`);
+assert(pol.curve.length === 256 && pol.curve[0].length === 2 && JSON.stringify(pol.zero_angle) === '[1,0]' && pol.direction === 'counterclockwise', `polar_fit curve ${pol.curve.length} × ${pol.curve[0].length}, zero ${JSON.stringify(pol.zero_angle)}, ${pol.direction}`);
+assert(st.loop_fit == null && st.path_fit == null && st.fit_preview == null, 'Polar preview: no loop_fit, path_fit or fit_preview');
+const oc = st.order_counts;
+assert(oc && oc.ordered === n.inside && oc.ordered + oc.too_far === nOne && pol.too_far === oc.too_far, `order_counts ${JSON.stringify(oc)}, polar_fit.too_far ${pol.too_far}`);
+assert(st.actions.preview_fits.enabled === true, `preview_fits enabled after the order (${st.actions.preview_fits.tooltip})`);
+// Preview fits
+h0 = await hist();
+t = performance.now();
+res = await act('preview_fits', polarV);
+lap(`preview_fits: ${((performance.now() - t) / 1000).toFixed(1)} s`);
+assert(res.entry === null && (await hist()) === h0, 'preview_fits adds no history entry');
+st = await panel(polarV);
+const fp = st.fit_preview;
+const pcaW = Number(py.runPython('import sclab_web.rpc as r; r.S.adata.obsm["X_pca"].shape[1]'));
+assert(fp && fp.rep === 'X_pca' && fp.columns.length === pcaW && fp.t.length === 101 && fp.curves.length === 101 && fp.curves[0].length === pcaW, `fit_preview ${fp?.rep}: ${fp?.columns?.length} columns, t ${fp?.t?.length}, curves ${fp?.curves?.length} × ${fp?.curves?.[0]?.length}`);
+assert(fp.snr.length === pcaW && Math.abs(Math.max(...fp.snr) - 1) < 1e-3 && fp.kept.length === pcaW && fp.kept.every((k, i) => k === fp.snr[i] >= fp.min_snr), `fit_preview snr best ${Math.max(...fp.snr)}, min_snr ${fp.min_snr}, kept ${fp.kept.filter(Boolean).length}`);
+lap(`fit_preview JSON ${JSON.stringify(fp).length} chars; columns ${JSON.stringify(fp.columns.slice(0, 3))}`);
+const dots = await call('pseudotime.fit_dots', { use_rep: 'X_pca', cells_key: 'batch', cells_values: [one] });
+const buf = takeBuffers(py);
+assert(dots.m === Math.min(16, pcaW) && dots.shown === Math.min(1500, oc.ordered) && dots.n_cells === oc.ordered && dots.periodic === true, `fit_dots ${JSON.stringify(dots)}`);
+assert(buf.t instanceof Float32Array && buf.t.length === dots.shown && buf.values.length === dots.shown * dots.m && buf.t.every((v) => v >= 0 && v <= 1) && buf.values.every(Number.isFinite), `fit_dots buffers t ${buf.t?.length}, values ${buf.values?.length}`);
+// a run resets fit_preview (and turns the order into the run's)
+res = await call('step.run', { step: GP, params: polarV });
+st = await panel(polarV);
+assert(res.entry.status === 'success' && st.fit_preview == null && st.polar_fit, 'a run resets fit_preview, keeps polar_fit');
+await act('preview_fits', polarV);
+assert((await panel(polarV)).fit_preview, 'preview_fits after the run');
+// Principal curve Closed: loop_fit; preview_order resets fit_preview
+const pcV = { ...polarV, order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: [0, 1, 2], cells_key: null };
+h0 = await hist();
+res = await act('preview_order', pcV);
+st = await panel(pcV);
+assert(res.entry === null && (await hist()) === h0 && st.loop_fit && st.polar_fit == null && st.path_fit == null && st.fit_preview == null, `Principal preview: loop_fit ${JSON.stringify(st.loop_fit?.plane)}, polar_fit none, fit_preview reset`);
+assert(st.order_counts.ordered + st.order_counts.too_far === nObs && st.loop_fit.too_far === st.order_counts.too_far, `Principal order_counts ${JSON.stringify(st.order_counts)}`);
+// Principal curve Open: progress 1..3 of 3 through the action, path_fit
+const openV = { ...pcV, order_shape: 'Open', order_dims: null, start: 'As drawn' };
+prog.length = 0;
+res = await act('preview_order', openV);
+assert(prog.join(', ') === 'Fitting path 1/3, Fitting path 2/3, Fitting path 3/3', `Open preview progress: ${prog.join(', ')}`);
+st = await panel(openV);
+assert(res.entry === null && st.path_fit && st.loop_fit == null && st.polar_fit == null, `Open preview: path_fit ${st.path_fit?.curve?.length} × ${st.path_fit?.columns?.length}`);
+// Draw: obs["drawn_path"] only
+const drawV = { ...vals0, order_method: 'Draw', cells_key: null };
+res = await act('preview_order', drawV);
+st = await panel(drawV);
+assert(res.entry === null && st.loop_fit == null && st.path_fit == null && st.polar_fit == null && st.order_counts.ordered > 0, `Draw preview: order_counts ${JSON.stringify(st.order_counts)}`);
+// disabled with the order's reason
+st = await panel({ ...polarV, order_dims: [0, 1, 2] });
+assert(st.actions.preview_order.enabled === false && st.actions.preview_order.tooltip === 'Polar uses 2 components for now', `preview_order disabled: "${st.actions.preview_order.tooltip}"`);
 console.log('CHECK GP OK');

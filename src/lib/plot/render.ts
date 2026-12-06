@@ -2,7 +2,7 @@
 // into a sprite atlas at device pixels, then each point is one drawImage at whole device pixels, in draw order.
 // The same code draws the PNG export (at the export scale); points.svg writes the same marks as SVG.
 import type { Encoded } from './encode';
-import { SIZE_FACTORS } from './encode';
+import { factorsOf, SIZE_FACTORS } from './encode';
 
 /** A data window: x from x0 to x1, y from y0 to y1. */
 export interface View {
@@ -79,8 +79,9 @@ export interface Atlas {
 }
 
 /** Discs of every slot color × size bucket, `d` CSS px across at size 1×, at `scale` device px per CSS px. */
-export function buildAtlas(colors: string[], sized: boolean, d: number, scale: number): Atlas {
-  const factors = sized ? SIZE_FACTORS : [1];
+export function buildAtlas(colors: string[], sized: boolean | number[], d: number, scale: number): Atlas {
+  // a list: the size factors per bucket (Encoded.factors, factorsOf)
+  const factors = Array.isArray(sized) ? sized : sized ? SIZE_FACTORS : [1];
   const diam = factors.map((f) => Math.max(1, d * f * scale));
   const cell = Math.ceil(Math.max(...diam)) + 2;
   const nSizes = factors.length;
@@ -264,6 +265,7 @@ export function svgPoints(x: Float32Array, y: Float32Array, e: Encoded, colors: 
   const kx = rect.w / (view.x1 - view.x0);
   const ky = rect.h / (view.y1 - view.y0);
   const out: string[] = [];
+  const factors = factorsOf(e);
   let cur = -1;
   for (let j = 0; j < e.order.length; j++) {
     const i = e.order[j];
@@ -276,7 +278,7 @@ export function svgPoints(x: Float32Array, y: Float32Array, e: Encoded, colors: 
       out.push(`<g fill="${colors[s]}">`);
       cur = s;
     }
-    const r = (d * (e.size ? SIZE_FACTORS[e.size[i]] : 1)) / 2;
+    const r = (d * (e.size ? factors[e.size[i]] : 1)) / 2;
     out.push(`<circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r.toFixed(2)}"/>`);
   }
   if (cur >= 0) out.push('</g>');

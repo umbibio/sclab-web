@@ -12,7 +12,7 @@
   import { views } from '../../state/views.svelte';
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
-  import SignalFigure from '../plot/SignalFigure.svelte';
+  import FitPreviewFigure from '../plot/FitPreviewFigure.svelte';
   import VarianceFigure from '../plot/VarianceFigure.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
@@ -170,12 +170,8 @@
         {#key act.id}<CellPlot tabId={act.id} controls={act.controls} highlight={act.highlight} name={plots.label(act)} />{/key}
       {:else if act.kind === 'expr'}
         {#key act.id}<CellPlot tabId={act.id} controls={exprControls(act.expr)} highlight={[]} name={plots.label(act)} geneY />{/key}
-      {:else if act.kind === 'signal'}
-        {#if pseudotime.signal[act.step]}
-          <SignalFigure data={pseudotime.signal[act.step]} />
-        {:else}
-          <p class="gone">Plot signal again to show it</p>
-        {/if}
+      {:else if act.kind === 'fitpreview'}
+        <FitPreviewFigure step={act.step} />
       {:else if act.kind === 'variance'}
         <div class="startfig"><VarianceFigure data={act.data} /></div>
       {:else if act.kind === 'start'}

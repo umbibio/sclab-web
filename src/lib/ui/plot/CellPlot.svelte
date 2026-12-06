@@ -10,14 +10,19 @@
      (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
      value axis selects a range of cells, Escape clears it). The hint pill at the bottom left says how to use 1D and 3D.
      The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
-     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D). -->
+     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D).
+     Guided Pseudotime's previews (pseudotime.cellUse, while its panel is in view and the plot shows Order's embedding):
+     cells outside the Cells selection small and grey behind the others, selected cells outside Principal curve's fit
+     subset at 35%, the cells colored by the initial order ("colored by initial order (preview)", a 0 to 1 bar: cyclic
+     for a closed order, viridis for an open one; cells without an order grey and small), and the corner legend
+     "Fit · Ordered · Not used". -->
 <script lang="ts">
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
   import { gradient } from '../../plot/colormaps';
   import { countFinite, countIn, rangeLabel } from '../../plot/dist1d';
   import type { DistInput } from '../../plot/dist1dDraw';
-  import { encode, fmtValue } from '../../plot/encode';
+  import { encode, fmtValue, withUse } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { fmtInt } from '../../state/clock.svelte';
   import {
@@ -34,7 +39,7 @@
     type Values,
   } from '../../state/plotData.svelte';
   import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, type PlotControls } from '../../state/plots.svelte';
-  import { pseudotime } from '../../state/pseudotime.svelte';
+  import { ORDER_COLUMN, pseudotime, type CellUse } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
@@ -86,6 +91,8 @@
 
   const overlays = $derived(isMain && dims === '2D' ? pseudotime.overlays(controls) : []);
   const pathTag = $derived(isMain && dims === '2D' ? pseudotime.tag(controls) : '');
+  /** Guided Pseudotime's cell use on the main plot (previews), null: none */
+  const use = $derived<CellUse | null>(isMain && dims === '2D' && !geneY ? pseudotime.cellUse(controls) : null);
 
   /** PNG resolution: the Views tab's (requirements §4.8: 50–1200, default 200; 100 = as on screen). */
   const DPI = $derived(views.dpi);
@@ -95,7 +102,8 @@
   const LEGEND_MAX = 300;
 
   const creq = $derived(geneY ? exprRequest(controls) : coordsRequest(controls));
-  const kreq = $derived(colorRequest(controls));
+  // colored by the initial order (Color by order): obs["drawn_path"] instead of the plot's color
+  const kreq = $derived<ColorRequest | null>(use?.order ? { column: ORDER_COLUMN } : colorRequest(controls));
   const dreq = $derived(is1 ? distRequest(controls) : null);
   const ckey = $derived(JSON.stringify(creq));
   const kkey = $derived(JSON.stringify(kreq));
@@ -180,15 +188,69 @@
     }, failed(n));
   });
 
+  // the categorical columns of the cell use (Cells, the fit subset): their codes, per dataset state
+  const useCols = $derived(JSON.stringify([use?.cells?.column ?? null, use?.fit?.column ?? null]));
+  let useCodes = $state.raw<{ id: number; cols: Record<string, PlotColor> }>({ id: 0, cols: {} });
+  $effect(() => {
+    const id = plotData.dataId();
+    const cols = (JSON.parse(useCols) as (string | null)[]).filter((c): c is string => !!c);
+    if (!id || !cols.length || steps.busy) return;
+    let live = true;
+    Promise.all(cols.map((col) => plotData.color(id, { column: col }).then((c) => [col, c] as const, () => null))).then((rs) => {
+      if (live) useCodes = { id, cols: Object.fromEntries(rs.filter((r) => !!r)) };
+    });
+    return () => {
+      live = false;
+    };
+  });
+  /** 1 per cell in `spec`'s categories of its column (null: not known) */
+  function maskOf(spec: { column: string; values: string[] } | null | undefined, n: number): Uint8Array | null {
+    if (!spec || useCodes.id !== plotData.dataId()) return null;
+    const c = useCodes.cols[spec.column];
+    if (!c || c.kind !== 'categorical' || c.codes.length !== n) return null;
+    const on = new Set(spec.values);
+    const keep = c.categories.map((x) => on.has(x));
+    const m = new Uint8Array(n);
+    for (let i = 0; i < n; i++) m[i] = c.codes[i] !== c.na_code && keep[c.codes[i]] ? 1 : 0;
+    return m;
+  }
+
   /** its own derived: a recolor keeps the same positions, so Scatter keeps its hover index */
   const pos = $derived(shown?.pos ?? null);
   /** zoom is kept per controls and per positions: other data (a new dataset, a rerun step) fits again */
   const viewKey = $derived(pos ? `${ckey}|${pos.n}|${pos.x_range}|${pos.y_range}${pos.z_range ? `|${pos.z_range}` : ''}` : ckey);
-  const color = $derived(shown?.color ?? null);
+  /** the initial order as colors (0 to 1, reversed for an Open order whose Start at flipped since the preview) */
+  const orderColor = $derived.by((): PlotColor | null => {
+    const c = shown?.color ?? null;
+    if (!use?.order || c?.kind !== 'numeric' || c.column !== ORDER_COLUMN) return null;
+    return { ...c, values: use.order.flip ? c.values.map((v) => 1 - v) : c.values, range: [0, 1], n_nan: 0 };
+  });
+  const color = $derived(orderColor ?? shown?.color ?? null);
   const isGene = $derived(color?.kind === 'numeric' && !!color.gene);
-  const scale = $derived(isGene ? (controls.gene?.colorscale ?? 'Oryel') : (controls.colorscale ?? 'viridis'));
-  const emphasize = $derived(controls.emphasize_values);
-  const enc = $derived(shown ? encode(shown.pos.n, color, { highlight, colorscale: scale, emphasize, gene: isGene }) : null);
+  const scale = $derived(orderColor && use?.order ? use.order.scale : isGene ? (controls.gene?.colorscale ?? 'Oryel') : (controls.colorscale ?? 'viridis'));
+  const emphasize = $derived(controls.emphasize_values && !orderColor);
+  const encBase = $derived(shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene }) : null);
+  /** the cell use over the colors: not used (outside Cells, no order) small and grey behind, outside the fit subset faded */
+  const enc = $derived.by(() => {
+    const e = encBase;
+    if (!e || !shown || !use) return e;
+    const n = shown.pos.n;
+    const sel = maskOf(use.cells, n);
+    const fit = maskOf(use.fit, n);
+    const ov = orderColor?.kind === 'numeric' ? orderColor.values : null;
+    if (!sel && !fit && !ov) return e;
+    let unused: Uint8Array | null = null;
+    if (sel || ov) {
+      unused = new Uint8Array(n);
+      for (let i = 0; i < n; i++) unused[i] = (sel && !sel[i]) || (ov && Number.isNaN(ov[i])) ? 1 : 0;
+    }
+    let faded: Uint8Array | null = null;
+    if (fit) {
+      faded = new Uint8Array(n);
+      for (let i = 0; i < n; i++) faded[i] = !unused?.[i] && !fit[i] ? 1 : 0;
+    }
+    return withUse(e, unused, faded);
+  });
 
   // ---------------------------------------------------------------- 1D
 
@@ -241,6 +303,7 @@
   /** the color as the caption names it: "<gene> · <layer>", the column, or "none" */
   const colorLabel = $derived.by(() => {
     if (is1) return dist.group ?? '';
+    if (orderColor) return 'initial order (preview)';
     const c = color;
     if (c?.kind === 'numeric' && c.gene) return `${c.gene} · ${c.layer_label ?? c.layer ?? 'X'}`;
     if (c) return c.column ?? '';
@@ -249,7 +312,10 @@
   });
   /** "colored by", "grouped by", or nothing (1D ungrouped) */
   const capMid = $derived(is1 ? (grouped ? 'grouped by' : '') : 'colored by');
-  const legendTitle = $derived(is1 ? (dist.group ?? '') : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''));
+  const legendTitle = $derived(
+    is1 ? (dist.group ?? '') : orderColor ? 'initial order' : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''),
+  );
+  const USE_LABELS = { fit: 'Fit', ordered: 'Ordered', unused: 'Not used' } as const;
   const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
   const legend = $derived(is1 ? (genc?.legend ?? { kind: 'none' as const }) : (enc?.legend ?? { kind: 'none' as const }));
   const vmin = $derived(legend.kind === 'continuous' ? fmtValue(legend.min) : '');
@@ -670,6 +736,15 @@
     </div>
   {/if}
 
+  {#if use?.legend.length && has}
+    <!-- Guided Pseudotime's cell use (Cells, the fit subset, cells without an order) -->
+    <div class="uselegend" role="group" aria-label="Cell use">
+      {#each use.legend as k (k)}
+        <span class="urow"><span class="udot {k}" class:dim={k === 'ordered' && use.legend.includes('fit')} aria-hidden="true"></span>{USE_LABELS[k]}</span>
+      {/each}
+    </div>
+  {/if}
+
   {#if note || (!has && loading)}
     <p class="note" class:danger={!!error && !missing}>{#if note}<NeedsLoad message={note} />{:else}Loading{/if}</p>
   {/if}
@@ -1052,6 +1127,39 @@
   }
   .na .sw {
     margin-left: -1px;
+  }
+  .uselegend {
+    position: absolute;
+    z-index: 2;
+    right: calc(var(--sc-s-3) + var(--legend-inset, 0px));
+    bottom: var(--sc-s-8, 32px);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-plot-axis);
+    pointer-events: none;
+  }
+  .urow {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .udot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--sc-ink);
+  }
+  .udot.dim {
+    opacity: 0.35;
+  }
+  .udot.unused {
+    width: 6px;
+    height: 6px;
+    margin: 0 1px;
+    background: var(--sc-plot-na);
   }
   .note {
     position: absolute;

@@ -10,6 +10,10 @@
      Order · Auto method (HANDOFF "Order · Auto method"): Auto method Polar | Principal curve under Method; Principal
      curve: Shape Closed | Open, "Search components" chips (Open: "Components"), Fit subset by / Fit categories, and for
      Open Start at / Start categories; after a run, the result block with Show curve (the curve over the main plot).
+     Previews (HANDOFF "Previews"): Cells' header status shows while open once a column is chosen; Order ends with
+     "Preview order" ("about 3 s" for Principal curve; "Update preview" once out of date) and the preview's block
+     ("Curve through N cells", Show curve, Color by order, "Out of date"); a run's block replaces it while valid. Fit:
+     "Preview fits" after Key added, its summary ("9 of 16 components used · min SNR 0.30") under it.
      Fit: Fit on (a non-PCA embedding: "Fit on UMAP · distances not preserved"), Roughness, SNR, Key added, then Start
      (StartControls). Locked while a step runs and in view only. -->
 <script lang="ts">
@@ -121,18 +125,19 @@
       s.cats.map((c) => c.value).filter((x) => (same(x, v) ? on : s.kept.some((k) => same(k, x)))),
     );
   }
-  // Principal curve's result (while Order holds the run's embedding and components) and Show curve
-  const result = $derived(pseudotime.result(key));
+  // Order's block: Principal curve's run result (while Order holds the run's embedding and components), else the Order
+  // preview's; Show curve and Color by order
+  const block = $derived(pseudotime.orderBlock(key));
   const curveOff = $derived(pseudotime.curveOff(key));
-  const resLine = $derived(
-    !result ? '' : result.open ? `Path in ${result.dims.length} components` : `Loop in ${pseudotime.axesText(result.rep, result.plane)} · refined in ${result.dims.length} components`,
-  );
-  const resSub = $derived.by(() => {
-    if (!result) return '';
-    const ring = result.open || result.ring == null ? '' : `Ring score ${result.ring.toFixed(2)}`;
-    const far = result.tooFar > 0 ? `${fmtN(result.tooFar)} too far from the curve` : '';
-    return [ring, far].filter(Boolean).join(' · ');
-  });
+  // Previews
+  const orderWhy = $derived(pseudotime.previewOrderBlock(key));
+  const orderTip = $derived(pseudotime.previewOrderTip(key));
+  const orderBusy = $derived(pseudotime.pending === 'order');
+  const orderStale = $derived(pseudotime.orderStale(key));
+  const fitWhy = $derived(pseudotime.previewFitsBlock(key));
+  const fitTip = $derived(fitWhy || panel?.actions?.preview_fits?.tooltip || '');
+  const fitBusy = $derived(pseudotime.pending === 'fit');
+  const fitPrev = $derived(pseudotime.fitPreview(key));
   const stale = $derived(why.order.startsWith('Draw the path again'));
   const guide = $derived(pseudotime.drawnGuide(key));
   const drawWhy = $derived(lockWhy || (pseudotime.drawing && !drawingHere ? 'Drawing a path' : '') || pseudotime.basisProblem(key));
@@ -173,7 +178,7 @@
           <Icon name="chevron-down" size={16} class={open ? 'chev' : 'chev shut'} />
           <span>{title}</span>
         </button>
-        {#if !open || reason}
+        {#if !open || reason || (sec === 'cells' && cellsKey)}
           {@const text = reason || pseudotime.status(key, sec)}
           <span role="status" class="status" class:warn={!!reason} title={text}>{text}</span>
         {/if}
@@ -314,17 +319,49 @@
               {#if stale}{@render warnLine(why.order)}{/if}
             </div>
           {/if}
-          {#if result}
-            <!-- Principal curve, after a run: the loop (or path), informational, and Show curve -->
-            <div class="res" role="group" aria-label="Order result">
-              <span class="resline">{resLine}</span>
-              {#if resSub}<span class="muted">{resSub}</span>{/if}
-              <label class="curvesw" class:off={!!curveOff} title={curveOff || undefined}>
-                <input type="checkbox" checked={pseudotime.orderCurveOn && !curveOff} disabled={!!curveOff} onchange={() => pseudotime.toggleOrderCurve()} />
-                <span>Show curve</span>
-              </label>
+          {#if block}
+            <!-- Principal curve, after a run: the loop (or path), informational; else the Order preview: the cells it
+                 ordered. Show curve, Color by order (a preview exists) -->
+            <div class="res" role="group" aria-label={block.run ? 'Order result' : 'Order preview'}>
+              <div class="reshead">
+                <div class="reslines">
+                  <span class="resline">{block.line}</span>
+                  {#if block.line2}<span class="muted">{block.line2}</span>{/if}
+                </div>
+                {#if block.stale}<span class="stale">Out of date</span>{/if}
+              </div>
+              {#if block.sub}<span class="muted">{block.sub}</span>{/if}
+              {#if block.curve}
+                <label class="curvesw" class:off={!!curveOff} title={curveOff || undefined}>
+                  <input type="checkbox" checked={pseudotime.orderCurveOn && !curveOff} disabled={!!curveOff} onchange={() => pseudotime.toggleOrderCurve()} />
+                  <span>Show curve</span>
+                </label>
+              {/if}
+              {#if block.color}
+                <label class="curvesw">
+                  <input type="checkbox" checked={pseudotime.colorOrder} onchange={() => pseudotime.toggleColorOrder()} />
+                  <span>Color by order</span>
+                </label>
+              {/if}
             </div>
           {/if}
+          <div class="param">
+            <div class="pathrow">
+              <button
+                type="button"
+                class="btn"
+                data-sc="btn-secondary"
+                disabled={!!orderWhy}
+                title={orderTip || undefined}
+                aria-busy={orderBusy}
+                onclick={() => pseudotime.previewOrder(key)}
+              >
+                {#if orderBusy}<Icon name="loader-circle" size={16} spin />{/if}
+                {orderBusy ? 'Previewing…' : orderStale ? 'Update preview' : 'Preview order'}
+              </button>
+              {#if principal}<span class="muted">about 3 s</span>{/if}
+            </div>
+          </div>
         {:else}
           <div class="param">
             <label class="lbl" for="gp-fit-{key}">Fit on</label>
@@ -347,6 +384,17 @@
               <ParamField step={key} p={f.p} ps={f.ps} value={vals[name]} {locked} onchange={(v) => steps.setValue(key, name, v)} />
             {/if}
           {/each}
+          <div class="param">
+            <div class="pathrow">
+              <button type="button" class="btn" data-sc="btn-secondary" disabled={!!fitWhy} title={fitTip || undefined} aria-busy={fitBusy} onclick={() => pseudotime.previewFits(key)}>
+                {#if fitBusy}<Icon name="loader-circle" size={16} spin />{/if}
+                {fitBusy ? 'Previewing…' : fitPrev?.stale || (fitPrev && orderStale) ? 'Update preview' : 'Preview fits'}
+              </button>
+            </div>
+            {#if fitPrev}
+              <span class="muted sumrow">{fitPrev.summary}{#if fitPrev.stale}<span class="stale">Out of date</span>{/if}</span>
+            {/if}
+          </div>
           <StartControls {key} />
         {/if}
       {/if}
@@ -629,6 +677,38 @@
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);
     background: var(--sc-insp-data-bg, transparent);
+  }
+  .reshead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+  }
+  .reslines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .stale {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 20px;
+    padding: 0 6px;
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-sm);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+    white-space: nowrap;
+  }
+  .sumrow {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
   }
   .resline {
     font-size: var(--sc-fs-md);

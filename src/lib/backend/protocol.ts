@@ -362,8 +362,62 @@ export interface PanelState {
   needs_load?: boolean;
   /** Guided Pseudotime (sclab dev45+): the last run's Principal curve, Closed (null after another Order) */
   loop_fit?: LoopFit | null;
-  /** Guided Pseudotime (sclab dev47+): the last run's Principal curve, Open (null after another Order) */
+  /** Guided Pseudotime (sclab dev47+): the last Order's Principal curve, Open (null after another Order); dev49: of a
+   *  run or a preview_order, as loop_fit */
   path_fit?: PathFit | null;
+  /** Guided Pseudotime (sclab dev49): the last Order's Polar curve, of a run or a preview_order (null after another) */
+  polar_fit?: PolarFit | null;
+  /** Guided Pseudotime (sclab dev49): the last preview_fits (null after a run or a preview_order) */
+  fit_preview?: FitPreview | null;
+  /** Guided Pseudotime (rpc): the panel's Cells selection against obs["drawn_path"] (the last Order): cells with an
+   *  order, and cells without one ("too far from the curve"); absent without obs["drawn_path"] */
+  order_counts?: { ordered: number; too_far: number };
+}
+
+/** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along
+ *  `zero_angle` from the centre and grows counterclockwise. `too_far` (rpc) as LoopFit's. */
+export interface PolarFit {
+  rep: string;
+  /** its 2 columns of `rep` */
+  columns: [number, number];
+  centre: [number, number];
+  /** 256 x 2, closed (vertex i at order i / 256) */
+  curve: number[][];
+  zero_angle: [number, number];
+  direction: string;
+  too_far?: number;
+}
+
+/** sclab's panel_state `fit_preview` (preview_fits): each column of `rep` fitted along the current order. */
+export interface FitPreview {
+  rep: string;
+  /** "Dim 1", ... (every column of `rep`) */
+  columns: string[];
+  /** 101 positions from 0 to 1 */
+  t: number[];
+  /** 101 x columns: the fitted curves at `t` */
+  curves: number[][];
+  /** per column, relative to the best (1.0) */
+  snr: number[];
+  /** Fit's SNR at preview time (`kept` is snr >= it) */
+  min_snr: number;
+  kept: boolean[];
+}
+
+/** `pseudotime.fit_dots`: Preview fits' dots, the first `m` columns of `rep` against the order (obs["drawn_path"]) for
+ *  at most 1,500 cells of the Cells selection with an order (the same cells in every column). */
+export interface FitDots {
+  rep: string;
+  /** cells with an order, and how many are drawn */
+  n_cells: number;
+  shown: number;
+  m: number;
+  /** the order is of a closed path (it wraps) */
+  periodic: boolean;
+  /** each drawn cell's order (0-1), float32 */
+  t: Float32Array;
+  /** shown x m, row-major, float32 */
+  values: Float32Array;
 }
 
 /** sclab's panel_state `loop_fit`: the closed curve of a Principal curve run. Positions are of `rep`'s columns;
@@ -511,7 +565,8 @@ export interface MergePreview {
 
 export interface StepResult {
   summary: DatasetSummary;
-  entry: HistoryEntry & { versions?: Record<string, string | null> };
+  /** null for a preview action (Guided Pseudotime's preview_order, preview_fits): no history entry */
+  entry: (HistoryEntry & { versions?: Record<string, string | null> }) | null;
 }
 
 /** Point positions of a scatter (`plot.coords`): one per cell, float32, NaN for missing. */
@@ -860,6 +915,9 @@ export interface Methods {
   /** Guided Pseudotime's Start plot for the pseudotime in obs[`key`] and the panel's Smoothing (sclab's
    *  estimate_start; nothing changes in the data). null for an open path's pseudotime; LookupError when there is none;
    *  "Load the data into memory first" for a Zarr in view only without total_counts. */
+  /** Preview fits' dots for the Cells selection (`cells_values` null: every category). LookupError "Preview the order
+   *  first" without obs["drawn_path"]. */
+  'pseudotime.fit_dots': { params: { use_rep: string; cells_key?: string | null; cells_values?: unknown[] | null; max_dims?: number }; result: FitDots };
   /** sclab's closed check of a drawn path (ends within 5% of its length); "auto" is closed */
   'pseudotime.path_closed': { params: { path: string }; result: boolean };
   'pseudotime.estimate_start': { params: { key: string; smoothing?: number }; result: PseudotimeStart | null };

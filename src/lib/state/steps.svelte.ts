@@ -199,6 +199,10 @@ export const isLoadFirst = (message: string | null | undefined): boolean => !!me
  *  Expression). true: sclab's per-step `needs_load` decides (see `needsLoad`). */
 const LAZY_STEPS_RUN = false;
 
+/** Step actions that preview (Guided Pseudotime, sclab dev49): no history entry, so no run status, no History attempt
+ *  and no "done" toast; true: it writes to the data (obs["drawn_path"]). */
+export const PREVIEWS: Record<string, boolean> = { preview_order: true, preview_fits: false };
+
 /** Step actions that drop cells: hidden while a Zarr is in view only (sclab can't keep or drop cells before loading). */
 const DROPS_CELLS = new Set(['drop_doublets']);
 
@@ -843,15 +847,17 @@ class Steps {
    * Run a step (or one of its actions): install what it needs, save a restore point before long steps, run.
    * Cancel or failure: transactional steps leave the data unchanged; QC and Preprocess restore.
    * `overrides`: values sent instead of the form's (the size check's "Subsample to 20k").
+   * Resolves true when it ran and succeeded.
    */
-  async run(name: string, action = '', overrides: Record<string, unknown> = {}) {
-    if (action && this.canAction(name, action) && (await this.viewAction(name, action))) return;
+  async run(name: string, action = '', overrides: Record<string, unknown> = {}): Promise<boolean> {
+    if (action && this.canAction(name, action) && (await this.viewAction(name, action))) return true;
     // a Zarr in view only: running a step asks to load it first (too large: nothing to do)
     if (ui.viewOnly && !action && this.needsLoad(name)) {
       this.askLoad({ run: name });
-      return;
+      return false;
     }
-    if (action ? !this.canAction(name, action) : !this.canRun(name)) return;
+    if (action ? !this.canAction(name, action) : !this.canRun(name)) return false;
+    const preview = action in PREVIEWS;
     clearTimeout(this.timers[name]);
     const schema = this.schema(name);
     const label = action ? (schema?.actions.find((a) => a.name === action)?.label ?? action) : this.label(name);
@@ -881,7 +887,7 @@ class Steps {
         await this.install(name, offer.feature, offer.label);
         if (!this.canRunAfterInstall(name)) {
           this.endJob(); // still blocked (the panel says why)
-          return;
+          return false;
         }
       }
       if (!action && stepKeys(schema ?? ({ name, description: name, label } as StepSchema)).some((k) => RESTORE_POINT.has(k))) {
@@ -903,13 +909,15 @@ class Steps {
       const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
       dataset.summary = res.summary;
       if (!action) plots.showStepEmbedding(embeddingsBefore, schema?.name ?? name);
-      this.durations.set(res.summary.history.length - 1, secs);
-      this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
-      this.runs[name] = { st: 'ok', time: secs };
-      this.changed = true;
+      if (!preview) {
+        this.durations.set(res.summary.history.length - 1, secs);
+        this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
+        this.runs[name] = { st: 'ok', time: secs };
+      }
+      if (!preview || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
-      toasts.push('success', `${label} done · ${fmtSec(secs)}`);
+      if (!preview) toasts.push('success', `${label} done · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -918,21 +926,29 @@ class Steps {
       // after QC or Subsample: the size check of the rest of the pipeline (notice at >= 75% of the limit)
       if (!action) void sizeCheck.ran(schema?.name ?? name, name, res.summary.history);
       if (!action) for (const f of this.ranHooks) f(name);
+      return true;
     } catch (e) {
-      if (this.ctx !== ctx) return;
+      if (this.ctx !== ctx) return false;
       const info = toErrorInfo(e);
-      if (info.type === 'Stopped' || this.job.phase === 'restoring') return; // stop() takes over
+      if (info.type === 'Stopped' || this.job.phase === 'restoring') return false; // stop() takes over
       if (e instanceof InstallError) {
         const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(e.info.message);
         this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true };
         log.event(`${label} · install of ${e.label} failed · ${why}`);
         this.endJob();
-        return;
+        return false;
       }
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
       const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
       const errText = `${info.type}: ${firstLine(info.message)}`;
       log.event(`${label} · ${cancelled ? 'cancelled' : `failed · ${errText}`}`);
+      if (preview) {
+        // no History attempt and no run status: the step itself didn't run
+        this.endJob();
+        if (cancelled) toasts.push('info', `${label} cancelled`);
+        else toasts.push('error', `${label} failed · ${errText}`);
+        return false;
+      }
       this.attempts.push({
         at: before.length,
         step: schema?.description || name,
@@ -948,9 +964,10 @@ class Steps {
         this.endJob();
         if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
         else toasts.push('error', `${label} failed · data unchanged · ${errText}`);
-        return;
+        return false;
       }
       await this.restore(ctx, { stop: false, outcome: cancelled ? 'cancelled' : 'failed', errText, record });
+      return false;
     }
   }
 
