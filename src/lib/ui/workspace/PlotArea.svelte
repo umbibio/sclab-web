@@ -1,7 +1,8 @@
-<!-- Plot area (LayoutB.dc.html frame): the plot tab strip (HANDOFF "Plot tabs") over the current tab. The main tab and
+<!-- Plot area (LayoutB.dc.html frame): the selection chip in a row above (SelectionChip), the plot tab strip (HANDOFF "Plot tabs") over the current tab. The main tab and
      the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano or dot plot tab draws the figure
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
-     mounted, so hidden tabs fetch nothing. Tab strip not built: the overflow menu (tabs scroll instead). -->
+     mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead), the
+     plot-state line right of the chip. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -12,6 +13,7 @@
   import { views } from '../../state/views.svelte';
   import Icon from '../Icon.svelte';
   import CellPlot from '../plot/CellPlot.svelte';
+  import SelectionChip from '../plot/SelectionChip.svelte';
   import FitPreviewFigure from '../plot/FitPreviewFigure.svelte';
   import VarianceFigure from '../plot/VarianceFigure.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
@@ -130,6 +132,9 @@
 </script>
 
 <div class="area">
+  <div class="selrow">
+    <SelectionChip />
+  </div>
   <div class="frame">
     <div class="strip" data-tabs="plot">
       <div role="tablist" aria-label="Plots" class="list">
@@ -300,7 +305,16 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    gap: var(--sc-s-2);
     padding: var(--sc-s-3) var(--sc-s-4) var(--sc-s-4);
+  }
+  .selrow {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    height: var(--sc-h-md);
+    min-width: 0;
   }
   .frame {
     flex: 1 1 auto;

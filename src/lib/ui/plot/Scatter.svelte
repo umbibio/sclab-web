@@ -5,16 +5,19 @@
      coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo (Principal
      curve's: ink at 70%, no halo, a start tick and its direction). With `ondraw`,
      a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
-     near its start closes on it. -->
+     near its start closes on it. With `select` (lasso or box), a drag draws the shape instead (accent outline, light
+     fill) and hands it over in data coordinates on release, with how it combines: plain replace, Shift add, Alt
+     subtract; a click without a drag hands over nothing. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
-  import { readTheme, type PlotTheme } from '../../plot/colormaps';
+  import { readTheme, withAlpha, type PlotTheme } from '../../plot/colormaps';
   import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
   import type { Positions } from '../../state/plotData.svelte';
   import type { Overlay, Pt } from '../../state/pseudotime.svelte';
+  import type { DrawnShape, SelOp } from '../../plot/select';
 
   let {
     pos,
@@ -32,6 +35,8 @@
     memo,
     overlays = [],
     ondraw = null,
+    select = null,
+    onselect = null,
   }: {
     pos: Positions;
     enc: Encoded;
@@ -56,11 +61,16 @@
     overlays?: Overlay[];
     /** drawing mode: a drag draws a stroke, handed over on release */
     ondraw?: ((pts: Pt[]) => void) | null;
+    /** selection tool: a drag draws a lasso or a box (drawing mode `ondraw` comes first) */
+    select?: 'lasso' | 'box' | null;
+    onselect?: ((shape: DrawnShape, op: SelOp) => void) | null;
   } = $props();
 
   /** drawing: a vertex every this many px of drag; a stroke ending this close to its start closes */
   const DRAW_STEP_PX = 8;
   const CLOSE_PX = 16;
+  /** lasso: a vertex every this many px of drag */
+  const LASSO_STEP_PX = 3;
 
   const PAD = 10;
   const SETTLE_MS = 140;
@@ -263,6 +273,7 @@
   /** The overlays and the stroke being drawn: ink on a white halo, clipped to the plot. */
   function drawOverlays(ctx: CanvasRenderingContext2D) {
     if (!theme) return;
+    drawSel(ctx);
     const lines: Overlay[] = live ? [...overlays, { pts: live, draft: true }] : overlays;
     if (!lines.length) return;
     ctx.save();
@@ -315,6 +326,34 @@
         }
       }
     }
+    ctx.restore();
+  }
+
+  /** The lasso or box being dragged: accent outline on a light accent fill, clipped to the plot. */
+  function drawSel(ctx: CanvasRenderingContext2D) {
+    const d = sel;
+    if (!theme || !d || !d.moved) return;
+    const pts = d.pts.map(([x, y]) => [sx(x), sy(y)]);
+    if (d.kind === 'lasso' && pts.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.l, rect.t, rect.w, rect.h);
+    ctx.clip();
+    ctx.beginPath();
+    if (d.kind === 'box') {
+      const [a, b] = pts;
+      ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+    } else {
+      pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+    }
+    ctx.fillStyle = withAlpha(theme.accent, 0.12);
+    ctx.fill();
+    ctx.setLineDash(d.op === 'sub' ? [5, 4] : []);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -486,6 +525,8 @@
   /** the stroke being drawn (data coordinates) and its last vertex on screen */
   let live: Pt[] | null = null;
   let liveAt = { x: 0, y: 0, x0: 0, y0: 0 };
+  /** the lasso or box being dragged: its points in data coordinates (box: the two corners), the last one on screen */
+  let sel: { kind: 'lasso' | 'box'; op: SelOp; pts: Pt[]; at: { x: number; y: number; x0: number; y0: number }; moved: boolean } | null = null;
 
   const local = (e: MouseEvent) => {
     const r = canvas!.getBoundingClientRect();
@@ -503,6 +544,14 @@
       canvas!.setPointerCapture(e.pointerId);
       return;
     }
+    if (select) {
+      const d = dataAt(p.x, p.y);
+      sel = { kind: select, op: e.altKey ? 'sub' : e.shiftKey ? 'add' : 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
+      hoverI = -1;
+      hoverAt = null;
+      canvas!.setPointerCapture(e.pointerId);
+      return;
+    }
     drag = { x: p.x, y: p.y, v: view, moved: false };
     canvas!.setPointerCapture(e.pointerId);
   }
@@ -514,6 +563,19 @@
       live.push(dataAt(p.x, p.y));
       liveAt.x = p.x;
       liveAt.y = p.y;
+      schedule(false);
+      return;
+    }
+    if (sel) {
+      if (!sel.moved && Math.hypot(p.x - sel.at.x0, p.y - sel.at.y0) < 3) return;
+      sel.moved = true;
+      if (sel.kind === 'box') sel.pts[1] = dataAt(p.x, p.y);
+      else {
+        if (Math.hypot(p.x - sel.at.x, p.y - sel.at.y) < LASSO_STEP_PX) return;
+        sel.pts.push(dataAt(p.x, p.y));
+        sel.at.x = p.x;
+        sel.at.y = p.y;
+      }
       schedule(false);
       return;
     }
@@ -568,6 +630,23 @@
       schedule(false);
       return;
     }
+    if (sel) {
+      const d = sel;
+      sel = null;
+      if (e?.type === 'pointerup' && d.moved) {
+        const p = local(e);
+        if (d.kind === 'box') {
+          const b = dataAt(p.x, p.y);
+          const a = d.pts[0];
+          onselect?.({ type: 'box', x: [Math.min(a[0], b[0]), Math.max(a[0], b[0])], y: [Math.min(a[1], b[1]), Math.max(a[1], b[1])] }, d.op);
+        } else {
+          if (Math.hypot(p.x - d.at.x, p.y - d.at.y) >= 1) d.pts.push(dataAt(p.x, p.y));
+          onselect?.({ type: 'lasso', polygon: d.pts }, d.op);
+        }
+      }
+      schedule(false);
+      return;
+    }
     if (drag?.moved) settle();
     drag = null;
     panning = false;
@@ -603,6 +682,14 @@
     return () => cv.removeEventListener('wheel', wheel);
   });
 
+  /** Escape: drop the lasso or box being dragged (true if there was one). */
+  export function cancelSelect(): boolean {
+    if (!sel) return false;
+    sel = null;
+    schedule(false);
+    return true;
+  }
+
   /** Back to the whole data (toolbar Reset view). */
   export function resetView() {
     zoom = null;
@@ -634,7 +721,7 @@
     aria-label={label}
     class:dim
     class:panning
-    class:drawing={!!ondraw}
+    class:drawing={!!ondraw || !!select}
     style="width:{w}px;height:{h}px"
     onpointerdown={down}
     onpointermove={move}

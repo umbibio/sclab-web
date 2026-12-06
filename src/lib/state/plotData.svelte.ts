@@ -141,6 +141,8 @@ export interface RangeSel {
   n: number;
   total: number;
   text: string;
+  /** the shared selection's shape it set: the range shows while that shape is the selection */
+  shape?: object;
 }
 
 const MAX_COORDS = 6;

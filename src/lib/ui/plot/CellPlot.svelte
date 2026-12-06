@@ -1,16 +1,24 @@
-<!-- A cell plot (Plot.dc.html): caption "<data> colored by <color> · N cells", the toolbar (Lasso and Box select not
-     built; Pan, Reset view, Pin: a new view, or on a changed restored tab Update or New view; Save menu: PNG at the Views dpi or SVG), axis titles, the scatter and the legend
-     (categories with counts, a click highlights one, Cmd/Ctrl+click adds; or a color bar with min and max).
+<!-- A cell plot (Plot.dc.html): caption "<data> colored by <color> · N cells", the toolbar (Lasso select, Box select,
+     Pan, Reset view, Pin: a new view, or on a changed restored tab Update or New view; Save menu: PNG at the Views dpi or
+     SVG), axis titles, the scatter and the legend (categories with counts, a click highlights one, Cmd/Ctrl+click adds;
+     or a color bar with min and max).
      Fetches positions and colors for its controls (plotData caches them per dataset state); while a step runs it
-     keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet), the selection chip.
+     keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet).
      `geneY`: the Gene Expression step's plot ("CD3E vs total_counts", see plots.exprControls): the gene on y, not
      pinnable.
+     Selection (state/selection, the chip above the plot): Lasso and Box select are toggles (2D); while one is on a drag
+     draws the shape instead of panning and the cells inside it (data coordinates, the positions shown) become the
+     selection; plain drag replaces it, Shift+drag adds, Alt+drag subtracts; the tool stays on, Pan or the button again
+     turns it off. Escape drops a shape being dragged, else clears the selection. In 2D cells outside the selection are
+     grey and small (withUse, as Guided Pseudotime's "not used"); Guided Pseudotime's cell use preview wins over it.
      Dimensions (controls.n_dimensions): 2D the scatter; 3D three components of an embedding (WebGL, Scatter3D: drag
      rotates, Shift+drag pans, the wheel zooms; Lasso and Box select "2D only"); 1D one variable's distribution
      (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
-     value axis selects a range of cells, Escape clears it). The hint pill at the bottom left says how to use 1D and 3D.
+     value axis selects a range of cells, which becomes the selection, Escape clears it). The hint pill at the bottom
+     left says how to use 1D and 3D.
      The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
-     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D).
+     drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D;
+     the selection tools are off meanwhile).
      Guided Pseudotime's previews (pseudotime.cellUse, while its panel is in view and the plot shows Order's embedding):
      cells outside the Cells selection small and grey behind the others, selected cells outside Principal curve's fit
      subset at 35%, the cells colored by the initial order ("colored by initial order (preview)", a 0 to 1 bar: cyclic
@@ -24,6 +32,7 @@
   import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue, withUse } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
+  import { inBox, inPolygon, inRange, invertMask, type DrawnShape, type SelOp } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import {
     colorRequest,
@@ -38,7 +47,8 @@
     type Positions,
     type Values,
   } from '../../state/plotData.svelte';
-  import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, type PlotControls } from '../../state/plots.svelte';
+  import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, varParts, type PlotControls } from '../../state/plots.svelte';
+  import { selection, type RangeShape, type SclabShape } from '../../state/selection.svelte';
   import { ORDER_COLUMN, pseudotime, type CellUse } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
@@ -231,14 +241,14 @@
   const emphasize = $derived(controls.emphasize_values && !orderColor);
   const encBase = $derived(shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene }) : null);
   /** the cell use over the colors: not used (outside Cells, no order) small and grey behind, outside the fit subset faded */
-  const enc = $derived.by(() => {
+  const encUse = $derived.by(() => {
     const e = encBase;
-    if (!e || !shown || !use) return e;
+    if (!e || !shown || !use) return null;
     const n = shown.pos.n;
     const sel = maskOf(use.cells, n);
     const fit = maskOf(use.fit, n);
     const ov = orderColor?.kind === 'numeric' ? orderColor.values : null;
-    if (!sel && !fit && !ov) return e;
+    if (!sel && !fit && !ov) return null;
     let unused: Uint8Array | null = null;
     if (sel || ov) {
       unused = new Uint8Array(n);
@@ -250,6 +260,15 @@
       for (let i = 0; i < n; i++) faded[i] = !unused?.[i] && !fit[i] ? 1 : 0;
     }
     return withUse(e, unused, faded);
+  });
+  /** the shared selection (2D): cells outside it grey and small as GP's "not used" (withUse); GP's cell use wins */
+  const selCur = $derived(selection.current);
+  const unselected = $derived(selCur ? invertMask(selCur.mask) : null);
+  const enc = $derived.by(() => {
+    if (encUse) return encUse;
+    const e = encBase;
+    if (!e || !unselected || dims !== '2D' || unselected.length !== e.n) return e;
+    return withUse(e, unselected, null);
   });
 
   // ---------------------------------------------------------------- 1D
@@ -264,14 +283,27 @@
   const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight, colorscale: 'viridis', emphasize: false, gene: false }) : null);
   const varShort = $derived(varName(controls.data_key, dist.v, width));
   const valueLabel = $derived(shown1 ? shown1.values.label || varShort : varShort);
-  /** the range selected on this variable */
-  const range = $derived(is1 && shown1 && memo.range?.key === shown1.key ? memo.range : null);
+  /** the range selected on this variable, while it is the shared selection */
+  const range = $derived(
+    is1 && shown1 && memo.range?.key === shown1.key && selCur?.shapes.length === 1 && selCur.shapes[0].shape === memo.range.shape ? memo.range : null,
+  );
 
+  /** a dragged range is the shared selection (replacing any other): "as code" on an obs column */
   function setRange(lo: number, hi: number) {
     const s = shown1;
     if (!s) return;
     const v = s.values.values;
-    memo.range = { key: s.key, lo, hi, n: countIn(v, lo, hi), total: countFinite(v), text: rangeLabel(varShort, lo, hi, s.values.log) };
+    const text = rangeLabel(varShort, lo, hi, s.values.log);
+    const p = varParts(dist.v);
+    const un = (a: number) => (s.values.log ? 10 ** a : a);
+    const shape: RangeShape = { type: 'range', column: p?.t === 'obs' ? p.name : null, lo: un(lo), hi: un(hi), text };
+    selection.apply({ op: 'set', shape, on: varShort, exact: !!shape.column }, inRange(v, lo, hi));
+    memo.range = { key: s.key, lo, hi, n: countIn(v, lo, hi), total: countFinite(v), text, shape };
+  }
+
+  function clearSelection() {
+    memo.range = null;
+    selection.clear();
   }
 
   // ---------------------------------------------------------------- labels
@@ -353,6 +385,25 @@
 
   let menu = $state<'' | 'save' | 'pin'>('');
 
+  // ---- Lasso and Box select (2D): a toggle each; while one is on, a drag draws it instead of panning (it stays on
+  // for the next shape). Off while a path is being drawn.
+  let tool = $state<'lasso' | 'box' | null>(null);
+  const selOff = $derived(is3 || drawing || !has);
+  const selTool = $derived(dims === '2D' && !drawing ? tool : null);
+  const toolTip = (name: string, key: string) => (is3 ? `${name} · 2D only` : drawing ? `${name} · off while drawing` : tool === key ? `${name} · Shift+drag adds · Alt+drag subtracts` : name);
+
+  /** A lasso or box drawn on the scatter: its cells on the positions shown, as an sclab filter_rows shape. */
+  function onSelect(d: DrawnShape, op: SelOp) {
+    const s = shown;
+    const r = creq;
+    if (!s || 'missing' in r) return;
+    const { x, y } = s.pos;
+    const cells = d.type === 'box' ? inBox(x, y, d.x[0], d.x[1], d.y[0], d.y[1]) : inPolygon(x, y, d.polygon);
+    const axes = (meta || geneY ? { dims: [String(r.x), String(r.y)] as [string, string] } : { basis: r.data_key, dims: [Number(r.x), Number(r.y)] as [number, number] });
+    const shape: SclabShape = d.type === 'box' ? { type: 'box', ...axes, x: d.x, y: d.y } : { type: 'lasso', ...axes, polygon: d.polygon };
+    selection.apply({ op, shape, on: title, exact: !r.log[0] && !r.log[1] && !r.gene_y }, cells);
+  }
+
   // ---- Pin (HANDOFF "Pinned views"): a new view; on a tab restored from a view and changed since, a menu: update that
   // view or pin a new one; on an unchanged restored tab, disabled.
 
@@ -412,14 +463,14 @@
       return;
     }
     const typing = !!(e.target as HTMLElement | null)?.closest?.('input, textarea, select, [contenteditable]');
-    // 1D: Escape clears the range selection
-    if (e.key === 'Escape' && range && !typing) {
+    if (typing) return;
+    // a lasso or box being dragged: Escape drops it
+    if (e.key === 'Escape' && scatter?.cancelSelect()) {
       e.preventDefault();
-      memo.range = null;
       return;
     }
     // drawing a path: Escape abandons, Enter finishes (not while typing in a field)
-    if (drawing && !typing) {
+    if (drawing) {
       if (e.key === 'Escape') {
         e.preventDefault();
         pseudotime.abandon();
@@ -427,6 +478,13 @@
         e.preventDefault();
         pseudotime.finish();
       }
+      return;
+    }
+    // Escape clears the selection (the 1D range too), unless a menu, a dialog or a peeking inspector takes it
+    if (e.key === 'Escape' && selCur && !e.defaultPrevented && !ui.peek && !ui.catOpen) {
+      if (document.querySelector('[role="menu"], [role="listbox"], [role="dialog"], dialog[open]')) return;
+      e.preventDefault();
+      clearSelection();
     }
   }
 
@@ -555,6 +613,8 @@
         {memo}
         {overlays}
         ondraw={drawing ? (pts) => pseudotime.addStroke(pts) : null}
+        select={selTool}
+        onselect={onSelect}
       />
     {/if}
   </div>
@@ -566,9 +626,12 @@
         type="button"
         data-sc="btn-icon"
         class="tb"
+        class:on={selTool === 'lasso'}
         aria-label={is3 ? 'Lasso select · 2D only' : 'Lasso select'}
-        title={is3 ? 'Lasso select · 2D only' : 'Lasso select · not built yet'}
-        disabled
+        aria-pressed={selTool === 'lasso'}
+        title={toolTip('Lasso select', 'lasso')}
+        disabled={selOff}
+        onclick={() => (tool = tool === 'lasso' ? null : 'lasso')}
       >
         <Icon name="lasso" size={16} />
       </button>
@@ -576,9 +639,12 @@
         type="button"
         data-sc="btn-icon"
         class="tb"
+        class:on={selTool === 'box'}
         aria-label={is3 ? 'Box select · 2D only' : 'Box select'}
-        title={is3 ? 'Box select · 2D only' : 'Box select · not built yet'}
-        disabled
+        aria-pressed={selTool === 'box'}
+        title={toolTip('Box select', 'box')}
+        disabled={selOff}
+        onclick={() => (tool = tool === 'box' ? null : 'box')}
       >
         <Icon name="square-dashed" size={16} />
       </button>
@@ -587,11 +653,12 @@
       type="button"
       data-sc="btn-icon"
       class="tb"
-      class:on={dims === '2D'}
+      class:on={dims === '2D' && !selTool}
       aria-label="Pan"
       title={is3 ? 'Pan · Shift+drag · scroll to zoom' : is1 ? 'Pan · 2D and 3D' : 'Pan · drag · scroll to zoom'}
-      aria-pressed={dims === '2D'}
+      aria-pressed={dims === '2D' && !selTool}
       disabled={is1}
+      onclick={() => (tool = null)}
     >
       <Icon name="move" size={16} />
     </button>
@@ -684,7 +751,7 @@
       {:else if range}
         <span class="phead">{fmtInt(range.n)} cells ({pct(range.n, range.total)}%) · {range.text}</span>
         <span>Drag again to replace the range</span>
-        <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={() => (memo.range = null)}>
+        <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={clearSelection}>
           <Icon name="x" size={14} />
         </button>
       {:else}

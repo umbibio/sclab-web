@@ -90,6 +90,8 @@ export interface PlotTheme {
   na: string;
   overlay: string;
   halo: string;
+  /** the selection outline while a lasso or box is dragged (--sc-accent) */
+  accent: string;
   cat: string[];
   font: string;
   mono: string;
@@ -115,6 +117,7 @@ export function readTheme(el: Element): PlotTheme {
     unused: v('--sc-gray-9', '#858991'),
     overlay: v('--sc-overlay', '#1B1E23'),
     halo: v('--sc-overlay-halo', '#FFFFFF'),
+    accent: v('--sc-accent', '#616B86'),
     cat: CAT_FALLBACK.map((fb, i) => v(`--sc-cat-${i + 1}`, fb)),
     font: v('--sc-font-ui', 'system-ui, sans-serif'),
     mono: v('--sc-font-mono', 'ui-monospace, monospace'),
