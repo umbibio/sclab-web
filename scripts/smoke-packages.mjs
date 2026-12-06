@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { rpcReply, takeBuffers } from './pyfiles.mjs';
+import { rpcReply } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const base = join(root, 'public/pyodide') + '/';

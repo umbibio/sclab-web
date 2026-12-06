@@ -7,7 +7,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { rpcReply, takeBuffers } from './pyfiles.mjs';
+import { rpcReply } from './pyfiles.mjs';
 const [root, data] = process.argv.slice(2);
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
@@ -187,6 +187,39 @@ lap(`loop_fit JSON ${JSON.stringify(lf).length} chars`);
 res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_polar' } });
 st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], key_added: 'pt_polar' });
 assert(res.entry.status === 'success' && st.loop_fit == null, 'loop_fit back to none after Polar');
+// sclab dev47: Principal curve Open (order_shape), Start at (root_key/root_values: direction only), panel_state path_fit
+const pcOpen = { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Principal curve', order_shape: 'Open', order_rep: 'X_pca', order_dims: null, order_fit_key: null, cells_key: null, start: 'As drawn' };
+st = await panel({ ...pcOpen, root_key: 'nope' });
+assert(String(st.reason).includes("Start at 'nope' not found"), `Start at a missing column: ${st.reason}`);
+st = await panel({ ...pcOpen, root_key: 'batch', root_values: ['zz'] });
+assert(String(st.reason).includes("Start categories"), `Start categories missing: ${st.reason}`);
+st = await panel({ ...pcOpen, root_key: null, start: 'Total counts drop' });
+lap(`Open with Total counts drop: ${st.reason}`);
+assert(String(st.reason).includes('open'), 'Open needs Start As drawn');
+const tOp = Date.now();
+res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: null, key_added: 'pt_open' } });
+n = await nan('pt_open');
+const opRec = res.entry.params;
+lap(`Open, no root: ${res.entry.status} in ${((Date.now() - tOp) / 1000).toFixed(1)} s, ${n.finite} cells, dims ${JSON.stringify(opRec.order_dims)}, shape ${opRec.order_shape}`);
+assert(res.entry.status === 'success' && n.finite > nOne && opRec.order_shape === 'Open', 'Open runs and records its shape');
+st = await panel({ ...pcOpen, root_key: null, key_added: 'pt_open' });
+const pf = st.path_fit;
+assert(pf && pf.rep === 'X_pca' && pf.curve.length === 256 && pf.curve[0].length === pf.columns.length && st.loop_fit == null, `path_fit ${pf?.curve?.length} × ${pf?.columns?.length}, init ${pf?.init}, loop_fit none`);
+lap(`path_fit JSON ${JSON.stringify(pf).length} chars`);
+// the root flips the direction only: b1 cells first, then b2 cells first (one is the other reversed)
+const meanOf = (key, cat) => py.runPython(`import numpy as np, sclab_web.rpc as r; a = r.S.adata; float(np.nanmean(a.obs["${key}"].to_numpy()[(a.obs["batch"] == "${cat}").to_numpy()]))`);
+const tRoot = Date.now();
+res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: 'batch', root_values: [one], key_added: 'pt_open_r' } });
+assert(res.entry.status === 'success' && JSON.stringify(res.entry.params.root_values) === JSON.stringify([one]), `Open, Start at ${one}: ${res.entry.status} in ${((Date.now() - tRoot) / 1000).toFixed(1)} s`);
+const other = ['b1', 'b2'].find((b) => b !== one);
+res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: 'batch', root_values: [other], key_added: 'pt_open_r2' } });
+const [m1, m2] = [meanOf('pt_open_r', one), meanOf('pt_open_r2', one)];
+lap(`mean pseudotime of ${one}: ${m1.toFixed(3)} starting at ${one}, ${m2.toFixed(3)} starting at ${other}`);
+assert(res.entry.status === 'success' && Math.abs(m1 + m2 - 1) < 0.02, 'Start at flips the direction (t -> 1 - t)');
+// Polar afterwards: path_fit gone, defaults recorded
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_shape: 'Closed', root_key: null, order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_polar2' } });
+st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_shape: 'Closed', root_key: null, order_rep: 'X_ring', order_dims: [0, 1], key_added: 'pt_polar2' });
+assert(st.path_fit == null && res.entry.params.order_shape === 'Closed', 'path_fit none after Polar, Closed recorded');
 // Plot signal: Auto's path, and the subset
 const sigAuto = await call('pseudotime.signal', { use_rep: 'X_pca', guide: { path: 'auto', basis: 'X_ring', dims: [0, 1] }, cells_key: 'batch', cells_values: [one] });
 assert(sigAuto.periodic && sigAuto.n_cells <= nOne && sigAuto.n_cells > nOne / 2, `signal on Auto's path, one batch: ${sigAuto.n_cells} cells`);
