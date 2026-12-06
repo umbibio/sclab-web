@@ -4,10 +4,12 @@
 // recognized from its own listing once entered (the bar at the top of the table). What gets selected goes to the
 // picker (`setS3Object`, `setS3Mtx`) next to the other sources' selections.
 import { detectMtx } from '../storage/mtx';
-import { formatOf, listFolder, objectUrl, parseBucket, type S3Error, type S3File, type S3Folder, type S3Location } from '../storage/s3';
+import { formatOf, objectUrl, parseBucket, type S3Location } from '../storage/s3';
 import { picker, type Format } from './picker.svelte';
+import { s3conn } from './s3conn.svelte';
+import { S3Listing } from './s3list.svelte';
 
-export type S3Status = 'idle' | 'listing' | 'listed' | 'error';
+export type { S3Status } from './s3list.svelte';
 
 export interface Recent {
   endpoint: string;
@@ -66,7 +68,7 @@ export function lastUsed(at: number, now = Date.now()): string {
   return `${d.getDate()} ${d.toLocaleString('en-US', { month: 'short' })}`;
 }
 
-class S3Browser {
+class S3Browser extends S3Listing {
   /** the Bucket field */
   input = $state('');
   /** "S3-compatible endpoint": Endpoint, Bucket and Prefix fields instead */
@@ -77,19 +79,6 @@ class S3Browser {
   /** why the form's text isn't a bucket (parseBucket's message) */
   formError = $state('');
   recents = $state<Recent[]>(loadRecents());
-
-  /** the location that answered (it differs from the one asked after a region redirect) */
-  loc = $state.raw<S3Location | null>(null);
-  status = $state<S3Status>('idle');
-  error = $state.raw<S3Error | null>(null);
-  folders = $state.raw<S3Folder[]>([]);
-  files = $state.raw<S3File[]>([]);
-  /** continuation token while more remain in the folder */
-  next = $state<string | null>(null);
-  loadingMore = $state(false);
-  /** "Filter this page": filters the rows loaded so far */
-  q = $state('');
-  private abort: AbortController | null = null;
 
   /** The location the form describes, or a terse reason it can't. */
   private fromForm(): S3Location | string {
@@ -136,72 +125,18 @@ class S3Browser {
     const same = (r: Recent) => r.endpoint === loc.endpoint && r.bucket === loc.bucket && r.prefix === loc.prefix;
     this.recents = [{ endpoint: loc.endpoint, bucket: loc.bucket, prefix: loc.prefix, style: loc.style, at: Date.now() }, ...this.recents.filter((r) => !same(r))].slice(0, RECENT_MAX);
     this.saveRecents();
+    s3conn.touch(loc); // a bucket you open is added to Settings > Storage > S3 connections
   }
 
   /** Start listing `loc`'s folder: the first page, replacing what is shown. */
   async open(loc: S3Location, remember = true): Promise<void> {
-    this.abort?.abort();
-    const ac = (this.abort = new AbortController());
-    this.status = 'listing';
-    this.error = null;
-    this.q = '';
-    this.next = null;
-    this.loc = loc;
-    let res;
-    try {
-      res = await listFolder(loc, { signal: ac.signal });
-    } catch {
-      return; // aborted by a newer listing
-    }
-    if (ac.signal.aborted) return;
-    if (res.ok) {
-      this.loc = res.loc;
-      this.folders = res.folders;
-      this.files = res.files;
-      this.next = res.next;
-      this.status = 'listed';
-      if (remember) this.remember(res.loc);
-    } else {
-      this.folders = [];
-      this.files = [];
-      this.error = res.error;
-      this.status = 'error';
-      if (remember && res.error.kind !== 'not-found') this.remember(loc);
-    }
-  }
-
-  /** Into a folder of this listing, or up to a breadcrumb. */
-  go(prefix: string) {
-    if (this.loc) void this.open({ ...this.loc, prefix }, false);
-  }
-
-  /** "Load more": the next page of the folder, added to the rows. */
-  async loadMore(): Promise<void> {
-    if (!this.loc || !this.next || this.loadingMore) return;
-    this.loadingMore = true;
-    try {
-      const res = await listFolder(this.loc, { token: this.next, signal: this.abort?.signal });
-      if (res.ok) {
-        this.folders = [...this.folders, ...res.folders];
-        this.files = [...this.files, ...res.files];
-        this.next = res.next;
-      }
-    } catch {
-      // aborted
-    } finally {
-      this.loadingMore = false;
-    }
+    const res = await this.fetchFolder(loc);
+    if (!res || !remember) return;
+    if (res.ok) this.remember(res.loc);
+    else if (res.error.kind !== 'not-found') this.remember(loc);
   }
 
   // ---------- what the table shows ----------
-
-  /** Folder prefix as breadcrumb parts: [bucket, dir, dir]. */
-  get crumbs(): { label: string; prefix: string }[] {
-    const loc = this.loc;
-    if (!loc) return [];
-    const segs = loc.prefix.split('/').filter(Boolean);
-    return [{ label: loc.bucket, prefix: '' }, ...segs.map((s, i) => ({ label: s, prefix: segs.slice(0, i + 1).join('/') + '/' }))];
-  }
 
   /** Rows (folders first), after the filter. */
   get rows(): Row[] {
@@ -231,11 +166,6 @@ class S3Browser {
     return out;
   }
 
-  /** Items loaded so far (folders and files). */
-  get loaded(): number {
-    return this.folders.length + this.files.length;
-  }
-
   /** The bar at the top of an entered folder (not the bucket root, not inside a .zarr): 10x mtx files found in it. */
   get bar(): { kind: 'mtx' | 'maybe'; text: string; action: string } | null {
     const loc = this.loc;
@@ -258,7 +188,7 @@ class S3Browser {
     if (!loc || !row.openable || !row.fmt) return;
     const key = row.kind === 'dir' ? row.key.replace(/\/+$/, '') : row.key;
     const dir = key.slice(0, key.lastIndexOf('/') + 1);
-    picker.setS3Object({ name: row.name, url: objectUrl(loc, key), where: this.where(loc, dir), fmt: row.fmt, size: row.size });
+    picker.setS3Object({ name: row.name, url: objectUrl(loc, key), where: this.where(loc, dir), fmt: row.fmt, size: row.size, dir: { ...loc, prefix: dir } });
   }
 
   /** Whether `row` is what the picker has selected. */
@@ -280,7 +210,7 @@ class S3Browser {
     const det = detectMtx(files.map((f) => f.name));
     if (det.status === 'no') return;
     const name = loc.prefix.split('/').filter(Boolean).pop() ?? loc.bucket;
-    picker.setS3Mtx({ origin: 's3', name, where, files, det, picks: { ...det.roles }, expanded: false });
+    picker.setS3Mtx({ origin: 's3', name, where, s3: { ...loc }, files, det, picks: { ...det.roles }, expanded: false });
   }
 
   /** The bar's folder is what the picker has selected. */

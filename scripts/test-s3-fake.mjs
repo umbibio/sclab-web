@@ -47,10 +47,14 @@ try {
   // --- root listing: folders (no size, no format but .zarr by name) then files, keys url-decoded ---
   const root = await list('demo');
   eq(root.ok, true, 'root lists');
-  eq(root.folders.map((f) => f.name), ['GSM5123-pbmc', 'commented-mtx', 'lung-subset.zarr', 'mixed', 'pbmc-10k-mtx', 'pbmc-3k-v2', 'pbmc-5k-mtx', 'pbmc-renamed', 'samples'], 'root folders');
+  eq(root.folders.map((f) => f.name), ['GSM5123-pbmc', 'commented-mtx', 'lung-subset.zarr', 'mixed', 'pbmc-10k-mtx', 'pbmc-3k-v2', 'pbmc-5k-mtx', 'pbmc-renamed', 'samples', 'tables'], 'root folders');
   eq(root.files.map((f) => f.name), ['README.md', 'cell annotations.csv', 'huge-claimed.h5ad', 'pbmc-10k_filtered.h5'], 'root files (a space survives url encoding)');
-  eq(root.folders.map((f) => s3.formatOf(f.name, 'folder')), [null, null, 'zarr', null, null, null, null, null, null], 'only the .zarr folder has a name-based format');
+  eq(root.folders.map((f) => s3.formatOf(f.name, 'folder')), [null, null, 'zarr', null, null, null, null, null, null, null], 'only the .zarr folder has a name-based format');
   eq(root.files.map((f) => s3.formatOf(f.name)), [null, null, 'h5ad', '10x-h5'], 'file formats by name');
+  const tables = await list('demo', 'tables');
+  eq([tables.folders.map((f) => f.name), tables.files.map((f) => f.name)], [['old'], ['README.md', 'batch-info.xlsx', 'cell_annotations.csv', 'cell_annotations.csv.gz', 'donors.tsv', 'notes.txt', 'pbmc-12k.h5ad']], 'tables/: the table browser demo folder');
+  const csv = await (await fetch(s3.objectUrl(tables.loc, 'tables/cell_annotations.csv'))).text();
+  eq([csv.split('\n')[0], csv.split('\n').length, tables.files[2].size === csv.length], ['barcode,cell_type,donor', 302, true], 'tables/: a synthetic table of 300 barcodes');
   eq(root.next, null, 'root is one page');
   eq(root.files[0].modified.slice(0, 10), '2026-11-02', 'modified date');
 

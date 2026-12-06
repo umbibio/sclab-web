@@ -3,6 +3,7 @@
 import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
 import { estimate } from '../sizing';
 import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mtxheader';
+import type { S3Location } from '../storage/s3';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 
@@ -103,6 +104,12 @@ class Dataset {
   lazy = $state<Lazy | null>(null);
   /** What dataset.inspect said about the open dataset's source (a Zarr's size, for a reopen after Stop). */
   private info: DatasetInfo | null = null;
+
+  /** The S3 folder the open dataset was picked in (the Attach Metadata table browser starts there); null for any other source. */
+  get s3Dir(): S3Location | null {
+    const src = this.source;
+    return src && (src.kind === 'url' || src.kind === 'mtx') ? (src.s3 ?? null) : null;
+  }
 
   /** Picker Continue: wait for Python, stage the file, read its headers. Then the size check shows. */
   async prepare(source: DatasetSource): Promise<void> {

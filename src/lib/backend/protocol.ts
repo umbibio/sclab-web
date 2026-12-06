@@ -1,6 +1,7 @@
 // Backend protocol: the request/response/event messages the app exchanges with a Python
 // backend. The same shapes travel over postMessage (Pyodide worker) and, later, a Jupyter
 // kernel comm. Every Python-side method is dispatched by src/py/sclab_web/rpc.py.
+import type { S3Location } from '../storage/s3';
 
 // ---------- data shapes ----------
 
@@ -566,12 +567,13 @@ export interface PseudotimeStart {
 
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
  *  .zarr store), its files by path inside it ("X/zarr.json"); the host mounts it read-only, nothing is copied. A .zarr
- *  `url` is read in place, piece by piece, not downloaded. */
+ *  `url` is read in place, piece by piece, not downloaded. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
+ *  (the table browser starts there); never sent to the backend. */
 export type DatasetSource =
-  | { kind: 'url'; url: string; name?: string }
+  | { kind: 'url'; url: string; name?: string; s3?: S3Location }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
-  | { kind: 'mtx'; name: string; where?: string; files: MtxSourceFile[] };
+  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] };
 
 /** One file of a 10x mtx folder, under the standard name sclab reads (`matrix.mtx.gz`, `features.tsv.gz`, `genes.tsv`,
  *  ...), whatever it was called where it came from. The host puts the files into one folder (`dataset.stage`): a `file`

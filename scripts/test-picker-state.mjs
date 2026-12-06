@@ -26,7 +26,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -65,7 +65,7 @@ try {
   eq([s3.crumbs, s3.bar], [[{ label: 'demo', prefix: '' }], null], 's3: root has one crumb and no mtx bar');
   eq(s3.recents.map((r) => [r.bucket, r.prefix]), [['demo', '']], 's3: listed bucket goes to recent');
   eq(JSON.parse(store.get('sclab.s3.recent')).length, 1, 's3: recent persisted');
-  eq(s3.loaded, 13, 's3: item count (9 folders, 4 files)');
+  eq(s3.loaded, 14, 's3: item count (10 folders, 4 files)');
   s3.q = 'MIXED';
   eq(s3.rows.map((r) => r.name), ['mixed'], 's3: filter is case-insensitive over loaded rows');
   s3.q = '';
@@ -78,6 +78,16 @@ try {
   const h5Row = s3.rows.find((r) => r.name === 'pbmc-10k_filtered.h5');
   s3.select(h5Row);
   eq([s3.isSelected(zarrRow), s3.isSelected(h5Row), picker.s3Object.fmt, picker.s3Object.size], [false, true, 'h5', 20], 's3: file object with its listing size');
+  // the source remembers the S3 folder it was picked in; the open dataset hands it to the table browser
+  const demoDir = (prefix) => ({ endpoint: fake.origin, bucket: 'demo', prefix, style: 'path' });
+  eq(picker.source.s3, demoDir(''), 's3: an object source records its folder');
+  dataset.source = picker.source;
+  eq(dataset.s3Dir, demoDir(''), 'dataset: s3Dir of an S3 object');
+  dataset.source = { kind: 'url', url: 'https://example.org/a.h5ad' };
+  eq(dataset.s3Dir, null, 'dataset: s3Dir of a plain URL');
+  dataset.source = { kind: 'file', file: new File(['x'], 'a.h5ad') };
+  eq(dataset.s3Dir, null, 'dataset: s3Dir of a local file');
+  dataset.source = null;
   s3.select(s3.rows.find((r) => r.name === 'huge-claimed.h5ad'));
   eq([picker.s3Object.fmt, picker.s3Object.size, earlyWarning(picker.s3Object.size) !== null], ['h5ad', 400 * 2 ** 20, true], 's3: a 400 MB h5ad warns from the listing size');
   s3.select(h5Row);
@@ -90,6 +100,7 @@ try {
   eq([s3.bar, s3.crumbs.map((c) => c.label)], [{ kind: 'mtx', text: '10x mtx folder', action: 'Open' }, ['demo', 'pbmc-10k-mtx']], 's3: bar for a detected folder');
   eq(s3.hereSelected, false, 's3: bar not selected yet');
   await s3.selectHere();
+  eq(picker.source.s3, demoDir('pbmc-10k-mtx/'), 's3: an mtx source records its folder');
   eq([s3.hereSelected, picker.s3Object, picker.mtxView.mode, picker.mtxView.short, picker.mtxView.model.blocked, picker.mtxView.name], [true, null, 'select', true, '', 'pbmc-10k-mtx'], 's3: folder selected, collapsed, nothing blocking');
   let src = picker.source;
   eq([src.kind, src.name, src.where, src.files.map((f) => f.name)], ['mtx', 'pbmc-10k-mtx', `${fake.origin.replace('http://', '')}/demo/pbmc-10k-mtx/`, ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz']], 's3: mtx source under standard names');
@@ -165,6 +176,139 @@ try {
   s3.input = `${fake.origin}/demo/`;
   eq(s3.recents.length, 1, 's3: nothing changed by the bad input');
   eq([lastUsed(1000, 1000 + 30_000), lastUsed(new Date(2026, 10, 12, 9).getTime(), new Date(2026, 10, 12, 15).getTime()), lastUsed(new Date(2026, 10, 11, 23).getTime(), new Date(2026, 10, 12, 8).getTime()), lastUsed(new Date(2026, 10, 1, 9).getTime(), new Date(2026, 10, 12, 8).getTime())], ['Just now', 'Today', 'Yesterday', '1 Nov'], 'recent: last used wording');
+
+  // ---------- Attach Metadata: table files, S3 connections, the table browser ----------
+  eq(['a.csv', 'B.TSV', 'c.txt', 'd.csv.gz', 'x.gz', 'e.xlsx', 'f.h5ad', 'g.md', 'h.csv.bak', 'csv'].map(conn.isTableFile), [true, true, true, true, true, true, false, false, false, false], 'tables: csv, tsv, txt, gz and xlsx are tables');
+  const fl = [{ name: 'old', prefix: 'tables/old/' }];
+  const fi = [['README.md', 1], ['a.csv', 2], ['b.h5ad', 3], ['Z.xlsx', 4]].map(([name, size]) => ({ name, key: `tables/${name}`, size, modified: '2026-11-02T10:00:00.000Z' }));
+  let tr = conn.tableRows(fl, fi, '');
+  eq([tr.rows.map((r) => [r.name, r.kind, r.live]), tr.hasLive, tr.rows[2].modified], [[['old', 'dir', true], ['README.md', 'file', false], ['a.csv', 'file', true], ['b.h5ad', 'file', false], ['Z.xlsx', 'file', true]], true, '2026-11-02'], 'tables: rows are folders first, only tables live, date cut to the day');
+  eq(conn.tableRows(fl, fi, ' Z.X ').rows.map((r) => r.name), ['Z.xlsx'], 'tables: the filter is case-insensitive');
+  tr = conn.tableRows([], fi.filter((f) => !conn.isTableFile(f.name)), '');
+  eq([tr.rows.length, tr.hasLive], [2, false], 'tables: a folder of non-tables has nothing live ("No tables in this folder")');
+  tr = conn.tableRows(fl, fi, 'nomatch');
+  eq([tr.rows.length, tr.hasLive], [0, true], 'tables: a filter without a match keeps hasLive ("No matches in this folder")');
+
+  // the connection list: pure operations
+  const at0 = 1_000;
+  let cl = [];
+  const r1 = conn.addBucket(cl, 's3://my-bucket/some/prefix/', '', at0);
+  eq(r1.list.map((c) => [c.bucket, c.endpoint, c.style, c.at]), [['my-bucket', 'https://my-bucket.s3.amazonaws.com', 'virtual', at0]], 'conn: add drops the prefix, AWS virtual-host');
+  cl = r1.list;
+  eq(conn.addBucket(cl, 'my-bucket', '', at0 + 1), { error: 'Already in the list' }, 'conn: the same bucket again');
+  eq(conn.addBucket(cl, 'https://s3.us-west-2.amazonaws.com/my-bucket/x', '', at0 + 1), { error: 'Already in the list' }, 'conn: the same AWS bucket in another region');
+  eq(typeof conn.addBucket(cl, '!! nope', '', at0).error, 'string', "conn: not a bucket gives parseBucket's reason");
+  eq('error' in conn.addBucket(cl, 'my-bucket', 'https://s3.example.org', at0), false, 'conn: the same name on another server is another bucket');
+  cl = conn.addBucket(cl, 'my-bucket', 'https://s3.example.org', at0 + 5).list;
+  eq(cl.map((c) => [c.bucket, conn.endpointHost(c.endpoint, c.bucket), c.at]), [['my-bucket', 's3.example.org', at0 + 5], ['my-bucket', 's3.amazonaws.com', at0]], 'conn: new buckets go first; the virtual-host host shows without the bucket');
+  eq(cl.map(conn.connLabel), ['my-bucket · s3.example.org', 'my-bucket'], 'conn: select label names a non-AWS host');
+  eq(new Set(cl.map(conn.bucketId)).size, 2, 'conn: bucket ids differ per server');
+  cl = conn.touch(cl, { endpoint: 'https://my-bucket.s3.eu-west-1.amazonaws.com', bucket: 'my-bucket', style: 'virtual' }, at0 + 9);
+  eq(cl.map((c) => [conn.endpointHost(c.endpoint, c.bucket), c.at]), [['s3.eu-west-1.amazonaws.com', at0 + 9], ['s3.example.org', at0 + 5]], 'conn: touch moves a bucket first and takes its newest region');
+  eq(conn.removeBucket(cl, cl[1]).map((c) => c.at), [at0 + 9], 'conn: remove');
+  eq(conn.removeBucket([], cl[0]), [], 'conn: remove from an empty list');
+  eq(conn.newest([{ at: 3, bucket: 'a' }, { at: 9, bucket: 'b' }, { at: 5, bucket: 'c' }]).bucket, 'b', 'conn: newest by time, not by position');
+  const org = { endpoint: 'https://data.s3.amazonaws.com', bucket: 'data', prefix: 'MCA/', style: 'virtual' };
+  eq([conn.startPlace(org, cl).kind, conn.startPlace(null, cl).kind, conn.startPlace(null, []).kind], ['dataset', 'bucket', 'other'], 'start: the dataset folder, else the newest bucket, else Other bucket');
+  eq(conn.startPlace(null, cl).conn.at, at0 + 9, 'start: the bucket is the most recently used');
+  eq(
+    [conn.atFolder(org, org), conn.atFolder({ ...org, prefix: '' }, org), conn.atFolder({ ...org, endpoint: 'https://s3.us-east-2.amazonaws.com' }, org), conn.atFolder({ ...org, bucket: 'other' }, org), conn.atFolder(null, org), conn.atFolder(org, null)],
+    [true, false, true, false, false, false],
+    'start: "Dataset folder" is the same bucket and folder',
+  );
+
+  // the connection store: persisted, Add / Remove
+  eq(s3conn.list.map((c) => c.bucket).sort(), ['demo', 'locked'], 'store: buckets opened in the picker joined the list');
+  eq(JSON.parse(store.get('sclab.s3.buckets')).map((c) => c.bucket).sort(), ['demo', 'locked'], 'store: persisted');
+  eq(s3conn.add('demo', fake.origin), 'Already in the list', 'store: Add of a listed bucket');
+  eq(s3conn.add('!! nope', ''), conn.addBucket([], '!! nope', '', 0).error, 'store: Add of a bad name gives the reason');
+  eq([s3conn.add('s3://tmp-bucket/x', fake.origin), s3conn.list[0].bucket, s3conn.list.length], ['', 'tmp-bucket', 3], 'store: Add puts the bucket first');
+  s3conn.remove(s3conn.list[0]);
+  eq([s3conn.list.map((c) => c.bucket).sort(), JSON.parse(store.get('sclab.s3.buckets')).length], [['demo', 'locked'], 2], 'store: Remove, at once, persisted');
+
+  // the table browser, no dataset from S3: starts at the root of the most recently used bucket
+  let tb = new TableBrowser(null);
+  tb.start();
+  await until(() => tb.status === 'listed', 'table browser: start listing');
+  eq([tb.loc.bucket, tb.loc.prefix, tb.other, tb.bucket === conn.bucketId(tb.loc), tb.atDataset, tb.datasetLink], ['demo', '', false, true, false, false], "browser: starts at the newest bucket's root");
+  eq([tb.options.length, tb.options.at(-1).value], [3, OTHER], 'browser: the configured buckets, then Other bucket…');
+  tb.go('tables/');
+  await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/', 'table browser: tables/');
+  eq(
+    tb.table.rows.map((r) => [r.name, r.live]),
+    [['old', true], ['README.md', false], ['batch-info.xlsx', true], ['cell_annotations.csv', true], ['cell_annotations.csv.gz', true], ['donors.tsv', true], ['notes.txt', true], ['pbmc-12k.h5ad', false]],
+    'browser: tables are live, other files greyed out',
+  );
+  eq(tb.crumbs.map((c) => c.label), ['demo', 'tables'], 'browser: breadcrumb');
+  tb.click(tb.table.rows.find((r) => r.name === 'README.md'));
+  eq(tb.sel, '', 'browser: a greyed-out file is not selectable');
+  eq(tb.choose('tables/README.md'), null, 'browser: Use table refuses a non-table');
+  tb.click(tb.table.rows.find((r) => r.name === 'cell_annotations.csv'));
+  eq(tb.sel, 'tables/cell_annotations.csv', 'browser: a click selects a table');
+  tb.q = 'ANNOT';
+  eq([tb.table.rows.map((r) => r.name), tb.count], [['cell_annotations.csv', 'cell_annotations.csv.gz'], '2 of 8 items'], 'browser: filter and count line');
+  tb.q = '';
+  eq(tb.count, '8 items', 'browser: count line');
+  const pick = tb.choose();
+  eq(pick, { url: `${fake.origin}/demo/tables/cell_annotations.csv`, name: 'cell_annotations.csv', where: 's3 · demo/tables/' }, 'browser: Use table gives the object URL, name and source line');
+  const body = await (await fetch(pick.url)).text();
+  eq([body.split('\n')[0], body.split('\n').length], ['barcode,cell_type,donor', 302], 'browser: the URL downloads the synthetic table');
+  tb.click(tb.table.rows.find((r) => r.name === 'old'));
+  await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/old/', 'table browser: into a folder');
+  eq([tb.sel, tb.table.rows.map((r) => r.name)], ['', ['cell_annotations.2023.csv']], 'browser: a folder click opens it and clears the selection');
+  // gz files count as tables, a .zarr folder lists its folders
+  tb.go('pbmc-10k-mtx/');
+  await until(() => tb.status === 'listed' && tb.loc.prefix === 'pbmc-10k-mtx/', 'table browser: mtx folder');
+  eq([tb.table.hasLive, tb.table.rows.filter((r) => r.live).length], [true, 3], 'browser: the .gz files of an mtx folder are offered as tables');
+  tb.go('lung-subset.zarr/');
+  await until(() => tb.status === 'listed' && tb.loc.prefix === 'lung-subset.zarr/', 'table browser: zarr folder');
+  eq([tb.table.rows.map((r) => [r.name, r.kind, r.live])], [[['X', 'dir', true], ['obs', 'dir', true], ['zarr.json', 'file', false]]], 'browser: a folder with no table files has only folders to open ("No tables" once the folders are gone)');
+
+  // the open dataset came from S3: starts in its folder, with the tag; the link goes back there
+  tb = new TableBrowser(demoDir('tables/'));
+  tb.start();
+  await until(() => tb.status === 'listed', 'table browser: dataset folder');
+  eq([tb.loc.prefix, tb.atDataset, tb.datasetLink], ['tables/', true, false], 'browser: starts in the dataset folder, tagged');
+  tb.go('');
+  await until(() => tb.status === 'listed' && tb.loc.prefix === '', 'table browser: root');
+  eq([tb.atDataset, tb.datasetLink], [false, true], 'browser: elsewhere shows the Dataset folder link');
+  tb.goDataset();
+  await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/', 'table browser: back to the dataset folder');
+  eq([tb.atDataset, tb.datasetLink], [true, false], 'browser: the link goes back to the dataset folder');
+  // a dataset's bucket that is not in the list (removed in Settings) still shows in the select
+  s3conn.remove(s3conn.list.find((c) => c.bucket === 'locked'));
+  tb = new TableBrowser({ endpoint: fake.origin, bucket: 'locked', prefix: '', style: 'path' });
+  tb.start();
+  await until(() => tb.status === 'error', 'table browser: locked');
+  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other'], true], 'browser: the bucket shown joins the select');
+  eq([errorPanel(tb.error, tb.loc).title, errorPanel(tb.error, tb.loc).paste], ["Can't list · bucket doesn't allow this site", true], 'browser: a denied listing reads as not allowed');
+
+  // no buckets: Other bucket…
+  for (const c of s3conn.list.slice()) s3conn.remove(c);
+  tb = new TableBrowser(null);
+  tb.start();
+  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER]], 'browser: no buckets starts at Other bucket…');
+  await tb.list();
+  eq(tb.formError, 'Enter a bucket name', 'other: List needs a name');
+  tb.otName = 'definitely not a bucket!';
+  await tb.list();
+  eq([tb.formError.length > 0, tb.status], [true, 'idle'], 'other: bad text gives a reason and lists nothing');
+  tb.otName = 'nobucket';
+  tb.otEp = fake.origin;
+  await tb.list();
+  eq([tb.other, tb.status, tb.error.kind, tb.formError, s3conn.list.length], [true, 'error', 'not-found', '', 0], 'other: a bucket that does not exist stays in the form and is not added');
+  eq([errorPanel(tb.error, tb.loc).title, errorPanel(tb.error, tb.loc).sub], ['Bucket not found · check the name and endpoint', `NoSuchBucket · nobucket at ${new URL(fake.origin).host}`], 'other: NoSuchBucket panel');
+  tb.otName = 'locked';
+  await tb.list();
+  eq([tb.other, tb.error.kind, s3conn.list.length], [true, 'denied', 0], 'other: a denied listing stays in the form, not added');
+  tb.otName = 's3://demo/tables/';
+  await tb.list();
+  eq([tb.other, tb.status, tb.loc.prefix, tb.otName, s3conn.list.map((c) => c.bucket), tb.bucket === conn.bucketId(tb.loc)], [false, 'listed', 'tables/', '', ['demo'], true], 'other: a found bucket joins the list and shows its folder');
+  tb.pickBucket(OTHER);
+  eq([tb.other, tb.status, tb.loc, tb.sel], [true, 'idle', null, ''], 'other: choosing Other bucket… clears the listing');
+  tb.pickBucket(conn.bucketId(s3conn.list[0]));
+  await until(() => tb.status === 'listed', 'table browser: pick a bucket');
+  eq([tb.other, tb.loc.bucket, tb.loc.prefix], [false, 'demo', ''], 'browser: picking a configured bucket opens its root');
 
   // ---------- URL tab: a folder URL ----------
   picker.tab = 'url';
