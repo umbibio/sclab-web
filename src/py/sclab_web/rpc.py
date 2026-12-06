@@ -1233,10 +1233,19 @@ def _raise_if_failed(entry):
         raise StepFailed(entry.get("error") or f"{entry.get('step')} failed")
 
 
+# actions that report progress (sclab dev49: Session.run_action(progress=cb)), as _STEP_PROGRESS
+_ACTION_PROGRESS = {("guided_pseudotime", "preview_order"): "Fitting path"}  # Principal curve Open, as its run
+
+
 @method("step.action")
 def step_action(step: str, action: str, params: dict | None = None):
-    """A step's action button. While view only, sclab refuses dropping cells (ValueError)."""
-    entry = _session().run_action(step, action, params)
+    """A step's action button. While view only, sclab refuses dropping cells (ValueError). A preview (Guided
+    Pseudotime's preview_order, preview_fits) records no history: ``entry`` is None."""
+    kw = {}
+    label = _ACTION_PROGRESS.get((step, action))
+    if label is not None and S.progress is not None:
+        kw["progress"] = _step_progress(label)
+    entry = _session().run_action(step, action, params, **kw)
     _raise_if_failed(entry)
     return {"summary": summary(), "entry": entry}
 
@@ -2468,29 +2477,46 @@ def _adapt_panel(step: str, state: dict) -> dict:
     return state
 
 
-def _adapt_gp_fit(state: dict) -> None:
-    """Guided Pseudotime's Principal curve result (panel_state ``loop_fit`` / ``path_fit``, the last run's) for the
-    panel: ``too_far``, the cells of the panel's Cells selection without an order (NaN in ``obs["drawn_path"]``, the
-    run's Order; sclab dev48's Principal curve orders every selected cell, so 0 today), and, Open only, ``flipped``: the
-    curve reversed when the panel's Start at would flip the direction (sclab's _start_at: the start cells' mean order
-    above 0.5), as a run with it would do without refitting. One number and one flag, not the column."""
+def _gp_cells(obs, cells_key, cells_values):
+    """The Cells selection of Guided Pseudotime as a boolean mask: ``cells_key`` one of ``cells_values`` (None: every
+    category, the cells with a value; no column: all cells), as sclab's step."""
     import numpy as np
 
-    loop, path = state.get("loop_fit"), state.get("path_fit")
-    fit = loop or path
+    if cells_key is None:
+        return np.ones(len(obs), bool)
+    if cells_key not in obs:
+        raise LookupError(f"Subset by '{cells_key}' not found")
+    column = obs[cells_key]
+    return (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
+
+
+def _adapt_gp_fit(state: dict) -> None:
+    """Guided Pseudotime's Order for the panel, from ``obs["drawn_path"]`` (the last Order, of a run or a preview) and
+    the panel's Cells selection: ``order_counts`` {``ordered``: selected cells with an order, ``too_far``: selected cells
+    without one (NaN)}, ``too_far`` on the curve present (``loop_fit``, ``path_fit``, ``polar_fit``), and, Open only,
+    ``flipped`` on ``path_fit``: the curve reversed when the panel's Start at would flip the direction (sclab's
+    _start_at: the start cells' mean order above 0.5), as a run with it would do without refitting. Numbers and a
+    flag, not the column."""
+    import numpy as np
+
     obs = S.adata.obs
-    if not fit or "drawn_path" not in obs:
+    if "drawn_path" not in obs:
         return
     p = state.get("params") or {}
     value = lambda name: (p.get(name) or {}).get("value")  # noqa: E731
     t = obs["drawn_path"].to_numpy(dtype=float)
     if t.shape[0] != S.adata.n_obs:
         return
-    selected = np.ones(t.shape[0], bool)
     cells_key = value("cells_key")
+    selected = np.ones(t.shape[0], bool)
     if cells_key is not None and cells_key in obs:
-        selected = obs[cells_key].isin(list(value("cells_values") or ())).to_numpy()
-    fit["too_far"] = int(np.count_nonzero(selected & np.isnan(t)))
+        selected = _gp_cells(obs, cells_key, list(value("cells_values") or ()))
+    far = int(np.count_nonzero(selected & np.isnan(t)))
+    state["order_counts"] = {"ordered": int(np.count_nonzero(selected & np.isfinite(t))), "too_far": far}
+    loop, path, polar = state.get("loop_fit"), state.get("path_fit"), state.get("polar_fit")
+    for fit in (loop, path, polar):
+        if fit:
+            fit["too_far"] = far
     root_key = value("root_key")
     if path and root_key is not None and root_key in obs:
         at = t[obs[root_key].isin(list(value("root_values") or ())).to_numpy()]
@@ -2590,6 +2616,40 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
                   "curve": _round(curve.iloc[:, i].to_numpy())}
                  for i in range(ndims)],
     }
+
+
+_FIT_DOTS = 1500  # Preview fits: dots per panel (a sample)
+
+
+@method("pseudotime.fit_dots")
+def pseudotime_fit_dots(use_rep: str, cells_key: str | None = None, cells_values: list | None = None, max_dims: int = 16):
+    """Preview fits' dots: the first ``max_dims`` columns of ``obsm[use_rep]`` against ``obs["drawn_path"]`` (the last
+    Order, of a run or a preview), for the cells of the Cells selection with an order; at most 1,500 (a sample, the
+    same cells in every column). Buffers ``t`` (float32, the order, 0-1) and ``values`` (float32, cells x columns,
+    row-major). ``periodic``: the order is of a closed path (it wraps)."""
+    import numpy as np
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+
+    adata = _adata()
+    if "drawn_path" not in adata.obs:
+        raise LookupError("Preview the order first")
+    if use_rep not in adata.obsm:
+        raise LookupError(f"data '{use_rep}' missing")
+    t = adata.obs["drawn_path"].to_numpy(dtype=float)
+    ok = np.isfinite(t) & _gp_cells(adata.obs, cells_key, cells_values)
+    idx = np.flatnonzero(ok)
+    n = int(idx.size)
+    if n > _FIT_DOTS:
+        idx = np.sort(np.random.default_rng(0).choice(idx, _FIT_DOTS, replace=False))
+    m = adata.obsm[use_rep]
+    m = m.to_numpy() if hasattr(m, "to_numpy") else np.asarray(m)
+    k = int(min(m.shape[1], max(1, int(max_dims))))
+    _BUFFERS.update(t=np.ascontiguousarray(t[idx], dtype=np.float32),
+                    values=np.ascontiguousarray(m[idx, :k], dtype=np.float32).ravel())
+    info = adata.uns.get("drawn_path")
+    periodic = bool(info.get("path_is_closed", False)) if isinstance(info, dict) else False
+    return {"rep": use_rep, "n_cells": n, "shown": int(idx.size), "m": k, "periodic": periodic}
 
 
 @method("pseudotime.curve")
