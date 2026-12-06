@@ -5,6 +5,8 @@
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
   import { picker } from '../../state/picker.svelte';
   import { lastUsed, s3, type Recent, type Row } from '../../state/s3.svelte';
+  import { errorPanel } from '../../state/s3list.svelte';
+  import { endpointHost } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
 
   const rows = $derived(s3.rows);
@@ -26,24 +28,7 @@
 
   /** Panel states: the listing failed, or it came back empty. */
   const panel = $derived.by(() => {
-    if (s3.status === 'error' && err) {
-      if (err.kind === 'cors' || err.kind === 'denied') {
-        return {
-          icon: 'lock' as const,
-          title: "Can't list · bucket doesn't allow this site",
-          sub:
-            err.kind === 'denied'
-              ? `Listing denied (${err.status ?? 403}${err.code ? ` ${err.code}` : ''}) · single objects may still open`
-              : 'No CORS access for this site · the bucket owner can allow it',
-          paste: true,
-        };
-      }
-      if (err.kind === 'not-found') {
-        const host = loc ? new URL(loc.endpoint).host : '';
-        return { icon: 'search-x' as const, title: 'Bucket not found · check the name and endpoint', sub: `${err.code ?? 'NoSuchBucket'} · ${loc?.bucket ?? ''} at ${host}`, paste: false };
-      }
-      return { icon: 'circle-x' as const, title: err.message, sub: err.detail ?? '', paste: false };
-    }
+    if (s3.status === 'error' && err) return errorPanel(err, loc);
     if (s3.status === 'listed' && s3.loaded === 0) {
       return { icon: 'folder-open' as const, title: atRoot ? 'Bucket is empty' : 'No files in this folder', sub: '', paste: false };
     }
@@ -52,11 +37,7 @@
 
   let objUrl = $state('');
 
-  function hostOf(r: Recent) {
-    // a virtual-hosted endpoint carries the bucket in its host: show the host the bucket lives on
-    const host = new URL(r.endpoint).host;
-    return host.startsWith(`${r.bucket}.`) ? host.slice(r.bucket.length + 1) : host;
-  }
+  const hostOf = (r: Recent) => endpointHost(r.endpoint, r.bucket);
   const recentLabel = (r: Recent) => r.bucket + (r.prefix ? `/${r.prefix.replace(/\/+$/, '')}` : '');
 
   const isCurrent = (r: Recent) => !!loc && loc.bucket === r.bucket && s3.status !== 'idle';

@@ -1,5 +1,6 @@
 <!-- Attach Metadata's Table (StepPanel.dc.html, File): drop a table, Choose file (Replace file once one is picked) or
-     paste an https:// URL. The file goes to uploads/ in Python's working directory (table.upload); its relative path is
+     paste an https:// URL, or Browse S3 (TableDialog: a table file of a bucket, downloaded by its https URL; the field
+     shows its name, the source line "s3 · bucket/dir/" and "Downloading table…" meanwhile). The file goes to uploads/ in Python's working directory (table.upload); its relative path is
      the step's `path`, and its barcode-like column becomes the Key column. Below: the first 3 rows and the match line
      ("11,790 of 11,834 cells matched · 44 not in table"), recomputed when the key column, dataset key or target
      changes (table.preview); or "Can't read annotations.csv · <reason>". -->
@@ -7,8 +8,11 @@
   import { onDestroy } from 'svelte';
   import type { TablePreview } from '../../backend';
   import { fmtInt } from '../../state/clock.svelte';
+  import { dataset } from '../../state/dataset.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
+  import type { TableChoice } from '../../state/tablebrowser.svelte';
   import Icon from '../Icon.svelte';
+  import TableDialog from './TableDialog.svelte';
 
   let {
     step,
@@ -30,6 +34,13 @@
   let busy = $state(false);
   let over = $state(false);
   let url = $state('');
+  /** the Choose a table dialog is open */
+  let browsing = $state(false);
+  /** a table taken from S3 and still downloading: its name and source line */
+  let fetching = $state<{ name: string; where: string } | null>(null);
+  /** where the table in use came from (S3 only), for the path it was saved under */
+  let from = $state<{ path: string; where: string } | null>(null);
+  const whereLine = $derived(fetching ? fetching.where : from && from.path === path ? from.where : '');
   let input = $state<HTMLInputElement>();
   let seq = 0;
   /** a failed upload (Replace file with an unreadable one) keeps its error over the previous table until the request
@@ -78,18 +89,23 @@
   }
 
   /** Upload a table, then preview it with its barcode-like column as the key column. */
-  async function upload(src: { file: File } | { url: string }) {
+  async function upload(src: { file: File } | { url: string; name?: string; where?: string }) {
     if (locked || busy) return;
     busy = true;
     const k = ++seq;
-    const shownName = 'file' in src ? src.file.name : (src.url.split('?')[0].split('/').pop() ?? src.url);
+    const shownName = 'file' in src ? src.file.name : (src.name ?? src.url.split('?')[0].split('/').pop() ?? src.url);
+    if ('url' in src && src.where) fetching = { name: shownName, where: src.where };
     try {
-      const up = await runtime.backend.call('table.upload', 'file' in src ? { file: src.file, name: src.file.name } : { url: src.url });
+      const up = await runtime.backend.call(
+        'table.upload',
+        'file' in src ? { file: src.file, name: src.file.name } : { url: src.url, ...(src.name ? { name: src.name } : {}) },
+      );
       const pv = await runtime.backend.call('table.preview', { ...req(null), path: up.path });
       if (k !== seq) return;
       preview = pv;
       error = '';
       url = '';
+      from = 'url' in src && src.where ? { path: up.path, where: src.where } : null;
       set('path', up.path);
       set('on', pv.on);
     } catch (e) {
@@ -101,7 +117,14 @@
       failedAsk = ask;
     } finally {
       busy = false;
+      fetching = null;
     }
+  }
+
+  /** Use table in the dialog: close it and download the table by its https URL. */
+  function useS3(c: TableChoice) {
+    browsing = false;
+    void upload({ url: c.url, name: c.name, where: c.where });
   }
 
   function picked(e: Event & { currentTarget: HTMLInputElement }) {
@@ -148,16 +171,21 @@
     ondragleave={() => (over = false)}
     ondrop={drop}
   >
-    {#if path}
-      <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{name}</span></span>
+    {#if fetching || path}
+      <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching ? fetching.name : name}</span></span>
+      {#if whereLine}<span class="where mono">{whereLine}</span>{/if}
+      {#if fetching}
+        <span class="dling" role="status"><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />Downloading table…</span>
+      {/if}
     {:else}
       <span class="hint">Drop .csv, .tsv, .txt, .gz or .xlsx</span>
     {/if}
     <div class="row">
       <button id={uid} type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => input?.click()}>
         {#if busy}<Icon name="loader-circle" size={16} spin />{:else if locked}<Icon name="lock" size={16} />{/if}
-        {path ? 'Replace file' : 'Choose file'}
+        {path || fetching ? 'Replace file' : 'Choose file'}
       </button>
+      <button type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => (browsing = true)}>Browse S3</button>
       <input
         type="url"
         class="field url"
@@ -195,6 +223,7 @@
     </div>
   {/if}
 </div>
+{#if browsing}<TableDialog origin={dataset.s3Dir} onuse={useS3} onclose={() => (browsing = false)} />{/if}
 
 <style>
   .pcap {
@@ -242,6 +271,20 @@
   .picked :global(svg) {
     flex: 0 0 auto;
     color: var(--sc-muted);
+  }
+  .where {
+    margin-top: calc(-1 * var(--sc-s-1));
+    padding-left: 20px;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    overflow-wrap: anywhere;
+  }
+  .dling {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-run-ink);
   }
   .hint {
     font-size: var(--sc-fs-sm);

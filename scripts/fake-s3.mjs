@@ -8,7 +8,8 @@
 //
 // Buckets (path style, `http://127.0.0.1:PORT/<bucket>`):
 //   demo     .h5ad, 10x .h5, a .zarr folder, 10x mtx folders: standard, GSM prefix, legacy, missing a file, renamed, mixed
-//            compression, and a 2,500-object folder (samples/) for Load more
+//            compression, a 2,500-object folder (samples/) for Load more, and tables/ (csv, tsv, txt, gz, xlsx and non-table
+//            files, a sub-folder) for Attach Metadata's table browser
 //   locked   listing denied (403 AccessDenied); objects are public (locked/data/pbmc.h5ad)
 //   nocors   answers without CORS headers (the browser shows "No CORS access")
 //   norange  the demo objects from a server that ignores Range (answers 200 with the whole body), for header reads
@@ -35,6 +36,14 @@ export function synthetic10x(nGenes = 400, nCells = 300, seed = 7) {
 const XML = { 'content-type': 'application/xml' };
 const urlEnc = (s) => encodeURIComponent(s).replace(/%20/g, '+').replace(/%2F/gi, '/');
 const err = (code, message) => `<?xml version="1.0" encoding="UTF-8"?><Error><Code>${code}</Code><Message>${message}</Message></Error>`;
+
+/** Synthetic cell table for Attach Metadata: the barcodes of `synthetic10x` (so a table matches a dataset built from it), made-up columns. */
+export function syntheticTable(nCells = 300, sep = ',') {
+  const types = ['CD4 T', 'B', 'Monocyte', 'NK', 'CD8 T'];
+  const code = (i) => `${[0, 1, 2, 3, 4, 5, 6, 7].map((k) => 'ACGT'[(i >> (2 * k)) & 3]).join('')}-1`;
+  const rows = Array.from({ length: nCells }, (_, i) => [code(i), types[i % types.length], `D${1 + (i % 3)}`]);
+  return [['barcode', 'cell_type', 'donor'], ...rows].map((r) => r.join(sep)).join('\n') + '\n';
+}
 
 /** The `demo` bucket's objects: key -> Buffer | () => Buffer. */
 function demoObjects(h5adPath) {
@@ -71,6 +80,15 @@ function demoObjects(h5adPath) {
   put('mixed/matrix.mtx.gz', std['matrix.mtx.gz']);
   put('mixed/features.tsv', d.features);
   put('mixed/barcodes.tsv.gz', std['barcodes.tsv.gz']);
+  // tables/: Attach Metadata's table browser (csv, tsv, txt, gz are tables; the rest is listed greyed out)
+  put('tables/cell_annotations.csv', syntheticTable());
+  put('tables/cell_annotations.csv.gz', gz(syntheticTable()));
+  put('tables/donors.tsv', syntheticTable(300, '\t'));
+  put('tables/notes.txt', 'synthetic notes\n');
+  put('tables/batch-info.xlsx', Buffer.from('not a real xlsx file'));
+  put('tables/README.md', '# synthetic tables\n');
+  put('tables/pbmc-12k.h5ad', Buffer.from('not a real h5ad'));
+  put('tables/old/cell_annotations.2023.csv', syntheticTable(50));
   for (let i = 1; i <= 2500; i++) put(`samples/sample_${String(i).padStart(4, '0')}_filtered.h5`, 'x');
   return o;
 }

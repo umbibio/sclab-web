@@ -21,6 +21,7 @@ import {
   pickLocalGroup,
   ROLE_LABEL,
 } from '../storage/mtx';
+import type { S3Location } from '../storage/s3';
 import { fmtSize } from './clock.svelte';
 
 export type SourceTab = 's3' | 'url' | 'local';
@@ -97,6 +98,8 @@ export interface MtxChoice {
   /** "s3.example.org/bucket/dir/" for the size check's Source line, '' for a local folder */
   where: string;
   files: (MtxFile & { file?: File; url?: string })[];
+  /** the S3 folder it was listed in (the table browser starts there), none for a local folder */
+  s3?: S3Location;
   det: MtxDetection;
   picks: MtxRoles;
   /** the role selects are open (always for "Maybe 10x mtx"; "Change" opens them for a detected folder) */
@@ -128,6 +131,8 @@ export interface S3Object {
   fmt: Format;
   /** bytes from the listing, null for a folder (no size without a request per folder) */
   size: number | null;
+  /** the S3 folder it sits in (the table browser starts there) */
+  dir: S3Location;
 }
 
 // ---------- URL ----------
@@ -494,7 +499,7 @@ class Picker {
       const f = c.files.find((x) => x.name === from)!;
       return { name: to, ...(f.file ? { file: f.file } : { url: f.url }), ...(f.size ? { bytes: f.size } : {}) };
     });
-    return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), files };
+    return { kind: 'mtx', name: c.name, ...(c.where ? { where: c.where } : {}), ...(c.s3 ? { s3: c.s3 } : {}), files };
   }
 
   /** The dataset that Open opens, from the current tab. A file named .zarr is not a store (a folder is). */
@@ -514,7 +519,7 @@ class Picker {
     if (this.tab === 's3') {
       if (this.s3Mtx) return this.mtxSource(this.s3Mtx);
       const o = this.s3Object;
-      return o ? { kind: 'url', url: o.url, name: o.name } : null;
+      return o ? { kind: 'url', url: o.url, name: o.name, s3: o.dir } : null;
     }
     if (this.localMtx) return this.mtxSource(this.localMtx);
     if (this.dir) return formatOf(this.dir.name) === 'zarr' && this.dir.files.length ? { kind: 'dir', name: this.dir.name, files: this.dir.files } : null;
