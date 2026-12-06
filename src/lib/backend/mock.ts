@@ -818,6 +818,16 @@ export class MockBackend implements Backend {
       ps.order_rep = { ...ps.order_rep, options: [['', null], ...MOCK_SUMMARY.obsm.map((o): [string, unknown] => [o.key, o.key])],
         value: typeof values.order_rep === 'string' ? values.order_rep : null };
       ps.order_dims = { ...ps.order_dims, value: Array.isArray(values.order_dims) ? values.order_dims : null };
+      // Principal curve's fit subset (unset: all categories) and Open's Start at (none by default)
+      for (const prefix of ['order_fit', 'root']) {
+        const fk = typeof values[`${prefix}_key`] === 'string' && values[`${prefix}_key`] ? (values[`${prefix}_key`] as string) : null;
+        const fc = fk ? cols.find((c) => c.name === fk) : undefined;
+        if (ps[`${prefix}_key`]) ps[`${prefix}_key`] = { ...ps[`${prefix}_key`], options: [['', null], ...cols.map((c): [string, unknown] => [c.name, c.name])], value: fk };
+        const fo = fc ? [...new Set(fc.values.filter((v) => v != null).map(String))].sort() : [];
+        const fg = Array.isArray(values[`${prefix}_values`]) ? (values[`${prefix}_values`] as unknown[]).map(String) : null;
+        if (ps[`${prefix}_values`])
+          ps[`${prefix}_values`] = { ...ps[`${prefix}_values`], options: fo.map((v): [string, unknown] => [v, v]), value: fg ? fo.filter((v) => fg.includes(v)) : prefix === 'root' ? [] : fo };
+      }
       return panel;
     }
     if (step === 'gene_expression') {

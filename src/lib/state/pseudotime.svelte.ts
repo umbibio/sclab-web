@@ -15,8 +15,14 @@
 // drop": the steepest drop of the total counts with its `smoothing`, "Manual": `start_offset` and `flip`), applied by
 // the run. Its plot (pseudotime.estimate_start: log1p total counts along the pseudotime as computed) follows the
 // pseudotime in the data and Smoothing; its marker follows the mode, and Offset and Flip in Manual.
+// Order · Auto method (sclab dev44-48; HANDOFF "Order · Auto method"): `order_auto` Polar | Principal curve. Polar takes
+// exactly 2 components; Principal curve searches `order_dims` (chips for the first min(10, n) components, all by
+// default) with an optional fit subset (`order_fit_key`, `order_fit_values`: unset = all), and has a Shape (`order_shape`
+// Closed | Open). Open uses its components as they are, takes only Start "As drawn", and Start at (`root_key`,
+// `root_values`: none by default) sets its direction. After a Principal curve run, panel_state's `loop_fit` / `path_fit`
+// give the result block and the Show curve overlay, while Order still holds the run's embedding and components.
 import { untrack } from 'svelte';
-import type { PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
+import type { LoopFit, PathFit, PseudotimeCurve, PseudotimeGuide, PseudotimeSignal, PseudotimeStart } from '../backend';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { axisIndex, axisKey, basisName, componentName, dimsOf, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
@@ -36,6 +42,13 @@ export const START_MODES = [AS_DRAWN, COUNTS_DROP, MANUAL] as const;
 /** The step's `order_method` choices (sclab dev42's DRAW, AUTO_ORDER). */
 export const DRAW = 'Draw';
 export const AUTO = 'Auto';
+/** `order_auto` (sclab dev44's POLAR, PRINCIPAL_CURVE) and `order_shape` (dev47's CLOSED, OPEN) */
+export const POLAR = 'Polar';
+export const PRINCIPAL = 'Principal curve';
+export const CLOSED = 'Closed';
+export const OPEN = 'Open';
+/** Principal curve's chips: the embedding's first this many components (sclab's default order_dims) */
+const SEARCH_MAX = 10;
 
 /** The panel's sections (stages), in order. */
 export const SECTIONS = [
@@ -57,10 +70,15 @@ const ORDER_REASONS = new Set([
   'Choose an embedding',
 ]);
 const isOrderReason = (r: string) =>
-  ORDER_REASONS.has(r) || /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column|Principal curve needs|Fit (subset by|categories) ')/.test(r);
+  ORDER_REASONS.has(r) ||
+  /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column|Principal curve needs|Fit (subset by|categories) '|Start (at|categories) ')/.test(r);
+/** Order's reasons shown under Components */
+export const DIMS_REASONS = new Set(['Auto uses 2 components for now', 'Polar uses 2 components for now', 'Draw uses 2 components', 'Principal curve needs 2 or more components']);
 /** Start other than As drawn on an open path (Draw) or, should Auto ever be open, in Auto */
 export const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
 const NEEDS_CLOSED_AUTO = 'Needs a closed path · use Draw in Order';
+/** Start other than As drawn with Principal curve's Open shape (sclab's reason) */
+export const OPEN_START = "The path is open: choose Start 'As drawn'";
 /** Order's controls while drawing */
 export const LOCKED_DRAWING = 'Locked while drawing · finish or abandon to change';
 
@@ -81,6 +99,26 @@ export interface Overlay {
   draft?: boolean;
   dots?: boolean;
   arrow?: boolean;
+  /** Principal curve's fitted curve (Show curve): 2 px ink at 70%, no halo, a "start" tick at vertex 0 and a chevron a
+   *  sixth of the way round (closed) or an arrowhead at the end (open) */
+  curve?: 'closed' | 'open';
+}
+
+/** Principal curve's result for the panel and the plot (panel_state loop_fit / path_fit, still valid for Order). */
+export interface OrderResult {
+  open: boolean;
+  rep: string;
+  /** the curve's columns (the embedding's positions) */
+  columns: number[];
+  /** points x columns: closed, or start to end */
+  curve: number[][];
+  /** Closed: the loop's plane; [] for Open */
+  plane: number[];
+  /** Closed: the refits' columns; Open: the columns used */
+  dims: number[];
+  /** Closed: the ring score; null for Open */
+  ring: number | null;
+  tooFar: number;
 }
 
 interface Drawing {
@@ -200,6 +238,10 @@ class Pseudotime {
   /** the fitted curve over the main plot, and whether it shows */
   curve = $state.raw<PseudotimeCurve | null>(null);
   curveOn = $state(false);
+  /** Principal curve's Show curve (on after a run) */
+  orderCurveOn = $state(true);
+  /** "Start set to As drawn" under Shape, per item: Open changed Start (gone when Shape changes) */
+  startNote = $state.raw<Record<string, boolean>>({});
   /** an action in flight ('' = none) */
   pending = $state('');
   /** the Start plot per step item, and why it can't show ('' = it can) */
@@ -236,6 +278,21 @@ class Pseudotime {
   mode(key: string): 'draw' | 'auto' {
     if (this.guide(key)?.path === 'auto') return 'auto';
     return steps.values[key]?.order_method === AUTO ? 'auto' : 'draw';
+  }
+
+  /** Auto's method: Polar (sclab's default, also for a record without it) | Principal curve. */
+  autoMethod(key: string): 'polar' | 'principal' {
+    return steps.values[key]?.order_auto === PRINCIPAL ? 'principal' : 'polar';
+  }
+
+  /** Order is Auto · Principal curve. */
+  isPrincipal(key: string): boolean {
+    return this.mode(key) === 'auto' && this.autoMethod(key) === 'principal';
+  }
+
+  /** Principal curve of Shape Open. */
+  isOpenShape(key: string): boolean {
+    return this.isPrincipal(key) && steps.values[key]?.order_shape === OPEN;
   }
 
   private useRep(key: string): string {
@@ -328,9 +385,16 @@ class Pseudotime {
   /** Order's components (0-based): `order_dims`, else the path's, else the first two. */
   orderDims(key: string): number[] {
     const v = steps.values[key]?.order_dims;
-    if (Array.isArray(v) && v.length && v.every((d) => Number.isInteger(d))) return v as number[];
+    if (Array.isArray(v) && v.every((d) => Number.isInteger(d)) && (v.length || this.isPrincipal(key))) return v as number[];
+    // Principal curve unset: sclab searches the first min(10, n)
+    if (this.isPrincipal(key)) return this.searchable(this.orderRep(key));
     const g = this.guide(key);
     return g ? [...g.dims] : [0, 1];
+  }
+
+  /** Principal curve's chips: the first min(10, n) components of `rep`. */
+  searchable(rep: string): number[] {
+    return Array.from({ length: Math.min(SEARCH_MAX, this.width(rep)) }, (_, i) => i);
   }
 
   /** "PC1 × PC2" */
@@ -368,6 +432,8 @@ class Pseudotime {
   /** Embedding: the components kept when it has them, else its first two (as many as before). */
   setOrderRep(key: string, rep: string) {
     if (this.orderLock(key)) return;
+    // Principal curve: all of the new embedding's first 10
+    if (this.isPrincipal(key)) return this.setOrder(key, rep, this.searchable(rep));
     const dims = this.orderDims(key);
     const w = this.width(rep);
     this.setOrder(key, rep, dims.every((d) => d < w) ? dims : dims.map((_, i) => i).filter((i) => i < Math.max(2, w)));
@@ -395,6 +461,100 @@ class Pseudotime {
   dropOrderDim(key: string, j: number) {
     if (this.orderLock(key)) return;
     this.setOrder(key, this.orderRep(key), this.orderDims(key).filter((_, i) => i !== j));
+  }
+
+  /** Auto method: Principal curve searches all of the first 10; Polar takes 2 (the first two kept, else the first two
+   *  of the embedding). */
+  setAutoMethod(key: string, m: 'polar' | 'principal') {
+    if (this.orderLock(key) || m === this.autoMethod(key)) return;
+    const rep = this.orderRep(key);
+    const dims = this.orderDims(key);
+    steps.setValue(key, 'order_auto', m === 'principal' ? PRINCIPAL : POLAR);
+    if (m === 'principal') this.setOrder(key, rep, this.searchable(rep));
+    else if (dims.length !== 2) this.setOrder(key, rep, dims.length > 2 ? dims.slice(0, 2) : [0, 1]);
+  }
+
+  /** Shape: Open sets Start to As drawn (an open path has no loop to start from) and says so under Shape when that
+   *  changed it; any Shape change drops the note. */
+  setShape(key: string, shape: 'closed' | 'open') {
+    if (this.orderLock(key) || (steps.values[key]?.order_shape === OPEN) === (shape === 'open')) return;
+    const note = shape === 'open' && this.startMode(key) !== AS_DRAWN;
+    if (note) steps.setValue(key, 'start', AS_DRAWN);
+    this.startNote = { ...this.startNote, [key]: note };
+    steps.setValue(key, 'order_shape', shape === 'open' ? OPEN : CLOSED);
+  }
+
+  /** Principal curve's chip for component `d`: pressed = searched (used, Open); kept in the chips' order. */
+  toggleSearchDim(key: string, d: number) {
+    if (this.orderLock(key)) return;
+    const rep = this.orderRep(key);
+    const dims = this.orderDims(key);
+    const on = dims.includes(d);
+    const chips = this.searchable(rep);
+    // components beyond the chips (a replayed record) stay
+    const rest = dims.filter((x) => !chips.includes(x));
+    this.setOrder(key, rep, [...chips.filter((x) => (x === d ? !on : dims.includes(x))), ...rest]);
+  }
+
+  /** A subset column of Order (`order_fit`: Fit subset by, `root`: Start at; null: none). */
+  subsetKey(key: string, prefix: 'order_fit' | 'root'): string | null {
+    const v = steps.values[key]?.[`${prefix}_key`];
+    return typeof v === 'string' && v ? v : null;
+  }
+
+  subsetValues(key: string, prefix: 'order_fit' | 'root'): unknown[] {
+    const v = steps.values[key]?.[`${prefix}_values`];
+    return Array.isArray(v) ? v : [];
+  }
+
+  /** A new column: Fit categories follow sclab's default again (all); Start categories are cleared (none). */
+  setSubsetKey(key: string, prefix: 'order_fit' | 'root', column: string | null) {
+    if (this.orderLock(key)) return;
+    steps.setValue(key, `${prefix}_key`, column);
+    if (prefix === 'order_fit') steps.unsetValue(key, 'order_fit_values');
+    else steps.setValue(key, 'root_values', []);
+  }
+
+  /** All: Fit categories follow the default (every category), Start categories list them all; None: []. */
+  setSubsetAll(key: string, prefix: 'order_fit' | 'root', all: boolean, categories: unknown[]) {
+    if (this.orderLock(key)) return;
+    if (!all) steps.setValue(key, `${prefix}_values`, []);
+    else if (prefix === 'order_fit') steps.unsetValue(key, 'order_fit_values');
+    else steps.setValue(key, 'root_values', [...categories]);
+  }
+
+  setSubsetValues(key: string, prefix: 'order_fit' | 'root', values: unknown[]) {
+    if (!this.orderLock(key)) steps.setValue(key, `${prefix}_values`, values);
+  }
+
+  /** Principal curve's last run, while Order still holds its embedding, components and Shape (null: none). */
+  result(key: string): OrderResult | null {
+    if (!key || !this.isPrincipal(key)) return null;
+    const p = steps.panels[key];
+    const open = this.isOpenShape(key);
+    const f: LoopFit | PathFit | null | undefined = open ? p?.path_fit : p?.loop_fit;
+    if (!f || !Array.isArray(f.curve) || !Array.isArray(f.columns)) return null;
+    const sorted = (a: number[]) => JSON.stringify([...a].sort((x, y) => x - y));
+    if (f.rep !== this.orderRep(key) || sorted(f.columns) !== sorted(this.orderDims(key))) return null;
+    const loop = open ? null : (f as LoopFit);
+    return {
+      open,
+      rep: f.rep,
+      columns: f.columns,
+      curve: f.curve,
+      plane: loop?.plane ?? [],
+      dims: f.dims ?? f.columns,
+      ring: loop && typeof loop.hole === 'number' ? loop.hole : null,
+      tooFar: typeof f.too_far === 'number' ? f.too_far : 0,
+    };
+  }
+
+  /** Why Show curve can't draw now ('' = it can): the main plot shows another embedding. */
+  curveOff(key: string): string {
+    const r = this.result(key);
+    if (!r || plots.mainControls.data_key === r.rep) return '';
+    const name = basisName(r.rep);
+    return `Curve is in ${name} · plot ${name} to see it`;
   }
 
   /** Why the Path control can't start drawing or switch now ('' = it can). */
@@ -473,7 +633,8 @@ class Pseudotime {
 
   /** Whether the Order path of `key` is closed by sclab's check (Auto's is); null: no path, or not known yet. */
   isClosed(key: string): boolean | null {
-    if (this.mode(key) === 'auto') return true;
+    // Polar and Principal curve are closed, unless of Shape Open (sclab's _closed)
+    if (this.mode(key) === 'auto') return !this.isOpenShape(key);
     const g = this.drawnGuide(key);
     if (!g) return null;
     return this.closedPaths[g.path] ?? null;
@@ -493,7 +654,13 @@ class Pseudotime {
   /** A Start other than As drawn on an open path ('' = none): shown under Start and in Fit's header. */
   startOpenWhy(key: string): string {
     if (this.isClosed(key) !== false || this.startMode(key) === AS_DRAWN) return '';
-    return this.mode(key) === 'auto' ? NEEDS_CLOSED_AUTO : NEEDS_CLOSED;
+    return this.needsClosed(key);
+  }
+
+  /** Why Start's other modes are off on an open path: Draw's, Principal curve Open's, else Auto's. */
+  needsClosed(key: string): string {
+    if (this.mode(key) === 'draw') return NEEDS_CLOSED;
+    return this.isOpenShape(key) ? OPEN_START : NEEDS_CLOSED_AUTO;
   }
 
   /** What blocks Run, per section ('' = nothing): sclab's reason in the section it belongs to; Order without a drawn
@@ -517,7 +684,10 @@ class Pseudotime {
     }
     if (sec === 'order') {
       const rep = this.orderRep(key);
-      if (this.mode(key) === 'auto') return `Auto · ${basisName(rep)} · ${this.axesText(rep, this.orderDims(key))}`;
+      const dims = this.orderDims(key);
+      if (this.isOpenShape(key)) return `Auto · Principal curve · Open · ${basisName(rep)} · ${dims.length} components`;
+      if (this.isPrincipal(key)) return `Auto · Principal curve · ${basisName(rep)} · search ${dims.length}`;
+      if (this.mode(key) === 'auto') return `Auto · Polar · ${basisName(rep)} · ${this.axesText(rep, dims)}`;
       return this.pathText(key);
     }
     const mode = this.startMode(key);
@@ -583,12 +753,23 @@ class Pseudotime {
       if (cv.periodic && pts.length) pts.push(pts[0]);
       if (pts.length >= 2) out.push({ pts, arrow: true });
     }
+    // Principal curve (Show curve): projected onto the plotted pair of its embedding, when both are among its columns
+    const r = key && this.orderCurveOn ? this.result(key) : null;
+    if (r && r.rep === c.data_key) {
+      const [i, j] = [r.columns.indexOf(ax[0]), r.columns.indexOf(ax[1])];
+      if (i >= 0 && j >= 0) {
+        const pts = r.curve.map((p): Pt => [p[i], p[j]]);
+        if (!r.open && pts.length) pts.push(pts[0]);
+        if (pts.length >= 2) out.push({ pts, curve: r.open ? 'open' : 'closed' });
+      }
+    }
     return out;
   }
 
   /** The tag over the main plot naming its overlay ('' = none). */
   tag(c: PlotControls): string {
-    const o = this.overlays(c);
+    // Principal curve's own overlay has no tag (its start tick says what it is)
+    const o = this.overlays(c).filter((x) => !x.curve);
     if (!o.length || this.drawing) return '';
     return o.some((x) => x.arrow) ? 'Fitted curve' : 'Drawn path';
   }
@@ -668,12 +849,12 @@ class Pseudotime {
   }
 
   /** The fitted curve over the main plot, which shows "Use representation" colored by the pseudotime. */
-  async showCurve(key: string) {
+  async showCurve(key: string, overlay = true) {
     const name = this.keyAdded(key);
     const res = await this.act('curve', 'Plot fitted curve', () => runtime.backend.call('pseudotime.curve', { key: name }));
     if (!res) return;
     this.curve = res;
-    this.curveOn = true;
+    this.curveOn = overlay;
     plots.focus(MAIN);
     const c = plots.mainControls;
     const patch: Partial<PlotControls> = {};
@@ -768,9 +949,24 @@ class Pseudotime {
     this.startWhy = { ...this.startWhy, [key]: '' };
   }
 
-  /** After a run of the step: the main plot shows the fit (as the notebook does). */
-  ran(key: string) {
-    if (steps.schema(key)?.name === GP) void this.showCurve(key);
+  /** After a run of the step: the main plot shows the fit (as the notebook does). Principal curve: Show curve's curve
+   *  instead of the fitted curve, and while the plot shows the curve's embedding, a Closed run plots the loop plane. */
+  async ran(key: string) {
+    if (steps.schema(key)?.name !== GP) return;
+    const principal = this.isPrincipal(key);
+    this.orderCurveOn = true;
+    await this.showCurve(key, !principal);
+    const r = principal ? this.result(key) : null;
+    const c = plots.mainControls;
+    if (r && !r.open && r.plane.length === 2 && c.data_key === r.rep && dimsOf(c) === '2D') {
+      const ax: [string, string] = [axisKey(r.rep, r.plane[0]), axisKey(r.rep, r.plane[1])];
+      if (c.selected_axes_1 !== ax[0] || c.selected_axes_2 !== ax[1]) plots.update({ selected_axes_1: ax[0], selected_axes_2: ax[1] });
+    }
+  }
+
+  /** Show curve: on or off. */
+  toggleOrderCurve() {
+    this.orderCurveOn = !this.orderCurveOn;
   }
 
   reset() {
@@ -779,6 +975,8 @@ class Pseudotime {
     this.signal = {};
     this.curve = null;
     this.curveOn = false;
+    this.orderCurveOn = true;
+    this.startNote = {};
     for (const k of Object.keys(this.startSeq)) this.startSeq[k]++;
     this.startPlot = {};
     this.startWhy = {};
@@ -788,7 +986,7 @@ class Pseudotime {
 }
 
 export const pseudotime = new Pseudotime();
-steps.ranHooks.push((key) => pseudotime.ran(key));
+steps.ranHooks.push((key) => void pseudotime.ran(key));
 
 // a new or closed dataset (steps.reset empties the list) starts over; a drawing whose data went away ends; Cells'
 // counts are asked again when the data changes
