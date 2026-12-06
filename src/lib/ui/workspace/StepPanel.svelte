@@ -261,7 +261,7 @@
             {/if}
           {/if}
 
-          {#if blockedLine && !reasons.unavailable && !busy}
+          {#if blockedLine && !reasons.unavailable && !busy && !ui.tableFetching}
             <p class="cap"><NeedsLoad message={blockedLine} /></p>
           {/if}
           {#if panel.warning}

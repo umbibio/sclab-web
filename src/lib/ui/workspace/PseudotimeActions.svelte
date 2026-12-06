@@ -8,8 +8,9 @@
 
   let { key }: { key: string } = $props();
 
+  // Plot signal is hidden for Principal curve: it would show Polar's order (Mockups 2026-12-06)
   const actions = $derived([
-    { id: 'signal' as const, label: 'Plot signal', run: () => pseudotime.plotSignal(key) },
+    ...(pseudotime.isPrincipal(key) ? [] : [{ id: 'signal' as const, label: 'Plot signal', run: () => pseudotime.plotSignal(key) }]),
     { id: 'curve' as const, label: pseudotime.curveShown(key) ? 'Hide fitted curve' : 'Plot fitted curve', run: () => pseudotime.toggleCurve(key) },
   ]);
 </script>

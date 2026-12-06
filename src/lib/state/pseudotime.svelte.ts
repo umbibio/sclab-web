@@ -549,12 +549,22 @@ class Pseudotime {
     };
   }
 
-  /** Why Show curve can't draw now ('' = it can): the main plot shows another embedding. */
+  /** Why Show curve can't draw now ('' = it can): the main plot shows another embedding, or a component the curve
+   *  wasn't fitted in ("Curve isn't fitted in PC15"). */
   curveOff(key: string): string {
     const r = this.result(key);
-    if (!r || plots.mainControls.data_key === r.rep) return '';
-    const name = basisName(r.rep);
-    return `Curve is in ${name} · plot ${name} to see it`;
+    if (!r) return '';
+    const c = plots.mainControls;
+    if (c.data_key !== r.rep) {
+      const name = basisName(r.rep);
+      return `Curve is in ${name} · plot ${name} to see it`;
+    }
+    const width = embeddings(dataset.summary).find((o) => o.key === c.data_key)?.width ?? 0;
+    for (const a of [c.selected_axes_1, c.selected_axes_2]) {
+      const i = axisIndex(c.data_key, a, width);
+      if (i >= 0 && !r.columns.includes(i)) return `Curve isn't fitted in ${componentName(c.data_key, i)}`;
+    }
+    return '';
   }
 
   /** Why the Path control can't start drawing or switch now ('' = it can). */

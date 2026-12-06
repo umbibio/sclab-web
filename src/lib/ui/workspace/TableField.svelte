@@ -10,6 +10,7 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
+  import { ui } from '../../state/ui.svelte';
   import type { TableChoice } from '../../state/tablebrowser.svelte';
   import Icon from '../Icon.svelte';
   import TableDialog from './TableDialog.svelte';
@@ -94,7 +95,10 @@
     busy = true;
     const k = ++seq;
     const shownName = 'file' in src ? src.file.name : (src.name ?? src.url.split('?')[0].split('/').pop() ?? src.url);
-    if ('url' in src && src.where) fetching = { name: shownName, where: src.where };
+    if ('url' in src && src.where) {
+      fetching = { name: shownName, where: src.where };
+      ui.tableFetching = true;
+    }
     try {
       const up = await runtime.backend.call(
         'table.upload',
@@ -118,6 +122,7 @@
     } finally {
       busy = false;
       fetching = null;
+      ui.tableFetching = false;
     }
   }
 

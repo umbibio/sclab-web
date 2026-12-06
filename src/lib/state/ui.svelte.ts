@@ -53,6 +53,9 @@ const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
 class UI {
   screen = $state<Screen>('picker');
+  /** A table field is downloading a table from S3: the step's Run line stays blank meanwhile (its reason would read
+   *  "Choose a table file") */
+  tableFetching = $state(false);
   /** Where "Startup details" came from, so its "Choose data" button goes back there. */
   bootReturn = $state<Screen>('picker');
   section = $state<Section>('analyze');
