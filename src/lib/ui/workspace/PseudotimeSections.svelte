@@ -7,13 +7,16 @@
      Order: Method Draw | Auto, Embedding, Components (one select per axis, "Component X", "Component Y"; picking one the
      other select holds swaps the two; Auto may add more), Filter by distance, and in Draw the path row ("Draw path",
      "Redraw" once a path exists, and its line). Locked while drawing.
+     Order · Auto method (HANDOFF "Order · Auto method"): Auto method Polar | Principal curve under Method; Principal
+     curve: Shape Closed | Open, "Search components" chips (Open: "Components"), Fit subset by / Fit categories, and for
+     Open Start at / Start categories; after a run, the result block with Show curve (the curve over the main plot).
      Fit: Fit on (a non-PCA embedding: "Fit on UMAP · distances not preserved"), Roughness, SNR, Key added, then Start
      (StartControls). Locked while a step runs and in view only. -->
 <script lang="ts">
   import type { ParamSchema } from '../../backend';
   import { basisName, componentName, embeddings } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { pseudotime, SECTIONS, type Section } from '../../state/pseudotime.svelte';
+  import { DIMS_REASONS, pseudotime, SECTIONS, type Section } from '../../state/pseudotime.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -66,7 +69,70 @@
   });
   const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);
   const comps = $derived(Array.from({ length: Math.max(width, ...dims.map((d) => d + 1)) }, (_, i) => i));
-  const dimsWarn = $derived(why.order === 'Auto uses 2 components for now' || why.order === 'Polar uses 2 components for now' || why.order === 'Draw uses 2 components' ? why.order : '');
+  const dimsWarn = $derived(DIMS_REASONS.has(why.order) ? why.order : '');
+  // Auto method (sclab dev44+: the panel has order_auto)
+  const hasAuto = $derived(!!panel?.params.order_auto);
+  const autoM = $derived(pseudotime.autoMethod(key));
+  const principal = $derived(pseudotime.isPrincipal(key));
+  const openShape = $derived(pseudotime.isOpenShape(key));
+  const startNote = $derived(openShape && !!pseudotime.startNote[key]);
+  const chips = $derived(pseudotime.searchable(rep));
+  const HELP = {
+    order_fit: 'Cells used to fit the curve · all selected cells get an order',
+    root: 'Sets the direction only · these cells come first',
+  } as const;
+  /** Fit subset by / Fit categories (`order_fit`) and Start at / Start categories (`root`): a column ("None" first; one
+   *  not in the data keeps its name), its categories with counts, the help line and the reasons under each */
+  function subsetOf(prefix: 'order_fit' | 'root') {
+    const col = pseudotime.subsetKey(key, prefix);
+    const ks = panel?.params[`${prefix}_key`];
+    const vs = panel?.params[`${prefix}_values`];
+    const options = ((ks?.options ?? []) as [string, unknown][]).map(([l, v]): [string, string | null] => (v == null ? ['None', null] : [l, String(v)]));
+    if (col && !options.some(([, v]) => v === col)) options.push([col, col]);
+    const cats = ((vs?.options ?? []) as [string, unknown][]).map(([l, v]) => ({ label: l, value: v }));
+    const shown = !!col && !!vs?.visible && cats.length > 0;
+    const fitting = prefix === 'order_fit';
+    const r = why.order;
+    const few = fitting && r.startsWith('Principal curve needs at least') ? r : '';
+    const keyWhy = r.startsWith(fitting ? "Fit subset by '" : "Start at '") ? r : '';
+    const valsWhy = r.startsWith(fitting ? "Fit categories '" : "Start categories '") ? r : '';
+    return {
+      prefix,
+      keyLabel: fitting ? 'Fit subset by' : 'Start at',
+      valsLabel: fitting ? 'Fit categories' : 'Start categories',
+      options,
+      index: options.findIndex(([, v]) => v === col),
+      cats,
+      kept: pseudotime.subsetValues(key, prefix),
+      counts: pseudotime.countsOf(shown ? col : null),
+      shown,
+      keyWarn: keyWhy || (shown ? '' : few),
+      valsWarn: valsWhy || few,
+      help: HELP[prefix],
+    };
+  }
+  type Subset = ReturnType<typeof subsetOf>;
+  const fit = $derived(subsetOf('order_fit'));
+  const root = $derived(subsetOf('root'));
+  function toggleSubset(s: Subset, v: unknown, on: boolean) {
+    pseudotime.setSubsetValues(
+      key,
+      s.prefix,
+      s.cats.map((c) => c.value).filter((x) => (same(x, v) ? on : s.kept.some((k) => same(k, x)))),
+    );
+  }
+  // Principal curve's result (while Order holds the run's embedding and components) and Show curve
+  const result = $derived(pseudotime.result(key));
+  const curveOff = $derived(pseudotime.curveOff(key));
+  const resLine = $derived(
+    !result ? '' : result.open ? `Path in ${result.dims.length} components` : `Loop in ${pseudotime.axesText(result.rep, result.plane)} · refined in ${result.dims.length} components`,
+  );
+  const resSub = $derived.by(() => {
+    if (!result) return '';
+    const ring = result.open || result.ring == null ? '' : `Ring score ${result.ring.toFixed(2)}`;
+    const far = result.tooFar > 0 ? `${fmtN(result.tooFar)} too far from the curve` : '';
+    return [ring, far].filter(Boolean).join(' · ');
+  });
   const stale = $derived(why.order.startsWith('Draw the path again'));
   const guide = $derived(pseudotime.drawnGuide(key));
   const drawWhy = $derived(lockWhy || (pseudotime.drawing && !drawingHere ? 'Drawing a path' : '') || pseudotime.basisProblem(key));
@@ -83,9 +149,17 @@
     const ps = panel?.params[name];
     return p && ps ? { p, ps: label ? { ...ps, label } : ps } : null;
   };
-  const SEG_LABELS: [string, 'draw' | 'auto'][] = [
+  const SEG_LABELS: [string, string][] = [
     ['Draw', 'draw'],
     ['Auto', 'auto'],
+  ];
+  const AUTO_LABELS: [string, string][] = [
+    ['Polar', 'polar'],
+    ['Principal curve', 'principal'],
+  ];
+  const SHAPE_LABELS: [string, string][] = [
+    ['Closed', 'closed'],
+    ['Open', 'open'],
   ];
 </script>
 
@@ -143,23 +217,13 @@
             </div>
           {/if}
         {:else if sec === 'order'}
-          <div class="param">
-            <span class="lbl" id="gp-method-{key}">Method</span>
-            <div class="seg" role="radiogroup" aria-labelledby="gp-method-{key}">
-              {#each SEG_LABELS as [label, m] (m)}
-                <button
-                  type="button"
-                  role="radio"
-                  data-sc="seg"
-                  class:on={mode === m}
-                  aria-checked={mode === m}
-                  disabled={orderOff}
-                  title={orderLock || undefined}
-                  onclick={() => pseudotime.setMode(key, m)}>{label}</button
-                >
-              {/each}
-            </div>
-          </div>
+          {@render seg('method', 'Method', SEG_LABELS, mode, (m) => pseudotime.setMode(key, m as 'draw' | 'auto'))}
+          {#if hasAuto && mode === 'auto'}
+            {@render seg('auto', 'Auto method', AUTO_LABELS, autoM, (m) => pseudotime.setAutoMethod(key, m as 'polar' | 'principal'))}
+            {#if principal}
+              {@render seg('shape', 'Shape', SHAPE_LABELS, openShape ? 'open' : 'closed', (m) => pseudotime.setShape(key, m as 'closed' | 'open'), startNote ? 'Start set to As drawn' : '')}
+            {/if}
+          {/if}
           <div class="param">
             <label class="lbl" for="gp-rep-{key}">Embedding</label>
             <select
@@ -174,35 +238,64 @@
               {#each reps as o (o.key)}<option value={o.key}>{basisName(o.key)}</option>{/each}
             </select>
           </div>
-          <div class="param">
-            <span class="lbl" id="gp-comps-{key}">Components</span>
-            <div class="comps" role="group" aria-labelledby="gp-comps-{key}">
-              {#each dims as d, j (j)}
-                <span class="comp">
-                  <select
-                    class="field {orderOff ? 'locked' : 'normal'}"
-                    data-sc="field"
-                    aria-label={axisLabel(j)}
-                    value={d}
+          {#if principal}
+            <!-- Principal curve: toggle chips for the first min(10, n) components (pressed = searched; Open: used) -->
+            <div class="param">
+              <span class="lbl" id="gp-comps-{key}">{openShape ? 'Components' : 'Search components'}</span>
+              <div class="chips" role="group" aria-labelledby="gp-comps-{key}">
+                {#each chips as c (c)}
+                  {@const on = dims.includes(c)}
+                  <button
+                    type="button"
+                    data-sc="chip"
+                    class="chip tog {orderOff ? 'locked' : 'normal'}"
+                    class:on
+                    aria-pressed={on}
                     disabled={orderOff}
                     title={orderLock || undefined}
-                    onchange={(e) => pseudotime.setOrderDim(key, j, Number(e.currentTarget.value))}
+                    onclick={() => pseudotime.toggleSearchDim(key, c)}>{componentName(rep, c)}</button
                   >
-                    {#each comps as c (c)}<option value={c}>{componentName(rep, c)}</option>{/each}
-                  </select>
-                  {#if mode === 'auto' && j >= 2 && !orderOff}
-                    <button type="button" class="icon-btn drop" data-sc="btn-icon" aria-label="Remove {componentName(rep, d)}" title="Remove" onclick={() => pseudotime.dropOrderDim(key, j)}>
-                      <Icon name="x" size={14} />
-                    </button>
-                  {/if}
-                </span>
-              {/each}
-              {#if mode === 'auto' && !orderOff && dims.length < width}
-                <button type="button" class="link" data-sc="link" onclick={() => pseudotime.addOrderDim(key)}>+ component</button>
-              {/if}
+                {/each}
+              </div>
+              <span class="muted">{dims.length} selected</span>
+              <span class="muted">{openShape ? 'Used to fit the path' : 'Searched for the pair with a loop · then refined'}</span>
+              {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
             </div>
-            {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
-          </div>
+          {:else}
+            <div class="param">
+              <span class="lbl" id="gp-comps-{key}">Components</span>
+              <div class="comps" role="group" aria-labelledby="gp-comps-{key}">
+                {#each dims as d, j (j)}
+                  <span class="comp">
+                    <select
+                      class="field {orderOff ? 'locked' : 'normal'}"
+                      data-sc="field"
+                      aria-label={axisLabel(j)}
+                      value={d}
+                      disabled={orderOff}
+                      title={orderLock || undefined}
+                      onchange={(e) => pseudotime.setOrderDim(key, j, Number(e.currentTarget.value))}
+                    >
+                      {#each comps as c (c)}<option value={c}>{componentName(rep, c)}</option>{/each}
+                    </select>
+                    {#if mode === 'auto' && j >= 2 && !orderOff}
+                      <button type="button" class="icon-btn drop" data-sc="btn-icon" aria-label="Remove {componentName(rep, d)}" title="Remove" onclick={() => pseudotime.dropOrderDim(key, j)}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    {/if}
+                  </span>
+                {/each}
+                {#if mode === 'auto' && !orderOff && dims.length < width}
+                  <button type="button" class="link" data-sc="link" onclick={() => pseudotime.addOrderDim(key)}>+ component</button>
+                {/if}
+              </div>
+              {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
+            </div>
+          {/if}
+          {#if principal}
+            {@render subset(fit)}
+            {#if openShape}{@render subset(root)}{/if}
+          {/if}
           {@const dist = field('residue_threshold')}
           {#if dist}
             <ParamField step={key} p={dist.p} ps={dist.ps} value={vals.residue_threshold} locked={locked || drawingHere} onchange={(v) => steps.setValue(key, 'residue_threshold', v)} />
@@ -219,6 +312,17 @@
                 <span class="muted">{pseudotime.pathText(key)}</span>
               </div>
               {#if stale}{@render warnLine(why.order)}{/if}
+            </div>
+          {/if}
+          {#if result}
+            <!-- Principal curve, after a run: the loop (or path), informational, and Show curve -->
+            <div class="res" role="group" aria-label="Order result">
+              <span class="resline">{resLine}</span>
+              {#if resSub}<span class="muted">{resSub}</span>{/if}
+              <label class="curvesw" class:off={!!curveOff} title={curveOff || undefined}>
+                <input type="checkbox" checked={pseudotime.orderCurveOn && !curveOff} disabled={!!curveOff} onchange={() => pseudotime.toggleOrderCurve()} />
+                <span>Show curve</span>
+              </label>
             </div>
           {/if}
         {:else}
@@ -249,6 +353,69 @@
     </section>
   {/each}
 </div>
+
+{#snippet seg(id: string, label: string, opts: [string, string][], cur: string, pick: (m: string) => void, note = '')}
+  <div class="param">
+    <span class="lbl" id="gp-{id}-{key}">{label}</span>
+    <div class="seg" role="radiogroup" aria-labelledby="gp-{id}-{key}">
+      {#each opts as [l, m] (m)}
+        <button
+          type="button"
+          role="radio"
+          data-sc="seg"
+          class:on={cur === m}
+          aria-checked={cur === m}
+          disabled={orderOff}
+          title={orderLock || undefined}
+          onclick={() => pick(m)}>{l}</button
+        >
+      {/each}
+    </div>
+    {#if note}<span class="muted">{note}</span>{/if}
+  </div>
+{/snippet}
+
+{#snippet subset(s: Subset)}
+  <div class="param">
+    <label class="lbl" for="gp-{s.prefix}-{key}">{s.keyLabel}</label>
+    <select
+      id="gp-{s.prefix}-{key}"
+      class="field {orderOff ? 'locked' : 'normal'}"
+      data-sc="field"
+      value={s.index}
+      disabled={orderOff}
+      title={orderLock || undefined}
+      onchange={(e) => pseudotime.setSubsetKey(key, s.prefix, s.options[Number(e.currentTarget.value)]?.[1] ?? null)}
+    >
+      {#if s.index < 0}<option value={-1} disabled></option>{/if}
+      {#each s.options as [l], i (i)}<option value={i}>{l}</option>{/each}
+    </select>
+    {#if !s.shown}<span class="muted">{s.help}</span>{/if}
+    {#if s.keyWarn}{@render warnLine(s.keyWarn)}{/if}
+  </div>
+  {#if s.shown}
+    <div class="param">
+      <div class="lblrow">
+        <span class="lbl" id="gp-{s.prefix}-cats-{key}">{s.valsLabel}</span>
+        <span class="grow"></span>
+        <button type="button" class="link" data-sc="link" disabled={orderOff} onclick={() => pseudotime.setSubsetAll(key, s.prefix, true, s.cats.map((c) => c.value))}>All</button>
+        <button type="button" class="link" data-sc="link" disabled={orderOff} onclick={() => pseudotime.setSubsetAll(key, s.prefix, false, [])}>None</button>
+      </div>
+      <div class="chips" role="group" aria-labelledby="gp-{s.prefix}-cats-{key}">
+        {#each s.cats as c (c.label)}
+          {@const on = s.kept.some((k) => same(k, c.value))}
+          {@const n = s.counts?.[c.label] ?? s.counts?.[String(c.value)]}
+          <label data-sc="chip" class="chip {orderOff ? 'locked' : 'normal'}" class:on>
+            <input type="checkbox" checked={on} disabled={orderOff} onchange={(e) => toggleSubset(s, c.value, e.currentTarget.checked)} />
+            {c.label}{n != null ? ` · ${fmtN(n)}` : ''}
+          </label>
+        {/each}
+      </div>
+      <span class="muted">{s.help}</span>
+      {#if s.valsWarn}{@render warnLine(s.valsWarn)}{/if}
+    </div>
+  {/if}
+{/snippet}
 
 {#snippet warnLine(text: string)}
   <span role="status" class="warnline">
@@ -443,6 +610,48 @@
   .seg button.on:disabled {
     background: var(--sc-surface-sunk);
     color: var(--sc-muted);
+  }
+  .chip.tog {
+    justify-content: center;
+    min-width: 44px;
+    font-family: inherit;
+    font-size: inherit;
+  }
+  .chip.tog:disabled {
+    cursor: not-allowed;
+  }
+  .res {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    box-sizing: border-box;
+    padding: var(--sc-s-2) var(--sc-s-3);
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-insp-data-bg, transparent);
+  }
+  .resline {
+    font-size: var(--sc-fs-md);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-ink);
+  }
+  .curvesw {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-row);
+    color: var(--sc-ink);
+    cursor: pointer;
+  }
+  .curvesw input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--sc-ink);
+  }
+  .curvesw.off {
+    color: var(--sc-faint);
+    cursor: not-allowed;
   }
   .comps {
     display: flex;

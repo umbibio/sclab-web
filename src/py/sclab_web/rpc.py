@@ -2463,7 +2463,42 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = "Choose a key column"
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
+    elif step == "guided_pseudotime" and S.adata is not None:
+        _adapt_gp_fit(state)
     return state
+
+
+def _adapt_gp_fit(state: dict) -> None:
+    """Guided Pseudotime's Principal curve result (panel_state ``loop_fit`` / ``path_fit``, the last run's) for the
+    panel: ``too_far``, the cells of the panel's Cells selection without an order (NaN in ``obs["drawn_path"]``, the
+    run's Order; sclab dev48's Principal curve orders every selected cell, so 0 today), and, Open only, ``flipped``: the
+    curve reversed when the panel's Start at would flip the direction (sclab's _start_at: the start cells' mean order
+    above 0.5), as a run with it would do without refitting. One number and one flag, not the column."""
+    import numpy as np
+
+    loop, path = state.get("loop_fit"), state.get("path_fit")
+    fit = loop or path
+    obs = S.adata.obs
+    if not fit or "drawn_path" not in obs:
+        return
+    p = state.get("params") or {}
+    value = lambda name: (p.get(name) or {}).get("value")  # noqa: E731
+    t = obs["drawn_path"].to_numpy(dtype=float)
+    if t.shape[0] != S.adata.n_obs:
+        return
+    selected = np.ones(t.shape[0], bool)
+    cells_key = value("cells_key")
+    if cells_key is not None and cells_key in obs:
+        selected = obs[cells_key].isin(list(value("cells_values") or ())).to_numpy()
+    fit["too_far"] = int(np.count_nonzero(selected & np.isnan(t)))
+    root_key = value("root_key")
+    if path and root_key is not None and root_key in obs:
+        at = t[obs[root_key].isin(list(value("root_values") or ())).to_numpy()]
+        at = at[~np.isnan(at)]
+        flipped = bool(at.size and at.mean() > 0.5)
+        path["flipped"] = flipped
+        if flipped:
+            path["curve"] = path["curve"][::-1]
 
 
 # ---------------------------------------------------------------- PCA

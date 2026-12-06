@@ -184,6 +184,8 @@ assert(lf && lf.rep === 'X_pca' && JSON.stringify(lf.columns) === JSON.stringify
 assert(Array.isArray(lf.curve) && lf.curve.length === 256 && lf.curve[0].length === kRec.length, `loop_fit curve ${lf.curve?.length} × ${lf.curve?.[0]?.length}`);
 assert(Array.isArray(lf.plane) && lf.plane.length === 2 && lf.centre.length === kRec.length && lf.axes.length === 2, `loop_fit plane ${JSON.stringify(lf.plane)}, hole ${lf.hole?.toFixed?.(3)}, n_holes ${lf.n_holes}`);
 lap(`loop_fit JSON ${JSON.stringify(lf).length} chars`);
+// rpc: too far = selected cells without an order in obs["drawn_path"] (one number); Principal curve orders them all
+assert(lf.too_far === 0, `loop_fit too_far ${lf.too_far}`);
 res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_polar' } });
 st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_ring', order_dims: [0, 1], key_added: 'pt_polar' });
 assert(res.entry.status === 'success' && st.loop_fit == null, 'loop_fit back to none after Polar');
@@ -224,6 +226,11 @@ res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: 'batch',
 const [m1, m2] = [meanOf('pt_open_r', one), meanOf('pt_open_r2', one)];
 lap(`mean pseudotime of ${one}: ${m1.toFixed(3)} starting at ${one}, ${m2.toFixed(3)} starting at ${other}`);
 assert(res.entry.status === 'success' && Math.abs(m1 + m2 - 1) < 0.02, 'Start at flips the direction (t -> 1 - t)');
+// rpc: a Start at changed after the run flips the curve the panel shows (path_fit.flipped), no run needed
+const pfOther = (await panel({ ...pcOpen, root_key: 'batch', root_values: [other], key_added: 'pt_open_r2' })).path_fit;
+const pfOne = (await panel({ ...pcOpen, root_key: 'batch', root_values: [one], key_added: 'pt_open_r2' })).path_fit;
+assert(pfOther.flipped === false && pfOne.flipped === true, `path_fit flipped: Start at ${other} (as run) ${pfOther.flipped}, ${one} ${pfOne.flipped}`);
+assert(JSON.stringify(pfOne.curve[0]) === JSON.stringify(pfOther.curve[pfOther.curve.length - 1]) && pfOne.too_far === 0, 'flipped curve starts at the other end; too_far 0');
 // Polar afterwards: path_fit gone, defaults recorded
 res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Polar', order_shape: 'Closed', root_key: null, order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_polar2' } });
 st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_shape: 'Closed', root_key: null, order_rep: 'X_ring', order_dims: [0, 1], key_added: 'pt_polar2' });

@@ -4,13 +4,13 @@
      a plot tab), the drop found and, when sclab is unsure of it, an amber line (Run stays enabled). Manual: the plot when
      there is one, its marker following Offset, then Offset and Reverse direction (sclab's start_offset and flip). The
      plot needs a pseudotime in the data (a run); a reason why it can't show (e.g. a Zarr in view only without total
-     counts) shows instead. An open path: the modes other than As drawn are off; one chosen before keeps, with the amber
-     "Needs a closed path · …" under Start. Visibility of the params follows sclab's panel_state; locked while a step
+     counts) shows instead. An open path (a drawing, or Principal curve Open): the modes other than As drawn are off; one chosen before keeps, with the amber
+     "Needs a closed path · …" (Open: "The path is open: choose Start 'As drawn'") under Start. Visibility of the params follows sclab's panel_state; locked while a step
      runs and in view only. -->
 <script lang="ts">
   import type { ParamSchema } from '../../backend';
   import { plots } from '../../state/plots.svelte';
-  import { AS_DRAWN, COUNTS_DROP, MANUAL, NEEDS_CLOSED, pseudotime, START_MODES } from '../../state/pseudotime.svelte';
+  import { AS_DRAWN, COUNTS_DROP, MANUAL, pseudotime, START_MODES } from '../../state/pseudotime.svelte';
   import { isLoadFirst, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -35,7 +35,7 @@
   /** an open path: Total counts drop and Manual can't be chosen; one chosen before keeps, with sclab's reason here */
   const open = $derived(pseudotime.isClosed(key) === false);
   const openWhy = $derived(pseudotime.startOpenWhy(key));
-  const segWhy = (m: string) => lockWhy || (m !== AS_DRAWN && open ? NEEDS_CLOSED : '');
+  const segWhy = (m: string) => lockWhy || (m !== AS_DRAWN && open ? pseudotime.needsClosed(key) : '');
 
   // Smoothing: a slider over log10 of sclab's range, in its steps (0.25: four per decade); set on release
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : undefined);

@@ -2,7 +2,8 @@
      tokens. Drag pans, the wheel zooms around the pointer (both keep the color; a new data key or axes reset the view).
      While panning or zooming a large plot, the last full drawing is moved as a bitmap and redrawn once the gesture
      settles. Hover rings the topmost point under the pointer and shows its value. Lines over the points (`overlays`, data
-     coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo. With `ondraw`,
+     coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo (Principal
+     curve's: ink at 70%, no halo, a start tick and its direction). With `ondraw`,
      a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
      near its start closes on it. -->
 <script lang="ts">
@@ -272,6 +273,10 @@
     for (const o of lines) {
       const pts = o.pts.map(([x, y]) => [sx(x), sy(y)]).filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y));
       if (pts.length < 2) continue;
+      if (o.curve) {
+        drawCurve(ctx, pts, o.curve === 'closed');
+        continue;
+      }
       const path = () => {
         ctx.beginPath();
         pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
@@ -308,6 +313,79 @@
           ctx.stroke();
         }
       }
+    }
+    ctx.restore();
+  }
+
+  /** Principal curve (Plot.dc.html drawCurve, drawOpenCurve), in screen px: 2 px ink at 70%, no halo; a "start" tick
+   *  across vertex 0 with its label (outside a closed curve, before an open one's start); a chevron a sixth of the way
+   *  round (closed) or an arrowhead at the end (open), pointing where the order increases. */
+  function drawCurve(ctx: CanvasRenderingContext2D, pts: number[][], closed: boolean) {
+    if (!theme) return;
+    const n = pts.length;
+    // a closed curve repeats its first vertex at the end
+    const at = (i: number) => (closed ? pts[(((i % (n - 1)) + (n - 1)) % (n - 1))] : pts[Math.max(0, Math.min(n - 1, i))]);
+    /** unit tangent at vertex k, over neighbours a few px apart */
+    const tan = (k: number): [number, number] => {
+      let dx = 0;
+      let dy = 0;
+      for (let m = 1; m < 24; m++) {
+        const p = at(k + m);
+        const q = at(k - m);
+        [dx, dy] = [p[0] - q[0], p[1] - q[1]];
+        if (Math.hypot(dx, dy) >= 6) break;
+      }
+      const l = Math.hypot(dx, dy) || 1;
+      return [dx / l, dy / l];
+    };
+    const L = 10;
+    /** a chevron at p pointing along u: tip ahead of p (`tip` 0.4) or at p (0) */
+    const chevron = (p: number[], u: [number, number], tip: number) => {
+      ctx.beginPath();
+      ctx.moveTo(p[0] - L * u[0] + 0.6 * L * u[1], p[1] - L * u[1] - 0.6 * L * u[0]);
+      ctx.lineTo(p[0] + tip * L * u[0], p[1] + tip * L * u[1]);
+      ctx.lineTo(p[0] - L * u[0] - 0.6 * L * u[1], p[1] - L * u[1] + 0.6 * L * u[0]);
+      ctx.stroke();
+    };
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = theme.ink;
+    ctx.fillStyle = theme.ink;
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.7;
+    ctx.beginPath();
+    pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // start tick across the curve at vertex 0
+    const s0 = pts[0];
+    const u0 = tan(0);
+    let [nx, ny] = [-u0[1], u0[0]];
+    if (closed) {
+      // the label goes outside: away from the curve's middle
+      let cx = 0;
+      let cy = 0;
+      for (let k = 0; k < n - 1; k++) [cx, cy] = [cx + pts[k][0], cy + pts[k][1]];
+      [cx, cy] = [cx / (n - 1), cy / (n - 1)];
+      if ((s0[0] - cx) * nx + (s0[1] - cy) * ny < 0) [nx, ny] = [-nx, -ny];
+    }
+    ctx.beginPath();
+    ctx.moveTo(s0[0] - nx * 7, s0[1] - ny * 7);
+    ctx.lineTo(s0[0] + nx * 7, s0[1] + ny * 7);
+    ctx.stroke();
+    ctx.font = `11px ${theme.font}`;
+    ctx.textBaseline = 'middle';
+    if (closed) {
+      ctx.textAlign = nx < -0.3 ? 'right' : nx > 0.3 ? 'left' : 'center';
+      ctx.fillText('start', s0[0] + nx * 12, s0[1] + ny * 12 + (Math.abs(ny) > 0.3 ? ny * 4 : 0));
+      // direction: a chevron a sixth of the way round
+      const k = Math.round((n - 1) / 6);
+      chevron(pts[k], tan(k), 0.4);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillText('start', s0[0] - u0[0] * 22, s0[1] - u0[1] * 14);
+      // direction: an arrowhead at the end
+      chevron(pts[n - 1], tan(n - 1), 0);
     }
     ctx.restore();
   }

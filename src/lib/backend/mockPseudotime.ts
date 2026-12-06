@@ -21,6 +21,8 @@ const MANUAL = 'Manual';
 const LOAD_FIRST = 'Load the data into memory first';
 const DRAW = 'Draw';
 const AUTO = 'Auto';
+const PRINCIPAL = 'Principal curve';
+const OPEN = 'Open';
 
 const P = (o: Record<string, unknown> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
@@ -52,8 +54,15 @@ export const GP_STEP: StepSchema = {
     P({ type: 'Choice', name: 'cells_key', label: 'Subset by', options: [] }),
     P({ type: 'Choice', name: 'cells_values', label: 'Categories', multiple: true, options: [], visible: { source: 'dynamic' } }),
     P({ type: 'Choice', name: 'order_method', label: 'Order', default: DRAW, options: [DRAW, AUTO] }),
+    // sclab dev44-47: Auto method, Principal curve's Shape, fit subset and (Open) Start at; hidden ones are not sent
+    P({ type: 'Choice', name: 'order_auto', label: 'Auto method', default: 'Polar', options: ['Polar', PRINCIPAL], omit_hidden: true, visible: { source: 'dynamic' } }),
+    P({ type: 'Choice', name: 'order_shape', label: 'Shape', default: 'Closed', options: ['Closed', OPEN], omit_hidden: true, visible: { source: 'dynamic' } }),
     P({ type: 'Choice', name: 'order_rep', label: 'Embedding', options: [], help: "Where the path is drawn (Draw) or fitted (Auto); none: the path's" }),
     P({ type: 'Data', name: 'order_dims', label: 'Components', help: "The embedding's columns (positions): 2; none: the path's" }),
+    P({ type: 'Choice', name: 'order_fit_key', label: 'Fit subset by', options: [], omit_hidden: true, visible: { source: 'dynamic' } }),
+    P({ type: 'Choice', name: 'order_fit_values', label: 'Fit categories', multiple: true, options: [], omit_hidden: true, visible: { source: 'dynamic' } }),
+    P({ type: 'Choice', name: 'root_key', label: 'Start at', options: [], omit_hidden: true, visible: { source: 'dynamic' } }),
+    P({ type: 'Choice', name: 'root_values', label: 'Start categories', multiple: true, options: [], omit_hidden: true, visible: { source: 'dynamic' } }),
     P({ type: 'Float', name: 'residue_threshold', label: 'Filter by distance', default: 1, min: 0.001, max: 1, log: true }),
     P({ type: 'Choice', name: 'use_rep', label: 'Use representation', default: 'X_pca', options: ['X_pca', 'X_umap'] }),
     P({ type: 'Float', name: 'roughness', label: 'Roughness', default: 0, min: 0, max: 3, step: 0.05 }),
@@ -86,6 +95,16 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
   if (ps.start_offset) ps.start_offset.visible = start === MANUAL;
   if (ps.flip) ps.flip.visible = start === MANUAL;
   if (ps.cells_values) ps.cells_values.visible = ps.cells_key?.value != null;
+  // Auto method and Principal curve's controls (sclab dev44-47)
+  const auto = ps.order_method?.value === AUTO;
+  const principal = auto && ps.order_auto?.value === PRINCIPAL;
+  const open = principal && ps.order_shape?.value === OPEN;
+  if (ps.order_auto) ps.order_auto.visible = auto;
+  if (ps.order_shape) ps.order_shape.visible = principal;
+  if (ps.order_fit_key) ps.order_fit_key.visible = principal;
+  if (ps.order_fit_values) ps.order_fit_values.visible = principal && ps.order_fit_key?.value != null;
+  if (ps.root_key) ps.root_key.visible = open;
+  if (ps.root_values) ps.root_values.visible = open && ps.root_key?.value != null;
   // Cells (sclab dev42): an empty subset
   if (ps.cells_key?.value != null && !(ps.cells_values?.value as unknown[] | undefined)?.length) return 'No cells selected';
   // Order: as sclab's _order_problem (rpc rewrites "Draw needs exactly 2 components")
@@ -93,9 +112,16 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
   const o = gpOrder(Object.fromEntries(Object.entries(ps).map(([k, s]) => [k, s.value])));
   if (o.method === DRAW && !isGuide(g)) return 'Draw a path first';
   if (o.rep == null) return 'Choose an embedding';
-  if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Polar uses 2 components for now';
+  if (principal) {
+    if (o.dims.length < 2) return 'Principal curve needs 2 or more components';
+    for (const [prefix, label] of [['order_fit', 'Fit subset by'], ...(open ? [['root', 'Start at']] : [])]) {
+      const r = ps[`${prefix}_key`]?.reason;
+      if (r) return r;
+      if (ps[`${prefix}_key`]?.value != null && !ps[`${prefix}_key`]!.options?.some(([, v]) => v === ps[`${prefix}_key`]!.value)) return `${label} '${String(ps[`${prefix}_key`]!.value)}' not found`;
+    }
+  } else if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Polar uses 2 components for now';
   if (o.method === DRAW && isGuide(g) && (g.basis !== o.rep || JSON.stringify([...g.dims]) !== JSON.stringify(o.dims))) return 'Draw the path again: the embedding changed';
-  const closed = o.method === AUTO || (isGuide(g) && pathClosed(g));
+  const closed = (o.method === AUTO && !open) || (isGuide(g) && pathClosed(g));
   if (start !== AS_DRAWN && !closed) return "The path is open: choose Start 'As drawn'";
   if (start === COUNTS_DROP && lazy && !counts) return LOAD_FIRST;
   return null;

@@ -359,6 +359,43 @@ export interface PanelState {
   /** a Zarr in view only: sclab's `reason` says the step needs X loaded first ("Load the data into memory first", sclab
    *  dev31 lazy Session); false for the steps that run on the lazy data (Neighbors, UMAP, Cluster, ...) */
   needs_load?: boolean;
+  /** Guided Pseudotime (sclab dev45+): the last run's Principal curve, Closed (null after another Order) */
+  loop_fit?: LoopFit | null;
+  /** Guided Pseudotime (sclab dev47+): the last run's Principal curve, Open (null after another Order) */
+  path_fit?: PathFit | null;
+}
+
+/** sclab's panel_state `loop_fit`: the closed curve of a Principal curve run. Positions are of `rep`'s columns;
+ *  values rounded to 4 significant digits. `too_far` (rpc): cells of the panel's Cells selection without an order. */
+export interface LoopFit {
+  rep: string;
+  /** the curve's columns: the searched order_dims */
+  columns: number[];
+  /** the loop's plane, 2 columns of `columns` */
+  plane: [number, number];
+  /** the refits' columns, among `columns` */
+  dims: number[];
+  centre: number[];
+  axes: number[][];
+  /** 256 x columns, closed (vertex i at order i / 256) */
+  curve: number[][];
+  /** ring score of the plane */
+  hole: number;
+  n_holes: number;
+  too_far?: number;
+}
+
+/** sclab's panel_state `path_fit`: the open curve of a Principal curve run (Shape Open), from start to end. `flipped`
+ *  (rpc): the curve reversed for the panel's current Start at (it sets the direction only, a run would flip it so). */
+export interface PathFit {
+  rep: string;
+  columns: number[];
+  dims: number[];
+  /** 256 x columns, start to end (vertex i at order i / 255) */
+  curve: number[][];
+  init: unknown;
+  too_far?: number;
+  flipped?: boolean;
 }
 
 export interface StepResources {

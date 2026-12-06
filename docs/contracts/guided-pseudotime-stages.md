@@ -90,3 +90,24 @@ redo an earlier one.
 - RPC: pass the new params through, and give the Signal and Start plots the subset.
 - Stale-path handling moves to the "embedding changed" reason.
 - Mock backend: support the new params.
+
+## Order · Auto method (sclab dev44–dev48, in the app 2026-12-06)
+
+Spec: SCLab Web Mockups' HANDOFF, Guided Pseudotime, "Order · Auto method" (the Previews are a later track).
+
+- Params: `order_auto` Polar | Principal curve (Auto only); `order_shape` Closed | Open (Principal curve only);
+  `order_dims` (Polar: exactly 2; Principal curve Closed: the columns searched, Open: the columns used; unset = the
+  first min(10, n), recorded explicitly); `order_fit_key` / `order_fit_values` (Principal curve: the cells that fit the
+  curve, unset values = all; every selected cell still gets an order); `root_key` / `root_values` (Open: Start at and
+  Start categories, none by default; the direction only, so a change reruns Fit, not the curve). Hidden ones are not
+  sent (omit_hidden).
+- Reasons, in Order: "Polar uses 2 components for now", "Principal curve needs 2 or more components", "Principal curve
+  needs at least 10 cells in the fit subset (got N)", "Fit subset by '<col>' not found", "Fit categories '<v>' not
+  found", "Start at '<col>' not found", "Start categories '<v>' not found"; in Fit (Open with Start not As drawn): "The
+  path is open: choose Start 'As drawn'".
+- panel_state `loop_fit` (Closed) / `path_fit` (Open): the last run's curve (256 points in the curve's columns), null
+  after another Order. The app shows the result block and Show curve only while Order holds the run's embedding,
+  components and Shape. rpc adds to the one present: `too_far`, the cells of the panel's Cells selection with NaN in
+  `obs["drawn_path"]` (one number; dev48's Principal curve orders every selected cell, so it is 0 and the "too far"
+  part never shows), and for Open `flipped`: the curve reversed when the panel's Start at would flip the direction
+  (sclab's rule: the start cells' mean order above 0.5), as the next run would.
