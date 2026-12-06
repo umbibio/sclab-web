@@ -2,6 +2,7 @@
 // replies through MEMFS files): the app's own box / lasso geometry (src/lib/plot/select.ts) gives the same cells as
 // sclab's shape_mask on the same embedding; selection.count (dry run, reasons); selection.store (a mask);
 // filter_rows Keep and Drop with filters, a shape and a mask (n_obs, history entry, "No cells left" changes nothing);
+// the mask embedded in its entry (dev51); a stale mask's reason;
 // apply_label into a new column and a boolean column (reason text); replay of the history on the reopened file;
 // the generated code.
 //   node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>
@@ -116,15 +117,18 @@ const hist = (await call('dataset.summary')).history ?? [];
 const steps = (Array.isArray(hist) ? hist : []).map((h) => h.step ?? h).join(' → ');
 console.log('history', steps);
 
-// replay on the reopened file: the lasso Keep (a shape replays from the data). A mask entry can't replay yet: its mask
-// lives in the dataset's uns, not in the history entry (asked scLab Dev, 2026-12-06), so stop before the first one.
+// replay on the reopened file, the whole history: the lasso Keep (a shape replays from the data) and the mask entries
+// (sclab dev51 embeds the mask bits in the entry: {id, n_obs, bits}; the source file has no uns selections)
 const all = JSON.parse(await py.runPythonAsync('import json, sclab; json.dumps(sclab.read_step_history(sclab_web.rpc._session().adata), default=str)'));
-const firstMask = all.findIndex((e) => e.params?.mask);
+const mEntry = all.find((e) => e.params?.mask);
+assert(mEntry && typeof mEntry.params.mask === 'object' && mEntry.params.mask.bits && mEntry.params.mask.n_obs === appLasso, 'the mask entry embeds its bits and n_obs');
+const nNow = (await call('dataset.summary')).n_obs;
 await call('dataset.open', { path, name: basename(data) });
-const rs = await call('session.replay', { entries: all.slice(0, firstMask) });
-assert(rs.n_obs === appLasso, `replay of the shape Keep → ${rs.n_obs} cells (expected ${appLasso})`);
-const miss = await fails('session.replay', { entries: all });
-console.log(`known gap · mask replay: ${miss ? miss.message.slice(0, 120) : 'replays now (gap closed)'}`);
+const rs = await call('session.replay', { entries: all });
+assert(rs.n_obs === nNow, `replay of the whole history on the reopened file → ${rs.n_obs} cells (expected ${nNow})`);
+// a mask made before a Drop is stale: a reason, not an error
+c = await call('selection.count', { mask: sid });
+assert(c.reason && /mask was made on/.test(c.reason), `stale mask reason: ${c.reason}`);
 const code = await call('session.code');
 const text = typeof code === 'string' ? code : JSON.stringify(code);
 assert(/filter_rows|select|apply_label|picked/.test(text), 'generated code mentions the selection steps');
