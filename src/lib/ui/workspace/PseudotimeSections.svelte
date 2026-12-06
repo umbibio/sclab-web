@@ -66,7 +66,7 @@
   });
   const width = $derived(reps.find((o) => o.key === rep)?.width ?? 0);
   const comps = $derived(Array.from({ length: Math.max(width, ...dims.map((d) => d + 1)) }, (_, i) => i));
-  const dimsWarn = $derived(why.order === 'Auto uses 2 components for now' || why.order === 'Draw uses 2 components' ? why.order : '');
+  const dimsWarn = $derived(why.order === 'Auto uses 2 components for now' || why.order === 'Polar uses 2 components for now' || why.order === 'Draw uses 2 components' ? why.order : '');
   const stale = $derived(why.order.startsWith('Draw the path again'));
   const guide = $derived(pseudotime.drawnGuide(key));
   const drawWhy = $derived(lockWhy || (pseudotime.drawing && !drawingHere ? 'Drawing a path' : '') || pseudotime.basisProblem(key));

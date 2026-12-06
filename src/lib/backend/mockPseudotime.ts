@@ -93,7 +93,7 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
   const o = gpOrder(Object.fromEntries(Object.entries(ps).map(([k, s]) => [k, s.value])));
   if (o.method === DRAW && !isGuide(g)) return 'Draw a path first';
   if (o.rep == null) return 'Choose an embedding';
-  if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Auto uses 2 components for now';
+  if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Polar uses 2 components for now';
   if (o.method === DRAW && isGuide(g) && (g.basis !== o.rep || JSON.stringify([...g.dims]) !== JSON.stringify(o.dims))) return 'Draw the path again: the embedding changed';
   const closed = o.method === AUTO || (isGuide(g) && pathClosed(g));
   if (start !== AS_DRAWN && !closed) return "The path is open: choose Start 'As drawn'";

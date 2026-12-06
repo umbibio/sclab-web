@@ -53,10 +53,11 @@ const ORDER_REASONS = new Set([
   'Draw uses 2 components',
   'Draw needs exactly 2 components',
   'Auto uses 2 components for now',
+  'Polar uses 2 components for now',
   'Choose an embedding',
 ]);
 const isOrderReason = (r: string) =>
-  ORDER_REASONS.has(r) || /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column)/.test(r);
+  ORDER_REASONS.has(r) || /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column|Principal curve needs|Fit (subset by|categories) ')/.test(r);
 /** Start other than As drawn on an open path (Draw) or, should Auto ever be open, in Auto */
 export const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
 const NEEDS_CLOSED_AUTO = 'Needs a closed path · use Draw in Order';

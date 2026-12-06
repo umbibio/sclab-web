@@ -22,8 +22,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: resolve(root, '../sclab') },
-    // pinned sclab commit: 0.5.0.dev43 (develop 69e39a2; the tag is local to scLab Dev's checkout)
-    ref: { type: 'string', default: '69e39a2' },
+    // pinned sclab commit: 0.5.0.dev44 (develop 19111ba; the tag is local to scLab Dev's checkout)
+    ref: { type: 'string', default: '19111ba' },
     wheel: { type: 'string' },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },

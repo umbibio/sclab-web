@@ -97,7 +97,7 @@ st = await panel({ cells_key: 'batch' }, ['cells_values']);
 assert(st.params.cells_values.value.length === vc.values.length, 'All (unset) again: every category');
 // Order: reasons
 st = await panel({ order_method: 'Auto', order_dims: [0, 1, 2] }, ['cells_values']);
-assert(st.reason === 'Auto uses 2 components for now', `Auto with 3 components: "${st.reason}"`);
+assert(st.reason === 'Polar uses 2 components for now', `Auto (Polar) with 3 components: "${st.reason}"`);
 st = await panel({ order_method: 'Draw', order_dims: [0] });
 assert(st.reason === 'Draw uses 2 components', `Draw with 1 component: "${st.reason}"`);
 st = await panel({ order_method: 'Draw', order_dims: [1, 0] });
@@ -155,6 +155,24 @@ assert(est2 && est2.n_cells === n.inside, `Start plot of the subset (${est2?.n_c
 res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_rep: 'X_ring', order_dims: [0, 1], cells_key: null, key_added: 'pt_auto_all' } });
 n = await nan('pt_auto_all');
 assert(res.entry.status === 'success' && n.finite > nOne, `Auto on all cells: ${n.finite} cells`);
+// sclab dev44: Auto method (order_auto) Polar | Principal curve; Polar is the old Auto, and a record without it replays as Polar
+st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_dims: [0, 1, 2] });
+lap(`Polar on 3 components: ${st.reason}`);
+assert(String(st.reason).includes('Polar uses 2 components'), 'Polar asks for 2 components');
+st = await panel({ order_method: 'Auto', order_auto: 'Principal curve', order_dims: [0] });
+assert(String(st.reason).includes('Principal curve needs 2 or more'), `Principal curve on 1 component: ${st.reason}`);
+st = await panel({ order_method: 'Auto', order_auto: 'Principal curve', order_dims: [0, 1, 2], order_fit_key: 'nope' });
+assert(String(st.reason).includes("not found"), `Fit subset by a missing column: ${st.reason}`);
+const tPc = Date.now();
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: [0, 1, 2], order_fit_key: null, key_added: 'pt_pc' } });
+n = await nan('pt_pc');
+lap(`Principal curve on PCA 1-3: ${res.entry.status} in ${((Date.now() - tPc) / 1000).toFixed(1)} s, ${n.finite} cells`);
+assert(res.entry.status === 'success' && n.finite > nOne, 'Principal curve on PCA (3 components) runs');
+assert(res.entry.params.order_auto === 'Principal curve', 'history records the Auto method');
+res = await call('step.run', { step: GP, params: { ...vals0, guide: null, order_method: 'Auto', order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: [0, 1, 2], order_fit_key: 'batch', order_fit_values: [one], key_added: 'pt_pc_fit' } });
+n = await nan('pt_pc_fit');
+lap(`Principal curve fit on ${one}: ${res.entry.status}, ${n.finite} cells ordered`);
+assert(res.entry.status === 'success' && n.finite > nOne, 'fit subset: every selected cell still gets an order');
 // Plot signal: Auto's path, and the subset
 const sigAuto = await call('pseudotime.signal', { use_rep: 'X_pca', guide: { path: 'auto', basis: 'X_ring', dims: [0, 1] }, cells_key: 'batch', cells_values: [one] });
 assert(sigAuto.periodic && sigAuto.n_cells <= nOne && sigAuto.n_cells > nOne / 2, `signal on Auto's path, one batch: ${sigAuto.n_cells} cells`);
