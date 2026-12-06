@@ -385,14 +385,35 @@ def dataset_export_h5ad(path: str):
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
+_KEEP = object()
+
+
 @method("snapshot.read")
-def snapshot_read(path: str, workflow: str | None = None):
-    """Replace the open dataset with the snapshot at ``path`` (the name stays). ``workflow``: the
-    one chosen in the app (see dataset.open), not the one the snapshot stored."""
+def snapshot_read(path: str, workflow: str | None = None, name: str | None = None, source=_KEEP, max_barcodes=_KEEP):
+    """Replace the open dataset with the snapshot at ``path``. ``workflow``: the one chosen in the app
+    (see dataset.open), not the one the snapshot stored. A restore point keeps the name, source and
+    barcode cap; a dataset's browser copy (the switcher) gives its own ``name``, ``source`` (what the
+    generated code reads; None for a merge) and ``max_barcodes``."""
     from anndata import read_h5ad
 
     S.session = S.store = None
+    if name:
+        S.name = name
+    if source is not _KEEP:
+        S.source = source
+    if max_barcodes is not _KEEP:
+        S.max_barcodes = max_barcodes
     _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
+    return summary()
+
+
+@method("dataset.rename")
+def dataset_rename(name: str):
+    """The open dataset's name (summaries, the export file name); the source the code reads stays."""
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Name required")
+    S.name = name
     return summary()
 
 

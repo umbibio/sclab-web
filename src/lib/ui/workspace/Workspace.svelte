@@ -1,8 +1,10 @@
 <!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, plot area and inspector. Toasts float at the
      bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
-     While the data is restored, a scrim with the job card covers the workspace. -->
+     While the data is restored, or datasets are switched or merged, a scrim with the job card covers the workspace.
+     The dataset dialogs (load ask, unload and remove asks, merge) float above it. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import { views } from '../../state/views.svelte';
@@ -10,6 +12,8 @@
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
   import LoadDialog from './LoadDialog.svelte';
+  import DatasetDialog from './DatasetDialog.svelte';
+  import MergeDialog from './MergeDialog.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
   import Rail from './Rail.svelte';
@@ -22,10 +26,10 @@
   // pinned views are written to the dataset when they or the data change, once Python is free
   $effect(() => views.autosave());
 
-  const restoring = $derived(steps.job.phase === 'restoring');
+  const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
   /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
    *  the inspector). */
-  const exportCard = $derived((!!steps.job.export || !!steps.job.load) && !restoring);
+  const exportCard = $derived((!!steps.job.export || !!steps.job.load) && !covered);
 </script>
 
 {#snippet jobCard()}<JobCard />{/snippet}
@@ -58,12 +62,14 @@
     </div>
   </div>
 
-  {#if restoring}
+  {#if covered}
     <div class="scrim">
       <div class="scrim-card"><JobCard /></div>
     </div>
   {/if}
   {#if steps.loadAsk && dataset.lazy}<LoadDialog />{/if}
+  {#if datasets.dialog}<DatasetDialog />{/if}
+  {#if datasets.merge}<MergeDialog />{/if}
 </div>
 
 <style>

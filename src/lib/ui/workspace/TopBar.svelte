@@ -1,40 +1,36 @@
-<!-- Top bar (TopBar.dc.html): dataset (click: back to the picker, confirmed if steps ran), View only, backend,
-     job chip, memory, Export (the dataset as .h5ad, a job), full screen, Settings. Not built: backend-details menu, Saved state, Source. -->
+<!-- Top bar (TopBar.dc.html): dataset (click: the dataset switcher, a 384 px menu under it), View only, backend,
+     job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), full screen,
+     Settings. Not built: backend-details menu, Saved state, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
+  import { datasets, sourceTip } from '../../state/datasets.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { leaveDataset } from '../../state/session';
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
   import MemoryMeter from './MemoryMeter.svelte';
   import ViewOnlySwitch from './ViewOnlySwitch.svelte';
+  import DatasetMenu from './DatasetMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
 
   const sum = $derived(dataset.summary);
-  const src = $derived(dataset.source);
-  const srcTip = $derived(
-    src
-      ? src.kind === 'url'
-        ? src.url
-        : src.kind === 'dir'
-          ? `Local folder: ${src.name}`
-          : src.kind === 'mtx'
-            ? src.where
-              ? `10x mtx folder: ${src.where}`
-              : `Local folder: ${src.name}`
-            : `Local file: ${src.file.name}`
-      : '',
-  );
+  const cur = $derived(datasets.current);
+  const dsName = $derived(cur?.name ?? sum?.name ?? '');
+  const srcTip = $derived(dataset.source ? sourceTip(dataset.source) : cur?.parents ? `Merged from ${cur.parents.map((id) => datasets.rec(id)?.name ?? id).join(', ')}` : '');
   const label = runtime.backend.label;
 
   const job = $derived(steps.job);
   const jobText = $derived.by(() => {
     if (job.phase === 'idle') return '';
     if (job.phase === 'restoring') return 'Restoring…';
+    if (job.dataset) {
+      if (job.phase === 'cancelling') return 'Merge cancelling…';
+      if (job.phase === 'native') return 'Merge not interruptible';
+      return `${job.dataset.title} ${clock.since(job.startedAt)} s`;
+    }
     if (job.export) {
       if (job.phase === 'cancelling') return `${exportLabel(job.export)} cancelling…`;
       if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
@@ -71,21 +67,16 @@
 
   const exportBlock = $derived(steps.exportH5adBlock);
 
-  let confirming = $state(false);
-
-  function switchDataset() {
-    if (steps.busy) return;
-    if (steps.ranSinceOpen) confirming = !confirming;
-    else leaveDataset();
-  }
+  // the switcher closes on a click outside it (and outside the dataset button) or Escape
   function onDown(e: PointerEvent) {
-    if (confirming && !(e.target as HTMLElement | null)?.closest?.('[data-leave]')) confirming = false;
+    if (datasets.menu && !(e.target as HTMLElement | null)?.closest?.('[data-ds-wrap]')) datasets.closeMenu();
   }
   function onKey(e: KeyboardEvent) {
-    if (confirming && e.key === 'Escape') {
-      e.preventDefault();
-      confirming = false;
-    }
+    if (!datasets.menu || e.key !== 'Escape') return;
+    e.preventDefault();
+    if (datasets.rename) datasets.rename = null;
+    else if (datasets.rowMenu) datasets.rowMenu = '';
+    else datasets.closeMenu();
   }
 
   async function toggleFs() {
@@ -109,41 +100,24 @@
 <header>
   <Logo />
   {#if sum}
-    <span class="ds-wrap" data-leave>
+    <span class="ds-wrap" data-ds-wrap>
       <button
         type="button"
         data-sc="top-btn"
+        data-ds-btn
         class="ds"
-        aria-label="Dataset {sum.name} · switch dataset"
-        aria-haspopup={steps.ranSinceOpen ? 'dialog' : undefined}
-        aria-expanded={steps.ranSinceOpen ? confirming : undefined}
-        aria-disabled={steps.busy}
-        title={steps.busy ? 'Step running' : srcTip}
-        onclick={switchDataset}
+        aria-label="Dataset {dsName}. Switch dataset"
+        aria-haspopup="menu"
+        aria-expanded={datasets.menu}
+        title={srcTip}
+        onclick={() => datasets.toggleMenu()}
       >
-        <span class="ds-name">{sum.name}</span>
+        <span class="ds-name">{dsName}</span>
         <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
         <span class="ds-tag mono" title="Dataset location">{label}</span>
         <Icon name="chevron-down" size={16} />
       </button>
-      {#if confirming}
-        <div class="confirm" role="alertdialog" aria-label="Leave {sum.name}">
-          <strong>Leave {sum.name}?</strong>
-          <span class="cap">Steps since opening are lost</span>
-          <div class="confirm-act">
-            <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>
-            <button
-              type="button"
-              class="btn"
-              data-sc="btn-danger"
-              onclick={() => {
-                confirming = false;
-                leaveDataset();
-              }}>Leave</button
-            >
-          </div>
-        </div>
-      {/if}
+      {#if datasets.menu}<DatasetMenu />{/if}
     </span>
   {/if}
   <ViewOnlySwitch reason={viewReason} />
@@ -223,38 +197,9 @@
     font-size: var(--sc-fs-md);
     cursor: pointer;
   }
-  .ds[aria-disabled='true'] {
-    cursor: not-allowed;
-  }
   .ds :global(svg) {
     flex: 0 0 auto;
     color: var(--sc-top-ink-2);
-  }
-  .confirm {
-    position: absolute;
-    z-index: 50;
-    top: calc(100% + var(--sc-s-2));
-    left: 0;
-    width: 320px;
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-1);
-    padding: var(--sc-s-3) var(--sc-s-4);
-    background: var(--sc-surface);
-    border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-xl);
-    box-shadow: var(--sc-shadow-2);
-    color: var(--sc-ink);
-  }
-  .confirm strong {
-    font-weight: var(--sc-fw-semibold);
-    overflow-wrap: anywhere;
-  }
-  .confirm-act {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--sc-s-2);
-    margin-top: var(--sc-s-2);
   }
   .ds-name {
     flex: 0 1 auto;

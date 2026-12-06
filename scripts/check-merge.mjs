@@ -170,6 +170,12 @@ await call('snapshot.write', { path: '/snap/merged.h5ad' });
 const back = await call('snapshot.read', { path: '/snap/merged.h5ad', workflow: 'standard' });
 const batch2 = py.runPython('import sclab_web.rpc as r; str(getattr(r.S.session.processor, "batch_key", None))');
 assert(back.history[0].step === 'merge' && back.history.length === 2 && batch2 === 'sample', 'browser copy keeps the merge entry and the batch key');
+// the switcher reads a dataset's copy with its own name and source, and renames the open dataset
+await call('snapshot.read', { path: '/snap/merged.h5ad', workflow: 'standard', name: 'merged copy', source: null, max_barcodes: null });
+const own = py.runPython('import sclab_web.rpc as r; f"{r.S.name}|{r.S.source}"');
+assert(own === 'merged copy|None', `browser copy takes its own name and source: ${own}`);
+const ren = await call('dataset.rename', { name: 'merged renamed' });
+assert(ren.name === 'merged renamed' && ren.history.length === 2, 'dataset.rename keeps the history');
 
 // ---------------------------------------------------------------- create: outer
 await openA();
