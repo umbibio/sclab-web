@@ -268,7 +268,7 @@
     if (encUse) return encUse;
     const e = encBase;
     if (!e || !unselected || dims !== '2D' || unselected.length !== e.n) return e;
-    return withUse(e, unselected, null);
+    return { ...withUse(e, unselected, null), sel: true };
   });
 
   // ---------------------------------------------------------------- 1D

@@ -37,6 +37,8 @@ export interface Encoded {
   /** Guided Pseudotime's cell use (withUse): the `base` slots of the palette, then (`fade`) the same faded, then the
    *  "not used" grey */
   use?: { base: number; fade: boolean };
+  /** a plot selection is active: plain points (palette 'point') of selected cells use --sc-plot-point-sel */
+  sel?: boolean;
 }
 
 /** Opacity of a selected cell outside Principal curve's fit subset (HANDOFF Previews: 35%). */
@@ -201,7 +203,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
 
 /** CSS color of every slot under `theme`. */
 export function slotColors(e: Encoded, theme: PlotTheme): string[] {
-  const base = e.palette.kind === 'point' ? [theme.point] : e.palette.kind === 'cat' ? [...theme.cat, theme.na] : [...lut(e.palette.scale), theme.na];
+  const base = e.palette.kind === 'point' ? [e.sel ? theme.pointSel : theme.point] : e.palette.kind === 'cat' ? [...theme.cat, theme.na] : [...lut(e.palette.scale), theme.na];
   if (!e.use) return base;
   return [...base, ...(e.use.fade ? base.map((c) => withAlpha(c, FADE_ALPHA)) : []), withAlpha(theme.unused, UNUSED_ALPHA)];
 }

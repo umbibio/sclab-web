@@ -87,6 +87,8 @@ export interface PlotTheme {
   line: string;
   surface: string;
   point: string;
+  /** a selected plain point while a plot selection is active (pinned, not themed) */
+  pointSel: string;
   na: string;
   overlay: string;
   halo: string;
@@ -113,6 +115,7 @@ export function readTheme(el: Element): PlotTheme {
     line: v('--sc-line', '#CDD0D5'),
     surface: v('--sc-surface', '#FFFFFF'),
     point: v('--sc-plot-point', '#858991'),
+    pointSel: v('--sc-plot-point-sel', '#3B4048'),
     na: v('--sc-plot-na', '#C9CDD3'),
     unused: v('--sc-gray-9', '#858991'),
     overlay: v('--sc-overlay', '#1B1E23'),
