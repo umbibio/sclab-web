@@ -385,6 +385,46 @@ def dataset_export_h5ad(path: str):
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
+_COMPRESS_SLICE = 64 << 20
+
+
+@method("snapshot.compress")
+def snapshot_compress(src: str, dst: str):
+    """Copy the .h5ad at ``src`` (a dataset's uncompressed browser copy, in MEMFS) to ``dst`` with every
+    array gzip-compressed, as dataset.export_h5ad writes: the export of a dataset that is not the open
+    one. Streamed with h5py, group by group and each array in slices of about 64 MB: the copy never
+    loads as an AnnData, so the open dataset stays the only one in memory. Attributes keep their
+    stored types (anndata's encoding-type, column-order, ...); scalars and empty arrays are copied as
+    they are (HDF5 can't chunk them)."""
+    import h5py
+
+    t0 = time.perf_counter()
+
+    def attrs(a, b):
+        for k in a.attrs:
+            b.attrs.create(k, a.attrs[k], dtype=a.attrs.get_id(k).dtype)
+
+    def copy(ga, gb):
+        attrs(ga, gb)
+        for key in ga:
+            node = ga.get(key)
+            if isinstance(node, h5py.Group):
+                copy(node, gb.create_group(key))
+            elif node.shape == () or node.size == 0:
+                ga.copy(node, gb, name=key)
+            else:
+                d = gb.create_dataset(key, shape=node.shape, dtype=node.dtype, chunks=True, compression="gzip")
+                attrs(node, d)
+                row = max(1, node.dtype.itemsize * (node.size // node.shape[0]))
+                n = max(1, _COMPRESS_SLICE // row)
+                for i in range(0, node.shape[0], n):
+                    d[i : i + n] = node[i : i + n]
+
+    with h5py.File(src, "r") as a, h5py.File(dst, "w") as b:
+        copy(a, b)
+    return {"seconds": round(time.perf_counter() - t0, 2)}
+
+
 _KEEP = object()
 
 

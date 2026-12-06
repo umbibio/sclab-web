@@ -19,7 +19,7 @@
   const sum = $derived(dataset.summary);
   const cur = $derived(datasets.current);
   const dsName = $derived(cur?.name ?? sum?.name ?? '');
-  const srcTip = $derived(dataset.source ? sourceTip(dataset.source) : cur?.parents ? `Merged from ${cur.parents.map((id) => datasets.rec(id)?.name ?? id).join(', ')}` : '');
+  const srcTip = $derived(dataset.source ? sourceTip(dataset.source) : datasets.mergedFrom(cur));
   const label = runtime.backend.label;
 
   const job = $derived(steps.job);
@@ -27,8 +27,9 @@
     if (job.phase === 'idle') return '';
     if (job.phase === 'restoring') return 'Restoring…';
     if (job.dataset) {
-      if (job.phase === 'cancelling') return 'Merge cancelling…';
-      if (job.phase === 'native') return 'Merge not interruptible';
+      const what = job.dataset.kind === 'load' ? LOAD_LABEL : 'Merge';
+      if (job.phase === 'cancelling') return `${what} cancelling…`;
+      if (job.phase === 'native') return `${what} not interruptible`;
       return `${job.dataset.title} ${clock.since(job.startedAt)} s`;
     }
     if (job.export) {

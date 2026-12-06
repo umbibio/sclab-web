@@ -29,7 +29,7 @@
   function tip(d: DsRecord): string {
     if (block && d.id !== datasets.currentId) return block;
     if (d.source) return sourceTip(d.source);
-    return d.parents ? `Merged from ${d.parents.map((id) => datasets.rec(id)?.name ?? id).join(', ')}` : d.name;
+    return datasets.mergedFrom(d) || d.name;
   }
 
   interface Act {
@@ -44,7 +44,7 @@
     const unload = datasets.unloadBlock(d);
     return [
       { label: 'Rename', dis: '', run: () => startRename(d.id) },
-      { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block, run: () => void datasets.exportRow(d.id) },
+      { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => void datasets.exportRow(d.id) },
       { label: 'Unload', dis: unload, tip: 'Free browser storage', run: () => datasets.unload(d.id) },
       { label: 'Remove', dis: datasets.removeBlock() || (cur ? block : ''), run: () => datasets.remove(d.id) },
     ];

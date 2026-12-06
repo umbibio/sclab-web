@@ -18,6 +18,7 @@ import {
   type InstallOffer,
   type PanelState,
   type ResultInfo,
+  type SnapshotDir,
   type StepSchema,
   type WorkflowInfo,
 } from '../backend';
@@ -155,11 +156,24 @@ export interface Job {
 }
 
 /** A dataset job: "Switching dataset" (no Cancel: the data in Python changes hands), "Merging datasets" (Cancel, and
- *  Stop restores the open dataset as it is: nothing written). */
+ *  Stop restores the open dataset as it is: nothing written), "Loading dataset" (a not-loaded dataset from its source:
+ *  Cancel, and Stop brings back the dataset left, as datasets.svelte.ts does it). */
 export interface DatasetJob {
-  kind: 'switch' | 'merge';
+  kind: 'switch' | 'merge' | 'load';
   title: string;
   cancel: boolean;
+  /** load: the dataset Cancel and Stop go back to ('' none) */
+  back?: string;
+}
+
+/** Export… of a dataset that is not the open one: its browser copy, gzip-compressed by Python (snapshot.export). */
+export interface H5adCopy {
+  id: string;
+  dir: SnapshotDir;
+  /** the dataset's name (the file name) */
+  name: string;
+  /** exported: the switcher marks it Saved */
+  done: () => void;
 }
 
 /** What follows a load asked for by a step: open it (catalog, Ctrl+K) or run it. */
@@ -258,7 +272,12 @@ interface RunCtx {
   export?: boolean;
   /** loading a Zarr opened in view only: Stop reopens it in view only */
   load?: boolean;
+  /** Stop, done by the job's owner after the restart (loading a dataset from the switcher) */
+  onStop?: () => Promise<void>;
 }
+
+/** Why Stop can't restore a dataset without a source and without a restore point. */
+export const NO_SOURCE_STOP = 'No source · export to keep it';
 
 class Steps {
   list = $state.raw<StepSchema[]>([]);
@@ -292,6 +311,9 @@ class Steps {
   /** History length when the latest restore point was saved (entries after it are replayed). */
   private snapAt = 0;
   private snapBytes = 0;
+  /** Where the latest restore point is: a restore point (null), or the dataset's browser copy (its folder, name and
+   *  source, for snapshot.restore) */
+  private snapOwn: { dir: SnapshotDir; name: string; source: string | null; max_barcodes: number | null } | null = null;
   /** Wall-clock seconds of the runs made here, by history index (history entries carry no duration). */
   private durations = new Map<number, number>();
   /** What the runs made here left behind, by history index: seconds and the shape after (for History & tables). */
@@ -1011,15 +1033,23 @@ class Steps {
     return '';
   }
 
+  /** Why a dataset's browser copy can't be exported now ('' = it can): the open dataset needn't be loaded. */
+  get exportCopyBlock(): string {
+    if (this.job.export) return `Exporting ${exportWhat(this.job.export)}`;
+    if (this.busy) return 'Step running';
+    if (this.stale || runtime.status !== 'ready') return 'Python not ready';
+    return '';
+  }
+
   /**
    * The dataset with every result as `<name>.h5ad` (`dataset.export_h5ad`), run as a job like the Excel export: job card
    * with elapsed time and Cancel, Run blocked meanwhile, nothing in History, logged under Events. The file is saved when
    * done; the toast "Export ready: <file>" keeps it for another Download until the next export.
    */
-  async exportH5ad() {
-    if (this.exportH5adBlock) return;
+  async exportH5ad(copy?: H5adCopy) {
+    if (copy ? this.exportCopyBlock : this.exportH5adBlock) return;
     const id = ++this.exportSeq;
-    const file = `${baseName(dataset.summary?.name)}.h5ad`;
+    const file = `${baseName(copy ? copy.name : dataset.summary?.name)}.h5ad`;
     const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
     const ctx: RunCtx = { name: '', label: H5AD_LABEL, before, snapId: this.snapId, started: true, export: true };
     this.ctx = ctx;
@@ -1031,15 +1061,18 @@ class Steps {
       if (mine() && e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
     };
     try {
-      const res = await runtime.backend.call('dataset.export_h5ad', {}, { onEvent });
+      const res = copy
+        ? await runtime.backend.call('snapshot.export', { id: copy.id, dir: copy.dir }, { onEvent })
+        : await runtime.backend.call('dataset.export_h5ad', {}, { onEvent });
       if (!mine()) return; // stopped, or the dataset was closed
       this.endJob();
       const secs = (Date.now() - started) / 1000;
       const blob = new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' });
       this.exportBlob = { id, blob };
       saveBlob(file, blob);
-      for (const h of this.exportedHooks) h();
-      log.event(`${H5AD_LABEL} · ${file} · done · ${fmtSec(secs)} · ${fmtSize(blob.size)}`);
+      if (copy) copy.done();
+      else for (const h of this.exportedHooks) h();
+      log.event(`${H5AD_LABEL} · ${file} · done · ${fmtSec(secs)} · ${fmtSize(blob.size)}${copy ? ' · from browser storage' : ''}`);
       toasts.push('success', `Export ready: ${file}`, {
         label: 'Download',
         run: () => {
@@ -1237,6 +1270,7 @@ class Steps {
       this.snapId = id;
       this.snapAt = ctx.before.length;
       this.snapBytes = info.bytes;
+      this.snapOwn = null;
       log.event(`Restore point saved · before ${ctx.label} · ${fmtSize(info.bytes)}`);
       return id;
     } catch (e) {
@@ -1274,7 +1308,7 @@ class Steps {
         r.stage = 'snapshot';
         try {
           // the app's workflow, never the one stored in the restore point
-          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId!, workflow: workflows.ref });
+          summary = await runtime.backend.call('snapshot.restore', { id: ctx.snapId!, workflow: workflows.ref, ...(this.snapOwn ?? {}) });
           from = this.replayFrom(ctx, true);
         } catch (e) {
           if (toErrorInfo(e).type === 'Stopped') throw e;
@@ -1365,9 +1399,10 @@ class Steps {
   /** Start a dataset job (datasets.svelte.ts runs it): the job card shows `d.title` and `line` (set `job.lastLine` as it
    *  goes). With `d.cancel`, Cancel interrupts Python and Stop restores the open dataset as it is (like an export: nothing
    *  goes to History). Returns the job's start time, for `datasetJobIs`. */
-  beginDatasetJob(d: DatasetJob, line: string): number {
+  beginDatasetJob(d: DatasetJob, line: string, onStop?: () => Promise<void>): number {
     const startedAt = Date.now();
-    if (d.cancel) {
+    if (onStop) this.ctx = { name: '', label: LOAD_LABEL, before: [], snapId: null, started: true, onStop };
+    else if (d.cancel) {
       const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
       this.ctx = { name: '', label: d.kind === 'merge' ? 'Merge' : 'Switch', before, snapId: this.snapId, started: true, export: true };
     } else this.ctx = null;
@@ -1383,6 +1418,14 @@ class Steps {
 
   endDatasetJob() {
     if (this.job.dataset) this.endJob();
+  }
+
+  /** A cancelled dataset job goes on (bringing the dataset left back): running again, no Stop offer. */
+  resumeDatasetJob() {
+    if (!this.job.dataset) return;
+    if (this.cancelTimer) clearTimeout(this.cancelTimer);
+    this.cancelTimer = null;
+    if (this.job.phase === 'cancelling' || this.job.phase === 'native') this.job.phase = 'running';
   }
 
   /** Cancel: KeyboardInterrupt at the next Python instruction. If nothing happens, offer Stop. */
@@ -1402,11 +1445,35 @@ class Steps {
     if (this.job.phase === 'native') this.job.phase = 'running';
   }
 
+  /** Why Stop is unavailable ('' = it works): restoring a dataset without a source needs a restore point. */
+  get stopBlock(): string {
+    const ctx = this.ctx;
+    if (!ctx || ctx.load || ctx.onStop || dataset.source || this.useSnap(ctx)) return '';
+    return NO_SOURCE_STOP;
+  }
+
+  /** The open dataset's browser copy (datasets.svelte.ts, just read or written) as the restore point: Stop restores it
+   *  and replays what ran since, instead of reopening the source (a merge has none). `at`: its history length. A restore
+   *  point saved before a step stays (the copy can be rewritten under a running job; the restore point can't). */
+  seedRestorePoint(id: string, at: number, bytes: number, own: { dir: SnapshotDir; name: string; source: string | null; max_barcodes: number | null }) {
+    if (this.snapId && !this.snapOwn) return;
+    this.snapId = id;
+    this.snapAt = at;
+    this.snapBytes = bytes;
+    this.snapOwn = own;
+  }
+
   /** Stop: restart Python, then restore to before the running step. */
   async stop() {
     const ctx = this.ctx;
-    if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing') return;
+    if (!ctx || !this.busy || this.job.phase === 'restoring' || this.job.phase === 'installing' || this.stopBlock) return;
     log.event(`${ctx.label} · stop requested · restarting Python`);
+    if (ctx.onStop) {
+      if (this.cancelTimer) clearTimeout(this.cancelTimer);
+      this.cancelTimer = null;
+      await ctx.onStop();
+      return;
+    }
     if (ctx.load) {
       await this.reopenLazy(ctx, true);
       return;
@@ -1444,6 +1511,7 @@ class Steps {
     this.snapId = null;
     this.snapAt = 0;
     this.snapBytes = 0;
+    this.snapOwn = null;
     this.durations.clear();
     this.runInfo = {};
     this.attempts = [];
