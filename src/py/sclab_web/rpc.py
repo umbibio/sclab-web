@@ -1193,10 +1193,35 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     history entry (its "slot" names the slot unless it is the step's first). While view only, sclab
     refuses the steps that need X loaded (ValueError "Load the data into memory first")."""
     t0 = time.perf_counter()
-    entry = _session().run(step, params) if slot is None else _session().run(step, params, slot=slot)
+    kw = {} if slot is None else {"slot": slot}
+    label = _STEP_PROGRESS.get(step)
+    if label is not None and S.progress is not None:
+        kw["progress"] = _step_progress(label)
+    entry = _session().run(step, params, **kw)
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     return {"summary": summary(), "entry": entry}
+
+
+# steps whose runs report progress (sclab dev48: Session.run(progress=cb), cb(i, n)), by the label of the job's sub-line.
+# Only the label goes to the host, with the numbers: the app writes "<label> · i of n" (a str made here could lie above
+# 2 GB of the heap, see dispatch_to; these constants are made at import)
+_STEP_PROGRESS = {"guided_pseudotime": "Fitting path"}  # Principal curve Open: one call per initialisation
+
+
+def _step_progress(label: str):
+    """Session.run's progress callback: to the host hook. Cancel's interrupt landing inside the call into JS surfaces as a
+    ConversionError: raised as the KeyboardInterrupt it was (raising from the callback cancels the run)."""
+
+    def progress(i: int, n: int):
+        try:
+            S.progress(label, int(i), int(n))
+        except Exception as e:  # noqa: BLE001 - progress is cosmetic
+            if type(e).__name__ == "ConversionError":
+                raise KeyboardInterrupt from e
+            print(f"progress hook: {type(e).__name__}: {e}", file=sys.stderr)
+
+    return progress
 
 
 class StepFailed(RuntimeError):

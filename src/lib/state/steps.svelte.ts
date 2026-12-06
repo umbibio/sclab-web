@@ -856,8 +856,11 @@ class Steps {
         const pct = [...e.text.matchAll(/(\d{1,3})%\|/g)].pop();
         if (pct) this.job.progress = Math.min(100, Number(pct[1])) / 100;
       } else if (e.type === 'progress') {
-        if (!this.job.lastLine) this.job.lastLine = e.label;
-        if (e.total) this.job.progress = (e.done ?? 0) / e.total;
+        // a step's own progress (Guided Pseudotime's Open fit: "Fitting path · 2 of 3", one per initialisation)
+        if (e.total) {
+          this.job.lastLine = `${e.label} · ${e.done ?? 0} of ${e.total}`;
+          this.job.progress = (e.done ?? 0) / e.total;
+        } else if (!this.job.lastLine) this.job.lastLine = e.label;
       }
     };
     try {

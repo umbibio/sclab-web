@@ -196,8 +196,15 @@ assert(String(st.reason).includes("Start categories"), `Start categories missing
 st = await panel({ ...pcOpen, root_key: null, start: 'Total counts drop' });
 lap(`Open with Total counts drop: ${st.reason}`);
 assert(String(st.reason).includes('open'), 'Open needs Start As drawn');
+// sclab dev48: the Open fit reports progress per initialisation through the host hook (worker.ts: a progress event)
+const prog = [];
+const rpcMod = py.pyimport('sclab_web.rpc');
+rpcMod.set_progress((label, done, total) => prog.push(`${label} ${Number(done)}/${Number(total)}`));
+rpcMod.destroy();
 const tOp = Date.now();
 res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: null, key_added: 'pt_open' } });
+assert(prog.join(', ') === 'Fitting path 1/3, Fitting path 2/3, Fitting path 3/3', `Open progress: ${prog.join(', ')}`);
+prog.length = 0;
 n = await nan('pt_open');
 const opRec = res.entry.params;
 lap(`Open, no root: ${res.entry.status} in ${((Date.now() - tOp) / 1000).toFixed(1)} s, ${n.finite} cells, dims ${JSON.stringify(opRec.order_dims)}, shape ${opRec.order_shape}`);
@@ -210,6 +217,7 @@ lap(`path_fit JSON ${JSON.stringify(pf).length} chars`);
 const meanOf = (key, cat) => py.runPython(`import numpy as np, sclab_web.rpc as r; a = r.S.adata; float(np.nanmean(a.obs["${key}"].to_numpy()[(a.obs["batch"] == "${cat}").to_numpy()]))`);
 const tRoot = Date.now();
 res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: 'batch', root_values: [one], key_added: 'pt_open_r' } });
+assert(prog.length === 0, `a root change refits nothing: ${prog.length} progress calls`);
 assert(res.entry.status === 'success' && JSON.stringify(res.entry.params.root_values) === JSON.stringify([one]), `Open, Start at ${one}: ${res.entry.status} in ${((Date.now() - tRoot) / 1000).toFixed(1)} s`);
 const other = ['b1', 'b2'].find((b) => b !== one);
 res = await call('step.run', { step: GP, params: { ...pcOpen, root_key: 'batch', root_values: [other], key_added: 'pt_open_r2' } });
