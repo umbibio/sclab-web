@@ -938,8 +938,9 @@ export interface Methods {
   'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
-  /** A snapshot's file (uncompressed .h5ad) as bytes: Export… of a dataset kept in browser storage. */
-  'snapshot.bytes': { params: { id: string; dir?: SnapshotDir }; result: { bytes: Uint8Array } };
+  /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset
+   *  kept in browser storage. Python recompresses the copy array by array (rpc snapshot.compress); interruptible. */
+  'snapshot.export': { params: { id: string; dir?: SnapshotDir }; result: { bytes: Uint8Array } };
   /** The open dataset's size in memory (a Zarr in view only: the bytes loading reads). */
   'dataset.bytes': { params: Record<string, never>; result: { bytes: number } };
   /** A merge input that is not the open dataset, read into Python (with the others, temporarily): from its browser copy

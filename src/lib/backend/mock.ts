@@ -1591,7 +1591,9 @@ export class MockBackend implements Backend {
       case 'snapshot.list':
         result = p.dir === 'datasets' ? [...this.dsSnaps.keys()].map((id) => ({ id, bytes: 0.4 * GB })) : [...this.snaps].map((id) => ({ id, bytes: 0.35 * GB }));
         break;
-      case 'snapshot.bytes':
+      case 'snapshot.export':
+        if (!this.dsSnaps.has(p.id)) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.id}` });
+        await this.work(this.hang ? 20000 : 3000, 'Writing .h5ad', opts);
         result = { bytes: new TextEncoder().encode('mock h5ad (not a real file)\n') };
         break;
       case 'dataset.rename':

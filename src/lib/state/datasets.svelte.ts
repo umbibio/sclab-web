@@ -5,7 +5,7 @@
 // History) and plot color. A merge reads its inputs into memory together, temporarily (rpc merge.*), and the merged
 // dataset becomes the current one with one "merge" History entry and the label column as its batch key.
 import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
-import { baseName, saveBlob } from '../download';
+import { baseName } from '../download';
 import { BASELINE, gb, WASM_LIMIT } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
@@ -16,7 +16,7 @@ import { plotData } from './plotData.svelte';
 import { plots, type PlotControls } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { bytesPair, steps } from './steps.svelte';
+import { bytesPair, LOAD_TITLE, steps } from './steps.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -58,8 +58,9 @@ export interface DsRecord {
   savedHist: number | null;
   /** edit state while not current (the current one's follows its history) */
   edit: EditState;
-  /** the datasets a merge came from (ids) */
-  parents: string[] | null;
+  /** the datasets a merge came from: the app's own record (ids, and names when merged), not sclab's History entry,
+   *  whose parent names are the label column's values (editable in the merge dialog) */
+  parents: { id: string; name: string }[] | null;
   plot: PlotState | null;
 }
 
@@ -307,7 +308,15 @@ class Datasets {
     const info = await runtime.backend.call('snapshot.save', { id: copyId(r), dir: COPY_DIR });
     r.copy = info.bytes;
     r.copyHist = doneLen(dataset.summary?.history);
+    this.seed(r);
     log.event(`${r.name} · saved to browser storage · ${gb(info.bytes)}`);
+  }
+
+  /** The current dataset's browser copy (just read or written: it is the data as it is) is Stop's restore point. */
+  private seed(r: DsRecord) {
+    if (r.copy == null || r.id !== this.currentId) return;
+    const own = { dir: COPY_DIR, name: r.name, source: r.source ? sourceName(r.source) : null, max_barcodes: r.maxBarcodes };
+    steps.seedRestorePoint(copyId(r), dataset.summary?.history.length ?? 0, r.copy, own);
   }
 
   /** What the record keeps of the current session: shape, size, edit state, plot. */
@@ -361,6 +370,7 @@ class Datasets {
     this.currentId = r.id;
     this.lastId = null;
     await this.prepare(r);
+    if (from === 'copy') this.seed(r);
   }
 
   /** The workspace on the current dataset: steps, results, tables, views; its plot as it was left. */
@@ -383,9 +393,11 @@ class Datasets {
   }
 
   /**
-   * Switch to dataset `id` as the job "Switching dataset": the current one is written to browser storage first when
-   * it changed ("Saving <name> to browser storage"), then the target loads from its copy, or from its source
-   * (`fromSource`, after the load ask). Toast "Switched to <name>". No Cancel: the data changes hands.
+   * Switch to dataset `id`. From its browser copy: the job "Switching dataset" (no Cancel: the data changes hands), the
+   * current one written to browser storage first when it changed ("Saving <name> to browser storage"). From its source
+   * (`fromSource`, after the load ask; or no copy): that save, if any, as the switch job, then the job "Loading dataset"
+   * with Cancel and Stop, both back to the dataset left ("Loading cancelled · back to X", "Loading stopped · back to
+   * X"). Toast "Switched to <name>".
    */
   async switchTo(id: string, fromSource: boolean) {
     const r = this.rec(id);
@@ -396,7 +408,13 @@ class Datasets {
     const prev = this.current;
     const loading = () => `Loading ${r.name} · ${gb(r.copy ?? r.bytes)}`;
     views.autosave();
-    const t = steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false }, prev && this.mustWrite(prev) ? `Saving ${prev.name} to browser storage` : loading());
+    const save = !!prev && this.mustWrite(prev);
+    const load = from === 'source';
+    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '' }, loading(), () => this.stopLoad(prev));
+    let t =
+      load && !save
+        ? beginLoad()
+        : steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false }, save ? `Saving ${prev!.name} to browser storage` : loading());
     const line = (s: string) => {
       if (steps.datasetJobIs(t)) steps.job.lastLine = s;
     };
@@ -407,29 +425,76 @@ class Datasets {
       toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
       return;
     }
+    if (load && save) t = beginLoad(); // the dataset left is safe: loading can be cancelled or stopped now
     try {
       line(loading());
       await this.enter(r, from, (done, total) => {
         line(`Loading ${r.name} · ${bytesPair(done, total)}`);
         if (steps.datasetJobIs(t)) steps.job.progress = done / total;
       });
+      if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
       log.event(`Switched to ${r.name}`);
       toasts.push('success', `Switched to ${r.name}`);
     } catch (e) {
       const err = toErrorInfo(e);
-      log.event(`Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
+      if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
+      const cancelled = isInterrupt(err.type);
+      log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · cancelled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
+      steps.resumeDatasetJob();
       // the dataset left is no longer in Python: bring it back
-      if (prev && prev.id !== r.id && (prev.copy != null || prev.source)) {
+      const back = this.backTo(prev, r);
+      if (back) {
         try {
-          line(`Loading ${prev.name} · ${gb(prev.copy ?? prev.bytes)}`);
-          await this.enter(prev, prev.copy != null ? 'copy' : 'source');
-        } catch {
+          line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
+          await this.enter(back, back.copy != null ? 'copy' : 'source');
+        } catch (e2) {
+          if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
           steps.stale = true;
         }
       } else steps.stale = true;
+      if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
-      toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      if (cancelled) toasts.push('info', `Loading cancelled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+      else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+    }
+  }
+
+  /** The dataset to return to after a load from source stopped, was cancelled or failed: the one left, if it can load. */
+  private backTo(prev: DsRecord | undefined, r?: DsRecord): DsRecord | undefined {
+    return prev && prev.id !== r?.id && this.list.includes(prev) && (prev.copy != null || prev.source) ? prev : undefined;
+  }
+
+  /** Stop during "Loading dataset": Python restarts, then the dataset left loads again (its copy, else its source). */
+  private async stopLoad(prev: DsRecord | undefined) {
+    const back = this.backTo(prev);
+    const fromCopy = back?.copy != null;
+    steps.job = {
+      ...steps.job,
+      phase: 'restoring',
+      progress: null,
+      restore: { stop: true, kind: fromCopy ? 'snapshot' : 'replay', stage: 'boot', to: back?.name ?? '', replay: '' },
+    };
+    const st = steps.job.restore!;
+    log.event(`${LOAD_TITLE} · stop requested · restarting Python`);
+    this.read.clear();
+    try {
+      await runtime.restart();
+      if (back) {
+        st.stage = fromCopy ? 'snapshot' : 'reopen';
+        await this.enter(back, fromCopy ? 'copy' : 'source');
+      } else {
+        this.currentId = null;
+        steps.stale = true;
+      }
+      steps.endDatasetJob();
+      toasts.push('warning', `Loading stopped · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+    } catch (e) {
+      const err = toErrorInfo(e);
+      this.currentId = null;
+      steps.stale = true;
+      steps.endDatasetJob();
+      toasts.push('error', `Can't load ${back?.name ?? 'dataset'} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
     }
   }
 
@@ -485,7 +550,8 @@ class Datasets {
     }
   }
 
-  /** Export… (.h5ad): the current dataset as the export job; a dataset in browser storage as its copy's file. */
+  /** Export… (.h5ad): the current dataset as the export job; a dataset in browser storage as the same job on its copy,
+   *  gzip-compressed by Python like every export (the open dataset stays in memory alone). */
   async exportRow(id: string) {
     const r = this.rec(id);
     if (!r) return;
@@ -495,18 +561,18 @@ class Datasets {
       void steps.exportH5ad();
       return;
     }
-    if (r.copy == null || this.block) return;
-    try {
-      const { bytes } = await runtime.backend.call('snapshot.bytes', { id: copyId(r), dir: COPY_DIR });
-      const file = `${baseName(r.name)}.h5ad`;
-      saveBlob(file, new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' }));
-      r.savedHist = r.copyHist;
-      if (r.edit === 'Modified') r.edit = 'Saved';
-      log.event(`.h5ad export · ${file} · from browser storage · ${gb(bytes.byteLength)}`);
-      toasts.push('success', `Export ready: ${file}`);
-    } catch (e) {
-      toasts.push('error', `Can't export .h5ad · ${firstLine(toErrorInfo(e).message)}`);
-    }
+    if (r.copy == null || this.block || steps.exportCopyBlock) return;
+    this.closeMenu();
+    const hist = r.copyHist;
+    await steps.exportH5ad({
+      id: copyId(r),
+      dir: COPY_DIR,
+      name: r.name,
+      done: () => {
+        r.savedHist = hist;
+        if (r.edit === 'Modified') r.edit = 'Saved';
+      },
+    });
   }
 
   /** The current dataset was exported: Saved. */
@@ -559,9 +625,15 @@ class Datasets {
     await this.exportRow(id);
   }
 
-  /** Datasets merged from `id`. */
+  /** Datasets merged from `id` (the app's record of each merge, never the label values). */
   kids(id: string): DsRecord[] {
-    return this.list.filter((d) => d.parents?.includes(id));
+    return this.list.filter((d) => d.parents?.some((p) => p.id === id));
+  }
+
+  /** "Merged from pbmc-12k, Bladder" (a merged dataset's tooltip): its parents' names now, else as merged. */
+  mergedFrom(r: DsRecord | undefined): string {
+    if (!r?.parents) return '';
+    return `Merged from ${r.parents.map((p) => this.rec(p.id)?.name ?? p.name).join(', ')}`;
   }
 
   removeBlock(): string {
@@ -788,7 +860,7 @@ class Datasets {
         baseHist: n - 1, // Modified until exported: the merge itself is the change
         savedHist: null,
         edit: 'Modified',
-        parents: recs.map((d) => d.id),
+        parents: recs.map((d) => ({ id: d.id, name: d.name })),
         plot: null,
       };
       this.list = [...this.list, r];
@@ -799,6 +871,16 @@ class Datasets {
       await this.prepare(r);
       plots.pickColumn(label);
       await this.measure(r);
+      // no source to reopen: its browser copy now is Stop's restore point (without browser storage Stop stays off,
+      // "No source · export to keep it")
+      if (mine()) {
+        steps.job.lastLine = `Saving ${name} to browser storage`;
+        try {
+          await this.writeCopy(r);
+        } catch (e) {
+          if (toErrorInfo(e).type === 'Stopped') throw e;
+        }
+      }
       steps.endDatasetJob();
       log.event(`Merged ${names} into ${name} · ${opts.join} · label ${label}${opts.equalize_depth ? ' · depth equalized' : ''}`);
       toasts.push('success', `Created ${name} · ${fmtInt(summary.n_obs)} × ${fmtInt(summary.n_vars)}`);

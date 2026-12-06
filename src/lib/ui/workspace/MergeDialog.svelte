@@ -92,10 +92,11 @@
             {@const shape = datasets.shapeOf(d)}
             <div class="trow" role="row">
               <input type="checkbox" class="cb" checked={on} aria-label="Merge {d.name}" onchange={() => toggle(d.id)} />
-              <span class="dname">
-                <span class="ell">{d.name}</span>
-                {#if notLoaded}<span class="tag">Not loaded</span>{/if}
-                {#if notLoaded && on}<span class="loads">· loads from source</span>{/if}
+              <span class="dname" title={d.name}>
+                <span class="nm">{d.name}</span>
+                {#if notLoaded}
+                  <span class="tagline"><span class="tag">Not loaded</span>{#if on}<span class="loads">· loads from source</span>{/if}</span>
+                {/if}
               </span>
               <span class="dims">{fmtInt(shape[0])} × {fmtInt(shape[1])}</span>
               <input
@@ -317,18 +318,24 @@
     height: 16px;
     accent-color: var(--sc-ink);
   }
+  /* the name wraps (two similar names stay apart); the Not loaded tag on its own line under it */
   .dname {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+    padding: 2px 0;
+    font-weight: var(--sc-fw-medium);
+  }
+  .nm {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .tagline {
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
-    min-width: 0;
-    font-weight: var(--sc-fw-medium);
-  }
-  .ell {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .tag {
     flex: 0 0 auto;

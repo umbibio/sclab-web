@@ -1,0 +1,161 @@
+// The dataset switcher's state (datasets.svelte.ts) in node against the mock backend: Vite bundles it with the Svelte
+// plugin (runes compile), then two datasets open, merge, and the switcher's flows run through the objects the
+// components use. No DOM, no Python. Checks: a merge's parents are the app's own record (dataset ids and names, not
+// the label values), loading a not-loaded dataset is the "Loading dataset" job with Cancel and Stop back to the dataset
+// left, Export… of a dataset in browser storage is the .h5ad export job on its copy (snapshot.export), Stop is off for a
+// merged dataset only without a restore point.
+//
+//   node scripts/test-datasets-state.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'datasets-state-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  plugins: [svelte()],
+  resolve: { conditions: ['browser'] },
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/datasets-state.entry.ts'), formats: ['es'], fileName: 'state' } },
+});
+
+// what the modules expect from a browser
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+const saved = [];
+globalThis.document = {
+  createElement: () => ({ click() {}, remove() {}, set download(v) { saved.push(v); } }),
+  body: { appendChild() {} },
+};
+const { datasets, dataset, runtime, steps, toasts, openPending } = await import(pathToFileURL(join(out, 'state.js')).href);
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const until = async (cond, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  console.log('DEBUG', JSON.stringify(toasts.msgs.slice(-3).map((m) => m.text)), JSON.stringify({ cur: datasets.current?.name, busy: steps.busy, merge: datasets.merge && { error: datasets.merge.error, mem: datasets.merge.mem, can: datasets.canCreate } }));
+  throw new Error(`timed out: ${what}`);
+};
+const lastToast = () => toasts.msgs[toasts.msgs.length - 1]?.text;
+const calls = [];
+const realCall = runtime.backend.call.bind(runtime.backend);
+runtime.backend.call = (method, params, opts) => (calls.push(method), realCall(method, params, opts));
+let storage = true;
+const statusCall = runtime.backend.call;
+runtime.backend.call = (method, params, opts) =>
+  method === 'snapshot.status' && !storage ? Promise.resolve({ available: false, quota_bytes: null, usage_bytes: null, reason: 'off' }) : statusCall(method, params, opts);
+
+async function open(url) {
+  await dataset.prepare({ kind: 'url', url });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy, `open ${url}`);
+}
+
+await runtime.boot();
+await open('http://example.test/pbmc.h5ad');
+await open('http://example.test/bladder.h5ad');
+const [a, b] = datasets.list;
+eq(datasets.list.map((d) => d.name), ['pbmc', 'bladder'], 'two datasets');
+eq([a.copy, datasets.currentId], [null, b.id], 'pbmc left unchanged: not loaded, bladder current');
+
+// ---------- merge: parents are the app's record, not the label values ----------
+datasets.openMerge();
+a.bytes = 0.2e9; // the mock's 1.1 GB per dataset would be too large to merge
+datasets.setMerge({ sel: { [a.id]: true, [b.id]: true }, vals: { [a.id]: 'A', [b.id]: 'B' }, name: 'merged' });
+await datasets.previewMerge();
+eq([datasets.merge.error, !!datasets.mergeShown?.preview], ['', true], 'preview shown');
+await datasets.createMerge();
+await until(() => !steps.busy, 'merge job');
+const m = datasets.current;
+eq(m.name, 'merged', 'merged is current');
+eq(m.parents, [{ id: a.id, name: 'pbmc' }, { id: b.id, name: 'bladder' }], 'parents: dataset ids and names, not label values');
+eq(dataset.summary.history[0].params.parents.map((p) => p.name), ['A', 'B'], "sclab's entry keeps the label values");
+eq(datasets.kids(a.id).map((d) => d.name), ['merged'], 'remove check finds the merge');
+datasets.startRename(a.id);
+datasets.rename.text = 'pbmc-12k';
+await datasets.commitRename();
+eq(datasets.kids(a.id).map((d) => d.name), ['merged'], 'remove check after a rename of the parent');
+eq(datasets.mergedFrom(m), 'Merged from pbmc-12k, bladder', 'tooltip: parents by their names now');
+datasets.remove(a.id);
+eq(datasets.dialog, { kind: 'remove', id: a.id }, 'removing a parent asks');
+datasets.closeDialog();
+
+// ---------- Stop for a merged dataset: its browser copy is the restore point ----------
+eq([m.copy != null, steps.restorePointAt], [true, dataset.summary.history.length], 'merged copy written and seeded as restore point');
+
+// ---------- Not loaded: the Loading dataset job; Stop and Cancel go back ----------
+eq(datasets.rec(a.id).copy, null, 'pbmc not loaded');
+datasets.pick(a.id);
+eq(datasets.dialog, { kind: 'load', id: a.id }, 'load ask');
+datasets.confirmLoad();
+await until(() => steps.job.dataset?.kind === 'load', 'loading job (merged saved first)', 15000);
+eq([steps.job.dataset.title, steps.job.dataset.cancel, steps.job.dataset.back], ['Loading dataset', true, 'merged'], 'Loading dataset job, Cancel, back to merged');
+eq(steps.stopBlock, '', 'Stop available while loading');
+await new Promise((r) => setTimeout(r, 200));
+await steps.stop();
+await until(() => !steps.busy, 'stop done', 15000);
+eq([datasets.current?.name, lastToast()], ['merged', 'Loading stopped · back to merged'], 'Stop: back to merged');
+
+datasets.pick(a.id);
+datasets.confirmLoad();
+await until(() => steps.job.dataset?.kind === 'load' && steps.job.phase === 'running', 'loading job again');
+await new Promise((r) => setTimeout(r, 200));
+steps.cancel();
+await until(() => !steps.busy, 'cancel done', 15000);
+eq([datasets.current?.name, lastToast()], ['merged', 'Loading cancelled · back to merged'], 'Cancel: back to merged');
+
+datasets.pick(a.id);
+datasets.confirmLoad();
+await until(() => !steps.busy && datasets.current?.id === a.id, 'load pbmc', 15000);
+eq(lastToast(), 'Switched to pbmc-12k', 'loaded');
+
+// ---------- Export… of a dataset in browser storage: the .h5ad export job on its copy ----------
+eq(m.copy != null, true, 'merged kept in browser storage');
+calls.length = 0;
+const exp = datasets.exportRow(m.id);
+await until(() => !!steps.job.export, 'export job starts');
+eq([steps.job.export.kind, steps.job.export.name], ['h5ad', 'merged.h5ad'], 'export job: merged.h5ad');
+await exp;
+eq(calls.includes('snapshot.export'), true, 'export goes through snapshot.export (compressed by Python)');
+eq([saved.at(-1), lastToast(), datasets.editOf(m)], ['merged.h5ad', 'Export ready: merged.h5ad', 'Saved'], 'file saved, merged Saved');
+
+// a switch between datasets in browser storage stays the no-Cancel switch job
+const sw = datasets.switchTo(m.id, false);
+eq([steps.job.dataset?.kind, steps.job.dataset?.cancel], ['switch', false], 'cached switch: Switching dataset, no Cancel');
+await sw;
+eq(datasets.current?.name, 'merged', 'back on merged');
+
+// ---------- no browser storage: a new merge has no restore point, Stop is off ----------
+// (from pbmc: a merged dataset can't leave memory without browser storage)
+await datasets.switchTo(a.id, true);
+eq(datasets.current?.name, 'pbmc-12k', 'on pbmc again');
+storage = false;
+datasets.openMerge();
+m.bytes = 0.2e9; // pbmc (current) is measured at 1.1 GB
+datasets.setMerge({ sel: { [a.id]: true, [m.id]: true }, vals: { [a.id]: 'P', [m.id]: 'M' }, name: 'merged two' });
+await datasets.previewMerge();
+await datasets.createMerge();
+await until(() => !steps.busy && datasets.current?.name === 'merged two', 'second merge');
+eq([datasets.current.copy, steps.restorePointAt], [null, null], 'no copy, no restore point');
+storage = true;
+const exp2 = datasets.exportRow(m.id);
+await until(() => !!steps.job.export, 'export job on the second merge');
+eq(steps.stopBlock, 'No source · export to keep it', 'Stop off: no source, no restore point');
+await exp2;
+
+console.log(`ok · ${n} checks on the dataset switcher state (mock backend)`);
+process.exit(0);

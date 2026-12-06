@@ -434,6 +434,24 @@ async function withSnapshotFile<T>(id: string, which: SnapDir, use: (path: strin
   }
 }
 
+/** snapshot.export: a snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: copied
+ *  to MEMFS, recompressed by Python into another MEMFS file (snapshot.compress), whose bytes go to the page. */
+async function snapshotExport(id: string, which: SnapDir): Promise<{ result: { bytes: Uint8Array } } | string> {
+  const dst = `/export/${snapName(id)}`;
+  py.FS.mkdirTree('/export');
+  try {
+    const out = await withSnapshotFile(id, which, (src) => call('snapshot.compress', { src, dst }));
+    if (!JSON.parse(out).ok) return out;
+    return { result: { bytes: py.FS.readFile(dst) } };
+  } finally {
+    try {
+      py.FS.unlink(dst);
+    } catch {
+      /* never written */
+    }
+  }
+}
+
 /** `own`: a dataset copy's name, source and barcode cap (a restore point keeps the open dataset's). */
 async function snapshotRestore(id: string, workflow: string | null, which: SnapDir = 'restore', own: Record<string, unknown> = {}): Promise<string> {
   return withSnapshotFile(id, which, (path) => call('snapshot.read', { path, workflow, ...own }));
@@ -580,7 +598,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   }
   if (method === 'snapshot.list') return ok(await snapshotList(params.dir));
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
-  if (method === 'snapshot.bytes') return { result: { bytes: await snapshotBytes(params.id, params.dir) } };
+  if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);
   if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
   if (method === 'table.upload') return ok(await uploadTable(params));

@@ -5,8 +5,10 @@
      is a job too: "Exporting Excel · 27 contrasts", elapsed time only (no per-sheet progress), Cancel; nothing saved
      when cancelled or stopped. Loading a Zarr opened in view only is a job too: "Loading dataset", a determinate bar with
      "0.9 / 1.8 GB", Cancel (stays view only); Stop restarts Python and reopens it in view only ("Restoring session").
-     Switching and merging datasets are jobs too: "Switching dataset" (no Cancel: the data changes hands) and "Merging
-     datasets" (Cancel; Stop restores the open dataset, nothing written), with their line. -->
+     Switching and merging datasets are jobs too: "Switching dataset" (no Cancel: the data changes hands), "Merging
+     datasets" (Cancel; Stop restores the open dataset, nothing written) and "Loading dataset" for a dataset loaded from
+     its source in the switcher (Cancel and Stop go back to the dataset left), with their line. Stop is off for a dataset
+     without a source and without a restore point ("No source · export to keep it"). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
@@ -25,7 +27,9 @@
       : dsJob
         ? dsJob.kind === 'merge'
           ? 'Merge'
-          : 'Switch'
+          : dsJob.kind === 'load'
+            ? LOAD_LABEL
+            : 'Switch'
         : load
         ? LOAD_LABEL
         : job.action
@@ -52,15 +56,19 @@
       case 'native':
         return `${label} cannot be interrupted`;
       default:
-        if (load) return 'Restoring session';
+        if (load || dsLoad) return 'Restoring session';
         if (r?.stop) return `Restoring to before ${r.to}`;
         return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
     }
   });
   const canCancel = runtime.backend.canInterrupt;
+  /** loading a dataset from the switcher: Cancel and Stop go back to the dataset left */
+  const dsLoad = $derived(dsJob?.kind === 'load');
+  const backTo = $derived(dsJob?.back ? `back to ${dsJob.back}` : 'nothing loaded');
   const stopLine = $derived(
-    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${load ? 'back to view only' : exp || dsJob ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
+    `Stop: restarts Python, ${aboutTime(steps.stopSeconds)} · ${load ? 'back to view only' : dsLoad ? backTo : exp || dsJob ? 'restores the data · nothing saved' : `restores to before ${label}`}`,
   );
+  const stopBlock = $derived(steps.stopBlock);
   const dsName = $derived(dataset.source ? sourceName(dataset.source) : 'dataset');
   const STAGES: Record<string, RestoreStage[]> = {
     'stop-snapshot': ['boot', 'snapshot'],
@@ -70,13 +78,14 @@
   };
   const stages = $derived.by(() => {
     if (!r) return [];
-    // a stopped load: restart, then reopen in view only (nothing to replay)
-    const order = load ? STAGES[(r.stop ? 'stop-' : '') + r.kind].filter((k) => k !== 'replay') : STAGES[(r.stop ? 'stop-' : '') + r.kind];
+    // a stopped load: restart, then reopen in view only (nothing to replay); from the switcher: then the dataset left
+    let order = load || dsLoad ? STAGES[(r.stop ? 'stop-' : '') + r.kind].filter((k) => k !== 'replay') : STAGES[(r.stop ? 'stop-' : '') + r.kind];
+    if (dsLoad && !r.to) order = order.filter((k) => k === 'boot');
     const at = Math.max(0, order.indexOf(r.stage));
     const names: Record<RestoreStage, string> = {
       boot: 'Restarting Python',
-      snapshot: 'Reading restore point',
-      reopen: `Reopening ${dsName}`,
+      snapshot: dsLoad ? `Reading ${r.to} from browser storage` : 'Reading restore point',
+      reopen: `Reopening ${dsLoad ? r.to : dsName}`,
       replay: `Replaying ${r.replay || 'History'}`,
     };
     return order.map((k, i) => ({ k, label: names[k], st: (i < at ? 'done' : i === at ? 'cur' : 'todo') as 'done' | 'cur' | 'todo' }));
@@ -122,8 +131,8 @@
         <!-- switching: nothing to cancel -->
       {:else if canCancel}
         <div class="act">
-          <button type="button" class="btn" data-sc="btn-secondary" title={load ? 'Stays view only' : undefined} onclick={() => steps.cancel()}>Cancel</button>
-          {#if !load}<span class="hint"
+          <button type="button" class="btn" data-sc="btn-secondary" title={load ? 'Stays view only' : dsLoad ? `Next Python instruction · ${backTo}` : undefined} onclick={() => steps.cancel()}>Cancel</button>
+          {#if !load && !dsLoad}<span class="hint"
             >{dsJob
                 ? 'Next Python instruction · nothing written'
                 : exp
@@ -135,8 +144,16 @@
         </div>
       {:else}
         <div class="act">
-          <button type="button" class="btn warn" title="Cancel unavailable · page not isolated" onclick={() => steps.stop()}>Stop</button>
-          <span class="hint">{stopLine}</span>
+          <button
+            type="button"
+            class="btn warn"
+            aria-disabled={!!stopBlock}
+            title={stopBlock || 'Cancel unavailable · page not isolated'}
+            onclick={() => {
+              if (!stopBlock) void steps.stop();
+            }}>Stop</button
+          >
+          <span class="hint">{stopBlock || stopLine}</span>
         </div>
       {/if}
     </div>
@@ -145,9 +162,18 @@
   {:else if native}
     <div class="body">
       <p>In native code · Cancel may not respond</p>
-      <p class="ink2">{stopLine}</p>
+      <p class="ink2">{stopBlock || stopLine}</p>
       <div class="act wrap">
-        <button type="button" class="btn" data-sc="btn-danger" onclick={() => steps.stop()}>Stop and restore</button>
+        <button
+          type="button"
+          class="btn"
+          data-sc="btn-danger"
+          aria-disabled={!!stopBlock}
+          title={stopBlock || undefined}
+          onclick={() => {
+            if (!stopBlock) void steps.stop();
+          }}>Stop and restore</button
+        >
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.wait()}>Keep waiting</button>
       </div>
     </div>

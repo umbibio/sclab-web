@@ -176,6 +176,32 @@ const own = py.runPython('import sclab_web.rpc as r; f"{r.S.name}|{r.S.source}"'
 assert(own === 'merged copy|None', `browser copy takes its own name and source: ${own}`);
 const ren = await call('dataset.rename', { name: 'merged renamed' });
 assert(ren.name === 'merged renamed' && ren.history.length === 2, 'dataset.rename keeps the history');
+// Export… of a dataset in browser storage: its copy gzip-compressed by snapshot.compress (streamed with h5py), read
+// back equal to the copy, every chunkable array gzip-compressed
+await call('snapshot.compress', { src: '/snap/merged.h5ad', dst: '/snap/merged.gz.h5ad' });
+const cmp = await pyJson(`
+import json, os, h5py, numpy as np, anndata as ad, scipy.sparse as sp
+a = ad.read_h5ad('/snap/merged.h5ad'); b = ad.read_h5ad('/snap/merged.gz.h5ad')
+dense = lambda m: m.toarray() if sp.issparse(m) else np.asarray(m)
+plain = []
+def visit(name, node):
+    if isinstance(node, h5py.Dataset) and node.shape != () and node.size and node.compression != 'gzip':
+        plain.append(name)
+with h5py.File('/snap/merged.gz.h5ad') as f:
+    f.visititems(visit)
+json.dumps({
+  "x": bool(np.array_equal(dense(a.X), dense(b.X))),
+  "counts": bool(np.array_equal(dense(a.layers['counts']), dense(b.layers['counts']))),
+  "obs": bool(a.obs.equals(b.obs)), "var": bool(a.var.equals(b.var)),
+  "obsm": sorted(a.obsm) == sorted(b.obsm), "uns": sorted(a.uns) == sorted(b.uns),
+  "hist": a.uns['sclab']['history'] == b.uns['sclab']['history'] if 'history' in a.uns.get('sclab', {}) else None,
+  "plain": plain, "sizes": [os.path.getsize('/snap/merged.h5ad'), os.path.getsize('/snap/merged.gz.h5ad')],
+})`);
+lap(`snapshot.compress: ${cmp.sizes[0]} -> ${cmp.sizes[1]} bytes`);
+assert(cmp.x && cmp.counts && cmp.obs && cmp.var && cmp.obsm && cmp.uns && cmp.hist !== false, `compressed copy reads back equal: ${JSON.stringify(cmp)}`);
+assert(cmp.plain.length === 0 && cmp.sizes[1] < cmp.sizes[0], `compressed copy: every array gzip, smaller: ${JSON.stringify(cmp)}`);
+const back2 = await call('snapshot.read', { path: '/snap/merged.gz.h5ad', workflow: 'standard', name: 'merged gz' });
+assert(back2.history[0].step === 'merge' && back2.history.length === 2, 'compressed copy opens with its History');
 
 // ---------------------------------------------------------------- create: outer
 await openA();
