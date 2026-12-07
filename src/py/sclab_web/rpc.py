@@ -385,6 +385,22 @@ def dataset_export_h5ad(path: str):
     return {"seconds": round(time.perf_counter() - t0, 2)}
 
 
+@method("dataset.export_zarr")
+def dataset_export_zarr(path: str):
+    """Write the open dataset to ``path`` (a MEMFS folder ending in .zarr) with sclab.io.write_web_zarr: zarr v3,
+    consolidated metadata, sharded, X with a gene-major copy, so the store opens lazily over HTTP. Save to S3 then
+    uploads the folder's files (the worker) and frees them.
+
+    TODO(store): once sclab's write_web_zarr accepts a zarr store, write through a store that uploads each object as it
+    is written instead of staging the whole folder in MEMFS first."""
+    from sclab.io import write_web_zarr
+
+    _need_loaded()
+    t0 = time.perf_counter()
+    write_web_zarr(S.adata, path)
+    return {"seconds": round(time.perf_counter() - t0, 2)}
+
+
 _COMPRESS_SLICE = 64 << 20
 
 

@@ -28,6 +28,9 @@ import {
   type ViewSpec,
 } from './protocol';
 import { BASELINE } from '../sizing';
+import { objectUrl } from '../storage/s3';
+import type { S3Auth } from '../storage/s3auth';
+import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
 
@@ -1314,6 +1317,51 @@ export class MockBackend implements Backend {
     this.installCancelled = true;
   }
 
+  /** The page's global fetch signs S3 requests (s3conn.svelte.ts), so the mock's uploads use it as they are. */
+  setS3Auth(_list: S3Auth[]) {}
+
+  private uploadAbort: AbortController | null = null;
+  private mockSaves = new Map<string, { url: string; fmt: 'h5ad' | 'zarr'; bytes: Uint8Array; resume: MultipartState | TreeState | null }>();
+
+  cancelUpload() {
+    this.uploadAbort?.abort();
+  }
+
+  /** s3.save in the mock: a real upload of synthetic bytes (24 MB, or a small .zarr-like folder) to the target, so the
+   *  Export dialog and the job can be tried against scripts/fake-s3.mjs without Python. */
+  private async mockUpload(job: string, opts?: CallOptions): Promise<{ bytes: number; files: number }> {
+    const j = this.mockSaves.get(job)!;
+    const ac = (this.uploadAbort = new AbortController());
+    const total = j.bytes.byteLength;
+    const o = { signal: ac.signal, onProgress: (done: number) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total }) };
+    try {
+      if (j.fmt === 'h5ad') await uploadObject(j.url, bytesSource(j.bytes), { ...o, contentType: 'application/x-hdf5' }, (j.resume as MultipartState | null) ?? null);
+      else {
+        const half = j.bytes.byteLength >> 1;
+        const files = [
+          { rel: 'zarr.json', src: bytesSource(new TextEncoder().encode('{"zarr_format":3,"node_type":"group"}')) },
+          { rel: 'X/data/c/0', src: bytesSource(j.bytes.subarray(0, half)) },
+          { rel: 'X/indices/c/0', src: bytesSource(j.bytes.subarray(half)) },
+        ];
+        await uploadTree(j.url, files, o, (j.resume as TreeState | null) ?? null);
+      }
+      this.mockSaves.delete(job);
+      return { bytes: total, files: j.fmt === 'h5ad' ? 1 : 3 };
+    } catch (e) {
+      if (!(e instanceof UploadError)) throw e;
+      if (e.kind === 'cancelled') {
+        this.mockSaves.delete(job);
+        throw new BackendError({ type: 'Cancelled', message: 'Upload cancelled' });
+      }
+      const resumable = (e.kind === 'network' || e.kind === 'expired') && !!e.resume;
+      if (resumable) j.resume = e.resume!;
+      else this.mockSaves.delete(job);
+      throw new BackendError({ type: 'S3Upload', message: e.message, upload: { kind: e.kind, done: e.done, total, resumable, ...(e.code ? { code: e.code } : {}) } });
+    } finally {
+      this.uploadAbort = null;
+    }
+  }
+
   private async work(ms: number, label: string, opts?: CallOptions) {
     this.cancelled = false;
     const steps = 20;
@@ -1762,6 +1810,26 @@ export class MockBackend implements Backend {
         await this.work(this.hang ? 20000 : 5000, 'Writing Excel', opts);
         if (this.xlsxFail) throw new BackendError({ type: 'ValueError', message: 'Mock export failure\nsecond line', traceback: 'Traceback (mock)\nValueError: Mock export failure' });
         result = { filename: `${p.key}.xlsx`, bytes: new TextEncoder().encode('mock xlsx (not a real workbook)\n') };
+        break;
+      }
+      case 's3.save': {
+        opts?.onEvent?.({ type: 'progress', label: 'Writing' });
+        await this.work(1500, 'Writing', opts);
+        const bytes = new Uint8Array(24 * 2 ** 20);
+        for (let i = 0; i < bytes.length; i += 4096) bytes[i] = (i >> 12) & 255;
+        this.mockSaves.set(p.job, { url: objectUrl({ ...p.target, prefix: '' }, p.target.key), fmt: p.fmt, bytes, resume: null });
+        result = await this.mockUpload(p.job, opts);
+        break;
+      }
+      case 's3.resume':
+        if (!this.mockSaves.has(p.job)) throw new BackendError({ type: 'S3Upload', message: 'Nothing to resume', upload: { kind: 'other', done: 0, total: 0, resumable: false } });
+        result = await this.mockUpload(p.job, opts);
+        break;
+      case 's3.discard': {
+        const j = this.mockSaves.get(p.job);
+        if (j?.resume) await discard(j.url, j.resume);
+        this.mockSaves.delete(p.job);
+        result = {};
         break;
       }
       case 'dataset.export_h5ad':

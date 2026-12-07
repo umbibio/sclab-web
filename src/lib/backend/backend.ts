@@ -1,5 +1,6 @@
 // The Backend interface the UI talks to. Implementations: PyodideBackend (Web Worker),
 // MockBackend (no Python, for UI work), and later a Jupyter kernel backend.
+import type { S3Auth } from '../storage/s3auth';
 import type { BackendEvent, EnvInfo, Method, ParamsOf, ResultOf } from './protocol';
 
 export type BackendKind = 'pyodide' | 'kernel' | 'mock';
@@ -26,6 +27,13 @@ export interface Backend {
 
   /** Abort the running `packages.install` (its downloads): the call rejects with type 'Cancelled', nothing is installed. */
   cancelInstall(): void;
+
+  /** The credentialed S3 buckets the host side signs requests to (dataset downloads, Zarr reads, tables, uploads). Kept
+   *  across restarts. Never passed to Python. */
+  setS3Auth(list: S3Auth[]): void;
+
+  /** Abort the running `s3.save` upload: the call rejects with type 'Cancelled', nothing is written. */
+  cancelUpload(): void;
 
   /**
    * Hard stop: discard the runtime and start a fresh one. Pending calls reject with type

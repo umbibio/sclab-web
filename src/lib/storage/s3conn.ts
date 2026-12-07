@@ -1,14 +1,29 @@
 // The buckets the app knows ("S3 connections" in Settings > Storage) and the table browser's choices, as plain functions
 // on lists: no DOM, no runes, so node tests run them. state/s3conn.svelte.ts keeps the list and saves it.
 import { parseBucket, type S3Location, type S3Style } from './s3';
+import type { Access } from './s3auth';
+
+/** What the app keeps of a credentialed connection besides the secret: none of it is secret (the key ID and region are
+ *  not), so it is saved for every connection, and a session-only one reads "Reconnect · credentials not kept" after a
+ *  reload. `access` comes from the connection test; `remember`: the secret is in this browser's local storage; `token`:
+ *  temporary credentials (a session token was given). */
+export interface AuthMeta {
+  keyId: string;
+  region: string;
+  access: Access;
+  remember: boolean;
+  token: boolean;
+}
 
 /** A bucket the user opened or added. `endpoint` and `style` are what `listFolder` needs; the prefix of a listing is not
- *  part of a connection (a bucket is). `at` (ms since epoch) is the last time it was used. */
+ *  part of a connection (a bucket is). `at` (ms since epoch) is the last time it was used. `auth`: a connection with
+ *  credentials (the secret is kept apart: state/s3conn.svelte.ts). */
 export interface Connection {
   endpoint: string;
   bucket: string;
   style: S3Style;
   at: number;
+  auth?: AuthMeta;
 }
 
 /** What the Attach Metadata table field takes: csv, tsv, txt, gz (a compressed table), xlsx. */
@@ -50,9 +65,25 @@ export function connLabel(c: { endpoint: string; bucket: string }): string {
   return AWS_HOST.test(host) ? c.bucket : `${c.bucket} · ${host}`;
 }
 
-/** The bucket just used (or opened) goes first, with its newest location (a redirect may have moved its region). */
+/** The bucket just used (or opened) goes first, with its newest location (a redirect may have moved its region). Its
+ *  credentials stay with it. */
 export function touch(list: Connection[], loc: Pick<S3Location, 'endpoint' | 'bucket' | 'style'>, at: number): Connection[] {
-  return [{ endpoint: loc.endpoint, bucket: loc.bucket, style: loc.style, at }, ...list.filter((c) => !sameBucket(c, loc))];
+  const auth = list.find((c) => sameBucket(c, loc))?.auth;
+  return [{ endpoint: loc.endpoint, bucket: loc.bucket, style: loc.style, at, ...(auth ? { auth } : {}) }, ...list.filter((c) => !sameBucket(c, loc))];
+}
+
+/** A connection with credentials, new or replacing the one for the same bucket (Connect, Edit, Reconnect). An edited
+ *  connection keeps its place and its last use; a new one goes first. */
+export function withAuth(list: Connection[], loc: Pick<S3Location, 'endpoint' | 'bucket' | 'style'>, auth: AuthMeta, at: number): Connection[] {
+  const i = list.findIndex((c) => sameBucket(c, loc));
+  const conn: Connection = { endpoint: loc.endpoint, bucket: loc.bucket, style: loc.style, at: i >= 0 ? list[i].at : at, auth };
+  if (i < 0) return [conn, ...list];
+  return list.map((c, j) => (j === i ? conn : c));
+}
+
+/** The connection for a bucket, if the app knows it. */
+export function findConn(list: Connection[], loc: Pick<S3Location, 'endpoint' | 'bucket'>): Connection | undefined {
+  return list.find((c) => sameBucket(c, loc));
 }
 
 /** Settings > Storage > Add bucket: `input` is `s3://bucket/prefix`, a name or a URL (the prefix is dropped), `endpoint`

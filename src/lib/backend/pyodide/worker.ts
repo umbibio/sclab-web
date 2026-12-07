@@ -7,14 +7,26 @@ import type {
   BackendEvent,
   DatasetSource,
   EnvInfo,
+  ParamsOf,
+  S3Target,
   SnapshotInfo,
   SnapshotStatus,
   StagedFile,
   WireFromWorker,
   WireToWorker,
 } from '../protocol';
+import { objectUrl } from '../../storage/s3';
+import { installSigner, type S3Auth } from '../../storage/s3auth';
+import { discard, prune, uploadObject, uploadTree, UploadError, type ByteSource, type MultipartState, type TreeFile, type TreeState } from '../../storage/s3upload';
 
 declare const self: DedicatedWorkerGlobalScope;
+
+// Requests to credentialed S3 buckets are presigned here, under every fetch of the worker: the h5ad and mtx downloads,
+// tables, uploads, and Python's own (sclab's FetchStore reads a Zarr through pyfetch, which calls this fetch). Installed
+// before Pyodide loads, since pyodide.http keeps the fetch it finds when first imported. Python never sees a credential:
+// it asks for plain object URLs.
+let s3Auths: S3Auth[] = [];
+installSigner(self, () => s3Auths);
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Pyodide = any;
@@ -585,6 +597,180 @@ async function withBuffers(method: string, params: unknown): Promise<{ result: u
   return { result: { ...res.result, ...arrays }, transfer: Object.values(arrays).map((a) => a.buffer as ArrayBuffer) };
 }
 
+// ---------------------------------------------------------------- Save to S3
+// Python writes the file into MEMFS (dataset.export_h5ad, gzip; or dataset.export_zarr, a folder), then the worker reads
+// it back in parts straight from MEMFS and uploads them: the file never goes through Python -> JS as one buffer (Pyodide
+// copies those wrongly above 2 GB of heap). The write holds the request queue (Python); the upload does not, so plots
+// still answer while it runs. A failed upload that can resume (network lost, expired credentials) keeps its file and
+// its upload state here under the job id until s3.resume or s3.discard.
+
+interface SaveJob {
+  job: string;
+  target: S3Target;
+  fmt: 'h5ad' | 'zarr';
+  /** the MEMFS folder holding what is uploaded (freed after) */
+  dir: string;
+  /** the .h5ad file, or the .zarr folder */
+  path: string;
+  total: number;
+  replace: boolean;
+  partSize?: number;
+  resume: MultipartState | TreeState | null;
+}
+
+const saves = new Map<string, SaveJob>();
+let uploadAbort: AbortController | null = null;
+/** Cancel arrived while Python was still writing: the upload doesn't start. */
+let cancelBeforeUpload = false;
+
+/** A MEMFS file read a slice at a time. */
+function memfsSource(path: string): ByteSource {
+  return {
+    size: py.FS.stat(path).size,
+    read(at: number, n: number) {
+      const buf = new Uint8Array(n);
+      const st = py.FS.open(path, 'r');
+      try {
+        let got = 0;
+        while (got < n) {
+          const k = py.FS.read(st, buf, got, n - got, at + got);
+          if (!k) break;
+          got += k;
+        }
+      } finally {
+        py.FS.close(st);
+      }
+      return buf;
+    },
+  };
+}
+
+/** Every file under a MEMFS folder, by path inside it, sorted (zarr.json files first, so metadata lands before chunks). */
+function walkFiles(root: string): TreeFile[] {
+  const out: TreeFile[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const f of py.FS.readdir(dir) as string[]) {
+      if (f === '.' || f === '..') continue;
+      const p = `${dir}/${f}`;
+      if (py.FS.isDir(py.FS.stat(p).mode)) walk(p, `${rel}${f}/`);
+      else out.push({ rel: `${rel}${f}`, src: memfsSource(p) });
+    }
+  };
+  walk(root, '');
+  return out.sort((a, b) => Number(!a.rel.endsWith('zarr.json')) - Number(!b.rel.endsWith('zarr.json')) || (a.rel < b.rel ? -1 : 1));
+}
+
+function freeSave(j: SaveJob) {
+  saves.delete(j.job);
+  try {
+    clearDir(j.dir);
+    py.FS.rmdir(j.dir);
+  } catch {
+    /* gone */
+  }
+}
+
+/** s3.save, the Python part (queued): write the dataset into MEMFS. */
+async function s3Write(id: number, p: ParamsOf<'s3.save'>): Promise<SaveJob> {
+  cancelBeforeUpload = false;
+  const old = saves.get(p.job);
+  if (old) freeSave(old);
+  const dir = `/export/s3-${p.job.replace(/[^\w.-]/g, '_')}`;
+  clearDir(dir);
+  const name = (p.target.key.split('/').pop() || 'dataset').replace(/[/\\]/g, '_');
+  const path = `${dir}/${name}`;
+  emit({ type: 'progress', label: 'Writing' }, id);
+  const out =
+    p.fmt === 'zarr'
+      ? await call('dataset.export_zarr', { path })
+      : p.copy
+        ? await withSnapshotFile(p.copy.id, p.copy.dir ?? 'datasets', (src) => call('snapshot.compress', { src, dst: path }))
+        : await call('dataset.export_h5ad', { path });
+  const res = JSON.parse(out);
+  if (!res.ok) {
+    clearDir(dir);
+    throw res.error;
+  }
+  const total = p.fmt === 'zarr' ? walkFiles(path).reduce((s, f) => s + f.src.size, 0) : py.FS.stat(path).size;
+  return { job: p.job, target: p.target, fmt: p.fmt, dir, path, total, replace: !!p.replace, partSize: p.partSize, resume: null };
+}
+
+/** s3.save / s3.resume, the upload (not queued): from MEMFS in parts; a resumable failure keeps the job. */
+async function s3Upload(id: number, j: SaveJob): Promise<{ bytes: number; files: number }> {
+  if (cancelBeforeUpload) {
+    cancelBeforeUpload = false;
+    freeSave(j);
+    throw { type: 'Cancelled', message: 'Upload cancelled' } satisfies BackendErrorInfo;
+  }
+  const ac = (uploadAbort = new AbortController());
+  const url = objectUrl({ ...j.target, prefix: '' }, j.target.key);
+  const opts = {
+    signal: ac.signal,
+    partSize: j.partSize,
+    onProgress: (done: number) => emit({ type: 'progress', label: 'Uploading', done, total: j.total }, id),
+  };
+  let files = 1;
+  try {
+    if (j.fmt === 'h5ad') await uploadObject(url, memfsSource(j.path), { ...opts, contentType: 'application/x-hdf5' }, (j.resume as MultipartState | null) ?? null);
+    else {
+      const tree = walkFiles(j.path);
+      files = tree.length;
+      await uploadTree(url, tree, opts, (j.resume as TreeState | null) ?? null);
+      if (j.replace) await prune(j.target, `${j.target.key}/`, new Set(tree.map((f) => `${j.target.key}/${f.rel}`)));
+    }
+    freeSave(j);
+    return { bytes: j.total, files };
+  } catch (e) {
+    if (!(e instanceof UploadError)) {
+      freeSave(j);
+      throw e;
+    }
+    if (e.kind === 'cancelled') {
+      freeSave(j);
+      throw { type: 'Cancelled', message: 'Upload cancelled' } satisfies BackendErrorInfo;
+    }
+    const resumable = (e.kind === 'network' || e.kind === 'expired') && !!e.resume;
+    if (resumable) {
+      j.resume = e.resume!;
+      saves.set(j.job, j);
+    } else freeSave(j);
+    throw {
+      type: 'S3Upload',
+      message: e.message,
+      upload: { kind: e.kind, done: e.done, total: j.total, resumable, ...(e.code ? { code: e.code } : {}) },
+    } satisfies BackendErrorInfo;
+  } finally {
+    if (uploadAbort === ac) uploadAbort = null;
+  }
+}
+
+async function s3Resume(id: number, job: string) {
+  const j = saves.get(job);
+  if (!j) throw { type: 'S3Upload', message: 'Nothing to resume', upload: { kind: 'other', done: 0, total: 0, resumable: false } } satisfies BackendErrorInfo;
+  return s3Upload(id, j);
+}
+
+async function s3Discard(job: string) {
+  const j = saves.get(job);
+  if (!j) return {};
+  if (j.resume) await discard(objectUrl({ ...j.target, prefix: '' }, j.target.key), j.resume);
+  freeSave(j);
+  return {};
+}
+
+/** A request that answers outside the queue (its Python part, if any, was queued by the caller). */
+async function respond(id: number, method: string, work: Promise<unknown>) {
+  try {
+    post({ kind: 'response', id, ok: true, result: await work });
+  } catch (e) {
+    post({ kind: 'response', id, ok: false, error: toError(e) });
+  } finally {
+    memory(MEASURE.has(method));
+    pending--;
+    settleLater();
+  }
+}
+
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
@@ -663,6 +849,29 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
   } else if (m.kind === 'cancel-install') {
     // not queued: the install holds the queue while it downloads
     installAbort?.abort();
+  } else if (m.kind === 's3-auth') {
+    s3Auths = m.list;
+  } else if (m.kind === 'cancel-upload') {
+    if (uploadAbort) uploadAbort.abort();
+    else cancelBeforeUpload = true;
+  } else if (m.kind === 'request' && m.method === 's3.save') {
+    // the write holds the queue (Python); the upload runs beside it
+    pending++;
+    const p = m.params as ParamsOf<'s3.save'>;
+    const written = queue.then(async () => {
+      current = m.id;
+      try {
+        return await s3Write(m.id, p);
+      } finally {
+        current = null;
+      }
+    });
+    queue = written.catch(() => {});
+    void respond(m.id, m.method, written.then((j) => s3Upload(m.id, j)));
+  } else if (m.kind === 'request' && (m.method === 's3.resume' || m.method === 's3.discard')) {
+    pending++;
+    const job = (m.params as { job: string }).job;
+    void respond(m.id, m.method, m.method === 's3.resume' ? s3Resume(m.id, job) : s3Discard(job));
   } else if (m.kind === 'request') {
     // one request at a time: Python is single-threaded
     pending++;
