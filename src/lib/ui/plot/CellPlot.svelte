@@ -395,6 +395,22 @@
   const toolTip = (name: string, key: string) => (is3 ? `${name} · 2D only` : drawing ? `${name} · off while drawing` : tool === key ? `${name} · Shift+drag adds · Alt+drag subtracts` : name);
 
   /** A lasso or box drawn on the scatter: its cells on the positions shown, as an sclab filter_rows shape. */
+  /** the selection's box / lasso shapes drawn on this plot (same embedding and axes, or the same obs columns): kept as
+   *  outlines (Plot.dc.html drawSel) */
+  const outlines = $derived.by(() => {
+    const r = creq;
+    if (!selCur || dims !== '2D' || 'missing' in r) return [];
+    const axes = meta || geneY ? { basis: undefined, dims: [String(r.x), String(r.y)] } : { basis: r.data_key, dims: [Number(r.x), Number(r.y)] };
+    const out: { op: SelOp; kind: 'lasso' | 'box'; pts: [number, number][] }[] = [];
+    for (const s of selCur.shapes) {
+      const sh = s.shape;
+      if (sh.type !== 'box' && sh.type !== 'lasso') continue;
+      if ((sh.basis ?? undefined) !== axes.basis || String(sh.dims[0]) !== String(axes.dims[0]) || String(sh.dims[1]) !== String(axes.dims[1])) continue;
+      out.push(sh.type === 'box' ? { op: s.op, kind: 'box', pts: [[sh.x[0], sh.y[0]], [sh.x[1], sh.y[1]]] } : { op: s.op, kind: 'lasso', pts: sh.polygon as [number, number][] });
+    }
+    return out;
+  });
+
   function onSelect(d: DrawnShape, op: SelOp) {
     const s = shown;
     const r = creq;
@@ -618,6 +634,7 @@
         ondraw={drawing ? (pts) => pseudotime.addStroke(pts) : null}
         select={selTool}
         onselect={onSelect}
+        {outlines}
       />
     {/if}
   </div>

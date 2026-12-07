@@ -5,13 +5,14 @@
      coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo (Principal
      curve's: ink at 70%, no halo, a start tick and its direction). With `ondraw`,
      a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
-     near its start closes on it. With `select` (lasso or box), a drag draws the shape instead (accent outline, light
-     fill) and hands it over in data coordinates on release, with how it combines: plain replace, Shift add, Alt
-     subtract; a click without a drag hands over nothing. -->
+     near its start closes on it. With `select` (lasso or box), a drag draws the shape instead (ink outline on a white
+     halo, no fill) and hands it over in data coordinates on release, with how it combines: plain replace, Shift add, Alt
+     subtract; a click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept drawn (dashed when
+     subtracted). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
-  import { readTheme, withAlpha, type PlotTheme } from '../../plot/colormaps';
+  import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
@@ -37,6 +38,7 @@
     ondraw = null,
     select = null,
     onselect = null,
+    outlines = [],
   }: {
     pos: Positions;
     enc: Encoded;
@@ -64,6 +66,8 @@
     /** selection tool: a drag draws a lasso or a box (drawing mode `ondraw` comes first) */
     select?: 'lasso' | 'box' | null;
     onselect?: ((shape: DrawnShape, op: SelOp) => void) | null;
+    /** the selection's shapes drawn on this plot (data coordinates; box as its 2 corners): kept as outlines */
+    outlines?: { op: SelOp; kind: 'lasso' | 'box'; pts: Pt[] }[];
   } = $props();
 
   /** drawing: a vertex every this many px of drag; a stroke ending this close to its start closes */
@@ -329,31 +333,42 @@
     ctx.restore();
   }
 
-  /** The lasso or box being dragged: accent outline on a light accent fill, clipped to the plot. */
+  /** Shape outlines (Plot.dc.html drawSel): the selection's shapes on this plot and the one being dragged, ink 2 px on a
+   *  4.5 px white halo, no fill, dashed for a subtracted shape, clipped to the plot. */
   function drawSel(ctx: CanvasRenderingContext2D) {
-    const d = sel;
-    if (!theme || !d || !d.moved) return;
-    const pts = d.pts.map(([x, y]) => [sx(x), sy(y)]);
-    if (d.kind === 'lasso' && pts.length < 2) return;
+    if (!theme) return;
+    const list: { op: SelOp; kind: 'lasso' | 'box'; pts: Pt[]; live?: boolean }[] = [...outlines];
+    if (sel && sel.moved) list.push({ op: sel.op, kind: sel.kind, pts: sel.pts, live: true });
+    if (!list.length) return;
     ctx.save();
     ctx.beginPath();
     ctx.rect(rect.l, rect.t, rect.w, rect.h);
     ctx.clip();
-    ctx.beginPath();
-    if (d.kind === 'box') {
-      const [a, b] = pts;
-      ctx.rect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
-    } else {
-      pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.closePath();
-    }
-    ctx.fillStyle = withAlpha(theme.accent, 0.12);
-    ctx.fill();
-    ctx.setLineDash(d.op === 'sub' ? [5, 4] : []);
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = theme.accent;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    ctx.lineCap = 'round';
+    for (const o of list) {
+      const pts = o.pts.map(([x, y]) => [sx(x), sy(y)]);
+      if (o.kind === 'lasso' && pts.length < 2) continue;
+      const path = () => {
+        ctx.beginPath();
+        if (o.kind === 'box') {
+          const [p, q] = pts;
+          ctx.rect(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.abs(q[0] - p[0]), Math.abs(q[1] - p[1]));
+        } else {
+          pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+          if (!o.live || pts.length > 2) ctx.closePath();
+        }
+      };
+      ctx.setLineDash(o.op === 'sub' ? [6, 5] : []);
+      path();
+      ctx.strokeStyle = theme.halo;
+      ctx.lineWidth = 4.5;
+      ctx.stroke();
+      path();
+      ctx.strokeStyle = theme.overlay;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
