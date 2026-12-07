@@ -967,7 +967,11 @@ class Steps {
       const secs = (Date.now() - started) / 1000;
       const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
       dataset.summary = res.summary;
-      if (!action) plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true));
+      if (!action) {
+        const own = this.item(name);
+        const slot = own?.step.slots?.find((x) => x.id === own.slot);
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true), { workflow: workflows.active?.plot, slot: slot?.plot });
+      }
       if (!preview) {
         this.durations.set(res.summary.history.length - 1, secs);
         this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };

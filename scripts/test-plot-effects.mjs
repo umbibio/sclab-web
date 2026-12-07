@@ -1,6 +1,7 @@
 // What a finished step does to the main plot, step by step (src/lib/state/stepPlot.ts, plots.showStepPlot, called by
 // steps.run): after PCA or UMAP the main plot shows the new embedding; Cluster and Doublet Detection color it by their
-// output. Vite bundles the stores with the Svelte plugin (runes compile). First the pure rules, with the keys sclab's
+// output; the workflow's plot defaults (`[plot]`, a slot's `plot`: workflowPlot.ts) apply on top until the user changes the
+// main plot's data or color by hand. Vite bundles the stores with the Svelte plugin (runes compile). First the pure rules, with the keys sclab's
 // steps write (X_pca, X_{n}Dumap, {use_rep}_{flavor}, leiden, {flavor}_label; checked against the real backend by
 // scripts/check-plot-effects.mjs), then the plots store, then runs through the mock backend whose replies are changed
 // to what the real backend sends (UMAP writes "X_2Dumap", never "X_umap").
@@ -32,7 +33,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { P, plots, MAIN, dataset, runtime, steps, openPending } = S;
+const { P, W, plots, MAIN, dataset, runtime, steps, workflows, openPending } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -70,6 +71,25 @@ eq(P.stepColor('combine_doublets', { rule: 'any', methods: ['scrublet'] }, ['scr
 eq(P.stepColor('combine_doublets', { rule: 'any' }, ['scrublet_label']), null, 'Combine calls without a doublet_label column: none');
 eq(P.stepColor('pca', { flavor: 'x' }, ['x_label', 'leiden']), null, 'PCA: no color');
 eq(P.stepColor('umap', {}, ['leiden']), null, 'UMAP: no color');
+
+// ================================================================ workflow plot defaults
+// pure: per control the slot's plot, else the built-in rule, else the workflow's [plot]; the specs stop after a hand edit
+const X2 = ['X_pca', 'X_2Dumap'];
+const wp = (over) => W.stepPlot({ step: 'neighbors', params: {}, before: X2, now: X2, columns: ['leiden', 'stage', 'total_counts'], workflow: null, slot: null, handEdited: false, ...over });
+const flat = (r) => [r.data && [r.data.value, r.data.from], r.color && [r.color.value, r.color.from]];
+eq(flat(wp({})), [null, null], 'no spec, no rule: nothing');
+eq(flat(wp({ workflow: { color: 'stage' } })), [null, ['stage', 'workflow']], 'workflow [plot] color: the default after a step with no rule');
+eq(flat(wp({ workflow: { data_key: 'X_pca', color: 'stage' } })), [['X_pca', 'workflow'], ['stage', 'workflow']], 'workflow [plot] data_key and color');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { data_key: 'X_pca' } })), [['X_pca', 'step'], null], 'a step plot overrides the built-in embedding switch');
+eq(flat(wp({ step: 'cluster', slot: { color: 'stage' } })), [null, ['stage', 'step']], 'a step plot overrides the built-in recolor');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { color: 'stage' } })), [['X_2Dumap', 'builtin'], ['stage', 'step']], 'a step plot names one control: the built-in rule keeps the other');
+eq(flat(wp({ step: 'cluster', workflow: { color: 'stage' } })), [null, ['leiden', 'builtin']], 'the built-in rule beats the workflow default');
+eq(flat(wp({ step: 'cluster', slot: { color: 'nope' }, workflow: { color: 'stage' } })), [null, ['leiden', 'builtin']], 'a step plot naming a column the data lacks is ignored');
+eq(flat(wp({ workflow: { data_key: 'X_nope', color: 'nope' } })), [null, null], 'a workflow default naming data the data lacks is ignored');
+eq(flat(wp({ workflow: { data_key: 'metadata' } })), [['metadata', 'workflow'], null], 'data_key "metadata" is allowed');
+eq(flat(wp({ workflow: { color: 3, data_key: '' } })), [null, null], 'non-text plot values are ignored');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { data_key: 'X_pca', color: 'stage' }, workflow: { color: 'leiden' }, handEdited: true })), [['X_2Dumap', 'builtin'], null], 'after a hand edit: the specs stop, the built-in rule stays');
+eq(flat(wp({ step: 'cluster', workflow: { color: 'stage' }, handEdited: true })), [null, ['leiden', 'builtin']], 'after a hand edit: Cluster still colors by leiden');
 
 // ================================================================ the main plot, from the step's result
 await runtime.boot();
@@ -173,6 +193,39 @@ plots.pickColumn('batch');
 for (const step of ['qc', 'preprocess', 'neighbors', 'transfer_metadata', 'differential_expression']) plots.showStepPlot(['X_pca', 'X_2Dumap'], step, {});
 eq(shown().slice(0, 2), ['X_pca', 'batch'], 'QC, Preprocess, Neighbors, Transfer metadata, DE: the plot is left as the user set it');
 
+// ---------------- the plots store: showStepPlot with the specs, and what counts as a hand edit
+const WF = { color: 'stage' };
+reset();
+withData(PCA_UMAP, ['leiden', 'stage']);
+eq(plots.handEdited, false, 'start: nothing changed by hand');
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'neighbors', {}, { workflow: WF });
+eq([shown()[1], plots.handEdited, plots.followColor], ['stage', false, false], 'the workflow default colors the plot; that is not a hand edit');
+plots.focus(plots.pickGene('CD3E', true).id);
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'neighbors', {}, { workflow: WF });
+eq(plots.current !== MAIN, true, 'the default already shown: the view stays where it is');
+plots.focus(MAIN);
+plots.pickColumn('leiden');
+eq([shown()[1], plots.handEdited], ['leiden', true], 'a click on a column is a hand edit');
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'neighbors', {}, { workflow: WF });
+eq(shown()[1], 'leiden', 'after it the workflow default no longer applies');
+plots.showStepPlot(['X_pca'], 'pca', {}, { workflow: WF, slot: { color: 'stage' } });
+eq([shown()[0], shown()[1]], ['X_pca', 'leiden'], 'nor does a step plot; the built-in embedding switch still does');
+reset();
+eq(plots.handEdited, false, 'a new dataset (reset): the defaults apply again');
+withData(PCA_UMAP, ['leiden', 'stage']);
+plots.update({ data_key: 'X_pca' });
+eq([shown()[0], plots.handEdited], ['X_pca', true], 'changing the data in the plot controls is a hand edit');
+reset();
+withData(PCA_UMAP, ['leiden', 'stage']);
+plots.update({ color: 'stage' });
+eq(plots.handEdited, true, 'changing the color in the plot controls is a hand edit');
+reset();
+withData(PCA_UMAP, ['leiden', 'stage']);
+plots.update({ marker_size: 2 });
+plots.focus(plots.pickGene('CD3E', true).id);
+plots.pickColumn('stage'); // a colored tab, not the main plot
+eq(plots.handEdited, false, 'a display control or another tab is not');
+
 // ================================================================ runs through steps.run (mock backend, real-shaped replies)
 // the mock's UMAP result lists "X_umap" and no doublet columns: reply as the real backend does
 const realCall = runtime.backend.call.bind(runtime.backend);
@@ -215,6 +268,69 @@ eq(shown()[1], 'scrublet_label', 'run Doublet Detection: colored by scrublet_lab
 reply = realShaped([], 3);
 await run('umap');
 eq(shown()[0], 'X_3Dumap', 'run UMAP with 3 components: X_3Dumap');
+
+// ---------------- the workflow's plot after real runs: [plot] stage, umap's slot plot = X_pca, imported as a custom workflow
+reply = realShaped();
+const TOML = `sclab_workflow = 1
+name = "Plot defaults"
+
+[plot]
+color = "stage"
+
+[[steps]]
+step = "pca"
+
+[[steps]]
+step = "neighbors"
+
+[[steps]]
+step = "umap"
+plot = { data_key = "X_pca" }
+
+[[steps]]
+step = "cluster"
+`;
+await workflows.importFile({ name: 'plot_defaults.toml', text: async () => TOML });
+await until(() => !workflows.switching && workflows.active?.name === 'Plot defaults', 'workflow imported');
+eq([workflows.active.plot.color, steps.items.find((i) => i.step.name === 'umap').step.slots[0].plot.data_key], ['stage', 'X_pca'], 'the workflow carries its [plot] and the slot\'s plot to the app');
+const reopen = async () => {
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy && dataset.summary, 'reopen');
+};
+await reopen();
+await run('neighbors');
+eq([shown()[1], plots.handEdited], ['stage', false], 'run Neighbors: the workflow [plot] color applies');
+await run('umap');
+eq([shown()[0], shown()[1]], ['X_pca', 'stage'], 'run UMAP: its slot plot (X_pca) overrides the built-in switch to X_2Dumap');
+await run('cluster');
+eq([shown()[0], shown()[1]], ['X_pca', 'leiden'], 'run Cluster: the built-in leiden beats the workflow default');
+await run('neighbors');
+eq(shown()[1], 'stage', 'run Neighbors again: the workflow default comes back');
+plots.pickColumn('total_counts');
+await run('neighbors');
+eq([shown()[1], plots.handEdited], ['total_counts', true], 'after a manual color: Neighbors leaves it');
+await run('umap');
+eq(shown()[0], 'X_2Dumap', 'after a manual color: UMAP\'s slot plot no longer applies, the built-in switch does');
+await run('cluster');
+eq(shown()[1], 'leiden', 'after a manual color: Cluster still colors by leiden');
+await run('pca');
+eq(shown()[0], 'X_pca', 'after a manual color: PCA still switches to X_pca');
+
+// another dataset: the hand edit does not carry over
+await reopen();
+eq(plots.handEdited, false, 'another dataset: the stop is reset');
+await run('neighbors');
+eq(shown()[1], 'stage', 'another dataset: the workflow default applies again');
+
+// a manual data change stops them too (a dataset with no color change by hand)
+await reopen();
+plots.update({ data_key: 'X_pca' });
+eq(plots.handEdited, true, 'a manual data change');
+await run('neighbors');
+eq(shown()[1], 'leiden', 'after a manual data change: Neighbors leaves the color (the dataset\'s own, leiden)'); // (the data: the mock reply adds X_2Dumap, which the built-in rule shows)
+await run('umap');
+eq(shown()[0], 'X_2Dumap', 'after a manual data change: the built-in UMAP switch still happens, UMAP\'s slot plot does not');
 
 console.log(`\n${n} checks passed`);
 process.exit(0);

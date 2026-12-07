@@ -459,6 +459,8 @@ interface MockWorkflow {
   key: string | null;
   name: string;
   description: string;
+  /** the `[plot]` table */
+  plot?: Record<string, unknown>;
   steps: MockSlot[];
 }
 
@@ -507,6 +509,7 @@ const tomlValue = (v: unknown): string =>
 function toToml(w: MockWorkflow): string {
   const lines = ['sclab_workflow = 1', `name = ${tomlValue(w.name)}`];
   if (w.description) lines.push(`description = ${tomlValue(w.description)}`);
+  if (w.plot && Object.keys(w.plot).length) lines.push('', '[plot]', ...Object.entries(w.plot).map(([k, v]) => `${k} = ${tomlValue(v)}`));
   for (const s of w.steps) {
     lines.push('', '[[steps]]');
     for (const k of ['step', 'id', 'label', 'when', 'defaults', 'plot'] as const) if (s[k] !== undefined) lines.push(`${k} = ${tomlValue(s[k])}`);
@@ -520,6 +523,7 @@ const valueError = (message: string) => new BackendError({ type: 'ValueError', m
 function parseToml(text: string): MockWorkflow {
   const top: Record<string, unknown> = {};
   const steps: Record<string, unknown>[] = [];
+  const plot: Record<string, unknown> = {};
   let cur: Record<string, unknown> | null = top;
   const value = (raw: string): unknown => {
     const v = raw.trim();
@@ -537,7 +541,7 @@ function parseToml(text: string): MockWorkflow {
     const line = raw.replace(/\s+#[^"]*$/, '').trim();
     if (!line || line.startsWith('#')) continue;
     if (line === '[[steps]]') steps.push((cur = {}));
-    else if (line === '[plot]') cur = null; // plot state: not mocked
+    else if (line === '[plot]') cur = plot;
     else {
       const m = /^([\w-]+)\s*=\s*(.+)$/.exec(line);
       if (!m) throw valueError(`Not a valid TOML file: ${line}`);
@@ -550,7 +554,7 @@ function parseToml(text: string): MockWorkflow {
   steps.forEach((s, i) => {
     if (typeof s.step !== 'string') throw valueError(`Slot ${i}: a table with a 'step' key`);
   });
-  return { key: null, name: top.name, description: String(top.description ?? ''), steps: steps as unknown as MockSlot[] };
+  return { key: null, name: top.name, description: String(top.description ?? ''), ...(Object.keys(plot).length ? { plot } : {}), steps: steps as unknown as MockSlot[] };
 }
 
 // ---------- workflow editor (mock): drafts as plain data, edits as sclab's Workflow API does them ----------
@@ -559,9 +563,10 @@ const draftOf = (w: MockWorkflow): WorkflowDraft => ({
   sclab_workflow: 1,
   name: w.name,
   ...(w.description ? { description: w.description } : {}),
+  ...(w.plot ? { plot: { ...w.plot } } : {}),
   steps: w.steps.map((s) => JSON.parse(JSON.stringify(s)) as DraftSlot),
 });
-const asMock = (d: WorkflowDraft): MockWorkflow => ({ key: null, name: d.name, description: d.description ?? '', steps: d.steps as MockSlot[] });
+const asMock = (d: WorkflowDraft): MockWorkflow => ({ key: null, name: d.name, description: d.description ?? '', ...(d.plot ? { plot: d.plot } : {}), steps: d.steps as MockSlot[] });
 const stepLabel = (step: string) => MOCK_STEPS.find((x) => x.name === step)?.label ?? step;
 
 /** sclab's validate(), roughly: name, conditions, ids, params (type, range), unknown params and missing steps. */
@@ -723,7 +728,7 @@ export class MockBackend implements Backend {
   }
 
   private wfInfo(w: MockWorkflow) {
-    return { key: w.key, name: w.name, description: w.description, n_steps: w.steps.filter((s) => this.holds(s.when)).length, toml: toToml(w) };
+    return { key: w.key, name: w.name, description: w.description, n_steps: w.steps.filter((s) => this.holds(s.when)).length, toml: toToml(w), plot: { ...(w.plot ?? {}) } };
   }
 
   /** The workflow's slots of a step (in order) with their ids. */
@@ -747,7 +752,7 @@ export class MockBackend implements Backend {
     const out = [...known, ...missing].map((st) => ({
       ...st,
       slots: this.slotsOf(st.name).map(({ s, id, index }) => ({
-        id, index, label: s.label ?? st.label, when: s.when ?? null, active: this.holds(s.when), defaults: { ...(s.defaults ?? {}) },
+        id, index, label: s.label ?? st.label, when: s.when ?? null, active: this.holds(s.when), defaults: { ...(s.defaults ?? {}) }, plot: { ...(s.plot ?? {}) },
       })),
     }));
     return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));

@@ -811,6 +811,7 @@ def steps_list():
     if not any("slots" in st for st in out):  # sclab before workflows: category order
         out.sort(key=lambda st: st["order"])
         return out
+    _slot_plots(session, out)
     out += _missing_steps(session, {st["name"] for st in out})
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
@@ -834,6 +835,16 @@ def _substeps(session, owner: str) -> list[dict]:
     return out
 
 
+def _slot_plots(session, steps: list[dict]) -> None:
+    """Each slot's ``plot`` table (sclab's steps() leaves it out): the plot controls applied after the slot runs."""
+    wf = session.workflow
+    if wf is None:
+        return
+    for st in steps:
+        for sl in st.get("slots") or []:
+            sl["plot"] = dict(wf.steps[sl["index"]].plot)
+
+
 def _missing_steps(session, listed: set) -> list[dict]:
     """Placeholders for the workflow's slots whose step is not installed (kept, greyed out)."""
     wf = session.workflow
@@ -851,7 +862,8 @@ def _missing_steps(session, listed: set) -> list[dict]:
             "actions": [], "slots": [],
         })
         st["slots"].append({"id": sid, "index": i, "label": slot.label or name, "when": slot.when,
-                            "active": session.processor.condition(slot.when), "defaults": dict(slot.defaults)})
+                            "active": session.processor.condition(slot.when), "defaults": dict(slot.defaults),
+                            "plot": dict(slot.plot)})
     return list(out.values())
 
 
@@ -894,6 +906,7 @@ def _wf_info(wf, key: str | None = None) -> dict:
         "description": wf.description,
         "n_steps": sum(1 for s in wf.steps if cond(s.when)),
         "toml": wf.to_toml(),
+        "plot": dict(wf.plot),
     }
 
 

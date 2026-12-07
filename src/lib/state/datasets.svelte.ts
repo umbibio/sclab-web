@@ -31,6 +31,8 @@ interface PlotState {
   main: PlotControls;
   followData: boolean;
   followColor: boolean;
+  /** the user changed the plot's data or color by hand (the workflow's plot defaults stopped); absent in older records */
+  handEdited?: boolean;
 }
 
 export interface DsRecord {
@@ -324,7 +326,7 @@ class Datasets {
     const s = dataset.summary;
     if (s) r.shape = [s.n_obs, s.n_vars];
     r.edit = this.editOf(r);
-    r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor };
+    r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited };
     await this.measure(r);
   }
 
@@ -388,6 +390,7 @@ class Datasets {
       plots.main = r.plot.main;
       plots.followData = r.plot.followData;
       plots.followColor = r.plot.followColor;
+      plots.handEdited = r.plot.handEdited ?? false;
     }
     ui.setViewOnly(!!dataset.lazy);
   }

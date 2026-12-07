@@ -240,6 +240,8 @@ export interface WorkflowSlot {
   /** whether `when` holds for the open data */
   active: boolean;
   defaults: Record<string, unknown>;
+  /** the slot's `plot` table (plot controls applied to the main plot after it runs, workflowPlot.ts); absent: none */
+  plot?: Record<string, unknown>;
 }
 
 /** A workflow slot as in the TOML file (sclab Slot.to_dict: unset optional fields left out). */
@@ -306,6 +308,8 @@ export interface WorkflowInfo {
   n_steps: number;
   /** the workflow as TOML (sclab's to_toml) */
   toml: string;
+  /** its `[plot]` table (the default plot state, workflowPlot.ts); absent: none */
+  plot?: Record<string, unknown>;
 }
 
 export interface StepSchema {

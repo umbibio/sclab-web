@@ -10,7 +10,7 @@
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
-import { stepColor, stepEmbedding } from './stepPlot';
+import { stepPlot, type PlotSpec } from './workflowPlot';
 
 export const MAIN = 'main';
 
@@ -454,6 +454,10 @@ class Plots {
   main = $state<PlotControls>(freshControls());
   followData = $state(true);
   followColor = $state(true);
+  /** The user changed the main plot's data or color by hand (the plot controls, a click on a gene or a value): the
+   *  workflow's plot defaults stop applying after steps, for the rest of the session on this dataset. Unlike
+   *  `followData` / `followColor` (a step's own switch clears those too), only a hand edit sets it. */
+  handEdited = $state(false);
   /** categories highlighted on the main plot */
   mainHighlight = $state<number[]>([]);
   private seq = 0;
@@ -670,8 +674,14 @@ class Plots {
    *  when they change. */
   private setMain(next: PlotControls) {
     const cur = this.mainControls;
-    if (next.data_key !== cur.data_key || next.selected_axes_1 !== cur.selected_axes_1 || next.selected_axes_2 !== cur.selected_axes_2) this.followData = false;
-    if (next.color !== cur.color || next.gene?.gene !== cur.gene?.gene) this.followColor = false;
+    if (next.data_key !== cur.data_key || next.selected_axes_1 !== cur.selected_axes_1 || next.selected_axes_2 !== cur.selected_axes_2) {
+      this.followData = false;
+      this.handEdited = true;
+    }
+    if (next.color !== cur.color || next.gene?.gene !== cur.gene?.gene) {
+      this.followColor = false;
+      this.handEdited = true;
+    }
     if (legendKey(next) !== legendKey(cur)) this.mainHighlight = [];
     this.main = next;
   }
@@ -679,13 +689,18 @@ class Plots {
   /** After a step finished: the main plot follows what the step wrote (stepPlot.ts). An embedding it wrote, new or
    *  re-run in place (PCA, UMAP, integration), is shown, as the notebook dashboard does, even if the user had picked
    *  other data; Cluster and Doublet Detection color the plot by their output. `before`: the plottable embedding keys
-   *  before the run; `step`: the step's name; `params`: the run's recorded params (UMAP's n_components, the flavor). */
-  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined) {
+   *  before the run; `step`: the step's name; `params`: the run's recorded params (UMAP's n_components, the flavor).
+   *  `spec`: the workflow's `[plot]` and the step slot's `plot` (workflowPlot.ts): the slot's overrides the rule above,
+   *  the workflow's is the default where the rule says nothing; both stop once the user changed the main plot's data
+   *  or color by hand (`handEdited`), the rule never does. A workflow default the plot already shows changes nothing
+   *  (the view stays where it is). */
+  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined, spec: { workflow?: PlotSpec; slot?: PlotSpec } = {}) {
     const s = dataset.summary;
-    const key = stepEmbedding(step, params, before, embeddings(s).map((o) => o.key));
-    if (key) this.showEmbedding(key);
-    const col = stepColor(step, params, colorColumns(s));
-    if (col) this.showColumn(col);
+    const now = embeddings(s).map((o) => o.key);
+    const { data, color } = stepPlot({ step, params, before, now, columns: colorColumns(s), workflow: spec.workflow, slot: spec.slot, handEdited: this.handEdited });
+    if (data && (data.from !== 'workflow' || this.mainControls.data_key !== data.value)) this.showEmbedding(data.value);
+    const cur = this.mainControls;
+    if (color && (color.from !== 'workflow' || cur.color !== color.value || cur.gene)) this.showColumn(color.value);
   }
 
   /** The main plot on embedding `key`, in view. */
@@ -813,6 +828,7 @@ class Plots {
     this.main = freshControls();
     this.followData = true;
     this.followColor = true;
+    this.handEdited = false;
     this.mainHighlight = [];
   }
 }
