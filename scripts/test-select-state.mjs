@@ -29,7 +29,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { selection, selectRun, checkLabel, labelValue, NEW_KEY, dataset, runtime, steps, toasts, openPending, keptToast, ranMarks, historyRows } = S;
+const { pseudotime, selection, selectRun, checkLabel, labelValue, NEW_KEY, dataset, runtime, steps, toasts, openPending, keptToast, ranMarks, historyRows } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -192,6 +192,29 @@ selectRun.setLabel({ key: 'is_doublet', label: 'True' });
 await selectRun.applyLabel();
 const e4 = dataset.summary.history[dataset.summary.history.length - 1];
 eq([e4.params.column, e4.params.label], ['is_doublet', true], 'boolean key gets JSON true');
+
+// ---------- toasts: a dedupe key replaces the earlier toast ----------
+toasts.clearShown();
+const shownTexts = () => toasts.items.map((m) => m.text);
+const k = 'step:guided_pseudotime:error';
+toasts.push('error', 'Preview order failed · data unchanged · ValueError: no path', null, k);
+toasts.push('info', 'Other');
+const idB = toasts.push('error', 'Preview order failed · data unchanged · ValueError: no path', null, k);
+eq(shownTexts(), ['Other', 'Preview order failed · data unchanged · ValueError: no path'], 'same key: one toast, the new one at the bottom');
+eq(toasts.msgs.filter((m) => m.key === k).map((m) => m.id), [idB], 'same key: one message');
+toasts.push('error', 'Preview order failed · data unchanged · ValueError: no path', null, 'step:pca:error');
+eq(toasts.items.length, 3, 'another key stacks');
+toasts.push('error', 'Same text, no key');
+toasts.push('error', 'Same text, no key');
+eq(toasts.items.filter((m) => m.text === 'Same text, no key').length, 2, 'no key: stacks as before');
+toasts.clearShown();
+
+// ---------- GP Order preview line ----------
+const pv = (o) => ({ kind: 'principal', ordered: 1000, tooFar: 727, fit: 632, ...o });
+eq(pseudotime.curveLine(pv({})), 'Curve fit on 632 of 1,727 cells', 'fit subset smaller than Cells');
+eq(pseudotime.curveLine(pv({ fit: 1727 })), 'Curve through 1,000 cells', 'fit as large as Cells');
+eq(pseudotime.curveLine(pv({ fit: null })), 'Curve through 1,000 cells', 'no fit subset');
+eq(pseudotime.curveLine(pv({ kind: 'polar', fit: null })), 'Curve through 1,000 cells', 'Polar');
 
 console.log(`ok · ${n} checks on the selection state (mock backend)`);
 process.exit(0);

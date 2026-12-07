@@ -11,3 +11,4 @@ export { openPending } from '../src/lib/state/session';
 export { keptToast, ranMarks } from '../src/lib/state/ranmarks';
 export { historyRows } from '../src/lib/ui/history/historyRows';
 export { andMask, countMask, inBox, inPolygon, toFilterParams, modeOf, maskReason, summaryOf } from '../src/lib/plot/select';
+export { pseudotime } from '../src/lib/state/pseudotime.svelte';

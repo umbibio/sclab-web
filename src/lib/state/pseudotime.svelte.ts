@@ -144,6 +144,8 @@ export interface OrderPreview {
   /** selected cells with an order, and without one */
   ordered: number;
   tooFar: number;
+  /** Principal curve: selected cells in its fit subset (null: no fit subset counted) */
+  fit: number | null;
   /** Principal curve: "Loop in PC2 × PC5 · refined in 4 components" or "Path in 10 components" */
   resLine: string;
 }
@@ -1103,6 +1105,7 @@ class Pseudotime {
         open: kind === 'principal' ? this.isOpenShape(key) : kind === 'draw' ? this.isClosed(key) === false : false,
         ordered: counts?.ordered ?? 0,
         tooFar: counts?.too_far ?? 0,
+        fit: kind === 'principal' ? (counts?.fit ?? null) : null,
         resLine: r ? this.resultLine(r) : '',
       },
     };
@@ -1184,13 +1187,21 @@ class Pseudotime {
     const what = draw ? 'path' : 'curve';
     return {
       run: false,
-      line: `${draw ? 'Path' : 'Curve'} through ${fmtN(prev.ordered)} cells`,
+      line: draw ? `Path through ${fmtN(prev.ordered)} cells` : this.curveLine(prev),
       line2: prev.tooFar > 0 ? `${fmtN(prev.tooFar)} too far from the ${what}` : '',
       sub: prev.kind === 'principal' ? prev.resLine : '',
       curve: !draw,
       color: true,
       stale: this.orderStale(key),
     };
+  }
+
+  /** An Order preview's curve line: "Curve fit on 632 of 1,727 cells" when Principal curve's fit subset is smaller than
+   *  Cells, else "Curve through N cells". */
+  curveLine(prev: Pick<OrderPreview, 'kind' | 'ordered' | 'tooFar' | 'fit'>): string {
+    const cells = prev.ordered + prev.tooFar;
+    if (prev.kind === 'principal' && prev.fit !== null && prev.fit < cells) return `Curve fit on ${fmtN(prev.fit)} of ${fmtN(cells)} cells`;
+    return `Curve through ${fmtN(prev.ordered)} cells`;
   }
 
   /** Color by order: on or off. */

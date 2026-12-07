@@ -381,8 +381,9 @@ export interface PanelState {
   /** Guided Pseudotime (sclab dev49): the last preview_fits (null after a run or a preview_order) */
   fit_preview?: FitPreview | null;
   /** Guided Pseudotime (rpc): the panel's Cells selection against obs["drawn_path"] (the last Order): cells with an
-   *  order, and cells without one ("too far from the curve"); absent without obs["drawn_path"] */
-  order_counts?: { ordered: number; too_far: number };
+   *  order, and cells without one ("too far from the curve"), and `fit`: selected cells in Principal curve's category
+   *  fit subset (absent without one); absent without obs["drawn_path"] */
+  order_counts?: { ordered: number; too_far: number; fit?: number };
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along

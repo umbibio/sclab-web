@@ -39,6 +39,9 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { workflows } from './workflows.svelte';
 
+/** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
+const failKey = (step: string) => `step:${step}:error`;
+
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
 
 /** A workflow slot, or a step outside the workflow: a chip or catalog row with its own values, status and panel. */
@@ -1002,7 +1005,7 @@ class Steps {
         // no History attempt and no run status: the step itself didn't run
         this.endJob();
         if (cancelled) toasts.push('info', `${label} cancelled`);
-        else toasts.push('error', `${label} failed · ${errText}`);
+        else toasts.push('error', `${label} failed · ${errText}`, null, failKey(name));
         return false;
       }
       this.attempts.push({
@@ -1019,7 +1022,7 @@ class Steps {
         this.runs[name] = record;
         this.endJob();
         if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
-        else toasts.push('error', `${label} failed · data unchanged · ${errText}`);
+        else toasts.push('error', `${label} failed · data unchanged · ${errText}`, null, failKey(name));
         return false;
       }
       await this.restore(ctx, { stop: false, outcome: cancelled ? 'cancelled' : 'failed', errText, record });
@@ -1079,7 +1082,7 @@ class Steps {
       });
       this.endJob();
       if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
-      else toasts.push('error', `${label} failed · data unchanged · ${errText}`);
+      else toasts.push('error', `${label} failed · data unchanged · ${errText}`, null, failKey(step));
       return false;
     }
   }
@@ -1481,7 +1484,7 @@ class Steps {
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
       const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
       if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);
-      else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`);
+      else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
     } catch (e) {

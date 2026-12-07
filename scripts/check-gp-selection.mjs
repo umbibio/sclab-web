@@ -163,6 +163,11 @@ st = await panel({ ...pc, order_fit_key: null, key_added: 'pt_pc' });
 assert(JSON.stringify(st.params.order_fit_selection.value) === JSON.stringify(pF), 'not sent: sclab keeps the last fit selection (the app sends None)');
 st = await panel({ ...pc, order_fit_selection: null, key_added: 'pt_pc' });
 assert(st.params.order_fit_selection.value === null, 'None clears it');
+// order_counts.fit under Principal curve: the fit snapshot's cells among the selected ones
+const pcPrev = { ...pc, cells_selection: null, order_fit_selection: pF, key_added: 'pt_pcprev' };
+await call('step.action', { step: GP, action: 'preview_order', params: pcPrev });
+st = await panel(pcPrev);
+assert(st.order_counts && st.order_counts.fit === fitIdx.length, `Principal curve preview: order_counts.fit ${st.order_counts && st.order_counts.fit} = fit snapshot's ${fitIdx.length} cells`);
 // a fit snapshot under 10 cells
 const tiny = G.paramOf({ mask: (await call('selection.store', { indices: [0, 1, 2, 3, 4] })).id }, 5);
 st = await panel({ ...pc, order_fit_selection: tiny });

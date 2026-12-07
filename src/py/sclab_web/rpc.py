@@ -2635,7 +2635,8 @@ def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):
 def _adapt_gp_fit(state: dict) -> None:
     """Guided Pseudotime's Order for the panel, from ``obs["drawn_path"]`` (the last Order, of a run or a preview) and
     the panel's Cells selection: ``order_counts`` {``ordered``: selected cells with an order, ``too_far``: selected cells
-    without one (NaN)}, ``too_far`` on the curve present (``loop_fit``, ``path_fit``, ``polar_fit``), and, Open only,
+    without one (NaN), ``fit``: selected cells in the Principal curve's fit subset (category and / or snapshot), when it has one}, ``too_far`` on the
+    curve present (``loop_fit``, ``path_fit``, ``polar_fit``), and, Open only,
     ``flipped`` on ``path_fit``: the curve reversed when the panel's Start at would flip the direction (sclab's
     _start_at: the start cells' mean order above 0.5), as a run with it would do without refitting. Numbers and a
     flag, not the column."""
@@ -2658,7 +2659,17 @@ def _adapt_gp_fit(state: dict) -> None:
     except (KeyError, ValueError):
         pass
     far = int(np.count_nonzero(selected & np.isnan(t)))
-    state["order_counts"] = {"ordered": int(np.count_nonzero(selected & np.isfinite(t))), "too_far": far}
+    counts = {"ordered": int(np.count_nonzero(selected & np.isfinite(t))), "too_far": far}
+    # Principal curve's fit subset (a category and / or a recorded selection snapshot) among the selected cells
+    fit_key, fit_sel = value("order_fit_key"), value("order_fit_selection")
+    fit_picks = isinstance(fit_sel, dict) and any(fit_sel.get(k) for k in ("filters", "shape", "mask"))
+    if (fit_key is not None and fit_key in obs) or fit_picks:
+        try:
+            fit = _gp_cells(obs, fit_key if fit_key in obs else None, list(value("order_fit_values") or ()), fit_sel)
+            counts["fit"] = int(np.count_nonzero(selected & fit))
+        except (KeyError, ValueError):
+            pass  # one sclab can't read is the panel's reason
+    state["order_counts"] = counts
     loop, path, polar = state.get("loop_fit"), state.get("path_fit"), state.get("polar_fit")
     for fit in (loop, path, polar):
         if fit:

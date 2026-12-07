@@ -2,6 +2,8 @@
 // of the plot area. Newest at the bottom, max 3; a 4th drops the oldest timed toast (else the oldest).
 // Info and success close after 4 s (paused while the stack is hovered or focused); warnings and errors stay.
 // Every toast also joins the session's message list (kept for the bell, not built yet).
+// A push may carry a dedupe `key` ("step:<runKey>:error"): it replaces the toast and the message that carry the same key,
+// so a failure repeating on the same step shows once (the new one, at the bottom) instead of stacking.
 
 import { log } from './log.svelte';
 
@@ -19,6 +21,8 @@ export interface Message {
   at: number;
   read: boolean;
   act: ToastAction | null;
+  /** dedupe key: a later push with the same key replaces this one */
+  key?: string;
 }
 
 const TOAST_MS = 4000;
@@ -44,10 +48,14 @@ class Toasts {
     return this.shown.map((id) => this.msgs.find((m) => m.id === id)).filter((m): m is Message => !!m);
   }
 
-  push(kind: ToastKind, text: string, act: ToastAction | null = null): number {
+  push(kind: ToastKind, text: string, act: ToastAction | null = null, key?: string): number {
     const id = ++this.seq;
     log.event(text, 'toast', kind);
-    this.msgs = [...this.msgs, { id, kind, text, at: Date.now(), read: false, act }].slice(-MSG_MAX);
+    if (key !== undefined) {
+      for (const m of this.msgs) if (m.key === key) this.clearTimer(m.id);
+      this.msgs = this.msgs.filter((m) => m.key !== key);
+    }
+    this.msgs = [...this.msgs, { id, kind, text, at: Date.now(), read: false, act, key }].slice(-MSG_MAX);
     let shown = [...this.shown.filter((s) => this.msgs.some((m) => m.id === s)), id];
     while (shown.length > TOAST_MAX) {
       const drop = shown.find((s) => s !== id && timed(this.kindOf(s))) ?? shown[0];
