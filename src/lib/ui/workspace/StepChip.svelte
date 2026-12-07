@@ -6,6 +6,8 @@
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
+  import { ranTip } from '../../state/ranmarks';
+  import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
   let { item, num = '', removable = false }: { item: StepItem; num?: string; removable?: boolean } = $props();
@@ -13,7 +15,10 @@
   const st = $derived(steps.status(item.key));
   const selected = $derived(steps.sel === item.key);
   const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
-  const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}`);
+  /** cells its last run saw, when a Keep / Drop came after it (0: not marked) */
+  const ran = $derived(steps.ranOn(item.key));
+  const ranText = $derived(ran ? ranTip(ran) : '');
+  const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}${ranText ? ` · ${ranText}` : ''}`);
   /** which chip role the state sheet's hover rules key on */
   const kind = $derived(selected ? 'current' : st === 'unavailable' ? 'off' : st === 'ok' ? 'done' : 'todo');
 </script>
@@ -23,7 +28,7 @@
   data-sc="pipe"
   data-chip-st={kind}
   aria-pressed={selected}
-  aria-label="{num ? `${num} ` : ''}{item.label}{text ? `, ${text}` : ''}"
+  aria-label="{num ? `${num} ` : ''}{item.label}{text ? `, ${text}` : ''}{ranText ? `, ${ranText}` : ''}"
   title={tip}
   class:selected
   class:unavail={st === 'unavailable'}
@@ -34,6 +39,7 @@
   <StatusIcon {st} size={14} chip={selected ? 'current' : 'other'} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
+  {#if ran}<Icon name="clock" size={12} class="mark" />{/if}
 </button>
 
 <style>
@@ -93,6 +99,10 @@
     white-space: nowrap;
     line-height: normal;
     font-weight: var(--sc-fw-medium);
+  }
+  button :global(.mark) {
+    flex: 0 0 auto;
+    color: var(--sc-muted);
   }
   .selected .lbl {
     font-weight: var(--sc-fw-semibold);

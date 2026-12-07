@@ -28,6 +28,8 @@ export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<st
   return marks;
 }
 
+/** "Ran on 11,834 cells" (muted line of a result of a marked step) */
+export const ranOnText = (n: number) => `Ran on ${n.toLocaleString('en-US')} cells`;
 /** "Ran on 11,834 cells · rerun to update" (step chip tooltip) */
 export const ranTip = (n: number) => `Ran on ${n.toLocaleString('en-US')} cells · rerun to update`;
 /** "Ran on 11,834 cells · now 2,340 · rerun to update" (step panel) */

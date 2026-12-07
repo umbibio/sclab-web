@@ -1,12 +1,20 @@
 <!-- Results tab of History & tables (LayoutB): the list of results on the left (kind, name, time), the selected one at full size on the right. -->
 <script lang="ts">
+  import type { ResultInfo } from '../../backend';
   import { kindOf } from '../../state/resultKinds';
+  import { ranOnText } from '../../state/ranmarks';
   import { results } from '../../state/results.svelte';
+  import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
 
   const cur = $derived(results.current);
   const list = $derived([...results.list].reverse());
+  /** " · Ran on N cells" for a result of a step that ran before a Keep / Drop, else '' */
+  const ranOn = (r: ResultInfo) => {
+    const n = steps.ranOnResult(r.history_id);
+    return n ? ` · ${ranOnText(n)}` : '';
+  };
 </script>
 
 {#if !cur}
@@ -23,7 +31,7 @@
           <Icon name={kindOf(r).icon} size={16} style="margin-top:1px;color:var(--sc-ink-2)" />
           <span class="text">
             <span class="name">{r.name}</span>
-            <span class="meta">{kindOf(r).label} · {r.key}</span>
+            <span class="meta">{kindOf(r).label} · {r.key}{ranOn(r)}</span>
           </span>
           <span class="time">{results.created(r)}</span>
         </button>

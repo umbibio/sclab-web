@@ -30,6 +30,7 @@ import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages } from './packages.svelte';
 import { embeddings, plots } from './plots.svelte';
+import { ranMarks, runKey } from './ranmarks';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { sizeCheck } from './sizecheck.svelte';
@@ -328,6 +329,38 @@ class Steps {
 
   /** Every slot and every step outside the workflow. */
   items = $derived(itemsOf(this.list));
+
+  /** Earlier steps after Keep / Drop (state/ranmarks): run key → the cell count the step's last run saw, from the open
+   *  dataset's history and n_obs. */
+  private marks = $derived(ranMarks(dataset.summary?.history ?? [], dataset.summary?.n_obs ?? 0));
+
+  /** The marks by item key (a history entry's step and slot, through keyOf). */
+  private marksByItem = $derived.by(() => {
+    const out = new Map<string, number>();
+    for (const [k, n] of this.marks) {
+      const [step, slot] = k.split('|');
+      const key = this.keyOf({ step, slot });
+      if (key) out.set(key, n);
+    }
+    return out;
+  });
+
+  /** The cell count an item's last run saw while it is marked (a successful run before a Keep / Drop), else 0. Not in
+   *  view only. */
+  ranOn(key: string): number {
+    return ui.viewOnly || this.status(key) !== 'ok' ? 0 : (this.marksByItem.get(key) ?? 0);
+  }
+
+  /** The same for a result, through the history entry that wrote it (`history_id`): the cell count that run saw. */
+  ranOnResult(historyId: number | null): number {
+    const hist = dataset.summary?.history ?? [];
+    const h = historyId === null ? undefined : hist[historyId];
+    if (!h) return 0;
+    const k = runKey(h);
+    // an older run's result: the step's later run (the mark's) does not describe it
+    if (hist.slice(historyId! + 1).some((e) => (e.status ?? 'success') === 'success' && runKey(e) === k)) return 0;
+    return this.marks.get(k) ?? 0;
+  }
   /** Values the user changed, by item key (counted when switching workflow: they stay). */
   private touched = new Map<string, Set<string>>();
   /** Values set since the item's panel was last requested: the edit in progress, whose sclab reason ("Gene 'XYZ' not
