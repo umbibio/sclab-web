@@ -141,6 +141,7 @@ pseudotime.setSrc(key, 'cells', 'selection');
 await settle();
 eq([pseudotime.srcOf(key, 'cells'), pseudotime.sections(key).cells, pseudotime.runBlock(key) !== ''], ['selection', 'No cells selected', true], 'Selection, no snapshot: "No cells selected", Run blocked');
 eq(pseudotime.status(key, 'cells'), `0 of ${N.toLocaleString('en-US')} cells`, 'header: 0 cells');
+eq([pseudotime.previewOrderBlock(key), pseudotime.previewFitsBlock(key)], ['No cells selected', 'No cells selected'], 'previews blocked with the Cells reason');
 
 // a selection: total_counts filter + a box on UMAP
 const umap = await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });

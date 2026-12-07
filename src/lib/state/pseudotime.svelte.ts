@@ -1070,6 +1070,9 @@ class Pseudotime {
   previewFitsBlock(key: string): string {
     const lock = this.actLock();
     if (lock) return lock;
+    // the Cells reason (sclab's own is in the action's tooltip; Selection without a snapshot is the app's)
+    const cells = this.sections(key).cells;
+    if (cells) return cells;
     const a = steps.panels[key]?.actions?.preview_fits;
     if (!a) return 'Preview not available';
     return a.enabled ? '' : a.tooltip || 'Preview not available';
