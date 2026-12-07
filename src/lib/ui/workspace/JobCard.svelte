@@ -8,11 +8,15 @@
      Switching and merging datasets are jobs too: "Switching dataset" (no Cancel: the data changes hands), "Merging
      datasets" (Cancel; Stop restores the open dataset, nothing written) and "Loading dataset" for a dataset loaded from
      its source in the switcher (Cancel and Stop go back to the dataset left), with their line. Stop is off for a dataset
-     without a source and without a restore point ("No source · export to keep it"). -->
+     without a source and without a restore point ("No source · export to keep it"). Saving to S3 is a job too: the file
+     name while Python writes it, then "Uploading 120 of 480 MB" with a determinate bar; Cancel ("Nothing written") aborts
+     the upload ("Aborting the upload" meanwhile). A failed save leaves the card in its error mode (danger): the error, its
+     action (Resume, Reconnect) and Dismiss (state/s3save.svelte.ts). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
@@ -21,6 +25,10 @@
   const exp = $derived(job.export);
   const load = $derived(job.load);
   const dsJob = $derived(job.dataset);
+  /** saving to S3: Cancel aborts the upload (no Python interrupt needed once it uploads) */
+  const s3job = $derived(exp?.kind === 's3');
+  /** a failed S3 save: the card's error mode */
+  const fail = $derived(job.phase === 'idle' ? s3save.failed : null);
   const label = $derived(
     exp
       ? exportLabel(exp)
@@ -50,12 +58,14 @@
         if (dsJob) return dsJob.title;
         if (load) return LOAD_TITLE;
         if (!exp) return `${label} running`;
+        if (exp.kind === 's3') return 'Saving to S3';
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
       case 'cancelling':
         return `Cancelling ${label}`;
       case 'native':
         return `${label} cannot be interrupted`;
       default:
+        if (fail) return 'Saving to S3';
         if (load || dsLoad) return 'Restoring session';
         if (r?.stop) return `Restoring to before ${r.to}`;
         return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
@@ -99,18 +109,28 @@
   </div>
 {/snippet}
 
-<section class="card" class:native role="status" aria-live="polite">
+<section class="card" class:native class:failed={!!fail} role="status" aria-live="polite">
   <div class="head">
-    {#if native}
+    {#if fail}
+      <Icon name="circle-x" size={16} style="color:var(--sc-danger)" />
+    {:else if native}
       <Icon name="triangle-alert" size={16} style="color:var(--sc-warn)" />
     {:else}
       <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
     {/if}
     <span class="title">{title}</span>
-    {#if job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)} s</span>{/if}
+    {#if !fail && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)} s</span>{/if}
   </div>
 
-  {#if job.phase === 'installing'}
+  {#if fail}
+    <div class="body" role="alert">
+      <span class="errtext">{fail.text}</span>
+      <div class="act">
+        {#if fail.action}<button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3save.act()}>{fail.action}</button>{/if}
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void s3save.dismiss()}>Dismiss</button>
+      </div>
+    </div>
+  {:else if job.phase === 'installing'}
     <div class="body">
       {@render bar()}
       <span class="line">{pct != null ? `${job.lastLine} · ${pct}%` : job.lastLine}</span>
@@ -129,11 +149,19 @@
       {/if}
       {#if dsJob && !dsJob.cancel}
         <!-- switching: nothing to cancel -->
-      {:else if canCancel}
+      {:else if canCancel || s3job}
         <div class="act">
-          <button type="button" class="btn" data-sc="btn-secondary" title={load ? 'Stays view only' : dsLoad ? `Next Python instruction · ${backTo}` : undefined} onclick={() => steps.cancel()}>Cancel</button>
+          <button
+            type="button"
+            class="btn"
+            data-sc="btn-secondary"
+            title={load ? 'Stays view only' : dsLoad ? `Next Python instruction · ${backTo}` : undefined}
+            onclick={() => (s3job ? s3save.cancel() : steps.cancel())}>Cancel</button
+          >
           {#if !load && !dsLoad}<span class="hint"
-            >{dsJob
+            >{s3job
+                ? 'Nothing written'
+                : dsJob
                 ? 'Next Python instruction · nothing written'
                 : exp
                 ? 'Next Python instruction · nothing saved'
@@ -158,7 +186,7 @@
       {/if}
     </div>
   {:else if job.phase === 'cancelling'}
-    <div class="body ink2">Waiting for the next Python instruction</div>
+    <div class="body ink2">{s3job ? 'Aborting the upload' : 'Waiting for the next Python instruction'}</div>
   {:else if native}
     <div class="body">
       <p>In native code · Cancel may not respond</p>
@@ -203,6 +231,16 @@
   }
   .card.native {
     border-color: var(--sc-warn-line);
+  }
+  .card.failed {
+    border-color: var(--sc-danger-line);
+  }
+  .failed .head {
+    background: var(--sc-danger-soft);
+  }
+  .errtext {
+    color: var(--sc-danger-ink);
+    line-height: var(--sc-lh-body);
   }
   .head {
     display: flex;

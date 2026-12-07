@@ -7,6 +7,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { datasets, sourceTip } from '../../state/datasets.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Logo from '../common/Logo.svelte';
@@ -144,7 +145,7 @@
       aria-disabled={!!exportBlock}
       title={exportBlock || 'Export'}
       onclick={() => {
-        if (!exportBlock) void steps.exportH5ad();
+        if (!exportBlock) s3save.open();
       }}>Export</button
     >
   {/if}

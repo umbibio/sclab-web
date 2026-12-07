@@ -15,6 +15,8 @@
   import KeepDialog from '../select/KeepDialog.svelte';
   import { selectRun } from '../../state/selectRun.svelte';
   import DatasetDialog from './DatasetDialog.svelte';
+  import ExportDialog from './ExportDialog.svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import MergeDialog from './MergeDialog.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
@@ -31,7 +33,7 @@
   const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
   /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
    *  the inspector). */
-  const exportCard = $derived((!!steps.job.export || !!steps.job.load) && !covered);
+  const exportCard = $derived((!!steps.job.export || !!steps.job.load || !!s3save.failed) && !covered);
 </script>
 
 {#snippet jobCard()}<JobCard />{/snippet}
@@ -73,6 +75,7 @@
   {#if selectRun.ask}<KeepDialog />{/if}
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
+  {#if s3save.form}<ExportDialog form={s3save.form} />{/if}
 </div>
 
 <style>

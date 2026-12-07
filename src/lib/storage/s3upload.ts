@@ -211,6 +211,7 @@ export async function putObject(url: string, body: Uint8Array, o: UploadOpts = {
 /** One object: a single PUT up to one part's size, else multipart (resumable). */
 export async function uploadObject(url: string, src: ByteSource, o: UploadOpts = {}, resume: MultipartState | null = null): Promise<void> {
   if (!resume && src.size <= partSizeFor(src.size, o.partSize)) {
+    o.onProgress?.(0);
     await putObject(url, await src.read(0, src.size), o);
     o.onProgress?.(src.size);
     return;

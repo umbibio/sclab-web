@@ -17,7 +17,8 @@ import type {
 } from '../protocol';
 import { objectUrl } from '../../storage/s3';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
-import { discard, prune, uploadObject, uploadTree, UploadError, type ByteSource, type MultipartState, type TreeFile, type TreeState } from '../../storage/s3upload';
+import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
+import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -623,42 +624,8 @@ let uploadAbort: AbortController | null = null;
 /** Cancel arrived while Python was still writing: the upload doesn't start. */
 let cancelBeforeUpload = false;
 
-/** A MEMFS file read a slice at a time. */
-function memfsSource(path: string): ByteSource {
-  return {
-    size: py.FS.stat(path).size,
-    read(at: number, n: number) {
-      const buf = new Uint8Array(n);
-      const st = py.FS.open(path, 'r');
-      try {
-        let got = 0;
-        while (got < n) {
-          const k = py.FS.read(st, buf, got, n - got, at + got);
-          if (!k) break;
-          got += k;
-        }
-      } finally {
-        py.FS.close(st);
-      }
-      return buf;
-    },
-  };
-}
-
-/** Every file under a MEMFS folder, by path inside it, sorted (zarr.json files first, so metadata lands before chunks). */
-function walkFiles(root: string): TreeFile[] {
-  const out: TreeFile[] = [];
-  const walk = (dir: string, rel: string) => {
-    for (const f of py.FS.readdir(dir) as string[]) {
-      if (f === '.' || f === '..') continue;
-      const p = `${dir}/${f}`;
-      if (py.FS.isDir(py.FS.stat(p).mode)) walk(p, `${rel}${f}/`);
-      else out.push({ rel: `${rel}${f}`, src: memfsSource(p) });
-    }
-  };
-  walk(root, '');
-  return out.sort((a, b) => Number(!a.rel.endsWith('zarr.json')) - Number(!b.rel.endsWith('zarr.json')) || (a.rel < b.rel ? -1 : 1));
-}
+const memfsSource = (path: string) => memfsSourceOf(py.FS as unknown as MemFS, path);
+const walkFiles = (root: string) => walkFilesOf(py.FS as unknown as MemFS, root);
 
 function freeSave(j: SaveJob) {
   saves.delete(j.job);

@@ -391,8 +391,16 @@ def dataset_export_zarr(path: str):
     consolidated metadata, sharded, X with a gene-major copy, so the store opens lazily over HTTP. Save to S3 then
     uploads the folder's files (the worker) and frees them.
 
-    TODO(store): once sclab's write_web_zarr accepts a zarr store, write through a store that uploads each object as it
-    is written instead of staging the whole folder in MEMFS first."""
+    TODO(store): sclab 0.5.0.dev53 write_web_zarr accepts a zarr v3 Store (sets run one at a time, data objects
+    <= ~64 MB set once, zarr.json set 1-5 times and read back by `get`). A streaming save would subclass the store:
+    `set` hands `value.as_buffer_like()` to a JS function from the worker that signs and PUTs it (secrets stay in JS);
+    zarr.json kept locally, served to `get`, uploaded last (root last); delete_dir/clear/list_prefix local no-ops,
+    never touching the bucket. Open points before switching: `set` runs inside a synchronous Python call, so the PUT
+    must be a synchronous XHR, which needs synchronous SigV4 signing (storage/sigv4.ts uses async Web Crypto); Cancel
+    can then only interrupt Python (no cancel-upload while the worker is blocked; needs cross-origin isolation);
+    Resume after a lost connection would rewrite the store (or skip keys already sent); and each shard crosses
+    Python -> JS as a buffer (the 2 GB heap bug, see pyfiles.mjs). Until then the store is staged in MEMFS and the
+    worker uploads its files (multipart, Cancel, Resume)."""
     from sclab.io import write_web_zarr
 
     _need_loaded()

@@ -148,7 +148,8 @@ export interface Job {
   /** installing: what ("scrublet") */
   install: string;
   restore: Restore | null;
-  /** an Excel export of a result (result.xlsx) or the dataset as .h5ad (dataset.export_h5ad), not a step: `step` is '' */
+  /** an Excel export of a result (result.xlsx), the dataset as .h5ad (dataset.export_h5ad) or saved to S3 (s3save), not a
+   *  step: `step` is '' */
   export: ExportJob | null;
   /** loading a Zarr opened in view only (dataset.load), not a step: `step` is ''; `total`: bytes to read */
   load: { total: number } | null;
@@ -185,7 +186,7 @@ export interface AfterLoad {
 
 export interface ExportJob {
   id: number;
-  kind: 'excel' | 'h5ad';
+  kind: 'excel' | 'h5ad' | 's3';
   /** uns key ('' for .h5ad) */
   key: string;
   /** "DE · leiden · wilcoxon"; the file name for .h5ad */
@@ -194,10 +195,10 @@ export interface ExportJob {
   contrasts: number;
 }
 
-/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad"). */
-export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : 'Excel');
-/** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export"). */
-export const exportLabel = (e: Pick<ExportJob, 'kind'>) => `${exportWhat(e)} export`;
+/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad", "Exporting to S3"). */
+export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : e.kind === 's3' ? 'to S3' : 'Excel');
+/** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export", "S3 save"). */
+export const exportLabel = (e: Pick<ExportJob, 'kind'>) => (e.kind === 's3' ? 'S3 save' : `${exportWhat(e)} export`);
 const EXCEL_LABEL = exportLabel({ kind: 'excel' });
 const H5AD_LABEL = exportLabel({ kind: 'h5ad' });
 /** Label of the load job (LayoutB: "Cancelling Loading", "Loading cannot be interrupted"); its card title "Loading dataset". */
@@ -1200,6 +1201,26 @@ class Steps {
         toasts.push('error', `Can't export .h5ad · ${why}`, { label: 'Open log', run: () => ui.openLog('errors') });
       }
     }
+  }
+
+  /** Saving to S3 (state/s3save.svelte.ts runs it): an export job like the .h5ad one (Run blocked, nothing in History,
+   *  Stop restores the data). Returns the job's id, 0 when an export can't start now. */
+  beginS3Save(file: string, copy: boolean): number {
+    if (copy ? this.exportCopyBlock : this.exportH5adBlock) return 0;
+    const id = ++this.exportSeq;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    this.ctx = { name: '', label: exportLabel({ kind: 's3' }), before, snapId: this.snapId, started: true, export: true };
+    this.job = { ...idleJob(), phase: 'running', startedAt: Date.now(), export: { id, kind: 's3', key: '', name: file, contrasts: 0 } };
+    return id;
+  }
+
+  /** The S3 save `id` still runs (not stopped, not replaced). */
+  s3SaveIs(id: number): boolean {
+    return this.job.export?.kind === 's3' && this.job.export.id === id && this.job.phase !== 'restoring';
+  }
+
+  endS3Save(id: number) {
+    if (this.s3SaveIs(id)) this.endJob();
   }
 
   // ---------------------------------------------------------------- loading a Zarr opened in view only

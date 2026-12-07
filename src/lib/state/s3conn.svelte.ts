@@ -62,7 +62,8 @@ function loadSecrets(list: Connection[]): Record<string, Secret> {
   }
 }
 
-class S3Connections {
+/** Exported for tests (a page reload: a new instance reads what was saved). */
+export class S3Connections {
   /** most recently used first */
   list = $state.raw<Connection[]>(load());
   /** secrets by bucket id (session and remembered) */

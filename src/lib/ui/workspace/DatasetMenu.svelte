@@ -10,6 +10,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { datasets, nameError, sourceTip, type DsRecord } from '../../state/datasets.svelte';
   import { gb } from '../../sizing';
+  import { s3save } from '../../state/s3save.svelte';
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
 
@@ -44,7 +45,7 @@
     const unload = datasets.unloadBlock(d);
     return [
       { label: 'Rename', dis: '', run: () => startRename(d.id) },
-      { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => void datasets.exportRow(d.id) },
+      { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => (datasets.closeMenu(), s3save.open(d.id)) },
       { label: 'Unload', dis: unload, tip: 'Free browser storage', run: () => datasets.unload(d.id) },
       { label: 'Remove', dis: datasets.removeBlock() || (cur ? block : ''), run: () => datasets.remove(d.id) },
     ];
