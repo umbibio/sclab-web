@@ -967,7 +967,7 @@ class Steps {
       const secs = (Date.now() - started) / 1000;
       const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
       dataset.summary = res.summary;
-      if (!action) plots.showStepEmbedding(embeddingsBefore, schema?.name ?? name);
+      if (!action) plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true));
       if (!preview) {
         this.durations.set(res.summary.history.length - 1, secs);
         this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
