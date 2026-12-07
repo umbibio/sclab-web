@@ -22,6 +22,7 @@ export type KeepKind = 'keep' | 'drop';
 export const LOAD_FIRST_TIP = 'Load into memory first';
 export const SELECT_FIRST = 'Select cells first';
 export const ALL_SELECTED = 'All cells selected';
+export const LOADING_TIP = 'Loading values…';
 /** the Label panel's errors */
 export const KEY_EXISTS = 'Key already exists · pick it from the list';
 export const boolLabelError = (key: string) => `'${key}' is boolean · label must be True, False or empty`;
@@ -100,6 +101,7 @@ class SelectRun {
    *  Drop only). */
   reason(kind: KeepKind | 'label'): string {
     if (ui.viewOnly || dataset.lazy) return LOAD_FIRST_TIP;
+    if (selection.pending) return LOADING_TIP;
     const sel = selection.current;
     if (!sel || !sel.count) return SELECT_FIRST;
     if (kind !== 'label' && sel.count >= sel.total) return ALL_SELECTED;

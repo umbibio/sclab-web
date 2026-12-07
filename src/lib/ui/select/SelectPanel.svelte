@@ -24,7 +24,7 @@
   const n = $derived(sel?.count ?? 0);
   const total = $derived(sel?.total ?? m?.total ?? 0);
   const any = $derived(!!sel);
-  const pct = $derived(!sel ? '' : n >= sel.total ? '100' : ((n / sel.total) * 100).toFixed(1));
+  const pct = $derived(!sel ? '' : n >= sel.total ? '100' : n === 0 ? '0' : ((n / sel.total) * 100).toFixed(1));
   const locked = $derived(steps.busy);
   /** the job running: its label as the job card shows it */
   const jobLabel = $derived(steps.job.export ? 'an export' : steps.job.step ? steps.label(steps.job.step) : 'a job');
