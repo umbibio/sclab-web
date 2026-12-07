@@ -1,11 +1,16 @@
 <!-- S3 tab (Picker.dc.html): the bucket form, recent buckets, and the listing of one folder: breadcrumb, filter, the
      10x mtx bar of an entered folder, the table, Load more. A folder row has no size and no mtx badge (no request per
-     folder); a .zarr keeps the badge its name gives. Public buckets only: "Connect with credentials" is disabled. -->
+     folder); a .zarr keeps the badge its name gives. "Connect with credentials" opens the Connect to S3 dialog; a
+     credentialed recent bucket shows the lock and its key's last four ("…7Q2F"), or "Reconnect · credentials not kept"
+     after a reload when its secret was kept for the session only (the row opens the Reconnect dialog). -->
 <script lang="ts">
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
   import { picker } from '../../state/picker.svelte';
   import { lastUsed, s3, type Recent, type Row } from '../../state/s3.svelte';
-  import { errorPanel } from '../../state/s3list.svelte';
+  import { s3conn } from '../../state/s3conn.svelte';
+  import { s3connect } from '../../state/s3connect.svelte';
+  import { errorPanel, RECONNECT_PANEL } from '../../state/s3list.svelte';
+  import { keySuffix } from '../../storage/s3auth';
   import { endpointHost } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
 
@@ -18,8 +23,8 @@
 
   const help = $derived(
     s3.epOpen
-      ? 'For S3-compatible storage (MinIO, Ceph, R2) · public buckets only'
-      : 's3://bucket/prefix, https://host/bucket/prefix or https://bucket.host/prefix · public buckets only',
+      ? 'For S3-compatible storage (MinIO, Ceph, R2) · public buckets, or Connect with credentials'
+      : 's3://bucket/prefix, https://host/bucket/prefix or https://bucket.host/prefix · public buckets, or Connect with credentials',
   );
 
   const count = $derived(
@@ -28,9 +33,10 @@
 
   /** Panel states: the listing failed, or it came back empty. */
   const panel = $derived.by(() => {
+    if (s3.status === 'reconnect') return RECONNECT_PANEL;
     if (s3.status === 'error' && err) return errorPanel(err, loc);
     if (s3.status === 'listed' && s3.loaded === 0) {
-      return { icon: 'folder-open' as const, title: atRoot ? 'Bucket is empty' : 'No files in this folder', sub: '', paste: false };
+      return { icon: 'folder-open' as const, title: atRoot ? 'Bucket is empty' : 'No files in this folder', sub: '', paste: false, reconnect: false };
     }
     return null;
   });
@@ -41,6 +47,19 @@
   const recentLabel = (r: Recent) => r.bucket + (r.prefix ? `/${r.prefix.replace(/\/+$/, '')}` : '');
 
   const isCurrent = (r: Recent) => !!loc && loc.bucket === r.bucket && s3.status !== 'idle';
+  /** a recent bucket's credentials: the key ID, and whether its secret is gone */
+  const credOf = (r: Recent) => {
+    const a = s3conn.find(r)?.auth;
+    return a ? { key: keySuffix(a.keyId), lost: s3conn.isLost(r) } : null;
+  };
+  /** a lost one lists into its Reconnect panel and opens the dialog */
+  function openRecent(r: Recent) {
+    s3.listRecent(r);
+    if (s3conn.isLost(r)) s3.reconnect();
+  }
+  function connectNew() {
+    s3connect.open({ mode: 'new', done: (l) => void s3.open(l) });
+  }
 
   function onRow(r: Row) {
     if (r.kind === 'dir' && !r.zarr) s3.go(r.key);
@@ -81,18 +100,9 @@
       </label>
     {/if}
     <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3.list()}>List</button>
-    <button
-      type="button"
-      class="btn"
-      data-sc="btn-ghost"
-      aria-disabled="true"
-      title="Access key, secret and region · coming later"
-      aria-label="Connect with credentials · access key, secret and region · coming later"
-      onclick={(e) => e.preventDefault()}
-    >
+    <button type="button" class="btn" data-sc="btn-ghost" onclick={connectNew}>
       <Icon name="key-round" size={16} />
       Connect with credentials
-      <span class="later" aria-hidden="true">later</span>
     </button>
   </div>
   <div class="disc">
@@ -115,6 +125,7 @@
     <span id="recent-label" class="cap strong">Recent</span>
     <ul aria-labelledby="recent-label">
       {#each s3.recents as r (r.endpoint + r.bucket + r.prefix)}
+        {@const cred = credOf(r)}
         <li>
           <button
             type="button"
@@ -123,12 +134,16 @@
             aria-current={isCurrent(r)}
             class:cur={isCurrent(r)}
             aria-label="List {r.bucket} at {hostOf(r)}, last used {lastUsed(r.at)}"
-            onclick={() => s3.listRecent(r)}
+            onclick={() => openRecent(r)}
           >
-            <span class="mono name">{recentLabel(r)}</span>
+            <span class="lockname">
+              {#if cred}<Icon name="lock" size={16} style="color:var(--sc-muted)" />{/if}
+              <span class="mono name">{recentLabel(r)}</span>
+            </span>
             <span class="mono cap">{hostOf(r)}</span>
+            {#if cred && !cred.lost}<span class="mono cap">{cred.key}</span>{/if}
             <span class="grow"></span>
-            <span class="cap">{lastUsed(r.at)}</span>
+            {#if cred?.lost}<span class="cap lost">Reconnect · credentials not kept</span>{:else}<span class="cap">{lastUsed(r.at)}</span>{/if}
           </button>
           <button type="button" class="icon-btn sm" data-sc="btn-icon" aria-label="Remove {r.bucket} from recent" title="Remove from recent" onclick={() => s3.removeRecent(r)}>
             <Icon name="x" size={16} style="color:var(--sc-muted)" />
@@ -257,6 +272,9 @@
     <div class="ptext">
       <strong>{panel.title}</strong>
       {#if panel.sub}<span class="cap sub">{panel.sub}</span>{/if}
+      {#if panel.reconnect}
+        <span class="recon"><button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3.reconnect()}>Reconnect</button></span>
+      {/if}
       {#if panel.paste}
         <label class="lbl paste">
           Paste an object URL
@@ -308,17 +326,7 @@
   }
   .btn[data-sc~='btn-ghost'] {
     background: transparent;
-    color: var(--sc-faint);
-    cursor: not-allowed;
-  }
-  .later {
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-    line-height: 16px;
-    padding: 0 var(--sc-s-1);
-    border-radius: var(--sc-r-sm);
-    background: var(--sc-surface-sunk);
-    color: var(--sc-ink-2);
+    color: var(--sc-ink);
   }
   .disc {
     display: flex;
@@ -375,6 +383,22 @@
   .rbtn .name {
     font-weight: var(--sc-fw-semibold);
     overflow-wrap: anywhere;
+  }
+  .lockname {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    min-width: 0;
+    align-self: center;
+  }
+  .cap.lost {
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
+  }
+  .recon {
+    display: flex;
+    margin-top: var(--sc-s-2);
   }
   .icon-btn.sm {
     width: var(--sc-h-sm);

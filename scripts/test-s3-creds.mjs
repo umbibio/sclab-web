@@ -255,20 +255,19 @@ try {
   await up.discard(ROOT(zf.origin) + '/res/pbmc.zarr', { done: files.map((f) => f.rel), current: null }, zff);
   eq(zf.private.objects.size, 0, 'discard deletes a folder upload');
 
-  // ---- New folder, listKeys ----
-  await up.makeFolder(loc('results/'), '2026-12', sf);
-  eq(fake.private.objects.has('results/2026-12/'), true, 'New folder: an empty marker object');
+  // ---- listKeys, a read-only key ----
+  await up.uploadObject(ROOT(O) + '/results/2026-12/a.txt', up.bytesSource(new Uint8Array([1])), { fetch: sf });
   const lf = await s3.listFolder(loc('results/'), { fetch: sf });
-  eq(lf.folders.map((f) => f.name), ['2026-12'], 'the new folder lists as a folder');
-  eq((await up.listKeys({ endpoint: O, bucket: 'private', style: 'path' }, 'results/', sf)).map((k) => k.key), ['results/2026-12/'], 'listKeys');
+  eq(lf.folders.map((f) => f.name), ['2026-12'], 'a key under a folder lists the folder');
+  eq((await up.listKeys({ endpoint: O, bucket: 'private', style: 'path' }, 'results/', sf)).map((k) => k.key), ['results/2026-12/a.txt'], 'listKeys');
   auths = [A(K.ro)];
   err = null;
   try {
-    await up.makeFolder(loc('results/'), 'nope', sf);
+    await up.uploadObject(ROOT(O) + '/results/nope.txt', up.bytesSource(new Uint8Array([1])), { fetch: sf });
   } catch (e) {
     err = e;
   }
-  eq(err?.kind, 'denied', 'New folder with a read-only key: denied');
+  eq(err?.kind, 'denied', 'a PUT with a read-only key: denied');
   auths = [A()];
 
   // ---- redaction ----

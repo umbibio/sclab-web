@@ -1,11 +1,16 @@
 <!-- Settings > Storage (LayoutB.dc.html "Settings · S3 connections"): the buckets the app lists in the Attach Metadata table
      browser. A bucket you open joins the list (picker, table browser); Add bucket adds one by hand (a name, s3://bucket/prefix
-     or a URL; "S3-compatible endpoint" adds the server). A row: name, endpoint, "Last used …", Remove (at once, no confirm).
-     Public buckets only for now. State: state/s3conn.svelte.ts. -->
+     or a URL; "S3-compatible endpoint" adds the server); "With credentials" opens the Connect to S3 dialog. A row: name,
+     endpoint, "Last used …", Remove (at once). A credentialed row: the lock before the name, then the masked key
+     ("AKIA…7Q2F"), "Read · write" or "Read only", "Session only" or "Remembered" ("Credentials not kept" once a reload
+     dropped a session-only secret); Edit (the dialog prefilled, the secret left empty keeps it) or Reconnect; Remove asks
+     first when the credentials are remembered ("Forget credentials for <bucket>?"). State: state/s3conn.svelte.ts. -->
 <script lang="ts">
   import { lastUsed } from '../../state/s3.svelte';
   import { s3conn } from '../../state/s3conn.svelte';
-  import { endpointHost } from '../../storage/s3conn';
+  import { s3connect } from '../../state/s3connect.svelte';
+  import { maskKey } from '../../storage/s3auth';
+  import { endpointHost, type Connection } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
 
   const rows = $derived(s3conn.list);
@@ -32,20 +37,67 @@
       add();
     }
   }
+
+  /** the remembered connection Remove asks about */
+  let forget = $state<Connection | null>(null);
+  let forgetBtn = $state<HTMLButtonElement | null>(null);
+  $effect(() => forgetBtn?.focus());
+
+  function remove(c: Connection) {
+    if (c.auth?.remember && !s3conn.isLost(c)) forget = c;
+    else s3conn.remove(c);
+  }
+  function edit(c: Connection) {
+    s3connect.open({ mode: s3conn.isLost(c) ? 'reconnect' : 'edit', conn: c });
+  }
+  function doForget() {
+    if (forget) s3conn.remove(forget);
+    forget = null;
+  }
+  function winKey(e: KeyboardEvent) {
+    if (forget && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      forget = null;
+    }
+  }
 </script>
+
+<svelte:window onkeydowncapture={winKey} />
 
 <section aria-labelledby="set-storage">
   <h3 id="set-storage">Storage</h3>
   <h4 id="set-s3">S3 connections</h4>
-  <p class="muted">Buckets you open are added here · public buckets only for now</p>
+  <p class="muted">Buckets you open are added here. Public buckets need no credentials.</p>
   {#if rows.length}
     <ul aria-labelledby="set-s3" class="list">
       {#each rows as c (c.bucket + c.endpoint)}
+        {@const lost = s3conn.isLost(c)}
         <li class="row">
-          <span class="name">{c.bucket}</span>
+          <span class="namecell">
+            {#if c.auth}<Icon name="lock" size={16} style="color:var(--sc-muted)" />{/if}
+            <span class="name">{c.bucket}</span>
+          </span>
           <span class="ep">{endpointHost(c.endpoint, c.bucket)}</span>
-          <span class="last">{last(c.at)}</span>
-          <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Remove {c.bucket}" onclick={() => s3conn.remove(c)}>Remove</button>
+          {#if !c.auth}
+            <span class="last">{last(c.at)}</span>
+          {:else if lost}
+            <span class="parts"><span class="mut">Credentials not kept</span></span>
+          {:else}
+            <span class="parts">
+              <span class="key">{maskKey(c.auth.keyId)}</span>
+              <span>{c.auth.access === 'rw' ? 'Read · write' : 'Read only'}</span>
+              <span class="mut">{c.auth.remember ? 'Remembered' : 'Session only'}</span>
+            </span>
+          {/if}
+          <span class="acts">
+            {#if c.auth}
+              <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="{lost ? 'Reconnect' : 'Edit'} {c.bucket}" onclick={() => edit(c)}
+                >{lost ? 'Reconnect' : 'Edit'}</button
+              >
+            {/if}
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Remove {c.bucket}" onclick={() => remove(c)}>Remove</button>
+          </span>
         </li>
       {/each}
     </ul>
@@ -66,6 +118,7 @@
       <input class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={name} onkeydown={key} oninput={() => (err = '')} />
     </label>
     <button type="button" class="btn" data-sc={name.trim() ? 'btn-secondary' : undefined} disabled={!name.trim()} onclick={add}>Add</button>
+    <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3connect.open({ mode: 'new' })}>With credentials</button>
   </div>
   {#if err}<span class="err" role="alert">{err}</span>{/if}
   <button type="button" class="btn btn-sm disc" data-sc="btn-quiet" aria-expanded={epOpen} onclick={() => (epOpen = !epOpen)}>
@@ -73,6 +126,24 @@
     S3-compatible endpoint
   </button>
 </section>
+
+{#if forget}
+  <div class="scrim">
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-forget-title" tabindex="-1">
+      <div class="dhead">
+        <h2 id="sc-forget-title">Forget credentials for {forget.bucket}?</h2>
+        <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => (forget = null)}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <p class="dbody">Removes the saved key and secret from this browser</p>
+      <div class="dfoot">
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (forget = null)}>Cancel</button>
+        <button type="button" class="btn" data-sc="btn-danger" bind:this={forgetBtn} onclick={doForget}>Forget</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 <style>
   section {
@@ -109,7 +180,7 @@
   }
   .row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 148px auto;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 1.5fr) 176px;
     column-gap: var(--sc-s-3);
     align-items: center;
     min-height: 48px;
@@ -171,5 +242,83 @@
     margin-left: calc(-1 * var(--sc-s-1));
     padding: 0 var(--sc-s-1);
     color: var(--sc-ink-2);
+  }
+  .namecell {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-width: 0;
+  }
+  .parts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sc-s-1) var(--sc-s-2);
+    min-width: 0;
+    font-size: var(--sc-fs-sm);
+  }
+  .parts .key {
+    font-family: var(--sc-font-mono);
+    color: var(--sc-muted);
+  }
+  .parts .mut {
+    color: var(--sc-muted);
+  }
+  .acts {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--sc-s-2);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 96px;
+    box-sizing: border-box;
+    background: var(--sc-scrim);
+  }
+  .dlg {
+    width: 440px;
+    max-width: calc(100% - 32px);
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    outline: none;
+    color: var(--sc-ink);
+  }
+  .dhead {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3) var(--sc-s-3) var(--sc-s-3) var(--sc-s-4);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .dhead h2 {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+    line-height: var(--sc-lh-tight);
+    overflow-wrap: anywhere;
+  }
+  .dbody {
+    margin: 0;
+    padding: var(--sc-s-4) var(--sc-s-4) 0;
+  }
+  .dfoot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-3) var(--sc-s-4);
   }
 </style>

@@ -672,7 +672,6 @@ function freeSave(j: SaveJob) {
 
 /** s3.save, the Python part (queued): write the dataset into MEMFS. */
 async function s3Write(id: number, p: ParamsOf<'s3.save'>): Promise<SaveJob> {
-  cancelBeforeUpload = false;
   const old = saves.get(p.job);
   if (old) freeSave(old);
   const dir = `/export/s3-${p.job.replace(/[^\w.-]/g, '_')}`;
@@ -857,6 +856,7 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
   } else if (m.kind === 'request' && m.method === 's3.save') {
     // the write holds the queue (Python); the upload runs beside it
     pending++;
+    cancelBeforeUpload = false; // here, not when the write starts: a Cancel while it waits in the queue counts
     const p = m.params as ParamsOf<'s3.save'>;
     const written = queue.then(async () => {
       current = m.id;

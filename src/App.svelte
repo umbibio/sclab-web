@@ -1,4 +1,5 @@
-<!-- Root: Python boots on load; the picker shows first, with the boot strip beside it. -->
+<!-- Root: Python boots on load; the picker shows first, with the boot strip beside it. The Connect to S3 dialog floats
+     above any screen (the picker, Browse S3, Settings, Export open it). -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runtime } from './lib/state/runtime.svelte';
@@ -6,6 +7,7 @@
   import BootScreen from './lib/ui/boot/BootScreen.svelte';
   import Picker from './lib/ui/picker/Picker.svelte';
   import Workspace from './lib/ui/workspace/Workspace.svelte';
+  import S3ConnectDialog from './lib/ui/s3/S3ConnectDialog.svelte';
 
   onMount(() => {
     runtime.boot().catch(() => {
@@ -21,3 +23,4 @@
 {:else}
   <Picker />
 {/if}
+<S3ConnectDialog />

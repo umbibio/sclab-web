@@ -1,9 +1,14 @@
 // What a bucket browser has in common: the listing of one folder at a time (first page, Load more, breadcrumbs, the
 // filter text) and the panel an error or an empty bucket gets. The picker's S3 tab (s3.svelte.ts) and the Attach
 // Metadata table browser (tablebrowser.svelte.ts) build on it; each decides what its rows are and what a click does.
+// A credentialed bucket whose secret is gone (kept for the session only, then a reload) isn't listed: its status is
+// `reconnect` ("Credentials not kept" and Reconnect); credentials S3 refuses get the connection test's line and Reconnect.
 import { listFolder, type S3Error, type S3File, type S3Folder, type S3ListResult, type S3Location } from '../storage/s3';
+import { outcomeOf, TEST_TEXT } from '../storage/s3auth';
+import { s3conn } from './s3conn.svelte';
+import { s3connect } from './s3connect.svelte';
 
-export type S3Status = 'idle' | 'listing' | 'listed' | 'error';
+export type S3Status = 'idle' | 'listing' | 'listed' | 'error' | 'reconnect';
 
 /** The panel a failed listing shows: icon, title, a line under it, and whether single objects may still open
  *  (the picker offers "Paste an object URL" then). Null for an error with nothing special to say. */
@@ -12,9 +17,19 @@ export interface ErrorPanel {
   title: string;
   sub: string;
   paste: boolean;
+  /** the Reconnect button (credentials gone, or refused) */
+  reconnect?: boolean;
 }
 
+/** The panel of a credentialed bucket whose secret was not kept. */
+export const RECONNECT_PANEL: ErrorPanel = { icon: 'lock', title: 'Credentials not kept', sub: '', paste: false, reconnect: true };
+
+/** S3 refused the credentials themselves: wrong key or secret, expired, a clock off. */
+const CRED_OUTCOMES = new Set(['badkey', 'expired', 'skew']);
+
 export function errorPanel(err: S3Error, loc: S3Location | null): ErrorPanel {
+  const cred = loc && s3conn.find(loc)?.auth ? outcomeOf(err.status ?? 0, err.code, err.detail) : null;
+  if (cred && CRED_OUTCOMES.has(cred)) return { icon: 'lock', title: TEST_TEXT[cred], sub: err.code ?? '', paste: false, reconnect: true };
   if (err.kind === 'cors' || err.kind === 'denied') {
     return {
       icon: 'lock',
@@ -57,6 +72,12 @@ export class S3Listing {
     this.q = '';
     this.next = null;
     this.loc = loc;
+    if (s3conn.isLost(loc)) {
+      this.folders = [];
+      this.files = [];
+      this.status = 'reconnect';
+      return null;
+    }
     let res: S3ListResult;
     try {
       res = await listFolder(loc, { signal: ac.signal });
@@ -89,6 +110,20 @@ export class S3Listing {
     this.files = [];
     this.next = null;
     this.q = '';
+  }
+
+  /** List the folder shown again (after Reconnect). */
+  retry() {
+    if (this.loc) void this.fetchFolder(this.loc);
+  }
+
+  /** Reconnect: the Connect dialog for this bucket (only the secret to type when the connection is known); connected,
+   *  the folder lists again. */
+  reconnect() {
+    const loc = this.loc;
+    if (!loc) return;
+    const conn = s3conn.find(loc) ?? { endpoint: loc.endpoint, bucket: loc.bucket, style: loc.style, at: Date.now() };
+    s3connect.open({ mode: conn.auth ? 'reconnect' : 'new', conn, done: () => this.retry() });
   }
 
   /** Into a folder of this listing, or up to a breadcrumb. */

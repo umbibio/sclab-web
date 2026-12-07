@@ -320,11 +320,5 @@ export async function prune(loc: Pick<S3Location, 'endpoint' | 'bucket' | 'style
   return stale.length;
 }
 
-/** "New folder": S3 has none, so an empty `name/` object marks it (as the AWS console does). */
-export async function makeFolder(loc: S3Location, name: string, f: FetchLike = (u, i) => fetch(u, i)): Promise<void> {
-  const s = await send(objectUrl(loc, `${loc.prefix}${name}/`), { method: 'PUT', body: new Uint8Array(0) as BodyInit }, { fetch: f, retries: 1, backoff: () => 200 }, 0);
-  if (!s.res.ok) throw await refused(s, 'PutObject', 0);
-}
-
 /** A ByteSource over bytes in memory. */
 export const bytesSource = (b: Uint8Array): ByteSource => ({ size: b.byteLength, read: (at, n) => b.subarray(at, at + n) });
