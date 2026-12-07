@@ -831,7 +831,15 @@ def _substeps(session, owner: str) -> list[dict]:
         st = next((s for s in session.processor.steps.values() if getattr(s, "name", None) == name), None)
         if st is None:  # an older sclab
             continue
-        out.append({**step_schema(type(st)), "available": True, "unavailable": None, "needs": [], "install": None, "slots": []})
+        schema = step_schema(type(st))
+        wf = session.workflow
+        ids = wf.ids() if wf else []
+        slots = [  # the workflow's slots of the hidden step: only their `plot` is used (Combine calls colors the plot as a run does)
+            {"id": sid, "index": ids.index(sid), "label": slot.label or schema["label"], "when": slot.when,
+             "active": session.processor.condition(slot.when), "defaults": dict(slot.defaults), "plot": dict(slot.plot)}
+            for sid, slot in session.processor._slots_of(name)
+        ]
+        out.append({**schema, "available": True, "unavailable": None, "needs": [], "install": None, "slots": slots})
     return out
 
 

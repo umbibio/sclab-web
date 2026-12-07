@@ -737,13 +737,20 @@ export class MockBackend implements Backend {
     return this.wf.steps.flatMap((s, index) => (s.step === step ? [{ s, id: ids[index], index }] : []));
   }
 
+  /** `step`'s slots as steps.list carries them */
+  private slotInfos(step: StepSchema) {
+    return this.slotsOf(step.name).map(({ s, id, index }) => ({
+      id, index, label: s.label ?? step.label, when: s.when ?? null, active: this.holds(s.when), defaults: { ...(s.defaults ?? {}) }, plot: { ...(s.plot ?? {}) },
+    }));
+  }
+
   private stepsList(): StepSchema[] {
     // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
     const known = MOCK_STEPS.map((st) =>
       st.name === 'doublet_detection' && !this.installed.has('scrublet')
-        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 }, sub: [COMBINE_STEP] }
+        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 }, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] }
         : st.name === 'doublet_detection'
-          ? { ...st, sub: [COMBINE_STEP] }
+          ? { ...st, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] }
           : st,
     );
     const missing = [...new Set(this.wf.steps.map((s) => s.step))]
@@ -751,9 +758,7 @@ export class MockBackend implements Backend {
       .map((n) => STEP({ name: n, label: n, short_label: n, order: 999, category: 'processing', available: false, unavailable: 'Not installed' }));
     const out = [...known, ...missing].map((st) => ({
       ...st,
-      slots: this.slotsOf(st.name).map(({ s, id, index }) => ({
-        id, index, label: s.label ?? st.label, when: s.when ?? null, active: this.holds(s.when), defaults: { ...(s.defaults ?? {}) }, plot: { ...(s.plot ?? {}) },
-      })),
+      slots: this.slotInfos(st),
     }));
     return out.sort((a, b) => (a.slots[0]?.index ?? 1e9) - (b.slots[0]?.index ?? 1e9));
   }

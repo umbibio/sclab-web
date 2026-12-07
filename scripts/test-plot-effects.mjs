@@ -88,6 +88,9 @@ eq(flat(wp({ step: 'cluster', slot: { color: 'nope' }, workflow: { color: 'stage
 eq(flat(wp({ workflow: { data_key: 'X_nope', color: 'nope' } })), [null, null], 'a workflow default naming data the data lacks is ignored');
 eq(flat(wp({ workflow: { data_key: 'metadata' } })), [['metadata', 'workflow'], null], 'data_key "metadata" is allowed');
 eq(flat(wp({ workflow: { color: 3, data_key: '' } })), [null, null], 'non-text plot values are ignored');
+eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'stage', 'doublet_label'], slot: { color: 'stage' } })), [null, ['stage', 'step']], 'Combine calls: a slot plot overrides the doublet_label recolor');
+eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'stage', 'doublet_label'], workflow: { color: 'stage' } })), [null, ['doublet_label', 'builtin']], 'Combine calls: the doublet_label rule beats the workflow default');
+eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'doublet_label'], slot: { color: 'stage' }, handEdited: true })), [null, ['doublet_label', 'builtin']], 'Combine calls after a hand edit: doublet_label still');
 eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { data_key: 'X_pca', color: 'stage' }, workflow: { color: 'leiden' }, handEdited: true })), [['X_2Dumap', 'builtin'], null], 'after a hand edit: the specs stop, the built-in rule stays');
 eq(flat(wp({ step: 'cluster', workflow: { color: 'stage' }, handEdited: true })), [null, ['leiden', 'builtin']], 'after a hand edit: Cluster still colors by leiden');
 
@@ -331,6 +334,30 @@ await run('neighbors');
 eq(shown()[1], 'leiden', 'after a manual data change: Neighbors leaves the color (the dataset\'s own, leiden)'); // (the data: the mock reply adds X_2Dumap, which the built-in rule shows)
 await run('umap');
 eq(shown()[0], 'X_2Dumap', 'after a manual data change: the built-in UMAP switch still happens, UMAP\'s slot plot does not');
+
+// Combine calls: the hidden step's slot plot reaches the app (steps.list: Doublet Detection's `sub`), and showStepPlot takes it
+const TOML2 = `sclab_workflow = 1
+name = "Combine plot"
+
+[[steps]]
+step = "doublet_detection"
+
+[[steps]]
+step = "combine_doublets"
+plot = { color = "stage" }
+`;
+await workflows.importFile({ name: 'combine_plot.toml', text: async () => TOML2 });
+await until(() => !workflows.switching && workflows.active?.name === 'Combine plot', 'combine workflow imported');
+const sub = steps.list.find((x) => x.name === 'doublet_detection').sub.find((x) => x.name === 'combine_doublets');
+eq(sub.slots.map((x) => x.plot), [{ color: 'stage' }], 'the hidden combine_doublets step carries its slot\'s plot to the app');
+reset();
+withData(PCA_UMAP, ['leiden', 'stage', 'doublet_label']);
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, { slot: sub.slots[0].plot });
+eq(shown()[1], 'stage', 'Combine calls with a slot plot: colored by it, not doublet_label');
+reset();
+withData(PCA_UMAP, ['leiden', 'stage', 'doublet_label']);
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, {});
+eq(shown()[1], 'doublet_label', 'Combine calls without one: doublet_label');
 
 console.log(`\n${n} checks passed`);
 process.exit(0);

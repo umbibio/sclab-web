@@ -12,6 +12,7 @@ import { embeddings, plots } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { selectRun } from './selectRun.svelte';
 import { steps } from './steps.svelte';
+import { workflows } from './workflows.svelte';
 
 class Doublets {
   /** combine_doublets' panel_state (null: not fetched yet, or no sclab that has the step) */
@@ -103,7 +104,12 @@ class Doublets {
     const before = keys();
     const ok = await steps.runBasic(COMBINE_STEP, params, 'Combine calls');
     // as after a step run (stepPlot): the main plot colored by doublet_label
-    if (ok) plots.showStepPlot(before, COMBINE_STEP, params);
+    if (ok) {
+      // a workflow slot of combine_doublets (hidden: not in the row) carries its own plot, as any step's slot does
+      const slots = this.schema?.slots ?? [];
+      const slot = slots.find((x) => x.active) ?? slots[0];
+      plots.showStepPlot(before, COMBINE_STEP, params, { workflow: workflows.active?.plot, slot: slot?.plot });
+    }
     return ok;
   }
 
