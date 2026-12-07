@@ -1,10 +1,28 @@
 // Unit checks of the cell selection geometry (src/lib/plot/select.ts): box, lasso polygon and 1D range on typed
 // arrays, how shapes combine, the speed on 1M cells, and the selection record (summary, "as code" or "as mask", the
-// filter_rows params). Synthetic data only. Node strips the TypeScript types itself.
+// filter_rows params), the filter cards (masks, sclab filters, texts) and the History text of the selection steps.
+// Synthetic data only. Node strips the TypeScript types itself.
 //
 //   node scripts/test-select.mjs
 import assert from 'node:assert/strict';
-import { combine, countMask, inBox, inPolygon, inRange, invertMask, modeOf, summaryOf, toFilterParams } from '../src/lib/plot/select.ts';
+import {
+  cardActive,
+  cardFilter,
+  cardMask,
+  cardText,
+  combine,
+  countMask,
+  fullText,
+  inBox,
+  inPolygon,
+  inRange,
+  invertMask,
+  maskReason,
+  modeOf,
+  selectionEntryText,
+  summaryOf,
+  toFilterParams,
+} from '../src/lib/plot/select.ts';
 
 let checks = 0;
 const ok = (name, fn) => {
@@ -155,7 +173,7 @@ ok('1M cells: box and a 400-vertex lasso in well under a second each', () => {
 ok('record: one exact shape as code, anything else as mask; summaries', () => {
   const mask = Uint8Array.from([1, 0, 1]);
   const box = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [2, 3] };
-  const sel = (shapes) => ({ key: 'k', total: 3, mask, count: 2, shapes, filters: {} });
+  const sel = (shapes) => ({ key: 'k', total: 3, mask, count: 2, shapes, filters: [] });
   const one = sel([{ op: 'set', shape: box, on: 'UMAP', exact: true }]);
   assert.equal(modeOf(one), 'code');
   assert.equal(summaryOf(one), 'box on UMAP');
@@ -179,6 +197,72 @@ ok('record: one exact shape as code, anything else as mask; summaries', () => {
   assert.deepEqual(toFilterParams(r1), { filters: { total_counts: { between: [1200, 3400] } }, shape: null });
   const r2 = sel([{ op: 'set', shape: { ...range, column: null, text: 'PC1 0–2' }, on: 'PC1', exact: false }]);
   assert.equal(modeOf(r2), 'mask');
+});
+
+ok('filter cards: inactive until edited; masks, sclab filters, texts', () => {
+  const cat = { kind: 'categorical', codes: Uint8Array.from([0, 1, 2, 3, 255, 1]), categories: ['0', '1', '2', '3'], counts: [1, 2, 1, 1], na_code: 255, n_na: 1, column: 'leiden' };
+  const c0 = { column: 'leiden', t: 'cat', values: [], open: true };
+  assert.equal(cardActive(c0, cat), false);
+  assert.equal(cardMask(c0, cat), null);
+  const c1 = { ...c0, values: ['2', '1', '0', 'gone'] };
+  assert.equal(cardActive(c1, cat), true);
+  assert.deepEqual(on(cardMask(c1, cat)), [0, 1, 2, 5]);
+  assert.deepEqual(cardFilter(c1, cat), { isin: ['0', '1', '2'] }); // category order, values the column lost dropped
+  assert.equal(cardText(c1, cat, 0), 'leiden 0–2');
+  assert.equal(cardText({ ...c0, values: ['3'] }, cat, 0), 'leiden = 3');
+  assert.equal(cardText({ ...c0, values: ['0', '3'] }, cat, 0), 'leiden in 0, 3');
+  const bool = { kind: 'categorical', codes: Uint8Array.from([0, 1, 255]), categories: ['False', 'True'], counts: [1, 1], na_code: 255, n_na: 1, column: 'is_doublet' };
+  assert.deepEqual(cardFilter({ column: 'is_doublet', t: 'bool', values: ['True'], open: true }, bool), { isin: [true] });
+  const num = { kind: 'numeric', values: Float32Array.from([0, 2.5, 5, 7.5, 10, NaN]), range: [0, 10], n_nan: 1, column: 'pct' };
+  const n0 = { column: 'pct', t: 'num', lo: null, hi: null, open: true };
+  assert.equal(cardActive(n0, num), false);
+  assert.equal(cardActive({ ...n0, lo: 0, hi: 10 }, num), false, 'at the ends: inactive');
+  const n1 = { ...n0, hi: 8 };
+  assert.deepEqual(on(cardMask(n1, num)), [0, 1, 2, 3]);
+  assert.deepEqual(cardFilter(n1, num), { le: 8 });
+  assert.equal(cardText(n1, num, 1), 'pct ≤ 8.0');
+  assert.deepEqual(cardFilter({ ...n0, lo: 2 }, num), { ge: 2 });
+  assert.deepEqual(cardFilter({ ...n0, lo: 2, hi: 8 }, num), { between: [2, 8] });
+  assert.equal(cardText({ ...n0, lo: 2, hi: 8 }, num, 0), 'pct 2–8');
+  assert.equal(cardActive(n1, undefined), false, 'no data yet: not counted');
+});
+
+ok('record with filters: as code with the filters, mask reasons, texts', () => {
+  const mask = Uint8Array.from([1, 0, 1]);
+  const lasso = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [[0, 0], [1, 0], [0, 1]] };
+  const L = { op: 'set', shape: lasso, on: 'UMAP', exact: true };
+  const f1 = { column: 'leiden', filter: { isin: ['0', '1', '2', '3'] }, text: 'leiden 0–3' };
+  const f2 = { column: 'pct', filter: { le: 8 }, text: 'pct ≤ 8.0' };
+  const sel = (o) => ({ key: 'k', total: 3, mask, count: 2, shapes: [], range: null, filters: [], ...o });
+  const a = sel({ shapes: [L], filters: [f1, f2] });
+  assert.equal(modeOf(a), 'code');
+  assert.deepEqual(toFilterParams(a), { filters: { leiden: f1.filter, pct: f2.filter }, shape: lasso });
+  assert.equal(summaryOf(a), 'leiden 0–3 + 1 filter · lasso on UMAP');
+  assert.equal(fullText(a), 'leiden 0–3 + pct ≤ 8.0 + lasso on UMAP');
+  assert.equal(summaryOf(sel({ filters: [f1] })), 'leiden 0–3');
+  assert.deepEqual(toFilterParams(sel({ filters: [f1] })), { filters: { leiden: f1.filter }, shape: null });
+  // reasons
+  assert.equal(maskReason(sel({ shapes: [L, { ...L, op: 'add' }], filters: [f1] })), 'several shapes');
+  assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false, why: 'gene on an axis' }] })), 'gene on an axis');
+  assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false }] })), 'log axes');
+  const pc = { op: 'set', shape: { type: 'range', column: null, lo: 1, hi: 2, text: 'PC1 1.00–2.00' }, on: 'PC1', exact: false, why: 'PC range' };
+  assert.equal(maskReason(sel({ range: pc, filters: [f1] })), 'PC range');
+  assert.equal(summaryOf(sel({ range: pc, filters: [f1] })), 'PC1 1.00–2.00 + 1 filter');
+  // a range and a card on the same number column: one between, the bounds intersected
+  const tc = { op: 'set', shape: { type: 'range', column: 'pct', lo: 1, hi: 9, text: 'pct 1–9' }, on: 'pct', exact: true };
+  assert.deepEqual(toFilterParams(sel({ range: tc, filters: [f2] })), { filters: { pct: { between: [1, 8] } }, shape: null });
+});
+
+ok('History text of filter_rows / apply_label entries', () => {
+  const bn = (b) => (b === 'X_umap' ? 'UMAP' : b);
+  const lasso = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [] };
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['0', '1', '2', '3'] } }, shape: lasso, n: 2340 }, bn), 'keep · 2,340 cells · leiden 0–3 + lasso on UMAP');
+  assert.equal(selectionEntryText('filter_rows', { mask: { id: 'sel2', n_obs: 9, bits: 'xx' }, n: 120, drop: true }, bn), 'drop · 120 cells · cell mask');
+  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: 'T cells', n: 2340 }, bn), 'cell_type = T cells · 2,340 cells');
+  assert.equal(selectionEntryText('apply_label', { column: 'is_doublet', label: true, n: 3 }, bn), 'is_doublet = True · 3 cells');
+  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: '', n: 12 }, bn), 'cell_type cleared · 12 cells');
+  assert.equal(selectionEntryText('filter_rows', { index: ['a'] }, bn), null);
+  assert.equal(selectionEntryText('QC', { min_counts: 1 }, bn), null);
 });
 
 console.log(`${checks} checks passed`);

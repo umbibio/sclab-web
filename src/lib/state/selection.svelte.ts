@@ -1,16 +1,51 @@
-// The current cell selection (LayoutB selection chip, design-tokens §6.8): ONE selection, made on the plot by lasso,
-// box or a 1D range. A plain drag replaces it, Shift+drag adds a shape, Alt+drag subtracts one. It holds the cells (a
-// mask over the obs order) and the shapes that made it, in sclab's filter_rows format, so Keep/Drop can later pass a
-// single shape as code and anything else as a stored mask (toFilterParams). `filters` is where filters (ANDed with the
-// shape) go once the Select tab exists; empty for now.
-// The selection belongs to the cells it was made on: a dataset switch or a step that changes n_obs (QC, subsample, a
-// replay to another shape) clears it.
+// The current cell selection (HANDOFF "Selection UI"): ONE selection = filters AND shape, shared by the chip above the
+// plot, the Select tab and the plot's greying. Shapes come from the 2D plot (lasso or box: a plain drag replaces the
+// shapes, Shift+drag adds one, Alt+drag subtracts one); a range dragged on a 1D plot replaces the whole selection and
+// shows as a read-only filter card; filter cards (one per obs column: categories with counts, a boolean, a number
+// range) come from the Select tab's Add filter. The cells are computed here (masks over the obs order: the shapes'
+// cells as drawn, each active card from the column's values through plot.color); `current` is the record Keep / Drop
+// and Label send (toFilterParams: as code, or as a stored mask).
+// The selection belongs to the cells it was made on: a dataset switch or a step that changes n_obs (QC, subsample,
+// Keep / Drop, a replay to another shape) clears it. A shape edit that leaves no cells clears it too.
 import { untrack } from 'svelte';
-import { combine, countMask, type SelOp, type SelShape, type Selection } from '../plot/select';
+import type { ObsDescribed, ObsKind, PlotColor } from '../backend';
+import {
+  andMask,
+  cardActive,
+  cardFilter,
+  cardMask,
+  cardText,
+  combine,
+  countMask,
+  numDp,
+  type ActiveFilter,
+  type ColType,
+  type FilterCard,
+  type SelOp,
+  type SelShape,
+  type Selection,
+} from '../plot/select';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
+import { plotData } from './plotData.svelte';
+import { runtime } from './runtime.svelte';
+import { steps } from './steps.svelte';
 
-export { modeOf, summaryOf, toFilterParams, type RangeShape, type SclabFilter, type SclabShape, type SelShape, type Selection } from '../plot/select';
+export {
+  fullText,
+  maskReason,
+  modeOf,
+  shapeWord,
+  summaryOf,
+  toFilterParams,
+  type ActiveFilter,
+  type FilterCard,
+  type RangeShape,
+  type SclabFilter,
+  type SclabShape,
+  type SelShape,
+  type Selection,
+} from '../plot/select';
 
 /** The cells a selection belongs to: the current dataset and its number of cells. */
 function cellsKey(): string {
@@ -18,41 +53,286 @@ function cellsKey(): string {
   return s ? `${datasets.currentId ?? ''}|${s.n_obs}` : '';
 }
 
-class SelectionStore {
-  private sel = $state.raw<Selection | null>(null);
+/** What the user made, with the shapes' cells (the cards' cells follow the data). */
+export interface SelModel {
+  key: string;
+  total: number;
+  /** 2D shapes and their cells combined (null: none) */
+  shapes: SelShape[];
+  shapeMask: Uint8Array | null;
+  /** a 1D range and its cells (null: none) */
+  range: SelShape | null;
+  rangeMask: Uint8Array | null;
+  cards: FilterCard[];
+}
 
-  /** The selection, if it belongs to the cells shown now. */
-  get current(): Selection | null {
-    const s = this.sel;
-    return s && s.key === cellsKey() && s.total === dataset.summary?.n_obs ? s : null;
+/** An obs column as a filter can use it. */
+export interface FilterColumn {
+  name: string;
+  t: ColType;
+  kind: ObsKind;
+  dtype: string;
+  /** categories and booleans: distinct values, when known */
+  nValues: number | null;
+  /** numbers: finite min and max, when known */
+  range: [number, number] | null;
+}
+
+export const typeOf = (kind: ObsKind): ColType => (kind === 'numeric' ? 'num' : kind === 'bool' ? 'bool' : 'cat');
+
+/** Columns used last (Add filter's Recent), newest first. */
+const RECENT_MAX = 6;
+
+class SelectionStore {
+  private model = $state.raw<SelModel | null>(null);
+  /** column values (plot.color) of the cards, per dataset state */
+  private cols = $state.raw<{ id: number; key: string; data: Record<string, PlotColor>; failed: Record<string, string>; prev: Record<string, PlotColor> }>({
+    id: 0,
+    key: '',
+    data: {},
+    failed: {},
+    prev: {},
+  });
+  private inflight = new Set<string>();
+  /** obs.describe per dataset state (Add filter's ranges and value counts) */
+  private described = $state.raw<{ id: number; cols: ObsDescribed[] } | null>(null);
+  private describing = 0;
+  recent = $state<string[]>([]);
+
+  /** The model, if it belongs to the cells shown now (inactive cards included). */
+  get live(): SelModel | null {
+    const m = this.model;
+    return m && m.key === cellsKey() && m.total === dataset.summary?.n_obs ? m : null;
   }
 
-  /** Apply a shape's cells (`cells`: its mask over all cells) to the selection: replace, add or subtract. A selection
-   *  left with no cells is cleared. */
+  /** The obs columns now, by name. */
+  private obsByName = $derived(new Map((dataset.summary?.obs ?? []).map((o) => [o.name, o])));
+
+  /** Values of `column` for the dataset state shown (undefined: not fetched yet). After a step that keeps the cells
+   *  (Label, a rerun), the values read before stand in until the new ones come, so the selection doesn't flicker. */
+  dataOf(column: string): PlotColor | undefined {
+    const c = this.cols;
+    if (c.key !== cellsKey()) return undefined;
+    const d = c.data[column] ?? c.prev[column];
+    const n = d ? (d.kind === 'numeric' ? d.values.length : d.codes.length) : -1;
+    return d && n === dataset.summary?.n_obs ? d : undefined;
+  }
+
+  /** Why `column`'s values could not be read ('' none). */
+  failedOf(column: string): string {
+    return this.cols.id === plotData.dataId() ? (this.cols.failed[column] ?? '') : '';
+  }
+
+  /** The card's column is gone (a step removed it): "Column removed · filter dropped". */
+  gone(column: string): boolean {
+    return !this.obsByName.has(column);
+  }
+
+  /** Decimals of a number column. */
+  dpOf(column: string, range: [number, number] | null | undefined): number {
+    return numDp(range, this.obsByName.get(column)?.dtype ?? '');
+  }
+
+  /** The selection: shapes AND range AND active cards, null while nothing narrows it. */
+  private computed = $derived.by((): Selection | null => {
+    const m = this.live;
+    if (!m) return null;
+    let mask: Uint8Array | null = m.shapeMask;
+    if (m.rangeMask) mask = mask ? andMask(mask, m.rangeMask) : m.rangeMask;
+    const filters: ActiveFilter[] = [];
+    for (const c of m.cards) {
+      if (this.gone(c.column)) continue;
+      const d = this.dataOf(c.column);
+      const cm = cardMask(c, d);
+      const f = cardFilter(c, d);
+      if (!cm || !f || cm.length !== m.total) continue;
+      filters.push({ column: c.column, filter: f, text: cardText(c, d, this.dpOf(c.column, d?.kind === 'numeric' ? d.range : null)) });
+      mask = mask ? andMask(mask, cm) : cm;
+    }
+    if (!mask) return null;
+    return { key: m.key, total: m.total, mask, count: countMask(mask), shapes: m.shapes, range: m.range, filters };
+  });
+
+  /** The selection, if anything narrows it (shapes, a range, a card with values ticked or bounds moved). */
+  get current(): Selection | null {
+    return this.computed;
+  }
+
+  /** A card's column values are still coming: the count may change. */
+  get pending(): boolean {
+    const m = this.live;
+    return !!m && m.cards.some((c) => !this.gone(c.column) && !this.dataOf(c.column) && !this.failedOf(c.column));
+  }
+
+  /** Apply a shape's cells (`cells`: its mask over all cells). A 1D range replaces the selection; a 2D shape replaces
+   *  the shapes (plain drag), adds to them or subtracts from them (filters and a range stay). Shapes that leave no
+   *  cells clear the selection; subtracting with no shape does nothing. */
   apply(shape: SelShape, cells: Uint8Array) {
     const key = cellsKey();
     const total = dataset.summary?.n_obs ?? 0;
     if (!key || cells.length !== total) return;
-    const cur = this.current;
-    const op: SelOp = cur ? shape.op : shape.op === 'sub' ? 'sub' : 'set';
-    if (!cur && op === 'sub') return;
-    const mask = combine(cur?.mask ?? null, cells, op);
-    const count = countMask(mask);
-    if (!count) {
-      this.sel = null;
+    if (shape.shape.type === 'range') {
+      this.model = countMask(cells) ? { key, total, shapes: [], shapeMask: null, range: { ...shape, op: 'set' }, rangeMask: cells, cards: [] } : null;
+      return;
+    }
+    const base = this.live ?? { key, total, shapes: [], shapeMask: null, range: null, rangeMask: null, cards: [] };
+    const op: SelOp = base.shapes.length ? shape.op : shape.op === 'sub' ? 'sub' : 'set';
+    if (!base.shapes.length && op === 'sub') return;
+    const shapeMask = combine(base.shapeMask, cells, op);
+    if (!countMask(shapeMask)) {
+      this.model = null;
       return;
     }
     const s = { ...shape, op };
-    this.sel = { key, total, mask, count, shapes: op === 'set' ? [s] : [...(cur?.shapes ?? []), s], filters: cur && op !== 'set' ? cur.filters : {} };
+    this.model = { ...base, key, total, shapes: op === 'set' ? [s] : [...base.shapes, s], shapeMask };
+  }
+
+  /** Replace the model (an empty one is no selection). */
+  private set(m: Omit<SelModel, 'key' | 'total'>) {
+    const key = cellsKey();
+    const total = dataset.summary?.n_obs ?? 0;
+    this.model = key && (m.shapes.length || m.range || m.cards.length) ? { ...m, key, total } : null;
+  }
+
+  private base(): Omit<SelModel, 'key' | 'total'> {
+    return this.live ?? { shapes: [], shapeMask: null, range: null, rangeMask: null, cards: [] };
+  }
+
+  /** Edit the cards (fn gets a copy). */
+  private editCards(fn: (cards: FilterCard[]) => FilterCard[]) {
+    const b = this.base();
+    this.set({ ...b, cards: fn(b.cards.map((c) => ({ ...c }) as FilterCard)) });
+  }
+
+  /** The obs column `name` as a filter column (null: not an obs column). */
+  column(name: string): FilterColumn | null {
+    const o = this.obsByName.get(name);
+    if (!o) return null;
+    const d = this.described?.id === plotData.dataId() ? this.described.cols.find((c) => c.name === name) : undefined;
+    const data = this.dataOf(name);
+    const t = typeOf(o.kind);
+    const range = t === 'num' ? (data?.kind === 'numeric' ? data.range : (d?.range ?? null)) : null;
+    const nValues = t === 'bool' ? 2 : t === 'cat' ? (data?.kind === 'categorical' ? data.categories.length : (d?.n_values ?? o.n_categories ?? null)) : null;
+    return { name, t, kind: o.kind, dtype: o.dtype, nValues, range };
+  }
+
+  /** Every obs column as a filter column, in obs order. */
+  get columns(): FilterColumn[] {
+    return (dataset.summary?.obs ?? []).map((o) => this.column(o.name)!);
+  }
+
+  /** Add a card for `name` (open; nothing ticked, bounds at the ends: inactive until edited). */
+  addFilter(name: string) {
+    const c = this.column(name);
+    if (!c) return;
+    this.recent = [name, ...this.recent.filter((n) => n !== name)].slice(0, RECENT_MAX);
+    this.editCards((cards) => {
+      if (cards.some((x) => x.column === name)) return cards;
+      return [...cards, c.t === 'num' ? { column: name, t: 'num', lo: null, hi: null, open: true } : { column: name, t: c.t, values: [], open: true }];
+    });
+  }
+
+  removeFilter(name: string) {
+    this.editCards((cards) => cards.filter((c) => c.column !== name));
+  }
+
+  toggleOpen(name: string) {
+    this.editCards((cards) => cards.map((c) => (c.column === name ? { ...c, open: !c.open } : c)));
+  }
+
+  /** Tick or untick one value of a category or boolean card. */
+  toggleValue(name: string, value: string) {
+    this.editCards((cards) =>
+      cards.map((c) => {
+        if (c.column !== name || c.t === 'num') return c;
+        return { ...c, values: c.values.includes(value) ? c.values.filter((v) => v !== value) : [...c.values, value] };
+      }),
+    );
+  }
+
+  /** All or None of a category or boolean card. */
+  setAll(name: string, all: boolean) {
+    const d = this.dataOf(name);
+    const cats = d?.kind === 'categorical' ? d.categories : [];
+    this.editCards((cards) => cards.map((c) => (c.column === name && c.t !== 'num' ? { ...c, values: all ? [...cats] : [] } : c)));
+  }
+
+  /** Move a number card's bound (rounded to the column's decimals, kept within the range and the other bound). */
+  setBound(name: string, which: 'lo' | 'hi', value: number) {
+    const d = this.dataOf(name);
+    const range = d?.kind === 'numeric' ? d.range : null;
+    if (!range || !Number.isFinite(value)) return;
+    const q = 10 ** this.dpOf(name, range);
+    const x = Math.round(value * q) / q;
+    this.editCards((cards) =>
+      cards.map((c) => {
+        if (c.column !== name || c.t !== 'num') return c;
+        const lo = c.lo ?? range[0];
+        const hi = c.hi ?? range[1];
+        return which === 'lo' ? { ...c, lo: Math.min(Math.max(x, range[0]), hi) } : { ...c, hi: Math.max(Math.min(x, range[1]), lo) };
+      }),
+    );
+  }
+
+  /** Remove the 2D shapes (filters and a range stay). */
+  removeShapes() {
+    this.set({ ...this.base(), shapes: [], shapeMask: null });
+  }
+
+  /** Remove the 1D range (shapes and filters stay). */
+  removeRange() {
+    this.set({ ...this.base(), range: null, rangeMask: null });
   }
 
   clear() {
-    this.sel = null;
+    this.model = null;
   }
 
   /** a selection on other cells goes (dataset switch, n_obs changed) */
   drop(key: string) {
-    if (this.sel && this.sel.key !== key) this.sel = null;
+    if (this.model && this.model.key !== key) this.model = null;
+  }
+
+  /** Fetch the values of `columns` for dataset state `id` (plot.color, shared with the plots' cache). */
+  fetch(id: number, columns: string[]) {
+    if (this.cols.id !== id) {
+      const key = cellsKey();
+      // the previous state's values stand in while the same cells' new ones come
+      const prev = this.cols.key === key ? (Object.keys(this.cols.data).length ? this.cols.data : this.cols.prev) : {};
+      this.cols = { id, key, data: {}, failed: {}, prev };
+      this.inflight.clear();
+    }
+    for (const col of columns) {
+      if (this.cols.data[col] || this.cols.failed[col] || this.inflight.has(col)) continue;
+      this.inflight.add(col);
+      plotData.color(id, { column: col }).then(
+        (d) => {
+          this.inflight.delete(col);
+          if (this.cols.id === id) this.cols = { ...this.cols, data: { ...this.cols.data, [col]: d } };
+        },
+        (e: unknown) => {
+          this.inflight.delete(col);
+          const msg = (e instanceof Error ? e.message : String(e)).split('\n')[0];
+          if (this.cols.id === id) this.cols = { ...this.cols, failed: { ...this.cols.failed, [col]: msg } };
+        },
+      );
+    }
+  }
+
+  /** Read the obs columns' ranges and value counts once per dataset state (Add filter). An older backend without
+   *  obs.describe: the list shows what the summary knows. */
+  async describe() {
+    const id = plotData.dataId();
+    if (!id || this.described?.id === id || this.describing === id || steps.busy) return;
+    this.describing = id;
+    try {
+      const r = await runtime.backend.call('obs.describe', {});
+      if (plotData.dataId() === id) this.described = { id, cols: r.columns };
+    } catch {
+      // the meta stays what the summary knows
+    } finally {
+      if (this.describing === id) this.describing = 0;
+    }
   }
 }
 
@@ -63,4 +343,17 @@ $effect.root(() => {
     const k = cellsKey();
     untrack(() => selection.drop(k));
   });
+  // the cards' column values, for the dataset state shown (Python is busy while a step runs: after it)
+  $effect(() => {
+    const id = plotData.dataId();
+    const m = selection.live;
+    const want = m ? m.cards.map((c) => c.column).filter((c) => !selection.gone(c)) : [];
+    if (!id || !want.length || steps.busy) return;
+    untrack(() => selection.fetch(id, want));
+  });
 });
+
+/** Whether a card counts (for the Select tab): active with its data known. */
+export function isActive(card: FilterCard): boolean {
+  return !selection.gone(card.column) && cardActive(card, selection.dataOf(card.column));
+}

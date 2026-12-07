@@ -12,6 +12,8 @@
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
   import LoadDialog from './LoadDialog.svelte';
+  import KeepDialog from '../select/KeepDialog.svelte';
+  import { selectRun } from '../../state/selectRun.svelte';
   import DatasetDialog from './DatasetDialog.svelte';
   import MergeDialog from './MergeDialog.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
@@ -68,6 +70,7 @@
     </div>
   {/if}
   {#if steps.loadAsk && dataset.lazy}<LoadDialog />{/if}
+  {#if selectRun.ask}<KeepDialog />{/if}
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
 </div>

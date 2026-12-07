@@ -2148,6 +2148,32 @@ def obs_value_counts(column: str):
     return {"values": [str(v) for v in counts.index], "counts": [int(n) for n in counts.to_numpy()]}
 
 
+@method("obs.describe")
+def obs_describe():
+    """What the Select tab's Add filter list shows per obs column, in obs order: ``{"name", "kind", "n_values"}`` for
+    categorical, boolean and text columns (distinct values, missing left out), ``{"name", "kind", "range"}`` for
+    numeric ones (finite min and max, None when there is none)."""
+    import numpy as np
+    import pandas as pd
+
+    obs = _adata().obs
+    out = []
+    for col in obs.columns:
+        s = obs[col]
+        kind, _ = _obs_kind(s)
+        item = {"name": str(col), "kind": kind}
+        if kind == "numeric":
+            item["range"] = _finite_range(s.to_numpy(dtype=np.float64, na_value=np.nan))
+        elif kind == "categorical":
+            item["n_values"] = len(s.dtype.categories)
+        elif kind == "bool":
+            item["n_values"] = 2
+        else:
+            item["n_values"] = int(pd.Series(s).nunique(dropna=True))
+        out.append(item)
+    return {"columns": out}
+
+
 @method("var.table")
 def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
               query: str | None = None, columns: list | None = None):

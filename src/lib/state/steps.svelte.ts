@@ -1026,6 +1026,63 @@ class Steps {
     }
   }
 
+  /** One of sclab's selection steps can run (Keep / Drop, Label): nothing running, Python ready, data trustworthy, not
+   *  view only. */
+  get canRunBasic(): boolean {
+    return !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready';
+  }
+
+  /**
+   * Run one of sclab's basic steps that the step list leaves out (filter_rows, apply_label: the Select tab's Keep /
+   * Drop and Label) as a job titled `label` ("Keep selected"): History, the dataset summary, the plots and the results
+   * follow as after any step. They change nothing when refused or cancelled (sclab checks before it changes the data).
+   * The caller toasts on success. Resolves true when it ran and succeeded.
+   */
+  async runBasic(step: string, params: Record<string, unknown>, label: string): Promise<boolean> {
+    if (!this.canRunBasic) return false;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    const ctx: RunCtx = { name: label, label, before, snapId: this.snapId, started: true };
+    this.ctx = ctx;
+    const started = Date.now();
+    this.job = { ...idleJob(), phase: 'running', step: label, startedAt: started };
+    log.event(`${label} · started`);
+    try {
+      const res = await runtime.backend.call('step.run', { step, params });
+      const secs = (Date.now() - started) / 1000;
+      dataset.summary = res.summary;
+      const at = res.summary.history.length - 1;
+      this.durations.set(at, secs);
+      this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
+      this.changed = true;
+      this.endJob();
+      log.event(`${label} · done · ${fmtSec(secs)}`);
+      await this.refreshAll();
+      await results.reload();
+      tables.prune();
+      return true;
+    } catch (e) {
+      if (this.ctx !== ctx) return false;
+      const info = toErrorInfo(e);
+      if (info.type === 'Stopped' || this.job.phase === 'restoring') return false; // stop() takes over
+      const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
+      const errText = `${info.type}: ${firstLine(info.message)}`;
+      log.event(`${label} · ${cancelled ? 'cancelled' : `failed · ${errText}`}`);
+      this.attempts.push({
+        at: before.length,
+        step,
+        params,
+        status: cancelled ? 'cancelled' : 'failed',
+        secs: (Date.now() - started) / 1000,
+        error: cancelled ? null : errText,
+        time: new Date().toISOString(),
+      });
+      this.endJob();
+      if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
+      else toasts.push('error', `${label} failed · data unchanged · ${errText}`);
+      return false;
+    }
+  }
+
   /** Excel export can start: nothing running, Python ready, data trustworthy (View only allowed: it changes nothing). */
   get canExport(): boolean {
     return !this.busy && !this.stale && runtime.status === 'ready';

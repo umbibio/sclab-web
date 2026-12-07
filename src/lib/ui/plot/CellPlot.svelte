@@ -285,7 +285,7 @@
   const valueLabel = $derived(shown1 ? shown1.values.label || varShort : varShort);
   /** the range selected on this variable, while it is the shared selection */
   const range = $derived(
-    is1 && shown1 && memo.range?.key === shown1.key && selCur?.shapes.length === 1 && selCur.shapes[0].shape === memo.range.shape ? memo.range : null,
+    is1 && shown1 && memo.range?.key === shown1.key && !!selCur?.range && selCur.range.shape === memo.range.shape ? memo.range : null,
   );
 
   /** a dragged range is the shared selection (replacing any other): "as code" on an obs column */
@@ -297,7 +297,9 @@
     const p = varParts(dist.v);
     const un = (a: number) => (s.values.log ? 10 ** a : a);
     const shape: RangeShape = { type: 'range', column: p?.t === 'obs' ? p.name : null, lo: un(lo), hi: un(hi), text };
-    selection.apply({ op: 'set', shape, on: varShort, exact: !!shape.column }, inRange(v, lo, hi));
+    const basis = basisName(controls.data_key);
+    const why = shape.column ? undefined : p?.t === 'gene' ? 'gene range' : basis === 'PCA' ? 'PC range' : `${basis} range`;
+    selection.apply({ op: 'set', shape, on: varShort, exact: !!shape.column, why }, inRange(v, lo, hi));
     memo.range = { key: s.key, lo, hi, n: countIn(v, lo, hi), total: countFinite(v), text, shape };
   }
 
@@ -401,7 +403,8 @@
     const cells = d.type === 'box' ? inBox(x, y, d.x[0], d.x[1], d.y[0], d.y[1]) : inPolygon(x, y, d.polygon);
     const axes = (meta || geneY ? { dims: [String(r.x), String(r.y)] as [string, string] } : { basis: r.data_key, dims: [Number(r.x), Number(r.y)] as [number, number] });
     const shape: SclabShape = d.type === 'box' ? { type: 'box', ...axes, x: d.x, y: d.y } : { type: 'lasso', ...axes, polygon: d.polygon };
-    selection.apply({ op, shape, on: title, exact: !r.log[0] && !r.log[1] && !r.gene_y }, cells);
+    const why = r.gene_y ? 'gene on an axis' : r.log[0] || r.log[1] ? 'log axes' : undefined;
+    selection.apply({ op, shape, on: title, exact: !why, why }, cells);
   }
 
   // ---- Pin (HANDOFF "Pinned views"): a new view; on a tab restored from a view and changed since, a menu: update that

@@ -1,12 +1,13 @@
 <!-- The selection chip above the plot (LayoutB.dc.html selChipWrap, v2: squarish, neutral): "No selection" with a
      muted lasso; or the count "5,902 cells (49.9%)", the summary ("lasso on UMAP", "total_counts 1,200–3,400",
      "2 shapes on UMAP"), the mode tag ("as code": one shape sclab can recompute, with the code icon; "as mask"
-     otherwise) and × Clear selection. Locked look (surface-2, line-soft) while a Guided Pseudotime path is drawn. Not a
-     button yet: it opens the Select tab once that exists. -->
+     otherwise) and × Clear selection. Locked look (surface-2, line-soft) while a Guided Pseudotime path is drawn. A
+     click opens the Select tab. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { modeOf, selection, summaryOf } from '../../state/selection.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
   const sel = $derived(selection.current);
@@ -18,7 +19,7 @@
 </script>
 
 <div class="chip" class:on={!!sel} class:locked role="group" aria-label={aria}>
-  <span class="body">
+  <button type="button" class="body" title="Open the Select tab" onclick={() => ui.openTab('select')}>
     {#if sel}
       {#if mode === 'code'}<Icon name="code" size={16} style="color:var(--sc-ink-2)" />{/if}
       <strong class="count">{count}</strong>
@@ -28,7 +29,7 @@
       <Icon name="lasso" size={16} style="color:var(--sc-muted)" />
       <span class="none">No selection</span>
     {/if}
-  </span>
+  </button>
   {#if sel}
     <button type="button" data-sc="btn-icon" class="x" aria-label="Clear selection" title="Clear selection · Escape" onclick={() => selection.clear()}>
       <Icon name="x" size={14} />
@@ -67,6 +68,14 @@
     color: var(--sc-ink);
     white-space: nowrap;
     overflow: hidden;
+    border: 0;
+    border-radius: var(--sc-r-md);
+    background: transparent;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .body:hover {
+    background: var(--sc-surface-2);
   }
   .on .body {
     padding-right: var(--sc-s-2);

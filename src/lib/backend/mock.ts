@@ -11,6 +11,7 @@ import {
   type PackageVersion,
   type FrameQuery,
   type FrameTable,
+  type HistoryEntry,
   type Method,
   type PanelState,
   type ParamsOf,
@@ -28,6 +29,7 @@ import {
 } from './protocol';
 import { BASELINE } from '../sizing';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
+import { countMask, inBox, inPolygon } from '../plot/select';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -937,7 +939,7 @@ export class MockBackend implements Backend {
     const col = obs.cols.find((c) => c.name === groupby);
     const info = MOCK_SUMMARY.obs.find((c) => c.name === groupby);
     if (!col || !info) throw new BackendError({ type: 'LookupError', message: `column '${groupby}' missing` });
-    const cats = this.attached.get(info.name) ?? (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : info.kind === 'categorical' ? Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)) : [...new Set(col.values.map(String))].sort());
+    const cats = this.attached.get(info.name) ?? this.catsOf.get(info.name) ?? (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : info.kind === 'categorical' ? Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)) : [...new Set(col.values.map(String))].sort());
     const at = new Map(cats.map((c, j) => [c, j]));
     const code = Int32Array.from(col.values, (v) => (v === null ? -1 : (at.get(String(v)) ?? -1)));
     const size = cats.map(() => 0);
@@ -1084,6 +1086,190 @@ export class MockBackend implements Backend {
     if (!MOCK_SUMMARY.obs.some((o) => o.name === name)) MOCK_SUMMARY.obs.push({ name, kind: 'numeric', dtype: 'float64' });
   }
 
+  // ---------- selection (sclab filter_rows / apply_label, selection.count / selection.store) ----------
+
+  /** stored masks (selection.store), by id */
+  private masks = new Map<string, Uint8Array>();
+  /** categories of columns Label changed or made (new ones are dropped on the next open, as the frames) */
+  private catsOf = new Map<string, string[]>();
+  private labelCols = new Set<string>();
+  /** Keep / Drop or Label changed the synthetic frames: the next open builds them again */
+  private framesDirty = false;
+
+  /** the next open: back to the file's cells and columns */
+  private resetSelectionEdits() {
+    if (this.framesDirty) {
+      this.obsFrame = null;
+      this.plotFrame = null;
+    }
+    MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !this.labelCols.has(c.name));
+    this.labelCols.clear();
+    this.catsOf.clear();
+    this.masks.clear();
+    this.framesDirty = false;
+  }
+
+  /** an obs column's categories as plot.color codes them */
+  private categoriesOf(info: { name: string; kind: string; n_categories?: number }): string[] {
+    return (
+      this.attached.get(info.name) ??
+      this.catsOf.get(info.name) ??
+      (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)))
+    );
+  }
+
+  /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask. KeyError for a missing column
+   *  or selection; a mask of another length: MaskLengthError (a reason in selection.count). */
+  private selMask(p: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, any> | null; mask?: unknown }): Uint8Array {
+    const obs = (this.obsFrame ??= mockObs());
+    const pl = (this.plotFrame ??= mockPlot(obs));
+    const n = obs.index.length;
+    const m = new Uint8Array(n).fill(1);
+    const lit = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
+    for (const [name, f] of Object.entries(p.filters ?? {})) {
+      const col = obs.cols.find((c) => c.name === name);
+      if (!col) throw new BackendError({ type: 'KeyError', message: `column '${name}' not in adata.obs` });
+      const v = col.values;
+      let pass: (x: Cell) => boolean;
+      if (Array.isArray(f.between)) {
+        const [a, b] = f.between.map(Number);
+        pass = (x) => x !== null && Number(x) >= a && Number(x) <= b;
+      } else if (f.ge != null) pass = (x) => x !== null && Number(x) >= Number(f.ge);
+      else if (f.le != null) pass = (x) => x !== null && Number(x) <= Number(f.le);
+      else if (Array.isArray(f.isin)) {
+        const on = new Set(f.isin.map(lit));
+        pass = (x) => x !== null && on.has(String(x));
+      } else if (Array.isArray(f.not_in)) {
+        const off = new Set(f.not_in.map(lit));
+        pass = (x) => x === null || !off.has(String(x));
+      } else throw valueError(`filter on '${name}': no op`);
+      for (let i = 0; i < n; i++) if (m[i] && !pass(v[i])) m[i] = 0;
+    }
+    const sh = p.shape;
+    if (sh) {
+      let x: ArrayLike<number>;
+      let y: ArrayLike<number>;
+      if (sh.basis) {
+        const e = sh.basis === 'X_umap' ? pl.umap : sh.basis === 'X_pca' ? pl.pca : this.gp.coords(sh.basis);
+        if (!e) throw new BackendError({ type: 'KeyError', message: `'${sh.basis}' not in adata.obsm` });
+        [x, y] = [e[sh.dims[0]], e[sh.dims[1]]];
+      } else {
+        const num = (name: string) => {
+          const c = obs.cols.find((o) => o.name === name);
+          if (!c) throw new BackendError({ type: 'KeyError', message: `column '${name}' not in adata.obs` });
+          return Float32Array.from(c.values, (a) => (a === null ? NaN : Number(a)));
+        };
+        [x, y] = [num(sh.dims[0]), num(sh.dims[1])];
+      }
+      const s = sh.type === 'box' ? inBox(x, y, sh.x[0], sh.x[1], sh.y[0], sh.y[1]) : inPolygon(x, y, sh.polygon);
+      for (let i = 0; i < n; i++) m[i] &= s[i];
+    }
+    if (p.mask) {
+      const id = typeof p.mask === 'string' ? p.mask : String((p.mask as { id?: string }).id);
+      const s = this.masks.get(id);
+      if (!s) throw new BackendError({ type: 'KeyError', message: `selection '${id}' not in adata.uns['sclab']['selections']` });
+      if (s.length !== n) throw new BackendError({ type: 'MaskLengthError', message: `mask was made on ${s.length} cells, data has ${n}` });
+      for (let i = 0; i < n; i++) m[i] &= s[i];
+    }
+    return m;
+  }
+
+  /** selection.count: the dry run (reasons: a missing column or selection, "Load the data into memory first", "No
+   *  cells left"). */
+  private selCount(p: ParamsOf<'selection.count'>): ResultOf<'selection.count'> {
+    const n = (this.obsFrame ??= mockObs()).index.length;
+    let m: Uint8Array;
+    try {
+      m = this.selMask(p as never);
+    } catch (e) {
+      if (e instanceof BackendError && (e.type === 'KeyError' || e.type === 'MaskLengthError')) return { selected: 0, kept: n, reason: e.message };
+      throw e;
+    }
+    const selected = countMask(m);
+    const kept = p.drop ? n - selected : selected;
+    return { selected, kept, reason: this.lazy ? LOAD_FIRST : kept === 0 ? 'No cells left' : null };
+  }
+
+  /** filter_rows (Keep / Drop: the frames keep only the cells left) and apply_label (a categorical or boolean column, or
+   *  a new one), as sclab records them (shape_before / shape_after). */
+  private async selectionStep(p: { step: string; params: Record<string, any> }, opts?: CallOptions) {
+    const q = p.params ?? {};
+    const n0 = MOCK_SUMMARY.n_obs;
+    if (p.step === 'filter_rows') {
+      const c = this.selCount({ filters: q.filters, shape: q.shape, mask: q.mask, drop: !!q.drop });
+      if (c.reason) throw valueError(c.reason);
+    }
+    await this.work(this.hang ? 20000 : 600, p.step === 'filter_rows' ? 'Filtering cells' : 'Labelling cells', opts);
+    const obs = (this.obsFrame ??= mockObs());
+    const pl = (this.plotFrame ??= mockPlot(obs));
+    const sel = this.selMask(q);
+    if (p.step === 'filter_rows') {
+      const keep = q.drop ? sel.map((b) => b ^ 1) : sel;
+      const idx: number[] = [];
+      keep.forEach((b, i) => b && idx.push(i));
+      if (!idx.length) throw valueError('No cells left');
+      const pick = <T>(a: ArrayLike<T>) => idx.map((i) => a[i]);
+      obs.index = pick(obs.index);
+      for (const col of obs.cols) {
+        col.values = pick(col.values);
+        if (col.rank) col.rank = pick(col.rank);
+      }
+      pl.n = idx.length;
+      pl.cluster = Uint16Array.from(pick(pl.cluster));
+      pl.umap = [Float32Array.from(pick(pl.umap[0])), Float32Array.from(pick(pl.umap[1]))];
+      pl.pca = pl.pca.map((a) => Float32Array.from(pick(a)));
+      MOCK_SUMMARY.n_obs = idx.length;
+      this.live = Math.max(0.2 * GB, this.live * (idx.length / Math.max(1, n0)));
+    } else {
+      const name = String(q.column ?? '');
+      const label = q.label;
+      const info = MOCK_SUMMARY.obs.find((c) => c.name === name);
+      let col = obs.cols.find((c) => c.name === name);
+      if (info && info.kind !== 'categorical' && info.kind !== 'bool')
+        throw valueError(`column '${name}' is ${info.dtype}: labels go into categorical or boolean columns, or a new column`);
+      let value: Cell;
+      if (info?.kind === 'bool') {
+        if (typeof label === 'boolean') value = label ? 'True' : 'False';
+        else if (label === '' || label == null) value = null;
+        else throw valueError(`column '${name}' is boolean: label must be True, False or empty`);
+      } else {
+        value = label === '' || label == null ? null : String(label);
+        const cats = info ? this.categoriesOf(info) : [];
+        if (value !== null && !cats.includes(value)) cats.push(value);
+        if (info) {
+          this.catsOf.set(name, cats);
+          info.n_categories = cats.length;
+        } else {
+          this.catsOf.set(name, value === null ? [] : [value]);
+          this.labelCols.add(name);
+          MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs, { name, kind: 'categorical', dtype: 'category', n_categories: value === null ? 0 : 1 }];
+        }
+      }
+      if (!col) {
+        col = { name, kind: 'text', dtype: 'category', values: new Array(obs.index.length).fill(null) };
+        obs.cols.push(col);
+      }
+      for (let i = 0; i < sel.length; i++) if (sel[i]) col.values[i] = value;
+    }
+    this.framesDirty = true;
+    const entry = { step: p.step, params: q, status: 'success' as const, shape_before: [n0, MOCK_SUMMARY.n_vars] as [number, number], shape_after: [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars] as [number, number] };
+    MOCK_SUMMARY.history.push(entry);
+    return { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+  }
+
+  /** obs.describe: per column its kind and distinct values or range. */
+  private describeObs(): ResultOf<'obs.describe'> {
+    const obs = (this.obsFrame ??= mockObs());
+    return {
+      columns: MOCK_SUMMARY.obs.map((info) => {
+        const col = obs.cols.find((c) => c.name === info.name);
+        if (info.kind === 'numeric') return { name: info.name, kind: info.kind, range: col ? finiteRange(Float32Array.from(col.values, (a) => (a === null ? NaN : Number(a)))) : null };
+        if (info.kind === 'text') return { name: info.name, kind: info.kind, n_values: new Set((col?.values ?? []).filter((v) => v !== null)).size };
+        return { name: info.name, kind: info.kind, n_values: this.categoriesOf(info).length };
+      }),
+    };
+  }
+
   subscribe(fn: (e: BackendEvent) => void) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -1213,6 +1399,7 @@ export class MockBackend implements Backend {
         this.live = 1.2 * GB;
         this.subsampled = false;
         this.hvgSubset = false;
+        this.resetSelectionEdits();
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !this.attached.has(c.name));
         if (this.obsFrame) this.obsFrame.cols = this.obsFrame.cols.filter((c) => !this.attached.has(c.name));
@@ -1233,6 +1420,7 @@ export class MockBackend implements Backend {
         this.live = 0.5 * GB;
         this.subsampled = false;
         this.hvgSubset = false;
+        this.resetSelectionEdits();
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         this.name = name;
         this.lazy = true;
@@ -1382,6 +1570,11 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
+        // Keep / Drop and Label: sclab's basic steps (not in the step list)
+        if (p.step === 'filter_rows' || p.step === 'apply_label') {
+          result = await this.selectionStep(p as never, opts);
+          break;
+        }
         // sclab refuses the steps that read X while it is not loaded
         if (this.lazy && !LAZY_OK.has(p.step)) throw valueError(LOAD_FIRST);
         // Gene Expression (plot only) and Attach Metadata are quick; sclab records their resolved values
@@ -1397,7 +1590,8 @@ export class MockBackend implements Backend {
           if (p.step === 'attach_metadata') this.attach(params);
         }
         // sclab records the step's description ("QC") in the history
-        const entry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
+        const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+        const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
         if (p.step === GP) {
           try {
             this.addPseudotime(p.params ?? {}); // raises (no history entry) for a path it can't use
@@ -1420,6 +1614,7 @@ export class MockBackend implements Backend {
           this.subsampled = true;
         }
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
+        entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
         break;
       case 'results.list':
@@ -1441,6 +1636,27 @@ export class MockBackend implements Backend {
         await sleep(60);
         result = frameTable((this.obsFrame ??= mockObs()), 'cell', 'text', p);
         break;
+      case 'obs.describe':
+        await sleep(30);
+        result = this.describeObs();
+        break;
+      case 'selection.count':
+        await sleep(30);
+        result = this.selCount(p as ParamsOf<'selection.count'>);
+        break;
+      case 'selection.store': {
+        await sleep(30);
+        const n = (this.obsFrame ??= mockObs()).index.length;
+        const m = new Uint8Array(n);
+        for (const i of p.indices as number[]) {
+          if (!Number.isInteger(i) || i < 0 || i >= n) throw valueError(`index ${i} out of range for ${n} cells`);
+          m[i] = 1;
+        }
+        const id = `sel${this.masks.size + 1}`;
+        this.masks.set(id, m);
+        result = { id };
+        break;
+      }
       case 'obs.value_counts': {
         await sleep(30);
         const col = (this.obsFrame ??= mockObs()).cols.find((c) => c.name === p.column);
@@ -1523,7 +1739,7 @@ export class MockBackend implements Backend {
           result = { kind: 'numeric', values: v, range: finiteRange(v), n_nan: v.filter(Number.isNaN).length, column: p.column };
           break;
         }
-        const categories = this.attached.get(info.name) ?? (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)));
+        const categories = this.categoriesOf(info);
         const at = new Map(categories.map((c, j) => [c, j]));
         const codes = Uint8Array.from(col.values, (a) => (a === null ? 255 : (at.get(String(a)) ?? 255)));
         const counts = categories.map(() => 0);

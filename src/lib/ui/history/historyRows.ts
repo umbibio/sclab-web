@@ -2,6 +2,8 @@
 // merged with this session's own cancelled/failed attempts (a restore drops them from the dataset's history).
 import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
+import { selectionEntryText } from '../../plot/select';
+import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
@@ -57,6 +59,9 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
   const e = Object.entries(p ?? {});
   return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
 }
+
+/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), else fmtParams. */
+export const rowParams = (step: string, p: Record<string, unknown> | null | undefined): string => selectionEntryText(step, p, basisName) ?? fmtParams(p);
 
 const statusOf = (e: HistoryEntry): RowStatus => {
   const s = e.status as string | undefined;
@@ -114,7 +119,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: fmtParams(a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -128,7 +133,7 @@ export function historyRows(src: RowSource): HistRow[] {
       {
         id: `e${i}`,
         step: src.label(e.step, e.slot, e.slot_label),
-        params: fmtParams(e.params),
+        params: rowParams(e.step, e.params),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
         rp: i === rpIndex,

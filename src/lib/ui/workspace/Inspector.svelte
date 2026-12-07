@@ -14,7 +14,7 @@
   import ViewsPanel from '../views/ViewsPanel.svelte';
   import JobCard from './JobCard.svelte';
   import StepPanel from './StepPanel.svelte';
-  import TabPlaceholder from './TabPlaceholder.svelte';
+  import SelectPanel from '../select/SelectPanel.svelte';
 
   const PEEK_OPEN_MS = 150;
   const PEEK_CLOSE_MS = 300;
@@ -127,8 +127,8 @@
       <PlotControls />
     {:else if tab === 'views'}
       <ViewsPanel />
-    {:else}
-      <TabPlaceholder {tab} />
+    {:else if tab === 'select'}
+      <SelectPanel />
     {/if}
   </div>
 {/snippet}

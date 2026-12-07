@@ -15,6 +15,16 @@ export interface ObsColumn {
   n_categories?: number;
 }
 
+/** `obs.describe`: an obs column as the Add filter list shows it. */
+export interface ObsDescribed {
+  name: string;
+  kind: ObsKind;
+  /** categorical, bool, text: distinct values */
+  n_values?: number;
+  /** numeric: finite min and max */
+  range?: [number, number] | null;
+}
+
 export interface ObsmEntry {
   key: string;
   width: number;
@@ -876,6 +886,9 @@ export interface Methods {
   /** Cells per value of an obs column, values as text (missing left out); Guided Pseudotime's Cells. LookupError
    *  "column 'x' missing". */
   'obs.value_counts': { params: { column: string }; result: { values: string[]; counts: number[] } };
+  /** The Select tab's Add filter list: per obs column (obs order) its kind and distinct values (categorical, bool,
+   *  text; missing left out) or finite range (numeric; null when none). */
+  'obs.describe': { params: Record<string, never>; result: { columns: ObsDescribed[] } };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
   /** Every row of the Observations table as CSV text (searched, sorted, `columns` shown; the index first). */

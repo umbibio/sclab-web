@@ -90,6 +90,23 @@ assert(c.reason && c.selected === 0, `missing column reason: ${c.reason}`);
 c = await call('selection.count', { filters: { total_counts: { ge: 1e12 } } });
 assert(c.reason === 'No cells left', 'nothing selected → No cells left');
 
+// obs.describe (the Select tab's Add filter list): kinds, ranges and value counts as the filters see them
+const desc = (await call('obs.describe')).columns;
+assert(desc.length === (await call('dataset.summary')).obs.length, `obs.describe lists ${desc.length} columns`);
+const numCol = desc.find((d) => d.kind === 'numeric' && d.range);
+c = await call('selection.count', { filters: { [numCol.name]: { between: numCol.range } } });
+assert(c.reason === null && c.selected <= N && c.selected > 0, `${numCol.name} between its range ${numCol.range.map((v) => v.toFixed(2)).join('–')}: ${c.selected}`);
+const catCol = desc.find((d) => d.kind === 'categorical' || d.kind === 'bool');
+if (catCol) {
+  const col = await call('plot.color', { column: catCol.name });
+  takeBuffers(py);
+  assert(col.categories.length === catCol.n_values, `${catCol.name}: ${catCol.n_values} values as plot.color`);
+  const vals = catCol.kind === 'bool' ? [true] : [col.categories[0]];
+  const want = col.counts[catCol.kind === 'bool' ? 1 : 0];
+  c = await call('selection.count', { filters: { [catCol.name]: { isin: vals } } });
+  assert(c.selected === want, `${catCol.name} isin ${JSON.stringify(vals)}: ${c.selected} = plot.color count ${want}`);
+}
+
 // "No cells left" on run changes nothing
 const err = await fails('step.run', { step: 'filter_rows', params: { filters: { total_counts: { ge: 1e12 } } } });
 assert(err && /No cells left/.test(err.message), `filter_rows refuses: ${err?.message}`);

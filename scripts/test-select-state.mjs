@@ -1,0 +1,197 @@
+// The selection and the Select tab's actions (state/selection, state/selectRun) in node against the mock backend:
+// Vite bundles them with the Svelte plugin (runes compile), then a dataset opens and the flows run through the objects
+// the components use. No DOM, no Python. Checks: filters ∩ shape counts against an independent count; the mode and
+// its reason with filters; Keep through the dry run, the dialog text, the job, the toast (keptToast), History and the
+// cleared selection; Drop of a mask selection (selection.store first); Label: the form's checks (new key exists,
+// boolean labels), a new key, a boolean key, the toast, selection and count unchanged.
+//
+//   node scripts/test-select-state.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'select-state-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  plugins: [svelte()],
+  resolve: { conditions: ['browser'] },
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/select-state.entry.ts'), formats: ['es'], fileName: 'state' } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
+const S = await import(pathToFileURL(join(out, 'state.js')).href);
+const { selection, selectRun, checkLabel, labelValue, NEW_KEY, dataset, runtime, steps, toasts, openPending, keptToast, ranMarks, historyRows } = S;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const until = async (cond, what, ms = 30000) => {
+  for (let t = 0; t < ms; t += 20) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  console.log('DEBUG', JSON.stringify(toasts.msgs.slice(-3).map((m) => m.text)));
+  throw new Error(`timed out: ${what}`);
+};
+const lastToast = () => toasts.msgs[toasts.msgs.length - 1]?.text;
+const calls = [];
+const realCall = runtime.backend.call.bind(runtime.backend);
+runtime.backend.call = (method, params, opts) => (calls.push([method, params]), realCall(method, params, opts));
+const call = (m, p = {}) => realCall(m, p);
+
+await runtime.boot();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+await openPending(null);
+await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
+const N = dataset.summary.n_obs;
+
+// ---------- filters ∩ shape ----------
+const umap = await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+const [x0, x1] = umap.x_range;
+const [y0, y1] = umap.y_range;
+const box = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [x0, (x0 + x1) / 2], y: [y0, y1] };
+const boxCells = S.inBox(umap.x, umap.y, box.x[0], box.x[1], box.y[0], box.y[1]);
+selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
+eq([selection.current.count, S.modeOf(selection.current), S.summaryOf(selection.current)], [S.countMask(boxCells), 'code', 'box on UMAP'], 'a box alone');
+
+selection.addFilter('leiden');
+eq(selection.live.cards.map((c) => [c.column, c.t, c.values]), [['leiden', 'cat', []]], 'leiden card: nothing ticked');
+eq(selection.current.count, S.countMask(boxCells), 'an inactive card changes nothing');
+await until(() => !!selection.dataOf('leiden'), 'leiden values');
+for (const v of ['0', '1', '2', '3']) selection.toggleValue('leiden', v);
+selection.addFilter('total_counts');
+await until(() => !!selection.dataOf('total_counts'), 'total_counts values');
+const tc = selection.dataOf('total_counts');
+selection.setBound('total_counts', 'hi', 8000);
+const leiden = await call('plot.color', { column: 'leiden' });
+let want = 0;
+for (let i = 0; i < N; i++) if (boxCells[i] && leiden.codes[i] <= 3 && tc.values[i] <= 8000) want++;
+eq(selection.current.count, want, `box ∩ leiden 0–3 ∩ total_counts ≤ 8,000 = ${want}`);
+eq(S.summaryOf(selection.current), 'leiden 0–3 + 1 filter · box on UMAP', 'chip summary');
+const fp = S.toFilterParams(selection.current);
+eq([Object.keys(fp.filters), fp.filters.leiden, fp.filters.total_counts, fp.shape], [['leiden', 'total_counts'], { isin: ['0', '1', '2', '3'] }, { le: 8000 }, box], 'as code: filters and the box');
+const dry = await call('selection.count', { filters: fp.filters, shape: fp.shape });
+eq(dry.selected, want, 'the backend counts the same cells');
+eq(selection.recent, ['total_counts', 'leiden'], 'recent columns, newest first');
+
+// a second shape: as mask, "several shapes"
+const box2 = { ...box, x: [(x0 + x1) / 2, x1] };
+const cells2 = S.inBox(umap.x, umap.y, box2.x[0], box2.x[1], box2.y[0], box2.y[1]);
+selection.apply({ op: 'add', shape: box2, on: 'UMAP', exact: true }, cells2);
+eq([S.modeOf(selection.current), S.maskReason(selection.current), selection.live.cards.length], ['mask', 'several shapes', 2], 'two shapes: as mask, filters kept');
+selection.removeShapes();
+eq([S.modeOf(selection.current), selection.live.shapes.length], ['code', 0], 'shapes removed: filters only, as code');
+selection.removeFilter('total_counts');
+selection.setAll('leiden', false);
+eq([selection.current, !!selection.live], [null, true], 'no active card: nothing selected, the card stays');
+selection.clear();
+eq(selection.live, null, 'cleared');
+
+// ---------- disabled reasons ----------
+eq(selectRun.reason('keep'), 'Select cells first', 'nothing selected');
+selection.addFilter('leiden');
+await until(() => !!selection.dataOf('leiden'), 'leiden values again');
+selection.setAll('leiden', true);
+eq(selectRun.reason('keep'), 'All cells selected', 'every category ticked: all cells (no missing leiden in the mock)');
+eq(selectRun.reason('label'), '', 'Label works on all cells');
+ui_viewOnly(true);
+eq(selectRun.reason('drop'), 'Load into memory first', 'view only');
+ui_viewOnly(false);
+function ui_viewOnly(on) {
+  S.ui.viewOnly = on;
+}
+
+// ---------- Keep: dry run, dialog, job, toast, History ----------
+selection.setAll('leiden', false);
+selection.toggleValue('leiden', '0');
+selection.toggleValue('leiden', '1');
+selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
+const keepN = selection.current.count;
+const before = dataset.summary.n_obs;
+await selectRun.openAsk('keep');
+eq(selectRun.askText(selectRun.ask), { title: `Keep ${keepN.toLocaleString('en-US')} cells?`, line: `Removes ${(before - keepN).toLocaleString('en-US')} cells · recorded in History` }, 'Keep dialog text');
+const job = selectRun.confirm();
+await until(() => steps.busy, 'job starts');
+eq([steps.job.step, steps.label(steps.job.step)], ['Keep selected', 'Keep selected'], 'job "Keep selected"');
+eq(await job, true, 'Keep ran');
+const s1 = dataset.summary;
+const e1 = s1.history[s1.history.length - 1];
+eq([s1.n_obs, e1.step, e1.params.n, e1.params.drop, e1.params.filters, !!e1.params.shape], [keepN, 'filter_rows', keepN, undefined, { leiden: { isin: ['0', '1'] } }, true], 'filter_rows recorded as code');
+eq(lastToast(), keptToast(false, keepN, ranMarks(s1.history, s1.n_obs).size, before), 'toast: keptToast');
+eq(selection.live, null, 'selection cleared');
+const rows = historyRows({ entries: s1.history, attempts: steps.attempts, load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
+eq(rows[rows.length - 1].params, `keep · ${keepN.toLocaleString('en-US')} cells · leiden in 0, 1 + box on UMAP`, 'History row text');
+
+// ---------- Drop of a mask selection ----------
+const umap2 = await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+eq(umap2.n, keepN, 'the plot has the kept cells');
+const mid = (umap2.x_range[0] + umap2.x_range[1]) / 2;
+const a = S.inBox(umap2.x, umap2.y, umap2.x_range[0], mid, umap2.y_range[0], umap2.y_range[1]);
+const b = S.inBox(umap2.x, umap2.y, mid, umap2.x_range[1], umap2.y_range[0], (umap2.y_range[0] + umap2.y_range[1]) / 2);
+selection.apply({ op: 'set', shape: { ...box, x: [umap2.x_range[0], mid] }, on: 'UMAP', exact: true }, a);
+selection.apply({ op: 'add', shape: { ...box, x: [mid, umap2.x_range[1]] }, on: 'UMAP', exact: true }, b);
+const dropN = selection.current.count;
+calls.length = 0;
+await selectRun.openAsk('drop');
+eq(calls.map((c) => c[0]), ['selection.store', 'selection.count'], 'as mask: stored, then the dry run');
+eq(selectRun.askText(selectRun.ask), { title: `Drop ${dropN.toLocaleString('en-US')} cells?`, line: 'Removes them · recorded in History' }, 'Drop dialog text');
+await selectRun.confirm();
+const s2 = dataset.summary;
+const e2 = s2.history[s2.history.length - 1];
+eq([s2.n_obs, e2.params.drop, typeof e2.params.mask, e2.params.n], [keepN - dropN, true, 'string', dropN], 'filter_rows drop with the mask id');
+eq(lastToast().startsWith(`Dropped ${dropN.toLocaleString('en-US')} cells`), true, 'Drop toast');
+
+// ---------- refusal: nothing left ----------
+selection.addFilter('total_counts');
+await until(() => !!selection.dataOf('total_counts'), 'values after Drop');
+const tr = selection.dataOf('total_counts').range;
+selection.setBound('total_counts', 'lo', tr[0]);
+selection.setBound('total_counts', 'hi', tr[1] - 1);
+const keep2 = selection.current.count;
+eq(keep2 > 0 && keep2 < s2.n_obs, true, 'a range of total_counts selects some cells');
+
+// ---------- Label ----------
+const kinds = new Map(dataset.summary.obs.map((o) => [o.name, o.kind]));
+const f = (o) => ({ key: '', newKey: '', label: '', menu: false, ...o });
+eq(checkLabel(f({ key: NEW_KEY, newKey: 'leiden', label: 'x' }), kinds, true).err, 'Key already exists · pick it from the list', 'new key that exists');
+eq(checkLabel(f({ key: 'is_doublet', label: 'doublet' }), kinds, true).err, "'is_doublet' is boolean · label must be True, False or empty", 'boolean label error');
+const chk = checkLabel(f({ key: 'is_doublet', label: '' }), kinds, true);
+eq([chk.err, chk.hint, chk.canApply], ['', 'Empty label clears to missing', true], 'empty label: clears to missing');
+eq([labelValue('bool', 'true'), labelValue('bool', ''), labelValue('categorical', 'True')], [true, '', 'True'], 'label values');
+
+selectRun.toggleLabel();
+selectRun.setLabel({ key: NEW_KEY, newKey: 'cell_group' });
+selectRun.setLabel({ label: 'T cells' });
+eq(selectRun.check.canApply, true, 'new key can apply');
+const nBefore = dataset.summary.n_obs;
+eq(await selectRun.applyLabel(), true, 'Label ran');
+eq(lastToast(), `Labelled ${keep2.toLocaleString('en-US')} cells · cell_group = T cells`, 'Label toast');
+const e3 = dataset.summary.history[dataset.summary.history.length - 1];
+eq([e3.step, e3.params.column, e3.params.label, e3.params.n, dataset.summary.n_obs], ['apply_label', 'cell_group', 'T cells', keep2, nBefore], 'apply_label recorded, cell count unchanged');
+eq(dataset.summary.obs.some((o) => o.name === 'cell_group' && o.kind === 'categorical'), true, 'new key is a categorical column');
+eq(selectRun.label, null, 'Label panel closed');
+await until(() => selection.current?.count === keep2, 'selection and count unchanged after Label');
+const g = await call('plot.color', { column: 'cell_group' });
+eq(g.counts, [keep2], 'the labelled cells');
+
+selectRun.toggleLabel();
+selectRun.setLabel({ key: 'is_doublet', label: 'True' });
+await selectRun.applyLabel();
+const e4 = dataset.summary.history[dataset.summary.history.length - 1];
+eq([e4.params.column, e4.params.label], ['is_doublet', true], 'boolean key gets JSON true');
+
+console.log(`ok · ${n} checks on the selection state (mock backend)`);
+process.exit(0);
