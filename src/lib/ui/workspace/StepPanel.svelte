@@ -10,6 +10,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
+  import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
@@ -52,6 +53,10 @@
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
   );
   const canRun = $derived(steps.canRun(name));
+  /** "Next · <step>": the row's slot after this one (none for the last step, a step outside the row, view only).
+   *  After a current success Next is the primary button and Run the secondary one. */
+  const next = $derived(nextItem(steps.row, name, ui.viewOnly));
+  const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
   const est = $derived(steps.estimate(name));
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
   const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
@@ -233,7 +238,7 @@
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn" data-sc={nextIsPrimary ? 'btn-secondary' : 'btn-primary'} disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>
@@ -248,6 +253,20 @@
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
             {:else if !mine && st === 'cancelled'}
               <span class="result">{run?.restored ? `Cancelled · restored to before ${run.restored}` : 'Cancelled · data unchanged'}</span>
+            {/if}
+            {#if next}
+              <!-- Next only navigates, as its chip does; the job lock does not cover it -->
+              <button
+                type="button"
+                class="btn nextbtn"
+                data-sc={nextIsPrimary ? 'btn-primary' : 'btn-secondary'}
+                aria-label="Next: {next.label}"
+                title={nextTip(next.label) || undefined}
+                onclick={() => steps.pick(next.key)}
+              >
+                Next · {nextName(next.label)}
+                <Icon name="arrow-right" size={16} />
+              </button>
             {/if}
           </div>
 
@@ -419,6 +438,11 @@
     gap: var(--sc-s-2);
     flex-wrap: wrap;
     padding-top: var(--sc-s-2);
+  }
+  /* right-aligned; when the row wraps it drops to its own line, still at the right */
+  .nextbtn {
+    margin-left: auto;
+    gap: var(--sc-s-1);
   }
   .runwarn {
     display: inline-flex;
