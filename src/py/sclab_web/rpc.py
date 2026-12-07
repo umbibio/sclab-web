@@ -812,7 +812,9 @@ def steps_list():
         out.sort(key=lambda st: st["order"])
         return out
     _slot_plots(session, out)
-    out += _missing_steps(session, {st["name"] for st in out})
+    # hidden steps shown inside another step's panel (combine_doublets) are installed, not missing
+    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs}
+    out += _missing_steps(session, listed)
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
 
