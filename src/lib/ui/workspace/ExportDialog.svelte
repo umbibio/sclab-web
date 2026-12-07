@@ -274,7 +274,7 @@
   }
   .line {
     margin: 0;
-    padding: var(--sc-s-4) var(--sc-s-4) 0;
+    padding: var(--sc-s-4);
     overflow-wrap: anywhere;
   }
   .row {

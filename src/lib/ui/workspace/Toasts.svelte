@@ -50,7 +50,8 @@
       {#each toasts.items as t (t.id)}
         <div class="toast" role={t.kind === 'info' || t.kind === 'success' ? 'status' : 'alert'}>
           <Icon name={ICON[t.kind][0]} size={16} style="flex:0 0 auto;margin-top:8px;color:{ICON[t.kind][1]}" />
-          <span class="text">{t.text}</span>
+          <!-- long paths (s3://bucket/folder/name.h5ad) break after a slash, not mid-word -->
+          <span class="text">{#each t.text.split(/(?<=\/)/) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</span>
           {#if t.act}
             <button type="button" class="act" data-sc="link" onclick={() => toasts.act(t.id)}>{t.act.label}</button>
           {/if}
@@ -122,7 +123,7 @@
     flex: 1 1 auto;
     min-width: 0;
     padding: 6px 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .act {
     flex: 0 0 auto;
