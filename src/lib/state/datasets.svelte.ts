@@ -16,7 +16,7 @@ import { plotData } from './plotData.svelte';
 import { plots, type PlotControls } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { bytesPair, LOAD_TITLE, steps } from './steps.svelte';
+import { bytesPair, LOAD_TITLE, steps, type H5adCopy } from './steps.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -561,10 +561,18 @@ class Datasets {
       void steps.exportH5ad();
       return;
     }
-    if (r.copy == null || this.block || steps.exportCopyBlock) return;
+    const copy = this.copyOf(id);
+    if (!copy || this.block || steps.exportCopyBlock) return;
     this.closeMenu();
+    await steps.exportH5ad(copy);
+  }
+
+  /** A dataset's browser copy as an export takes it (not the current one: it's in memory); done marks it Saved. */
+  copyOf(id: string): H5adCopy | null {
+    const r = this.rec(id);
+    if (!r || id === this.currentId || r.copy == null) return null;
     const hist = r.copyHist;
-    await steps.exportH5ad({
+    return {
       id: copyId(r),
       dir: COPY_DIR,
       name: r.name,
@@ -572,7 +580,7 @@ class Datasets {
         r.savedHist = hist;
         if (r.edit === 'Modified') r.edit = 'Saved';
       },
-    });
+    };
   }
 
   /** The current dataset was exported: Saved. */

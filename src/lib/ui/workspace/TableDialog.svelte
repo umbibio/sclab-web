@@ -2,11 +2,14 @@
      select (configured buckets, then "Other bucket…") and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
-     selected). State: state/tablebrowser.svelte.ts. -->
+     selected). A credentialed bucket: the lock over the select, its key's last four in the option; one whose credentials
+     were not kept lists as "Credentials not kept" with Reconnect. Other bucket has "Connect with credentials" next to
+     List. State: state/tablebrowser.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { fmtSize } from '../../state/clock.svelte';
-  import { errorPanel } from '../../state/s3list.svelte';
+  import { s3connect } from '../../state/s3connect.svelte';
+  import { errorPanel, RECONNECT_PANEL, type ErrorPanel } from '../../state/s3list.svelte';
   import { TableBrowser, type TableChoice } from '../../state/tablebrowser.svelte';
   import type { S3Location } from '../../storage/s3';
   import type { TableRow } from '../../storage/s3conn';
@@ -26,7 +29,8 @@
   const noTables = $derived(listed && !tbl.hasLive);
   const noMatch = $derived(listed && tbl.hasLive && tbl.rows.length === 0);
   const idle = $derived(b.other && b.status === 'idle');
-  const panel = $derived.by(() => {
+  const panel = $derived.by((): ErrorPanel | { icon: 'folder-open'; title: string; sub: string; paste: boolean; reconnect?: boolean } | null => {
+    if (b.status === 'reconnect') return RECONNECT_PANEL;
     if (b.status === 'error' && err) return errorPanel(err, b.loc);
     if (b.status === 'listed' && b.loaded === 0 && !b.loc?.prefix) return { icon: 'folder-open' as const, title: 'Bucket is empty', sub: '', paste: false };
     return null;
@@ -61,6 +65,7 @@
 
   // capture phase on window: runs before the floating inspector's Escape, and stops it there
   function winKey(e: KeyboardEvent) {
+    if (s3connect.form) return; // the Connect dialog above closes first
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -83,9 +88,12 @@
       <div class="fields">
         <label class="lbl grow">
           Bucket
-          <select class="field" data-sc="field" aria-label="Bucket" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
-            {#each b.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-          </select>
+          <span class="selwrap">
+            <select class="field" class:locked={b.locked} data-sc="field" aria-label="Bucket" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
+              {#each b.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+            </select>
+            {#if b.locked}<Icon name="lock" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px;pointer-events:none" />{/if}
+          </span>
         </label>
         {#if b.status === 'listed'}
           <span class="search">
@@ -108,6 +116,7 @@
             <input class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={b.otName} onkeydown={fieldKey} />
           </label>
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void b.list()}>List</button>
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => b.connect()}>Connect with credentials</button>
         </div>
         <button type="button" class="btn btn-sm disc" data-sc="btn-quiet" aria-expanded={b.otEpOpen} onclick={() => (b.otEpOpen = !b.otEpOpen)}>
           <Icon name={b.otEpOpen ? 'chevron-down' : 'chevron-right'} size={16} />
@@ -203,6 +212,9 @@
           <div class="ptext">
             <strong>{panel.title}</strong>
             {#if panel.sub}<span class="cap sub">{panel.sub}</span>{/if}
+            {#if panel.reconnect}
+              <span class="recon"><button type="button" class="btn" data-sc="btn-secondary" onclick={() => b.reconnect()}>Reconnect</button></span>
+            {/if}
           </div>
         </div>
       {/if}
@@ -216,6 +228,20 @@
 </div>
 
 <style>
+  .selwrap {
+    position: relative;
+    display: block;
+  }
+  .selwrap select {
+    width: 100%;
+  }
+  select.locked {
+    padding-left: 30px;
+  }
+  .recon {
+    display: flex;
+    margin-top: var(--sc-s-2);
+  }
   .scrim {
     position: fixed;
     inset: 0;

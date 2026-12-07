@@ -3,6 +3,7 @@
 // crossOriginIsolated, provided by coi-serviceworker). Stop: terminate the worker and boot a
 // fresh one; the caller restores the dataset.
 import type { Backend, CallOptions } from '../backend';
+import type { S3Auth } from '../../storage/s3auth';
 import {
   BackendError,
   type BackendEvent,
@@ -43,6 +44,8 @@ export class PyodideBackend implements Backend {
   /** Attach Metadata's tables (table.upload), by name: written again after Stop restarts Python, so a replayed
    *  history can read them. */
   private tables = new Map<string, ParamsOf<'table.upload'>>();
+  /** credentialed S3 buckets, sent again to a restarted worker */
+  private s3Auth: S3Auth[] = [];
 
   constructor(private readonly base: string) {}
 
@@ -66,6 +69,7 @@ export class PyodideBackend implements Backend {
       this.interrupt = new Uint8Array(buffer);
     }
     this.bootEvents = onEvent;
+    if (this.s3Auth.length) this.worker.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
     return new Promise<EnvInfo>((resolve, reject) => {
       this.bootWait = { resolve, reject };
       this.worker!.postMessage({ kind: 'boot', base: this.base, interruptBuffer: buffer });
@@ -93,6 +97,15 @@ export class PyodideBackend implements Backend {
 
   cancelInstall() {
     this.worker?.postMessage({ kind: 'cancel-install' } satisfies WireToWorker);
+  }
+
+  setS3Auth(list: S3Auth[]) {
+    this.s3Auth = list.map((a) => ({ ...a, credentials: { ...a.credentials } }));
+    this.worker?.postMessage({ kind: 's3-auth', list: this.s3Auth } satisfies WireToWorker);
+  }
+
+  cancelUpload() {
+    this.worker?.postMessage({ kind: 'cancel-upload' } satisfies WireToWorker);
   }
 
   stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {

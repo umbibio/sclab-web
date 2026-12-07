@@ -2,6 +2,7 @@
 // backend. The same shapes travel over postMessage (Pyodide worker) and, later, a Jupyter
 // kernel comm. Every Python-side method is dispatched by src/py/sclab_web/rpc.py.
 import type { S3Location } from '../storage/s3';
+import type { S3Auth } from '../storage/s3auth';
 
 // ---------- data shapes ----------
 
@@ -961,6 +962,20 @@ export interface Methods {
   /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset
    *  kept in browser storage. Python recompresses the copy array by array (rpc snapshot.compress); interruptible. */
   'snapshot.export': { params: { id: string; dir?: SnapshotDir }; result: { bytes: Uint8Array } };
+  /** Save to S3 (JS + Python): the open dataset (or a dataset's browser copy, `copy`; .h5ad only) written by Python into
+   *  MEMFS as gzip .h5ad (dataset.export_h5ad) or a web .zarr folder (dataset.export_zarr), then uploaded by the worker
+   *  from MEMFS in parts to `url`, a plain object URL (the worker's fetch signs it; no credential in the params). Progress:
+   *  'Writing', then 'Uploading' with done / total bytes. A failure is a BackendError of type 'S3Upload' with `upload`;
+   *  a resumable one keeps the file and the upload under `job` for s3.resume, until s3.discard. `replace`: an existing
+   *  .zarr there is replaced (its old chunks are deleted after the upload). */
+  's3.save': {
+    params: { job: string; target: S3Target; fmt: 'h5ad' | 'zarr'; copy?: { id: string; dir?: SnapshotDir }; replace?: boolean; partSize?: number };
+    result: { bytes: number; files: number };
+  };
+  /** Retry after "Network lost" or a reconnect: continues the kept upload from its last part. */
+  's3.resume': { params: { job: string }; result: { bytes: number; files: number } };
+  /** Dismiss a failed save: aborts the kept upload, deletes what it wrote, frees the MEMFS file. */
+  's3.discard': { params: { job: string }; result: Record<string, never> };
   /** The open dataset's size in memory (a Zarr in view only: the bytes loading reads). */
   'dataset.bytes': { params: Record<string, never>; result: { bytes: number } };
   /** A merge input that is not the open dataset, read into Python (with the others, temporarily): from its browser copy
@@ -1007,19 +1022,42 @@ export type BackendEvent =
 // ---------- errors ----------
 
 export interface BackendErrorInfo {
-  /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' */
+  /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload' */
   type: string;
   message: string;
   traceback?: string;
+  /** an s3.save that failed: why, how far it got, and whether s3.resume can continue it */
+  upload?: S3UploadFailure;
+}
+
+/** Where Save to S3 writes: the bucket (as S3Location has it) and the object key (`results/pbmc.h5ad`, or the .zarr
+ *  folder's key `results/pbmc.zarr`, no trailing slash). No credentials: the worker's fetch has them. */
+export interface S3Target {
+  endpoint: string;
+  bucket: string;
+  style: S3Location['style'];
+  key: string;
+}
+
+/** Why an upload stopped (storage/s3upload.ts FailKind): `done` of `total` bytes sent; `resumable`: s3.resume continues it
+ *  (network lost, expired credentials), else nothing is left behind. */
+export interface S3UploadFailure {
+  kind: 'network' | 'denied' | 'quota' | 'expired' | 'other';
+  done: number;
+  total: number;
+  resumable: boolean;
+  code?: string;
 }
 
 export class BackendError extends Error {
   readonly type: string;
   readonly traceback?: string;
+  readonly upload?: S3UploadFailure;
   constructor(info: BackendErrorInfo) {
     super(info.message);
     this.type = info.type;
     this.traceback = info.traceback;
+    this.upload = info.upload;
   }
 }
 
@@ -1029,7 +1067,11 @@ export type WireToWorker =
   | { kind: 'boot'; base: string; interruptBuffer?: SharedArrayBuffer }
   | { kind: 'request'; id: number; method: Method; params: unknown }
   /** abort the running packages.install's downloads (it rejects with type 'Cancelled') */
-  | { kind: 'cancel-install' };
+  | { kind: 'cancel-install' }
+  /** the credentialed S3 buckets the worker's fetch signs requests to (never given to Python) */
+  | { kind: 's3-auth'; list: S3Auth[] }
+  /** abort the running s3.save upload (it rejects with type 'Cancelled', nothing written) */
+  | { kind: 'cancel-upload' };
 
 export type WireFromWorker =
   | { kind: 'response'; id: number; ok: true; result: unknown }

@@ -5,6 +5,7 @@
      The Results tab joins once a result exists. Not built: the Overlay laptop variant. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import { steps } from '../../state/steps.svelte';
   import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -27,7 +28,8 @@
   let closeT: ReturnType<typeof setTimeout> | undefined;
 
   // restoring, switching or merging datasets: the workspace's scrim shows the card
-  const showJob = $derived(steps.busy && steps.job.phase !== 'restoring' && !steps.job.dataset);
+  // a failed S3 save stays as the card's error mode until Dismiss
+  const showJob = $derived((steps.busy && steps.job.phase !== 'restoring' && !steps.job.dataset) || (!steps.busy && !!s3save.failed));
 
   // ---- resize
   function down(e: PointerEvent) {

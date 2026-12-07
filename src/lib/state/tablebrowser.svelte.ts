@@ -2,10 +2,13 @@
 // txt, gz, xlsx). One instance per open dialog. It starts in the folder the open dataset came from when that was S3,
 // else at the root of the most recently used bucket, else at the Other bucket form. The listing is the picker's
 // (s3list.svelte.ts); the bucket list is Settings > Storage > S3 connections (s3conn.svelte.ts). A bucket found through
-// Other bucket joins that list, and so does the one a table is taken from.
+// Other bucket joins that list, and so does the one a table is taken from. A credentialed bucket's option ends in its
+// key's last four ("…7Q2F"), or "Reconnect · credentials not kept" when its secret is gone (choosing it opens Reconnect).
 import { objectUrl, parseBucket, type S3Location } from '../storage/s3';
-import { atFolder, bucketId, connLabel, isTableFile, startPlace, tableRows, type TableRow } from '../storage/s3conn';
+import { keySuffix } from '../storage/s3auth';
+import { atFolder, bucketId, connLabel, isTableFile, startPlace, tableRows, type Connection, type TableRow } from '../storage/s3conn';
 import { s3conn } from './s3conn.svelte';
+import { s3connect } from './s3connect.svelte';
 import { S3Listing } from './s3list.svelte';
 
 /** The Bucket select's value for "Other bucket…". */
@@ -52,7 +55,8 @@ export class TableBrowser extends S3Listing {
   /** The Bucket select's options: the configured buckets, the one shown if it is not among them (removed in Settings
    *  while open), then Other bucket…. */
   get options(): { value: string; label: string }[] {
-    const list = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) }));
+    const cred = (c: Connection) => (c.auth ? (s3conn.isLost(c) ? ' · Reconnect · credentials not kept' : ` · ${keySuffix(c.auth.keyId)}`) : '');
+    const list = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) + cred(c) }));
     const loc = this.loc;
     if (!this.other && loc && !list.some((o) => o.value === bucketId(loc))) list.push({ value: bucketId(loc), label: connLabel(loc) });
     return [...list, { value: OTHER, label: 'Other bucket…' }];
@@ -61,6 +65,11 @@ export class TableBrowser extends S3Listing {
   /** The select's value. */
   get bucket(): string {
     return this.other || !this.loc ? OTHER : bucketId(this.loc);
+  }
+
+  /** The bucket shown has credentials: the lock on the select. */
+  get locked(): boolean {
+    return !this.other && !!this.loc && !!s3conn.find(this.loc)?.auth;
   }
 
   /** A choice in the Bucket select. */
@@ -76,6 +85,20 @@ export class TableBrowser extends S3Listing {
     if (!c) return;
     this.other = false;
     void this.openLoc({ endpoint: c.endpoint, bucket: c.bucket, style: c.style, prefix: '' });
+    if (s3conn.isLost(c)) this.reconnect();
+  }
+
+  /** "Connect with credentials" (next to List): connected, the bucket is listed. */
+  connect() {
+    s3connect.open({
+      mode: 'new',
+      done: (loc) => {
+        this.other = false;
+        this.otName = '';
+        this.formError = '';
+        void this.openLoc(loc);
+      },
+    });
   }
 
   /** Other bucket… > List. A bucket that answers joins the configured list and is shown as one; one that doesn't
