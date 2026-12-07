@@ -4,6 +4,7 @@
 import {
   Archive,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ChartColumn,
   ChartScatter,
@@ -74,6 +75,7 @@ import {
 const RAW = {
   archive: Archive,
   'arrow-down': ArrowDown,
+  'arrow-right': ArrowRight,
   'arrow-up': ArrowUp,
   'chart-column': ChartColumn,
   'chart-scatter': ChartScatter,
