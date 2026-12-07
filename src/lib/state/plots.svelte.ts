@@ -10,7 +10,7 @@
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
-import { stepPlot, type PlotSpec } from './workflowPlot';
+import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
 
 export const MAIN = 'main';
 
@@ -690,17 +690,30 @@ class Plots {
    *  re-run in place (PCA, UMAP, integration), is shown, as the notebook dashboard does, even if the user had picked
    *  other data; Cluster and Doublet Detection color the plot by their output. `before`: the plottable embedding keys
    *  before the run; `step`: the step's name; `params`: the run's recorded params (UMAP's n_components, the flavor).
-   *  `spec`: the workflow's `[plot]` and the step slot's `plot` (workflowPlot.ts): the slot's overrides the rule above,
-   *  the workflow's is the default where the rule says nothing; both stop once the user changed the main plot's data
-   *  or color by hand (`handEdited`), the rule never does. A workflow default the plot already shows changes nothing
-   *  (the view stays where it is). */
-  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined, spec: { workflow?: PlotSpec; slot?: PlotSpec } = {}) {
+   *  `spec`: the workflow's `[plot]` and the step slot's `plot` (workflowPlot.ts): the slot's overrides the rule above;
+   *  the workflow's applies only where the step made its value usable (the embedding or column is new: `columnsBefore`
+   *  are the obs columns before the run); both stop once the user changed the main plot's data or color by hand
+   *  (`handEdited`), the rule never does. A step with none of these leaves the plot as it is. */
+  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined, spec: { workflow?: PlotSpec; slot?: PlotSpec; columnsBefore?: string[] } = {}) {
     const s = dataset.summary;
     const now = embeddings(s).map((o) => o.key);
-    const { data, color } = stepPlot({ step, params, before, now, columns: colorColumns(s), workflow: spec.workflow, slot: spec.slot, handEdited: this.handEdited });
+    const columns = colorColumns(s);
+    const { data, color } = stepPlot({ step, params, before, now, columnsBefore: spec.columnsBefore ?? columns, columns, workflow: spec.workflow, slot: spec.slot, handEdited: this.handEdited });
     if (data && (data.from !== 'workflow' || this.mainControls.data_key !== data.value)) this.showEmbedding(data.value);
     const cur = this.mainControls;
     if (color && (color.from !== 'workflow' || cur.color !== color.value || cur.gene)) this.showColumn(color.value);
+  }
+
+  /** The workflow's `[plot]` as far as the open data has its values: at dataset open, and on a workflow switch
+   *  (`switched`: the hand edit that stopped the defaults is forgotten, the new workflow starts afresh). */
+  applyWorkflowPlot(spec: PlotSpec, switched = false) {
+    if (switched) this.handEdited = false;
+    const s = dataset.summary;
+    if (!s) return;
+    const { data, color } = openPlot(spec, embeddings(s).map((o) => o.key), colorColumns(s));
+    if (data && this.mainControls.data_key !== data) this.showEmbedding(data);
+    const cur = this.mainControls;
+    if (color && (cur.color !== color || cur.gene)) this.showColumn(color);
   }
 
   /** The main plot on embedding `key`, in view. */

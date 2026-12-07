@@ -29,6 +29,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
     plotData.reset();
     await datasets.opened();
     await steps.load();
+    plots.applyWorkflowPlot(workflows.active?.plot); // the workflow's [plot], as far as the data has it
     if (keepHvg) await steps.keepOnlyHvgs();
     await views.load();
     dataset.pending = null;
@@ -55,6 +56,7 @@ export async function openView() {
     plotData.reset();
     await datasets.opened();
     await steps.load();
+    plots.applyWorkflowPlot(workflows.active?.plot); // the workflow's [plot], as far as the data has it
     await views.load();
     dataset.pending = null;
     ui.section = 'analyze';

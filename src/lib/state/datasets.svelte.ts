@@ -391,7 +391,7 @@ class Datasets {
       plots.followData = r.plot.followData;
       plots.followColor = r.plot.followColor;
       plots.handEdited = r.plot.handEdited ?? false;
-    }
+    } else plots.applyWorkflowPlot(workflows.active?.plot);
     ui.setViewOnly(!!dataset.lazy);
   }
 

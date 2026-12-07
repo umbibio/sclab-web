@@ -8,7 +8,7 @@ import { untrack } from 'svelte';
 import { COMBINE_STEP, combineView, DETECTION_STEP, DOUBLET_LABEL, dropLine, METHODS, type CombineView } from './combine';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
-import { embeddings, plots } from './plots.svelte';
+import { colorColumns, embeddings, plots } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { selectRun } from './selectRun.svelte';
 import { steps } from './steps.svelte';
@@ -102,13 +102,14 @@ class Doublets {
     const params = { rule: v.rule, methods: v.methods.filter((m) => m.on).map((m) => m.name) };
     const keys = () => embeddings(dataset.summary).map((o) => o.key);
     const before = keys();
+    const columnsBefore = colorColumns(dataset.summary);
     const ok = await steps.runBasic(COMBINE_STEP, params, 'Combine calls');
     // as after a step run (stepPlot): the main plot colored by doublet_label
     if (ok) {
       // a workflow slot of combine_doublets (hidden: not in the row) carries its own plot, as any step's slot does
       const slots = this.schema?.slots ?? [];
       const slot = slots.find((x) => x.active) ?? slots[0];
-      plots.showStepPlot(before, COMBINE_STEP, params, { workflow: workflows.active?.plot, slot: slot?.plot });
+      plots.showStepPlot(before, COMBINE_STEP, params, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
     }
     return ok;
   }

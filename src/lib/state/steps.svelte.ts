@@ -29,7 +29,7 @@ import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages } from './packages.svelte';
-import { embeddings, plots } from './plots.svelte';
+import { colorColumns, embeddings, plots } from './plots.svelte';
 import { ranMarks, runKey } from './ranmarks';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -966,11 +966,12 @@ class Steps {
         : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
       const secs = (Date.now() - started) / 1000;
       const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
+      const columnsBefore = colorColumns(dataset.summary);
       dataset.summary = res.summary;
       if (!action) {
         const own = this.item(name);
         const slot = own?.step.slots?.find((x) => x.id === own.slot);
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true), { workflow: workflows.active?.plot, slot: slot?.plot });
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true), { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
       }
       if (!preview) {
         this.durations.set(res.summary.history.length - 1, secs);

@@ -6,6 +6,7 @@
 // Switching keeps the values the user changed ("Standard · 2 changed values kept").
 // The Workflows page (editor.svelte.ts) saves, adds and deletes custom workflows through here.
 import type { WorkflowInfo } from '../backend';
+import { plots } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -213,6 +214,7 @@ class Workflows {
     await this.busyWith(`Can't switch to ${w.name}`, async () => {
       const r = await steps.setWorkflow(w.key ? { key: w.key } : { toml: w.toml });
       this.active = r.workflow;
+      plots.applyWorkflowPlot(r.workflow?.plot, true);
       if (r.kept) toasts.push('info', `${w.name} · ${plural(r.kept, 'changed value', 'changed values')} kept`);
     });
   }
@@ -223,6 +225,7 @@ class Workflows {
       const r = await steps.setWorkflow({ toml: await file.text() });
       if (r.workflow) this.addCustom([r.workflow]);
       this.active = r.workflow;
+      plots.applyWorkflowPlot(r.workflow?.plot, true);
       const name = r.workflow?.name ?? file.name;
       const parts = [`${name} imported`, ...r.warnings];
       if (r.kept) parts.push(plural(r.kept, 'changed value kept', 'changed values kept'));
@@ -243,6 +246,7 @@ class Workflows {
       const r = await steps.setWorkflow({ toml });
       if (r.workflow) this.addCustom([r.workflow]);
       this.active = r.workflow;
+      plots.applyWorkflowPlot(r.workflow?.plot, true);
       toasts.push('success', `${name} saved`);
       ok = true;
     });
@@ -277,7 +281,10 @@ class Workflows {
       const list = this.#custom.filter((c) => c.name !== info.name || c.name === oldName);
       const i = list.findIndex((c) => c.name === oldName);
       this.custom = i < 0 ? [...list, info] : list.map((c, k) => (k === i ? info : c));
-      if (open) this.active = info;
+      if (open) {
+        this.active = info;
+        plots.applyWorkflowPlot(info.plot, true);
+      }
       else if (inUse) this.#ref = info.toml; // chosen for the next dataset open
       this.persist();
       toasts.push(kept ? 'info' : 'success', kept ? `${info.name} · ${plural(kept, 'changed value', 'changed values')} kept` : `${info.name} saved`);
