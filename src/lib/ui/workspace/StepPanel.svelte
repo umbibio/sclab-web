@@ -10,6 +10,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
+  import { ranLine } from '../../state/ranmarks';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -34,6 +35,8 @@
   const busy = $derived(steps.busy);
   const mine = $derived(busy && job.step === name && job.phase !== 'restoring');
   const reasons = $derived(steps.reasons(name));
+  /** cells the step's last run saw, after a Keep / Drop (0: not marked) */
+  const ranOn = $derived(steps.ranOn(name));
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
@@ -128,6 +131,7 @@
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
         <h3>{steps.label(name)}</h3>
+        {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if offer}

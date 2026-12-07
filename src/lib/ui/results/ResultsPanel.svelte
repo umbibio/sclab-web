@@ -2,11 +2,18 @@
 <script lang="ts">
   import type { ResultInfo } from '../../backend';
   import { kindOf } from '../../state/resultKinds';
+  import { ranOnText } from '../../state/ranmarks';
   import { results } from '../../state/results.svelte';
+  import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
 
   const cur = $derived(results.current);
+  /** "Ran on N cells" for a result of a step that ran before a Keep / Drop, else '' */
+  const ranOn = (r: ResultInfo) => {
+    const n = steps.ranOnResult(r.history_id);
+    return n ? ranOnText(n) : '';
+  };
   /** newest first, grouped by kind (the list is in uns order, so later keys are newer) */
   const groups = $derived.by(() => {
     const out: { label: string; items: ResultInfo[] }[] = [];
@@ -46,6 +53,7 @@
       <span class="meta">{results.created(cur)}</span>
       <Icon name="chevron-down" size={14} style="color:var(--sc-ink-2)" />
     </button>
+    {#if ranOn(cur)}<div class="ranon">{ranOn(cur)}</div>{/if}
     {#if open}
       <div class="menu" role="menu" aria-label="Results">
         {#each groups as g (g.label)}
@@ -53,7 +61,7 @@
           {#each g.items as r (r.key)}
             <button type="button" data-sc="row" role="menuitemradio" aria-checked={r.key === cur.key} class="item" class:on={r.key === cur.key} onclick={() => choose(r.key)}>
               <span class="iname">{r.name}</span>
-              <span class="meta">{results.created(r) || r.key}</span>
+              <span class="meta">{[results.created(r) || r.key, ranOn(r)].filter(Boolean).join(' · ')}</span>
             </button>
           {/each}
         {/each}
@@ -92,6 +100,12 @@
     flex: 0 0 auto;
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-regular);
+    color: var(--sc-muted);
+  }
+  .ranon {
+    margin-top: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
     color: var(--sc-muted);
   }
   .menu {
