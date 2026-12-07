@@ -1,0 +1,42 @@
+// Earlier steps after Keep / Drop (HANDOFF "Selection UI", decided 2026-12-06 option a): results of steps that already
+// ran are kept (subset to the remaining cells) and marked "Ran on N cells · rerun to update". A step is marked when a
+// successful filter_rows ran after its last successful run; N is the cell count its last run produced (shape_after, the
+// cells its results describe; a second Keep keeps the older count). Rerunning the step clears it. Pure, from history.
+import type { HistoryEntry } from '../backend/protocol';
+
+/** steps that select or label cells: never marked themselves */
+const SELECTION_STEPS = new Set(['filter_rows', 'apply_label']);
+
+/** key of a step's run: the step name, and its workflow slot when not the step's first ("pca|pca_2") */
+export function runKey(e: Pick<HistoryEntry, 'step' | 'slot'>): string {
+  return e.slot ? `${e.step}|${e.slot}` : e.step;
+}
+
+/** The marked steps: run key → the cell count its last run saw. Only steps whose last successful run came before a
+ *  successful filter_rows (and only when the current count differs). */
+export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<string, number> {
+  const last = new Map<string, { i: number; n: number | null }>();
+  let lastFilter = -1;
+  history.forEach((e, i) => {
+    if ((e.status ?? 'success') !== 'success') return;
+    if (e.step === 'filter_rows') lastFilter = i;
+    if (SELECTION_STEPS.has(e.step)) return;
+    last.set(runKey(e), { i, n: e.shape_after?.[0] ?? e.shape_before?.[0] ?? null });
+  });
+  const marks = new Map<string, number>();
+  for (const [k, { i, n }] of last) if (i < lastFilter && n != null && n !== nObs) marks.set(k, n);
+  return marks;
+}
+
+/** "Ran on 11,834 cells · rerun to update" (step chip tooltip) */
+export const ranTip = (n: number) => `Ran on ${n.toLocaleString('en-US')} cells · rerun to update`;
+/** "Ran on 11,834 cells · now 2,340 · rerun to update" (step panel) */
+export const ranLine = (n: number, now: number) =>
+  `Ran on ${n.toLocaleString('en-US')} cells · now ${now.toLocaleString('en-US')} · rerun to update`;
+/** "Kept 2,340 cells · 7 earlier steps ran on 11,834 cells" (toast after Keep; Drop: "Dropped 9,494 cells · …").
+ *  `before`: the cell count before the filter. */
+export function keptToast(drop: boolean, changed: number, marked: number, before: number): string {
+  const head = `${drop ? 'Dropped' : 'Kept'} ${changed.toLocaleString('en-US')} cells`;
+  if (!marked) return head;
+  return `${head} · ${marked} earlier ${marked === 1 ? 'step' : 'steps'} ran on ${before.toLocaleString('en-US')} cells`;
+}
