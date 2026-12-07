@@ -813,6 +813,8 @@ export class MockBackend implements Backend {
       // sclab dev42's Cells: a text or categorical obs column (none: all cells) and its categories (sorted; not set:
       // all; a caller's list: those offered); Order's embedding: an obsm key (none: the path's)
       const cols = this.gpColumns();
+      // the options are listed here: mockPanel's "not found" (from the schema's empty options) doesn't apply
+      for (const k of ['cells_key', 'order_rep', 'order_fit_key', 'root_key']) if (ps[k]) delete ps[k].reason;
       const key = typeof values.cells_key === 'string' && values.cells_key ? values.cells_key : null;
       const col = key ? cols.find((c) => c.name === key) : undefined;
       ps.cells_key = { ...ps.cells_key, options: [['', null], ...cols.map((c): [string, unknown] => [c.name, c.name])], value: col ? key : null,
@@ -1048,16 +1050,55 @@ export class MockBackend implements Backend {
     return (this.obsFrame ??= mockObs()).cols.filter((c) => kinds.get(c.name) === 'categorical' || kinds.get(c.name) === 'text');
   }
 
-  /** Cells' mask (cells_key one of cells_values; null: all cells). */
-  private gpCells(params: { cells_key?: unknown; cells_values?: unknown }): boolean[] | null {
+  /** Cells' mask (cells_key one of cells_values, and the cells cells_selection picks; null: all cells). */
+  private gpCells(params: { cells_key?: unknown; cells_values?: unknown; cells_selection?: unknown }): boolean[] | null {
     const key = typeof params.cells_key === 'string' && params.cells_key ? params.cells_key : null;
-    if (!key) return null;
-    const col = this.gpColumns().find((c) => c.name === key);
-    if (!col) throw new BackendError({ type: 'LookupError', message: `Subset by '${key}' not found` });
-    const keep = new Set(Array.isArray(params.cells_values) ? params.cells_values.map(String) : col.values.map(String));
-    const mask = col.values.map((v) => v != null && keep.has(String(v)));
-    if (!mask.some(Boolean)) throw valueError('No cells selected');
+    const sel = this.gpSel(params.cells_selection);
+    if (!key && !sel) return null;
+    let mask: boolean[] | null = null;
+    if (key) {
+      const col = this.gpColumns().find((c) => c.name === key);
+      if (!col) throw new BackendError({ type: 'LookupError', message: `Subset by '${key}' not found` });
+      const keep = new Set(Array.isArray(params.cells_values) ? params.cells_values.map(String) : col.values.map(String));
+      mask = col.values.map((v) => v != null && keep.has(String(v)));
+    }
+    if (sel) mask = Array.from(sel, (b, i) => !!b && (mask ? mask[i] : true));
+    if (!mask!.some(Boolean)) throw valueError('No cells selected');
     return mask;
+  }
+
+  /** The cells a Guided Pseudotime selection param picks (sclab dev53's selection_mask; null: none given). */
+  private gpSel(p: unknown): Uint8Array | null {
+    if (!p || typeof p !== 'object') return null;
+    const q = p as { filters?: Record<string, unknown>; shape?: unknown; mask?: unknown };
+    if (!(q.filters && Object.keys(q.filters).length) && !q.shape && !q.mask) return null;
+    return this.selMask(q as never);
+  }
+
+  /** sclab's reasons about the Guided Pseudotime selections (Cells first, then Principal curve's fit subset): a
+   *  missing column or selection, a stale mask, no cells, too few cells to fit (null: none). */
+  private gpSelReason(panel: PanelState): { cells: string | null; fit: string | null } {
+    const ps = panel.params;
+    const val = (k: string) => ps[k]?.value;
+    const why = (e: unknown) => (e instanceof BackendError ? e.message : String(e));
+    let cells: boolean[] | null;
+    try {
+      cells = this.gpCells({ cells_key: val('cells_key'), cells_values: val('cells_values'), cells_selection: val('cells_selection') });
+    } catch (e) {
+      return { cells: why(e), fit: null };
+    }
+    const principal = val('order_method') === 'Auto' && val('order_auto') === 'Principal curve';
+    if (!principal) return { cells: null, fit: null };
+    let fit: Uint8Array | null;
+    try {
+      fit = this.gpSel(val('order_fit_selection'));
+    } catch (e) {
+      return { cells: null, fit: why(e) };
+    }
+    if (!fit) return { cells: null, fit: null };
+    let n = 0;
+    for (let i = 0; i < fit.length; i++) if (fit[i] && (!cells || cells[i])) n++;
+    return { cells: null, fit: n < 10 ? `Principal curve needs at least 10 cells in the fit subset (got ${n})` : null };
   }
 
   /** Guided Pseudotime's run: obs[key] (and key_path_residue) and obsm[key_path] in the mock dataset. */
@@ -1555,7 +1596,12 @@ export class MockBackend implements Backend {
         const own = slot && slot.id !== slots[0].id ? `slot:${slot.id}` : step.name;
         if (!this.panelMemory.has(own)) this.panelMemory.set(own, new Map());
         const panel = this.adaptMock(step.name, mockPanel(step, p.params, slot?.s.defaults ?? {}, this.panelMemory.get(own), this.batches), p.params);
-        if (step.name === GP) panel.reason = gpReason(panel, this.lazy, MOCK_SUMMARY.obs.some((o) => o.name === 'total_counts'));
+        if (step.name === GP) {
+          // the selections (sclab dev53): Cells before Order, the fit subset after the Order reasons
+          const base = gpReason(panel, this.lazy, MOCK_SUMMARY.obs.some((o) => o.name === 'total_counts'));
+          const sr = this.gpSelReason(panel);
+          panel.reason = base === 'No cells selected' ? base : (sr.cells ?? base ?? sr.fit);
+        }
         // sclab's order: X not loaded (a Zarr in view only, for the steps that read it), a value not offered, the step's
         const unknown = Object.values(panel.params).find((x) => x.reason)?.reason ?? null;
         const needsLoad = this.lazy && !LAZY_OK.has(step.name);
