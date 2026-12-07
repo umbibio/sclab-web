@@ -39,6 +39,10 @@ export interface KeepAsk {
   params: Record<string, unknown>;
   /** the selection in words, for History-like texts */
   text: string;
+  /** the dialog's line (Drop doublets: "Called doublet by any of scrublet · recorded in History") instead of the default */
+  line?: string;
+  /** the job's title instead of "Keep selected" / "Drop selected" ("Drop doublets") */
+  job?: string;
 }
 
 /** The Label panel's fields. `key`: an obs column, NEW_KEY ("New key…") or '' (none chosen). */
@@ -130,15 +134,22 @@ class SelectRun {
   async openAsk(kind: KeepKind) {
     const sel = selection.current;
     if (!sel || !this.can(kind)) return;
+    await this.openAskFor(kind, () => this.paramsOf(sel), sel.total, fullText(sel));
+  }
+
+  /** The same for cells another button names (Drop doublets): `params` are filter_rows' (filters, shape or mask), `total` the
+   *  cells now, `extra` the dialog's line and the job's title. The caller checked that it can run. */
+  async openAskFor(kind: KeepKind, params: () => Promise<Record<string, unknown>> | Record<string, unknown>, total: number, text: string, extra: Pick<KeepAsk, 'line' | 'job'> = {}) {
+    if (this.asking || !steps.canRunBasic) return;
     this.asking = kind;
     try {
-      const params = await this.paramsOf(sel);
-      const c = await runtime.backend.call('selection.count', { ...params, drop: kind === 'drop' } as never);
+      const p = await params();
+      const c = await runtime.backend.call('selection.count', { ...p, drop: kind === 'drop' } as never);
       if (c.reason) {
         toasts.push('error', `Can't ${kind} cells · ${c.reason}`);
         return;
       }
-      this.ask = { kind, selected: c.selected, kept: c.kept, total: sel.total, params, text: fullText(sel) };
+      this.ask = { kind, selected: c.selected, kept: c.kept, total, params: p, text, ...extra };
     } catch (e) {
       toasts.push('error', `Can't ${kind} cells · ${toErrorInfo(e).message.split('\n')[0]}`);
     } finally {
@@ -155,7 +166,7 @@ class SelectRun {
     const keep = a.kind === 'keep';
     return {
       title: `${keep ? 'Keep' : 'Drop'} ${fmtInt(a.selected)} cells?`,
-      line: keep ? `Removes ${fmtInt(a.total - a.selected)} cells · recorded in History` : 'Removes them · recorded in History',
+      line: a.line ?? (keep ? `Removes ${fmtInt(a.total - a.selected)} cells · recorded in History` : 'Removes them · recorded in History'),
     };
   }
 
@@ -167,7 +178,7 @@ class SelectRun {
     this.ask = null;
     const drop = a.kind === 'drop';
     const before = dataset.summary?.n_obs ?? a.total;
-    const ok = await steps.runBasic('filter_rows', { ...a.params, n: a.selected, ...(drop ? { drop: true } : {}) }, drop ? 'Drop selected' : 'Keep selected');
+    const ok = await steps.runBasic('filter_rows', { ...a.params, n: a.selected, ...(drop ? { drop: true } : {}) }, a.job ?? (drop ? 'Drop selected' : 'Keep selected'));
     if (!ok) return false;
     selection.clear();
     this.label = null;

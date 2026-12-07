@@ -8,6 +8,7 @@
 //   Integration obsm["{use_rep}_{flavor}"]
 //   Cluster    obs["leiden"]
 //   Doublets   obs["{flavor}_label"] (also _score, _cluster)
+//   Combine    obs["doublet_label"], "doublet_n_calls" (Doublet Detection's Combine calls area)
 
 type Params = Record<string, unknown> | null | undefined;
 
@@ -43,10 +44,10 @@ export function stepEmbedding(step: string, params: Params, before: string[], no
   return find(added) ?? find(now) ?? added.find((k) => /umap/i.test(k)) ?? added[0] ?? null;
 }
 
-/** The obs column the main plot is colored by after a step (Cluster: leiden; Doublet Detection: the flavor's call), when
- *  the data has it. */
+/** The obs column the main plot is colored by after a step (Cluster: leiden; Doublet Detection: the flavor's call; Combine
+ *  calls: doublet_label), when the data has it. */
 export function stepColor(step: string, params: Params, obs: string[]): string | null {
   const flavor = params?.flavor;
-  const key = step === 'cluster' ? 'leiden' : step === 'doublet_detection' && typeof flavor === 'string' && flavor ? `${flavor}_label` : '';
+  const key = step === 'cluster' ? 'leiden' : step === 'combine_doublets' ? 'doublet_label' : step === 'doublet_detection' && typeof flavor === 'string' && flavor ? `${flavor}_label` : '';
   return key && obs.includes(key) ? key : null;
 }

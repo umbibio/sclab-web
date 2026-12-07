@@ -805,6 +805,8 @@ def steps_list():
         if st.get("hidden"):
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
+        if st["name"] in _SUBSTEPS:
+            st["sub"] = _substeps(session, st["name"])
         out.append(st)
     if not any("slots" in st for st in out):  # sclab before workflows: category order
         out.sort(key=lambda st: st["order"])
@@ -812,6 +814,24 @@ def steps_list():
     out += _missing_steps(session, {st["name"] for st in out})
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
+
+
+# Hidden steps (sclab: shown inside another step's panel; Session.steps() leaves them out), by the step whose
+# panel shows them. Their schemas go with the owner's, as ``sub``; step.panel_state / run / action take their names.
+_SUBSTEPS = {"doublet_detection": ("combine_doublets",)}
+
+
+def _substeps(session, owner: str) -> list[dict]:
+    """The schemas of the hidden steps shown in ``owner``'s panel (those this sclab has)."""
+    from sclab.dataset.processor.schema import step_schema
+
+    out = []
+    for name in _SUBSTEPS[owner]:
+        st = next((s for s in session.processor.steps.values() if getattr(s, "name", None) == name), None)
+        if st is None:  # an older sclab
+            continue
+        out.append({**step_schema(type(st)), "available": True, "unavailable": None, "needs": [], "install": None, "slots": []})
+    return out
 
 
 def _missing_steps(session, listed: set) -> list[dict]:
@@ -2608,7 +2628,23 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
     elif step == "guided_pseudotime" and S.adata is not None:
         _adapt_gp_fit(state)
+    elif step == "combine_doublets" and S.adata is not None:
+        _adapt_combine(state)
     return state
+
+
+def _adapt_combine(state: dict) -> None:
+    """Combine calls: ``n_doublets`` (cells called doublet now: Drop doublets' count) and ``combined`` (the rule and
+    methods of the last combine, from ``uns["doublet"]["params"]``, or None before one)."""
+    obs, uns = S.adata.obs, S.adata.uns
+    has = "doublet_label" in obs
+    state["n_doublets"] = int((obs["doublet_label"] == "doublet").sum()) if has else 0
+    params = (uns.get("doublet") or {}).get("params") if has and hasattr(uns.get("doublet"), "get") else None
+    state["combined"] = (
+        {"rule": str(params.get("rule")), "methods": [str(m) for m in params.get("methods") or ()]}
+        if params and params.get("rule")
+        else None
+    )
 
 
 def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):

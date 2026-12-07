@@ -285,6 +285,21 @@ const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params
   ...o,
 });
 
+/** sclab's detection methods (sclab.tools.doublet_detection DOUBLET_METHODS): the Doublet Detection flavors and Combine calls' methods */
+const DOUBLET_METHODS = ['doubletdetection', 'scDblFinder', 'scrublet'] as const;
+const DOUBLET_RULES = ['any', 'majority', 'all'] as const;
+
+/** sclab's hidden step `combine_doublets` ("Combine Doublet Calls"), shown in Doublet Detection's panel (`sub`) */
+const COMBINE_STEP: StepSchema = {
+  name: 'combine_doublets', description: 'Combine Doublet Calls', label: 'Combine doublet calls', short_label: 'Combine', category: 'processing', hidden: true,
+  available: true, unavailable: null, install: null, pipeline: false, order: 1000, background: false, run_label: 'Combine', slots: [],
+  params: [
+    P({ type: 'Choice', name: 'rule', label: 'Rule', default: 'any', options: [...DOUBLET_RULES] }),
+    P({ type: 'Choice', name: 'methods', label: 'Methods', multiple: true, options: { source: 'DoubletCalls' }, default: { source: 'DoubletCalls' } }),
+  ],
+  actions: [{ type: 'Action', name: 'drop_doublets', label: 'Drop doublets', style: 'danger', help: '', enabled: true, tooltip: '' }],
+};
+
 export const MOCK_STEPS: StepSchema[] = [
   STEP({ name: 'qc', description: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
     params: [
@@ -323,7 +338,8 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', options: { source: 'ObsValues', param: 'group_key' } }),
     ] }),
   STEP({ name: 'doublet_detection', description: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
-    params: [P({ type: 'Choice', name: 'method', label: 'Method', default: 'scrublet', options: ['scrublet', 'scDblFinder'] })] }),
+    // sclab's `flavor`: every detection method (DOUBLET_METHODS); Combine calls lists the same
+    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'scrublet', options: [...DOUBLET_METHODS] })] }),
   STEP({ name: 'subsample_cells', description: 'Subsample Cells', label: 'Subsample cells', category: 'processing', short_label: 'Subsample', pipeline: false, order: 80, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
@@ -423,7 +439,7 @@ function mockPanel(
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }), ...(unknown && { reason: unknown }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
-  const unavailable = step.name === 'doublet_detection' && values.method === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
+  const unavailable = step.name === 'doublet_detection' && values.flavor === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
   // blocked by inputs: Neighbors before PCA ran
   const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
   return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
@@ -720,8 +736,10 @@ export class MockBackend implements Backend {
     // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
     const known = MOCK_STEPS.map((st) =>
       st.name === 'doublet_detection' && !this.installed.has('scrublet')
-        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 } }
-        : st,
+        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 }, sub: [COMBINE_STEP] }
+        : st.name === 'doublet_detection'
+          ? { ...st, sub: [COMBINE_STEP] }
+          : st,
     );
     const missing = [...new Set(this.wf.steps.map((s) => s.step))]
       .filter((n) => !MOCK_STEPS.some((st) => st.name === n))
@@ -1140,6 +1158,114 @@ export class MockBackend implements Backend {
   /** Keep / Drop or Label changed the synthetic frames: the next open builds them again */
   private framesDirty = false;
 
+  // ---------- Doublet Detection's Combine calls (sclab's hidden step combine_doublets) ----------
+
+  /** the methods with a `{method}_label` column, in the order they ran */
+  private dblRan: string[] = [];
+  /** the last combine's rule and methods (sclab: uns["doublet"]["params"]) */
+  private dblCombined: { rule: string; methods: string[] } | null = null;
+
+  private dblFrame() {
+    return (this.obsFrame ??= mockObs());
+  }
+
+  /** An obs column of the synthetic frame, made or replaced (dropped again on the next open). */
+  private dblColumn(name: string, info: { kind: 'categorical' | 'numeric'; dtype: string }, values: Cell[]) {
+    const obs = this.dblFrame();
+    const col = obs.cols.find((c) => c.name === name);
+    if (col) col.values = values;
+    else obs.cols.push({ name, kind: info.kind === 'numeric' ? 'number' : 'text', dtype: info.dtype, values });
+    if (!MOCK_SUMMARY.obs.some((o) => o.name === name)) {
+      MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs, info.kind === 'numeric' ? { name, kind: 'numeric', dtype: info.dtype } : { name, kind: 'categorical', dtype: info.dtype, n_categories: 2 }];
+    }
+    if (info.kind === 'categorical') this.catsOf.set(name, ['singlet', 'doublet']);
+    this.labelCols.add(name);
+    this.framesDirty = true;
+  }
+
+  /** The calls of a method: about 4% of the cells (another cells per method). */
+  private dblCalls(method: string): Cell[] {
+    const rnd = mockRandom(101 + DOUBLET_METHODS.indexOf(method as never));
+    return this.dblFrame().index.map(() => (rnd() < 0.04 ? 'doublet' : 'singlet'));
+  }
+
+  /** A detection run: its calls are in obs, and sclab combines after it (the current rule, every method run). */
+  private detected(method: string) {
+    if (!this.dblRan.includes(method)) this.dblRan.push(method);
+    this.dblColumn(`${method}_label`, { kind: 'categorical', dtype: 'category' }, this.dblCalls(method));
+    const methods = this.dblRan.filter((m) => !this.dblCombined || this.dblCombined.methods.includes(m) || m === method);
+    this.combine(this.dblCombined?.rule ?? 'any', methods);
+    const entry = this.combineEntry(this.dblCombined!);
+    MOCK_SUMMARY.history.push(entry);
+  }
+
+  private combineEntry(c: { rule: string; methods: string[] }): HistoryEntry {
+    const n: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+    return { step: COMBINE_STEP.description, params: { rule: c.rule, methods: c.methods }, status: 'success', shape_before: n, shape_after: n };
+  }
+
+  /** combine_doublets' columns: doublet_n_calls and doublet_label */
+  private combine(rule: string, methods: string[]) {
+    const cols = methods.map((m) => this.dblFrame().cols.find((c) => c.name === `${m}_label`)!.values);
+    const n = this.dblFrame().index.length;
+    const calls = Array.from({ length: n }, (_, i) => cols.filter((v) => v[i] === 'doublet').length);
+    const yes = (k: number) => (rule === 'any' ? k >= 1 : rule === 'majority' ? 2 * k > methods.length : k === methods.length);
+    this.dblColumn('doublet_n_calls', { kind: 'numeric', dtype: 'int64' }, calls);
+    this.dblColumn('doublet_label', { kind: 'categorical', dtype: 'category' }, calls.map((k) => (yes(k) ? 'doublet' : 'singlet')));
+    this.dblCombined = { rule, methods };
+  }
+
+  /** sclab's CombineDoublets.validate */
+  private combineReason(methods: string[]): string | null {
+    if (!this.dblRan.length) return 'Run a detection method first';
+    if (!methods.length) return 'Choose at least one method';
+    const missing = methods.filter((m) => !this.dblRan.includes(m));
+    return missing.length ? `No doublet calls for ${missing.join(', ')}` : null;
+  }
+
+  /** panel_state of combine_doublets: the rule, the methods with calls (all selected unless the caller chose), Drop doublets
+   *  and the rpc's `n_doublets` / `combined` */
+  private combinePanel(q: Record<string, unknown>): PanelState {
+    const ran = [...this.dblRan];
+    const methods = Array.isArray(q.methods) ? (q.methods as string[]) : ran;
+    const rule = typeof q.rule === 'string' ? q.rule : (this.dblCombined?.rule ?? 'any');
+    const reason = this.combineReason(methods);
+    const col = this.dblCombined ? this.dblFrame().cols.find((c) => c.name === 'doublet_label') : undefined;
+    const n = col ? col.values.filter((v) => v === 'doublet').length : 0;
+    const on = ran.length > 0;
+    return {
+      params: {
+        rule: { value: rule, visible: true, enabled: on, options: DOUBLET_RULES.map((r): [string, unknown] => [r, r]) },
+        methods: { value: methods, visible: true, enabled: on, options: ran.map((m): [string, unknown] => [m, m]) },
+      },
+      unavailable: null,
+      reason,
+      warning: null,
+      error: null,
+      tool: null,
+      running: false,
+      actions: { drop_doublets: { enabled: on && n > 0, tooltip: n ? `Remove the ${n} cells called doublet` : "No doublets: no 'doublet_label' column yet or no cell is called one" } },
+      n_doublets: n,
+      combined: this.dblCombined,
+      needs: [],
+      install: null,
+    };
+  }
+
+  /** step.run combine_doublets */
+  private async combineRun(q: Record<string, unknown>, opts?: CallOptions) {
+    const rule = typeof q.rule === 'string' ? q.rule : 'any';
+    const methods = Array.isArray(q.methods) ? (q.methods as string[]) : [...this.dblRan];
+    const reason = this.combineReason(methods);
+    if (reason) throw valueError(reason);
+    if (!(DOUBLET_RULES as readonly string[]).includes(rule)) throw valueError(`Unknown rule: '${rule}', expected one of ${DOUBLET_RULES.join(', ')}`);
+    await this.work(this.hang ? 20000 : 300, 'Running Combine doublet calls', opts);
+    this.combine(rule, methods);
+    const entry = this.combineEntry({ rule, methods });
+    MOCK_SUMMARY.history.push(entry);
+    return { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+  }
+
   /** the next open: back to the file's cells and columns */
   private resetSelectionEdits() {
     if (this.framesDirty) {
@@ -1149,6 +1275,8 @@ export class MockBackend implements Backend {
     MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !this.labelCols.has(c.name));
     this.labelCols.clear();
     this.catsOf.clear();
+    this.dblRan = [];
+    this.dblCombined = null;
     this.masks.clear();
     this.framesDirty = false;
   }
@@ -1635,6 +1763,10 @@ export class MockBackend implements Backend {
         } satisfies PackageList;
         break;
       case 'step.panel_state': {
+        if (p.step === COMBINE_STEP.name) {
+          result = this.combinePanel(p.params ?? {});
+          break;
+        }
         const step = MOCK_STEPS.find((s) => s.name === p.step);
         if (!step) throw new BackendError({ type: 'KeyError', message: `Unknown step: ${p.step}` });
         // the step's first slot keeps the step's own values, a further slot its own (as sclab)
@@ -1667,6 +1799,11 @@ export class MockBackend implements Backend {
         // Keep / Drop and Label: sclab's basic steps (not in the step list)
         if (p.step === 'filter_rows' || p.step === 'apply_label') {
           result = await this.selectionStep(p as never, opts);
+          break;
+        }
+        // Combine calls: sclab's hidden step (it combines obs columns, so it runs on a Zarr not loaded)
+        if (p.step === COMBINE_STEP.name) {
+          result = await this.combineRun(p.params ?? {}, opts);
           break;
         }
         // sclab refuses the steps that read X while it is not loaded
@@ -1709,6 +1846,7 @@ export class MockBackend implements Backend {
         }
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+        if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
         break;
       case 'results.list':

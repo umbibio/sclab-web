@@ -326,6 +326,9 @@ export interface StepSchema {
   /** The active workflow's slots for this step (sclab >= dev25), in workflow order; [] when the
    *  workflow doesn't list it. A step listed twice has two slots, each with its own values. */
   slots?: WorkflowSlot[];
+  /** Hidden steps shown inside this step's panel (rpc): Doublet Detection's `combine_doublets` ("Combine calls"). Not
+   *  steps of the row; `step.panel_state` / `step.run` take their names. */
+  sub?: StepSchema[];
   pipeline: boolean;
   order: number;
   background: boolean;
@@ -384,6 +387,10 @@ export interface PanelState {
    *  order, and cells without one ("too far from the curve"), and `fit`: selected cells in Principal curve's category
    *  fit subset (absent without one); absent without obs["drawn_path"] */
   order_counts?: { ordered: number; too_far: number; fit?: number };
+  /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
+  n_doublets?: number;
+  /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
+  combined?: { rule: string; methods: string[] } | null;
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along

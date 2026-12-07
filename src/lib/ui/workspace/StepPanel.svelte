@@ -4,9 +4,11 @@
      needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check").
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
      Guided Pseudotime: its three sections, Cells · Order · Fit with Start at its end (PseudotimeSections), instead of the
-     generic fields; its actions (PseudotimeActions). -->
+     generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
+     (CombineCalls). -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
+  import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
   import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
@@ -17,6 +19,7 @@
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+  import CombineCalls from './CombineCalls.svelte';
   import GeneField from './GeneField.svelte';
   import NeedsLoad from './NeedsLoad.svelte';
   import ParamField from './ParamField.svelte';
@@ -317,6 +320,8 @@
           {/if}
 
           {#if gp}<PseudotimeActions key={name} />{/if}
+
+          {#if schema.name === DETECTION_STEP}<CombineCalls />{/if}
 
           {#if panel.tool}
             <p class="tool mono">{panel.tool}</p>

@@ -66,6 +66,8 @@ eq(P.stepColor('cluster', {}, ['batch']), null, 'Cluster without a leiden column
 eq(P.stepColor('doublet_detection', { flavor: 'scrublet' }, ['scrublet_label', 'scrublet_score']), 'scrublet_label', 'Doublet Detection: the flavor\'s call');
 eq(P.stepColor('doublet_detection', { flavor: 'doubletdetection' }, ['doubletdetection_label']), 'doubletdetection_label', 'Doublet Detection, other flavor');
 eq(P.stepColor('doublet_detection', {}, ['scrublet_label']), null, 'Doublet Detection without a flavor in its params: none');
+eq(P.stepColor('combine_doublets', { rule: 'any', methods: ['scrublet'] }, ['scrublet_label', 'doublet_label']), 'doublet_label', 'Combine calls: doublet_label');
+eq(P.stepColor('combine_doublets', { rule: 'any' }, ['scrublet_label']), null, 'Combine calls without a doublet_label column: none');
 eq(P.stepColor('pca', { flavor: 'x' }, ['x_label', 'leiden']), null, 'PCA: no color');
 eq(P.stepColor('umap', {}, ['leiden']), null, 'UMAP: no color');
 

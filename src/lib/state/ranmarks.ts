@@ -6,6 +6,9 @@ import type { HistoryEntry } from '../backend/protocol';
 
 /** steps that select or label cells: never marked themselves */
 const SELECTION_STEPS = new Set(['filter_rows', 'apply_label']);
+/** hidden steps (the Combine calls area of Doublet Detection): no chip to mark, and not counted in the toast's "N earlier
+ *  steps"; Doublet Detection itself is marked */
+const HIDDEN_STEPS = new Set(['Combine Doublet Calls']);
 
 /** key of a step's run: the step name, and its workflow slot when not the step's first ("pca|pca_2") */
 export function runKey(e: Pick<HistoryEntry, 'step' | 'slot'>): string {
@@ -20,7 +23,7 @@ export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<st
   history.forEach((e, i) => {
     if ((e.status ?? 'success') !== 'success') return;
     if (e.step === 'filter_rows') lastFilter = i;
-    if (SELECTION_STEPS.has(e.step)) return;
+    if (SELECTION_STEPS.has(e.step) || HIDDEN_STEPS.has(e.step)) return;
     last.set(runKey(e), { i, n: e.shape_after?.[0] ?? e.shape_before?.[0] ?? null });
   });
   const marks = new Map<string, number>();
