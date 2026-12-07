@@ -384,6 +384,11 @@ class S3Save {
     log.event(`S3 save · ${path} · ${resume ? 'resumed' : 'started'}`);
     const onEvent = (e: BackendEvent) => {
       if (e.type !== 'progress' || !steps.s3SaveIs(id)) return;
+      // Python writes the file first (seconds; longer for a big dataset): say so, the card had no line then
+      if (e.label === 'Writing' && !this.uploading) {
+        steps.job.progress = null;
+        steps.job.lastLine = `Writing ${spec.file}`;
+      }
       if (e.label === 'Uploading' && e.total) {
         this.uploading = true;
         steps.job.progress = e.total ? (e.done ?? 0) / e.total : null;
