@@ -10,6 +10,7 @@
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
+import { stepColor, stepEmbedding } from './stepPlot';
 
 export const MAIN = 'main';
 
@@ -675,17 +676,21 @@ class Plots {
     this.main = next;
   }
 
-  /** After a step wrote an embedding (new, or re-run in place): the main plot shows it, as the notebook dashboard
-   *  does, even if the user had picked other data. `before`: the embedding keys before the run; `step`: the step's
-   *  name (PCA re-run writes X_pca, UMAP X_umap). */
-  showStepEmbedding(before: string[], step: string) {
+  /** After a step finished: the main plot follows what the step wrote (stepPlot.ts). An embedding it wrote, new or
+   *  re-run in place (PCA, UMAP, integration), is shown, as the notebook dashboard does, even if the user had picked
+   *  other data; Cluster and Doublet Detection color the plot by their output. `before`: the plottable embedding keys
+   *  before the run; `step`: the step's name; `params`: the run's recorded params (UMAP's n_components, the flavor). */
+  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined) {
     const s = dataset.summary;
-    // embeddings by AnnData's convention (X_pca, X_umap, X_pca_harmony): not a pseudotime's fitted path
-    const now = embeddings(s).map((o) => o.key).filter((k) => k.startsWith('X_'));
-    const added = now.filter((k) => !before.includes(k));
-    const own = now.find((k) => k.toLowerCase() === `x_${step.toLowerCase()}`);
-    const key = added.find((k) => /umap/i.test(k)) ?? added[0] ?? own;
-    if (!key) return;
+    const key = stepEmbedding(step, params, before, embeddings(s).map((o) => o.key));
+    if (key) this.showEmbedding(key);
+    const col = stepColor(step, params, colorColumns(s));
+    if (col) this.showColumn(col);
+  }
+
+  /** The main plot on embedding `key`, in view. */
+  private showEmbedding(key: string) {
+    const s = dataset.summary;
     this.focus(MAIN);
     const cur = this.mainControls;
     if (cur.data_key === key) return;
@@ -693,6 +698,16 @@ class Plots {
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
     this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], log_axes_1: false, log_axes_2: false };
+  }
+
+  /** The main plot colored by obs column `col` (a gene color gives way), in view. */
+  private showColumn(col: string) {
+    this.focus(MAIN);
+    const cur = this.mainControls;
+    if (cur.color === col && !cur.gene) return;
+    this.mainHighlight = [];
+    this.followColor = col === 'leiden'; // the dataset's own pick: follow it again
+    this.main = { ...cur, color: col, gene: null };
   }
 
   /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis
