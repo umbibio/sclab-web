@@ -3,6 +3,7 @@
 import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { selectionEntryText } from '../../plot/select';
+import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
 
@@ -60,8 +61,10 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
   return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
 }
 
-/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), else fmtParams. */
-export const rowParams = (step: string, p: Record<string, unknown> | null | undefined): string => selectionEntryText(step, p, basisName) ?? fmtParams(p);
+/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), else fmtParams
+ *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
+export const rowParams = (step: string, p: Record<string, unknown> | null | undefined): string =>
+  selectionEntryText(step, p, basisName) ?? fmtParams(gpHistoryParams(p, basisName) ?? p);
 
 const statusOf = (e: HistoryEntry): RowStatus => {
   const s = e.status as string | undefined;

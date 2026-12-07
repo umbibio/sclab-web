@@ -925,7 +925,7 @@ export interface Methods {
   /** Guided Pseudotime's Plot signal for the panel's values (nothing changes in the data). ValueError for a path sclab
    *  can't use. */
   'pseudotime.signal': {
-    params: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; roughness?: number; min_snr?: number; cells_key?: string | null; cells_values?: unknown[] | null };
+    params: { use_rep: string; guide: PseudotimeGuide; residue_threshold?: number; roughness?: number; min_snr?: number; cells_key?: string | null; cells_values?: unknown[] | null; cells_selection?: Record<string, unknown> | null };
     result: PseudotimeSignal;
   };
   /** The fitted curve of the pseudotime in obs[`key`] (Plot fitted curve). LookupError when there is none. */
@@ -938,7 +938,7 @@ export interface Methods {
    *  "Load the data into memory first" for a Zarr in view only without total_counts. */
   /** Preview fits' dots for the Cells selection (`cells_values` null: every category). LookupError "Preview the order
    *  first" without obs["drawn_path"]. */
-  'pseudotime.fit_dots': { params: { use_rep: string; cells_key?: string | null; cells_values?: unknown[] | null; max_dims?: number }; result: FitDots };
+  'pseudotime.fit_dots': { params: { use_rep: string; cells_key?: string | null; cells_values?: unknown[] | null; cells_selection?: Record<string, unknown> | null; max_dims?: number }; result: FitDots };
   /** sclab's closed check of a drawn path (ends within 5% of its length); "auto" is closed */
   'pseudotime.path_closed': { params: { path: string }; result: boolean };
   'pseudotime.estimate_start': { params: { key: string; smoothing?: number }; result: PseudotimeStart | null };

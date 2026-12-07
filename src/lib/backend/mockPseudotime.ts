@@ -53,6 +53,9 @@ export const GP_STEP: StepSchema = {
     // sclab dev42's stages: Cells (options and values: mock.ts adaptMock), Order
     P({ type: 'Choice', name: 'cells_key', label: 'Subset by', options: [] }),
     P({ type: 'Choice', name: 'cells_values', label: 'Categories', multiple: true, options: [], visible: { source: 'dynamic' } }),
+    // sclab dev53: a recorded selection ({filters, shape, mask, n} as filter_rows') for Cells and Principal curve's fit
+    P({ type: 'Data', name: 'cells_selection', label: 'Cells selection' }),
+    P({ type: 'Data', name: 'order_fit_selection', label: 'Fit selection' }),
     P({ type: 'Choice', name: 'order_method', label: 'Order', default: DRAW, options: [DRAW, AUTO] }),
     // sclab dev44-47: Auto method, Principal curve's Shape, fit subset and (Open) Start at; hidden ones are not sent
     P({ type: 'Choice', name: 'order_auto', label: 'Auto method', default: 'Polar', options: ['Polar', PRINCIPAL], omit_hidden: true, visible: { source: 'dynamic' } }),

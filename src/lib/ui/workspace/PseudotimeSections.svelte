@@ -15,12 +15,19 @@
      ("Curve through N cells", Show curve, Color by order, "Out of date"); a run's block replaces it while valid. Fit:
      "Preview fits" after Key added, its summary ("9 of 16 components used · min SNR 0.30") under it.
      Fit: Fit on (a non-PCA embedding: "Fit on UMAP · distances not preserved"), Roughness, SNR, Key added, then Start
-     (StartControls). Locked while a step runs and in view only. -->
+     (StartControls). Locked while a step runs and in view only.
+     Cells from selection (HANDOFF "Cells from selection"; StepPanel.dc.html snapBlock): "Source" Category | Selection at
+     the top of Cells, and "Fit subset" Category | Selection above Fit subset by (Principal curve). Selection hides the
+     category controls and shows the snapshot: "Use current selection · N cells" (no selection: "No selection · Open
+     Select"), else a card "2,340 cells · total_counts ≥ 500 · lasso on UMAP" with as code | as mask and ×, the mask
+     note, "Selection changed · Update from selection", then the help line and the reason. -->
 <script lang="ts">
   import type { ParamSchema } from '../../backend';
   import { basisName, componentName, embeddings } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
+  import { MASK_NOTE, snapText, type GpSnap, type GpSub } from '../../state/gpSelection';
   import { DIMS_REASONS, pseudotime, SECTIONS, type Section } from '../../state/pseudotime.svelte';
+  import { selection } from '../../state/selection.svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -58,6 +65,15 @@
       categories.map((c) => c.value).filter((x) => (same(x, v) ? on : kept.some((k) => same(k, x)))),
     );
   }
+
+  // ---- Cells from selection: the sources, snapshots and the current selection
+  const cellsSel = $derived(pseudotime.srcOf(key, 'cells') === 'selection');
+  const fitSel = $derived(pseudotime.srcOf(key, 'order_fit') === 'selection');
+  const selNow = $derived(selection.current);
+  const SRC_LABELS: [string, string][] = [
+    ['Category', 'category'],
+    ['Selection', 'selection'],
+  ];
 
   // ---- Order
   const mode = $derived(pseudotime.mode(key));
@@ -178,7 +194,7 @@
           <Icon name="chevron-down" size={16} class={open ? 'chev' : 'chev shut'} />
           <span>{title}</span>
         </button>
-        {#if !open || reason || (sec === 'cells' && cellsKey)}
+        {#if !open || reason || (sec === 'cells' && (cellsKey || cellsSel))}
           {@const text = reason || pseudotime.status(key, sec)}
           <span role="status" class="status" class:warn={!!reason} title={text}>{text}</span>
         {/if}
@@ -186,6 +202,10 @@
 
       {#if open}
         {#if sec === 'cells'}
+          {@render seg('cells-src', 'Source', SRC_LABELS, cellsSel ? 'selection' : 'category', (m) => pseudotime.setSrc(key, 'cells', m as 'category' | 'selection'), '', locked, lockWhy)}
+          {#if cellsSel}
+            {@render snapBlock('cells', pseudotime.snapOf(key, 'cells'), why.cells, '', locked)}
+          {:else}
           <div class="param">
             <label class="lbl" for="gp-cells-{key}">Cells from</label>
             <select
@@ -220,6 +240,7 @@
               </div>
               {#if why.cells}{@render warnLine(why.cells)}{/if}
             </div>
+          {/if}
           {/if}
         {:else if sec === 'order'}
           {@render seg('method', 'Method', SEG_LABELS, mode, (m) => pseudotime.setMode(key, m as 'draw' | 'auto'))}
@@ -298,7 +319,12 @@
             </div>
           {/if}
           {#if principal}
-            {@render subset(fit)}
+            {@render seg('fit-src', 'Fit subset', SRC_LABELS, fitSel ? 'selection' : 'category', (m) => pseudotime.setSrc(key, 'order_fit', m as 'category' | 'selection'))}
+            {#if fitSel}
+              {@render snapBlock('order_fit', pseudotime.snapOf(key, 'order_fit'), pseudotime.snapWhy(key, 'order_fit'), HELP.order_fit, orderOff)}
+            {:else}
+              {@render subset(fit)}
+            {/if}
             {#if openShape}{@render subset(root)}{/if}
           {/if}
           {@const dist = field('residue_threshold')}
@@ -402,7 +428,7 @@
   {/each}
 </div>
 
-{#snippet seg(id: string, label: string, opts: [string, string][], cur: string, pick: (m: string) => void, note = '')}
+{#snippet seg(id: string, label: string, opts: [string, string][], cur: string, pick: (m: string) => void, note = '', off = orderOff, tip = orderLock)}
   <div class="param">
     <span class="lbl" id="gp-{id}-{key}">{label}</span>
     <div class="seg" role="radiogroup" aria-labelledby="gp-{id}-{key}">
@@ -413,13 +439,57 @@
           data-sc="seg"
           class:on={cur === m}
           aria-checked={cur === m}
-          disabled={orderOff}
-          title={orderLock || undefined}
+          disabled={off}
+          title={tip || undefined}
           onclick={() => pick(m)}>{l}</button
         >
       {/each}
     </div>
     {#if note}<span class="muted">{note}</span>{/if}
+  </div>
+{/snippet}
+
+<!-- Selection source: the snapshot card (count and summary, as code | as mask, ×), the mask note and "Selection
+     changed · Update from selection"; without a snapshot "Use current selection · N cells" or "No selection · Open
+     Select"; then the help line and the reason (with a snapshot) -->
+{#snippet snapBlock(sub: GpSub, snap: GpSnap | null, why: string, help: string, off: boolean)}
+  {@const busy = pseudotime.taking === sub}
+  {@const useOff = off || !!pseudotime.taking || selection.pending}
+  <div class="param">
+    {#if snap}
+      <div class="snapcard" role="group" aria-label="Selection snapshot">
+        <div class="snapbody">
+          <span class="snaptext">{snapText(snap)}</span>
+          <span class="tag">as {snap.mode}</span>
+        </div>
+        <button type="button" class="icon-btn snapx" data-sc="btn-icon" aria-label="Clear snapshot" title="Clear snapshot" disabled={off} onclick={() => pseudotime.clearSnap(key, sub)}>
+          <Icon name="x" size={14} />
+        </button>
+      </div>
+      {#if snap.mode === 'mask'}<span class="muted">{MASK_NOTE}</span>{/if}
+      {#if selNow && pseudotime.snapChanged(key, sub)}
+        <span class="muted"
+          >Selection changed · <button type="button" class="link" data-sc="link" disabled={useOff} onclick={() => pseudotime.useSelection(key, sub)}>Update from selection</button></span
+        >
+      {/if}
+    {:else if selNow}
+      <button
+        type="button"
+        class="btn snapuse"
+        data-sc="btn-secondary"
+        disabled={useOff}
+        aria-busy={busy}
+        title={(off ? lockWhy || orderLock : '') || undefined}
+        onclick={() => pseudotime.useSelection(key, sub)}
+      >
+        {#if busy}<Icon name="loader-circle" size={16} spin />{/if}
+        Use current selection · {fmtN(selNow.count)} cells
+      </button>
+    {:else}
+      <span class="muted">No selection · <button type="button" class="link" data-sc="link" onclick={() => ui.openTab('select')}>Open Select</button></span>
+    {/if}
+    {#if help}<span class="muted">{help}</span>{/if}
+    {#if snap && why}{@render warnLine(why)}{/if}
   </div>
 {/snippet}
 
@@ -762,6 +832,54 @@
     line-height: var(--sc-lh-snug);
     color: var(--sc-muted);
     font-variant-numeric: tabular-nums;
+  }
+  /* the selection snapshot card (StepPanel.dc.html snapCardStyle; the tag as the selection chip's) */
+  .snapcard {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    box-sizing: border-box;
+    padding: var(--sc-s-2) var(--sc-s-1) var(--sc-s-2) var(--sc-s-3);
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-insp-data-bg, transparent);
+  }
+  .snapbody {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--sc-s-1);
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .snaptext {
+    font-size: var(--sc-fs-md);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-ink);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .tag {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    line-height: 20px;
+  }
+  .snapx {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+  }
+  .snapuse {
+    align-self: flex-start;
   }
   .warnline {
     display: flex;

@@ -28,12 +28,33 @@
 // Principal curve's, and shows its block ("Curve through N cells"). Fit: "Preview fits" (preview_fits: panel_state
 // fit_preview) opens the plot tab "Pseudotime · fit preview" (dots from rpc's pseudotime.fit_dots); the SNR slider is
 // its min SNR, live. Both read "Out of date" ("Update preview") once the settings they were made from change.
+// Cells from selection (HANDOFF "Cells from selection"; gpSelection.ts): a Source "Category | Selection" for Cells and,
+// for Principal curve, the fit subset. Selection keeps a snapshot of the Select tab's selection (never followed live),
+// sent as `cells_selection` / `order_fit_selection` with the category keys None; leaving it sends None (sclab keeps
+// values passed). The snapshot is part of the previews' signatures and greys the plot (its cells).
 import { untrack } from 'svelte';
 import type { FitDots, FitPreview, LoopFit, PathFit, PolarFit, PseudotimeCurve, PseudotimeGuide, PseudotimeStart } from '../backend';
+import { summaryOf } from '../plot/select';
 import { dataset } from './dataset.svelte';
+import {
+  isActive,
+  paramOf,
+  SEL_PARAM,
+  selReasonOwner,
+  selValues,
+  snapChanged,
+  snapFromParam,
+  snapOf,
+  subsetReason,
+  type GpSnap,
+  type GpSrc,
+  type GpSub,
+} from './gpSelection';
 import { log } from './log.svelte';
 import { axisIndex, axisKey, basisName, componentName, dimsOf, embeddings, MAIN, plots, type PlotControls } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
+import { selectRun } from './selectRun.svelte';
+import { selection } from './selection.svelte';
 import { isLoadFirst, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -131,10 +152,21 @@ export interface OrderPreview {
  *  and grey), Principal curve's fit subset (selected cells outside it at 35%), the initial order as colors, and the
  *  corner legend's levels. */
 export interface CellUse {
-  cells: { column: string; values: string[] } | null;
-  fit: { column: string; values: string[] } | null;
+  cells: UseSpec | null;
+  fit: UseSpec | null;
   order: { scale: 'twilight' | 'viridis'; flip: boolean } | null;
   legend: ('fit' | 'ordered' | 'unused')[];
+}
+
+/** Cells of a subset: a column's categories, or a selection snapshot's cells (1 = in, the cells in obs order). */
+export type UseSpec = { column: string; values: string[] } | { mask: Uint8Array };
+
+/** A subset's source as the user set it (absent: from the value sclab keeps), its snapshot, and the category it had
+ *  before Selection (back to Category brings it back). */
+interface SelSide {
+  src: GpSrc;
+  snap: GpSnap | null;
+  prev: { key: string | null; values: unknown[] | null } | null;
 }
 
 /** The fit preview for the panel and its tab: sclab's fit_preview with the SNR slider as min SNR (live). */
@@ -313,6 +345,10 @@ class Pseudotime {
   /** cells per category of an obs column (obs.value_counts), for Cells; dropped when the data changes */
   counts = $state.raw<Record<string, Record<string, number>>>({});
   private countsAsked = new Set<string>();
+  /** Selection sources and snapshots the user set, per item and subset (absent: from the values sclab keeps) */
+  selSide = $state.raw<Record<string, Partial<Record<GpSub, SelSide>>>>({});
+  /** "Use current selection" in flight ('' none; a mask is stored first) */
+  taking = $state<GpSub | ''>('');
 
   /** The Guided Pseudotime item whose path the main plot shows: the selected one, else the step's first. */
   get key(): string {
@@ -418,14 +454,150 @@ class Pseudotime {
     if (Object.keys(this.counts).length) this.counts = {};
   }
 
-  /** Cells taking part (null: not known yet). */
+  /** Cells taking part (null: not known yet). Selection: the snapshot's. */
   nCells(key: string): number | null {
+    if (this.srcOf(key, 'cells') === 'selection') return this.snapOf(key, 'cells')?.n ?? 0;
     const n = dataset.summary?.n_obs ?? 0;
     const col = this.cellsKey(key);
     if (!col) return n;
     const c = this.countsOf(col);
     if (!c) return null;
     return this.cellsValues(key).reduce<number>((a, v) => a + (c[String(v)] ?? 0), 0);
+  }
+
+  // ---------------------------------------------------------------- Cells from selection
+
+  /** A subset's source: as the user set it, else Selection while sclab keeps a selection for it. */
+  srcOf(key: string, sub: GpSub): GpSrc {
+    const s = this.selSide[key]?.[sub];
+    if (s) return s.src;
+    return isActive(steps.values[key]?.[SEL_PARAM[sub]]) ? 'selection' : 'category';
+  }
+
+  /** A subset's snapshot (null: none): the user's, else one read from the value sclab keeps. */
+  snapOf(key: string, sub: GpSub): GpSnap | null {
+    const s = this.selSide[key]?.[sub];
+    if (s) return s.snap;
+    return snapFromParam(steps.values[key]?.[SEL_PARAM[sub]], basisName);
+  }
+
+  /** Principal curve fits to a selection snapshot (Fit subset's Source is Selection). */
+  fitFromSel(key: string): boolean {
+    return this.isPrincipal(key) && this.srcOf(key, 'order_fit') === 'selection';
+  }
+
+  private side(key: string, sub: GpSub): SelSide {
+    return this.selSide[key]?.[sub] ?? { src: this.srcOf(key, sub), snap: this.snapOf(key, sub), prev: null };
+  }
+
+  private putSide(key: string, sub: GpSub, s: SelSide) {
+    this.selSide = { ...this.selSide, [key]: { ...this.selSide[key], [sub]: s } };
+  }
+
+  /** Why a subset's controls can't change now ('' = they can): Cells as the panel, the fit subset as Order. */
+  subLock(key: string, sub: GpSub): string {
+    return sub === 'cells' ? this.lockReason() : this.orderLock(key);
+  }
+
+  /** Source Category | Selection. Selection leaves the category out (None; back to Category brings it back) and sends
+   *  the snapshot, if any; Category sends no selection (None). */
+  setSrc(key: string, sub: GpSub, src: GpSrc) {
+    if (this.subLock(key, sub) || src === this.srcOf(key, sub)) return;
+    const s = this.side(key, sub);
+    const ck = sub === 'cells' ? 'cells_key' : 'order_fit_key';
+    const cv = sub === 'cells' ? 'cells_values' : 'order_fit_values';
+    if (src === 'selection') {
+      const col = sub === 'cells' ? this.cellsKey(key) : this.subsetKey(key, 'order_fit');
+      const vals = steps.values[key]?.[cv];
+      this.putSide(key, sub, { ...s, src, prev: col ? { key: col, values: Array.isArray(vals) ? [...vals] : null } : null });
+      if (col) {
+        steps.setValue(key, ck, null);
+        steps.unsetValue(key, cv);
+      }
+    } else {
+      this.putSide(key, sub, { ...s, src, prev: null });
+      if (s.prev?.key) {
+        steps.setValue(key, ck, s.prev.key);
+        if (s.prev.values) steps.setValue(key, cv, s.prev.values);
+        else steps.unsetValue(key, cv);
+      }
+    }
+    this.syncSel(key);
+  }
+
+  /** Use current selection (or Update from selection): the snapshot of the Select tab's selection, as Keep / Drop
+   *  send it (as code, or a mask stored first). */
+  async useSelection(key: string, sub: GpSub) {
+    const sel = selection.current;
+    if (!sel || !sel.count || this.subLock(key, sub) || this.taking || selection.pending) return;
+    this.taking = sub;
+    try {
+      const fp = await selectRun.paramsOf(sel);
+      const snap = snapOf(sel, paramOf(fp, sel.count), summaryOf(sel));
+      this.putSide(key, sub, { ...this.side(key, sub), src: 'selection', snap });
+      this.syncSel(key);
+    } catch (e) {
+      const info = toErrorInfo(e);
+      if (info.type !== 'Stopped') toasts.push('error', `Can't use the selection · ${info.message.split('\n')[0] || info.type}`);
+    } finally {
+      this.taking = '';
+    }
+  }
+
+  /** × on the snapshot card: no snapshot (Selection stays the source). */
+  clearSnap(key: string, sub: GpSub) {
+    if (this.subLock(key, sub)) return;
+    this.putSide(key, sub, { ...this.side(key, sub), snap: null });
+    this.syncSel(key);
+  }
+
+  /** The selection values sent follow the sources: a snapshot while Selection (the fit subset: Principal curve only),
+   *  else None. A source read from sclab's values becomes the user's first, so switching the method away and back
+   *  keeps it. */
+  syncSel(key: string) {
+    for (const sub of ['cells', 'order_fit'] as const) if (!this.selSide[key]?.[sub]) this.putSide(key, sub, this.side(key, sub));
+    const want = selValues({
+      cells: { src: this.srcOf(key, 'cells'), snap: this.snapOf(key, 'cells') },
+      fit: { src: this.srcOf(key, 'order_fit'), snap: this.snapOf(key, 'order_fit') },
+      principal: this.isPrincipal(key),
+    });
+    for (const [p, v] of Object.entries(want)) {
+      const cur = steps.values[key]?.[p] ?? null;
+      if (JSON.stringify(cur) !== JSON.stringify(v)) steps.setValue(key, p, v);
+    }
+  }
+
+  /** The current selection differs from a subset's snapshot (only while there is a selection). */
+  snapChanged(key: string, sub: GpSub): boolean {
+    return snapChanged(this.snapOf(key, sub), selection.current);
+  }
+
+  /** The subsets' own reasons in Selection ('' none): no snapshot, 0 cells, a removed column. */
+  selReasons(key: string): { cells: string; fit: string } {
+    const obs = (dataset.summary?.obs ?? []).map((o) => o.name);
+    return {
+      cells: this.srcOf(key, 'cells') === 'selection' ? subsetReason('cells', this.snapOf(key, 'cells'), obs) : '',
+      fit: this.fitFromSel(key) ? subsetReason('order_fit', this.snapOf(key, 'order_fit'), obs) : '',
+    };
+  }
+
+  /** The reason under a subset's snapshot card ('' none): its own, else sclab's about its selection. */
+  snapWhy(key: string, sub: GpSub): string {
+    const sr = this.selReasons(key);
+    const own = sub === 'cells' ? sr.cells : sr.fit;
+    if (own) return own;
+    const r = steps.panels[key]?.reason ?? '';
+    const v = steps.values[key] ?? {};
+    return r && selReasonOwner(r, v.cells_selection as never, v.order_fit_selection as never) === sub ? r : '';
+  }
+
+  /** A snapshot's cells for the plot: none greys all; cells not known (or, for Cells, all of them) grey nothing. */
+  private snapUse(snap: GpSnap | null, whole: boolean): UseSpec | null {
+    const n = dataset.summary?.n_obs ?? 0;
+    if (!snap || !n) return null;
+    if (!snap.n) return { mask: new Uint8Array(n) };
+    if (!snap.cells || snap.cells.length !== n || (!whole && snap.n >= n)) return null;
+    return { mask: snap.cells };
   }
 
   // ---------------------------------------------------------------- Order
@@ -485,6 +657,7 @@ class Pseudotime {
     if (this.guide(key)?.path === 'auto') steps.setValue(key, 'guide', this.drawn[key] ?? null);
     steps.setValue(key, 'order_method', mode === 'auto' ? AUTO : DRAW);
     this.setOrder(key, rep, mode === 'draw' ? dims.slice(0, 2) : dims);
+    this.syncSel(key);
   }
 
   /** Embedding: the components kept when it has them, else its first two (as many as before). */
@@ -530,6 +703,7 @@ class Pseudotime {
     steps.setValue(key, 'order_auto', m === 'principal' ? PRINCIPAL : POLAR);
     if (m === 'principal') this.setOrder(key, rep, this.searchable(rep));
     else if (dims.length !== 2) this.setOrder(key, rep, dims.length > 2 ? dims.slice(0, 2) : [0, 1]);
+    this.syncSel(key);
   }
 
   /** Shape: Open sets Start to As drawn (an open path has no loop to start from) and says so under Shape when that
@@ -747,10 +921,21 @@ class Pseudotime {
    *  on an open path. */
   sections(key: string): Record<Section, string> {
     const r = steps.panels[key]?.reason ?? '';
-    const cells = isCellsReason(r) ? r : '';
+    // Selection: the snapshot's own reasons first; sclab's about a selection (a missing column, a stored selection
+    // gone, a stale mask) go to the subset it belongs to
+    const sr = this.selReasons(key);
+    const v = steps.values[key] ?? {};
+    const owner = r ? selReasonOwner(r, v.cells_selection as never, v.order_fit_selection as never) : '';
+    const cells = sr.cells || (isCellsReason(r) || owner === 'cells' ? r : '');
     // none for Order while its path is being drawn
     const drawing = this.drawing?.key === key;
-    const order = drawing ? '' : this.mode(key) === 'draw' && !this.drawnGuide(key) ? 'Draw a path first' : isOrderReason(r) ? r : '';
+    const order = drawing
+      ? ''
+      : this.mode(key) === 'draw' && !this.drawnGuide(key)
+        ? 'Draw a path first'
+        : DIMS_REASONS.has(r)
+          ? r
+          : sr.fit || (isOrderReason(r) || owner === 'order_fit' ? r : '');
     return { cells, order, fit: this.startOpenWhy(key) };
   }
 
@@ -819,7 +1004,7 @@ class Pseudotime {
   private cellsSig(key: string): string {
     const v = steps.values[key] ?? {};
     const col = this.cellsKey(key);
-    return JSON.stringify([col, col ? (v.cells_values ?? null) : null]);
+    return JSON.stringify([col, col ? (v.cells_values ?? null) : null, this.srcOf(key, 'cells'), v.cells_selection ?? null]);
   }
 
   /** What the Cells and Order settings are: an Order preview made from others is out of date. */
@@ -836,7 +1021,7 @@ class Pseudotime {
       pr ? (open ? OPEN : CLOSED) : '',
       this.orderRep(key),
       this.orderDims(key),
-      pr ? [fitKey, fitKey ? (v.order_fit_values ?? null) : null] : null,
+      pr ? [fitKey, fitKey ? (v.order_fit_values ?? null) : null, this.srcOf(key, 'order_fit'), v.order_fit_selection ?? null] : null,
       open ? [this.subsetKey(key, 'root'), v.root_values ?? null] : null,
       v.residue_threshold ?? null,
       auto ? null : (this.drawnGuide(key)?.path ?? null),
@@ -885,6 +1070,9 @@ class Pseudotime {
   previewFitsBlock(key: string): string {
     const lock = this.actLock();
     if (lock) return lock;
+    // the Cells reason (sclab's own is in the action's tooltip; Selection without a snapshot is the app's)
+    const cells = this.sections(key).cells;
+    if (cells) return cells;
     const a = steps.panels[key]?.actions?.preview_fits;
     if (!a) return 'Preview not available';
     return a.enabled ? '' : a.tooltip || 'Preview not available';
@@ -947,6 +1135,7 @@ class Pseudotime {
           use_rep: this.useRep(key),
           cells_key: cellsKey,
           cells_values: cellsKey ? ($state.snapshot(this.cellsValues(key)) as unknown[]) : null,
+          cells_selection: ($state.snapshot(steps.values[key]?.cells_selection) ?? null) as Record<string, unknown> | null,
         });
         this.fitDots = { ...this.fitDots, [key]: dots };
       } catch (e) {
@@ -1023,12 +1212,14 @@ class Pseudotime {
     };
     const ck = this.cellsKey(key);
     const cv = ck ? strict(p?.params.cells_values?.options, this.cellsValues(key)) : null;
-    const cells = ck && cv ? { column: ck, values: cv } : null;
+    // Selection: the snapshot's cells
+    const cells: UseSpec | null =
+      this.srcOf(key, 'cells') === 'selection' ? this.snapUse(this.snapOf(key, 'cells'), false) : ck && cv ? { column: ck, values: cv } : null;
     const fk = this.isPrincipal(key) ? this.subsetKey(key, 'order_fit') : null;
     const r = p?.reason ?? '';
     const fitOk = !!fk && !r.startsWith("Fit subset by '") && !r.startsWith("Fit categories '") && !!p?.params.order_fit_values?.visible;
     const fv = fitOk ? strict(p?.params.order_fit_values?.options, this.subsetValues(key, 'order_fit')) : null;
-    const fit = fk && fv ? { column: fk, values: fv } : null;
+    const fit: UseSpec | null = this.fitFromSel(key) ? this.snapUse(this.snapOf(key, 'order_fit'), true) : fk && fv ? { column: fk, values: fv } : null;
     const prev = this.orderPrev[key];
     const hasOrder = !!dataset.summary?.obs.some((o) => o.name === ORDER_COLUMN);
     const order =
@@ -1279,6 +1470,8 @@ class Pseudotime {
     this.startPlot = {};
     this.startWhy = {};
     this.closedPaths = {};
+    this.selSide = {};
+    this.taking = '';
     this.dropCounts();
   }
 }

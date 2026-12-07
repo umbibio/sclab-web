@@ -20,10 +20,10 @@
      drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D;
      the selection tools are off meanwhile).
      Guided Pseudotime's previews (pseudotime.cellUse, while its panel is in view and the plot shows Order's embedding):
-     cells outside the Cells selection small and grey behind the others, selected cells outside Principal curve's fit
-     subset at 35%, the cells colored by the initial order ("colored by initial order (preview)", a 0 to 1 bar: cyclic
-     for a closed order, viridis for an open one; cells without an order grey and small), and the corner legend
-     "Fit · Ordered · Not used". -->
+     cells outside the Cells selection (a category, or a selection snapshot) small and grey behind the others, selected
+     cells outside Principal curve's fit subset (a category or a snapshot) at 35%, the cells colored by the initial
+     order ("colored by initial order (preview)", a 0 to 1 bar: cyclic for a closed order, viridis for an open one;
+     cells without an order grey and small), and the corner legend "Fit · Ordered · Not used". -->
 <script lang="ts">
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
@@ -49,7 +49,7 @@
   } from '../../state/plotData.svelte';
   import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, varParts, type PlotControls } from '../../state/plots.svelte';
   import { selection, type RangeShape, type SclabShape } from '../../state/selection.svelte';
-  import { ORDER_COLUMN, pseudotime, type CellUse } from '../../state/pseudotime.svelte';
+  import { ORDER_COLUMN, pseudotime, type CellUse, type UseSpec } from '../../state/pseudotime.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
@@ -199,7 +199,8 @@
   });
 
   // the categorical columns of the cell use (Cells, the fit subset): their codes, per dataset state
-  const useCols = $derived(JSON.stringify([use?.cells?.column ?? null, use?.fit?.column ?? null]));
+  const colOf = (u: UseSpec | null | undefined) => (u && 'column' in u ? u.column : null);
+  const useCols = $derived(JSON.stringify([colOf(use?.cells), colOf(use?.fit)]));
   let useCodes = $state.raw<{ id: number; cols: Record<string, PlotColor> }>({ id: 0, cols: {} });
   $effect(() => {
     const id = plotData.dataId();
@@ -213,8 +214,9 @@
       live = false;
     };
   });
-  /** 1 per cell in `spec`'s categories of its column (null: not known) */
-  function maskOf(spec: { column: string; values: string[] } | null | undefined, n: number): Uint8Array | null {
+  /** 1 per cell in `spec`'s categories of its column, or in its selection snapshot (null: not known) */
+  function maskOf(spec: UseSpec | null | undefined, n: number): Uint8Array | null {
+    if (spec && 'mask' in spec) return spec.mask.length === n ? spec.mask : null;
     if (!spec || useCodes.id !== plotData.dataId()) return null;
     const c = useCodes.cols[spec.column];
     if (!c || c.kind !== 'categorical' || c.codes.length !== n) return null;

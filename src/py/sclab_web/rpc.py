@@ -2611,17 +2611,25 @@ def _adapt_panel(step: str, state: dict) -> dict:
     return state
 
 
-def _gp_cells(obs, cells_key, cells_values):
+def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):
     """The Cells selection of Guided Pseudotime as a boolean mask: ``cells_key`` one of ``cells_values`` (None: every
-    category, the cells with a value; no column: all cells), as sclab's step."""
+    category, the cells with a value; no column: all cells), and the cells ``cells_selection`` picks (sclab dev53: a
+    recorded selection {"filters", "shape", "mask", "n"} as filter_rows', read on ``adata``), as sclab's step."""
     import numpy as np
 
     if cells_key is None:
-        return np.ones(len(obs), bool)
-    if cells_key not in obs:
+        cells = np.ones(len(obs), bool)
+    elif cells_key not in obs:
         raise LookupError(f"Subset by '{cells_key}' not found")
-    column = obs[cells_key]
-    return (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
+    else:
+        column = obs[cells_key]
+        cells = (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
+    if isinstance(cells_selection, dict) and any(cells_selection.get(k) for k in ("filters", "shape", "mask")):
+        from sclab.dataset.processor._selection_code import selection_mask
+
+        a = S.adata if adata is None else adata
+        cells = cells & selection_mask(a, cells_selection.get("filters"), cells_selection.get("shape"), cells_selection.get("mask"))
+    return cells
 
 
 def _adapt_gp_fit(state: dict) -> None:
@@ -2645,6 +2653,10 @@ def _adapt_gp_fit(state: dict) -> None:
     selected = np.ones(t.shape[0], bool)
     if cells_key is not None and cells_key in obs:
         selected = _gp_cells(obs, cells_key, list(value("cells_values") or ()))
+    try:  # the Cells selection (sclab dev53); one sclab can't read is the panel's reason
+        selected &= _gp_cells(obs, None, None, value("cells_selection"))
+    except (KeyError, ValueError):
+        pass
     far = int(np.count_nonzero(selected & np.isnan(t)))
     state["order_counts"] = {"ordered": int(np.count_nonzero(selected & np.isfinite(t))), "too_far": far}
     loop, path, polar = state.get("loop_fit"), state.get("path_fit"), state.get("polar_fit")
@@ -2704,7 +2716,8 @@ def pseudotime_path_closed(path: str) -> bool:
 
 @method("pseudotime.signal")
 def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0, roughness: float = 0.0,
-                      min_snr: float = 0.25, cells_key: str | None = None, cells_values: list | None = None):
+                      min_snr: float = 0.25, cells_key: str | None = None, cells_values: list | None = None,
+                      cells_selection: dict | None = None):
     """Each component of ``use_rep`` along the drawn path and the fitted curve, with its SNR: the
     notebook's "Plot signal" for these values (sclab.tools.cellflow.drawn_path, then path_signal), on a
     scratch AnnData of the plotted coordinates and ``use_rep``, so ``obs["drawn_path"]`` of the data is
@@ -2724,11 +2737,8 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
     obsm = {k: adata.obsm[k] for k in dict.fromkeys(k for k in (basis, use_rep) if k is not None)}
     scratch = ad.AnnData(obs=obs, obsm=obsm)
     cells = None
-    if cells_key is not None:
-        if cells_key not in adata.obs:
-            raise LookupError(f"Subset by '{cells_key}' not found")
-        column = adata.obs[cells_key]
-        cells = (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
+    if cells_key is not None or cells_selection:
+        cells = _gp_cells(adata.obs, cells_key, cells_values, cells_selection, adata)
         if not cells.any():
             raise ValueError("No cells selected")
     near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold, cells=cells)
@@ -2756,9 +2766,10 @@ _FIT_DOTS = 1500  # Preview fits: dots per panel (a sample)
 
 
 @method("pseudotime.fit_dots")
-def pseudotime_fit_dots(use_rep: str, cells_key: str | None = None, cells_values: list | None = None, max_dims: int = 16):
+def pseudotime_fit_dots(use_rep: str, cells_key: str | None = None, cells_values: list | None = None, max_dims: int = 16,
+                        cells_selection: dict | None = None):
     """Preview fits' dots: the first ``max_dims`` columns of ``obsm[use_rep]`` against ``obs["drawn_path"]`` (the last
-    Order, of a run or a preview), for the cells of the Cells selection with an order; at most 1,500 (a sample, the
+    Order, of a run or a preview), for the cells of the Cells selection (and ``cells_selection``) with an order; at most 1,500 (a sample, the
     same cells in every column). Buffers ``t`` (float32, the order, 0-1) and ``values`` (float32, cells x columns,
     row-major). ``periodic``: the order is of a closed path (it wraps)."""
     import numpy as np
@@ -2771,7 +2782,7 @@ def pseudotime_fit_dots(use_rep: str, cells_key: str | None = None, cells_values
     if use_rep not in adata.obsm:
         raise LookupError(f"data '{use_rep}' missing")
     t = adata.obs["drawn_path"].to_numpy(dtype=float)
-    ok = np.isfinite(t) & _gp_cells(adata.obs, cells_key, cells_values)
+    ok = np.isfinite(t) & _gp_cells(adata.obs, cells_key, cells_values, cells_selection, adata)
     idx = np.flatnonzero(ok)
     n = int(idx.size)
     if n > _FIT_DOTS:
