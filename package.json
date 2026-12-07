@@ -18,7 +18,7 @@
     "test:select-state": "node scripts/test-select-state.mjs",
     "test:ranmarks": "node scripts/test-ranmarks.mjs",
     "test:datasets": "node scripts/test-datasets-state.mjs",
-    "test:s3-auth": "node scripts/test-s3-auth.mjs",
+    "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "bump": "node scripts/bump.mjs",
