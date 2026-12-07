@@ -1325,7 +1325,14 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     label = _STEP_PROGRESS.get(step)
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
-    entry = _session().run(step, params, **kw)
+    session = _session()
+    n = len(session.processor.step_history)
+    entry = session.run(step, params, **kw)
+    # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
+    # calls) returns that one: answer with this step's own entry, the first new one
+    history = session.processor.step_history
+    if len(history) > n + 1:
+        entry = dict(history[n])
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     return {"summary": summary(), "entry": entry}

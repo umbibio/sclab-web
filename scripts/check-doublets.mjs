@@ -69,6 +69,7 @@ const flavors = (await call('step.panel_state', { step: 'doublet_detection', par
 assert(['doubletdetection', 'scDblFinder', 'scrublet'].every((f) => flavors.includes(f)), `flavor options list every method: ${flavors}`);
 const run = await call('step.run', { step: 'doublet_detection', params: { flavor: 'scrublet' } });
 assert(run.entry.status === 'success', 'doublet_detection (scrublet)');
+assert(run.entry.step === 'Doublet Detection' && run.entry.params.flavor === 'scrublet', `step.run answers with the detection's own entry, not the auto-combine's (got ${run.entry.step})`);
 const hist = run.summary.history.map((h) => h.step);
 lap(`history ${JSON.stringify(hist)}`);
 assert(hist.at(-1) === 'Combine Doublet Calls', 'the detection run auto-combined: a "Combine Doublet Calls" entry follows');
