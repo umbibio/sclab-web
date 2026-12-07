@@ -57,7 +57,7 @@
       case 'running':
         if (dsJob) return dsJob.title;
         if (load) return LOAD_TITLE;
-        if (!exp) return `${label} running`;
+        if (!exp) return steps.item(job.step) ? `${label} running` : label; // Keep selected, Label: the title is the label
         if (exp.kind === 's3') return 'Saving to S3';
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
       case 'cancelling':

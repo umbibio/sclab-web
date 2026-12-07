@@ -51,6 +51,19 @@ const calls = [];
 const realCall = runtime.backend.call.bind(runtime.backend);
 runtime.backend.call = (method, params, opts) => (calls.push([method, params]), realCall(method, params, opts));
 const call = (m, p = {}) => realCall(m, p);
+// job state seen by each Python call while a Keep / Drop runs, and a one-shot failure for step.run
+const seen = [];
+let failRun = '';
+const wrapped = runtime.backend.call;
+runtime.backend.call = (method, params, opts) => {
+  if (steps.busy) seen.push([method, steps.busy, steps.job.step, steps.job.phase]);
+  if (method === 'step.run' && failRun) {
+    const msg = failRun;
+    failRun = '';
+    return Promise.reject(new Error(msg));
+  }
+  return wrapped(method, params, opts);
+};
 
 await runtime.boot();
 await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
@@ -125,8 +138,14 @@ await selectRun.openAsk('keep');
 eq(selectRun.askText(selectRun.ask), { title: `Keep ${keepN.toLocaleString('en-US')} cells?`, line: `Removes ${(before - keepN).toLocaleString('en-US')} cells · recorded in History` }, 'Keep dialog text');
 const job = selectRun.confirm();
 await until(() => steps.busy, 'job starts');
-eq([steps.job.step, steps.label(steps.job.step)], ['Keep selected', 'Keep selected'], 'job "Keep selected"');
+eq([steps.job.step, steps.label(steps.job.step), steps.job.phase], ['Keep selected', 'Keep selected', 'running'], 'job "Keep selected"');
+eq(selectRun.ask, null, 'the dialog closed with the job');
+seen.length = 0;
 eq(await job, true, 'Keep ran');
+// the job covers step.run and the refresh after it (panels, results), so the card and the Select lock stay until the data is current
+eq(seen.length > 1 && seen.every((c) => c[1] && c[2] === 'Keep selected' && c[3] === 'running'), true, 'job state held during step.run and the refresh calls');
+eq(seen.map((c) => c[0]).filter((m) => m === 'step.panel_state').length > 0, true, 'the refresh ran inside the job');
+eq([steps.busy, steps.job.phase, steps.job.step], [false, 'idle', ''], 'job cleared after Keep');
 const s1 = dataset.summary;
 const e1 = s1.history[s1.history.length - 1];
 eq([s1.n_obs, e1.step, e1.params.n, e1.params.drop, e1.params.filters, !!e1.params.shape], [keepN, 'filter_rows', keepN, undefined, { leiden: { isin: ['0', '1'] } }, true], 'filter_rows recorded as code');
@@ -162,6 +181,24 @@ selection.setBound('total_counts', 'lo', tr[0]);
 selection.setBound('total_counts', 'hi', tr[1] - 1);
 const keep2 = selection.current.count;
 eq(keep2 > 0 && keep2 < s2.n_obs, true, 'a range of total_counts selects some cells');
+
+// ---------- a failing Keep: the job runs, then clears; data unchanged ----------
+{
+  const keep2Sel = selection.current;
+  const nObs = dataset.summary.n_obs;
+  const hist = dataset.summary.history.length;
+  const bar = steps.attempts.length;
+  await selectRun.openAsk('keep');
+  failRun = 'boom';
+  seen.length = 0;
+  const failing = selectRun.confirm();
+  eq([steps.busy, steps.job.step, steps.job.phase], [true, 'Keep selected', 'running'], 'job set while a failing Keep runs');
+  eq(await failing, false, 'failing Keep resolves false');
+  eq([steps.busy, steps.job.phase, steps.job.step], [false, 'idle', ''], 'job cleared after a failure');
+  eq(lastToast().startsWith('Keep selected failed · data unchanged'), true, 'failure toast');
+  eq([dataset.summary.n_obs, dataset.summary.history.length, steps.attempts.length - bar], [nObs, hist, 1], 'a failure leaves the data, records the attempt');
+  eq(selection.current === keep2Sel || selection.current?.count === keep2, true, 'selection kept after a failure');
+}
 
 // ---------- Label ----------
 const kinds = new Map(dataset.summary.obs.map((o) => [o.name, o.kind]));

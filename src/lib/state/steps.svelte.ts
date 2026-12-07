@@ -1058,11 +1058,19 @@ class Steps {
       this.durations.set(at, secs);
       this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
       this.changed = true;
-      this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
-      await this.refreshAll();
-      await results.reload();
-      tables.prune();
+      // the job card stays (and the Select tab stays locked) while the panels and results catch up with the new data:
+      // those Python calls take seconds, with no other sign that anything runs. The step itself has succeeded, so a
+      // failure or a Cancel here is not the step's.
+      try {
+        await this.refreshAll();
+        await results.reload();
+        tables.prune();
+      } catch {
+        // panels and results refresh on their next use
+      }
+      if (this.ctx !== ctx || this.job.phase === 'restoring') return false; // stop() took over
+      this.endJob();
       return true;
     } catch (e) {
       if (this.ctx !== ctx) return false;
