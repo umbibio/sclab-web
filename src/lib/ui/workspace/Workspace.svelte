@@ -1,7 +1,9 @@
 <!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, plot area and inspector. Toasts float at the
      bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
      While the data is restored, or datasets are switched or merged, a scrim with the job card covers the workspace.
-     The dataset dialogs (load ask, unload and remove asks, merge) float above it. -->
+     The dataset dialogs (load ask, unload and remove asks, close, merge) float above it. With no dataset (after Close), or
+     after the switcher's "Open dataset…", Analyze shows the loader (the Picker, embedded) with the size check over it
+     instead of the step row, plot and inspector. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -9,6 +11,8 @@
   import { ui } from '../../state/ui.svelte';
   import { views } from '../../state/views.svelte';
   import DataPage from '../history/DataPage.svelte';
+  import Picker from '../picker/Picker.svelte';
+  import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Inspector from './Inspector.svelte';
   import JobCard from './JobCard.svelte';
   import LoadDialog from './LoadDialog.svelte';
@@ -30,6 +34,10 @@
   // pinned views are written to the dataset when they or the data change, once Python is free
   $effect(() => views.autosave());
 
+  /** History & tables needs a dataset: with none, the section shows Analyze (the loader) */
+  const section = $derived(ui.section === 'data' && datasets.none ? 'analyze' : ui.section);
+  /** the size check over the loader (the job card takes over while it reads) */
+  const checking = $derived(dataset.pending && (dataset.pending.phase === 'check' || dataset.pending.phase === 'error'));
   const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
   /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
    *  the inspector). */
@@ -43,7 +51,13 @@
   <div class="main">
     <Rail />
     <div class="content">
-      {#if ui.section === 'analyze'}
+      {#if section === 'analyze' && datasets.loader}
+        <div class="loader">
+          <Picker embedded />
+          {#if checking}<SizeCheck embedded />{/if}
+          <Toasts page />
+        </div>
+      {:else if section === 'analyze'}
         {#if !ui.viewOnly}<StepRow />{/if}
         <div class="work">
           <div class="plotarea">
@@ -53,10 +67,10 @@
           </div>
           <Inspector />
         </div>
-      {:else if ui.section === 'data'}
+      {:else if section === 'data'}
         <DataPage />
         <Toasts page top={exportCard ? jobCard : undefined} />
-      {:else if ui.section === 'workflows'}
+      {:else if section === 'workflows'}
         <WorkflowsPage />
         <Toasts page />
       {:else}
@@ -101,6 +115,13 @@
     background: var(--sc-surface);
   }
   /* behind the plot card and the inspector: white, or tinted in Indigo cards (work-bg) */
+  .loader {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
   .work {
     position: relative;
     flex: 1 1 auto;

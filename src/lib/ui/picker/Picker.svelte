@@ -1,7 +1,9 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Beside them, the Browser runtime strip
      (Python boots meanwhile) and Selected data. Open leads to the size check dialog over this page.
-     Backend card, Resume session, Import and Example datasets are not built in this milestone. Reached from the
-     switcher's "Add dataset…" too: "Back to <dataset>" returns to it (the dataset stays until another one opens). -->
+     Backend card, Resume session, Import and Example datasets are not built in this milestone. `embedded` (Picker.dc.html):
+     the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
+     dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
+     workspace already runs Python); the host (Workspace) shows the size check over it. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -16,6 +18,9 @@
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
+  import Icon from '../Icon.svelte';
+
+  let { embedded = false }: { embedded?: boolean } = $props();
 
   const TABS: [SourceTab, string][] = [
     ['s3', 'S3'],
@@ -26,6 +31,8 @@
   const strip = $derived(stripModel());
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
   const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
+  /** embedded: only after Open dataset… (no dataset after Close has nothing to go back to) */
+  const embedBack = $derived(embedded && datasets.loaderOpen ? backTo : null);
 
   function details(hash = '') {
     ui.bootReturn = 'picker';
@@ -34,16 +41,25 @@
   }
 </script>
 
-<div class="page">
-  <AppHeader label="Open data">
-    {#if backTo}
-      <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
-    {/if}
-    <button type="button" class="link" onclick={() => details()}>Startup details</button>
-    <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
-  </AppHeader>
+<div class="page" class:embedded>
+  {#if !embedded}
+    <AppHeader label="Open data">
+      {#if backTo}
+        <button type="button" class="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>Back to {backTo.name}</button>
+      {/if}
+      <button type="button" class="link" onclick={() => details()}>Startup details</button>
+      <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
+    </AppHeader>
+  {/if}
 
   <main>
+    {#if embedBack}
+      <div>
+        <button type="button" class="back" data-sc="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>
+          <Icon name="arrow-left" size={16} />Back to {embedBack.name}
+        </button>
+      </div>
+    {/if}
     <h1 class="screen-title">Open data</h1>
 
     <div class="cols">
@@ -76,20 +92,22 @@
       </section>
 
       <div class="side">
-        <section class="card runtime" aria-label="Browser runtime">
-          <h2 class="panel-title">Browser runtime</h2>
-          <CompactStrip m={strip} />
-          {#if runtime.status === 'booting'}
-            <p class="cap">URL checks work without Python</p>
-          {/if}
-        </section>
+        {#if !embedded}
+          <section class="card runtime" aria-label="Browser runtime">
+            <h2 class="panel-title">Browser runtime</h2>
+            <CompactStrip m={strip} />
+            {#if runtime.status === 'booting'}
+              <p class="cap">URL checks work without Python</p>
+            {/if}
+          </section>
+        {/if}
         <SelectedData />
       </div>
     </div>
   </main>
 </div>
 
-{#if dataset.pending}
+{#if dataset.pending && !embedded}
   <SizeCheck />
 {/if}
 
@@ -99,6 +117,29 @@
     display: flex;
     flex-direction: column;
     background: var(--sc-canvas);
+  }
+  /* inside the workspace: fills the loader's box and scrolls on its own */
+  .page.embedded {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+  .back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sc-link);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    cursor: pointer;
+  }
+  .back:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
   }
   main {
     flex: 1 1 auto;

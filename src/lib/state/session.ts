@@ -1,5 +1,7 @@
-// Moves between picker and workspace: open after the size check, cancel a read. A dataset opened while another is
-// current (the switcher's "Add dataset…") leaves that one first: written to browser storage if it changed.
+// Moves between picker and workspace: open after the size check, cancel a read. The first dataset of the page opens
+// from the full-page picker (the size check shows the phases). Any later one opens from the loader inside the
+// workspace (the switcher's "Open dataset…", or no dataset after Close): datasets.openFromLoader runs it as one job and
+// leaves the current dataset first (written to browser storage if it changed).
 import { code } from './code.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
@@ -16,6 +18,7 @@ import { workflows } from './workflows.svelte';
 /** Size check Open: read the file, load the steps, enter the workspace. Errors show in the dialog. `keepHvg`: the size
  *  check's "Keep only HVGs" was checked: Preprocess starts with it on (a value the user set). */
 export async function openPending(maxBarcodes: number | null, keepHvg = false) {
+  if (ui.screen === 'workspace') return datasets.openFromLoader({ view: false, maxBarcodes, keepHvg });
   try {
     await leaveCurrent();
     // the workflow chosen in the app (Standard by default), never one stored in the file
@@ -44,6 +47,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
 /** A Zarr after Continue: open it lazily, enter the workspace in view only (HANDOFF "View only": a Zarr that fits can be
  *  loaded later, a too large one stays view only). Errors show in the dialog. */
 export async function openView() {
+  if (ui.screen === 'workspace') return datasets.openFromLoader({ view: true, maxBarcodes: null, keepHvg: false });
   try {
     await leaveCurrent();
     await dataset.openView(workflows.ref);

@@ -1,9 +1,11 @@
 <!-- The switcher's asks (LayoutB.dc.html dsDlg): load a not-loaded dataset from its source ("Load into memory · 0.5 GB ·
      about 15 s", Cancel / Load), clear a Modified copy from browser storage (Cancel / Export… / Clear), remove a dataset
-     a merge came from (Cancel / Remove). Escape, the close button or Cancel change nothing. -->
+     a merge came from (Cancel / Remove), close a modified dataset (Cancel / Discard changes / Keep in browser, or Export…
+     without browser storage; CLOSE_TEXT has the words). Escape, the close button or Cancel change nothing. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { datasets } from '../../state/datasets.svelte';
+  import { CLOSE_TEXT, datasets } from '../../state/datasets.svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import { gb } from '../../sizing';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
@@ -15,11 +17,15 @@
     if (!dlg || !d) return null;
     if (dlg.kind === 'load') {
       const [n, g] = datasets.shapeOf(d);
-      return { title: `Load into memory · ${gb(d.bytes)} · ${aboutTime(datasets.loadSeconds(d))}`, line: `${d.name} · ${fmtInt(n)} × ${fmtInt(g)}`, width: 420, muted: true };
+      return { title: `Load into memory · ${gb(d.bytes)} · ${aboutTime(datasets.loadSeconds(d))}`, line: `${d.name} · ${fmtInt(n)} × ${fmtInt(g)}`, notes: [] as string[], width: 420, muted: true };
     }
-    if (dlg.kind === 'unload') return { title: `Clear ${d.name} from browser storage?`, line: 'Changes since the last export are lost', width: 440, muted: false };
+    if (dlg.kind === 'close') {
+      const notes = [...(dlg.storage ? [] : [CLOSE_TEXT.noStorage]), ...(d.source ? [] : [CLOSE_TEXT.noSource])];
+      return { title: CLOSE_TEXT.title(d.name), line: CLOSE_TEXT.line, notes, width: 440, muted: false };
+    }
+    if (dlg.kind === 'unload') return { title: `Clear ${d.name} from browser storage?`, line: 'Changes since the last export are lost', width: 440, muted: false, notes: [] as string[] };
     const kids = datasets.kids(d.id).map((k) => `“${k.name}”`);
-    return { title: `Remove ${d.name}`, line: `${kids.join(', ')} ${kids.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`, width: 480, muted: false };
+    return { title: `Remove ${d.name}`, line: `${kids.join(', ')} ${kids.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`, width: 480, muted: false, notes: [] as string[] };
   });
 
   let primary = $state<HTMLButtonElement | null>(null);
@@ -46,9 +52,26 @@
         </button>
       </div>
       <p class="body" class:muted={view.muted}>{view.line}</p>
+      {#each view.notes as note (note)}<p class="note">{note}</p>{/each}
       <div class="foot">
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => datasets.closeDialog()}>Cancel</button>
-        {#if dlg.kind === 'load'}
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => datasets.closeDialog()}>{CLOSE_TEXT.cancel}</button>
+        {#if dlg.kind === 'close'}
+          <button type="button" class="btn" data-sc="btn-danger" onclick={() => void datasets.discard(d.id)}>{CLOSE_TEXT.discard}</button>
+          {#if dlg.storage}
+            <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => void datasets.keepClosed(d.id)}>{CLOSE_TEXT.keep}</button>
+          {:else}
+            <button
+              type="button"
+              class="btn"
+              data-sc="btn-primary"
+              bind:this={primary}
+              onclick={() => {
+                datasets.closeDialog();
+                s3save.open(d.id);
+              }}>{CLOSE_TEXT.export}</button
+            >
+          {/if}
+        {:else if dlg.kind === 'load'}
           <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.confirmLoad()}>Load</button>
         {:else if dlg.kind === 'unload'}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void datasets.exportThenClose(d.id)}>Export…</button>
@@ -111,6 +134,12 @@
     padding: var(--sc-s-4) var(--sc-s-4) 0;
     color: var(--sc-ink);
     font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .note {
+    margin: 0;
+    padding: var(--sc-s-1) var(--sc-s-4) 0;
+    color: var(--sc-muted);
     overflow-wrap: anywhere;
   }
   .body.muted {

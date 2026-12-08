@@ -2074,6 +2074,12 @@ export class MockBackend implements Backend {
         await this.work(this.hang ? 20000 : 3000, 'Writing .h5ad', opts);
         result = { bytes: new TextEncoder().encode('mock h5ad (not a real file)\n') };
         break;
+      case 'dataset.close':
+        this.used = 0.2 * GB;
+        this.live = 0.2 * GB;
+        this.mergeIn.clear();
+        result = {};
+        break;
       case 'dataset.rename':
         this.name = p.name;
         result = this.summary();

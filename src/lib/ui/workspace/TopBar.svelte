@@ -1,6 +1,7 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: the dataset switcher, a 384 px menu under it), View only, backend,
      job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), full screen,
-     Settings. Not built: backend-details menu, Saved state, Source. -->
+     Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
+     opens the switcher; View only is disabled and Export hidden. Not built: backend-details menu, Saved state, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
@@ -52,7 +53,9 @@
   });
   // a Zarr too large to load stays view only (LayoutB viewReason)
   const viewReason = $derived(
-    dataset.lazy?.tooLarge
+    datasets.none
+      ? 'No dataset'
+      : dataset.lazy?.tooLarge
       ? 'Too large to load · view only'
       : job.phase === 'restoring'
         ? 'Restoring'
@@ -117,6 +120,24 @@
         <span class="ds-name">{dsName}</span>
         <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
         <span class="ds-tag mono" title="Dataset location">{label}</span>
+        <Icon name="chevron-down" size={16} />
+      </button>
+      {#if datasets.menu}<DatasetMenu />{/if}
+    </span>
+  {:else}
+    <span class="ds-wrap" data-ds-wrap>
+      <button
+        type="button"
+        data-sc="top-btn"
+        data-ds-btn
+        class="ds none"
+        aria-label="No dataset. Open or switch dataset"
+        aria-haspopup="menu"
+        aria-expanded={datasets.menu}
+        title="No dataset loaded"
+        onclick={() => datasets.toggleMenu()}
+      >
+        <span class="ds-name">No dataset</span>
         <Icon name="chevron-down" size={16} />
       </button>
       {#if datasets.menu}<DatasetMenu />{/if}
@@ -210,6 +231,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: var(--sc-fw-semibold);
+  }
+  .ds.none .ds-name {
+    font-weight: var(--sc-fw-regular);
+    color: var(--sc-top-muted);
   }
   .ds-shape {
     flex: 0 0 auto;

@@ -1,6 +1,8 @@
 <!-- Size check before opening (SizeCheck.dc.html, Python in this browser only): what the file headers say, the
      verdict against the 4 GB limit, a barcode cap for raw 10x files, then the opening phases, or an error.
-     Not built: kernel variants, the view-only (Zarr) path except its disabled button, re-check after reading. -->
+     Not built: kernel variants, the view-only (Zarr) path except its disabled button, re-check after reading.
+     `embedded` (SizeCheck.dc.html): the dialog over the workspace's loader only (Workspace places it in the loader's box),
+     not over the whole page. -->
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
@@ -11,6 +13,8 @@
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import { count, verdict, type HvgOption } from './verdict';
+
+  let { embedded = false }: { embedded?: boolean } = $props();
 
   const p = $derived(dataset.pending!);
   const info = $derived(p.info);
@@ -126,7 +130,7 @@
 
 <svelte:document onkeydown={onKey} />
 
-<div class="scrim">
+<div class="scrim" class:embedded>
   <div bind:this={dialog} class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-dlg-title">
     <div class="head">
       <span class="stage">{stageLabel}</span>
@@ -306,6 +310,12 @@
     justify-content: center;
     align-items: flex-start;
     padding: 40px var(--sc-s-4) 72px;
+  }
+  /* over the loader's box (position: relative), under the job's scrim */
+  .scrim.embedded {
+    position: absolute;
+    z-index: 20;
+    padding-bottom: var(--sc-s-4);
   }
   .dlg {
     width: 680px;

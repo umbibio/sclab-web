@@ -2,8 +2,9 @@
      dataset button. Rows: check (current only) · name; second line "11,834 × 18,210" with " · Modified" or " · Saved";
      a muted tag: none on the current row ("View only" for a Zarr in view only), "In browser · 0.4 GB", "Not loaded".
      Row tooltip: the source. Click switches (a not-loaded row asks to load first); disabled while a step runs. ⋯ opens
-     Rename, Export…, Unload, Remove to the right of the button (from the fifth row, aligned to its bottom). Footer: Add
-     dataset… (the picker) and Merge datasets… (needs 2 datasets). -->
+     Close (the current row only, first), Rename, Export…, Unload, Remove to the right of the button (from the fifth row,
+     aligned to its bottom). Footer: Open dataset… (the loader replaces Analyze) and Merge datasets… (needs 2 datasets).
+     With no dataset the list has no checked row. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
@@ -44,6 +45,7 @@
     const cur = d.id === datasets.currentId;
     const unload = datasets.unloadBlock(d);
     return [
+      ...(cur ? [{ label: 'Close', dis: block, run: () => void datasets.close(d.id) }] : []),
       { label: 'Rename', dis: '', run: () => startRename(d.id) },
       { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => (datasets.closeMenu(), s3save.open(d.id)) },
       { label: 'Unload', dis: unload, tip: 'Free browser storage', run: () => datasets.unload(d.id) },
@@ -165,7 +167,7 @@
     title={block || undefined}
     onclick={() => datasets.add()}
   >
-    <Icon name="plus" size={16} style="color:var(--sc-ink-2)" />Add dataset…
+    <Icon name="plus" size={16} style="color:var(--sc-ink-2)" />Open dataset…
   </button>
   <button
     type="button"

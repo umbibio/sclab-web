@@ -967,6 +967,7 @@ export interface Methods {
     result: DatasetSummary;
   };
   /** The open dataset's name (summaries, the export file name). */
+  'dataset.close': { params: Record<string, never>; result: Record<string, never> };
   'dataset.rename': { params: { name: string }; result: DatasetSummary };
   'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
   /** Delete one restore point, or all with no id. */

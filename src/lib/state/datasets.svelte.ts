@@ -88,7 +88,26 @@ export interface MergeForm {
   lowMedian: { key: string; value: number } | null;
 }
 
-export type DsDialog = { kind: 'load' | 'unload' | 'remove'; id: string } | null;
+/** `close`: Close of a modified dataset asks first; `storage`: whether browser storage can take it (Keep in browser). */
+export type DsDialog = { kind: 'load' | 'unload' | 'remove'; id: string } | { kind: 'close'; id: string; storage: boolean } | null;
+
+/** Close's words in one place (the button labels may still change after the design review). */
+export const CLOSE_TEXT = {
+  cancel: 'Cancel',
+  discard: 'Discard changes',
+  keep: 'Keep in browser',
+  export: 'Export…',
+  title: (name: string) => `Close ${name}?`,
+  line: 'Changes since the last export',
+  noStorage: 'No browser storage',
+  noSource: 'No source · discarding removes it from the list',
+  job: 'Closing dataset',
+  closed: (name: string) => `Closed ${name}`,
+  discarded: (name: string) => `Closed ${name} · changes discarded`,
+};
+
+/** The job of Open dataset… (the loader's size check Open). */
+export const OPEN_TITLE = 'Opening dataset';
 
 /** Peak memory of a merge against its inputs' size: the inputs, the result and the join (mock values, accepted). */
 const MERGE_FACTOR = { inner: 1.8, outer: 2.4 };
@@ -137,8 +156,10 @@ class Datasets {
   rename = $state<{ id: string; text: string } | null>(null);
   dialog = $state<DsDialog>(null);
   merge = $state<MergeForm | null>(null);
-  /** the last dataset left (Back from the picker when an open failed after leaving it) */
+  /** the last dataset left (Back from the loader when an open failed after leaving it) */
   lastId = $state<string | null>(null);
+  /** Open dataset… (the switcher's footer): the loader replaces Analyze, the current dataset stays until the new one opens */
+  loaderOpen = $state(false);
   private seq = 0;
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
@@ -153,6 +174,16 @@ class Datasets {
 
   get current(): DsRecord | undefined {
     return this.rec(this.currentId);
+  }
+
+  /** No dataset is open (after Close; Python holds none): the top bar reads "No dataset", Analyze shows the loader. */
+  get none(): boolean {
+    return !dataset.summary;
+  }
+
+  /** Analyze shows the loader (the start-screen Picker, embedded) instead of the step row, plot and inspector. */
+  get loader(): boolean {
+    return this.none || this.loaderOpen;
   }
 
   /** The current dataset's edit state follows its history; the others keep theirs. */
@@ -283,7 +314,7 @@ class Datasets {
   private uniqueName(base: string): string {
     const used = (n: string) => this.list.some((d) => d.name.toLowerCase() === n.toLowerCase());
     if (!used(base)) return base;
-    for (let i = 2; ; i++) if (!used(`${base} ${i}`)) return `${base} ${i}`;
+    for (let i = 2; ; i++) if (!used(`${base} (${i})`)) return `${base} (${i})`;
   }
 
   /** The record's size in memory (it is current). */
@@ -371,6 +402,7 @@ class Datasets {
     dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape });
     this.currentId = r.id;
     this.lastId = null;
+    this.loaderOpen = false;
     await this.prepare(r);
     if (from === 'copy') this.seed(r);
   }
@@ -437,8 +469,8 @@ class Datasets {
       });
       if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
-      log.event(`Switched to ${r.name}`);
-      toasts.push('success', `Switched to ${r.name}`);
+      log.event(`${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
+      toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
@@ -501,25 +533,202 @@ class Datasets {
     }
   }
 
-  /** Picker's Back: to the workspace; after an open that failed once the current dataset was left, load that one again. */
+  /** The loader's Back link: the dataset left for an open that failed loads again; else the current one is shown again. */
   back() {
     if (this.current) {
-      ui.screen = 'workspace';
+      this.loaderOpen = false;
       return;
     }
     const r = this.rec(this.lastId) ?? this.list[this.list.length - 1];
     if (!r) return;
-    ui.screen = 'workspace';
+    this.loaderOpen = false;
     void this.switchTo(r.id, r.copy == null);
   }
 
-  /** "Add dataset…": the picker; the current dataset stays until another one opens. */
+  /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
+   *  opens. */
   add() {
     if (this.block) return;
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();
-    ui.screen = 'picker';
+    ui.section = 'analyze';
+    this.loaderOpen = true;
+  }
+
+  // ---------------------------------------------------------------- open from the loader
+
+  /**
+   * The loader's size check Open (Open dataset… or no dataset; HANDOFF "Close and Open dataset…"): one job, "Opening
+   * dataset". The current dataset (if any) is left first by the switch rule (written to browser storage when it
+   * changed), then the staged file is read and becomes the current dataset; toast "Opened <name>". Cancel (Python
+   * interrupt) and Stop go back to the dataset left ("Opening canceled · back to X"); a failed read goes back to it too
+   * and shows the error in the size check (Try again, Choose another dataset). `view`: a Zarr, opened lazily.
+   */
+  async openFromLoader(o: { view: boolean; maxBarcodes: number | null; keepHvg: boolean }): Promise<void> {
+    const p = dataset.pending;
+    if (!p) return;
+    if (this.block) {
+      toasts.push('error', `Can't open ${p.staged.name} · ${this.block}`);
+      return;
+    }
+    const name = this.uniqueName(baseName(p.staged.name));
+    const size = p.info.load_bytes ?? p.staged.bytes;
+    const loading = () => `Loading ${name} · ${gb(size)}`;
+    const prev = this.current;
+    p.phase = 'reading'; // the size check steps aside for the job
+    this.loaderOpen = false;
+    views.autosave();
+    const save = !!prev && this.mustWrite(prev);
+    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: OPEN_TITLE, cancel: true, back: prev?.name ?? '' }, loading(), () => this.stopOpen(prev));
+    let t = save ? steps.beginDatasetJob({ kind: 'switch', title: OPEN_TITLE, cancel: false }, `Saving ${prev!.name} to browser storage`) : beginLoad();
+    const line = (s: string) => {
+      if (steps.datasetJobIs(t)) steps.job.lastLine = s;
+    };
+    try {
+      await this.leave(line);
+    } catch (e) {
+      steps.endDatasetJob();
+      p.phase = 'check';
+      this.loaderOpen = !!prev;
+      toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
+      return;
+    }
+    if (save) t = beginLoad(); // the dataset left is safe: opening can be canceled or stopped now
+    try {
+      line(loading());
+      if (o.view) await dataset.openView(workflows.ref);
+      else await dataset.openPending(o.maxBarcodes, workflows.ref);
+      if (!steps.datasetJobIs(t)) return;
+      await this.opened();
+      const r = this.current!;
+      await this.prepare(r);
+      if (o.keepHvg) await steps.keepOnlyHvgs();
+      dataset.pending = null;
+      ui.section = 'analyze';
+      steps.endDatasetJob();
+      log.event(`Opened ${r.name}`);
+      toasts.push('success', `Opened ${r.name}`);
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopOpen)
+      const cancelled = isInterrupt(err.type);
+      log.event(cancelled ? `${OPEN_TITLE} · ${name} · canceled` : `Open ${name} · failed · ${err.type}: ${firstLine(err.message)}`);
+      steps.resumeDatasetJob();
+      // the dataset left is no longer in Python: bring it back
+      const back = this.backTo(prev);
+      if (back) {
+        try {
+          line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
+          await this.enter(back, back.copy != null ? 'copy' : 'source');
+        } catch (e2) {
+          if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
+          steps.stale = true;
+        }
+      } else steps.stale = true;
+      if (!steps.datasetJobIs(t)) return;
+      steps.endDatasetJob();
+      if (cancelled) {
+        dataset.pending = null;
+        toasts.push('info', `Opening canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+      } else {
+        // the error shows in the size check, over the loader
+        dataset.pending = p;
+        Object.assign(p, { phase: 'error', error: err });
+        this.loaderOpen = !!back;
+      }
+    }
+  }
+
+  /** Stop during "Opening dataset": Python restarts, then the dataset left loads again (its copy, else its source). */
+  private async stopOpen(prev: DsRecord | undefined) {
+    await this.stopLoad(prev);
+    dataset.pending = null; // the staged file went with Python
+  }
+
+  // ---------------------------------------------------------------- close
+
+  /**
+   * Close (the current row's ⋯; HANDOFF "Close and Open dataset…"): no dataset stays loaded. A clean dataset closes at
+   * once; a modified one asks first (CLOSE_TEXT: Keep in browser, Discard changes; Export… when browser storage is
+   * off). Disabled while a step runs.
+   */
+  async close(id: string): Promise<void> {
+    const r = this.rec(id);
+    if (!r || id !== this.currentId || this.block) return;
+    this.closeMenu();
+    if (this.editOf(r) === 'Modified') {
+      const st = await runtime.backend.call('snapshot.status', {}).catch(() => null);
+      this.dialog = { kind: 'close', id, storage: !!st?.available };
+      return;
+    }
+    await this.keepClosed(id);
+  }
+
+  /** "Keep in browser", or Close of a clean dataset: the switch rule (written to browser storage when it must be: the
+   *  job "Closing dataset"), then nothing is loaded. Toast "Closed <name>". */
+  async keepClosed(id: string): Promise<void> {
+    this.dialog = null;
+    const r = this.rec(id);
+    if (!r || id !== this.currentId || this.block) return;
+    views.autosave();
+    if (this.mustWrite(r)) steps.beginDatasetJob({ kind: 'switch', title: CLOSE_TEXT.job, cancel: false }, `Saving ${r.name} to browser storage`);
+    try {
+      await this.leave();
+    } catch (e) {
+      steps.endDatasetJob();
+      toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
+      return;
+    }
+    await this.toNone();
+    steps.endDatasetJob();
+    log.event(`Closed ${r.name}`);
+    toasts.push('info', CLOSE_TEXT.closed(r.name));
+  }
+
+  /** "Discard changes": closes at once, no job, nothing written. The browser copy (an older one too) is cleared: a
+   *  dataset with a source turns Not loaded (it reloads from there); one without (a merge) leaves the list. */
+  async discard(id: string): Promise<void> {
+    this.dialog = null;
+    const r = this.rec(id);
+    if (!r || id !== this.currentId || this.block) return;
+    const hadCopy = r.copy != null;
+    if (r.source) {
+      Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null });
+      this.lastId = r.id;
+    } else {
+      this.list = this.list.filter((d) => d.id !== id);
+      this.lastId = null;
+    }
+    this.currentId = null;
+    await this.toNone();
+    if (hadCopy) await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR }).catch(() => {});
+    log.event(`Closed ${r.name} · changes discarded`);
+    toasts.push('info', CLOSE_TEXT.discarded(r.name));
+  }
+
+  /**
+   * The clean "no dataset open" state: Python's dataset is freed, the workspace stores are reset, Analyze shows the
+   * loader, the top bar reads "No dataset". Close lands here; the dataset left is the caller's business (written to
+   * browser storage or discarded before). Keeps a running dataset job (the caller ends it).
+   */
+  async toNone(): Promise<void> {
+    this.currentId = null;
+    this.loaderOpen = false;
+    this.closeMenu();
+    ui.closeCatalog();
+    ui.closePeek();
+    await runtime.backend.call('dataset.close', {}).catch(() => {});
+    dataset.close();
+    steps.reset(true);
+    code.reset();
+    results.reset();
+    tables.reset();
+    plots.reset();
+    plotData.reset();
+    views.reset();
+    ui.setViewOnly(false);
+    ui.section = 'analyze';
   }
 
   // ---------------------------------------------------------------- rename, export, unload, remove
