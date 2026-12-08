@@ -2248,6 +2248,85 @@ def obs_describe():
     return {"columns": out}
 
 
+# ---------------------------------------------------------------- Columns panel (Cells and Genes)
+# Reads for the panel. The edits are sclab's basic steps, run through step.run like filter_rows (drop_columns,
+# add_column, set_categories; scLab Dev, agreed 2026-12-07): this is the seam, nothing here writes.
+
+_COLUMN_STEPS = ("drop_columns", "add_column", "set_categories")
+
+
+def _column_support() -> dict:
+    """Which of sclab's column steps this sclab has (an older one lacks them: the app shows them as unavailable)."""
+    session = _session()
+    out = {}
+    for name in _COLUMN_STEPS:
+        try:
+            session._step(name)
+            out[name] = True
+        except Exception:  # noqa: BLE001 - KeyError (no such step) or RuntimeError (not available)
+            out[name] = False
+    return out
+
+
+def _col_dtype(s) -> str:
+    """A column's dtype as add_column names it: category, bool, int, float, string (anything else: string)."""
+    import pandas as pd
+
+    dt = s.dtype
+    if isinstance(dt, pd.CategoricalDtype):
+        return "category"
+    if pd.api.types.is_bool_dtype(dt):
+        return "bool"
+    if pd.api.types.is_integer_dtype(dt):
+        return "int"
+    if pd.api.types.is_float_dtype(dt):
+        return "float"
+    return "string"
+
+
+def _frame_of(axis: str):
+    if axis not in ("obs", "var"):
+        raise ValueError(f"axis must be 'obs' or 'var', not {axis!r}")
+    return getattr(_adata(), axis)
+
+
+@method("columns.list")
+def columns_list(axis: str):
+    """The columns of adata.obs / adata.var for the Columns panel (the index is not one): name, dtype, ordered and the
+    number of categories; the frame's row count; sclab's current obs batch key; which column steps this sclab has."""
+    df = _frame_of(axis)
+    cols = []
+    for col in df.columns:
+        s = df[col]
+        item = {"name": str(col), "dtype": _col_dtype(s), "ordered": False}
+        if item["dtype"] == "category":
+            item["ordered"] = bool(s.cat.ordered)
+            item["n_categories"] = int(len(s.cat.categories))
+        cols.append(item)
+    key = getattr(_session().processor, "batch_key", None) if axis == "obs" else None
+    return {"axis": axis, "columns": cols, "total": int(len(df)), "batch_key": key or None, "support": _column_support()}
+
+
+@method("columns.categories")
+def columns_categories(axis: str, column: str):
+    """The categories of a categorical column in order, each with its row count; the rows without one."""
+    import numpy as np
+
+    df = _frame_of(axis)
+    if column not in df.columns:
+        raise KeyError(f"column '{column}' not in adata.{axis}")
+    s = df[column]
+    if _col_dtype(s) != "category":
+        raise ValueError(f"column '{column}' is not categorical")
+    codes = s.cat.codes.to_numpy()
+    counts = np.bincount(codes[codes >= 0], minlength=len(s.cat.categories))
+    return {
+        "categories": [{"name": str(c), "n": int(n)} for c, n in zip(s.cat.categories, counts)],
+        "ordered": bool(s.cat.ordered),
+        "n_missing": int((codes < 0).sum()),
+    }
+
+
 @method("var.table")
 def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: bool = False,
               query: str | None = None, columns: list | None = None):

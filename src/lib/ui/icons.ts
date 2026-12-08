@@ -4,6 +4,7 @@
 import {
   Archive,
   ArrowDown,
+  ArrowLeft,
   ArrowRight,
   ArrowUp,
   ChartColumn,
@@ -31,6 +32,7 @@ import {
   FolderOpen,
   FolderPlus,
   GitMerge,
+  GripVertical,
   Hash,
   KeyRound,
   History,
@@ -78,6 +80,7 @@ import {
 const RAW = {
   archive: Archive,
   'arrow-down': ArrowDown,
+  'arrow-left': ArrowLeft,
   'arrow-right': ArrowRight,
   'arrow-up': ArrowUp,
   'chart-column': ChartColumn,
@@ -105,6 +108,7 @@ const RAW = {
   'folder-open': FolderOpen,
   'folder-plus': FolderPlus,
   'git-merge': GitMerge,
+  'grip-vertical': GripVertical,
   hash: Hash,
   'key-round': KeyRound,
   history: History,

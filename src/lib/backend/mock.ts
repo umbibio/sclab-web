@@ -33,6 +33,7 @@ import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
+import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -87,6 +88,10 @@ export const MOCK_SUMMARY: DatasetSummary = {
     { step: 'PCA', params: { n_comps: 30 } },
   ],
 };
+
+/** the file's columns, restored on the next open after the column steps */
+const BASE_OBS = JSON.parse(JSON.stringify(MOCK_SUMMARY.obs)) as typeof MOCK_SUMMARY.obs;
+const BASE_VAR = [...MOCK_SUMMARY.var_columns];
 
 const STEP = (o: Partial<StepSchema> & Pick<StepSchema, 'name' | 'label' | 'order'>): StepSchema => ({
   description: o.label,
@@ -1282,6 +1287,13 @@ export class MockBackend implements Backend {
 
   /** the next open: back to the file's cells and columns */
   private resetSelectionEdits() {
+    if (this.columns.dirty) {
+      MOCK_SUMMARY.obs = JSON.parse(JSON.stringify(BASE_OBS));
+      MOCK_SUMMARY.var_columns = [...BASE_VAR];
+      this.varFrame = null;
+      this.framesDirty = true;
+    }
+    this.columns.reset();
     if (this.framesDirty) {
       this.obsFrame = null;
       this.plotFrame = null;
@@ -1298,6 +1310,7 @@ export class MockBackend implements Backend {
   /** an obs column's categories as plot.color codes them */
   private categoriesOf(info: { name: string; kind: string; n_categories?: number }): string[] {
     return (
+      this.columns.cats.get(`obs:${info.name}`) ??
       this.attached.get(info.name) ??
       this.catsOf.get(info.name) ??
       (info.kind === 'bool' ? ['False', 'True'] : info.name === 'stage' ? STAGES : Array.from({ length: info.n_categories ?? 0 }, (_, j) => String(j)))
@@ -1424,6 +1437,7 @@ export class MockBackend implements Backend {
         if (value !== null && !cats.includes(value)) cats.push(value);
         if (info) {
           this.catsOf.set(name, cats);
+          if (this.columns.cats.has(`obs:${name}`)) this.columns.cats.set(`obs:${name}`, cats); // edited by set_categories
           info.n_categories = cats.length;
         } else {
           this.catsOf.set(name, value === null ? [] : [value]);
@@ -1439,6 +1453,56 @@ export class MockBackend implements Backend {
     }
     this.framesDirty = true;
     const entry = { step: p.step, params: q, status: 'success' as const, shape_before: [n0, MOCK_SUMMARY.n_vars] as [number, number], shape_after: [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars] as [number, number] };
+    MOCK_SUMMARY.history.push(entry);
+    return { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+  }
+
+  // ---------- the column editor (sclab's drop_columns, add_column, set_categories; mockColumns.ts) ----------
+
+  /** test hooks: `columns.supported` (a sclab without the steps), `batchKeyMock` (sclab's obs batch key) */
+  readonly columns = new MockColumns();
+  batchKeyMock: string | null | undefined = undefined;
+
+  private columnsHost(): ColumnsHost {
+    const self = this;
+    return {
+      frame: (axis: Axis) => (axis === 'obs' ? (self.obsFrame ??= mockObs()) : (self.varFrame ??= mockVar())),
+      get obs() {
+        return MOCK_SUMMARY.obs;
+      },
+      set obs(v) {
+        MOCK_SUMMARY.obs = v;
+      },
+      get varColumns() {
+        return MOCK_SUMMARY.var_columns;
+      },
+      set varColumns(v) {
+        MOCK_SUMMARY.var_columns = v;
+      },
+      obsCats: (name) => {
+        const info = MOCK_SUMMARY.obs.find((o) => o.name === name);
+        return info ? self.categoriesOf(info) : [];
+      },
+      batchKey: this.batchKeyMock !== undefined ? this.batchKeyMock : this.batches ? 'batch' : null,
+    };
+  }
+
+  /** drop_columns, add_column and set_categories as sclab records them: a refusal is a failed History entry and the run
+   *  raises StepFailed ("ValueError: ..."); a sclab without the step raises KeyError, as Session.run does. */
+  private async columnStep(p: { step: ColumnStep; params: Record<string, any> }, opts?: CallOptions) {
+    const q = p.params ?? {};
+    if (!this.columns.supported[p.step]) throw new BackendError({ type: 'KeyError', message: `No step '${p.step}'; see Session.steps()` });
+    await this.work(this.hang ? 20000 : 300, 'Editing columns', opts);
+    const shape: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+    const entry: HistoryEntry = { step: p.step, params: q, status: 'success', shape_before: shape, shape_after: shape };
+    try {
+      this.columns.run(p.step, q, this.columnsHost());
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      MOCK_SUMMARY.history.push({ ...entry, status: 'failed', error: `ValueError: ${message}`, shape_after: undefined } as HistoryEntry);
+      throw new BackendError({ type: 'StepFailed', message: `ValueError: ${message}` });
+    }
+    this.framesDirty = true;
     MOCK_SUMMARY.history.push(entry);
     return { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
   }
@@ -1810,6 +1874,11 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
+        // the Columns panel's basic steps
+        if ((COLUMN_STEPS as readonly string[]).includes(p.step)) {
+          result = await this.columnStep(p as never, opts);
+          break;
+        }
         // Keep / Drop and Label: sclab's basic steps (not in the step list)
         if (p.step === 'filter_rows' || p.step === 'apply_label') {
           result = await this.selectionStep(p as never, opts);
@@ -1881,6 +1950,18 @@ export class MockBackend implements Backend {
       case 'obs.table':
         await sleep(60);
         result = frameTable((this.obsFrame ??= mockObs()), 'cell', 'text', p);
+        break;
+      case 'columns.list':
+        await sleep(30);
+        result = this.columns.list(p.axis, this.columnsHost());
+        break;
+      case 'columns.categories':
+        await sleep(30);
+        try {
+          result = this.columns.categories(p.axis, p.column, this.columnsHost());
+        } catch (e) {
+          throw new BackendError({ type: /not categorical/.test((e as Error).message) ? 'ValueError' : 'KeyError', message: (e as Error).message });
+        }
         break;
       case 'obs.describe':
         await sleep(30);

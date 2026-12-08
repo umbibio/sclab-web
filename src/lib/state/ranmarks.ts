@@ -4,8 +4,8 @@
 // cells its results describe; a second Keep keeps the older count). Rerunning the step clears it. Pure, from history.
 import type { HistoryEntry } from '../backend/protocol';
 
-/** steps that select or label cells: never marked themselves */
-const SELECTION_STEPS = new Set(['filter_rows', 'apply_label']);
+/** steps that select or label cells, and the column editor's (they keep every cell): never marked themselves */
+const SELECTION_STEPS = new Set(['filter_rows', 'apply_label', 'drop_columns', 'add_column', 'set_categories']);
 /** hidden steps (the Combine calls area of Doublet Detection): no chip to mark, and not counted in the toast's "N earlier
  *  steps"; Doublet Detection itself is marked */
 const HIDDEN_STEPS = new Set(['Combine Doublet Calls']);
