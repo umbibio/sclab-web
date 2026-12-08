@@ -351,6 +351,31 @@ async function bootFails(opts, fakeOpts, what) {
     await f?.close();
   }
 }
+// ---- iopub output missed (a PUB/SUB subscription not live yet after a restart): the bootstrap is sent again
+for (const lost of [1, 2]) {
+  const f = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, dropIopub: lost });
+  try {
+    const { b } = backend(f);
+    const t = Date.now();
+    await b.boot(() => {});
+    eq(b.module, 'sclab_web', `${lost} bootstrap request(s) without iopub output: the boot still completes`);
+    ok(Date.now() - t < 10_000, `${lost} lost: waited ${lost} grace period(s), not the timeout`);
+    b.detach();
+  } finally {
+    await f.close();
+  }
+}
+{
+  const f = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, dropIopub: 99 });
+  try {
+    const { b } = backend(f, { });
+    const e = await rejects(b.boot(() => {}), 'a kernel whose iopub never delivers');
+    eq(e.type, 'BootstrapFailed', 'no iopub output at all: BootstrapFailed after the tries');
+    b.detach();
+  } finally {
+    await f.close();
+  }
+}
 {
   let e = await bootFails({}, { scenario: 'no-sclab' }, 'no sclab');
   eq([e.type, e.message], ['SclabMissing', `sclab is not installed in the kernel's Python · pip install "sclab>=${V.MIN_SCLAB}"`], 'sclab not installed');

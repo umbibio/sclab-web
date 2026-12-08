@@ -45,7 +45,9 @@ function encodeFrame(msg, buffers) {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev57' } = {}) {
+export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev57', dropIopub = 0 } = {}) {
+  // dropIopub: the first N execute_requests lose their iopub output (a PUB/SUB subscription not live yet after a restart)
+  let iopubToDrop = dropIopub;
   const kernels = new Map();
   /** every HTTP request: method, path, whether the URL had a token, whether it had the Authorization header */
   const requests = [];
@@ -207,6 +209,11 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       return;
     }
     if (type === 'execute_request') {
+      const lost = iopubToDrop > 0 && iopubToDrop--;
+      if (lost) {
+        send('shell', 'execute_reply', { status: 'ok', execution_count: null, user_expressions: {} });
+        return;
+      }
       send('iopub', 'status', { execution_state: 'busy' });
       const r = runCode(k, msg.content.code);
       // the reply (shell) before the output (iopub), as a real kernel may deliver them: the client must wait for idle

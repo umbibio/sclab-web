@@ -68,10 +68,16 @@ interface Pending {
   msgId: string;
 }
 
+/** ms to wait for an execute's iopub output (stdout, idle) once its shell reply is in */
+const IOPUB_GRACE_MS = 1500;
+/** a bootstrap request whose output is missing is sent again this many times */
+const BOOTSTRAP_TRIES = 3;
+
 interface Exec {
   stdout: string;
   reply: Record<string, unknown> | null;
   idle: boolean;
+  timer?: ReturnType<typeof setTimeout>;
   resolve: (stdout: string) => void;
   reject: (e: unknown) => void;
 }
@@ -268,20 +274,27 @@ export class KernelBackend implements Backend {
     });
   }
 
-  /** Run bootstrap code (silent: no history, no execution count) and read its MARK line. */
+  /** Run bootstrap code (silent: no history, no execution count) and read its MARK line. A freshly (re)started kernel
+   *  can answer on the shell channel before the socket's iopub subscription is live (a PUB/SUB socket drops what it
+   *  missed: the stdout and idle messages of the first requests after a restart): the code is idempotent, so a request
+   *  whose output never arrived is sent again. */
   private async runMarked<T>(code: string, what: string): Promise<T> {
-    const m = makeMessage('shell', 'execute_request', { code, silent: true, store_history: false, user_expressions: {}, allow_stdin: false, stop_on_error: false }, this.conn.session);
-    const done = new Promise<string>((resolve, reject) => this.execs.set(m.header.msg_id, { stdout: '', reply: null, idle: false, resolve, reject }));
-    this.conn.send(m);
-    let stdout: string;
-    try {
-      stdout = await withTimeout(done, this.timeout, what);
-    } finally {
-      this.execs.delete(m.header.msg_id);
+    for (let attempt = 1; ; attempt++) {
+      const m = makeMessage('shell', 'execute_request', { code, silent: true, store_history: false, user_expressions: {}, allow_stdin: false, stop_on_error: false }, this.conn.session);
+      const done = new Promise<string>((resolve, reject) => this.execs.set(m.header.msg_id, { stdout: '', reply: null, idle: false, resolve, reject }));
+      this.conn.send(m);
+      let stdout: string;
+      try {
+        stdout = await withTimeout(done, this.timeout, what);
+      } finally {
+        const x = this.execs.get(m.header.msg_id);
+        if (x?.timer) clearTimeout(x.timer);
+        this.execs.delete(m.header.msg_id);
+      }
+      const out = readMarked<T>(stdout);
+      if (out != null) return out;
+      if (attempt >= BOOTSTRAP_TRIES) throw new BackendError({ type: 'BootstrapFailed', message: `${what} · no answer from the kernel` });
     }
-    const out = readMarked<T>(stdout);
-    if (out == null) throw new BackendError({ type: 'BootstrapFailed', message: `${what} · no answer from the kernel` });
-    return out;
   }
 
   // ------------------------------------------------------------------ calls
@@ -370,6 +383,8 @@ export class KernelBackend implements Backend {
         if (x) {
           x.reply = c;
           this.settleExec(x);
+          // the iopub output may have been missed (see runMarked): settle on the reply alone after a grace
+          if (!x.idle) x.timer = setTimeout(() => ((x.idle = true), this.settleExec(x)), IOPUB_GRACE_MS);
         }
       }
       return;
