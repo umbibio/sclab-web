@@ -276,6 +276,21 @@ try {
   const numCol = fin.obs.find((o) => o.name === 'total_counts') ?? fin.obs.find((o) => /count/.test(o.name));
   const num = await b.call('plot.color', { column: numCol.name });
   assert(num.kind === 'numeric' && num.values instanceof Float32Array && num.values.length === N, `3. plot.color ${numCol.name}: Float32Array of ${N}`);
+  // the Genes tab's summaries: JSON plus binary buffers of other dtypes (uint16, uint32, float32)
+  {
+    const gene = (await b.call('var.table', { offset: 0, limit: 1 })).rows[0][0];
+    const bg = await timed('genes.by_group leiden (2,000 points)', () => b.call('genes.by_group', { gene, groupby: 'leiden', n_points: 2000 }));
+    assert(bg.state === 'ok' && JSON.stringify(bg.categories) === JSON.stringify(cat.categories) && bg.grid instanceof Float32Array && bg.density instanceof Float32Array && bg.density.length === bg.groups.length * bg.n_grid, `3. genes.by_group: state ok, categories as plot.color, grid ${bg.grid.length} and density ${bg.density.length} as Float32Array`);
+    assert(bg.points_group instanceof Uint16Array && bg.points_cell instanceof Uint32Array && bg.points_value instanceof Float32Array && bg.points_group.length === bg.points.n && bg.points.n <= 2000, `3. genes.by_group: points as Uint16Array / Uint32Array / Float32Array (${bg.points.n})`);
+    const tr = await timed('genes.trend total_counts (loess, hist, points)', () => b.call('genes.trend', { gene, x_key: 'total_counts', fit: 'loess', hist: [64, 40], n_points: 2000 }));
+    assert(tr.state === 'ok' && tr.n === N && tr.fit.y.length === 100 && tr.hist_counts instanceof Uint32Array && tr.hist_counts.length === 64 * 40 && tr.hist_counts.reduce((x, y) => x + y, 0) === tr.n && tr.points_x instanceof Float32Array && tr.points_x.length === 2000, '3. genes.trend: bins, fit, hist_counts as Uint32Array (sums to n), 2,000 points as Float32Array');
+    const miss = await b.call('genes.by_group', { gene: 'NOT_A_GENE', groupby: 'leiden' });
+    assert(miss.state === 'miss' && miss.reason === 'gene' && !('density' in miss), `3. genes.by_group: a gene that is not there is a miss result ("${miss.message}"), no buffers`);
+    const sel = await timed('genes.by_group on a filters selection', () => b.call('genes.by_group', { gene, groupby: 'leiden', cells: 'selection', selection: { filters: { total_counts: { ge: 0 } } } }));
+    assert(sel.cells === 'selection' && sel.n === N, '3. genes.by_group: Cells = Selection (filters)');
+    const err = await rejects(b.call('genes.by_group', { gene, groupby: 'leiden', cells: 'selection', selection: { mask: 'sel999' } }), '3. a stale mask id');
+    assert(err.type === 'KeyError', `3. genes.by_group: a stale mask id rejects with ${err.type}`);
+  }
   // progress events: the default steps report none (as under Pyodide); Guided pseudotime's Principal curve Open fit
   // reports one per initialisation
   {
