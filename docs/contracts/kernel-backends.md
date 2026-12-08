@@ -1,0 +1,75 @@
+# Kernel backends
+
+How sclab-web runs Python outside the browser. Status: v1 in progress (setups 1 and 3 below).
+
+## Setups
+
+| # | Setup | App served by | Python runs in | Origin | Auth |
+|---|---|---|---|---|---|
+| 1 | Localhost server | any static host (pages) | user's `jupyter server` | cross-origin | token header |
+| 2 | Remote HTTPS server (later) | any static host | remote Jupyter Server | cross-origin, https/wss only | token header, maybe a proxy login |
+| 3 | Local app | `sclab-web` command (Jupyter server extension) | the same server | same origin | Jupyter cookie + XSRF |
+| 4 | Hosted multi-user (later) | JupyterHub user server, or a static host | one isolated server per user | same origin (or configured) | hub OAuth |
+
+One protocol for all of them: Jupyter Server REST + kernel WebSocket, with sclab-web's RPC carried in a Jupyter comm.
+The app never assumes `localhost`; everything comes from a connection profile.
+
+## Two deliverables, same web build
+
+- **Static assets:** `npm run build` (as today). Pyodide by default; kernel mode is chosen in Settings (setups 1, 2).
+- **PyPI package `sclab-web`** (AGPL-3.0-or-later, `pyproject.toml` at the repo root, package source
+  `src/py/sclab_web`):
+  - `sclab_web.rpc`: the RPC layer (already shared with Pyodide).
+  - `sclab_web.kernel`: registers the comm target in an IPython kernel.
+  - A Jupyter server extension serving a kernel-only web build (`npm run build:kernel`, no `public/pyodide`) at
+    `{base_url}sclab/`, with the connection profile injected into `index.html`.
+  - `sclab-web` command: starts Jupyter Server with the extension and opens `…/sclab/` (setup 3).
+  - Depends on `sclab`, `jupyter_server`, `ipykernel`.
+
+## Connection profile
+
+```ts
+interface KernelProfile {
+  baseUrl: string;            // 'http://localhost:8888/' or the same-origin base_url
+  auth: { kind: 'token'; token: string } | { kind: 'cookie' };  // cookie: same origin, X-XSRFToken from _xsrf
+  sameOrigin: boolean;
+  kernelName?: string;        // default 'python3'
+}
+```
+
+- Same origin (setup 3): the extension injects `<script id="sclab-kernel" type="application/json">{"baseUrl":…}</script>`;
+  the app sees it and uses the kernel backend. No token in the page; the server's cookie login covers it.
+- Cross origin (setup 1): from Settings (design pending). Dev shortcut: `?backend=kernel&kernel=http://localhost:8888/`,
+  token typed in a prompt, never in the URL.
+- The token is a secret (it allows running any code there): never logged, never sent to Python, never in History,
+  params, bug reports or the URL. Remembered on this device only if the user asks.
+- The server must list the app's origin: `--ServerApp.allow_origin=<origin>` (never `*`).
+
+## Transport
+
+1. `POST /api/kernels` (or reattach to a stored kernel id), then open `/api/kernels/<id>/channels`.
+2. Bootstrap with a silent `execute_request` (`store_history: false`): `import sclab_web.kernel`; `hello` returns
+   `{protocol, sclab_web, sclab, python}`. If the package is missing or its version differs from the app's, the app
+   sends its own Python sources (`src/py/sclab_web/*.py`) into a private module and registers that instead.
+3. Comm `target_name: "sclab_web"`. Messages (`comm_msg` data):
+   - request `{id, method, params}`; reply `{id, ok, result | error}` (the same body as `rpc.dispatch`);
+   - event `{id | null, event: BackendEvent}` (progress, log, memory).
+   Binary payloads go in the message's `buffers`.
+4. Cancel: `POST /api/kernels/<id>/interrupt` (KeyboardInterrupt, reply type `Cancelled`).
+   Stop: `POST /api/kernels/<id>/restart`; pending calls reject with `Stopped`.
+5. One kernel per app tab. A second tab on the same kernel gets a clear refusal, not shared state.
+
+## Differences from Pyodide (v1)
+
+- Files: datasets are paths on the server (Jupyter contents API lists them). Upload, OPFS snapshots
+  ("Keep in browser"), packages.install and S3 are not in v1: those methods fail with `Unsupported`.
+- Memory meter: kernel RSS against the cgroup limit, else host memory.
+- Every option the kernel's environment has installed is offered.
+- If the kernel restarted, its data is gone: "The kernel was restarted and has no data", reopen from source.
+
+## Later
+
+- Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
+- Setup 4: JupyterHub (OAuth, per-user servers, spawn progress through the hub API), deployment image.
+- S3 in kernel mode: the browser signs short-lived URLs; typed credentials never reach the kernel.
+- Server-side workspace replaces "Keep in browser"; reattach after reload.
