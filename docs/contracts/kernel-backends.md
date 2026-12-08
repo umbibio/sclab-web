@@ -67,6 +67,25 @@ interface KernelProfile {
 - Every option the kernel's environment has installed is offered.
 - If the kernel restarted, its data is gone: "The kernel was restarted and has no data", reopen from source.
 
+## Switching backend with a dataset open
+
+Default: move the dataset as a temporary `.h5ad`, not a replay (user decision 2026-12-08).
+
+- The old backend writes the open dataset (results, History, stored selections in `uns`) to a temp `.h5ad`; a
+  dataset not fully in memory is loaded first.
+- Browser → kernel: the browser's existing h5ad export, uploaded through the Jupyter contents API in chunks to a
+  temp folder on the server; the kernel opens it (`dataset.open` with `staged: {path, name}`).
+- Kernel → browser: the kernel writes the file to a server temp folder; the browser downloads it through
+  `/files/<path>` (token header or same-origin cookie), size check against the browser limit first, then opens it
+  like a local file.
+- The dataset keeps its original source link, so "Reopen from source" still works afterwards.
+- Temp files are deleted after the destination opened them (and on kernel shutdown); uploads count against the
+  server's disk quota.
+- The confirm shows the transfer size ("Move the dataset to the kernel · about X MB").
+- Fallback when the transfer fails or the file is too large for the destination: reopen from source and replay
+  History (`session.replay`), carrying stored selections with remapped ids; a source the destination can't reach
+  means Export… first, then reopen without History.
+
 ## Later
 
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
