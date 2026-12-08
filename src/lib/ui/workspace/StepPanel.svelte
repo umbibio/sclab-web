@@ -21,6 +21,7 @@
   import { toasts } from '../../state/toasts.svelte';
   import { UMAP_DIMS } from '../../state/umapDims';
   import { ui } from '../../state/ui.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
   import CombineCalls from './CombineCalls.svelte';
   import GeneField from './GeneField.svelte';
@@ -35,6 +36,13 @@
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
   const panel = $derived(steps.panels[name]);
+  /** Attach Metadata: sclab keeps the parsed table (hundreds of MB for a big one) for the panel's refreshes and
+   *  doesn't free it after a run; free it when this panel goes away (another step, another inspector tab, collapsed) */
+  const attaching = $derived(schema?.name === 'attach_metadata');
+  $effect(() => {
+    if (!attaching) return;
+    return () => void runtime.backend.call('table.release', {}).catch(() => {});
+  });
   const vals = $derived(steps.values[name] ?? {});
   const st = $derived(steps.status(name));
   const run = $derived(steps.runs[name]);
