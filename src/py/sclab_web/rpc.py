@@ -62,6 +62,8 @@ def _new_session(adata, workflow=None):
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
+    _TABLES.clear()  # with the step's own table cache
+    _share_table_reads()
     S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
 
 
@@ -505,6 +507,7 @@ def dataset_close():
     S.session = S.store = None
     S.name = S.source = S.max_barcodes = None
     _MERGE.clear()
+    _TABLES.clear()
     gc.collect()
     return {}
 
@@ -2680,7 +2683,8 @@ def views_save(views: list):
 # The host writes an uploaded table into ``uploads/`` under the working directory (worker
 # table.upload) and passes that relative path as the step's ``path``, which the generated code records.
 
-_PREVIEW_ROWS = 3
+# Rows per chunk of table.preview's reads: Cancel lands between chunks, and progress is reported after each.
+_TABLE_CHUNK = 100_000
 
 
 def _table_error(e: BaseException, path: str) -> str:
@@ -2704,38 +2708,193 @@ def _table_keys(adata, key: str | None, target: str) -> set:
     return set(values.dropna().astype(str))
 
 
-@method("table.preview")
-def table_preview(path: str, on: str | None = None, key: str | None = None, target: str = "obs"):
-    """A metadata table as the Attach Metadata panel previews it: ``columns``, the first rows as
-    text (``rows``), ``n_rows``, the key column ``on`` (None or not a column: the one whose values
-    match the most cell (gene) keys, else the first: the barcode-like column) and the match:
-    ``matched`` of ``total`` cells (genes; ``noun``) have a row, or ``problem`` when the table can't
-    be matched on ``on`` (a key twice). An unreadable table raises ValueError with the reason."""
+def _table_sep(path: str) -> str | None:
+    """The separator sclab's read_table reads ``path`` with (by its suffix: .csv, .tsv/.txt, their .gz forms); None
+    for .xlsx and any other type (read_table itself reads those, or says why not)."""
+    from sclab._io import suffix_of
+
+    suffix = suffix_of(path).lower().removesuffix(".gz")
+    return "," if suffix == ".csv" else "\t" if suffix in (".tsv", ".txt") else None
+
+
+# ---- one parse of a table for the panel, the run and the preview
+# sclab's step reads the table on every panel refresh: read_table(path) for the Key column and Columns options, then
+# read_table(path, on=on) in validate, through a one-table cache that the two evict from each other: two full parses per
+# refresh, and again per run (validate, then add_metadata's own read). read_table is replaced, in the step's module and
+# in add_metadata's, by _read_table_shared: the same frames, the file parsed once per (path, size, mtime) while it is
+# the last table asked for. The frame with a key column is the one without, that column read again as text: the same
+# frame when pandas read it as text already (barcodes, names), else a shallow copy (copy on write) with it replaced.
+# The frames are shared (sclab's step keeps one too, read only). Dropped with the session or the dataset.
+
+_READ_TABLE: list = []  # sclab's read_table, once replaced
+_TABLES: dict = {}  # {(real path, size, mtime_ns): {on: DataFrame}}: the last table read
+
+
+def _share_table_reads() -> None:
+    """Route sclab's reads of Attach Metadata tables through _read_table_shared (idempotent)."""
+    import importlib
+
+    am = importlib.import_module("sclab.preprocess._add_metadata")
+    if not _READ_TABLE:
+        _READ_TABLE.append(am.read_table)
+    am.read_table = _read_table_shared
+    try:
+        step = importlib.import_module("sclab.gui.components._attach_metadata")
+    except ImportError:
+        return
+    if hasattr(step, "read_table"):
+        step.read_table = _read_table_shared
+
+
+def _read_table(path, on=None):
+    """sclab's own read_table."""
+    if not _READ_TABLE:
+        from sclab.preprocess._add_metadata import read_table
+
+        return read_table(path, on=on)
+    return _READ_TABLE[0](path, on=on)
+
+
+def _table_stamp(path) -> tuple | None:
     import os
 
-    from sclab.preprocess._add_metadata import match_metadata, read_table
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.realpath(path), st.st_size, st.st_mtime_ns)
+
+
+def _read_table_shared(path, on=None):
+    """sclab's read_table(path, on), parsed once per file (see above)."""
+    stamp = _table_stamp(path)
+    if stamp is None:
+        return _read_table(path, on)  # its own error
+    frames = _TABLES.get(stamp)
+    if frames is None:
+        _TABLES.clear()  # one table at a time
+        frames = _TABLES[stamp] = {}
+    if on in frames:
+        return frames[on]
+    sep = _table_sep(str(path))
+    if sep is None:  # .xlsx (small) or not a table: read as asked
+        frames[on] = _read_table(path, on)
+        return frames[on]
+    if None not in frames:
+        frames[None] = _read_table(path)
+    if on is not None:
+        frame = _with_text_column(str(path), sep, frames[None], on)
+        frames[on] = _read_table(path, on) if frame is None else frame
+    return frames[on]
+
+
+def _with_text_column(path: str, sep: str, base, on: str):
+    """``base`` (the table read without a key column) as read_table(path, on=on) reads it: column ``on`` as text. None
+    when that can't be done that way (no column ``on``, or the first column read as the index)."""
+    import pandas as pd
+
+    names = list(base.columns)
+    if names.count(on) != 1 or not isinstance(base.index, pd.RangeIndex) or base.index.start != 0:
+        return None
+    if isinstance(base[on].dtype, pd.StringDtype):
+        return base
+    column = pd.read_csv(path, sep=sep, usecols=[names.index(on)], dtype=str)
+    if list(column.columns) != [on] or len(column) != len(base):
+        return None
+    frame = base.copy(deep=False)
+    frame[on] = column[on].array
+    return frame
+
+
+def _shared_table(path: str, on: str | None):
+    """The frame _read_table_shared holds for ``path`` with key column ``on``, or None (not parsed yet)."""
+    stamp = _table_stamp(path)
+    return None if stamp is None else (_TABLES.get(stamp) or {}).get(on)
+
+
+def _table_chunks(path: str, sep: str, progress, **kw):
+    """The table by chunks of _TABLE_CHUNK rows (pandas.read_csv as read_table reads it, gunzipped by the name), the
+    bytes of the file read so far to ``progress(done, total)`` after each."""
+    import gzip
+    import os
+
+    import pandas as pd
+
+    size = os.path.getsize(path)
+    with open(path, "rb") as raw:
+        fh = gzip.GzipFile(fileobj=raw) if path.lower().endswith(".gz") else raw
+        with pd.read_csv(fh, sep=sep, chunksize=_TABLE_CHUNK, **kw) as reader:
+            for chunk in reader:
+                progress(raw.tell(), size)
+                yield chunk
+
+
+@method("table.preview")
+def table_preview(path: str, on: str | None = None, key: str | None = None, target: str = "obs"):
+    """A metadata table as the Attach Metadata panel previews it: ``columns``, ``n_rows``, the key column ``on`` (None
+    or not a column: the one with the most values among the cell (gene) keys in the first chunk that has any, else the
+    first column) and the match: ``matched`` of ``total`` cells (genes; ``noun``) have a row, or ``problem`` when the
+    table can't be matched on ``on`` (a key twice). An unreadable table raises ValueError with the reason.
+    A text table is read by chunks (progress "Reading table" in bytes of the file; Cancel lands between them): the
+    chunks up to the first match when guessing, then the key column only; or the frame the step's panel parsed already
+    (_read_table_shared). .xlsx is read whole."""
+    import os
+
+    import pandas as pd
+    from sclab.preprocess._add_metadata import match_metadata
 
     adata = _adata()
     target = "var" if target == "var" else "obs"
+    sep = _table_sep(path)
     try:
-        table = read_table(path)
+        if sep is None:
+            table = _read_table_shared(path)
+            columns = [str(c) for c in table.columns]
+            if not columns:
+                raise ValueError("No columns")
+            if on is None or on not in columns:
+                keys = _table_keys(adata, key, target)
+                hits = [int(table[c].dropna().astype(str).isin(keys).sum()) for c in table.columns]
+                best = max(range(len(hits)), key=lambda i: (hits[i], -i))
+                on = columns[best] if hits[best] else columns[0]
+            column = _read_table_shared(path, on)[[on]]
+        else:
+            progress = _load_progress("Reading table", os.path.getsize(path))
+            columns, implicit, guess, keys = None, False, on is None, None
+            for chunk in _table_chunks(path, sep, progress, dtype=str):
+                if columns is None:
+                    columns = [str(c) for c in chunk.columns]
+                    implicit = not isinstance(chunk.index, pd.RangeIndex)
+                    guess = guess or on not in columns
+                    if not guess:
+                        break
+                    keys = _table_keys(adata, key, target)
+                hits = [int(chunk[c].isin(keys).sum()) for c in chunk.columns]
+                if max(hits, default=0):
+                    on = columns[max(range(len(hits)), key=lambda i: (hits[i], -i))]
+                    guess = False
+                    break
+            if columns is None:  # the header only
+                columns = [str(c) for c in pd.read_csv(path, sep=sep, nrows=0).columns]
+            if not columns:
+                raise ValueError("No columns")
+            if guess:
+                on = columns[0]
+            shared = _shared_table(path, on)
+            if shared is not None:
+                column = shared[[on]]
+            elif implicit:  # the first column read as the index: read as read_table does
+                column = _read_table_shared(path, on)[[on]]
+            else:
+                parts = list(_table_chunks(path, sep, progress, usecols=[columns.index(on)], dtype=str))
+                column = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({on: pd.Series([], dtype=str)})
     except (OSError, ImportError, ValueError) as e:
         raise ValueError(_table_error(e, path)) from None
-    columns = [str(c) for c in table.columns]
-    if not columns:
-        raise ValueError("No columns")
-    if on is None or on not in columns:
-        keys = _table_keys(adata, key, target)
-        hits = [int(table[c].dropna().astype(str).isin(keys).sum()) for c in table.columns]
-        best = max(range(len(hits)), key=lambda i: (hits[i], -i))
-        on = columns[best] if hits[best] else columns[0]
-    head = table.head(_PREVIEW_ROWS)
-    head = head.astype(object).where(head.notna(), "")
-    out = {"name": os.path.basename(path), "columns": columns, "rows": [[str(v) for v in r] for r in head.itertuples(index=False)],
-           "n_rows": int(len(table)), "on": on, "noun": "cells" if target == "obs" else "genes",
-           "total": int(getattr(adata, f"n_{target}")), "matched": None, "problem": None}
+    out = {"name": os.path.basename(path), "columns": columns, "n_rows": int(len(column)), "on": on,
+           "noun": "cells" if target == "obs" else "genes", "total": int(getattr(adata, f"n_{target}")),
+           "matched": None, "problem": None}
     try:
-        _, _, matched = match_metadata(adata, read_table(path, on=on), on, key, target)
+        _, _, matched = match_metadata(adata, column, on, key, target)
     except (OSError, ImportError, KeyError, ValueError) as e:
         out["problem"] = _table_error(e, path)
         return out

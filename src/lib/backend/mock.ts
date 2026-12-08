@@ -828,7 +828,7 @@ export class MockBackend implements Backend {
     return { columns, rows: lines.slice(1).map((l) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''))) };
   }
 
-  /** table.preview on the mock: the real header and first rows; synthetic match counts (the barcode-like key column
+  /** table.preview on the mock: the real header and row count; synthetic match counts (the barcode-like key column
    *  matches all cells but 44; a dataset key column matches all; another column with repeats can't be matched). */
   private preview(p: ParamsOf<'table.preview'>): TablePreview {
     const t = this.readTable(p.path);
@@ -842,7 +842,7 @@ export class MockBackend implements Backend {
     const j = t.columns.indexOf(on);
     const vals = t.rows.map((r) => r[j] ?? '');
     const dup = [...new Set(vals.filter((v, i) => vals.indexOf(v) !== i))];
-    const out = { name: p.path.split('/').pop() ?? p.path, columns: t.columns, rows: t.rows.slice(0, 3), n_rows: t.rows.length, on,
+    const out = { name: p.path.split('/').pop() ?? p.path, columns: t.columns, n_rows: t.rows.length, on,
       noun: target === 'obs' ? 'cells' : 'genes', total } as const;
     if (dup.length)
       return { ...out, matched: null, problem: `${dup.length} keys appear more than once in table column '${on}': ${dup.slice(0, 5).map((d) => `'${d}'`).join(', ')}${dup.length > 5 ? ', ...' : ''}` };
