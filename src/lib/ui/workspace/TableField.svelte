@@ -259,7 +259,9 @@
       {#if preview.problem}
         <span class="err">{preview.problem}</span>
       {:else}
-        <span class="match">{match}</span>
+        <span class="match" class:updating={steps.refreshing[step]} aria-busy={steps.refreshing[step] || undefined}
+          >{#if steps.refreshing[step]}<Icon name="loader-circle" size={12} spin />{/if}{match}</span
+        >
       {/if}
     </div>
   {/if}
@@ -345,8 +347,15 @@
     gap: var(--sc-s-1);
   }
   .match {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     font-size: var(--sc-fs-sm);
     color: var(--sc-ink-2);
+  }
+  /* a checkbox or key change is being re-matched (panel refresh): dim until it answers */
+  .match.updating {
+    opacity: 0.55;
   }
   .err {
     font-size: var(--sc-fs-sm);

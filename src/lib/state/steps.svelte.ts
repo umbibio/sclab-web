@@ -297,6 +297,8 @@ export const NO_SOURCE_STOP = 'No source · export to keep it';
 class Steps {
   list = $state.raw<StepSchema[]>([]);
   panels = $state<Record<string, PanelState>>({});
+  /** Steps whose panel_state is being re-fetched (a request in flight or queued): the panel shows it's updating. */
+  refreshing = $state<Record<string, boolean>>({});
   values = $state<Record<string, Record<string, unknown>>>({});
   runs = $state<Record<string, RunRecord>>({});
   sel = $state('');
@@ -781,10 +783,14 @@ class Steps {
       return q.done;
     }
     this.inflight.add(name);
+    this.refreshing[name] = true;
     return this.panelOnce(name, unset).finally(() => {
       this.inflight.delete(name);
       const q = this.queued.get(name);
-      if (!q) return;
+      if (!q) {
+        this.refreshing[name] = false;
+        return;
+      }
       this.queued.delete(name);
       void this.refreshPanel(name, [...q.unset]).then(q.resolve, q.resolve);
     });
