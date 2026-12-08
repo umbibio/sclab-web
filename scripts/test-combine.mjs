@@ -71,12 +71,12 @@ eq([v.off, v.reason], [true, NO_DETECTION], 'a panel without calls: the same');
 v = combineView({ ...base, panel: panel({ n: 312, combined: { rule: 'any', methods: ['scrublet'] } }) });
 eq([v.off, v.reason, v.canCombine, v.canDrop], [false, '', true, true], 'scrublet run: enabled');
 eq(chips(v), [['doubletdetection', false, true, NOT_RUN], ['scDblFinder', false, true, NOT_RUN], ['scrublet', true, false, '']], 'methods: the one run enabled and checked, the others disabled "Not run yet"');
-eq(v.okLine, 'Combined: 312 doublets (any of 1 method)', 'success line, one method');
-eq(v.dropTip, 'Removes 312 cells called doublet', 'Drop doublets tooltip with the count');
+eq(v.okLine, 'Combined: 312\u00a0doublets (any of 1\u00a0method)', 'success line, one method');
+eq(v.dropTip, 'Removes 312\u00a0cells called doublet', 'Drop doublets tooltip with the count');
 eq([v.rule, v.ruleOptions.map((o) => o.label), v.ruleHint], ['any', ['any', 'majority', 'all'], 'called by at least one method'], 'rule: any, hint');
 eq([RULE_HINTS.all, RULE_HINTS.majority], ['called by every selected method', 'called by more than half of the selected methods'], 'rule hints');
 eq(combineView({ ...base, values: { rule: 'all' } }).ruleHint, 'called by every selected method', 'the form value picks the hint');
-eq(okLineOf(1, { rule: 'all', methods: ['a', 'b'] }), 'Combined: 1 doublet (all of 2 methods)', 'singular doublet, plural methods');
+eq(okLineOf(1, { rule: 'all', methods: ['a', 'b'] }), 'Combined: 1\u00a0doublet (all of 2\u00a0methods)', 'singular doublet, plural methods');
 eq(dropLine({ rule: 'any', methods: ['scDblFinder', 'scrublet'] }), 'Called doublet by any of scDblFinder, scrublet · recorded in History', 'confirm line');
 eq(dropLine(null), 'Called doublet · recorded in History', 'confirm line before a combine');
 
@@ -86,7 +86,7 @@ v = combineView({ ...base, panel: panel({ ran: ['scrublet', 'scDblFinder'], sel:
 eq(chips(v), [['doubletdetection', false, true, NOT_RUN], ['scDblFinder', true, false, ''], ['scrublet', false, false, '']], 'the form value decides which chips are checked');
 
 v = combineView({ ...base, locked: true, panel: panel({ n: 312 }) });
-eq([v.off, v.canCombine, v.canDrop, v.reason, v.okLine], [true, false, false, '', 'Combined: 312 doublets (any of 1 method)'], 'busy / view only: all disabled, the success line stays');
+eq([v.off, v.canCombine, v.canDrop, v.reason, v.okLine], [true, false, false, '', 'Combined: 312\u00a0doublets (any of 1\u00a0method)'], 'busy / view only: all disabled, the success line stays');
 eq(v.methods.every((m) => m.off), true, 'busy: chips disabled');
 v = combineView({ ...base, stepOk: false, panel: panel({ n: 312 }) });
 eq([v.off, v.reason, v.okLine, v.canCombine, v.canDrop], [true, NO_DETECTION, '', false, false], 'the step not ok: disabled, reason');
@@ -106,7 +106,7 @@ const hist = [
   { step: 'filter_rows', status: 'success', shape_after: [90, 10] },
 ];
 eq([...ranMarks(hist, 90).keys()], ['QC', 'Doublet Detection'], 'Combine Doublet Calls is not marked, Doublet Detection is');
-eq(keptToast(true, 10, ranMarks(hist, 90).size, 100), 'Dropped 10 cells · 2 earlier steps ran on 100 cells', 'the toast counts the steps of the row only');
+eq(keptToast(true, 10, ranMarks(hist, 90).size, 100), 'Dropped 10\u00a0cells · 2\u00a0earlier steps ran on 100\u00a0cells', 'the toast counts the steps of the row only');
 
 // ---------- the state, against the mock ----------
 const calls = [];
@@ -144,11 +144,11 @@ v = doublets.view;
 eq(chips(v), [['doubletdetection', false, true, NOT_RUN], ['scDblFinder', false, true, NOT_RUN], ['scrublet', true, false, '']], 'after scrublet: it is checked, the others "Not run yet"');
 eq([v.off, v.canCombine, v.rule], [false, true, 'any'], 'enabled after a run');
 const n1 = doublets.panel.n_doublets;
-eq(n1 > 0, true, `${n1} cells called doublet`);
-eq(v.okLine, `Combined: ${n1.toLocaleString('en-US')} doublets (any of 1 method)`, 'success line after the auto-combine');
+eq(n1 > 0, true, `${n1}\u00a0cells called doublet`);
+eq(v.okLine, `Combined: ${n1.toLocaleString('en-US')}\u00a0doublets (any of 1\u00a0method)`, 'success line after the auto-combine');
 eq(dataset.summary.history.map((h) => h.step).slice(-2), ['Doublet Detection', 'Combine Doublet Calls'], 'History: the detection, then the auto-combine');
 eq(plots.colorBy?.column, 'scrublet_label', 'after the detection the plot shows the flavor\'s call (stepPlot; the area leaves that rule alone)');
-eq(v.dropTip, `Removes ${n1.toLocaleString('en-US')} cells called doublet`, 'tooltip with the count');
+eq(v.dropTip, `Removes ${n1.toLocaleString('en-US')}\u00a0cells called doublet`, 'tooltip with the count');
 
 // a second method: its chip enables and is selected, "any of 2"
 steps.setValue(ddKey, 'flavor', 'doubletdetection');
@@ -156,7 +156,7 @@ await steps.run(ddKey);
 await until(() => doublets.view?.methods.filter((m) => m.on).length === 2 && !steps.busy, 'two methods');
 v = doublets.view;
 eq(chips(v).filter((c) => c[1]).map((c) => c[0]), ['doubletdetection', 'scrublet'], 'both run: both checked');
-eq(v.okLine.endsWith('(any of 2 methods)'), true, 'any of 2 methods');
+eq(v.okLine.endsWith('(any of 2\u00a0methods)'), true, 'any of 2\u00a0methods');
 const nAny = doublets.panel.n_doublets;
 
 // Rule all, then Combine: a job, a new History row, the plot colored by doublet_label
@@ -176,7 +176,7 @@ const last = dataset.summary.history[dataset.summary.history.length - 1];
 eq([dataset.summary.history.length, last.step, last.params], [hLen + 1, 'Combine Doublet Calls', { rule: 'all', methods: ['doubletdetection', 'scrublet'] }], 'History: one Combine Doublet Calls row with the rule and methods');
 const nAll = doublets.panel.n_doublets;
 eq(nAll <= nAny, true, `all (${nAll}) ≤ any (${nAny})`);
-eq(doublets.view.okLine, `Combined: ${nAll.toLocaleString('en-US')} ${nAll === 1 ? 'doublet' : 'doublets'} (all of 2 methods)`, 'success line with the rule');
+eq(doublets.view.okLine, `Combined: ${nAll.toLocaleString('en-US')}\u00a0${nAll === 1 ? 'doublet' : 'doublets'} (all of 2\u00a0methods)`, 'success line with the rule');
 eq(plots.colorBy?.column, 'doublet_label', 'Combine colors the plot by doublet_label');
 const rows = historyRows({ entries: dataset.summary.history, attempts: [], load: null, label: (s) => steps.historyLabel(s), duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
 eq([rows[rows.length - 1].step, rows[rows.length - 1].params, rows[rows.length - 1].status], ['Combine Doublet Calls', 'rule=all, methods=[doubletdetection, scrublet]', 'success'], 'the History row renders');
@@ -194,14 +194,14 @@ await until(() => doublets.panel?.params.rule.value === 'any' && doublets.view.c
 eq(await doublets.combine(), true, 'Combine (any of scrublet)');
 await until(() => !steps.busy && doublets.panel?.combined?.methods.join() === 'scrublet', 'combined scrublet');
 const nScr = doublets.panel.n_doublets;
-eq(nScr > 0, true, `${nScr} doublets of scrublet alone`);
+eq(nScr > 0, true, `${nScr}\u00a0doublets of scrublet alone`);
 
 // Drop doublets: Drop selected's dialog, job, toast, marks
 const total = dataset.summary.n_obs;
-eq(doublets.view.dropTip, `Removes ${nScr.toLocaleString('en-US')} cells called doublet`, 'Drop doublets tooltip');
+eq(doublets.view.dropTip, `Removes ${nScr.toLocaleString('en-US')}\u00a0cells called doublet`, 'Drop doublets tooltip');
 await doublets.drop();
 eq(selectRun.ask?.kind, 'drop', 'the Drop dialog opens');
-eq(selectRun.askText(selectRun.ask), { title: `Drop ${nScr.toLocaleString('en-US')} cells?`, line: 'Called doublet by any of scrublet · recorded in History' }, 'dialog title and line');
+eq(selectRun.askText(selectRun.ask), { title: `Drop ${nScr.toLocaleString('en-US')}\u00a0cells?`, line: 'Called doublet by any of scrublet · recorded in History' }, 'dialog title and line');
 eq(selectRun.ask.params, { filters: { doublet_label: { isin: ['doublet'] } } }, 'filter_rows on doublet_label');
 eq(calls.some(([m, p]) => m === 'selection.count' && p.drop === true && p.filters?.doublet_label), true, 'sclab\'s dry run first');
 seen.length = 0;
@@ -210,7 +210,7 @@ await until(() => steps.busy, 'Drop is a job');
 eq([steps.job.step, doublets.view.off], ['Drop doublets', true], 'job card from the moment of the confirm; the area is disabled');
 eq(await drop, true, 'Drop ran');
 eq(dataset.summary.n_obs, total - nScr, 'the new cell count');
-eq(toasts.msgs[toasts.msgs.length - 1].text.startsWith(`Dropped ${nScr.toLocaleString('en-US')} cells`), true, `toast: ${toasts.msgs[toasts.msgs.length - 1].text}`);
+eq(toasts.msgs[toasts.msgs.length - 1].text.startsWith(`Dropped ${nScr.toLocaleString('en-US')}\u00a0cells`), true, `toast: ${toasts.msgs[toasts.msgs.length - 1].text}`);
 eq(steps.ranOn(ddKey) > 0 && steps.ranOn(ddKey) !== dataset.summary.n_obs, true, 'Doublet Detection is marked "Ran on N cells"');
 const fr = dataset.summary.history[dataset.summary.history.length - 1];
 eq([fr.step, fr.params.drop, fr.params.n], ['filter_rows', true, nScr], 'History: filter_rows, drop');

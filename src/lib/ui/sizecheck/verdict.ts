@@ -1,5 +1,6 @@
 // Size check wording (SizeCheck.dc.html, Pyodide variants), from src/lib/sizing.ts estimates.
 // Fragments joined by " · ", no trailing periods.
+import { fmtCount } from '../../nb';
 import type { DatasetInfo } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { WASM_LIMIT, estimate, gb, type Level } from '../../sizing';
@@ -63,7 +64,7 @@ function fromTo(a: number, b: number): string {
 
 function hvgDetail(from: number | null, to: number | null, nTop: number | null, nMethods: number | null): string {
   return [
-    nTop == null ? 'Keeps the highly variable genes' : (nMethods ?? 1) > 1 ? `Keeps ${fmtInt(nTop)}+ genes` : `Keeps about ${fmtInt(nTop)} genes`,
+    nTop == null ? 'Keeps the highly variable genes' : (nMethods ?? 1) > 1 ? `Keeps ${fmtInt(nTop)}+\u00a0genes` : `Keeps about ${fmtCount(nTop, 'gene')}`,
     from != null && to != null ? `peak ${fromTo(from, to)}` : '',
     'recorded in history',
   ]

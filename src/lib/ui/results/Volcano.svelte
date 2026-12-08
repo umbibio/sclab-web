@@ -3,7 +3,7 @@
      |logFC| 1 and the adj. p cut-off (LayoutB). Hover shows the gene (and rings it in the table, and the other way round);
      a click acts like a table click (`onpick`, true = Cmd/Ctrl); dragging draws a box (`onbrush`) that filters the table. -->
 <script lang="ts">
-  import { fmtInt } from '../../state/clock.svelte';
+  import { fmtCount } from '../../nb';
   import { results, type Brush, type VolcanoData } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
@@ -307,7 +307,7 @@
 <div class="wrap" bind:this={wrap} aria-busy={loading}>
   <canvas
     bind:this={canvas}
-    aria-label="Volcano plot, {fmtInt(shown?.genes.length ?? 0)} genes"
+    aria-label="Volcano plot, {fmtCount(shown?.genes.length ?? 0, 'gene')}"
     class:pick={!!hover}
     class:dim={loading && !!shown}
     style="width:{w}px;height:{h}px"

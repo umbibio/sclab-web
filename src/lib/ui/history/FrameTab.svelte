@@ -4,6 +4,7 @@
      Cells: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
      again when the view or the dataset changes; while a step runs, Python is busy: the last page stays. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { plots } from '../../state/plots.svelte';
@@ -104,9 +105,9 @@
     if (!shown) return '';
     const parts: string[] = [];
     if (total > PAGE) parts.push(`Rows ${fmtInt(shown.offset + 1)}–${fmtInt(shown.offset + rows.length)} of ${fmtInt(total)}`);
-    else if (view.q.trim()) parts.push(`${fmtInt(total)} of ${fmtInt(all)} rows`);
-    else parts.push(`${fmtInt(total)} ${total === 1 ? 'row' : 'rows'}`);
-    if (nShown < nCols) parts.push(`${fmtInt(nShown)} of ${fmtInt(nCols)} columns`);
+    else if (view.q.trim()) parts.push(`${fmtInt(total)} of ${fmtCount(all, 'row')}`);
+    else parts.push(fmtCount(total, 'row'));
+    if (nShown < nCols) parts.push(`${fmtInt(nShown)} of ${fmtCount(nCols, 'column')}`);
     if (view.sort !== null) parts.push(`sorted by ${view.sort}`);
     if (frame === 'var' && rows.length) parts.push('click a gene to color the plot');
     return parts.join(' · ');

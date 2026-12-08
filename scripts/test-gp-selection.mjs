@@ -55,7 +55,7 @@ const fp1 = S.toFilterParams(sel1);
 const p1 = G.paramOf({ filters: fp1.filters, shape: fp1.shape }, sel1.count);
 eq(p1, { filters: { total_counts: { ge: 500 } }, shape: lasso, n: 3 }, 'param: filters, shape and n, as filter_rows takes them');
 const s1 = G.snapOf(sel1, p1, S.summaryOf(sel1));
-eq([s1.n, s1.mode, s1.cols, G.snapText(s1)], [3, 'code', ['total_counts'], '3 cells · total_counts ≥ 500 · lasso on UMAP'], 'snapshot as code: count, mode, columns, card text');
+eq([s1.n, s1.mode, s1.cols, G.snapText(s1)], [3, 'code', ['total_counts'], '3\u00a0cells · total_counts ≥ 500 · lasso on UMAP'], 'snapshot as code: count, mode, columns, card text');
 eq([G.snapChanged(s1, sel1), G.snapChanged(s1, mk([tc(500)], [shapeOf(lasso)], [1, 1, 0, 1, 0, 0])), G.snapChanged(s1, null)], [false, false, false], 'not changed: the same selection, or none');
 eq(G.snapChanged(s1, mk([tc(600)], [shapeOf(lasso)], [1, 0, 0, 1, 0, 0])), true, 'changed: another bound');
 eq(G.snapChanged(s1, mk([tc(500)], [], [1, 1, 1, 1, 0, 0])), true, 'changed: the shape removed');
@@ -64,13 +64,13 @@ const box = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [0, 1] }
 const sel2 = mk([], [shapeOf(lasso), shapeOf(box, 'add')], [1, 0, 1, 0, 1, 0]);
 eq('mask' in S.toFilterParams(sel2), true, 'two shapes: as mask');
 const s2 = G.snapOf(sel2, G.paramOf({ mask: 'sel3' }, sel2.count), S.summaryOf(sel2));
-eq([s2.mode, s2.param, G.snapText(s2), s2.cols], ['mask', { mask: 'sel3', n: 3 }, '3 cells · 2 shapes on UMAP', []], 'snapshot as mask: the stored id');
+eq([s2.mode, s2.param, G.snapText(s2), s2.cols], ['mask', { mask: 'sel3', n: 3 }, '3\u00a0cells · 2 shapes on UMAP', []], 'snapshot as mask: the stored id');
 eq(G.snapChanged(s2, mk([], [shapeOf(lasso), shapeOf(box, 'add')], [1, 0, 1, 0, 1, 0])), false, 'mask: the same cells, not changed');
 eq(G.snapChanged(s2, mk([], [shapeOf(lasso), shapeOf(box, 'add')], [1, 0, 1, 0, 1, 1])), true, 'mask: other cells, changed');
 // columns: a shape on obs axes reads its columns
 eq(G.colsOf({ filters: { leiden: { isin: ['1'] } }, shape: { type: 'box', dims: ['total_counts', 'n_genes'], x: [0, 1], y: [0, 1] } }), ['leiden', 'total_counts', 'n_genes'], 'columns: filters and an obs-axes shape');
 // reasons
-eq(G.snapReason({ ...s1, n: 0 }, ['total_counts']), 'Snapshot has 0 cells', 'reason: 0 cells');
+eq(G.snapReason({ ...s1, n: 0 }, ['total_counts']), 'Snapshot has 0\u00a0cells', 'reason: 0\u00a0cells');
 eq(G.snapReason(s1, ['n_genes']), 'Selection uses a removed column', 'reason: a removed column');
 eq(G.snapReason(s1, ['total_counts', 'n_genes']), '', 'no reason');
 eq([G.subsetReason('cells', null, []), G.subsetReason('order_fit', null, [])], ['No cells selected', 'Fit subset needs a selection snapshot'], 'Selection without a snapshot');
@@ -93,12 +93,12 @@ const r1 = G.snapFromParam(p1, basisName);
 eq([r1.n, r1.mode, r1.summary, r1.cols, r1.cells, G.snapChanged(r1, sel1)], [3, 'code', 'total_counts ≥ 500 + lasso on UMAP', ['total_counts'], null, false], 'snapshot from a recorded param (as code)');
 const emb = { mask: { id: 'sel3', n_obs: 3000, bits: 'AA==' }, n: 4305 };
 const r2 = G.snapFromParam(emb, basisName);
-eq([r2.mode, G.snapText(r2), G.snapChanged(r2, sel2)], ['mask', '4,305 cells · cell mask', false], 'snapshot from an embedded mask: no identity');
+eq([r2.mode, G.snapText(r2), G.snapChanged(r2, sel2)], ['mask', '4,305\u00a0cells · cell mask', false], 'snapshot from an embedded mask: no identity');
 eq([G.snapFromParam(null, basisName), G.snapFromParam({ filters: {} }, basisName), G.isActive({ mask: 'x' }), G.isActive({})], [null, null, true, false], 'inactive params');
 // History text
 const rec = { cells_key: null, cells_values: [], cells_selection: p1, order_method: 'Auto', order_fit_key: null, order_fit_values: [], order_fit_selection: emb, key_added: 'pt' };
-eq(G.gpHistoryParams(rec, basisName), { cells_selection: 'total_counts ≥ 500 + lasso on UMAP', order_method: 'Auto', order_fit_selection: 'cell mask · 4,305 cells', key_added: 'pt' }, 'History params: words, category keys left out');
-eq(rowParams('Guided Pseudotime', rec), 'cells_selection=total_counts ≥ 500 + lasso on UMAP, order_method=Auto, order_fit_selection=cell mask · 4,305 cells, key_added=pt', 'History row text');
+eq(G.gpHistoryParams(rec, basisName), { cells_selection: 'total_counts ≥ 500 + lasso on UMAP', order_method: 'Auto', order_fit_selection: 'cell mask · 4,305\u00a0cells', key_added: 'pt' }, 'History params: words, category keys left out');
+eq(rowParams('Guided Pseudotime', rec), 'cells_selection=total_counts ≥ 500 + lasso on UMAP, order_method=Auto, order_fit_selection=cell mask · 4,305\u00a0cells, key_added=pt', 'History row text');
 eq(G.gpHistoryParams({ cells_key: 'leiden', cells_values: ['1'], cells_selection: p1 }, basisName), { cells_key: 'leiden', cells_values: ['1'], cells_selection: 'total_counts ≥ 500 + lasso on UMAP' }, 'with a category too (intersection): the category stays');
 eq([G.gpHistoryParams({ cells_key: null }, basisName), rowParams('Guided Pseudotime', { cells_key: null })], [null, 'cells_key=None'], 'no selection: as before');
 
@@ -140,7 +140,7 @@ eq([pseudotime.srcOf(key, 'cells'), pseudotime.snapOf(key, 'cells')], ['category
 pseudotime.setSrc(key, 'cells', 'selection');
 await settle();
 eq([pseudotime.srcOf(key, 'cells'), pseudotime.sections(key).cells, pseudotime.runBlock(key) !== ''], ['selection', 'No cells selected', true], 'Selection, no snapshot: "No cells selected", Run blocked');
-eq(pseudotime.status(key, 'cells'), `0 of ${N.toLocaleString('en-US')} cells`, 'header: 0 cells');
+eq(pseudotime.status(key, 'cells'), `0 of ${N.toLocaleString('en-US')}\u00a0cells`, 'header: 0\u00a0cells');
 eq([pseudotime.previewOrderBlock(key), pseudotime.previewFitsBlock(key)], ['No cells selected', 'No cells selected'], 'previews blocked with the Cells reason');
 
 // a selection: total_counts filter + a box on UMAP
@@ -156,16 +156,16 @@ const tr = selection.dataOf('total_counts').range;
 selection.setBound('total_counts', 'lo', Math.round((tr[0] + tr[1]) / 3));
 const cur = selection.current;
 const nSel = cur.count;
-eq(nSel > 0 && nSel < N, true, `a selection of ${nSel} cells`);
+eq(nSel > 0 && nSel < N, true, `a selection of ${nSel}\u00a0cells`);
 const sigBefore = pseudotime.orderSig(key);
 calls.length = 0;
 await pseudotime.useSelection(key, 'cells');
 eq(calls.some((c) => c[0] === 'selection.store'), false, 'as code: nothing stored');
 const snap = pseudotime.snapOf(key, 'cells');
 const fp = S.toFilterParams(cur);
-eq([snap.n, snap.mode, G.snapText(snap)], [nSel, 'code', `${nSel.toLocaleString('en-US')} cells · ${S.summaryOf(cur)}`], 'Use current selection: the snapshot card');
+eq([snap.n, snap.mode, G.snapText(snap)], [nSel, 'code', `${nSel.toLocaleString('en-US')}\u00a0cells · ${S.summaryOf(cur)}`], 'Use current selection: the snapshot card');
 eq(V().cells_selection, { filters: fp.filters, shape: fp.shape, n: nSel }, 'cells_selection sent: filters, shape, n');
-eq(pseudotime.status(key, 'cells'), `${nSel.toLocaleString('en-US')} of ${N.toLocaleString('en-US')} cells`, 'header: the snapshot count');
+eq(pseudotime.status(key, 'cells'), `${nSel.toLocaleString('en-US')} of ${N.toLocaleString('en-US')}\u00a0cells`, 'header: the snapshot count');
 eq(pseudotime.orderSig(key) !== sigBefore, true, 'the snapshot is in the previews signature (Out of date)');
 await settle();
 eq([pseudotime.sections(key).cells, steps.panels[key].reason], ['', null], 'no reason with the snapshot (mock sclab agrees)');
@@ -207,7 +207,7 @@ const entry = hist[hist.length - 1];
 eq([typeof entry.params.cells_selection?.mask, entry.params.cells_key], ['string', null], 'recorded: the selection, cells_key None');
 const rows = historyRows({ entries: hist, attempts: steps.attempts, load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
 const rp = rows[rows.length - 1].params;
-eq([rp.includes(`cells_selection=cell mask · ${nMask.toLocaleString('en-US')} cells`), rp.includes('cells_key=')], [true, false], `History row: ${rp.slice(0, 80)}…`);
+eq([rp.includes(`cells_selection=cell mask · ${nMask.toLocaleString('en-US')}\u00a0cells`), rp.includes('cells_key=')], [true, false], `History row: ${rp.slice(0, 80)}…`);
 
 // back to Category: None sent, the column it had comes back
 pseudotime.setSrc(key, 'cells', 'category');

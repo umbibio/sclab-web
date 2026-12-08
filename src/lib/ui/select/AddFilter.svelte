@@ -3,6 +3,7 @@
      range, "added" (disabled) for a column that already has a card. Arrows move the highlight over the rows that can be
      added, Enter adds, Escape closes. Max height 240 px, scrolls; "38 of 126 columns" under it. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { spanText } from '../../plot/select';
   import { selection, type FilterColumn } from '../../state/selection.svelte';
   import Icon from '../Icon.svelte';
@@ -111,7 +112,7 @@
     {#each opts.rest as c (c.name)}{@render row(c)}{/each}
     {#if !opts.flat.length}<div class="none">No columns match</div>{/if}
   </div>
-  <div class="count">{opts.flat.length} of {all.length} columns</div>
+  <div class="count">{opts.flat.length} of {fmtCount(all.length, 'column')}</div>
 </div>
 
 <style>

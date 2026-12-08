@@ -1,6 +1,7 @@
 // Doublet Detection's "Combine calls" area (HANDOFF "Steps needing an extra package", StepPanel.dc.html `combine`):
 // what it shows and enables, from sclab's panel_state of the hidden step combine_doublets. Pure: the state is in
 // doublets.svelte.ts, the markup in ui/workspace/CombineCalls.svelte.
+import { fmtCount } from '../nb';
 import type { PanelState } from '../backend';
 
 export const COMBINE_STEP = 'combine_doublets';
@@ -21,8 +22,6 @@ export const RULE_HINTS: Record<string, string> = {
   majority: 'called by more than half of the selected methods',
   all: 'called by every selected method',
 };
-
-const fmtInt = (n: number) => n.toLocaleString('en-US');
 
 export interface CombineIn {
   /** a job runs, view only, Python not ready or the data not trustworthy (steps.canRunBasic false) */
@@ -71,7 +70,7 @@ export interface CombineView {
 /** "Combined: 312 doublets (any of 2 methods)" */
 export function okLineOf(n: number, c: { rule: string; methods: readonly string[] }): string {
   const k = c.methods.length;
-  return `Combined: ${fmtInt(n)} ${n === 1 ? 'doublet' : 'doublets'} (${c.rule} of ${k} ${k === 1 ? 'method' : 'methods'})`;
+  return `Combined: ${fmtCount(n, 'doublet')} (${c.rule} of ${fmtCount(k, 'method')})`;
 }
 
 /** Drop doublets' confirm line: "Called doublet by any of scrublet, scDblFinder · recorded in History" */
@@ -110,7 +109,7 @@ export function combineView(i: CombineIn): CombineView {
     combineTip: waiting ? NO_DETECTION : '',
     dropShown: i.dropShown,
     canDrop,
-    dropTip: waiting ? NO_DETECTION : n > 0 ? `Removes ${fmtInt(n)} cells called doublet` : NO_DOUBLETS,
+    dropTip: waiting ? NO_DETECTION : n > 0 ? `Removes ${fmtCount(n, 'cell')} called doublet` : NO_DOUBLETS,
     nDoublets: n,
     reason,
     okLine: !reason && p?.combined ? okLineOf(n, p.combined) : '',

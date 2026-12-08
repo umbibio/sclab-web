@@ -25,6 +25,7 @@
      order ("colored by initial order (preview)", a 0 to 1 bar: cyclic for a closed order, viridis for an open one;
      cells without an order grey and small), and the corner legend "Fit · Ordered · Not used". -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
   import { gradient } from '../../plot/colormaps';
@@ -576,7 +577,7 @@
       <span>{capMid}</span>
       <strong class="mono color">{colorLabel}</strong>
     {/if}
-    {#if nCells}<span><span class="ink">{nCells}</span> cells</span>{/if}
+    {#if nCells}<span><span class="ink">{nCells}</span>&nbsp;cells</span>{/if}
     {#if subError}<span class="warn"><NeedsLoad message={subError} /></span>{/if}
   </figcaption>
 
@@ -771,7 +772,7 @@
         <span class="phead">Drag to rotate</span>
         <span>Shift+drag to pan · Scroll to zoom</span>
       {:else if range}
-        <span class="phead">{fmtInt(range.n)} cells ({pct(range.n, range.total)}%) · {range.text}</span>
+        <span class="phead">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%) · {range.text}</span>
         <span>Drag again to replace the range</span>
         <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={clearSelection}>
           <Icon name="x" size={14} />

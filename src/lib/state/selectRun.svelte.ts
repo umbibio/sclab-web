@@ -3,9 +3,9 @@
 // History") and Label… (sclab apply_label, an inline panel: an existing categorical or boolean key or a new one, and the
 // label). Each runs as a job (steps.runBasic: History, results, the dataset summary and the top bar follow); the Select
 // tab is locked meanwhile. A selection that can't be recorded as code is stored first (selection.store) and passed by id.
+import { fmtCount } from '../nb';
 import { untrack } from 'svelte';
 import { maskIndices, toFilterParams, fullText, type Selection } from '../plot/select';
-import { fmtInt } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
@@ -165,8 +165,8 @@ class SelectRun {
   askText(a: KeepAsk): { title: string; line: string } {
     const keep = a.kind === 'keep';
     return {
-      title: `${keep ? 'Keep' : 'Drop'} ${fmtInt(a.selected)} cells?`,
-      line: a.line ?? (keep ? `Removes ${fmtInt(a.total - a.selected)} cells · recorded in History` : 'Removes them · recorded in History'),
+      title: `${keep ? 'Keep' : 'Drop'} ${fmtCount(a.selected, 'cell')}?`,
+      line: a.line ?? (keep ? `Removes ${fmtCount(a.total - a.selected, 'cell')} · recorded in History` : 'Removes them · recorded in History'),
     };
   }
 
@@ -260,7 +260,7 @@ class SelectRun {
     if (!ok) return false;
     this.label = null;
     const shown = typeof value === 'boolean' ? (value ? 'True' : 'False') : value;
-    toasts.push('success', shown === '' ? `Cleared ${chk.name} on ${fmtInt(n)} cells` : `Labeled ${fmtInt(n)} cells · ${chk.name} = ${shown}`);
+    toasts.push('success', shown === '' ? `Cleared ${chk.name} on ${fmtCount(n, 'cell')}` : `Labeled ${fmtCount(n, 'cell')} · ${chk.name} = ${shown}`);
     return true;
   }
 

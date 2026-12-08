@@ -5,6 +5,7 @@
      ("11,790 of 11,834 cells matched · 44 not in table"), recomputed when the key column, dataset key or target
      changes (table.preview); or "Can't read annotations.csv · <reason>". -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { onDestroy } from 'svelte';
   import type { TablePreview } from '../../backend';
   import { fmtInt } from '../../state/clock.svelte';
@@ -209,8 +210,8 @@
   {:else if preview}
     {@const cols = `repeat(${preview.columns.length}, minmax(0, 1fr))`}
     <div class="pv">
-      <span class="cap pcap"><span class="pname" title={preview.name}>{preview.name}</span>&nbsp;· first {preview.rows.length === 1 ? 'row' : `${preview.rows.length} rows`}</span>
-      <div class="grid mono" role="table" aria-label="{preview.name} · first {preview.rows.length} rows">
+      <span class="cap pcap"><span class="pname" title={preview.name}>{preview.name}</span>&nbsp;· first {fmtCount(preview.rows.length, 'row')}</span>
+      <div class="grid mono" role="table" aria-label="{preview.name} · first {fmtCount(preview.rows.length, 'row')}">
         <div class="tr head" role="row" style:grid-template-columns={cols}>
           {#each preview.columns as c, j (j)}<span role="columnheader" title={c}>{c}</span>{/each}
         </div>

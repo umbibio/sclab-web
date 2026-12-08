@@ -5,6 +5,7 @@
      cells become empty), add, Ordered. Locked while a job runs and in view only; the batch key can't be dropped or
      edited; a step sclab lacks is disabled. State: state/columns.svelte.ts. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
   import { BATCH_TIP, DT_OPTS, dtTag, NEED_SCLAB } from '../../state/columns';
   import { columns } from '../../state/columns.svelte';
@@ -43,7 +44,7 @@
   const counts = $derived(p.mode === 'edit' ? (editCheck?.counts ?? []) : columns.addCounts(frame));
   const shownRows = $derived(p.mode === 'edit' ? (editCheck?.rows ?? []) : (catRows ?? []));
   const ordered = $derived(p.mode === 'edit' ? !!edit?.ordered : !!add?.ordered);
-  const unit = (n: number) => `${fmtInt(n)} ${frame === 'obs' ? (n === 1 ? 'cell' : 'cells') : n === 1 ? 'gene' : 'genes'}`;
+  const unit = (n: number) => `${fmtInt(n)}\u00a0${frame === 'obs' ? (n === 1 ? 'cell' : 'cells') : n === 1 ? 'gene' : 'genes'}`;
 
   const title = $derived(p.mode === 'add' ? 'Add column' : p.mode === 'edit' ? (edit?.column ?? '') : 'Columns');
   const tag = $derived(p.mode === 'edit' && edit ? dtTag('category', edit.ordered) : '');
@@ -99,7 +100,7 @@
             class:danger={!dropOff && !!nSel}
             disabled={!!dropOff || !nSel}
             title={dropOff || (nSel ? undefined : 'Select columns first')}
-            onclick={() => columns.askDrop(frame)}>{nSel ? `Drop ${nSel} ${nSel === 1 ? 'column' : 'columns'}` : 'Drop'}</button
+            onclick={() => columns.askDrop(frame)}>{nSel ? `Drop ${nSel}\u00a0${nSel === 1 ? 'column' : 'columns'}` : 'Drop'}</button
           >
         </div>
         <div role="list" aria-label="Columns" class="list">
@@ -151,7 +152,7 @@
           {/each}
         </div>
         {#if list}
-          <span class="muted">{rows.length} columns{nSel ? ` · ${nSel} selected` : ''}{nHidden ? ` · ${nHidden} hidden` : ''}</span>
+          <span class="muted">{fmtCount(rows.length, 'column')}{nSel ? ` · ${nSel}\u00a0selected` : ''}{nHidden ? ` · ${nHidden}\u00a0hidden` : ''}</span>
         {/if}
       {/if}
 

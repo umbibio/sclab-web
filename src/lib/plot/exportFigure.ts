@@ -87,7 +87,7 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
     seg(mid, `12px ${t.font}`, t.muted);
     seg(s.colorLabel, `500 12px ${t.mono}`, t.ink);
   }
-  seg(`${s.nCells} cells`, `12px ${t.font}`, t.muted);
+  seg(`${s.nCells}\u00a0cells`, `12px ${t.font}`, t.muted);
   if (s.raster) {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -220,7 +220,7 @@ export function saveSvg(name: string, s: FigureSpec) {
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${s.w}" height="${s.h}" viewBox="0 0 ${s.w} ${s.h}">`);
   out.push(`<rect width="100%" height="100%" fill="${t.bg}"/>`);
   out.push(
-    `<text x="16" y="28" font-family="${font}" font-size="12" fill="${t.muted}"><tspan font-family="${mono}" font-size="16" font-weight="600" fill="${t.ink}">${esc(s.title)}</tspan> colored by <tspan font-family="${mono}" font-weight="500" fill="${t.ink}">${esc(s.colorLabel)}</tspan> ${esc(s.nCells)} cells</text>`,
+    `<text x="16" y="28" font-family="${font}" font-size="12" fill="${t.muted}"><tspan font-family="${mono}" font-size="16" font-weight="600" fill="${t.ink}">${esc(s.title)}</tspan> colored by <tspan font-family="${mono}" font-weight="500" fill="${t.ink}">${esc(s.colorLabel)}</tspan> ${esc(s.nCells)}\u00a0cells</text>`,
   );
   out.push(`<defs><clipPath id="plot"><rect x="${r.l}" y="${r.t}" width="${r.w}" height="${r.h}"/></clipPath></defs>`);
   out.push(`<g clip-path="url(#plot)">${svgPoints(s.x, s.y, s.enc, slotColors(s.enc, t), s.view, r, s.diameter, s.opacity)}</g>`);

@@ -4,7 +4,7 @@
      otherwise) and × Clear selection. Locked look (surface-2, line-soft) while a Guided Pseudotime path is drawn. A
      click opens the Select tab. -->
 <script lang="ts">
-  import { fmtInt } from '../../state/clock.svelte';
+  import { fmtCount } from '../../nb';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { modeOf, selection, summaryOf } from '../../state/selection.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -12,7 +12,7 @@
 
   const sel = $derived(selection.current);
   const locked = $derived(!!pseudotime.drawing);
-  const count = $derived(sel ? `${fmtInt(sel.count)} cells (${((sel.count / sel.total) * 100).toFixed(1)}%)` : '');
+  const count = $derived(sel ? `${fmtCount(sel.count, 'cell')} (${((sel.count / sel.total) * 100).toFixed(1)}%)` : '');
   const summary = $derived(sel ? summaryOf(sel) : '');
   const mode = $derived(sel ? modeOf(sel) : null);
   const aria = $derived(sel ? `Selection: ${count}, ${summary}, as ${mode}` : 'No selection');

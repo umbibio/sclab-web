@@ -61,10 +61,10 @@ ok('entries without a shape are skipped', () => {
   assert.deepEqual(entries(h, 40), []);
 });
 ok('wording', () => {
-  assert.equal(ranOnText(11834), 'Ran on 11,834 cells');
-  assert.equal(ranTip(11834), 'Ran on 11,834 cells · rerun to update');
-  assert.equal(ranLine(11834, 2340), 'Ran on 11,834 cells · now 2,340 · rerun to update');
-  assert.equal(keptToast(false, 2340, 7, 11834), 'Kept 2,340 cells · 7 earlier steps ran on 11,834 cells');
+  assert.equal(ranOnText(11834), 'Ran on 11,834\u00a0cells');
+  assert.equal(ranTip(11834), 'Ran on 11,834\u00a0cells · rerun to update');
+  assert.equal(ranLine(11834, 2340), 'Ran on 11,834\u00a0cells · now 2,340 · rerun to update');
+  assert.equal(keptToast(false, 2340, 7, 11834), 'Kept 2,340\u00a0cells · 7\u00a0earlier steps ran on 11,834\u00a0cells');
 });
 
 console.log(`${checks} checks passed`);

@@ -5,6 +5,7 @@
 // Python's list is a copy: a restart (Stop) or a page reload loses it, and load() sends the app's list back.
 // Switching keeps the values the user changed ("Standard · 2 changed values kept").
 // The Workflows page (editor.svelte.ts) saves, adds and deletes custom workflows through here.
+import { fmtCount } from '../nb';
 import type { WorkflowInfo } from '../backend';
 import { plots } from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
@@ -18,7 +19,7 @@ function problems(message: string): string {
   return lines.join(' · ');
 }
 
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 
 /** "My workflow" -> "my_workflow.toml" */
 export const tomlFileName = (name: string) => `${name.trim().replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'workflow'}.toml`;

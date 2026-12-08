@@ -2,6 +2,7 @@
 // ran are kept (subset to the remaining cells) and marked "Ran on N cells · rerun to update". A step is marked when a
 // successful filter_rows ran after its last successful run; N is the cell count its last run produced (shape_after, the
 // cells its results describe; a second Keep keeps the older count). Rerunning the step clears it. Pure, from history.
+import { fmtCount } from '../nb.ts';
 import type { HistoryEntry } from '../backend/protocol';
 
 /** steps that select or label cells, and the column editor's (they keep every cell): never marked themselves */
@@ -32,16 +33,16 @@ export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<st
 }
 
 /** "Ran on 11,834 cells" (muted line of a result of a marked step) */
-export const ranOnText = (n: number) => `Ran on ${n.toLocaleString('en-US')} cells`;
+export const ranOnText = (n: number) => `Ran on ${fmtCount(n, 'cell')}`;
 /** "Ran on 11,834 cells · rerun to update" (step chip tooltip) */
-export const ranTip = (n: number) => `Ran on ${n.toLocaleString('en-US')} cells · rerun to update`;
+export const ranTip = (n: number) => `Ran on ${fmtCount(n, 'cell')} · rerun to update`;
 /** "Ran on 11,834 cells · now 2,340 · rerun to update" (step panel) */
 export const ranLine = (n: number, now: number) =>
-  `Ran on ${n.toLocaleString('en-US')} cells · now ${now.toLocaleString('en-US')} · rerun to update`;
+  `Ran on ${fmtCount(n, 'cell')} · now ${now.toLocaleString('en-US')} · rerun to update`;
 /** "Kept 2,340 cells · 7 earlier steps ran on 11,834 cells" (toast after Keep; Drop: "Dropped 9,494 cells · …").
  *  `before`: the cell count before the filter. */
 export function keptToast(drop: boolean, changed: number, marked: number, before: number): string {
-  const head = `${drop ? 'Dropped' : 'Kept'} ${changed.toLocaleString('en-US')} cells`;
+  const head = `${drop ? 'Dropped' : 'Kept'} ${fmtCount(changed, 'cell')}`;
   if (!marked) return head;
-  return `${head} · ${marked} earlier ${marked === 1 ? 'step' : 'steps'} ran on ${before.toLocaleString('en-US')} cells`;
+  return `${head} · ${fmtCount(marked, 'earlier step')} ran on ${fmtCount(before, 'cell')}`;
 }

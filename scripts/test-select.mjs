@@ -256,11 +256,11 @@ ok('record with filters: as code with the filters, mask reasons, texts', () => {
 ok('History text of filter_rows / apply_label entries', () => {
   const bn = (b) => (b === 'X_umap' ? 'UMAP' : b);
   const lasso = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [] };
-  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['0', '1', '2', '3'] } }, shape: lasso, n: 2340 }, bn), 'keep · 2,340 cells · leiden 0–3 + lasso on UMAP');
-  assert.equal(selectionEntryText('filter_rows', { mask: { id: 'sel2', n_obs: 9, bits: 'xx' }, n: 120, drop: true }, bn), 'drop · 120 cells · cell mask');
-  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: 'T cells', n: 2340 }, bn), 'cell_type = T cells · 2,340 cells');
-  assert.equal(selectionEntryText('apply_label', { column: 'is_doublet', label: true, n: 3 }, bn), 'is_doublet = True · 3 cells');
-  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: '', n: 12 }, bn), 'cell_type cleared · 12 cells');
+  assert.equal(selectionEntryText('filter_rows', { filters: { leiden: { isin: ['0', '1', '2', '3'] } }, shape: lasso, n: 2340 }, bn), 'keep · 2,340\u00a0cells · leiden 0–3 + lasso on UMAP');
+  assert.equal(selectionEntryText('filter_rows', { mask: { id: 'sel2', n_obs: 9, bits: 'xx' }, n: 120, drop: true }, bn), 'drop · 120\u00a0cells · cell mask');
+  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: 'T cells', n: 2340 }, bn), 'cell_type = T cells · 2,340\u00a0cells');
+  assert.equal(selectionEntryText('apply_label', { column: 'is_doublet', label: true, n: 3 }, bn), 'is_doublet = True · 3\u00a0cells');
+  assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: '', n: 12 }, bn), 'cell_type cleared · 12\u00a0cells');
   assert.equal(selectionEntryText('filter_rows', { index: ['a'] }, bn), null);
   assert.equal(selectionEntryText('QC', { min_counts: 1 }, bn), null);
 });

@@ -4,6 +4,7 @@
 // dataset counts as changed whenever `dataset.summary` is replaced: after a step run, a restore or an open.
 // Hidden columns are the user's choice for the session: they outlast dataset refreshes and opens (`reset` keeps them);
 // a column that no longer exists is dropped from the choice (`prune`, after each load).
+import { fmtCount } from '../nb';
 import type { FrameTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
@@ -24,7 +25,7 @@ export interface FrameView {
 
 const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0 });
 
-const fmtRows = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'row' : 'rows'}`;
+const fmtRows = (n: number) => fmtCount(n, 'row');
 
 class Tables {
   views = $state<Record<Frame, FrameView>>({ obs: fresh(), var: fresh() });

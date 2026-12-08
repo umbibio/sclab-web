@@ -22,6 +22,7 @@
      Select"), else a card "2,340 cells · total_counts ≥ 500 · lasso on UMAP" with as code | as mask and ×, the mask
      note, "Selection changed · Update from selection", then the help line and the reason. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import type { ParamSchema } from '../../backend';
   import { basisName, componentName, embeddings } from '../../state/plots.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -283,7 +284,7 @@
                   >
                 {/each}
               </div>
-              <span class="muted">{dims.length} selected</span>
+              <span class="muted">{dims.length}&nbsp;selected</span>
               <span class="muted">{openShape ? 'Used to fit the path' : 'Searched for the pair with a loop · then refined'}</span>
               {#if dimsWarn}{@render warnLine(dimsWarn)}{/if}
             </div>
@@ -483,7 +484,7 @@
         onclick={() => pseudotime.useSelection(key, sub)}
       >
         {#if busy}<Icon name="loader-circle" size={16} spin />{/if}
-        Use current selection · {fmtN(selNow.count)} cells
+        Use current selection · {fmtCount(selNow.count, 'cell')}
       </button>
     {:else}
       <span class="muted">No selection · <button type="button" class="link" data-sc="link" onclick={() => ui.openTab('select')}>Open Select</button></span>

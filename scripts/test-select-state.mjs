@@ -135,7 +135,7 @@ selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
 const keepN = selection.current.count;
 const before = dataset.summary.n_obs;
 await selectRun.openAsk('keep');
-eq(selectRun.askText(selectRun.ask), { title: `Keep ${keepN.toLocaleString('en-US')} cells?`, line: `Removes ${(before - keepN).toLocaleString('en-US')} cells · recorded in History` }, 'Keep dialog text');
+eq(selectRun.askText(selectRun.ask), { title: `Keep ${keepN.toLocaleString('en-US')}\u00a0cells?`, line: `Removes ${(before - keepN).toLocaleString('en-US')}\u00a0cells · recorded in History` }, 'Keep dialog text');
 const job = selectRun.confirm();
 await until(() => steps.busy, 'job starts');
 eq([steps.job.step, steps.label(steps.job.step), steps.job.phase], ['Keep selected', 'Keep selected', 'running'], 'job "Keep selected"');
@@ -152,7 +152,7 @@ eq([s1.n_obs, e1.step, e1.params.n, e1.params.drop, e1.params.filters, !!e1.para
 eq(lastToast(), keptToast(false, keepN, ranMarks(s1.history, s1.n_obs).size, before), 'toast: keptToast');
 eq(selection.live, null, 'selection cleared');
 const rows = historyRows({ entries: s1.history, attempts: steps.attempts, load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
-eq(rows[rows.length - 1].params, `keep · ${keepN.toLocaleString('en-US')} cells · leiden in 0, 1 + box on UMAP`, 'History row text');
+eq(rows[rows.length - 1].params, `keep · ${keepN.toLocaleString('en-US')}\u00a0cells · leiden in 0, 1 + box on UMAP`, 'History row text');
 
 // ---------- Drop of a mask selection ----------
 const umap2 = await call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
@@ -166,12 +166,12 @@ const dropN = selection.current.count;
 calls.length = 0;
 await selectRun.openAsk('drop');
 eq(calls.map((c) => c[0]), ['selection.store', 'selection.count'], 'as mask: stored, then the dry run');
-eq(selectRun.askText(selectRun.ask), { title: `Drop ${dropN.toLocaleString('en-US')} cells?`, line: 'Removes them · recorded in History' }, 'Drop dialog text');
+eq(selectRun.askText(selectRun.ask), { title: `Drop ${dropN.toLocaleString('en-US')}\u00a0cells?`, line: 'Removes them · recorded in History' }, 'Drop dialog text');
 await selectRun.confirm();
 const s2 = dataset.summary;
 const e2 = s2.history[s2.history.length - 1];
 eq([s2.n_obs, e2.params.drop, typeof e2.params.mask, e2.params.n], [keepN - dropN, true, 'string', dropN], 'filter_rows drop with the mask id');
-eq(lastToast().startsWith(`Dropped ${dropN.toLocaleString('en-US')} cells`), true, 'Drop toast');
+eq(lastToast().startsWith(`Dropped ${dropN.toLocaleString('en-US')}\u00a0cells`), true, 'Drop toast');
 
 // ---------- refusal: nothing left ----------
 selection.addFilter('total_counts');
@@ -215,7 +215,7 @@ selectRun.setLabel({ label: 'T cells' });
 eq(selectRun.check.canApply, true, 'new key can apply');
 const nBefore = dataset.summary.n_obs;
 eq(await selectRun.applyLabel(), true, 'Label ran');
-eq(lastToast(), `Labeled ${keep2.toLocaleString('en-US')} cells · cell_group = T cells`, 'Label toast');
+eq(lastToast(), `Labeled ${keep2.toLocaleString('en-US')}\u00a0cells · cell_group = T cells`, 'Label toast');
 const e3 = dataset.summary.history[dataset.summary.history.length - 1];
 eq([e3.step, e3.params.column, e3.params.label, e3.params.n, dataset.summary.n_obs], ['apply_label', 'cell_group', 'T cells', keep2, nBefore], 'apply_label recorded, cell count unchanged');
 eq(dataset.summary.obs.some((o) => o.name === 'cell_group' && o.kind === 'categorical'), true, 'new key is a categorical column');
@@ -248,10 +248,10 @@ toasts.clearShown();
 
 // ---------- GP Order preview line ----------
 const pv = (o) => ({ kind: 'principal', ordered: 1000, tooFar: 727, fit: 632, ...o });
-eq(pseudotime.curveLine(pv({})), 'Curve fit on 632 of 1,727 cells', 'fit subset smaller than Cells');
-eq(pseudotime.curveLine(pv({ fit: 1727 })), 'Curve through 1,000 cells', 'fit as large as Cells');
-eq(pseudotime.curveLine(pv({ fit: null })), 'Curve through 1,000 cells', 'no fit subset');
-eq(pseudotime.curveLine(pv({ kind: 'polar', fit: null })), 'Curve through 1,000 cells', 'Polar');
+eq(pseudotime.curveLine(pv({})), 'Curve fit on 632 of 1,727\u00a0cells', 'fit subset smaller than Cells');
+eq(pseudotime.curveLine(pv({ fit: 1727 })), 'Curve through 1,000\u00a0cells', 'fit as large as Cells');
+eq(pseudotime.curveLine(pv({ fit: null })), 'Curve through 1,000\u00a0cells', 'no fit subset');
+eq(pseudotime.curveLine(pv({ kind: 'polar', fit: null })), 'Curve through 1,000\u00a0cells', 'Polar');
 
 console.log(`ok · ${n} checks on the selection state (mock backend)`);
 process.exit(0);

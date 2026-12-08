@@ -4,6 +4,7 @@
      is a button: click colors the cell plot in view by it (plots.pick), Cmd/Ctrl+click opens a plot tab. -->
 <script lang="ts">
   import type { ResultInfo, ResultTable } from '../../backend';
+  import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { plots } from '../../state/plots.svelte';
   import { fmtCell, groupParts, kindOf } from '../../state/resultKinds';
@@ -160,7 +161,7 @@
   const colsPart = $derived.by(() => {
     const h = results.hidden[info.key] ?? [];
     const n = choosable.filter((c) => h.includes(c.name)).length;
-    return n ? ` · ${fmtInt(choosable.length - n)} of ${fmtInt(choosable.length)} columns` : '';
+    return n ? ` · ${fmtInt(choosable.length - n)} of ${fmtCount(choosable.length, 'column')}` : '';
   });
   const count = $derived.by(() => {
     if (!shown) return '';

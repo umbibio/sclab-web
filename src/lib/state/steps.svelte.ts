@@ -24,6 +24,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBlob, saveBytes, XLSX_MIME } from '../download';
+import { fmtCount } from '../nb';
 import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
@@ -1575,7 +1576,7 @@ class Steps {
       this.endJob();
 
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
-      const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
+      const tail = lost ? ` · ${fmtCount(lost, 'later step')} lost` : '';
       if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);

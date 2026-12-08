@@ -7,6 +7,7 @@
 // filter_rows' format without drop; a mask is a stored selection id (selection.store), recorded embedded as {"id",
 // "n_obs", "bits"}. With the category key the subset is the intersection: Selection sends the selection, the category
 // keys None. Session.run keeps every value passed, so leaving Selection sends `cells_selection: None` explicitly.
+import { fmtCount } from '../nb';
 import { recordedText, toFilterParams, type SclabFilter, type SclabShape, type Selection } from '../plot/select';
 
 /** The subsets that take a selection: Cells, and Principal curve's fit subset. */
@@ -45,13 +46,12 @@ export interface GpSnap {
 }
 
 /** Messages (HANDOFF "Cells from selection" · Reasons; mocked text). */
-export const SNAP_EMPTY = 'Snapshot has 0 cells';
+export const SNAP_EMPTY = 'Snapshot has 0\u00a0cells';
 export const SNAP_COL_GONE = 'Selection uses a removed column';
 export const NO_SNAP_CELLS = 'No cells selected';
 export const NO_SNAP_FIT = 'Fit subset needs a selection snapshot';
 export const MASK_NOTE = 'Recorded as a cell mask · replays only on this dataset';
 
-const fmtN = (n: number) => Math.round(n).toLocaleString('en-US');
 
 /** A selection param that picks cells (sclab's _active): filters, a shape or a mask. */
 export function isActive(p: unknown): p is GpSelParam {
@@ -116,7 +116,7 @@ export function snapOf(sel: Selection, param: GpSelParam, summary: string): GpSn
 
 /** The selection as History words: "total_counts ≥ 500 + lasso on UMAP" (as code) or "cell mask · 4,305 cells". */
 export function selParamText(p: GpSelParam, basisName: (b: string) => string): string {
-  if (p.mask) return ['cell mask', typeof p.n === 'number' ? `${fmtN(p.n)} cells` : ''].filter(Boolean).join(' · ');
+  if (p.mask) return ['cell mask', typeof p.n === 'number' ? fmtCount(p.n, 'cell') : ''].filter(Boolean).join(' · ');
   return recordedText(p as Record<string, unknown>, basisName);
 }
 
@@ -137,7 +137,7 @@ export function snapFromParam(p: unknown, basisName: (b: string) => string): GpS
 }
 
 /** The card's text: "2,340 cells · total_counts ≥ 500 · lasso on UMAP". */
-export const snapText = (s: GpSnap) => [`${fmtN(s.n)} cells`, s.summary].filter(Boolean).join(' · ');
+export const snapText = (s: GpSnap) => [fmtCount(s.n, 'cell'), s.summary].filter(Boolean).join(' · ');
 
 /** The current selection differs from the snapshot (only while there is one). */
 export function snapChanged(snap: GpSnap | null, cur: Selection | null): boolean {

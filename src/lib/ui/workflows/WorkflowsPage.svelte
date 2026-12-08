@@ -5,6 +5,7 @@
      anywhere on the page outside text fields (a focused chip: that chip). Python runs one call at a time, so the page
      is locked while a step runs. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { untrack } from 'svelte';
   import { editor } from '../../state/editor.svelte';
   import { tomlFileName } from '../../state/workflows.svelte';
@@ -41,7 +42,7 @@
   const saveTip = $derived(editor.locked ? editor.lockText : nErr ? errText : !editor.dirty ? 'No changes' : '');
   const toml = $derived(editor.current?.toml ?? '');
 
-  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+  const plural = (n: number, one: string) => fmtCount(n, one);
 
   // the name commits while typing (debounced), so the dirty dot and Save follow; the field keeps what is typed until
   // it loses focus (a round trip never overwrites newer keystrokes)

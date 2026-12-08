@@ -7,6 +7,7 @@
      generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
      (CombineCalls). -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
   import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
@@ -135,7 +136,7 @@
   const offerLine = $derived.by(() => {
     if (!offer) return '';
     const n = (packages.feature(offer.feature)?.packages.length ?? 1) - 1;
-    return `Needs ${offer.label}${n > 0 ? ` + ${n} dep${n === 1 ? '' : 's'}` : ''} · ${mb(offer.bytes)}`;
+    return `Needs ${offer.label}${n > 0 ? ` + ${fmtCount(n, 'dep')}` : ''} · ${mb(offer.bytes)}`;
   });
 </script>
 

@@ -7,6 +7,7 @@
 // A cell plot's state is a PlotControls under the control names pinned views store (requirements §4.3 and §4.8; sclab
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
+import { fmtCount } from '../nb';
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
@@ -220,7 +221,7 @@ export function dim3Reason(s: DatasetSummary | null, dataKey: string): string {
   const n = widthOf(s, dataKey);
   if (n >= 3) return '';
   const name = basisName(dataKey);
-  return `${name} has ${n} components · run ${name} with 3`;
+  return `${name} has ${fmtCount(n, 'component')} · run ${name} with 3`;
 }
 
 /** Group by columns of the 1D plot: categorical, boolean and text obs columns. */

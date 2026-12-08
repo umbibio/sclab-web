@@ -6,6 +6,7 @@
      legend beside it when `legend`. Hover shows the numbers; a click on a dot or a gene acts like a table click
      (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import type { DotPlotData } from '../../backend';
   import { cellCenter, dotLayout, dotMatrix, dotTarget, dotTheme, drawDot, DOT_PITCH, LEGEND_H, LEGEND_W, legendLabel, legendTicks, SIZE_STEPS, type DotDraw, type DotTheme } from '../../plot/dotFigure';
   import { gradient } from '../../plot/colormaps';
@@ -124,8 +125,8 @@
     const gk = String(results.list.find((r) => r.key === resultKey)?.params.group_key ?? '');
     const title = short.map((x) => `${x.label}: ${x.found} of ${x.wanted}`).join(' · ');
     if (!d.genes.length) return { text: `No genes pass ${cut}`, title };
-    if (short.length === 1) return { text: `${gk ? `${gk} ` : ''}${short[0].label} · ${short[0].found} of ${short[0].wanted} genes pass ${cut}`, title };
-    return { text: `${short.length} groups · fewer than ${short[0].wanted} genes pass ${cut}`, title };
+    if (short.length === 1) return { text: `${gk ? `${gk} ` : ''}${short[0].label} · ${short[0].found} of ${fmtCount(short[0].wanted, 'gene')} pass ${cut}`, title };
+    return { text: `${fmtCount(short.length, 'group')} · fewer than ${fmtCount(short[0].wanted, 'gene')} pass ${cut}`, title };
   });
 
   let wrap = $state<HTMLDivElement>();
@@ -245,7 +246,7 @@
   });
 
   const note = $derived(error || '');
-  const aria = $derived(shown ? `Dot plot, ${shown.genes.length} genes by ${shown.groupby}` : 'Dot plot');
+  const aria = $derived(shown ? `Dot plot, ${fmtCount(shown.genes.length, 'gene')} by ${shown.groupby}` : 'Dot plot');
 </script>
 
 <div class="dot" class:full={!mini}>

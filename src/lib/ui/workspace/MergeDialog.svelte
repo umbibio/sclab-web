@@ -6,6 +6,7 @@
      then reads the inputs not in memory and shows sclab's merge preview per dataset, the memory line and the warnings.
      Any change drops the preview; Create needs one without blocking errors. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import type { MergeRow } from '../../backend';
@@ -37,7 +38,7 @@
 
   const sumHead = $derived(
     pv && m
-      ? `${fmtInt(pv.n_obs)} cells · ${m.join === 'inner' ? `${fmtInt(pv.shared_genes)} shared genes` : `${fmtInt(pv.union_genes)} genes (${fmtInt(pv.shared_genes)} shared)`} · ${pv.datasets.length} samples`
+      ? `${fmtCount(pv.n_obs, 'cell')} · ${m.join === 'inner' ? `${fmtInt(pv.shared_genes)}\u00a0shared genes` : `${fmtCount(pv.union_genes, 'gene')} (${fmtInt(pv.shared_genes)}\u00a0shared)`} · ${fmtCount(pv.datasets.length, 'sample')}`
       : '',
   );
   const sumSub = $derived(pv && m ? `${m.join === 'inner' ? 'Inner join' : 'All genes · missing as 0'} · label column ${pv.label}${m.equal ? ' · depth equalized' : ''}` : '');

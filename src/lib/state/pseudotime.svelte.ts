@@ -32,6 +32,7 @@
 // for Principal curve, the fit subset. Selection keeps a snapshot of the Select tab's selection (never followed live),
 // sent as `cells_selection` / `order_fit_selection` with the category keys None; leaving it sends None (sclab keeps
 // values passed). The snapshot is part of the previews' signatures and greys the plot (its cells).
+import { fmtCount } from '../nb';
 import { untrack } from 'svelte';
 import type { FitDots, FitPreview, LoopFit, PathFit, PolarFit, PseudotimeCurve, PseudotimeGuide, PseudotimeStart } from '../backend';
 import { summaryOf } from '../plot/select';
@@ -946,12 +947,12 @@ class Pseudotime {
     if (sec === 'cells') {
       const n = this.nCells(key);
       const all = dataset.summary?.n_obs ?? 0;
-      return n === null ? `${fmtN(all)} cells` : `${fmtN(n)} of ${fmtN(all)} cells`;
+      return n === null ? fmtCount(all, 'cell') : `${fmtN(n)} of ${fmtCount(all, 'cell')}`;
     }
     if (sec === 'order') {
       const rep = this.orderRep(key);
       const dims = this.orderDims(key);
-      if (this.isOpenShape(key)) return `Auto · Principal curve · Open · ${basisName(rep)} · ${dims.length} components`;
+      if (this.isOpenShape(key)) return `Auto · Principal curve · Open · ${basisName(rep)} · ${fmtCount(dims.length, 'component')}`;
       if (this.isPrincipal(key)) return `Auto · Principal curve · ${basisName(rep)} · search ${dims.length}`;
       if (this.mode(key) === 'auto') return `Auto · Polar · ${basisName(rep)} · ${this.axesText(rep, dims)}`;
       return this.pathText(key);
@@ -1162,14 +1163,14 @@ class Pseudotime {
       data: d,
       minSnr,
       used,
-      summary: `${used} of ${d.columns.length} components used · min SNR ${minSnr.toFixed(2)}`,
+      summary: `${used} of ${fmtCount(d.columns.length, 'component')} used · min SNR ${minSnr.toFixed(2)}`,
       stale: !!p && (p.sig !== this.fitSig(key) || this.orderStale(key)),
     };
   }
 
   /** "Loop in PC2 × PC5 · refined in 4 components" (Closed) or "Path in 10 components" (Open). */
   resultLine(r: OrderResult): string {
-    return r.open ? `Path in ${r.dims.length} components` : `Loop in ${this.axesText(r.rep, r.plane)} · refined in ${r.dims.length} components`;
+    return r.open ? `Path in ${fmtCount(r.dims.length, 'component')}` : `Loop in ${this.axesText(r.rep, r.plane)} · refined in ${fmtCount(r.dims.length, 'component')}`;
   }
 
   /** Order's result block: the run's (Principal curve, still valid, not since replaced by a preview), else the Order
@@ -1187,7 +1188,7 @@ class Pseudotime {
     const what = draw ? 'path' : 'curve';
     return {
       run: false,
-      line: draw ? `Path through ${fmtN(prev.ordered)} cells` : this.curveLine(prev),
+      line: draw ? `Path through ${fmtCount(prev.ordered, 'cell')}` : this.curveLine(prev),
       line2: prev.tooFar > 0 ? `${fmtN(prev.tooFar)} too far from the ${what}` : '',
       sub: prev.kind === 'principal' ? prev.resLine : '',
       curve: !draw,
@@ -1200,8 +1201,8 @@ class Pseudotime {
    *  Cells, else "Curve through N cells". */
   curveLine(prev: Pick<OrderPreview, 'kind' | 'ordered' | 'tooFar' | 'fit'>): string {
     const cells = prev.ordered + prev.tooFar;
-    if (prev.kind === 'principal' && prev.fit !== null && prev.fit < cells) return `Curve fit on ${fmtN(prev.fit)} of ${fmtN(cells)} cells`;
-    return `Curve through ${fmtN(prev.ordered)} cells`;
+    if (prev.kind === 'principal' && prev.fit !== null && prev.fit < cells) return `Curve fit on ${fmtN(prev.fit)} of ${fmtCount(cells, 'cell')}`;
+    return `Curve through ${fmtCount(prev.ordered, 'cell')}`;
   }
 
   /** Color by order: on or off. */

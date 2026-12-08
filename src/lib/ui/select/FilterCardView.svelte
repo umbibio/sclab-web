@@ -5,6 +5,7 @@
      "keeps 2,340" ("All values" until moved). A column a step removed: "Column removed · filter dropped" (warning
      look, not counted). -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { cardActive, cardBounds, fmtNum, spanText, tickedOf, type FilterCard } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { selection } from '../../state/selection.svelte';
@@ -39,7 +40,7 @@
     if (ticked.length === 1) return ticked[0];
     const ints = ticked.every((v) => /^\d+$/.test(v));
     if (ints && ticked.length >= 3 && ticked.every((v, i) => i === 0 || Number(v) === Number(ticked[i - 1]) + 1)) return `${ticked[0]}–${ticked[ticked.length - 1]}`;
-    return ticked.length <= 3 ? ticked.join(', ') : `${ticked.length} values`;
+    return ticked.length <= 3 ? ticked.join(', ') : fmtCount(ticked.length, 'value');
   });
   const icon = $derived(card.t === 'num' ? 'hash' : card.t === 'bool' ? 'toggle-left' : 'tags');
   const pct = (x: number) => (range ? ((x - range[0]) / (range[1] - range[0] || 1)) * 100 : 0);

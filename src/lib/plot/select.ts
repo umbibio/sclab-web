@@ -5,6 +5,7 @@
 // column: categories, a boolean, a number range), their masks and texts. And the selection record (state/selection
 // holds it): filters AND shapes in sclab's filter_rows format, its summary, "as code" or "as mask" with the reason
 // (toFilterParams), and the History text of a filter_rows / apply_label entry.
+import { fmtCount } from '../nb.ts';
 import type { PlotColor } from '../backend/protocol';
 
 export type Pt = [number, number];
@@ -232,7 +233,7 @@ export function valsText(column: string, on: readonly string[]): string {
   if (on.length === 1) return `${column} = ${on[0]}`;
   const ints = on.every((v) => /^\d+$/.test(v));
   if (ints && on.length >= 3 && on.every((v, i) => i === 0 || Number(v) === Number(on[i - 1]) + 1)) return `${column} ${on[0]}–${on[on.length - 1]}`;
-  return `${column} in ${on.length <= 3 ? on.join(', ') : `${on.length} values`}`;
+  return `${column} in ${on.length <= 3 ? on.join(', ') : fmtCount(on.length, 'value')}`;
 }
 
 /** "pct_counts_mt ≤ 8.0", "total_counts ≥ 746", "doublet_score 0.01–0.30" */
@@ -411,7 +412,7 @@ export function filterText(column: string, f: Record<string, unknown>): string {
   if (Array.isArray(f.isin)) return valsText(column, f.isin.map(litText));
   if (Array.isArray(f.not_in)) {
     const v = f.not_in.map(litText);
-    return `${column} not in ${v.length <= 3 ? v.join(', ') : `${v.length} values`}`;
+    return `${column} not in ${v.length <= 3 ? v.join(', ') : fmtCount(v.length, 'value')}`;
   }
   return column;
 }
@@ -434,7 +435,7 @@ export function recordedText(params: Record<string, unknown>, basisName: (b: str
 export function selectionEntryText(step: string, params: Record<string, unknown> | null | undefined, basisName: (b: string) => string): string | null {
   if (!params || (step !== 'filter_rows' && step !== 'apply_label')) return null;
   if (Array.isArray(params.index)) return null;
-  const n = typeof params.n === 'number' ? `${params.n.toLocaleString('en-US')} cells` : '';
+  const n = typeof params.n === 'number' ? fmtCount(params.n, 'cell') : '';
   const sel = recordedText(params, basisName);
   if (step === 'filter_rows') return [params.drop ? 'drop' : 'keep', n, sel].filter(Boolean).join(' · ');
   const label = params.label;

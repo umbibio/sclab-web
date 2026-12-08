@@ -2,8 +2,8 @@
      the plot controls' gene search); picking a hit sets the value. The step's schema has the genes as options; rpc
      leaves them out of panel_state, so they don't travel on every refresh. -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { onDestroy } from 'svelte';
-  import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
@@ -97,7 +97,7 @@
       class="field search mono"
       class:locked
       data-sc="field"
-      placeholder={n ? `Search ${fmtInt(n)} genes` : 'Search genes'}
+      placeholder={n ? `Search ${fmtCount(n, 'gene')}` : 'Search genes'}
       autocomplete="off"
       role="combobox"
       aria-expanded={open && hits.length > 0}
