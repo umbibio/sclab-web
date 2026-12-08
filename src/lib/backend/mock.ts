@@ -528,6 +528,9 @@ function toToml(w: MockWorkflow): string {
 
 const valueError = (message: string) => new BackendError({ type: 'ValueError', message });
 
+/** A params value with a list a saved h5ad's History summarized (sclab: {"__summary__": "list", "len", "sha256"}) in it. */
+const hasSummary = (v: unknown): boolean => !!v && typeof v === 'object' && ((v as Record<string, unknown>).__summary__ === 'list' || Object.values(v).some(hasSummary));
+
 /** The TOML subset workflow files use: key = "text" | number | true/false | { inline table }, [[steps]], [plot]. */
 function parseToml(text: string): MockWorkflow {
   const top: Record<string, unknown> = {};
@@ -1138,7 +1141,7 @@ export class MockBackend implements Backend {
     if (!fit) return { cells: null, fit: null };
     let n = 0;
     for (let i = 0; i < fit.length; i++) if (fit[i] && (!cells || cells[i])) n++;
-    return { cells: null, fit: n < 10 ? `Principal curve needs at least 10 cells in the fit subset (got ${n})` : null };
+    return { cells: null, fit: n < 10 ? `Principal curve needs 10+ cells in the fit subset (got ${n})` : null };
   }
 
   /** Guided Pseudotime's run: obs[key] (and key_path_residue) and obsm[key_path] in the mock dataset. */
@@ -1487,8 +1490,9 @@ export class MockBackend implements Backend {
     };
   }
 
-  /** drop_columns, add_column and set_categories as sclab records them: a refusal is a failed History entry and the run
-   *  raises StepFailed ("ValueError: ..."); a sclab without the step raises KeyError, as Session.run does. */
+  /** drop_columns, add_column and set_categories as sclab (0.5.0.dev57) runs them: a refusal is a ValueError that
+   *  Session.run raises before anything changes, and records nothing (as filter_rows); a sclab without the step raises
+   *  KeyError, as Session.run does. */
   private async columnStep(p: { step: ColumnStep; params: Record<string, any> }, opts?: CallOptions) {
     const q = p.params ?? {};
     if (!this.columns.supported[p.step]) throw new BackendError({ type: 'KeyError', message: `No step '${p.step}'; see Session.steps()` });
@@ -1498,9 +1502,7 @@ export class MockBackend implements Backend {
     try {
       this.columns.run(p.step, q, this.columnsHost());
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      MOCK_SUMMARY.history.push({ ...entry, status: 'failed', error: `ValueError: ${message}`, shape_after: undefined } as HistoryEntry);
-      throw new BackendError({ type: 'StepFailed', message: `ValueError: ${message}` });
+      throw valueError(e instanceof Error ? e.message : String(e)); // nothing recorded
     }
     this.framesDirty = true;
     MOCK_SUMMARY.history.push(entry);
@@ -2247,10 +2249,15 @@ export class MockBackend implements Backend {
         await this.work(1000, `${p.action}`, opts);
         result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params ?? {}, status: 'success' } };
         break;
-      case 'session.replay':
+      case 'session.replay': {
+        // sclab refuses, before applying anything, an entry whose lists a saved h5ad summarized (more than 50 items:
+        // {"__summary__": "list", "len", "sha256"}): displayed and compared, not replayed
+        const sum = (p.entries as { step: string; params?: unknown }[]).flatMap((e, i) => (hasSummary(e.params) ? [`step ${i + 1} (${e.step}): summarized params (from adata.uns) cannot be replayed`] : []));
+        if (sum.length) throw valueError(`Cannot replay the loaded history here, nothing was applied:\n${sum.join('\n')}`);
         for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
+      }
       case 'estimate.shape': {
         // Preprocess on this shape: Keep only HVGs about halves the full-pipeline peak (3.8 -> 1.9 GB, 3.4 -> 1.7 GB)
         await sleep(120);

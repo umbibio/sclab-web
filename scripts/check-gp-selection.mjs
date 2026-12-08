@@ -171,7 +171,7 @@ assert(st.order_counts && st.order_counts.fit === fitIdx.length, `Principal curv
 // a fit snapshot under 10 cells
 const tiny = G.paramOf({ mask: (await call('selection.store', { indices: [0, 1, 2, 3, 4] })).id }, 5);
 st = await panel({ ...pc, order_fit_selection: tiny });
-assert(st.reason === 'Principal curve needs at least 10 cells in the fit subset (got 5)', `fit snapshot of 5 cells: "${st.reason}"`);
+assert(st.reason === 'Principal curve needs 10+ cells in the fit subset (got 5)', `fit snapshot of 5 cells: "${st.reason}"`);
 assert(G.selReasonOwner(st.reason, null, tiny) === '' , 'fit size reason: an Order reason (not a selection error)');
 st = await panel({ ...pc, order_fit_selection: null });
 

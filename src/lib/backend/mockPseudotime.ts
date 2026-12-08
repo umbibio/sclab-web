@@ -116,16 +116,16 @@ export function gpReason(panel: PanelState, lazy = false, counts = true): string
   if (o.method === DRAW && !isGuide(g)) return 'Draw a path first';
   if (o.rep == null) return 'Choose an embedding';
   if (principal) {
-    if (o.dims.length < 2) return 'Principal curve needs 2 or more components';
+    if (o.dims.length < 2) return 'Principal curve needs 2+ components';
     for (const [prefix, label] of [['order_fit', 'Fit subset by'], ...(open ? [['root', 'Start at']] : [])]) {
       const r = ps[`${prefix}_key`]?.reason;
       if (r) return r;
       if (ps[`${prefix}_key`]?.value != null && !ps[`${prefix}_key`]!.options?.some(([, v]) => v === ps[`${prefix}_key`]!.value)) return `${label} '${String(ps[`${prefix}_key`]!.value)}' not found`;
     }
-  } else if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Polar uses 2 components for now';
-  if (o.method === DRAW && isGuide(g) && (g.basis !== o.rep || JSON.stringify([...g.dims]) !== JSON.stringify(o.dims))) return 'Draw the path again: the embedding changed';
+  } else if (o.dims.length !== 2) return o.method === DRAW ? 'Draw uses 2 components' : 'Polar uses 2 components';
+  if (o.method === DRAW && isGuide(g) && (g.basis !== o.rep || JSON.stringify([...g.dims]) !== JSON.stringify(o.dims))) return 'Embedding changed · redraw the path';
   const closed = (o.method === AUTO && !open) || (isGuide(g) && pathClosed(g));
-  if (start !== AS_DRAWN && !closed) return "The path is open: choose Start 'As drawn'";
+  if (start !== AS_DRAWN && !closed) return "Path is open · set Start to 'As drawn'";
   if (start === COUNTS_DROP && lazy && !counts) return LOAD_FIRST;
   return null;
 }

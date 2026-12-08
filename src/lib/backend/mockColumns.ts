@@ -1,7 +1,8 @@
-// The mock backend's column editor: sclab's drop_columns, add_column and set_categories (scLab Dev, agreed 2026-12-07)
-// and the reads of the Columns panel (columns.list, columns.categories), on the mock's synthetic obs and var frames.
-// The checks mirror sclab's refusals (ValueError messages are assumed until sclab's come); a refusal throws a plain Error
-// and nothing changes. The host (mock.ts) records the History entry, failed or not.
+// The mock backend's column editor: sclab's drop_columns, add_column and set_categories (sclab 0.5.0.dev57) and the reads
+// of the Columns panel (columns.list, columns.categories), on the mock's synthetic obs and var frames.
+// The checks mirror sclab's refusals: a ValueError with the message as Python writes it, raised before anything changes
+// and before anything is recorded (Session.run, as for filter_rows). Here a refusal throws a plain Error; the host
+// (mock.ts) makes it a ValueError and records the History entry only of a run that went through.
 import type { ColDtype, ColumnCategories, ColumnList, ObsColumn } from './protocol';
 
 type Cell = string | number | null;
@@ -43,6 +44,18 @@ export function colDtype(c: { dtype: string }): ColDtype {
 }
 
 const key = (axis: Axis, name: string) => `${axis}:${name}`;
+
+/** Python's repr of a value, as sclab's messages show it: 'a', "it's", ['a', 'b'], {'a': 'b'}, None, True, 3. */
+export function pyRepr(v: unknown): string {
+  if (v === null || v === undefined) return 'None';
+  if (typeof v === 'boolean') return v ? 'True' : 'False';
+  if (typeof v === 'number') return String(v);
+  if (typeof v === 'string') return v.includes("'") && !v.includes('"') ? `"${v}"` : `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+  if (Array.isArray(v)) return `[${v.map(pyRepr).join(', ')}]`;
+  if (typeof v === 'object') return `{${Object.entries(v as Record<string, unknown>).map(([k, x]) => `${pyRepr(k)}: ${pyRepr(x)}`).join(', ')}}`;
+  return String(v);
+}
+const DTYPES = ['category', 'bool', 'int', 'float', 'string'];
 
 export class MockColumns {
   /** categories of the categorical columns added or edited here, by `axis:name` */
@@ -96,22 +109,22 @@ export class MockColumns {
     return { categories: cats.map((c) => ({ name: c, n: n.get(c) ?? 0 })), ordered: this.ordered.has(key(axis, name)), n_missing: missing };
   }
 
-  /** Run one of the steps; throws Error(message) for a refusal. */
+  /** Run one of the steps; throws Error(message) for a refusal (sclab's ValueError, before anything changes). */
   run(step: ColumnStep, q: Record<string, any>, h: ColumnsHost) {
     if (!this.supported[step]) throw Object.assign(new Error(`No step '${step}'; see Session.steps()`), { missing: true });
     const axis = q.axis as Axis;
-    if (axis !== 'obs' && axis !== 'var') throw new Error(`axis must be 'obs' or 'var', not '${String(q.axis)}'`);
+    if (axis !== 'obs' && axis !== 'var') throw new Error(`axis must be 'obs' or 'var', not ${pyRepr(q.axis)}`);
     const f = h.frame(axis);
     const find = (name: string) => f.cols.find((c) => c.name === name);
-    const blocked = (name: string) => {
-      if (axis === 'obs' && h.batchKey && name === h.batchKey) throw new Error(`column '${name}' is the batch key · clear it first`);
-    };
+    // the obs batch key can't be dropped or have its categories set (add_column is not checked); this comes first
+    if (axis === 'obs' && h.batchKey && step !== 'add_column') {
+      const targets: unknown[] = step === 'drop_columns' ? (q.columns ?? []) : [q.column];
+      if (targets.includes(h.batchKey)) throw new Error(`${pyRepr(h.batchKey)} is the batch key: clear the batch key first`);
+    }
     if (step === 'drop_columns') {
       const names = (q.columns ?? []) as string[];
-      for (const n of names) {
-        if (!find(n)) throw new Error(`column '${n}' not in adata.${axis}`);
-        blocked(n);
-      }
+      const unknown = names.filter((n) => !find(n));
+      if (unknown.length) throw new Error(`unknown columns: ${pyRepr(unknown)}`);
       f.cols = f.cols.filter((c) => !names.includes(c.name));
       for (const n of names) {
         this.cats.delete(key(axis, n));
@@ -120,26 +133,25 @@ export class MockColumns {
       if (axis === 'obs') h.obs = h.obs.filter((o) => !names.includes(o.name));
       else h.varColumns = h.varColumns.filter((n) => !names.includes(n));
     } else if (step === 'add_column') this.add(axis, q, h, f, find);
-    else this.setCategories(axis, q, h, f, find, blocked);
+    else this.setCategories(axis, q, h, f, find);
     this.dirty = true;
   }
 
   private add(axis: Axis, q: Record<string, any>, h: ColumnsHost, f: MockFrameLike, find: (n: string) => MockCol | undefined) {
     const name = String(q.column ?? '');
     const dtype = q.dtype as ColDtype;
-    if (!name) throw new Error('column name required');
-    if (find(name)) throw new Error(`column '${name}' already exists`);
-    if (!['category', 'bool', 'int', 'float', 'string'].includes(dtype)) throw new Error(`dtype must be one of category, bool, int, float, string, not '${String(q.dtype)}'`);
+    if (find(name)) throw new Error(`column ${pyRepr(name)} already exists`);
+    if (!DTYPES.includes(dtype)) throw new Error(`dtype must be one of ${pyRepr(DTYPES)}, not ${pyRepr(q.dtype)}`);
     const value = q.value ?? null;
-    if ((q.categories != null || q.ordered) && dtype !== 'category') throw new Error("categories and ordered need dtype 'category'");
+    if (value !== null && typeof value === 'object') throw new Error(`value must be a single value, not ${pyRepr(value)}`);
+    if (dtype !== 'category' && (q.categories != null || q.ordered)) throw new Error("categories and ordered are for dtype 'category' only");
     const n = f.index.length;
     let col: MockCol;
     let info: ObsColumn | null = null;
     if (dtype === 'category') {
       const cats: string[] = q.categories != null ? (q.categories as unknown[]).map(String) : value === null ? [] : [String(value)];
-      const dup = cats.find((c, i) => cats.indexOf(c) !== i);
-      if (dup !== undefined) throw new Error(`duplicate categories: '${dup}'`);
-      if (value !== null && !cats.includes(String(value))) throw new Error(`value '${String(value)}' is not in categories`);
+      if (new Set(cats).size < cats.length) throw new Error(`duplicate categories in ${pyRepr(cats)}`);
+      if (value !== null && !cats.includes(String(value))) throw new Error(`value ${pyRepr(value)} is not one of the categories ${pyRepr(cats)}`);
       const v = value === null ? null : String(value);
       col = { name, kind: 'text', dtype: 'category', values: new Array(n).fill(v), rank: new Array(n).fill(v === null ? -1 : cats.indexOf(v)) };
       this.cats.set(key(axis, name), cats);
@@ -147,12 +159,15 @@ export class MockColumns {
       info = { name, kind: 'categorical', dtype: 'category', n_categories: cats.length };
     } else if (dtype === 'bool') {
       const v = value === null ? null : value === true || value === 'True' ? 'True' : value === false || value === 'False' ? 'False' : undefined;
-      if (v === undefined) throw new Error(`value '${String(value)}' is not a boolean`);
+      if (v === undefined) throw new Error(`cannot make ${pyRepr(value)} a bool: Need to pass bool-like values`);
       col = { name, kind: 'text', dtype: 'boolean', values: new Array(n).fill(v) };
       info = { name, kind: 'bool', dtype: 'boolean' };
     } else if (dtype === 'int' || dtype === 'float') {
       const v = value === null ? null : Number(value);
-      if (v !== null && (!Number.isFinite(v) || (dtype === 'int' && !Number.isInteger(v)))) throw new Error(`value '${String(value)}' is not ${dtype === 'int' ? 'an integer' : 'a number'}`);
+      if (v !== null && (!Number.isFinite(v) || (dtype === 'int' && !Number.isInteger(v)))) {
+        const why = dtype === 'int' ? `invalid literal for int() with base 10: ${pyRepr(value)}` : `could not convert string to float: ${pyRepr(value)}`;
+        throw new Error(`cannot make ${pyRepr(value)} a ${dtype}: ${why}`);
+      }
       col = { name, kind: 'number', dtype: dtype === 'int' ? 'Int64' : 'float64', values: new Array(n).fill(v) };
       info = { name, kind: 'numeric', dtype: col.dtype };
     } else {
@@ -164,28 +179,24 @@ export class MockColumns {
     else h.varColumns = [...h.varColumns, name];
   }
 
-  private setCategories(axis: Axis, q: Record<string, any>, h: ColumnsHost, f: MockFrameLike, find: (n: string) => MockCol | undefined, blocked: (n: string) => void) {
+  private setCategories(axis: Axis, q: Record<string, any>, h: ColumnsHost, f: MockFrameLike, find: (n: string) => MockCol | undefined) {
     const name = String(q.column ?? '');
     const col = find(name);
-    if (!col) throw new Error(`column '${name}' not in adata.${axis}`);
-    blocked(name);
-    if (colDtype(col) !== 'category') throw new Error(`column '${name}' is not categorical`);
+    if (!col) throw new Error(`unknown column ${pyRepr(name)}`);
+    if (colDtype(col) !== 'category') throw new Error(`column ${pyRepr(name)} is ${col.dtype}, not categorical`);
     const cur = this.catsOf(axis, name, h);
     const rename = (q.rename ?? {}) as Record<string, string>;
-    for (const [from, to] of Object.entries(rename)) {
-      if (!cur.includes(from)) throw new Error(`rename: no category '${from}'`);
-      if (from !== to && cur.includes(to) && !(to in rename)) throw new Error(`rename: category '${to}' exists (no merging)`);
-    }
-    const renamed = cur.map((c) => rename[c] ?? c);
-    const dupRen = renamed.find((c, i) => renamed.indexOf(c) !== i);
-    if (dupRen !== undefined) throw new Error(`rename: category '${dupRen}' exists (no merging)`);
+    const unknown = Object.keys(rename).filter((k) => !cur.includes(k));
+    if (unknown.length) throw new Error(`cannot rename ${pyRepr(unknown)}: not categories of ${pyRepr(name)}`);
+    // all at once: a swap {a: b, b: a} is a rename, a merge is not
+    const renamed = cur.map((c) => (c in rename ? rename[c] : c));
+    if (new Set(renamed).size < renamed.length) throw new Error(`renaming ${pyRepr(rename)} would make duplicate categories`);
     const cats = ((q.categories ?? renamed) as unknown[]).map(String);
-    const dup = cats.find((c, i) => cats.indexOf(c) !== i);
-    if (dup !== undefined) throw new Error(`duplicate categories: '${dup}'`);
+    if (new Set(cats).size < cats.length) throw new Error(`duplicate categories in ${pyRepr(cats)}`);
     const at = new Map(cats.map((c, i) => [c, i]));
     col.values = col.values.map((v) => {
       if (v === null) return null;
-      const now = rename[String(v)] ?? String(v);
+      const now = String(v) in rename ? rename[String(v)] : String(v);
       return at.has(now) ? now : null;
     });
     col.rank = col.values.map((v) => (v === null ? -1 : at.get(String(v))!));

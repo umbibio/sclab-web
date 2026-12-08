@@ -5,7 +5,7 @@
 // `order_dims` (the embedding and its 2 components, set together and explicitly once the user touches Order), and the
 // drawn path, the step's `guide` param ({path, basis, dims}: sclab.tools.cellflow.drawn_path's arguments), set as a
 // value the user changed so it goes with every panel_state and run. Drawing switches the main plot to Order's embedding
-// and components; a path drawn on other axes is stale (sclab's "Draw the path again: the embedding changed"). Auto
+// and components; a path drawn on other axes is stale (sclab's "Embedding changed · redraw the path"). Auto
 // keeps the drawn path (Draw brings it back); a legacy guide of "auto" reads as Auto. While drawing, the plot controls
 // and the View only switch are locked and the drag draws instead of panning; Finish turns the strokes into SVG path
 // data in data coordinates.
@@ -90,23 +90,23 @@ export type Section = (typeof SECTIONS)[number][0];
 const isCellsReason = (r: string) => r === 'No cells selected' || r.startsWith('Subset by ') || r.startsWith('Categories ');
 const ORDER_REASONS = new Set([
   'Draw a path first',
-  'Draw the path again: the embedding changed',
+  'Embedding changed · redraw the path',
   'Draw uses 2 components',
   'Draw needs exactly 2 components',
   'Auto uses 2 components for now',
-  'Polar uses 2 components for now',
+  'Polar uses 2 components',
   'Choose an embedding',
 ]);
 const isOrderReason = (r: string) =>
   ORDER_REASONS.has(r) ||
   /^(Embedding '|The path (needs|must)|Cannot use the path|No representation|'dims' must|No obs column|Principal curve needs|Fit (subset by|categories) '|Start (at|categories) ')/.test(r);
 /** Order's reasons shown under Components */
-export const DIMS_REASONS = new Set(['Auto uses 2 components for now', 'Polar uses 2 components for now', 'Draw uses 2 components', 'Principal curve needs 2 or more components']);
+export const DIMS_REASONS = new Set(['Auto uses 2 components for now', 'Polar uses 2 components', 'Draw uses 2 components', 'Principal curve needs 2+ components']);
 /** Start other than As drawn on an open path (Draw) or, should Auto ever be open, in Auto */
 export const NEEDS_CLOSED = 'Needs a closed path · end the drawing near its start';
 const NEEDS_CLOSED_AUTO = 'Needs a closed path · use Draw in Order';
 /** Start other than As drawn with Principal curve's Open shape (sclab's reason) */
-export const OPEN_START = "The path is open: choose Start 'As drawn'";
+export const OPEN_START = "Path is open · set Start to 'As drawn'";
 /** Order's controls while drawing */
 export const LOCKED_DRAWING = 'Locked while drawing · finish or abandon to change';
 

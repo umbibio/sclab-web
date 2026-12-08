@@ -87,7 +87,7 @@ eq(G.selReasonOwner("column 'total_counts' not in adata.obs", p1, null), 'cells'
 eq(G.selReasonOwner("column 'total_counts' not in adata.obs", null, p1), 'order_fit', 'missing column of the fit subset');
 eq(G.selReasonOwner("selection 'sel3' not in adata.uns['sclab']['selections']", p1, pm), 'order_fit', 'stored selection gone: the fit subset');
 eq(G.selReasonOwner('mask was made on 3000 cells, data has 2500', pm, pm), 'cells', 'stale mask: Cells first');
-eq(G.selReasonOwner('Polar uses 2 components for now', p1, p1), '', 'other reasons: neither');
+eq(G.selReasonOwner('Polar uses 2 components', p1, p1), '', 'other reasons: neither');
 // a recorded param (sclab's value): count, words, columns; as code it compares to the selection
 const r1 = G.snapFromParam(p1, basisName);
 eq([r1.n, r1.mode, r1.summary, r1.cols, r1.cells, G.snapChanged(r1, sel1)], [3, 'code', 'total_counts ≥ 500 + lasso on UMAP', ['total_counts'], null, false], 'snapshot from a recorded param (as code)');
@@ -250,7 +250,7 @@ one.fill(1, 0, 5);
 selection.apply({ op: 'set', shape: { type: 'box', basis: 'X_umap', dims: [0, 1], x: [x0 - 1, x0 - 0.5], y: [y0, y1] }, on: 'UMAP', exact: false, why: 'log axes' }, one);
 await pseudotime.useSelection(key, 'order_fit');
 await settle();
-eq([V().order_fit_selection?.n, pseudotime.sections(key).order], [5, 'Principal curve needs at least 10 cells in the fit subset (got 5)'], 'a fit snapshot under 10 cells: sclab\'s reason');
+eq([V().order_fit_selection?.n, pseudotime.sections(key).order], [5, 'Principal curve needs 10+ cells in the fit subset (got 5)'], 'a fit snapshot under 10 cells: sclab\'s reason');
 
 console.log(`ok · ${n} checks on Guided Pseudotime's Cells from selection`);
 process.exit(0);

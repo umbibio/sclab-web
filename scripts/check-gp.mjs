@@ -95,11 +95,11 @@ st = await panel({ cells_key: 'batch' }, ['cells_values']);
 assert(st.params.cells_values.value.length === vc.values.length, 'All (unset) again: every category');
 // Order: reasons
 st = await panel({ order_method: 'Auto', order_dims: [0, 1, 2] }, ['cells_values']);
-assert(st.reason === 'Polar uses 2 components for now', `Auto (Polar) with 3 components: "${st.reason}"`);
+assert(st.reason === 'Polar uses 2 components', `Auto (Polar) with 3 components: "${st.reason}"`);
 st = await panel({ order_method: 'Draw', order_dims: [0] });
 assert(st.reason === 'Draw uses 2 components', `Draw with 1 component: "${st.reason}"`);
 st = await panel({ order_method: 'Draw', order_dims: [1, 0] });
-assert(st.reason === 'Draw the path again: the embedding changed', `stale path (components swapped): "${st.reason}"`);
+assert(st.reason === 'Embedding changed · redraw the path', `stale path (components swapped): "${st.reason}"`);
 st = await panel({ order_method: 'Auto', order_dims: [0, 1], guide: null });
 assert(!st.reason, `Auto without a path: no reason (${st.reason})`);
 st = await panel({ order_method: 'Auto', order_dims: [0, 1], guide: null, start: 'Total counts drop' });
@@ -109,7 +109,7 @@ st = await panel({ use_rep: umapKey, order_dims: [0, 1] });
 assert(!st.reason, `Fit on ${umapKey}: no reason (${st.reason})`);
 assert(st.params.use_rep.options.some(([, v]) => v === umapKey) && st.params.order_rep.options.some(([, v]) => v === umapKey), 'Fit on and Embedding offer UMAP');
 st = await panel({ order_rep: umapKey, order_dims: [0, 1] });
-assert(st.reason === 'Draw the path again: the embedding changed', `path drawn on PCA, Order on UMAP: "${st.reason}"`);
+assert(st.reason === 'Embedding changed · redraw the path', `path drawn on PCA, Order on UMAP: "${st.reason}"`);
 
 // runs as the app sends them: only the values the user set
 const nan = async (key) =>
@@ -158,7 +158,7 @@ st = await panel({ order_method: 'Auto', order_auto: 'Polar', order_dims: [0, 1,
 lap(`Polar on 3 components: ${st.reason}`);
 assert(String(st.reason).includes('Polar uses 2 components'), 'Polar asks for 2 components');
 st = await panel({ order_method: 'Auto', order_auto: 'Principal curve', order_dims: [0] });
-assert(String(st.reason).includes('Principal curve needs 2 or more'), `Principal curve on 1 component: ${st.reason}`);
+assert(String(st.reason).includes('Principal curve needs 2+ components'), `Principal curve on 1 component: ${st.reason}`);
 st = await panel({ order_method: 'Auto', order_auto: 'Principal curve', order_dims: [0, 1, 2], order_fit_key: 'nope' });
 assert(String(st.reason).includes("not found"), `Fit subset by a missing column: ${st.reason}`);
 const tPc = Date.now();
@@ -322,5 +322,5 @@ st = await panel(drawV);
 assert(res.entry === null && st.loop_fit == null && st.path_fit == null && st.polar_fit == null && st.order_counts.ordered > 0, `Draw preview: order_counts ${JSON.stringify(st.order_counts)}`);
 // disabled with the order's reason
 st = await panel({ ...polarV, order_dims: [0, 1, 2] });
-assert(st.actions.preview_order.enabled === false && st.actions.preview_order.tooltip === 'Polar uses 2 components for now', `preview_order disabled: "${st.actions.preview_order.tooltip}"`);
+assert(st.actions.preview_order.enabled === false && st.actions.preview_order.tooltip === 'Polar uses 2 components', `preview_order disabled: "${st.actions.preview_order.tooltip}"`);
 console.log('CHECK GP OK');

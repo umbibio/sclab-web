@@ -889,7 +889,8 @@ export interface Methods {
    *  column, dtype: ColDtype, value?, categories?, ordered?}` (categories and ordered for "category" only; value null:
    *  all missing; categories default to [value]); `set_categories {axis, column, categories, ordered, rename?}` (rename
    *  old → new first, then `categories` is the final order: new names added, names left out removed, their cells
-   *  missing). A refusal is a failed History entry (StepFailed "ValueError: ..."). */
+   *  missing; rename applies all at once: a swap {a: b, b: a} is fine, a merge is not). A refusal is a ValueError raised
+   *  before anything changes: nothing is recorded, no failed History entry (sclab 0.5.0.dev57; as filter_rows). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   /** sclab dev50 Session.store_selection: an arbitrary selection ("as mask", positions in obs order) → its id for filter_rows / apply_label params.mask */
   'selection.store': { params: { indices: number[] }; result: { id: string } };

@@ -154,7 +154,7 @@
   const fitTip = $derived(fitWhy || panel?.actions?.preview_fits?.tooltip || '');
   const fitBusy = $derived(pseudotime.pending === 'fit');
   const fitPrev = $derived(pseudotime.fitPreview(key));
-  const stale = $derived(why.order.startsWith('Draw the path again'));
+  const stale = $derived(why.order.startsWith('Embedding changed'));
   const guide = $derived(pseudotime.drawnGuide(key));
   const drawWhy = $derived(lockWhy || (pseudotime.drawing && !drawingHere ? 'Drawing a path' : '') || pseudotime.basisProblem(key));
   const axisLabel = (j: number) => (j === 0 ? 'Component X' : j === 1 ? 'Component Y' : `Component ${j + 1}`);

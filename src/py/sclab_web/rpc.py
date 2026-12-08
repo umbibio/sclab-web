@@ -1331,7 +1331,10 @@ _REASONS = {
 def step_run(step: str, params: dict | None = None, slot: str | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary and the
     history entry (its "slot" names the slot unless it is the step's first). While view only, sclab
-    refuses the steps that need X loaded (ValueError "Load the data into memory first")."""
+    refuses the steps that need X loaded (ValueError "Load the data into memory first"). Session.run raises ValueError
+    before changing or recording anything for a refused filter_rows and for the column edits (drop_columns, add_column,
+    set_categories: "'batch' is the batch key: ...", "unknown columns: [...]", ...): it propagates as it is (dispatch
+    answers type "ValueError" with sclab's message) and there is no failed History entry for _raise_if_failed to see."""
     t0 = time.perf_counter()
     kw = {} if slot is None else {"slot": slot}
     label = _STEP_PROGRESS.get(step)
@@ -2262,22 +2265,16 @@ def obs_describe():
 
 # ---------------------------------------------------------------- Columns panel (Cells and Genes)
 # Reads for the panel. The edits are sclab's basic steps, run through step.run like filter_rows (drop_columns,
-# add_column, set_categories; scLab Dev, agreed 2026-12-07): this is the seam, nothing here writes.
+# add_column, set_categories; sclab 0.5.0.dev57): this is the seam, nothing here writes.
 
 _COLUMN_STEPS = ("drop_columns", "add_column", "set_categories")
 
 
 def _column_support() -> dict:
-    """Which of sclab's column steps this sclab has (an older one lacks them: the app shows them as unavailable)."""
-    session = _session()
-    out = {}
-    for name in _COLUMN_STEPS:
-        try:
-            session._step(name)
-            out[name] = True
-        except Exception:  # noqa: BLE001 - KeyError (no such step) or RuntimeError (not available)
-            out[name] = False
-    return out
+    """Which of sclab's column steps this sclab has (an older one lacks them: the app shows them as unavailable).
+    ``processor.steps`` (a dict by step id) lists them; ``Session.steps()`` does not (basic steps)."""
+    steps = _session().processor.steps
+    return {name: name in steps for name in _COLUMN_STEPS}
 
 
 def _col_dtype(s) -> str:

@@ -195,6 +195,11 @@ export function addValue(f: AddForm): string | number | boolean | null {
 // ---------------------------------------------------------------- History rows
 
 const catCount = (n: number) => `${n}${NB}${n === 1 ? 'category' : 'categories'}`;
+/** A list the History copy in a saved h5ad summarized (sclab: lists over 50 items become {"__summary__": "list", "len",
+ *  "sha256"}): shown by its length, not replayable. */
+const summaryLen = (v: unknown): number | null => (v && typeof v === 'object' && (v as Record<string, unknown>).__summary__ === 'list' ? Number((v as Record<string, unknown>).len) : null);
+/** how many items a recorded list has (null: not a list) */
+const listCount = (v: unknown): number | null => (Array.isArray(v) ? v.length : summaryLen(v));
 const litText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
 
 /** The params text of a column step's History row (the mock's): "obs · tmp_flag, leiden" (drop), "obs · celltype ·
@@ -204,13 +209,13 @@ const litText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False')
 export function columnEntryText(step: string, p: Record<string, unknown> | null | undefined): string | null {
   if (!p || !isColumnStep(step)) return null;
   const axis = String(p.axis ?? 'obs');
-  if (step === STEP_DROP) return [axis, ((p.columns as unknown[]) ?? []).join(', ')].join(' · ');
+  if (step === STEP_DROP) return [axis, Array.isArray(p.columns) ? p.columns.join(', ') : summaryLen(p.columns) !== null ? `${summaryLen(p.columns)}${NB}columns` : ''].join(' · ');
   const noValue = p.value === null || p.value === undefined;
   if (step === STEP_ADD) {
     const dt = String(p.dtype ?? '') as ColDtype;
     const parts = [axis, String(p.column), DT_TAG[dt] ?? String(p.dtype)];
     if (dt === 'category') {
-      const cats = Array.isArray(p.categories) ? p.categories.length : noValue ? 0 : 1;
+      const cats = listCount(p.categories) ?? (noValue ? 0 : 1);
       parts.push(catCount(cats));
       if (p.ordered) parts.push('ordered');
       if (!noValue) parts.push(`value=${litText(p.value)}`);
@@ -218,7 +223,8 @@ export function columnEntryText(step: string, p: Record<string, unknown> | null 
     return parts.join(' · ');
   }
   const parts = [axis, String(p.column)];
-  if (Array.isArray(p.categories)) parts.push(catCount(p.categories.length));
+  const nCats = listCount(p.categories);
+  if (nCats !== null) parts.push(catCount(nCats));
   const renamed = p.rename && typeof p.rename === 'object' ? Object.keys(p.rename).length : 0;
   if (renamed) parts.push(`${renamed} renamed`);
   if (p.ordered) parts.push('ordered');
@@ -247,6 +253,6 @@ export function writtenBy(history: readonly HistoryEntry[], axis: Axis, column: 
 export function columnWrites(step: string, p: Record<string, unknown> | null | undefined): string[] {
   if (!p || !isColumnStep(step)) return [];
   const axis = String(p.axis ?? 'obs');
-  const names = step === STEP_DROP ? ((p.columns as unknown[]) ?? []) : [p.column];
+  const names = step === STEP_DROP ? (Array.isArray(p.columns) ? p.columns : []) : [p.column]; // a summarized list names nothing
   return names.filter((n): n is string => typeof n === 'string').map((n) => `${axis}:${n}`);
 }

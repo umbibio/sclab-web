@@ -3,7 +3,7 @@
 // panel uses. No DOM, no Python. Checks: the list (dtypes, the step that wrote each column), Drop (uses, confirm,
 // job, toast, the plot's color moves, History row), Add (categorical with categories and order as ONE entry, boolean,
 // numeric errors, Genes), Edit categories (rename, reorder, remove, Ordered, one entry, the cells that became empty),
-// the blocked batch key (UI and sclab's refusal as a failed History entry), warnings for columns steps wrote, a sclab
+// the blocked batch key (UI, and sclab's refusal: a ValueError, nothing recorded), sclab's exact error texts, renames all at once, warnings for columns steps wrote, a sclab
 // without the steps (unavailable, not a failure), the lock while a job runs and in view only, ran-marks and History rows.
 //
 //   node scripts/test-columns.mjs
@@ -246,18 +246,58 @@ eq(columns.panel('obs').sel, [], 'the batch key cannot be selected');
 await columns.startEdit('obs', 'leiden');
 eq(columns.panel('obs').mode, 'list', 'nor edited');
 eq(S.BATCH_TIP, 'Batch key · clear it first', 'tooltip');
-// sclab refuses too (the UI never sends it): a failed entry, the step-error path
-const nF = hist().length;
-let refused = '';
+// sclab refuses too (the UI never sends it): Session.run raises a ValueError before anything changes and records NOTHING
+// (as filter_rows): the step-error toast, no failed entry in sclab's History, the column kept
+const nF = (await call('dataset.summary')).history.length;
 columns.panel('obs').sel.push('leiden'); // bypass the UI
 columns.askDrop('obs');
 await columns.confirmDrop();
-refused = lastToast();
-eq(/^Drop columns failed · data unchanged · StepFailed: ValueError: column 'leiden' is the batch key · clear it first/.test(refused), true, 'the existing step-error toast with sclab\'s message');
-eq(steps.attempts.at(-1).status, 'failed', 'a failed attempt is recorded');
+eq(lastToast(), "Drop columns failed · data unchanged · ValueError: 'leiden' is the batch key: clear the batch key first", "the existing step-error toast with sclab's message");
+eq([steps.attempts.at(-1).status, steps.attempts.at(-1).step], ['failed', 'drop_columns'], 'a failed attempt of this session (as filter_rows)');
 const sum = await call('dataset.summary');
-eq([sum.history.length, sum.history.at(-1).status, /batch key/.test(sum.history.at(-1).error), sum.obs.some((c) => c.name === 'leiden')], [nF + 1, 'failed', true, true], 'sclab recorded a failed entry and kept the column');
+eq([sum.history.length, sum.history.some((h) => h.status === 'failed'), sum.obs.some((c) => c.name === 'leiden')], [nF, false, true], 'sclab recorded nothing and kept the column');
+eq(steps.busy, false, 'job ended');
+// set_categories on the batch key is refused the same way
+await call('step.run', { step: 'set_categories', params: { axis: 'obs', column: 'leiden', categories: ['0'], ordered: false } }).then(
+  () => { throw new Error('should refuse'); },
+  (e) => eq([e.type, e.message], ['ValueError', "'leiden' is the batch key: clear the batch key first"], 'set_categories on the batch key'),
+);
 backend.batchKeyMock = undefined;
+columns.reset();
+
+// ---------- sclab's refusals: exact texts, ValueError, nothing recorded ----------
+const refuse = async (step, params, text, what) => {
+  const before = JSON.stringify(await call('dataset.summary'));
+  await call('step.run', { step, params }).then(
+    () => { throw new Error(`should refuse: ${what}`); },
+    (e) => eq([e.type, e.message], ['ValueError', text], what),
+  );
+  eq(JSON.stringify(await call('dataset.summary')) === before, true, `${what}: nothing changed, nothing recorded`);
+};
+await refuse('drop_columns', { axis: 'obs', columns: ['total_counts', 'nope', 'zip'] }, "unknown columns: ['nope', 'zip']", 'drop: unknown columns');
+await refuse('drop_columns', { axis: 'rows', columns: ['a'] }, "axis must be 'obs' or 'var', not 'rows'", 'drop: axis');
+await refuse('set_categories', { axis: 'obs', column: 'nope', categories: [], ordered: false }, "unknown column 'nope'", 'set: unknown column');
+await refuse('set_categories', { axis: 'obs', column: 'flag', categories: [], ordered: false }, "column 'flag' is boolean, not categorical", 'set: not categorical');
+await refuse('set_categories', { axis: 'obs', column: 'leiden', categories: ['a', 'b', 'a'], ordered: false }, "duplicate categories in ['a', 'b', 'a']", 'set: duplicate categories');
+await refuse('set_categories', { axis: 'obs', column: 'leiden', categories: ['a'], ordered: false, rename: { x: 'y' } }, "cannot rename ['x']: not categories of 'leiden'", 'set: rename of an unknown category');
+await refuse('add_column', { axis: 'obs', column: 'total_counts', dtype: 'int', value: null }, "column 'total_counts' already exists", 'add: exists');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'date', value: null }, "dtype must be one of ['category', 'bool', 'int', 'float', 'string'], not 'date'", 'add: dtype');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'string', value: ['a'] }, "value must be a single value, not ['a']", 'add: value');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 1, categories: ['1'] }, "categories and ordered are for dtype 'category' only", 'add: categories off category');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'float', value: 1, ordered: true }, "categories and ordered are for dtype 'category' only", 'add: ordered off category');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'category', value: 'c', categories: ['a', 'b'] }, "value 'c' is not one of the categories ['a', 'b']", 'add: value not a category');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'category', value: null, categories: ['a', 'a'] }, "duplicate categories in ['a', 'a']", 'add: duplicate categories');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 'x' }, "cannot make 'x' a int: invalid literal for int() with base 10: 'x'", 'add: cannot make');
+
+// ---------- renames apply all at once: a swap is allowed, a merge is not ----------
+const cur = await call('columns.categories', { axis: 'obs', column: 'leiden' });
+const [c1, c2] = cur.categories.slice(0, 2).map((c) => c.name);
+const [n1, n2] = cur.categories.slice(0, 2).map((c) => c.n);
+await refuse('set_categories', { axis: 'obs', column: 'leiden', categories: cur.categories.map((c) => c.name), ordered: false, rename: { [c2]: c1 } }, `renaming ${JSON.stringify({ [c2]: c1 }).replace(/"/g, "'").replace(/:/, ': ')} would make duplicate categories`, 'a merge');
+const swapped = cur.categories.map((c) => (c.name === c1 ? c2 : c.name === c2 ? c1 : c.name));
+await call('step.run', { step: 'set_categories', params: { axis: 'obs', column: 'leiden', categories: swapped, ordered: false, rename: { [c1]: c2, [c2]: c1 } } });
+const swp = await call('columns.categories', { axis: 'obs', column: 'leiden' });
+eq([swp.categories.map((c) => c.name), swp.categories.slice(0, 2).map((c) => c.n)], [swapped, [n1, n2]], 'a swap {a: b, b: a} renames both; each cell follows its category');
 columns.reset();
 
 // ---------- a sclab without the steps: unavailable, not a failure ----------
@@ -304,6 +344,19 @@ eq(last().params.column, 'locked_demo', 'the job ran');
 const run1 = (step, extra = {}) => ({ step, params: {}, status: 'success', shape_before: [100, 10], shape_after: [100, 10], ...extra });
 const h = [run1('QC'), run1('PCA'), { ...run1('add_column'), params: { axis: 'obs', column: 'x', dtype: 'int', value: null } }, run1('filter_rows', { shape_after: [40, 10] }), run1('drop_columns', { shape_before: [40, 10], shape_after: [40, 10] })];
 eq([...ranMarks(h, 40)], [['QC', 100], ['PCA', 100]], 'column steps are never marked, the earlier steps still are');
+// the last run: a column step is no run (the marker stays on the step before it), failed or not in History
+const keyOfName = (e) => (['QC', 'PCA'].includes(e.step) ? e.step : undefined);
+eq(S.lastRun(h, keyOfName)?.key, 'PCA', 'the last-run marker skips column steps and Keep / Drop');
+eq(S.lastRun([run1('add_column'), run1('drop_columns'), run1('set_categories')], () => 'any'), null, 'column steps alone are no run');
+// a saved h5ad's History copy summarizes lists over 50 items: shown by their length, never replayed
+const big = { __summary__: 'list', len: 60, sha256: '0123456789abcdef' };
+eq(S.columnEntryText('drop_columns', { axis: 'obs', columns: big }), 'obs · 60\u00a0columns', 'a summarized drop shows its length');
+eq(S.columnEntryText('set_categories', { axis: 'obs', column: 'c', categories: big, ordered: false }), 'obs · c · 60\u00a0categories', 'a summarized set_categories shows its length');
+eq(S.columnWrites('drop_columns', { axis: 'obs', columns: big }), [], 'a summarized drop names no column');
+await call('session.replay', { entries: [{ step: 'drop_columns', params: { axis: 'obs', columns: big }, status: 'success' }] }).then(
+  () => { throw new Error('should refuse'); },
+  (e) => eq([e.type, e.message], ['ValueError', 'Cannot replay the loaded history here, nothing was applied:\nstep 1 (drop_columns): summarized params (from adata.uns) cannot be replayed'], 'replay of a summarized entry: sclab refuses'),
+);
 eq(S.columnEntryText('drop_columns', { axis: 'var', columns: ['a'] }), 'var · a', 'drop text');
 eq(S.columnEntryText('add_column', { axis: 'obs', column: 'c', dtype: 'category', value: null }), 'obs · c · categorical · 0 categories', 'add text: no categories');
 eq(S.columnEntryText('add_column', { axis: 'obs', column: 'c', dtype: 'category', value: 'T' }), 'obs · c · categorical · 1 category · value=T', 'add text: [value] by default');

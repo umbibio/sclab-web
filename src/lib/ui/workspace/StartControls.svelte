@@ -5,7 +5,7 @@
      there is one, its marker following Offset, then Offset and Reverse direction (sclab's start_offset and flip). The
      plot needs a pseudotime in the data (a run); a reason why it can't show (e.g. a Zarr in view only without total
      counts) shows instead. An open path (a drawing, or Principal curve Open): the modes other than As drawn are off; one chosen before keeps, with the amber
-     "Needs a closed path · …" (Open: "The path is open: choose Start 'As drawn'") under Start. Visibility of the params follows sclab's panel_state; locked while a step
+     "Needs a closed path · …" (Open: "Path is open · set Start to 'As drawn'") under Start. Visibility of the params follows sclab's panel_state; locked while a step
      runs and in view only. -->
 <script lang="ts">
   import type { ParamSchema } from '../../backend';
