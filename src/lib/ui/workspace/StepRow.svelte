@@ -223,7 +223,7 @@
         {#each steps.row as it, i (it.key)}
           <li data-key={it.key}>
             {#if i > 0}<span class="conn" class:ok={steps.status(it.key) === 'ok'} aria-hidden="true"></span>{/if}
-            <StepChip item={it} num={String(i + 1)} />
+            <StepChip item={it} num={String(i + 1)} last />
           </li>
         {/each}
       </ol>

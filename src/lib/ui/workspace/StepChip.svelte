@@ -10,7 +10,8 @@
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
-  let { item, num = '', removable = false }: { item: StepItem; num?: string; removable?: boolean } = $props();
+  /** `last`: a chip of the workflow row, which carries the last-run dot (a step outside the row gets none) */
+  let { item, num = '', removable = false, last = false }: { item: StepItem; num?: string; removable?: boolean; last?: boolean } = $props();
 
   const st = $derived(steps.status(item.key));
   const selected = $derived(steps.sel === item.key);
@@ -18,7 +19,9 @@
   /** cells its last run saw, when a Keep / Drop came after it (0: not marked) */
   const ran = $derived(steps.ranOn(item.key));
   const ranText = $derived(ran ? ranTip(ran) : '');
-  const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}${ranText ? ` · ${ranText}` : ''}`);
+  /** "Last run · 14:03" when this chip is the last run's (the tooltip adds it before any "Ran on" text) */
+  const lastTip = $derived(last ? steps.lastRunTip(item.key) : '');
+  const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}${lastTip ? ` · ${lastTip}` : ''}${ranText ? ` · ${ranText}` : ''}`);
   /** which chip role the state sheet's hover rules key on */
   const kind = $derived(selected ? 'current' : st === 'unavailable' ? 'off' : st === 'ok' ? 'done' : 'todo');
 </script>
@@ -40,6 +43,7 @@
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
   {#if ran}<Icon name="clock" size={12} class="mark" />{/if}
+  {#if lastTip}<span class="last" aria-hidden="true"></span>{/if}
 </button>
 
 <style>
@@ -103,6 +107,13 @@
   button :global(.mark) {
     flex: 0 0 auto;
     color: var(--sc-muted);
+  }
+  .last {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--sc-accent);
   }
   .selected .lbl {
     font-weight: var(--sc-fw-semibold);

@@ -57,7 +57,7 @@
   );
   const canRun = $derived(steps.canRun(name));
   /** "Next · <step>": the row's slot after this one (none for the last step, a step outside the row, view only).
-   *  After a current success Next is the primary button and Run the secondary one. */
+   *  Run is always primary; after a current success Next is primary too. */
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
   const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
   const est = $derived(steps.estimate(name));
@@ -241,7 +241,7 @@
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc={nextIsPrimary ? 'btn-secondary' : 'btn-primary'} disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>

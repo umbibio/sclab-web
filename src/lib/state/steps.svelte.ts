@@ -30,6 +30,7 @@ import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages } from './packages.svelte';
 import { colorColumns, embeddings, plots } from './plots.svelte';
+import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { ranMarks, runKey } from './ranmarks';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -348,6 +349,17 @@ class Steps {
     }
     return out;
   });
+
+  /** The last run (state/lastRun): the item of the latest successful History entry that ran a step. */
+  private lastRunOf = $derived.by<LastRun | null>(() =>
+    lastRun(dataset.summary?.history ?? [], (h) => (this.list.some((x) => x.name === h.step || x.description === h.step) ? (this.keyOf(h) ?? null) : undefined)),
+  );
+
+  /** Tooltip part "Last run · 14:03" when `key` is the last run's item (not in view only), else ''. */
+  lastRunTip(key: string): string {
+    const l = this.lastRunOf;
+    return !ui.viewOnly && l?.key === key ? lastRunTip(l.at) : '';
+  }
 
   /** The cell count an item's last run saw while it is marked (a successful run before a Keep / Drop), else 0. Not in
    *  view only. */

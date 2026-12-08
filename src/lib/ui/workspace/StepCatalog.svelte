@@ -104,13 +104,14 @@
           {@const selected = steps.sel === key}
           {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
           {@const big = !!lazy?.tooLarge && steps.needsLoad(key)}
+          {@const lastTip = steps.lastRunTip(key)}
           {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
           <button
             type="button"
             data-sc="row"
             aria-pressed={selected}
             aria-disabled={big || undefined}
-            title={big ? 'Too large to load · view only' : `${r.item.label}${text ? ` · ${text}` : ''}`}
+            title={big ? 'Too large to load · view only' : `${r.item.label}${text ? ` · ${text}` : ''}${lastTip ? ` · ${lastTip}` : ''}`}
             class:selected
             class:hi={flat[hi] === key}
             class:unavail={st === 'unavailable' || big}
@@ -121,6 +122,7 @@
             {#if r.num}<span class="num">{r.num}</span>{/if}
             <span class="lbl">{r.item.label}</span>
             {#if why}<span class="why">{why}</span>{/if}
+            {#if lastTip}<span class="last">Last run</span>{/if}
             {#if r.item.step.install}
               <span class="dl" title="Installs {r.item.step.install.label} · {mb(r.item.step.install.bytes)}"><Icon name="download" size={14} /></span>
             {/if}
@@ -243,6 +245,18 @@
   }
   .selected .lbl {
     font-weight: var(--sc-fw-semibold);
+  }
+  .last {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 18px;
+    padding: 0 var(--sc-s-1);
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-sm);
+    font-size: var(--sc-fs-sm);
+    line-height: 16px;
+    color: var(--sc-muted);
+    white-space: nowrap;
   }
   .why {
     flex: 0 1 auto;

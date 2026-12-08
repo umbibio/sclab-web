@@ -3,6 +3,7 @@
 //   node scripts/test-next-step.mjs
 import assert from 'node:assert/strict';
 import { nextItem, nextName, nextPrimary, nextTip } from '../src/lib/state/nextStep.ts';
+import { clockAt, lastRun, lastRunTip } from '../src/lib/state/lastRun.ts';
 
 let checks = 0;
 const ok = (name, fn) => {
@@ -35,6 +36,7 @@ ok('a step outside the row: none (All steps, or its when fails)', () => {
 ok('view only: none', () => {
   assert.equal(nextItem(row, 'qc', true), null);
 });
+// Run is always primary (StepPanel: data-sc="btn-primary" on the Run button); only Next switches with nextPrimary
 ok('emphasis: Next is primary only after a current success', () => {
   assert.equal(nextPrimary('ok', 0), true);
 });
@@ -58,6 +60,62 @@ ok('name: past 24 characters is cut with an ellipsis, full name in the tooltip',
   const s = 'Differential expression · pseudobulk';
   assert.equal(nextName(s), 'Differential expression…');
   assert.equal(nextTip(s), s);
+});
+
+// ---- last run: the item of the latest successful History entry that ran a step (state/lastRun.ts)
+// A model of steps.keyOf: the active workflow's slots (pca twice: "pca" is the first slot, "pca_2" the duplicate); steps
+// outside the workflow resolve to their own name; load / merge are not steps (undefined); a slot the workflow lacks: null.
+const STEPS = new Set(['qc', 'pca', 'neighbors', 'umap', 'cluster', 'de', 'doublets', 'Combine Doublet Calls', 'filter_rows', 'apply_label']);
+const SLOTS = new Set(['pca_2']);
+const keyOf = (e) => (!STEPS.has(e.step) ? undefined : !e.slot ? e.step : SLOTS.has(e.slot) ? e.slot : null);
+const at = (h, m) => new Date(2026, 11, 7, h, m, 30).toISOString();
+const E = (step, extra = {}) => ({ step, params: {}, status: 'success', ...extra });
+const last = (hist) => lastRun(hist, keyOf);
+
+ok('last run: after a run, the step just run', () => {
+  assert.deepEqual(last([E('load'), E('qc', { time: at(14, 1) }), E('neighbors', { time: at(14, 3) })]), { key: 'neighbors', at: '14:03' });
+});
+ok('last run: a step outside the workflow counts (it moves on every run)', () => {
+  assert.deepEqual(last([E('neighbors', { time: at(14, 3) }), E('de', { time: at(14, 6) })]), { key: 'de', at: '14:06' });
+});
+ok('last run: a failed or canceled run leaves it', () => {
+  const hist = [E('qc'), E('neighbors', { time: at(14, 3) }), E('umap', { status: 'failed', error: 'x' }), E('cluster', { status: 'cancelled' })];
+  assert.deepEqual(last(hist), { key: 'neighbors', at: '14:03' });
+});
+ok('last run: Keep / Drop and Label (data actions) leave it', () => {
+  const hist = [E('neighbors', { time: at(14, 3) }), E('filter_rows', { time: at(14, 4) }), E('apply_label', { time: at(14, 5) })];
+  assert.deepEqual(last(hist), { key: 'neighbors', at: '14:03' });
+});
+ok('last run: the hidden Combine call of Doublet Detection leaves it on the step that ran it', () => {
+  const hist = [E('qc'), E('doublets', { time: at(14, 7) }), E('Combine Doublet Calls', { time: at(14, 7) })];
+  assert.deepEqual(last(hist), { key: 'doublets', at: '14:07' });
+});
+ok('last run: load and merge do not count', () => {
+  assert.equal(last([E('load')]), null);
+  assert.deepEqual(last([E('qc', { time: at(9, 5) }), E('load'), E('merge')]), { key: 'qc', at: '09:05' });
+});
+ok('last run: after a restore or open, History is shorter and the marker moves back', () => {
+  const hist = [E('qc', { time: at(14, 1) }), E('pca', { time: at(14, 2) }), E('neighbors', { time: at(14, 3) })];
+  assert.equal(last(hist)?.key, 'neighbors');
+  assert.equal(last(hist.slice(0, 2))?.key, 'pca'); // Stop's restore / Undo
+  assert.equal(last([]), null); // a dataset with no runs
+  assert.equal(last(hist.slice(0, 1))?.key, 'qc'); // an opened dataset: from its saved History
+});
+ok('last run: a duplicate slot marks its own chip, not the step\'s first slot', () => {
+  assert.equal(last([E('pca', { time: at(14, 2) }), E('pca', { slot: 'pca_2', time: at(14, 8) })])?.key, 'pca_2');
+  assert.equal(last([E('pca', { slot: 'pca_2', time: at(14, 2) }), E('pca', { time: at(14, 8) })])?.key, 'pca');
+});
+ok('last run: a slot the active workflow lacks gives no marker (not an older step)', () => {
+  assert.equal(last([E('qc', { time: at(14, 1) }), E('pca', { slot: 'gone', time: at(14, 2) })]), null);
+});
+ok('last run: an entry without a time still marks, with no time', () => {
+  assert.deepEqual(last([E('qc')]), { key: 'qc', at: '' });
+  assert.equal(clockAt(undefined), '');
+  assert.equal(clockAt('not a date'), '');
+});
+ok('last run: tooltip text', () => {
+  assert.equal(lastRunTip('14:03'), 'Last run · 14:03');
+  assert.equal(lastRunTip(''), 'Last run');
 });
 
 console.log(`${checks} checks passed`);
