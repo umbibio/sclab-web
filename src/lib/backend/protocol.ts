@@ -791,8 +791,6 @@ export interface TablePreview {
   /** file name */
   name: string;
   columns: string[];
-  /** the first rows (3), as text */
-  rows: string[][];
   n_rows: number;
   /** the key column: as asked, else the one matching the most cells (genes), else the first */
   on: string;
@@ -1053,10 +1051,12 @@ export interface Methods {
     result: DatasetSummary;
   };
   /** Attach Metadata's table (JS only in the worker): a picked file, or one downloaded from `url`, written to
-   *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. */
+   *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. A download sends
+   *  progress events "Downloading" (bytes); Cancel (`cancel`) aborts it. */
   'table.upload': { params: { file: Blob; name: string } | { url: string; name?: string }; result: StagedFile };
   /** Attach Metadata's preview of a table matched on column `on` (null: the barcode-like column) to the cell (gene)
-   *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. */
+   *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. A .csv/.tsv/.txt
+   *  (.gz) is read by chunks: progress events "Reading table" (bytes of the file); Cancel interrupts it. */
   'table.preview': { params: { path: string; on?: string | null; key?: string | null; target?: string | null }; result: TablePreview };
 }
 
@@ -1127,7 +1127,9 @@ export type WireToWorker =
   /** the credentialed S3 buckets the worker's fetch signs requests to (never given to Python) */
   | { kind: 's3-auth'; list: S3Auth[] }
   /** abort the running s3.save upload (it rejects with type 'Cancelled', nothing written) */
-  | { kind: 'cancel-upload' };
+  | { kind: 'cancel-upload' }
+  /** abort the running table.upload download (it rejects with type 'Cancelled'); sent by Cancel with the interrupt */
+  | { kind: 'cancel-table' };
 
 export type WireFromWorker =
   | { kind: 'response'; id: number; ok: true; result: unknown }

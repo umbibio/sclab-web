@@ -93,6 +93,8 @@ export class PyodideBackend implements Backend {
   cancel() {
     // SIGINT (2): Pyodide raises KeyboardInterrupt at the next bytecode check
     if (this.interrupt) this.interrupt[0] = 2;
+    // and a table download (Attach Metadata's table.upload, JS only), if one runs
+    this.worker?.postMessage({ kind: 'cancel-table' } satisfies WireToWorker);
   }
 
   cancelInstall() {

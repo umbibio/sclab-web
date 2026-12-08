@@ -22,7 +22,8 @@ export interface Backend {
 
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>>;
 
-  /** Ask running Python to stop (KeyboardInterrupt). The call rejects with type 'Cancelled'. No-op if !canInterrupt. */
+  /** Ask running Python to stop (KeyboardInterrupt), and abort a running table download (table.upload). The call
+   *  rejects with type 'Cancelled'. Python: no-op if !canInterrupt. */
   cancel(): void;
 
   /** Abort the running `packages.install` (its downloads): the call rejects with type 'Cancelled', nothing is installed. */

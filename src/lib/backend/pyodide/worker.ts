@@ -330,9 +330,14 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
   return { path, name, bytes: bytes.byteLength };
 }
 
+/** The running table.upload download: Cancel (the client's cancel, message 'cancel-table') aborts it. */
+let tableAbort: AbortController | null = null;
+
 /** table.upload (JS only): Attach Metadata's table, written to uploads/ under Python's working directory. The step
- *  gets the relative path (what its generated code records). A file of the same name is replaced. */
-async function uploadTable(p: { file: Blob; name: string } | { url: string; name?: string }): Promise<StagedFile> {
+ *  gets the relative path (what its generated code records). A file of the same name is replaced. A URL is downloaded
+ *  with progress events "Downloading" (bytes; total from Content-Length) at most every 0.1 s; Cancel rejects with type
+ *  'Cancelled'. */
+async function uploadTable(id: number, p: { file: Blob; name: string } | { url: string; name?: string }): Promise<StagedFile> {
   let name: string;
   let bytes: Uint8Array;
   if ('file' in p) {
@@ -340,9 +345,38 @@ async function uploadTable(p: { file: Blob; name: string } | { url: string; name
     bytes = new Uint8Array(await p.file.arrayBuffer());
   } else {
     name = p.name ?? decodeURIComponent(new URL(p.url, self.location.href).pathname.split('/').pop() || 'table.csv');
-    const res = await fetch(p.url);
-    if (!res.ok) throw { type: 'HTTPError', message: `HTTP ${res.status}` } satisfies BackendErrorInfo;
-    bytes = new Uint8Array(await res.arrayBuffer());
+    const ac = (tableAbort = new AbortController());
+    try {
+      const res = await fetch(p.url, { signal: ac.signal });
+      if (!res.ok) throw { type: 'HTTPError', message: `HTTP ${res.status}` } satisfies BackendErrorInfo;
+      const total = Number(res.headers.get('Content-Length')) || undefined;
+      const chunks: Uint8Array[] = [];
+      let done = 0;
+      let last = 0;
+      const reader = res.body!.getReader();
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        chunks.push(value);
+        done += value.byteLength;
+        const now = performance.now();
+        if (now - last > 100) {
+          last = now;
+          emit({ type: 'progress', label: 'Downloading', done, total }, id);
+        }
+      }
+      bytes = new Uint8Array(done);
+      let at = 0;
+      for (const c of chunks) {
+        bytes.set(c, at);
+        at += c.byteLength;
+      }
+    } catch (e) {
+      if (ac.signal.aborted) throw { type: 'Cancelled', message: 'Download canceled' } satisfies BackendErrorInfo;
+      throw e;
+    } finally {
+      tableAbort = null;
+    }
   }
   const safe = name.replace(/[/\\]/g, '_');
   // an Excel table needs openpyxl (about 0.3 MB, on demand: optional feature "openpyxl")
@@ -753,7 +787,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);
   if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
-  if (method === 'table.upload') return ok(await uploadTable(params));
+  if (method === 'table.upload') return ok(await uploadTable(id, params));
   // the size check's heap: what is allocated now, not the wasm size (see liveBytes)
   if (method === 'estimate.pipeline') return call(method, { ...params, heap_bytes: params.heap_bytes ?? liveBytes() ?? py._module.HEAPU8.buffer.byteLength });
   if (method === 'dataset.open' && params.source) {
@@ -815,6 +849,9 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
   } else if (m.kind === 'cancel-install') {
     // not queued: the install holds the queue while it downloads
     installAbort?.abort();
+  } else if (m.kind === 'cancel-table') {
+    // not queued: the download holds the queue
+    tableAbort?.abort();
   } else if (m.kind === 's3-auth') {
     s3Auths = m.list;
   } else if (m.kind === 'cancel-upload') {
