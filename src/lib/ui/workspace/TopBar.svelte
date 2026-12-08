@@ -1,6 +1,6 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: the dataset switcher, a 384 px menu under it), View only, backend,
-     job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), full screen,
-     Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
+     job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), the Messages
+     bell (MessagesBell), full screen, Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
      opens the switcher; View only is disabled and Export hidden. Not built: backend-details menu, Saved state, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -14,6 +14,7 @@
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
   import MemoryMeter from './MemoryMeter.svelte';
+  import MessagesBell from './MessagesBell.svelte';
   import ViewOnlySwitch from './ViewOnlySwitch.svelte';
   import DatasetMenu from './DatasetMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
@@ -170,6 +171,7 @@
       }}>Export</button
     >
   {/if}
+  <MessagesBell />
   <button
     type="button"
     data-sc="top-btn"

@@ -1,7 +1,9 @@
 // Toasts (HANDOFF "Messages: toasts and the bell", LayoutB.dc.html): global notices float at the bottom-right
 // of the plot area. Newest at the bottom, max 3; a 4th drops the oldest timed toast (else the oldest).
 // Info and success close after 4 s (paused while the stack is hovered or focused); warnings and errors stay.
-// Every toast also joins the session's message list (kept for the bell, not built yet).
+// Every toast also joins the session's message list (the top bar's bell): newest first, read/unread, Clear. Opening the
+// panel marks all read; a message arriving while it is open counts as read; × on a toast marks that one read; a toast that
+// times out stays unread.
 // A push may carry a dedupe `key` ("step:<runKey>:error"): it replaces the toast and the message that carry the same key,
 // so a failure repeating on the same step shows once (the new one, at the bottom) instead of stacking.
 
@@ -43,6 +45,26 @@ class Toasts {
   private seq = 0;
   private timers = new Map<number, Timer>();
   private held = false;
+  /** the bell's panel is open */
+  panel = $state(false);
+
+  /** newest first, as the panel lists them */
+  get list(): Message[] {
+    return [...this.msgs].reverse();
+  }
+  get unread(): number {
+    return this.msgs.filter((m) => !m.read).length;
+  }
+  /** the bell badge: red with an unread error, amber with an unread warning, else ink */
+  get unreadKind(): 'error' | 'warning' | 'info' {
+    let k: 'error' | 'warning' | 'info' = 'info';
+    for (const m of this.msgs) {
+      if (m.read) continue;
+      if (m.kind === 'error') return 'error';
+      if (m.kind === 'warning') k = 'warning';
+    }
+    return k;
+  }
 
   get items(): Message[] {
     return this.shown.map((id) => this.msgs.find((m) => m.id === id)).filter((m): m is Message => !!m);
@@ -55,7 +77,7 @@ class Toasts {
       for (const m of this.msgs) if (m.key === key) this.clearTimer(m.id);
       this.msgs = this.msgs.filter((m) => m.key !== key);
     }
-    this.msgs = [...this.msgs, { id, kind, text, at: Date.now(), read: false, act, key }].slice(-MSG_MAX);
+    this.msgs = [...this.msgs, { id, kind, text, at: Date.now(), read: this.panel, act, key }].slice(-MSG_MAX);
     let shown = [...this.shown.filter((s) => this.msgs.some((m) => m.id === s)), id];
     while (shown.length > TOAST_MAX) {
       const drop = shown.find((s) => s !== id && timed(this.kindOf(s))) ?? shown[0];
@@ -74,13 +96,34 @@ class Toasts {
   close(id: number, read: boolean) {
     this.clearTimer(id);
     this.shown = this.shown.filter((s) => s !== id);
+    // the stack unmounts with its last toast, so its pointerleave / focusout never come: don't stay held
+    if (!this.shown.length) this.held = false;
     if (read) for (const m of this.msgs) if (m.id === id) m.read = true;
   }
 
+  /** A message's action (from its toast or the list) runs once: the message is read, its toast and the panel close. */
   act(id: number) {
     const m = this.msgs.find((x) => x.id === id);
+    const run = m?.act?.run;
+    if (!m || !run) return;
+    m.act = null;
     this.close(id, true);
-    m?.act?.run();
+    this.panel = false;
+    run();
+  }
+
+  /** The bell's panel: opening marks every message read. */
+  setPanel(open: boolean) {
+    this.panel = open;
+    if (open) for (const m of this.msgs) if (!m.read) m.read = true;
+  }
+
+  /** Clear: empties the list and the toasts. */
+  clear() {
+    for (const id of [...this.timers.keys()]) this.clearTimer(id);
+    this.msgs = [];
+    this.shown = [];
+    this.held = false;
   }
 
   /** Pause timers while the stack is hovered or has focus. */
@@ -97,6 +140,7 @@ class Toasts {
   clearShown() {
     for (const id of this.shown) this.clearTimer(id);
     this.shown = [];
+    this.held = false;
   }
 
   private kindOf(id: number): ToastKind {
