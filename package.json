@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.app.json && tsc -p tsconfig.node.json",
+    "build:kernel": "SCLAB_KERNEL_BUILD=1 vite build",
     "build:pyodide": "node scripts/build-pyodide.mjs",
     "smoke": "node scripts/smoke-node.mjs",
     "smoke:zarr": "node scripts/smoke-zarr.mjs",
@@ -30,7 +31,9 @@
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
     "bump": "node scripts/bump.mjs",
-    "test:heap": "node scripts/test-heap-2gb.mjs"
+    "test:heap": "node scripts/test-heap-2gb.mjs",
+    "kernel:env": "node scripts/kernel-env.mjs",
+    "test:py": ".venv-kernel/bin/python -m pytest tests/py"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

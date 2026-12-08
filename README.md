@@ -26,6 +26,18 @@ and freezes the result to `public/pyodide/sclab-lock.json`. The first run needs 
   `URL=1` also reads it over HTTP (needs JSPI in node).
 - `node scripts/measure-qc.mjs <raw.h5>`: load → QC time and peak wasm memory.
 
+## Kernel backend (PyPI package `sclab-web`)
+
+Python can also run in a Jupyter kernel instead of Pyodide (design: docs/contracts/kernel-backends.md).
+
+```bash
+npm run kernel:env      # .venv-kernel/: sclab (from ../sclab at the pinned ref) + this package, editable
+npm run build:kernel    # kernel-only web build -> src/py/sclab_web/static/ (no public/pyodide)
+.venv-kernel/bin/sclab-web              # Jupyter Server + the app at /sclab/ (--port, --ip, --no-browser, --notebook-dir)
+npm run test:py         # pytest: real kernel + comm round trip, server extension, package manager detection
+uv build --wheel        # after build:kernel: the wheel with the web build inside
+```
+
 ## Layout
 
 | Path | |

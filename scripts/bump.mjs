@@ -4,10 +4,10 @@
 //   npm run bump -- minor     0.1.0-dev.3 -> 0.2.0-dev.0   (also: patch, major)
 //   npm run bump -- release   0.1.0-dev.3 -> 0.1.0
 //
-// Needs a clean tree. Commits package.json and package-lock.json ("Bump version: A → B") and makes an annotated tag
+// Needs a clean tree. Commits package.json, package-lock.json and src/py/sclab_web/_version.py ("Bump version: A → B") and makes an annotated tag
 // vB (BUMP_TRAILER: extra commit message lines); pushing stays manual: git push origin main vB
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,7 +38,13 @@ const tag = `v${to}`;
 if (run('git', ['tag', '-l', tag])) throw new Error(`tag ${tag} exists`);
 
 run('npm', ['version', to, '--no-git-tag-version']);
-run('git', ['add', 'package.json', 'package-lock.json']);
+// the PyPI package's version (PEP 440: 0.1.0-dev.18 -> 0.1.0.dev18), read by hatch and by sclab_web.kernel.hello
+const pep440 = to.replace(/-dev\.(\d+)$/, '.dev$1');
+writeFileSync(
+  join(root, 'src/py/sclab_web/_version.py'),
+  `"""The package version: package.json's, in PEP 440 form. Written by scripts/bump.mjs; tests/py checks it."""\n\n__version__ = "${pep440}"\n# the same version as npm semver, what the web app (__APP_VERSION__) compares with\nNPM_VERSION = "${to}"\n`,
+);
+run('git', ['add', 'package.json', 'package-lock.json', 'src/py/sclab_web/_version.py']);
 // BUMP_TRAILER: extra lines for the commit message (e.g. Co-Authored-By)
 const trailer = process.env.BUMP_TRAILER ? `\n\n${process.env.BUMP_TRAILER}` : '';
 run('git', ['commit', '-q', '-m', `Bump version: ${from} → ${to}${trailer}`]);

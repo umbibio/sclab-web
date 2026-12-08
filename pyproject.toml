@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sclab-web"
+dynamic = ["version"]
+description = "sclab web app: Jupyter kernel backend, server extension and the sclab-web command"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+classifiers = [
+    "Framework :: Jupyter",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "sclab>=0.5.0.dev57",
+    "jupyter_server>=2.14",
+    "ipykernel>=6.29",
+    "psutil>=5.9",
+    "h5py>=3.10",
+    "zarr>=3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "jupyter_client>=8.6"]
+
+[project.scripts]
+sclab-web = "sclab_web.cli:main"
+
+# the version lives in package.json (npm semver); `npm run bump` keeps _version.py in step
+[tool.hatch.version]
+path = "src/py/sclab_web/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/py/sclab_web"]
+# the kernel web build (npm run build:kernel) is git-ignored: ship it anyway
+artifacts = ["src/py/sclab_web/static"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"jupyter-config/jupyter_server_config.d/sclab_web.json" = "etc/jupyter/jupyter_server_config.d/sclab_web.json"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/py", "jupyter-config", "README.md", "LICENSE", "pyproject.toml"]
+artifacts = ["src/py/sclab_web/static"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/py"]

@@ -37,3 +37,9 @@ data/
 __pycache__/
 *.pyc
 .playwright-cli/
+
+# kernel backend: dev venv and the bundled kernel web build (npm run build:kernel)
+.venv-kernel/
+src/py/sclab_web/static/
+*.egg-info/
+dist-py/
