@@ -12,6 +12,15 @@
 import type { DatasetInfo } from './backend/protocol';
 
 export const WASM_LIMIT = 4 * 2 ** 30;
+let limit = WASM_LIMIT;
+/** The memory the size checks hold estimates against: WebAssembly's 4 GB in Pyodide, the kernel's limit (cgroup, else
+ *  the host's memory) with a Jupyter kernel. Set from the backend's memory events and env.info `memory_limit`. */
+export function memoryLimit(): number {
+  return limit;
+}
+export function setMemoryLimit(bytes: number | null | undefined) {
+  if (bytes && bytes > 0) limit = bytes;
+}
 export const BASELINE = 224 * 2 ** 20; // wasm after `import sclab`
 const CSR_BYTES_PER_NNZ = 8; // float32 data + int32 indices
 const LOAD_FACTOR = 1.6;
@@ -63,7 +72,7 @@ export interface EarlyWarning {
 export function earlyWarning(bytes: number | null | undefined): EarlyWarning | null {
   if (!bytes || bytes <= 0) return null;
   const needed = EARLY_PEAK_PER_FILE_BYTE * bytes;
-  const free = WASM_LIMIT - BASELINE;
+  const free = memoryLimit() - BASELINE;
   return needed > free ? { needed, free } : null;
 }
 
@@ -113,9 +122,10 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null, s
   const load = all ? BASELINE + LOAD_FACTOR * CSR_BYTES_PER_NNZ * all : null;
   let pipeline = nnz != null ? BASELINE + PIPELINE_BYTES_PER_NNZ * nnz : null;
   if (pipeline != null && savedBytes > 0) pipeline = Math.max(pipeline - savedBytes, load ?? 0);
-  const over_load = load != null && load > WASM_LIMIT;
-  const over_pipeline = pipeline != null && pipeline > WASM_LIMIT;
-  const near = over_pipeline || (pipeline ?? 0) >= 0.75 * WASM_LIMIT;
+  const max = memoryLimit();
+  const over_load = load != null && load > max;
+  const over_pipeline = pipeline != null && pipeline > max;
+  const near = over_pipeline || (pipeline ?? 0) >= 0.75 * max;
   const level: Level = over_load ? 'over' : near ? 'warn' : 'ok';
   const t = cells != null ? neighborsSeconds(cells) : 0;
   const neighbors_seconds = t >= SLOW_HINT_SECONDS ? t : null;
@@ -154,7 +164,8 @@ export interface StepEstimate {
 export function fromSclab(r: { memory_bytes: number | null; seconds_hint: number | null }, usedBytes: number, runs = 1): StepEstimate | null {
   if (r.memory_bytes == null && r.seconds_hint == null) return null;
   const peak = r.memory_bytes != null ? usedBytes + r.memory_bytes : null;
-  const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
+  const max = memoryLimit();
+  const level: Level = peak == null ? 'ok' : peak > max ? 'over' : peak >= 0.75 * max ? 'warn' : 'ok';
   const t = r.seconds_hint != null ? r.seconds_hint * runs : null;
   return { peak_bytes: peak, level, seconds: t != null && t >= SLOW_HINT_SECONDS ? t : null };
 }
@@ -166,7 +177,8 @@ export function stepEstimate(step: string, cells: number, usedBytes: number, run
   if (!m) return null;
   const ratio = cells / m.cells;
   const peak = m.extra_bytes ? usedBytes + m.extra_bytes * ratio : null;
-  const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
+  const max = memoryLimit();
+  const level: Level = peak == null ? 'ok' : peak > max ? 'over' : peak >= 0.75 * max ? 'warn' : 'ok';
   const t = m.seconds * ratio ** (m.exponent ?? 2) * runs;
   return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
 }

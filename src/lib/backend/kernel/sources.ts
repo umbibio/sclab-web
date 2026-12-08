@@ -1,0 +1,17 @@
+// The app's own Python package (src/py/sclab_web/*.py), sent into a kernel that lacks sclab_web or has another version.
+// Lazy: a chunk of its own, fetched only by the kernel backend.
+const FILES = import.meta.glob('../../../py/sclab_web/*.py', { query: '?raw', import: 'default' }) as Record<string, () => Promise<string>>;
+
+/** What the kernel needs (sclab_web.kernel and what it imports); not the server extension (server.py) or the command
+ *  (cli.py), which import Jupyter Server. */
+export const KERNEL_FILES = ['__init__.py', '_version.py', 'kernel.py', 'pkgmgr.py', 'rpc.py'];
+
+/** file name -> text */
+export async function appSources(): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const [path, load] of Object.entries(FILES)) {
+    const name = path.split('/').pop()!;
+    if (KERNEL_FILES.includes(name)) out[name] = await load();
+  }
+  return out;
+}

@@ -1,5 +1,5 @@
 // "Copy for bug report": environment, then the whole session log (errors, events, output). Redacted: S3 secrets and
-// session tokens the app holds, and the signing values of any presigned URL that made it into a message.
+// session tokens the app holds, the kernel token, and the signing values of any presigned URL that made it into a message.
 import { version } from '../../../../package.json';
 import { fmtSize } from '../../state/clock.svelte';
 import { dataset } from '../../state/dataset.svelte';
@@ -43,6 +43,6 @@ export async function bugReport(): Promise<string> {
       `## Events (${events.length})\n${events.join('\n') || 'none'}`,
       `## Output (${output.length})\n${output.join('\n') || 'none'}`,
     ].join('\n\n') + '\n',
-    s3conn.secretValues,
+    [...s3conn.secretValues, ...(runtime.backend.secrets?.() ?? [])],
   );
 }

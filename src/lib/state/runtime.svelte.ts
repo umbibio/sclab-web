@@ -1,6 +1,7 @@
 // The Python runtime: the Backend instance, its boot phases, environment and memory.
 // Boot runs as soon as the app loads (beside the picker); Retry and Stop both restart it via backend.stop().
 import { log } from './log.svelte';
+import { setMemoryLimit } from '../sizing';
 import {
   BackendError,
   createBackend,
@@ -42,6 +43,12 @@ export function toErrorInfo(e: unknown): ErrorInfo {
   return { type: 'Error', message: String(e) };
 }
 
+/** The session log's line for a kernel connection change: "Kernel · reconnecting · 2 of 5" */
+function connectionText(e: Extract<BackendEvent, { type: 'connection' }>): string {
+  if (e.state === 'reconnecting') return `Kernel · reconnecting${e.attempt ? ` · ${e.attempt} of ${e.of}` : ''}`;
+  return `Kernel · ${e.state}${e.message ? ` · ${e.message}` : ''}`;
+}
+
 const freshPhases = (): Record<BootPhase, PhaseState> => ({
   isolation: { status: 'todo' },
   download: { status: 'todo' },
@@ -64,8 +71,9 @@ class Runtime {
 
   constructor() {
     this.backend.subscribe((e) => {
-      if (e.type === 'memory') this.memory = { used: e.used, limit: e.limit, live: e.live };
+      if (e.type === 'memory') this.setMemory(e);
       else if (e.type === 'log') log.backendEvent(e);
+      else if (e.type === 'connection') log.event(connectionText(e));
     });
     this.instrument(this.backend);
   }
@@ -101,9 +109,15 @@ class Runtime {
     return j >= 0 ? j : PHASES.length - 1;
   }
 
+  /** The meter, and the size checks' limit (the kernel's limit in kernel mode; 4 GB in Pyodide). */
+  private setMemory(e: Extract<BackendEvent, { type: 'memory' }>) {
+    this.memory = { used: e.used, limit: e.limit, live: e.live };
+    setMemoryLimit(e.limit);
+  }
+
   private onEvent = (e: BackendEvent) => {
     if (e.type === 'memory') {
-      this.memory = { used: e.used, limit: e.limit, live: e.live };
+      this.setMemory(e);
       return;
     }
     if (e.type !== 'boot') return;
@@ -134,6 +148,7 @@ class Runtime {
     return p.then(
       (env) => {
         this.env = env;
+        setMemoryLimit(env.memory_limit);
         this.status = 'ready';
         this.endedAt = Date.now();
         for (const ph of PHASES) if (this.phases[ph].status === 'todo' || this.phases[ph].status === 'running') this.phases[ph].status = 'ok';

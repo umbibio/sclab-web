@@ -6,7 +6,7 @@
 // dataset becomes the current one with one "merge" History entry and the label column as its batch key.
 import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
 import { baseName } from '../download';
-import { BASELINE, gb, WASM_LIMIT } from '../sizing';
+import { BASELINE, gb, memoryLimit } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt } from './clock.svelte';
@@ -130,10 +130,10 @@ export function nameError(name: string, list: DsRecord[], exceptId = ''): string
   return '';
 }
 
-/** The memory check of a merge: peak about need, free = the WebAssembly limit minus the app's baseline. */
+/** The memory check of a merge: peak about need, free = the memory limit (WebAssembly's, or the kernel's) minus the app's baseline. */
 export function mergeMemory(bytes: number, join: 'inner' | 'outer') {
   const need = bytes * MERGE_FACTOR[join];
-  const free = WASM_LIMIT - BASELINE;
+  const free = memoryLimit() - BASELINE;
   return { need, free, tooBig: need > free, warn: need <= free && need / free >= MERGE_WARN };
 }
 

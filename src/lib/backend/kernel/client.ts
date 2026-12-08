@@ -1,0 +1,527 @@
+// KernelBackend: sclab-web's RPC in a Jupyter kernel (docs/contracts/kernel-backends.md). One kernel per tab, over
+// Jupyter Server's REST API and kernel WebSocket (jupyter.ts). Boot: kernel_info, then the bootstrap (bootstrap.ts:
+// the installed sclab_web.kernel when it is the app's version, else the app's own sources pushed into a private
+// package), then comm "sclab_web" and env.info over it.
+//
+// Comm messages (comm_msg `data`):
+//   app -> kernel   {id, method, params}
+//   kernel -> app   {id, ok: true, result, buffers?: [{name, dtype, n}]} | {id, ok: false, error: {type, message, traceback?}}
+//                   {id | null, event: BackendEvent}
+// `buffers` names the message's binary buffers in order: each becomes a typed array (numpy dtype str) in `result`
+// under its name, as the Pyodide worker's take_buffers does (plot.coords, plot.color, result.dotplot,
+// pseudotime.fit_dots). Python's stdout/stderr while a call runs (iopub stream, its parent the call's comm_msg) become
+// that call's `log` events.
+//
+// Cancel = POST interrupt (KeyboardInterrupt: the reply is type 'Cancelled'). Stop = POST restart: pending calls reject
+// with 'Stopped', then the bootstrap runs again. Methods whose work the Pyodide worker does in the browser (files read
+// into MEMFS, OPFS browser storage, S3, package installs, exports read back from MEMFS) reject with 'Unsupported'.
+import type { Backend, CallOptions } from '../backend';
+import type { S3Auth } from '../../storage/s3auth';
+import { BackendError, type BackendErrorInfo, type BackendEvent, type EnvInfo, type Method, type ParamsOf, type ResultOf, type SnapshotStatus } from '../protocol';
+import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
+import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
+import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
+import { compatible, MIN_SCLAB, sclabOk, type Hello } from './version';
+import { makeMessage, uuid, type JupyterMessage } from './wire';
+
+export const COMM_TARGET = 'sclab_web';
+
+export interface KernelBackendOptions {
+  /** the app's version (npm semver, __APP_VERSION__): the installed sclab_web must match it */
+  appVersion: string;
+  /** the app's Python sources, file name -> text (sources.ts) */
+  sources: () => Promise<Record<string, string>>;
+  /** browser APIs; defaults to the page's */
+  deps?: Partial<KernelDeps>;
+  /** ms for the kernel's first answers (kernel_info, the bootstrap, env.info) */
+  timeout?: number;
+}
+
+/** What each host-side method is, for its Unsupported message. */
+const UNSUPPORTED: Partial<Record<Method, string>> = {
+  'dataset.stage': 'Opening files from this browser',
+  'table.upload': 'Tables from this browser',
+  'packages.install': 'Installing packages',
+  'snapshot.save': 'Browser storage',
+  'snapshot.restore': 'Browser storage',
+  'snapshot.export': 'Browser storage',
+  'merge.stage': 'Merging datasets not open',
+  'result.xlsx': 'Excel export',
+  'dataset.export_h5ad': 'h5ad export',
+  's3.save': 'Save to S3',
+  's3.resume': 'Save to S3',
+  's3.discard': 'Save to S3',
+};
+
+const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
+
+/** numpy dtype str -> typed array */
+const TYPED: Record<string, new (b: ArrayBuffer, o: number, n: number) => ArrayBufferView> = {
+  '<f4': Float32Array, '<f8': Float64Array, '|u1': Uint8Array, '|b1': Uint8Array, '|i1': Int8Array,
+  '<u2': Uint16Array, '<i2': Int16Array, '<u4': Uint32Array, '<i4': Int32Array,
+};
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: unknown) => void;
+  opts?: CallOptions;
+  msgId: string;
+}
+
+interface Exec {
+  stdout: string;
+  reply: Record<string, unknown> | null;
+  idle: boolean;
+  resolve: (stdout: string) => void;
+  reject: (e: unknown) => void;
+}
+
+interface Probe {
+  python: string;
+  sclab: string | null;
+  sclab_error?: string;
+  hello: Hello | null;
+  module: string | null;
+  error?: string;
+}
+
+function defaultDeps(): KernelDeps {
+  const g = globalThis as typeof globalThis & { sessionStorage?: Storage; document?: Document; location?: Location };
+  let storage: Storage | null = null;
+  try {
+    storage = g.sessionStorage ?? null;
+  } catch {
+    /* blocked */
+  }
+  return {
+    fetch: globalThis.fetch.bind(globalThis),
+    WebSocket: globalThis.WebSocket,
+    storage,
+    cookie: () => g.document?.cookie ?? '',
+    pageOrigin: g.location?.origin ?? '',
+    navigationType: () => {
+      try {
+        return (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? 'navigate';
+      } catch {
+        return 'navigate';
+      }
+    },
+  };
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const t = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new BackendError({ type: 'KernelTimeout', message: `${what} · no answer from the kernel in ${Math.round(ms / 1000)} s` })), ms);
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
+export class KernelBackend implements Backend {
+  readonly kind = 'kernel' as const;
+  readonly label: string;
+  readonly canInterrupt = true;
+
+  private readonly conn: JupyterConnection;
+  private readonly deps: KernelDeps;
+  private readonly timeout: number;
+  private pending = new Map<number, Pending>();
+  /** comm_msg msg_id -> call id (its stdout/stderr) */
+  private byMsg = new Map<string, number>();
+  private execs = new Map<string, Exec>();
+  private infoWaits = new Map<string, () => void>();
+  private listeners = new Set<(e: BackendEvent) => void>();
+  private nextId = 1;
+  private commId: string | null = null;
+  /** the package registered: 'sclab_web' or the private one */
+  module: string | null = null;
+  private ready = false;
+  /** our own restart (Stop) or boot is under way: the kernel's restart status is expected */
+  private booting = false;
+  private lastMemory: { used: number; limit: number; live?: number } | null = null;
+  /** kept for the S3 work of a later version (the browser signs; credentials never reach the kernel) */
+  private s3Auth: S3Auth[] = [];
+  private sourcesCache: Promise<Record<string, string>> | null = null;
+
+  constructor(
+    private readonly profile: KernelProfile,
+    private readonly opts: KernelBackendOptions,
+  ) {
+    this.label = kernelLabel(profile);
+    this.timeout = opts.timeout ?? 120_000;
+    this.deps = { ...defaultDeps(), ...opts.deps };
+    this.conn = new JupyterConnection(profile, this.deps);
+    this.conn.onMessage = (m) => this.onMessage(m);
+    this.conn.onState = (s, info) => this.onConnState(s, info);
+    const w = globalThis as typeof globalThis & { addEventListener?: (t: string, f: () => void) => void };
+    // leaving the page: close the comm (the kernel frees it for a reload of this tab) and the socket; the kernel stays
+    if (typeof w.addEventListener === 'function' && typeof (globalThis as { document?: unknown }).document !== 'undefined')
+      w.addEventListener('pagehide', () => this.detach());
+  }
+
+  /** Values to redact from logs and reports: the token. */
+  secrets(): string[] {
+    return profileSecrets(this.profile);
+  }
+
+  subscribe(fn: (e: BackendEvent) => void) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  // ------------------------------------------------------------------ boot, stop
+
+  async boot(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    return this.start(onEvent, () => this.conn.start());
+  }
+
+  async stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    this.failAll({ type: 'Stopped', message: 'Stopped' });
+    this.conn.clearOutbox();
+    return this.start(onEvent, () => (this.conn.kernelId ? this.conn.restart() : this.conn.start()));
+  }
+
+  private async start(onEvent: (e: BackendEvent) => void, connect: () => Promise<void>): Promise<EnvInfo> {
+    this.booting = true;
+    this.ready = false;
+    this.commId = null;
+    onEvent({ type: 'boot', phase: 'isolation', status: 'skipped' });
+    onEvent({ type: 'boot', phase: 'download', status: 'skipped' });
+    onEvent({ type: 'boot', phase: 'start', status: 'running' });
+    try {
+      await connect();
+      const env = await this.handshake();
+      onEvent({ type: 'boot', phase: 'start', status: 'ok' });
+      onEvent({ type: 'boot', phase: 'ready', status: 'ok' });
+      return env;
+    } catch (e) {
+      const err = this.toError(e);
+      onEvent({ type: 'boot', phase: 'start', status: 'failed', message: err.message });
+      throw err;
+    } finally {
+      this.booting = false;
+    }
+  }
+
+  private sources() {
+    return (this.sourcesCache ??= this.opts.sources());
+  }
+
+  /** kernel_info, bootstrap, comm, env.info. */
+  private async handshake(): Promise<EnvInfo> {
+    await this.kernelInfo();
+    const files = await this.sources();
+    const priv = privateName(files);
+    const probe = await this.runMarked<Probe>(probeCode(priv), 'Checking the kernel');
+    if (!probe.sclab)
+      throw new BackendError({ type: 'SclabMissing', message: `sclab is not installed in the kernel's Python · pip install "sclab>=${MIN_SCLAB}"`, traceback: probe.sclab_error });
+    if (!sclabOk(probe.sclab))
+      throw new BackendError({ type: 'SclabTooOld', message: `sclab ${probe.sclab} in the kernel · needs ${MIN_SCLAB} or later` });
+    let module: string;
+    if (probe.module === priv) module = priv;
+    else if (probe.module === 'sclab_web' && compatible(probe.hello, this.opts.appVersion)) module = 'sclab_web';
+    else {
+      if (!('kernel.py' in files)) throw new BackendError({ type: 'BootstrapFailed', message: 'This app build has no kernel module to send' });
+      const pushed = await this.runMarked<{ hello: Hello | null; error?: string; traceback?: string }>(pushCode(priv, files), 'Sending the app\'s Python');
+      if (!pushed.hello) throw new BackendError({ type: 'BootstrapFailed', message: `The app's Python failed in the kernel · ${pushed.error ?? 'no answer'}`, traceback: pushed.traceback });
+      module = priv;
+    }
+    await this.runMarked(registerCode(module), 'Registering');
+    this.module = module;
+    this.commId = uuid();
+    // a reload of this tab: its old comm (left open if the page died before pagehide) is taken over. A duplicated tab
+    // has the same kernel id (sessionStorage is copied) but isn't a reload: the kernel refuses it (KernelRefused) and
+    // it forgets the kernel, so Retry starts its own
+    const data = this.conn.reattached && this.deps.navigationType() === 'reload' ? { takeover: true } : {};
+    this.conn.send(makeMessage('shell', 'comm_open', { comm_id: this.commId, target_name: COMM_TARGET, data }, this.conn.session));
+    this.ready = true;
+    const env = await withTimeout(this.request('env.info', {}), this.timeout, 'env.info');
+    if (env.memory_limit == null && this.lastMemory) return { ...env, memory_limit: this.lastMemory.limit };
+    return env;
+  }
+
+  /** Wait until the kernel answers kernel_info (asked again every 2 s: a kernel still starting drops it). */
+  private kernelInfo(): Promise<void> {
+    return withTimeout(
+      new Promise<void>((resolve) => {
+        const ids: string[] = [];
+        let timer: ReturnType<typeof setInterval> | null = null;
+        const done = () => {
+          if (timer) clearInterval(timer);
+          for (const id of ids) this.infoWaits.delete(id);
+          resolve();
+        };
+        const ask = () => {
+          const m = makeMessage('shell', 'kernel_info_request', {}, this.conn.session);
+          ids.push(m.header.msg_id);
+          this.infoWaits.set(m.header.msg_id, done);
+          this.conn.send(m);
+        };
+        ask();
+        timer = setInterval(ask, 2000);
+      }),
+      this.timeout,
+      'Starting the kernel',
+    ).catch((e) => {
+      this.infoWaits.clear();
+      throw e;
+    });
+  }
+
+  /** Run bootstrap code (silent: no history, no execution count) and read its MARK line. */
+  private async runMarked<T>(code: string, what: string): Promise<T> {
+    const m = makeMessage('shell', 'execute_request', { code, silent: true, store_history: false, user_expressions: {}, allow_stdin: false, stop_on_error: false }, this.conn.session);
+    const done = new Promise<string>((resolve, reject) => this.execs.set(m.header.msg_id, { stdout: '', reply: null, idle: false, resolve, reject }));
+    this.conn.send(m);
+    let stdout: string;
+    try {
+      stdout = await withTimeout(done, this.timeout, what);
+    } finally {
+      this.execs.delete(m.header.msg_id);
+    }
+    const out = readMarked<T>(stdout);
+    if (out == null) throw new BackendError({ type: 'BootstrapFailed', message: `${what} · no answer from the kernel` });
+    return out;
+  }
+
+  // ------------------------------------------------------------------ calls
+
+  call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    const what = UNSUPPORTED[method];
+    const p = params as Record<string, unknown>;
+    if (what || ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source))
+      return Promise.reject(new BackendError({ type: 'Unsupported', message: `${what ?? 'Opening files from this browser'} · not available with a Jupyter kernel yet` }));
+    // browser storage: none in kernel mode (the app then skips restore points and browser copies)
+    if (method === 'snapshot.status') return Promise.resolve(NO_STORAGE as ResultOf<M>);
+    if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
+    if (method === 'snapshot.delete') return Promise.resolve({ deleted: 0 } as ResultOf<M>);
+    return this.request(method, this.wireParams(method, p), opts);
+  }
+
+  /** The params Python's handler takes, as the Pyodide worker passes them. */
+  private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
+    if (method === 'dataset.open' || method === 'dataset.view') {
+      const staged = p.staged as { path: string; name: string };
+      return method === 'dataset.open'
+        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null }
+        : { path: staged.path, name: staged.name, workflow: p.workflow ?? null };
+    }
+    // the size check's base: the kernel's memory in use now
+    if (method === 'estimate.pipeline') return { ...p, heap_bytes: p.heap_bytes ?? this.lastMemory?.live ?? this.lastMemory?.used ?? null };
+    return p ?? {};
+  }
+
+  private request<M extends Method>(method: M, params: unknown, opts?: CallOptions): Promise<ResultOf<M>> {
+    if (!this.ready || !this.commId) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
+    const id = this.nextId++;
+    const m = makeMessage('shell', 'comm_msg', { comm_id: this.commId, data: { id, method, params: params ?? {} } }, this.conn.session);
+    return new Promise<ResultOf<M>>((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts, msgId: m.header.msg_id });
+      this.byMsg.set(m.header.msg_id, id);
+      this.conn.send(m);
+    });
+  }
+
+  cancel() {
+    if (!this.pending.size) return;
+    void this.conn.interrupt().catch(() => {
+      /* the reply still comes, or the connection's state says why not */
+    });
+  }
+
+  cancelInstall() {
+    /* packages.install is Unsupported */
+  }
+
+  setS3Auth(list: S3Auth[]) {
+    this.s3Auth = list.map((a) => ({ ...a, credentials: { ...a.credentials } }));
+  }
+
+  cancelUpload() {
+    /* s3.save is Unsupported */
+  }
+
+  /** Close the comm and the socket; the kernel stays (this tab's reload reattaches to it). */
+  detach() {
+    if (this.commId) this.conn.send(makeMessage('shell', 'comm_close', { comm_id: this.commId, data: {} }, this.conn.session));
+    this.commId = null;
+    this.ready = false;
+    this.conn.dispose();
+  }
+
+  /** Shut the kernel down (tests; a later "Shut down kernel" action). */
+  async shutdown(): Promise<void> {
+    this.failAll({ type: 'Stopped', message: 'Stopped' });
+    this.ready = false;
+    this.commId = null;
+    await this.conn.shutdown();
+  }
+
+  // ------------------------------------------------------------------ messages
+
+  private onMessage(m: JupyterMessage) {
+    const parent = m.parent_header?.msg_id;
+    const type = m.header?.msg_type;
+    const c = m.content as Record<string, unknown>;
+    if (m.channel === 'shell') {
+      if (type === 'kernel_info_reply' && parent) this.infoWaits.get(parent)?.();
+      else if (type === 'execute_reply' && parent) {
+        const x = this.execs.get(parent);
+        if (x) {
+          x.reply = c;
+          this.settleExec(x);
+        }
+      }
+      return;
+    }
+    if (m.channel !== 'iopub') return;
+    switch (type) {
+      case 'comm_msg':
+        if (c.comm_id === this.commId) this.onComm(c.data as Record<string, unknown>, m.buffers ?? []);
+        return;
+      case 'comm_close':
+        if (c.comm_id === this.commId) {
+          const data = (c.data ?? {}) as { message?: unknown };
+          this.commId = null;
+          this.ready = false;
+          this.failAll({ type: 'CommClosed', message: String(data.message || 'The kernel closed the app\'s connection') });
+        }
+        return;
+      case 'stream': {
+        const text = String(c.text ?? '');
+        const x = parent ? this.execs.get(parent) : undefined;
+        if (x) {
+          if (c.name === 'stdout') x.stdout += text;
+          return;
+        }
+        const id = parent ? this.byMsg.get(parent) : undefined;
+        this.route(id ?? null, { type: 'log', stream: c.name === 'stderr' ? 'stderr' : 'stdout', text: text.split('\n').filter((l) => !l.includes(MARK)).join('\n') });
+        return;
+      }
+      case 'status': {
+        const state = c.execution_state;
+        if (parent) {
+          const x = this.execs.get(parent);
+          if (x && state === 'idle') {
+            x.idle = true;
+            this.settleExec(x);
+          }
+          return;
+        }
+        // the server's own status (no parent): the kernel died and was restarted, or could not be
+        if ((state === 'restarting' || state === 'dead') && !this.booting) this.onKernelRestarted(state);
+        return;
+      }
+    }
+  }
+
+  private settleExec(x: Exec) {
+    if (!x.reply || !x.idle) return;
+    const r = x.reply;
+    if (r.status === 'error') {
+      const tb = Array.isArray(r.traceback) ? stripAnsi((r.traceback as string[]).join('\n')) : undefined;
+      x.reject(new BackendError({ type: String(r.ename || 'PythonError'), message: `${r.ename}: ${r.evalue}`, traceback: tb }));
+    } else x.resolve(x.stdout);
+  }
+
+  private onComm(data: Record<string, unknown>, buffers: DataView[]) {
+    if (!data || typeof data !== 'object') return;
+    if ('event' in data) {
+      const e = data.event as BackendEvent | { type: 'refused'; message?: string };
+      if (e?.type === 'refused') {
+        // another tab has this kernel; the kernel closes this comm. Forgotten here: Retry (stop) starts a new kernel
+        // rather than restarting the other tab's
+        this.commId = null;
+        this.ready = false;
+        this.conn.forget();
+        this.failAll({ type: 'KernelRefused', message: String(e.message || 'Another tab is using this kernel') });
+        return;
+      }
+      if (e?.type === 'memory') this.lastMemory = { used: e.used, limit: e.limit, ...(e.live != null ? { live: e.live } : {}) };
+      this.route(typeof data.id === 'number' ? data.id : null, e);
+      return;
+    }
+    if (typeof data.id !== 'number' || !('ok' in data)) return;
+    const p = this.pending.get(data.id);
+    if (!p) return;
+    this.pending.delete(data.id);
+    this.byMsg.delete(p.msgId);
+    if (!data.ok) {
+      p.reject(new BackendError(data.error as BackendErrorInfo));
+      return;
+    }
+    let result = data.result;
+    const meta = data.buffers as { name: string; dtype: string; n: number }[] | undefined;
+    if (meta?.length) {
+      try {
+        const arrays: Record<string, ArrayBufferView> = {};
+        meta.forEach(({ name, dtype, n }, i) => {
+          const T = TYPED[dtype];
+          const b = buffers[i];
+          if (!T || !b) throw new Error(`Unexpected buffer ${name} (${dtype})`);
+          arrays[name] = new T(b.buffer as ArrayBuffer, b.byteOffset, n);
+        });
+        result = { ...(result as object), ...arrays };
+      } catch (e) {
+        p.reject(new BackendError({ type: 'BackendError', message: String((e as Error).message ?? e) }));
+        return;
+      }
+    }
+    p.resolve(result);
+  }
+
+  /** An event of call `id` (its onEvent), else for the subscribers. */
+  private route(id: number | null, e: BackendEvent) {
+    const p = id == null ? undefined : this.pending.get(id);
+    if (p?.opts?.onEvent) p.opts.onEvent(e);
+    else for (const fn of this.listeners) fn(e);
+  }
+
+  private emit(e: BackendEvent) {
+    for (const fn of this.listeners) fn(e);
+  }
+
+  private onConnState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) {
+    if (s === 'connecting') return;
+    if (s === 'lost') {
+      this.ready = false;
+      this.commId = null;
+      this.failAll({ type: 'KernelLost', message: info.message ?? 'Lost the connection to the kernel' });
+    }
+    this.emit({ type: 'connection', state: s, ...info });
+  }
+
+  /** The kernel restarted on its own (it died: out of memory, a crash): its data is gone. The calls waiting fail; the
+   *  app's package is registered again, so later calls work (on an empty kernel). */
+  private onKernelRestarted(state: 'restarting' | 'dead') {
+    const message = state === 'dead' ? 'The kernel died and could not be restarted' : 'The kernel was restarted and has no data';
+    this.ready = false;
+    this.commId = null;
+    this.failAll({ type: 'KernelRestarted', message });
+    this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message });
+    if (state === 'restarting') {
+      this.booting = true;
+      void this.handshake()
+        .catch((e) => this.emit({ type: 'connection', state: 'lost', message: this.toError(e).message }))
+        .finally(() => (this.booting = false));
+    }
+  }
+
+  private failAll(info: BackendErrorInfo) {
+    const err = () => new BackendError(info);
+    for (const p of this.pending.values()) p.reject(err());
+    this.pending.clear();
+    this.byMsg.clear();
+    for (const x of this.execs.values()) x.reject(err());
+    this.execs.clear();
+  }
+
+  /** Any failure as a BackendError whose texts can't hold the token. */
+  private toError(e: unknown): BackendError {
+    const info: BackendErrorInfo =
+      e instanceof BackendError
+        ? { type: e.type, message: e.message, traceback: e.traceback }
+        : { type: 'BackendError', message: String((e as Error)?.message ?? e) };
+    return new BackendError({ ...info, message: scrub(info.message, this.profile), ...(info.traceback ? { traceback: scrub(info.traceback, this.profile) } : {}) });
+  }
+}

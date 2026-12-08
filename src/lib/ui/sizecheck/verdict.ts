@@ -3,7 +3,7 @@
 import { fmtCount } from '../../nb';
 import type { DatasetInfo } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
-import { WASM_LIMIT, estimate, gb, type Level } from '../../sizing';
+import { memoryLimit, estimate, gb, type Level } from '../../sizing';
 
 export { gb };
 
@@ -16,7 +16,6 @@ export function count(n: number): string {
   return fmtInt(n);
 }
 
-const LIMIT = gb(WASM_LIMIT);
 
 /** "about 3 min", "about 1 h 20 min" */
 function minutes(seconds: number): string {
@@ -93,6 +92,7 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
   }[e.level];
 
   const items: { name: string; text: string }[] = [];
+  const LIMIT = gb(memoryLimit());
   const load = e.load_bytes;
   const peak = e.pipeline_bytes;
   items.push({ name: 'Load', text: load == null ? 'unknown' : e.over_load ? `needs about ${gb(load)} · limit ${LIMIT}` : `about ${gb(load)}` });
@@ -101,7 +101,7 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     if (peak != null)
       items.push({
         name: 'Full pipeline',
-        text: e.over_pipeline ? `peak about ${gb(peak)} · over ${LIMIT} limit` : `peak about ${gb(peak)} · ${gb(WASM_LIMIT - peak)} free`,
+        text: e.over_pipeline ? `peak about ${gb(peak)} · over ${LIMIT} limit` : `peak about ${gb(peak)} · ${gb(memoryLimit() - peak)} free`,
       });
     if (e.neighbors_seconds != null) items.push({ name: 'Neighbors', text: `slow · about ${minutes(e.neighbors_seconds)}` });
   }
@@ -112,7 +112,7 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     : `Peak · full pipeline${capped ? ` · top ${fmtInt(cap!)} barcodes` : ''} (est.)`;
   const shown = e.over_load ? load : peak;
   const memValue = shown == null ? 'unknown' : e.over_load ? `about ${gb(shown)} · limit ${LIMIT}` : `${gb(shown)} of ${LIMIT}`;
-  const memPct = shown == null ? 0 : Math.min(100, (shown / WASM_LIMIT) * 100);
+  const memPct = shown == null ? 0 : Math.min(100, (shown / memoryLimit()) * 100);
 
   return {
     level: e.level,
