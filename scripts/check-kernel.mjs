@@ -1,0 +1,476 @@
+// Real-backend end-to-end check of the Jupyter kernel backend: the app's actual KernelBackend (src/lib/backend/kernel,
+// bundled for Node by Vite, scripts/kernel.entry.ts) against a REAL Jupyter Server (the `sclab-web` command of
+// .venv-kernel, 127.0.0.1, a random free port, a random token, root_dir = a temp dir that holds a copy of the dataset).
+// The server is started and stopped within this command. Synthetic data only.
+//
+//   npm run build:kernel                      once (the same-origin check serves src/py/sclab_web/static)
+//   npm run check:kernel -- <synthetic.h5ad>  (or SCLAB_SYNTHETIC=<file>)
+//
+// Covers: 1 boot through the installed package, and through the pushed sources (the app version forced to differ);
+// 2 dataset.open + QC -> Preprocess -> PCA -> Neighbors -> UMAP -> Cluster (Leiden) through step.run: summary changes,
+// progress / log / memory events; 3 plot.coords / plot.color as typed arrays from binary buffers; 4 Cancel -> Cancelled,
+// the kernel answers after; 5 Stop -> Stopped, restart, re-bootstrap, the dataset gone, reopen; 6 a dropped socket
+// (idle, and during a call); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
+// profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
+import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const data = process.argv[2] ?? process.env.SCLAB_SYNTHETIC;
+if (!data || !existsSync(data)) {
+  console.error('usage: npm run check:kernel -- <synthetic.h5ad>   (or SCLAB_SYNTHETIC=<file>)');
+  process.exit(2);
+}
+const venv = join(root, '.venv-kernel');
+if (!existsSync(join(venv, 'bin/sclab-web'))) {
+  console.error('no .venv-kernel (node scripts/kernel-env.mjs)');
+  process.exit(2);
+}
+const APP = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
+const TOKEN = randomBytes(24).toString('hex');
+const tmp = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'check-kernel-'));
+
+// ---------------------------------------------------------------- output; the token must not be in any of it
+const printed = [];
+const real = {};
+for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
+  real[m] = console[m].bind(console);
+  console[m] = (...a) => {
+    printed.push(a.map(String).join(' '));
+    real[m](...a);
+  };
+}
+/** every error, event, traceback seen: serialized, none may hold the token */
+const seen = [];
+const note = (x) => (seen.push(JSON.stringify(x, Object.getOwnPropertyNames(x ?? {}))), x);
+const t0 = performance.now();
+const stamp = () => `[${((performance.now() - t0) / 1000).toFixed(1).padStart(5)} s]`;
+const lap = (w) => console.log(`${stamp()} ${w}`);
+const timings = [];
+const timed = async (label, fn) => {
+  const t = performance.now();
+  const r = await fn();
+  const s = (performance.now() - t) / 1000;
+  timings.push([label, s]);
+  lap(`${label}: ${s.toFixed(2)} s`);
+  return r;
+};
+const assert = (ok, w) => {
+  if (!ok) throw new Error(`FAILED: ${w}`);
+  console.log(`ok · ${w}`);
+};
+const same = (got, want, w) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  assert(ok, ok ? w : `${w}\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const waitFor = async (cond, what, ms = 15000) => {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error(`FAILED: ${what} · timed out`);
+    await sleep(20);
+  }
+  console.log(`ok · ${what}`);
+};
+/** the error of a promise that must reject */
+const rejects = async (p, what) => {
+  try {
+    await p;
+  } catch (e) {
+    note(e);
+    return e;
+  }
+  throw new Error(`FAILED: ${what} · resolved`);
+};
+
+// ---------------------------------------------------------------- the real Jupyter Server
+const freePort = () =>
+  new Promise((res, rej) => {
+    const s = createServer();
+    s.once('error', rej);
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => res(port));
+    });
+  });
+
+const rootDir = join(tmp, 'root');
+mkdirSync(rootDir);
+const dataPath = join(rootDir, basename(data));
+copyFileSync(data, dataPath);
+const port = await freePort();
+const base = `http://127.0.0.1:${port}/`;
+const logPath = join(tmp, 'server.log');
+const scrubTok = (s) => String(s).split(TOKEN).join('[redacted]');
+const env = {
+  ...process.env,
+  JUPYTER_TOKEN: TOKEN,
+  JUPYTER_CONFIG_DIR: join(tmp, 'config'),
+  JUPYTER_DATA_DIR: join(tmp, 'data'),
+  JUPYTER_RUNTIME_DIR: join(tmp, 'runtime'),
+  IPYTHONDIR: join(tmp, 'ipython'),
+  PATH: `${join(venv, 'bin')}:${process.env.PATH}`,
+};
+const { openSync } = await import('node:fs');
+const logFd = openSync(logPath, 'w');
+const server = spawn(
+  join(venv, 'bin/sclab-web'),
+  ['--no-browser', '--ip', '127.0.0.1', '--port', String(port), '--ServerApp.port_retries=0', `--ServerApp.root_dir=${rootDir}`, '--ServerApp.allow_origin=http://localhost:5173'],
+  { cwd: rootDir, env, stdio: ['ignore', logFd, logFd] },
+);
+let serverExit = null;
+server.on('exit', (code, sig) => (serverExit = { code, sig }));
+const stopServer = async () => {
+  if (serverExit) return;
+  server.kill('SIGTERM');
+  for (let i = 0; i < 100 && !serverExit; i++) await sleep(100);
+  if (!serverExit) server.kill('SIGKILL');
+  for (let i = 0; i < 50 && !serverExit; i++) await sleep(100);
+};
+const serverLog = () => scrubTok(existsSync(logPath) ? readFileSync(logPath, 'utf8') : '');
+
+let K;
+let failed = null;
+try {
+  for (let i = 0; ; i++) {
+    if (serverExit) throw new Error(`the Jupyter server exited at start-up\n${serverLog()}`);
+    try {
+      const r = await fetch(`${base}api/status`, { headers: { Authorization: `token ${TOKEN}` } });
+      if (r.ok) break;
+    } catch {
+      /* not listening yet */
+    }
+    if (i > 300) throw new Error(`the Jupyter server did not start\n${serverLog()}`);
+    await sleep(100);
+  }
+  lap(`Jupyter Server up on 127.0.0.1:${port} (the sclab-web command), root_dir holds ${basename(data)}`);
+
+  // ---------------------------------------------------------------- the app's KernelBackend, bundled for Node
+  const out = join(tmp, 'bundle');
+  await build({
+    configFile: false,
+    root,
+    logLevel: 'warn',
+    build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/kernel.entry.ts'), formats: ['es'], fileName: 'kernel' } },
+  });
+  K = await import(pathToFileURL(join(out, 'kernel.js')).href);
+  const { KernelBackend, profile: P, bootstrap: B, KERNEL_FILES } = K;
+  const pyDir = join(root, 'src/py/sclab_web');
+  const files = Object.fromEntries(readdirSync(pyDir).filter((f) => KERNEL_FILES.includes(f)).map((f) => [f, readFileSync(join(pyDir, f), 'utf8')]));
+
+  const memStorage = () => {
+    const m = new Map();
+    return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+  };
+  /** the app's backend over Node's own fetch and WebSocket; every socket it opens is kept (to drop them) */
+  const sockets = [];
+  class TrackedSocket extends WebSocket {
+    constructor(url, protocols) {
+      super(url, protocols);
+      sockets.push(this);
+    }
+  }
+  const prof = { baseUrl: base, auth: { kind: 'token', token: TOKEN }, sameOrigin: false };
+  const make = (appVersion) => {
+    const b = new KernelBackend(prof, {
+      appVersion,
+      sources: async () => files,
+      timeout: Number(process.env.CHECK_KERNEL_TIMEOUT ?? 120_000),
+      deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', WebSocket: TrackedSocket, navigationType: () => 'navigate' },
+    });
+    const events = [];
+    b.subscribe((e) => events.push(note(e)));
+    if (process.env.CHECK_KERNEL_TRACE) {
+      const orig = b.conn.onMessage;
+      b.conn.onMessage = (m) => (real.log(`${stamp()} <- ${m.channel} ${m.header.msg_type} ${m.content?.execution_state ?? m.content?.status ?? ''} parent=${(m.parent_header?.msg_id ?? '').slice(0, 6)}`), orig(m));
+    }
+    return { b, events };
+  };
+  const boot = async (b, label) => {
+    const log = [];
+    const env = await timed(label, () => b.boot((e) => log.push(note(e))));
+    same(log.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], `${label}: boot phases`);
+    return env;
+  };
+  const pyVersion = async (b) => (await b.call('hello', {})).sclab_web;
+
+  // ================================================================ 1. boot: the installed package, then the pushed sources
+  {
+    const { b } = make(APP);
+    const env = await boot(b, 'boot (installed package)');
+    assert(b.module === 'sclab_web', `1. the installed sclab_web is used (module ${b.module})`);
+    assert(typeof env.sclab === 'string' && env.pyodide === null && /^3\./.test(env.python), `1. env.info: sclab ${env.sclab}, python ${env.python}, pyodide null`);
+    const hello = await b.call('hello', {});
+    assert(B && K.version.compatible(hello, APP) && hello.protocol === 1 && K.version.sameVersion(hello.sclab_web, APP), `1. hello matches the app: ${JSON.stringify({ protocol: hello.protocol, sclab_web: hello.sclab_web, sclab: hello.sclab })}`);
+    assert(hello.package_manager && typeof hello.package_manager.kind === 'string', `1. hello reports the package manager (${hello.package_manager?.kind})`);
+    await b.shutdown();
+  }
+  {
+    // the app's version differs from the installed package's: the app sends its own sources into a private package
+    const { b } = make('0.1.0-dev.9999');
+    const env = await boot(b, 'boot (pushed sources)');
+    const priv = B.privateName(files);
+    assert(b.module === priv, `1. a version mismatch pushes the app's Python: module ${b.module}`);
+    assert(typeof env.sclab === 'string', `1. env.info through the pushed package (sclab ${env.sclab})`);
+    assert((await pyVersion(b)) != null, '1. the pushed package answers hello');
+    // cheap work through the pushed package too: open and one step
+    const s = await b.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } });
+    assert(s.n_obs > 0, `1. pushed package: dataset.open (${s.n_obs} x ${s.n_vars})`);
+    const q = await b.call('step.run', { step: 'qc', params: {} });
+    assert(q.entry.status === 'success', '1. pushed package: qc runs');
+    await b.shutdown();
+  }
+
+  // ================================================================ 2. the workflow, 3. plots
+  const { b, events } = make(APP);
+  const bootEnv = await boot(b, 'boot');
+  const memEvents = () => events.filter((e) => e.type === 'memory');
+  assert(memEvents().length > 0 && memEvents().every((e) => e.used > 0 && e.limit > e.used), `2. memory events reach subscribers (${memEvents().length})`);
+  assert(bootEnv.memory_limit === memEvents()[0].limit && bootEnv.memory_limit > 2 ** 28, `2. env.memory_limit = the kernel's memory limit (${(bootEnv.memory_limit / 2 ** 30).toFixed(1)} GB)`);
+
+  const progress = [];
+  const logs = [];
+  const evOf = (step) => (e) => {
+    if (e.type === 'progress') progress.push([step, e.label]);
+    else if (e.type === 'log') logs.push([step, e.stream, e.text]);
+  };
+  const s0 = await timed('dataset.open', () => b.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } }, { onEvent: evOf('open') }));
+  assert(s0.n_obs > 0 && s0.history.length === 0 && s0.obsm.length === 0, `2. dataset.open: ${s0.n_obs} x ${s0.n_vars}, no history, no obsm`);
+  let prev = s0;
+  let hist = 0;
+  for (const step of ['qc', 'preprocess', 'pca', 'neighbors', 'umap', 'cluster']) {
+    const r = await timed(`step.run ${step}`, () => b.call('step.run', { step, params: {} }, { onEvent: evOf(step) }));
+    assert(r.entry.status === 'success', `2. ${step}: success`);
+    assert(r.summary.history.length === ++hist, `2. ${step}: one History entry (${hist})`);
+    const changed = JSON.stringify([r.summary.obs.map((c) => c.name), r.summary.obsm, r.summary.obsp, r.summary.layers, r.summary.n_obs, r.summary.n_vars, r.summary.x_name]) !== JSON.stringify([prev.obs.map((c) => c.name), prev.obsm, prev.obsp, prev.layers, prev.n_obs, prev.n_vars, prev.x_name]);
+    assert(changed, `2. ${step}: the summary changed (${r.summary.n_obs} x ${r.summary.n_vars}, obsm ${r.summary.obsm.map((m) => m.key).join(',')}, obs +${r.summary.obs.length - prev.obs.length})`);
+    prev = r.summary;
+  }
+  const fin = await b.call('dataset.summary', {});
+  assert(fin.obsm.some((m) => /pca/i.test(m.key)) && fin.obsm.some((m) => /umap/i.test(m.key)) && fin.obs.some((c) => c.name === 'leiden'), `2. PCA, UMAP and leiden are in the dataset (${fin.obsm.map((m) => m.key).join(', ')})`);
+  assert(fin.obsp.length > 0, `2. neighbors graph in obsp (${fin.obsp.join(', ')})`);
+  assert(logs.length > 0, `2. log events arrived (${logs.length}, e.g. ${JSON.stringify(logs[0]?.[2]?.trim().slice(0, 60))})`);
+  assert(logs.every(([, st, text]) => (st === 'stdout' || st === 'stderr') && typeof text === 'string'), '2. log events are stdout / stderr text');
+  assert(!logs.some(([, , text]) => text.includes(K.bootstrap.MARK.trim())), '2. no bootstrap marker leaks into the logs');
+  const memAfter = memEvents();
+  assert(memAfter.length > 8, `2. a memory event after every call (${memAfter.length})`);
+
+  // ---- 3. plots as typed arrays
+  const N = fin.n_obs;
+  const umapKey = fin.obsm.map((m) => m.key).find((k) => /umap/i.test(k));
+  const pcaKey = fin.obsm.map((m) => m.key).find((k) => /pca/i.test(k));
+  const c = await timed('plot.coords umap', () => b.call('plot.coords', { data_key: umapKey, x: 0, y: 1 }));
+  assert(c.x instanceof Float32Array && c.y instanceof Float32Array && c.x.length === N && c.y.length === N && c.n === N, `3. plot.coords: Float32Array x, y of ${N} values`);
+  assert(c.x_range && c.x.every(Number.isFinite) && Math.min(...c.x) === c.x_range[0] && Math.max(...c.x) === c.x_range[1], '3. plot.coords: values finite, x_range is their min and max');
+  const c3 = await b.call('plot.coords', { data_key: pcaKey, x: 0, y: 1, z: 2 });
+  assert(c3.z instanceof Float32Array && c3.z.length === N && c3.z_range, '3. plot.coords with z: a third Float32Array');
+  const cat = await b.call('plot.color', { column: 'leiden' });
+  assert(cat.kind === 'categorical' && (cat.codes instanceof Uint8Array || cat.codes instanceof Uint16Array) && cat.codes.length === N, `3. plot.color leiden: ${cat.codes.constructor.name} of ${N} codes, ${cat.categories.length} categories`);
+  assert(cat.counts.reduce((x, y) => x + y, 0) + cat.n_na === N, '3. plot.color leiden: counts + n_na = n_obs');
+  const numCol = fin.obs.find((o) => o.name === 'total_counts') ?? fin.obs.find((o) => /count/.test(o.name));
+  const num = await b.call('plot.color', { column: numCol.name });
+  assert(num.kind === 'numeric' && num.values instanceof Float32Array && num.values.length === N, `3. plot.color ${numCol.name}: Float32Array of ${N}`);
+  // progress events: the default steps report none (as under Pyodide); Guided pseudotime's Principal curve Open fit
+  // reports one per initialisation
+  {
+    const params = { use_rep: pcaKey, guide: null, start: 'As drawn', cells_key: null, order_method: 'Auto', order_auto: 'Principal curve', order_shape: 'Open', order_rep: pcaKey, order_dims: null, order_fit_key: null, key_added: 'pt_open' };
+    const gp = await timed('step.run guided_pseudotime (principal curve, open)', () => b.call('step.run', { step: 'guided_pseudotime', params }, { onEvent: evOf('guided_pseudotime') }));
+    assert(gp.entry.status === 'success', '2. guided_pseudotime: success');
+    const prog = progress.filter(([s]) => s === 'guided_pseudotime');
+    assert(prog.length > 0, `2. progress events arrived (${prog.length}, ${[...new Set(prog.map(([, l]) => l))].join(' | ')})`);
+  }
+  const first = (await b.call('dataset.summary', {})).var_columns;
+  assert(Array.isArray(first), '3. a call after the buffer calls still works (no stale buffers)');
+
+  // ================================================================ 4. Cancel
+  {
+    const t = performance.now();
+    const p = b.call('debug.sleep', { seconds: 120 });
+    const settled = p.then(() => null, (e) => e);
+    await sleep(1200);
+    b.cancel();
+    const e = await Promise.race([settled, sleep(15000).then(() => 'timeout')]);
+    const dt = (performance.now() - t) / 1000;
+    timings.push(['cancel -> Cancelled (incl. 1.2 s head start)', dt]);
+    assert(e && e !== 'timeout' && e.type === 'Cancelled', `4. a cancelled call rejects with type Cancelled (${e?.type}) after ${dt.toFixed(1)} s`);
+    assert(dt < 6, '4. within a few seconds');
+    note(e);
+    const info = await b.call('env.info', {});
+    assert(info.pyodide === null, '4. the kernel still answers after the cancel');
+    assert((await b.call('dataset.summary', {})).n_obs === N, '4. the dataset survived the cancel');
+    // cancel with nothing running: no effect
+    b.cancel();
+    assert((await b.call('env.info', {})).pyodide === null, '4. cancel with nothing pending does nothing');
+  }
+
+  // ================================================================ 6. socket drop and reconnect
+  {
+    const conn = [];
+    const off = b.subscribe((e) => e.type === 'connection' && conn.push(e.state));
+    const live = () => sockets.filter((s) => s.readyState === 1);
+    assert(live().length === 1, `6. one open kernel socket`);
+    live()[0].close(4000, 'test'); // dropped while idle
+    await waitFor(() => conn.includes('connected'), '6. reconnected after an idle drop');
+    assert(conn[0] === 'reconnecting', `6. state events: ${conn.join(' > ')}`);
+    assert((await b.call('dataset.summary', {})).n_obs === N, '6. a call after the reconnect completes, the dataset is still there');
+    // dropped during a call: the kernel finishes it, the server holds its reply, the reconnect delivers it
+    conn.length = 0;
+    const p = b.call('debug.sleep', { seconds: 4 });
+    const done = p.then((v) => v, (e) => e);
+    await sleep(1000);
+    live()[0].close(4000, 'test');
+    const res = await Promise.race([done, sleep(30000).then(() => 'timeout')]);
+    assert(res && res.slept >= 3, `6. a call running while the socket dropped completes after the reconnect (${JSON.stringify(res instanceof Error ? { type: res.type, message: res.message } : res)}; ${conn.join(' > ')})`);
+    // a call sent while the socket is down is held and sent when it is back
+    conn.length = 0;
+    live()[0].close(4000, 'test');
+    const q = await b.call('dataset.summary', {});
+    assert(q.n_obs === N, `6. a call sent right after a drop completes (${conn.join(' > ')})`);
+    off();
+  }
+
+  // ================================================================ 5. Stop
+  {
+    const pending = b.call('debug.sleep', { seconds: 120 });
+    const settled = pending.then(() => null, (e) => e);
+    await sleep(800);
+    const kid = [...(await (await fetch(`${base}api/kernels`, { headers: { Authorization: `token ${TOKEN}` } })).json())].map((k) => k.id);
+    const stopLog = [];
+    const env2 = await timed('stop (restart + re-bootstrap + env.info)', () => b.stop((e) => stopLog.push(note(e))));
+    const e = await settled;
+    assert(e && e.type === 'Stopped', `5. the pending call rejects with Stopped (${e?.type})`);
+    same(stopLog.map((x) => `${x.phase}:${x.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], '5. stop re-runs the boot phases');
+    assert(env2.pyodide === null && typeof env2.sclab === 'string', '5. env.info works after the restart');
+    const kids2 = [...(await (await fetch(`${base}api/kernels`, { headers: { Authorization: `token ${TOKEN}` } })).json())].map((k) => k.id);
+    same(kids2, kid, '5. the same kernel id (restarted, not replaced), one kernel');
+    assert(b.module === 'sclab_web', '5. the package is registered again');
+    const gone = await rejects(b.call('dataset.summary', {}), '5. the dataset is gone');
+    assert(gone, `5. dataset.summary fails on the empty kernel (${gone.type}: ${gone.message.slice(0, 60)})`);
+    const again = await timed('dataset.open after stop', () => b.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } }));
+    assert(again.n_obs === N && again.history.length === 0, `5. reopen works (${again.n_obs} cells, fresh history)`);
+  }
+
+  // Unsupported methods and options of this backend
+  {
+    const e = await rejects(b.call('dataset.stage', {}), 'dataset.stage');
+    assert(e.type === 'Unsupported', `Unsupported methods are refused (${e.type})`);
+    assert((await b.call('snapshot.status', {})).available === false, 'no browser storage in kernel mode');
+  }
+  await b.shutdown();
+  assert((await (await fetch(`${base}api/kernels`, { headers: { Authorization: `token ${TOKEN}` } })).json()).length === 0, 'shutdown leaves no kernel on the server');
+
+  // ================================================================ 8. same-origin profile
+  {
+    const noLogin = await fetch(`${base}sclab/`, { redirect: 'manual' });
+    assert([301, 302, 303, 307].includes(noLogin.status) || noLogin.status === 403, `8. /sclab/ without login is not served (HTTP ${noLogin.status})`);
+    const bare = await fetch(`${base}sclab`, { redirect: 'manual', headers: { Authorization: `token ${TOKEN}` } });
+    assert(bare.status >= 300 && bare.status < 400 && /\/sclab\/$/.test(bare.headers.get('location') ?? ''), `8. /sclab redirects to /sclab/ (${bare.status})`);
+    const res = await fetch(`${base}sclab/`, { headers: { Authorization: `token ${TOKEN}` } });
+    assert(res.status === 200 && /text\/html/.test(res.headers.get('content-type') ?? ''), '8. GET /sclab/ with the token: 200 text/html');
+    const html = await res.text();
+    const tag = html.match(/<script id="sclab-kernel" type="application\/json">([^<]*)<\/script>/);
+    assert(tag, '8. the profile tag #sclab-kernel is in index.html');
+    assert(!html.includes(TOKEN) && !tag[1].includes('token'), '8. no token in the page');
+    const prof2 = P.profileFromPage({ getElementById: (id) => (id === 'sclab-kernel' ? { textContent: tag[1] } : null) }, `http://127.0.0.1:${port}`);
+    same([prof2.baseUrl, prof2.auth, prof2.sameOrigin], [base, { kind: 'cookie' }, true], '8. the app reads it as a same-origin cookie profile');
+    const refs = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => m[1]).filter((u) => !/^(https?:)?\/\//.test(u) && !u.startsWith('data:'));
+    assert(refs.some((u) => /\.js(\?|$)/.test(u)) && refs.length >= 2, `8. index.html references ${refs.length} local assets (${refs.slice(0, 3).join(', ')} ...)`);
+    for (const u of refs) {
+      const r = await fetch(new URL(u, `${base}sclab/`), { headers: { Authorization: `token ${TOKEN}` } });
+      assert(r.status === 200 && (await r.arrayBuffer()).byteLength > 0, `8. ${u}: 200`);
+    }
+    const unauth = await fetch(new URL(refs.find((u) => /\.js/.test(u)), `${base}sclab/`), { redirect: 'manual' });
+    assert(unauth.status !== 200, `8. assets need the login too (HTTP ${unauth.status})`);
+  }
+
+  // ---- the same-origin app's own mode: cookie login + XSRF header, as the page does (setup 3)
+  {
+    const jar = new Map();
+    const keep = (res) => {
+      for (const c of res.headers.getSetCookie?.() ?? []) {
+        const [kv] = c.split(';');
+        const i = kv.indexOf('=');
+        jar.set(kv.slice(0, i).trim(), kv.slice(i + 1));
+      }
+    };
+    const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    // the login: the token once, in the URL, as the `sclab-web` command's browser tab does; afterwards the cookie
+    keep(await fetch(`${base}sclab/?token=${TOKEN}`, { redirect: 'manual' }));
+    const page = await fetch(`${base}sclab/`, { headers: { Cookie: cookieHeader() }, redirect: 'manual' });
+    keep(page);
+    assert(page.status === 200 && jar.size > 0, `8. the token login sets a cookie (${[...jar.keys()].map((k) => k.replace(/-[0-9a-f-]{8,}.*$/, '-…')).join(', ')}); /sclab/ with it: 200`);
+    assert(![...jar.values()].some((v) => v.includes(TOKEN)), '8. the cookie does not hold the token');
+    class CookieSocket extends WebSocket {
+      constructor(url) {
+        super(url, { headers: { Cookie: cookieHeader() } });
+        sockets.push(this);
+      }
+    }
+    const cprof = P.profileFromPage({ getElementById: () => ({ textContent: JSON.stringify({ baseUrl: '/' }) }) }, `http://127.0.0.1:${port}`);
+    const cb = new KernelBackend(cprof, {
+      appVersion: APP,
+      sources: async () => files,
+      timeout: 120_000,
+      deps: {
+        storage: memStorage(),
+        cookie: () => [...jar].filter(([k]) => k === '_xsrf').map(([k, v]) => `${k}=${v}`).join('; '),
+        pageOrigin: `http://127.0.0.1:${port}`,
+        WebSocket: CookieSocket,
+        fetch: async (url, init) => {
+          const h = { ...init.headers, Cookie: cookieHeader() };
+          const res = await fetch(url, { ...init, headers: h });
+          keep(res);
+          return res;
+        },
+        navigationType: () => 'navigate',
+      },
+    });
+        const ce = await timed('boot (same-origin cookie profile)', () => cb.boot((e) => note(e)));
+    assert(ce.pyodide === null && typeof ce.sclab === 'string', `8. cookie mode: boot and env.info`);
+    assert((await cb.call('hello', {})).protocol === 1, '8. cookie mode: a call works');
+    assert((await cb.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } })).n_obs > 0, '8. cookie mode: dataset.open');
+    // a POST with the XSRF header: interrupt
+    const long = cb.call('debug.sleep', { seconds: 60 }).then(() => null, (e) => e);
+    await sleep(600);
+    cb.cancel();
+    const ce2 = await Promise.race([long, sleep(15000).then(() => 'timeout')]);
+    assert(ce2?.type === 'Cancelled', `8. cookie mode: Cancel (an XSRF-checked POST) -> ${ce2?.type}`);
+    await cb.shutdown();
+  }
+
+  // ================================================================ 7. the token nowhere
+  {
+    const hay = [...printed, ...seen];
+    const bad = hay.filter((s) => s.includes(TOKEN) || s.includes(encodeURIComponent(TOKEN)));
+    assert(bad.length === 0, `7. the token is in none of ${seen.length} errors / events / boot lines and ${printed.length} console lines`);
+    // a wrong token: refused, with a message that has neither token
+    const wrong = new KernelBackend({ ...prof, auth: { kind: 'token', token: 'wrong-' + TOKEN.slice(0, 6) } }, { appVersion: APP, sources: async () => files, timeout: 10_000, deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', WebSocket: TrackedSocket, navigationType: () => 'navigate' } });
+    const e = await rejects(wrong.boot(() => {}), '7. a wrong token');
+    assert(e.type === 'KernelAuth' && !e.message.includes(TOKEN), `7. a wrong token: ${e.type} · ${e.message}`);
+    // nothing in the server's environment the kernel could have read
+    assert(!JSON.stringify(printed).includes(TOKEN), '7. still nothing in the console');
+  }
+
+  lap('all checks passed');
+  console.log('\ntimings');
+  for (const [l, s] of timings) console.log(`  ${l.padEnd(48)} ${s.toFixed(2)} s`);
+} catch (e) {
+  failed = e;
+} finally {
+  await stopServer();
+  const log = serverLog();
+  if (failed) {
+    console.error(scrubTok(failed.stack ?? failed));
+    console.error('--- server log (token redacted), tail ---\n' + log.split('\n').slice(-40).join('\n'));
+  } else if (log.includes(TOKEN)) {
+    console.error('NOTE: the server log itself holds the token (not the app)');
+  }
+  rmSync(tmp, { recursive: true, force: true });
+}
+process.exit(failed ? 1 : 0);
