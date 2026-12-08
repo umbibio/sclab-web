@@ -1,0 +1,398 @@
+// The kernel backend (src/lib/backend/kernel/) against scripts/fake-jupyter.mjs: no Python, no browser. Unit checks of
+// the version comparison (npm semver vs PEP 440), the profile (auth headers, credentials, socket URL, page and dev
+// profiles, label, scrub) and the wire framing; then boots on the fake server: the installed package, a push of the
+// app's sources (missing or another version), sclab missing or too old, calls (progress and log events, buffers as typed
+// arrays, the Pyodide param mapping, Unsupported methods, no browser storage), Cancel -> Cancelled, Stop -> Stopped and a
+// fresh bootstrap, a dropped socket (reconnect, the reply kept by the server arrives), the kernel gone (KernelLost), a
+// kernel that died (KernelRestarted, usable again), reattach after a reload (takeover; the old page's comm closes), a
+// duplicated tab (refused, Retry starts its own kernel), an unreachable server, a wrong token, a server that echoes it.
+// Throughout: the token is never in an error, an event, a console line or a REST URL.
+//
+//   node scripts/test-kernel.mjs
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { startFakeJupyter } from './fake-jupyter.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'kernel-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/kernel.entry.ts'), formats: ['es'], fileName: 'kernel' } },
+});
+const K = await import(pathToFileURL(join(out, 'kernel.js')).href);
+const { KernelBackend, profile: P, version: V, wire: W, bootstrap: B, KERNEL_FILES } = K;
+
+const TOKEN = 'tok-8c1f-SECRET-d00d';
+const APP = '0.1.0-dev.17';
+
+// every console line of the run, checked for the token at the end
+const printed = [];
+for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
+  const orig = console[m].bind(console);
+  console[m] = (...a) => {
+    printed.push(a.map(String).join(' '));
+    orig(...a);
+  };
+}
+/** every error message, traceback and event text seen: none may hold the token */
+const seen = [];
+const note = (x) => (seen.push(JSON.stringify(x, Object.getOwnPropertyNames(x ?? {}))), x);
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (cond, what) => eq(!!cond, true, what);
+const rejects = async (p, what) => {
+  try {
+    await p;
+  } catch (e) {
+    note(e);
+    return e;
+  }
+  throw new Error(`FAILED: ${what} · resolved`);
+};
+const waitFor = async (cond, what, ms = 3000) => {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error(`FAILED: ${what} · timed out`);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  n++;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------------------------------------------------------------- versions
+{
+  eq([V.toPep440('0.1.0-dev.17'), V.toPep440('1.2.3'), V.toPep440('1.0.0-rc.1'), V.toPep440('2.0.0-alpha.2'), V.toPep440('2.0.0-beta.3'), V.toPep440('x')], ['0.1.0.dev17', '1.2.3', '1.0.0rc1', '2.0.0a2', '2.0.0b3', null], 'npm -> PEP 440');
+  ok(V.sameVersion('0.1.0-dev.17', '0.1.0.dev17'), 'npm and PEP 440 forms are the same version');
+  ok(V.sameVersion('0.1', '0.1.0'), 'trailing zeros');
+  ok(V.sameVersion('0.1.0.dev17+g1234', '0.1.0-dev.17'), 'a local part is ignored');
+  ok(!V.sameVersion('0.1.0-dev.17', '0.1.0.dev16'), 'another dev release');
+  ok(!V.sameVersion('0.1.0-dev.17', '0.1.0'), 'dev vs final');
+  ok(!V.sameVersion(null, '0.1.0') && !V.sameVersion('garbage', 'garbage'), 'missing or unparsable never match');
+  const order = ['0.4.2', '0.5.0.dev9', '0.5.0.dev57', '0.5.0a1.dev1', '0.5.0a1', '0.5.0b2', '0.5.0rc1', '0.5.0', '0.5.0.post1.dev1', '0.5.0.post1', '0.5.1.dev0', '1.0'];
+  for (let i = 0; i + 1 < order.length; i++) eq(V.compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
+  eq(V.compareVersions('1.0', '1.0.0'), 0, '1.0 == 1.0.0');
+  ok(Number.isNaN(V.compareVersions('a.b', '1')), 'unparsable: NaN');
+  ok(V.sclabOk('0.5.0.dev57') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev56') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
+  const h = { protocol: 1, sclab_web: '0.1.0-dev.17', sclab: '0.5.0', python: '3.12' };
+  ok(V.compatible(h, APP), 'same protocol and version');
+  ok(V.compatible({ ...h, sclab_web: '0.1.0.dev17' }, APP), 'PEP 440 form of the same version');
+  ok(!V.compatible({ ...h, protocol: 2 }, APP), 'another protocol');
+  ok(!V.compatible({ ...h, sclab_web: '0.1.0-dev.16' }, APP), 'another version');
+  ok(!V.compatible(null, APP), 'no hello');
+}
+
+// ---------------------------------------------------------------- profile and auth
+{
+  const tok = { baseUrl: 'http://localhost:8888/', auth: { kind: 'token', token: TOKEN }, sameOrigin: false };
+  const cookie = { baseUrl: 'https://lab.example.org/user/x/', auth: { kind: 'cookie' }, sameOrigin: true };
+  eq(P.restHeaders(tok), { 'Content-Type': 'application/json', Authorization: `token ${TOKEN}` }, 'token: Authorization header');
+  eq(P.restHeaders({ ...tok, auth: { kind: 'token', token: '' } }), { 'Content-Type': 'application/json' }, 'empty token: no Authorization');
+  eq(P.restHeaders(cookie, 'a=1; _xsrf=2|abc|def|123; b=2'), { 'Content-Type': 'application/json', 'X-XSRFToken': '2|abc|def|123' }, 'cookie: X-XSRFToken from _xsrf');
+  eq(P.restHeaders(cookie, 'a=1'), { 'Content-Type': 'application/json' }, 'cookie without _xsrf');
+  eq(P.xsrfCookie('my_xsrf=no; _xsrf=yes'), 'yes', '_xsrf, not a cookie ending in it');
+  eq([P.restCredentials(tok), P.restCredentials(cookie)], ['omit', 'same-origin'], 'credentials: none for a token server, same-origin for cookies');
+  eq(P.restUrl(tok, 'api/kernels'), 'http://localhost:8888/api/kernels', 'REST URL has no token');
+  ok(!P.restUrl(tok, 'api/kernels').includes(TOKEN), 'REST URL never carries the token');
+  const ws = new URL(P.wsUrl(tok, 'k1', 's1'));
+  eq([ws.protocol, ws.pathname, ws.searchParams.get('session_id'), ws.searchParams.get('token')], ['ws:', '/api/kernels/k1/channels', 's1', TOKEN], 'socket URL: ws, session, the token');
+  const wss = new URL(P.wsUrl(cookie, 'k1', 's1'));
+  eq([wss.protocol, wss.pathname, wss.searchParams.has('token')], ['wss:', '/user/x/api/kernels/k1/channels', false], 'https -> wss, base path kept, no token in cookie mode');
+  eq(P.kernelLabel(tok), 'Kernel · localhost:8888', 'label');
+  eq(P.kernelLabel(cookie), 'Kernel · lab.example.org', 'label without a port');
+  eq(P.scrub(`a ${TOKEN} b ${encodeURIComponent(TOKEN)}`, tok), 'a [redacted] b [redacted]', 'scrub');
+  eq(P.profileSecrets(cookie), [], 'cookie mode has no secret');
+  eq(P.normalizeBase('http://h:1/a/b?token=x#y'), 'http://h:1/a/b/', 'base: slash added, query dropped');
+
+  const doc = (text) => ({ getElementById: (id) => (id === 'sclab-kernel' && text != null ? { textContent: text } : null) });
+  eq(P.profileFromPage(doc(null), 'http://h:8888'), null, 'no profile tag');
+  eq(P.profileFromPage(doc('{"baseUrl":"/","sameOrigin":true}'), 'http://h:8888'), { baseUrl: 'http://h:8888/', auth: { kind: 'cookie' }, sameOrigin: true }, 'page profile: base_url path on the origin');
+  eq(P.profileFromPage(doc('{"baseUrl":"/prefix/","auth":{"kind":"token","token":"x"}}'), 'http://h:8888').auth, { kind: 'cookie' }, 'page profile: a token in it is ignored');
+  eq(P.profileFromPage(doc('{"baseUrl":"/prefix/"}'), 'http://h:8888').baseUrl, 'http://h:8888/prefix/', 'page profile: prefix');
+
+  let asked = 0;
+  const ask = (m) => (asked++, note(m), TOKEN);
+  eq(P.devProfile('?backend=pyodide', 'http://localhost:5173/', ask), null, 'dev: not kernel');
+  const dev = P.devProfile('?backend=kernel&kernel=http://localhost:8888', 'http://localhost:5173/app/', ask);
+  eq([dev.baseUrl, dev.auth, dev.sameOrigin, asked], ['http://localhost:8888/', { kind: 'token', token: TOKEN }, false, 1], 'dev: cross origin asks the token');
+  const same = P.devProfile('?backend=kernel', 'http://localhost:8888/sclab/', ask);
+  eq([same.baseUrl, same.auth, asked], ['http://localhost:8888/', { kind: 'cookie' }, 1], 'dev: same origin uses the cookie, no prompt');
+  eq(P.devProfile('?backend=kernel&kernel=http://h:1/', 'http://x/', () => null).auth, { kind: 'token', token: '' }, 'dev: prompt cancelled = no token');
+}
+
+// ---------------------------------------------------------------- wire framing
+{
+  const m = W.makeMessage('shell', 'comm_msg', { comm_id: 'c', data: { id: 1 } }, 'sess', [new Float32Array([1, 2]), new Uint8Array([7, 8, 9]).subarray(1)]);
+  eq([m.header.version, m.header.session, m.header.msg_type, m.channel], ['5.3', 'sess', 'comm_msg', 'shell'], 'header');
+  const frame = W.encodeMessage(m);
+  ok(frame instanceof ArrayBuffer, 'buffers: a binary frame');
+  const back = W.decodeMessage(frame);
+  eq([back.content, back.buffers.length, [...new Float32Array(back.buffers[0].buffer)], [...new Uint8Array(back.buffers[1].buffer)]], [{ comm_id: 'c', data: { id: 1 } }, 2, [1, 2], [8, 9]], 'binary round trip (a view with an offset sends only its bytes)');
+  const text = W.encodeMessage(W.makeMessage('shell', 'kernel_info_request', {}, 's'));
+  eq([typeof text, W.decodeMessage(text).header.msg_type], ['string', 'kernel_info_request'], 'no buffers: a text frame');
+  ok(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(W.uuid()), 'uuid v4 without randomUUID');
+}
+
+// ---------------------------------------------------------------- bootstrap helpers
+{
+  const a = B.privateName({ 'a.py': 'x', 'b.py': 'y' });
+  eq(a, B.privateName({ 'b.py': 'y', 'a.py': 'x' }), 'private name: order of files does not matter');
+  ok(a !== B.privateName({ 'a.py': 'x', 'b.py': 'z' }) && /^_sclab_web_app_[0-9a-f]{8}$/.test(a), 'private name follows the sources');
+  eq(B.readMarked('x\n' + B.MARK + '{"a":1}\ny'), { a: 1 }, 'marked line');
+  eq(B.readMarked('nothing'), null, 'no marked line');
+  ok(B.pushCode('_p', { 'é.py': 'ü' }).includes('base64'), 'push sends base64');
+  eq(B.stripAnsi('\u001b[31mErr\u001b[0m'), 'Err', 'ANSI stripped');
+}
+
+// ---------------------------------------------------------------- the backend on the fake server
+
+const pyDir = join(root, 'src/py/sclab_web');
+const realFiles = Object.fromEntries(readdirSync(pyDir).filter((f) => KERNEL_FILES.includes(f)).map((f) => [f, readFileSync(join(pyDir, f), 'utf8')]));
+// kernel.py comes with the Python side; a stand-in when this checkout has none
+const appFiles = { ...realFiles, 'kernel.py': realFiles['kernel.py'] ?? '# stand-in\n' };
+
+const memStorage = () => {
+  const m = new Map();
+  return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+};
+
+function backend(fake, { token = TOKEN, storage = memStorage(), nav = 'navigate', files = appFiles, backoff = [20, 20, 20, 20, 20], baseUrl = fake?.baseUrl } = {}) {
+  const prof = { baseUrl, auth: { kind: 'token', token }, sameOrigin: false };
+  const b = new KernelBackend(prof, {
+    appVersion: APP,
+    sources: async () => files,
+    timeout: 3000,
+    deps: { storage, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff, navigationType: () => nav },
+  });
+  const events = [];
+  b.subscribe((e) => events.push(note(e)));
+  return { b, events, storage };
+}
+const bootLog = [];
+const onBoot = (e) => bootLog.push(note(e));
+
+// ---- installed package of the app's version
+const fake = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP });
+try {
+  const { b, events, storage } = backend(fake);
+  eq([b.kind, b.label, b.canInterrupt], ['kernel', `Kernel · ${new URL(fake.baseUrl).host}`, true], 'kind, label, canInterrupt');
+  const env = await b.boot(onBoot);
+  eq(env, { sclab: '0.5.0.dev57', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30 }, 'env.info, memory_limit from the memory event');
+  eq(bootLog.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], 'boot phases');
+  eq(b.module, 'sclab_web', 'the installed package is used');
+  const k = [...fake.kernels.values()][0];
+  eq([fake.kernels.size, k.registered, k.pushed, k.commOpens.map((c) => c.data)], [1, 'sclab_web', null, [{}]], 'one kernel, registered, nothing pushed, comm opened without takeover');
+  eq([...storage.m.values()], [k.id], 'kernel id kept in session storage');
+  ok(events.some((e) => e.type === 'memory' && e.limit === 16 * 2 ** 30), 'memory events reach subscribers');
+
+  // calls
+  const evs = [];
+  const r = await b.call('debug.sleep', { seconds: 0.05 }, { onEvent: (e) => evs.push(note(e)) });
+  eq(r, { slept: 0.05 }, 'debug.sleep reply');
+  eq(evs, [{ type: 'progress', label: 'Sleeping', done: 0, total: 2 }, { type: 'log', stream: 'stdout', text: 'zzz\n' }, { type: 'progress', label: 'Sleeping', done: 2, total: 2 }], "the call's progress and its stdout as log events");
+  const pc = await b.call('plot.coords', { data_key: 'X_umap', x: 0, y: 1 });
+  eq([pc.n, pc.x_label, pc.x instanceof Float32Array, [...pc.x], pc.codes instanceof Uint8Array, [...pc.codes], 'buffers' in pc], [3, 'UMAP1', true, [1.5, -2, 3.25], true, [0, 1, 1], false], 'buffers become typed arrays in the result');
+  eq(await b.call('dataset.open', { staged: { path: '/srv/data/pbmc.h5ad', name: 'pbmc.h5ad', bytes: 0 }, max_barcodes: 500 }), { received: { path: '/srv/data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: 500, workflow: null } }, 'dataset.open: a server path, params as the worker passes them');
+  eq(await b.call('estimate.pipeline', { after: 'qc' }), { received: { after: 'qc', heap_bytes: 310 * 2 ** 20 } }, 'estimate.pipeline: heap_bytes from the kernel memory');
+  const nf = await rejects(b.call('no.such', {}), 'unknown method');
+  eq([nf.type, nf.message, nf.traceback], ['NotImplementedError', "Unknown method 'no.such'", 'Traceback ...'], 'a Python error comes back as it is');
+
+  // host-side methods: Unsupported
+  const file = new Blob(['x']);
+  const unsupported = [
+    ['dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad' } }],
+    ['dataset.open', { source: { kind: 'file', file } }],
+    ['dataset.view', { source: { kind: 'url', url: 'http://x/a.zarr' } }],
+    ['table.upload', { file, name: 't.csv' }],
+    ['packages.install', { feature: 'scrublet' }],
+    ['snapshot.save', { id: 'a' }],
+    ['snapshot.restore', { id: 'a' }],
+    ['snapshot.export', { id: 'a' }],
+    ['merge.stage', { key: 'k', name: 'n' }],
+    ['result.xlsx', { key: 'de' }],
+    ['dataset.export_h5ad', {}],
+    ['s3.save', { job: 'j', target: {}, fmt: 'h5ad' }],
+    ['s3.resume', { job: 'j' }],
+    ['s3.discard', { job: 'j' }],
+  ];
+  for (const [m, p] of unsupported) {
+    const e = await rejects(b.call(m, p), m);
+    eq([e.type, /not available with a Jupyter kernel yet$/.test(e.message)], ['Unsupported', true], `${m}: Unsupported`);
+  }
+  eq((await b.call('snapshot.status', {})).available, false, 'no browser storage');
+  eq([await b.call('snapshot.list', {}), await b.call('snapshot.delete', {})], [[], { deleted: 0 }], 'browser storage: empty');
+
+  // Cancel
+  const sleeping = b.call('debug.sleep', { seconds: 5 });
+  await sleep(30);
+  b.cancel();
+  eq((await rejects(sleeping, 'cancelled sleep')).type, 'Cancelled', 'Cancel -> interrupt -> Cancelled');
+  ok(fake.requests.some((q) => q.path.endsWith('/interrupt')), 'interrupt was posted');
+
+  // a dropped socket while a call runs: reconnect with the same session, the kept reply arrives
+  const before = events.length;
+  const pendingCall = b.call('debug.sleep', { seconds: 0.15 });
+  await sleep(20);
+  fake.dropSockets();
+  eq(await pendingCall, { slept: 0.15 }, 'the reply sent while the socket was down arrives after the reconnect');
+  const conn = events.slice(before).filter((e) => e.type === 'connection');
+  eq(conn.map((e) => e.state), ['reconnecting', 'connected'], 'connection events: reconnecting, connected');
+  eq([conn[0].attempt, conn[0].of], [1, 5], 'reconnect attempt 1 of 5');
+  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev57', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
+
+  // Stop: pending calls Stopped, kernel restarted, bootstrap again
+  const long = b.call('debug.sleep', { seconds: 5 });
+  await sleep(20);
+  bootLog.length = 0;
+  const stopping = b.stop(onBoot);
+  eq((await rejects(long, 'stopped call')).type, 'Stopped', 'Stop: the pending call rejects with Stopped');
+  await stopping;
+  ok(fake.requests.some((q) => q.path.endsWith('/restart')), 'restart was posted');
+  eq([fake.kernels.size, k.registered, bootLog.at(-1)], [1, 'sclab_web', { type: 'boot', phase: 'ready', status: 'ok' }], 'same kernel, registered again');
+  eq((await b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'calls work after Stop');
+
+  // the kernel died and the server restarted it: KernelRestarted, then usable again (empty)
+  const dying = b.call('debug.sleep', { seconds: 5 });
+  await sleep(20);
+  const at = events.length;
+  fake.crash(k.id);
+  const died = await rejects(dying, 'crash');
+  eq([died.type, died.message], ['KernelRestarted', 'The kernel was restarted and has no data'], 'a crash rejects the pending call');
+  ok(events.slice(at).some((e) => e.type === 'connection' && e.state === 'restarted'), 'connection event: restarted');
+  await waitFor(() => k.registered === 'sclab_web' && k.comm, 'registered again after the crash');
+  eq((await b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'calls work after the crash');
+
+  // a reload of this tab: same storage, navigation "reload": reattach to the same kernel and take its comm over
+  const reload = backend(fake, { storage, nav: 'reload' });
+  const oldCall = b.call('debug.sleep', { seconds: 5 });
+  oldCall.catch(() => {}); // rejects before it is awaited below
+  await sleep(20);
+  await reload.b.boot(() => {});
+  eq([fake.kernels.size, k.commOpens.at(-1).data, k.comm.session !== undefined], [1, { takeover: true }, true], 'reload: the same kernel, comm taken over');
+  ok(!fake.requests.filter((q) => q.method === 'POST' && q.path === '/api/kernels').slice(1).length, 'reload: no new kernel started');
+  eq((await rejects(oldCall, 'old page')).type, 'CommClosed', "the old page's comm is closed");
+  eq((await reload.b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'the reloaded page works');
+
+  // a duplicated tab (same storage copied, not a reload): refused, forgets the kernel; Retry starts its own
+  const dupStorage = memStorage();
+  dupStorage.setItem([...storage.m.keys()][0], k.id);
+  const dup = backend(fake, { storage: dupStorage, nav: 'navigate' });
+  const refused = await rejects(dup.b.boot(() => {}), 'duplicated tab');
+  eq([refused.type, refused.message], ['KernelRefused', 'Another tab is using this kernel'], 'a second tab gets a clear refusal');
+  eq(dupStorage.m.size, 0, 'the refused tab forgets the kernel');
+  await dup.b.stop(() => {});
+  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev57', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
+  await dup.b.shutdown();
+  eq(fake.kernels.size, 1, 'shutdown deletes the kernel');
+
+  // the kernel is gone (culled) while the socket is down: KernelLost
+  const lostEvents = reload.events;
+  const lostCall = reload.b.call('debug.sleep', { seconds: 5 });
+  await sleep(20);
+  fake.dropSockets();
+  fake.remove(k.id);
+  const lost = await rejects(lostCall, 'lost');
+  eq([lost.type, lost.message], ['KernelLost', 'The kernel no longer exists'], 'the kernel gone: KernelLost');
+  ok(lostEvents.some((e) => e.type === 'connection' && e.state === 'lost'), 'connection event: lost');
+  eq((await rejects(reload.b.call('env.info', {}), 'after lost')).message, 'Python is not running', 'no calls after the connection is lost');
+  eq(storage.m.size, 0, 'a gone kernel is forgotten');
+  b.detach();
+  reload.b.detach();
+
+  // REST never carried the token in its URL; the socket did (the only place it can)
+  ok(fake.requests.filter((q) => q.method !== 'WS').every((q) => !q.tokenInUrl && q.auth), 'REST: token in the header only');
+  ok(fake.requests.filter((q) => q.method === 'WS').every((q) => q.tokenInUrl), 'socket: token in its URL');
+} finally {
+  await fake.close();
+}
+
+// ---- the app's sources pushed: no sclab_web in the kernel, another version
+for (const scenario of ['missing', 'old-version']) {
+  const f = await startFakeJupyter({ token: TOKEN, scenario, appVersion: APP });
+  try {
+    const { b } = backend(f);
+    await b.boot(() => {});
+    const k = [...f.kernels.values()][0];
+    const priv = B.privateName(appFiles);
+    eq([b.module, k.registered, Object.keys(k.pushed).sort()], [priv, priv, Object.keys(appFiles).sort()], `${scenario}: the app's sources pushed into ${priv} and registered`);
+    ok(Object.keys(k.pushed).every((f) => KERNEL_FILES.includes(f)) && !('server.py' in k.pushed) && !('cli.py' in k.pushed), `${scenario}: only the kernel's files are sent`);
+    eq((await b.call('env.info', {})).pyodide, null, `${scenario}: calls work`);
+    // the next page in this kernel finds the private package already there: no second push
+    k.pushed = null;
+    await b.stop(() => {});
+    eq(k.pushed !== null, true, `${scenario}: after a restart the package is pushed again (the kernel lost it)`);
+    b.detach();
+  } finally {
+    await f.close();
+  }
+}
+
+// ---- failures at boot
+async function bootFails(opts, fakeOpts, what) {
+  const f = fakeOpts ? await startFakeJupyter({ token: TOKEN, appVersion: APP, ...fakeOpts }) : null;
+  try {
+    const log = [];
+    const { b } = backend(f, opts);
+    const e = await rejects(b.boot((ev) => log.push(note(ev))), what);
+    ok(log.some((ev) => ev.type === 'boot' && ev.phase === 'start' && ev.status === 'failed' && ev.message === e.message), `${what}: the start phase failed with the message`);
+    b.detach();
+    return e;
+  } finally {
+    await f?.close();
+  }
+}
+{
+  let e = await bootFails({}, { scenario: 'no-sclab' }, 'no sclab');
+  eq([e.type, e.message], ['SclabMissing', `sclab is not installed in the kernel's Python · pip install "sclab>=${V.MIN_SCLAB}"`], 'sclab not installed');
+  e = await bootFails({}, { scenario: 'old-sclab' }, 'old sclab');
+  eq([e.type, e.message], ['SclabTooOld', `sclab 0.4.2 in the kernel · needs ${V.MIN_SCLAB} or later`], 'sclab too old');
+  e = await bootFails({ files: { 'rpc.py': '# no kernel module' } }, { scenario: 'missing' }, 'no kernel.py');
+  eq([e.type, e.message], ['BootstrapFailed', 'This app build has no kernel module to send'], 'no kernel module in the build');
+  e = await bootFails({ token: 'wrong-token-1234' }, { scenario: 'installed' }, 'wrong token');
+  eq([e.type, e.message.includes('refused the token'), e.message.includes('wrong-token-1234')], ['KernelAuth', true, false], 'wrong token: KernelAuth, the token not in it');
+  e = await bootFails({ token: '' }, { scenario: 'installed' }, 'no token');
+  eq([e.type, / needs a token$/.test(e.message)], ['KernelAuth', true], 'no token: needs a token');
+  e = await bootFails({ baseUrl: 'http://127.0.0.1:9/' }, null, 'unreachable');
+  eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9 · not running, or it doesn't allow this page · --ServerApp.allow_origin=http://localhost:5173"], 'unreachable or CORS: one clear message with the origin to allow');
+  // a server that echoes the Authorization header into its error bodies: scrubbed
+  const f = await startFakeJupyter({ token: TOKEN, appVersion: APP, leaky: true });
+  try {
+    const { b } = backend(f, { baseUrl: f.baseUrl + 'nojupyter/' });
+    e = await rejects(b.boot(() => {}), 'leaky 404');
+    eq([e.type, e.message], ['KernelHTTPError', `Jupyter server at ${new URL(f.baseUrl).host} · not a Jupyter Server API here · Not found · token [redacted]`], 'an echoed token is scrubbed from the message');
+    b.detach();
+  } finally {
+    await f.close();
+  }
+}
+
+// ---------------------------------------------------------------- the size checks follow the kernel's limit
+{
+  const S = K.sizing;
+  eq(S.memoryLimit(), S.WASM_LIMIT, 'default limit: 4 GB');
+  const info = { format: 'h5ad', matrices: [{ name: 'X', nnz: 400e6, dtype: 'float32', sparse: true }], n_obs: 100000, n_vars: 30000, obsm: [], can_cap_barcodes: false, bytes: 0, format_label: '' };
+  eq(S.estimate(info).level, 'over', '400 M non-zeros: over 4 GB');
+  S.setMemoryLimit(64 * 2 ** 30);
+  eq([S.memoryLimit(), S.estimate(info).level, S.earlyWarning(2e9)], [64 * 2 ** 30, 'ok', null], 'a 64 GB kernel: fits');
+  S.setMemoryLimit(null);
+  eq(S.memoryLimit(), 64 * 2 ** 30, 'an unknown limit keeps the last');
+}
+
+// ---------------------------------------------------------------- the token never leaked
+{
+  const leaks = [...seen, ...printed].filter((s) => s.includes(TOKEN) || s.includes(encodeURIComponent(TOKEN)));
+  eq(leaks, [], 'no error, event, prompt text or console line holds the token');
+}
+
+console.log(`test-kernel: ${n} checks passed`);
+process.exit(0);
