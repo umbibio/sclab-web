@@ -1,0 +1,124 @@
+"""The server extension in a real Jupyter Server (a subprocess of the sclab-web command)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+from sclab_web.server import STATIC
+
+TOKEN = "test-token-not-secret"
+
+pytestmark = pytest.mark.skipif(not (STATIC / "index.html").is_file(), reason="run npm run build:kernel first")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def get(url: str, headers: dict | None = None):
+    req = urllib.request.Request(url, headers=headers or {})
+    try:
+        with _opener.open(req, timeout=10) as r:
+            return r.status, dict(r.headers), r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read().decode("utf-8", "replace")
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module", params=["/", "/lab/prefix/"])
+def server(request, tmp_path_factory):
+    base = request.param
+    tmp = tmp_path_factory.mktemp("jupyter")
+    env = {
+        **os.environ,
+        "JUPYTER_CONFIG_DIR": str(tmp / "config"),
+        "JUPYTER_DATA_DIR": str(tmp / "data"),
+        "JUPYTER_RUNTIME_DIR": str(tmp / "runtime"),
+        "JUPYTER_TOKEN": TOKEN,
+    }
+    port = _free_port()
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "sclab_web.cli", "--no-browser", f"--port={port}", "--ip=127.0.0.1",
+         f"--notebook-dir={tmp}", f"--ServerApp.base_url={base}", "--ServerApp.port_retries=0"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    url = f"http://127.0.0.1:{port}{base}"
+    end = time.time() + 60
+    while time.time() < end:
+        if proc.poll() is not None:
+            raise RuntimeError("server exited:\n" + (proc.stdout.read() or ""))
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+            break
+        except OSError:
+            time.sleep(0.3)
+    else:
+        proc.kill()
+        raise RuntimeError("server did not start")
+    yield url, base
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def test_requires_login(server):
+    url, base = server
+    for path in ("sclab/", "sclab/index.html", "sclab/favicon.svg", "sclab"):
+        status, headers, _ = get(url + path)
+        assert status == 302, path
+        assert "login" in headers["Location"], path
+
+
+def test_index_with_profile(server):
+    url, base = server
+    status, headers, body = get(url + "sclab/", {"Authorization": f"token {TOKEN}"})
+    assert status == 200 and headers["Content-Type"].startswith("text/html")
+    m = re.search(r'<script id="sclab-kernel" type="application/json">(.*?)</script>', body)
+    assert m, body[:500]
+    assert json.loads(m.group(1)) == {"baseUrl": base, "sameOrigin": True}
+    assert body.count('id="sclab-kernel"') == 1
+    assert TOKEN not in body  # no token in the page
+
+
+def test_token_query_logs_in_and_assets(server):
+    url, base = server
+    status, headers, body = get(url + f"sclab/?token={TOKEN}")
+    assert status == 200 and "sclab-kernel" in body
+    asset = re.search(r'src="\./(assets/[^"]+\.js)"', body).group(1)
+    status, headers, _ = get(url + "sclab/" + asset)
+    assert status == 302  # no cookie sent: login needed
+    status, headers, js = get(url + "sclab/" + asset, {"Authorization": f"token {TOKEN}"})
+    assert status == 200 and "javascript" in headers["Content-Type"]
+
+
+def test_redirect_without_slash(server):
+    url, base = server
+    status, headers, _ = get(url + "sclab", {"Authorization": f"token {TOKEN}"})
+    assert status == 302 and headers["Location"].endswith(base + "sclab/")
+
+
+def test_bad_token_refused(server):
+    url, _ = server
+    status, headers, _ = get(url + "sclab/", {"Authorization": "token wrong"})
+    assert status in (302, 403)

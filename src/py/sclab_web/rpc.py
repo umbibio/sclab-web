@@ -84,30 +84,56 @@ async def dispatch_to(name: str, params_json: str, out_path: str) -> int:
     return len(out)
 
 
+def _call(name: str, params_json: str):
+    """Look up and call one handler: its result (a coroutine for an async handler)."""
+    fn = HANDLERS.get(name)
+    if fn is None:
+        raise NotImplementedError(f"Unknown method {name!r}")
+    params = json.loads(params_json) if params_json else {}
+    return fn(**params)
+
+
+def _ok(result) -> str:
+    return json.dumps({"ok": True, "result": result}, default=_json_default)
+
+
+def _fail(e: BaseException) -> str:
+    if isinstance(e, KeyboardInterrupt):
+        return json.dumps({"ok": False, "error": {"type": "Cancelled", "message": "Canceled"}})
+    return json.dumps(
+        {
+            "ok": False,
+            "error": {
+                "type": type(e).__name__,
+                "message": str(e) or type(e).__name__,
+                "traceback": traceback.format_exc(),
+            },
+        }
+    )
+
+
 async def dispatch(name: str, params_json: str) -> str:
     """Run one method. Returns ``{"ok": true, "result": ...}`` or ``{"ok": false, "error": ...}``."""
     try:
-        fn = HANDLERS.get(name)
-        if fn is None:
-            raise NotImplementedError(f"Unknown method {name!r}")
-        params = json.loads(params_json) if params_json else {}
-        result = fn(**params)
+        result = _call(name, params_json)
         if asyncio.iscoroutine(result):
             result = await result
-        return json.dumps({"ok": True, "result": result}, default=_json_default)
-    except KeyboardInterrupt:
-        return json.dumps({"ok": False, "error": {"type": "Cancelled", "message": "Canceled"}})
-    except BaseException as e:  # noqa: BLE001 - every error goes back to the UI
-        return json.dumps(
-            {
-                "ok": False,
-                "error": {
-                    "type": type(e).__name__,
-                    "message": str(e) or type(e).__name__,
-                    "traceback": traceback.format_exc(),
-                },
-            }
-        )
+        return _ok(result)
+    except BaseException as e:  # noqa: BLE001 - every error goes back to the UI (KeyboardInterrupt: Cancelled)
+        return _fail(e)
+
+
+def dispatch_sync(name: str, params_json: str) -> str:
+    """``dispatch`` for hosts without an event loop (a Jupyter kernel's comm handler): same reply body, all handlers
+    are sync. A KeyboardInterrupt (the kernel's interrupt) becomes the ``Cancelled`` error."""
+    try:
+        result = _call(name, params_json)
+        if asyncio.iscoroutine(result):
+            result.close()
+            raise RuntimeError(f"{name} is async: use dispatch")
+        return _ok(result)
+    except BaseException as e:  # noqa: BLE001
+        return _fail(e)
 
 
 def _json_default(x):
