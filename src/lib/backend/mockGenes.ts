@@ -272,24 +272,36 @@ export interface TrendInput {
   seed?: number;
 }
 
+/** first index of the ascending `xs` with xs[i] >= v */
+function lowerBound(xs: Float64Array, v: number): number {
+  let i = 0;
+  let top = xs.length;
+  while (i < top) {
+    const m = (i + top) >> 1;
+    if (xs[m] < v) i = m + 1;
+    else top = m;
+  }
+  return i;
+}
+
 /** sclab's _local_linear: LOESS at each of `x0` (tricube weights over the k nearest of the ascending `xs`): the fit,
- *  sum(l_i^2) and the weight a cell at x0 itself gets. */
+ *  sum(l_i^2) and the weight a cell at x0 itself gets. Ties (sclab 0.5.0.dev60): fewer than 2 distinct x with a positive
+ *  weight: h grows to the next distinct distance, over all the cells; one distinct x: the mean of all cells. */
 function localLinear(xs: Float64Array, ys: Float64Array, x0: number[], k: number) {
   const n = xs.length;
   const fit = new Array<number>(x0.length);
   const sumL2 = new Array<number>(x0.length);
   const selfL = new Array<number>(x0.length);
-  const w = new Float64Array(k);
-  const l = new Float64Array(k);
+  if (xs[0] === xs[n - 1]) {
+    let m = 0;
+    for (let t = 0; t < n; t++) m += ys[t];
+    return { fit: x0.map(() => m / n), sumL2: x0.map(() => 1 / n), selfL: x0.map(() => 1 / n) };
+  }
+  const ux: number[] = [];
+  for (let t = 0; t < n; t++) if (t === 0 || xs[t] !== xs[t - 1]) ux.push(xs[t]);
   x0.forEach((x, j) => {
     // the k nearest form the window xs[a:a+k]: the least a whose window is not farther on the right than on the left
-    let i = 0;
-    let top = n;
-    while (i < top) {
-      const m = (i + top) >> 1;
-      if (xs[m] < x) i = m + 1;
-      else top = m;
-    }
+    const i = lowerBound(xs, x);
     let lo = Math.max(0, i - k);
     let hi = Math.min(i, n - k);
     while (lo < hi) {
@@ -297,35 +309,59 @@ function localLinear(xs: Float64Array, ys: Float64Array, x0: number[], k: number
       if (x - xs[mid] > xs[Math.min(mid + k, n - 1)] - x) lo = mid + 1;
       else hi = mid;
     }
-    const a = lo;
-    const h = Math.max(x - xs[a], xs[a + k - 1] - x);
+    let c = lo;
+    let e = lo + k;
+    let h = Math.max(x - xs[c], xs[e - 1] - x);
+    const weights = (): Float64Array => {
+      const w = new Float64Array(e - c);
+      for (let t = 0; t < e - c; t++) {
+        const d = xs[c + t] - x;
+        let u = h > 0 ? Math.abs(d) / h : d !== 0 ? 1 : 0;
+        u = Math.max(1 - u * u * u, 0);
+        w[t] = u * u * u;
+      }
+      return w;
+    };
+    let w = weights();
+    let first = NaN;
+    let last = NaN;
+    for (let t = 0; t < w.length; t++) {
+      if (w[t] > 0) {
+        if (Number.isNaN(first)) first = xs[c + t];
+        last = xs[c + t];
+      }
+    }
+    if (Number.isNaN(first) || first === last) {
+      // the shortest h with 2+ distinct x strictly inside it, over all the cells
+      const ds = ux.map((v) => Math.abs(v - x)).sort((p, q) => p - q);
+      const bigger = ds.find((v) => v > ds[1]);
+      h = bigger !== undefined ? bigger : 2 * ds[ds.length - 1];
+      c = lowerBound(xs, x - h);
+      e = lowerBound(xs, x + h);
+      w = weights();
+    }
     let s0 = 0;
     let s1 = 0;
     let s2 = 0;
-    for (let t = 0; t < k; t++) {
-      const d = xs[a + t] - x;
-      let u = h > 0 ? Math.abs(d) / h : d !== 0 ? 1 : 0;
-      u = Math.max(1 - u * u * u, 0);
-      w[t] = u * u * u;
+    for (let t = 0; t < w.length; t++) {
+      const d = xs[c + t] - x;
       s0 += w[t];
       s1 += w[t] * d;
       s2 += w[t] * d * d;
     }
     const det = s0 * s2 - s1 * s1;
-    let f = 0;
-    let sl = 0;
+    const l = new Float64Array(w.length);
     if (det > 1e-12 * s0 * s2) {
-      for (let t = 0; t < k; t++) {
-        const d = xs[a + t] - x;
-        l[t] = (w[t] * (s2 - s1 * d)) / det;
-      }
+      for (let t = 0; t < w.length; t++) l[t] = (w[t] * (s2 - s1 * (xs[c + t] - x))) / det;
       selfL[j] = s2 / det;
     } else {
-      for (let t = 0; t < k; t++) l[t] = w[t] / s0;
+      for (let t = 0; t < w.length; t++) l[t] = w[t] / s0;
       selfL[j] = 1 / s0;
     }
-    for (let t = 0; t < k; t++) {
-      f += l[t] * ys[a + t];
+    let f = 0;
+    let sl = 0;
+    for (let t = 0; t < w.length; t++) {
+      f += l[t] * ys[c + t];
       sl += l[t] * l[t];
     }
     fit[j] = f;

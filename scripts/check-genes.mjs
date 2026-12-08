@@ -1,4 +1,4 @@
-// Node Pyodide check of the Genes plot tab's data (genes.by_group, genes.trend) on the real sclab (0.5.0.dev58 and later:
+// Node Pyodide check of the Genes plot tab's data (genes.by_group, genes.trend) on the real sclab (0.5.0.dev60 and later:
 // sclab.tools.expression_by_group / expression_trend, which had never run in Pyodide): the rpc as the worker calls it
 // (replies and buffers through MEMFS files), on the synthetic file after QC -> ... -> Leiden and a Guided Pseudotime on a
 // selection (NaN for the cells outside it). Checks: the shapes the protocol promises; every number against numpy on the
@@ -358,12 +358,21 @@ mismatch(withoutCode(genesTrend({ ...trBase, x: xPt, xKey: 'pt', fit: 'loess', h
   mismatch(withoutCode(genesTrend({ ...trBase, keep: maskOf(filt), selection: filt, fit: 'loess', nPoints: 2000, hist: null })), withoutCode(trSel), 'trend on a filters selection', 1e-6);
 }
 
-// a numeric column with two distinct values: sclab's LOESS is undefined between them (null), the call still answers
-await py.runPythonAsync('import numpy as np, sclab_web.rpc as r\nr.S.adata.obs["x_tied"] = np.repeat([1.0, 2.0], r.S.adata.n_obs // 2)');
+// a numeric column with two distinct values, and one with a single value (sclab 0.5.0.dev60: the LOESS widens its window to
+// two distinct x, linear between the two level means, the mean with a z * sd / sqrt(n) band for one x): a fully finite fit,
+// no RuntimeWarning (an "error" filter turns one into a failed call)
+await py.runPythonAsync('import numpy as np, warnings, sclab_web.rpc as r\nr.S.adata.obs["x_tied"] = np.repeat([1.0, 2.0], r.S.adata.n_obs // 2)\nr.S.adata.obs["x_one"] = 3.0\nwarnings.filterwarnings("error", category=RuntimeWarning)');
+const finiteFit = (t) => t.fit && ['x', 'y', 'lo', 'hi'].every((k) => t.fit[k].length === 100 && t.fit[k].every((v) => typeof v === 'number' && Number.isFinite(v)));
 const trTie = await call('genes.trend', { gene, x_key: 'x_tied', fit: 'loess', bins: 2, hist: null, n_points: 0 }, 'trend, X with 2 distinct values');
-assert(trTie.state === 'ok' && trTie.fit.y.some((v) => v === null) && trTie.fit.y[0] !== null && trTie.bins.n.length === 2, `tied X: the fit is null where sclab's is undefined (${trTie.fit.y.filter((v) => v === null).length} of 100), bins fine`);
+assert(trTie.state === 'ok' && finiteFit(trTie) && trTie.bins.n.length === 2, 'two-level X: a fully finite fit (x, y, lo, hi: 100 numbers each, no null), 2 bins, no RuntimeWarning');
+const trOne = await call('genes.trend', { gene, x_key: 'x_one', fit: 'loess', bins: 2, hist: null, n_points: 0 }, 'trend, X with a single value');
+assert(trOne.state === 'ok' && finiteFit(trOne) && trOne.fit.y.every((v) => v === trOne.fit.y[0]) && trOne.fit.lo[0] < trOne.fit.y[0] && trOne.fit.y[0] < trOne.fit.hi[0], 'single-value X: a finite fit, constant (the mean), with a band around it, no RuntimeWarning');
+const trCont = await call('genes.trend', { gene, x_key: 'total_counts', fit: 'loess', hist: null, n_points: 0 }, 'trend, continuous X (no warning)');
+assert(finiteFit(trCont), 'continuous X: finite fit, no RuntimeWarning');
+await py.runPythonAsync('import warnings\nwarnings.filters.pop(0)');
 mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trTie), 'trend with tied X', 1e-6);
-await py.runPythonAsync('import sclab_web.rpc as r\nr.S.adata.obs.drop(columns=["x_tied"], inplace=True)');
+mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_one', x: Float64Array.from(peek('a.obs["x_one"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trOne), 'trend with a single-value X', 1e-6);
+await py.runPythonAsync('import sclab_web.rpc as r\nr.S.adata.obs.drop(columns=["x_tied", "x_one"], inplace=True)');
 
 console.log('\ncalls on', N, 'cells (wall s, rpc s)');
 for (const [label, wall, rpc] of timings) if (rpc != null) console.log(`  ${wall.toFixed(3).padStart(7)}  ${String(rpc).padStart(6)}  ${label}`);
