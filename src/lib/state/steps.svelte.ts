@@ -764,7 +764,36 @@ class Steps {
     return it.slot ? { step: it.step.name, slot: it.slot } : { step: it.step.name };
   }
 
-  async refreshPanel(name: string, unset: string[] = []): Promise<void> {
+  /** One step.panel_state per step at a time: edits made while one runs (a big table's Attach Metadata panel takes
+   *  seconds) go as one request once it answers, with the values then; its own answer is stale. Resolves when the
+   *  panel answers for the values at the time of the call. */
+  refreshPanel(name: string, unset: string[] = []): Promise<void> {
+    if (this.inflight.has(name)) {
+      this.seq[name] = (this.seq[name] ?? 0) + 1;
+      let q = this.queued.get(name);
+      if (!q) {
+        let resolve!: () => void;
+        const done = new Promise<void>((r) => (resolve = r));
+        q = { unset: new Set(), done, resolve };
+        this.queued.set(name, q);
+      }
+      for (const k of unset) q.unset.add(k);
+      return q.done;
+    }
+    this.inflight.add(name);
+    return this.panelOnce(name, unset).finally(() => {
+      this.inflight.delete(name);
+      const q = this.queued.get(name);
+      if (!q) return;
+      this.queued.delete(name);
+      void this.refreshPanel(name, [...q.unset]).then(q.resolve, q.resolve);
+    });
+  }
+
+  private inflight = new Set<string>();
+  private queued = new Map<string, { unset: Set<string>; done: Promise<void>; resolve: () => void }>();
+
+  private async panelOnce(name: string, unset: string[]): Promise<void> {
     const n = (this.seq[name] = (this.seq[name] ?? 0) + 1);
     const fresh = this.fresh.get(name);
     this.fresh.delete(name);
@@ -796,7 +825,7 @@ class Steps {
       if (stale.length) {
         for (const [k] of stale) mine!.delete(k);
         log.event(`${this.label(name)} · ${stale.map(([, p]) => p.reason).join(' · ')} · reset`);
-        return this.refreshPanel(name, stale.map(([k]) => k));
+        return this.panelOnce(name, stale.map(([k]) => k)); // still this step's request in flight
       }
       this.panels[name] = st;
       const vals: Record<string, unknown> = {};
