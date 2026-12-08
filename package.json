@@ -24,6 +24,7 @@
     "test:messages": "node scripts/test-messages.mjs",
     "test:next-step":"node scripts/test-next-step.mjs",
     "test:plot-effects": "node scripts/test-plot-effects.mjs",
+    "test:genes": "node scripts/test-genes.mjs",
     "test:umap-dims": "node scripts/test-umap-dims.mjs",
     "test:gp-selection": "node scripts/test-gp-selection.mjs",
     "test:datasets": "node scripts/test-datasets-state.mjs",

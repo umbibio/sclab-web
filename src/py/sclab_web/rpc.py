@@ -2580,6 +2580,269 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
             "na_code": na_code, "n_na": int((codes < 0).sum()), "seconds": round(time.perf_counter() - t0, 3)}
 
 
+# ---------------------------------------------------------------- genes plot tab
+# The numbers of the Genes plot tab (sclab 0.5.0.dev58: sclab.tools.expression_by_group / expression_trend), as compact
+# summaries: JSON for the per-group and per-bin numbers, binary buffers (see _BUFFERS) for the arrays that grow with the
+# plot (violin densities, sampled points, the 2D histogram). Nothing here writes to the dataset. The cells of "Cells:
+# Selection" come as a recorded selection ({"filters", "shape", "mask"}, as Guided Pseudotime's cells_selection) and go to
+# sclab as a boolean mask built here (a string id goes through sclab's own lookup, which creates an empty
+# uns["sclab"]["selections"] when there is none: checked first).
+
+_GENES_MIN_FIT = 50  # the LOESS needs this many cells (the design's minimum)
+
+
+def _genes_clean(o):
+    """``o`` with NaN and infinity as None (JSON has neither), numpy scalars as Python numbers."""
+    import numpy as np
+
+    if isinstance(o, dict):
+        return {k: _genes_clean(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_genes_clean(v) for v in o]
+    if isinstance(o, np.generic):
+        o = o.item()
+    if isinstance(o, float) and not np.isfinite(o):
+        return None
+    return o
+
+
+def _genes_miss(reason: str, message: str, why: str | None = None, **extra) -> dict:
+    """A state the tab shows in place of the plot (not an error): ``reason`` is one of ``gene``, ``layer``, ``column``,
+    ``not_categorical``, ``not_numeric``, ``no_cells``; ``message`` its title, ``why`` the line under it."""
+    return {"state": "miss", "reason": reason, "message": message, "why": why, **extra}
+
+
+def _genes_scope(adata, gene: str, layer: str | None) -> tuple[str, str, Any, dict | None]:
+    """(layer, layer label, the gene's values float32, miss): ``layer`` None is the default layer (as plot.color)."""
+    from sclab.utils import x_name
+
+    lazy = _lazy_store() is not None
+    lay = layer or ("X" if lazy else _gene_layer(adata))
+    label = (x_name(adata) or "X") if lay == "X" else lay
+    if gene not in adata.var_names:
+        hvg = adata.var["highly_variable"] if "highly_variable" in adata.var else None
+        only = hvg is not None and bool(hvg.all())  # reduced to the HVGs (Keep only HVGs)
+        why = f"the data holds the {adata.n_vars:,} HVGs only" if only else None
+        return lay, label, None, _genes_miss("gene", f"{gene} not in the data", why, gene=gene, layer=lay, layer_label=label, hvg_only=only)
+    if lay != "X" and lay not in adata.layers and not lazy:
+        return lay, label, None, _genes_miss("layer", f"layer '{lay}' missing", None, gene=gene, layer=lay, layer_label=label)
+    if lazy:
+        lay, v = _lazy_gene(adata, gene, layer)  # LookupError "Load the data into memory first · ..."
+        label = (x_name(adata) or "X") if lay == "X" else lay
+    else:
+        v = _gene_values(adata, gene, lay)
+    return lay, label, v, None
+
+
+def _genes_cells(adata, cells: str | None, selection: dict | None):
+    """The cells of the tab as a boolean mask (None: all cells). ``cells`` "selection" takes ``selection`` (a recorded
+    selection, see GP's cells_selection); a missing column or stale mask raises."""
+    import numpy as np
+
+    if cells != "selection":
+        return None
+    if not isinstance(selection, dict) or not any(selection.get(k) for k in ("filters", "shape", "mask")):
+        raise ValueError("No selection")
+    from sclab.dataset.processor._selection_code import selection_mask
+
+    mask = selection.get("mask")
+    if isinstance(mask, str) and mask not in ((adata.uns.get("sclab") or {}).get("selections") or {}):
+        # sclab's lookup would create an empty uns["sclab"]["selections"] before failing
+        raise KeyError(f"selection {mask!r} not in adata.uns['sclab']['selections']")
+    return np.asarray(selection_mask(adata, selection.get("filters"), selection.get("shape"), mask), dtype=bool)
+
+
+def _genes_code_head(name: str, layer_label: str, selection: dict | None) -> list:
+    L = [f"# {name} · {layer_label}", "# adata: this dataset's AnnData", "import numpy as np", "import sclab", "import plotly.graph_objects as go", ""]
+    if selection:
+        try:
+            from sclab.dataset.processor._selection_code import _mask_lines
+
+            L += ["# Cells: the selection", *_mask_lines(selection), ""]
+        except Exception:  # noqa: BLE001 - a sclab without the generator: the call below still reads
+            L += ["# Cells: the selection (mask: boolean array of the selected cells, defined by you)", ""]
+    return L
+
+
+def _genes_args(layer: str, selection: dict | None, **opts) -> str:
+    parts = [f"layer={json.dumps(layer)}"] + (["mask=mask"] if selection else [])
+    parts += [f"{k}={v!r}" if not isinstance(v, str) else f"{k}={json.dumps(v)}" for k, v in opts.items()]
+    return ", ".join(parts)
+
+
+@method("genes.by_group")
+def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str | None = "all", selection: dict | None = None,
+                   n_points: int = 0, expr_threshold: float = 0, n_grid: int = 64, seed: int = 0):
+    """One gene by a categorical obs column, for the Genes tab's violins (sclab.tools.expression_by_group; the box numbers
+    cover every cell of the group, the violin the expressing ones). ``layer`` None: the default layer (as plot.color),
+    "X": X. ``cells`` "all" | "selection" (``selection``: filters / shape / mask as filter_rows'); ``n_points`` > 0: at most
+    that many sampled cells in all (shared evenly by the groups, at least 1 each), as the points of the strip.
+
+    Result ``{"state": "ok", gene, groupby, layer, layer_label, categories, groups, ...}`` (see protocol.ts GenesByGroup), or
+    ``{"state": "miss", reason, message, why}`` for a gene, layer or column that is not there (the tab says so).
+    Buffers: ``grid`` (float32, n_grid: the violins' shared value axis), ``density`` (float32, groups x n_grid row-major),
+    and with points ``points_group`` (uint16, index into ``groups``), ``points_cell`` (uint32, position in adata),
+    ``points_value`` (float32)."""
+    import numpy as np
+    import pandas as pd
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+
+    adata = _adata()
+    t0 = time.perf_counter()
+    if groupby not in adata.obs.columns:
+        return _genes_miss("column", f"column '{groupby}' missing", None, groupby=groupby)
+    kind = pd.api.types.infer_dtype(adata.obs[groupby], skipna=True)
+    if kind not in ("categorical", "string", "boolean", "empty"):
+        return _genes_miss("not_categorical", f"'{groupby}' is not categories", f"it holds {kind} values", groupby=groupby)
+    lay, label, v, miss = _genes_scope(adata, gene, layer)
+    if miss:
+        return {**miss, "groupby": groupby}
+    mask = _genes_cells(adata, cells, selection)
+    from sclab.tools import expression_by_group
+
+    res = expression_by_group(adata, gene, groupby, layer=None if lay == "X" else lay, mask=mask, n_grid=int(n_grid),
+                              expr_threshold=float(expr_threshold))
+    groups = res["groups"]
+    n_cells = int(adata.n_obs if mask is None else mask.sum())
+    if not groups:
+        return _genes_miss("no_cells", "No cells", None, gene=gene, groupby=groupby, n_cells=n_cells)
+    codes_all = pd.Categorical(adata.obs[groupby])
+    categories = [str(c) for c in codes_all.categories]
+    index = {c: i for i, c in enumerate(categories)}
+    keep = (codes_all.codes >= 0) & (np.ones(adata.n_obs, bool) if mask is None else mask)
+    x = v.astype(np.float64)
+    rng = np.random.default_rng(seed)
+    cap = max(1, int(n_points) // len(groups)) if n_points > 0 else 0
+    pg, pc, pv = [], [], []
+    out = []
+    for gi, g in enumerate(groups):
+        cat = index[g["group"]]
+        cell = np.flatnonzero(keep & (codes_all.codes == cat))
+        vals = x[cell]
+        p5, p95 = np.quantile(vals, [0.05, 0.95])
+        entry = {k: g[k] for k in ("group", "n", "n_expressing", "pct_expressing", "zero_fraction", "mean", "median", "q1", "q3", "whisker_low", "whisker_high")}
+        # pct_expressing is 0-100, zero_fraction 0-1 (sclab); whisker_*: Tukey's (1.5 IQR); p5 / p95: the 5-95% whiskers
+        entry.update({"cat": cat, "p5": float(p5), "p95": float(p95)})
+        out.append(entry)
+        if cap:
+            pick = np.sort(rng.choice(cell, min(cap, len(cell)), replace=False))
+            pg.append(np.full(len(pick), gi, dtype=np.uint16))
+            pc.append(pick.astype(np.uint32))
+            pv.append(v[pick])
+    grid = np.asarray(groups[0]["grid"], dtype=np.float32)
+    dens = np.asarray([g["density"] for g in groups], dtype=np.float32)
+    _BUFFERS.update(grid=np.ascontiguousarray(grid), density=np.ascontiguousarray(dens))
+    if cap:
+        _BUFFERS.update(points_group=np.concatenate(pg), points_cell=np.concatenate(pc), points_value=np.ascontiguousarray(np.concatenate(pv), dtype=np.float32))
+    n = int(sum(e["n"] for e in out))
+    q = json.dumps
+    L = _genes_code_head(f"{gene} by {groupby}", label, selection if mask is not None else None)
+    L += [f"s = sclab.tools.expression_by_group(adata, {q(gene)}, {q(groupby)}, {_genes_args(lay, selection if mask is not None else None, **({'expr_threshold': float(expr_threshold)} if expr_threshold else {}))})",
+          '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
+          '# grid and density: the violin of the expressing cells (its area is the fraction expressing)', '',
+          'top = max(max(g["density"]) for g in s["groups"]) or 1',
+          'fig = go.Figure()',
+          'for i, g in enumerate(s["groups"]):',
+          '    half = 0.45 * np.asarray(g["density"]) / top',
+          '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
+          f'fig.update_layout(template="simple_white", height=600, yaxis_title={q(f"{gene} · {label}")},',
+          '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
+          'fig']
+    return _genes_clean({
+        "state": "ok", "gene": gene, "groupby": groupby, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
+        "categories": categories, "groups": out, "bandwidth": res["bandwidth"], "expr_threshold": float(expr_threshold),
+        "n": n, "n_cells": n_cells, "n_dropped": n_cells - n,
+        "value_range": [groups[0]["grid"][0], groups[0]["grid"][-1]], "n_grid": int(len(grid)),
+        "points": {"n": int(sum(len(a) for a in pg)), "per_group": cap} if cap else None,
+        "code": "\n".join(L) + "\n", "seconds": round(time.perf_counter() - t0, 3),
+    })
+
+
+@method("genes.trend")
+def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | None = "all", selection: dict | None = None,
+                bins: int = 20, binning: str = "quantile", fit: str | None = None, frac: float = 0.3, ci: float = 0.95,
+                n_points: int = 2000, hist: list | None = None, x_log: bool = False, expr_threshold: float = 0,
+                n_grid: int = 100, seed: int = 0):
+    """One gene along a numeric obs column, for the Genes tab's trend (sclab.tools.expression_trend): per-bin summaries
+    (``binning`` "quantile" | "width"), a LOESS fit with its band when ``fit`` is "loess" and there are 50+ cells (else
+    ``fit`` null and ``fit_note``), the cells' sample (``n_points``, 0: none) and a 2D histogram (``hist`` [nx, ny], null:
+    none; ``x_log``: log-spaced x bins for count columns). ``layer``, ``cells``, ``selection`` as genes.by_group. Cells
+    without a finite x are left out (``n_dropped``).
+
+    Result ``{"state": "ok", ...}`` (see protocol.ts GenesTrend) or ``{"state": "miss", ...}`` as genes.by_group. Buffers
+    ``points_x``, ``points_y`` (float32) and ``hist_counts`` (uint32, nx x ny: ``hist_counts[i * ny + j]`` is x bin i, y bin j)."""
+    import numpy as np
+    import pandas as pd
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+
+    adata = _adata()
+    t0 = time.perf_counter()
+    if x_key not in adata.obs.columns:
+        return _genes_miss("column", f"column '{x_key}' missing", None, x_key=x_key)
+    col = adata.obs[x_key]
+    if isinstance(col.dtype, pd.CategoricalDtype) or pd.api.types.is_bool_dtype(col.dtype) or not pd.api.types.is_numeric_dtype(col.dtype):
+        return _genes_miss("not_numeric", f"'{x_key}' is not a number", None, x_key=x_key)
+    lay, label, v, miss = _genes_scope(adata, gene, layer)
+    if miss:
+        return {**miss, "x_key": x_key}
+    mask = _genes_cells(adata, cells, selection)
+    from sclab.tools import expression_trend
+
+    x = col.to_numpy(dtype=np.float64, na_value=np.nan)
+    use = np.isfinite(x) & (np.ones(adata.n_obs, bool) if mask is None else mask)
+    # under the minimum the fit is off: not computed (sclab's LOESS on a few tied x warns)
+    res = expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
+                           fit=fit if int(use.sum()) >= _GENES_MIN_FIT else None, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold))
+    n, n_dropped = int(res["n"]), int(res["n_dropped"])
+    n_cells = int(adata.n_obs if mask is None else mask.sum())
+    if not n:
+        return _genes_miss("no_cells", "No cells", f"{n_dropped:,} cells without {x_key}" if n_dropped else None, gene=gene, x_key=x_key, n_cells=n_cells, n_dropped=n_dropped)
+    curve = res["fit"]
+    fit_note = f"Fit needs {_GENES_MIN_FIT}+ cells" if fit == "loess" and n < _GENES_MIN_FIT else None
+    table = res["bins"]
+    cols = {c: table[c].tolist() for c in table.columns}
+
+    cell = np.flatnonzero(use)
+    xs, ys = x[cell], v[cell].astype(np.float64)
+    x_range, y_range = [float(xs.min()), float(xs.max())], [float(ys.min()), float(ys.max())]
+    spec = None
+    pts = 0
+    if n_points > 0:
+        pick = np.sort(np.random.default_rng(seed).choice(len(cell), min(int(n_points), len(cell)), replace=False))
+        _BUFFERS.update(points_x=np.ascontiguousarray(xs[pick], dtype=np.float32), points_y=np.ascontiguousarray(ys[pick], dtype=np.float32))
+        pts = int(len(pick))
+    if hist:
+        nx, ny = int(hist[0]), int(hist[1])
+        log = bool(x_log) and x_range[0] > 0
+        xe = np.geomspace(x_range[0], x_range[1], nx + 1) if log and x_range[1] > x_range[0] else np.linspace(*x_range, nx + 1) if x_range[1] > x_range[0] else np.linspace(x_range[0] - 0.5, x_range[1] + 0.5, nx + 1)
+        ye = np.linspace(*y_range, ny + 1) if y_range[1] > y_range[0] else np.linspace(y_range[0] - 0.5, y_range[1] + 0.5, ny + 1)
+        h, _, _ = np.histogram2d(xs, ys, bins=[xe, ye])
+        _BUFFERS.update(hist_counts=np.ascontiguousarray(h.astype(np.uint32)))
+        spec = {"nx": nx, "ny": ny, "x_edges": xe.tolist(), "y_edges": ye.tolist(), "max": int(h.max()), "x_log": log}
+    q = json.dumps
+    sel = selection if mask is not None else None
+    opts = {"bins": int(bins), "binning": binning, **({"fit": "loess", "frac": float(frac)} if curve else {}), **({"expr_threshold": float(expr_threshold)} if expr_threshold else {})}
+    L = _genes_code_head(f"{gene} along {x_key}", label, sel)
+    L += [f"s = sclab.tools.expression_trend(adata, {q(gene)}, {q(x_key)}, {_genes_args(lay, sel, **opts)})",
+          '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + ('; s["fit"]: x, y, lo, hi' if curve else ''), '',
+          'fig = go.Figure()',
+          'b = s["bins"]',
+          'fig.add_scatter(x=b["center"], y=b["mean"], mode="markers", name="Bin mean", error_y=dict(type="data", symmetric=False, array=b["q3"] - b["mean"], arrayminus=b["mean"] - b["q1"]))']
+    if curve:
+        L += ['fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="LOESS")',
+              f'fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="{round(100 * ci)}% band")']
+    L += [f'fig.update_layout(template="simple_white", height=600, xaxis_title={q(x_key)}, yaxis_title={q(f"{gene} · {label}")})', 'fig']
+    return _genes_clean({
+        "state": "ok", "gene": gene, "x_key": x_key, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
+        "n": n, "n_cells": n_cells, "n_dropped": n_dropped, "binning": binning, "expr_threshold": float(expr_threshold),
+        "bins": cols, "fit": curve, "fit_note": fit_note, "x_range": x_range, "y_range": y_range,
+        "points": {"n": pts} if pts else None, "hist": spec,
+        "code": "\n".join(L) + "\n", "seconds": round(time.perf_counter() - t0, 3),
+    })
+
+
 # ---------------------------------------------------------------- pinned views
 # sclab's pinned views (sclab.dataset.plotter._views, spec version 3) are stored in
 # ``adata.uns["sclab"]["views"]`` as a JSON string, so they travel with the h5ad file and views

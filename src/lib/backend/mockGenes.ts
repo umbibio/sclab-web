@@ -1,0 +1,527 @@
+// The mock backend's Genes plot tab: the numbers of sclab 0.5.0.dev58's expression_by_group and expression_trend (plus
+// the 5-95% whiskers, the sampled cells, the 2D histogram and the Code view's text that sclab_web.rpc adds), computed on
+// arrays. The same formulas as sclab (quantiles by linear interpolation as numpy, one Scott bandwidth for the violins,
+// LOESS local linear with tricube weights and the pointwise band), so scripts/check-genes.mjs holds the mock against the
+// real sclab number for number. Pure functions: the host (mock.ts) picks the gene's values, the columns and the cells.
+import type { GenesBins, GenesByGroup, GenesGroup, GenesTrend } from './protocol';
+
+export const GENES_MIN_FIT = 50;
+
+/** numpy.quantile (linear) of an ascending array. */
+export function quantile(sorted: ArrayLike<number>, q: number): number {
+  const n = sorted.length;
+  const pos = q * (n - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(lo + 1, n - 1);
+  const t = pos - lo;
+  const d = sorted[hi] - sorted[lo];
+  return t >= 0.5 ? sorted[hi] - d * (1 - t) : sorted[lo] + d * t; // numpy's lerp
+}
+
+const sortedCopy = (a: ArrayLike<number>): Float64Array => Float64Array.from(a).sort();
+
+/** Statistics.NormalDist().inv_cdf (Acklam's rational approximation, then Newton steps: ~1e-13). */
+export function normInv(p: number): number {
+  const a = [-3.969683028665376e1, 2.209460984245205e2, -2.759285104469687e2, 1.38357751867269e2, -3.066479806614716e1, 2.506628277459239];
+  const b = [-5.447609879822406e1, 1.615858368580409e2, -1.556989798598866e2, 6.680131188771972e1, -1.328068155288572e1];
+  const c = [-7.784894002430293e-3, -3.223964580411365e-1, -2.400758277161838, -2.549732539343734, 4.374664141464968, 2.938163982698783];
+  const d = [7.784695709041462e-3, 3.224671290700398e-1, 2.445134137142996, 3.754408661907416];
+  let x: number;
+  if (p < 0.02425) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    x = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  } else if (p > 1 - 0.02425) {
+    const q = Math.sqrt(-2 * Math.log(1 - p));
+    x = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  } else {
+    const q = p - 0.5;
+    const r = q * q;
+    x = ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  }
+  // Newton steps on the normal CDF (erf by its Taylor series: |x| below ~4 here, accurate to ~1e-13)
+  const erf = (z: number) => {
+    let term = z;
+    let sum = z;
+    for (let k = 1; k < 80; k++) {
+      term *= (-z * z) / k;
+      sum += term / (2 * k + 1);
+      if (Math.abs(term) < 1e-18) break;
+    }
+    return (2 / Math.sqrt(Math.PI)) * sum;
+  };
+  for (let it = 0; it < 4; it++) {
+    const f = 0.5 * (1 + erf(x / Math.SQRT2)) - p;
+    x -= f * Math.sqrt(2 * Math.PI) * Math.exp((x * x) / 2);
+  }
+  return x;
+}
+
+/** A seeded generator (mulberry32) for the samples. */
+function rng(seed: number): () => number {
+  let s = (seed + 0x9e3779b9) >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** `k` of `items` without replacement, ascending. */
+function sample(items: number[], k: number, rand: () => number): number[] {
+  if (k >= items.length) return items.slice();
+  const a = items.slice();
+  for (let i = 0; i < k; i++) {
+    const j = i + Math.floor(rand() * (a.length - i));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, k).sort((x, y) => x - y);
+}
+
+/** numpy.linspace: start + i * step, the last one exactly `hi`. */
+const linspace = (lo: number, hi: number, n: number): number[] => {
+  if (n === 1) return [lo];
+  const step = (hi - lo) / (n - 1);
+  return Array.from({ length: n }, (_, i) => (i === n - 1 ? hi : lo + i * step));
+};
+const mean = (v: ArrayLike<number>) => {
+  let s = 0;
+  for (let i = 0; i < v.length; i++) s += v[i];
+  return s / v.length;
+};
+const sd1 = (v: ArrayLike<number>) => {
+  if (v.length < 2) return NaN;
+  const m = mean(v);
+  let s = 0;
+  for (let i = 0; i < v.length; i++) s += (v[i] - m) ** 2;
+  return Math.sqrt(s / (v.length - 1));
+};
+/** NaN and infinities as null (the JSON of the real backend). */
+const fin = (x: number): number | null => (Number.isFinite(x) ? x : null);
+
+// ---------------------------------------------------------------- by a category
+
+export interface ByGroupInput {
+  gene: string;
+  groupby: string;
+  layer: string;
+  layerLabel: string;
+  /** the gene's value in every cell */
+  values: ArrayLike<number>;
+  /** the group of every cell: an index in `categories`, -1 for missing */
+  codes: ArrayLike<number>;
+  categories: string[];
+  /** the chosen cells (null: all) */
+  keep: ArrayLike<number> | null;
+  /** a selection's recorded form for the Code view (null: all cells) */
+  selection?: Record<string, unknown> | null;
+  nPoints?: number;
+  exprThreshold?: number;
+  nGrid?: number;
+  seed?: number;
+}
+
+/** sclab's expression_by_group + the 5-95% whiskers + `points` (a sample shared evenly by the groups); null when no cell
+ *  has a group (the host answers "No cells"). */
+export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
+  const { values: x, codes, categories, keep } = inp;
+  const nGrid = inp.nGrid ?? 64;
+  const thr = inp.exprThreshold ?? 0;
+  const N = x.length;
+  let nCells = 0;
+  for (let i = 0; i < N; i++) if (!keep || keep[i]) nCells++;
+  const cells: number[][] = categories.map(() => []);
+  let lo = Infinity;
+  let hi = -Infinity;
+  const pooled: number[] = [];
+  for (let i = 0; i < N; i++) {
+    if (codes[i] < 0 || (keep && !keep[i])) continue;
+    cells[codes[i]].push(i);
+    if (x[i] < lo) lo = x[i];
+    if (x[i] > hi) hi = x[i];
+    if (x[i] > thr) pooled.push(x[i]);
+  }
+  const used = cells.map((c, k) => k).filter((k) => cells[k].length);
+  if (!used.length) return null;
+  const grid = linspace(lo, hi, nGrid);
+  const step = nGrid > 1 ? grid[1] - grid[0] : 0;
+  const h = pooled.length > 1 ? sd1(pooled) * pooled.length ** -0.2 : NaN;
+  const hKde = h > 0 ? h : step || 1;
+  const cap = inp.nPoints && inp.nPoints > 0 ? Math.max(1, Math.floor(inp.nPoints / used.length)) : 0;
+  const rand = rng(inp.seed ?? 0);
+  const groups: GenesGroup[] = [];
+  const density = new Float32Array(used.length * nGrid);
+  const pg: number[] = [];
+  const pc: number[] = [];
+  used.forEach((k, gi) => {
+    const idx = cells[k];
+    const v = sortedCopy(idx.map((i) => x[i]));
+    const expressing = idx.map((i) => x[i]).filter((a) => a > thr);
+    const q1 = quantile(v, 0.25);
+    const q3 = quantile(v, 0.75);
+    const iqr = q3 - q1;
+    const frac = expressing.length / idx.length;
+    const d = new Array<number>(nGrid).fill(0);
+    if (expressing.length && step > 0) {
+      for (let g = 0; g < nGrid; g++) {
+        let s = 0;
+        for (const e of expressing) s += Math.exp(-0.5 * ((grid[g] - e) / hKde) ** 2);
+        d[g] = s;
+      }
+      let area = 0;
+      for (let g = 0; g < nGrid; g++) area += d[g];
+      area = step * (area - (d[0] + d[nGrid - 1]) / 2);
+      for (let g = 0; g < nGrid; g++) d[g] = area > 0 ? (d[g] * frac) / area : 0;
+    }
+    density.set(d, gi * nGrid);
+    groups.push({
+      group: categories[k],
+      cat: k,
+      n: idx.length,
+      n_expressing: expressing.length,
+      pct_expressing: 100 * frac,
+      zero_fraction: 1 - frac,
+      mean: mean(v),
+      median: quantile(v, 0.5),
+      q1,
+      q3,
+      whisker_low: v.find((a) => a >= q1 - 1.5 * iqr)!,
+      whisker_high: [...v].reverse().find((a) => a <= q3 + 1.5 * iqr)!,
+      p5: quantile(v, 0.05),
+      p95: quantile(v, 0.95),
+    });
+    if (cap) {
+      for (const i of sample(idx, cap, rand)) {
+        pg.push(gi);
+        pc.push(i);
+      }
+    }
+  });
+  const n = groups.reduce((a, g) => a + g.n, 0);
+  const out: GenesByGroup = {
+    state: 'ok',
+    gene: inp.gene,
+    groupby: inp.groupby,
+    layer: inp.layer,
+    layer_label: inp.layerLabel,
+    cells: keep ? 'selection' : 'all',
+    categories,
+    groups,
+    bandwidth: fin(h),
+    expr_threshold: thr,
+    n,
+    n_cells: nCells,
+    n_dropped: nCells - n,
+    value_range: [grid[0], grid[nGrid - 1]],
+    n_grid: nGrid,
+    points: cap ? { n: pc.length, per_group: cap } : null,
+    code: '',
+    seconds: 0,
+    grid: Float32Array.from(grid),
+    density,
+  };
+  if (cap) {
+    out.points_group = Uint16Array.from(pg);
+    out.points_cell = Uint32Array.from(pc);
+    out.points_value = Float32Array.from(pc, (i) => x[i]);
+  }
+  const sel = keep ? (inp.selection ?? null) : null;
+  const q = JSON.stringify;
+  const L = codeHead(`${inp.gene} by ${inp.groupby}`, inp.layerLabel, sel);
+  L.push(
+    `s = sclab.tools.expression_by_group(adata, ${q(inp.gene)}, ${q(inp.groupby)}, ${args(inp.layer, sel, thr ? [['expr_threshold', pyNum(thr)]] : [])})`,
+    '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
+    '# grid and density: the violin of the expressing cells (its area is the fraction expressing)',
+    '',
+    'top = max(max(g["density"]) for g in s["groups"]) or 1',
+    'fig = go.Figure()',
+    'for i, g in enumerate(s["groups"]):',
+    '    half = 0.45 * np.asarray(g["density"]) / top',
+    '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
+    `fig.update_layout(template="simple_white", height=600, yaxis_title=${pyStr(`${inp.gene} · ${inp.layerLabel}`)},`,
+    '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
+    'fig',
+  );
+  out.code = L.join('\n') + '\n';
+  return out;
+}
+
+// ---------------------------------------------------------------- along a number
+
+export interface TrendInput {
+  gene: string;
+  xKey: string;
+  layer: string;
+  layerLabel: string;
+  values: ArrayLike<number>;
+  /** x of every cell (NaN or infinite: left out) */
+  x: ArrayLike<number>;
+  keep: ArrayLike<number> | null;
+  selection?: Record<string, unknown> | null;
+  bins?: number;
+  binning?: 'quantile' | 'width';
+  fit?: 'loess' | null;
+  frac?: number;
+  ci?: number;
+  nPoints?: number;
+  hist?: [number, number] | null;
+  xLog?: boolean;
+  exprThreshold?: number;
+  nGrid?: number;
+  seed?: number;
+}
+
+/** sclab's _local_linear: LOESS at each of `x0` (tricube weights over the k nearest of the ascending `xs`): the fit,
+ *  sum(l_i^2) and the weight a cell at x0 itself gets. */
+function localLinear(xs: Float64Array, ys: Float64Array, x0: number[], k: number) {
+  const n = xs.length;
+  const fit = new Array<number>(x0.length);
+  const sumL2 = new Array<number>(x0.length);
+  const selfL = new Array<number>(x0.length);
+  const w = new Float64Array(k);
+  const l = new Float64Array(k);
+  x0.forEach((x, j) => {
+    // the k nearest form the window xs[a:a+k]: the least a whose window is not farther on the right than on the left
+    let i = 0;
+    let top = n;
+    while (i < top) {
+      const m = (i + top) >> 1;
+      if (xs[m] < x) i = m + 1;
+      else top = m;
+    }
+    let lo = Math.max(0, i - k);
+    let hi = Math.min(i, n - k);
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (x - xs[mid] > xs[Math.min(mid + k, n - 1)] - x) lo = mid + 1;
+      else hi = mid;
+    }
+    const a = lo;
+    const h = Math.max(x - xs[a], xs[a + k - 1] - x);
+    let s0 = 0;
+    let s1 = 0;
+    let s2 = 0;
+    for (let t = 0; t < k; t++) {
+      const d = xs[a + t] - x;
+      let u = h > 0 ? Math.abs(d) / h : d !== 0 ? 1 : 0;
+      u = Math.max(1 - u * u * u, 0);
+      w[t] = u * u * u;
+      s0 += w[t];
+      s1 += w[t] * d;
+      s2 += w[t] * d * d;
+    }
+    const det = s0 * s2 - s1 * s1;
+    let f = 0;
+    let sl = 0;
+    if (det > 1e-12 * s0 * s2) {
+      for (let t = 0; t < k; t++) {
+        const d = xs[a + t] - x;
+        l[t] = (w[t] * (s2 - s1 * d)) / det;
+      }
+      selfL[j] = s2 / det;
+    } else {
+      for (let t = 0; t < k; t++) l[t] = w[t] / s0;
+      selfL[j] = 1 / s0;
+    }
+    for (let t = 0; t < k; t++) {
+      f += l[t] * ys[a + t];
+      sl += l[t] * l[t];
+    }
+    fit[j] = f;
+    sumL2[j] = sl;
+  });
+  return { fit, sumL2, selfL };
+}
+
+/** sclab's expression_trend + the sampled cells and the 2D histogram; null when no cell has a finite x. */
+export function genesTrend(inp: TrendInput): GenesTrend | null {
+  const { values: y, x, keep } = inp;
+  const nBins = inp.bins ?? 20;
+  const binning = inp.binning ?? 'quantile';
+  const thr = inp.exprThreshold ?? 0;
+  const nGrid = inp.nGrid ?? 100;
+  const N = y.length;
+  let nCells = 0;
+  let nDropped = 0;
+  const idx: number[] = [];
+  for (let i = 0; i < N; i++) {
+    if (keep && !keep[i]) continue;
+    nCells++;
+    if (Number.isFinite(x[i])) idx.push(i);
+    else nDropped++;
+  }
+  if (!idx.length) return null;
+  idx.sort((a, b) => x[a] - x[b] || a - b);
+  const n = idx.length;
+  const xs = Float64Array.from(idx, (i) => x[i]);
+  const ys = Float64Array.from(idx, (i) => y[i]);
+  let edges: number[];
+  if (binning === 'quantile') {
+    edges = [...new Set(linspace(0, 1, nBins + 1).map((q) => quantile(xs, q)))];
+  } else edges = linspace(xs[0], xs[n - 1], nBins + 1);
+  if (edges.length < 2) edges = [edges[0], edges[0]];
+  const bounds = edges.slice(1, -1).map((e) => {
+    let a = 0;
+    let b = n;
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (xs[m] < e) a = m + 1;
+      else b = m;
+    }
+    return a;
+  });
+  const bins: GenesBins = { left: [], right: [], center: [], n: [], mean: [], sd: [], sem: [], q1: [], median: [], q3: [], pct_expressing: [] };
+  const cuts = [0, ...bounds, n];
+  for (let b = 0; b < edges.length - 1; b++) {
+    const v = ys.slice(cuts[b], cuts[b + 1]);
+    if (!v.length) continue;
+    const s = sd1(v);
+    const sv = v.slice().sort();
+    bins.left.push(edges[b]);
+    bins.right.push(edges[b + 1]);
+    bins.center.push((edges[b] + edges[b + 1]) / 2);
+    bins.n.push(v.length);
+    bins.mean.push(mean(v));
+    bins.sd.push(fin(s));
+    bins.sem.push(fin(s / Math.sqrt(v.length)));
+    bins.q1.push(quantile(sv, 0.25));
+    bins.median.push(quantile(sv, 0.5));
+    bins.q3.push(quantile(sv, 0.75));
+    bins.pct_expressing.push((100 * v.filter((a) => a > thr).length) / v.length);
+  }
+  let fit: GenesTrend['fit'] = null;
+  let fitNote: string | null = null;
+  if (inp.fit === 'loess') {
+    if (n < GENES_MIN_FIT) fitNote = `Fit needs ${GENES_MIN_FIT}+ cells`;
+    else {
+      const k = Math.min(n, Math.max(2, Math.ceil((inp.frac ?? 0.3) * n)));
+      const grid = linspace(xs[0], xs[n - 1], nGrid);
+      const { fit: yhat, sumL2 } = localLinear(xs, ys, grid, k);
+      const at = [...new Set(linspace(0, n - 1, Math.min(n, 500)).map((a) => Math.round(a)))];
+      const near = localLinear(xs, ys, at.map((i) => xs[i]), k);
+      let dof = 0;
+      let rss = 0;
+      at.forEach((i, j) => {
+        dof += 1 - 2 * near.selfL[j] + near.sumL2[j];
+        rss += (ys[i] - near.fit[j]) ** 2;
+      });
+      const sigma = dof > 0 ? Math.sqrt(rss / dof) : NaN;
+      const z = normInv((1 + (inp.ci ?? 0.95)) / 2);
+      const half = sumL2.map((s) => z * sigma * Math.sqrt(s));
+      fit = { x: grid, y: yhat.map(fin), lo: yhat.map((v, j) => fin(v - half[j])), hi: yhat.map((v, j) => fin(v + half[j])) };
+    }
+  }
+  const out: GenesTrend = {
+    state: 'ok',
+    gene: inp.gene,
+    x_key: inp.xKey,
+    layer: inp.layer,
+    layer_label: inp.layerLabel,
+    cells: keep ? 'selection' : 'all',
+    n,
+    n_cells: nCells,
+    n_dropped: nDropped,
+    binning,
+    expr_threshold: thr,
+    bins,
+    fit,
+    fit_note: fitNote,
+    x_range: [xs[0], xs[n - 1]],
+    y_range: [ys.reduce((a, b) => Math.min(a, b), Infinity), ys.reduce((a, b) => Math.max(a, b), -Infinity)],
+    points: null,
+    hist: null,
+    code: '',
+    seconds: 0,
+  };
+  if (inp.nPoints && inp.nPoints > 0) {
+    const pick = sample(Array.from({ length: n }, (_, i) => i), inp.nPoints, rng(inp.seed ?? 0));
+    out.points_x = Float32Array.from(pick, (i) => xs[i]);
+    out.points_y = Float32Array.from(pick, (i) => ys[i]);
+    out.points = { n: pick.length };
+  }
+  if (inp.hist) {
+    const [nx, ny] = inp.hist;
+    const [x0, x1] = out.x_range;
+    const [y0, y1] = out.y_range;
+    const log = !!inp.xLog && x0 > 0;
+    const xe = x1 > x0 ? (log ? Array.from({ length: nx + 1 }, (_, i) => Math.exp(Math.log(x0) + ((Math.log(x1) - Math.log(x0)) * i) / nx)) : linspace(x0, x1, nx + 1)) : linspace(x0 - 0.5, x1 + 0.5, nx + 1);
+    const ye = y1 > y0 ? linspace(y0, y1, ny + 1) : linspace(y0 - 0.5, y1 + 0.5, ny + 1);
+    if (log) {
+      xe[0] = x0;
+      xe[nx] = x1;
+    }
+    const find = (e: number[], v: number) => {
+      let a = 0;
+      let b = e.length - 1;
+      while (b - a > 1) {
+        const m = (a + b) >> 1;
+        if (v >= e[m]) a = m;
+        else b = m;
+      }
+      return a;
+    };
+    const counts = new Uint32Array(nx * ny);
+    for (let i = 0; i < n; i++) counts[find(xe, xs[i]) * ny + find(ye, ys[i])]++;
+    out.hist_counts = counts;
+    out.hist = { nx, ny, x_edges: xe, y_edges: ye, max: counts.reduce((a, b) => Math.max(a, b), 0), x_log: log };
+  }
+  const sel = keep ? (inp.selection ?? null) : null;
+  const q = JSON.stringify;
+  const opts: [string, string][] = [['bins', String(nBins)], ['binning', pyStr(binning)]];
+  if (fit) opts.push(['fit', pyStr('loess')], ['frac', pyNum(inp.frac ?? 0.3)]);
+  if (thr) opts.push(['expr_threshold', pyNum(thr)]);
+  const L = codeHead(`${inp.gene} along ${inp.xKey}`, inp.layerLabel, sel);
+  L.push(
+    `s = sclab.tools.expression_trend(adata, ${q(inp.gene)}, ${q(inp.xKey)}, ${args(inp.layer, sel, opts)})`,
+    '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + (fit ? '; s["fit"]: x, y, lo, hi' : ''),
+    '',
+    'fig = go.Figure()',
+    'b = s["bins"]',
+    'fig.add_scatter(x=b["center"], y=b["mean"], mode="markers", name="Bin mean", error_y=dict(type="data", symmetric=False, array=b["q3"] - b["mean"], arrayminus=b["mean"] - b["q1"]))',
+  );
+  if (fit) {
+    L.push(
+      'fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="LOESS")',
+      `fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="${Math.round(100 * (inp.ci ?? 0.95))}% band")`,
+    );
+  }
+  L.push(`fig.update_layout(template="simple_white", height=600, xaxis_title=${q(inp.xKey)}, yaxis_title=${pyStr(`${inp.gene} · ${inp.layerLabel}`)})`, 'fig');
+  out.code = L.join('\n') + '\n';
+  return out;
+}
+
+// ---------------------------------------------------------------- the Code view's text (as sclab_web.rpc writes it)
+
+/** Python's repr of a float or int (1.0, 0.3, 2). */
+function pyNum(v: number): string {
+  return Number.isInteger(v) ? v.toFixed(1) : String(v);
+}
+/** a string as json.dumps writes it (non-ASCII escaped) */
+function pyStr(s: string): string {
+  return JSON.stringify(s).replace(/[\u0080-￿]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+}
+function args(layer: string, selection: Record<string, unknown> | null, opts: [string, string][]): string {
+  return [`layer=${pyStr(layer)}`, ...(selection ? ['mask=mask'] : []), ...opts.map(([k, v]) => `${k}=${v}`)].join(', ');
+}
+function codeHead(name: string, layerLabel: string, selection: Record<string, unknown> | null): string[] {
+  const L = [`# ${name} · ${layerLabel}`, "# adata: this dataset's AnnData", 'import numpy as np', 'import sclab', 'import plotly.graph_objects as go', ''];
+  if (selection) L.push('# Cells: the selection', ...maskLines(selection), '');
+  return L;
+}
+/** sclab's _mask_lines for the filters of a selection (a shape or a stored mask: a line that says so). */
+function maskLines(sel: Record<string, unknown>): string[] {
+  const lit = (v: unknown): string => (typeof v === 'string' ? pyStr(v) : Array.isArray(v) ? `[${v.map(lit).join(', ')}]` : typeof v === 'boolean' ? (v ? 'True' : 'False') : Number.isInteger(v) ? String(v) : String(v));
+  const terms: string[] = [];
+  for (const [col, f] of Object.entries((sel.filters ?? {}) as Record<string, Record<string, unknown>>)) {
+    const o = `adata.obs[${pyStr(col)}]`;
+    if ('between' in f) terms.push(`${o}.between(${(f.between as unknown[]).map(lit).join(', ')})`);
+    else if ('isin' in f) terms.push(`${o}.isin(${lit(f.isin)})`);
+    else if ('not_in' in f) terms.push(`~${o}.isin(${lit(f.not_in)})`);
+    else if ('ge' in f) terms.push(`${o} >= ${lit(f.ge)}`);
+    else if ('le' in f) terms.push(`${o} <= ${lit(f.le)}`);
+  }
+  if (sel.shape) terms.push('shape  # the lasso or box: see the Select tab');
+  if (sel.mask) terms.push('stored_mask  # cells picked in the dashboard');
+  return terms.length ? [`mask = ${terms[0]}`, ...terms.slice(1).map((t) => `mask &= ${t}`)] : [];
+}

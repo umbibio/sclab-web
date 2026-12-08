@@ -662,6 +662,140 @@ export type PlotColor =
       column: string;
     };
 
+/** A Genes plot tab's selection of cells: "all", or the Select tab's selection as a recorded selection (the filters and
+ *  one shape as code, or a stored mask; Guided Pseudotime's `cells_selection` format). */
+export type GenesCells = { cells?: 'all' } | { cells: 'selection'; selection: Record<string, unknown> };
+
+/** Why a Genes plot has nothing to draw: the tab shows `message` with `why` under it (not an error). `gene`: the gene is not
+ *  in the data (`hvg_only`: the data was reduced to its HVGs); `layer`, `column`: not there; `not_categorical` (groupby) /
+ *  `not_numeric` (X): the column is the wrong kind; `no_cells`: no cell with a value in the chosen cells. */
+export interface GenesMiss {
+  state: 'miss';
+  reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells';
+  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells" */
+  message: string;
+  /** the line under it, when there is one: "the data holds the 2,000 HVGs only", "4,210 cells without dpt_pseudotime" */
+  why: string | null;
+  gene?: string;
+  groupby?: string;
+  x_key?: string;
+  layer?: string;
+  layer_label?: string;
+  hvg_only?: boolean;
+  n_cells?: number;
+  n_dropped?: number;
+}
+
+/** One group of `genes.by_group` (sclab expression_by_group, plus the 5-95% whiskers). */
+export interface GenesGroup {
+  /** the group's label (a bool: "True" / "False") */
+  group: string;
+  /** index in `categories`: the palette slot is `cat % 20` (--sc-cat-*), as the cell plot colors it */
+  cat: number;
+  n: number;
+  n_expressing: number;
+  /** 0-100 */
+  pct_expressing: number;
+  /** 0-1: the share of cells not in the violin */
+  zero_fraction: number;
+  /** over all the group's cells, zeros included */
+  mean: number;
+  median: number;
+  q1: number;
+  q3: number;
+  /** Tukey's whiskers (1.5 IQR) and the 5th and 95th percentiles: the same cells */
+  whisker_low: number;
+  whisker_high: number;
+  p5: number;
+  p95: number;
+}
+
+/** `genes.by_group` result (the numbers of the violins). Buffers: `grid` (float32, n_grid: the shared value axis, from the
+ *  lowest to the highest value of the cells), `density` (float32, groups x n_grid row-major: the violin of the expressing
+ *  cells, its integral over `grid` the group's expressing fraction), and with points `points_group` (uint16: index into
+ *  `groups`), `points_cell` (uint32: position in adata), `points_value` (float32). */
+export interface GenesByGroup {
+  state: 'ok';
+  gene: string;
+  groupby: string;
+  /** the layer read ("X" for X) and its caption name */
+  layer: string;
+  layer_label: string;
+  cells: 'all' | 'selection';
+  /** every category of `groupby` in order, empty ones too (plot.color's order: palette slot = index % 20) */
+  categories: string[];
+  /** the groups with cells, in category order */
+  groups: GenesGroup[];
+  /** the violins' shared kernel bandwidth; null when fewer than 2 cells express the gene */
+  bandwidth: number | null;
+  expr_threshold: number;
+  /** cells used; `n_cells`: cells in the chosen cells; `n_dropped`: of those, cells without a group */
+  n: number;
+  n_cells: number;
+  n_dropped: number;
+  value_range: [number, number];
+  n_grid: number;
+  /** the sample's size and its cells per group; null without `n_points` */
+  points: { n: number; per_group: number } | null;
+  /** Python of the view (the sclab call and a plotly figure) */
+  code: string;
+  seconds: number;
+  grid: Float32Array;
+  density: Float32Array;
+  points_group?: Uint16Array;
+  points_cell?: Uint32Array;
+  points_value?: Float32Array;
+}
+
+/** Per-bin numbers of `genes.trend`, one entry per non-empty bin in x order (sclab expression_trend); null: NaN (one cell). */
+export interface GenesBins {
+  left: number[];
+  right: number[];
+  center: number[];
+  n: number[];
+  mean: number[];
+  sd: (number | null)[];
+  sem: (number | null)[];
+  q1: number[];
+  median: number[];
+  q3: number[];
+  /** 0-100 */
+  pct_expressing: number[];
+}
+
+/** `genes.trend` result. Buffers: `points_x`, `points_y` (float32, a sample of the cells), `hist_counts` (uint32, nx x ny,
+ *  `hist_counts[i * ny + j]`: x bin i, y bin j; counts of all the cells used). */
+export interface GenesTrend {
+  state: 'ok';
+  gene: string;
+  x_key: string;
+  layer: string;
+  layer_label: string;
+  cells: 'all' | 'selection';
+  /** cells used (finite x); `n_cells`: cells in the chosen cells; `n_dropped`: of those, cells with NaN or infinite x */
+  n: number;
+  n_cells: number;
+  n_dropped: number;
+  binning: 'quantile' | 'width';
+  expr_threshold: number;
+  bins: GenesBins;
+  /** LOESS at `n_grid` x values (lo / hi: the band, null when fewer than 3 cells; y, lo and hi are null where sclab's fit
+   *  is undefined: a gap between a few tied x values); null without `fit` or under 50 cells */
+  fit: { x: number[]; y: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] } | null;
+  /** why `fit` is null though asked for: "Fit needs 50+ cells" */
+  fit_note: string | null;
+  x_range: [number, number];
+  y_range: [number, number];
+  points: { n: number } | null;
+  /** the 2D histogram's grid; `x_log`: x edges log-spaced (count columns) */
+  hist: { nx: number; ny: number; x_edges: number[]; y_edges: number[]; max: number; x_log: boolean } | null;
+  code: string;
+  seconds: number;
+  points_x?: Float32Array;
+  points_y?: Float32Array;
+  hist_counts?: Uint32Array;
+}
+
 /** A pinned view as sclab stores it in `uns["sclab"]["views"]` (sclab.dataset.plotter._views, spec version 3), so views
  *  round-trip with the notebook. Keys the app doesn't use are kept as they are. */
 export interface ViewSpec {
@@ -972,6 +1106,44 @@ export interface Methods {
    *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing"; in view only, a layer without a gene-major copy
    *  in the store: "Load the data into memory first · ...". */
   'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
+  /** One gene by a categorical obs column, the numbers of the Genes tab's violins (sclab expression_by_group; whiskers both
+   *  Tukey's and 5-95%). `layer` null: the log-normalized unscaled data (as plot.color), "X": X. `n_points` > 0: that many
+   *  sampled cells in all, shared by the groups. A gene, layer or column that is not there is a `state: 'miss'` result,
+   *  not an error; a stale selection (missing column or mask) raises. Typed arrays, transferred. */
+  'genes.by_group': {
+    params: {
+      gene: string;
+      groupby: string;
+      layer?: string | null;
+      n_points?: number;
+      expr_threshold?: number;
+      n_grid?: number;
+      seed?: number;
+    } & GenesCells;
+    result: GenesByGroup | GenesMiss;
+  };
+  /** One gene along a numeric obs column: bins, a LOESS fit with its band, a sample of the cells and a 2D histogram (sclab
+   *  expression_trend). `hist` [nx, ny] (null: none), `x_log`: log-spaced x bins of the histogram (count columns). Misses
+   *  and errors as genes.by_group; under 50 cells `fit` is null with a `fit_note`. Typed arrays, transferred. */
+  'genes.trend': {
+    params: {
+      gene: string;
+      x_key: string;
+      layer?: string | null;
+      bins?: number;
+      binning?: 'quantile' | 'width';
+      fit?: 'loess' | null;
+      frac?: number;
+      ci?: number;
+      n_points?: number;
+      hist?: [number, number] | null;
+      x_log?: boolean;
+      expr_threshold?: number;
+      n_grid?: number;
+      seed?: number;
+    } & GenesCells;
+    result: GenesTrend | GenesMiss;
+  };
   /** Pinned views stored in the dataset; a notebook view gets `web.history_success` from its history_hash. */
   'views.load': { params: Record<string, never>; result: { views: ViewSpec[] } };
   /** Store the pinned views in the dataset (uns["sclab"]["views"]); fills each view's history_hash. */

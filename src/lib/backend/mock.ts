@@ -33,6 +33,7 @@ import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
+import { genesByGroup, genesTrend } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1310,6 +1311,53 @@ export class MockBackend implements Backend {
     this.framesDirty = false;
   }
 
+  /** genes.by_group / genes.trend on the synthetic data (mockGenes.ts: sclab's numbers on arrays). A gene, layer or column
+   *  that is not there is a "miss" result, as the real backend answers. */
+  private genes(method: 'genes.by_group' | 'genes.trend', p: any): unknown {
+    const obs = (this.obsFrame ??= mockObs());
+    const pl = (this.plotFrame ??= mockPlot(obs));
+    const miss = (reason: string, message: string, why: string | null, extra: object = {}) => ({ state: 'miss', reason, message, why, ...extra });
+    const byGroup = method === 'genes.by_group';
+    const colName: string = byGroup ? p.groupby : p.x_key;
+    const info = MOCK_SUMMARY.obs.find((o) => o.name === colName);
+    const col = obs.cols.find((o) => o.name === colName);
+    const key = byGroup ? { groupby: colName } : { x_key: colName };
+    if (!info || !col) return miss('column', `column '${colName}' missing`, null, key);
+    if (byGroup && info.kind === 'numeric') return miss('not_categorical', `'${colName}' is not categories`, `it holds ${info.dtype.startsWith('int') ? 'integer' : 'floating'} values`, key);
+    if (!byGroup && info.kind !== 'numeric') return miss('not_numeric', `'${colName}' is not a number`, null, key);
+    const layer: string = p.layer ?? 'counts_log1p';
+    const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
+    if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
+    if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) return miss('layer', `layer '${layer}' missing`, null, { gene: p.gene, layer, layer_label: label, ...key });
+    if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
+    let v = mockGene(pl, p.gene);
+    if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
+    else if (layer === 'X') {
+      const m = v.reduce((a, b) => a + b, 0) / v.length;
+      const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) ** 2, 0) / v.length) || 1;
+      v = v.map((a) => (a - m) / sd);
+    }
+    let keep: Uint8Array | null = null;
+    if (p.cells === 'selection') {
+      keep = this.gpSel(p.selection);
+      if (!keep) throw valueError('No selection');
+    }
+    const selection = keep ? (p.selection as Record<string, unknown>) : null;
+    const gene = { gene: p.gene, layer, layerLabel: label, values: v, keep, selection, exprThreshold: p.expr_threshold ?? 0, nGrid: p.n_grid, seed: p.seed };
+    if (byGroup) {
+      const cats = this.categoriesOf(info);
+      const at = new Map(cats.map((c, j) => [c, j]));
+      const codes = Int32Array.from(col.values, (a) => (a === null ? -1 : (at.get(String(a)) ?? -1)));
+      const r = genesByGroup({ ...gene, groupby: p.groupby, codes, categories: cats, nPoints: p.n_points ?? 0 });
+      return r ?? miss('no_cells', 'No cells', null, { gene: p.gene, groupby: p.groupby, n_cells: keep ? keep.reduce((a, b) => a + b, 0) : obs.index.length });
+    }
+    const x = Float64Array.from(col.values, (a) => (a === null ? NaN : Number(a)));
+    const r = genesTrend({ ...gene, xKey: p.x_key, x, bins: p.bins, binning: p.binning, fit: p.fit ?? null, frac: p.frac, ci: p.ci, nPoints: p.n_points ?? 2000, hist: p.hist ?? null, xLog: !!p.x_log });
+    if (r) return r;
+    const nCells = keep ? keep.reduce((a, b) => a + b, 0) : obs.index.length;
+    return miss('no_cells', 'No cells', nCells ? `${nCells.toLocaleString('en-US')} cells without ${p.x_key}` : null, { gene: p.gene, x_key: p.x_key, n_cells: nCells, n_dropped: nCells });
+  }
+
   /** an obs column's categories as plot.color codes them */
   private categoriesOf(info: { name: string; kind: string; n_categories?: number }): string[] {
     return (
@@ -2074,6 +2122,12 @@ export class MockBackend implements Backend {
         const counts = categories.map(() => 0);
         for (const c of codes) if (c !== 255) counts[c]++;
         result = { kind: 'categorical', codes, categories, counts, na_code: 255, n_na: codes.filter((c) => c === 255).length, column: p.column };
+        break;
+      }
+      case 'genes.by_group':
+      case 'genes.trend': {
+        await sleep(60);
+        result = this.genes(method, p);
         break;
       }
       case 'result.volcano': {

@@ -1,0 +1,115 @@
+"""genes.by_group / genes.trend (sclab_web.rpc) on a small in-memory AnnData: the compact summaries, the buffers, the miss
+states, a selection as a mask, and no change to the dataset."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+from sclab_web import rpc
+
+
+@pytest.fixture()
+def adata():
+    rng = np.random.default_rng(0)
+    n, g = 240, 12
+    counts = rng.poisson(0.8, (n, g)).astype(np.float32)
+    leiden = np.repeat(["0", "1", "2"], n // 3)
+    counts[leiden == "1", 0] += rng.poisson(3, (leiden == "1").sum())
+    a = ad.AnnData(X=sp.csr_matrix(np.log1p(counts)), obs=pd.DataFrame(index=[f"c{i}" for i in range(n)]))
+    a.var_names = [f"G{i}" for i in range(g)]
+    a.layers["counts"] = sp.csr_matrix(counts)
+    a.obs["leiden"] = pd.Categorical(leiden, categories=["0", "1", "2", "3"])
+    a.obs["depth"] = counts.sum(axis=1)
+    pt = np.linspace(0, 1, n)
+    pt[::5] = np.nan
+    pt[1] = np.inf
+    a.obs["pt"] = pt
+    a.obs["flag"] = counts[:, 1] > 1
+    rpc.S.session = SimpleNamespace(adata=a, bytes_to_load=None)  # all the handlers read of the session
+    yield a
+    rpc.S.session = None
+    rpc._BUFFERS.clear()
+
+
+def taken():
+    return {k: v for k, v in rpc.take_buffers()}
+
+
+def test_by_group(adata):
+    r = json.loads(json.dumps(rpc.genes_by_group("G0", "leiden", layer="X", n_points=60)))  # JSON-clean
+    b = taken()
+    assert r["state"] == "ok" and r["categories"] == ["0", "1", "2", "3"]
+    assert [g["group"] for g in r["groups"]] == ["0", "1", "2"] and [g["cat"] for g in r["groups"]] == [0, 1, 2]  # "3" is empty
+    assert r["n"] == r["n_cells"] == 240 and r["n_dropped"] == 0
+    assert b["grid"].dtype == np.float32 and b["density"].shape == (3, r["n_grid"])
+    assert b["points_group"].dtype == np.uint16 and b["points_cell"].dtype == np.uint32 and len(b["points_value"]) == r["points"]["n"] <= 60
+    g1 = r["groups"][1]
+    assert 0 <= g1["pct_expressing"] <= 100 and g1["zero_fraction"] == pytest.approx(1 - g1["pct_expressing"] / 100)
+    assert g1["p5"] <= g1["median"] <= g1["p95"] and g1["whisker_low"] <= g1["q1"]
+    area = np.trapezoid(b["density"][1], b["grid"])
+    assert area == pytest.approx(g1["pct_expressing"] / 100, abs=2e-3)
+    assert "expression_by_group" in r["code"] and compile(r["code"], "code", "exec")
+
+
+def test_by_group_selection_and_no_side_effects(adata):
+    uns0, obs0 = dict(adata.uns), adata.obs.copy()
+    sel = {"filters": {"depth": {"ge": float(np.median(adata.obs["depth"]))}}}
+    r = rpc.genes_by_group("G0", "flag", layer="counts", cells="selection", selection=sel, expr_threshold=1)
+    taken()
+    assert r["cells"] == "selection" and r["n"] == r["n_cells"] < 240 and r["categories"] == ["False", "True"]
+    assert "mask = adata.obs[" in r["code"] and "mask=mask" in r["code"]
+    with pytest.raises(KeyError):
+        rpc.genes_by_group("G0", "leiden", cells="selection", selection={"mask": "sel9"})
+    assert "sclab" not in adata.uns  # sclab's lookup of a stale id would have created uns["sclab"]["selections"]
+    with pytest.raises(ValueError):
+        rpc.genes_by_group("G0", "leiden", cells="selection")
+    assert list(adata.uns) == list(uns0) and adata.obs.equals(obs0)
+
+
+def test_miss_states(adata):
+    def miss(r, reason):
+        assert r["state"] == "miss" and r["reason"] == reason and r["message"]
+        assert not rpc.take_buffers()
+
+    miss(rpc.genes_by_group("NOPE", "leiden", layer="X"), "gene")
+    miss(rpc.genes_by_group("G0", "leiden", layer="nope"), "layer")
+    miss(rpc.genes_by_group("G0", "nope", layer="X"), "column")
+    miss(rpc.genes_by_group("G0", "depth", layer="X"), "not_categorical")
+    miss(rpc.genes_trend("G0", "leiden", layer="X"), "not_numeric")
+    miss(rpc.genes_trend("G0", "flag", layer="X"), "not_numeric")
+    miss(rpc.genes_trend("G0", "pt", layer="X", cells="selection", selection={"filters": {"depth": {"ge": 1e9}}}), "no_cells")
+    r = rpc.genes_by_group("NOPE", "leiden", layer="X")
+    assert r["hvg_only"] is False
+    adata.var["highly_variable"] = True
+    assert rpc.genes_by_group("NOPE", "leiden", layer="X")["hvg_only"] is True
+
+
+def test_trend(adata):
+    r = json.loads(json.dumps(rpc.genes_trend("G0", "pt", layer="X", bins=8, fit="loess", hist=[6, 4], n_points=100)))
+    b = taken()
+    nan = int((~np.isfinite(adata.obs["pt"].to_numpy())).sum())
+    assert r["state"] == "ok" and r["n_dropped"] == nan and r["n"] == 240 - nan  # NaN and inf both
+    assert sum(r["bins"]["n"]) == r["n"] and len(r["bins"]["center"]) == len(r["bins"]["mean"])
+    assert r["fit"] and len(r["fit"]["x"]) == 100 and r["fit_note"] is None
+    assert b["hist_counts"].shape == (6, 4) and b["hist_counts"].sum() == r["n"] and b["hist_counts"].dtype == np.uint32
+    assert len(b["points_x"]) == len(b["points_y"]) == r["points"]["n"] == 100
+    assert r["hist"]["max"] == b["hist_counts"].max() and len(r["hist"]["x_edges"]) == 7
+    assert compile(r["code"], "code", "exec") and 'fit="loess"' in r["code"]
+
+
+def test_trend_small_selection_has_no_fit(adata):
+    r = rpc.genes_trend("G0", "pt", layer="X", cells="selection", selection={"filters": {"pt": {"ge": 0.87}}}, fit="loess")
+    taken()
+    assert 0 < r["n"] < 50 and r["fit"] is None and r["fit_note"] == "Fit needs 50+ cells" and r["bins"]["n"]
+    assert "fit=" not in r["code"]
+    assert rpc.genes_trend("G0", "depth", layer="X", fit=None)["fit_note"] is None
+    rpc.take_buffers()
+    with pytest.raises(ValueError):
+        rpc.genes_trend("G0", "depth", layer="X", fit="spline")
