@@ -330,8 +330,11 @@
     flex: 0 0 auto;
     display: flex;
     background: var(--sc-plottabs-bg, var(--sc-surface));
-    border-bottom: 1px solid var(--sc-plottabs-line, var(--sc-line-soft));
+    /* the line is an inset shadow, so the active tab's mark paints over it without overflowing the strip (a negative
+       margin did, and showed a vertical scrollbar); scroll only sideways when the tabs overflow */
+    box-shadow: inset 0 -1px 0 var(--sc-plottabs-line, var(--sc-line-soft));
     overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: thin;
   }
   .list {
@@ -350,8 +353,8 @@
     gap: 6px;
     min-width: 0;
     max-width: 100%;
+    box-sizing: border-box;
     height: 32px;
-    margin-bottom: -1px;
     padding: 0 var(--sc-s-3);
     border: 0;
     border-bottom: 2px solid transparent;
