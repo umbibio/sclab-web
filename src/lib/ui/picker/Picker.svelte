@@ -31,8 +31,8 @@
   const strip = $derived(stripModel());
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
   const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
-  /** embedded: only after Open dataset… (no dataset after Close has nothing to go back to) */
-  const embedBack = $derived(embedded && datasets.loaderOpen ? backTo : null);
+  /** embedded: only after Open dataset… with a dataset open (the No-dataset state has nothing to go back to) */
+  const embedBack = $derived(embedded ? datasets.backLink : null);
 
   function details(hash = '') {
     ui.bootReturn = 'picker';

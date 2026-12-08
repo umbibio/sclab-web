@@ -5,6 +5,7 @@
      cells become empty), add, Ordered. Locked while a job runs and in view only; the batch key can't be dropped or
      edited; a step sclab lacks is disabled. State: state/columns.svelte.ts. -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
   import { BATCH_TIP, DT_OPTS, dtTag, NEED_SCLAB } from '../../state/columns';
@@ -33,6 +34,15 @@
     void steps.busy;
     if (p.open) void columns.ensure(frame);
   });
+
+  let catListEl: HTMLElement | undefined = $state();
+  /** Add category: the new row's input takes focus. */
+  async function addCategory() {
+    columns.addRow(frame);
+    await tick();
+    const inputs = catListEl?.querySelectorAll<HTMLInputElement>('input.catname');
+    inputs?.[inputs.length - 1]?.focus();
+  }
 
   const add = $derived(p.add);
   const addCheck = $derived(columns.checkAdd(frame));
@@ -212,7 +222,7 @@
       {#if isCat && (p.mode === 'add' || (edit && edit.prev))}
         <div class="cats">
           <div class="catshead"><span class="label">Categories</span><span class="muted">{shownRows.length}</span></div>
-          <div role="list" aria-label="Categories" class="catlist">
+          <div role="list" aria-label="Categories" class="catlist" bind:this={catListEl}>
             {#each shownRows as k, i (k.id)}
               {@const err = catErrs[i] ?? ''}
               <div
@@ -266,7 +276,7 @@
           </div>
           {#if goneNote}<span role="status" class="gone">{goneNote}</span>{/if}
           <div>
-            <button type="button" class="btn ghost" data-sc="btn-ghost" disabled={!!lock} onclick={() => columns.addRow(frame)}><Icon name="plus" size={14} />Add category</button>
+            <button type="button" class="btn ghost" data-sc="btn-ghost" disabled={!!lock} onclick={addCategory}><Icon name="plus" size={14} />Add category</button>
           </div>
         </div>
         <div class="ordered">

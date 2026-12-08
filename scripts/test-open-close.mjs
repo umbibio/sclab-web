@@ -4,7 +4,7 @@
 // one, the size check's Cancel changes nothing, Open is the job "Opening dataset", a taken name gets " (2)", a
 // modified dataset is written to browser storage first, Cancel of the job goes back); the No-dataset state (nothing
 // current, loader on, a row loads, Open works); Close (clean at once; modified asks: Cancel, Keep in browser, Discard
-// changes for a sourced and a merged dataset; no browser storage).
+// changes for a sourced and a merged dataset; no browser storage); reopening a file whose entry is Not loaded (same entry and name) or In browser (a new " (2)").
 //
 //   node scripts/test-open-close.mjs
 import { mkdtempSync } from 'node:fs';
@@ -78,7 +78,7 @@ eq([names(), datasets.none, datasets.loader], [['pbmc'], false, false], 'one dat
 
 // ---------- Open dataset… with one open ----------
 datasets.add();
-eq([datasets.loaderOpen, datasets.loader, datasets.menu, ui.section], [true, true, false, 'analyze'], 'Open dataset…: the loader replaces Analyze');
+eq([datasets.loaderOpen, datasets.loader, datasets.menu, ui.section, datasets.backLink?.name], [true, true, false, 'analyze', 'pbmc'], 'Open dataset…: the loader replaces Analyze, Back to the current dataset');
 eq(datasets.current?.name, 'pbmc', 'the current dataset stays loaded');
 // the size check's Cancel returns to the loader, nothing else changes
 await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc3k.h5ad' });
@@ -133,7 +133,10 @@ eq([datasets.dialog, steps.job.phase, datasets.currentId, calls.includes('snapsh
 
 // ---------- the No-dataset state ----------
 eq([datasets.none, datasets.loader, dataset.summary, dataset.pending, ui.section, ui.viewOnly, steps.list.length], [true, true, null, null, 'analyze', false, 0], 'No dataset: nothing open, the loader shows, stores reset');
-eq(datasets.loaderOpen, false, 'no Back link without Open dataset…');
+eq([datasets.loaderOpen, datasets.backLink], [false, null], 'no Back link without Open dataset…');
+datasets.loaderOpen = true; // a leftover flag in the No-dataset state shows no Back link either
+eq(datasets.backLink, null, 'No dataset: no Back link even with loaderOpen set');
+datasets.loaderOpen = false;
 // a row loads it: job "Loading dataset", toast "Loaded <name>"
 const pbmc2 = datasets.list.find((d) => d.name === 'pbmc (2)');
 datasets.pick(pbmc2.id);
@@ -171,6 +174,28 @@ await datasets.close(liver.id);
 await datasets.discard(liver.id);
 eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver'), lastToast()], [true, null, '', true, true, 'Closed liver · changes discarded'], 'Discard (sourced): Not loaded, copy cleared, toast');
 eq([calls.includes('snapshot.save'), calls.includes('snapshot.delete'), steps.job.phase], [false, true, 'idle'], 'Discard: no save, no job, the copy deleted');
+
+// Reopening the file of a Not loaded entry (no browser copy) loads into that entry: same row, same name, History from the source
+const namesBefore = names();
+await openFromLoader('http://example.test/liver.h5ad');
+const liver1 = datasets.current;
+eq([liver1.id, names(), lastToast(), datasets.none], [liver.id, namesBefore, 'Opened liver', false], 'reopen after Discard: the same entry, no (2)');
+eq([liver1.baseHist, liver1.copy, liver1.edit, doneHist()], [liver1.baseHist, null, '', liver1.baseHist], 'reopen: a fresh History from the source, clean');
+// with a copy in the browser (kept, Modified) the same file gets a new entry
+liver1.baseHist = -1;
+await datasets.close(liver1.id);
+await datasets.keepClosed(liver1.id);
+eq([liver1.copy != null, liver1.edit], [true, 'Modified'], 'liver kept in browser, Modified');
+eq(datasets.reusableFor({ kind: 'url', url: 'http://example.test/liver.h5ad' }), null, 'a browser copy is never replaced');
+await openFromLoader('http://example.test/liver.h5ad');
+eq([datasets.current.name, names(), liver1.copy != null, liver1.edit], ['liver (2)', [...namesBefore, 'liver (2)'], true, 'Modified'], 'reopen with a browser copy: a new entry liver (2), the copy stays');
+// a clean current dataset opened again stays a new entry too (it is loaded, not Not loaded)
+await openFromLoader('http://example.test/liver.h5ad');
+eq([datasets.current.name, names().length], ['liver (3)', namesBefore.length + 2], 'the current dataset opened again: another entry');
+await datasets.close(datasets.currentId);
+const l3 = datasets.list.find((d) => d.name === 'liver (3)');
+const l2 = datasets.list.find((d) => d.name === 'liver (2)');
+datasets.list = datasets.list.filter((d) => d !== l3 && d !== l2);
 
 // ---------- Discard of a merged dataset removes it ----------
 datasets.pick(pbmc2.id);

@@ -20,6 +20,7 @@ import { workflows } from './workflows.svelte';
 export async function openPending(maxBarcodes: number | null, keepHvg = false) {
   if (ui.screen === 'workspace') return datasets.openFromLoader({ view: false, maxBarcodes, keepHvg });
   try {
+    const reuse = datasets.reusableFor(dataset.pending?.source);
     await leaveCurrent();
     // the workflow chosen in the app (Standard by default), never one stored in the file
     await dataset.openPending(maxBarcodes, workflows.ref);
@@ -30,7 +31,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
     tables.reset();
     plots.reset();
     plotData.reset();
-    await datasets.opened();
+    await datasets.opened(reuse);
     await steps.load();
     plots.applyWorkflowPlot(workflows.active?.plot); // the workflow's [plot], as far as the data has it
     if (keepHvg) await steps.keepOnlyHvgs();
@@ -49,6 +50,7 @@ export async function openPending(maxBarcodes: number | null, keepHvg = false) {
 export async function openView() {
   if (ui.screen === 'workspace') return datasets.openFromLoader({ view: true, maxBarcodes: null, keepHvg: false });
   try {
+    const reuse = datasets.reusableFor(dataset.pending?.source);
     await leaveCurrent();
     await dataset.openView(workflows.ref);
     if (dataset.pending) dataset.pending.phase = 'preparing';
@@ -58,7 +60,7 @@ export async function openView() {
     tables.reset();
     plots.reset();
     plotData.reset();
-    await datasets.opened();
+    await datasets.opened(reuse);
     await steps.load();
     plots.applyWorkflowPlot(workflows.active?.plot); // the workflow's [plot], as far as the data has it
     await views.load();

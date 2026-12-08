@@ -49,6 +49,21 @@ export function sourceName(src: DatasetSource): string {
   return path.split('/').filter(Boolean).pop() ?? src.url;
 }
 
+const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size && a.lastModified === b.lastModified;
+
+/** The same file, folder or URL: a URL by address, a local file by name, size and date, a folder by name and the
+ *  files (path, size, date). A Not loaded dataset reopened from it takes its entry back. */
+export function sameSource(a: DatasetSource, b: DatasetSource): boolean {
+  if (a.kind === 'url') return b.kind === 'url' && a.url === b.url;
+  if (a.kind === 'file') return b.kind === 'file' && sameFile(a.file, b.file);
+  if (a.kind === 'dir') return b.kind === 'dir' && a.name === b.name && a.files.length === b.files.length && a.files.every((f, i) => f.path === b.files[i].path && sameFile(f.file, b.files[i].file));
+  if (b.kind !== 'mtx' || a.name !== b.name || a.files.length !== b.files.length) return false;
+  return a.files.every((f, i) => {
+    const g = b.files[i];
+    return f.name === g.name && f.url === g.url && (f.file && g.file ? sameFile(f.file, g.file) : f.file === g.file);
+  });
+}
+
 /** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
 export function sourceWhere(src: DatasetSource): string {
   if (src.kind === 'mtx') return src.where ?? 'This computer';

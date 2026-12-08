@@ -234,7 +234,8 @@ export function columnEntryText(step: string, p: Record<string, unknown> | null 
 // ---------------------------------------------------------------- where a column comes from and where it is used
 
 /** The step that last wrote `<axis>:<column>`, by what the steps declare they write (views WRITES; a step that writes
- *  "everything" is not named). `writes` lists the keys of a history entry, `label` names its step. */
+ *  "everything" is not named). `writes` lists the keys of a history entry, `label` names its step. A column the column
+ *  steps made or edited last is the user's own: no step is named. */
 export function writtenBy(history: readonly HistoryEntry[], axis: Axis, column: string, writes: (h: HistoryEntry) => string[], label: (h: HistoryEntry) => string): string | null {
   const want = `${axis}:${column}`;
   let by: string | null = null;
@@ -242,7 +243,7 @@ export function writtenBy(history: readonly HistoryEntry[], axis: Axis, column: 
     if (h.status && h.status !== 'success') continue;
     for (const w of writes(h)) {
       const hit = w === want || (w.endsWith('*') && w.length > axis.length + 2 && want.startsWith(w.slice(0, -1)));
-      if (hit) by = label(h);
+      if (hit) by = isColumnStep(h.step) ? null : label(h);
     }
   }
   return by;

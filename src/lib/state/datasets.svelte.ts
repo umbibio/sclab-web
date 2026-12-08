@@ -10,7 +10,7 @@ import { BASELINE, gb, WASM_LIMIT } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt } from './clock.svelte';
-import { dataset, plainSource, sourceName } from './dataset.svelte';
+import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, type PlotControls } from './plots.svelte';
@@ -186,6 +186,12 @@ class Datasets {
     return this.none || this.loaderOpen;
   }
 
+  /** The embedded loader's "Back to <name>" link: only after Open dataset… with a dataset open, never in the No-dataset
+   *  state (nothing to go back to there, even if a leftover loaderOpen is set). */
+  get backLink(): DsRecord | null {
+    return this.loaderOpen && this.none === false ? (this.current ?? null) : null;
+  }
+
   /** The current dataset's edit state follows its history; the others keep theirs. */
   editOf(r: DsRecord): EditState {
     if (r.id !== this.currentId) return r.edit;
@@ -275,18 +281,28 @@ class Datasets {
     await this.leave(line);
   }
 
-  /** The picker opened a new dataset (dataset.summary is it): a record, now the current one. */
-  async opened(): Promise<void> {
+  /** The entry a file opened now would load into: Not loaded (not current, no browser copy) with the same source. A
+   *  copy in the browser (Modified or not) is never replaced: that file gets a new entry "<name> (2)". Ask before the
+   *  current dataset leaves (a clean one turns Not loaded then, and opening it again stays a new entry). */
+  reusableFor(src: DatasetSource | undefined): string | null {
+    if (!src) return null;
+    return this.list.find((d) => d.id !== this.currentId && d.copy == null && d.source && sameSource(d.source, src))?.id ?? null;
+  }
+
+  /** The picker opened a new dataset (dataset.summary is it): a record, now the current one. `reuse`: the Not loaded
+   *  entry it loads into (reusableFor): it keeps its id and name and starts its History fresh from the source. */
+  async opened(reuse: string | null = null): Promise<void> {
     const s = dataset.summary;
     if (!s) return;
     if (!this.list.length) {
       // the first dataset of this page: copies left by an earlier page are orphans
       void runtime.backend.call('snapshot.delete', { dir: COPY_DIR }).catch(() => {});
     }
-    const name = this.uniqueName(baseName(s.name));
+    const old = reuse ? this.rec(reuse) : undefined;
+    const name = old ? old.name : this.uniqueName(baseName(s.name));
     const n = doneLen(s.history);
     const r: DsRecord = {
-      id: `d${++this.seq}`,
+      id: old ? old.id : `d${++this.seq}`,
       name,
       source: dataset.source,
       info: dataset.sourceInfo,
@@ -305,7 +321,7 @@ class Datasets {
       parents: null,
       plot: null,
     };
-    this.list = [...this.list, r];
+    this.list = old ? this.list.map((d) => (d.id === old.id ? r : d)) : [...this.list, r];
     this.currentId = r.id;
     this.lastId = null;
     await this.measure(this.current!); // the list's own (reactive) record, not the plain object
@@ -572,7 +588,8 @@ class Datasets {
       toasts.push('error', `Can't open ${p.staged.name} · ${this.block}`);
       return;
     }
-    const name = this.uniqueName(baseName(p.staged.name));
+    const reuse = this.reusableFor(p.source);
+    const name = (reuse && this.rec(reuse)?.name) || this.uniqueName(baseName(p.staged.name));
     const size = p.info.load_bytes ?? p.staged.bytes;
     const loading = () => `Loading ${name} · ${gb(size)}`;
     const prev = this.current;
@@ -600,7 +617,7 @@ class Datasets {
       if (o.view) await dataset.openView(workflows.ref);
       else await dataset.openPending(o.maxBarcodes, workflows.ref);
       if (!steps.datasetJobIs(t)) return;
-      await this.opened();
+      await this.opened(reuse);
       const r = this.current!;
       await this.prepare(r);
       if (o.keepHvg) await steps.keepOnlyHvgs();

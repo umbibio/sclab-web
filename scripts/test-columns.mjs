@@ -194,6 +194,15 @@ eq(columns.usesOf('obs', 'leiden'), ['Differential expression input', 'Cluster o
 eq(columns.usesOf('var', 'highly_variable'), ['Preprocess output', 'PCA on HVGs fails until Preprocess runs again'], 'highly_variable adds the PCA warning');
 plots.pickColumn('leiden');
 eq(columns.editColorsPlot('obs'), 'Colors the plot · legend follows this order', 'a plot color note');
+// a column the user made (add_column) is their own: no "Written by", no step-output warning, no "<step> output" use
+eq(names('obs').includes('celltype'), true, 'celltype (add_column) is in the list');
+eq(columns.rows('obs').find((r) => r.name === 'celltype').by, null, 'an added column is not "written by" a step');
+await columns.startEdit('obs', 'celltype');
+eq([columns.panel('obs').mode, columns.editWarning('obs')], ['edit', ''], 'editing an added column: no step-output warning');
+columns.back('obs');
+eq(columns.usesOf('obs', 'celltype').some((u) => /output/.test(u)), false, 'drop uses: no "<step> output" for an added column');
+eq(columns.rows('obs').filter((r) => r.by).map((r) => r.by).some((b) => /add_column|set_categories|drop_columns/.test(b)), false, 'no raw column step name is ever shown');
+await columns.startEdit('obs', 'leiden');
 
 // ---------- Edit categories ----------
 const ed = columns.checkEdit('obs');
@@ -377,6 +386,15 @@ eq(S.columnEntryText('PCA', {}), null, 'other steps: null');
 eq(S.columnWrites('drop_columns', { axis: 'obs', columns: ['a', 'b'] }), ['obs:a', 'obs:b'], 'views: what a drop writes');
 eq(S.columnWrites('set_categories', { axis: 'var', column: 'g' }), ['var:g'], 'views: what set_categories writes');
 eq(S.writtenBy([run1('QC')], 'obs', 'x', () => ['*'], () => 'QC'), null, 'a step that writes everything is not named');
+{
+  const w = (h) => S.columnWrites(h.step, h.params);
+  const own = { step: 'set_categories', params: { axis: 'obs', column: 'leiden' }, status: 'success' };
+  const cl = { step: 'Cluster', params: {}, status: 'success' };
+  const both = (h) => (h.step === 'Cluster' ? ['obs:leiden'] : w(h));
+  eq(S.writtenBy([cl, own], 'obs', 'leiden', both, (h) => h.step), null, 'a step output edited by set_categories is the user\'s own now');
+  eq(S.writtenBy([own, cl], 'obs', 'leiden', both, (h) => h.step), 'Cluster', 'rerunning the step writes it again');
+  eq(S.writtenBy([{ step: 'add_column', params: { axis: 'obs', column: 'x' }, status: 'success' }], 'obs', 'x', w, (h) => h.step), null, 'add_column: nobody to name');
+}
 
 // ---------- reopen: the file's columns are back ----------
 await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
