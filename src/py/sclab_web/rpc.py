@@ -96,7 +96,7 @@ async def dispatch(name: str, params_json: str) -> str:
             result = await result
         return json.dumps({"ok": True, "result": result}, default=_json_default)
     except KeyboardInterrupt:
-        return json.dumps({"ok": False, "error": {"type": "Cancelled", "message": "Cancelled"}})
+        return json.dumps({"ok": False, "error": {"type": "Cancelled", "message": "Canceled"}})
     except BaseException as e:  # noqa: BLE001 - every error goes back to the UI
         return json.dumps(
             {
@@ -2020,7 +2020,7 @@ def result_delete(key: str):
 
 
 # ---------------------------------------------------------------- obs / var tables
-# Paged views of adata.obs and adata.var for History & tables (Observations, Genes). Paging, sort
+# Paged views of adata.obs and adata.var for History & tables (Cells, Genes). Paging, sort
 # and search stay in this glue: filter and sort on numpy arrays, then convert only the page.
 
 
@@ -2257,7 +2257,7 @@ def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: 
 
 @method("obs.csv")
 def obs_csv(sort: str | None = None, desc: bool = False, query: str | None = None, columns: list | None = None):
-    """Every row of the Observations table (searched, sorted, ``columns`` shown) as CSV text."""
+    """Every row of the Cells table (searched, sorted, ``columns`` shown) as CSV text."""
     return _frame_csv("obs", _adata().obs, "cell", sort, desc, query, columns)
 
 

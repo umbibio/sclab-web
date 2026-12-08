@@ -24,7 +24,7 @@ export const SELECT_FIRST = 'Select cells first';
 export const ALL_SELECTED = 'All cells selected';
 export const LOADING_TIP = 'Loading values…';
 /** the Label panel's errors */
-export const KEY_EXISTS = 'Key already exists · pick it from the list';
+export const KEY_EXISTS = 'Key already exists · choose it from the list';
 export const boolLabelError = (key: string) => `'${key}' is boolean · label must be True, False or empty`;
 export const NEW_KEY = '__new';
 
@@ -260,7 +260,7 @@ class SelectRun {
     if (!ok) return false;
     this.label = null;
     const shown = typeof value === 'boolean' ? (value ? 'True' : 'False') : value;
-    toasts.push('success', shown === '' ? `Cleared ${chk.name} on ${fmtInt(n)} cells` : `Labelled ${fmtInt(n)} cells · ${chk.name} = ${shown}`);
+    toasts.push('success', shown === '' ? `Cleared ${chk.name} on ${fmtInt(n)} cells` : `Labeled ${fmtInt(n)} cells · ${chk.name} = ${shown}`);
     return true;
   }
 

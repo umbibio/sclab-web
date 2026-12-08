@@ -156,7 +156,7 @@
 
   const rows = $derived(shown ? shown.rows : []);
   const total = $derived(shown?.total ?? 0);
-  /** "· 6 of 8 columns" once the user hides one, as in Observations/Genes */
+  /** "· 6 of 8 columns" once the user hides one, as in Cells/Genes */
   const colsPart = $derived.by(() => {
     const h = results.hidden[info.key] ?? [];
     const n = choosable.filter((c) => h.includes(c.name)).length;

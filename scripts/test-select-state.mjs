@@ -203,7 +203,7 @@ eq(keep2 > 0 && keep2 < s2.n_obs, true, 'a range of total_counts selects some ce
 // ---------- Label ----------
 const kinds = new Map(dataset.summary.obs.map((o) => [o.name, o.kind]));
 const f = (o) => ({ key: '', newKey: '', label: '', menu: false, ...o });
-eq(checkLabel(f({ key: NEW_KEY, newKey: 'leiden', label: 'x' }), kinds, true).err, 'Key already exists · pick it from the list', 'new key that exists');
+eq(checkLabel(f({ key: NEW_KEY, newKey: 'leiden', label: 'x' }), kinds, true).err, 'Key already exists · choose it from the list', 'new key that exists');
 eq(checkLabel(f({ key: 'is_doublet', label: 'doublet' }), kinds, true).err, "'is_doublet' is boolean · label must be True, False or empty", 'boolean label error');
 const chk = checkLabel(f({ key: 'is_doublet', label: '' }), kinds, true);
 eq([chk.err, chk.hint, chk.canApply], ['', 'Empty label clears to missing', true], 'empty label: clears to missing');
@@ -215,14 +215,14 @@ selectRun.setLabel({ label: 'T cells' });
 eq(selectRun.check.canApply, true, 'new key can apply');
 const nBefore = dataset.summary.n_obs;
 eq(await selectRun.applyLabel(), true, 'Label ran');
-eq(lastToast(), `Labelled ${keep2.toLocaleString('en-US')} cells · cell_group = T cells`, 'Label toast');
+eq(lastToast(), `Labeled ${keep2.toLocaleString('en-US')} cells · cell_group = T cells`, 'Label toast');
 const e3 = dataset.summary.history[dataset.summary.history.length - 1];
 eq([e3.step, e3.params.column, e3.params.label, e3.params.n, dataset.summary.n_obs], ['apply_label', 'cell_group', 'T cells', keep2, nBefore], 'apply_label recorded, cell count unchanged');
 eq(dataset.summary.obs.some((o) => o.name === 'cell_group' && o.kind === 'categorical'), true, 'new key is a categorical column');
 eq(selectRun.label, null, 'Label panel closed');
 await until(() => selection.current?.count === keep2, 'selection and count unchanged after Label');
 const g = await call('plot.color', { column: 'cell_group' });
-eq(g.counts, [keep2], 'the labelled cells');
+eq(g.counts, [keep2], 'the labeled cells');
 
 selectRun.toggleLabel();
 selectRun.setLabel({ key: 'is_doublet', label: 'True' });

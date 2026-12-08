@@ -28,7 +28,7 @@
       toasts.push('success', `${f.feature} installed`);
     } catch (e) {
       const type = toErrorInfo(e).type;
-      if (type === 'Cancelled') toasts.push('info', 'Install cancelled · nothing installed');
+      if (type === 'Cancelled') toasts.push('info', 'Install canceled · nothing installed');
       // a failure shows in the row (Failed · reason, Retry); Stop restarts Python and clears it
       else if (type !== 'Stopped') toasts.push('error', `Can't install ${f.feature} · ${packages.feature(f.feature)?.message ?? 'failed'}`, { label: 'Retry', run: () => void install(f) });
     }

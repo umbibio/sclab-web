@@ -227,8 +227,8 @@ const DROPS_CELLS = new Set(['drop_doublets']);
 
 /** "0.9 / 1.8 GB" (MB below 1 GB). */
 export function bytesPair(done: number, total: number): string {
-  if (total >= 2 ** 30) return `${(done / 2 ** 30).toFixed(1)} / ${(total / 2 ** 30).toFixed(1)} GB`;
-  return `${Math.round(done / 2 ** 20)} / ${Math.max(1, Math.round(total / 2 ** 20))} MB`;
+  if (total >= 2 ** 30) return `${(done / 2 ** 30).toFixed(1)} / ${(total / 2 ** 30).toFixed(1)}\u00a0GB`;
+  return `${Math.round(done / 2 ** 20)} / ${Math.max(1, Math.round(total / 2 ** 20))}\u00a0MB`;
 }
 
 /** After Cancel, how long to wait for KeyboardInterrupt before offering Stop (JobCard "cannot be interrupted"). */
@@ -622,8 +622,8 @@ class Steps {
     const r = this.runs[name];
     if (st === 'ok') return r?.time !== undefined ? `Ran ${fmtSec(r.time)}` : 'Ran';
     if (st === 'ready') return this.reasons(name).blocked ?? 'Ready';
-    if (st === 'running') return `Running ${elapsed} s`;
-    if (st === 'cancelled') return 'Cancelled';
+    if (st === 'running') return `Running ${elapsed}\u00a0s`;
+    if (st === 'cancelled') return 'Canceled';
     if (st === 'failed') return 'Failed';
     return this.reason(name) ?? '';
   }
@@ -952,7 +952,7 @@ class Steps {
       if (!action && stepKeys(schema ?? ({ name, description: name, label } as StepSchema)).some((k) => RESTORE_POINT.has(k))) {
         await this.saveRestorePoint(ctx);
         // Cancel pressed while the restore point was being written
-        if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
+        if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
       }
       ctx.snapId = this.snapId; // the latest restore point, from before this step or earlier
       Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
@@ -1005,11 +1005,11 @@ class Steps {
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
       const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
       const errText = `${info.type}: ${firstLine(info.message)}`;
-      log.event(`${label} · ${cancelled ? 'cancelled' : `failed · ${errText}`}`);
+      log.event(`${label} · ${cancelled ? 'canceled' : `failed · ${errText}`}`);
       if (preview) {
         // no History attempt and no run status: the step itself didn't run
         this.endJob();
-        if (cancelled) toasts.push('info', `${label} cancelled`);
+        if (cancelled) toasts.push('info', `${label} canceled`);
         else toasts.push('error', `${label} failed · ${errText}`, null, failKey(name));
         return false;
       }
@@ -1026,7 +1026,7 @@ class Steps {
       if (!ctx.started || !this.restoresAfter(name)) {
         this.runs[name] = record;
         this.endJob();
-        if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
+        if (cancelled) toasts.push('info', `${label} canceled · data unchanged`);
         else toasts.push('error', `${label} failed · data unchanged · ${errText}`, null, failKey(name));
         return false;
       }
@@ -1083,7 +1083,7 @@ class Steps {
       if (info.type === 'Stopped' || this.job.phase === 'restoring') return false; // stop() takes over
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
       const errText = `${info.type}: ${firstLine(info.message)}`;
-      log.event(`${label} · ${cancelled ? 'cancelled' : `failed · ${errText}`}`);
+      log.event(`${label} · ${cancelled ? 'canceled' : `failed · ${errText}`}`);
       this.attempts.push({
         at: before.length,
         step,
@@ -1094,7 +1094,7 @@ class Steps {
         time: new Date().toISOString(),
       });
       this.endJob();
-      if (cancelled) toasts.push('info', `${label} cancelled · data unchanged`);
+      if (cancelled) toasts.push('info', `${label} canceled · data unchanged`);
       else toasts.push('error', `${label} failed · data unchanged · ${errText}`, null, failKey(step));
       return false;
     }
@@ -1138,8 +1138,8 @@ class Steps {
       if (err.type === 'Stopped' || !mine()) return; // stop() takes over
       this.endJob();
       if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
-        log.event(`${EXCEL_LABEL} · cancelled`);
-        toasts.push('info', 'Excel export cancelled · nothing saved');
+        log.event(`${EXCEL_LABEL} · canceled`);
+        toasts.push('info', 'Excel export canceled · nothing saved');
       } else {
         const why = firstLine(err.message) || err.type;
         log.event(`${EXCEL_LABEL} · failed · ${err.type}: ${why}`);
@@ -1209,8 +1209,8 @@ class Steps {
       if (err.type === 'Stopped' || !mine()) return; // stop() takes over
       this.endJob();
       if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
-        log.event(`${H5AD_LABEL} · cancelled`);
-        toasts.push('info', '.h5ad export cancelled · nothing saved');
+        log.event(`${H5AD_LABEL} · canceled`);
+        toasts.push('info', '.h5ad export canceled · nothing saved');
       } else {
         const why = firstLine(err.message) || err.type;
         log.event(`${H5AD_LABEL} · failed · ${err.type}: ${why}`);
@@ -1312,8 +1312,8 @@ class Steps {
       if (err.type === 'Stopped' || !mine()) return; // stop() takes over
       this.endJob();
       if (isInterrupt(err.type)) {
-        log.event(`${LOAD_TITLE} · cancelled`);
-        toasts.push('info', 'Loading cancelled · view only');
+        log.event(`${LOAD_TITLE} · canceled`);
+        toasts.push('info', 'Loading canceled · view only');
       } else {
         const why = firstLine(err.message) || err.type;
         log.event(`${LOAD_TITLE} · failed · ${err.type}: ${why}`);
@@ -1351,7 +1351,7 @@ class Steps {
       await this.load();
       this.endJob();
       ui.setViewOnly(true);
-      if (restart) toasts.push('info', 'Loading cancelled · view only');
+      if (restart) toasts.push('info', 'Loading canceled · view only');
       else toasts.push('info', 'Dataset reopened · view only');
     } catch (e) {
       const info = toErrorInfo(e);
@@ -1496,7 +1496,7 @@ class Steps {
 
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
       const tail = lost ? ` · ${lost} later ${lost === 1 ? 'step' : 'steps'} lost` : '';
-      if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} cancelled · restored to before ${to}${tail}`);
+      if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
@@ -1690,7 +1690,7 @@ function defaultPanel(schema: StepSchema, values: Record<string, unknown> | unde
 
 /** "9.7 s" under 10 s, whole seconds above (mock: "Ran 9.7 s", "UMAP done · 12 s"). */
 export function fmtSec(s: number): string {
-  return s < 10 ? `${s.toFixed(1)} s` : `${Math.round(s)} s`;
+  return s < 10 ? `${s.toFixed(1)}\u00a0s` : `${Math.round(s)}\u00a0s`;
 }
 
 /** Download size: "12.6 MB", "0.7 MB" (one decimal under 100 MB), "120 MB". */
@@ -1701,7 +1701,7 @@ export function hasHvgMethod(vals: Record<string, unknown> | undefined): boolean
 
 export function mb(bytes: number): string {
   const m = bytes / 2 ** 20;
-  return `${m < 100 ? m.toFixed(1) : Math.round(m)} MB`;
+  return `${m < 100 ? m.toFixed(1) : Math.round(m)}\u00a0MB`;
 }
 
 export const steps = new Steps();

@@ -20,7 +20,7 @@ const LIMIT = gb(WASM_LIMIT);
 /** "about 3 min", "about 1 h 20 min" */
 function minutes(seconds: number): string {
   const m = Math.max(1, Math.round(seconds / 60));
-  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+  return m < 60 ? `${m}\u00a0min` : `${Math.floor(m / 60)}\u00a0h${m % 60 ? ` ${m % 60}\u00a0min` : ''}`;
 }
 
 export interface Verdict {

@@ -1530,7 +1530,7 @@ export class MockBackend implements Backend {
       if (!(e instanceof UploadError)) throw e;
       if (e.kind === 'cancelled') {
         this.mockSaves.delete(job);
-        throw new BackendError({ type: 'Cancelled', message: 'Upload cancelled' });
+        throw new BackendError({ type: 'Cancelled', message: 'Upload canceled' });
       }
       const resumable = (e.kind === 'network' || e.kind === 'expired') && !!e.resume;
       if (resumable) j.resume = e.resume!;
@@ -1545,7 +1545,7 @@ export class MockBackend implements Backend {
     this.cancelled = false;
     const steps = 20;
     for (let i = 0; i < steps; i++) {
-      if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
+      if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
       opts?.onEvent?.({ type: 'progress', label, done: i, total: steps });
       if (i % 5 === 0) opts?.onEvent?.({ type: 'log', stream: 'stdout', text: `${label}: chunk ${i + 1}/${steps}` });
       await sleep(ms / steps);
@@ -1668,7 +1668,7 @@ export class MockBackend implements Backend {
         const n = 30;
         const ms = this.hang ? 20000 : 6000;
         for (let i = 0; i <= n; i++) {
-          if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Cancelled' });
+          if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
           if (this.loadFail && i === n / 2)
             throw new BackendError({ type: 'OSError', message: 'connection reset while reading X/12.0', traceback: 'Traceback (mock)\nOSError: connection reset while reading X/12.0' });
           opts?.onEvent?.({ type: 'progress', label: 'Loading dataset', done: Math.round((total * i) / n), total });
@@ -1758,7 +1758,7 @@ export class MockBackend implements Backend {
         this.installCancelled = false;
         for (let i = 1; i <= 10; i++) {
           await sleep(150);
-          if (this.installCancelled) throw new BackendError({ type: 'Cancelled', message: 'Install cancelled' });
+          if (this.installCancelled) throw new BackendError({ type: 'Cancelled', message: 'Install canceled' });
           opts?.onEvent?.({ type: 'progress', label: `Installing ${p.feature}`, done: (total * i) / 10, total });
         }
         this.installed.add(p.feature);

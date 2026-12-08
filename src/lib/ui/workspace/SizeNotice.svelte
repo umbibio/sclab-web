@@ -53,7 +53,7 @@
       </button>
     {/if}
     <button type="button" class="btn btn-sm ghost" data-sc="btn-ghost" onclick={() => sizeCheck.continue()}>Continue anyway</button>
-    <button type="button" class="link" data-sc="link" onclick={() => toasts.push('info', 'Kernel connection · see Settings')}>Use a kernel</button>
+    <button type="button" class="link" data-sc="link" onclick={() => toasts.push('info', 'Connect a kernel in Settings')}>Use a kernel</button>
   </div>
 </div>
 

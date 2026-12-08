@@ -58,7 +58,7 @@
         <td class="params">{r.params}</td>
         <td class="stat">
           <span class="badge {r.status}" title={r.error ?? undefined}>
-            <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status}
+            <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status === 'cancelled' ? 'canceled' : r.status}
           </span>
         </td>
         <td class="r" title={r.at || undefined}>{r.time}</td>

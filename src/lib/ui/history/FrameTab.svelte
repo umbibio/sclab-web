@@ -1,7 +1,7 @@
-<!-- Observations / Genes tab of History & tables (Secondary.dc.html): adata.obs or adata.var as a paged table, the
+<!-- Cells / Genes tab of History & tables (Secondary.dc.html): adata.obs or adata.var as a paged table, the
      index first (cell barcode, gene name). Header click sorts (numbers high to low first); search, Columns and Download
      CSV sit in the tab strip (FrameTools). Genes: a row click colors the plot by the gene (Cmd/Ctrl+click: plot tab).
-     Observations: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
+     Cells: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
      again when the view or the dataset changes; while a step runs, Python is busy: the last page stays. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
@@ -117,7 +117,7 @@
       (shown && !rows.length ? (view.q.trim() ? 'No matches' : frame === 'obs' ? 'No cells' : 'No genes') : '') ||
       (!shown && steps.busy ? 'Step running' : ''),
   );
-  const unit = $derived(frame === 'obs' ? 'Observations' : 'Genes');
+  const unit = $derived(frame === 'obs' ? 'Cells' : 'Genes');
 </script>
 
 <div class="pane">

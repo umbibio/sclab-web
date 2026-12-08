@@ -32,7 +32,7 @@ export type LogView = 'output' | 'events' | 'errors';
 export const SEC_TABS: [SecTab, string][] = [
   ['history', 'History'],
   ['code', 'Code'],
-  ['obs', 'Observations'],
+  ['obs', 'Cells'],
   ['genes', 'Genes'],
   ['results', 'Results'],
   ['citations', 'Citations'],

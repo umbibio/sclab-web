@@ -116,7 +116,7 @@ await until(() => steps.job.dataset?.kind === 'load' && steps.job.phase === 'run
 await new Promise((r) => setTimeout(r, 200));
 steps.cancel();
 await until(() => !steps.busy, 'cancel done', 15000);
-eq([datasets.current?.name, lastToast()], ['merged', 'Loading cancelled · back to merged'], 'Cancel: back to merged');
+eq([datasets.current?.name, lastToast()], ['merged', 'Loading canceled · back to merged'], 'Cancel: back to merged');
 
 datasets.pick(a.id);
 datasets.confirmLoad();

@@ -581,7 +581,7 @@ class Views {
     const file = fileSafe(this.nameOf(v));
     try {
       if (v.kind === 'snapshot') {
-        toasts.push('info', `Download started · ${file}.png · ${dpi} dpi`);
+        toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
         saveBytes(`${file}.png`, new Uint8Array(await (await this.snapshotPng(v, dpi / 100)).arrayBuffer()), 'image/png');
         return;
       }
@@ -591,7 +591,7 @@ class Views {
       const zoom = this.zoomOf(v);
       const cc = v.spec.controls;
       const size: [number, number] = v.spec.web?.size ?? [num(cc.plot_width, 0) || 900, num(cc.plot_height, 0) || 600];
-      toasts.push('info', `Download started · ${file}.png · ${dpi} dpi`);
+      toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
       await savePng(file, viewFigure(c, d.pos, d.color, zoom, size, readTheme(document.body), dataset.summary), dpi);
     } catch (e) {
       toasts.push('error', `Can't save figure · ${firstLine(e)}`);

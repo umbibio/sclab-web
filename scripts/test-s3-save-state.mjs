@@ -141,7 +141,7 @@ try {
     if (steps.job.lastLine) lines.add(steps.job.lastLine);
     await sleep(5);
   }
-  eq([...lines].some((l) => /^Uploading \d+ of 25 MB$/.test(l)), true, 'job line: "Uploading X of 25 MB"');
+  eq([...lines].some((l) => /^Uploading \d+ of 25\u00a0MB$/.test(l)), true, 'job line: "Uploading X of 25 MB"');
   eq([objects.get('results/pbmc.h5ad')?.data.length, lastToast()], [MB24, 'Saved to s3://private/results/pbmc.h5ad'], 'saved: object written, toast');
   eq(toasts.msgs.at(-1).act?.label, 'Open in S3', 'toast action: Open in S3');
   eq([uploads.size, sent.some((s) => s.includes('"s3.save"'))], [0, true], 'multipart completed (no upload left open)');
@@ -152,9 +152,9 @@ try {
   ex2.setDest('s3');
   ex2.go('results/');
   await until(() => !!ex2.hit, 'HEAD finds the file');
-  eq(ex2.hitText.replace(/\d{4}-\d\d-\d\d$/, 'DATE'), 'pbmc.h5ad exists · 24 MB · DATE', 'overwrite warning');
+  eq(ex2.hitText.replace(/\d{4}-\d\d-\d\d$/, 'DATE'), 'pbmc.h5ad exists · 24\u00a0MB · DATE', 'overwrite warning');
   s3save.saveForm(ex2);
-  eq([ex2.confirm, s3save.form === ex2, ex2.overwriteText.startsWith('Overwrites s3://private/results/pbmc.h5ad · 24 MB · ')], [true, true, true], 'Replace asks first');
+  eq([ex2.confirm, s3save.form === ex2, ex2.overwriteText.startsWith('Overwrites s3://private/results/pbmc.h5ad · 24\u00a0MB · ')], [true, true, true], 'Replace asks first');
   s3save.saveForm(ex2);
   await until(() => !steps.busy, 'replace done');
   eq(lastToast(), 'Saved to s3://private/results/pbmc.h5ad', 'replaced');
@@ -176,15 +176,15 @@ try {
   s3save.cancel();
   eq(steps.job.phase, 'cancelling', 'Cancel: cancelling');
   await until(() => !steps.busy, 'cancelled');
-  eq([lastToast(), objects.has('results/cancel-me.h5ad'), uploads.size], ['Upload cancelled · nothing written', false, 0], 'cancelled: toast, nothing written, multipart aborted');
+  eq([lastToast(), objects.has('results/cancel-me.h5ad'), uploads.size], ['Upload canceled · nothing written', false, 0], 'cancelled: toast, nothing written, multipart aborted');
 
   // ---------- Network lost, then Resume ----------
   let part2 = 0;
   fault = (url) => (url.includes('partNumber=2') ? (part2++, new TypeError('fetch failed')) : undefined);
   await startSave('net');
   await until(() => !steps.busy, 'network lost', 20000);
-  eq([s3save.failed?.text, s3save.failed?.action, part2], ['Network lost at 17 of 25 MB', 'Resume', 4], 'network lost: the line, Resume, the part tried 4 times');
-  eq([lastToast(), uploads.size], ['Network lost at 17 of 25 MB', 1], 'toast; the multipart kept for Resume');
+  eq([s3save.failed?.text, s3save.failed?.action, part2], ['Network lost at 17 of 25\u00a0MB', 'Resume', 4], 'network lost: the line, Resume, the part tried 4 times');
+  eq([lastToast(), uploads.size], ['Network lost at 17 of 25\u00a0MB', 1], 'toast; the multipart kept for Resume');
   fault = null;
   sent.length = 0;
   s3save.act();

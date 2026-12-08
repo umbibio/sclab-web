@@ -1,4 +1,4 @@
-<!-- The scrolling part of a paged table (result tables, Observations, Genes): its own scroll with a sticky sortable
+<!-- The scrolling part of a paged table (result tables, Cells, Genes): its own scroll with a sticky sortable
      header and a sticky first column, then the rows. Columns carry what a click acts on: with `entity`, the row stands
      for that column's value (a gene) and is a button; a column with `act` makes its cells buttons that act on the
      column itself (an obs column: color by it). Search, count and paging belong to the caller. -->

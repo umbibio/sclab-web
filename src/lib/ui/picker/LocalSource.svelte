@@ -105,7 +105,7 @@
 <p class="notice">
   <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px" />
   <span
-    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the 4 GB limit · not uploaded'}</span
+    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the 4\u00a0GB limit · not uploaded'}</span
   >
 </p>
 

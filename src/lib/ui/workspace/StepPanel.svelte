@@ -69,10 +69,10 @@
     flavorSlow == null
       ? ''
       : flavorSlow > 30 * 60
-        ? 'Very slow in the browser · over 30 min'
-        : `Slow in the browser · about ${Math.max(1, Math.round(flavorSlow / 60))} min`,
+        ? 'Very slow in the browser · over 30\u00a0min'
+        : `Slow in the browser · about ${Math.max(1, Math.round(flavorSlow / 60))}\u00a0min`,
   );
-  const slow = $derived(est?.seconds != null && flavorSlow == null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))} min` : '');
+  const slow = $derived(est?.seconds != null && flavorSlow == null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
   /** "Use harmony": switches the flavor, other values stay. */
   const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
   /** The size check's slot: the panel of the QC slot that ran and of the next slot in the row. */
@@ -92,9 +92,9 @@
   );
   const memLine = $derived.by(() => {
     if (!est || est.peak_bytes == null) return '';
-    if (est.level === 'over') return `Needs about ${gb(est.peak_bytes)} GB · over ${LIMIT_GB} GB limit`;
+    if (est.level === 'over') return `Needs about ${gb(est.peak_bytes)}\u00a0GB · over ${LIMIT_GB}\u00a0GB limit`;
     // the size check's notice already says it on this panel
-    if (est.level === 'warn' && !sizeHere) return `Peak about ${gb(est.peak_bytes)} / ${LIMIT_GB} GB · may run out of memory`;
+    if (est.level === 'warn' && !sizeHere) return `Peak about ${gb(est.peak_bytes)} / ${LIMIT_GB}\u00a0GB · may run out of memory`;
     return '';
   });
   /** After the size check's Continue anyway: a warning icon by Run on long steps. */
@@ -120,7 +120,7 @@
   function pickPreprocess() {
     if (steps.hvgKey) steps.pick(steps.hvgKey);
   }
-  const kernel = () => toasts.push('info', 'Kernel connection · see Settings');
+  const kernel = () => toasts.push('info', 'Connect a kernel in Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(offer ? 'Install and run' : schema?.run_label || 'Run');
@@ -232,8 +232,8 @@
             {#if mine && !(job.action in PREVIEWS)}
               <button type="button" class="btn running" disabled>
                 <Icon name="loader-circle" size={16} spin />
-                {job.phase === 'cancelling' ? 'Cancelling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
-                {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)} s</span>{/if}
+                {job.phase === 'cancelling' ? 'Canceling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
+                {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
               </button>
             {:else if run?.st === 'failed' && !run.restored}
               <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
@@ -255,7 +255,7 @@
             {#if !mine && st === 'ok'}
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
             {:else if !mine && st === 'cancelled'}
-              <span class="result">{run?.restored ? `Cancelled · restored to before ${run.restored}` : 'Cancelled · data unchanged'}</span>
+              <span class="result">{run?.restored ? `Canceled · restored to before ${run.restored}` : 'Canceled · data unchanged'}</span>
             {/if}
             {#if next}
               <!-- Next only navigates, as its chip does; the job lock does not cover it -->

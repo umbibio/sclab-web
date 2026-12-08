@@ -16,6 +16,6 @@ export const LOAD_URL_BYTES_PER_SECOND = 20e6;
 
 /** "about 45 s" (5 s steps) below a minute, else "about 3 min". */
 export function aboutTime(seconds: number): string {
-  if (seconds < 57.5) return `about ${Math.max(5, Math.round(seconds / 5) * 5)} s`;
-  return `about ${Math.max(1, Math.round(seconds / 60))} min`;
+  if (seconds < 57.5) return `about ${Math.max(5, Math.round(seconds / 5) * 5)}\u00a0s`;
+  return `about ${Math.max(1, Math.round(seconds / 60))}\u00a0min`;
 }

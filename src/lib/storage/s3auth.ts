@@ -145,7 +145,7 @@ export const TEST_TEXT: Record<TestOutcome, string> = {
   skew: "Clock skew · check this computer's time",
   cors: 'No CORS access · the bucket must allow this site',
   nobucket: 'Bucket not found · check the name and endpoint',
-  expired: 'Credentials expired · reconnect',
+  expired: 'Credentials expired',
   denied: "Access denied · this key can't list the bucket",
   network: "Can't reach the server",
   other: 'Connection failed',

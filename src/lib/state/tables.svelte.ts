@@ -1,4 +1,4 @@
-// Observations and Genes of History & tables (Secondary.dc.html): paged views of adata.obs and adata.var
+// Cells and Genes of History & tables (Secondary.dc.html): paged views of adata.obs and adata.var
 // (`obs.table`, `var.table`). Per table: sort, search, page and hidden columns, plus the last page fetched, so the tab
 // shows it at once (and while a step runs) and fetches again only when the request or the dataset changed. The
 // dataset counts as changed whenever `dataset.summary` is replaced: after a step run, a restore or an open.
@@ -170,7 +170,7 @@ class Tables {
         columns: this.shownColumns(f),
       });
       saveText(`${baseName(dataset.summary?.name)}.${f}.csv`, r.text, 'text/csv');
-      toasts.push('info', `Exported ${f === 'obs' ? 'observations' : 'genes'} · ${fmtRows(r.rows)}`);
+      toasts.push('info', `Exported ${f === 'obs' ? 'cells' : 'genes'} · ${fmtRows(r.rows)}`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type !== 'Stopped') toasts.push('error', `Export failed · ${err.type}: ${err.message.split('\n')[0]}`);

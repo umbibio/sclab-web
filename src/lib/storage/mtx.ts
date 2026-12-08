@@ -332,5 +332,5 @@ export function probeModel(p: Pick<MtxProbe, 'roles' | 'sizes'>): MtxRolesModel 
 
 /** "about 0.9 GB" in memory for a matrix file of `matrixBytes` (about 5.4x its size), '' when unknown. */
 export function loadEstimate(matrixBytes: number): string {
-  return matrixBytes > 0 ? `about ${Math.max(0.1, (matrixBytes * 5.4) / 2 ** 30).toFixed(1)} GB` : '';
+  return matrixBytes > 0 ? `about ${Math.max(0.1, (matrixBytes * 5.4) / 2 ** 30).toFixed(1)}\u00a0GB` : '';
 }
