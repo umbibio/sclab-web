@@ -572,7 +572,7 @@ export class Scatter3D {
   private pointers = new Map<number, { x: number; y: number }>();
   private dragging = false;
   private moved = false;
-  private mode: 'orbit' | 'pan' = 'orbit';
+  private mode: 'orbit' | 'pan' | 'zoom' = 'orbit';
   private pinch = 0;
   /** how long the last hover pick took (ms) */
   lastPickMs = 0;
@@ -599,7 +599,9 @@ export class Scatter3D {
   private onDown = (e: PointerEvent) => {
     this.cv.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, this.local(e));
-    this.mode = e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+    // Ctrl/⌘- or middle-drag zooms (drag up: closer), as Plotly's 3D zoom drag
+    this.mode = e.button === 1 || e.ctrlKey || e.metaKey ? 'zoom' : e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+    if (e.button === 1) e.preventDefault();
     this.dragging = true;
     this.moved = false;
     if (this.pointers.size === 2) this.pinch = this.spread();
@@ -630,7 +632,8 @@ export class Scatter3D {
       if (this.pinch > 0 && s > 0) this.cam = zoom(this.cam, this.pinch / s);
       this.pinch = s;
       this.cam = pan(this.cam, dx / 2, dy / 2, this.w, this.h);
-    } else if (this.mode === 'pan') this.cam = pan(this.cam, dx, dy, this.w, this.h);
+    } else if (this.mode === 'zoom') this.cam = zoom(this.cam, Math.exp(Math.max(-0.5, Math.min(0.5, dy * 0.006))));
+    else if (this.mode === 'pan') this.cam = pan(this.cam, dx, dy, this.w, this.h);
     else this.cam = orbit(this.cam, dx, dy);
     this.render();
   };
