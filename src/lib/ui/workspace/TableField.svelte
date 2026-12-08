@@ -157,7 +157,7 @@
     const p = preview;
     if (!p || p.matched === null) return '';
     const miss = p.total - p.matched;
-    return `${fmtInt(p.matched)} of ${fmtInt(p.total)} ${p.noun} matched${miss ? ` · ${fmtInt(miss)} not in table` : ''}`;
+    return `${fmtInt(p.matched)} of ${fmtInt(p.total)}\u00a0${p.noun} matched${miss ? ` · ${fmtInt(miss)} not in table` : ''}`;
   });
 
   onDestroy(() => clearTimeout(timer));

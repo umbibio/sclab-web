@@ -36,7 +36,7 @@
   const heads = $derived(!q.trim() && opts.rec.length > 0);
 
   const meta = (c: FilterColumn) =>
-    c.t === 'num' ? (c.range ? spanText(c.range[0], c.range[1], selection.dpOf(c.name, c.range)) : '') : c.nValues != null ? `${c.nValues.toLocaleString('en-US')} ${c.nValues === 1 ? 'value' : 'values'}` : '';
+    c.t === 'num' ? (c.range ? spanText(c.range[0], c.range[1], selection.dpOf(c.name, c.range)) : '') : c.nValues != null ? fmtCount(c.nValues, 'value') : '';
   const typeWord = (c: FilterColumn) => (c.t === 'num' ? 'number' : c.t === 'bool' ? 'boolean' : 'category');
   const icon = (c: FilterColumn) => (c.t === 'num' ? 'hash' : c.t === 'bool' ? 'toggle-left' : 'tags');
 
