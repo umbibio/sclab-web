@@ -45,7 +45,7 @@ function encodeFrame(msg, buffers) {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev58', dropIopub = 0 } = {}) {
+export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev59', dropIopub = 0 } = {}) {
   // dropIopub: the first N execute_requests lose their iopub output (a PUB/SUB subscription not live yet after a restart)
   let iopubToDrop = dropIopub;
   const kernels = new Map();
