@@ -81,7 +81,10 @@ eq([0, 0.25, 0.5, 0.75, 1].map((p) => quantile(q, p)), [1, 2, 3, 4, 10], 'quanti
   const few = genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: y, x, keep: x.map((v) => (v < 30 ? 1 : 0)), fit: 'loess' });
   eq([few.n, few.fit, few.fit_note], [30, null, `Fit needs ${GENES_MIN_FIT}+ cells`], 'under 50 cells: no fit, the note');
   const tied = genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: y, x: x.map((v) => (v < 100 ? 1 : 2)), keep: null, bins: 2, fit: 'loess' });
-  ok(tied.fit.y.some((v) => v === null) && tied.fit.y[0] !== null, 'two distinct X values: the fit is null in the gap (as sclab)');
+  const finite = (f) => f && ['x', 'y', 'lo', 'hi'].every((k) => f[k].length === 100 && f[k].every((v) => Number.isFinite(v)));
+  ok(finite(tied.fit), 'two distinct X values: a fully finite fit, no null (sclab 0.5.0.dev60)');
+  const sameX = genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: y, x: x.map(() => 7), keep: null, bins: 2, fit: 'loess' });
+  ok(finite(sameX.fit) && sameX.fit.y.every((v) => v === sameX.fit.y[0]) && sameX.fit.lo[0] < sameX.fit.y[0], 'one distinct X value, 200 cells: a finite constant fit (the mean) with a band');
   eq(genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: y, x: x.map(() => NaN), keep: null }), null, 'every X NaN: null (No cells)');
   const one = genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: [1, 1, 1], x: [5, 5, 5], keep: null, bins: 4, fit: 'loess', hist: [4, 4] });
   eq([one.bins.n, one.bins.sd, one.hist.x_edges.length], [[3], [0], 5], 'one distinct x: one bin, a histogram around it');
