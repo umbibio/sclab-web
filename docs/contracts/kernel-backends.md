@@ -73,3 +73,7 @@ interface KernelProfile {
 - Setup 4: JupyterHub (OAuth, per-user servers, spawn progress through the hub API), deployment image.
 - S3 in kernel mode: the browser signs short-lived URLs; typed credentials never reach the kernel.
 - Server-side workspace replaces "Keep in browser"; reattach after reload.
+- Package installs into the kernel use the environment's own manager: `hello()` reports
+  `package_manager: {kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none', exe, prefix, reason?}` (pixi env, conda-meta,
+  uv's pyvenv.cfg, `python -m pip`; 'none' for an externally managed system Python). Installs then run
+  `uv pip install --python <exe>`, `conda/mamba install`, `pixi add`, or `pip install` accordingly.
