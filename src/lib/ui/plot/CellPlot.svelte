@@ -395,6 +395,8 @@
   let tool = $state<'lasso' | 'box' | null>(null);
   const selOff = $derived(is3 || drawing || !has);
   const selTool = $derived(dims === '2D' && !drawing ? tool : null);
+  // the 3D zoom drag's key: ⌘ on Apple platforms, else Ctrl
+  const zoomKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const toolTip = (name: string, key: string) => (is3 ? `${name} · 2D only` : drawing ? `${name} · off while drawing` : tool === key ? `${name} · Shift+drag adds · Alt+drag subtracts` : name);
 
   /** A lasso or box drawn on the scatter: its cells on the positions shown, as an sclab filter_rows shape. */
@@ -678,7 +680,7 @@
       class="tb"
       class:on={dims === '2D' && !selTool}
       aria-label="Pan"
-      title={is3 ? 'Pan · Shift+drag · Ctrl+drag or scroll to zoom' : is1 ? 'Pan · 2D and 3D' : 'Pan · drag · scroll to zoom'}
+      title={is3 ? 'Pan · Shift+drag' : is1 ? 'Pan · 2D and 3D' : 'Pan · drag · scroll to zoom'}
       aria-pressed={dims === '2D' && !selTool}
       disabled={is1}
       onclick={() => (tool = null)}
@@ -770,7 +772,7 @@
       <Icon name={is3 ? 'rotate-3d' : grouped ? 'move-vertical' : 'move-horizontal'} size={14} />
       {#if is3}
         <span class="phead">Drag to rotate</span>
-        <span>Shift+drag to pan · Ctrl+drag or scroll to zoom</span>
+        <span>Shift+drag to pan · {zoomKey}+drag or scroll to zoom</span>
       {:else if range}
         <span class="phead">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%) · {range.text}</span>
         <span>Drag again to replace the range</span>
