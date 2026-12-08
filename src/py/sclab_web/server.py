@@ -39,6 +39,9 @@ class IndexHandler(JupyterHandler):
         index = STATIC / "index.html"
         if not index.is_file():
             raise web.HTTPError(503, "The sclab web build is missing from this install (npm run build:kernel)")
+        # the app's cookie mode sends the _xsrf cookie back as X-XSRFToken on its POSTs (a kernel start, an interrupt):
+        # this page is the app's only visit, so the cookie is set here (a static page doesn't touch it on its own)
+        self.xsrf_token  # noqa: B018
         self.set_header("Content-Type", "text/html; charset=UTF-8")
         self.set_header("Cache-Control", "no-cache")
         self.finish(inject(index.read_text(encoding="utf-8"), self.base_url))

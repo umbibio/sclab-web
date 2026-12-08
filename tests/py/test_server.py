@@ -101,6 +101,24 @@ def test_index_with_profile(server):
     assert TOKEN not in body  # no token in the page
 
 
+def test_index_sets_xsrf_cookie(server):
+    # the app's cookie mode echoes _xsrf as X-XSRFToken on POST /api/kernels; no cookie, no kernel (403)
+    url, base = server
+    req = urllib.request.Request(url + "sclab/", headers={"Authorization": f"token {TOKEN}"})
+    with _opener.open(req, timeout=10) as r:
+        cookies = r.headers.get_all("Set-Cookie") or []
+    xsrf = next((c for c in cookies if c.startswith("_xsrf=")), None)
+    assert xsrf, cookies
+    value = xsrf.split(";")[0].split("=", 1)[1]
+    post = urllib.request.Request(
+        url + "api/kernels", data=b"{}", method="POST",
+        headers={"Authorization": f"token {TOKEN}", "Cookie": f"_xsrf={value}", "X-XSRFToken": value, "Content-Type": "application/json"},
+    )
+    with _opener.open(post, timeout=30) as r:
+        kid = json.loads(r.read())["id"]
+    urllib.request.urlopen(urllib.request.Request(url + f"api/kernels/{kid}", method="DELETE", headers={"Authorization": f"token {TOKEN}"}), timeout=30)
+
+
 def test_token_query_logs_in_and_assets(server):
     url, base = server
     status, headers, body = get(url + f"sclab/?token={TOKEN}")
