@@ -1,5 +1,5 @@
 // The Backend interface the UI talks to. Implementations: PyodideBackend (Web Worker),
-// MockBackend (no Python, for UI work), and later a Jupyter kernel backend.
+// MockBackend (no Python, for UI work), KernelBackend (a Jupyter kernel, kernel/client.ts).
 import type { S3Auth } from '../storage/s3auth';
 import type { BackendEvent, EnvInfo, Method, ParamsOf, ResultOf } from './protocol';
 
@@ -41,6 +41,9 @@ export interface Backend {
    */
   stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo>;
 
-  /** Global events not tied to a call (memory, stray logs). Returns an unsubscribe function. */
+  /** Global events not tied to a call (memory, stray logs, the kernel connection). Returns an unsubscribe function. */
   subscribe(fn: (e: BackendEvent) => void): () => void;
+
+  /** Secrets the backend holds (the kernel token), redacted from bug reports. */
+  secrets?(): string[];
 }

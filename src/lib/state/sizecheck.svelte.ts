@@ -10,7 +10,7 @@
 //
 // The limit is RAM, never a cell count. Not a modal, never blocks Run.
 import { runtime } from './runtime.svelte';
-import { WASM_LIMIT } from '../sizing';
+import { memoryLimit } from '../sizing';
 import type { HistoryEntry } from '../backend';
 
 /** sclab's step names */
@@ -48,7 +48,7 @@ class SizeCheck {
   /** "Peak about 3.4 / 4 GB · may run out of memory" while the notice is up, else '' */
   get notice(): string {
     if (this.state !== 'notice' || this.peak == null) return '';
-    return `Peak about ${(this.peak / 2 ** 30).toFixed(1)} / ${Math.round(WASM_LIMIT / 2 ** 30)}\u00a0GB · may run out of memory`;
+    return `Peak about ${(this.peak / 2 ** 30).toFixed(1)} / ${Math.round(memoryLimit() / 2 ** 30)}\u00a0GB · may run out of memory`;
   }
 
   /** After Continue anyway: Run on long steps carries a warning icon with this tooltip. */
@@ -87,7 +87,7 @@ class SizeCheck {
       const r = await runtime.backend.call('estimate.pipeline', { after: QC_STEP });
       if (n !== this.seq || r.peak_bytes == null) return;
       this.peak = r.peak_bytes;
-      this.state = r.peak_bytes >= WARN * WASM_LIMIT ? 'notice' : fits;
+      this.state = r.peak_bytes >= WARN * memoryLimit() ? 'notice' : fits;
     } catch {
       // no estimate (older sclab, no dataset): QC leaves no notice, Subsample keeps what was shown
     }
@@ -129,7 +129,7 @@ class SizeCheck {
     }
     if (this.subAt >= 0 && !isStep(history[this.subAt], this.subStep)) {
       this.peak = this.prevPeak;
-      this.state = this.peak != null && this.peak >= WARN * WASM_LIMIT ? 'notice' : '';
+      this.state = this.peak != null && this.peak >= WARN * memoryLimit() ? 'notice' : '';
       this.subAt = -1;
       this.prevPeak = null;
     }

@@ -10,12 +10,13 @@
   /** "1.2", "4" */
   const gb = (b: number) => (b / GB).toFixed(1).replace(/\.0$/, '');
   const mem = $derived(runtime.memory);
+  const kernel = runtime.backend.kind === 'kernel';
   const pct = $derived(mem && mem.limit > 0 ? Math.min(100, (mem.used / mem.limit) * 100) : 0);
   const level = $derived(pct >= 90 ? 'danger' : pct >= 75 ? 'warn' : 'ok');
   const text = $derived(mem ? `${gb(mem.used)} / ${gb(mem.limit)}\u00a0GB` : '– / –\u00a0GB');
   const tip = $derived(
     mem
-      ? `Browser memory · ${fmtInt(Math.round(mem.used / MB))} of ${fmtInt(Math.round(mem.limit / MB))}\u00a0MB · ${Math.round(pct)}% · WebAssembly limit`
+      ? `${kernel ? 'Kernel memory' : 'Browser memory'} · ${fmtInt(Math.round(mem.used / MB))} of ${fmtInt(Math.round(mem.limit / MB))}\u00a0MB · ${Math.round(pct)}% · ${kernel ? 'kernel limit' : 'WebAssembly limit'}`
       : 'Not reported yet',
   );
 </script>

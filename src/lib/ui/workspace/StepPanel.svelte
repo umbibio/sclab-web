@@ -17,7 +17,7 @@
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
-  import { WASM_LIMIT } from '../../sizing';
+  import { memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
   import { UMAP_DIMS } from '../../state/umapDims';
   import { ui } from '../../state/ui.svelte';
@@ -65,7 +65,7 @@
   const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
   const est = $derived(steps.estimate(name));
   const gb = (b: number) => (b / 2 ** 30).toFixed(1);
-  const LIMIT_GB = String(Math.round(WASM_LIMIT / 2 ** 30));
+  const LIMIT_GB = String(Math.round(memoryLimit() / 2 ** 30));
   /** Integration: a long estimate shows under the Flavor select (tied to it), not in the run area. */
   const flavorSlow = $derived(schema?.name === 'integration' && est?.seconds != null ? est.seconds : null);
   const flavorHint = $derived(

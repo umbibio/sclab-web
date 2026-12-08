@@ -1,0 +1,317 @@
+// One Jupyter kernel over Jupyter Server's REST API and its kernel WebSocket. Start or reattach (the kernel id is kept
+// in sessionStorage: a reload reattaches if the kernel still exists), send and receive messages, interrupt, restart.
+// A dropped socket is reopened with the same session id (the server replays what it buffered meanwhile): 5 attempts
+// with backoff, then the connection is lost. Errors never carry the token (`scrub`).
+import { BackendError } from '../protocol';
+import { kernelLabel, restCredentials, restHeaders, restUrl, scrub, wsUrl, type KernelProfile } from './profile';
+import { decodeMessage, encodeMessage, uuid, type JupyterMessage } from './wire';
+
+export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'lost';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** What the browser provides; tests pass their own. */
+export interface KernelDeps {
+  fetch: typeof fetch;
+  WebSocket: typeof WebSocket;
+  /** where the kernel id is kept for a reload (sessionStorage: one kernel per tab); null: nowhere */
+  storage: StorageLike | null;
+  /** document.cookie (cookie mode's _xsrf) */
+  cookie: () => string;
+  /** the page's origin, for the "allow_origin" hint */
+  pageOrigin: string;
+  /** delays before reconnect attempts 1..n (ms); its length is the number of attempts */
+  backoff?: number[];
+  /** how the page was reached ('reload', 'navigate', ...: PerformanceNavigationTiming.type) */
+  navigationType: () => string;
+}
+
+export const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
+const STORE_KEY = 'sclab-web:kernel:';
+
+interface KernelModel {
+  id: string;
+  name: string;
+  execution_state?: string;
+}
+
+export class JupyterConnection {
+  kernelId: string | null = null;
+  /** start() found this tab's kernel from before (a reload): the app takes its comm over */
+  reattached = false;
+  /** the session id of every message and of the socket: reconnecting with it gets the server's buffered messages */
+  readonly session = uuid();
+  state: ConnectionState = 'connecting';
+  onMessage: (m: JupyterMessage) => void = () => {};
+  /** state changes: reconnect attempts (`attempt` of `of`), lost (`message`) */
+  onState: (s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) => void = () => {};
+
+  private ws: WebSocket | null = null;
+  /** frames sent while the socket is down: sent once it is back */
+  private outbox: (string | ArrayBuffer)[] = [];
+  private disposed = false;
+  private reconnecting: Promise<void> | null = null;
+  private readonly host: string;
+
+  constructor(
+    readonly profile: KernelProfile,
+    private readonly deps: KernelDeps,
+  ) {
+    this.host = new URL(profile.baseUrl).host;
+  }
+
+  get label(): string {
+    return kernelLabel(this.profile);
+  }
+
+  private get storeKey() {
+    return STORE_KEY + this.profile.baseUrl;
+  }
+
+  // ------------------------------------------------------------------ REST
+
+  /** A REST call; null for 204 (or 404 with `missingOk`). Errors: KernelUnreachable, KernelAuth, KernelHTTPError. */
+  async rest<T>(method: string, path: string, body?: unknown, missingOk = false): Promise<T | null> {
+    let res: Response;
+    try {
+      res = await this.deps.fetch(restUrl(this.profile, path), {
+        method,
+        headers: restHeaders(this.profile, this.deps.cookie()),
+        credentials: restCredentials(this.profile),
+        cache: 'no-store',
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+    } catch {
+      // a refused connection and a CORS rejection look the same to a page: a TypeError, nothing else
+      throw new BackendError({ type: 'KernelUnreachable', message: this.unreachable() });
+    }
+    if (res.status === 401 || res.status === 403) throw new BackendError({ type: 'KernelAuth', message: this.authMessage() });
+    if (res.status === 404 && missingOk) return null;
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const j = (await res.json()) as { message?: unknown; reason?: unknown };
+        detail = String(j.message || j.reason || '');
+      } catch {
+        /* not JSON */
+      }
+      const what = res.status === 404 ? 'not a Jupyter Server API here' : `HTTP ${res.status}`;
+      throw new BackendError({ type: 'KernelHTTPError', message: scrub(`Jupyter server at ${this.host} · ${what}${detail ? ` · ${detail.split('\n')[0]}` : ''}`, this.profile) });
+    }
+    if (res.status === 204) return null;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : null) as T | null;
+  }
+
+  private unreachable(): string {
+    return this.profile.sameOrigin
+      ? `Can't reach the Jupyter server at ${this.host}`
+      : `Can't reach the Jupyter server at ${this.host} · not running, or it doesn't allow this page · --ServerApp.allow_origin=${this.deps.pageOrigin}`;
+  }
+
+  private authMessage(): string {
+    if (this.profile.auth.kind === 'cookie') return `Not logged in to the Jupyter server at ${this.host}`;
+    return this.profile.auth.token ? `The Jupyter server at ${this.host} refused the token` : `The Jupyter server at ${this.host} needs a token`;
+  }
+
+  // ------------------------------------------------------------------ kernel
+
+  /** Reattach to this tab's kernel if it still exists, else start one; then open the socket. */
+  async start(): Promise<void> {
+    this.state = 'connecting';
+    const stored = this.readStored();
+    let model: KernelModel | null = null;
+    if (stored) model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(stored)}`, undefined, true);
+    this.reattached = !!model;
+    if (!model) model = await this.rest<KernelModel>('POST', 'api/kernels', { name: this.profile.kernelName ?? 'python3' });
+    if (!model?.id) throw new BackendError({ type: 'KernelHTTPError', message: `Jupyter server at ${this.host} · no kernel started` });
+    this.kernelId = model.id;
+    this.writeStored(model.id);
+    await this.openSocket();
+    this.setState('connected');
+  }
+
+  /** Interrupt (SIGINT): the running call gets KeyboardInterrupt. */
+  async interrupt(): Promise<void> {
+    if (this.kernelId) await this.rest('POST', `api/kernels/${encodeURIComponent(this.kernelId)}/interrupt`);
+  }
+
+  /** Restart the kernel (its data is gone). A kernel that no longer exists is replaced by a new one. Resolves when the
+   *  server has the restarted kernel's kernel_info; the socket is reopened if it dropped. */
+  async restart(): Promise<void> {
+    if (!this.kernelId) return this.start();
+    const model = await this.rest<KernelModel>('POST', `api/kernels/${encodeURIComponent(this.kernelId)}/restart`, undefined, true);
+    if (!model) {
+      this.closeSocket();
+      this.clearStored();
+      this.kernelId = null;
+      return this.start();
+    }
+    this.reattached = false;
+    if (!this.ws) await this.reconnectNow();
+  }
+
+  /** Forget this tab's kernel without shutting it down (another tab has it): the next start() makes a new one. */
+  forget() {
+    this.closeSocket();
+    this.clearStored();
+    this.kernelId = null;
+    this.reattached = false;
+  }
+
+  /** Close the socket for good; the kernel stays (a reload reattaches). */
+  dispose() {
+    this.disposed = true;
+    this.closeSocket();
+  }
+
+  /** Shut the kernel down and forget it. */
+  async shutdown(): Promise<void> {
+    const id = this.kernelId;
+    this.dispose();
+    this.clearStored();
+    if (id) await this.rest('DELETE', `api/kernels/${encodeURIComponent(id)}`, undefined, true);
+  }
+
+  // ------------------------------------------------------------------ socket
+
+  send(msg: Parameters<typeof encodeMessage>[0]) {
+    const frame = encodeMessage(msg);
+    if (this.ws && this.ws.readyState === 1) this.ws.send(frame);
+    else this.outbox.push(frame);
+  }
+
+  /** Drop the frames not sent yet (a restart: they were for the old kernel). */
+  clearOutbox() {
+    this.outbox = [];
+  }
+
+  /** Close the socket (tests: a dropped connection is `ws.close()` on the server side instead). */
+  closeSocket() {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
+      ws.onclose = null;
+      ws.onmessage = null;
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
+    }
+  }
+
+  private openSocket(): Promise<void> {
+    const id = this.kernelId!;
+    return new Promise((resolve, reject) => {
+      let opened = false;
+      let ws: WebSocket;
+      try {
+        ws = new this.deps.WebSocket(wsUrl(this.profile, id, this.session));
+      } catch {
+        reject(new BackendError({ type: 'KernelUnreachable', message: `Can't open the kernel connection at ${this.host}` }));
+        return;
+      }
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = () => {
+        opened = true;
+        this.ws = ws;
+        const out = this.outbox;
+        this.outbox = [];
+        for (const f of out) ws.send(f);
+        resolve();
+      };
+      ws.onmessage = (ev: MessageEvent) => {
+        let msg: JupyterMessage;
+        try {
+          msg = decodeMessage(ev.data as string | ArrayBuffer);
+        } catch {
+          return; // not a kernel message: ignored
+        }
+        this.onMessage(msg);
+      };
+      ws.onerror = () => {
+        /* the close event follows */
+      };
+      ws.onclose = () => {
+        if (!opened) {
+          reject(new BackendError({ type: 'KernelUnreachable', message: `Can't open the kernel connection at ${this.host}` }));
+          return;
+        }
+        if (this.ws !== ws) return;
+        this.ws = null;
+        if (!this.disposed) void this.reconnectNow().catch(() => {});
+      };
+    });
+  }
+
+  /** Reopen the socket: up to `backoff.length` attempts. The kernel gone (404) or every attempt failed: lost. */
+  private reconnectNow(): Promise<void> {
+    if (this.reconnecting) return this.reconnecting;
+    const delays = this.deps.backoff ?? BACKOFF_MS;
+    const run = async () => {
+      let last = '';
+      for (let i = 0; i < delays.length; i++) {
+        if (this.disposed) return;
+        this.setState('reconnecting', { attempt: i + 1, of: delays.length });
+        await new Promise((r) => setTimeout(r, delays[i]));
+        if (this.disposed) return;
+        try {
+          const model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(this.kernelId!)}`, undefined, true);
+          if (!model) {
+            this.clearStored();
+            const message = 'The kernel no longer exists';
+            this.setState('lost', { message });
+            throw new BackendError({ type: 'KernelLost', message });
+          }
+          await this.openSocket();
+          this.setState('connected');
+          return;
+        } catch (e) {
+          if (e instanceof BackendError && e.type === 'KernelLost') throw e;
+          last = e instanceof Error ? e.message : String(e);
+        }
+      }
+      const message = `Lost the connection to the kernel at ${this.host}${last ? ` · ${last}` : ''}`;
+      this.setState('lost', { message });
+      throw new BackendError({ type: 'KernelLost', message });
+    };
+    this.reconnecting = run().finally(() => (this.reconnecting = null));
+    return this.reconnecting;
+  }
+
+  private setState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string } = {}) {
+    this.state = s;
+    this.onState(s, info);
+  }
+
+  // ------------------------------------------------------------------ the tab's kernel id
+
+  private readStored(): string | null {
+    try {
+      return this.deps.storage?.getItem(this.storeKey) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private writeStored(id: string) {
+    try {
+      this.deps.storage?.setItem(this.storeKey, id);
+    } catch {
+      /* storage unavailable: no reattach after a reload */
+    }
+  }
+
+  private clearStored() {
+    try {
+      this.deps.storage?.removeItem(this.storeKey);
+    } catch {
+      /* unavailable */
+    }
+  }
+}

@@ -103,6 +103,9 @@ export interface EnvInfo {
   sclab: string;
   python: string;
   pyodide: string | null;
+  /** kernel backend: the bytes the kernel may use (its cgroup limit, else the host's memory), the size checks' limit;
+   *  absent in Pyodide (WebAssembly's 4 GB) */
+  memory_limit?: number | null;
 }
 
 export interface PackageVersion {
@@ -1073,12 +1076,19 @@ export type BackendEvent =
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
   /** used: the wasm memory size (grows, never shrinks); live: bytes allocated now (malloc), when the host can tell */
-  | { type: 'memory'; used: number; limit: number; live?: number };
+  | { type: 'memory'; used: number; limit: number; live?: number }
+  /** kernel backend: the socket to the Jupyter server. reconnecting: attempt `attempt` of `of`; lost: gave up (pending
+   *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
+   *  calls rejected with type 'KernelRestarted') */
+  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string };
 
 // ---------- errors ----------
 
 export interface BackendErrorInfo {
-  /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload' */
+  /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload'; kernel backend: 'Unsupported' (a
+   *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelAuth',
+   *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
+   *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
   type: string;
   message: string;
   traceback?: string;
