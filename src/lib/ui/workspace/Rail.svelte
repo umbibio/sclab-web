@@ -1,5 +1,7 @@
-<!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Workflows, Settings. -->
+<!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Workflows, Settings. With no dataset, History & tables is
+     disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. -->
 <script lang="ts">
+  import { datasets } from '../../state/datasets.svelte';
   import { ui, type Section } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
@@ -10,6 +12,7 @@
     ['workflows', 'Workflows', 'workflow'],
     ['settings', 'Settings', 'settings-2'],
   ];
+  const off = (id: Section) => id === 'data' && datasets.none;
 </script>
 
 <nav aria-label="Workspace sections" data-rail="1">
@@ -17,10 +20,14 @@
     <button
       type="button"
       data-sc={ui.section === id ? undefined : 'btn-ghost'}
-      title={label}
+      title={off(id) ? `${label} · no dataset loaded` : label}
       aria-current={ui.section === id ? 'page' : undefined}
+      aria-disabled={off(id)}
       class:on={ui.section === id}
-      onclick={() => ui.goto(id)}
+      class:off={off(id)}
+      onclick={() => {
+        if (!off(id)) ui.goto(id);
+      }}
     >
       <Icon name={icon} size={20} />
       <span>{label}</span>
@@ -56,6 +63,10 @@
     line-height: var(--sc-lh-tight);
     text-align: center;
     cursor: pointer;
+  }
+  button.off {
+    color: var(--sc-rail-faint, var(--sc-faint));
+    cursor: not-allowed;
   }
   button.on {
     background: var(--sc-rail-active-bg, var(--sc-accent-soft));

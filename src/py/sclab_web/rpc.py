@@ -471,6 +471,18 @@ def snapshot_read(path: str, workflow: str | None = None, name: str | None = Non
     return summary()
 
 
+@method("dataset.close")
+def dataset_close():
+    """Free the open dataset and any merge inputs (Close): no dataset stays loaded."""
+    import gc
+
+    S.session = S.store = None
+    S.name = S.source = S.max_barcodes = None
+    _MERGE.clear()
+    gc.collect()
+    return {}
+
+
 @method("dataset.rename")
 def dataset_rename(name: str):
     """The open dataset's name (summaries, the export file name); the source the code reads stays."""

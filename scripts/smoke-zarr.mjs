@@ -218,6 +218,15 @@ assert(reopened.lazy === false && reopened.n_obs === 4000 && reopened.layers.inc
 const again = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
 assert(again.lazy === true, 'reopen in view only: dataset.view again');
 
+// ---- Close: dataset.close frees the dataset; a call that needs one says so; the next open works
+await call('dataset.close');
+const none = await py.runPythonAsync('import sclab_web.rpc as r\nr.S.session is None and r.S.store is None');
+assert(none === true, 'dataset.close: no session, no store');
+const noSummary = await call('dataset.summary').then(() => null, (e) => e);
+assert(noSummary && /No dataset is open/.test(noSummary.message ?? String(noSummary)), 'after dataset.close: summary says no dataset is open');
+const back = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
+assert(back.lazy === true, 'after dataset.close: dataset.view opens again');
+
 // ---- over HTTP (sclab's FetchStore through JSPI)
 if (process.env.URL === '1') {
   const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'smoke-zarr-'));
