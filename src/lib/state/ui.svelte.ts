@@ -79,7 +79,7 @@ class UI {
     this.section = 'settings';
   }
 
-  /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts (not built yet). */
+  /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts. */
   openLog(view: LogView = 'events') {
     this.closeCatalog();
     this.closePeek();

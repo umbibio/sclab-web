@@ -5,9 +5,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { nb } from '../../nb';
-  import { toasts, type ToastKind } from '../../state/toasts.svelte';
+  import { toasts } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
-  import type { IconName } from '../icons';
+  import { TOAST_ICON } from './toastIcons';
 
   let { page = false, inset = 0, top }: { page?: boolean; inset?: number; top?: Snippet } = $props();
 
@@ -22,12 +22,7 @@
     return Math.max(16, box.bottom - ceil + 8);
   });
 
-  const ICON: Record<ToastKind, [IconName, string]> = {
-    info: ['info', 'var(--sc-muted)'],
-    success: ['circle-check', 'var(--sc-ok)'],
-    warning: ['triangle-alert', 'var(--sc-warn)'],
-    error: ['circle-x', 'var(--sc-danger)'],
-  };
+  const ICON = TOAST_ICON;
 </script>
 
 {#if toasts.items.length || top}
