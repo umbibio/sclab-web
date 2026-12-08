@@ -57,6 +57,19 @@ export function pyRepr(v: unknown): string {
 }
 const DTYPES = ['category', 'bool', 'int', 'float', 'string'];
 
+/** What pandas makes of a value for an int or float column (Python's int() / float() of text, True as 1), or sclab's refusal. */
+function toNumber(dtype: 'int' | 'float', value: unknown): number | null {
+  const fail = (why: string): never => {
+    throw new Error(`cannot make ${pyRepr(value)} a ${dtype}: ${why}`);
+  };
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (typeof value === 'number') return dtype === 'int' && !Number.isInteger(value) ? fail('cannot safely cast non-equivalent object to int64') : value;
+  const text = String(value);
+  if (dtype === 'int') return /^\s*[+-]?\d+(_\d+)*\s*$/.test(text) ? Number(text.replace(/_/g, '')) : fail(`invalid literal for int() with base 10: np.str_(${pyRepr(text)})`);
+  if (/^\s*[+-]?(nan|inf|infinity)\s*$/i.test(text)) return null;
+  return /^\s*[+-]?(\d+(_\d+)*(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*$/.test(text) ? Number(text.replace(/_/g, '')) : fail(`could not convert string to float: ${pyRepr(text)}`);
+}
+
 export class MockColumns {
   /** categories of the categorical columns added or edited here, by `axis:name` */
   readonly cats = new Map<string, string[]>();
@@ -97,7 +110,7 @@ export class MockColumns {
 
   categories(axis: Axis, name: string, h: ColumnsHost): ColumnCategories {
     const col = h.frame(axis).cols.find((c) => c.name === name);
-    if (!col) throw new Error(`column '${name}' not in adata.${axis}`);
+    if (!col) throw new Error(pyRepr(`column '${name}' not in adata.${axis}`)); // a KeyError's message is the repr of its text
     if (colDtype(col) !== 'category') throw new Error(`column '${name}' is not categorical`);
     const cats = this.catsOf(axis, name, h);
     const n = new Map<string, number>();
@@ -149,25 +162,24 @@ export class MockColumns {
     let col: MockCol;
     let info: ObsColumn | null = null;
     if (dtype === 'category') {
-      const cats: string[] = q.categories != null ? (q.categories as unknown[]).map(String) : value === null ? [] : [String(value)];
-      if (new Set(cats).size < cats.length) throw new Error(`duplicate categories in ${pyRepr(cats)}`);
-      if (value !== null && !cats.includes(String(value))) throw new Error(`value ${pyRepr(value)} is not one of the categories ${pyRepr(cats)}`);
+      // the check compares the values as sent (Python: 3 is not '3'); the column holds them as text
+      const given: unknown[] = q.categories != null ? (q.categories as unknown[]) : value === null ? [] : [value];
+      if (new Set(given).size < given.length) throw new Error(`duplicate categories in ${pyRepr(given)}`);
+      if (value !== null && !given.includes(value)) throw new Error(`value ${pyRepr(value)} is not one of the categories ${pyRepr(given)}`);
+      const cats = given.map(String);
       const v = value === null ? null : String(value);
       col = { name, kind: 'text', dtype: 'category', values: new Array(n).fill(v), rank: new Array(n).fill(v === null ? -1 : cats.indexOf(v)) };
       this.cats.set(key(axis, name), cats);
       if (q.ordered) this.ordered.add(key(axis, name));
       info = { name, kind: 'categorical', dtype: 'category', n_categories: cats.length };
     } else if (dtype === 'bool') {
-      const v = value === null ? null : value === true || value === 'True' ? 'True' : value === false || value === 'False' ? 'False' : undefined;
+      // JSON true / false (and 1 / 0); the text 'True' is not bool-like to pandas
+      const v = value === null ? null : value === true || value === 1 ? 'True' : value === false || value === 0 ? 'False' : undefined;
       if (v === undefined) throw new Error(`cannot make ${pyRepr(value)} a bool: Need to pass bool-like values`);
       col = { name, kind: 'text', dtype: 'boolean', values: new Array(n).fill(v) };
       info = { name, kind: 'bool', dtype: 'boolean' };
     } else if (dtype === 'int' || dtype === 'float') {
-      const v = value === null ? null : Number(value);
-      if (v !== null && (!Number.isFinite(v) || (dtype === 'int' && !Number.isInteger(v)))) {
-        const why = dtype === 'int' ? `invalid literal for int() with base 10: ${pyRepr(value)}` : `could not convert string to float: ${pyRepr(value)}`;
-        throw new Error(`cannot make ${pyRepr(value)} a ${dtype}: ${why}`);
-      }
+      const v = value === null ? null : toNumber(dtype, value);
       col = { name, kind: 'number', dtype: dtype === 'int' ? 'Int64' : 'float64', values: new Array(n).fill(v) };
       info = { name, kind: 'numeric', dtype: col.dtype };
     } else {

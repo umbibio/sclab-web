@@ -287,7 +287,20 @@ await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 1, c
 await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'float', value: 1, ordered: true }, "categories and ordered are for dtype 'category' only", 'add: ordered off category');
 await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'category', value: 'c', categories: ['a', 'b'] }, "value 'c' is not one of the categories ['a', 'b']", 'add: value not a category');
 await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'category', value: null, categories: ['a', 'a'] }, "duplicate categories in ['a', 'a']", 'add: duplicate categories');
-await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 'x' }, "cannot make 'x' a int: invalid literal for int() with base 10: 'x'", 'add: cannot make');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 'x' }, "cannot make 'x' a int: invalid literal for int() with base 10: np.str_('x')", 'add: cannot make');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'int', value: 1.5 }, 'cannot make 1.5 a int: cannot safely cast non-equivalent object to int64', 'add: cannot make an int of 1.5');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'float', value: 'abc' }, "cannot make 'abc' a float: could not convert string to float: 'abc'", 'add: cannot make a float');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'bool', value: 'True' }, "cannot make 'True' a bool: Need to pass bool-like values", 'add: the text True is no bool, JSON true is');
+await refuse('add_column', { axis: 'obs', column: 'z', dtype: 'category', value: 3, categories: ['3'] }, "value 3 is not one of the categories ['3']", 'add: a number is not its text');
+
+await call('columns.categories', { axis: 'obs', column: 'nope' }).then(
+  () => { throw new Error('should refuse'); },
+  (e) => eq([e.type, e.message], ['KeyError', `"column 'nope' not in adata.obs"`], 'columns.categories of an unknown column: a KeyError, its message the repr of the text'),
+);
+await call('columns.categories', { axis: 'obs', column: 'total_counts' }).then(
+  () => { throw new Error('should refuse'); },
+  (e) => eq([e.type, e.message], ['ValueError', "column 'total_counts' is not categorical"], 'columns.categories of a number: a ValueError'),
+);
 
 // ---------- renames apply all at once: a swap is allowed, a merge is not ----------
 const cur = await call('columns.categories', { axis: 'obs', column: 'leiden' });
