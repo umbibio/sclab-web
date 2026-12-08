@@ -70,7 +70,7 @@ const SLOTS = new Set(['pca_2']);
 const keyOf = (e) => (!STEPS.has(e.step) ? undefined : !e.slot ? e.step : SLOTS.has(e.slot) ? e.slot : null);
 const at = (h, m) => new Date(2026, 11, 7, h, m, 30).toISOString();
 const E = (step, extra = {}) => ({ step, params: {}, status: 'success', ...extra });
-const last = (hist) => lastRun(hist, keyOf);
+const last = (hist) => lastRun(hist, keyOf, 'doublets');
 
 ok('last run: after a run, the step just run', () => {
   assert.deepEqual(last([E('load'), E('qc', { time: at(14, 1) }), E('neighbors', { time: at(14, 3) })]), { key: 'neighbors', at: '14:03' });
@@ -89,6 +89,19 @@ ok('last run: Keep / Drop and Label (data actions) leave it', () => {
 ok('last run: the hidden Combine call of Doublet Detection leaves it on the step that ran it', () => {
   const hist = [E('qc'), E('doublets', { time: at(14, 7) }), E('Combine Doublet Calls', { time: at(14, 7) })];
   assert.deepEqual(last(hist), { key: 'doublets', at: '14:07' });
+});
+ok('last run: the user\'s own Combine and Drop doublets mark Doublet Detection, at their time', () => {
+  const run = [E('qc'), E('doublets', { time: at(14, 7) }), E('Combine Doublet Calls', { time: at(14, 7) }), E('umap', { time: at(14, 9) })];
+  assert.deepEqual(last([...run, E('Combine Doublet Calls', { time: at(14, 12) })]), { key: 'doublets', at: '14:12' });
+  const drop = E('filter_rows', { params: { filters: { doublet_label: { isin: ['doublet'] } }, n: 5, drop: true }, time: at(14, 13) });
+  assert.deepEqual(last([...run, drop]), { key: 'doublets', at: '14:13' });
+  // a Keep / Drop on other columns still leaves it
+  const keep = E('filter_rows', { params: { filters: { leiden: { isin: ['1'] } }, n: 5, drop: false }, time: at(14, 14) });
+  assert.deepEqual(last([...run, keep]), { key: 'umap', at: '14:09' });
+  // a Combine right after the detection run is sclab's own; a failed Combine leaves it
+  assert.deepEqual(last([...run.slice(0, 3), E('Combine Doublet Calls', { status: 'failed', time: at(14, 15) })]), { key: 'doublets', at: '14:07' });
+  // no detection run in History (calls from an opened file): nothing to mark
+  assert.deepEqual(last([E('qc', { time: at(9, 1) }), E('Combine Doublet Calls', { time: at(9, 2) })]), { key: 'qc', at: '09:01' });
 });
 ok('last run: load and merge do not count', () => {
   assert.equal(last([E('load')]), null);
