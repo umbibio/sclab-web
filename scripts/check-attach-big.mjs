@@ -177,7 +177,7 @@ rpc.set_progress(undefined);
 const again = await call('table.preview', { path: rel, on: 'barcode', key: null, target: 'obs' });
 assert(again.matched === s.n_obs, 'after Cancel: the preview works');
 rpc.destroy();
-// ---------- the step's parse (sclab 0.5.0.dev59 AttachMetadata._table) gives read_table's frames; the preview agrees with a whole read
+// ---------- the step's parse (sclab 0.5.0.dev59+ AttachMetadata._table) gives read_table's frames; the preview agrees with a whole read
 const py1 = (code) => JSON.parse(py.runPython(`import json, sclab_web.rpc as r\n${code}`));
 py.runPython(`
 import pandas as pd, sclab_web.rpc as r

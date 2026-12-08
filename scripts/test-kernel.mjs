@@ -79,11 +79,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(!V.sameVersion('0.1.0-dev.17', '0.1.0.dev16'), 'another dev release');
   ok(!V.sameVersion('0.1.0-dev.17', '0.1.0'), 'dev vs final');
   ok(!V.sameVersion(null, '0.1.0') && !V.sameVersion('garbage', 'garbage'), 'missing or unparsable never match');
-  const order = ['0.4.2', '0.5.0.dev9', '0.5.0.dev59', '0.5.0a1.dev1', '0.5.0a1', '0.5.0b2', '0.5.0rc1', '0.5.0', '0.5.0.post1.dev1', '0.5.0.post1', '0.5.1.dev0', '1.0'];
+  const order = ['0.4.2', '0.5.0.dev9', '0.5.0.dev60', '0.5.0a1.dev1', '0.5.0a1', '0.5.0b2', '0.5.0rc1', '0.5.0', '0.5.0.post1.dev1', '0.5.0.post1', '0.5.1.dev0', '1.0'];
   for (let i = 0; i + 1 < order.length; i++) eq(V.compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
   eq(V.compareVersions('1.0', '1.0.0'), 0, '1.0 == 1.0.0');
   ok(Number.isNaN(V.compareVersions('a.b', '1')), 'unparsable: NaN');
-  ok(V.sclabOk('0.5.0.dev59') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev58') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
+  ok(V.sclabOk('0.5.0.dev60') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev59') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
   const h = { protocol: 1, sclab_web: '0.1.0-dev.17', sclab: '0.5.0', python: '3.12' };
   ok(V.compatible(h, APP), 'same protocol and version');
   ok(V.compatible({ ...h, sclab_web: '0.1.0.dev17' }, APP), 'PEP 440 form of the same version');
@@ -187,7 +187,7 @@ try {
   const { b, events, storage } = backend(fake);
   eq([b.kind, b.label, b.canInterrupt], ['kernel', `Kernel · ${new URL(fake.baseUrl).host}`, true], 'kind, label, canInterrupt');
   const env = await b.boot(onBoot);
-  eq(env, { sclab: '0.5.0.dev59', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30 }, 'env.info, memory_limit from the memory event');
+  eq(env, { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30 }, 'env.info, memory_limit from the memory event');
   eq(bootLog.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], 'boot phases');
   eq(b.module, 'sclab_web', 'the installed package is used');
   const k = [...fake.kernels.values()][0];
@@ -248,7 +248,7 @@ try {
   const conn = events.slice(before).filter((e) => e.type === 'connection');
   eq(conn.map((e) => e.state), ['reconnecting', 'connected'], 'connection events: reconnecting, connected');
   eq([conn[0].attempt, conn[0].of], [1, 5], 'reconnect attempt 1 of 5');
-  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev59', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
+  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
 
   // Stop: pending calls Stopped, kernel restarted, bootstrap again
   const long = b.call('debug.sleep', { seconds: 5 });
@@ -291,7 +291,7 @@ try {
   eq([refused.type, refused.message], ['KernelRefused', 'Another tab is using this kernel'], 'a second tab gets a clear refusal');
   eq(dupStorage.m.size, 0, 'the refused tab forgets the kernel');
   await dup.b.stop(() => {});
-  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev59', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
+  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev60', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
   await dup.b.shutdown();
   eq(fake.kernels.size, 1, 'shutdown deletes the kernel');
 
