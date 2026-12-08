@@ -2124,6 +2124,9 @@ export class MockBackend implements Backend {
         result = { kind: 'categorical', codes, categories, counts, na_code: 255, n_na: codes.filter((c) => c === 255).length, column: p.column };
         break;
       }
+      case 'table.release':
+        result = {};
+        break;
       case 'genes.by_group':
       case 'genes.trend': {
         await sleep(60);

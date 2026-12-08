@@ -1225,6 +1225,10 @@ export interface Methods {
     params: { inputs: MergeInput[]; name: string; join: 'inner' | 'outer'; label: string; equalize_depth: boolean; workflow?: string | null };
     result: DatasetSummary;
   };
+  /** Free the table the Attach Metadata step parsed for its panel and run (sclab's AttachMetadata.clear_cache; the run does
+   *  not free it): after a run when the panel isn't shown, or when another step takes over. The next panel refresh reads
+   *  the table again. Also done on dataset.close and when a dataset opens. */
+  'table.release': { params: Record<string, never>; result: Record<string, never> };
   /** Attach Metadata's table (JS only in the worker): a picked file, or one downloaded from `url`, written to
    *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. A download sends
    *  progress events "Downloading" (bytes); Cancel (`cancel`) aborts it. */

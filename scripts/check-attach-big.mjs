@@ -148,10 +148,19 @@ const added = r.summary.obs.map((o) => o.name ?? o);
 assert(cols.every((c) => added.includes(c)), 'every table column is in obs');
 assert(r.entry.params.path === rel, `History records the table's path (${r.entry.params.path})`);
 await phase('after', () => call('step.panel_state', { step: STEP, params }));
+const cached = () => py.runPython("import sclab_web.rpc as r\nnext(s for s in r.S.session.processor.steps.values() if hasattr(s, 'clear_cache'))._cache[1] is not None");
+assert(cached() === true, 'the run does not free the parsed table (sclab keeps it for the panel)');
+const live0 = live();
+await phase('release', () => call('table.release'));
+assert(cached() === false && live() < live0 - 20 * 2 ** 20, `table.release frees it (live ${MB(live0)} -> ${MB(live())})`);
+await phase('repanel after release', () => call('step.panel_state', { step: STEP, params }));
+assert(cached() === true, 'the next panel refresh reads it again');
+await call('table.release');
 
 console.log('\nphase      time      heap after  heap grew  live after');
 for (const x of rows) console.log(`${x.name.padEnd(10)} ${x.s.toFixed(2).padStart(6)} s  ${MB(x.heap).padStart(9)}  ${MB(x.grew).padStart(9)}  ${MB(x.live).padStart(9)}`);
 const at = (n) => rows.find((x) => x.name === n).s;
+console.log('shim (dev58) for reference: preview 4.9 s · panel 4.5 s · repanel 1.75 s · run 4.2 s · heap high-water 858 MB');
 console.log(`match line after ${(at('download') + at('preview')).toFixed(1)} s · Columns list after ${(at('download') + at('preview') + at('panel')).toFixed(1)} s · heap high-water ${MB(heap())}`);
 
 // ---------- Cancel: the interrupt lands between chunks of the preview's read; the next call works
@@ -160,7 +169,6 @@ py.setInterruptBuffer(buf);
 rpc.set_progress((label) => {
   if (label === 'Reading table') buf[0] = 2; // SIGINT, as the client's cancel
 });
-py.runPython('import sclab_web.rpc as r; r._TABLES.clear()'); // not the panel's frame: read by chunks
 const c0 = performance.now();
 const cancelled = await call('table.preview', { path: rel, on: null, key: null, target: 'obs' }).then(() => null, (e) => e);
 assert(cancelled?.type === 'Cancelled', `Cancel during the read: ${cancelled?.type} after ${((performance.now() - c0) / 1000).toFixed(2)} s`);
@@ -169,19 +177,21 @@ rpc.set_progress(undefined);
 const again = await call('table.preview', { path: rel, on: 'barcode', key: null, target: 'obs' });
 assert(again.matched === s.n_obs, 'after Cancel: the preview works');
 rpc.destroy();
-// ---------- the shared parse (rpc._read_table_shared) gives sclab's read_table frames; the preview agrees with a whole read
+// ---------- the step's parse (sclab 0.5.0.dev59 AttachMetadata._table) gives read_table's frames; the preview agrees with a whole read
 const py1 = (code) => JSON.parse(py.runPython(`import json, sclab_web.rpc as r\n${code}`));
 py.runPython(`
 import pandas as pd, sclab_web.rpc as r
-from sclab.preprocess._add_metadata import match_metadata
+from sclab.preprocess._add_metadata import match_metadata, read_table
+_read_table = read_table
+step = next(s for s in r.S.session.processor.steps.values() if hasattr(s, 'clear_cache'))
 def same_read(path, on):
-    """the shared frame and sclab's own read: equal (values and dtypes), or the same error"""
+    """the step's parsed table and read_table: equal (values and dtypes), or the same error"""
     try:
-        a = r._read_table_shared(path, on)
+        a = step._table(path, on)
     except Exception as e:
         a = ('error', type(e).__name__, str(e))
     try:
-        b = r._read_table(path, on)
+        b = _read_table(path, on)
     except Exception as e:
         b = ('error', type(e).__name__, str(e))
     if isinstance(a, tuple) or isinstance(b, tuple):
@@ -189,7 +199,7 @@ def same_read(path, on):
     return bool(a.equals(b) and list(a.columns) == list(b.columns) and list(map(str, a.dtypes)) == list(map(str, b.dtypes)) and a.index.equals(b.index))
 def whole_preview(path, on, key=None, target='obs'):
     """table.preview as before (one whole read; no rows): the reference"""
-    t = r._read_table(path)
+    t = _read_table(path)
     cols = [str(c) for c in t.columns]
     if on is None or on not in cols:
         keys = r._table_keys(r.S.adata, key, target)
@@ -198,12 +208,12 @@ def whole_preview(path, on, key=None, target='obs'):
         on = cols[best] if hits[best] else cols[0]
     out = {'columns': cols, 'n_rows': len(t), 'on': on, 'matched': None, 'problem': None}
     try:
-        out['matched'] = int(match_metadata(r.S.adata, r._read_table(path, on), on, key, target)[2].sum())
+        out['matched'] = int(match_metadata(r.S.adata, _read_table(path, on), on, key, target)[2].sum())
     except (KeyError, ValueError) as e:
         out['problem'] = r._table_error(e, path)
     return out
 `);
-assert(py1(`json.dumps([same_read('${rel}', None), same_read('${rel}', 'barcode')])`).every(Boolean), 'big table: shared frames equal read_table(path) and read_table(path, on)');
+assert(py1(`json.dumps([same_read('${rel}', None), same_read('${rel}', 'barcode')])`).every(Boolean), 'big table: the step\'s table equals read_table(path) and read_table(path, on)');
 const cells = py1('json.dumps([str(x) for x in r.S.adata.obs_names[:400]])');
 const up = (file, text) => {
   py.FS.writeFile(`${py.FS.cwd()}/uploads/${file}`, typeof text === 'string' ? new TextEncoder().encode(text) : text);
@@ -229,7 +239,7 @@ for (const [what, p] of Object.entries(cases)) {
   const got = { columns: pv.columns, n_rows: pv.n_rows, on: pv.on, matched: pv.matched, problem: pv.problem };
   assert(JSON.stringify(got) === JSON.stringify(ref), `${what}: preview as a whole read ${JSON.stringify(got)}${JSON.stringify(got) === JSON.stringify(ref) ? '' : ` want ${JSON.stringify(ref)}`}`);
   const ons = [null, ...pv.columns, 'nope'];
-  assert(py1(`json.dumps([same_read('${p}', o) for o in ${JSON.stringify(ons).replace(/null/g, 'None')}])`).every(Boolean), `${what}: shared frames equal read_table for on in ${JSON.stringify(ons)}`);
+  assert(py1(`json.dumps([same_read('${p}', o) for o in ${JSON.stringify(ons).replace(/null/g, 'None')}])`).every(Boolean), `${what}: the step\'s table equals read_table for on in ${JSON.stringify(ons)}`);
   for (const on of pv.columns) {
     const a = await call('table.preview', { path: p, on, key: null, target: 'obs' });
     const b = py1(`json.dumps(whole_preview('${p}', ${JSON.stringify(on)}))`);
@@ -241,8 +251,9 @@ assert(miss && miss.type === 'ValueError' && /No such file or directory$/.test(m
 const bad = up('bad.csv.gz', 'not gzip');
 const badE = await call('table.preview', { path: bad, on: null }).then(() => null, (e) => e);
 const badRef = py1(`
+from sclab.preprocess._add_metadata import read_table
 try:
-    r._read_table('${bad}')
+    read_table('${bad}')
     out = None
 except Exception as e:
     out = r._table_error(e, '${bad}')

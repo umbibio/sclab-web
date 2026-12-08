@@ -62,8 +62,7 @@ def _new_session(adata, workflow=None):
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
-    _TABLES.clear()  # with the step's own table cache
-    _share_table_reads()
+    _release_table()
     S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
 
 
@@ -504,10 +503,10 @@ def dataset_close():
     """Free the open dataset and any merge inputs (Close): no dataset stays loaded."""
     import gc
 
+    _release_table()
     S.session = S.store = None
     S.name = S.source = S.max_barcodes = None
     _MERGE.clear()
-    _TABLES.clear()
     gc.collect()
     return {}
 
@@ -2980,99 +2979,25 @@ def _table_sep(path: str) -> str | None:
     return "," if suffix == ".csv" else "\t" if suffix in (".tsv", ".txt") else None
 
 
-# ---- one parse of a table for the panel, the run and the preview
-# sclab's step reads the table on every panel refresh: read_table(path) for the Key column and Columns options, then
-# read_table(path, on=on) in validate, through a one-table cache that the two evict from each other: two full parses per
-# refresh, and again per run (validate, then add_metadata's own read). read_table is replaced, in the step's module and
-# in add_metadata's, by _read_table_shared: the same frames, the file parsed once per (path, size, mtime) while it is
-# the last table asked for. The frame with a key column is the one without, that column read again as text: the same
-# frame when pandas read it as text already (barcodes, names), else a shallow copy (copy on write) with it replaced.
-# The frames are shared (sclab's step keeps one too, read only). Dropped with the session or the dataset.
+# ---- one parse of a table for the panel and the run: sclab's own (0.5.0.dev59: AttachMetadata parses the table once per
+# file version, reads the header only for the column choices and passes the parsed table to the run). The step keeps
+# it until clear_cache(): freed with the session, and by table.release.
 
-_READ_TABLE: list = []  # sclab's read_table, once replaced
-_TABLES: dict = {}  # {(real path, size, mtime_ns): {on: DataFrame}}: the last table read
-
-
-def _share_table_reads() -> None:
-    """Route sclab's reads of Attach Metadata tables through _read_table_shared (idempotent)."""
-    import importlib
-
-    am = importlib.import_module("sclab.preprocess._add_metadata")
-    if not _READ_TABLE:
-        _READ_TABLE.append(am.read_table)
-    am.read_table = _read_table_shared
-    try:
-        step = importlib.import_module("sclab.gui.components._attach_metadata")
-    except ImportError:
-        return
-    if hasattr(step, "read_table"):
-        step.read_table = _read_table_shared
+def _release_table() -> None:
+    """Free the table the Attach Metadata step parsed for its panel (it is read again when needed)."""
+    steps = getattr(getattr(S.session, "processor", None), "steps", None) or {}  # keyed by the step's display name
+    for step in steps.values():
+        clear = getattr(step, "clear_cache", None)
+        if clear is not None:
+            clear()
 
 
-def _read_table(path, on=None):
-    """sclab's own read_table."""
-    if not _READ_TABLE:
-        from sclab.preprocess._add_metadata import read_table
-
-        return read_table(path, on=on)
-    return _READ_TABLE[0](path, on=on)
-
-
-def _table_stamp(path) -> tuple | None:
-    import os
-
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return (os.path.realpath(path), st.st_size, st.st_mtime_ns)
-
-
-def _read_table_shared(path, on=None):
-    """sclab's read_table(path, on), parsed once per file (see above)."""
-    stamp = _table_stamp(path)
-    if stamp is None:
-        return _read_table(path, on)  # its own error
-    frames = _TABLES.get(stamp)
-    if frames is None:
-        _TABLES.clear()  # one table at a time
-        frames = _TABLES[stamp] = {}
-    if on in frames:
-        return frames[on]
-    sep = _table_sep(str(path))
-    if sep is None:  # .xlsx (small) or not a table: read as asked
-        frames[on] = _read_table(path, on)
-        return frames[on]
-    if None not in frames:
-        frames[None] = _read_table(path)
-    if on is not None:
-        frame = _with_text_column(str(path), sep, frames[None], on)
-        frames[on] = _read_table(path, on) if frame is None else frame
-    return frames[on]
-
-
-def _with_text_column(path: str, sep: str, base, on: str):
-    """``base`` (the table read without a key column) as read_table(path, on=on) reads it: column ``on`` as text. None
-    when that can't be done that way (no column ``on``, or the first column read as the index)."""
-    import pandas as pd
-
-    names = list(base.columns)
-    if names.count(on) != 1 or not isinstance(base.index, pd.RangeIndex) or base.index.start != 0:
-        return None
-    if isinstance(base[on].dtype, pd.StringDtype):
-        return base
-    column = pd.read_csv(path, sep=sep, usecols=[names.index(on)], dtype=str)
-    if list(column.columns) != [on] or len(column) != len(base):
-        return None
-    frame = base.copy(deep=False)
-    frame[on] = column[on].array
-    return frame
-
-
-def _shared_table(path: str, on: str | None):
-    """The frame _read_table_shared holds for ``path`` with key column ``on``, or None (not parsed yet)."""
-    stamp = _table_stamp(path)
-    return None if stamp is None else (_TABLES.get(stamp) or {}).get(on)
+@method("table.release")
+def table_release():
+    """Free the parsed table of the Attach Metadata step (sclab's AttachMetadata.clear_cache): after a run when the
+    panel isn't shown, or when another step takes over. The next panel refresh reads the table again."""
+    _release_table()
+    return {}
 
 
 def _table_chunks(path: str, sep: str, progress, **kw):
@@ -3099,19 +3024,19 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
     first column) and the match: ``matched`` of ``total`` cells (genes; ``noun``) have a row, or ``problem`` when the
     table can't be matched on ``on`` (a key twice). An unreadable table raises ValueError with the reason.
     A text table is read by chunks (progress "Reading table" in bytes of the file; Cancel lands between them): the
-    chunks up to the first match when guessing, then the key column only; or the frame the step's panel parsed already
-    (_read_table_shared). .xlsx is read whole."""
+    chunks up to the first match when guessing, then the key column only; the preview keeps nothing, so
+    sclab's read_table. .xlsx is read whole."""
     import os
 
     import pandas as pd
-    from sclab.preprocess._add_metadata import match_metadata
+    from sclab.preprocess._add_metadata import match_metadata, read_table
 
     adata = _adata()
     target = "var" if target == "var" else "obs"
     sep = _table_sep(path)
     try:
         if sep is None:
-            table = _read_table_shared(path)
+            table = read_table(path)
             columns = [str(c) for c in table.columns]
             if not columns:
                 raise ValueError("No columns")
@@ -3120,7 +3045,7 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
                 hits = [int(table[c].dropna().astype(str).isin(keys).sum()) for c in table.columns]
                 best = max(range(len(hits)), key=lambda i: (hits[i], -i))
                 on = columns[best] if hits[best] else columns[0]
-            column = _read_table_shared(path, on)[[on]]
+            column = read_table(path, on)[[on]]
         else:
             progress = _load_progress("Reading table", os.path.getsize(path))
             columns, implicit, guess, keys = None, False, on is None, None
@@ -3143,11 +3068,8 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
                 raise ValueError("No columns")
             if guess:
                 on = columns[0]
-            shared = _shared_table(path, on)
-            if shared is not None:
-                column = shared[[on]]
-            elif implicit:  # the first column read as the index: read as read_table does
-                column = _read_table_shared(path, on)[[on]]
+            if implicit:  # the first column read as the index: read as read_table does
+                column = read_table(path, on)[[on]]
             else:
                 parts = list(_table_chunks(path, sep, progress, usecols=[columns.index(on)], dtype=str))
                 column = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame({on: pd.Series([], dtype=str)})
