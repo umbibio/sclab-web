@@ -103,14 +103,14 @@ async function send(url: string, init: RequestInit, o: UploadOpts, done: number,
   const tries = 1 + (o.retries ?? 3);
   let last: UploadError | null = null;
   for (let i = 0; i < tries; i++) {
-    if (aborted(o)) throw new UploadError('cancelled', 'Upload cancelled', done);
+    if (aborted(o)) throw new UploadError('cancelled', 'Upload canceled', done);
     if (i > 0) await sleep(o.backoff ? o.backoff(i - 1) : 500 * 2 ** (i - 1), o.signal);
-    if (aborted(o)) throw new UploadError('cancelled', 'Upload cancelled', done);
+    if (aborted(o)) throw new UploadError('cancelled', 'Upload canceled', done);
     let res: Response;
     try {
       res = await f(url, { ...init, credentials: 'omit', signal: o.signal });
     } catch (e) {
-      if (aborted(o) || (e as { name?: string } | null)?.name === 'AbortError') throw new UploadError('cancelled', 'Upload cancelled', done);
+      if (aborted(o) || (e as { name?: string } | null)?.name === 'AbortError') throw new UploadError('cancelled', 'Upload canceled', done);
       last = new UploadError('network', 'Network lost', done, undefined, resume?.());
       continue;
     }

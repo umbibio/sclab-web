@@ -36,8 +36,8 @@ export const DEFAULT_MAX_BARCODES = 50_000;
 
 /** "1.7 GB", "640 MB" */
 export function gb(bytes: number): string {
-  if (bytes < 2 ** 30) return `${Math.round(bytes / 2 ** 20)} MB`;
-  return `${(bytes / 2 ** 30).toFixed(1).replace(/\.0$/, '')} GB`;
+  if (bytes < 2 ** 30) return `${Math.round(bytes / 2 ** 20)}\u00a0MB`;
+  return `${(bytes / 2 ** 30).toFixed(1).replace(/\.0$/, '')}\u00a0GB`;
 }
 
 // ---------------------------------------------------------------- early warning, before a download
@@ -177,5 +177,5 @@ const XLSX_BYTES_PER_ROW = 95;
 /** "23 MB" (decimal MB, like the measurement), '' when the row count is unknown. */
 export function xlsxSizeText(rows: number | null | undefined): string {
   if (!rows || rows <= 0) return '';
-  return `${Math.max(1, Math.round((rows * XLSX_BYTES_PER_ROW) / 1e6))} MB`;
+  return `${Math.max(1, Math.round((rows * XLSX_BYTES_PER_ROW) / 1e6))}\u00a0MB`;
 }

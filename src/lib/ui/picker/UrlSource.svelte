@@ -95,7 +95,7 @@
             </label>
           {/each}
         </div>
-        <span class="hint">File names in this folder · empty uses the standard name · Check URL to probe</span>
+        <span class="hint">File names in this folder · empty uses the standard name</span>
       </div>
     {/if}
   </div>

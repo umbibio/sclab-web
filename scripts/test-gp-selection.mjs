@@ -71,7 +71,7 @@ eq(G.snapChanged(s2, mk([], [shapeOf(lasso), shapeOf(box, 'add')], [1, 0, 1, 0, 
 eq(G.colsOf({ filters: { leiden: { isin: ['1'] } }, shape: { type: 'box', dims: ['total_counts', 'n_genes'], x: [0, 1], y: [0, 1] } }), ['leiden', 'total_counts', 'n_genes'], 'columns: filters and an obs-axes shape');
 // reasons
 eq(G.snapReason({ ...s1, n: 0 }, ['total_counts']), 'Snapshot has 0 cells', 'reason: 0 cells');
-eq(G.snapReason(s1, ['n_genes']), 'Selection uses a removed column · update from selection', 'reason: a removed column');
+eq(G.snapReason(s1, ['n_genes']), 'Selection uses a removed column', 'reason: a removed column');
 eq(G.snapReason(s1, ['total_counts', 'n_genes']), '', 'no reason');
 eq([G.subsetReason('cells', null, []), G.subsetReason('order_fit', null, [])], ['No cells selected', 'Fit subset needs a selection snapshot'], 'Selection without a snapshot');
 // params sent

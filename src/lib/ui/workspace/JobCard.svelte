@@ -13,6 +13,7 @@
      the upload ("Aborting the upload" meanwhile). A failed save leaves the card in its error mode (danger): the error, its
      action (Resume, Reconnect) and Dismiss (state/s3save.svelte.ts). -->
 <script lang="ts">
+  import { nb } from '../../nb';
   import { clock } from '../../state/clock.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
@@ -61,7 +62,7 @@
         if (exp.kind === 's3') return 'Saving to S3';
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
       case 'cancelling':
-        return `Cancelling ${label}`;
+        return `Canceling ${label}`;
       case 'native':
         return `${label} cannot be interrupted`;
       default:
@@ -118,13 +119,13 @@
     {:else}
       <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
     {/if}
-    <span class="title">{title}</span>
-    {#if !fail && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)} s</span>{/if}
+    <span class="title">{nb(title)}</span>
+    {#if !fail && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
   </div>
 
   {#if fail}
     <div class="body" role="alert">
-      <span class="errtext">{fail.text}</span>
+      <span class="errtext">{nb(fail.text)}</span>
       <div class="act">
         {#if fail.action}<button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3save.act()}>{fail.action}</button>{/if}
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void s3save.dismiss()}>Dismiss</button>

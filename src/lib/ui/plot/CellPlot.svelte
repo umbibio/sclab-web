@@ -555,7 +555,7 @@
         raster: r,
       };
     }
-    toasts.push('info', kind === 'png' ? `Download started · ${file}.png · ${DPI} dpi` : `Download started · ${file}.svg`);
+    toasts.push('info', kind === 'png' ? `Download started · ${file}.png · ${DPI}\u00a0dpi` : `Download started · ${file}.svg`);
     try {
       if (kind === 'png') await savePng(file, spec, DPI);
       else saveSvg(file, spec);
@@ -727,7 +727,7 @@
       </button>
       {#if menu === 'save'}
         <div class="menu" role="menu" aria-label="Save figure">
-          <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => save('png')}>PNG · {DPI} dpi</button>
+          <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => save('png')}>PNG · {DPI}&nbsp;dpi</button>
           <button
             type="button"
             data-sc="row"

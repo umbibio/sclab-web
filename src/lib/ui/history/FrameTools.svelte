@@ -1,4 +1,4 @@
-<!-- Tools of the Observations / Genes tab, at the right of the tab strip (Secondary.dc.html): search rows, Columns
+<!-- Tools of the Cells / Genes tab, at the right of the tab strip (Secondary.dc.html): search rows, Columns
      (which columns the table shows; the index always shows) and the CSV download. The download exports what the table
      shows: its search, sort and columns ("Download CSV · 1,204 rows"). While a search is active the same button opens a
      small menu (chevron) that also offers every row ("All rows · CSV"), the Export menu pattern of ResultHeader: arrow

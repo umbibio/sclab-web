@@ -1,7 +1,7 @@
-<!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Observations,
+<!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Cells,
      Genes, Results, Citations, Log). The download group sits at the right of the History tab.
-     Observations and Genes put their search, Columns and Download CSV there instead.
-     Built: History, Code, Observations, Genes, Results, Log. Placeholder: Citations. -->
+     Cells and Genes put their search, Columns and Download CSV there instead.
+     Built: History, Code, Cells, Genes, Results, Log. Placeholder: Citations. -->
 <script lang="ts">
   import { baseName, saveText } from '../../download';
   import { code } from '../../state/code.svelte';

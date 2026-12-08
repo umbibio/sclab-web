@@ -46,7 +46,7 @@ export interface GpSnap {
 
 /** Messages (HANDOFF "Cells from selection" · Reasons; mocked text). */
 export const SNAP_EMPTY = 'Snapshot has 0 cells';
-export const SNAP_COL_GONE = 'Selection uses a removed column · update from selection';
+export const SNAP_COL_GONE = 'Selection uses a removed column';
 export const NO_SNAP_CELLS = 'No cells selected';
 export const NO_SNAP_FIT = 'Fit subset needs a selection snapshot';
 export const MASK_NOTE = 'Recorded as a cell mask · replays only on this dataset';

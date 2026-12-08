@@ -904,7 +904,7 @@ export interface Methods {
   'obs.describe': { params: Record<string, never>; result: { columns: ObsDescribed[] } };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
-  /** Every row of the Observations table as CSV text (searched, sorted, `columns` shown; the index first). */
+  /** Every row of the Cells table as CSV text (searched, sorted, `columns` shown; the index first). */
   'obs.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** Every row of the Genes table as CSV text, likewise. */
   'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };

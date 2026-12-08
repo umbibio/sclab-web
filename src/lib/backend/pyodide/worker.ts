@@ -532,7 +532,7 @@ async function installFeature(id: number, feature: string): Promise<string> {
   }
   const out = await call('packages.installed', { feature, errors });
   // cancelled too late to matter: the feature is installed after all
-  if (abort.signal.aborted && !JSON.parse(out).ok) return JSON.stringify({ ok: false, error: { type: 'Cancelled', message: 'Install cancelled' } });
+  if (abort.signal.aborted && !JSON.parse(out).ok) return JSON.stringify({ ok: false, error: { type: 'Cancelled', message: 'Install canceled' } });
   return out;
 }
 
@@ -666,7 +666,7 @@ async function s3Upload(id: number, j: SaveJob): Promise<{ bytes: number; files:
   if (cancelBeforeUpload) {
     cancelBeforeUpload = false;
     freeSave(j);
-    throw { type: 'Cancelled', message: 'Upload cancelled' } satisfies BackendErrorInfo;
+    throw { type: 'Cancelled', message: 'Upload canceled' } satisfies BackendErrorInfo;
   }
   const ac = (uploadAbort = new AbortController());
   const url = objectUrl({ ...j.target, prefix: '' }, j.target.key);
@@ -693,7 +693,7 @@ async function s3Upload(id: number, j: SaveJob): Promise<{ bytes: number; files:
     }
     if (e.kind === 'cancelled') {
       freeSave(j);
-      throw { type: 'Cancelled', message: 'Upload cancelled' } satisfies BackendErrorInfo;
+      throw { type: 'Cancelled', message: 'Upload canceled' } satisfies BackendErrorInfo;
     }
     const resumable = (e.kind === 'network' || e.kind === 'expired') && !!e.resume;
     if (resumable) {

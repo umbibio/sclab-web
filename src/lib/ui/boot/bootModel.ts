@@ -69,7 +69,7 @@ export function stripModel(): StripModel {
         shape: 'running',
         title: 'Downloading runtime',
         measure: `${pct}%`,
-        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB · later visits use the browser cache`,
+        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB · later visits use the browser cache`,
         bar: 'det',
         pct,
       };
@@ -114,7 +114,7 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
   if (p === 'download') {
     if (st === 'running') return 'Later visits use the browser cache';
     if (st === 'failed') return 'Download stopped';
-    if (st === 'ok') return ph.total ? `${fmtMB(ph.total)} MB downloaded` : '';
+    if (st === 'ok') return ph.total ? `${fmtMB(ph.total)}\u00a0MB downloaded` : '';
     return '';
   }
   if (p === 'start') {
@@ -129,7 +129,7 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
 function measureOf(p: BootPhase, st: PhaseStatus): string {
   if (st === 'skipped' || st === 'todo') return '';
   const ph = runtime.phases[p];
-  if (p === 'download' && ph.total && (st === 'running' ? !!ph.done : st === 'failed')) return `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)} MB`;
+  if (p === 'download' && ph.total && (st === 'running' ? !!ph.done : st === 'failed')) return `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB`;
   if (p === 'ready') return st === 'ok' ? bootTotal() : '';
   return fmtDuration(phaseSeconds(p));
 }
@@ -172,8 +172,8 @@ export function headline(): { title: string; subtitle: string; overall: string; 
 }
 
 export const CAUSES: { name: string; text: string; phase: BootPhase | '' }[] = [
-  { name: 'Network', text: 'Download interrupted or blocked by a filter · check the connection, retry', phase: 'download' },
+  { name: 'Network', text: 'Download interrupted or blocked by a filter · check the connection', phase: 'download' },
   { name: 'Blocked service worker', text: 'Private windows can block service workers · use a normal window', phase: 'isolation' },
-  { name: 'Out of memory', text: 'No memory for Python · close other tabs or apps, retry', phase: 'start' },
+  { name: 'Out of memory', text: 'No memory for Python · close other tabs or apps', phase: 'start' },
   { name: 'Unsupported browser', text: 'Missing WebAssembly feature · use current Chrome, Firefox or Safari', phase: '' },
 ];

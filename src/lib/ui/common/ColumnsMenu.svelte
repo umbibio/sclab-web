@@ -1,4 +1,4 @@
-<!-- "Columns": which columns a table shows, as a menu of checkboxes with "Show all" (Observations, Genes, result
+<!-- "Columns": which columns a table shows, as a menu of checkboxes with "Show all" (Cells, Genes, result
      tables). The first column of a table (its index or entity) is not listed: it always shows. Escape is handled in the
      window capture phase, so it doesn't also close the floating inspector; a pointer outside closes the menu. -->
 <script lang="ts">

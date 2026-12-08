@@ -4,6 +4,7 @@
      above the stack (the job card of an Excel export outside Analyze). -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { nb } from '../../nb';
   import { toasts, type ToastKind } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
@@ -51,7 +52,7 @@
         <div class="toast" role={t.kind === 'info' || t.kind === 'success' ? 'status' : 'alert'}>
           <Icon name={ICON[t.kind][0]} size={16} style="flex:0 0 auto;margin-top:8px;color:{ICON[t.kind][1]}" />
           <!-- long paths (s3://bucket/folder/name.h5ad) break after a slash, not mid-word -->
-          <span class="text">{#each t.text.split(/(?<=\/)/) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</span>
+          <span class="text">{#each nb(t.text).split(/(?<=\/)/) as part, i (i)}{#if i}<wbr />{/if}{part}{/each}</span>
           {#if t.act}
             <button type="button" class="act" data-sc="link" onclick={() => toasts.act(t.id)}>{t.act.label}</button>
           {/if}
@@ -59,7 +60,7 @@
             type="button"
             class="icon-btn"
             data-sc="btn-icon"
-            aria-label="Close message: {t.text}"
+            aria-label="Close message: {nb(t.text)}"
             title="Close"
             onclick={() => toasts.close(t.id, true)}
           >

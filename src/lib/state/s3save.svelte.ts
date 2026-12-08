@@ -70,7 +70,7 @@ const s3Path = (spec: SaveSpec) => `s3://${spec.conn.bucket}/${spec.folder}${spe
 function failureOf(u: S3UploadFailure): { text: string; action: SaveFailure['action'] } {
   switch (u.kind) {
     case 'network':
-      return u.resumable ? { text: `Network lost at ${mbPair(u.done, u.total)} MB`, action: 'Resume' } : { text: 'Network lost · nothing written', action: '' };
+      return u.resumable ? { text: `Network lost at ${mbPair(u.done, u.total)}\u00a0MB`, action: 'Resume' } : { text: 'Network lost · nothing written', action: '' };
     case 'denied':
       return { text: 'No write permission · bucket is read only for this key', action: '' };
     case 'quota':
@@ -392,7 +392,7 @@ class S3Save {
       if (e.label === 'Uploading' && e.total) {
         this.uploading = true;
         steps.job.progress = e.total ? (e.done ?? 0) / e.total : null;
-        steps.job.lastLine = `Uploading ${mbPair(e.done ?? 0, e.total)} MB`;
+        steps.job.lastLine = `Uploading ${mbPair(e.done ?? 0, e.total)}\u00a0MB`;
       }
     };
     const target = { ...spec.conn, key: `${spec.folder}${spec.file}` };
@@ -409,15 +409,15 @@ class S3Save {
       if (copy) copy.done();
       else for (const h of steps.exportedHooks) h();
       s3conn.touch(spec.conn);
-      log.event(`S3 save · ${path} · done · ${((Date.now() - started) / 1000).toFixed(1)} s · ${fmtSize(res.bytes)}${res.files > 1 ? ` · ${res.files} files` : ''}`);
+      log.event(`S3 save · ${path} · done · ${((Date.now() - started) / 1000).toFixed(1)}\u00a0s · ${fmtSize(res.bytes)}${res.files > 1 ? ` · ${res.files} files` : ''}`);
       toasts.push('success', `Saved to ${path}`, { label: 'Open in S3', run: () => this.openInS3(spec) });
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.s3SaveIs(id)) return; // Stop restores the data; the upload went with Python
       steps.endS3Save(id);
       if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
-        log.event('S3 save · cancelled');
-        toasts.push('info', 'Upload cancelled · nothing written');
+        log.event('S3 save · canceled');
+        toasts.push('info', 'Upload canceled · nothing written');
         return;
       }
       const up = e instanceof BackendError ? e.upload : undefined;
@@ -429,7 +429,7 @@ class S3Save {
         return;
       }
       const f = failureOf(up);
-      log.event(`S3 save · ${path} · failed · ${up.kind}${up.code ? ` ${up.code}` : ''} at ${mbPair(up.done, up.total)} MB`);
+      log.event(`S3 save · ${path} · failed · ${up.kind}${up.code ? ` ${up.code}` : ''} at ${mbPair(up.done, up.total)}\u00a0MB`);
       this.failed = { ...f, job, spec, resumable: up.resumable };
       toasts.push('error', f.text, f.action ? { label: f.action, run: () => this.act() } : null);
     }

@@ -102,7 +102,7 @@ try {
   m = mtx.selectModel(ff, mtx.detectMtx(ff.map((f) => f.name)).roles);
   eq([m.blocked, m.roles.map((r) => r.size > 0), m.matrixBytes === ff.find((f) => f.name === 'matrix.mtx.gz').size], ['', [true, true, true], true], 'model: complete folder has sizes and no reason');
   eq(mtx.loadEstimate(0), '', 'estimate: unknown size');
-  eq(mtx.loadEstimate(2 ** 30), 'about 5.4 GB', 'estimate: 1 GB matrix');
+  eq(mtx.loadEstimate(2 ** 30), 'about 5.4\u00a0GB', 'estimate: 1 GB matrix');
 
   // --- staging plan: chosen files -> standard names, whatever they were called ---
   eq(mtx.stagePlan({ matrix: 'GSM5123_matrix.mtx.gz', features: 'GSM5123_features.tsv.gz', barcodes: 'GSM5123_barcodes.tsv.gz' }), [
@@ -260,8 +260,8 @@ try {
   eq(sizing.earlyWarning(Math.floor(free / sizing.EARLY_PEAK_PER_FILE_BYTE)), null, 'early: exactly the free memory does not warn');
   eq(sizing.earlyWarning(Math.floor(free / sizing.EARLY_PEAK_PER_FILE_BYTE) + 1000)?.free, free, 'early: just over warns with the free memory');
   const w = sizing.earlyWarning(800 * 2 ** 20);
-  eq([w.needed, sizing.earlyWarningText(w)], [800 * 2 ** 20 * 12, 'Likely too large · about 9.4 GB needed · 3.8 GB free'], 'early: 800 MB -> 9.4 GB needed, 3.8 GB free');
-  eq(sizing.earlyWarningText({ needed: 1.5 * 2 ** 30, free: 700 * 2 ** 20 }), 'Likely too large · about 1.5 GB needed · 700 MB free', 'early: MB under 1 GB');
+  eq([w.needed, sizing.earlyWarningText(w)], [800 * 2 ** 20 * 12, 'Likely too large · about 9.4\u00a0GB needed · 3.8\u00a0GB free'], 'early: 800 MB -> 9.4 GB needed, 3.8 GB free');
+  eq(sizing.earlyWarningText({ needed: 1.5 * 2 ** 30, free: 700 * 2 ** 20 }), 'Likely too large · about 1.5\u00a0GB needed · 700\u00a0MB free', 'early: MB under 1 GB');
   const hugeRow = (await list('demo')).files.find((f) => f.name === 'huge-claimed.h5ad');
   eq([hugeRow.size, sizing.earlyWarning(hugeRow.size) !== null, s3.formatOf(hugeRow.name)], [400 * 2 ** 20, true, 'h5ad'], 'early: the listing size of the 400 MB object warns');
 

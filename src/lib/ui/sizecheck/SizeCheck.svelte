@@ -240,7 +240,7 @@
           <div class="job-head">
             <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
             <strong>{current}</strong>
-            <span class="job-el">{elapsed} s</span>
+            <span class="job-el">{elapsed}&nbsp;s</span>
           </div>
           <div class="job-body">
             <div class="track" aria-hidden="true">
@@ -263,7 +263,7 @@
           <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:3px" />
           <div class="errtext">
             <strong>{oom ? 'Out of memory' : "Can't read this file"}</strong>
-            <p>{oom ? '4 GB limit reached · nothing opened' : err.message.split('\n')[0]}</p>
+            <p>{oom ? '4\u00a0GB limit reached · nothing opened' : err.message.split('\n')[0]}</p>
           </div>
         </div>
         <div class="errfacts">
@@ -288,7 +288,7 @@
         {#if oom && canCap}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (p.phase = 'check')}>Back to size check</button>
         {/if}
-        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (zarr ? openView() : openPending(maxBarcodes, hvgOn))}>Try again</button>
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (zarr ? openView() : openPending(maxBarcodes, hvgOn))}>Retry</button>
         <button type="button" class="btn" data-sc="btn-primary" data-autofocus onclick={close}>Choose another dataset</button>
       </div>
     {/if}

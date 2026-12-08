@@ -443,7 +443,7 @@ class Datasets {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
       const cancelled = isInterrupt(err.type);
-      log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · cancelled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
+      log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · canceled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
       steps.resumeDatasetJob();
       // the dataset left is no longer in Python: bring it back
       const back = this.backTo(prev, r);
@@ -458,7 +458,7 @@ class Datasets {
       } else steps.stale = true;
       if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
-      if (cancelled) toasts.push('info', `Loading cancelled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+      if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
       else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
     }
   }
@@ -902,8 +902,8 @@ class Datasets {
       steps.endDatasetJob();
       void this.release([]);
       if (isInterrupt(err.type)) {
-        log.event('Merge · cancelled');
-        toasts.push('info', 'Merge cancelled · nothing written');
+        log.event('Merge · canceled');
+        toasts.push('info', 'Merge canceled · nothing written');
       } else {
         const why = firstLine(err.message) || err.type;
         log.event(`Merge · failed · ${err.type}: ${why}`);

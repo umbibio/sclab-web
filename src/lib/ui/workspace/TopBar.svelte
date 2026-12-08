@@ -29,26 +29,26 @@
     if (job.phase === 'restoring') return 'Restoring…';
     if (job.dataset) {
       const what = job.dataset.kind === 'load' ? LOAD_LABEL : 'Merge';
-      if (job.phase === 'cancelling') return `${what} cancelling…`;
+      if (job.phase === 'cancelling') return `${what} canceling…`;
       if (job.phase === 'native') return `${what} not interruptible`;
-      return `${job.dataset.title} ${clock.since(job.startedAt)} s`;
+      return `${job.dataset.title} ${clock.since(job.startedAt)}\u00a0s`;
     }
     if (job.export) {
-      if (job.phase === 'cancelling') return `${exportLabel(job.export)} cancelling…`;
+      if (job.phase === 'cancelling') return `${exportLabel(job.export)} canceling…`;
       if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
-      return `Exporting ${exportWhat(job.export)} ${clock.since(job.startedAt)} s`;
+      return `Exporting ${exportWhat(job.export)} ${clock.since(job.startedAt)}\u00a0s`;
     }
     if (job.load) {
-      if (job.phase === 'cancelling') return `${LOAD_LABEL} cancelling…`;
+      if (job.phase === 'cancelling') return `${LOAD_LABEL} canceling…`;
       if (job.phase === 'native') return `${LOAD_LABEL} not interruptible`;
-      return `${LOAD_TITLE} ${clock.since(job.startedAt)} s`;
+      return `${LOAD_TITLE} ${clock.since(job.startedAt)}\u00a0s`;
     }
     const name = steps.label(job.step);
     if (job.phase === 'installing') return `Installing ${job.install}`;
     if (job.phase === 'saving') return `${name} · saving restore point`;
-    if (job.phase === 'cancelling') return `${name} cancelling…`;
+    if (job.phase === 'cancelling') return `${name} canceling…`;
     if (job.phase === 'native') return `${name} not interruptible`;
-    return `${name} running ${clock.since(job.startedAt)} s`;
+    return `${name} running ${clock.since(job.startedAt)}\u00a0s`;
   });
   // a Zarr too large to load stays view only (LayoutB viewReason)
   const viewReason = $derived(

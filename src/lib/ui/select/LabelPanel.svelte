@@ -1,6 +1,6 @@
 <!-- Label… (LayoutB.dc.html sxLab, inline under the actions, no dialog): Key (the categorical and boolean obs columns,
      then "New key…" with a name field), Label (free text, with the key's existing labels in a list under the chevron).
-     Errors: "Key already exists · pick it from the list", "'is_doublet' is boolean · label must be True, False or
+     Errors: "Key already exists · choose it from the list", "'is_doublet' is boolean · label must be True, False or
      empty"; an empty label clears to missing (muted hint). Apply runs the job "Label"; Cancel or Escape closes. -->
 <script lang="ts">
   import { NEW_KEY, selectRun } from '../../state/selectRun.svelte';

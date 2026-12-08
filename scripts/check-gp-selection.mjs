@@ -228,7 +228,7 @@ const obsNames = (await call('dataset.summary')).obs.map((o) => o.name);
 st = await panel({ ...polar, cells_selection: pTmp });
 const snapTmp = G.snapFromParam(pTmp, (b) => b);
 assert(st.reason === "column 'qc_tmp' not in adata.obs" && G.selReasonOwner(st.reason, pTmp, null) === 'cells', `removed column, sclab: "${st.reason}" (Cells)`);
-assert(G.snapReason(snapTmp, obsNames) === 'Selection uses a removed column · update from selection', 'removed column, the app: "Selection uses a removed column · update from selection"');
+assert(G.snapReason(snapTmp, obsNames) === 'Selection uses a removed column', 'removed column, the app: "Selection uses a removed column"');
 st = await panel({ ...polar, cells_selection: null, order_auto: 'Principal curve', order_rep: 'X_pca', order_dims: [0, 1, 2], order_fit_selection: pTmp });
 assert(st.reason === "column 'qc_tmp' not in adata.obs" && G.selReasonOwner(st.reason, null, pTmp) === 'order_fit', `removed column in the fit subset: "${st.reason}" (Order)`);
 st = await panel({ ...polar, order_fit_selection: null, cells_selection: G.paramOf({ mask: 'sel999' }, 3) });

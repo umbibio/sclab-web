@@ -385,7 +385,7 @@
                 {#if orderBusy}<Icon name="loader-circle" size={16} spin />{/if}
                 {orderBusy ? 'Previewing…' : orderStale ? 'Update preview' : 'Preview order'}
               </button>
-              {#if principal}<span class="muted">about 3 s</span>{/if}
+              {#if principal}<span class="muted">about 3&nbsp;s</span>{/if}
             </div>
           </div>
         {:else}
