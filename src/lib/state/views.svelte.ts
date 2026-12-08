@@ -15,6 +15,7 @@ import { cameraFromJSON, cameraToJSON, sameCamera, type CameraState } from '../p
 import { sameView, type View } from '../plot/render';
 import { viewCode } from '../plot/viewCode';
 import { drawThumb, encodeView, viewFigure } from '../plot/viewFigure';
+import { columnWrites } from './columns';
 import { dataset } from './dataset.svelte';
 import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
 import { BIN_OPTS, basisName, COLORSCALES, dimsOf, distOf, embeddings, freshControls, plots, varName, widthOf, type Colorscale, type DistSpec, type PlotControls } from './plots.svelte';
@@ -79,8 +80,8 @@ export interface PinState {
  *  (sclab's step `name`). Neighbors and the result steps (DE, GO, …: uns only) write nothing a view reads. */
 const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[])> = {
   load: ['*'],
-  qc: ['obs:total_counts', 'obs:n_genes_by_counts', 'obs:n_genes', 'obs:barcode_rank', 'obs:pct_counts_*'],
-  preprocess: ['X', 'layers:*'],
+  qc: ['obs:total_counts', 'obs:n_genes_by_counts', 'obs:n_genes', 'obs:barcode_rank', 'obs:pct_counts_*', 'var:n_cells*', 'var:mean_counts', 'var:total_counts', 'var:pct_dropout_by_counts'],
+  preprocess: ['X', 'layers:*', 'var:highly_variable*', 'var:means', 'var:dispersions*', 'var:variances*'],
   pca: ['obsm:X_pca'],
   integration: (p) => [`obsm:${p.use_rep || 'X_pca'}_${p.flavor ?? ''}${p.flavor ? '' : '*'}`],
   neighbors: [],
@@ -92,6 +93,10 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   attach_metadata: ['obs:*'],
   guided_pseudotime: ['obs:pseudotime*'],
   subsample_cells: ['*'],
+  // the Columns panel's steps: the columns they drop, make or set (a view colored by one is "changed since pin")
+  drop_columns: (p) => columnWrites('drop_columns', p),
+  add_column: (p) => columnWrites('add_column', p),
+  set_categories: (p) => columnWrites('set_categories', p),
 };
 
 const keyHit = (w: string, r: string) => w === '*' || w === r || (w.endsWith('*') && r.startsWith(w.slice(0, -1)));
@@ -102,7 +107,8 @@ function stepKey(h: HistoryEntry): string {
   return s?.name ?? h.step.trim().toLowerCase().replace(/\s+/g, '_');
 }
 
-function writesOf(h: HistoryEntry): string[] {
+/** The keys a history entry's step writes (see WRITES); the Columns panel names the step that wrote a column from them. */
+export function writesOf(h: HistoryEntry): string[] {
   const w = WRITES[stepKey(h)];
   return typeof w === 'function' ? w(h.params ?? {}) : (w ?? []);
 }

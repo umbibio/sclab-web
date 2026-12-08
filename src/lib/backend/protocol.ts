@@ -70,6 +70,35 @@ export interface DatasetSummary {
   load_bytes?: number;
 }
 
+/** add_column's dtype names (sclab): category, bool (nullable boolean), int (Int64), float, string. */
+export type ColDtype = 'category' | 'bool' | 'int' | 'float' | 'string';
+
+/** One column of `columns.list`. */
+export interface ColumnInfo {
+  name: string;
+  dtype: ColDtype;
+  /** categorical: ordered */
+  ordered: boolean;
+  /** categorical: number of categories */
+  n_categories?: number;
+}
+
+export interface ColumnList {
+  axis: 'obs' | 'var';
+  columns: ColumnInfo[];
+  /** rows of the frame (cells or genes) */
+  total: number;
+  batch_key: string | null;
+  support: { drop_columns: boolean; add_column: boolean; set_categories: boolean };
+}
+
+export interface ColumnCategories {
+  categories: { name: string; n: number }[];
+  ordered: boolean;
+  /** rows without a category */
+  n_missing: number;
+}
+
 export interface EnvInfo {
   sclab: string;
   python: string;
@@ -855,7 +884,12 @@ export interface Methods {
   /** `unset`: values the app dropped (sclab dev32 said they are no longer offered): sclab forgets them, so they follow
    *  their defaults again (a headless Session keeps every value it was sent). */
   'step.panel_state': { params: { step: string; params?: Record<string, unknown>; slot?: string; unset?: string[] }; result: PanelState };
-  /** Raises ValueError (input check) or RuntimeError (unavailable). */
+  /** Raises ValueError (input check) or RuntimeError (unavailable). The Columns panel's basic steps (scLab Dev, agreed
+   *  2026-12-07; all on axis "obs" | "var", each one History entry): `drop_columns {axis, columns}`; `add_column {axis,
+   *  column, dtype: ColDtype, value?, categories?, ordered?}` (categories and ordered for "category" only; value null:
+   *  all missing; categories default to [value]); `set_categories {axis, column, categories, ordered, rename?}` (rename
+   *  old → new first, then `categories` is the final order: new names added, names left out removed, their cells
+   *  missing). A refusal is a failed History entry (StepFailed "ValueError: ..."). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   /** sclab dev50 Session.store_selection: an arbitrary selection ("as mask", positions in obs order) → its id for filter_rows / apply_label params.mask */
   'selection.store': { params: { indices: number[] }; result: { id: string } };
@@ -902,6 +936,14 @@ export interface Methods {
   /** The Select tab's Add filter list: per obs column (obs order) its kind and distinct values (categorical, bool,
    *  text; missing left out) or finite range (numeric; null when none). */
   'obs.describe': { params: Record<string, never>; result: { columns: ObsDescribed[] } };
+  /** The Columns panel of Cells and Genes (`axis` "obs" | "var"): per column its dtype (add_column's names), whether it is
+   *  an ordered categorical and, for categoricals, the number of categories; `batch_key`: sclab's current obs batch key
+   *  (blocked for drop_columns and set_categories); `support`: which of sclab's column steps this sclab has (drop_columns,
+   *  add_column, set_categories: the app shows a missing one as unavailable). The index is not a column. */
+  'columns.list': { params: { axis: 'obs' | 'var' }; result: ColumnList };
+  /** The categories of one categorical column in order, each with its cells (genes) and the cells without one. KeyError
+   *  for a missing column, ValueError for a column that is not categorical. */
+  'columns.categories': { params: { axis: 'obs' | 'var'; column: string }; result: ColumnCategories };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
   /** Every row of the Cells table as CSV text (searched, sorted, `columns` shown; the index first). */

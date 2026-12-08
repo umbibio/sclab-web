@@ -17,6 +17,8 @@
   import JobCard from './JobCard.svelte';
   import LoadDialog from './LoadDialog.svelte';
   import KeepDialog from '../select/KeepDialog.svelte';
+  import ColumnDropDialog from '../history/ColumnDropDialog.svelte';
+  import { columns } from '../../state/columns.svelte';
   import { selectRun } from '../../state/selectRun.svelte';
   import DatasetDialog from './DatasetDialog.svelte';
   import ExportDialog from './ExportDialog.svelte';
@@ -87,6 +89,7 @@
   {/if}
   {#if steps.loadAsk && dataset.lazy}<LoadDialog />{/if}
   {#if selectRun.ask}<KeepDialog />{/if}
+  {#if columns.ask}<ColumnDropDialog />{/if}
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
   {#if s3save.form}<ExportDialog form={s3save.form} />{/if}

@@ -132,6 +132,9 @@ class Tables {
       const all = this.allColumns(f);
       const h = this.hidden[f].filter((c) => all.includes(c));
       if (h.length !== this.hidden[f].length) this.hidden[f] = h;
+      // a table sorted by a dropped column goes back to the data's order
+      const v = this.views[f];
+      if (v.sort !== null && v.sort !== (f === 'obs' ? 'cell' : 'gene') && !all.includes(v.sort)) Object.assign(v, { sort: null, desc: false, offset: 0 });
     }
   }
 

@@ -1,20 +1,20 @@
 <!-- Tools of the Cells / Genes tab, at the right of the tab strip (Secondary.dc.html): search rows, Columns
-     (which columns the table shows; the index always shows) and the CSV download. The download exports what the table
+     (opens the Columns panel: show or hide, drop, add and edit columns; the index always shows) and the CSV download. The download exports what the table
      shows: its search, sort and columns ("Download CSV · 1,204 rows"). While a search is active the same button opens a
      small menu (chevron) that also offers every row ("All rows · CSV"), the Export menu pattern of ResultHeader: arrow
      keys, Escape in the window capture phase, a pointer outside closes it. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
+  import { columns } from '../../state/columns.svelte';
   import { steps } from '../../state/steps.svelte';
   import { tables, type Frame } from '../../state/tables.svelte';
-  import ColumnsMenu from '../common/ColumnsMenu.svelte';
   import Icon from '../Icon.svelte';
 
   let { frame }: { frame: Frame } = $props();
 
   const view = $derived(tables.views[frame]);
-  const all = $derived(tables.allColumns(frame).map((name) => ({ name, label: name })));
+  const panelOpen = $derived(columns.panel(frame).open);
 
   // search: committed 250 ms after the last keystroke
   let text = $state('');
@@ -99,7 +99,17 @@
     aria-label="Search rows"
     autocomplete="off"
   />
-  <ColumnsMenu columns={all} hidden={tables.hidden[frame]} onset={(c, h) => tables.setHidden(frame, c, h)} onshowall={() => tables.showAll(frame)} />
+  <button
+    type="button"
+    class="btn"
+    class:on={panelOpen}
+    data-sc="btn-secondary"
+    aria-expanded={panelOpen}
+    aria-controls="sc-cols-panel"
+    disabled={!tables.allColumns(frame).length}
+    title={tables.allColumns(frame).length ? undefined : 'No columns'}
+    onclick={() => columns.toggle(frame)}>Columns</button
+  >
   <!-- one button: a download, or while searching a menu (chevron); its min-width keeps the search box in place -->
   <span class="popwrap" data-csv="1">
     <button
@@ -138,6 +148,10 @@
   .search {
     width: 160px;
     height: var(--sc-h-md);
+  }
+  .btn.on {
+    border-color: var(--sc-ink);
+    background: var(--sc-surface-sunk);
   }
   .dl {
     min-width: 232px;

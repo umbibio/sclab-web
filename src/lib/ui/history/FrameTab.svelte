@@ -14,6 +14,7 @@
   import { tables, type Frame } from '../../state/tables.svelte';
   import DataGrid, { type Cell, type GridColumn } from '../common/DataGrid.svelte';
   import Icon from '../Icon.svelte';
+  import ColumnsPanel from './ColumnsPanel.svelte';
   import { pickEntity } from '../results/actions';
 
   let { frame }: { frame: Frame } = $props();
@@ -120,6 +121,7 @@
   const unit = $derived(frame === 'obs' ? 'Cells' : 'Genes');
 </script>
 
+<div class="wrap">
 <div class="pane">
   <DataGrid
     bind:scroller
@@ -151,8 +153,16 @@
     {/if}
   </div>
 </div>
+<ColumnsPanel {frame} />
+</div>
 
 <style>
+  .wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+  }
   .pane {
     flex: 1 1 auto;
     min-width: 0;

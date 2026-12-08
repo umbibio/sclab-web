@@ -830,6 +830,22 @@ class Plots {
     if (this.current === id) this.current = i > 0 ? this.tabs[i - 1].id : MAIN;
   }
 
+  /** Obs columns were dropped (Columns panel): a plot that was colored by one (`mainColor`, `tabColors` by tab: read
+   *  before the drop) is colored by `fallback` instead (null: no color). A gene color stays. */
+  columnsGone(gone: string[], fallback: string | null, mainColor: string | null, tabColors: (string | null)[]) {
+    if (mainColor && gone.includes(mainColor)) {
+      this.followColor = false;
+      this.mainHighlight = [];
+      this.main = { ...this.mainControls, color: fallback, gene: null };
+    }
+    this.tabs.forEach((t, i) => {
+      const was = tabColors[i];
+      if (t.kind !== 'color' || !was || !gone.includes(was)) return;
+      t.controls = { ...t.controls, color: fallback };
+      t.highlight = [];
+    });
+  }
+
   /** Close the tabs the predicate rejects (their result or group is gone). */
   keepOnly(keep: (t: PlotTab) => boolean) {
     for (const t of [...this.tabs]) if (!keep(t)) this.close(t.id);
