@@ -144,7 +144,7 @@ const recM = r.entry.params.cells_selection;
 assert(r.entry.status === 'success' && io.out === 0 && io.in > 0, `run on the mask: ${io.in} of ${maskIdx.length} cells`);
 assert(recM.mask && typeof recM.mask === 'object' && recM.mask.id === sid && recM.mask.n_obs === N && recM.mask.bits && recM.n === maskIdx.length, 'recorded: the mask embedded {id, n_obs, bits}, n');
 const mText = G.gpHistoryParams(r.entry.params, (b) => b).cells_selection;
-assert(mText === `cell mask · ${maskIdx.length.toLocaleString('en-US')} cells`, `History: cells_selection=${mText}`);
+assert(mText === `cell mask · ${maskIdx.length.toLocaleString('en-US')}\u00a0cells`, `History: cells_selection=${mText}`);
 const snapM = G.snapFromParam(recM, (b) => b);
 assert(snapM.mode === 'mask' && snapM.n === maskIdx.length, 'a recorded mask reads back as a mask snapshot');
 
