@@ -21,6 +21,7 @@
       label: (s, slot, slotLabel) => steps.historyLabel(s, slot, slotLabel),
       duration: (i) => steps.duration(i),
       shapeAfter: (i) => steps.shapeAfter(i),
+      paired: (i) => steps.paired(i),
       restorePointAt: steps.restorePointAt,
     }),
   );
@@ -47,10 +48,10 @@
   </thead>
   <tbody>
     {#each rows as r (r.id)}
-      <tr data-sc="row" class:muted={r.status !== 'success'}>
+      <tr data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair}>
         <td class="r n">{r.n}</td>
         <td class="step">
-          {r.step}
+          {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{r.step}
           {#if r.rp}
             <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
           {/if}
@@ -94,7 +95,8 @@
     border-top: 1px solid var(--sc-line-soft);
     vertical-align: middle;
   }
-  tbody tr:first-child td {
+  tbody tr:first-child td,
+  tbody tr.pair td {
     border-top: 0;
   }
   .r {
@@ -108,6 +110,15 @@
   }
   .step {
     font-weight: var(--sc-fw-semibold);
+  }
+  tr.pair .step {
+    font-weight: var(--sc-fw-medium);
+  }
+  .corner {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-right: var(--sc-s-1);
+    color: var(--sc-muted);
   }
   .rp {
     display: inline-flex;

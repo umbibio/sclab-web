@@ -10,6 +10,7 @@
   import { clock } from '../../state/clock.svelte';
   import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
+  import type { ParamSchema, ParamState } from '../../backend';
   import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
@@ -17,6 +18,7 @@
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
+  import { UMAP_DIMS } from '../../state/umapDims';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import CombineCalls from './CombineCalls.svelte';
@@ -72,6 +74,11 @@
         ? 'Very slow in the browser · over 30\u00a0min'
         : `Slow in the browser · about ${Math.max(1, Math.round(flavorSlow / 60))}\u00a0min`,
   );
+  /** UMAP: Dimensions (2D, 3D) stand for sclab's N components; each checked one is a run (steps.estimate: the time hint doubles with both). */
+  const umap = $derived(steps.isUmap(name));
+  const dims = $derived(steps.dims(name));
+  const dimsParam = { type: 'Choice', name: 'dims', label: 'Dimensions', help: '', multiple: true, visible: true, enabled: true, omit_hidden: false, default: ['2D'] } as unknown as ParamSchema;
+  const dimsState = { value: null, visible: true, enabled: true, options: UMAP_DIMS.map((d): [string, unknown] => [d, d]) } satisfies ParamState;
   const slow = $derived(est?.seconds != null && flavorSlow == null ? `slow · about ${Math.max(1, Math.round(est.seconds / 60))}\u00a0min` : '');
   /** "Use harmony": switches the flavor, other values stay. */
   const useHarmony = () => steps.setValue(name, 'flavor', 'harmony');
@@ -175,7 +182,9 @@
         <div class="fields">
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
-            {#if schema.name === 'attach_metadata' && p.name === 'path'}
+            {#if umap && p.name === 'n_components'}
+              <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={busy || ui.viewOnly} onchange={(v) => steps.setDims(name, v)} />
+            {:else if schema.name === 'attach_metadata' && p.name === 'path'}
               <TableField step={name} label={p.label} values={vals} locked={busy || ui.viewOnly} set={(k, v) => steps.setValue(name, k, v)} />
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
               <GeneField step={name} label={p.label} value={vals[p.name]} locked={busy || ui.viewOnly} onchange={(v) => steps.setValue(name, p.name, v)} />

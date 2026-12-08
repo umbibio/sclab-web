@@ -41,7 +41,8 @@ export function stepEmbedding(step: string, params: Params, before: string[], no
     }
     return null;
   };
-  return find(added) ?? find(now) ?? added.find((k) => /umap/i.test(k)) ?? added[0] ?? null;
+  // the step's own key first: a UMAP job of 2D and 3D shows 2D even when only the 3D one is new
+  return find(now.filter((k) => k.toLowerCase() === embeddingKeys(step, params)[0]?.toLowerCase())) ?? find(added) ?? find(now) ?? added.find((k) => /umap/i.test(k)) ?? added[0] ?? null;
 }
 
 /** The obs column the main plot is colored by after a step (Cluster: leiden; Doublet Detection: the flavor's call; Combine

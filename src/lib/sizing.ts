@@ -149,24 +149,25 @@ export interface StepEstimate {
   seconds: number | null;
 }
 
-/** From sclab's estimate (panel_state, dev26+): null when it has no model. `usedBytes`: the current wasm size. */
-export function fromSclab(r: { memory_bytes: number | null; seconds_hint: number | null }, usedBytes: number): StepEstimate | null {
+/** From sclab's estimate (panel_state, dev26+): null when it has no model. `usedBytes`: the current wasm size. `runs`: sclab
+ *  runs in one job, one after the other (UMAP 2D and 3D: 2): the time multiplies, the memory does not. */
+export function fromSclab(r: { memory_bytes: number | null; seconds_hint: number | null }, usedBytes: number, runs = 1): StepEstimate | null {
   if (r.memory_bytes == null && r.seconds_hint == null) return null;
   const peak = r.memory_bytes != null ? usedBytes + r.memory_bytes : null;
   const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
-  const t = r.seconds_hint;
+  const t = r.seconds_hint != null ? r.seconds_hint * runs : null;
   return { peak_bytes: peak, level, seconds: t != null && t >= SLOW_HINT_SECONDS ? t : null };
 }
 
 /** The app's own models, for a backend without sclab's estimate (the mock). null when the step has no model.
  *  `usedBytes`: the worker's current wasm size (memory event). */
-export function stepEstimate(step: string, cells: number, usedBytes: number): StepEstimate | null {
+export function stepEstimate(step: string, cells: number, usedBytes: number, runs = 1): StepEstimate | null {
   const m = STEP_MODELS[step];
   if (!m) return null;
   const ratio = cells / m.cells;
   const peak = m.extra_bytes ? usedBytes + m.extra_bytes * ratio : null;
   const level: Level = peak == null ? 'ok' : peak > WASM_LIMIT ? 'over' : peak >= 0.75 * WASM_LIMIT ? 'warn' : 'ok';
-  const t = m.seconds * ratio ** (m.exponent ?? 2);
+  const t = m.seconds * ratio ** (m.exponent ?? 2) * runs;
   return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
 }
 

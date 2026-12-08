@@ -329,7 +329,11 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 }),
       P({ type: 'Bool', name: 'group_by_batch', label: 'Group by batch', default: false }),
     ] }),
-  STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [], params: [] }),
+  STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [],
+    params: [
+      P({ type: 'Int', name: 'n_components', label: 'N components', default: 2, min: 2, max: 3 }), // the panel shows Dimensions (2D, 3D) instead
+      P({ type: 'Bool', name: 'zero_center', label: 'Zero center', default: false }),
+    ] }),
   STEP({ name: 'cluster', description: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
   STEP({ name: 'transfer_metadata', description: 'Transfer metadata', label: 'Transfer metadata', short_label: 'Transfer', pipeline: true, order: 65, background: false, run_label: 'Run', actions: [],

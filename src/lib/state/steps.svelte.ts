@@ -19,6 +19,7 @@ import {
   type PanelState,
   type ResultInfo,
   type SnapshotDir,
+  type StepResult,
   type StepSchema,
   type WorkflowInfo,
 } from '../backend';
@@ -38,6 +39,7 @@ import { sizeCheck } from './sizecheck.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
 import { workflows } from './workflows.svelte';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
@@ -147,6 +149,8 @@ export interface Job {
   action: string;
   startedAt: number;
   lastLine: string;
+  /** several runs in one job (UMAP 2D and 3D): the one in progress, "UMAP 2D · 1 of 2"; '' otherwise */
+  part: string;
   /** 0..1 when known (install bytes, progress events, tqdm "NN%|"), else null */
   progress: number | null;
   /** installing: what ("scrublet") */
@@ -257,7 +261,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', progress: null, install: '', restore: null, export: null, load: null, dataset: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', part: '', progress: null, install: '', restore: null, export: null, load: null, dataset: null });
 
 class InstallError extends Error {
   constructor(
@@ -331,6 +335,10 @@ class Steps {
   /** Cancelled and failed runs of this session. sclab records them in the history too; the app keeps its own list
    *  because a restore (replay or restore point) drops them from the dataset's history. */
   attempts = $state<RunAttempt[]>([]);
+  /** UMAP Dimensions the user checked, by item key (without one: the panel's n_components, see `dims`). */
+  private umapDims = $state<Record<string, UmapDim[]>>({});
+  /** History indices of the second run of a UMAP job (2D, then 3D): History & tables draws it as a pair (`paired`). */
+  private pairs = $state<Record<number, true>>({});
 
   /** Every slot and every step outside the workflow. */
   items = $derived(itemsOf(this.list));
@@ -584,7 +592,30 @@ class Steps {
     // a parameter choice whose package the app can install (DE's pseudobulk_deseq2): its message (panel `unavailable`)
     // doesn't block, Install and run does; other reasons still do
     if (p?.install) return { unavailable, blocked: p.reason ?? null };
-    return { unavailable, blocked: p?.unavailable ?? p?.reason ?? null };
+    const none = this.isUmap(key) && !this.dims(key).length ? UMAP_NONE : null; // Dimensions: none checked
+    return { unavailable, blocked: p?.unavailable ?? p?.reason ?? none };
+  }
+
+  /** The step is UMAP (its panel has Dimensions instead of N components). */
+  isUmap(key: string): boolean {
+    return this.schema(key)?.name === UMAP_STEP;
+  }
+
+  /** UMAP's checked dimensions, in run order: the user's, else the one the panel's n_components names (2D). */
+  dims(key: string): UmapDim[] {
+    return this.umapDims[key] ?? defaultDims(this.panels[key]?.params.n_components?.value);
+  }
+
+  setDims(key: string, v: unknown) {
+    this.umapDims[key] = normDims(v);
+    // a failed run's error stays until an input changes
+    if (this.runs[key]?.st === 'failed') delete this.runs[key];
+  }
+
+  /** History entry `i` is the second run of a UMAP job (drawn as a pair under the first). */
+  paired(i: number): boolean {
+    const h = dataset.summary?.history;
+    return !!this.pairs[i] && isUmapPair(h?.[i - 1], h?.[i]);
   }
 
   reason(name: string): string | null {
@@ -603,8 +634,9 @@ class Steps {
     if (!s || cells == null || used == null) return null;
     const p = this.panels[name];
     let e: StepEstimate | null = null;
-    if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used) : null;
-    else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used))) break;
+    const runs = this.isUmap(name) ? Math.max(1, this.dims(name).length) : 1; // UMAP 2D and 3D: two runs, the time doubles
+    if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used, runs) : null;
+    else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used, runs))) break;
     return e;
   }
 
@@ -937,6 +969,12 @@ class Steps {
     this.ctx = ctx;
     const started = Date.now();
     this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
+    // UMAP: one sclab run per checked dimension (n_components 2, then 3), in this job
+    const dims = !action && this.isUmap(name) ? this.dims(name) : [];
+    let landed = 0; // runs of this job that wrote their History entry
+    let part: UmapDim | null = null; // the dimension running
+    let embeddingsBefore: string[] = []; // the plot's choices before the run (showStepPlot)
+    let columnsBefore: string[] = [];
     log.event(`${label} · started`);
     const onEvent = (e: BackendEvent) => {
       if (this.ctx !== ctx) return;
@@ -973,27 +1011,38 @@ class Steps {
       // "Keep only HVGs" is shown off while no HVG method is selected (the value is kept for when one is): sclab refuses
       // it without a method, so it is not sent then
       if (!action && schema?.name === 'preprocess' && params.subset_hvg === true && !hasHvgMethod(this.values[name])) delete params.subset_hvg;
-      const res = action
-        ? await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent })
-        : await runtime.backend.call('step.run', { ...this.target(name), params }, { onEvent });
+      embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
+      columnsBefore = colorColumns(dataset.summary);
+      let res!: StepResult;
+      let first: StepResult | null = null; // the first run of a job of several
+      if (action) {
+        res = await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent });
+        dataset.summary = res.summary;
+        if (!preview) this.land(res, (Date.now() - started) / 1000);
+      } else {
+        for (const [i, d] of (dims.length ? dims : [null]).entries()) {
+          part = d;
+          if (d && dims.length > 1) Object.assign(this.job, { part: umapPart(label, d, i, dims.length), lastLine: '', progress: null });
+          const t0 = i ? Date.now() : started; // the first run counts from the job's start, as any step
+          res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...params, n_components: dimN(d) } : params }, { onEvent });
+          first ??= res;
+          this.land(res, (Date.now() - t0) / 1000, i > 0);
+          landed++;
+        }
+      }
       const secs = (Date.now() - started) / 1000;
-      const embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
-      const columnsBefore = colorColumns(dataset.summary);
-      dataset.summary = res.summary;
       if (!action) {
         const own = this.item(name);
         const slot = own?.step.slots?.find((x) => x.id === own.slot);
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, res.entry?.params ?? this.params(name, true), { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
+        // the main plot follows the first run: 2D when 2D ran (3D alone: 3D)
+        const wrote = first!.entry?.params ?? this.params(name, true);
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, dims.length ? { ...wrote, n_components: dimN(dims[0]) } : wrote, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
       }
-      if (!preview) {
-        this.durations.set(res.summary.history.length - 1, secs);
-        this.runInfo[res.summary.history.length - 1] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
-        this.runs[name] = { st: 'ok', time: secs };
-      }
+      if (!preview) this.runs[name] = { st: 'ok', time: secs };
       if (!preview || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
-      if (!preview) toasts.push('success', `${label} done · ${fmtSec(secs)}`);
+      if (!preview) toasts.push('success', `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -1026,15 +1075,34 @@ class Steps {
         return false;
       }
       this.attempts.push({
-        at: before.length,
+        at: before.length + landed, // after the runs of this job that landed
         step: schema?.description || name,
         ...this.historySlot(name),
-        params: this.params(name, true) ?? {}, // what History shows for the attempt
+        params: { ...(this.params(name, true) ?? {}), ...(part ? { n_components: dimN(part) } : {}) }, // what History shows for the attempt
         status: cancelled ? 'cancelled' : 'failed',
         secs: (Date.now() - started) / 1000,
         error: cancelled ? null : errText,
         time: new Date().toISOString(),
       });
+      if (landed && landed < dims.length && !this.restoresAfter(name)) {
+        // UMAP 3D failed or canceled after 2D landed: 2D stays (sclab wrote its entry), the plot follows it
+        this.runs[name] = record;
+        const own = this.item(name);
+        const slot = own?.step.slots?.find((x) => x.id === own.slot);
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, { n_components: dimN(dims[0]) }, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
+        const at = `${label} ${part}`;
+        try {
+          await this.refreshAll();
+          await results.reload();
+          tables.prune();
+        } catch {
+          // panels and results refresh on their next use
+        }
+        this.endJob();
+        if (cancelled) toasts.push('info', `${at} canceled · ${dims[0]} kept`);
+        else toasts.push('error', `${at} failed · ${dims[0]} kept`, null, failKey(name));
+        return false;
+      }
       if (!ctx.started || !this.restoresAfter(name)) {
         this.runs[name] = record;
         this.endJob();
@@ -1543,6 +1611,17 @@ class Steps {
     this.restore({ ...ctx, snapId: null }, { stop: false, outcome: 'reopened' });
   }
 
+  /** A run's reply is in: the dataset summary, what History & tables shows of the run (time, shape), and, for the second
+   *  run of a UMAP job, the pair mark. */
+  private land(res: StepResult, secs: number, pair = false) {
+    dataset.summary = res.summary;
+    const at = res.summary.history.length - 1;
+    this.durations.set(at, secs);
+    this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
+    if (pair) this.pairs[at] = true;
+    else delete this.pairs[at];
+  }
+
   private endJob() {
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
@@ -1670,6 +1749,8 @@ class Steps {
     this.snapOwn = null;
     this.durations.clear();
     this.runInfo = {};
+    this.pairs = {};
+    this.umapDims = {};
     this.attempts = [];
     this.changed = false;
     this.stale = false;

@@ -18,6 +18,8 @@ export interface HistRow {
   status: RowStatus;
   time: string;
   shape: string;
+  /** the second run of one job (UMAP 2D, then 3D): drawn as a pair under the row above */
+  pair: boolean;
   /** the latest restore point sits right before this row's step */
   rp: boolean;
   /** end of the run, local time (tooltip of the Time cell) */
@@ -36,6 +38,8 @@ export interface RowSource {
   shapeAfter: (i: number) => [number, number] | undefined;
   /** history index the latest restore point sits right before: it holds the state after the last successful row below it */
   restorePointAt: number | null;
+  /** history entry `i` is the second run of a job (UMAP 2D, then 3D) */
+  paired?: (i: number) => boolean;
 }
 
 type Shape = [number, number] | null | undefined;
@@ -108,6 +112,7 @@ export function historyRows(src: RowSource): HistRow[] {
       status: 'success',
       time: src.load.secs != null ? fmtSec(src.load.secs) : '—',
       shape: fmtShape(src.load.shape),
+      pair: false,
       rp: src.restorePointAt !== null && rpIndex < 0,
       at: '',
       error: null,
@@ -122,7 +127,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params), status: a.status, time: fmtSec(a.secs), rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -139,6 +144,7 @@ export function historyRows(src: RowSource): HistRow[] {
         params: rowParams(e.step, e.params),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
+        pair: !!src.paired?.(i) && st === 'success',
         rp: i === rpIndex,
         at: fmtAt(e.time ?? a?.time),
         error: e.error ?? a?.error ?? null,

@@ -146,7 +146,7 @@
       {:else if exp && !job.lastLine}
         <span class="line" title={exp.name}>{exp.name}</span>
       {:else}
-        <code>{job.lastLine || ' '}</code>
+        <code>{(job.part ? [job.part, job.lastLine].filter(Boolean).join(' · ') : job.lastLine) || ' '}</code>
       {/if}
       {#if dsJob && !dsJob.cancel}
         <!-- switching: nothing to cancel -->
