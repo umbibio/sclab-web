@@ -325,8 +325,9 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
         ctx.fill();
       };
       const inBand = (i: number) => (cells ? !!cells[i] : !!band && values[i] >= band[0] && values[i] <= band[1]);
-      for (const i of pts) if (!inBand(i)) dot(i, col, marked ? 0.3 : dim ? 0.55 : 0.7, 1.6);
-      if (marked) for (const i of pts) if (inBand(i)) dot(i, t.overlay, 0.9, 1.8);
+      // a selection: the rest gray 9, the selected cells in the selection color at full size (as the cell plot)
+      for (const i of pts) if (!inBand(i)) dot(i, marked ? t.unused : col, marked ? 0.7 : dim ? 0.55 : 0.7, 1.6);
+      if (marked) for (const i of pts) if (inBand(i)) dot(i, t.pointSel, 1, 1.8);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = t.halo;
       ctx.lineWidth = 4;
