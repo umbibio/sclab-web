@@ -673,8 +673,9 @@ export type GenesCells = { cells?: 'all' } | { cells: 'selection'; selection: Re
  *  `not_numeric` (X): the column is the wrong kind; `no_cells`: no cell with a value in the chosen cells. */
 export interface GenesMiss {
   state: 'miss';
-  reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells';
-  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells" */
+  /** `fit`: sclab refused the trend's fit (genes.trend: LOESS with a period; no spline grid: too few distinct x or gaps) */
+  reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells' | 'fit';
+  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells", "No spline fit" */
   message: string;
   /** the line under it, when there is one: "the data holds the 2,000 HVGs only", "4,210 cells without dpt_pseudotime" */
   why: string | null;
@@ -781,11 +782,22 @@ export interface GenesTrend {
   binning: 'quantile' | 'width';
   expr_threshold: number;
   bins: GenesBins;
-  /** LOESS at `n_grid` x values (lo / hi: the band, null when fewer than 3 cells; y, lo and hi are null where sclab's fit
-   *  is undefined: a gap between a few tied x values); null without `fit` or under 50 cells */
-  fit: { x: number[]; y: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] } | null;
+  /** The fit at `n_grid` x values (LOESS: lo / hi the band, null when fewer than 3 cells; y, lo and hi are null where
+   *  sclab's fit is undefined: a gap between a few tied x values. Spline: lo / hi a bootstrap band, null when no window
+   *  has 2 cells; also `roughness`, `grid_size` and `lam`, on x rescaled to [0, 1]); null without `fit` or under 50 cells */
+  fit: {
+    x: number[];
+    y: (number | null)[];
+    lo: (number | null)[];
+    hi: (number | null)[];
+    roughness?: number;
+    grid_size?: number;
+    lam?: number;
+  } | null;
   /** why `fit` is null though asked for: "Fit needs 50+ cells" */
   fit_note: string | null;
+  /** x is cyclic with this period (x modulo it; bins, fit, points, histogram and `x_range` over [0, period]); null: not */
+  period: number | null;
   x_range: [number, number];
   y_range: [number, number];
   points: { n: number } | null;
@@ -1166,9 +1178,12 @@ export interface Methods {
     } & GenesCells;
     result: GenesByGroup | GenesMiss;
   };
-  /** One gene along a numeric obs column: bins, a LOESS fit with its band, a sample of the cells and a 2D histogram (sclab
-   *  expression_trend). `hist` [nx, ny] (null: none), `x_log`: log-spaced x bins of the histogram (count columns). Misses
-   *  and errors as genes.by_group; under 50 cells `fit` is null with a `fit_note`. Typed arrays, transferred. */
+  /** One gene along a numeric obs column: bins, a LOESS or spline fit with its band, a sample of the cells and a 2D
+   *  histogram (sclab expression_trend). `hist` [nx, ny] (null: none), `x_log`: log-spaced x bins of the histogram (count
+   *  columns). Spline (sclab 0.5.0.dev61): `roughness` (default 1; higher, rougher), `seed` (its band's bootstrap and the
+   *  sample); `period`: x cyclic (spline only). Suggested: spline + period for a cyclic pseudotime, spline for an open one,
+   *  LOESS for raw skewed columns such as total_counts. Misses and errors as genes.by_group, plus reason `fit` when sclab
+   *  refuses the fit; under 50 cells `fit` is null with a `fit_note`. Typed arrays, transferred. */
   'genes.trend': {
     params: {
       gene: string;
@@ -1176,8 +1191,10 @@ export interface Methods {
       layer?: string | null;
       bins?: number;
       binning?: 'quantile' | 'width';
-      fit?: 'loess' | null;
+      fit?: 'loess' | 'spline' | null;
       frac?: number;
+      roughness?: number;
+      period?: number | null;
       ci?: number;
       n_points?: number;
       hist?: [number, number] | null;

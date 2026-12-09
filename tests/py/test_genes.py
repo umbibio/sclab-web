@@ -123,5 +123,47 @@ def test_trend_small_selection_has_no_fit(adata):
     assert "fit=" not in r["code"]
     assert rpc.genes_trend("G0", "depth", layer="X", fit=None)["fit_note"] is None
     rpc.take_buffers()
-    with pytest.raises(ValueError):
-        rpc.genes_trend("G0", "depth", layer="X", fit="spline")
+    with pytest.raises(ValueError):  # not a fit sclab has: raised as is, not a miss
+        rpc.genes_trend("G0", "depth", layer="X", fit="nope")
+
+
+def test_trend_spline(adata):
+    """sclab 0.5.0.dev61: fit="spline" (roughness, seed) and a period; sclab's refusals of a fit are a miss (reason fit)."""
+    r = json.loads(json.dumps(rpc.genes_trend("G0", "pt", layer="X", fit="spline", roughness=2, hist=[6, 4], n_points=50)))
+    b = taken()
+    f = r["fit"]
+    assert r["state"] == "ok" and r["period"] is None and r["fit_note"] is None
+    assert all(len(f[k]) == 100 for k in ("x", "y", "lo", "hi")) and f["roughness"] == 2.0
+    assert isinstance(f["grid_size"], int) and f["grid_size"] >= 4 and f["lam"] == pytest.approx(1 / f["grid_size"] / 100)
+    assert all(lo <= y <= hi for lo, y, hi in zip(f["lo"], f["y"], f["hi"]))
+    assert 'fit="spline"' in r["code"] and "roughness=2.0" in r["code"] and compile(r["code"], "code", "exec")
+    assert b["hist_counts"].sum() == r["n"]
+    # the band's bootstrap is seeded: the same seed, the same band
+    again = rpc.genes_trend("G0", "pt", layer="X", fit="spline", roughness=2, n_points=0)
+    taken()
+    assert again["fit"]["lo"] == f["lo"]
+
+    # a period: x modulo it, everything over [0, period]
+    adata.obs["phase"] = np.linspace(0, 3, adata.n_obs, endpoint=False)  # three cycles of period 1
+    p = json.loads(json.dumps(rpc.genes_trend("G0", "phase", layer="X", fit="spline", period=1, hist=[5, 3], n_points=40, binning="width", bins=4)))
+    b = taken()
+    assert p["state"] == "ok" and p["period"] == 1.0 and p["x_range"] == [0.0, 1.0]
+    assert p["fit"]["x"][0] == 0.0 and p["fit"]["x"][-1] == 1.0
+    assert p["bins"]["left"][0] == 0.0 and p["bins"]["right"][-1] == 1.0 and sum(p["bins"]["n"]) == adata.n_obs
+    assert b["points_x"].max() < 1 and p["hist"]["x_edges"][0] == 0.0 and p["hist"]["x_edges"][-1] == 1.0
+    assert "period=1.0" in p["code"] and compile(p["code"], "code", "exec")
+
+    def miss(r, message):
+        assert r["state"] == "miss" and r["reason"] == "fit" and r["message"] == message and r["x_key"], r
+        assert not rpc.take_buffers()
+
+    miss(rpc.genes_trend("G0", "phase", layer="X", fit="loess", period=1), "LOESS is not periodic")
+    # under the fit's minimum too (the fit is not computed there, the combination is still refused)
+    miss(rpc.genes_trend("G0", "phase", layer="X", fit="loess", period=1, cells="selection", selection={"filters": {"phase": {"ge": 2.9}}}), "LOESS is not periodic")
+    miss(rpc.genes_trend("G0", "phase", layer="X", fit="spline", period=0), "Period must be above 0")
+    adata.obs["two"] = np.repeat([1.0, 2.0], 120)  # no grid of 4 intervals without an empty one
+    r2 = rpc.genes_trend("G0", "two", layer="X", fit="spline")
+    miss(r2, "No spline fit")
+    assert "LOESS" in r2["why"]
+    assert rpc.genes_trend("G0", "two", layer="X", fit="loess", n_points=0)["fit"]  # LOESS takes it
+    taken()

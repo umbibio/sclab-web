@@ -2661,7 +2661,7 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
 # sclab as a boolean mask built here (a string id goes through sclab's own lookup, which creates an empty
 # uns["sclab"]["selections"] when there is none: checked first).
 
-_GENES_MIN_FIT = 50  # the LOESS needs this many cells (the design's minimum)
+_GENES_MIN_FIT = 50  # a fit (LOESS or spline) needs this many cells (the design's minimum)
 
 
 def _genes_clean(o):
@@ -2681,7 +2681,7 @@ def _genes_clean(o):
 
 def _genes_miss(reason: str, message: str, why: str | None = None, **extra) -> dict:
     """A state the tab shows in place of the plot (not an error): ``reason`` is one of ``gene``, ``layer``, ``column``,
-    ``not_categorical``, ``not_numeric``, ``no_cells``; ``message`` its title, ``why`` the line under it."""
+    ``not_categorical``, ``not_numeric``, ``no_cells``, ``fit``; ``message`` its title, ``why`` the line under it."""
     return {"state": "miss", "reason": reason, "message": message, "why": why, **extra}
 
 
@@ -2832,16 +2832,33 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     })
 
 
+def _genes_fit_miss(message: str, **extra) -> dict | None:
+    """sclab's ValueError about the trend's fit (sclab 0.5.0.dev61: the spline, ``period``) as a miss (reason ``fit``);
+    None for any other message (raised as is)."""
+    if "LOESS is not periodic" in message:
+        return _genes_miss("fit", "LOESS is not periodic", "use the spline", **extra)
+    if message.startswith("period must be"):
+        return _genes_miss("fit", "Period must be above 0", None, **extra)
+    if message.startswith("fit='spline' needs"):
+        return _genes_miss("fit", "No spline fit", "too few distinct x values, or gaps · use LOESS", **extra)
+    return None
+
+
 @method("genes.trend")
 def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | None = "all", selection: dict | None = None,
                 bins: int = 20, binning: str = "quantile", fit: str | None = None, frac: float = 0.3, ci: float = 0.95,
                 n_points: int = 2000, hist: list | None = None, x_log: bool = False, expr_threshold: float = 0,
-                n_grid: int = 100, seed: int = 0):
+                n_grid: int = 100, seed: int = 0, roughness: float = 1, period: float | None = None):
     """One gene along a numeric obs column, for the Genes tab's trend (sclab.tools.expression_trend): per-bin summaries
-    (``binning`` "quantile" | "width"), a LOESS fit with its band when ``fit`` is "loess" and there are 50+ cells (else
-    ``fit`` null and ``fit_note``), the cells' sample (``n_points``, 0: none) and a 2D histogram (``hist`` [nx, ny], null:
-    none; ``x_log``: log-spaced x bins for count columns). ``layer``, ``cells``, ``selection`` as genes.by_group. Cells
-    without a finite x are left out (``n_dropped``).
+    (``binning`` "quantile" | "width"), a fit with its band when ``fit`` is "loess" or "spline" and there are 50+ cells
+    (else ``fit`` null and ``fit_note``), the cells' sample (``n_points``, 0: none) and a 2D histogram (``hist`` [nx, ny],
+    null: none; ``x_log``: log-spaced x bins for count columns). ``layer``, ``cells``, ``selection`` as genes.by_group.
+    Cells without a finite x are left out (``n_dropped``).
+
+    The spline (sclab 0.5.0.dev61; ``roughness``: higher, rougher; ``seed``: its band's bootstrap, and the sample's) also
+    returns ``roughness``, ``grid_size`` and ``lam`` in ``fit``. ``period``: x is cyclic (x modulo ``period``; bins,
+    fit, points, histogram and ``x_range`` over [0, period]); not with LOESS. sclab's refusals of a fit (LOESS with a
+    period, x without a spline grid: too few distinct values or gaps) are a miss with reason ``fit``.
 
     Result ``{"state": "ok", ...}`` (see protocol.ts GenesTrend) or ``{"state": "miss", ...}`` as genes.by_group. Buffers
     ``points_x``, ``points_y`` (float32) and ``hist_counts`` (uint32, nx x ny: ``hist_counts[i * ny + j]`` is x bin i, y bin j)."""
@@ -2863,23 +2880,39 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_trend
 
+    period = None if period is None else float(period)
+    ids = {"gene": gene, "x_key": x_key}
+    if period is not None and (fit == "loess" or not period > 0):  # sclab's check, also under the fit's minimum
+        return _genes_fit_miss("LOESS is not periodic" if period > 0 else "period must be > 0", **ids)
     x = col.to_numpy(dtype=np.float64, na_value=np.nan)
+    if period is not None:  # as sclab: x modulo the period, in [0, period)
+        with np.errstate(invalid="ignore"):
+            x = np.mod(x, period)
+        x[x >= period] = 0.0
     use = np.isfinite(x) & (np.ones(adata.n_obs, bool) if mask is None else mask)
     # under the minimum the fit is off: not computed (sclab's LOESS on a few tied x warns)
-    res = expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
-                           fit=fit if int(use.sum()) >= _GENES_MIN_FIT else None, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold))
+    spline = {"roughness": float(roughness), "period": period, "seed": int(seed)} if fit == "spline" or period is not None else {}
+    try:
+        res = expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
+                               fit=fit if int(use.sum()) >= _GENES_MIN_FIT else None, frac=float(frac), ci=float(ci), n_grid=int(n_grid),
+                               expr_threshold=float(expr_threshold), **spline)
+    except ValueError as e:
+        if (miss := _genes_fit_miss(str(e), **ids)) is None:
+            raise
+        return miss
     n, n_dropped = int(res["n"]), int(res["n_dropped"])
     n_cells = int(adata.n_obs if mask is None else mask.sum())
     if not n:
         return _genes_miss("no_cells", "No cells", f"{n_dropped:,} cells without {x_key}" if n_dropped else None, gene=gene, x_key=x_key, n_cells=n_cells, n_dropped=n_dropped)
     curve = res["fit"]
-    fit_note = f"Fit needs {_GENES_MIN_FIT}+ cells" if fit == "loess" and n < _GENES_MIN_FIT else None
+    fit_note = f"Fit needs {_GENES_MIN_FIT}+ cells" if fit and n < _GENES_MIN_FIT else None
     table = res["bins"]
     cols = {c: table[c].tolist() for c in table.columns}
 
     cell = np.flatnonzero(use)
     xs, ys = x[cell], v[cell].astype(np.float64)
-    x_range, y_range = [float(xs.min()), float(xs.max())], [float(ys.min()), float(ys.max())]
+    x_range = [0.0, period] if period is not None else [float(xs.min()), float(xs.max())]
+    y_range = [float(ys.min()), float(ys.max())]
     spec = None
     pts = 0
     if n_points > 0:
@@ -2888,7 +2921,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
         pts = int(len(pick))
     if hist:
         nx, ny = int(hist[0]), int(hist[1])
-        log = bool(x_log) and x_range[0] > 0
+        log = bool(x_log) and x_range[0] > 0 and period is None
         xe = np.geomspace(x_range[0], x_range[1], nx + 1) if log and x_range[1] > x_range[0] else np.linspace(*x_range, nx + 1) if x_range[1] > x_range[0] else np.linspace(x_range[0] - 0.5, x_range[1] + 0.5, nx + 1)
         ye = np.linspace(*y_range, ny + 1) if y_range[1] > y_range[0] else np.linspace(y_range[0] - 0.5, y_range[1] + 0.5, ny + 1)
         h, _, _ = np.histogram2d(xs, ys, bins=[xe, ye])
@@ -2896,7 +2929,9 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
         spec = {"nx": nx, "ny": ny, "x_edges": xe.tolist(), "y_edges": ye.tolist(), "max": int(h.max()), "x_log": log}
     q = json.dumps
     sel = selection if mask is not None else None
-    opts = {"bins": int(bins), "binning": binning, **({"fit": "loess", "frac": float(frac)} if curve else {}), **({"expr_threshold": float(expr_threshold)} if expr_threshold else {})}
+    fit_opts = {} if not curve else {"fit": "loess", "frac": float(frac)} if fit == "loess" else {"fit": "spline", "roughness": float(roughness), "seed": int(seed)}
+    opts = {"bins": int(bins), "binning": binning, **fit_opts, **({"period": period} if period is not None else {}),
+            **({"expr_threshold": float(expr_threshold)} if expr_threshold else {})}
     L = _genes_code_head(f"{gene} along {x_key}", label, sel)
     L += [f"s = sclab.tools.expression_trend(adata, {q(gene)}, {q(x_key)}, {_genes_args(lay, sel, **opts)})",
           '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + ('; s["fit"]: x, y, lo, hi' if curve else ''), '',
@@ -2904,13 +2939,13 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
           'b = s["bins"]',
           'fig.add_scatter(x=b["center"], y=b["mean"], mode="markers", name="Bin mean", error_y=dict(type="data", symmetric=False, array=b["q3"] - b["mean"], arrayminus=b["mean"] - b["q1"]))']
     if curve:
-        L += ['fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="LOESS")',
+        L += [f'fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="{"LOESS" if fit == "loess" else "Spline"}")',
               f'fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="{round(100 * ci)}% band")']
     L += [f'fig.update_layout(template="simple_white", height=600, xaxis_title={q(x_key)}, yaxis_title={q(f"{gene} · {label}")})', 'fig']
     return _genes_clean({
         "state": "ok", "gene": gene, "x_key": x_key, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
         "n": n, "n_cells": n_cells, "n_dropped": n_dropped, "binning": binning, "expr_threshold": float(expr_threshold),
-        "bins": cols, "fit": curve, "fit_note": fit_note, "x_range": x_range, "y_range": y_range,
+        "bins": cols, "fit": curve, "fit_note": fit_note, "period": period, "x_range": x_range, "y_range": y_range,
         "points": {"n": pts} if pts else None, "hist": spec,
         "code": "\n".join(L) + "\n", "seconds": round(time.perf_counter() - t0, 3),
     })
