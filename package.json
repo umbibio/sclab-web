@@ -1,7 +1,7 @@
 {
   "name": "sclab-web",
   "private": true,
-  "version": "0.1.0-dev.17",
+  "version": "0.1.0-dev.18",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -22,7 +22,7 @@
     "test:ranmarks": "node scripts/test-ranmarks.mjs",
     "test:columns": "node scripts/test-columns.mjs",
     "test:messages": "node scripts/test-messages.mjs",
-    "test:next-step":"node scripts/test-next-step.mjs",
+    "test:next-step": "node scripts/test-next-step.mjs",
     "test:plot-effects": "node scripts/test-plot-effects.mjs",
     "test:genes": "node scripts/test-genes.mjs",
     "test:umap-dims": "node scripts/test-umap-dims.mjs",
@@ -38,6 +38,7 @@
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",
     "test:kernel-move": "node scripts/test-kernel-move.mjs",
+    "test:kernel-ui": "node scripts/test-kernel-ui.mjs",
     "check:kernel": "node scripts/check-kernel.mjs",
     "check:kernel-move": "node scripts/check-kernel-move.mjs"
   },

@@ -106,6 +106,8 @@ export interface EnvInfo {
   /** kernel backend: the bytes the kernel may use (its cgroup limit, else the host's memory), the size checks' limit;
    *  absent in Pyodide (WebAssembly's 4 GB) */
   memory_limit?: number | null;
+  /** kernel backend: what memory_limit is: the cgroup's limit, or the host's memory (shared with other programs) */
+  memory_source?: 'cgroup' | 'host' | null;
 }
 
 export interface PackageVersion {
@@ -1289,7 +1291,7 @@ export type BackendEvent =
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
   /** used: the wasm memory size (grows, never shrinks); live: bytes allocated now (malloc), when the host can tell */
-  | { type: 'memory'; used: number; limit: number; live?: number }
+  | { type: 'memory'; used: number; limit: number; live?: number; source?: 'cgroup' | 'host' }
   /** kernel backend: the socket to the Jupyter server. reconnecting: attempt `attempt` of `of`; lost: gave up (pending
    *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
    *  calls rejected with type 'KernelRestarted') */

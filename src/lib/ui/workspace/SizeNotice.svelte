@@ -1,11 +1,12 @@
 <!-- Size check after QC (StepPanel.dc.html "hasSize", LayoutB sizeAct): an inline warning on the QC panel and the next
      step's panel, never a modal. Subsample to 20k runs sclab's Subsample step (History entry, off-row chip),
-     Keep only HVGs turns on Preprocess's option and estimates again, Continue anyway dismisses it, Use a kernel is a
-     toast for now. -->
+     Keep only HVGs turns on Preprocess's option and estimates again, Continue anyway dismisses it, Use a kernel opens
+     Settings → Backend with the kernel form. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { sizeCheck,SUBSAMPLE_N, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { steps } from '../../state/steps.svelte';
+  import { kernelUi } from '../../state/kernel.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -53,7 +54,7 @@
       </button>
     {/if}
     <button type="button" class="btn btn-sm ghost" data-sc="btn-ghost" onclick={() => sizeCheck.continue()}>Continue anyway</button>
-    <button type="button" class="link" data-sc="link" onclick={() => toasts.push('info', 'Connect a kernel in Settings')}>Use a kernel</button>
+    <button type="button" class="link" data-sc="link" onclick={() => kernelUi.useKernel()}>Use a kernel</button>
   </div>
 </div>
 

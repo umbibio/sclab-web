@@ -120,14 +120,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   eq(P.profileFromPage(doc('{"baseUrl":"/prefix/","auth":{"kind":"token","token":"x"}}'), 'http://h:8888').auth, { kind: 'cookie' }, 'page profile: a token in it is ignored');
   eq(P.profileFromPage(doc('{"baseUrl":"/prefix/"}'), 'http://h:8888').baseUrl, 'http://h:8888/prefix/', 'page profile: prefix');
 
-  let asked = 0;
-  const ask = (m) => (asked++, note(m), TOKEN);
-  eq(P.devProfile('?backend=pyodide', 'http://localhost:5173/', ask), null, 'dev: not kernel');
-  const dev = P.devProfile('?backend=kernel&kernel=http://localhost:8888', 'http://localhost:5173/app/', ask);
-  eq([dev.baseUrl, dev.auth, dev.sameOrigin, asked], ['http://localhost:8888/', { kind: 'token', token: TOKEN }, false, 1], 'dev: cross origin asks the token');
-  const same = P.devProfile('?backend=kernel', 'http://localhost:8888/sclab/', ask);
-  eq([same.baseUrl, same.auth, asked], ['http://localhost:8888/', { kind: 'cookie' }, 1], 'dev: same origin uses the cookie, no prompt');
-  eq(P.devProfile('?backend=kernel&kernel=http://h:1/', 'http://x/', () => null).auth, { kind: 'token', token: '' }, 'dev: prompt cancelled = no token');
+  eq(P.devKernelAddress('?backend=pyodide', 'http://localhost:5173/'), null, 'dev hint: not kernel');
+  eq(P.devKernelAddress('?backend=kernel&kernel=http://localhost:8888', 'http://localhost:5173/app/'), 'http://localhost:8888/', 'dev hint: the address only');
+  eq(P.devKernelAddress('?backend=kernel', 'http://localhost:8888/sclab/'), 'http://localhost:8888/', 'dev hint: same origin');
+  const typed = P.typedProfile(' http://localhost:8888 ', ` ${TOKEN} `, 'http://localhost:5173/app/');
+  eq([typed.baseUrl, typed.auth, typed.sameOrigin], ['http://localhost:8888/', { kind: 'token', token: TOKEN }, false], 'typed: cross origin carries the token');
+  const sameTyped = P.typedProfile('/', TOKEN, 'http://localhost:8888/sclab/');
+  eq([sameTyped.baseUrl, sameTyped.auth, sameTyped.sameOrigin], ['http://localhost:8888/', { kind: 'cookie' }, true], 'typed: same origin uses the cookie, the token is dropped');
+  eq(P.kernelHost('http://localhost:8888/'), 'localhost:8888', 'host');
 }
 
 // ---------------------------------------------------------------- wire framing
@@ -187,7 +187,8 @@ try {
   const { b, events, storage } = backend(fake);
   eq([b.kind, b.label, b.canInterrupt], ['kernel', `Kernel · ${new URL(fake.baseUrl).host}`, true], 'kind, label, canInterrupt');
   const env = await b.boot(onBoot);
-  eq(env, { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30 }, 'env.info, memory_limit from the memory event');
+  eq(env, { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30, memory_source: 'cgroup' }, 'env.info, memory_limit (and its source) from the memory event');
+  eq(b.packageManager?.kind, 'pip', 'hello: the package manager');
   eq(bootLog.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], 'boot phases');
   eq(b.module, 'sclab_web', 'the installed package is used');
   const k = [...fake.kernels.values()][0];

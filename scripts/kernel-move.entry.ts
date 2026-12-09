@@ -14,3 +14,5 @@ export { toasts } from '../src/lib/state/toasts.svelte';
 export * as sizing from '../src/lib/sizing';
 export { openPending } from '../src/lib/state/session';
 export { log } from '../src/lib/state/log.svelte';
+export { kernelUi } from '../src/lib/state/kernel.svelte';
+export { backendFactories } from '../src/lib/backend';

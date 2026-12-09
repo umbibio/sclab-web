@@ -30,7 +30,6 @@ import { dataset, plainSource } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
 import { s3conn } from './s3conn.svelte';
-import { s3save } from './s3save.svelte';
 import { serverFiles } from './serverFiles.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -242,7 +241,6 @@ class BackendSwitch {
     const toWhere = isKernel(to) ? 'Jupyter kernel' : 'the browser';
     if (l.kind === 'bare') {
       await datasets.discard(l.id, true);
-      void l.from.call('dataset.close', {}).catch(() => {});
       toasts.push('success', `Switched to ${toWhere} · ${l.name} closed`);
       return;
     }
@@ -263,7 +261,6 @@ class BackendSwitch {
       });
     }
     await steps.load().catch((e) => log.error('steps.list', toErrorInfo(e)));
-    void l.from.call('dataset.close', {}).catch(() => {});
   }
 
   // ---------------------------------------------------------------- the dialog
@@ -363,7 +360,7 @@ class BackendSwitch {
   private exportFirst() {
     const id = datasets.currentId;
     this.finish('cancel');
-    s3save.open(id);
+    void import('./s3save.svelte').then(({ s3save }) => s3save.open(id));
   }
 
   /** Switch without it: the dataset is closed (Not loaded when it has a source; a merge leaves the list). */

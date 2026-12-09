@@ -48,16 +48,27 @@ export function profileFromPage(doc: Pick<Document, 'getElementById'>, pageOrigi
   };
 }
 
-/** Dev shortcut `?backend=kernel&kernel=http://localhost:8888/`: null unless `backend=kernel`. A cross-origin server's
- *  token is asked with `ask` (window.prompt), never read from the URL; same origin uses the cookie. */
-export function devProfile(search: string, pageHref: string, ask: (message: string) => string | null): KernelProfile | null {
+/** Dev hint `?backend=kernel&kernel=http://localhost:8888/`: the address the connection form starts with (and its
+ *  Jupyter kernel segment shown); null unless `backend=kernel`. Nothing connects by itself, the token is typed in the
+ *  form (never read from the URL). */
+export function devKernelAddress(search: string, pageHref: string): string | null {
   const q = new URLSearchParams(search);
   if (q.get('backend') !== 'kernel') return null;
-  const baseUrl = normalizeBase(q.get('kernel') || '/', pageHref);
+  return normalizeBase(q.get('kernel') || '/', pageHref);
+}
+
+/** The profile of a server the user typed: same origin as the page uses its cookie login (no token); otherwise the
+ *  token (an empty one sends no Authorization: a server without auth). */
+export function typedProfile(address: string, token: string, pageHref: string): KernelProfile {
+  const baseUrl = normalizeBase(address.trim(), pageHref);
   const sameOrigin = new URL(baseUrl).origin === new URL(pageHref).origin;
   if (sameOrigin) return { baseUrl, auth: { kind: 'cookie' }, sameOrigin };
-  const token = (ask(`Jupyter token · ${new URL(baseUrl).host}`) ?? '').trim();
-  return { baseUrl, auth: { kind: 'token', token }, sameOrigin };
+  return { baseUrl, auth: { kind: 'token', token: token.trim() }, sameOrigin };
+}
+
+/** "localhost:8888" */
+export function kernelHost(p: KernelProfile | string): string {
+  return new URL(typeof p === 'string' ? p : p.baseUrl).host;
 }
 
 /** "Kernel · localhost:8888" */

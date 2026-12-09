@@ -1597,6 +1597,11 @@ export class MockBackend implements Backend {
     return ENV;
   }
 
+  /** Another backend took over: nothing to free. */
+  async dispose(): Promise<void> {
+    this.listeners.clear();
+  }
+
   async stop(onEvent: (e: BackendEvent) => void) {
     this.cancelled = true;
     this.installed.clear();

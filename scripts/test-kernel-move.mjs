@@ -35,7 +35,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, cookie: '' };
 const M = await import(pathToFileURL(join(out, 'move.js')).href);
-const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, picker, datasets, dataset, runtime, steps, toasts } = M;
+const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories } = M;
 
 const TOKEN = 'tok-77aa-SECRET-beef';
 const APP = '0.1.0-dev.17';
@@ -379,7 +379,6 @@ try {
     eq([K.opened.name, K.opened.max_barcodes, K.opened.origin], ['pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null }], 'open: the name, no cap, the origin');
     eq([K.dropped.includes(K.opened.path), tempFiles()], [true, []], 'temp file deleted after opening');
     eq(lastToast(), `${NAME} moved to the kernel`, 'done toast');
-    await until(() => br.closed === 1, 'the browser closes its copy');
     eq([dataset.summary.history.length, dataset.source], [base.history.length, { kind: 'url', url: SRC }], 'History arrived · the source link kept');
     ok(br.calls.includes('dataset.origin') && br.calls.includes('dataset.export_h5ad'), 'browser: origin and export');
   }
@@ -400,7 +399,6 @@ try {
     eq([br.opened.staged.path, br.opened.max_barcodes, br.opened.origin], ['/data/pbmc.h5ad', null, { source: 'pbmc.h5ad', max_barcodes: null }], 'browser open: staged file, origin');
     eq([K.dropped.at(-1), tempFiles()], [`${TEMP_DIR}/k1.h5ad`, []], 'server temp deleted');
     eq(lastToast(), `${NAME} moved to the browser`, 'done toast');
-    await until(() => K.closed === 1, 'the kernel closes its copy');
   }
 
   // ---- Cancel mid-upload
@@ -551,6 +549,65 @@ try {
     eq([br.stored, br.replayed.map((e) => e.step), br.replayed[1].params.mask], [[[1, 3]], ['QC', 'filter_rows', 'Cluster'], 'sel11'], 'replayed in the browser, selection remapped');
     eq(lastToast(), 'Switched to the browser', 'done toast');
     K.info = SMALL;
+  }
+
+  // ---- through runtime.switchBackend itself: it asks, takes over, disposes the old backend, then afterSwitch
+  {
+    reset();
+    K.info = SMALL;
+    let disposed = 0;
+    browser.dispose = async () => void disposed++;
+    browser.boot = async () => ({ sclab: '0.5.0.dev60', python: '3.14', pyodide: '314.0.7', memory_limit: 4 * 2 ** 30 });
+    // the app's other calls on the kernel (steps.list, workflows, results…): the mock's answers
+    const mockB = runtime.backend;
+    fake.fallback = (m, q) => mockB.call(m, q);
+    runtime.backend = browser;
+    const kernels = [];
+    backendFactories.kernel = (profile) => {
+      const k = new KernelBackend(profile, {
+        appVersion: APP,
+        sources: async () => appFiles,
+        timeout: 5000,
+        deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', backoff: [20, 20], navigationType: () => 'navigate' },
+      });
+      kernels.push(k);
+      return k;
+    };
+    backendFactories.pyodide = () => browser;
+    const n0 = toasts.msgs.length;
+    const p = runtime.switchBackend({ kind: 'kernel', profile: prof() });
+    await until(() => v()?.line.includes('about'), 'confirm (runtime)');
+    click('Switch');
+    eq(await p, 'switch', 'runtime.switchBackend: moved');
+    const k2 = kernels[0];
+    eq([runtime.backend === k2, disposed, runtime.conn.state], [true, 1, 'connected'], 'the kernel took over, the browser backend disposed');
+    eq(toasts.msgs.slice(n0).map((m) => m.text), [`${NAME} moved to the kernel`], "one toast: the move's (none from runtime)");
+    eq(dataset.summary.history.length, base.history.length, "the app's summary is the moved one");
+
+    // the kernel restarts on its own (no data): Reopen reopens the source on the kernel (a URL it downloads) and replays
+    fake.crash([...fake.kernels.keys()].at(-1)); // the runtime's kernel (the newest)
+    await until(() => runtime.conn.state === 'restarted', 'kernel restarted');
+    eq(lastToast(), 'Kernel restarted · no data', 'restart toast');
+    K.replayed.length = 0;
+    kernelUi.reopen(); // right away: the calls wait for the kernel's handshake
+    await until(() => !steps.busy && runtime.conn.state === 'connected', 'reopened', 20000);
+    eq([lastToast(), K.opened.path, K.replayed.map((e) => e.step)], [`Reopened ${base.name}`, `${TEMP_DIR}/u.h5ad`, ['QC', 'filter_rows', 'Cluster']], 'Reopen on the kernel: the URL fetched by the kernel, History replayed, connected again');
+    // a server file: staged in place
+    dataset.source = { kind: 'server', path: 'data/b.h5ad', name: 'b.h5ad', where: `${host}/data/`, bytes: 10 };
+    fake.crash([...fake.kernels.keys()].at(-1));
+    await until(() => runtime.conn.state === 'restarted', 'kernel restarted again');
+    kernelUi.reopen();
+    await until(() => !steps.busy && runtime.conn.state === 'connected', 'reopened (server file)', 20000);
+    eq([lastToast(), K.opened.path], [`Reopened ${base.name}`, 'data/b.h5ad'], 'Reopen of a server file: opened in place');
+
+    // and back to the browser through runtime
+    reset();
+    const p2 = runtime.switchBackend({ kind: 'pyodide' });
+    await until(() => v()?.line.includes('about'), 'confirm (runtime, back)');
+    click('Switch');
+    eq([await p2, runtime.backend === browser], ['switch', true], 'runtime.switchBackend: moved back');
+    eq(lastToast(), `${NAME} moved to the browser`, 'moved back toast');
+    current = browser;
   }
 
   // ---- Switch without it: the dataset closes

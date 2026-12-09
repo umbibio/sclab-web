@@ -33,7 +33,7 @@ import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, strip
 import { JupyterFiles } from './contents';
 import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
-import { compatible, MIN_SCLAB, sclabOk, type Hello } from './version';
+import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
 
 export const COMM_TARGET = 'sclab_web';
@@ -154,10 +154,16 @@ export class KernelBackend implements Backend {
   private commId: string | null = null;
   /** the package registered: 'sclab_web' or the private one */
   module: string | null = null;
+  /** the registered package's hello(): versions and the environment's package manager */
+  hello: Hello | null = null;
+  /** the comm of a connection that was lost: a Retry that reaches the same kernel uses it again */
+  private lostComm: string | null = null;
   private ready = false;
   /** our own restart (Stop) or boot is under way: the kernel's restart status is expected */
   private booting = false;
-  private lastMemory: { used: number; limit: number; live?: number } | null = null;
+  /** the handshake again after the kernel restarted on its own: calls made meanwhile wait for it (Reopen right away) */
+  private rehandshake: Promise<void> | null = null;
+  private lastMemory: { used: number; limit: number; live?: number; source?: 'cgroup' | 'host' } | null = null;
   /** kept for the S3 work of a later version (the browser signs; credentials never reach the kernel) */
   private s3Auth: S3Auth[] = [];
   private sourcesCache: Promise<Record<string, string>> | null = null;
@@ -177,6 +183,30 @@ export class KernelBackend implements Backend {
     // leaving the page: close the comm (the kernel frees it for a reload of this tab) and the socket; the kernel stays
     if (typeof w.addEventListener === 'function' && typeof (globalThis as { document?: unknown }).document !== 'undefined')
       w.addEventListener('pagehide', () => this.detach());
+  }
+
+  /** The base URL of the Jupyter server (never the token). */
+  get baseUrl(): string {
+    return this.profile.baseUrl;
+  }
+
+  /** The same origin as the page (the local app: its cookie login). */
+  get sameOrigin(): boolean {
+    return this.profile.sameOrigin;
+  }
+
+  /** The kernel environment's package manager (hello), null before boot or from an older kernel package. */
+  get packageManager(): PackageManager | null {
+    return this.hello?.package_manager ?? null;
+  }
+
+  /** Retry after the connection was lost: reconnect to the same kernel (its data kept); the app's comm comes back. */
+  async reconnect(): Promise<void> {
+    try {
+      await this.conn.retry();
+    } catch (e) {
+      throw this.toError(e);
+    }
   }
 
   /** Values to redact from logs and reports: the token. */
@@ -238,6 +268,7 @@ export class KernelBackend implements Backend {
     if (!sclabOk(probe.sclab))
       throw new BackendError({ type: 'SclabTooOld', message: `sclab ${probe.sclab} in the kernel · needs ${MIN_SCLAB} or later` });
     let module: string;
+    let hello = probe.hello;
     if (probe.module === priv) module = priv;
     else if (probe.module === 'sclab_web' && compatible(probe.hello, this.opts.appVersion)) module = 'sclab_web';
     else {
@@ -245,9 +276,12 @@ export class KernelBackend implements Backend {
       const pushed = await this.runMarked<{ hello: Hello | null; error?: string; traceback?: string }>(pushCode(priv, files), 'Sending the app\'s Python');
       if (!pushed.hello) throw new BackendError({ type: 'BootstrapFailed', message: `The app's Python failed in the kernel · ${pushed.error ?? 'no answer'}`, traceback: pushed.traceback });
       module = priv;
+      hello = pushed.hello;
     }
     await this.runMarked(registerCode(module), 'Registering');
     this.module = module;
+    this.hello = hello;
+    this.lostComm = null;
     this.commId = uuid();
     // a reload of this tab: its old comm (left open if the page died before pagehide) is taken over. A duplicated tab
     // has the same kernel id (sessionStorage is copied) but isn't a reload: the kernel refuses it (KernelRefused) and
@@ -256,7 +290,7 @@ export class KernelBackend implements Backend {
     this.conn.send(makeMessage('shell', 'comm_open', { comm_id: this.commId, target_name: COMM_TARGET, data }, this.conn.session));
     this.ready = true;
     const env = await withTimeout(this.request('env.info', {}), this.timeout, 'env.info');
-    if (env.memory_limit == null && this.lastMemory) return { ...env, memory_limit: this.lastMemory.limit };
+    if (env.memory_limit == null && this.lastMemory) return { ...env, memory_limit: this.lastMemory.limit, memory_source: this.lastMemory.source ?? null };
     return env;
   }
 
@@ -363,6 +397,7 @@ export class KernelBackend implements Backend {
   }
 
   private request<M extends Method>(method: M, params: unknown, opts?: CallOptions): Promise<ResultOf<M>> {
+    if ((!this.ready || !this.commId) && this.rehandshake) return this.rehandshake.then(() => this.request(method, params, opts));
     if (!this.ready || !this.commId) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
     const m = makeMessage('shell', 'comm_msg', { comm_id: this.commId, data: { id, method, params: params ?? {} } }, this.conn.session);
@@ -398,6 +433,16 @@ export class KernelBackend implements Backend {
     this.commId = null;
     this.ready = false;
     this.conn.dispose();
+  }
+
+  /** Another backend took over (Disconnect, a switch to the browser): the kernel the app started is shut down. */
+  async dispose(): Promise<void> {
+    if (this.commId) this.conn.send(makeMessage('shell', 'comm_close', { comm_id: this.commId, data: {} }, this.conn.session));
+    try {
+      await this.shutdown();
+    } catch {
+      /* unreachable now: the server culls it */
+    }
   }
 
   /** Shut the kernel down (tests; a later "Shut down kernel" action). */
@@ -490,7 +535,7 @@ export class KernelBackend implements Backend {
         this.failAll({ type: 'KernelRefused', message: String(e.message || 'Another tab is using this kernel') });
         return;
       }
-      if (e?.type === 'memory') this.lastMemory = { used: e.used, limit: e.limit, ...(e.live != null ? { live: e.live } : {}) };
+      if (e?.type === 'memory') this.lastMemory = { used: e.used, limit: e.limit, ...(e.live != null ? { live: e.live } : {}), ...(e.source ? { source: e.source } : {}) };
       this.route(typeof data.id === 'number' ? data.id : null, e);
       return;
     }
@@ -536,7 +581,14 @@ export class KernelBackend implements Backend {
 
   private onConnState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) {
     if (s === 'connecting') return;
+    if (s === 'connected' && !this.ready && this.lostComm && !this.booting) {
+      // Retry reached the same kernel: its comm (and the app's data) is still there
+      this.commId = this.lostComm;
+      this.lostComm = null;
+      this.ready = true;
+    }
     if (s === 'lost') {
+      if (this.commId) this.lostComm = this.commId;
       this.ready = false;
       this.commId = null;
       this.failAll({ type: 'KernelLost', message: info.message ?? 'Lost the connection to the kernel' });
@@ -554,9 +606,12 @@ export class KernelBackend implements Backend {
     this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message });
     if (state === 'restarting') {
       this.booting = true;
-      void this.handshake()
+      const h = (this.rehandshake = this.handshake().then(() => {})
         .catch((e) => this.emit({ type: 'connection', state: 'lost', message: this.toError(e).message }))
-        .finally(() => (this.booting = false));
+        .finally(() => {
+          this.booting = false;
+          if (this.rehandshake === h) this.rehandshake = null;
+        }));
     }
   }
 

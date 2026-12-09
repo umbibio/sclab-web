@@ -157,6 +157,13 @@ export class JupyterConnection {
     if (!this.ws) await this.reconnectNow();
   }
 
+  /** Reopen a lost connection (Retry after the attempts gave up): the same attempts again. The kernel gone: KernelLost. */
+  retry(): Promise<void> {
+    if (this.disposed || !this.kernelId) return Promise.reject(new BackendError({ type: 'KernelLost', message: 'The kernel no longer exists' }));
+    if (this.ws) return Promise.resolve();
+    return this.reconnectNow();
+  }
+
   /** Forget this tab's kernel without shutting it down (another tab has it): the next start() makes a new one. */
   forget() {
     this.closeSocket();

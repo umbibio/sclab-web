@@ -22,6 +22,8 @@
   import { UMAP_DIMS } from '../../state/umapDims';
   import { ui } from '../../state/ui.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { hostLock } from '../../state/kernelLock.svelte';
+  import { kernelUi } from '../../state/kernel.svelte';
   import Icon from '../Icon.svelte';
   import CombineCalls from './CombineCalls.svelte';
   import GeneField from './GeneField.svelte';
@@ -67,6 +69,10 @@
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
   );
   const canRun = $derived(steps.canRun(name));
+  /** a kernel that can't run anything now ("Kernel disconnected", "Reopen the dataset first"): the running job's lock */
+  const hostLocked = $derived(!busy && !ui.viewOnly ? hostLock() : '');
+  /** fields locked: a job runs, view only, or the kernel can't run */
+  const ctlOff = $derived(busy || ui.viewOnly || !!hostLocked);
   /** "Next · <step>": the row's slot after this one (none for the last step, a step outside the row, view only).
    *  Run is always primary; after a current success Next is primary too. */
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
@@ -136,7 +142,7 @@
   function pickPreprocess() {
     if (steps.hvgKey) steps.pick(steps.hvgKey);
   }
-  const kernel = () => toasts.push('info', 'Connect a kernel in Settings');
+  const kernel = () => kernelUi.useKernel();
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(offer ? 'Install and run' : schema?.run_label || 'Run');
@@ -166,7 +172,12 @@
         {/if}
       </div>
 
-      {#if busy}
+      {#if hostLocked}
+        <div class="locked">
+          <Icon name="lock" size={14} />
+          {hostLocked}
+        </div>
+      {:else if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
           {job.export ? `Locked while exporting ${exportWhat(job.export)}` : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
@@ -192,18 +203,18 @@
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
             {#if umap && p.name === 'n_components'}
-              <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={busy || ui.viewOnly} onchange={(v) => steps.setDims(name, v)} />
+              <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
             {:else if schema.name === 'attach_metadata' && p.name === 'path'}
-              <TableField step={name} label={p.label} values={vals} locked={busy || ui.viewOnly} set={(k, v) => steps.setValue(name, k, v)} />
+              <TableField step={name} label={p.label} values={vals} locked={ctlOff} set={(k, v) => steps.setValue(name, k, v)} />
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
-              <GeneField step={name} label={p.label} value={vals[p.name]} locked={busy || ui.viewOnly} onchange={(v) => steps.setValue(name, p.name, v)} />
+              <GeneField step={name} label={p.label} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
             {:else}
             <ParamField
               step={name}
               {p}
               ps={panel.params[p.name]}
               value={hvg ? hvg.value : vals[p.name]}
-              locked={busy || ui.viewOnly}
+              locked={ctlOff}
               onchange={(v) => steps.setValue(name, p.name, v)}
               note={hvg?.note ?? null}
               tip={hvg?.tip ?? ''}
@@ -254,12 +265,12 @@
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
               </button>
             {:else if run?.st === 'failed' && !run.restored}
-              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={() => steps.run(name)}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={() => steps.run(name)}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>
@@ -328,7 +339,7 @@
                   class="btn"
                   data-sc={a.style === 'danger' ? 'btn-danger' : 'btn-secondary'}
                   disabled={!steps.canAction(name, a.name)}
-                  title={ast?.tooltip || a.tooltip || a.help || undefined}
+                  title={hostLocked || ast?.tooltip || a.tooltip || a.help || undefined}
                   onclick={() => steps.run(name, a.name)}
                 >
                   {a.label}

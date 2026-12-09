@@ -282,13 +282,16 @@ def memory_info() -> dict | None:
         used = int(psutil.Process().memory_info().rss)
     except Exception:  # noqa: BLE001
         return None
-    limit = _cgroup_limit() or _host_memory()
+    cgroup = _cgroup_limit()
+    host = _host_memory()
+    limit = cgroup or host
     if not limit:
         return None
-    host = _host_memory()
     if host:
         limit = min(limit, host)
-    return {"type": "memory", "used": used, "limit": int(limit)}
+    # what the limit is: the cgroup's (a container, a batch job) or the host's memory, shared with other programs
+    source = "cgroup" if cgroup and (not host or cgroup <= host) else "host"
+    return {"type": "memory", "used": used, "limit": int(limit), "source": source}
 
 
 # ---------------------------------------------------------------- the comm
@@ -437,5 +440,6 @@ def register(root: str | None = None) -> None:
         atexit.register(_cleanup)
         _atexit_set.append(True)
     rpc.set_progress(_bridge.progress)
+    rpc.S.environment = "kernel"  # packages: the kernel's own environment, read-only
     # re-registering replaces the target, so a second copy of the sources (a newer app) takes over
     get_comm_manager().register_target(TARGET, _bridge.on_open)
