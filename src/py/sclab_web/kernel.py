@@ -71,9 +71,9 @@ rpc.method("hello")(hello)
 # ---------------------------------------------------------------- server files, temp files (kernel only)
 # Paths from the app are Jupyter contents paths ("data/pbmc.h5ad"): relative to the server's root_dir, which is the
 # kernel's working directory (the app starts its kernel with path "", so Jupyter runs it there). Switching backend with
-# a dataset open moves it as a temporary .h5ad in TEMP_DIR under that root (not hidden: Jupyter's /files/ serves no
-# hidden path): the kernel writes it there for the browser to download (dataset.save_temp), or the browser uploads it
-# there for the kernel to open. Every temp file this kernel wrote or opened is deleted by dataset.drop_temp and, at the
+# a dataset open moves it as a temporary .h5ad in TEMP_DIR under that root (not hidden: Jupyter's contents API refuses
+# hidden paths): the kernel writes it there for the browser to download through the comm (dataset.save_temp, then
+# dataset.read_file in pieces), or the browser uploads it there for the kernel to open. Every temp file this kernel wrote or opened is deleted by dataset.drop_temp and, at the
 # latest, when the kernel shuts down.
 
 TEMP_DIR = "sclab-web-tmp"
@@ -118,7 +118,7 @@ def _cleanup() -> None:
 def save_temp():
     """Write the open dataset (every result, History and stored selections: all in the AnnData) to a temp .h5ad for
     the other backend, gzip-compressed as the browser's export. A Zarr opened in view only is loaded first.
-    ``{path, bytes, name, source, max_barcodes, seconds}``: the contents path the browser downloads (/files/<path>),
+    ``{path, bytes, name, source, max_barcodes, seconds}``: the contents path the browser downloads (dataset.read_file),
     and the dataset's origin for the other side's dataset.open."""
     import time
 
@@ -148,6 +148,33 @@ def drop_temp(path: str):
     except FileNotFoundError:
         return {"deleted": False}
     return {"deleted": True}
+
+
+READ_MAX = 64 * 2**20  # the most one dataset.read_file answers
+
+
+@rpc.method("dataset.read_file")
+def read_file(path: str, offset: int = 0, length: int = 8 * 2**20):
+    """Up to ``length`` bytes (at most READ_MAX) of a file under the server root (``path``: its contents path) from
+    ``offset``, for the browser: the backend switch's download of a temp .h5ad or a server source. The bytes travel as
+    the reply's binary buffer ``data`` (uint8); ``{size, offset, n}``: the file's size, where they start, how many.
+    Through the comm, not Jupyter's /files/: a cross-origin page can only reach that with the token in its URL."""
+    import numpy as np
+
+    root = os.path.abspath(_root())
+    p = os.path.abspath(os.path.join(root, str(path)))
+    if "://" in str(path) or os.path.isabs(str(path)) or os.path.commonpath([root, p]) != root:
+        raise ValueError(f"Not a file on the server: {path}")
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    offset, length = max(0, int(offset)), max(0, min(int(length), READ_MAX))
+    with open(p, "rb") as f:
+        size = os.fstat(f.fileno()).st_size
+        f.seek(offset)
+        chunk = f.read(length)
+    if chunk:
+        rpc._BUFFERS["data"] = np.frombuffer(chunk, dtype=np.uint8)
+    return {"size": int(size), "offset": offset, "n": len(chunk)}
 
 
 @rpc.method("dataset.server_file")

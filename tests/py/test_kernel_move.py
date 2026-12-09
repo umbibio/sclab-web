@@ -111,6 +111,43 @@ def test_temp_files_deleted_at_shutdown(root, kernel, comm):
     assert not (root / "sclab-web-tmp").exists()  # removed once empty
 
 
+def test_read_file_in_pieces(root, comm):
+    """dataset.read_file: the browser's download through the comm (no files/ URL, no token in it). Pieces of the asked
+    length from the offset as the binary buffer ``data``; the file's size; nothing past the end."""
+    raw = (root / "data/syn.h5ad").read_bytes()
+    got, offset = b"", 0
+    while True:
+        r = comm.call("dataset.read_file", {"path": "data/syn.h5ad", "offset": offset, "length": 1000})
+        res = r["result"]
+        assert r["ok"] is True and res["size"] == len(raw) and res["offset"] == offset
+        assert r.get("buffers", []) == ([{"name": "data", "dtype": "|u1", "n": res["n"]}] if res["n"] else [])
+        if not res["n"]:
+            break
+        assert res["n"] <= 1000 and len(r["_buffers"]) == 1
+        got += bytes(r["_buffers"][0])
+        offset += res["n"]
+    assert got == raw
+    # past the end: nothing, no buffer
+    r = comm.call("dataset.read_file", {"path": "data/syn.h5ad", "offset": len(raw) + 5, "length": 10})
+    assert r["result"]["n"] == 0 and not r["_buffers"]
+    # a temp file the kernel wrote reads the same way
+    ok(comm.call("dataset.open", {"path": "data/syn.h5ad", "name": "syn.h5ad"}, timeout=120))
+    t = ok(comm.call("dataset.save_temp", timeout=120))
+    r = comm.call("dataset.read_file", {"path": t["path"], "offset": 0, "length": 2**30})
+    assert r["result"]["n"] == t["bytes"] == r["result"]["size"]  # under the 64 MB cap: all of it
+    ok(comm.call("dataset.drop_temp", {"path": t["path"]}))
+
+
+def test_read_file_refuses_paths_outside_the_root(root, comm):
+    for bad in ("../outside.txt", "/etc/passwd", "data/../../x", "http://example.org/a.h5ad"):
+        r = comm.call("dataset.read_file", {"path": bad, "offset": 0, "length": 10})
+        assert r["ok"] is False and r["error"]["type"] == "ValueError", (bad, r)
+    r = comm.call("dataset.read_file", {"path": "data/nope.h5ad", "offset": 0, "length": 10})
+    assert r["ok"] is False and r["error"]["type"] == "FileNotFoundError"
+    r = comm.call("dataset.read_file", {"path": "data", "offset": 0, "length": 10})
+    assert r["ok"] is False and r["error"]["type"] == "FileNotFoundError"  # a folder is not a file
+
+
 def test_save_temp_needs_a_dataset(root, comm):
     ok(comm.call("dataset.close"))
     r = comm.call("dataset.save_temp")

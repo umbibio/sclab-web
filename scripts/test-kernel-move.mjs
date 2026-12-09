@@ -1,7 +1,8 @@
 // Server files and the backend switch against scripts/fake-jupyter.mjs: no Python, no browser. The contents API client
 // (kernel/contents.ts): listing, chunked upload (chunk numbering, progress, abort deletes the partial file, a full disk),
-// streamed download (progress, abort, a cross-origin token in the query only, the header same-origin), delete, a wrong
-// token (no token in the error). The Server files state (listing, the temp folder hidden, a selection as a server
+// delete, a wrong token (no token in the error). The download through the kernel (KernelBackend.download,
+// dataset.read_file over the comm: pieces, progress, abort, a missing file; never files/, never the token in a URL), also
+// as a cross-origin isolated page sees the server (scripts/browser-fetch.mjs). The Server files state (listing, the temp folder hidden, a selection as a server
 // source). Then the switch (state/backendSwitch.svelte.ts) between a scripted browser backend and a kernel on the fake
 // server, through a minimal stand-in for runtime.switchBackend: the move both ways (temp file uploaded or downloaded,
 // opened with the origin, deleted), Cancel mid-upload, the fallback's decision tree (a full disk; a URL source probed
@@ -16,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { browserFetch, reachFrom } from './browser-fetch.mjs';
 import { startFakeJupyter } from './fake-jupyter.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -146,27 +148,28 @@ try {
   eq([e2.type, e2.message, fake.files.has('up/full.h5ad')], ['DiskFull', "the server's disk is full", false], 'upload: disk full');
   fake.quota = null;
 
-  // download: streamed, progress; cross-origin: token in the query, no header
+  // download: through the kernel (dataset.read_file), in pieces with progress; no files/, no token in a URL
   const big = bytesOf(300_000, 5);
   fake.files.set('data/big.h5ad', Buffer.from(big));
   const dprog = [];
   fake.requests.length = 0;
-  const blob = await files.download('data/big.h5ad', { onProgress: (d, t) => dprog.push([d, t]) });
+  fake.reads.length = 0;
+  const blob = await kb.download('data/big.h5ad', { chunkBytes: 128 * 1024, onProgress: (d, t) => dprog.push([d, t]) });
   eq([blob.size, Buffer.compare(Buffer.from(await blob.arrayBuffer()), Buffer.from(big))], [300_000, 0], 'download: bytes intact');
-  ok(dprog.length >= 2 && dprog[0][0] === 0 && dprog.at(-1)[0] === 300_000 && dprog.every((p) => p[1] === 300_000), 'download progress against Content-Length');
-  eq(fake.requests.filter((r) => r.path.startsWith('/files/')).map((r) => [r.tokenInUrl, r.auth]), [[true, false]], 'cross-origin files/: token in the query, no header (no preflight)');
-  // same-origin: the header
-  const same = new JupyterFiles(prof({ sameOrigin: true }), { fetch: (...a) => fetch(...a), cookie: () => '' });
-  fake.requests.length = 0;
-  await same.download('data/b.h5ad');
-  eq(fake.requests.filter((r) => r.path.startsWith('/files/')).map((r) => [r.tokenInUrl, r.auth]), [[false, true]], 'same-origin files/: the header');
-  // abort mid-download
-  fake.filesDelayMs = 30;
+  eq(fake.reads.map((r) => [r.offset, r.n]), [[0, 131072], [131072, 131072], [262144, 37856]], 'download: pieces of chunkBytes from the kernel');
+  eq(dprog, [[131072, 300_000], [262144, 300_000], [300_000, 300_000]], 'download progress after each piece, against the file size');
+  eq(fake.requests.filter((r) => r.method !== 'WS'), [], 'download: no HTTP request at all (no files/)');
+  // abort between pieces
+  fake.readDelayMs = 30;
   const ac2 = new AbortController();
-  const e3 = await rejects(files.download('data/big.h5ad', { signal: ac2.signal, onProgress: (d) => d > 0 && ac2.abort() }), 'aborted download');
-  eq(e3.type, 'Cancelled', 'download abort: Cancelled');
-  fake.filesDelayMs = 0;
-  eq((await rejects(files.download('data/none.h5ad'), 'missing file')).type, 'NotFound', 'download of a missing file: NotFound');
+  const e3 = await rejects(kb.download('data/big.h5ad', { chunkBytes: 65536, signal: ac2.signal, onProgress: (d) => d > 0 && ac2.abort() }), 'aborted download');
+  eq([e3.type, fake.reads.length], ['Cancelled', 4], 'download abort: Cancelled, no piece after it');
+  fake.readDelayMs = 0;
+  eq((await rejects(kb.download('data/none.h5ad'), 'missing file')).type, 'FileNotFoundError', 'download of a missing file: FileNotFoundError');
+  // an empty file: nothing to read
+  fake.files.set('data/empty.h5ad', Buffer.alloc(0));
+  eq((await kb.download('data/empty.h5ad')).size, 0, 'download of an empty file');
+  fake.files.delete('data/empty.h5ad');
   // delete (missing: fine)
   await files.remove('up/x.h5ad');
   await files.remove('up/x.h5ad');
@@ -174,9 +177,38 @@ try {
   // a wrong token: KernelAuth, never the token in the message
   const wrong = new JupyterFiles(prof({ auth: { kind: 'token', token: 'WRONG-tok-123' } }), { fetch: (...a) => fetch(...a), cookie: () => '' });
   const e4 = await rejects(wrong.list(''), 'wrong token');
-  const e5 = await rejects(wrong.download('data/b.h5ad'), 'wrong token download');
-  eq([e4.type, e5.type], ['KernelAuth', 'KernelAuth'], 'wrong token: KernelAuth');
-  ok(!JSON.stringify([e4.message, e5.message]).includes('WRONG-tok-123'), 'the token is not in the error');
+  eq(e4.type, 'KernelAuth', 'wrong token: KernelAuth');
+  ok(!e4.message.includes('WRONG-tok-123'), 'the token is not in the error');
+
+  // ---------------------------------------------------------------- as a cross-origin isolated page sees the server
+  {
+    const ORIGIN = 'http://localhost:5173';
+    fake.allowOrigin = ORIGIN;
+    const page = browserFetch({ origin: ORIGIN });
+    const kp = new KernelBackend(prof(), {
+      appVersion: APP,
+      sources: async () => appFiles,
+      timeout: 5000,
+      deps: { fetch: page, reach: reachFrom(), storage: memStorage(), cookie: () => '', pageOrigin: ORIGIN, backoff: [20, 20], navigationType: () => 'navigate' },
+    });
+    await kp.boot(() => {});
+    fake.requests.length = 0;
+    eq((await kp.files().list('data')).files.map((f) => f.name).includes('big.h5ad'), true, 'the page: listing through CORS');
+    await kp.files().upload('up/page.h5ad', new Blob([bytesOf(2500, 7)]), { chunkBytes: 1000 });
+    ok(Buffer.compare(fake.files.get('up/page.h5ad'), Buffer.from(bytesOf(2500, 7))) === 0, 'the page: upload through CORS (preflighted PUTs)');
+    const pb = await kp.download('up/page.h5ad', { chunkBytes: 1000 });
+    ok(Buffer.compare(Buffer.from(await pb.arrayBuffer()), Buffer.from(bytesOf(2500, 7))) === 0, 'the page: download through the kernel');
+    await kp.files().remove('up/page.h5ad');
+    ok(page.log.every(([, , r]) => r === 'ok'), 'the page could read every answer');
+    eq(fake.requests.filter((r) => r.tokenInUrl), [], 'the page: no request with the token in its URL (listing, upload, delete)');
+    ok(fake.requests.filter((r) => r.method !== 'OPTIONS').every((r) => r.auth), 'the page: the token in the Authorization header');
+    // a wrong token on the listing: unreadable 403, told apart
+    const pw = new JupyterFiles(prof({ auth: { kind: 'token', token: 'WRONG-tok-123' } }), { fetch: page, reach: reachFrom(), cookie: () => '' });
+    const e6 = await rejects(pw.list(''), 'the page: wrong token');
+    eq([e6.type, e6.message.includes('WRONG-tok-123')], ['KernelAuth', false], 'the page, a wrong token on the listing: KernelAuth');
+    await kp.shutdown();
+    fake.allowOrigin = null;
+  }
 
   // ---------------------------------------------------------------- Server files state
   // the listing runs only with a kernel connected (the runtime's backend): a stand-in swap

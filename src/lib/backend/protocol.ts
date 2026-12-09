@@ -1008,7 +1008,7 @@ export interface Methods {
    *  to the other backend when the dataset moves there (`dataset.open`'s `origin`). */
   'dataset.origin': { params: Record<string, never>; result: DatasetOrigin & { name: string } };
   /** Kernel only (backend switch): the open dataset as a temporary gzip .h5ad under the server root (a lazy Zarr is
-   *  loaded first), for the browser to download (`/files/<path>`). `path`: its contents path. */
+   *  loaded first), for the browser to download (`dataset.read_file`). `path`: its contents path. */
   'dataset.save_temp': { params: Record<string, never>; result: DatasetOrigin & { path: string; bytes: number; name: string; seconds: number } };
   /** Kernel only (`dataset.stage` of a server source): a file or folder on the server as a staged file, nothing
    *  copied; FileNotFoundError when it isn't there. */
@@ -1016,6 +1016,11 @@ export interface Methods {
   /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
    *  a .zarr URL is read in place. */
   'dataset.fetch_url': { params: { url: string; name?: string | null }; result: StagedFile };
+  /** Kernel only: up to `length` bytes (at most 64 MB) of a file under the server root from `offset`, as the binary
+   *  buffer `data` (absent when none are left): how the browser downloads a file from the server (the backend switch),
+   *  through the comm rather than Jupyter's files/ (which a cross-origin page could only reach with the token in its
+   *  URL). `size`: the file's size. */
+  'dataset.read_file': { params: { path: string; offset: number; length: number }; result: { size: number; offset: number; n: number; data?: Uint8Array } };
   /** Kernel only: delete a temp file (a contents path in the temp folder) once the other side has it. */
   'dataset.drop_temp': { params: { path: string }; result: { deleted: boolean } };
   /** Kernel only: can the kernel read this URL (HEAD, else a ranged GET; at most `timeout` s)? Never throws for a
@@ -1301,7 +1306,8 @@ export type BackendEvent =
 
 export interface BackendErrorInfo {
   /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload'; kernel backend: 'Unsupported' (a
-   *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelAuth',
+   *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelOrigin' (the
+   *  server answers, but not to this page's origin), 'KernelAuth',
    *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
    *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
   type: string;

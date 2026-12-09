@@ -77,13 +77,14 @@ export function versionsLine(env: Pick<EnvInfo, 'sclab' | 'python'>): string {
   return `sclab ${env.sclab} · Python ${env.python}`;
 }
 
-/** What a failed Test or Connect says (KernelConnect.dc.html failures). `reachable`: the server answered a request the
- *  page could not read (a no-cors probe): a page can't tell a refused connection from a CORS refusal otherwise. */
-export function failureOf(e: unknown, host: string, origin: string, reachable: boolean | null): KcResult {
+/** What a failed Test or Connect says (KernelConnect.dc.html failures). The transport tells the causes apart
+ *  (backend/kernel/diagnose.ts): KernelUnreachable, KernelOrigin (it answers, not to this origin), KernelAuth. */
+export function failureOf(e: unknown, host: string, origin: string): KcResult {
   const info = toErrorInfo(e);
   switch (info.type) {
+    case 'KernelOrigin':
+      return { ok: false, id: 'origin', text: 'Origin not allowed · restart Jupyter with this option', code: `jupyter server --ServerApp.allow_origin=${origin}` };
     case 'KernelUnreachable':
-      if (reachable) return { ok: false, id: 'origin', text: 'Origin not allowed · restart Jupyter with this option', code: `jupyter server --ServerApp.allow_origin=${origin}` };
       return { ok: false, id: 'unreachable', text: `Can't reach ${host} · start Jupyter there`, act: 'retry', actLabel: 'Retry' };
     case 'KernelAuth':
       return { ok: false, id: 'token', text: 'Wrong token · copy it from the Jupyter start-up output' };
@@ -97,16 +98,6 @@ export function failureOf(e: unknown, host: string, origin: string, reachable: b
       return { ok: false, id: 'tab', text: 'Kernel in use by another tab', act: 'newkernel', actLabel: 'Start new kernel' };
     default:
       return { ok: false, id: 'other', text: info.message.split('\n')[0] || info.type, act: 'retry', actLabel: 'Retry' };
-  }
-}
-
-/** Does anything answer at `baseUrl` (an opaque no-cors response)? Tells "Origin not allowed" from "Can't reach". */
-async function answers(baseUrl: string, fetchFn: typeof fetch): Promise<boolean> {
-  try {
-    await fetchFn(new URL('api', baseUrl).href, { mode: 'no-cors', cache: 'no-store', credentials: 'omit' });
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -243,9 +234,7 @@ class KernelUi {
       this.result = r;
       return r;
     } catch (e) {
-      const t = toErrorInfo(e).type;
-      const reach = t === 'KernelUnreachable' && !p.sameOrigin ? await answers(p.baseUrl, this.options.deps?.fetch ?? globalThis.fetch.bind(globalThis)) : null;
-      this.result = failureOf(e, host, this.origin, reach);
+      this.result = failureOf(e, host, this.origin);
       log.event(`Kernel · ${what === 'test' ? 'test' : 'connect'} · ${host} · ${this.result.text}`);
       return this.result;
     } finally {

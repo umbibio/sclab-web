@@ -8,7 +8,7 @@
 //                   120 of 240 MB (contents API, chunked, into sclab-web-tmp/) → Opening in the kernel (dataset.open of the
 //                   server path, then dataset.drop_temp)
 //   to the browser  (Loading into memory) → Saving <name> (dataset.save_temp on the kernel) → Size check (dataset.inspect of
-//                   the temp file, judged against the browser's 4 GB) → Downloading from the server · … (files/) →
+//                   the temp file, judged against the browser's 4 GB) → Downloading from the server · … (dataset.read_file) →
 //                   Opening in the browser (staged as a local file)
 // The dataset keeps its source link (dataset.open `origin`: the generated code still reads the original file). Cancel
 // aborts the transfer or interrupts the backend that runs: "Switch canceled · pbmc stays in the browser".
@@ -510,7 +510,7 @@ class BackendSwitch {
         } else temp = { path: saved.path, on: k };
         const sv = saved;
         this.line(t, `Downloading from the server · ${sizePair(0, sv.bytes)}`, 0);
-        const blob = await k.files().download(sv.path, {
+        const blob = await k.download(sv.path, {
           signal: run.ac.signal,
           onProgress: (done, total) => this.line(t, `Downloading from the server · ${sizePair(done, total || sv.bytes)}`, (total || sv.bytes) ? done / (total || sv.bytes) : null),
         });
@@ -585,7 +585,7 @@ class BackendSwitch {
         const k = from as KernelBackend;
         const total = src.bytes ?? 0;
         this.line(t, `Downloading ${c.name} from ${host}`, total ? 0 : null);
-        const blob = await k.files().download(src.path, {
+        const blob = await k.download(src.path, {
           signal: run.ac.signal,
           onProgress: (done, tot) => (tot || total) && this.line(t, `Downloading ${c.name} from ${host} · ${sizePair(done, tot || total)}`, done / (tot || total)),
         });
