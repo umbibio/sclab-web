@@ -10,5 +10,5 @@ export { ui } from '../src/lib/state/ui.svelte';
 export { openPending } from '../src/lib/state/session';
 export { keptToast, ranMarks } from '../src/lib/state/ranmarks';
 export { historyRows } from '../src/lib/ui/history/historyRows';
-export { andMask, countMask, inBox, inPolygon, inRange, toFilterParams, modeOf, maskReason, summaryOf } from '../src/lib/plot/select';
+export { andMask, countMask, inBox, inPolygon, inRange, isWholeRange, toFilterParams, modeOf, maskReason, summaryOf } from '../src/lib/plot/select';
 export { pseudotime } from '../src/lib/state/pseudotime.svelte';

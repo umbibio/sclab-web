@@ -177,6 +177,9 @@ export interface GroupStats {
   max: number;
   /** the violin: a density over [min, max] (its own bandwidth), peak 1 */
   shape: Float64Array;
+  /** the bandwidth of `shape` and its peak before the division by it (the selected cells' shape reuses both) */
+  bw: number;
+  peak: number;
   /** cell indices of the group, in index order (strip points come from these) */
   idx: Uint32Array;
 }
@@ -212,9 +215,12 @@ export function groupStats(v: ArrayLike<number>, codes: ArrayLike<number>, nCats
     const min = vals[0];
     const max = vals[vals.length - 1];
     let shape: Float64Array;
+    let bw = 0;
+    let peak = 0;
     if (max > min) {
-      shape = kde(vals, min, max, VIOLIN_GRID, silverman(vals)).y;
-      let peak = 0;
+      const d = kde(vals, min, max, VIOLIN_GRID, silverman(vals));
+      shape = d.y;
+      bw = d.bw;
       for (const a of shape) if (a > peak) peak = a;
       if (peak > 0) for (let k = 0; k < shape.length; k++) shape[k] /= peak;
     } else shape = new Float64Array(VIOLIN_GRID).fill(1);
@@ -229,10 +235,39 @@ export function groupStats(v: ArrayLike<number>, codes: ArrayLike<number>, nCats
       min,
       max,
       shape,
+      bw,
+      peak,
       idx: idx.slice(),
     });
   }
   return out;
+}
+
+export interface GroupSelection {
+  /** cells of the group (finite values) in the selection */
+  n: number;
+  /** the selected cells' violin on the group's grid, on the group's own scale: the width at each value is the selected
+   *  share there (their density × n / group n over the group's peak; `shape` itself where all are selected) */
+  shape: Float64Array;
+}
+
+/** The selected cells (`cells`, 1 = in) of group `g` as a violin on the group's own scale: same grid, same bandwidth,
+ *  same peak, each selected cell counting 1 / (group n), so a group with 10 % selected draws a thin shape inside the
+ *  group's and a group with none draws nothing. */
+export function groupSelection(v: ArrayLike<number>, g: GroupStats, cells: ArrayLike<number>): GroupSelection {
+  const sel: number[] = [];
+  for (let j = 0; j < g.idx.length; j++) if (cells[g.idx[j]]) sel.push(g.idx[j]);
+  const n = sel.length;
+  if (!n) return { n, shape: new Float64Array(VIOLIN_GRID) };
+  if (!(g.max > g.min)) return { n, shape: new Float64Array(VIOLIN_GRID).fill(n / g.n) };
+  const y = kde(v, g.min, g.max, VIOLIN_GRID, g.bw, sel, g.n).y;
+  if (g.peak > 0) for (let k = 0; k < y.length; k++) y[k] /= g.peak;
+  return { n, shape: y };
+}
+
+/** A group label's tooltip: `base` ("Select leiden = 3"), plus " · 412 of 1,180 selected" once part of the group is in. */
+export function groupTip(base: string, sel: { n: number; of: number } | null): string {
+  return sel && sel.n > 0 ? `${base} · ${sel.n.toLocaleString('en-US')} of ${sel.of.toLocaleString('en-US')} selected` : base;
 }
 
 /** At most `max` of `idx`, evenly strided (strip points). */

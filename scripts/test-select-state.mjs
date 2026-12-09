@@ -156,6 +156,24 @@ eq(selection.live, null, 'cleared');
   eq([S.modeOf(selection.current), S.summaryOf(selection.current)], ['code', 'range on total_counts ∩ box on UMAP'], '1D ∩ 2D: as code');
   eq(await backendCount(), S.countMask(and1), 'backend counts the same cells (range ∩ box)');
 
+  // the 1D band shows only while the remembered range is the whole selection: after the range is replaced by
+  // "lasso − box" (set, then Alt) it does not come back, nor does it show once Ctrl-intersected into a composite
+  {
+    const rr = tcRange('set', at(0.2), at(0.3));
+    ap(rr);
+    eq(S.isWholeRange(selection.current, rr.part.shape), true, 'band: a range alone shows');
+    selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
+    selection.apply({ op: 'sub', shape: box2, on: 'UMAP', exact: true }, cells2);
+    eq([selection.current?.shapes.length, S.isWholeRange(selection.current, rr.part.shape)], [2, false], 'band: replaced by a shape minus a shape, no band');
+    ap(tcRange('and', at(0.1), at(0.9)));
+    eq(S.isWholeRange(selection.current, rr.part.shape), false, 'band: still none after a Ctrl range joins the composite');
+    selection.clear();
+    ap(r1);
+    eq(S.isWholeRange(selection.current, r1.part.shape), true, 'band: the range alone again');
+    selection.clear();
+    eq(S.isWholeRange(selection.current, r1.part.shape), false, 'band: cleared');
+  }
+
   // the same in the other order: box, then Shift-range: a shape ∪ a filter is a mask ("added shape")
   selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
   const r2 = tcRange('add', at(0.6), at(0.9));
