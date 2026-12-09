@@ -90,6 +90,7 @@
 
 <div class="tools" role="group" aria-label="Table">
   <input
+    name="frame-search"
     data-sc="field"
     type="search"
     class="field search"

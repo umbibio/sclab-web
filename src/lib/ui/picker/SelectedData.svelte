@@ -217,7 +217,7 @@
           {#each mtx.model.roles as m (m.role)}
             <label class="role">
               {m.label}
-              <select class="field mono" data-sc="field" class:empty={!m.value} onchange={(e) => picker.setRole(m.role, e.currentTarget.value)}>
+              <select name="picker-role-{m.role}" class="field mono" data-sc="field" class:empty={!m.value} onchange={(e) => picker.setRole(m.role, e.currentTarget.value)}>
                 <option value="" selected={!m.value}>Choose a file</option>
                 {#each mtx.options as o (o)}<option value={o} selected={o === m.value}>{o}</option>{/each}
               </select>

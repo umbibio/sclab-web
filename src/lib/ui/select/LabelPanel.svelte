@@ -18,7 +18,7 @@
   <div class="lab" role="group" aria-label="Label cells">
     <label class="fl">
       Key
-      <select class="field" data-sc="field" value={f.key} onchange={(e) => selectRun.setLabel({ key: e.currentTarget.value, label: '', menu: false })} {disabled}>
+      <select name="select-label-key" class="field" data-sc="field" value={f.key} onchange={(e) => selectRun.setLabel({ key: e.currentTarget.value, label: '', menu: false })} {disabled}>
         <option value="">Choose a key</option>
         {#each selectRun.keys as k (k)}<option value={k}>{k}</option>{/each}
         <option value={NEW_KEY}>New key…</option>
@@ -28,6 +28,7 @@
       <label class="fl">
         New key name
         <input
+          name="select-label-new-key"
           class="field"
           class:bad={chk.errOn === 'key'}
           data-sc="field"

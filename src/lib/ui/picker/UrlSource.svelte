@@ -51,6 +51,7 @@
   Dataset URL
   <span class="row">
     <input
+      name="picker-url"
       class="field mono"
       data-sc="field"
       type="url"
@@ -91,7 +92,7 @@
           {#each MTX_ROLES as r (r)}
             <label class="lbl">
               {ROLE_LABEL[r]}
-              <input class="field mono" data-sc="field" type="text" spellcheck="false" placeholder={standardName(r, {})} bind:value={picker.urlNames[r]} onkeydown={onKey} />
+              <input name="picker-url-name-{r}" class="field mono" data-sc="field" type="text" spellcheck="false" placeholder={standardName(r, {})} bind:value={picker.urlNames[r]} onkeydown={onKey} />
             </label>
           {/each}
         </div>

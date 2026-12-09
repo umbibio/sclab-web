@@ -52,6 +52,7 @@
         <label class="lbl">
           Bucket
           <input
+            name="s3-uri"
             class="field mono"
             data-sc="field"
             type="text"
@@ -75,6 +76,7 @@
             <label class="lbl">
               Endpoint
               <input
+                name="s3-endpoint"
                 class="field mono"
                 data-sc="field"
                 type="url"
@@ -92,25 +94,29 @@
 
         <label class="lbl">
           Region
-          <input class="field mono" data-sc="field" type="text" placeholder="us-east-1" spellcheck="false" autocomplete="off" bind:value={f.region} oninput={() => f.edited()} onkeydown={fieldKey} />
+          <input name="s3-region" class="field mono" data-sc="field" type="text" placeholder="us-east-1" spellcheck="false" autocomplete="off" bind:value={f.region} oninput={() => f.edited()} onkeydown={fieldKey} />
           <span class="hint">Empty · automatic for AWS</span>
         </label>
 
         <label class="lbl">
           Access key ID
-          <input class="field mono" data-sc="field" type="text" spellcheck="false" autocomplete="off" bind:value={f.keyId} oninput={() => f.edited()} onkeydown={fieldKey} />
+          <input name="s3-access-key-id" class="field mono" data-sc="field" type="text" spellcheck="false" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore bind:value={f.keyId} oninput={() => f.edited()} onkeydown={fieldKey} />
         </label>
 
         <label class="lbl">
           Secret access key
           <span class="pw">
             <input
+              name="s3-secret-key"
               class="field mono"
               data-sc="field"
               type={f.showSecret ? 'text' : 'password'}
               placeholder={f.mode === 'edit' ? 'Leave empty to keep' : ''}
               spellcheck="false"
               autocomplete="new-password"
+              data-1p-ignore
+              data-lpignore="true"
+              data-bwignore
               bind:this={secretEl}
               bind:value={f.secret}
               oninput={() => f.edited()}
@@ -138,7 +144,7 @@
           {#if f.tokOpen}
             <label class="lbl">
               <span>Session token <span class="hint inl">· optional</span></span>
-              <input class="field mono" data-sc="field" type="password" spellcheck="false" autocomplete="off" bind:value={f.token} oninput={() => f.edited()} onkeydown={fieldKey} />
+              <input name="s3-session-token" class="field mono" data-sc="field" type="password" spellcheck="false" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore bind:value={f.token} oninput={() => f.edited()} onkeydown={fieldKey} />
             </label>
           {/if}
         </div>
@@ -157,7 +163,7 @@
 
         <div class="grp">
           <label class="cb">
-            <input type="checkbox" bind:checked={f.remember} />Remember on this device
+            <input name="s3-remember" type="checkbox" bind:checked={f.remember} />Remember on this device
             {#if f.mode === 'reconnect'}<span class="hint inl">Remember to skip this next time</span>{/if}
           </label>
           {#if f.remember}

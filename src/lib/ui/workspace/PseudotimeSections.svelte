@@ -234,7 +234,7 @@
                   {@const on = kept.some((k) => same(k, c.value))}
                   {@const n = counts?.[c.label] ?? counts?.[String(c.value)]}
                   <label data-sc="chip" class="chip {locked ? 'locked' : 'normal'}" class:on>
-                    <input type="checkbox" checked={on} disabled={locked} onchange={(e) => toggleCat(c.value, e.currentTarget.checked)} />
+                    <input name="gp-cat-{key}-{c.value}" type="checkbox" checked={on} disabled={locked} onchange={(e) => toggleCat(c.value, e.currentTarget.checked)} />
                     {c.label}{n != null ? ` · ${fmtN(n)}` : ''}
                   </label>
                 {/each}
@@ -295,6 +295,7 @@
                 {#each dims as d, j (j)}
                   <span class="comp">
                     <select
+                      name="gp-order-dim-{key}-{j}"
                       class="field {orderOff ? 'locked' : 'normal'}"
                       data-sc="field"
                       aria-label={axisLabel(j)}
@@ -360,13 +361,13 @@
               {#if block.sub}<span class="muted">{block.sub}</span>{/if}
               {#if block.curve}
                 <label class="curvesw" class:off={!!curveOff} title={curveOff || undefined}>
-                  <input type="checkbox" checked={pseudotime.orderCurveOn && !curveOff} disabled={!!curveOff} onchange={() => pseudotime.toggleOrderCurve()} />
+                  <input name="gp-order-curve-{key}" type="checkbox" checked={pseudotime.orderCurveOn && !curveOff} disabled={!!curveOff} onchange={() => pseudotime.toggleOrderCurve()} />
                   <span>Show curve</span>
                 </label>
               {/if}
               {#if block.color}
                 <label class="curvesw">
-                  <input type="checkbox" checked={pseudotime.colorOrder} onchange={() => pseudotime.toggleColorOrder()} />
+                  <input name="gp-color-order-{key}" type="checkbox" checked={pseudotime.colorOrder} onchange={() => pseudotime.toggleColorOrder()} />
                   <span>Color by order</span>
                 </label>
               {/if}
@@ -525,7 +526,7 @@
           {@const on = s.kept.some((k) => same(k, c.value))}
           {@const n = s.counts?.[c.label] ?? s.counts?.[String(c.value)]}
           <label data-sc="chip" class="chip {orderOff ? 'locked' : 'normal'}" class:on>
-            <input type="checkbox" checked={on} disabled={orderOff} onchange={(e) => toggleSubset(s, c.value, e.currentTarget.checked)} />
+            <input name="gp-subset-{s.prefix}-{key}-{c.value}" type="checkbox" checked={on} disabled={orderOff} onchange={(e) => toggleSubset(s, c.value, e.currentTarget.checked)} />
             {c.label}{n != null ? ` · ${fmtN(n)}` : ''}
           </label>
         {/each}

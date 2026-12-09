@@ -79,6 +79,7 @@
   <div class="search">
     <span class="wrap">
       <input
+        name="step-catalog-search"
         bind:this={input}
         class="field"
         data-sc="field"

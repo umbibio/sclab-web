@@ -50,8 +50,9 @@
   }
 </script>
 
-<input bind:this={input} class="visually-hidden" type="file" accept=".h5ad,.h5" tabindex="-1" onchange={(e) => take(e.currentTarget.files)} />
+<input name="picker-local-file" bind:this={input} class="visually-hidden" type="file" accept=".h5ad,.h5" tabindex="-1" onchange={(e) => take(e.currentTarget.files)} />
 <input
+  name="picker-local-folder"
   bind:this={folder}
   class="visually-hidden"
   type="file"

@@ -150,12 +150,12 @@
     {#if epOpen}
       <label class="lbl">
         Endpoint
-        <input class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={endpoint} onkeydown={key} oninput={() => (err = '')} />
+        <input name="storage-endpoint" class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={endpoint} onkeydown={key} oninput={() => (err = '')} />
       </label>
     {/if}
     <label class="lbl">
       Bucket
-      <input class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={name} onkeydown={key} oninput={() => (err = '')} />
+      <input name="storage-name" class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={name} onkeydown={key} oninput={() => (err = '')} />
     </label>
     <button type="button" class="btn" data-sc={name.trim() ? 'btn-secondary' : undefined} disabled={!name.trim()} onclick={add}>Add</button>
     <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3connect.open({ mode: 'new' })}>With credentials</button>

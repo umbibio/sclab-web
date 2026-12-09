@@ -104,7 +104,7 @@
       <div class="list" bind:this={list}>
         {#each columns as c (c.name)}
           <label data-sc="row" class="item" title={c.label === c.name ? undefined : c.name}>
-            <input type="checkbox" checked={!hidden.includes(c.name)} onchange={(e) => onset(c.name, !e.currentTarget.checked)} />
+            <input name="col-visible-{c.name}" type="checkbox" checked={!hidden.includes(c.name)} onchange={(e) => onset(c.name, !e.currentTarget.checked)} />
             <span class="name" class:mono={c.label === c.name}>{c.label}</span>
           </label>
         {/each}

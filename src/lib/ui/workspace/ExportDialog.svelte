@@ -80,6 +80,7 @@
           <label class="lbl">
             Bucket
             <select
+              name="export-bucket"
               class="field"
               data-sc="field"
               aria-label="Bucket"
@@ -122,6 +123,7 @@
                 <div class="newrow">
                   <!-- svelte-ignore a11y_autofocus -->
                   <input
+                    name="export-new-folder"
                     class="field mono"
                     data-sc="field"
                     type="text"
@@ -157,7 +159,7 @@
 
           <label class="lbl">
             File name
-            <input class="field mono" data-sc="field" type="text" spellcheck="false" value={f.name} oninput={(e) => f.setName(e.currentTarget.value)} />
+            <input name="export-name" class="field mono" data-sc="field" type="text" spellcheck="false" value={f.name} oninput={(e) => f.setName(e.currentTarget.value)} />
           </label>
           <div class="row wrap">
             <span class="rlabel">Format</span>

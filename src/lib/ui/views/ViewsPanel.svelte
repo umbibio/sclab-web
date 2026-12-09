@@ -63,6 +63,7 @@
   <label class="dpi">
     <span class="dpilabel">PNG resolution</span>
     <input
+      name="views-dpi"
       class="field mono dpifield"
       data-sc="field"
       type="number"
@@ -101,7 +102,7 @@
             {/if}
           </div>
           <div class="info">
-            <input class="field name" data-sc="field" value={name} aria-label="View name" onchange={(e) => rename(v, e)} onkeydown={(e) => nameKey(e, name)} />
+            <input name="view-name-{v.id}" class="field name" data-sc="field" value={name} aria-label="View name" onchange={(e) => rename(v, e)} onkeydown={(e) => nameKey(e, name)} />
             <span class="sum" title={summary}>{summary}</span>
             {#if snap}<span class="sub">Not saved in the file</span>{/if}
             {#if badges.length}

@@ -254,7 +254,7 @@
         <div class="panel" role="dialog" aria-label="Add step" style:top="{catPos.top}px" style:left="{catPos.left}px" style:max-height="{catPos.maxH}px">
           <div class="search">
             <span class="wrap">
-              <input bind:this={catInput} class="field" data-sc="field" type="search" placeholder="Search steps" aria-label="Search steps" autocomplete="off" bind:value={catQuery} />
+              <input name="workflow-step-search" bind:this={catInput} class="field" data-sc="field" type="search" placeholder="Search steps" aria-label="Search steps" autocomplete="off" bind:value={catQuery} />
               <Icon name="search" size={16} class="search-ico" />
             </span>
           </div>

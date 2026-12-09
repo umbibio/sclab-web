@@ -87,6 +87,7 @@
         <div class="rename">
           <div class="rename-line">
             <input
+              name="dataset-name"
               class="field"
               data-sc="field"
               aria-label="Dataset name"

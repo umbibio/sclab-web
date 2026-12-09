@@ -108,7 +108,7 @@
         <div class="vals" role="group" aria-label="{name} values">
           {#each cats as v, k (v)}
             <label class="val">
-              <input type="checkbox" checked={on.has(v)} onchange={() => selection.toggleValue(name, v)} {disabled} />
+              <input name="select-value-{name}" type="checkbox" checked={on.has(v)} onchange={() => selection.toggleValue(name, v)} {disabled} />
               <span class="vname" title={v}>{v}</span>
               <span class="count">{fmtInt(counts[k] ?? 0)}</span>
             </label>
@@ -150,9 +150,9 @@
           ></span>
         </div>
         <div class="fields">
-          <input class="nf" data-sc="field" type="number" {step} value={fieldText(b.lo)} aria-label="Minimum {name}" onchange={(e) => field(e, 'lo')} {disabled} />
+          <input name="select-min-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.lo)} aria-label="Minimum {name}" onchange={(e) => field(e, 'lo')} {disabled} />
           <span class="to">to</span>
-          <input class="nf" data-sc="field" type="number" {step} value={fieldText(b.hi)} aria-label="Maximum {name}" onchange={(e) => field(e, 'hi')} {disabled} />
+          <input name="select-max-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.hi)} aria-label="Maximum {name}" onchange={(e) => field(e, 'hi')} {disabled} />
         </div>
         <span class="keeps">{keeps != null ? `keeps ${fmtInt(keeps)}` : 'All values'}</span>
       </div>

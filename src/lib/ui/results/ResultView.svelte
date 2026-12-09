@@ -58,7 +58,7 @@
         {#each selectors as s (s.id)}
           <label>
             {s.label}
-            <select data-sc="field" class="field" value={s.value} onchange={(e) => select(s.id, e.currentTarget.value)}>
+            <select name="result-select-{s.id}" data-sc="field" class="field" value={s.value} onchange={(e) => select(s.id, e.currentTarget.value)}>
               {#each s.options as o (o.v)}<option value={o.v} disabled={o.disabled}>{o.label}</option>{/each}
             </select>
           </label>

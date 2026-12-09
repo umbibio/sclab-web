@@ -140,6 +140,7 @@
       <label class="addr"
         >Server address
         <input
+          name="kernel-address"
           class="field mono"
           data-sc="field"
           type="url"
@@ -155,6 +156,7 @@
         >Token
         <span class="tokwrap">
           <input
+            name="kernel-token"
             bind:this={tokenEl}
             class="field mono"
             data-sc="field"
@@ -162,7 +164,10 @@
             oninput={() => kernelUi.edited()}
             onkeydown={onKey}
             spellcheck="false"
-            autocomplete="off"
+            autocomplete="new-password"
+            data-1p-ignore
+            data-lpignore="true"
+            data-bwignore
           />
           <button
             type="button"
@@ -180,7 +185,7 @@
     </div>
 
     <div class="remember">
-      <label class="cb"><input type="checkbox" bind:checked={keep} />Remember on this device</label>
+      <label class="cb"><input name="kernel-remember" type="checkbox" bind:checked={keep} />Remember on this device</label>
       {#if keep}
         <div role="note" class="warnline">
           <Icon name="triangle-alert" size={16} style="color:var(--sc-warn);margin-top:1px;flex:0 0 auto" />

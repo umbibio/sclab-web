@@ -159,6 +159,7 @@
           <label class="capctl">
             Keep top
             <input
+              name="size-cap"
               class="field mono"
               data-sc="field"
               type="number"
@@ -199,7 +200,7 @@
         {#if v.hvg}
           <div class="hvg">
             <label class:off={v.hvgDisabled} title={v.hvgTip}>
-              <input type="checkbox" checked={v.hvgChecked} disabled={v.hvgDisabled} onchange={(e) => (keepHvg = e.currentTarget.checked)} />
+              <input name="size-keep-hvg" type="checkbox" checked={v.hvgChecked} disabled={v.hvgDisabled} onchange={(e) => (keepHvg = e.currentTarget.checked)} />
               <span class="hvg-body">
                 <strong>Keep only HVGs</strong>
                 <span class="cap">{v.hvgDetail}</span>
