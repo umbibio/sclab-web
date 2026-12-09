@@ -38,8 +38,9 @@ export interface TreeState {
 
 /** Why a save failed. `network`: the connection dropped (after retries); resumable. `denied`: AccessDenied (no write
  *  permission). `quota`: QuotaExceeded or EntityTooLarge. `expired`: the credentials stopped working (ExpiredToken, or a
- *  signature refused); resumable after reconnecting. `cancelled`: Cancel. */
-export type FailKind = 'network' | 'denied' | 'quota' | 'expired' | 'cancelled' | 'other';
+ *  signature refused); resumable after reconnecting. `link`: a presigned URL handed to a kernel ran out of time again
+ *  after one fresh signature (backend/kernel/s3.ts); resumable. `cancelled`: Cancel. */
+export type FailKind = 'network' | 'denied' | 'quota' | 'expired' | 'link' | 'cancelled' | 'other';
 
 export class UploadError extends Error {
   constructor(
@@ -91,14 +92,14 @@ export function failKind(status: number, code: string | undefined): FailKind {
   return 'other';
 }
 
-type Sent = { res: Response; text: string };
+export type Sent = { res: Response; text: string };
 
 /**
  * One request with retries: a dropped connection or a 5xx (InternalError, SlowDown, …) is tried again `retries` times.
  * Returns the response (any status but a transient one). Throws UploadError 'network' (connection lost every time),
  * 'cancelled', or the kind of a transient error that persisted.
  */
-async function send(url: string, init: RequestInit, o: UploadOpts, done: number, resume?: () => MultipartState | TreeState | undefined): Promise<Sent> {
+export async function send(url: string, init: RequestInit, o: UploadOpts, done: number, resume?: () => MultipartState | TreeState | undefined): Promise<Sent> {
   const f = fetchOf(o);
   const tries = 1 + (o.retries ?? 3);
   let last: UploadError | null = null;
@@ -136,7 +137,7 @@ async function send(url: string, init: RequestInit, o: UploadOpts, done: number,
 }
 
 /** The error a non-2xx answer means. */
-async function refused(s: Sent, what: string, done: number, resume?: MultipartState | TreeState): Promise<UploadError> {
+export async function refused(s: Sent, what: string, done: number, resume?: MultipartState | TreeState): Promise<UploadError> {
   const { code } = errorCode(s.text);
   const kind = failKind(s.res.status, code);
   return new UploadError(kind, `${what} · ${code ?? `HTTP ${s.res.status}`}`, done, code, kind === 'expired' || kind === 'network' ? resume : undefined);

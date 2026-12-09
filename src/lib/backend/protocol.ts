@@ -1044,7 +1044,21 @@ export interface Methods {
   'dataset.server_file': { params: { path: string }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
    *  a .zarr URL is read in place. */
-  'dataset.fetch_url': { params: { url: string; name?: string | null }; result: StagedFile };
+  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null }; result: StagedFile };
+  /** Kernel only (`dataset.stage` of a 10x mtx folder of URLs): each file downloaded into one temp folder under the name
+   *  sclab reads (progress "Downloading" over all files). URLs (here and in dataset.fetch_url) may be presigned (S3 with
+   *  credentials kept in this browser): an expired one fails with type 'LinkExpired' and keeps what was downloaded for
+   *  the next call with the same `key` (a hex id chosen by the browser). 'Unreachable': no answer from the host. */
+  'dataset.fetch_files': { params: { files: { name: string; url: string; bytes?: number }[]; name: string; key?: string | null }; result: StagedFile };
+  /** Kernel only (Save to S3): PUT the temp file `path` to a presigned URL, or parts of it to presigned UploadPart URLs
+   *  of a multipart upload the browser started (part n = bytes (n-1)·part_size on). Progress 'Uploading' (`base` + sent,
+   *  of `total`). A refused or failed PUT is not thrown: `failed` says why (kind 'expired': the link ran out, the browser
+   *  signs again; 'network': no answer after retries; 'refused': status and S3 code), after the parts done. */
+  's3.put_object': { params: { path: string; url: string; content_type?: string; base?: number; total?: number }; result: { etag?: string | null; failed?: KernelPutFailure } };
+  's3.put_parts': {
+    params: { path: string; part_size: number; parts: { n: number; url: string }[]; base?: number; total?: number };
+    result: { parts: { n: number; etag: string | null }[]; failed: (KernelPutFailure & { n: number }) | null };
+  };
   /** Kernel only: up to `length` bytes (at most 64 MB) of a file under the server root from `offset`, as the binary
    *  buffer `data` (absent when none are left): how the browser downloads a file from the server (the backend switch),
    *  through the comm rather than Jupyter's files/ (which a cross-origin page could only reach with the token in its
@@ -1369,13 +1383,20 @@ export interface S3Target {
 }
 
 /** Why an upload stopped (storage/s3upload.ts FailKind): `done` of `total` bytes sent; `resumable`: s3.resume continues it
- *  (network lost, expired credentials), else nothing is left behind. */
+ *  (network lost, expired credentials, an expired upload link of a kernel's upload), else nothing is left behind. */
 export interface S3UploadFailure {
-  kind: 'network' | 'denied' | 'quota' | 'expired' | 'other';
+  kind: 'network' | 'denied' | 'quota' | 'expired' | 'link' | 'other';
   done: number;
   total: number;
   resumable: boolean;
   code?: string;
+}
+
+/** A kernel's PUT to a presigned URL that did not succeed (s3.put_object, s3.put_parts). */
+export interface KernelPutFailure {
+  status: number | null;
+  code: string | null;
+  kind: 'expired' | 'network' | 'refused';
 }
 
 export class BackendError extends Error {
