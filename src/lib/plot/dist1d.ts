@@ -76,17 +76,18 @@ export interface Histogram {
   hi: number;
 }
 
-/** `nb` equal bins over [lo, hi] (values outside or not finite are left out); `range` counts its cells per bin too. */
-export function histogram(v: ArrayLike<number>, lo: number, hi: number, nb: number, range: [number, number] | null = null): Histogram {
+/** `nb` equal bins over [lo, hi] (values outside or not finite are left out); `range` counts its cells per bin too, or
+ *  `cells` (1 = selected) the selected ones. */
+export function histogram(v: ArrayLike<number>, lo: number, hi: number, nb: number, range: [number, number] | null = null, cells: Uint8Array | null = null): Histogram {
   const counts = new Float64Array(nb);
-  const sel = range ? new Float64Array(nb) : null;
+  const sel = range || cells ? new Float64Array(nb) : null;
   const k = nb / (hi - lo);
   for (let i = 0; i < v.length; i++) {
     const a = v[i];
     if (!(a >= lo && a <= hi)) continue;
     const b = Math.min(nb - 1, Math.floor((a - lo) * k));
     counts[b]++;
-    if (sel && a >= range![0] && a <= range![1]) sel[b]++;
+    if (sel && (cells ? cells[i] : a >= range![0] && a <= range![1])) sel[b]++;
   }
   return { counts, sel, lo, hi };
 }

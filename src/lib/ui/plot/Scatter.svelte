@@ -5,10 +5,12 @@
      coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo (Principal
      curve's: ink at 70%, no halo, a start tick and its direction). With `ondraw`,
      a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
-     near its start closes on it. With `select` (lasso or box), a drag draws the shape instead (ink outline on a white
-     halo, no fill) and hands it over in data coordinates on release, with how it combines: plain replace, Shift add, Alt
-     subtract; a click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept drawn (dashed when
-     subtracted). -->
+     near its start closes on it. With `select` (lasso or box), a drag draws the shape instead and hands it over in data
+     coordinates on release, with how it combines (selKeys: plain replace, Shift add, Alt subtract, Ctrl/⌘ intersect;
+     read from the keys held once the pointer moved 4 px and while it drags, keys pressed mid-drag too). While dragged:
+     replace / add accent 1.5 px with an 8% accent fill, subtract ink-2 dashed 4 4 without fill, intersect accent dotted
+     1 3 with the fill. A click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept
+     drawn (ink on a halo; dashed when subtracted). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
@@ -19,6 +21,7 @@
   import type { Positions } from '../../state/plotData.svelte';
   import type { Overlay, Pt } from '../../state/pseudotime.svelte';
   import type { DrawnShape, SelOp } from '../../plot/select';
+  import { MOD_MOVE_PX, opOf, type ModKeys } from '../../plot/selKeys';
 
   let {
     pos,
@@ -333,23 +336,21 @@
     ctx.restore();
   }
 
-  /** Shape outlines (Plot.dc.html drawSel): the selection's shapes on this plot and the one being dragged, ink 2 px on a
-   *  4.5 px white halo, no fill, dashed for a subtracted shape, clipped to the plot. */
+  /** Shape outlines (Plot.dc.html drawSel), clipped to the plot: the selection's shapes on this plot, ink 2 px on a
+   *  4.5 px white halo, no fill, dashed for a subtracted shape; the one being dragged styled by its op (see the top). */
   function drawSel(ctx: CanvasRenderingContext2D) {
     if (!theme) return;
-    const list: { op: SelOp; kind: 'lasso' | 'box'; pts: Pt[]; live?: boolean }[] = [...outlines];
-    if (sel && sel.moved) list.push({ op: sel.op, kind: sel.kind, pts: sel.pts, live: true });
-    if (!list.length) return;
+    if (!outlines.length && !sel?.moved) return;
     ctx.save();
     ctx.beginPath();
     ctx.rect(rect.l, rect.t, rect.w, rect.h);
     ctx.clip();
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
-    for (const o of list) {
+    const shapePath = (o: { kind: 'lasso' | 'box'; pts: Pt[]; live?: boolean }) => {
       const pts = o.pts.map(([x, y]) => [sx(x), sy(y)]);
-      if (o.kind === 'lasso' && pts.length < 2) continue;
-      const path = () => {
+      if (o.kind === 'lasso' && pts.length < 2) return null;
+      return () => {
         ctx.beginPath();
         if (o.kind === 'box') {
           const [p, q] = pts;
@@ -359,6 +360,10 @@
           if (!o.live || pts.length > 2) ctx.closePath();
         }
       };
+    };
+    for (const o of outlines) {
+      const path = shapePath(o);
+      if (!path) continue;
       ctx.setLineDash(o.op === 'sub' ? [6, 5] : []);
       path();
       ctx.strokeStyle = theme.halo;
@@ -367,6 +372,24 @@
       path();
       ctx.strokeStyle = theme.overlay;
       ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    // the shape being dragged, styled by its op
+    const path = sel?.moved ? shapePath({ ...sel, live: true }) : null;
+    if (sel && path) {
+      const sub = sel.op === 'sub';
+      if (!sub) {
+        path();
+        ctx.globalAlpha = 0.08;
+        ctx.fillStyle = theme.accent;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.setLineDash(sub ? [4, 4] : sel.op === 'and' ? [1, 3] : []);
+      ctx.lineCap = sel.op === 'and' ? 'butt' : 'round';
+      path();
+      ctx.strokeStyle = sub ? theme.ink2 : theme.accent;
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
     ctx.restore();
@@ -561,7 +584,7 @@
     }
     if (select) {
       const d = dataAt(p.x, p.y);
-      sel = { kind: select, op: e.altKey ? 'sub' : e.shiftKey ? 'add' : 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
+      sel = { kind: select, op: 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
       hoverI = -1;
       hoverAt = null;
       canvas!.setPointerCapture(e.pointerId);
@@ -582,8 +605,9 @@
       return;
     }
     if (sel) {
-      if (!sel.moved && Math.hypot(p.x - sel.at.x0, p.y - sel.at.y0) < 3) return;
+      if (!sel.moved && Math.hypot(p.x - sel.at.x0, p.y - sel.at.y0) < MOD_MOVE_PX) return;
       sel.moved = true;
+      sel.op = opOf(e);
       if (sel.kind === 'box') sel.pts[1] = dataAt(p.x, p.y);
       else {
         if (Math.hypot(p.x - sel.at.x, p.y - sel.at.y) < LASSO_STEP_PX) return;
@@ -650,6 +674,7 @@
       sel = null;
       if (e?.type === 'pointerup' && d.moved) {
         const p = local(e);
+        d.op = opOf(e);
         if (d.kind === 'box') {
           const b = dataAt(p.x, p.y);
           const a = d.pts[0];
@@ -697,6 +722,15 @@
     return () => cv.removeEventListener('wheel', wheel);
   });
 
+  /** a modifier pressed or released mid-drag changes how the shape combines */
+  function modKey(e: KeyboardEvent) {
+    if (!sel?.moved) return;
+    const op = opOf(e as ModKeys);
+    if (op === sel.op) return;
+    sel.op = op;
+    schedule(false);
+  }
+
   /** Escape: drop the lasso or box being dragged (true if there was one). */
   export function cancelSelect(): boolean {
     if (!sel) return false;
@@ -729,6 +763,8 @@
     };
   });
 </script>
+
+<svelte:window onkeydown={modKey} onkeyup={modKey} />
 
 <div class="wrap" bind:this={wrap}>
   <canvas

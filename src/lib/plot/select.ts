@@ -1,16 +1,19 @@
 // Cell selection. The geometry, in data coordinates on the plotted positions (typed arrays, no DOM): which cells a
-// box, a lasso polygon or a 1D range takes, and how shapes combine (replace, add, subtract). Masks are Uint8Array, 1 =
+// box, a lasso polygon or a 1D range takes, and how parts combine (replace, add, subtract, intersect). Masks are Uint8Array, 1 =
 // selected; cells with a NaN coordinate are never selected. Fast for 1M cells: a bounding box prefilter, and the lasso
 // tests each cell only against the polygon edges of its horizontal band. The Select tab's filter cards (one per obs
 // column: categories, a boolean, a number range), their masks and texts. And the selection record (state/selection
-// holds it): filters AND shapes in sclab's filter_rows format, its summary, "as code" or "as mask" with the reason
-// (toFilterParams), and the History text of a filter_rows / apply_label entry.
+// holds it): the drawn parts (2D shapes, 1D ranges, 1D categories) combined in drawing order, AND the filter cards; as
+// sclab's filter_rows format where the combination can be written as one filter per column and at most one shape
+// (formOf), else "as mask" with the reason; its summary (parts joined by + − ∩), and the History text of a
+// filter_rows / apply_label entry.
 import { fmtCount } from '../nb.ts';
 import type { PlotColor } from '../backend/protocol';
 
 export type Pt = [number, number];
-/** how a shape combines with the selection before it: plain drag, Shift+drag, Alt+drag */
-export type SelOp = 'set' | 'add' | 'sub';
+/** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
+ *  intersects */
+export type SelOp = 'set' | 'add' | 'sub' | 'and';
 /** a lasso or box drawn on the plot (data coordinates) */
 export type DrawnShape = { type: 'box'; x: [number, number]; y: [number, number] } | { type: 'lasso'; polygon: Pt[] };
 
@@ -98,13 +101,14 @@ export function inRange(v: ArrayLike<number>, lo: number, hi: number): Uint8Arra
   return m;
 }
 
-/** `shape` combined with the selection `base` (null: none): replace, union, or `base` minus `shape`. */
+/** `shape` combined with the selection `base` (null: none): replace, union, `base` minus `shape`, or both. */
 export function combine(base: Uint8Array | null, shape: Uint8Array, op: SelOp): Uint8Array {
   if (op === 'set' || (op === 'add' && !base)) return shape;
   const n = shape.length;
   const m = new Uint8Array(n);
   if (!base || base.length !== n) return m;
   if (op === 'add') for (let i = 0; i < n; i++) m[i] = base[i] | shape[i];
+  else if (op === 'and') for (let i = 0; i < n; i++) m[i] = base[i] & shape[i];
   else for (let i = 0; i < n; i++) m[i] = base[i] & (shape[i] ^ 1);
   return m;
 }
@@ -271,15 +275,30 @@ export interface RangeShape {
   hi: number;
   /** "total_counts 1,200–3,400" */
   text: string;
+  /** the variable's finite min and max (own units): a subtracted range that reaches an end leaves one bound */
+  ext?: [number, number] | null;
+  /** the variable has missing values (a subtracted range keeps them: not a bound then) */
+  nan?: boolean;
+}
+
+/** Categories of a column picked on a grouped 1D plot (a group's label): sclab's isin. */
+export interface CatsShape {
+  type: 'cats';
+  column: string;
+  values: string[];
+  /** a boolean column: the values go to sclab as true / false */
+  bool?: boolean;
+  /** "leiden = 3" */
+  text: string;
 }
 
 export interface SelShape {
   op: SelOp;
-  shape: SclabShape | RangeShape;
-  /** the plot it was drawn on, as its caption names it ("UMAP", "total_counts × n_genes") */
+  shape: SclabShape | RangeShape | CatsShape;
+  /** the plot it was drawn on, as its caption names it ("UMAP", "total_counts × n_genes", "total_counts") */
   on: string;
   /** the shape is the cells as sclab would compute them: linear axes of an embedding or obs columns (not log, not a
-   *  gene on an axis) */
+   *  gene on an axis), a range or categories of an obs column */
   exact: boolean;
   /** not exact: why ("log axes", "gene on an axis", "PC range", "gene range") */
   why?: string;
@@ -297,66 +316,50 @@ export interface Selection {
   key: string;
   /** cells in the dataset (the mask's length) */
   total: number;
-  /** 1 = selected (shapes AND the range AND the filters), in the current obs order */
+  /** 1 = selected (the parts combined in order, AND the filters), in the current obs order */
   mask: Uint8Array;
   count: number;
-  /** shapes drawn on a 2D plot (older records: a 1D range here too) */
+  /** the drawn parts in drawing order (2D shapes, 1D ranges, 1D categories), each with how it combines with the ones
+   *  before it; the first one's op is 'set' (or 'sub': all cells minus it, with filters only before it) */
   shapes: SelShape[];
-  /** a range dragged on a 1D plot (a read-only filter card in the Select tab) */
+  /** older records: a 1D range ANDed with the shapes */
   range?: SelShape | null;
   /** the active filter cards, in card order */
   filters: ActiveFilter[];
 }
 
-/** the 2D shapes and the range of a record */
-function partsOf(sel: Selection): { shapes: SelShape[]; range: SelShape | null } {
-  const range = sel.range ?? sel.shapes.find((s) => s.shape.type === 'range') ?? null;
-  return { shapes: sel.shapes.filter((s) => s.shape.type !== 'range'), range };
+/** the parts of a record in order (an older record's range ANDed last) */
+export function partsOf(sel: Pick<Selection, 'shapes' | 'range'>): SelShape[] {
+  const out = [...sel.shapes];
+  const r = sel.range;
+  if (r && !out.includes(r)) out.push({ ...r, op: out.length ? 'and' : 'set' });
+  return out;
 }
 
-/** Why the selection can't be recorded as code ('' when it can): several shapes, log axes, a gene on an axis, a range
- *  of an embedding component or of a gene. */
-export function maskReason(sel: Selection): string {
-  const { shapes, range } = partsOf(sel);
-  if (shapes.length > 1) return 'several shapes';
-  if (shapes.length && (shapes[0].op === 'sub' || !shapes[0].exact)) return shapes[0].why || 'log axes';
-  if (range && (!range.exact || (range.shape.type === 'range' && !range.shape.column))) return range.why || 'PC range';
-  return '';
+const is2D = (s: SelShape) => s.shape.type === 'box' || s.shape.type === 'lasso';
+
+// ---------------------------------------------------------------- the parts as filters (sclab's filter language)
+
+/** What sclab's filter_rows can take: one op per obs column, ANDed, and at most one shape (on the view `on`). */
+export interface FilterForm {
+  filters: Record<string, SclabFilter>;
+  shape: SclabShape | null;
+  on: string | null;
 }
 
-/** "as code" for filters plus at most one exact shape or an obs range (sclab recomputes it), "as mask" otherwise. */
-export function modeOf(sel: Selection): 'code' | 'mask' {
-  return maskReason(sel) ? 'mask' : 'code';
-}
+/** a form, or why the selection can't be one */
+export type Formed = { form: FilterForm } | { why: string };
 
-/** the shapes as words: "lasso on UMAP", "2 shapes on UMAP", "2 shapes" */
-export function shapeWord(shapes: readonly SelShape[]): string {
-  if (!shapes.length) return '';
-  if (shapes.length === 1) return `${shapes[0].shape.type} on ${shapes[0].on}`;
-  const on = new Set(shapes.map((s) => s.on));
-  return `${shapes.length} shapes${on.size === 1 ? ` on ${shapes[0].on}` : ''}`;
-}
+const ALL: FilterForm = { filters: {}, shape: null, on: null };
 
-/** the filter texts: the range first, then the active cards */
-function filterTexts(sel: Selection): string[] {
-  const { range } = partsOf(sel);
-  return [...(range && range.shape.type === 'range' ? [range.shape.text] : []), ...sel.filters.map((f) => f.text)];
-}
-
-/** Chip summary: "lasso on UMAP", "total_counts 1,200–3,400", "2 shapes on UMAP", "leiden 0–3 + 1 filter · lasso on UMAP". */
-export function summaryOf(sel: Selection): string {
-  const t = filterTexts(sel);
-  const parts: string[] = [];
-  if (t.length) parts.push(t[0] + (t.length > 1 ? ` + ${t.length - 1} ${t.length > 2 ? 'filters' : 'filter'}` : ''));
-  const w = shapeWord(partsOf(sel).shapes);
-  if (w) parts.push(w);
-  return parts.join(' · ');
-}
-
-/** Everything, for History and the toasts: "leiden 0–3 + pct_counts_mt ≤ 8.0 + lasso on UMAP". */
-export function fullText(sel: Selection): string {
-  const w = shapeWord(partsOf(sel).shapes);
-  return [...filterTexts(sel), ...(w ? [w] : [])].join(' + ');
+/** the next double above / below `v` (an exclusive bound as an inclusive one) */
+function nextAfter(v: number, up: boolean): number {
+  if (!Number.isFinite(v)) return v;
+  if (v === 0) return up ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  const b = new Float64Array([v]);
+  const u = new BigInt64Array(b.buffer);
+  u[0] += v > 0 === up ? 1n : -1n;
+  return b[0];
 }
 
 /** numeric ops as inclusive bounds (±Infinity: open) */
@@ -367,33 +370,242 @@ function boundsOf(f: SclabFilter): [number, number] | null {
   return null;
 }
 
-/** Two filters on one column ANDed (a range and a card on the same number column): the bounds intersected. */
-function both(a: SclabFilter, b: SclabFilter): SclabFilter | null {
+/** inclusive bounds as one op; null with neither end finite (no op keeps exactly the non-missing values) */
+function fromBounds(lo: number, hi: number): SclabFilter | null {
+  const a = Number.isFinite(lo);
+  const b = Number.isFinite(hi);
+  return a && b ? { between: [lo, hi] } : a ? { ge: lo } : b ? { le: hi } : null;
+}
+
+type Lit = string | number | boolean;
+const valsOf = (f: SclabFilter): { in: Lit[] } | { out: Lit[] } | null => ('isin' in f ? { in: f.isin } : 'not_in' in f ? { out: f.not_in } : null);
+const minus = (a: Lit[], b: Lit[]) => a.filter((v) => !b.includes(v));
+const inter = (a: Lit[], b: Lit[]) => a.filter((v) => b.includes(v));
+const union = (a: Lit[], b: Lit[]) => [...a, ...minus(b, a)];
+
+/** Two filters on one column ANDed: bounds intersected, values intersected (isin) or joined (not_in). */
+function meet(a: SclabFilter, b: SclabFilter): SclabFilter | null {
   const x = boundsOf(a);
   const y = boundsOf(b);
-  if (!x || !y) return null;
-  const lo = Math.max(x[0], y[0]);
-  const hi = Math.min(x[1], y[1]);
-  return Number.isFinite(lo) && Number.isFinite(hi) ? { between: [lo, hi] } : Number.isFinite(lo) ? { ge: lo } : { le: hi };
+  if (x && y) return fromBounds(Math.max(x[0], y[0]), Math.min(x[1], y[1]));
+  const p = valsOf(a);
+  const q = valsOf(b);
+  if (!p || !q) return null;
+  if ('in' in p) return { isin: 'in' in q ? inter(p.in, q.in) : minus(p.in, q.out) };
+  return 'in' in q ? { isin: minus(q.in, p.out) } : { not_in: union(p.out, q.out) };
+}
+
+/** Two filters on one column ORed: overlapping ranges as their hull, values joined (isin); null: two pieces. */
+function join(a: SclabFilter, b: SclabFilter): SclabFilter | null {
+  const x = boundsOf(a);
+  const y = boundsOf(b);
+  if (x && y) return Math.max(x[0], y[0]) <= Math.min(x[1], y[1]) ? fromBounds(Math.min(x[0], y[0]), Math.max(x[1], y[1])) : null;
+  const p = valsOf(a);
+  const q = valsOf(b);
+  if (!p || !q) return null;
+  if ('in' in p) return 'in' in q ? { isin: union(p.in, q.in) } : { not_in: minus(q.out, p.in) };
+  return 'in' in q ? { not_in: minus(p.out, q.in) } : { not_in: inter(p.out, q.out) };
+}
+
+/** Mask reasons of the combinations sclab's filters can't write (placeholders until design words them). */
+export const WHY = {
+  severalShapes: 'several shapes',
+  severalViews: 'shapes on several views',
+  intersected: 'intersected shapes',
+  subtracted: 'subtracted shape',
+  addedShape: 'added shape',
+  acrossColumns: 'union across columns',
+  disjoint: 'disjoint ranges',
+  gap: 'range with a gap',
+} as const;
+
+/** one part alone as a form */
+function partForm(p: SelShape): Formed {
+  const s = p.shape;
+  if (s.type === 'range') {
+    if (!p.exact || !s.column) return { why: p.why || 'PC range' };
+    return { form: { filters: { [s.column]: { between: [s.lo, s.hi] } }, shape: null, on: null } };
+  }
+  if (s.type === 'cats') {
+    if (!p.exact) return { why: p.why || 'categories' };
+    return { form: { filters: { [s.column]: { isin: s.bool ? s.values.map((v) => v === 'True') : [...s.values] } }, shape: null, on: null } };
+  }
+  if (!p.exact) return { why: p.why || 'log axes' };
+  return { form: { filters: {}, shape: s, on: p.on } };
+}
+
+/** F AND G */
+function conj(f: FilterForm, g: FilterForm): Formed {
+  if (f.shape && g.shape) return { why: f.on !== g.on ? WHY.severalViews : WHY.intersected };
+  const filters = { ...f.filters };
+  for (const [c, x] of Object.entries(g.filters)) {
+    const m = filters[c] ? meet(filters[c], x) : x;
+    if (!m) return { why: WHY.disjoint };
+    filters[c] = m;
+  }
+  return { form: { filters, shape: f.shape ?? g.shape, on: f.shape ? f.on : g.on } };
+}
+
+/** F OR G: the same but in one column (joined there), or one side's filter on a column the other lacks (dropped) */
+function disj(f: FilterForm, g: FilterForm): Formed {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  if (!same(f.shape, g.shape)) {
+    if (f.shape && g.shape) return { why: f.on !== g.on ? WHY.severalViews : WHY.severalShapes };
+    return { why: WHY.addedShape };
+  }
+  const cols = [...new Set([...Object.keys(f.filters), ...Object.keys(g.filters)])];
+  const diff = cols.filter((c) => !same(f.filters[c], g.filters[c]));
+  if (diff.length > 1) return { why: WHY.acrossColumns };
+  if (!diff.length) return { form: f };
+  const c = diff[0];
+  const filters = { ...f.filters };
+  const a = f.filters[c];
+  const b = g.filters[c];
+  if (!a || !b) delete filters[c];
+  else {
+    const j = join(a, b);
+    if (!j) return { why: WHY.disjoint };
+    filters[c] = j;
+  }
+  return { form: { ...f, filters } };
+}
+
+/** F minus the part `p` (its form `g`, one column): F AND NOT g. A range's complement is one bound only where F's
+ *  own bounds on the column (or the variable's ends, without missing values) leave one piece. */
+function less(f: FilterForm, g: FilterForm, p: SelShape): Formed {
+  if (g.shape) return { why: WHY.subtracted };
+  const cols = Object.keys(g.filters);
+  if (cols.length !== 1) return { why: WHY.acrossColumns };
+  const c = cols[0];
+  const x = g.filters[c];
+  const vals = valsOf(x);
+  let not: SclabFilter | null;
+  if (vals) not = 'in' in vals ? { not_in: vals.in } : { isin: vals.out };
+  else {
+    const [lo, hi] = boundsOf(x)!;
+    const s = p.shape.type === 'range' ? p.shape : null;
+    const own = f.filters[c] ? boundsOf(f.filters[c]) : null;
+    // what is left of the column: F's bounds, else the variable's ends while it has no missing values
+    const [f0, f1] = own ?? (s?.ext && !s.nan ? s.ext : [-Infinity, Infinity]);
+    if (!(lo > f0) && !(hi < f1)) not = { between: [1, 0] };
+    else if (!(lo > f0)) not = fromBounds(nextAfter(hi, true), own ? f1 : Infinity);
+    else if (!(hi < f1)) not = fromBounds(own ? f0 : -Infinity, nextAfter(lo, false));
+    else return { why: WHY.gap };
+    if (!not) return { why: WHY.gap };
+  }
+  return conj(f, { filters: { [c]: not }, shape: null, on: null });
+}
+
+/** The parts combined in order as sclab's filters and one shape, or why they can't be. */
+export function partsForm(parts: readonly SelShape[]): Formed {
+  let f: FilterForm | null = null;
+  for (const p of parts) {
+    const g = partForm(p);
+    if ('why' in g) return g;
+    let r: Formed;
+    if (p.op === 'sub') r = less(f ?? ALL, g.form, p);
+    else if (!f || p.op === 'set') r = g;
+    else r = p.op === 'and' ? conj(f, g.form) : disj(f, g.form);
+    if ('why' in r) return r;
+    f = r.form;
+  }
+  return { form: f ?? ALL };
+}
+
+/** The whole selection as sclab's filters and one shape (the parts, then the cards ANDed), or why it can't be. */
+export function formOf(sel: Selection): Formed {
+  const p = partsForm(partsOf(sel));
+  if ('why' in p) return p;
+  const cards: Record<string, SclabFilter> = {};
+  for (const f of sel.filters) cards[f.column] = f.filter;
+  return conj(p.form, { filters: cards, shape: null, on: null });
+}
+
+/** Why the selection can't be recorded as code ('' when it can): log axes, a gene on an axis, a range of an embedding
+ *  component or of a gene, or a combination sclab's filters can't write (WHY). */
+export function maskReason(sel: Selection): string {
+  const f = formOf(sel);
+  return 'why' in f ? f.why : '';
+}
+
+/** "as code" when the parts and the cards make one filter per column and at most one shape, "as mask" otherwise. */
+export function modeOf(sel: Selection): 'code' | 'mask' {
+  return maskReason(sel) ? 'mask' : 'code';
+}
+
+// ---------------------------------------------------------------- the parts as words
+
+/** the operators between parts */
+export const OP_SIGN: Record<SelOp, string> = { set: '', add: '+', sub: '−', and: '∩' };
+
+/** one part as a word: "lasso on UMAP", "range on total_counts" (alone: its values, "total_counts 1,200–3,400"),
+ *  "leiden = 3" */
+function partWord(p: SelShape, alone: boolean): string {
+  const s = p.shape;
+  if (s.type === 'range') return alone ? s.text : `range on ${p.on}`;
+  if (s.type === 'cats') return s.text;
+  return `${s.type} on ${p.on}`;
+}
+
+/** The parts as words with their operators; a run of 2D shapes added on one view is "2 shapes on UMAP". */
+function partTokens(parts: readonly SelShape[]): { text: string; on: string }[] {
+  const out: { text: string; on: string; op: SelOp; n: number; d2: boolean }[] = [];
+  for (const p of parts) {
+    const last = out[out.length - 1];
+    const d2 = is2D(p);
+    if (last && d2 && last.d2 && p.op === 'add' && last.on === p.on && last.op !== 'sub' && last.op !== 'and') {
+      last.n++;
+      last.text = `${last.n} shapes on ${p.on}`;
+      continue;
+    }
+    const op: SelOp = out.length ? (p.op === 'set' ? 'add' : p.op) : p.op === 'sub' ? 'sub' : 'set';
+    out.push({ text: partWord(p, parts.length === 1), on: p.on, op, n: 1, d2 });
+  }
+  return out.map((t) => ({ text: OP_SIGN[t.op] ? `${OP_SIGN[t.op]} ${t.text}` : t.text, on: t.on }));
+}
+
+/** The parts in drawing order: "lasso on UMAP − box on PCA", "2 shapes on UMAP + range on total_counts" ('' none).
+ *  More parts than `max` read "4 parts · UMAP, PCA". */
+export function shapeWord(shapes: readonly SelShape[], max = Infinity): string {
+  const t = partTokens(shapes);
+  if (!t.length) return '';
+  if (t.length > max) return `${t.length} parts · ${[...new Set(t.map((x) => x.on))].join(', ')}`;
+  return t.map((x) => x.text).join(' ');
+}
+
+/** the filter texts and the parts left for words: a 1D range alone reads as a filter, first ("total_counts
+ *  1,200–3,400 + 1 filter") */
+function textParts(sel: Selection): { texts: string[]; parts: SelShape[] } {
+  const parts = partsOf(sel);
+  const texts = sel.filters.map((f) => f.text);
+  const only = parts.length === 1 && parts[0].op === 'set' ? parts[0].shape : null;
+  return only?.type === 'range' ? { texts: [only.text, ...texts], parts: [] } : { texts, parts };
+}
+
+/** Chip summary: "lasso on UMAP", "total_counts 1,200–3,400", "2 shapes on UMAP", "lasso on UMAP ∩ leiden = 3",
+ *  "leiden 0–3 + 1 filter · lasso on UMAP"; more than 3 parts "4 parts · UMAP, PCA". */
+export function summaryOf(sel: Selection): string {
+  const { texts: t, parts: shapes } = textParts(sel);
+  const parts: string[] = [];
+  if (t.length) parts.push(t[0] + (t.length > 1 ? ` + ${t.length - 1} ${t.length > 2 ? 'filters' : 'filter'}` : ''));
+  const w = shapeWord(shapes, 3);
+  if (w) parts.push(w);
+  return parts.join(' · ');
+}
+
+/** Everything, for History and the toasts: "leiden 0–3 + pct ≤ 8.0 + lasso on UMAP − box on PCA". */
+export function fullText(sel: Selection): string {
+  const { texts, parts } = textParts(sel);
+  const w = shapeWord(parts);
+  return [...texts, ...(w ? [w] : [])].join(' + ');
 }
 
 /** What Keep / Drop (filter_rows) and Label (apply_label) get: the filters and one exact shape as code, else the mask
  *  (stored first with selection.store). */
 export function toFilterParams(sel: Selection): { filters: Record<string, SclabFilter>; shape: SclabShape | null } | { mask: Uint8Array } {
-  if (maskReason(sel)) return { mask: sel.mask };
-  const { shapes, range } = partsOf(sel);
-  const filters: Record<string, SclabFilter> = {};
-  const add = (column: string, f: SclabFilter): boolean => {
-    const prev = filters[column];
-    const f2 = prev ? both(prev, f) : f;
-    if (!f2) return false;
-    filters[column] = f2;
-    return true;
-  };
-  if (range && range.shape.type === 'range' && range.shape.column) add(range.shape.column, { between: [range.shape.lo, range.shape.hi] });
-  for (const f of sel.filters) if (!add(f.column, f.filter)) return { mask: sel.mask };
-  const s = shapes[0]?.shape;
-  return { filters, shape: s && s.type !== 'range' ? s : null };
+  const f = formOf(sel);
+  if ('why' in f) return { mask: sel.mask };
+  return { filters: f.form.filters, shape: f.form.shape };
 }
 
 // ---------------------------------------------------------------- History text of a selection step

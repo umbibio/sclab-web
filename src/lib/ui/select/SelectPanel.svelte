@@ -1,12 +1,13 @@
-<!-- The Select tab (LayoutB.dc.html tabSelect, sxVals; HANDOFF "Selection UI"): the selection = filters AND shape.
+<!-- The Select tab (LayoutB.dc.html tabSelect, sxVals; HANDOFF "Selection UI"): the selection = drawn parts AND filters.
      Headline "2,340 cells selected · 19.8% of 11,834" ("0 cells selected · draw a lasso or add a filter"); while a job
-     runs "Locked while Keep selected runs" and nothing can change; the shape row ("Lasso on UMAP", "2 shapes on UMAP",
-     × Remove shape; "Shapes need a 2D plot" while the plot is 3D); a 1D range as a read-only card; the filter cards and
+     runs "Locked while Keep selected runs" and nothing can change; the shape row: every drawn part in drawing order with
+     its operator ("Lasso on UMAP", "2 shapes on UMAP", "Lasso on UMAP − box on PCA ∩ range on total_counts"),
+     × Remove shape; "Shapes need a 2D plot" while the plot is 3D); a 1D range alone as a read-only card; the filter cards and
      "All filters must match" at 2+; + Add filter (searchable list of every obs column); the provenance line
      ("Reproducible as code" | "Recorded as a cell mask · several shapes") with its tag; Keep selected, Drop selected
      (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Clear selection. -->
 <script lang="ts">
-  import { maskReason } from '../../plot/select';
+  import { maskReason, shapeWord } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { dimsOf, plots } from '../../state/plots.svelte';
@@ -31,13 +32,14 @@
   const shapes = $derived(m?.shapes ?? []);
   const controls = $derived(plots.shownControls);
   const is3 = $derived(!!controls && dimsOf(controls) === '3D');
+  /** a 1D range alone: the read-only card */
+  const range = $derived(shapes.length === 1 && shapes[0].shape.type === 'range' ? shapes[0] : null);
+  /** the full list of parts, "Lasso on UMAP" (a shape word first is capitalized) */
   const shapeText = $derived.by(() => {
     if (!shapes.length) return 'Shapes need a 2D plot';
-    if (shapes.length === 1) return `${shapes[0].shape.type === 'box' ? 'Box' : 'Lasso'} on ${shapes[0].on}`;
-    const same = shapes.every((s) => s.on === shapes[0].on);
-    return `${shapes.length} shapes${same ? ` on ${shapes[0].on}` : ''}`;
+    const t = shapeWord(shapes);
+    return /^(lasso|box|range) /.test(t) ? t[0].toUpperCase() + t.slice(1) : t;
   });
-  const range = $derived(m?.range ?? null);
   const cards = $derived(m?.cards ?? []);
   const many = $derived(cards.filter((c) => !selection.gone(c.column)).length + (range ? 1 : 0) >= 2);
   const why = $derived(sel ? maskReason(sel) : '');
@@ -70,11 +72,11 @@
     <div class="lock"><Icon name="lock" size={16} style="color:var(--sc-muted)" /><span>Locked while {jobLabel} runs</span></div>
   {/if}
   <fieldset class="edit" disabled={locked}>
-    {#if shapes.length || is3}
+    {#if (shapes.length && !range) || (is3 && !shapes.length)}
       <div class="shape">
         <Icon name="lasso" size={16} style="color:var(--sc-muted)" />
         <span class="stext">{shapeText}</span>
-        {#if shapes.length}
+        {#if shapes.length && !range}
           <button type="button" data-sc="btn-icon" class="x" aria-label="Remove shape" title="Remove shape" onclick={() => selection.removeShapes()}>
             <Icon name="x" size={14} />
           </button>
@@ -88,7 +90,7 @@
           <Icon name="hash" size={14} style="color:var(--sc-muted)" />
           <span class="rname">{range.on}</span>
           <span class="rsum">{range.shape.text}</span>
-          <button type="button" data-sc="btn-icon" class="x" aria-label="Remove filter {range.on}" title="Remove filter" onclick={() => selection.removeRange()}>
+          <button type="button" data-sc="btn-icon" class="x" aria-label="Remove filter {range.on}" title="Remove filter" onclick={() => selection.removeShapes()}>
             <Icon name="x" size={14} />
           </button>
         </div>
