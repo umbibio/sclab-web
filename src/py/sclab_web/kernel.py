@@ -68,6 +68,188 @@ def hello_json() -> str:
 rpc.method("hello")(hello)
 
 
+# ---------------------------------------------------------------- server files, temp files (kernel only)
+# Paths from the app are Jupyter contents paths ("data/pbmc.h5ad"): relative to the server's root_dir, which is the
+# kernel's working directory (the app starts its kernel with path "", so Jupyter runs it there). Switching backend with
+# a dataset open moves it as a temporary .h5ad in TEMP_DIR under that root (not hidden: Jupyter's /files/ serves no
+# hidden path): the kernel writes it there for the browser to download (dataset.save_temp), or the browser uploads it
+# there for the kernel to open. Every temp file this kernel wrote or opened is deleted by dataset.drop_temp and, at the
+# latest, when the kernel shuts down.
+
+TEMP_DIR = "sclab-web-tmp"
+_ROOT: list = [None]  # the root the contents paths are relative to (register() takes the kernel's working directory)
+_TEMP: set = set()  # absolute paths of the temp files to delete at shutdown
+
+
+def _root() -> str:
+    return _ROOT[0] or os.getcwd()
+
+
+def _temp_abs(path: str) -> str:
+    """The absolute path of contents path ``path``, which must be a file directly in TEMP_DIR."""
+    base = os.path.realpath(os.path.join(_root(), TEMP_DIR))
+    p = os.path.realpath(os.path.join(_root(), str(path)))
+    if os.path.dirname(p) != base:
+        raise ValueError(f"Not a temp file: {path}")
+    return p
+
+
+def _new_temp(suffix: str) -> tuple[str, str]:
+    """A new temp file's (contents path, absolute path); the folder is made if needed."""
+    import uuid
+
+    rel = f"{TEMP_DIR}/{uuid.uuid4().hex}{suffix}"
+    os.makedirs(os.path.join(_root(), TEMP_DIR), exist_ok=True)
+    p = os.path.join(_root(), rel)
+    _TEMP.add(os.path.realpath(p))
+    return rel, p
+
+
+def _cleanup() -> None:
+    for p in list(_TEMP):
+        with contextlib.suppress(OSError):
+            os.remove(p)
+        _TEMP.discard(p)
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.join(_root(), TEMP_DIR))  # only when empty: other kernels' files stay
+
+
+@rpc.method("dataset.save_temp")
+def save_temp():
+    """Write the open dataset (every result, History and stored selections: all in the AnnData) to a temp .h5ad for
+    the other backend, gzip-compressed as the browser's export. A Zarr opened in view only is loaded first.
+    ``{path, bytes, name, source, max_barcodes, seconds}``: the contents path the browser downloads (/files/<path>),
+    and the dataset's origin for the other side's dataset.open."""
+    import time
+
+    S = rpc.S
+    if rpc._lazy_store() is not None:
+        rpc.dataset_load()
+    rpc._need_loaded()
+    t0 = time.perf_counter()
+    rel, p = _new_temp(".h5ad")
+    try:
+        S.adata.write_h5ad(p, compression="gzip")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(p)
+        raise
+    return {"path": rel, "bytes": os.path.getsize(p), "name": S.name, "source": S.source, "max_barcodes": S.max_barcodes,
+            "seconds": round(time.perf_counter() - t0, 2)}
+
+
+@rpc.method("dataset.drop_temp")
+def drop_temp(path: str):
+    """Delete a temp file (``path``: its contents path) once the other side has it. ``{deleted}``."""
+    p = _temp_abs(path)
+    _TEMP.discard(p)
+    try:
+        os.remove(p)
+    except FileNotFoundError:
+        return {"deleted": False}
+    return {"deleted": True}
+
+
+@rpc.method("dataset.server_file")
+def server_file(path: str):
+    """A file or folder on the server (``path``: its contents path) as a staged file: ``{path, name, bytes}``,
+    nothing copied. FileNotFoundError when it isn't there."""
+    p = _server_path(path)
+    if not os.path.exists(p):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    size = os.path.getsize(p) if os.path.isfile(p) else 0
+    return {"path": str(path), "name": os.path.basename(str(path).rstrip("/")), "bytes": int(size)}
+
+
+def _url_name(url: str) -> str:
+    from urllib.parse import unquote, urlsplit
+
+    return unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]) or "dataset"
+
+
+@rpc.method("dataset.fetch_url")
+def fetch_url(url: str, name: str | None = None):
+    """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
+    dataset.open reads. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel
+    (KeyboardInterrupt) deletes the partial file."""
+    from urllib.request import Request, urlopen
+
+    name = name or _url_name(url)
+    if name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
+        return {"path": url, "name": name, "bytes": 0}
+    suffix = os.path.splitext(name)[1] or ".h5ad"
+    rel, p = _new_temp(suffix)
+    done = 0
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "sclab-web"}), timeout=60) as r, open(p, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0) or None
+            prog = rpc.S.progress
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                done += len(chunk)
+                if prog is not None:
+                    prog("Downloading", done, total)
+    except BaseException:
+        _TEMP.discard(os.path.realpath(p))
+        with contextlib.suppress(OSError):
+            os.remove(p)
+        raise
+    return {"path": rel, "name": name, "bytes": done}
+
+
+@rpc.method("source.probe")
+def source_probe(url: str, timeout: float = 4.0):
+    """Can the kernel read ``url``? A HEAD request (a GET of the first byte where HEAD is refused), at most
+    ``timeout`` seconds. ``{ok, status, bytes, reason}``; never raises for a network error."""
+    from urllib.error import HTTPError, URLError
+    from urllib.request import Request, urlopen
+
+    probe = url.rstrip("/") + "/zarr.json" if url.rstrip("/").lower().endswith(".zarr") else url
+    attempts = [Request(probe, method="HEAD"), Request(probe, headers={"Range": "bytes=0-0"})]
+    reason = ""
+    for i, req in enumerate(attempts):
+        req.add_header("User-Agent", "sclab-web")
+        try:
+            with urlopen(req, timeout=float(timeout)) as r:
+                rng = r.headers.get("Content-Range") or ""
+                n = int(rng.rsplit("/", 1)[-1]) if "/" in rng and rng.rsplit("/", 1)[-1].isdigit() else int(r.headers.get("Content-Length") or 0)
+                return {"ok": True, "status": int(r.status), "bytes": n or None, "reason": ""}
+        except HTTPError as e:
+            if i == 0 and e.code in (403, 405, 501):
+                continue  # HEAD refused: try a ranged GET
+            return {"ok": False, "status": int(e.code), "bytes": None, "reason": f"HTTP {e.code}"}
+        except (URLError, OSError, ValueError) as e:
+            reason = str(getattr(e, "reason", "") or e) or type(e).__name__
+            break
+    return {"ok": False, "status": None, "bytes": None, "reason": reason}
+
+
+def _server_path(path: str) -> str:
+    """A contents path ("data/pbmc.h5ad") as a path on this machine: relative to the root. An absolute path and a URL
+    stay as they are."""
+    p = str(path)
+    if "://" in p or os.path.isabs(p):
+        return p
+    return os.path.join(_root(), p)
+
+
+def _rooted(fn, track: bool = False):
+    """A handler whose ``path`` is a contents path (dataset.inspect, dataset.open, dataset.view). ``track``: an uploaded
+    temp file it opens stays in the shutdown list until dataset.drop_temp."""
+
+    def handler(path: str, *a, **kw):
+        if track:
+            with contextlib.suppress(ValueError):
+                _TEMP.add(_temp_abs(path))
+        return fn(_server_path(path), *a, **kw)
+
+    handler.__doc__ = fn.__doc__
+    return handler
+
+
 # ---------------------------------------------------------------- memory
 
 
@@ -237,10 +419,23 @@ class _Unsupported(Exception):
 _bridge = _Bridge()
 
 
-def register() -> None:
-    """Register the comm target in this kernel (safe to call again)."""
+_atexit_set: list = []
+
+
+def register(root: str | None = None) -> None:
+    """Register the comm target in this kernel (safe to call again). ``root``: the folder contents paths are relative
+    to (default: the kernel's working directory, the server's root_dir)."""
+    import atexit
+
     from comm import get_comm_manager
 
+    _ROOT[0] = root or _ROOT[0] or os.getcwd()
+    rpc.HANDLERS["dataset.open"] = _rooted(rpc.dataset_open, track=True)
+    rpc.HANDLERS["dataset.view"] = _rooted(rpc.dataset_view)
+    rpc.HANDLERS["dataset.inspect"] = _rooted(rpc.dataset_inspect)
+    if not _atexit_set:
+        atexit.register(_cleanup)
+        _atexit_set.append(True)
     rpc.set_progress(_bridge.progress)
     # re-registering replaces the target, so a second copy of the sources (a newer app) takes over
     get_comm_manager().register_target(TARGET, _bridge.on_open)

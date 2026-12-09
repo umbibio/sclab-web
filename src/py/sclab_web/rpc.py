@@ -373,11 +373,15 @@ def _mtx_inspect(path: str) -> dict:
 
 
 @method("dataset.open")
-def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None):
+def dataset_open(
+    path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None
+):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
     it: workflows live in the app, not in the data (sclab dev27+ stores none and ignores an old
-    copy); None: Standard."""
+    copy); None: Standard. ``origin``: a dataset moved here from the other backend as a temporary
+    .h5ad (``{"source", "max_barcodes"}``, ``dataset.origin`` there): what the generated code reads
+    and the cap it was read with stay the original's, not the temporary file's."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
@@ -386,6 +390,8 @@ def dataset_open(path: str, name: str | None = None, max_barcodes: int | None = 
     S.name = name or path.rsplit("/", 1)[-1]
     # the generated code reads the file by its original name, not the staging path
     S.source, S.max_barcodes = S.name, cap
+    if isinstance(origin, dict):
+        S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
     _new_session(adata, workflow)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
@@ -509,6 +515,15 @@ def dataset_close():
     _MERGE.clear()
     gc.collect()
     return {}
+
+
+@method("dataset.origin")
+def dataset_origin():
+    """The open dataset's name, what the generated code reads (``source``; None for a merge) and the barcode cap it
+    was read with: carried along when the dataset moves to the other backend (``dataset.open``'s ``origin``)."""
+    if S.adata is None:
+        raise RuntimeError("No dataset is open")
+    return {"name": S.name, "source": S.source, "max_barcodes": S.max_barcodes}
 
 
 @method("dataset.rename")
@@ -1442,6 +1457,24 @@ def selection_store(indices: list):
         raise ValueError(f"cell index out of range (n_obs {mask.size})")
     mask[idx] = True
     return {"id": session.store_selection(mask)}
+
+
+@method("selection.masks")
+def selection_masks():
+    """The stored cell masks (``selection.store``: uns["sclab"]["selections"] entries of type "mask") as the selected
+    cells' positions, ``{"masks": {id: [i, ...]}}``. A replay of History in the other backend stores them again (new
+    ids) before the entries that name them."""
+    import numpy as np
+
+    if S.adata is None:
+        raise RuntimeError("No dataset is open")
+    uns = S.adata.uns.get("sclab") if hasattr(S.adata.uns, "get") else None
+    sel = (uns.get("selections") if isinstance(uns, dict) else None) or {}
+    out = {}
+    for key, v in sel.items():
+        if isinstance(v, dict) and v.get("type") == "mask" and v.get("mask") is not None:
+            out[str(key)] = [int(i) for i in np.flatnonzero(np.asarray(v["mask"], dtype=bool))]
+    return {"masks": out}
 
 
 @method("selection.count")
