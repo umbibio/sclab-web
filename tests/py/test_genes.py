@@ -104,6 +104,18 @@ def test_trend(adata):
     assert compile(r["code"], "code", "exec") and 'fit="loess"' in r["code"]
 
 
+def test_trend_tied_x_is_finite(adata, recwarn):
+    """sclab 0.5.0.dev60: a two-level or single-value x gives a fully finite fit (no null) and no RuntimeWarning."""
+    adata.obs["two"] = np.repeat([1.0, 2.0], 120)
+    adata.obs["one"] = 3.0
+    for key in ("two", "one", "depth"):
+        r = json.loads(json.dumps(rpc.genes_trend("G0", key, layer="X", bins=2, fit="loess", n_points=0)))
+        taken()
+        assert r["state"] == "ok" and r["fit"], key
+        assert all(len(r["fit"][k]) == 100 and all(isinstance(v, float) for v in r["fit"][k]) for k in ("x", "y", "lo", "hi")), key
+    assert not [w for w in recwarn if issubclass(w.category, RuntimeWarning)]
+
+
 def test_trend_small_selection_has_no_fit(adata):
     r = rpc.genes_trend("G0", "pt", layer="X", cells="selection", selection={"filters": {"pt": {"ge": 0.87}}}, fit="loess")
     taken()
