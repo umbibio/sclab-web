@@ -107,7 +107,7 @@
 
 <svelte:document onpointerdown={onDown} onkeydown={onKey} />
 
-<header>
+<header class:narrow={ui.narrow}>
   <Logo />
   {#if sum}
     <span class="ds-wrap" data-ds-wrap>
@@ -124,7 +124,7 @@
       >
         <span class="ds-name">{dsName}</span>
         <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
-        <span class="ds-tag mono" title="Dataset location">{label}</span>
+        {#if !ui.narrow}<span class="ds-tag mono" title="Dataset location">{kernel ? 'Kernel' : label}</span>{/if}
         <Icon name="chevron-down" size={16} />
       </button>
       {#if datasets.menu}<DatasetMenu />{/if}
@@ -161,7 +161,7 @@
     {:else}
       <Icon name="check" size={16} style="color:var(--sc-top-ok)" />
     {/if}
-    <span>{label}</span>
+    <span class="backend-label" title={label}>{label}</span>
     {#if btn.extra}<span class={btn.tone === 'run' ? 'reconn' : 'connbad'}>{btn.extra}</span>{/if}
     <Icon name="chevron-down" size={16} />
   </button>
@@ -178,7 +178,7 @@
   {#if sum && kernel}
     <span class="saved" title="No restore points">
       <Icon name="check" size={16} style="color:var(--sc-top-ok)" />
-      <span class="saved-text">No restore points</span>
+      {#if !ui.narrow}<span class="saved-text">No restore points</span>{/if}
     </span>
   {/if}
   {#if sum}
@@ -222,6 +222,10 @@
     border-bottom: 1px solid var(--sc-top-edge, var(--sc-top-line));
     color: var(--sc-top-ink);
     line-height: var(--sc-lh-snug);
+  }
+  /* 1280 laptop (TopBar.dc.html narrow): column gap 8; no location tag or save text (tooltips keep them) */
+  header.narrow {
+    gap: 0 var(--sc-s-2);
   }
   .ds-wrap {
     position: relative;
@@ -276,7 +280,8 @@
     color: var(--sc-top-muted);
   }
   .backend {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
@@ -292,11 +297,21 @@
     white-space: nowrap;
     cursor: pointer;
   }
+  .backend :global(svg) {
+    flex: 0 0 auto;
+  }
+  .backend-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .reconn {
+    flex: 0 0 auto;
     color: var(--sc-top-run-ink);
     font-weight: var(--sc-fw-medium);
   }
   .connbad {
+    flex: 0 0 auto;
     color: var(--sc-top-danger);
     font-weight: var(--sc-fw-semibold);
   }
