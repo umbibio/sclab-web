@@ -13,3 +13,4 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export * as sizing from '../src/lib/sizing';
 export { openPending } from '../src/lib/state/session';
+export { log } from '../src/lib/state/log.svelte';

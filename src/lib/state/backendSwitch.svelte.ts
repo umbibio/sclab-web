@@ -86,6 +86,9 @@ interface ReplayStop {
   /** "data as of <prev>" */
   prev: string;
   error: string;
+  /** the step ran and stays in History (sclab refused its replay after it ran: "replayed with other params than
+   *  recorded"): no failed attempt is added, History shows it as it ran */
+  landed: boolean;
 }
 
 interface Ctx {
@@ -247,7 +250,7 @@ class BackendSwitch {
     dataset.lazy = null;
     steps.dropRestorePoint();
     steps.stale = false;
-    if (l.stop) {
+    if (l.stop && !l.stop.landed) {
       steps.attempts.push({
         at: l.summary.history.length,
         step: l.stop.entry.step,
@@ -634,8 +637,12 @@ class BackendSwitch {
           const info = toErrorInfo(err);
           if (run.canceled || isInterrupt(info.type)) throw err;
           log.error(`session.replay · ${e.step}`, info);
-          const prev = i > 0 ? steps.historyLabel(entries[i - 1].step, entries[i - 1].slot, entries[i - 1].slot_label) : 'load';
-          stop = { entry: e, label, prev, error: `${info.type}: ${firstLine(info.message)}` };
+          // what the data is now: sclab may have run the step before refusing it (other params than recorded)
+          const before = summary.history.length;
+          summary = (await to.call('dataset.summary', {}).catch(() => null)) ?? summary;
+          const last = summary.history.at(-1);
+          const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
+          stop = { entry: e, label, prev, error: `${info.type}: ${firstLine(info.message)}`, landed: summary.history.length > before };
           break;
         }
       }
