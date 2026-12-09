@@ -48,6 +48,15 @@ export type GenesFit = 'none' | 'loess' | 'spline';
 export const ROUGH_MIN = 0.1;
 export const ROUGH_MAX = 10;
 
+/** Smoothness (0-1, higher = smoother) of a spline: sclab's roughness inverted on a log scale, roughness 1 in the middle
+ *  (0: roughness 10, 1: roughness 0.1). One slider for both fits; LOESS's Smoothness is its frac. */
+export const splineSmooth = (roughness: number) => Math.min(1, Math.max(0, (1 - Math.log10(roughness)) / 2));
+/** The roughness of a spline Smoothness (2 significant digits). */
+export const smoothRough = (smooth: number) => Number((10 ** (1 - 2 * Math.min(1, Math.max(0, smooth)))).toPrecision(2));
+
+/** Why Cyclic is off under LOESS. */
+export const LOESS_CYCLIC = "LOESS can't wrap around · choose Spline";
+
 export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, roughness: 1, period: null, band: true };
 
 /** What a Genes tab shows. `layer` null: the default layer; `x` '': X to choose; `split` '': none. */
@@ -102,12 +111,6 @@ export function trendColumns(s: DatasetSummary | null): string[] {
   return all.includes('pseudotime') ? ['pseudotime', ...rest] : rest;
 }
 
-/** X of a new tab: leiden when there is one, else the first category ('' when the data has none: X to choose). */
-export function defaultX(s: DatasetSummary | null): string {
-  const cats = catColumns(s);
-  return cats.includes('leiden') ? 'leiden' : (cats[0] ?? '');
-}
-
 /** The default layer of a gene, as sclab picks it: the unscaled layer named like X without "_scale", else X. */
 export function defaultLayer(s: DatasetSummary | null): string {
   const xn = s?.x_name ?? '';
@@ -131,6 +134,19 @@ export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat
   if (!t.x) return t.gene;
   if (kind === 'num') return `${t.gene} · along ${t.x}`;
   return `${t.gene} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
+}
+
+/** What a Genes tab shows, for a pinned view (Pin: "Same as View 3" until it differs): gene, layer, X, Split by and the
+ *  display options. */
+export const genesState = (t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split' | 'o'>) =>
+  JSON.stringify([t.gene, t.layer ?? null, t.x, t.split || '', Object.keys(t.o).sort().map((k) => [k, t.o[k as keyof GenesOpts]])]);
+
+/** A pinned Genes view's summary: "Genes · CD3E by leiden", "Genes · CD3E by leiden × condition", "Genes · GNLY along
+ *  pseudotime", with " · counts" for a layer other than the default. */
+export function genesSummary(t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split'>, kind: 'cat' | 'num' | '', defLayer: string): string {
+  const lay = t.layer && t.layer !== defLayer ? ` · ${t.layer}` : '';
+  if (!t.x) return `Genes · ${t.gene}${lay}`;
+  return `Genes · ${t.gene}${kind === 'num' ? ' along ' : ' by '}${t.x}${t.split ? ` × ${t.split}` : ''}${lay}`;
 }
 
 /** The identity of a Genes tab: one tab per gene + X + Split by + layer (opening the same again focuses it). */

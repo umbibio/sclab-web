@@ -1,27 +1,28 @@
 <!-- A Genes plot tab (GenePlot.dc.html, mode "plot"; HANDOFF "Genes plot tab"): the control row (Gene: a chip with ×, or a
      search; Layer; X: categories, then numbers; Split by for a category X; Cells: All | Selection), the caption (gene,
-     by / along, X, × Split by, cells, notes, Show on embedding; the Split by key, the mark key and Save on the right),
+     by / along, X, × Split by, cells, notes, Show on embedding; the Split by key, the mark key, Pin and Save on the right),
      and the chart (genesDraw.ts) with a fixed y-axis column. Every data change (gene, layer, X, Split by, Cells, bins,
      fit) asks Python (genes.by_group / genes.trend) and shows "Computing summaries"; marks redraw at once. States: no
      gene ("Choose a gene"), X to choose, sclab's reasons ("XIST not in the data", "Column 'x' not found", "No cells ·
      selection is empty"), too many sub-groups ("96 groups · 60 at most"). Split by needs sclab with split_by
      (env.info genes_split): until then the select is off, "Needs sclab 0.5.0.dev62". While a step runs Python is busy:
-     the tab keeps what it shows and asks once it is free. Not built: Pin (views of kind genes), the SVG export, Focus. -->
+     the tab keeps what it shows and asks once it is free. Pin: a new view (Genes view: gene, layer, X, Split by, display
+     options), or on a tab bound to a view "Same as View 3" until it differs, then Update / New view (as the cell plot).
+     Not built: the SVG export, Focus. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { fmtCount } from '../../nb';
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
   import { saveBytes } from '../../download';
   import { readTheme } from '../../plot/colormaps';
+  import { genesModel, genesRequest, genesTheme } from '../../plot/genesFigure';
   import {
     AXIS_W,
-    catModel,
     drawAxis,
     drawCat,
     drawNum,
     geometry,
     hitAt,
-    numModel,
     tipOf,
     yScale,
     type CatModel,
@@ -36,6 +37,7 @@
     catColumns,
     defaultLayer,
     fitName,
+    genesState,
     layerOptions,
     MIN_FIT,
     nValues,
@@ -137,26 +139,7 @@
   /** the request (without the selection's param), as a key: data changes only */
   const req = $derived.by(() => {
     if (blocked) return null;
-    const base = { gene: tab.gene, ...(tab.layer ? { layer: tab.layer } : {}) };
-    if (isCat) return { m: 'genes.by_group' as const, p: { ...base, groupby: tab.x, n_points: PTS_MAX, ...(tab.split && splitOk ? { split_by: tab.split } : {}) } };
-    const o = tab.o;
-    // a period with a spline or no fit (LOESS is not periodic: the period waits)
-    const cyclic = !!o.period && o.fit !== 'loess';
-    return {
-      m: 'genes.trend' as const,
-      p: {
-        ...base,
-        x_key: tab.x,
-        bins: o.bins,
-        binning: o.binMode,
-        fit: o.fit === 'none' ? null : o.fit,
-        ...(o.fit === 'loess' ? { frac: o.smooth } : o.fit === 'spline' ? { roughness: o.roughness } : {}),
-        ...(cyclic ? { period: o.period } : {}),
-        n_points: PTS_MAX,
-        hist: [64, 48] as [number, number],
-        x_log: !cyclic && logByDefault(tab.x),
-      },
-    };
+    return genesRequest(tab, isCat ? 'cat' : 'num', splitOk, logByDefault(tab.x), PTS_MAX);
   });
   const reqKey = $derived(req ? JSON.stringify([req, onSel ? (sel ? selSig(sel) : '') : '']) : '');
 
@@ -251,7 +234,7 @@
   const splitKeys = $derived.by(() => {
     if (!okCat?.split_by) return [];
     const th = theme();
-    const m = catModel(okCat, th.cat);
+    const m = genesModel(okCat, th, false) as CatModel;
     return m.splitLabels.map((l, j) => ({ label: l, color: m.splitColors[j] }));
   });
 
@@ -265,15 +248,9 @@
   let size = $state(0);
   let drawn: { m: CatModel | NumModel; G: GenesGeo } | null = null;
 
-  function theme(): GenesTheme {
-    const el = area ?? document.documentElement;
-    const t = readTheme(el);
-    const css = getComputedStyle(el);
-    const v = (n: string, fb: string) => css.getPropertyValue(n).trim() || fb;
-    return { ink: t.ink, axis: t.axis, frame: t.frame, track: v('--sc-gray-4', '#E9EAEE'), point: t.point, halo: t.halo, hover: v('--sc-surface-2', '#F7F8FA'), cat: t.cat, font: t.font, mono: t.mono };
-  }
+  const theme = (): GenesTheme => genesTheme(area ?? document.documentElement);
 
-  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (okCat ? catModel(okCat, th.cat) : okNum ? numModel(okNum, logByDefault(tab.x)) : null);
+  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (ok ? genesModel(ok, th, logByDefault(tab.x)) : null);
   const drawOpts = $derived({ ...tab.o });
 
   function sizeCanvas(el: HTMLCanvasElement, w: number, h: number) {
@@ -344,6 +321,29 @@
     return '';
   });
 
+  // ---------------------------------------------------------------- Pin (HANDOFF "Pinned views", a Genes view): a new
+  // view; on a tab bound to a view, "Same as View 3" until it differs, then a menu: Update that view or New view
+  let pinOpen = $state(false);
+  /** the view this tab shows, if it still exists */
+  const linked = $derived(tab.view ? views.view(tab.view.id) : undefined);
+  const changed = $derived(!!tab.view && genesState(tab) !== tab.view.base);
+  const pinOff = $derived(!chartOn || (!!linked && !changed));
+  const pinTip = $derived(!chartOn ? 'Nothing to pin' : linked && !changed ? `Same as ${linked.spec.name}` : 'Pin view');
+  const figSize = (): [number, number] => [area?.clientWidth ?? 900, area?.clientHeight ?? 520];
+  function pinClick() {
+    if (pinOff) return;
+    saveOpen = false;
+    if (linked) {
+      pinOpen = !pinOpen;
+      return;
+    }
+    views.pinGenes(tab, figSize());
+  }
+  function pinChoose(update: boolean) {
+    pinOpen = false;
+    views.pinGenes(tab, figSize(), update);
+  }
+
   // ---------------------------------------------------------------- Save (PNG at the Views dpi)
   let saveOpen = $state(false);
   async function savePng() {
@@ -376,7 +376,7 @@
   }
   function docDown(e: PointerEvent) {
     const t = e.target as Element | null;
-    if (saveOpen && !t?.closest?.('[data-gp-menu]')) saveOpen = false;
+    if ((saveOpen || pinOpen) && !t?.closest?.('[data-gp-menu]')) saveOpen = pinOpen = false;
   }
 
   const SKEL = [0.5, 0.15, 0.62, 0.2, 0.08, 0.55, 0.3, 0.1, 0.12, 0.06, 0.07, 0.25];
@@ -505,13 +505,35 @@
           <button
             type="button"
             data-sc="btn-icon"
+            class="tool text"
+            aria-label="Pin view"
+            aria-haspopup={linked ? 'menu' : undefined}
+            aria-expanded={linked ? pinOpen : undefined}
+            aria-disabled={pinOff}
+            title={pinTip}
+            onclick={pinClick}><Icon name="pin" size={16} />Pin</button
+          >
+          {#if pinOpen && linked && !pinOff}
+            <div class="menu" role="menu" aria-label="Pin view">
+              <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => pinChoose(true)}>Update {linked.spec.name}</button>
+              <button type="button" data-sc="row" role="menuitem" class="item" onclick={() => pinChoose(false)}>New view</button>
+            </div>
+          {/if}
+        </span>
+        <span class="menuwrap" data-gp-menu>
+          <button
+            type="button"
+            data-sc="btn-icon"
             class="tool"
             aria-label="Save figure"
             aria-haspopup="menu"
             aria-expanded={saveOpen}
             aria-disabled={!chartOn}
             title="Save figure"
-            onclick={() => chartOn && (saveOpen = !saveOpen)}><Icon name="download" size={16} /></button
+            onclick={() => {
+              pinOpen = false;
+              if (chartOn) saveOpen = !saveOpen;
+            }}><Icon name="download" size={16} /></button
           >
           {#if saveOpen}
             <div class="menu" role="menu" aria-label="Save figure">
@@ -830,6 +852,13 @@
     background: transparent;
     color: var(--sc-ink-2);
     cursor: pointer;
+  }
+  .tool.text {
+    width: auto;
+    gap: var(--sc-s-1);
+    padding: 0 var(--sc-s-2);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
   }
   .tool[aria-disabled='true'] {
     color: var(--sc-faint);

@@ -12,7 +12,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
-import { dataSig, defaultX, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { catColumns, dataSig, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
 
@@ -185,6 +185,10 @@ export interface GenesTab extends GenesSpec {
   id: string;
   kind: 'genes';
   load: number;
+  /** Fit was picked by hand on this tab: another X keeps it while it is valid there */
+  fitHand: boolean;
+  /** restored from (or pinned as) a pinned view: the tab is named after it */
+  view?: ViewLink;
 }
 
 export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab;
@@ -524,7 +528,7 @@ class Plots {
   }
 
   label(t: PlotTab): string {
-    if (t.kind === 'color' && t.view) return t.view.name;
+    if ((t.kind === 'color' || t.kind === 'genes') && t.view) return t.view.name;
     if (t.kind === 'color') {
       const c = colorOf(t.controls);
       const d = dimsOf(t.controls);
@@ -641,11 +645,19 @@ class Plots {
   /** A new Genes tab's settings: X by default leiden (else the first category), the default layer, all cells, the
    *  default display options. */
   genesTab(spec: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): Omit<GenesTab, 'id'> {
-    const x = spec.x ?? defaultX(dataset.summary);
+    const x = spec.x ?? this.defaultCat();
     const k = xKind(dataset.summary, x);
     const split = spec.split && k === 'cat' && spec.split !== x ? spec.split : '';
     const fit = k === 'num' ? this.fitFor(x) : {};
-    return { kind: 'genes', gene: spec.gene ?? '', layer: spec.layer ?? null, x, split, cells: spec.cells ?? 'all', o: { ...OPTS_DEF, ...fit, ...(spec.o ?? {}) }, load: 0 };
+    return { kind: 'genes', gene: spec.gene ?? '', layer: spec.layer ?? null, x, split, cells: spec.cells ?? 'all', o: { ...OPTS_DEF, ...fit, ...(spec.o ?? {}) }, load: 0, fitHand: false };
+  }
+
+  /** X for a new violin (an empty Gene plot tab, a new shortcut): the cell plot's color column when it is a category,
+   *  else the first category ('' without one). */
+  defaultCat(): string {
+    const cats = catColumns(dataset.summary);
+    const c = (this.shownControls ?? this.mainControls).color ?? '';
+    return cats.includes(c) ? c : (cats[0] ?? '');
   }
 
   /** The fit a trend along `x` starts with (genes.ts trendFit). */
@@ -678,9 +690,15 @@ class Plots {
     const before = dataSig(t);
     const newX = rest.x !== undefined && rest.x !== t.x;
     Object.assign(t, rest);
-    // another number on X starts with its own fit (a spline, a period for a cyclic pseudotime, LOESS for counts)
-    if (newX && xKind(dataset.summary, t.x) === 'num' && !(o && 'fit' in o)) t.o = { ...t.o, ...this.fitFor(t.x) };
+    // another number on X takes its own fit (a spline, a period for a cyclic pseudotime, LOESS for counts), unless Fit
+    // was picked by hand on this tab and still works there (LOESS can't wrap around a cyclic X)
+    if (newX && xKind(dataset.summary, t.x) === 'num' && !(o && 'fit' in o)) {
+      const d = this.fitFor(t.x);
+      const keep = t.fitHand && !(t.o.fit === 'loess' && d.period != null);
+      t.o = { ...t.o, period: d.period, ...(keep ? {} : { fit: d.fit }) };
+    }
     if (o) t.o = { ...t.o, ...o };
+    if (o && 'fit' in o) t.fitHand = true;
     if (t.split && (xKind(dataset.summary, t.x) !== 'cat' || t.split === t.x)) t.split = '';
     if (dataSig(t) !== before) t.load++;
   }
@@ -791,12 +809,26 @@ class Plots {
    *  follows the data and stays unbound. */
   linkTab(tabId: string, link: ViewLink) {
     const t = this.tabs.find((x) => x.id === tabId);
-    if (t?.kind === 'color') t.view = { ...link };
+    if (t?.kind === 'color' || t?.kind === 'genes') t.view = { ...link };
   }
 
   /** A view was renamed: the tabs showing it follow. */
   renameView(id: string, name: string) {
-    for (const t of this.tabs) if (t.kind === 'color' && t.view?.id === id) t.view.name = name;
+    for (const t of this.tabs) if ((t.kind === 'color' || t.kind === 'genes') && t.view?.id === id) t.view.name = name;
+  }
+
+  /** Restore a pinned Genes view: the tab bound to it, else a new Genes tab with its settings, bound to it. */
+  openGenesView(link: ViewLink, spec: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): string {
+    const had = this.tabs.find((t) => t.kind === 'genes' && t.view?.id === link.id);
+    if (had) {
+      this.current = had.id;
+      return had.id;
+    }
+    const id = `p${++this.seq}`;
+    // the view's fit is its own (as picked by hand): another X keeps it while it is valid
+    this.tabs = [...this.tabs, { ...this.genesTab(spec), id, fitHand: true, view: { ...link } }];
+    this.current = id;
+    return id;
   }
 
   /** A click on a result figure tab's gene: the tab marks it, then it behaves like a table click. */

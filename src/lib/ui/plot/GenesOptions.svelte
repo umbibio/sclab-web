@@ -1,11 +1,12 @@
 <!-- Inspector Plot tab while a Genes tab is active (GenePlot.dc.html, mode "options"): the display options, so the plot
      keeps the full width. By a category: Marks (Violins | Strip); for violins Box, Points, Width (% expressing | Equal),
      Whiskers (1.5 × IQR | 5–95%, off without Box). Along a number: Cells (Points | Density), Bins (Number 5–100; Equal
-     width | Quantile), Fit (None | LOESS | Spline; LOESS's Smoothness, the spline's Roughness and Cyclic with its
-     Period, the 95% band). Spline, Roughness and Cyclic are not in the mock (sclab 0.5.0.dev61): built like Smoothness. -->
+     width | Quantile), Fit (None | LOESS | Spline; one Smoothness slider, higher = smoother: LOESS's frac, the spline's
+     roughness inverted on a log scale; Cyclic with its Period, off under LOESS; the 95% band). Spline and Cyclic as agreed
+     with the design session 2026-12-09 (HANDOFF "Genes plot tab"; sclab 0.5.0.dev61). -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
-  import { ROUGH_MAX, ROUGH_MIN, xKind, type GenesFit, type GenesOpts } from '../../state/genes';
+  import { LOESS_CYCLIC, smoothRough, splineSmooth, xKind, type GenesFit, type GenesOpts } from '../../state/genes';
   import { plots, type GenesTab } from '../../state/plots.svelte';
 
   let { tab }: { tab: GenesTab } = $props();
@@ -56,13 +57,18 @@
     if (b !== o.bins) set({ bins: b });
   }
 
-  // Roughness on a log slider (0.1–10, 1 in the middle)
-  const roughPos = $derived(Math.log10(o.roughness));
-  const roughText = $derived(o.roughness >= 1 ? o.roughness.toFixed(1).replace(/\.0$/, '') : o.roughness.toFixed(2).replace(/0$/, ''));
-  function rough(v: string) {
-    const r = Math.round(10 ** Number(v) * 100) / 100;
-    set({ roughness: Math.min(ROUGH_MAX, Math.max(ROUGH_MIN, r)) });
+  // one Smoothness for both fits (higher = smoother): LOESS's frac (0.05–1); the spline's roughness inverted on a log
+  // scale (0–1, roughness 1 in the middle)
+  const spline = $derived(o.fit === 'spline');
+  const smoothVal = $derived(spline ? splineSmooth(o.roughness) : o.smooth);
+  const smoothText = $derived(smoothVal.toFixed(2).replace(/0$/, ''));
+  function smooth(v: string) {
+    const n = Number(v);
+    if (spline) set({ roughness: smoothRough(n) });
+    else set({ smooth: n });
   }
+  /** Cyclic in effect: a period, not under LOESS */
+  const cyclic = $derived(o.period != null && o.fit !== 'loess');
 
   let periodText = $state('');
   $effect(() => {
@@ -76,7 +82,6 @@
     }
     if (n !== o.period) set({ period: n });
   }
-  const loessCyclic = 'LOESS is not periodic · use the spline';
 </script>
 
 {#snippet seg<T extends string>(label: string, opts: Seg<T>, cur: T, pick: (v: T) => void, off = false, offWhy = '')}
@@ -125,26 +130,33 @@
     <fieldset>
       <legend>Fit</legend>
       {@render seg('Fit', FITS, o.fit, (v) => set({ fit: v }))}
-      {#if o.fit === 'spline'}
-        <label class="row"
-          ><span class="rl">Roughness</span>
-          <input type="range" min={Math.log10(ROUGH_MIN)} max={Math.log10(ROUGH_MAX)} step="0.05" value={roughPos} onchange={(e) => rough(e.currentTarget.value)} />
-          <span class="val mono">{roughText}</span></label
-        >
-      {:else}
-        <label class="row"
-          ><span class="rl">Smoothness</span>
-          <input type="range" min="0.05" max="1" step="0.05" value={o.smooth} disabled={o.fit === 'none'} onchange={(e) => set({ smooth: Number(e.currentTarget.value) })} />
-          <span class="val mono">{o.smooth.toFixed(2).replace(/0$/, '')}</span></label
-        >
-      {/if}
-      <label class="check" title={o.fit === 'loess' ? loessCyclic : undefined}
-        ><input type="checkbox" checked={o.period != null} disabled={o.fit === 'loess'} onchange={(e) => set({ period: e.currentTarget.checked ? (plots.periodOf(tab.x) ?? 1) : null })} /> Cyclic</label
+      <label class="row"
+        ><span class="rl">Smoothness</span>
+        <input
+          type="range"
+          min={spline ? 0 : 0.05}
+          max="1"
+          step="0.05"
+          value={smoothVal}
+          disabled={o.fit === 'none'}
+          aria-label="Smoothness"
+          onchange={(e) => smooth(e.currentTarget.value)}
+        />
+        <span class="val mono">{smoothText}</span></label
       >
-      {#if o.period != null}
-        <label class="row" title={o.fit === 'loess' ? loessCyclic : undefined}
+      <label class="check" title={o.fit === 'loess' ? LOESS_CYCLIC : undefined}
+        ><input
+          type="checkbox"
+          checked={cyclic}
+          disabled={o.fit === 'loess'}
+          onchange={(e) => set({ period: e.currentTarget.checked ? (o.period ?? plots.periodOf(tab.x) ?? 1) : null })}
+        /> Cyclic</label
+      >
+      {#if o.fit === 'loess'}<p class="why">{LOESS_CYCLIC}</p>{/if}
+      {#if cyclic}
+        <label class="row"
           ><span class="rl">Period</span>
-          <input class="field num" data-sc="field" type="number" min="0" step="any" value={periodText} disabled={o.fit === 'loess'} onchange={(e) => period(e.currentTarget.value)} />
+          <input class="field num" data-sc="field" type="number" min="0" step="any" value={periodText} onchange={(e) => period(e.currentTarget.value)} />
         </label>
       {/if}
       <label class="check"><input type="checkbox" checked={o.band} disabled={o.fit === 'none'} onchange={(e) => set({ band: e.currentTarget.checked })} /> 95% band</label>
@@ -184,6 +196,11 @@
   }
   .none {
     margin: 0;
+    color: var(--sc-muted);
+  }
+  .why {
+    margin: calc(-1 * var(--sc-s-2)) 0 0;
+    font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
   }
   fieldset {

@@ -32,7 +32,7 @@ const fakeStore = () => {
 };
 globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: (k) => saved.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
-const { G, geneShortcuts, plots, MAIN, dataset, runtime, steps, openPending } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { G, geneShortcuts, plots, MAIN, dataset, runtime, steps, openPending, views, genesFigOf, genesCodeParams, genesRequest } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -221,20 +221,110 @@ plots.reset();
 plots.addGenePlot();
 eq([cur().gene, cur().x, plots.label(cur())], ['', 'leiden', 'Gene plot'], '+ → Gene plot: an empty tab (X the default category)');
 plots.focus(MAIN);
+plots.update({ color: 'is_doublet' });
+plots.addGenePlot();
+eq(cur().x, 'is_doublet', "+ → Gene plot: X the cell plot's color column when it is a category");
+plots.focus(MAIN);
+plots.update({ color: 'total_counts' });
+plots.addGenePlot();
+eq(cur().x, G.catColumns(dataset.summary)[0], '+ → Gene plot: else the first category (no leiden preference)');
+eq(geneShortcuts.defCat(), plots.defaultCat(), 'a new shortcut and an empty Gene plot share the rule');
+plots.focus(MAIN);
+plots.update({ color: 'leiden' });
+plots.focus(MAIN);
 plots.pickGene('CD3E');
 plots.addGenePlot();
 eq([cur().gene, cur().x, plots.label(cur())], ['CD3E', '', 'CD3E'], '+ → Gene plot with the main plot\'s gene: X to choose');
 
-// a trend's fit: a closed path's pseudotime gets a spline with period 1
+// a trend's fit: a closed path's pseudotime gets a spline with period 1; another X takes its default unless Fit was
+// picked by hand on this tab and still works there (LOESS can't wrap around)
 const was = plots.periodOf;
 plots.periodOf = (x) => (x === 'qc_score' ? 1 : null);
 const p = plots.openGenes({ gene: 'CD3E', x: 'qc_score' });
-eq([cur().id, cur().o.fit, cur().o.period], [p, 'spline', 1], 'cyclic: spline + period');
+eq([cur().id, cur().o.fit, cur().o.period, cur().fitHand], [p, 'spline', 1, false], 'cyclic: spline + period');
 plots.genesSet(p, { x: 'total_counts' });
 eq([cur().o.fit, cur().o.period], ['loess', null], 'X to a count column: LOESS, no period');
 plots.genesSet(p, { x: 'barcode_rank', o: { fit: 'none' } });
-eq(cur().o.fit, 'none', 'a fit chosen with X stays');
+eq([cur().o.fit, cur().fitHand], ['none', true], 'a fit chosen with X stays, by hand');
+plots.genesSet(p, { x: 'total_counts' });
+eq(cur().o.fit, 'none', 'a hand-picked None stays on another X');
+plots.genesSet(p, { o: { fit: 'loess' } });
+plots.genesSet(p, { x: 'barcode_rank' });
+eq([cur().o.fit, cur().o.period], ['loess', null], 'a hand-picked LOESS stays on another plain X');
+plots.genesSet(p, { x: 'qc_score' });
+eq([cur().o.fit, cur().o.period], ['spline', 1], "a hand-picked LOESS on a cyclic X: the default (spline + period)");
+plots.genesSet(p, { o: { fit: 'spline' } });
+plots.genesSet(p, { x: 'total_counts' });
+eq([cur().o.fit, cur().o.period], ['spline', null], 'a hand-picked spline stays on a count column, no period');
+const q = plots.openGenes({ gene: 'CD3E', x: 'barcode_rank' });
+plots.genesSet(q, { x: 'total_counts' });
+eq([cur().o.fit, cur().fitHand], ['loess', false], 'not picked by hand: each X its default');
+
+// one Smoothness slider: the spline's roughness inverted on a log scale, roughness 1 in the middle
+eq([G.splineSmooth(1), G.splineSmooth(10), G.splineSmooth(0.1), G.splineSmooth(1000)], [0.5, 0, 1, 0], 'spline Smoothness of roughness 1, 10, 0.1 (clamped)');
+eq([G.smoothRough(0.5), G.smoothRough(0), G.smoothRough(1), G.smoothRough(0.75)], [1, 10, 0.1, 0.32], 'roughness of Smoothness 0.5, 0, 1, 0.75');
+eq(G.splineSmooth(G.smoothRough(0.3)).toFixed(2), '0.30', 'round trip (the 2-digit roughness)');
+eq(G.LOESS_CYCLIC, "LOESS can't wrap around · choose Spline", 'the Cyclic disabled reason');
+
+// ================================================================ Pin and Code of a Genes tab (a Genes view)
+views.items = [];
+const v1t = plots.openGenes({ gene: 'CD3E', x: 'leiden' });
+const tv = () => plots.tabs.find((t) => t.id === v1t);
+const v1 = views.pinGenes(tv(), [800, 500]);
+eq([v1.spec.source, v1.spec.genes.gene, v1.spec.genes.x, v1.spec.genes.split, v1.spec.web.size], ['genes', 'CD3E', 'leiden', '', [800, 500]], 'Pin: a Genes view with the tab\'s settings and size');
+eq([tv().view?.id, plots.label(tv())], [v1.id, v1.spec.name], 'the tab is bound to it and named after it');
+eq(tv().view.base, G.genesState(tv()), 'Same as the view while unchanged');
+eq(views.summary(v1), 'Genes · CD3E by leiden', 'summary');
+eq([views.blocked(v1), views.badges(v1).map((b) => b.text)], ['', []], 'not blocked, no badges');
+plots.genesSet(v1t, { o: { box: false } });
+eq(tv().view.base === G.genesState(tv()), false, 'a display option changed: Pin offers Update / New view');
+const v1u = views.pinGenes(tv(), [800, 500], true);
+eq([v1u.id, views.items.length, v1u.spec.genes.o.box, tv().view.base === G.genesState(tv())], [v1.id, 1, false, true], 'Update: the same view, the new settings');
+plots.genesSet(v1t, { split: 'condition' });
+const v2 = views.pinGenes(tv(), [800, 500]);
+eq([views.items.length, tv().view.id, views.summary(v2)], [2, v2.id, 'Genes · CD3E by leiden × condition'], 'New view: bound to the new one; summary with Split by');
+dataset.summary = { ...dataset.summary, obs: dataset.summary.obs.filter((o) => o.name !== 'condition') };
+eq(views.badges(v2).map((b) => b.text), ["column 'condition' missing"], 'a missing Split by column: a badge');
+dataset.summary = { ...dataset.summary, obs: [...dataset.summary.obs, { name: 'condition', kind: 'categorical', dtype: 'category', n_categories: 3 }] };
+
+// Restore: a Genes tab bound to the view, focused when open
+plots.close(v1t);
+const r1 = (views.restore(v1.id), plots.current);
+eq([cur().kind, cur().gene, cur().x, cur().split, cur().o.box, cur().view?.id, plots.label(cur())], ['genes', 'CD3E', 'leiden', '', false, v1.id, v1.spec.name], 'Restore: a Genes tab with the view\'s settings, bound');
+plots.focus(MAIN);
+views.restore(v1.id);
+eq([plots.current, genesTabs().filter((t) => t.view?.id === v1.id).length], [r1, 1], 'Restore again: the bound tab focused');
+views.rename(v1.id, 'CD3E violins');
+eq(plots.label(cur()), 'CD3E violins', 'renaming the view renames the tab');
+
+// Code: the sclab calls with the same params (genes.code)
+const c1 = await views.codeOf(v1.id);
+eq([c1.includes('sclab.tools.expression_by_group(adata, "CD3E", "leiden"'), c1.includes('split_by')], [true, false], 'Code of violins: expression_by_group');
+const c2 = await views.codeOf(v2.id);
+eq(c2.includes('split_by="condition"'), true, 'Code with Split by: split_by');
+plots.genesSet(r1, { o: { mark: 'strip' } });
+const v3 = views.pinGenes(cur(), [800, 500], false);
+eq(genesCodeParams(genesFigOf(v3.spec), 'cat', true), { kind: 'by_group', params: { gene: 'CD3E', groupby: 'leiden', n_points: 200 } }, 'a strip: its sample in the call (n_points 200)');
+eq((await views.codeOf(v3.id)).includes('n_points=200'), true, 'Code of a strip: n_points=200');
+plots.periodOf = (x) => (x === 'qc_score' ? 1 : null);
+const t4 = plots.openGenes({ gene: 'GNLY', x: 'qc_score' });
+plots.genesSet(t4, { o: { roughness: 2 } });
+const v4 = views.pinGenes(cur(), [800, 500]);
+eq(views.summary(v4), 'Genes · GNLY along qc_score', 'summary of a trend');
+eq(genesCodeParams(genesFigOf(v4.spec), 'num', true), { kind: 'trend', params: { gene: 'GNLY', x_key: 'qc_score', bins: 20, binning: 'width', fit: 'spline', roughness: 2, period: 1 } }, 'trend params: bins, binning, fit, roughness, period');
+const c4 = await views.codeOf(v4.id);
+eq(['sclab.tools.expression_trend(adata, "GNLY", "qc_score"', 'fit="spline"', 'roughness=2', 'period=1'].map((x) => c4.includes(x)), [true, true, true, true], 'Code of a cyclic spline trend');
+plots.genesSet(t4, { o: { fit: 'loess', smooth: 0.4 } });
+const p5 = genesCodeParams({ ...genesFigOf(v4.spec), o: cur().o }, 'num', true).params;
+eq([p5.fit, p5.frac, 'period' in p5, 'roughness' in p5], ['loess', 0.4, false, false], 'LOESS: frac, no period (it waits)');
+eq(genesRequest(cur(), 'num', true, true, 100).p.x_log, true, 'a count-like X without a period: log x in the tab request');
 plots.periodOf = was;
+
+// the dataset keeps Genes views (views.save / views.load)
+const all = views.items.map((v) => v.spec);
+await runtime.backend.call('views.save', { views: all });
+const back = (await runtime.backend.call('views.load', {})).views;
+eq([back.length, back.filter((v) => v.source === 'genes').length, back.map((v) => v.id)], [all.length, all.length, all.map((v) => v.id)], 'saved and loaded with their order');
 
 console.log(`\n${n} checks passed`);
 process.exit(0);

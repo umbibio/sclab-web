@@ -3,7 +3,7 @@
 // tab has a gene. A body opens (or, on a Genes tab, switches to) a Genes tab; the edit menu changes the kind and the
 // columns; + adds, Remove deletes, drag or Alt+Arrow reorders. The list logic lives in genes.ts (scPick, scMove, ...).
 import { dataset } from './dataset.svelte';
-import { catColumns, modKey, nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
+import { modKey, nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
 import { plots } from './plots.svelte';
 
 const store = () => {
@@ -32,9 +32,7 @@ class GeneShortcuts {
 
   /** Group by for a new violin or strip: the plot's color column when it is a category, else the first category. */
   defCat(): string {
-    const cats = catColumns(dataset.summary);
-    const c = plots.shownControls?.color ?? '';
-    return cats.includes(c) ? c : (cats[0] ?? 'leiden');
+    return plots.defaultCat() || 'leiden';
   }
 
   /** A choice in a submenu: `target` the shortcut ('' for the + menu: the first choice adds one). Returns its id. */

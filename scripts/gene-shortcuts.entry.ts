@@ -8,3 +8,5 @@ export { dataset } from '../src/lib/state/dataset.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { openPending } from '../src/lib/state/session';
+export { views, genesFigOf } from '../src/lib/state/views.svelte';
+export { genesCodeParams, genesRequest } from '../src/lib/plot/genesFigure';
