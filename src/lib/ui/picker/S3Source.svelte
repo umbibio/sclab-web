@@ -4,6 +4,7 @@
      credentialed recent bucket shows the lock and its key's last four ("…7Q2F"), or "Reconnect · credentials not kept"
      after a reload when its secret was kept for the session only (the row opens the Reconnect dialog). -->
 <script lang="ts">
+  import { fmtCount } from '../../nb';
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
   import { picker } from '../../state/picker.svelte';
   import { lastUsed, s3, type Recent, type Row } from '../../state/s3.svelte';
@@ -28,7 +29,7 @@
   );
 
   const count = $derived(
-    `${s3.q.trim() ? `${fmtInt(rows.length)} of ` : ''}${fmtInt(s3.loaded)} items${s3.next ? ' · more in bucket' : ''}`,
+    `${s3.q.trim() ? `${fmtInt(rows.length)} of ` : ''}${fmtCount(s3.loaded, 'item')}${s3.next ? ' · more in bucket' : ''}`,
   );
 
   /** Panel states: the listing failed, or it came back empty. */

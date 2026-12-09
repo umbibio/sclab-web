@@ -4,6 +4,7 @@
      the panel "Not connected". -->
 <script lang="ts">
   import { fmtInt, fmtSize } from '../../state/clock.svelte';
+  import { fmtCount } from '../../nb';
   import { serverFiles, type ServerRow } from '../../state/serverFiles.svelte';
   import Icon from '../Icon.svelte';
 
@@ -15,7 +16,7 @@
     if (connected && serverFiles.status === 'idle') void serverFiles.list('');
   });
 
-  const count = $derived(`${serverFiles.q.trim() ? `${fmtInt(rows.length)} of ` : ''}${fmtInt(serverFiles.loaded)} items`);
+  const count = $derived(`${serverFiles.q.trim() ? `${fmtInt(rows.length)} of ` : ''}${fmtCount(serverFiles.loaded, 'item')}`);
 
   const panel = $derived.by(() => {
     if (!connected) return { icon: 'circle-slash' as const, title: 'Not connected', sub: 'Connect under Backend to list the server files' };
