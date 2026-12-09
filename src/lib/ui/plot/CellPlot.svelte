@@ -465,6 +465,10 @@
   let noSelT: ReturnType<typeof setTimeout> | undefined;
   /** the live message after a release */
   let liveMsg = $state('');
+  // a cleared selection drops the last message (no stale "Added …" for screen readers)
+  $effect(() => {
+    if (!selCur) liveMsg = '';
+  });
   /** the plot takes a selection now: 2D with Lasso or Box on, or 1D */
   const accepts = $derived(has && !drawing && ((dims === '2D' && !!selTool) || is1));
   const hintLine = $derived(noSel ? NO_SEL_TO_CHANGE : heldOp !== 'set' ? HINT_HELD[heldOp] : hintIdle());
