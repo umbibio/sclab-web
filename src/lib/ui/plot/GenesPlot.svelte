@@ -431,6 +431,7 @@
         {:else}
           <Icon name="search" size={14} style="flex:0 0 auto;margin-left:var(--sc-s-2);color:var(--sc-muted)" />
           <input
+            name="genes-search"
             type="search"
             class="geneq"
             value={q}
@@ -455,13 +456,13 @@
     </div>
     <label class="grp"
       ><span class="lbl">Layer</span>
-      <select class="field sel" data-sc="field" value={layer} onchange={(e) => set({ layer: e.currentTarget.value })}>
+      <select name="genes-layer" class="field sel" data-sc="field" value={layer} onchange={(e) => set({ layer: e.currentTarget.value })}>
         {#each layers as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
       </select>
     </label>
     <label class="grp"
       ><span class="lbl">X</span>
-      <select class="field sel mono" data-sc="field" value={tab.x} onchange={(e) => set({ x: e.currentTarget.value })}>
+      <select name="genes-x" class="field sel mono" data-sc="field" value={tab.x} onchange={(e) => set({ x: e.currentTarget.value })}>
         <option value="" disabled>Choose…</option>
         {#if tab.x && !kind}<option value={tab.x}>{tab.x}</option>{/if}
         <optgroup label="Categories">{#each cats as c (c)}<option value={c}>{c}</option>{/each}</optgroup>
@@ -471,7 +472,7 @@
     {#if isCat}
       <label class="grp" title={splitOk ? undefined : SPLIT_NEEDS}
         ><span class="lbl">Split by</span>
-        <select class="field sel mono" data-sc="field" value={tab.split} disabled={!splitOk} onchange={(e) => set({ split: e.currentTarget.value })}>
+        <select name="genes-split" class="field sel mono" data-sc="field" value={tab.split} disabled={!splitOk} onchange={(e) => set({ split: e.currentTarget.value })}>
           <option value="">None</option>
           {#each splitOpts as o (o.v)}<option value={o.v} disabled={!!o.off} title={o.off || undefined}>{o.v}</option>{/each}
         </select>
