@@ -1,10 +1,11 @@
-// The current cell selection (HANDOFF "Selection UI"): ONE selection = filters AND shape, shared by the chip above the
-// plot, the Select tab and the plot's greying. Shapes come from the 2D plot (lasso or box: a plain drag replaces the
-// shapes, Shift+drag adds one, Alt+drag subtracts one); a range dragged on a 1D plot replaces the whole selection and
-// shows as a read-only filter card; filter cards (one per obs column: categories with counts, a boolean, a number
-// range) come from the Select tab's Add filter. The cells are computed here (masks over the obs order: the shapes'
-// cells as drawn, each active card from the column's values through plot.color); `current` is the record Keep / Drop
-// and Label send (toFilterParams: as code, or as a stored mask).
+// The current cell selection (HANDOFF "Selection UI"): ONE selection = the drawn parts AND the filter cards, shared by
+// the chip above the plot, the Select tab and the plots. Parts come from the plots, in drawing order across views: a
+// lasso or box on a 2D plot, a range dragged on a 1D plot, a group's label clicked on a grouped 1D plot (its category);
+// a plain drag replaces the parts, Shift adds (union), Alt subtracts, Ctrl/⌘ intersects (HANDOFF "Selection
+// modifiers"). Filter cards (one per obs column: categories with counts, a boolean, a number range) come from the
+// Select tab's Add filter and stay when the parts are replaced. The cells are computed here (masks over the obs order:
+// the parts' cells as drawn, each active card from the column's values through plot.color); `current` is the record
+// Keep / Drop and Label send (toFilterParams: as code, or as a stored mask).
 // The selection belongs to the cells it was made on: a dataset switch or a step that changes n_obs (QC, subsample,
 // Keep / Drop, a replay to another shape) clears it. A shape edit that leaves no cells clears it too.
 import { untrack } from 'svelte';
@@ -35,10 +36,12 @@ export {
   fullText,
   maskReason,
   modeOf,
+  partsOf,
   shapeWord,
   summaryOf,
   toFilterParams,
   type ActiveFilter,
+  type CatsShape,
   type FilterCard,
   type RangeShape,
   type SclabFilter,
@@ -53,17 +56,21 @@ function cellsKey(): string {
   return s ? `${datasets.currentId ?? ''}|${s.n_obs}` : '';
 }
 
-/** What the user made, with the shapes' cells (the cards' cells follow the data). */
+/** What the user made, with the parts' cells (the cards' cells follow the data). */
 export interface SelModel {
   key: string;
   total: number;
-  /** 2D shapes and their cells combined (null: none) */
+  /** the drawn parts in drawing order (2D shapes, 1D ranges, 1D categories) and their cells combined (null: none) */
   shapes: SelShape[];
   shapeMask: Uint8Array | null;
-  /** a 1D range and its cells (null: none) */
-  range: SelShape | null;
-  rangeMask: Uint8Array | null;
   cards: FilterCard[];
+}
+
+/** What a drawn part did (for the plot's live message): its op, the cells selected before and after. */
+export interface Applied {
+  op: SelOp;
+  before: number;
+  after: number;
 }
 
 /** An obs column as a filter can use it. */
@@ -133,12 +140,11 @@ class SelectionStore {
     return numDp(range, this.obsByName.get(column)?.dtype ?? '');
   }
 
-  /** The selection: shapes AND range AND active cards, null while nothing narrows it. */
+  /** The selection: the parts AND the active cards, null while nothing narrows it. */
   private computed = $derived.by((): Selection | null => {
     const m = this.live;
     if (!m) return null;
     let mask: Uint8Array | null = m.shapeMask;
-    if (m.rangeMask) mask = mask ? andMask(mask, m.rangeMask) : m.rangeMask;
     const filters: ActiveFilter[] = [];
     for (const c of m.cards) {
       if (this.gone(c.column)) continue;
@@ -150,10 +156,10 @@ class SelectionStore {
       mask = mask ? andMask(mask, cm) : cm;
     }
     if (!mask) return null;
-    return { key: m.key, total: m.total, mask, count: countMask(mask), shapes: m.shapes, range: m.range, filters };
+    return { key: m.key, total: m.total, mask, count: countMask(mask), shapes: m.shapes, filters };
   });
 
-  /** The selection, if anything narrows it (shapes, a range, a card with values ticked or bounds moved). */
+  /** The selection, if anything narrows it (a part, a card with values ticked or bounds moved). */
   get current(): Selection | null {
     return this.computed;
   }
@@ -164,38 +170,41 @@ class SelectionStore {
     return !!m && m.cards.some((c) => !this.gone(c.column) && !this.dataOf(c.column) && !this.failedOf(c.column));
   }
 
-  /** Apply a shape's cells (`cells`: its mask over all cells). A 1D range replaces the selection; a 2D shape replaces
-   *  the shapes (plain drag), adds to them or subtracts from them (filters and a range stay). Shapes that leave no
-   *  cells clear the selection; subtracting with no shape does nothing. */
-  apply(shape: SelShape, cells: Uint8Array) {
+  /** Apply a drawn part's cells (`cells`: its mask over all cells) with its op: 'set' replaces the parts, 'add' joins
+   *  them (as 'set' without parts), 'sub' takes it away, 'and' keeps the cells in both (as 'set' without parts); the
+   *  filter cards stay. Subtract or intersect with nothing selected does nothing (null). Parts that leave no cells
+   *  clear the selection. Returns the op used and the selected cells before and after. */
+  apply(shape: SelShape, cells: Uint8Array): Applied | null {
     const key = cellsKey();
     const total = dataset.summary?.n_obs ?? 0;
-    if (!key || cells.length !== total) return;
-    if (shape.shape.type === 'range') {
-      this.model = countMask(cells) ? { key, total, shapes: [], shapeMask: null, range: { ...shape, op: 'set' }, rangeMask: cells, cards: [] } : null;
-      return;
-    }
-    const base = this.live ?? { key, total, shapes: [], shapeMask: null, range: null, rangeMask: null, cards: [] };
-    const op: SelOp = base.shapes.length ? shape.op : shape.op === 'sub' ? 'sub' : 'set';
-    if (!base.shapes.length && op === 'sub') return;
-    const shapeMask = combine(base.shapeMask, cells, op);
+    if (!key || cells.length !== total) return null;
+    const cur = this.current;
+    const before = cur?.count ?? 0;
+    if ((shape.op === 'sub' || shape.op === 'and') && !cur) return null;
+    const base = this.live ?? { key, total, shapes: [], shapeMask: null, cards: [] };
+    const has = base.shapes.length > 0 && !!base.shapeMask;
+    const op: SelOp = has ? shape.op : shape.op === 'sub' ? 'sub' : 'set';
+    // subtracting with filters only: all cells minus the part
+    const from = has ? base.shapeMask : op === 'sub' ? new Uint8Array(total).fill(1) : null;
+    const shapeMask = combine(from, cells, op);
     if (!countMask(shapeMask)) {
       this.model = null;
-      return;
+      return { op, before, after: 0 };
     }
     const s = { ...shape, op };
-    this.model = { ...base, key, total, shapes: op === 'set' ? [s] : [...base.shapes, s], shapeMask };
+    this.model = { ...base, key, total, shapes: op === 'set' || !has ? [s] : [...base.shapes, s], shapeMask };
+    return { op, before, after: this.current?.count ?? 0 };
   }
 
   /** Replace the model (an empty one is no selection). */
   private set(m: Omit<SelModel, 'key' | 'total'>) {
     const key = cellsKey();
     const total = dataset.summary?.n_obs ?? 0;
-    this.model = key && (m.shapes.length || m.range || m.cards.length) ? { ...m, key, total } : null;
+    this.model = key && (m.shapes.length || m.cards.length) ? { ...m, key, total } : null;
   }
 
   private base(): Omit<SelModel, 'key' | 'total'> {
-    return this.live ?? { shapes: [], shapeMask: null, range: null, rangeMask: null, cards: [] };
+    return this.live ?? { shapes: [], shapeMask: null, cards: [] };
   }
 
   /** Edit the cards (fn gets a copy). */
@@ -274,14 +283,9 @@ class SelectionStore {
     );
   }
 
-  /** Remove the 2D shapes (filters and a range stay). */
+  /** Remove the drawn parts (the filter cards stay). */
   removeShapes() {
     this.set({ ...this.base(), shapes: [], shapeMask: null });
-  }
-
-  /** Remove the 1D range (shapes and filters stay). */
-  removeRange() {
-    this.set({ ...this.base(), range: null, rangeMask: null });
   }
 
   clear() {

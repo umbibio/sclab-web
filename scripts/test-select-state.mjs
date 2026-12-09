@@ -1,7 +1,8 @@
 // The selection and the Select tab's actions (state/selection, state/selectRun) in node against the mock backend:
 // Vite bundles them with the Svelte plugin (runes compile), then a dataset opens and the flows run through the objects
 // the components use. No DOM, no Python. Checks: filters ∩ shape counts against an independent count; the mode and
-// its reason with filters; Keep through the dry run, the dialog text, the job, the toast (keptToast), History and the
+// its reason with filters; the modifiers across 1D and 2D (union, subtract, intersect of ranges, categories and shapes:
+// counts, as code or as mask with the reason, the backend's dry run of the code form, Alt/Ctrl with nothing selected); Keep through the dry run, the dialog text, the job, the toast (keptToast), History and the
 // cleared selection; Drop of a mask selection (selection.store first); Label: the form's checks (new key exists,
 // boolean labels), a new key, a boolean key, the toast, selection and count unchanged.
 //
@@ -112,6 +113,106 @@ selection.setAll('leiden', false);
 eq([selection.current, !!selection.live], [null, true], 'no active card: nothing selected, the card stays');
 selection.clear();
 eq(selection.live, null, 'cleared');
+
+// ---------- modifiers across views: union, subtract, intersect; filter or mask ----------
+{
+  const tcv = (await call('plot.color', { column: 'total_counts' })).values;
+  const lei = await call('plot.color', { column: 'leiden' });
+  const ext = [Math.min(...tcv.filter(Number.isFinite)), Math.max(...tcv.filter(Number.isFinite))];
+  const nan = tcv.some((v) => !Number.isFinite(v));
+  const span = ext[1] - ext[0];
+  const at = (f) => ext[0] + f * span;
+  const tcRange = (op, a, b) => ({
+    part: { op, shape: { type: 'range', column: 'total_counts', lo: a, hi: b, text: `total_counts ${a}–${b}`, ext, nan }, on: 'total_counts', exact: true },
+    cells: S.inRange(tcv, a, b),
+  });
+  const catPart = (op, v) => ({
+    part: { op, shape: { type: 'cats', column: 'leiden', values: [v], text: `leiden = ${v}` }, on: 'leiden', exact: true },
+    cells: Uint8Array.from(lei.codes, (c) => (lei.categories[c] === v ? 1 : 0)),
+  });
+  const ap = ({ part, cells }) => selection.apply(part, cells);
+  const or = (a, b) => a.map((v, i) => v | b[i]);
+  const and = (a, b) => a.map((v, i) => v & b[i]);
+  const not = (a) => a.map((v) => v ^ 1);
+  /** the backend's dry run of the record as code (sclab's filters and shape) */
+  const backendCount = async () => {
+    const fp = S.toFilterParams(selection.current);
+    eq('mask' in fp, false, 'as code');
+    return (await call('selection.count', { filters: fp.filters, ...(fp.shape ? { shape: fp.shape } : {}) })).selected;
+  };
+  selection.clear();
+
+  // subtract or intersect with nothing selected: nothing happens
+  eq(ap({ ...tcRange('sub', at(0.1), at(0.2)) }), null, 'Alt with no selection: nothing');
+  eq(ap({ ...tcRange('and', at(0.1), at(0.2)) }), null, 'Ctrl with no selection: nothing');
+  eq(selection.current, null, 'still no selection');
+
+  // 1D range, then Ctrl-box on the UMAP: intersect stays code (filter + shape)
+  const r1 = tcRange('set', at(0.05), at(0.5));
+  eq(ap(r1).op, 'set', '1D range replaces');
+  const and1 = and(r1.cells, boxCells);
+  const res = selection.apply({ op: 'and', shape: box, on: 'UMAP', exact: true }, boxCells);
+  eq([res.op, res.before, res.after], ['and', S.countMask(r1.cells), S.countMask(and1)], 'intersect: before and after');
+  eq([S.modeOf(selection.current), S.summaryOf(selection.current)], ['code', 'range on total_counts ∩ box on UMAP'], '1D ∩ 2D: as code');
+  eq(await backendCount(), S.countMask(and1), 'backend counts the same cells (range ∩ box)');
+
+  // the same in the other order: box, then Shift-range: a shape ∪ a filter is a mask ("added shape")
+  selection.apply({ op: 'set', shape: box, on: 'UMAP', exact: true }, boxCells);
+  const r2 = tcRange('add', at(0.6), at(0.9));
+  const res2 = ap(r2);
+  const or2 = or(boxCells, r2.cells);
+  eq([res2.op, selection.current.count, S.maskReason(selection.current)], ['add', S.countMask(or2), 'added shape'], '2D ∪ 1D: a mask, its reason');
+  eq(S.summaryOf(selection.current), 'box on UMAP + range on total_counts', 'summary in drawing order');
+
+  // Alt-range on top of it: subtract from the mask selection
+  const r3 = tcRange('sub', at(0.7), at(0.8));
+  const res3 = ap(r3);
+  const want3 = and(or2, not(r3.cells));
+  eq([res3.op, res3.after, selection.current.count], ['sub', S.countMask(want3), S.countMask(want3)], 'subtract a range from a mixed selection');
+
+  // ranges on one column stay filters: union of overlapping ones, then trim the top with Alt
+  ap(tcRange('set', at(0.1), at(0.4)));
+  const u = tcRange('add', at(0.3), at(0.6));
+  ap(u);
+  eq([S.modeOf(selection.current), S.toFilterParams(selection.current).filters.total_counts], ['code', { between: [at(0.1), at(0.6)] }], 'overlapping ranges: one between');
+  const trim = tcRange('sub', at(0.5), ext[1] + 1);
+  ap(trim);
+  const wantT = and(S.inRange(tcv, at(0.1), at(0.6)), not(trim.cells));
+  eq([S.modeOf(selection.current), selection.current.count], ['code', S.countMask(wantT)], 'trimmed: still code');
+  eq(await backendCount(), S.countMask(wantT), 'backend counts the trimmed range the same');
+  ap(tcRange('sub', at(0.2), at(0.3)));
+  eq(S.maskReason(selection.current), 'range with a gap', 'a hole in the range: a mask');
+
+  // categories picked on a grouped 1D plot: Shift adds a category, Ctrl-box keeps code
+  const c3 = catPart('set', '3');
+  const c5 = catPart('add', '5');
+  ap(c3);
+  ap(c5);
+  eq([S.modeOf(selection.current), S.toFilterParams(selection.current).filters.leiden], ['code', { isin: ['3', '5'] }], 'two categories: isin');
+  selection.apply({ op: 'and', shape: box, on: 'UMAP', exact: true }, boxCells);
+  const wantC = and(or(c3.cells, c5.cells), boxCells);
+  eq([S.modeOf(selection.current), selection.current.count, await backendCount()], ['code', S.countMask(wantC), S.countMask(wantC)], 'categories ∩ box: code, same count');
+  const r4 = selection.apply({ op: 'sub', shape: box, on: 'UMAP', exact: true }, boxCells);
+  eq([r4.after, selection.current], [0, null], 'nothing left: the selection clears');
+
+  // a plain drag replaces the drawn parts; the filter cards stay
+  selection.addFilter('leiden');
+  await until(() => !!selection.dataOf('leiden'), 'leiden values (modifiers)');
+  selection.toggleValue('leiden', '0');
+  selection.toggleValue('leiden', '1');
+  const r5 = tcRange('set', at(0.0), at(0.5));
+  ap(r5);
+  const card = Uint8Array.from(lei.codes, (c) => (['0', '1'].includes(lei.categories[c]) ? 1 : 0));
+  eq([selection.live.cards.length, selection.current.count], [1, S.countMask(and(r5.cells, card))], 'plain 1D range: the card stays (range ∩ card)');
+  // filters only: Alt-range subtracts from all cells (∩ the card); reaching the top end stays code (one bound)
+  selection.removeShapes();
+  const r6 = tcRange('sub', at(0.5), ext[1] + 1);
+  ap(r6);
+  const want6 = and(not(r6.cells), card);
+  eq([selection.current.count, S.modeOf(selection.current)], [S.countMask(want6), nan ? 'mask' : 'code'], 'filters only, then Alt: all minus the range, ∩ the card');
+  if (!nan) eq(await backendCount(), S.countMask(want6), 'backend agrees (filters only − range)');
+  selection.clear();
+}
 
 // ---------- disabled reasons ----------
 eq(selectRun.reason('keep'), 'Select cells first', 'nothing selected');

@@ -83,6 +83,8 @@ export interface PlotTheme {
   frame: string;
   axis: string;
   ink: string;
+  /** a subtracted shape while it is dragged (--sc-ink-2) */
+  ink2: string;
   muted: string;
   line: string;
   surface: string;
@@ -111,6 +113,7 @@ export function readTheme(el: Element): PlotTheme {
     frame: v('--sc-plot-frame', '#E2E4E8'),
     axis: v('--sc-plot-axis', '#53575E'),
     ink: v('--sc-ink', '#1B1E23'),
+    ink2: v('--sc-ink-2', '#53575E'),
     muted: v('--sc-muted', '#53575E'),
     line: v('--sc-line', '#CDD0D5'),
     surface: v('--sc-surface', '#FFFFFF'),

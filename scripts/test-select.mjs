@@ -1,6 +1,8 @@
 // Unit checks of the cell selection geometry (src/lib/plot/select.ts): box, lasso polygon and 1D range on typed
 // arrays, how shapes combine, the speed on 1M cells, and the selection record (summary, "as code" or "as mask", the
-// filter_rows params), the filter cards (masks, sclab filters, texts) and the History text of the selection steps.
+// filter_rows params), the filter cards (masks, sclab filters, texts), the selection modifiers (keys, texts; union,
+// subtract and intersect of parts as sclab filters or a mask with its reason, checked against a JS selection_mask on
+// random part sequences) and the History text of the selection steps.
 // Synthetic data only. Node strips the TypeScript types itself.
 //
 //   node scripts/test-select.mjs
@@ -12,6 +14,7 @@ import {
   cardText,
   combine,
   countMask,
+  formOf,
   fullText,
   inBox,
   inPolygon,
@@ -23,6 +26,7 @@ import {
   summaryOf,
   toFilterParams,
 } from '../src/lib/plot/select.ts';
+import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf } from '../src/lib/plot/selKeys.ts';
 
 let checks = 0;
 const ok = (name, fn) => {
@@ -139,6 +143,8 @@ ok('combine: replace, add (union), subtract; invert', () => {
   assert.deepEqual(Array.from(combine(a, b, 'set')), [0, 1, 1, 0]);
   assert.deepEqual(Array.from(combine(a, b, 'add')), [1, 1, 1, 0]);
   assert.deepEqual(Array.from(combine(a, b, 'sub')), [1, 0, 0, 0]);
+  assert.deepEqual(Array.from(combine(a, b, 'and')), [0, 1, 0, 0]);
+  assert.deepEqual(Array.from(combine(null, b, 'and')), [0, 0, 0, 0]);
   assert.deepEqual(Array.from(combine(null, b, 'add')), [0, 1, 1, 0]);
   assert.deepEqual(Array.from(combine(null, b, 'sub')), [0, 0, 0, 0]);
   assert.deepEqual(Array.from(invertMask(a)), [0, 0, 1, 1]);
@@ -188,7 +194,8 @@ ok('record: one exact shape as code, anything else as mask; summaries', () => {
   assert.equal(modeOf(two), 'mask');
   assert.equal(summaryOf(two), '2 shapes on UMAP');
   const mixed = sel([{ op: 'set', shape: box, on: 'UMAP', exact: true }, { op: 'sub', shape: lasso, on: 'PCA', exact: true }]);
-  assert.equal(summaryOf(mixed), '2 shapes');
+  assert.equal(summaryOf(mixed), 'box on UMAP − lasso on PCA');
+  assert.equal(maskReason(mixed), 'subtracted shape');
   // 1D range: an obs column as a between filter, a component or gene as a mask
   const range = { type: 'range', column: 'total_counts', lo: 1200, hi: 3400, text: 'total_counts 1,200–3,400' };
   const r1 = sel([{ op: 'set', shape: range, on: 'total_counts', exact: true }]);
@@ -242,7 +249,7 @@ ok('record with filters: as code with the filters, mask reasons, texts', () => {
   assert.equal(summaryOf(sel({ filters: [f1] })), 'leiden 0–3');
   assert.deepEqual(toFilterParams(sel({ filters: [f1] })), { filters: { leiden: f1.filter }, shape: null });
   // reasons
-  assert.equal(maskReason(sel({ shapes: [L, { ...L, op: 'add' }], filters: [f1] })), 'several shapes');
+  assert.equal(maskReason(sel({ shapes: [L, { ...L, op: 'add', shape: { ...lasso, polygon: [[0, 0], [2, 0], [0, 2]] } }], filters: [f1] })), 'several shapes');
   assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false, why: 'gene on an axis' }] })), 'gene on an axis');
   assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false }] })), 'log axes');
   const pc = { op: 'set', shape: { type: 'range', column: null, lo: 1, hi: 2, text: 'PC1 1.00–2.00' }, on: 'PC1', exact: false, why: 'PC range' };
@@ -251,6 +258,199 @@ ok('record with filters: as code with the filters, mask reasons, texts', () => {
   // a range and a card on the same number column: one between, the bounds intersected
   const tc = { op: 'set', shape: { type: 'range', column: 'pct', lo: 1, hi: 9, text: 'pct 1–9' }, on: 'pct', exact: true };
   assert.deepEqual(toFilterParams(sel({ range: tc, filters: [f2] })), { filters: { pct: { between: [1, 8] } }, shape: null });
+});
+
+// ---------------------------------------------------------------- selection modifiers (union, subtract, intersect)
+
+const keys = (o) => ({ shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...o });
+
+ok('modifiers: keys → op (Alt > Ctrl/⌘ > Shift; Mac: ⌘ only), hint texts, badge, live messages', () => {
+  assert.equal(opOf(keys({}), false), 'set');
+  assert.equal(opOf(keys({ shiftKey: true }), false), 'add');
+  assert.equal(opOf(keys({ altKey: true, shiftKey: true }), false), 'sub');
+  assert.equal(opOf(keys({ ctrlKey: true }), false), 'and');
+  assert.equal(opOf(keys({ metaKey: true }), false), 'set', 'Windows/Linux: Meta is not intersect');
+  assert.equal(opOf(keys({ ctrlKey: true }), true), 'set', 'Mac: Ctrl+click is a right click, not intersect');
+  assert.equal(opOf(keys({ metaKey: true, shiftKey: true }), true), 'and');
+  assert.equal(opOf(keys({ ctrlKey: true, altKey: true }), false), 'sub');
+  assert.equal(hintIdle(false), 'Drag to select · Shift add · Alt subtract · Ctrl intersect');
+  assert.equal(hintIdle(true), 'Drag to select · ⇧ add · ⌥ subtract · ⌘ intersect');
+  assert.deepEqual(HINT_HELD, { add: 'Add to selection', sub: 'Subtract from selection', and: 'Intersect with selection' });
+  assert.equal(NO_SEL_TO_CHANGE, 'No selection to change');
+  assert.deepEqual(BADGE, { set: '', add: '+', sub: '−', and: '∩' });
+  assert.equal(liveText('add', 2340, 2680), 'Added 340 cells · 2,680 selected');
+  assert.equal(liveText('sub', 2680, 2560), 'Removed 120 cells · 2,560 selected');
+  assert.equal(liveText('and', 2560, 900), 'Kept 900 cells · 900 selected');
+  assert.equal(liveText('set', 0, 900), '');
+});
+
+// parts of a record, in drawing order
+const UBOX = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [0, 1] };
+const PBOX = { type: 'box', basis: 'X_pca', dims: [0, 1], x: [0, 1], y: [0, 1] };
+const ULASSO = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [[0, 0], [1, 0], [0, 1]] };
+const shp = (op, shape, on) => ({ op, shape, on, exact: true });
+const rng = (op, column, lo, hi, o = {}) => ({ op, shape: { type: 'range', column, lo, hi, text: `${column} ${lo}–${hi}`, ...o }, on: column, exact: true });
+const cat = (op, column, values) => ({ op, shape: { type: 'cats', column, values, text: values.length === 1 ? `${column} = ${values[0]}` : `${column} in ${values.join(', ')}` }, on: column, exact: true });
+const rec = (shapes, filters = []) => ({ key: 'k', total: 3, mask: Uint8Array.from([1, 1, 0]), count: 2, shapes, filters });
+const code = (shapes, filters) => {
+  const f = formOf(rec(shapes, filters));
+  assert.ok('form' in f, `expected as code, got mask (${f.why})`);
+  return { filters: f.form.filters, shape: f.form.shape };
+};
+const why = (shapes, filters) => maskReason(rec(shapes, filters));
+
+ok('ranges on one column: union of overlapping ranges, intersect, trim stay filters; disjoint or a gap is a mask', () => {
+  assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('add', 'tc', 200, 500)]), { filters: { tc: { between: [100, 500] } }, shape: null });
+  assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('add', 'tc', 300, 500)]), { filters: { tc: { between: [100, 500] } }, shape: null }, 'touching ranges');
+  assert.equal(why([rng('set', 'tc', 100, 200), rng('add', 'tc', 300, 500)]), 'disjoint ranges');
+  assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('and', 'tc', 200, 500)]), { filters: { tc: { between: [200, 300] } }, shape: null });
+  // subtract the top: [100, 200) as an inclusive bound just below 200
+  const top = code([rng('set', 'tc', 100, 300), rng('sub', 'tc', 200, 500)]).filters.tc.between;
+  assert.equal(top[0], 100);
+  assert.ok(top[1] < 200 && top[1] > 199.9999999, `upper bound ${top[1]}`);
+  const bottom = code([rng('set', 'tc', 100, 300), rng('sub', 'tc', 0, 150)]).filters.tc.between;
+  assert.ok(bottom[0] > 150 && bottom[0] < 150.0000001 && bottom[1] === 300);
+  assert.equal(why([rng('set', 'tc', 100, 300), rng('sub', 'tc', 150, 200)]), 'range with a gap');
+  assert.equal(why([rng('set', 'tc', 100, 300), rng('add', 'pct', 1, 2)]), 'union across columns');
+  assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('and', 'pct', 1, 2)]), { filters: { tc: { between: [100, 300] }, pct: { between: [1, 2] } }, shape: null });
+});
+
+ok('categories (a group label on a grouped 1D plot): isin joined, intersected, subtracted (not_in)', () => {
+  assert.deepEqual(code([cat('set', 'leiden', ['3'])]), { filters: { leiden: { isin: ['3'] } }, shape: null });
+  assert.deepEqual(code([cat('set', 'leiden', ['3']), cat('add', 'leiden', ['5'])]).filters, { leiden: { isin: ['3', '5'] } });
+  assert.deepEqual(code([cat('set', 'leiden', ['3']), cat('add', 'leiden', ['5']), cat('sub', 'leiden', ['3'])]).filters, { leiden: { isin: ['5'] } });
+  assert.deepEqual(code([cat('set', 'leiden', ['3']), cat('and', 'leiden', ['5'])]).filters, { leiden: { isin: [] } });
+  assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), cat('sub', 'leiden', ['3'])]), { filters: { leiden: { not_in: ['3'] } }, shape: ULASSO });
+  const b = { op: 'set', shape: { type: 'cats', column: 'is_doublet', values: ['True'], bool: true, text: 'is_doublet = True' }, on: 'is_doublet', exact: true };
+  assert.deepEqual(code([b]).filters, { is_doublet: { isin: [true] } });
+  assert.equal(summaryOf(rec([cat('set', 'leiden', ['3']), cat('add', 'leiden', ['5'])])), 'leiden = 3 + leiden = 5');
+});
+
+ok('across views: a shape ∩ a 1D range or category stays code; shape combos and a shape ∪ a filter are masks', () => {
+  assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), rng('and', 'tc', 100, 300)]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO });
+  assert.deepEqual(code([rng('set', 'tc', 100, 300), shp('and', ULASSO, 'UMAP')]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO }, '1D first, then Ctrl-lasso');
+  assert.equal(summaryOf(rec([shp('set', ULASSO, 'UMAP'), cat('and', 'leiden', ['3'])])), 'lasso on UMAP ∩ leiden = 3');
+  assert.equal(why([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')]), 'added shape', '1D range, then Shift-lasso');
+  assert.equal(summaryOf(rec([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')])), 'range on tc + lasso on UMAP');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', UBOX, 'UMAP')]), 'several shapes');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', PBOX, 'PCA')]), 'shapes on several views');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', UBOX, 'UMAP')]), 'intersected shapes');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', PBOX, 'PCA')]), 'shapes on several views');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('sub', UBOX, 'UMAP')]), 'subtracted shape');
+  // the same shape added again changes nothing: still code
+  assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), shp('add', ULASSO, 'UMAP')]).shape, ULASSO);
+  // a non-exact part: its own reason wins
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), { ...rng('and', null, 1, 2), exact: false, why: 'PC range' }]), 'PC range');
+});
+
+ok("subtract a range reaching the variable's end: one bound (no missing values), a gap otherwise", () => {
+  const tr = (o) => rng('sub', 'tc', 500, 900, { ext: [10, 900], ...o });
+  assert.ok(code([shp('set', ULASSO, 'UMAP'), tr({})]).filters.tc.le < 500);
+  assert.ok('ge' in code([shp('set', ULASSO, 'UMAP'), rng('sub', 'tc', 0, 500, { ext: [10, 900] })]).filters.tc);
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), tr({ nan: true })]), 'range with a gap', 'missing values would leave the mask');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), tr({ ext: null })]), 'range with a gap', 'ends unknown');
+  // filters only, then Alt-drag: all cells minus the range, ANDed with the card
+  const f = { column: 'leiden', filter: { isin: ['0'] }, text: 'leiden = 0' };
+  const sub0 = [rng('sub', 'tc', 500, 900, { ext: [10, 900] })];
+  assert.ok('le' in code(sub0, [f]).filters.tc);
+  assert.deepEqual(code(sub0, [f]).filters.leiden, { isin: ['0'] });
+  assert.equal(summaryOf(rec(sub0, [f])), 'leiden = 0 · − tc 500–900');
+});
+
+ok('summaries: drawing order with + − ∩; more than 3 parts on the chip as "4 parts · UMAP, PCA"; History lists all', () => {
+  const a = rec([shp('set', ULASSO, 'UMAP'), shp('add', UBOX, 'UMAP'), rng('add', 'total_counts', 1, 2)]);
+  assert.equal(summaryOf(a), '2 shapes on UMAP + range on total_counts');
+  const b = rec([shp('set', ULASSO, 'UMAP'), shp('sub', PBOX, 'PCA')]);
+  assert.equal(summaryOf(b), 'lasso on UMAP − box on PCA');
+  const c = rec([shp('set', ULASSO, 'UMAP'), shp('sub', PBOX, 'PCA'), rng('and', 'tc', 1, 2), cat('add', 'leiden', ['3'])]);
+  assert.equal(summaryOf(c), '4 parts · UMAP, PCA, tc, leiden');
+  assert.equal(fullText(c), 'lasso on UMAP − box on PCA ∩ range on tc + leiden = 3');
+});
+
+ok("random part sequences: whenever the record is code, sclab's filters and shape pick exactly the drawn cells", () => {
+  // synthetic cells: an embedding, a count column (no missing), a fraction with missing values, a categorical
+  let seed = 11;
+  const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) + 0.5) / 4294967296;
+  const n = 3000;
+  const ux = new Float32Array(n);
+  const uy = new Float32Array(n);
+  const tc = new Float32Array(n);
+  const pct = new Float32Array(n);
+  const lei = new Array(n);
+  for (let i = 0; i < n; i++) {
+    ux[i] = rnd() * 10;
+    uy[i] = rnd() * 10;
+    tc[i] = Math.round(rnd() * 1000);
+    pct[i] = rnd() < 0.1 ? NaN : rnd() * 20;
+    lei[i] = String(Math.floor(rnd() * 6));
+  }
+  const cols = { tc, pct, leiden: lei };
+  const ext = (v) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const a of v) if (Number.isFinite(a)) (lo = Math.min(lo, a)), (hi = Math.max(hi, a));
+    return [lo, hi];
+  };
+  // sclab's selection_mask, in JS (pandas: a missing value passes only not_in)
+  const pass = (f, v) => {
+    if (typeof v === 'number' && Number.isNaN(v)) return 'not_in' in f;
+    if ('between' in f) return v >= f.between[0] && v <= f.between[1];
+    if ('ge' in f) return v >= f.ge;
+    if ('le' in f) return v <= f.le;
+    if ('isin' in f) return f.isin.includes(v);
+    return !f.not_in.includes(v);
+  };
+  const evalForm = (form) => {
+    const m = form.shape ? inBox(ux, uy, form.shape.x[0], form.shape.x[1], form.shape.y[0], form.shape.y[1]) : new Uint8Array(n).fill(1);
+    for (const [c, f] of Object.entries(form.filters)) for (let i = 0; i < n; i++) if (m[i] && !pass(f, cols[c][i])) m[i] = 0;
+    return m;
+  };
+  const ops = ['add', 'sub', 'and'];
+  let asCode = 0;
+  let asMask = 0;
+  for (let t = 0; t < 600; t++) {
+    const parts = [];
+    let mask = null;
+    const k = 1 + Math.floor(rnd() * 4);
+    for (let j = 0; j < k; j++) {
+      const op = j ? ops[Math.floor(rnd() * 3)] : 'set';
+      const r = rnd();
+      let part;
+      let cells;
+      if (r < 0.3) {
+        const x0 = rnd() * 8;
+        const y0 = rnd() * 8;
+        const sh = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [x0, x0 + 1 + rnd() * 4], y: [y0, y0 + 1 + rnd() * 4] };
+        part = shp(op, sh, 'UMAP');
+        cells = inBox(ux, uy, sh.x[0], sh.x[1], sh.y[0], sh.y[1]);
+      } else if (r < 0.7) {
+        const c = rnd() < 0.5 ? 'tc' : 'pct';
+        const e = ext(cols[c]);
+        const a = e[0] - 1 + rnd() * (e[1] - e[0] + 2);
+        const b = Math.min(e[1] + 1, a + rnd() * (e[1] - e[0]) * 0.6);
+        part = rng(op, c, a, b, { ext: e, nan: c === 'pct' });
+        cells = inRange(cols[c], a, b);
+      } else {
+        const v = [String(Math.floor(rnd() * 6))];
+        part = cat(op, 'leiden', v);
+        cells = Uint8Array.from(lei, (x) => (x === v[0] ? 1 : 0));
+      }
+      mask = combine(mask, cells, op);
+      parts.push(part);
+    }
+    const f = formOf({ key: 'k', total: n, mask, count: countMask(mask), shapes: parts, filters: [] });
+    if ('why' in f) {
+      asMask++;
+      continue;
+    }
+    asCode++;
+    const got = evalForm(f.form);
+    let diff = 0;
+    for (let i = 0; i < n; i++) if (got[i] !== mask[i]) diff++;
+    assert.equal(diff, 0, `parts ${JSON.stringify(parts.map((p) => [p.op, p.shape.type, p.shape.column ?? '', p.shape.lo ?? p.shape.values ?? '']))} → ${JSON.stringify(f.form.filters)}`);
+  }
+  console.log(`   ${asCode} sequences as code (same cells), ${asMask} as mask`);
+  assert.ok(asCode > 150 && asMask > 50, `${asCode} code, ${asMask} mask`);
 });
 
 ok('History text of filter_rows / apply_label entries', () => {

@@ -1,9 +1,13 @@
 <!-- The 1D plot (Plot.dc.html dims '1D', see plot/dist1dDraw.ts): one variable as a histogram or a density, or grouped
      as violins or strips; a canvas sized to its box (grouped rows below 150 px make the box scroll). Dragging along the
-     value axis selects a range of cells: the band draws live and the range goes to `onrange` on release. -->
+     value axis selects a range of cells: the band draws live and the range goes to `onrange` on release, with how it
+     combines (selKeys: the keys held at release, once the pointer moved 4 px). Grouped, a click on a group's label
+     picks its category (`oncat`, with the keys held). `cells`: the selected cells, drawn ink. -->
 <script lang="ts">
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
-  import { distHeight, distModel, drawDist, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import { distHeight, distModel, drawDist, groupAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import type { SelOp } from '../../plot/select';
+  import { MOD_MOVE_PX, opOf } from '../../plot/selKeys';
 
   let {
     input,
@@ -12,10 +16,12 @@
     gkind,
     highlight,
     band = null,
+    cells = null,
     right = 0,
     dim = false,
     label,
     onrange,
+    oncat,
   }: {
     input: DistInput;
     hist: 'hist' | 'density';
@@ -25,12 +31,16 @@
     highlight: number[];
     /** the selected range (plotted units) */
     band?: [number, number] | null;
+    /** the selected cells (1 = in), drawn ink */
+    cells?: Uint8Array | null;
     /** px kept free on the right (the legend) */
     right?: number;
     dim?: boolean;
     label: string;
-    /** a range was dragged (plotted units) */
-    onrange?: (lo: number, hi: number) => void;
+    /** a range was dragged (plotted units), and how it combines */
+    onrange?: (lo: number, hi: number, op: SelOp) => void;
+    /** grouped: a group's label was clicked (its category code), and how it combines */
+    oncat?: (code: number, op: SelOp) => void;
   } = $props();
 
   let wrap = $state<HTMLDivElement>();
@@ -41,6 +51,10 @@
   let themeTick = $state(0);
   let theme = $state.raw<PlotTheme | null>(null);
   let drag = $state<{ a: number; b: number; row: number; x: number; y: number; moved: boolean } | null>(null);
+  /** a press on a group's label: its code (a click picks it) */
+  let press: { code: number; x: number; y: number } | null = null;
+  /** the pointer is over a group's label */
+  let overCat = $state(false);
   let geo: DistGeometry | null = null;
 
   $effect(() => {
@@ -82,7 +96,7 @@
     if (cv.height !== H) cv.height = H;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    geo = drawDist(ctx, m, w, ch, dpr, { hist, bins, gkind, highlight, band: shown, theme, right });
+    geo = drawDist(ctx, m, w, ch, dpr, { hist, bins, gkind, highlight, band: shown, cells, theme, right });
   });
 
   const local = (e: PointerEvent) => {
@@ -91,8 +105,15 @@
   };
 
   function down(e: PointerEvent) {
-    if (!onrange || !geo || e.button !== 0) return;
+    if (!geo || e.button !== 0) return;
     const p = local(e);
+    const code = oncat ? groupAt(geo, p.x, p.y) : null;
+    if (code != null) {
+      press = { code, x: p.x, y: p.y };
+      e.preventDefault();
+      return;
+    }
+    if (!onrange) return;
     const at = valueAt(geo, p.x, p.y, false);
     if (!at) return;
     cv!.setPointerCapture(e.pointerId);
@@ -101,22 +122,34 @@
   }
 
   function move(e: PointerEvent) {
-    if (!drag || !geo) return;
+    if (!geo) return;
     const p = local(e);
+    if (!drag) {
+      overCat = !!oncat && groupAt(geo, p.x, p.y) != null;
+      return;
+    }
     const at = valueAt(geo, p.x, p.y, true, drag.row >= 0 ? drag.row : null);
     if (!at) return;
-    drag = { ...drag, b: at.v, moved: drag.moved || Math.abs(p.x - drag.x) + Math.abs(p.y - drag.y) > 3 };
+    drag = { ...drag, b: at.v, moved: drag.moved || Math.hypot(p.x - drag.x, p.y - drag.y) >= MOD_MOVE_PX };
   }
 
-  function up() {
+  function up(e: PointerEvent) {
     const d = drag;
+    const c = press;
     drag = null;
-    if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b));
+    press = null;
+    if (e.type !== 'pointerup') return;
+    if (c && geo) {
+      const p = local(e);
+      if (Math.hypot(p.x - c.x, p.y - c.y) < MOD_MOVE_PX && groupAt(geo, p.x, p.y) === c.code) oncat?.(c.code, opOf(e));
+      return;
+    }
+    if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b), opOf(e));
   }
 
   /** Draw the plot on a 2D context at `scale` (the PNG export), the area w × h CSS px. */
   export function paint(ctx: CanvasRenderingContext2D, pw: number, ph: number, scale: number, t: PlotTheme) {
-    if (model) drawDist(ctx, model, pw, ph, scale, { hist, bins, gkind, highlight, band, theme: t, right: 0 });
+    if (model) drawDist(ctx, model, pw, ph, scale, { hist, bins, gkind, highlight, band, cells, theme: t, right: 0 });
   }
 </script>
 
@@ -125,9 +158,11 @@
     bind:this={cv}
     aria-label={label}
     class:sel={!!onrange}
+    class:pick={overCat}
     style="width:{w}px;height:{ch}px"
     onpointerdown={down}
     onpointermove={move}
+    onpointerleave={() => (overCat = false)}
     onpointerup={up}
     onpointercancel={up}
   ></canvas>
@@ -152,5 +187,8 @@
   canvas.sel {
     cursor: crosshair;
     touch-action: none;
+  }
+  canvas.pick {
+    cursor: pointer;
   }
 </style>

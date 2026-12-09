@@ -50,6 +50,11 @@ ok('histogram counts every finite value once, selection per bin', () => {
   assert.equal(h.counts[9], 2); // 10 goes into the last bin
   assert.equal(h.sel.reduce((a, b) => a + b, 0), 4);
   assert.equal(histogram(v, 0, 10, 5).sel, null);
+  // any selection's cells (a lasso from 2D, several ranges): the selected ones per bin
+  const cells = Uint8Array.from([1, 0, 0, 1, 0, 1, 1, 0]);
+  const hc = histogram(v, 0, 10, 10, null, cells);
+  assert.deepEqual([hc.sel[0], hc.sel[1], hc.sel[9]], [1, 1, 1]);
+  assert.equal(hc.sel.reduce((a, b) => a + b, 0), 3, 'the NaN cell is selected but not drawn');
 });
 
 ok('autoBins: Freedman–Diaconis within 10–80', () => {

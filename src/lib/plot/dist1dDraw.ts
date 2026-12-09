@@ -1,8 +1,8 @@
 // Drawing of the 1D plot (Plot.dc.html draw1D) on a 2D canvas: ungrouped a histogram or a density in the neutral point
 // grey, the value axis horizontal; grouped violins or strips in the category colors, groups along the horizontal axis
 // in legend order and the value vertical (many groups wrap into rows sharing the value scale). A range selection shows
-// as a light ink band with its end values; the cells in it are drawn ink. The same routine draws the screen and the PNG
-// export (`scale` device px per CSS px).
+// as a light ink band with its end values; the selected cells (`cells`, any selection; else the band's) are drawn ink.
+// The same routine draws the screen and the PNG export (`scale` device px per CSS px).
 import type { PlotTheme } from './colormaps';
 import { autoBins, extent, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupStats } from './dist1d';
 import { axisTicks } from './ticks';
@@ -41,6 +41,8 @@ export interface DistOptions {
   highlight: number[];
   /** the selected range or the one being dragged (plotted units) */
   band: [number, number] | null;
+  /** the selected cells (1 = in; the shared selection), drawn ink; null: the band's cells */
+  cells?: Uint8Array | null;
   theme: PlotTheme;
   /** px kept free on the right (the legend) */
   right: number;
@@ -49,7 +51,18 @@ export interface DistOptions {
 /** Where the value axis is (for turning a pointer into a value): horizontal, or one row of groups per band. */
 export type DistGeometry =
   | { kind: 'h'; x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }
-  | { kind: 'g'; x0: number; x1: number; rows: { y0: number; y1: number }[]; lo: number; hi: number };
+  | {
+      kind: 'g';
+      x0: number;
+      x1: number;
+      rows: { y0: number; y1: number }[];
+      lo: number;
+      hi: number;
+      /** the groups' slots: width, slots per row, the category code in each (legend order) */
+      slot: number;
+      per: number;
+      codes: number[];
+    };
 
 const MARGIN = { l: 52, r: 16, t: 10, b: 24 };
 const GROUP_W = 52;
@@ -119,6 +132,9 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   const y1 = Math.max(y0 + 20, h - MARGIN.b);
   const X = (v: number) => x0 + ((v - lo) / (hi - lo)) * (x1 - x0);
   const band = o.band;
+  const cells = o.cells && o.cells.length === values.length ? o.cells : null;
+  /** the selected part drawn ink over the rest (grey) */
+  const marked = !!band || !!cells;
   let series: Float64Array;
   let sel: Float64Array | null = null;
   const density = o.hist === 'density';
@@ -126,13 +142,18 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   if (density) {
     m.density ??= kde(values, lo, hi, G);
     series = m.density.y;
-    if (band) sel = series.map((y, k) => {
-      const x = lo + ((hi - lo) * k) / (G - 1);
-      return x >= band[0] && x <= band[1] ? y : 0;
-    });
+    if (cells) {
+      const idx: number[] = [];
+      for (let i = 0; i < cells.length; i++) if (cells[i]) idx.push(i);
+      sel = kde(values, lo, hi, G, m.density.bw, idx, m.density.n).y;
+    } else if (band)
+      sel = series.map((y, k) => {
+        const x = lo + ((hi - lo) * k) / (G - 1);
+        return x >= band[0] && x <= band[1] ? y : 0;
+      });
   } else {
     const nb = o.bins === 'auto' ? autoBins(values) : Number(o.bins) || 10;
-    const hs = histogram(values, lo, hi, nb, band);
+    const hs = histogram(values, lo, hi, nb, cells ? null : band, cells);
     series = hs.counts;
     sel = hs.sel;
   }
@@ -171,11 +192,11 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
       ctx.fill();
       ctx.globalAlpha = 1;
     };
-    area(series, band ? t.na : t.point, band ? 0.55 : 0.28);
+    area(series, marked ? t.na : t.point, marked ? 0.55 : 0.28);
     if (sel) area(sel, t.overlay, 0.85);
     ctx.beginPath();
     series.forEach((y, k) => (k ? ctx.lineTo(GX(k), Y(y)) : ctx.moveTo(GX(k), Y(y))));
-    ctx.strokeStyle = band ? t.point : t.axis;
+    ctx.strokeStyle = marked ? t.point : t.axis;
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.stroke();
@@ -199,7 +220,7 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
       ctx.closePath();
       ctx.fill();
     };
-    series.forEach((c, k) => bar(k, c, band ? t.na : t.point));
+    series.forEach((c, k) => bar(k, c, marked ? t.na : t.point));
     if (sel) sel.forEach((c, k) => bar(k, c, t.overlay));
   }
   if (band) {
@@ -232,6 +253,8 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   const { lo, hi } = m;
   const hl = new Set(o.highlight);
   const band = o.band;
+  const cells = o.cells && o.cells.length === values.length ? o.cells : null;
+  const marked = !!band || !!cells;
   const av = Math.max(60, w - MARGIN.l - o.right);
   let per = Math.max(1, Math.floor(av / GROUP_W));
   const nRows = Math.ceil(groups.length / per) || 1;
@@ -283,9 +306,9 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
         ctx.arc(cx + jitter(i) * jw, Y(values[i]), r, 0, Math.PI * 2);
         ctx.fill();
       };
-      const inBand = (i: number) => !!band && values[i] >= band[0] && values[i] <= band[1];
-      for (const i of pts) if (!inBand(i)) dot(i, col, band ? 0.3 : dim ? 0.55 : 0.7, 1.6);
-      if (band) for (const i of pts) if (inBand(i)) dot(i, t.overlay, 0.9, 1.8);
+      const inBand = (i: number) => (cells ? !!cells[i] : !!band && values[i] >= band[0] && values[i] <= band[1]);
+      for (const i of pts) if (!inBand(i)) dot(i, col, marked ? 0.3 : dim ? 0.55 : 0.7, 1.6);
+      if (marked) for (const i of pts) if (inBand(i)) dot(i, t.overlay, 0.9, 1.8);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = t.halo;
       ctx.lineWidth = 4;
@@ -339,7 +362,16 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       tag(ctx, t, rangeText(band[0], log), gx1 - 4, b + 9, 'right');
     }
   }
-  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi };
+  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code) };
+}
+
+/** The category code of the group whose label is under (x, y) (grouped plots; null: none). */
+export function groupAt(g: DistGeometry, x: number, y: number): number | null {
+  if (g.kind !== 'g' || !(g.slot > 0)) return null;
+  const r = g.rows.findIndex((b) => y >= b.y1 + 2 && y <= b.y1 + LABEL_H);
+  if (r < 0 || x < g.x0 || x >= g.x1) return null;
+  const q = r * g.per + Math.floor((x - g.x0) / g.slot);
+  return q < g.codes.length && Math.floor((x - g.x0) / g.slot) < g.per ? g.codes[q] : null;
 }
 
 /** The value under (x, y) on the value axis, null outside the plot (`clamp`: while dragging, clamped to the ends;
