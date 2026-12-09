@@ -832,8 +832,9 @@ export interface ViewSpec {
   name: string;
   /** ISO 8601 */
   created?: string;
-  /** "controls": the plot controls; "gene": colored by `gene` (sclab's Gene Expression plots) */
-  source: 'controls' | 'gene';
+  /** "controls": the plot controls; "gene": colored by `gene` (sclab's Gene Expression plots); "genes": the app's Genes
+   *  tab (`genes`; stored beside sclab's list, uns["sclab"]["genes_views"], since sclab's reader keeps the other two) */
+  source: 'controls' | 'gene' | 'genes';
   /** sclab's PlotterControls values (data_key, n_dimensions, selected_axes_1…, color, marker_size, …) */
   controls: Record<string, unknown>;
   /** the zoom: plotly axis ranges (log10 units on log axes), or a 3D camera; null: the whole data */
@@ -846,6 +847,8 @@ export interface ViewSpec {
   n_obs?: number;
   settings?: { min_size?: number; marker_px?: number };
   gene?: { gene: string; layer: string; colorscale: string | null };
+  /** a Genes view: the tab's gene, layer (null: the default), X, Split by and display options (GenesOpts) */
+  genes?: { gene: string; layer: string | null; x: string; split: string; o: Record<string, unknown> };
   /** the app's own fields */
   web?: {
     /** successful history entries when pinned; null: pinned on other data (no prefix of the history matches) */
@@ -1221,6 +1224,10 @@ export interface Methods {
     } & GenesCells;
     result: GenesTrend | GenesMiss;
   };
+  /** The Python of a pinned Genes view (its Code): the call genes.by_group / genes.trend write for these params, all
+   *  cells; nothing is computed. by_group: gene, groupby, layer, split_by, n_points (a strip); trend: gene, x_key,
+   *  layer, bins, binning, fit, frac, roughness, seed, period. */
+  'genes.code': { params: { kind: 'by_group' | 'trend'; params: Record<string, unknown> }; result: { code: string } };
   /** Pinned views stored in the dataset; a notebook view gets `web.history_success` from its history_hash. */
   'views.load': { params: Record<string, never>; result: { views: ViewSpec[] } };
   /** Store the pinned views in the dataset (uns["sclab"]["views"]); fills each view's history_hash. */

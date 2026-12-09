@@ -33,7 +33,7 @@ import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
-import { genesByGroup, genesTrend } from './mockGenes';
+import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -2151,6 +2151,19 @@ export class MockBackend implements Backend {
         result = this.genes(method, p);
         break;
       }
+      case 'genes.code': {
+        // a pinned Genes view's Code (rpc genes.code): the calls genes.by_group / genes.trend write, all cells
+        const q = p.params ?? {};
+        const layer: string = q.layer ?? 'counts_log1p';
+        const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
+        if (p.kind === 'by_group') result = { code: byGroupCode(q.gene, q.groupby, layer, label, null, q.split_by || null, q.expr_threshold ?? 0, q.n_points ?? 0) };
+        else if (p.kind === 'trend')
+          result = {
+            code: trendCode(q.gene, q.x_key, layer, label, null, q.bins ?? 20, q.binning ?? 'quantile', q.fit ?? null, q.frac ?? 0.3, q.roughness ?? 1, q.seed ?? 0, q.period ?? null, q.ci ?? 0.95, q.expr_threshold ?? 0),
+          };
+        else throw new BackendError({ type: 'ValueError', message: `unknown kind '${p.kind}'` });
+        break;
+      }
       case 'result.volcano': {
         const rows = this.results.get(p.key)?.rows.get(p.group) ?? [];
         const ok = rows.filter((x) => x[1] != null && x[4] != null && (p.max_padj == null || (x[4] as number) <= p.max_padj));
@@ -2361,7 +2374,7 @@ export class MockBackend implements Backend {
         break;
       }
       case 'views.save': {
-        const saved = (p.views as ViewSpec[]).filter((v) => v.source === 'controls' || v.source === 'gene');
+        const saved = (p.views as ViewSpec[]).filter((v) => v.source === 'controls' || v.source === 'gene' || v.source === 'genes');
         this.views = JSON.stringify(saved);
         result = { saved: saved.length };
         break;

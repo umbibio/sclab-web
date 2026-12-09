@@ -2758,6 +2758,81 @@ def _genes_args(layer: str, selection: dict | None, **opts) -> str:
     return ", ".join(parts)
 
 
+def _by_group_code(gene: str, groupby: str, lay: str, label: str, selection: dict | None, split_by: str | None = None,
+                   expr_threshold: float = 0, n_points: int = 0) -> list:
+    """The Python of genes.by_group (the result's ``code``, a pinned Genes view's Code): sclab's call and a plotly figure
+    (violins; with ``n_points`` a strip of the sampled cells)."""
+    q = json.dumps
+    opts = ({"split_by": split_by} if split_by else {}) | ({"expr_threshold": float(expr_threshold)} if expr_threshold else {}) \
+        | ({"n_points": int(n_points)} if n_points else {})
+    name = 'f\'{g["group"]} · {g["split"]}\'' if split_by else 'g["group"]'
+    L = _genes_code_head(f"{gene} by {groupby}" + (f" × {split_by}" if split_by else ""), label, selection)
+    L += [f"s = sclab.tools.expression_by_group(adata, {q(gene)}, {q(groupby)}, {_genes_args(lay, selection, **opts)})",
+          '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
+          ('# points: a sample of the cells (index, value)' if n_points else
+           '# grid and density: the violin of the expressing cells (its area is the fraction expressing)'), '',
+          'fig = go.Figure()']
+    if n_points:
+        L += ['for g in s["groups"]:',
+              f'    fig.add_box(y=g["points"]["value"], name={name}, boxpoints="all", jitter=0.6, fillcolor="rgba(0,0,0,0)", line_width=0)',
+              f'fig.update_layout(template="simple_white", height=600, yaxis_title={q(f"{gene} · {label}")})']
+    else:
+        L += ['top = max(max(g["density"]) for g in s["groups"]) or 1',
+              'for i, g in enumerate(s["groups"]):',
+              '    half = 0.45 * np.asarray(g["density"]) / top',
+              f'    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name={name})',
+              f'fig.update_layout(template="simple_white", height=600, yaxis_title={q(f"{gene} · {label}")},',
+              '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))']
+    L += ['fig']
+    return L
+
+
+def _trend_code(gene: str, x_key: str, lay: str, label: str, selection: dict | None, bins: int = 20, binning: str = "quantile",
+                fit: str | None = None, frac: float = 0.3, roughness: float = 1, seed: int = 0, period: float | None = None,
+                ci: float = 0.95, expr_threshold: float = 0) -> list:
+    """The Python of genes.trend (the result's ``code``, a pinned Genes view's Code): sclab's call with the fit (LOESS:
+    frac; spline: roughness, seed), the period, and a plotly figure."""
+    q = json.dumps
+    fit_opts = {} if not fit else {"fit": "loess", "frac": float(frac)} if fit == "loess" else {"fit": "spline", "roughness": float(roughness), "seed": int(seed)}
+    opts = {"bins": int(bins), "binning": binning, **fit_opts, **({"period": float(period)} if period is not None else {}),
+            **({"expr_threshold": float(expr_threshold)} if expr_threshold else {})}
+    L = _genes_code_head(f"{gene} along {x_key}", label, selection)
+    L += [f"s = sclab.tools.expression_trend(adata, {q(gene)}, {q(x_key)}, {_genes_args(lay, selection, **opts)})",
+          '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + ('; s["fit"]: x, y, lo, hi' if fit else ''), '',
+          'fig = go.Figure()',
+          'b = s["bins"]',
+          'fig.add_scatter(x=b["center"], y=b["mean"], mode="markers", name="Bin mean", error_y=dict(type="data", symmetric=False, array=b["q3"] - b["mean"], arrayminus=b["mean"] - b["q1"]))']
+    if fit:
+        L += [f'fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="{"LOESS" if fit == "loess" else "Spline"}")',
+              f'fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="{round(100 * ci)}% band")']
+    L += [f'fig.update_layout(template="simple_white", height=600, xaxis_title={q(x_key)}, yaxis_title={q(f"{gene} · {label}")})', 'fig']
+    return L
+
+
+@method("genes.code")
+def genes_code(kind: str, params: dict):
+    """The Python of a pinned Genes view (its Code): ``kind`` "by_group" (gene, groupby, layer, split_by, n_points for a
+    strip) or "trend" (gene, x_key, layer, bins, binning, fit, frac, roughness, seed, period), as genes.by_group /
+    genes.trend write theirs; all cells. Nothing is computed. ``{"code": str}``."""
+    from sclab.utils import x_name
+
+    adata = _adata()
+    p = dict(params or {})
+    lay = p.get("layer") or ("X" if _lazy_store() is not None else _gene_layer(adata))
+    label = (x_name(adata) or "X") if lay == "X" else lay
+    if kind == "by_group":
+        L = _by_group_code(str(p["gene"]), str(p["groupby"]), lay, label, None, p.get("split_by") or None,
+                           float(p.get("expr_threshold") or 0), int(p.get("n_points") or 0))
+    elif kind == "trend":
+        period = p.get("period")
+        L = _trend_code(str(p["gene"]), str(p["x_key"]), lay, label, None, int(p.get("bins", 20)), str(p.get("binning", "quantile")),
+                        p.get("fit") or None, float(p.get("frac", 0.3)), float(p.get("roughness", 1)), int(p.get("seed", 0)),
+                        None if period is None else float(period), float(p.get("ci", 0.95)), float(p.get("expr_threshold") or 0))
+    else:
+        raise ValueError(f"unknown kind {kind!r}")
+    return {"code": "\n".join(L) + "\n"}
+
+
 @method("genes.by_group")
 def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str | None = "all", selection: dict | None = None,
                    n_points: int = 0, expr_threshold: float = 0, n_grid: int = 64, seed: int = 0, split_by: str | None = None):
@@ -2868,21 +2943,7 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
             split_colors = [raw[split_index[c]] for c in splits]
         if split_colors is not None and not all(isinstance(c, str) for c in split_colors):
             split_colors = None
-    opts = ({"split_by": split_by} if split_by else {}) | ({"expr_threshold": float(expr_threshold)} if expr_threshold else {})
-    L = _genes_code_head(f"{gene} by {groupby}" + (f" × {split_by}" if split_by else ""), label, selection if mask is not None else None)
-    L += [f"s = sclab.tools.expression_by_group(adata, {q(gene)}, {q(groupby)}, {_genes_args(lay, selection if mask is not None else None, **opts)})",
-          '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
-          '# grid and density: the violin of the expressing cells (its area is the fraction expressing)', '',
-          'top = max(max(g["density"]) for g in s["groups"]) or 1',
-          'fig = go.Figure()',
-          'for i, g in enumerate(s["groups"]):',
-          '    half = 0.45 * np.asarray(g["density"]) / top',
-          ('    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=f\'{g["group"]} · {g["split"]}\')'
-           if split_by else
-           '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])'),
-          f'fig.update_layout(template="simple_white", height=600, yaxis_title={q(f"{gene} · {label}")},',
-          '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
-          'fig']
+    L = _by_group_code(gene, groupby, lay, label, selection if mask is not None else None, split_by, float(expr_threshold))
     return _genes_clean({
         "state": "ok", "gene": gene, "groupby": groupby, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
         "categories": categories, "groups": out, "bandwidth": res["bandwidth"], "expr_threshold": float(expr_threshold),
@@ -2991,19 +3052,8 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
         spec = {"nx": nx, "ny": ny, "x_edges": xe.tolist(), "y_edges": ye.tolist(), "max": int(h.max()), "x_log": log}
     q = json.dumps
     sel = selection if mask is not None else None
-    fit_opts = {} if not curve else {"fit": "loess", "frac": float(frac)} if fit == "loess" else {"fit": "spline", "roughness": float(roughness), "seed": int(seed)}
-    opts = {"bins": int(bins), "binning": binning, **fit_opts, **({"period": period} if period is not None else {}),
-            **({"expr_threshold": float(expr_threshold)} if expr_threshold else {})}
-    L = _genes_code_head(f"{gene} along {x_key}", label, sel)
-    L += [f"s = sclab.tools.expression_trend(adata, {q(gene)}, {q(x_key)}, {_genes_args(lay, sel, **opts)})",
-          '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + ('; s["fit"]: x, y, lo, hi' if curve else ''), '',
-          'fig = go.Figure()',
-          'b = s["bins"]',
-          'fig.add_scatter(x=b["center"], y=b["mean"], mode="markers", name="Bin mean", error_y=dict(type="data", symmetric=False, array=b["q3"] - b["mean"], arrayminus=b["mean"] - b["q1"]))']
-    if curve:
-        L += [f'fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="{"LOESS" if fit == "loess" else "Spline"}")',
-              f'fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="{round(100 * ci)}% band")']
-    L += [f'fig.update_layout(template="simple_white", height=600, xaxis_title={q(x_key)}, yaxis_title={q(f"{gene} · {label}")})', 'fig']
+    L = _trend_code(gene, x_key, lay, label, sel, int(bins), binning, fit if curve else None, float(frac), float(roughness), int(seed), period,
+                    float(ci), float(expr_threshold))
     return _genes_clean({
         "state": "ok", "gene": gene, "x_key": x_key, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
         "n": n, "n_cells": n_cells, "n_dropped": n_dropped, "binning": binning, "expr_threshold": float(expr_threshold),
@@ -3057,21 +3107,30 @@ def _upgrade_view(v: dict) -> dict:
 def views_load():
     """The pinned views stored in the dataset (malformed entries dropped), as spec v3. A view
     pinned in the notebook has no ``web.history_success``: it is the longest history prefix whose
-    hash is the view's ``history_hash``; None when none matches (pinned on other data)."""
+    hash is the view's ``history_hash``; None when none matches (pinned on other data).
+    Genes views (source "genes", the app's Genes tab) are kept beside sclab's list, in
+    ``genes_views``, since sclab's own reader drops sources it doesn't know; ``views_order``
+    (the ids) puts the two lists back in the Views tab's order."""
     from sclab.dataset.processor import _history
 
-    raw = (_adata().uns.get(_VIEWS_UNS) or {}).get("views")
-    try:
-        views = json.loads(raw) if raw else []
-    except (TypeError, ValueError):
-        views = []
-    if not isinstance(views, list):
-        views = []
+    store = _adata().uns.get(_VIEWS_UNS) or {}
+
+    def read(key):
+        try:
+            got = json.loads(store.get(key) or "[]")
+        except (TypeError, ValueError):
+            return []
+        return got if isinstance(got, list) else []
+
     views = [
         {**_upgrade_view(v), "source": v.get("source", "controls")}
-        for v in views
+        for v in read("views")
         if isinstance(v, dict) and isinstance(v.get("controls"), dict) and v.get("source", "controls") in ("controls", "gene")
     ]
+    views += [v for v in read("genes_views") if isinstance(v, dict) and v.get("source") == "genes" and isinstance(v.get("genes"), dict)
+              and isinstance(v.get("id"), str)]
+    order = {i: k for k, i in enumerate(read("views_order")) if isinstance(i, str)}
+    views.sort(key=lambda v: order.get(v.get("id"), len(order)))  # stable: unknown ids keep their place, at the end
     succ = None
     for v in views:
         web = v.get("web") if isinstance(v.get("web"), dict) else {}
@@ -3095,19 +3154,23 @@ def views_save(views: list):
     from sclab.dataset.processor import _history
 
     succ = _succeeded_history()
-    saved = []
+    saved, genes = [], []
     for v in views:
-        if not isinstance(v, dict) or v.get("source") not in ("controls", "gene"):
+        if not isinstance(v, dict) or v.get("source") not in ("controls", "gene", "genes"):
             continue
         k = (v.get("web") or {}).get("history_success")
         if isinstance(k, int) and 0 <= k <= len(succ):
             v = {**v, "history_hash": _history.history_hash(_changed_steps(succ[:k]))}
-        saved.append(v)
+        (genes if v["source"] == "genes" else saved).append(v)
     uns = _adata().uns
     if not isinstance(uns.get(_VIEWS_UNS), dict):
         uns[_VIEWS_UNS] = {}
     uns[_VIEWS_UNS]["views"] = json.dumps(saved)
-    return {"saved": len(saved)}
+    # Genes views beside sclab's list (sclab's reader keeps controls / gene views only), and the order of both
+    if genes or "genes_views" in uns[_VIEWS_UNS]:
+        uns[_VIEWS_UNS]["genes_views"] = json.dumps(genes)
+        uns[_VIEWS_UNS]["views_order"] = json.dumps([v.get("id") for v in views if isinstance(v, dict) and v.get("source") in ("controls", "gene", "genes")])
+    return {"saved": len(saved) + len(genes)}
 
 
 # ---------------------------------------------------------------- Attach Metadata and Gene Expression
