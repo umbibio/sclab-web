@@ -25,13 +25,13 @@
   aria-checked={on}
   aria-disabled={dis}
   aria-label="View only"
-  title={reason || undefined}
+  title={reason || (ui.narrow ? 'View only' : undefined)}
   class:on
   class:dis
   onclick={toggle}
 >
   <Icon name="eye" size={16} class="eye" />
-  <span>View only</span>
+  {#if !ui.narrow}<span>View only</span>{/if}
   <span class="track" aria-hidden="true"><span class="knob"></span></span>
 </button>
 

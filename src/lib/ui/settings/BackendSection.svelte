@@ -5,6 +5,7 @@
 <script lang="ts">
   import { gbText, kernelUi } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { steps } from '../../state/steps.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import KernelConnect from './KernelConnect.svelte';
 
@@ -45,7 +46,8 @@
     </div>
   {/if}
   {#if runtime.switching === 'pyodide'}
-    <p class="muted" role="status">Switching to the browser</p>
+    <!-- with a dataset the job card ("Moving to the browser") is the one title -->
+    {#if !steps.job.dataset}<p class="muted" role="status">Switching to the browser</p>{/if}
   {:else if !local && !kernel && shown !== 'kernel'}
     <div role="status" class="card-line">
       <span class="ok-i" aria-hidden="true">✓</span>

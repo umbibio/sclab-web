@@ -4,6 +4,7 @@
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
   const GB = 2 ** 30;
@@ -25,7 +26,7 @@
   );
 </script>
 
-<span class="mem {level}" title={tip}>
+<span class="mem {level}" class:narrow={ui.narrow} title={tip}>
   <Icon name="memory-stick" size={16} />
   <span class="track" role="meter" aria-label={kernel ? 'Kernel memory' : 'Memory'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
     <span class="bar" style="width:{pct}%"></span>
@@ -52,6 +53,9 @@
     border-radius: 2px;
     background: var(--sc-top-track, var(--sc-run-track));
     overflow: hidden;
+  }
+  .narrow .track {
+    width: 48px;
   }
   .bar {
     display: block;

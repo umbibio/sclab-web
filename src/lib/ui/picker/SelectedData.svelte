@@ -121,7 +121,7 @@
         name: view ? `${src.name}/` : src.name,
         view,
         rows: [
-          { label: 'Source', value: src.where, mono: true },
+          { label: 'Source', value: `${src.where}${src.name}`, mono: true },
           { label: 'Format', value: FMT_LONG[sf], mono: false },
           { label: 'Size', value: src.bytes != null ? fmtSize(src.bytes) : 'Not reported · many files', mono: src.bytes != null },
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
