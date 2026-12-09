@@ -212,7 +212,8 @@ try {
 
   // ---- Connect with no dataset: at once, the toast, the state of the new backend; Remember off: nothing stored
   let asked = 0;
-  const stubRequest = backendSwitch.request;
+  // the move itself is test-kernel-move's: here a stand-in that always switches (the dataset left as it is)
+  const stubRequest = async () => 'switch';
   backendSwitch.request = async (from, to) => (asked++, stubRequest(from, to));
   await until(() => !!packages.info, 'packages read from the browser backend');
   const infoBefore = packages.info;
@@ -303,7 +304,7 @@ try {
   await kernelUi.disconnect();
   await until(() => fake.kernels.size === 0, 'kernels shut down');
 
-  // ---- a dataset open: the switch asks backendSwitch first (the stub: switch); cancel stays
+  // ---- a dataset open: the switch asks backendSwitch first (the stand-in: switch); cancel stays
   dataset.summary = { name: 'pbmc', n_obs: 100, n_vars: 50, history: [] };
   asked = 0;
   backendSwitch.request = async (from, to) => {
@@ -318,7 +319,7 @@ try {
   await until(() => fake.kernels.size === 0, 'the canceled kernel is disposed');
   backendSwitch.request = stubRequest;
   const sw = await kernelUi.connect(fake.baseUrl, TOKEN, false);
-  eq([sw.ok, runtime.backend.kind, runtime.gen, toasts.msgs.length], [true, 'kernel', genBefore + 1, toastsBefore], "the stub's switch: the kernel takes over, no toast of runtime's own");
+  eq([sw.ok, runtime.backend.kind, runtime.gen, toasts.msgs.length], [true, 'kernel', genBefore + 1, toastsBefore], "the stand-in's switch: the kernel takes over, no toast of runtime's own");
   dataset.summary = null;
   await kernelUi.disconnect();
 
