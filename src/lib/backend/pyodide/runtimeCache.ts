@@ -259,5 +259,37 @@ export class RuntimeCache {
   }
 }
 
+/** Bytes the runtime cache holds on this device (Settings → Storage): every entry of every cache with the prefix, its
+ *  stored byte count (else its body's size). 0 without Cache Storage or when it can't be read. */
+export async function storedBytes(cs: CacheStorage | null | undefined): Promise<number> {
+  if (!cs) return 0;
+  let total = 0;
+  try {
+    for (const name of await cs.keys()) {
+      if (!name.startsWith(CACHE_PREFIX)) continue;
+      const cache = await cs.open(name);
+      for (const req of await cache.keys()) {
+        const res = await cache.match(req);
+        if (!res) continue;
+        const n = Number(res.headers.get(BYTES));
+        if (n > 0) {
+          total += n;
+          await res.body?.cancel().catch(() => {});
+        } else total += (await res.arrayBuffer()).byteLength;
+      }
+    }
+  } catch {
+    /* storage gone or not allowed: what was counted */
+  }
+  return total;
+}
+
+/** Deletes the runtime cache (every cache with the prefix): the next start downloads the runtime again. The runtime
+ *  already running is in memory and keeps working. */
+export async function clearStored(cs: CacheStorage | null | undefined): Promise<void> {
+  if (!cs) return;
+  for (const name of await cs.keys()) if (name.startsWith(CACHE_PREFIX)) await cs.delete(name);
+}
+
 /** The integrity option for a sha256 in hex (tests). */
 export const integrityOf = (hex: string) => `sha256-${hexToB64(hex)}`;

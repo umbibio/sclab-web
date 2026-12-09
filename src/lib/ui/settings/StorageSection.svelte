@@ -4,10 +4,13 @@
      endpoint, "Last used …", Remove (at once). A credentialed row: the lock before the name, then the masked key
      ("AKIA…7Q2F"), "Read · write" or "Read only", "Session only" or "Remembered" ("Credentials not kept" once a reload
      dropped a session-only secret); Edit (the dialog prefilled, the secret left empty keeps it) or Reconnect; Remove asks
-     first when the credentials are remembered ("Forget credentials for <bucket>?"). State: state/s3conn.svelte.ts. -->
+     first when the credentials are remembered ("Forget credentials for <bucket>?"). State: state/s3conn.svelte.ts.
+     Above it, with either backend, "Python runtime" (LayoutB "Runtime cache"): the runtime cache's size on this device,
+     whether the browser keeps it, and Clear (state/runtimeStore.svelte.ts). -->
 <script lang="ts">
   import { KC_NA } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { runtimeStore } from '../../state/runtimeStore.svelte';
   import { lastUsed } from '../../state/s3.svelte';
   import { s3conn } from '../../state/s3conn.svelte';
   import { s3connect } from '../../state/s3connect.svelte';
@@ -16,6 +19,13 @@
   import Icon from '../Icon.svelte';
 
   const rows = $derived(s3conn.list);
+
+  // the runtime cache's size: read when Settings → Storage shows, and again when a runtime download ends
+  const downloading = $derived(runtimeStore.downloading);
+  $effect(() => {
+    if (!downloading) void runtimeStore.refresh();
+  });
+  const rtStatus = $derived(runtimeStore.status);
 
   let name = $state('');
   let endpoint = $state('');
@@ -69,6 +79,26 @@
 
 <section aria-labelledby="set-storage">
   <h3 id="set-storage">Storage</h3>
+  <h4 id="set-rt">Python runtime</h4>
+  <div class="rt" aria-labelledby="set-rt" role="group">
+    <div class="rt-text">
+      <span class="rt-line">{runtimeStore.line}</span>
+      {#if rtStatus}
+        <span class="rt-status">
+          {#if rtStatus.kept}<Icon name="shield-check" size={14} style="flex:0 0 auto" />{/if}
+          {rtStatus.text}
+        </span>
+      {/if}
+    </div>
+    <button
+      type="button"
+      class="btn btn-sm"
+      data-sc={runtimeStore.canClear ? 'btn-secondary' : undefined}
+      disabled={!runtimeStore.canClear}
+      title={runtimeStore.clearTitle || undefined}
+      onclick={() => void runtimeStore.clear()}>Clear</button
+    >
+  </div>
   {#if runtime.backend.kind === 'kernel'}
     <!-- Jupyter kernel (v1): no S3; the saved buckets are kept for the browser -->
     <h4 id="set-s3" class="off">S3 connections</h4>
@@ -178,6 +208,32 @@
     margin: 0;
     color: var(--sc-muted);
     line-height: var(--sc-lh-body);
+  }
+  .rt {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-3);
+  }
+  .rt-text {
+    flex: 1 1 240px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .rt-line {
+    min-height: calc(var(--sc-fs-md) * var(--sc-lh-body));
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .rt-status {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-muted);
   }
   h4.off {
     color: var(--sc-faint);

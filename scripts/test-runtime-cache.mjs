@@ -2,7 +2,8 @@
 // Storage and a fake network: first load (network, stored), reload (no network for cached files), a new release on
 // another URL reusing unchanged wheels and refetching changed ones (a new name, or the same name with a new sha256),
 // a Pyodide upgrade (runtime files keyed by manifest sha256), eviction, hash checks, and no Cache Storage / a failed
-// open / a full quota. Then the boot screen's download texts for the three cases (bundled with Vite: runes).
+// open / a full quota. Then the boot screen's download texts for the three cases (bundled with Vite: runes), and
+// Settings → Storage's "Python runtime" block (its size, status, Clear) on a fake Cache Storage.
 //
 //   node scripts/test-runtime-cache.mjs
 import { createHash } from 'node:crypto';
@@ -12,7 +13,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const { RuntimeCache, bootWheels, integrityOf, CACHE_NAME, LOCK_FILE } = await import(pathToFileURL(join(root, 'src/lib/backend/pyodide/runtimeCache.ts')).href);
+const { RuntimeCache, bootWheels, integrityOf, storedBytes, clearStored, CACHE_NAME, LOCK_FILE } = await import(pathToFileURL(join(root, 'src/lib/backend/pyodide/runtimeCache.ts')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -373,7 +374,7 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   globalThis.location = { protocol: 'http:', search: '?backend=mock' };
   const store = new Map();
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  const { runtime, stripModel, phaseRows, headline, phaseTitle } = await import(pathToFileURL(join(out, 'state.js')).href);
+  const { runtime, stripModel, phaseRows, headline, phaseTitle, runtimeStore, storagePersist, packages, toasts } = await import(pathToFileURL(join(out, 'state.js')).href);
   const MB = 2 ** 20;
   const set = (download) => {
     runtime.status = 'booting';
@@ -427,6 +428,53 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   runtime.phases.start = { status: 'failed' };
   runtime.status = 'failed';
   eq([headline().subtitle, phaseTitle('start')], ['Phase 3 of 4 failed · Starting Python and loading sclab', 'Starting Python and loading sclab'], 'failure: phase 3 title unchanged');
+
+  // ---------------------------------------------------------------- Settings → Storage → Python runtime
+  const cs = new FakeCacheStorage();
+  runtimeStore.caches = () => cs;
+  const put = async (cache, key, body, bytes) =>
+    (await cs.open(cache)).put(`http://localhost/__sclab-runtime-cache__/${key}`, new Response(body, { headers: bytes == null ? {} : { 'x-sclab-bytes': String(bytes) } }));
+  await put(CACHE_NAME, 'a.whl', 'x', 40 * MB); // the stored byte count, not the body, is read
+  await put(CACHE_NAME, 'b.whl', 'y', 13 * MB);
+  await put('sclab-runtime-v0', 'old.whl', new Uint8Array(MB), null); // an older scheme's cache, no count: its body's size
+  await put('other-cache', 'x', new Uint8Array(5 * MB), 5 * MB); // not ours
+  eq([await storedBytes(cs), await storedBytes(null)], [54 * MB, 0], 'storedBytes: every cache with the prefix (count header, else body size); 0 without Cache Storage');
+  const view = () => ({ line: runtimeStore.line, status: runtimeStore.status, canClear: runtimeStore.canClear, title: runtimeStore.clearTitle });
+  set({ status: 'ok', done: 0, total: 0, cached: 54 * MB, endedAt: Date.now() });
+  runtime.status = 'ready';
+  runtime.phases.start = { status: 'ok' };
+  eq(view().line, '', 'not read yet: no line');
+  await runtimeStore.refresh();
+  storagePersist.persisted = true;
+  eq(view(), { line: '54\u00a0MB on this device', status: { text: 'Kept on this device', kept: true }, canClear: true, title: '' }, 'kept: size, shield status, Clear');
+  storagePersist.persisted = false;
+  eq(view().status, { text: 'The browser can clear it when space runs low', kept: false }, 'persist() not granted: the browser may clear it');
+  storagePersist.persisted = null;
+  eq(view().status, { text: 'The browser can clear it when space runs low', kept: false }, 'persist() unknown (null): the same line');
+  storagePersist.persisted = true;
+  // a runtime download: the boot's, or a package install's
+  set({ status: 'running', done: 6 * MB, total: 12 * MB, cached: 42 * MB });
+  eq([view().canClear, view().title, view().status.text], [false, 'Wait for the download to finish', 'Kept on this device'], 'boot download running: Clear disabled, the reason; status shown');
+  await runtimeStore.clear();
+  eq([await storedBytes(cs), toasts.msgs.length], [54 * MB, 0], 'Clear during a download does nothing');
+  set({ status: 'ok', done: 12 * MB, total: 12 * MB, cached: 42 * MB, endedAt: Date.now() });
+  runtime.status = 'ready';
+  runtime.phases.start = { status: 'ok' };
+  runtime.phases.ready = { status: 'ok' };
+  const inst = packages.install('pydeseq2').catch((e) => e);
+  eq([packages.installing, view().canClear, view().title], [true, false, 'Wait for the download to finish'], 'a package install running: Clear disabled');
+  await inst;
+  eq([packages.installing, view().canClear], [false, true], 'install done: Clear enabled again');
+  // Clear
+  await runtimeStore.clear();
+  eq(toasts.msgs.at(-1)?.text, 'Runtime cache cleared · next start downloads 54\u00a0MB', 'Clear: the toast with the size');
+  eq(view(), { line: 'Nothing stored', status: null, canClear: false, title: '' }, 'after Clear: Nothing stored, no status, Clear disabled');
+  eq([await cs.keys(), await storedBytes(cs)], [['other-cache'], 0], 'Clear deletes every runtime cache, nothing else');
+  await clearStored(null);
+  // a small cache shows its own unit
+  await put(CACHE_NAME, 'lock.json', 'z', 11173);
+  await runtimeStore.refresh();
+  eq(view().line, '11\u00a0KB on this device', 'a small cache: KB');
 }
 
 console.log(`test-runtime-cache: ${n} checks passed`);

@@ -106,6 +106,11 @@ class Packages {
     if (this.canCancel(feature)) runtime.backend.cancelInstall();
   }
 
+  /** An install is downloading or waiting (Settings → Storage keeps the runtime cache until it ends). */
+  get installing(): boolean {
+    return this.order.length > 0;
+  }
+
   canCancel(feature: string): boolean {
     return this.attempts[feature]?.state === 'installing' && this.order[0] === feature;
   }
