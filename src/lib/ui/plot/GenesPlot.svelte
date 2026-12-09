@@ -80,24 +80,41 @@
   let hitIdx = $state(0);
   let qTimer: ReturnType<typeof setTimeout> | undefined;
   let qSeq = 0;
+  /** the query the hits are for; Enter before they came is queued and picks the best match on arrival */
+  let hitsFor = '';
+  let qQueued = false;
+  let qWaiting = false;
+  function runQuery(v: string) {
+    qWaiting = false;
+    const n = ++qSeq;
+    geneSearch.search(v).then(
+      (r) => {
+        if (n !== qSeq) return;
+        hits = r;
+        hitsFor = v;
+        hitIdx = 0;
+        const go = qQueued && r.length;
+        qQueued = false;
+        if (go) pickGene(r[0].gene);
+      },
+      () => {
+        if (n === qSeq) qQueued = false;
+      },
+    );
+  }
   function typed(v: string) {
     q = v;
     clearTimeout(qTimer);
+    qQueued = false;
+    hitsFor = '';
+    qWaiting = false;
     if (!v.trim()) {
       hits = [];
+      qSeq++;
       return;
     }
-    const n = ++qSeq;
-    qTimer = setTimeout(() => {
-      geneSearch.search(v).then(
-        (r) => {
-          if (n !== qSeq) return;
-          hits = r;
-          hitIdx = 0;
-        },
-        () => {},
-      );
-    }, 120);
+    qWaiting = true;
+    qTimer = setTimeout(() => runQuery(v), 120);
   }
   function pickGene(g: string) {
     q = '';
@@ -112,9 +129,17 @@
     } else if (e.key === 'ArrowUp' && hits.length) {
       e.preventDefault();
       hitIdx = (hitIdx - 1 + hits.length) % hits.length;
-    } else if (e.key === 'Enter' && hits[hitIdx]) {
+    } else if (e.key === 'Enter' && q.trim()) {
       e.preventDefault();
-      pickGene(hits[hitIdx].gene);
+      if (hitsFor === q) {
+        if (hits[hitIdx]) pickGene(hits[hitIdx].gene);
+      } else {
+        qQueued = true;
+        if (qWaiting) {
+          clearTimeout(qTimer);
+          runQuery(q);
+        }
+      }
     } else if (e.key === 'Escape') {
       q = '';
       hits = [];
@@ -314,6 +339,13 @@
     hov = -1;
     tip = null;
   }
+  // the pointer can rest on the canvas while its chart changes (another tab, a new request, violins to trend): the
+  // tooltip described the old marks, so it goes with them
+  $effect(() => {
+    void [ok, chartOn, kind, tab.id];
+    hov = -1;
+    tip = null;
+  });
 
   const ariaLabel = $derived.by(() => {
     if (okCat) return `${strip ? 'Strip plot of ' : 'Violin plot of '}${tab.gene} (${okCat.layer_label}) by ${tab.x}${okCat.split_by ? ` split by ${okCat.split_by}` : ''}, ${okCat.groups.length} groups, with % expressing per group`;
@@ -551,7 +583,7 @@
       <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel}>
         <canvas bind:this={cv} onpointermove={move} onpointerleave={leave}></canvas>
       </div>
-      {#if tip}
+      {#if tip && chartOn}
         <div class="tip" role="tooltip" style={tip.flip ? `right:calc(100% - ${Math.round(tip.x - 12)}px);top:${Math.max(2, Math.round(tip.y - 12))}px` : `left:${Math.round(tip.x + 12)}px;top:${Math.max(2, Math.round(tip.y - 12))}px`}>
           <strong class="mono">{tip.title}</strong>
           {#each tip.lines as l (l)}<span>{l}</span>{/each}
