@@ -3,6 +3,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runtime } from './lib/state/runtime.svelte';
+  // the kernel connection's toasts, its lock and the dataset check before a backend switch
+  import './lib/state/kernel.svelte';
   import { ui } from './lib/state/ui.svelte';
   import BootScreen from './lib/ui/boot/BootScreen.svelte';
   import Picker from './lib/ui/picker/Picker.svelte';

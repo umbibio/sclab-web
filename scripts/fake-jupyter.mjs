@@ -45,7 +45,7 @@ function encodeFrame(msg, buffers) {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev60', dropIopub = 0 } = {}) {
+export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev60', dropIopub = 0, packageManager = 'pip', memSource = 'cgroup' } = {}) {
   // dropIopub: the first N execute_requests lose their iopub output (a PUB/SUB subscription not live yet after a restart)
   let iopubToDrop = dropIopub;
   const kernels = new Map();
@@ -158,7 +158,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
 
   // ---------------------------------------------------------------- the kernel
 
-  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7' });
+  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' } });
 
   function runCode(k, code) {
     const arg = (fn) => {
@@ -237,7 +237,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       }
       if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_close', { comm_id: k.comm.id, data: {} });
       k.comm = { id: comm_id, session };
-      send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 300 * 2 ** 20, limit: 16 * 2 ** 30 } } });
+      send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 300 * 2 ** 20, limit: 16 * 2 ** 30, source: memSource } } });
       return;
     }
     if (type === 'comm_close') {
@@ -249,7 +249,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       if (k.comm?.id !== comm_id) return;
       const reply = (body, buffers) => {
         send('iopub', 'comm_msg', { comm_id, data: { id: data.id, ...body } }, buffers);
-        send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 310 * 2 ** 20, limit: 16 * 2 ** 30 } } });
+        send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 310 * 2 ** 20, limit: 16 * 2 ** 30, source: memSource } } });
       };
       const event = (e) => send('iopub', 'comm_msg', { comm_id, data: { id: data.id, event: e } });
       const p = data.params ?? {};

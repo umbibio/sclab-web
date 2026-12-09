@@ -68,6 +68,7 @@
       default:
         if (fail) return 'Saving to S3';
         if (load || dsLoad) return 'Restoring session';
+        if (r?.reopen) return `Reopening ${r.reopen}`;
         if (r?.stop) return `Restoring to before ${r.to}`;
         return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
     }

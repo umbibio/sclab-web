@@ -19,7 +19,8 @@
 
   function tag(d: DsRecord): string {
     if (d.id === datasets.currentId) return dataset.lazy ? 'View only' : '';
-    return d.copy != null ? `In browser · ${gb(d.copy)}` : 'Not loaded';
+    // a kernel keeps no datasets: no "In browser" rows
+    return d.copy != null && !datasets.noStore ? `In browser · ${gb(d.copy)}` : 'Not loaded';
   }
 
   function dims(d: DsRecord): string {

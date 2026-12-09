@@ -47,4 +47,8 @@ export interface Backend {
 
   /** Secrets the backend holds (the kernel token), redacted from bug reports. */
   secrets?(): string[];
+
+  /** Discard the runtime for good (another backend took over): the worker ends, a kernel the app started is shut down.
+   *  Pending calls reject with type 'Stopped'. */
+  dispose?(): Promise<void>;
 }

@@ -72,6 +72,24 @@ def test_events(comm):
     mem = [e for e in comm.events if e["event"]["type"] == "memory"]
     assert mem and mem[-1]["id"] is None
     assert 0 < mem[-1]["event"]["used"] < mem[-1]["event"]["limit"]
+    # what the limit is: the cgroup's, or the host's memory (shared)
+    assert mem[-1]["event"]["source"] in ("cgroup", "host")
+
+
+def test_packages_list_is_the_kernel_environment(comm):
+    """packages.list in a kernel: sclab's optional features that steps use, with the kernel's versions; nothing to
+    download; the main packages as the core (no packages.offer in a kernel)."""
+    r = comm.call("packages.list")
+    assert r["ok"] is True, r
+    res = r["result"]
+    assert res["pyodide"] is None
+    assert res["features"], "sclab's optional features are listed"
+    for f in res["features"]:
+        assert f["bytes"] == 0 and f["used_by"], f
+        assert isinstance(f["installed"], bool)
+        assert all(p["name"] for p in f["packages"])
+    core = {c["name"]: c["version"] for c in res["core"]}
+    assert core["sclab"] and core["numpy"]
 
 
 def test_buffers(comm):

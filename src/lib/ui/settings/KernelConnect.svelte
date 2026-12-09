@@ -1,0 +1,395 @@
+<!-- Jupyter kernel connection (KernelConnect.dc.html): the one kernel form, in Settings → Backend and in the picker's
+     Backend card. The local app (the page served by sclab-web's Jupyter server extension): a read-only card. A kernel in
+     use: its status (connected, reconnecting, disconnected, restarted) and its action (Disconnect, Retry, Reopen).
+     Otherwise the form: Server address, Token (masked, show/hide), Remember on this device; Test and Connect, the run
+     line, one result line with its action or a command to copy. The token is read from its input when Test or Connect
+     runs and never kept in app state (only the connection holds it); "Remember on this device" stores it. State:
+     state/kernel.svelte.ts. -->
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { gbText, kernelUi, readRemembered, versionsLine, type KcResult } from '../../state/kernel.svelte';
+  import { runtime } from '../../state/runtime.svelte';
+  import Icon from '../Icon.svelte';
+
+  // the dev hint's address wins; a remembered token only goes with its own address
+  const remembered = readRemembered();
+  const kept = remembered && (!kernelUi.hinted || remembered.url === kernelUi.startAddress) ? remembered : null;
+  let address = $state(kept?.url ?? kernelUi.startAddress);
+  let keep = $state(!!kept);
+  let showToken = $state(false);
+  let copied = $state(false);
+  let tokenEl = $state<HTMLInputElement | null>(null);
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+
+  onMount(() => {
+    // the remembered token goes straight into the field (never through app state)
+    if (kept?.token && tokenEl) tokenEl.value = kept.token;
+    return () => clearTimeout(copyTimer);
+  });
+
+  const local = kernelUi.local;
+  const connected = $derived(runtime.backend.kind === 'kernel' && !local);
+  const run = $derived(kernelUi.running);
+  const res = $derived(kernelUi.result);
+  const filled = $derived(!!address.trim());
+  const busy = $derived(!!run || !!runtime.switching);
+  const host = $derived(runtime.kernelHost);
+
+  /** "sclab 0.5.0 · Python 3.12 · memory limit 64 GB" (cgroup) or "… · host memory 32 GB" */
+  const verLine = $derived.by(() => {
+    const env = runtime.env;
+    if (!env) return '';
+    const limit = runtime.memory?.limit ?? env.memory_limit ?? null;
+    const source = runtime.memory?.source ?? env.memory_source ?? null;
+    const mem = limit ? (source === 'host' ? `host memory ${gbText(limit)}` : `memory limit ${gbText(limit)}`) : '';
+    return [versionsLine(env), mem].filter(Boolean).join(' · ');
+  });
+
+  const status = $derived.by(() => {
+    const c = runtime.conn;
+    switch (c.state) {
+      case 'reconnecting':
+        return { tone: 'run', title: `Reconnecting${c.attempt ? ` · ${c.attempt} of ${c.of}` : ''}`, line: `${host} · kernel data kept`, act: '' };
+      case 'disconnected':
+        return { tone: 'bad', title: `Disconnected · ${host}`, line: 'Kernel data kept', act: 'Retry' };
+      case 'restarted':
+        return { tone: 'bad', title: 'Kernel restarted · no data', line: verLine, act: 'Reopen' };
+      default:
+        return { tone: 'ok', title: `Connected · ${host}`, line: verLine, act: 'Disconnect' };
+    }
+  });
+
+  function statusAct() {
+    const c = runtime.conn.state;
+    if (c === 'disconnected') void kernelUi.retry();
+    else if (c === 'restarted') kernelUi.reopen();
+    else void kernelUi.disconnect();
+  }
+
+  const token = () => tokenEl?.value ?? '';
+  /** what Retry repeats: the last Test or Connect */
+  let last: 'test' | 'connect' = 'connect';
+
+  function test() {
+    if (!filled || busy) return;
+    last = 'test';
+    void kernelUi.test(address, token());
+  }
+
+  async function connect() {
+    if (!filled || busy) return;
+    last = 'connect';
+    const r = await kernelUi.connect(address, token(), keep);
+    if (r?.ok && tokenEl) tokenEl.value = '';
+  }
+
+  /** Retry runs the last Test or Connect again; Start new kernel connects (the refused kernel was forgotten: a new one
+   *  starts). */
+  function resAct(act: KcResult['act']) {
+    if (act === 'retry' && last === 'test') test();
+    else void connect();
+  }
+
+  function copy(text: string) {
+    try {
+      void navigator.clipboard?.writeText(text);
+    } catch {
+      /* clipboard refused */
+    }
+    copied = true;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = false), 1500);
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void connect();
+    }
+  }
+</script>
+
+<div class="kc">
+  {#if local}
+    <div role="status" class="block neutral">
+      <Icon name="check" size={16} style="color:var(--sc-ok);margin-top:2px;flex:0 0 auto" />
+      <div class="lines">
+        <strong>Jupyter kernel · served by this Jupyter server</strong>
+        {#if verLine}<span class="ver">{verLine}</span>{/if}
+      </div>
+    </div>
+  {:else if connected}
+    <div role="status" class="block {status.tone}" data-kc-status={runtime.conn.state}>
+      {#if status.tone === 'ok'}
+        <Icon name="check" size={16} style="color:var(--sc-ok);margin-top:2px;flex:0 0 auto" />
+      {:else if status.tone === 'run'}
+        <Icon name="loader-circle" size={16} spin style="color:var(--sc-run);margin-top:2px;flex:0 0 auto" />
+      {:else}
+        <Icon name="circle-x" size={16} style="color:var(--sc-danger);margin-top:2px;flex:0 0 auto" />
+      {/if}
+      <div class="lines">
+        <strong>{status.title}</strong>
+        {#if status.line}<span class="ver">{status.line}</span>{/if}
+      </div>
+      {#if status.act}
+        <button type="button" class="btn" data-sc="btn-secondary" disabled={!!runtime.switching} onclick={statusAct}>{status.act}</button>
+      {/if}
+    </div>
+  {:else}
+    <div class="fields">
+      <label class="addr"
+        >Server address
+        <input
+          class="field mono"
+          data-sc="field"
+          type="url"
+          bind:value={address}
+          oninput={() => kernelUi.edited()}
+          onkeydown={onKey}
+          placeholder="http://localhost:8888/"
+          spellcheck="false"
+          autocomplete="off"
+        />
+      </label>
+      <label class="tok"
+        >Token
+        <span class="tokwrap">
+          <input
+            bind:this={tokenEl}
+            class="field mono"
+            data-sc="field"
+            type={showToken ? 'text' : 'password'}
+            oninput={() => kernelUi.edited()}
+            onkeydown={onKey}
+            spellcheck="false"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="icon-btn eye"
+            data-sc="btn-icon"
+            aria-label={showToken ? 'Hide token' : 'Show token'}
+            aria-pressed={showToken}
+            title={showToken ? 'Hide token' : 'Show token'}
+            onclick={() => (showToken = !showToken)}
+          >
+            <Icon name={showToken ? 'eye-off' : 'eye'} size={16} />
+          </button>
+        </span>
+      </label>
+    </div>
+
+    <div class="remember">
+      <label class="cb"><input type="checkbox" bind:checked={keep} />Remember on this device</label>
+      {#if keep}
+        <div role="note" class="warnline">
+          <Icon name="triangle-alert" size={16} style="color:var(--sc-warn);margin-top:1px;flex:0 0 auto" />
+          <span>Stored in this browser · anyone using this profile can read it</span>
+        </div>
+      {/if}
+    </div>
+
+    <div class="acts">
+      <button type="button" class="btn" data-sc={filled && !busy ? 'btn-secondary' : undefined} disabled={!filled || busy} onclick={test}>Test</button>
+      <button type="button" class="btn" data-sc={filled && !busy ? 'btn-primary' : undefined} disabled={!filled || busy} onclick={() => void connect()}
+        >{run?.what === 'connect' ? 'Connecting…' : 'Connect'}</button
+      >
+      {#if run}
+        <span role="status" class="runline"
+          ><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />{run.what === 'connect' ? `Connecting to ${run.host}` : `Testing ${run.host}`}</span
+        >
+      {/if}
+      {#if !keep}<span class="hint">Kept for this session only</span>{/if}
+    </div>
+
+    {#if res}
+      <div role="status" class="block result {res.ok ? 'ok' : 'bad'}" data-kc-result={res.id}>
+        <div class="resrow">
+          <Icon name={res.ok ? 'circle-check' : 'circle-x'} size={16} style="margin-top:2px;flex:0 0 auto" />
+          <span class="restext">{res.text}</span>
+          {#if res.act}
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={busy} onclick={() => resAct(res.act)}>{res.actLabel}</button>
+          {/if}
+        </div>
+        {#if res.code}
+          {@const code = res.code}
+          <div class="coderow">
+            <code data-kc-code="1">{code}</code>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy command" onclick={() => copy(code)}>{copied ? 'Copied' : 'Copy'}</button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .kc {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-3);
+    min-width: 0;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+  }
+  .block {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    box-sizing: border-box;
+    padding: var(--sc-s-2) var(--sc-s-3);
+    border-radius: var(--sc-r-md);
+    line-height: var(--sc-lh-body);
+  }
+  .block.ok {
+    background: var(--sc-ok-soft);
+    border: 1px solid var(--sc-ok-line);
+    color: var(--sc-ok-ink);
+  }
+  .block.run {
+    background: var(--sc-run-soft);
+    border: 1px solid var(--sc-run-line);
+    color: var(--sc-run-ink);
+  }
+  .block.bad {
+    background: var(--sc-danger-soft);
+    border: 1px solid var(--sc-danger-line);
+    color: var(--sc-danger-ink);
+  }
+  .block.neutral {
+    background: var(--sc-surface-2);
+    border: 1px solid var(--sc-line-soft);
+    color: var(--sc-ink);
+  }
+  .lines {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .lines strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .ver {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: inherit;
+    opacity: 0.88;
+    font-variant-numeric: tabular-nums;
+  }
+  .fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-3);
+    align-items: flex-start;
+  }
+  .fields label {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    min-width: 0;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .addr {
+    flex: 2 1 260px;
+  }
+  .tok {
+    flex: 1 1 200px;
+  }
+  .tokwrap {
+    position: relative;
+    display: block;
+  }
+  .tokwrap .field {
+    padding-right: var(--sc-h-md);
+  }
+  .eye {
+    position: absolute;
+    right: 0;
+    top: 0;
+    color: var(--sc-ink-2);
+  }
+  .remember {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .cb {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-md);
+    align-self: flex-start;
+    cursor: pointer;
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .cb input {
+    margin: 0;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--sc-ink);
+  }
+  .warnline {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-muted);
+  }
+  .acts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sc-s-2) var(--sc-s-3);
+  }
+  .runline {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    color: var(--sc-run-ink);
+  }
+  .hint {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-muted);
+  }
+  .result {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .resrow {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-2);
+  }
+  .restext {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .coderow {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-width: 0;
+  }
+  code {
+    flex: 1 1 auto;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: var(--sc-s-1) var(--sc-s-2);
+    border: 1px solid var(--sc-line-soft);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+</style>

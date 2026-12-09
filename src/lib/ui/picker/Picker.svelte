@@ -1,6 +1,7 @@
-<!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Beside them, the Browser runtime strip
-     (Python boots meanwhile) and Selected data. Open leads to the size check dialog over this page.
-     Backend card, Resume session, Import and Example datasets are not built in this milestone. `embedded` (Picker.dc.html):
+<!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Above them, the Backend card (Python in
+     this browser or a Jupyter kernel: KernelConnect, the facts) and the Browser runtime strip (Python boots meanwhile);
+     beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel (v1) S3 stays
+     listed, disabled with the reason (its panel says so). Resume session, Import and Example datasets are not built. `embedded` (Picker.dc.html):
      the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
      workspace already runs Python); the host (Workspace) shows the size check over it. -->
@@ -8,6 +9,8 @@
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
+  import { gbText, KC_NA, kernelUi } from '../../state/kernel.svelte';
+  import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
   import AppHeader from '../common/AppHeader.svelte';
@@ -22,11 +25,51 @@
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
-  const TABS: [SourceTab, string][] = [
-    ['s3', 'S3'],
-    ['url', 'URL'],
-    ['local', 'Local file'],
-  ];
+  const kernel = $derived(runtime.backend.kind === 'kernel');
+  /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). One more
+   *  source (the kernel's Server files) goes in here. */
+  const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
+    { id: 's3', label: 'S3', off: kernel ? KC_NA : '' },
+    { id: 'url', label: 'URL', off: '' },
+    { id: 'local', label: 'Local file', off: '' },
+  ]);
+  /** the tab in view can't be used: its reason and what to do instead */
+  const tabNa = $derived.by(() => {
+    const t = tabs.find((x) => x.id === picker.tab);
+    return t?.off ? { title: t.off, sub: t.id === 's3' ? 'Public objects open from the URL tab' : '' } : null;
+  });
+
+  /** Backend card: the segment shown (a kernel in use, else the choice), its facts */
+  const local = kernelUi.local;
+  const shownBackend = $derived(kernel ? 'kernel' : kernelUi.seg);
+  const facts = $derived.by(() => {
+    if (shownBackend !== 'kernel')
+      return [
+        { label: 'Memory limit', value: '4 GB WebAssembly cap; any single array stays under 2 GiB.' },
+        { label: 'Steps available', value: 'All steps except R-based ones (Pseudobulk DE) and scanorama.' },
+        { label: 'Size verdicts', value: 'Judged against the 4 GB cap.' },
+      ];
+    const m = runtime.memory;
+    const limit = m?.limit ?? runtime.env?.memory_limit ?? null;
+    const used = m ? gbText(m.used).replace(/\u00a0GB$/, '') : null;
+    const limitText =
+      kernel && limit
+        ? (m?.source ?? runtime.env?.memory_source) === 'host'
+          ? `${used ?? '–'} of ${gbText(limit)} host memory (shared)`
+          : `${used ?? '–'} of ${gbText(limit)}, cgroup limit`
+        : '';
+    return [
+      { label: 'Memory limit', value: 'Process RSS against the cgroup limit, or against host RAM when there is none (marked shared host).' },
+      { label: 'Steps available', value: 'All steps. R-based steps need R on the kernel.' },
+      { label: 'Size verdicts', value: limitText ? `Judged against kernel memory: ${limitText}.` : 'Judged against kernel memory after connecting.' },
+    ];
+  });
+  function pickBackend(id: 'pyodide' | 'kernel') {
+    if (id === 'pyodide') {
+      if (kernel) void kernelUi.disconnect();
+      else kernelUi.seg = 'pyodide';
+    } else if (!kernel) kernelUi.seg = 'kernel';
+  }
 
   const strip = $derived(stripModel());
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
@@ -62,26 +105,74 @@
     {/if}
     <h1 class="screen-title">Open data</h1>
 
+    {#if !embedded}
+      <div class="top">
+        <section class="card backend" aria-label="Backend">
+          <h2 class="panel-title">Backend</h2>
+          {#if !local}
+            <div role="radiogroup" aria-label="Backend" class="seg">
+              <button type="button" data-sc="seg" role="radio" aria-checked={shownBackend === 'pyodide'} disabled={!!runtime.switching} onclick={() => pickBackend('pyodide')}
+                >Python in this browser (Pyodide)</button
+              >
+              <button type="button" data-sc="seg" role="radio" aria-checked={shownBackend === 'kernel'} disabled={!!runtime.switching} onclick={() => pickBackend('kernel')}
+                >Jupyter kernel</button
+              >
+            </div>
+          {/if}
+          {#if local || shownBackend === 'kernel'}
+            <KernelConnect />
+          {/if}
+          <dl class="facts">
+            {#each facts as f (f.label)}
+              <div>
+                <dt>{f.label}</dt>
+                <dd>{f.value}</dd>
+              </div>
+            {/each}
+          </dl>
+        </section>
+        <section class="card runtime" aria-label="Browser runtime">
+          <h2 class="panel-title">Browser runtime</h2>
+          <CompactStrip m={strip} />
+          {#if runtime.status === 'booting' && !kernel}
+            <p class="cap">URL checks work without Python</p>
+          {/if}
+        </section>
+      </div>
+    {/if}
+
     <div class="cols">
       <section class="source" aria-label="Data source">
         <div role="tablist" aria-label="Data source" class="tabs">
-          {#each TABS as [id, label] (id)}
+          {#each tabs as t (t.id)}
+            <!-- a disabled source still opens: its panel gives the reason -->
             <button
               type="button"
               role="tab"
               data-sc="tab"
-              id="tab-{id}"
-              aria-selected={picker.tab === id}
+              id="tab-{t.id}"
+              aria-selected={picker.tab === t.id}
+              aria-disabled={t.off ? 'true' : undefined}
+              title={t.off || undefined}
               aria-controls="panel-source"
-              class:on={picker.tab === id}
-              onclick={() => (picker.tab = id)}
+              class:on={picker.tab === t.id}
+              class:off={!!t.off}
+              onclick={() => (picker.tab = t.id)}
             >
-              {label}
+              {t.label}
             </button>
           {/each}
         </div>
         <div id="panel-source" role="tabpanel" aria-labelledby="tab-{picker.tab}" class="panel">
-          {#if picker.tab === 's3'}
+          {#if tabNa}
+            <div role="status" class="na">
+              <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px;flex:0 0 auto" />
+              <div class="na-lines">
+                <strong>{tabNa.title}</strong>
+                {#if tabNa.sub}<span>{tabNa.sub}</span>{/if}
+              </div>
+            </div>
+          {:else if picker.tab === 's3'}
             <S3Source />
           {:else if picker.tab === 'url'}
             <UrlSource />
@@ -92,16 +183,7 @@
       </section>
 
       <div class="side">
-        {#if !embedded}
-          <section class="card runtime" aria-label="Browser runtime">
-            <h2 class="panel-title">Browser runtime</h2>
-            <CompactStrip m={strip} />
-            {#if runtime.status === 'booting'}
-              <p class="cap">URL checks work without Python</p>
-            {/if}
-          </section>
-        {/if}
-        <SelectedData />
+        {#if !tabNa}<SelectedData />{/if}
       </div>
     </div>
   </main>
@@ -205,10 +287,107 @@
     flex-direction: column;
     gap: var(--sc-s-4);
   }
-  .runtime {
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-4);
+    align-items: flex-start;
+  }
+  .backend {
+    flex: 999 1 520px;
+    min-width: 0;
     padding: var(--sc-s-4);
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-3);
+  }
+  .runtime {
+    flex: 1 1 340px;
+    max-width: 400px;
+    min-width: 0;
+    padding: var(--sc-s-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-3);
+  }
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    min-height: var(--sc-h-md);
+    padding: var(--sc-s-1) var(--sc-s-3);
+    border: 0;
+    border-left: 1px solid var(--sc-line-strong);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    line-height: var(--sc-lh-tight);
+    background: var(--sc-surface);
+    color: var(--sc-ink);
+  }
+  .seg button:first-child {
+    border-left: 0;
+  }
+  .seg button[aria-checked='true'] {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    border-left-color: var(--sc-ink);
+  }
+  .facts {
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0 var(--sc-s-4);
+  }
+  .facts div {
+    padding: var(--sc-s-2) 0;
+    border-top: 1px solid var(--sc-line-soft);
+  }
+  .facts dt {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .facts dd {
+    margin: var(--sc-s-1) 0 0;
+    font-size: var(--sc-fs-md);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-ink);
+  }
+  .tabs button.off {
+    color: var(--sc-faint);
+  }
+  .tabs button.on.off {
+    border-bottom-color: var(--sc-faint);
+  }
+  .na {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sc-s-3);
+    padding: var(--sc-s-4);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface-2);
+    border: 1px solid var(--sc-line-soft);
+  }
+  .na-lines {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .na-lines strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .na-lines span {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-ink-2);
   }
 </style>

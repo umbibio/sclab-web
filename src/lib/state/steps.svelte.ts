@@ -36,6 +36,7 @@ import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { ranMarks, runKey } from './ranmarks';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
+import { hostLock } from './kernelLock.svelte';
 import { sizeCheck } from './sizecheck.svelte';
 import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
@@ -141,6 +142,8 @@ export interface Restore {
   to: string;
   /** "2/3 · PCA" while replaying */
   replay: string;
+  /** the kernel restarted and lost the data: the whole History is replayed ("Reopening <name>") */
+  reopen?: string;
 }
 
 export interface Job {
@@ -943,6 +946,7 @@ class Steps {
     const r = this.reasons(name);
     return (
       !this.busy &&
+      !hostLock() &&
       !ui.viewOnly &&
       !this.stale &&
       runtime.status === 'ready' &&
@@ -979,7 +983,7 @@ class Steps {
 
   canAction(name: string, action: string): boolean {
     const a = this.panels[name]?.actions[action];
-    return !!a?.enabled && !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
+    return !!a?.enabled && !this.busy && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
   }
 
   /**
@@ -1154,7 +1158,7 @@ class Steps {
   /** One of sclab's selection steps can run (Keep / Drop, Label): nothing running, Python ready, data trustworthy, not
    *  view only. */
   get canRunBasic(): boolean {
-    return !this.busy && !ui.viewOnly && !this.stale && runtime.status === 'ready';
+    return !this.busy && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready';
   }
 
   /**
@@ -1545,7 +1549,7 @@ class Steps {
    */
   private async restore(
     ctx: RunCtx,
-    o: { stop: boolean; outcome: 'cancelled' | 'failed' | 'stopped' | 'reopened'; errText?: string; record?: RunRecord },
+    o: { stop: boolean; outcome: 'cancelled' | 'failed' | 'stopped' | 'reopened'; errText?: string; record?: RunRecord; reopen?: string },
   ) {
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
@@ -1556,7 +1560,7 @@ class Steps {
       phase: 'restoring',
       step: ctx.name,
       progress: null,
-      restore: { stop: o.stop, kind: useSnap ? 'snapshot' : 'replay', stage: o.stop ? 'boot' : useSnap ? 'snapshot' : 'reopen', to: ctx.label, replay: '' },
+      restore: { stop: o.stop, kind: useSnap ? 'snapshot' : 'replay', stage: o.stop ? 'boot' : useSnap ? 'snapshot' : 'reopen', to: ctx.label, replay: '', ...(o.reopen ? { reopen: o.reopen } : {}) },
     };
     const r = this.job.restore!;
     log.event(`Restore · before ${ctx.label} · ${useSnap ? 'from restore point' : 'reopen and replay'}${o.stop ? ' · after Stop' : ''}`);
@@ -1612,7 +1616,11 @@ class Steps {
 
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
       const tail = lost ? ` · ${fmtCount(lost, 'later step')} lost` : '';
-      if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);
+      if (o.reopen) {
+        runtime.dataBack(); // the kernel has the data again
+        toasts.push(lost ? 'warning' : 'success', `Reopened ${o.reopen}${tail}`);
+      }
+      else if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
@@ -1635,6 +1643,15 @@ class Steps {
     const reopen = { label: 'Reopen dataset', run: () => this.reopenAfterLoss(ctx) };
     if (restarted) toasts.push('warning', 'Python restarted · source unavailable', reopen);
     else toasts.push('error', `Can't restore ${ctx.label} · source unavailable · data may be incomplete`, reopen);
+  }
+
+  /** The kernel restarted on its own and its data is gone: reopen the source and replay the whole History (the job
+   *  "Reopening <name>", the same reopen and replay lines as Stop's). Toast "Reopened <name>". */
+  reopenAll() {
+    const s = dataset.summary;
+    if (this.busy || !s) return;
+    const before = s.history.map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    void this.restore({ name: '', label: s.name, before, snapId: null, started: true, export: true }, { stop: false, outcome: 'reopened', reopen: s.name });
   }
 
   /** Toast "Reopen dataset": reopen the source and replay (Python already restarted, no restore point). */

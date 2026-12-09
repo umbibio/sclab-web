@@ -1,16 +1,38 @@
 <!-- Settings > Packages (LayoutB.dc.html): the optional packages (install on demand, this session only; Install, Retry,
      Cancel) and the read-only core list. Status is shared with the step panel's install line and job (state/packages).
-     "Install at startup" (a proposal) is not built: STARTUP_ENABLED stays false in the state module. -->
+     "Install at startup" (a proposal) is not built: STARTUP_ENABLED stays false in the state module. A Jupyter kernel (v1):
+     the kernel's own environment, read-only; a missing package shows the command that installs it there, to copy. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { packages, type FeatureState } from '../../state/packages.svelte';
-  import { toErrorInfo } from '../../state/runtime.svelte';
+  import { installCommand, kernelManager } from '../../state/kernel.svelte';
+  import { runtime, toErrorInfo } from '../../state/runtime.svelte';
   import { mb } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
 
   const features = $derived(packages.features);
   const core = $derived(packages.info?.core ?? []);
+
+  const kernel = $derived(runtime.backend.kind === 'kernel');
+  /** kernel: the command that installs what the feature misses (all its packages when none is reported) */
+  const kernelCmd = (f: FeatureState) => {
+    const miss = f.packages.filter((p) => !p.version).map((p) => p.name);
+    return installCommand((miss.length ? miss : f.packages.map((p) => p.name)).join(' ') || f.feature, kernelManager());
+  };
+  let copied = $state('');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  function copy(f: FeatureState, cmd: string) {
+    try {
+      void navigator.clipboard?.writeText(cmd);
+    } catch {
+      /* clipboard refused */
+    }
+    copied = f.feature;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = ''), 1500);
+  }
+  $effect(() => () => clearTimeout(copyTimer));
 
   let open = $state<Record<string, boolean>>({});
   let coreOpen = $state(false);
@@ -38,10 +60,14 @@
 
 <section aria-labelledby="set-packages">
   <h3 id="set-packages">Packages</h3>
-  <div class="notes">
-    <p>Installed packages last for this session</p>
-    <p class="muted">Reloading the page clears installs</p>
-  </div>
+  {#if kernel}
+    <p>Installed in the kernel's environment</p>
+  {:else}
+    <div class="notes">
+      <p>Installed packages last for this session</p>
+      <p class="muted">Reloading the page clears installs</p>
+    </div>
+  {/if}
 
   <h4 id="set-optional">Optional packages</h4>
   {#if !packages.info}
@@ -78,9 +104,16 @@
             </span>
             <span role="cell" class="name">{f.feature}</span>
             <span role="cell" class="used">{usedBy(f)}</span>
-            <span role="cell" class="mono">{own(f)?.version ?? '—'}</span>
-            <span role="cell" class="dl">{download(f)}</span>
+            <span role="cell" class="mono">{kernel ? (f.installed ? (own(f)?.version ?? '–') : '–') : (own(f)?.version ?? '—')}</span>
+            <span role="cell" class="dl">{kernel ? '–' : download(f)}</span>
             <span role="cell" class="status">
+              {#if kernel}
+                <span class="st {f.installed ? 'installed' : 'missing'}">
+                  {#if f.installed}<Icon name="circle-check" size={16} />{/if}
+                  {f.installed ? 'Installed' : 'Not installed'}
+                </span>
+                {#if !f.installed}<code class="cmd">{kernelCmd(f)}</code>{/if}
+              {:else}
               <span class="st {f.status}">
                 {#if f.status === 'installed'}<Icon name="circle-check" size={16} />{/if}
                 {#if f.status === 'failed'}<Icon name="circle-x" size={16} />{/if}
@@ -102,9 +135,17 @@
                   aria-valuenow={pct(f)}><span class="fill" style="width:{pct(f)}%"></span></span
                 >
               {/if}
+              {/if}
             </span>
             <span role="cell" class="act">
-              {#if f.status === 'installing'}
+              {#if kernel}
+                {#if !f.installed}
+                  {@const cmd = kernelCmd(f)}
+                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(f, cmd)}
+                    >{copied === f.feature ? 'Copied' : 'Copy'}</button
+                  >
+                {/if}
+              {:else if f.status === 'installing'}
                 <button
                   type="button"
                   class="btn btn-sm"
@@ -156,7 +197,7 @@
     </button>
     {#if coreOpen}
       <div id="set-core" class="core">
-        <p class="muted">Loaded with the app · read-only</p>
+        <p class="muted">{kernel ? "In the kernel's environment · read-only" : 'Loaded with the app · read-only'}</p>
         <div role="table" aria-label="Core packages" class="core-grid">
           {#each core as c (c.name)}
             <div role="row" class="core-row"><span role="cell">{c.name}</span><span role="cell" class="core-ver">{c.version ?? '—'}</span></div>
@@ -196,6 +237,16 @@
   }
   .muted {
     color: var(--sc-muted);
+  }
+  .cmd {
+    display: block;
+    margin-top: var(--sc-s-1);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-ink);
+    overflow-wrap: anywhere;
+    user-select: all;
   }
   .mono {
     font-family: var(--sc-font-mono);
