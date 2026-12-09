@@ -405,6 +405,8 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   eq([row().detail, row().measure, row().bar], ['42 MB from cache', '6 of 12 MB', 'det'], 'row: new release, running');
   set({ status: 'ok', done: 12 * MB, total: 12 * MB, cached: 42 * MB, endedAt: Date.now() });
   eq(row().detail, '12 MB downloaded · 42 MB from cache', 'row: new release, done');
+  set({ status: 'ok', done: 11173, total: 11173, cached: 53 * MB, endedAt: Date.now() });
+  eq(row().detail, '11 KB downloaded · 53 MB from cache', 'row: new release with one small changed wheel, done');
 }
 
 console.log(`test-runtime-cache: ${n} checks passed`);

@@ -2,7 +2,7 @@
 // Wording follows Boot.dc.html and Picker.dc.html. Call these inside $derived so they track the store.
 import type { BootPhase } from '../../backend';
 import { BROWSERS, browser } from '../../state/browser';
-import { clock, fmtDuration, fmtMB } from '../../state/clock.svelte';
+import { clock, fmtDuration, fmtMB, fmtSize } from '../../state/clock.svelte';
 import { PHASES, PHASE_TITLE, runtime, type PhaseState, type PhaseStatus } from '../../state/runtime.svelte';
 import type { Status } from '../common/StatusIcon.svelte';
 
@@ -126,6 +126,8 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
     if (st === 'failed') return 'Download stopped';
     if (st === 'ok') {
       if (allCached(ph)) return 'From cache · nothing downloaded';
+      // part from the cache: the download may be a few KB (one changed wheel), so its own unit
+      if (ph.total && (ph.cached ?? 0) > 0) return `${fmtSize(ph.total)} downloaded${cachedTail(ph)}`;
       return ph.total ? `${fmtMB(ph.total)}\u00a0MB downloaded${cachedTail(ph)}` : '';
     }
     return '';
