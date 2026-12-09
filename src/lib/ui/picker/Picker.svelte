@@ -367,8 +367,11 @@
     line-height: var(--sc-lh-body);
     color: var(--sc-ink);
   }
+  /* not usable with this backend: it still opens (the panel gives the reason), but reads as disabled */
   .tabs button.off {
     color: var(--sc-faint);
+    opacity: 0.6;
+    cursor: not-allowed;
   }
   .tabs button.on.off {
     border-bottom-color: var(--sc-faint);
