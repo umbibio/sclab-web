@@ -15,7 +15,8 @@
 //   comm (dataset.read_file), open in the browser): identical again; 4 the fallback to the kernel (the move made to fail): reopen
 //   the server file and replay, the stored selection remapped, the same cells kept; 5 the fallback to the browser:
 //   download the server file, size check, replay; 6 no temp file left; the token in no console line, error or REST
-//   URL; 8 failures as the page sees the real server: a wrong token, an origin not allowed, nothing there.
+//   URL; 7 a replay that stops (a refusal forced on the kernel): the app on the kernel's data as it is; 8 failures as the
+//   page sees the real server: a wrong token, an origin not allowed, nothing there.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -239,17 +240,20 @@ try {
   await kb.boot(() => {});
   assert(kb.module !== 'sclab_web', `the kernel runs this checkout's Python (pushed as ${kb.module})`);
   const kcall = kb.call.bind(kb);
-  const khooks = { failSave: false };
-  kb.call = (m, p, o) => (m === 'dataset.save_temp' && khooks.failSave ? Promise.reject(Object.assign(new Error('forced for the check'), { name: 'OSError' })) : kcall(m, p, o));
+  // failSave: dataset.save_temp fails; replay: rewrites the entries of a session.replay (part 7 forces a refusal)
+  const khooks = { failSave: false, replay: null };
+  kb.call = (m, p, o) => {
+    if (m === 'dataset.save_temp' && khooks.failSave) return Promise.reject(Object.assign(new Error('forced for the check'), { name: 'OSError' }));
+    if (m === 'session.replay' && khooks.replay) return kcall(m, { ...p, entries: p.entries.map(khooks.replay) }, o);
+    return kcall(m, p, o);
+  };
   lap('kernel ready');
 
   // ================================================================ 1. the browser's session
   const sf = new File([readFileSync(data)], FILE);
   const staged = await browser.call('dataset.stage', { source: { kind: 'file', file: sf } });
   let s = await browser.call('dataset.open', { staged, max_barcodes: null, workflow: 'standard' });
-  // Preprocess with HVG methods both backends have: the default seurat_v3_paper needs scikit-misc, which Pyodide lacks, so
-  // a replay of the browser's default Preprocess on the kernel is refused by sclab ("replayed with other params than
-  // recorded (hvg_methods)"): the replay stops there, as part 4b shows
+  // Preprocess with the HVG method seurat here (part 7 replays the default, seurat_v3_paper)
   const PARAMS = { preprocess: { hvg_methods: ['seurat'] } };
   for (const step of ['qc', 'preprocess', 'pca', 'neighbors', 'cluster']) s = (await rpc('step.run', { step, params: PARAMS[step] ?? {} })).summary;
   const keep = Array.from({ length: s.n_obs }, (_, i) => i).filter((i) => i % 3 !== 0);
@@ -393,28 +397,38 @@ try {
     same(page.log.filter(([, , r]) => r !== 'ok'), [], '8. the page could read every answer of the moves');
   }
 
-  // ================================================================ 7. a replay that stops: the browser's default Preprocess
+  // ================================================================ 7. a replay that stops: the data as it is
+  // The browser's default Preprocess (seurat_v3_paper) replays on the kernel (scikit-misc there; sclab 0.5.0.dev61 would
+  // refuse it up front where it is not: tests/py/test_kernel_move.py). The stop is forced: the PCA entry the kernel gets
+  // names a step its dashboard lacks, so sclab refuses it before applying anything, and the app lands on the kernel's data
+  // as it is (QC, Preprocess), the refused step a failed attempt.
   {
     const st2 = await browser.call('dataset.stage', { source: { kind: 'file', file: sf } });
     let s2 = await browser.call('dataset.open', { staged: st2, max_barcodes: null, workflow: 'standard' });
-    for (const step of ['qc', 'preprocess']) s2 = (await rpc('step.run', { step, params: {} })).summary;
+    for (const step of ['qc', 'preprocess', 'pca']) s2 = (await rpc('step.run', { step, params: {} })).summary;
     dataset.adopt({ source: src, info: null, maxBarcodes: null, summary: s2, openHistLen: 0, openSecs: null, openShape: null });
+    const pcaStep = s2.history[2].step;
     hooks.failExport = true;
+    khooks.replay = (e) => (e.step === pcaStep ? { ...e, step: `${pcaStep} (not here)` } : e);
     const p = backendSwitch.request(browser, kb);
     await until(() => v()?.line.includes('about'), 'confirm');
     click('Switch');
     await until(() => v()?.line.startsWith("Couldn't move"), 'fallback');
-    click('Reopen from source and replay 2\u00a0steps');
+    click('Reopen from source and replay 3\u00a0steps');
     same(await p, 'switch', '7. switched (the replay stops)');
     await backendSwitch.afterSwitch(kb);
     hooks.failExport = false;
-    // sclab ran Preprocess with the kernel's HVG methods before refusing it: it stays applied, History shows it as it ran
+    khooks.replay = null;
     const err = log.errors.at(-1);
-    assert(/other params than recorded \(hvg_methods\)/.test(err?.message ?? ''), `7. sclab refused the replay: ${err?.message}`);
-    same(lastToast(), 'Replay stopped at Preprocess · data as of Preprocess', `7. stop toast · recorded ${JSON.stringify(s2.history[1].params.hvg_methods)} in the browser`);
+    assert(/nothing was applied/.test(err?.message ?? '') && /not a step of this dashboard/.test(err?.message ?? ''), `7. sclab refused the replay up front: ${err?.message?.replace(/\n/g, ' · ')}`);
+    const label = steps.historyLabel(pcaStep);
+    same(lastToast(), `Replay stopped at ${label} · data as of Preprocess`, '7. stop toast');
     const k = await kb.call('dataset.summary', {});
     same(core(dataset.summary), core(k), "7. the app's summary is the kernel's data as it is");
-    same(k.history.map((h) => [h.step, h.status]), [['QC', 'success'], ['Preprocess', 'success']], `7. kernel: Preprocess ran (HVG params ${JSON.stringify(k.history[1].params.hvg_methods)})`);
+    same(k.history.map((h) => [h.step, h.status]), [['QC', 'success'], ['Preprocess', 'success']], '7. kernel: QC and Preprocess applied, nothing of the refused step');
+    same(k.history[1].params.hvg_methods, s2.history[1].params.hvg_methods, `7. the browser's default Preprocess replayed as recorded (${JSON.stringify(s2.history[1].params.hvg_methods)})`);
+    const a = steps.attempts.at(-1);
+    same([a?.step, a?.status, a?.at], [pcaStep, 'failed', k.history.length], '7. the refused step is a failed History attempt after Preprocess');
   }
 
   // ================================================================ 6. cleanup, the token

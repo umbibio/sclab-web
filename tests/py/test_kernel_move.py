@@ -84,6 +84,45 @@ def test_save_temp_roundtrip_keeps_history_selections_origin(root, comm):
     assert ok(comm.call("dataset.drop_temp", {"path": t["path"]})) == {"deleted": False}
 
 
+def test_replay_refused_up_front_without_scikit_misc(root, kernel, comm):
+    """sclab 0.5.0.dev61: a replay whose Preprocess HVG flavors need scikit-misc, where it is not installed (here: made
+    unimportable in the kernel), is refused before anything is applied (it used to run Preprocess with other flavors,
+    then stop). The backend switch then lands on the reopened data with nothing replayed."""
+    import anndata as ad
+    import pandas as pd
+    import scipy.sparse as sp
+
+    _, kc = kernel
+    # big enough for Preprocess (HVGs): 400 cells, 300 genes with means spread over two orders of magnitude
+    rng = np.random.default_rng(2)
+    mu = np.exp(rng.uniform(-2, 2.5, 300)) * rng.uniform(0.5, 1.5, (400, 1))
+    X = sp.csr_matrix(rng.poisson(mu).astype(np.float32))
+    a = ad.AnnData(X, obs=pd.DataFrame(index=[f"c{i}" for i in range(400)]), var=pd.DataFrame(index=[f"g{i}" for i in range(300)]))
+    path = str(root / "data" / "hvg.h5ad")
+    a.write_h5ad(path)
+    ok(comm.call("dataset.open", {"path": path, "name": "hvg.h5ad"}, timeout=120))
+    ok(comm.call("step.run", {"step": "qc", "params": {}}, timeout=120))
+    s = ok(comm.call("step.run", {"step": "preprocess", "params": {}}, timeout=300))["summary"]
+    entries = s["history"]
+    assert "seurat_v3_paper" in entries[1]["params"]["hvg_methods"], entries[1]["params"]
+    ok(comm.call("dataset.open", {"path": path, "name": "hvg.h5ad"}, timeout=120))
+    r = run_code(kc, "import sys\n_skmisc = sys.modules.get('skmisc')\nsys.modules['skmisc'] = None")
+    assert r["status"] == "ok", r
+    try:
+        r = comm.call("session.replay", {"entries": entries}, timeout=300)
+    finally:
+        r2 = run_code(kc, "import sys\nif _skmisc is None: sys.modules.pop('skmisc', None)\nelse: sys.modules['skmisc'] = _skmisc")
+        assert r2["status"] == "ok", r2
+    assert r["ok"] is False and r["error"]["type"] == "ValueError", r
+    msg = r["error"]["message"]
+    assert "nothing was applied" in msg and "HVG flavors seurat_v3_paper need scikit-misc, which is not installed here" in msg, msg
+    assert ok(comm.call("dataset.summary"))["history"] == []  # nothing applied, not even QC
+    # with scikit-misc back, the same replay runs as recorded
+    s = ok(comm.call("session.replay", {"entries": entries}, timeout=300))
+    assert [(h["step"], h["status"]) for h in s["history"]] == [(h["step"], h["status"]) for h in entries]
+    assert s["history"][1]["params"]["hvg_methods"] == entries[1]["params"]["hvg_methods"]
+
+
 def test_drop_temp_refuses_other_paths(root, comm):
     for bad in ("data/syn.h5ad", "sclab-web-tmp/../data/syn.h5ad", "/etc/passwd", "sclab-web-tmp/x/../../data/syn.h5ad"):
         r = comm.call("dataset.drop_temp", {"path": bad})
