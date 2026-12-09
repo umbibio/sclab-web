@@ -1,13 +1,18 @@
-<!-- Plot area (LayoutB.dc.html frame): the selection chip in a row above (SelectionChip), the plot tab strip (HANDOFF "Plot tabs") over the current tab. The main tab and
+<!-- Plot area (LayoutB.dc.html frame): a row above with the selection chip (SelectionChip), the gene search
+     (GeneSearch), the plot state text (Data / Dimensions / Color / Size; 1D: Variable / Group by) and the gene shortcuts
+     (GeneShortcuts, while a gene colors a cell plot or a Genes tab has one; they fold into "+N" before the state text goes
+     under 120 px); the plot tab strip (HANDOFF "Plot tabs") with + (New plot tab → Gene plot) over the current tab. The main tab and
      the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano or dot plot tab draws the figure
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
-     mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead), the
-     plot-state line right of the chip. -->
+     mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead). -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
-  import { exprControls, MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
+  import { basisName, componentName, dimsOf, distOf, exprControls, MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
+  import { defaultLayer, STATE_MIN } from '../../state/genes';
+  import GeneSearch from '../plot/GeneSearch.svelte';
+  import GeneShortcuts from '../plot/GeneShortcuts.svelte';
   import { groupLabel } from '../../state/resultKinds';
   import { results } from '../../state/results.svelte';
   import { views } from '../../state/views.svelte';
@@ -108,6 +113,65 @@
     if (genes.join('\n') !== t.custom.join('\n')) t.custom = genes;
   }
 
+  // ---- the row above the plot: selection, gene search, plot state, shortcuts
+  const gsGene = $derived(plots.geneNow);
+  const shortOn = $derived(!!gsGene && (!act || act.kind === 'color' || act.kind === 'genes') && !pseudotime.drawing);
+  const stateC = $derived(plots.shownControls);
+  /** the plot state text's parts: [label, value, mono] */
+  const stateParts = $derived.by((): [string, string, boolean][] => {
+    const c = stateC;
+    const s = dataset.summary;
+    if (!c || !s) return [];
+    const dims = dimsOf(c, s);
+    const parts: [string, string, boolean][] = [
+      ['Data', basisName(c.data_key), false],
+      ['Dimensions', dims, false],
+    ];
+    if (dims === '1D') {
+      const d = distOf(c, s);
+      const [t, ...rest] = d.v.split(':');
+      const name = rest.join(':');
+      parts.push(['Variable', t === 'comp' ? componentName(c.data_key, Math.max(0, Number(name.replace(/\D+/g, '')) - 1)) : name, true]);
+      parts.push(['Group by', d.group ?? 'none', true]);
+      return parts;
+    }
+    const g = c.gene;
+    const layer = g ? (g.layer ?? defaultLayer(s)) : '';
+    parts.push(['Color', g ? `${g.gene} · ${layer === 'X' ? s.x_name || 'X' : layer}` : (c.color ?? 'none'), true]);
+    parts.push(['Size', 'none', true]);
+    return parts;
+  });
+  let selRow = $state<HTMLDivElement>();
+  let rowW = $state(0);
+  let winW = $state(1440);
+  /** the 1280 laptop width (LayoutB): a narrower gene search */
+  const laptop = $derived(winW < 1440);
+  const gsW = $derived(laptop ? 176 : 200);
+  /** the shortcuts' room: the row less the selection chip (28% at most), the search, the gaps and the state text's 120 px */
+  const scRoom = $derived.by(() => {
+    if (!rowW || !selRow) return Infinity;
+    const chip = selRow.querySelector<HTMLElement>(':scope > .chip');
+    const chipW = Math.min(chip?.scrollWidth ?? 0, 0.28 * rowW);
+    return rowW - chipW - gsW - 12 * 3 - STATE_MIN;
+  });
+  $effect(() => {
+    const el = selRow;
+    if (!el) return;
+    const ro = new ResizeObserver(() => (rowW = el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // ---- the strip's + (New plot tab → Gene plot)
+  let addOpen = $state(false);
+  function addGenePlot() {
+    addOpen = false;
+    plots.addGenePlot();
+  }
+  function docDown(e: PointerEvent) {
+    if (addOpen && !(e.target as Element | null)?.closest?.('[data-ptab-add]')) addOpen = false;
+  }
+
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, main: true },
     ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), main: false })),
@@ -132,9 +196,17 @@
   }
 </script>
 
+<svelte:document onpointerdown={docDown} />
+<svelte:window bind:innerWidth={winW} />
+
 <div class="area">
-  <div class="selrow">
+  <div class="selrow" class:short={shortOn} bind:this={selRow}>
     <SelectionChip />
+    <GeneSearch width={gsW} />
+    <p class="pstate" aria-label="Plot state">
+      {#each stateParts as [l, v, mono] (l)}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/each}
+    </p>
+    {#if shortOn}<GeneShortcuts room={scRoom} />{/if}
   </div>
   <div class="frame">
     <div class="strip" data-tabs="plot">
@@ -167,6 +239,25 @@
           </span>
         {/each}
       </div>
+      <span class="ptadd" data-ptab-add="1">
+        <button
+          type="button"
+          data-sc="btn-ghost"
+          class="addbtn"
+          class:open={addOpen}
+          aria-haspopup="menu"
+          aria-expanded={addOpen}
+          aria-label="New plot tab"
+          title="New plot tab"
+          disabled={!!pseudotime.drawing}
+          onclick={() => (addOpen = !addOpen)}><Icon name="plus" size={16} /></button
+        >
+        {#if addOpen}
+          <div class="addmenu" role="menu" aria-label="New plot tab">
+            <button type="button" data-sc="row" role="menuitem" class="additem" onclick={addGenePlot}><Icon name="chart-column" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" />Gene plot</button>
+          </div>
+        {/if}
+      </span>
     </div>
 
     <div class="pane" role="tabpanel" aria-label={act ? plots.label(act) : plots.mainLabel}>
@@ -318,6 +409,90 @@
     gap: var(--sc-s-3);
     height: var(--sc-h-md);
     min-width: 0;
+  }
+  /* the selection chip gives way to the shortcuts (LayoutB selChipWrap: 28% with shortcuts, else 60%) */
+  .selrow.short > :global(.chip) {
+    max-width: 28%;
+  }
+  .pstate {
+    flex: 1 1 0;
+    min-width: 0;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .ps + .ps {
+    margin-left: var(--sc-s-4);
+  }
+  .pstate strong {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .pstate strong.mono {
+    font-family: var(--sc-font-mono);
+  }
+  .ptadd {
+    position: sticky;
+    right: 0;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    padding: 0 var(--sc-s-1);
+  }
+  .addbtn {
+    box-sizing: border-box;
+    width: var(--sc-h-sm);
+    height: var(--sc-h-sm);
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .addbtn.open {
+    background: var(--sc-surface-sunk);
+  }
+  .addbtn:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .addmenu {
+    position: fixed;
+    z-index: 30;
+    margin-top: calc(var(--sc-h-sm) + var(--sc-s-1));
+    width: 200px;
+    box-sizing: border-box;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .additem {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    width: 100%;
+    box-sizing: border-box;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
   }
   .frame {
     flex: 1 1 auto;

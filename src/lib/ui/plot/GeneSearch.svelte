@@ -1,0 +1,289 @@
+<!-- Gene search in the plot area (LayoutB.dc.html after the selection chip; HANDOFF "Gene search in the plot area"):
+     magnifier, placeholder "Gene", key hint "/" (press / outside a text field to focus it). The current tab's gene shows
+     as a chip "CD3E ×" (the cell plot's gene color or a Genes tab's gene; empty on figure tabs). Empty field: "Recent"
+     (up to 5 genes chosen in this session); typing: matches over symbols and gene ids (at most 8, symbol + id); "No gene
+     'CD3F'". Arrows move, Enter chooses, Escape closes and clears; a press outside closes. Choosing uses the plain-click
+     rule (plots.pickGene: color the cell plot; on a Genes tab change its gene; on a figure go to the main plot). -->
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
+  import { plots } from '../../state/plots.svelte';
+  import { pseudotime } from '../../state/pseudotime.svelte';
+  import Icon from '../Icon.svelte';
+
+  let { width = 200 }: { width?: number } = $props();
+
+  const gene = $derived(plots.geneNow);
+  const locked = $derived(!!pseudotime.drawing);
+  let q = $state('');
+  let open = $state(false);
+  let idx = $state(0);
+  let hits = $state<GeneHit[]>([]);
+  let input = $state<HTMLInputElement>();
+  let wrap = $state<HTMLDivElement>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let seq = 0;
+
+  const qt = $derived(q.trim());
+  const rows = $derived<GeneHit[]>(qt ? hits : geneSearch.recent.map((g) => ({ gene: g, id: geneSearch.idOf(g) })));
+  const menu = $derived(open && (rows.length > 0 || !!qt));
+  const cur = $derived(Math.min(idx, Math.max(0, rows.length - 1)));
+
+  function type(v: string) {
+    q = v;
+    open = true;
+    idx = 0;
+    clearTimeout(timer);
+    const t = v.trim();
+    if (!t) {
+      hits = [];
+      return;
+    }
+    const n = ++seq;
+    timer = setTimeout(() => {
+      geneSearch.search(t).then(
+        (r) => {
+          if (n === seq) hits = r;
+        },
+        () => {
+          if (n === seq) hits = [];
+        },
+      );
+    }, 120);
+  }
+
+  function choose(g: string) {
+    if (!g || locked) return;
+    geneSearch.chose(g);
+    q = '';
+    hits = [];
+    open = false;
+    idx = 0;
+    input?.blur();
+    plots.pickGene(g);
+  }
+
+  function key(e: KeyboardEvent) {
+    const k = e.key;
+    if (k === 'Escape') {
+      e.preventDefault();
+      q = '';
+      hits = [];
+      open = false;
+      input?.blur();
+    } else if (k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault();
+      open = true;
+      if (rows.length) idx = (cur + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    } else if (k === 'Enter') {
+      e.preventDefault();
+      if (rows.length) choose(rows[cur].gene);
+    }
+  }
+
+  // "/" outside a text field focuses the search
+  function docKey(e: KeyboardEvent) {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || locked) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault();
+    input?.focus();
+    open = true;
+  }
+  function docDown(e: PointerEvent) {
+    if (open && wrap && !wrap.contains(e.target as Node)) open = false;
+  }
+
+  onDestroy(() => clearTimeout(timer));
+</script>
+
+<svelte:document onkeydown={docKey} onpointerdown={docDown} />
+
+<div class="gs" bind:this={wrap} style="width:{width}px">
+  <div class="field" class:open>
+    <Icon name="search" size={16} style="flex:0 0 auto;color:var(--sc-muted)" />
+    {#if gene}
+      <span class="chip">
+        <span class="mono chipname">{gene}</span>
+        <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {gene}" title="Clear gene" disabled={locked} onclick={() => plots.clearGeneNow()}><Icon name="x" size={12} /></button>
+      </span>
+    {/if}
+    <input
+      bind:this={input}
+      type="search"
+      role="combobox"
+      class="q"
+      aria-label="Search genes"
+      aria-expanded={menu}
+      aria-controls="gs-list"
+      aria-autocomplete="list"
+      aria-activedescendant={menu && rows.length ? `gs-opt-${cur}` : undefined}
+      value={q}
+      disabled={locked}
+      placeholder={gene ? '' : 'Gene'}
+      autocomplete="off"
+      spellcheck="false"
+      oninput={(e) => type(e.currentTarget.value)}
+      onfocus={() => (open = true)}
+      onkeydown={key}
+    />
+    {#if !gene && !q && !open}<kbd title="Press / to search genes">/</kbd>{/if}
+  </div>
+  {#if menu}
+    <div id="gs-list" class="menu" role="listbox" aria-label="Genes">
+      {#if !qt && rows.length}<div class="head" aria-hidden="true">Recent</div>{/if}
+      {#each rows as r, i (r.gene)}
+        <button type="button" role="option" id="gs-opt-{i}" aria-selected={i === cur} class="row" class:on={i === cur} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => choose(r.gene)}>
+          <span class="mono name">{r.gene}</span>
+          <span class="mono id">{r.id}</span>
+        </button>
+      {/each}
+      {#if qt && !rows.length}<div class="none" role="status">No gene '{qt}'</div>{/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .gs {
+    position: relative;
+    flex: 0 0 auto;
+  }
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    box-sizing: border-box;
+    width: 100%;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-field);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface);
+  }
+  .field.open {
+    border-color: var(--sc-accent);
+    box-shadow: 0 0 0 1px var(--sc-accent);
+  }
+  .mono {
+    font-family: var(--sc-font-mono);
+  }
+  .q {
+    flex: 1 1 auto;
+    min-width: 0;
+    width: 100%;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+  }
+  .q::-webkit-search-cancel-button {
+    display: none;
+  }
+  kbd {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    font-family: var(--sc-font-mono);
+    font-size: 11px;
+    line-height: 1;
+    color: var(--sc-muted);
+  }
+  .chip {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    height: 22px;
+    padding: 0 2px 0 6px;
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-2);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink);
+  }
+  .chipname {
+    font-weight: var(--sc-fw-medium);
+  }
+  .chipx {
+    box-sizing: border-box;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-muted);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .menu {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + var(--sc-s-1));
+    left: 0;
+    width: 280px;
+    box-sizing: border-box;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .head {
+    padding: var(--sc-s-1) var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sc-s-3);
+    width: 100%;
+    box-sizing: border-box;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+  }
+  .row.on {
+    background: var(--sc-surface-sunk);
+  }
+  .name {
+    font-weight: var(--sc-fw-medium);
+  }
+  .id {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    white-space: nowrap;
+  }
+  .none {
+    padding: var(--sc-s-2);
+    font-size: var(--sc-fs-md);
+    color: var(--sc-muted);
+  }
+</style>

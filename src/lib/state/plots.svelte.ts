@@ -12,7 +12,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
-import { changesData, defaultX, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { dataSig, defaultX, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
 
@@ -675,13 +675,14 @@ class Plots {
     const t = this.tabs.find((x) => x.id === id);
     if (t?.kind !== 'genes') return;
     const { o, ...rest } = patch;
+    const before = dataSig(t);
     const newX = rest.x !== undefined && rest.x !== t.x;
     Object.assign(t, rest);
     // another number on X starts with its own fit (a spline, a period for a cyclic pseudotime, LOESS for counts)
     if (newX && xKind(dataset.summary, t.x) === 'num' && !(o && 'fit' in o)) t.o = { ...t.o, ...this.fitFor(t.x) };
     if (o) t.o = { ...t.o, ...o };
     if (t.split && (xKind(dataset.summary, t.x) !== 'cat' || t.split === t.x)) t.split = '';
-    if (changesData(patch)) t.load++;
+    if (dataSig(t) !== before) t.load++;
   }
 
   /** "Show on embedding": the main plot colored by the gene (in its layer), in view. */
@@ -732,7 +733,9 @@ class Plots {
       this.genesSet(onG.id, mark ? { x, split, o: { mark } } : { x, split: '' });
       return onG.id;
     }
-    const id = this.openGenes({ gene, x, split, layer: onG ? onG.layer : null, o: mark ? { mark } : {} }, false);
+    // the layer: a Genes tab's, else the cell plot's gene layer
+    const layer = onG ? onG.layer : (this.shownControls?.gene?.layer ?? null);
+    const id = this.openGenes({ gene, x, split, layer, o: mark ? { mark } : {} }, false);
     const t = this.tabs.find((u) => u.id === id);
     if (t?.kind === 'genes') takeMarks(t);
     return id;

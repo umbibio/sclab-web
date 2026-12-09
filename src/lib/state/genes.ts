@@ -69,6 +69,9 @@ export function changesData(patch: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial
   return !!patch.o && DATA_OPTS.some((k) => k in patch.o!);
 }
 
+/** What a tab asks Python for, as a key: a change of it is a reload. */
+export const dataSig = (t: GenesSpec) => JSON.stringify([t.gene, t.layer, t.x, t.split, t.cells, ...DATA_OPTS.map((k) => t.o[k])]);
+
 /** The fit a trend along `x` starts with (scLab Dev, sclab 0.5.0.dev61): a spline with a period for a cyclic pseudotime
  *  (`period`: its period, else null), a spline for an open one and other numbers, LOESS for raw skewed columns (the count
  *  columns drawn on a log axis: total_counts, n_genes_by_counts). */
