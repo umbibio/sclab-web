@@ -106,6 +106,7 @@
       <label class="name">
         <span class="cap">Name</span>
         <input
+          name="workflow-save-name"
           bind:this={input}
           data-sc="field"
           class="field"

@@ -53,7 +53,7 @@
     {#if serverFiles.status === 'listed'}
       <span class="catalog"><Icon name="info" size={16} style="color:var(--sc-muted)" />Files on the Jupyter server</span>
       <span class="search">
-        <input class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this page" bind:value={serverFiles.q} />
+        <input name="picker-server-filter" class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this page" bind:value={serverFiles.q} />
         <Icon name="search" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px" />
       </span>
     {/if}

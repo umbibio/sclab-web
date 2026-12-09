@@ -163,6 +163,7 @@
           >Gene
           <span class="searchwrap">
             <input
+              name="plot-gene-search"
               type="search"
               class="field search"
               data-sc="field"
@@ -213,7 +214,7 @@
       <legend>Axes</legend>
       <label class="lab"
         >Data
-        <select class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
+        <select name="plot-data" class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
           {#each dataOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
@@ -240,7 +241,7 @@
           {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
             <label class="lab"
               >{label}
-              <select class="field" data-sc="field" value={ax3[i]} onchange={(e) => plots.setAxis3(i as 0 | 1 | 2, e.currentTarget.value)}>
+              <select name="plot-axis3-{i}" class="field" data-sc="field" value={ax3[i]} onchange={(e) => plots.setAxis3(i as 0 | 1 | 2, e.currentTarget.value)}>
                 {#each withCurrent(axisOpts, ax3[i]) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
               </select>
             </label>
@@ -250,6 +251,7 @@
         <label class="lab"
           >Variable
           <select
+            name="plot-dist"
             class="field"
             data-sc="field"
             value={dist.v}
@@ -273,7 +275,7 @@
           </div>
           <label class="lab"
             >Layer
-            <select class="field" data-sc="field" value={dist.layer ?? defaultLayer} onchange={(e) => plots.setDist({ layer: e.currentTarget.value })}>
+            <select name="plot-dist-layer" class="field" data-sc="field" value={dist.layer ?? defaultLayer} onchange={(e) => plots.setDist({ layer: e.currentTarget.value })}>
               {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
             </select>
           </label>
@@ -284,13 +286,13 @@
       <div class="two">
         <label class="lab"
           >X axis
-          <select class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
+          <select name="plot-axis-1" class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
             {#each withCurrent(axisOpts, c.selected_axes_1) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
           </select>
         </label>
         <label class="lab"
           >Y axis
-          <select class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
+          <select name="plot-axis-2" class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
             {#each withCurrent(axisOpts, c.selected_axes_2) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
           </select>
         </label>
@@ -303,7 +305,7 @@
       <legend>Distribution</legend>
       <label class="lab"
         >Group by
-        <select class="field" data-sc="field" value={dist.group ?? ''} onchange={(e) => plots.setDist({ group: e.currentTarget.value || null })}>
+        <select name="plot-dist-group" class="field" data-sc="field" value={dist.group ?? ''} onchange={(e) => plots.setDist({ group: e.currentTarget.value || null })}>
           {#each groupOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
@@ -315,7 +317,7 @@
       {#if !grouped && dist.hist === 'hist'}
         <label class="lab"
           >Bins
-          <select class="field" data-sc="field" value={dist.bins} onchange={(e) => plots.setDist({ bins: e.currentTarget.value })}>
+          <select name="plot-dist-bins" class="field" data-sc="field" value={dist.bins} onchange={(e) => plots.setDist({ bins: e.currentTarget.value })}>
             {#each BIN_OPTS as v (v)}<option value={v}>{v}</option>{/each}
           </select>
         </label>
@@ -327,6 +329,7 @@
       <label class="lab"
         >Column
         <select
+          name="plot-color"
           class="field"
           data-sc="field"
           value={c.gene ? '\u0000gene' : (c.color ?? '')}
@@ -357,6 +360,7 @@
         <label class="lab"
           >Layer
           <select
+            name="plot-layer"
             class="field"
             data-sc="field"
             value={layer}
@@ -370,6 +374,7 @@
         <label class="lab"
           >Color scale
           <select
+            name="plot-scale"
             class="field"
             data-sc="field"
             value={scale}
@@ -390,11 +395,11 @@
       <legend>Size</legend>
       <label class="row"
         ><span class="rl">Marker size</span>
-        <input type="range" min="0.1" max="5" step="0.1" value={c.marker_size} oninput={(e) => plots.update({ marker_size: Number(e.currentTarget.value) })} />
+        <input name="plot-marker-size" type="range" min="0.1" max="5" step="0.1" value={c.marker_size} oninput={(e) => plots.update({ marker_size: Number(e.currentTarget.value) })} />
         <span class="val mono">{fmtX(c.marker_size)}</span></label
       >
       <label class="check"
-        ><input type="checkbox" checked={c.emphasize_values} disabled={!continuous} title={continuous ? undefined : 'For numbers and genes'} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
+        ><input name="plot-emphasize" type="checkbox" checked={c.emphasize_values} disabled={!continuous} title={continuous ? undefined : 'For numbers and genes'} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
         cells</label
       >
     </fieldset>
@@ -404,11 +409,11 @@
       <legend>Appearance</legend>
       <label class="row"
         ><span class="rl">Opacity</span>
-        <input type="range" min="0" max="1" step="0.05" value={c.marker_opacity} oninput={(e) => plots.update({ marker_opacity: Number(e.currentTarget.value) })} />
+        <input name="plot-opacity" type="range" min="0" max="1" step="0.05" value={c.marker_opacity} oninput={(e) => plots.update({ marker_opacity: Number(e.currentTarget.value) })} />
         <span class="val mono">{c.marker_opacity.toFixed(2).replace(/0$/, '')}</span></label
       >
-      <label class="check"><input type="checkbox" checked={c.aspect_equal} onchange={(e) => plots.update({ aspect_equal: e.currentTarget.checked })} /> Equal aspect</label>
-      <label class="check"><input type="checkbox" checked={c.enable_hover_info} onchange={(e) => plots.update({ enable_hover_info: e.currentTarget.checked })} /> Hover info</label>
+      <label class="check"><input name="plot-equal-aspect" type="checkbox" checked={c.aspect_equal} onchange={(e) => plots.update({ aspect_equal: e.currentTarget.checked })} /> Equal aspect</label>
+      <label class="check"><input name="plot-hover-info" type="checkbox" checked={c.enable_hover_info} onchange={(e) => plots.update({ enable_hover_info: e.currentTarget.checked })} /> Hover info</label>
     </fieldset>
     </fieldset>
   </form>

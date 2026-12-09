@@ -449,6 +449,7 @@
             <div class="colhead" aria-hidden="true">Group by</div>
             {#if cats.length > SC_SEARCH}
               <input
+                name="gene-shortcuts-search-genes"
                 type="search"
                 data-sc="field"
                 class="field mq"
@@ -496,6 +497,7 @@
         <div class="sub num" class:left={subLeft} style="top:{subTop}px" role="menu" tabindex="-1" aria-label="Trend" onpointerenter={subEnter}>
           {#if nums.length > SC_SEARCH}
             <input
+              name="gene-shortcuts-search-names"
               type="search"
               data-sc="field"
               class="field mq"

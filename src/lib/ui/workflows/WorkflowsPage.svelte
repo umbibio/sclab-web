@@ -154,7 +154,7 @@
       <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={pickFile}>
         <Icon name="upload" size={14} />Import…
       </button>
-      <input bind:this={file} type="file" accept=".toml,application/toml,text/plain" hidden onchange={picked} />
+      <input name="workflow-import-file" bind:this={file} type="file" accept=".toml,application/toml,text/plain" hidden onchange={picked} />
     </div>
   </nav>
 
@@ -167,6 +167,7 @@
           <div class="nameline">
             {#key editor.editId}
               <input
+                name="workflow-name"
                 class="field name"
                 class:bad={!!nameErr}
                 data-sc="field"
@@ -186,6 +187,7 @@
           {#if nameErr}<span class="errtext" role="alert">{nameErr}</span>{/if}
           {#key editor.editId}
             <input
+              name="workflow-description"
               class="field desc"
               data-sc="field"
               aria-label="Description"

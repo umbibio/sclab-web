@@ -92,7 +92,7 @@
             {@const notLoaded = d.copy == null && d.id !== datasets.currentId}
             {@const shape = datasets.shapeOf(d)}
             <div class="trow" role="row">
-              <input type="checkbox" class="cb" checked={on} aria-label="Merge {d.name}" onchange={() => toggle(d.id)} />
+              <input name="merge-use-{d.id}" type="checkbox" class="cb" checked={on} aria-label="Merge {d.name}" onchange={() => toggle(d.id)} />
               <span class="dname" title={d.name}>
                 <span class="nm">{d.name}</span>
                 {#if notLoaded}
@@ -101,6 +101,7 @@
               </span>
               <span class="dims">{fmtInt(shape[0])} × {fmtInt(shape[1])}</span>
               <input
+                name="merge-value-{d.id}"
                 class="field sm"
                 class:bad={valBad(d.id)}
                 data-sc="field"
@@ -122,6 +123,7 @@
           <label class="fld">
             Label column
             <input
+              name="merge-label"
               class="field sm mono"
               data-sc="field"
               type="text"
@@ -136,6 +138,7 @@
           <label class="fld">
             New name
             <input
+              name="merge-name"
               class="field sm"
               data-sc="field"
               type="text"
@@ -157,7 +160,7 @@
           <div class="grp">
             <span class="glabel">Depth</span>
             <label class="opt eq">
-              <input type="checkbox" class="cb" checked={m.equal} onchange={() => datasets.setMerge({ equal: !m.equal })} />
+              <input name="merge-equal" type="checkbox" class="cb" checked={m.equal} onchange={() => datasets.setMerge({ equal: !m.equal })} />
               <span class="eqtext"
                 >Equalize depth<span class="hint">Binomial thinning to the lowest median counts{low != null ? ` (${fmtInt(Math.round(low))})` : ''}</span></span
               >

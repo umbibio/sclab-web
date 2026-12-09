@@ -196,6 +196,7 @@
   <div class="bar" class:full>
     <span class="search">
       <input
+        name="result-search"
         data-sc="field"
         type="search"
         class="field"

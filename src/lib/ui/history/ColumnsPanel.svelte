@@ -119,6 +119,7 @@
             {@const selOff = !!dropOff || c.batch}
             <div role="listitem" data-sc="row" class="item" class:first={i === 0} class:sel={c.selected}>
               <input
+                name="col-select-{c.name}"
                 type="checkbox"
                 class="cb"
                 checked={c.selected}
@@ -170,6 +171,7 @@
         <label class="fieldwrap">
           <span class="label">Name</span>
           <input
+            name="col-new-name"
             data-sc="field"
             class="field mono"
             value={add.name}
@@ -183,18 +185,19 @@
         </label>
         <label class="fieldwrap">
           <span class="label">Type</span>
-          <select data-sc="field" class="field" value={add.dt} disabled={!!lock} onchange={(e) => columns.setType(frame, e.currentTarget.value as ColDtype)}>
+          <select name="col-new-type" data-sc="field" class="field" value={add.dt} disabled={!!lock} onchange={(e) => columns.setType(frame, e.currentTarget.value as ColDtype)}>
             {#each DT_OPTS as [v, label] (v)}<option value={v}>{label}</option>{/each}
           </select>
         </label>
         <label class="fieldwrap">
           <span class="label">Initial value</span>
           {#if addCheck.initOpts}
-            <select data-sc="field" class="field" value={add.init} disabled={!!lock} onchange={(e) => columns.patchAdd(frame, { init: e.currentTarget.value })}>
+            <select name="col-new-init-mode" data-sc="field" class="field" value={add.init} disabled={!!lock} onchange={(e) => columns.patchAdd(frame, { init: e.currentTarget.value })}>
               {#each addCheck.initOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
             </select>
           {:else}
             <input
+              name="col-new-init"
               data-sc="field"
               class="field"
               class:num={add.dt === 'int' || add.dt === 'float'}
@@ -248,6 +251,7 @@
                   <span class="grip" aria-hidden="true" title="Drag to reorder"><Icon name="grip-vertical" size={14} /></span>
                   <span class="swatch" aria-hidden="true" style={swatch(i)}></span>
                   <input
+                    name="col-category-{i}"
                     data-sc="field"
                     class="field mono catname"
                     value={k.name}
@@ -280,7 +284,7 @@
           </div>
         </div>
         <div class="ordered">
-          <label class="ord"><input type="checkbox" class="cb" checked={ordered} disabled={!!lock} onchange={(e) => columns.setOrdered(frame, e.currentTarget.checked)} /><span>Ordered</span></label>
+          <label class="ord"><input name="col-ordered" type="checkbox" class="cb" checked={ordered} disabled={!!lock} onchange={(e) => columns.setOrdered(frame, e.currentTarget.checked)} /><span>Ordered</span></label>
           <span class="muted">Order is used for sorting and plots</span>
         </div>
       {/if}

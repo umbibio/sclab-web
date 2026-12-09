@@ -33,7 +33,7 @@
       <div class="chips" role="group" aria-labelledby="combine-methods">
         {#each v.methods as m (m.name)}
           <label data-sc="chip" class="chip {m.ran ? kind : 'disabled'}" class:on={m.on} title={m.tip || undefined}>
-            <input type="checkbox" checked={m.on} disabled={m.off} onchange={(e) => doublets.toggleMethod(m.name, e.currentTarget.checked)} />
+            <input name="combine-method-{m.name}" type="checkbox" checked={m.on} disabled={m.off} onchange={(e) => doublets.toggleMethod(m.name, e.currentTarget.checked)} />
             {m.name}
           </label>
         {/each}

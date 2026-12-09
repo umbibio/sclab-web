@@ -102,8 +102,8 @@
       <legend>Marks</legend>
       {@render seg('Marks', MARKS, o.mark, (v) => set({ mark: v }))}
       {#if o.mark === 'violin'}
-        <label class="check"><input type="checkbox" checked={o.box} onchange={(e) => set({ box: e.currentTarget.checked })} /> Box</label>
-        <label class="check"><input type="checkbox" checked={o.points} onchange={(e) => set({ points: e.currentTarget.checked })} /> Points</label>
+        <label class="check"><input name="genes-box" type="checkbox" checked={o.box} onchange={(e) => set({ box: e.currentTarget.checked })} /> Box</label>
+        <label class="check"><input name="genes-points" type="checkbox" checked={o.points} onchange={(e) => set({ points: e.currentTarget.checked })} /> Points</label>
         <div class="lab" role="group" aria-label="Width">
           Width
           {@render seg('Width', WIDTHS, o.width, (v) => set({ width: v }))}
@@ -123,7 +123,7 @@
       <legend>Bins</legend>
       <label class="lab"
         >Number
-        <input class="field num" data-sc="field" type="number" min="5" max="100" step="1" value={binsText} onchange={(e) => bins(e.currentTarget.value)} />
+        <input name="genes-bins" class="field num" data-sc="field" type="number" min="5" max="100" step="1" value={binsText} onchange={(e) => bins(e.currentTarget.value)} />
       </label>
       {@render seg('Bin edges', BINMODES, o.binMode, (v) => set({ binMode: v }))}
     </fieldset>
@@ -133,6 +133,7 @@
       <label class="row"
         ><span class="rl">Smoothness</span>
         <input
+          name="genes-smoothness"
           type="range"
           min={spline ? 0 : 0.05}
           max="1"
@@ -146,6 +147,7 @@
       >
       <label class="check" title={o.fit === 'loess' ? LOESS_CYCLIC : undefined}
         ><input
+          name="genes-cyclic"
           type="checkbox"
           checked={cyclic}
           disabled={o.fit === 'loess'}
@@ -156,10 +158,10 @@
       {#if cyclic}
         <label class="row"
           ><span class="rl">Period</span>
-          <input class="field num" data-sc="field" type="number" min="0" step="any" value={periodText} onchange={(e) => period(e.currentTarget.value)} />
+          <input name="genes-period" class="field num" data-sc="field" type="number" min="0" step="any" value={periodText} onchange={(e) => period(e.currentTarget.value)} />
         </label>
       {/if}
-      <label class="check"><input type="checkbox" checked={o.band} disabled={o.fit === 'none'} onchange={(e) => set({ band: e.currentTarget.checked })} /> 95% band</label>
+      <label class="check"><input name="genes-band" type="checkbox" checked={o.band} disabled={o.fit === 'none'} onchange={(e) => set({ band: e.currentTarget.checked })} /> 95% band</label>
     </fieldset>
   {:else}
     <p class="none">Choose X</p>

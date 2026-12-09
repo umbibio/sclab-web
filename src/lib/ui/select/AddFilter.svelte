@@ -88,6 +88,7 @@
 <div class="box">
   <div class="search">
     <input
+      name="select-add-filter"
       bind:this={input}
       class="field"
       data-sc="field"

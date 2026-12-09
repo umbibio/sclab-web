@@ -141,6 +141,7 @@
       </span>
     {/if}
     <input
+      name="gene-search"
       bind:this={input}
       type="search"
       role="combobox"

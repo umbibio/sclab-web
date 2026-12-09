@@ -84,20 +84,20 @@
     {#if !s3.epOpen}
       <label class="lbl grow">
         Bucket
-        <input class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={s3.input} onkeydown={onKey} />
+        <input name="picker-s3-uri" class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={s3.input} onkeydown={onKey} />
       </label>
     {:else}
       <label class="lbl ep">
         Endpoint
-        <input class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={s3.epUrl} onkeydown={onKey} />
+        <input name="picker-s3-endpoint" class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={s3.epUrl} onkeydown={onKey} />
       </label>
       <label class="lbl bk">
         Bucket
-        <input class="field mono" data-sc="field" type="text" placeholder="bucket-name" spellcheck="false" bind:value={s3.epBucket} onkeydown={onKey} />
+        <input name="picker-s3-bucket" class="field mono" data-sc="field" type="text" placeholder="bucket-name" spellcheck="false" bind:value={s3.epBucket} onkeydown={onKey} />
       </label>
       <label class="lbl pre">
         <span>Prefix <span class="opt">· optional</span></span>
-        <input class="field mono" data-sc="field" type="text" placeholder="folder/" spellcheck="false" bind:value={s3.epPrefix} onkeydown={onKey} />
+        <input name="picker-s3-prefix" class="field mono" data-sc="field" type="text" placeholder="folder/" spellcheck="false" bind:value={s3.epPrefix} onkeydown={onKey} />
       </label>
     {/if}
     <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3.list()}>List</button>
@@ -173,7 +173,7 @@
     {#if s3.status === 'listed'}
       <span class="catalog"><Icon name="info" size={16} style="color:var(--sc-muted)" />Name, size and date only</span>
       <span class="search">
-        <input class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this page" bind:value={s3.q} />
+        <input name="picker-s3-filter" class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this page" bind:value={s3.q} />
         <Icon name="search" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px" />
       </span>
     {/if}
@@ -280,7 +280,7 @@
         <label class="lbl paste">
           Paste an object URL
           <span class="prow">
-            <input class="field mono" data-sc="field" type="url" placeholder="https://host/bucket/data.h5ad" spellcheck="false" bind:value={objUrl} onkeydown={(e) => e.key === 'Enter' && openObject()} />
+            <input name="picker-s3-object-url" class="field mono" data-sc="field" type="url" placeholder="https://host/bucket/data.h5ad" spellcheck="false" bind:value={objUrl} onkeydown={(e) => e.key === 'Enter' && openObject()} />
             <button type="button" class="btn" data-sc="btn-secondary" onclick={openObject}>Open</button>
           </span>
         </label>

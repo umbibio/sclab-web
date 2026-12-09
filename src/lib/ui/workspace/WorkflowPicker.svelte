@@ -115,7 +115,7 @@
     </div>
   {/if}
   {#if workflows.saveOpen}<SaveWorkflowDialog onclose={saveClose} />{/if}
-  <input bind:this={file} type="file" accept=".toml,application/toml,text/plain" hidden onchange={picked} />
+  <input name="workflow-picker-file" bind:this={file} type="file" accept=".toml,application/toml,text/plain" hidden onchange={picked} />
 </span>
 
 <style>

@@ -89,7 +89,7 @@
         <label class="lbl grow">
           Bucket
           <span class="selwrap">
-            <select class="field" class:locked={b.locked} data-sc="field" aria-label="Bucket" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
+            <select name="table-bucket" class="field" class:locked={b.locked} data-sc="field" aria-label="Bucket" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
               {#each b.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
             </select>
             {#if b.locked}<Icon name="lock" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px;pointer-events:none" />{/if}
@@ -97,7 +97,7 @@
         </label>
         {#if b.status === 'listed'}
           <span class="search">
-            <input class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this folder" bind:value={b.q} />
+            <input name="table-filter" class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this folder" bind:value={b.q} />
             <Icon name="search" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px" />
           </span>
         {/if}
@@ -108,12 +108,12 @@
           {#if b.otEpOpen}
             <label class="lbl grow">
               Endpoint
-              <input class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={b.otEp} onkeydown={fieldKey} />
+              <input name="table-endpoint" class="field mono" data-sc="field" type="url" placeholder="https://s3.example.org" spellcheck="false" bind:value={b.otEp} onkeydown={fieldKey} />
             </label>
           {/if}
           <label class="lbl grow">
             Other bucket
-            <input class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={b.otName} onkeydown={fieldKey} />
+            <input name="table-uri" class="field mono" data-sc="field" type="text" placeholder="s3://bucket/prefix" spellcheck="false" bind:value={b.otName} onkeydown={fieldKey} />
           </label>
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void b.list()}>List</button>
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => b.connect()}>Connect with credentials</button>

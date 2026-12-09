@@ -98,13 +98,15 @@
 </script>
 
 <div class="param">
-  <label for={uid} class="lbl">{label}</label>
   {#if gene && !editing}
-    <span class="chip">
-      <span class="chiptxt mono" id={uid}>{gene}</span>
+    <!-- the chosen gene is plain text (not labelable): the heading names the chip through aria-labelledby -->
+    <span id="{uid}-label" class="lbl">{label}</span>
+    <span class="chip" role="group" aria-labelledby="{uid}-label">
+      <span class="chiptxt mono">{gene}</span>
       <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear {gene}" title="Clear" disabled={locked} onclick={clear}><Icon name="x" size={14} /></button>
     </span>
   {:else}
+  <label for={uid} class="lbl">{label}</label>
   <span class="searchwrap">
     <input
       bind:this={input}

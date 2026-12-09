@@ -305,13 +305,13 @@
           <div class="dotctl">
             <label class="lab">
               Group by
-              <select class="field" data-sc="field" value={act.groupby} onchange={(e) => (act.groupby = e.currentTarget.value)}>
+              <select name="dot-groupby" class="field" data-sc="field" value={act.groupby} onchange={(e) => (act.groupby = e.currentTarget.value)}>
                 {#each groupCols.includes(act.groupby) ? groupCols : [act.groupby, ...groupCols] as c (c)}<option value={c}>{c}</option>{/each}
               </select>
             </label>
             <label class="lab">
               Genes
-              <select class="field" data-sc="field" value={act.genes} onchange={(e) => setGenes(act, e.currentTarget.value as DotGenesMode)}>
+              <select name="dot-genes" class="field" data-sc="field" value={act.genes} onchange={(e) => setGenes(act, e.currentTarget.value as DotGenesMode)}>
                 {#each GENE_MODES as [v, label] (v)}<option value={v}>{label}</option>{/each}
               </select>
             </label>
@@ -336,6 +336,7 @@
                 </span>
               {/each}
               <input
+                name="dot-add-gene"
                 class="field mono addgene"
                 data-sc="field"
                 type="text"
