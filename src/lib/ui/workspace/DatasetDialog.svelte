@@ -20,7 +20,8 @@
       return { title: `Load into memory · ${gb(d.bytes)} · ${aboutTime(datasets.loadSeconds(d))}`, line: `${d.name} · ${fmtInt(n)} × ${fmtInt(g)}`, notes: [] as string[], width: 420, muted: true };
     }
     if (dlg.kind === 'close') {
-      const notes = [...(dlg.storage ? [] : [CLOSE_TEXT.noStorage]), ...(d.source ? [] : [CLOSE_TEXT.noSource])];
+      const none = datasets.noStore ? CLOSE_TEXT.noKernelStorage : CLOSE_TEXT.noStorage;
+      const notes = [...(dlg.storage ? [] : [none]), ...(d.source ? [] : [CLOSE_TEXT.noSource])];
       return { title: CLOSE_TEXT.title(d.name), line: CLOSE_TEXT.line, notes, width: 440, muted: false };
     }
     if (dlg.kind === 'unload') return { title: `Clear ${d.name} from browser storage?`, line: 'Changes since the last export are lost', width: 440, muted: false, notes: [] as string[] };

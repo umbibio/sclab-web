@@ -1,6 +1,6 @@
-<!-- Size check before opening (SizeCheck.dc.html, Python in this browser only): what the file headers say, the
-     verdict against the 4 GB limit, a barcode cap for raw 10x files, then the opening phases, or an error.
-     Not built: kernel variants, the view-only (Zarr) path except its disabled button, re-check after reading.
+<!-- Size check before opening (SizeCheck.dc.html): what the file headers say, the
+     verdict against the backend's limit (4 GB in the browser, the kernel's with a Jupyter kernel), a barcode cap for raw 10x files, then the opening phases, or an error.
+     Not built: "Open on the kernel instead", the view-only (Zarr) path except its disabled button, re-check after reading.
      `embedded` (SizeCheck.dc.html): the dialog over the workspace's loader only (Workspace places it in the loader's box),
      not over the whole page. -->
 <script lang="ts">
@@ -44,7 +44,8 @@
       })
       .catch(() => {}); // no estimate (older sclab): no row
   });
-  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg));
+  // a Jupyter kernel: judged against its limit, with what it uses now
+  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg, runtime.backend.kind === 'kernel' ? { used: runtime.memory?.used ?? null } : null));
   /** sent with Open: only while the row shows */
   const hvgOn = $derived(v.hvgChecked);
 

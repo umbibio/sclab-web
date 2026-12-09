@@ -6,6 +6,8 @@
      dropped a session-only secret); Edit (the dialog prefilled, the secret left empty keeps it) or Reconnect; Remove asks
      first when the credentials are remembered ("Forget credentials for <bucket>?"). State: state/s3conn.svelte.ts. -->
 <script lang="ts">
+  import { KC_NA } from '../../state/kernel.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import { lastUsed } from '../../state/s3.svelte';
   import { s3conn } from '../../state/s3conn.svelte';
   import { s3connect } from '../../state/s3connect.svelte';
@@ -67,6 +69,14 @@
 
 <section aria-labelledby="set-storage">
   <h3 id="set-storage">Storage</h3>
+  {#if runtime.backend.kind === 'kernel'}
+    <!-- Jupyter kernel (v1): no S3; the saved buckets are kept for the browser -->
+    <h4 id="set-s3" class="off">S3 connections</h4>
+    <div role="status" class="na">
+      <strong>{KC_NA}</strong>
+      <span>Saved buckets stay for the browser</span>
+    </div>
+  {:else}
   <h4 id="set-s3">S3 connections</h4>
   <p class="muted">Buckets you open are added here. Public buckets need no credentials.</p>
   {#if rows.length}
@@ -125,6 +135,7 @@
     <Icon name={epOpen ? 'chevron-down' : 'chevron-right'} size={16} />
     S3-compatible endpoint
   </button>
+  {/if}
 </section>
 
 {#if forget}
@@ -167,6 +178,26 @@
     margin: 0;
     color: var(--sc-muted);
     line-height: var(--sc-lh-body);
+  }
+  h4.off {
+    color: var(--sc-faint);
+  }
+  .na {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    padding: var(--sc-s-3);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface-2);
+    border: 1px solid var(--sc-line-soft);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-muted);
+  }
+  .na strong {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
   }
   .list {
     list-style: none;

@@ -13,9 +13,9 @@ import { log } from './log.svelte';
 import { runtime, toErrorInfo, type Connection } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
+import { ui } from './ui.svelte';
 
-/** The reason on what a kernel can't do in v1 (S3, browser storage, package installs, Resume session). */
-export const KC_NA = 'Not available with a Jupyter kernel yet';
+export { KC_NA } from './kernelLock.svelte';
 export const DEFAULT_ADDRESS = 'http://localhost:8888/';
 /** localStorage: {url, token} when "Remember on this device" is checked at Connect; nothing otherwise */
 export const REMEMBER_KEY = 'sclab-web:kernel-connection';
@@ -247,6 +247,12 @@ class KernelUi {
     } finally {
       this.running = null;
     }
+  }
+
+  /** "Use a kernel" (size notices): Settings → Backend, the kernel form shown. */
+  useKernel() {
+    ui.openSettings('backend');
+    if (runtime.backend.kind !== 'kernel') this.seg = 'kernel';
   }
 
   /** Edit of a field: a stale result goes. */

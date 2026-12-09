@@ -47,6 +47,8 @@ function phaseSeconds(p: BootPhase): number {
 
 /** The compact strip beside the picker (and on the boot screen). */
 export function stripModel(): StripModel {
+  // a Jupyter kernel runs Python: the browser's runtime isn't started
+  if (runtime.backend.kind === 'kernel' && runtime.status === 'ready') return { tone: 'skip', shape: 'skipped', title: 'Skipped', detail: 'Not needed with a Jupyter kernel' };
   const retry = { label: 'Retry', run: () => runtime.retry() };
   if (runtime.status === 'failed') {
     const ph = PHASES[Math.max(0, runtime.failedIndex)];
@@ -104,6 +106,8 @@ const STATE_TEXT: Record<PhaseStatus, string> = { ok: 'Done', running: 'Running'
 
 function detailOf(p: BootPhase, st: PhaseStatus): string {
   const ph = runtime.phases[p];
+  if (runtime.backend.kind === 'kernel' && st === 'skipped')
+    return p === 'isolation' ? 'Not needed with a Jupyter kernel · Cancel interrupts the kernel' : 'Not needed with a Jupyter kernel';
   if (p === 'isolation') {
     if (st === 'running') return 'Cross-origin isolation for instant Cancel';
     if (st === 'failed') return 'Service worker install failed';
@@ -154,6 +158,14 @@ export function phaseRows(): PhaseRow[] {
 }
 
 export function headline(): { title: string; subtitle: string; overall: string; kind: 'running' | 'ok' | 'failed' } {
+  if (runtime.backend.kind === 'kernel') {
+    if (runtime.status === 'ready') return { title: 'Using a Jupyter kernel', subtitle: 'Data picker ready', overall: 'Ready', kind: 'ok' };
+    if (runtime.status === 'failed') {
+      const i = Math.max(0, runtime.failedIndex);
+      return { title: 'Could not reach the kernel', subtitle: '', overall: `Phase ${i + 1} of 4 failed`, kind: 'failed' };
+    }
+    return { title: 'Starting sclab', subtitle: `Connecting to ${runtime.kernelHost}`, overall: `Phase ${runtime.currentIndex + 1} of 4`, kind: 'running' };
+  }
   if (runtime.status === 'ready') return { title: 'sclab is ready', subtitle: `Python started in ${bootTotal()}`, overall: 'Ready', kind: 'ok' };
   if (runtime.status === 'failed') {
     const i = Math.max(0, runtime.failedIndex);
@@ -177,3 +189,21 @@ export const CAUSES: { name: string; text: string; phase: BootPhase | '' }[] = [
   { name: 'Out of memory', text: 'No memory for Python · close other tabs or apps', phase: 'start' },
   { name: 'Unsupported browser', text: 'Missing WebAssembly feature · use current Chrome, Firefox or Safari', phase: '' },
 ];
+
+/** A Jupyter kernel's likely causes (Boot.dc.html KERNEL_CAUSES); `likely` from the error. */
+export function kernelCauses(): { name: string; text: string; likely: boolean }[] {
+  const t = runtime.error?.type ?? '';
+  const origin = typeof location !== 'undefined' ? location.origin : '<this origin>';
+  return [
+    { name: `Can't reach ${runtime.kernelHost}`, text: 'Start Jupyter there', likely: t === 'KernelUnreachable' },
+    { name: 'Wrong token', text: 'Copy it from the Jupyter start-up output', likely: t === 'KernelAuth' },
+    { name: 'Origin not allowed', text: `Restart Jupyter with --ServerApp.allow_origin=${origin}`, likely: false },
+  ];
+}
+
+/** The boot screen's likely causes: the browser's, or a kernel's. */
+export function bootCauses(): { name: string; text: string; likely: boolean }[] {
+  if (runtime.backend.kind === 'kernel') return kernelCauses();
+  const ph = PHASES[Math.max(0, runtime.failedIndex)];
+  return CAUSES.map((c) => ({ name: c.name, text: c.text, likely: c.phase === ph }));
+}

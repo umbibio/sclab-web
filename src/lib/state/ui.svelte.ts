@@ -7,9 +7,10 @@ import { results } from './results.svelte';
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
 /** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
-export type SetSection = 'packages' | 'appearance' | 'storage' | 'memory' | 'about';
+export type SetSection = 'packages' | 'backend' | 'appearance' | 'storage' | 'memory' | 'about';
 export const SET_SECS: [SetSection, string][] = [
   ['packages', 'Packages'],
+  ['backend', 'Backend'],
   ['appearance', 'Appearance'],
   ['storage', 'Storage'],
   ['memory', 'Memory'],

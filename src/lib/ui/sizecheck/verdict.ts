@@ -1,4 +1,5 @@
-// Size check wording (SizeCheck.dc.html, Pyodide variants), from src/lib/sizing.ts estimates.
+// Size check wording (SizeCheck.dc.html, Pyodide and Jupyter kernel variants), from src/lib/sizing.ts estimates. With a
+// kernel the limit is the kernel's (memoryLimit follows the backend in use).
 // Fragments joined by " · ", no trailing periods.
 import { fmtCount } from '../../nb';
 import type { DatasetInfo } from '../../backend';
@@ -71,9 +72,15 @@ function hvgDetail(from: number | null, to: number | null, nTop: number | null, 
     .join(' · ');
 }
 
+/** The Jupyter kernel the check is against: what its process uses now (null: not reported yet). */
+export interface KernelHost {
+  used: number | null;
+}
+
 /** `cap`: barcodes kept from a raw 10x file, or null for all. `hvg`: the Keep only HVGs option (null: no estimate, no
- *  row); `keepHvg`: it is checked, so the peak is the reduced one. */
-export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false): Verdict {
+ *  row); `keepHvg`: it is checked, so the peak is the reduced one. `kernel`: checked against a Jupyter kernel (null: this
+ *  browser). */
+export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false, kernel: KernelHost | null = null): Verdict {
   const plain = estimate(info, cap);
   // the row shows only where it can change the outcome: "warn", or "over" when the reduced peak decides the verdict
   // (today "over" means the load alone is over the limit, which Keep only HVGs can't help, so no row there);
@@ -85,10 +92,11 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
   const hvgDisabled = showHvg && reduced.level === 'over';
   const hvgChecked = showHvg && keepHvg && !hvgDisabled;
   const e = hvgChecked ? reduced : plain;
+  const where = kernel ? 'kernel' : 'browser';
   const head = {
-    ok: 'Fits this browser',
+    ok: `Fits this ${where}`,
     warn: 'May run out of memory',
-    over: 'Too large for this browser',
+    over: `Too large for this ${where}`,
   }[e.level];
 
   const items: { name: string; text: string }[] = [];
@@ -101,7 +109,11 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     if (peak != null)
       items.push({
         name: 'Full pipeline',
-        text: e.over_pipeline ? `peak about ${gb(peak)} · over ${LIMIT} limit` : `peak about ${gb(peak)} · ${gb(memoryLimit() - peak)} free`,
+        text: e.over_pipeline
+          ? `peak about ${gb(peak)} · over ${LIMIT} limit`
+          : kernel
+            ? `peak about ${gb(peak)}${kernel.used != null ? ` · kernel uses ${gb(kernel.used)} now` : ` of ${LIMIT}`}`
+            : `peak about ${gb(peak)} · ${gb(memoryLimit() - peak)} free`,
       });
     if (e.neighbors_seconds != null) items.push({ name: 'Neighbors', text: `slow · about ${minutes(e.neighbors_seconds)}` });
   }
@@ -122,7 +134,7 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     memValue,
     memPct,
     openOk: e.level !== 'over',
-    openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this browser has ${LIMIT}` : '',
+    openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this ${where} has ${LIMIT}` : '',
     footNote: e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
     hvg: showHvg,
     hvgDetail: showHvg ? hvgDetail(plain.pipeline_bytes, reduced.pipeline_bytes, hvg.nTop, hvg.nMethods) : '',

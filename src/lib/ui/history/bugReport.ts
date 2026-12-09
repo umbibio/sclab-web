@@ -43,6 +43,6 @@ export async function bugReport(): Promise<string> {
       `## Events (${events.length})\n${events.join('\n') || 'none'}`,
       `## Output (${output.length})\n${output.join('\n') || 'none'}`,
     ].join('\n\n') + '\n',
-    [...s3conn.secretValues, ...(runtime.backend.secrets?.() ?? [])],
+    [...s3conn.secretValues, ...runtime.secrets()],
   );
 }

@@ -3,8 +3,10 @@
 // own and holds no data ("Reopen the dataset first"). Run, the step actions and Select's Keep/Drop/Label take it, the
 // same way as a running job. Nothing is locked in Pyodide or without a dataset.
 import { dataset } from './dataset.svelte';
-import { runtime } from './runtime.svelte';
+import { runtime, type Connection } from './runtime.svelte';
 
+/** The reason on what a kernel can't do in v1 (S3, browser storage, package installs, Resume session). */
+export const KC_NA = 'Not available with a Jupyter kernel yet';
 export const KERNEL_DISCONNECTED = 'Kernel disconnected';
 export const REOPEN_FIRST = 'Reopen the dataset first';
 
@@ -15,4 +17,29 @@ export function hostLock(): string {
   if (c === 'reconnecting' || c === 'disconnected') return KERNEL_DISCONNECTED;
   if (c === 'restarted') return REOPEN_FIRST;
   return '';
+}
+
+/** The top bar's backend button (TopBar.dc.html): its icon, the state after the label, tooltip and accessible name. */
+export interface BackendButton {
+  icon: 'monitor' | 'check' | 'spinner' | 'x' | 'warning';
+  /** "reconnecting · 2 of 5" (run tone), "disconnected" / "restarted · no data" (danger tone), or '' */
+  extra: string;
+  tone: '' | 'run' | 'danger';
+  tip: string;
+  aria: string;
+}
+
+export function backendButton(kernel: boolean, label: string, c: Connection): BackendButton {
+  if (!kernel) return { icon: 'monitor', extra: '', tone: '', tip: 'Backend settings', aria: `Backend: ${label}` };
+  const tries = c.state === 'reconnecting' && c.attempt ? `${c.attempt} of ${c.of}` : '';
+  switch (c.state) {
+    case 'reconnecting':
+      return { icon: 'spinner', extra: tries ? `reconnecting · ${tries}` : 'reconnecting…', tone: 'run', tip: 'Backend settings', aria: `Backend: ${label}, reconnecting${tries ? `, ${tries}` : ''}` };
+    case 'disconnected':
+      return { icon: 'x', extra: 'disconnected', tone: 'danger', tip: 'Kernel connection lost', aria: `Backend: ${label}, disconnected` };
+    case 'restarted':
+      return { icon: 'warning', extra: 'restarted · no data', tone: 'danger', tip: 'Kernel restarted · no data', aria: `Backend: ${label}, restarted, no data` };
+    default:
+      return { icon: 'check', extra: '', tone: '', tip: 'Backend settings', aria: `Backend: ${label}, connected` };
+  }
 }
