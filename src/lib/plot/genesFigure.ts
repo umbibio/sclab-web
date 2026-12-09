@@ -4,6 +4,7 @@
 import type { GenesByGroup, GenesTrend } from '../backend';
 import type { GenesOpts } from '../state/genes';
 import { readTheme } from './colormaps';
+import { SvgCanvas, estimateWidth } from './svgCanvas';
 import { AXIS_W, catModel, drawAxis, drawCat, drawNum, geometry, numModel, yScale, type CatModel, type GenesGeo, type GenesTheme, type NumModel } from './genesDraw';
 
 /** What a Genes figure shows (a tab's or a pinned view's settings). */
@@ -84,6 +85,17 @@ export function genesModel(r: GenesByGroup | GenesTrend, th: GenesTheme, log: bo
   return 'groups' in r ? catModel(r, th.cat) : numModel(r, log && r.period == null);
 }
 
+/** Draw the figure (background, y axis, chart) for geometry `G` in a box `H` high, as the tab draws it. */
+function paintGenes(ctx: CanvasRenderingContext2D, th: GenesTheme, bg: string, m: CatModel | NumModel, G: GenesGeo, f: GenesFig, layerLabel: string, H: number) {
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, AXIS_W + G.cw, H);
+  const Ys = yScale(m, G);
+  drawAxis(ctx, th, G, Ys, `${f.gene} · ${layerLabel}`, f.x);
+  ctx.translate(AXIS_W, 0);
+  if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, f.o, -1);
+  else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, f.o, f.x, -1);
+}
+
 /** Draw the whole figure (background, y axis, chart; the chart as wide as it needs) in a `W` x `H` box at `scale`;
  *  returns the width drawn (CSS px). */
 export function drawGenesFigure(
@@ -98,18 +110,74 @@ export function drawGenesFigure(
   scale = 1,
 ): number {
   const G: GenesGeo = geometry(m, Math.max(120, W - AXIS_W), H);
-  const w = AXIS_W + G.cw;
   ctx.save();
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, H);
-  const Ys = yScale(m, G);
-  drawAxis(ctx, th, G, Ys, `${f.gene} · ${layerLabel}`, f.x);
-  ctx.translate(AXIS_W, 0);
-  if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, f.o, -1);
-  else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, f.o, f.x, -1);
+  paintGenes(ctx, th, bg, m, G, f, layerLabel, H);
   ctx.restore();
-  return w;
+  return AXIS_W + G.cw;
+}
+
+/** Split by's legend rows in the SVG: row height and padding (px). */
+const LEG_ROW = 20;
+const LEG_PAD = 8;
+
+/** The figure as a vector SVG: the same drawing as the PNG (genesDraw through a canvas-like SVG writer, so violins, box,
+ *  strip points, trend, band, bins, % tracks, axes and labels are shapes and text), `H` high, with Split by's legend in a
+ *  band above the chart (the column, then a swatch and label per value, wrapped to the figure's width). `G` is the chart's geometry (as drawn on screen); `measure` the text width in the browser. */
+export function genesSvg(
+  th: GenesTheme,
+  bg: string,
+  m: CatModel | NumModel,
+  G: GenesGeo,
+  f: GenesFig,
+  layerLabel: string,
+  H: number,
+  measure: (font: string, text: string) => number = estimateWidth,
+): string {
+  const w = AXIS_W + G.cw;
+  const svg = new SvgCanvas(measure);
+  const ctx = svg as unknown as CanvasRenderingContext2D;
+  const split = m.kind === 'cat' ? m.split : '';
+  const keys = m.kind === 'cat' && split ? m.splitLabels.map((l, j) => ({ label: l, color: m.splitColors[j] })) : [];
+  let top = 0;
+  if (keys.length) {
+    // rows first (their height shifts the chart down)
+    const fnt = `12px ${th.font}`;
+    const nameFont = `500 12px ${th.mono}`;
+    const nameW = measure(nameFont, split) + 12;
+    const rows: { x: number; row: number; k: (typeof keys)[number] }[] = [];
+    let x = AXIS_W + nameW;
+    let row = 0;
+    for (const k of keys) {
+      const iw = 10 + 6 + measure(fnt, k.label) + 14;
+      if (x + iw > w - LEG_PAD && x > AXIS_W + (row ? 0 : nameW)) {
+        row++;
+        x = AXIS_W;
+      }
+      rows.push({ x, row, k });
+      x += iw;
+    }
+    top = LEG_PAD + (row + 1) * LEG_ROW;
+    svg.fillStyle = bg;
+    svg.fillRect(0, 0, w, top + H);
+    svg.font = nameFont;
+    svg.fillStyle = th.axis;
+    svg.textBaseline = 'middle';
+    svg.fillText(split, AXIS_W, LEG_PAD + LEG_ROW / 2);
+    svg.font = fnt;
+    for (const { x: kx, row: r, k } of rows) {
+      const cy = LEG_PAD + r * LEG_ROW + LEG_ROW / 2;
+      svg.fillStyle = k.color;
+      svg.beginPath();
+      svg.roundRect(kx, cy - 5, 10, 10, 2);
+      svg.fill();
+      svg.fillStyle = th.ink;
+      svg.fillText(k.label, kx + 16, cy);
+    }
+    svg.translate(0, top);
+  }
+  paintGenes(ctx, th, bg, m, G, f, layerLabel, H);
+  return svg.svg(w, top + H);
 }
 
 /** The figure's width for a `W` x `H` box (a chart with many groups is wider). */

@@ -13,9 +13,9 @@
   import { onDestroy } from 'svelte';
   import { fmtCount } from '../../nb';
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
-  import { saveBytes } from '../../download';
+  import { saveBytes, saveText } from '../../download';
   import { readTheme } from '../../plot/colormaps';
-  import { genesModel, genesRequest, genesTheme } from '../../plot/genesFigure';
+  import { genesModel, genesRequest, genesSvg, genesTheme } from '../../plot/genesFigure';
   import {
     AXIS_W,
     drawAxis,
@@ -376,7 +376,7 @@
     views.pinGenes(tab, figSize(), update);
   }
 
-  // ---------------------------------------------------------------- Save (PNG at the Views dpi)
+  // ---------------------------------------------------------------- Save (PNG at the Views dpi, or SVG)
   let saveOpen = $state(false);
   async function savePng() {
     saveOpen = false;
@@ -403,8 +403,23 @@
       toasts.push('error', "Can't save the figure · PNG export failed");
       return;
     }
-    const name = plots.label(tab).replace(/[^\w.\- ]+/g, ' ').trim().replace(/\s+/g, '_') || 'genes';
-    saveBytes(`${name}.png`, new Uint8Array(await blob.arrayBuffer()), 'image/png');
+    saveBytes(`${fileName()}.png`, new Uint8Array(await blob.arrayBuffer()), 'image/png');
+  }
+  const fileName = () => plots.label(tab).replace(/[^\w.\- ]+/g, ' ').trim().replace(/\s+/g, '_') || 'genes';
+  /** The same figure as vector shapes and text (no raster), at the size on screen. */
+  function saveSvg() {
+    saveOpen = false;
+    if (!drawn || !scroller) return;
+    const th = theme();
+    const mc = document.createElement('canvas').getContext('2d');
+    const measure = (font: string, text: string) => {
+      if (!mc) return text.length * 6.5;
+      mc.font = font;
+      return mc.measureText(text).width;
+    };
+    const f = { gene: tab.gene, layer: tab.layer, x: tab.x, split: tab.split, o: tab.o };
+    const svg = genesSvg(th, readTheme(area ?? document.documentElement).bg, drawn.m, drawn.G, f, ok?.layer_label ?? layer, scroller.clientHeight, measure);
+    saveText(`${fileName()}.svg`, svg, 'image/svg+xml');
   }
   function docDown(e: PointerEvent) {
     const t = e.target as Element | null;
@@ -570,6 +585,7 @@
           {#if saveOpen}
             <div class="menu" role="menu" aria-label="Save figure">
               <button type="button" data-sc="row" role="menuitem" class="item" onclick={savePng}>PNG · {views.dpi}&nbsp;dpi</button>
+              <button type="button" data-sc="row" role="menuitem" class="item" onclick={saveSvg}>SVG</button>
             </div>
           {/if}
         </span>
