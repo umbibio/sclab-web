@@ -2,8 +2,8 @@
 // Wording follows Boot.dc.html and Picker.dc.html. Call these inside $derived so they track the store.
 import type { BootPhase } from '../../backend';
 import { BROWSERS, browser } from '../../state/browser';
-import { clock, fmtDuration, fmtMB } from '../../state/clock.svelte';
-import { PHASES, PHASE_TITLE, runtime, type PhaseStatus } from '../../state/runtime.svelte';
+import { clock, fmtDuration, fmtMB, fmtSize } from '../../state/clock.svelte';
+import { PHASES, PHASE_TITLE, runtime, type PhaseState, type PhaseStatus } from '../../state/runtime.svelte';
 import type { Status } from '../common/StatusIcon.svelte';
 
 export interface StripModel {
@@ -28,6 +28,12 @@ const FAIL_SHORT: Record<BootPhase, string> = {
 };
 
 const firstLine = (s: string) => s.split('\n')[0].trim();
+
+/** The runtime comes from this device's cache with nothing to download (Boot board "Runtime from cache"): the worker
+ *  sends total 0 (network bytes) and the cached bytes. */
+const allCached = (ph: PhaseState) => ph.total === 0 && (ph.cached ?? 0) > 0;
+/** "· 41 MB from cache" when part of the runtime came from the cache (a new release reusing unchanged files). */
+const cachedTail = (ph: PhaseState) => ((ph.cached ?? 0) > 0 ? ` · ${fmtMB(ph.cached!)}\u00a0MB from cache` : '');
 
 export function envLine(): string {
   const env = runtime.env;
@@ -64,14 +70,15 @@ export function stripModel(): StripModel {
   }
   if (cur === 'download') {
     const ph = runtime.phases.download;
+    if (allCached(ph)) return { tone: 'run', shape: 'running', title: 'Reading the runtime', detail: 'From cache', bar: 'ind' };
     if (ph.total && ph.done) {
-      const pct = Math.round(((ph.done ?? 0) / ph.total) * 100);
+      const pct = Math.min(100, Math.round(((ph.done ?? 0) / ph.total) * 100));
       return {
         tone: 'run',
         shape: 'running',
         title: 'Downloading runtime',
         measure: `${pct}%`,
-        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB · later visits use the browser cache`,
+        detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB${cachedTail(ph) || ' · later visits use the browser cache'}`,
         bar: 'det',
         pct,
       };
@@ -116,9 +123,17 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
     return 'For instant Cancel';
   }
   if (p === 'download') {
-    if (st === 'running') return 'Later visits use the browser cache';
+    if (st === 'running') {
+      if (allCached(ph)) return 'From cache · nothing to download';
+      return cachedTail(ph).slice(3) || 'Later visits use the browser cache';
+    }
     if (st === 'failed') return 'Download stopped';
-    if (st === 'ok') return ph.total ? `${fmtMB(ph.total)}\u00a0MB downloaded` : '';
+    if (st === 'ok') {
+      if (allCached(ph)) return 'From cache · nothing downloaded';
+      // part from the cache: the download may be a few KB (one changed wheel), so its own unit
+      if (ph.total && (ph.cached ?? 0) > 0) return `${fmtSize(ph.total)} downloaded${cachedTail(ph)}`;
+      return ph.total ? `${fmtMB(ph.total)}\u00a0MB downloaded${cachedTail(ph)}` : '';
+    }
     return '';
   }
   if (p === 'start') {
@@ -133,6 +148,7 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
 function measureOf(p: BootPhase, st: PhaseStatus): string {
   if (st === 'skipped' || st === 'todo') return '';
   const ph = runtime.phases[p];
+  if (p === 'download' && allCached(ph)) return st === 'ok' ? 'from cache' : st === 'running' ? '' : fmtDuration(phaseSeconds(p));
   if (p === 'download' && ph.total && (st === 'running' ? !!ph.done : st === 'failed')) return `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB`;
   if (p === 'ready') return st === 'ok' ? bootTotal() : '';
   return fmtDuration(phaseSeconds(p));

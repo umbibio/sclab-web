@@ -14,7 +14,9 @@ const t0 = performance.now();
 const lap = (what) => console.log(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${what}`);
 
 const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
-const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
+// the lock as contents, as the worker passes it (it reads the lock first, for the runtime cache)
+const lock = JSON.parse(readFileSync(base + 'sclab-lock.json', 'utf8'));
+const py = await loadPyodide({ indexURL: base, lockFileContents: lock, packageBaseUrl: base });
 await py.loadPackage(manifest.packages, { messageCallback: () => {} });
 lap('packages loaded');
 const dir = '/home/pyodide/sclab_web';

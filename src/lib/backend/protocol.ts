@@ -1292,7 +1292,9 @@ export type ResultOf<M extends Method> = Methods[M]['result'];
 export type BootPhase = 'isolation' | 'download' | 'start' | 'ready';
 
 export type BackendEvent =
-  | { type: 'boot'; phase: BootPhase; status: 'running' | 'ok' | 'skipped' | 'failed'; done?: number; total?: number; message?: string }
+  /** download phase: done/total are bytes from the network (total 0: nothing to download); cached: bytes read from this
+   *  device's runtime cache (running: expected, ok: read) */
+  | { type: 'boot'; phase: BootPhase; status: 'running' | 'ok' | 'skipped' | 'failed'; done?: number; total?: number; cached?: number; message?: string }
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
   /** used: the wasm memory size (grows, never shrinks); live: bytes allocated now (malloc), when the host can tell */

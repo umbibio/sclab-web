@@ -29,6 +29,7 @@
     "test:gp-selection": "node scripts/test-gp-selection.mjs",
     "test:datasets": "node scripts/test-datasets-state.mjs",
     "test:open-close": "node scripts/test-open-close.mjs",
+    "test:runtime-cache": "node scripts/test-runtime-cache.mjs",
     "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs && node scripts/test-s3-save-state.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",

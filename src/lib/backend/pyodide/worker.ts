@@ -19,6 +19,7 @@ import { objectUrl } from '../../storage/s3';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
 import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
+import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -89,22 +90,28 @@ function settleLater() {
 
 // ---------------------------------------------------------------- download progress
 
-/** Count bytes of every fetch under `base` (boot screen "38 of 54 MB", package installs). */
-function trackFetch(base: string, report: (done: number) => void, signal?: AbortSignal) {
+/** The runtime cache under this worker's fetch (installed by the first boot; see runtimeCache.ts). */
+let runtimeCache: RuntimeCache | null = null;
+
+/** Count bytes of every fetch under `base` (boot screen "38 of 54 MB", package installs): `net` from the network,
+ *  `cached` read from the runtime cache. */
+function trackFetch(base: string, report: (net: number, cached: number) => void, signal?: AbortSignal) {
   const orig = self.fetch.bind(self);
-  let done = 0;
+  let net = 0;
+  let cached = 0;
   let last = 0;
   const tick = (force = false) => {
     const now = performance.now();
     if (force || now - last > 100) {
       last = now;
-      report(done);
+      report(net, cached);
     }
   };
   self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const res = await orig(input, signal && url.startsWith(base) ? { ...init, signal } : init);
     if (!url.startsWith(base) || !res.body) return res;
+    const local = !!runtimeCache?.fromCache.has(res);
     const reader = res.body.getReader();
     const stream = new ReadableStream({
       async pull(ctrl) {
@@ -114,7 +121,8 @@ function trackFetch(base: string, report: (done: number) => void, signal?: Abort
           ctrl.close();
           return;
         }
-        done += value.byteLength;
+        if (local) cached += value.byteLength;
+        else net += value.byteLength;
         tick();
         ctrl.enqueue(value);
       },
@@ -124,20 +132,32 @@ function trackFetch(base: string, report: (done: number) => void, signal?: Abort
   };
   return () => {
     self.fetch = orig;
-    return done;
+    return { net, cached };
   };
+}
+
+/** Put the runtime cache under fetch, once. Without Cache Storage it passes every request to the network. */
+function useRuntimeCache(abs: string): RuntimeCache {
+  if (runtimeCache) return runtimeCache;
+  let caches: CacheStorage | null = null;
+  try {
+    caches = self.caches ?? null;
+  } catch {
+    /* storage blocked (private window) */
+  }
+  const rc = new RuntimeCache(abs, { caches, fetch: self.fetch.bind(self), subtle: self.crypto?.subtle ?? null, origin: self.location.origin });
+  self.fetch = rc.fetch;
+  return (runtimeCache = rc);
 }
 
 // ---------------------------------------------------------------- boot
 
-interface Manifest {
-  pyodide: string;
-  sclab: string;
-  total_bytes: number;
-  packages: string[];
+interface Manifest extends BundleManifest {
   /** Features installed on demand: packages to load and extra download bytes. */
   optional?: Record<string, { packages: string[]; bytes: number }>;
 }
+
+type Lock = BundleLock & { packages: Record<string, { version: string; depends?: string[] }> };
 
 let manifest: Manifest | null = null;
 let baseAbs = '';
@@ -145,17 +165,30 @@ let baseAbs = '';
 async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> {
   const abs = new URL(base, self.location.href).href;
   baseAbs = abs;
+  const rc = useRuntimeCache(abs);
   manifest = (await (await fetch(abs + 'manifest.json', { cache: 'no-cache' })).json()) as Manifest;
+  rc.setManifest(manifest);
+  // the lock first: its sha256s key the wheels in the runtime cache. Pyodide gets its contents (no second fetch)
+  const lockRes = await fetch(abs + LOCK_FILE);
+  if (!lockRes.ok) throw new Error(`Could not load ${LOCK_FILE}: HTTP ${lockRes.status}`);
+  const lock = (await lockRes.json()) as Lock;
+  rc.setLock(lock);
 
-  emit({ type: 'boot', phase: 'download', status: 'running', done: 0, total: manifest.total_bytes }, null);
-  const untrack = trackFetch(abs, (done) => emit({ type: 'boot', phase: 'download', status: 'running', done, total: manifest!.total_bytes }, null));
+  // what boot fetches and how much of it is on this device already: `total` is what the network still has to send
+  // (0: all from cache). The two .mjs files are imported, not fetched: the HTTP cache keeps them (ETag, 304)
+  const plan = await rc.plan(['pyodide.asm.wasm', 'python_stdlib.zip', ...bootWheels(lock, manifest.packages)]);
+  const files = manifest.files ?? {};
+  const unfetched = ['pyodide.mjs', 'pyodide.asm.mjs', LOCK_FILE].reduce((s, n) => s + (files[n]?.bytes ?? 0), 0);
+  const total = plan.missing ? Math.max(0, manifest.total_bytes - unfetched - plan.cached) : 0;
+  emit({ type: 'boot', phase: 'download', status: 'running', done: 0, total, cached: plan.cached }, null);
+  const untrack = trackFetch(abs, (net) => emit({ type: 'boot', phase: 'download', status: 'running', done: net, total, cached: plan.cached }, null));
   const { loadPyodide } = await import(/* @vite-ignore */ abs + 'pyodide.mjs');
-  py = await loadPyodide({ indexURL: abs, lockFileURL: abs + 'sclab-lock.json', packageBaseUrl: abs });
+  py = await loadPyodide({ indexURL: abs, lockFileContents: lock, packageBaseUrl: abs });
   py.setStdout({ batched: (text: string) => emit({ type: 'log', stream: 'stdout', text }) });
   py.setStderr({ batched: (text: string) => emit({ type: 'log', stream: 'stderr', text }) });
   await py.loadPackage(manifest!.packages, { messageCallback: () => {}, errorCallback: (m: string) => emit({ type: 'log', stream: 'stderr', text: m }, null) });
-  const done = untrack();
-  emit({ type: 'boot', phase: 'download', status: 'ok', done, total: done }, null);
+  const got = untrack();
+  emit({ type: 'boot', phase: 'download', status: 'ok', done: got.net, total: got.net, cached: got.cached }, null);
 
   bootPhase = 'start';
   emit({ type: 'boot', phase: 'start', status: 'running' }, null);
@@ -176,13 +209,14 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
     rpc.destroy();
   }
   // packages.list: the core packages and the bundle's versions (name -> version, depends), from the lock Pyodide loaded
-  const lock = (await (await fetch(abs + 'sclab-lock.json')).json()) as { packages: Record<string, { version: string; depends?: string[] }> };
   const versions = Object.fromEntries(Object.entries(lock.packages).map(([k, p]) => [k, { version: p.version, depends: p.depends ?? [] }]));
   await call('packages.offer', { optional: manifest!.optional ?? {}, core: manifest!.packages, lock: versions });
   const res = JSON.parse(await call('env.info', {}));
   if (!res.ok) throw res.error;
   emit({ type: 'boot', phase: 'start', status: 'ok' }, null);
   memory();
+  // booted: drop the cached files this release no longer references (in the background)
+  void rc.evict();
   return res.result as EnvInfo;
 }
 
@@ -557,7 +591,8 @@ async function installFeature(id: number, feature: string): Promise<string> {
   const errors: string[] = [];
   // Cancel (`cancel-install`) aborts the package downloads: loadPackage rejects, nothing more is loaded
   const abort = (installAbort = new AbortController());
-  const untrack = trackFetch(baseAbs, (done) => emit({ type: 'progress', label, done, total: opt.bytes }, id), abort.signal);
+  // a feature's wheels already on this device count as progress too (they load at once)
+  const untrack = trackFetch(baseAbs, (net, cached) => emit({ type: 'progress', label, done: net + cached, total: opt.bytes }, id), abort.signal);
   try {
     await py.loadPackage(opt.packages, { messageCallback: () => {}, errorCallback: (m: string) => errors.push(m) });
   } catch (e) {
