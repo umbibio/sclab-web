@@ -12,6 +12,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
+import { changesData, defaultX, genesKey, genesName, OPTS_DEF, scTarget, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
 
@@ -177,7 +178,16 @@ export interface ExprTab {
   expr: ExprSpec;
 }
 
-export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab;
+/** A Genes plot tab (HANDOFF "Genes plot tab"): one gene by a category (violins or a strip) or along a number. Its
+ *  settings live on the tab; `load` counts data changes (gene, layer, X, Split by, Cells, bins, fit), so the chart asks
+ *  Python again and shows "Computing summaries". */
+export interface GenesTab extends GenesSpec {
+  id: string;
+  kind: 'genes';
+  load: number;
+}
+
+export type PlotTab = ColorTab | VolcanoTab | DotTab | ExprTab | FitPreviewTab | StartTab | VarianceTab | GenesTab;
 
 /** sclab's color scale name ("Oryel", "Viridis") as the app's; null: the default. */
 export const colorscaleOf = (s: unknown): Colorscale | null =>
@@ -425,7 +435,10 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
-type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'>;
+type NewTab = Omit<ColorTab, 'id'> | Omit<VolcanoTab, 'id'> | Omit<DotTab, 'id'> | Omit<ExprTab, 'id'> | Omit<FitPreviewTab, 'id'> | Omit<StartTab, 'id'> | Omit<VarianceTab, 'id'> | Omit<GenesTab, 'id'>;
+
+/** A patch of a Genes tab's settings (display options merged). */
+export type GenesPatch = Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> };
 
 const colorTag = (c: PlotControls) => (c.gene ? `g:${c.gene.gene}` : c.color ? `c:${c.color}` : '-');
 
@@ -444,6 +457,8 @@ const tabKey = (t: NewTab) =>
     ? `start|${t.step}`
     : t.kind === 'variance'
     ? 'variance'
+    : t.kind === 'genes'
+    ? genesKey(t)
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
 class Plots {
@@ -519,6 +534,7 @@ class Plots {
     if (t.kind === 'fitpreview') return 'Pseudotime · fit preview';
     if (t.kind === 'start') return 'Pseudotime · start';
     if (t.kind === 'variance') return 'PCA · variance ratio';
+    if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x));
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 
@@ -560,12 +576,22 @@ class Plots {
   /** The click rule for genes and obs columns, from any table or figure: a cell plot in view (the main plot or a
    *  colored tab) takes the color; from a result figure (volcano) the main plot takes it and comes into view. With
    *  `newTab` (Cmd/Ctrl+click) a background tab instead ("UMAP · CD3E", "UMAP · leiden"). */
-  private pick(color: ColorBy, newTab: boolean): PlotTab | null {
+  private pick(color: ColorBy, newTab: boolean, inPlace = true): PlotTab | null {
+    // a gene with Cmd/Ctrl: a Genes tab in the background (HANDOFF "Genes plot tab", Opening)
+    if (newTab && color.gene !== undefined) {
+      const id = this.openGenes({ gene: color.gene }, true);
+      return this.tabs.find((t) => t.id === id) ?? null;
+    }
     if (newTab) {
       const id = this.open({ kind: 'color', controls: this.recolor({ ...this.mainControls }, color), highlight: [] }, true);
       return this.tabs.find((t) => t.id === id) ?? null;
     }
     const cur = this.active;
+    // a plain click on a gene while a Genes tab is current: the tab shows that gene
+    if (cur?.kind === 'genes' && color.gene !== undefined && inPlace) {
+      this.genesSet(cur.id, { gene: color.gene });
+      return null;
+    }
     if (cur?.kind === 'color') {
       const next = { ...cur, controls: this.recolor(cur.controls, color) };
       const same = this.tabs.find((t) => t.id !== cur.id && tabKey(t) === tabKey(next));
@@ -581,9 +607,9 @@ class Plots {
     return null;
   }
 
-  /** Click on a gene (see pick). */
-  pickGene(gene: string, newTab = false): PlotTab | null {
-    return this.pick({ gene }, newTab);
+  /** Click on a gene (see pick). `inPlace` false (from History & tables): a Genes tab in view doesn't take it. */
+  pickGene(gene: string, newTab = false, inPlace = true): PlotTab | null {
+    return this.pick({ gene }, newTab, inPlace);
   }
 
   /** Click on an obs column (see pick). */
@@ -596,14 +622,108 @@ class Plots {
     this.open({ kind: 'volcano', key, group, identity, gene: null }, false);
   }
 
-  /** The Gene Expression step's run (its recorded params): its plot (see showExpression). */
+  /** The Gene Expression step's "Open in Genes tab" (its values): a Genes tab for the gene, layer and X (the step's
+   *  horizontal axis, else the default X), shown. A plot action: no job, no History entry, the cell plot keeps its
+   *  color (HANDOFF "Genes plot tab"). */
   showGeneStep(params: Record<string, unknown>) {
     // sclab offers genes annotated ("CD3E - name"), as its dashboard
     const gene = String(params.gene_input ?? '').split(' ')[0];
     if (!gene) return;
     const layer = typeof params.layer === 'string' && params.layer ? params.layer : null;
-    const x = typeof params.time_key === 'string' ? params.time_key : '';
-    this.showExpression({ gene, layer, x, colorscale: colorscaleOf(params.colorscale) });
+    const x = typeof params.time_key === 'string' && params.time_key ? params.time_key : undefined;
+    this.openGenes({ gene, layer, x }, false);
+  }
+
+  // ---------------------------------------------------------------- Genes tabs
+
+  /** A new Genes tab's settings: X by default leiden (else the first category), the default layer, all cells, the
+   *  default display options. */
+  genesTab(spec: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): Omit<GenesTab, 'id'> {
+    const x = spec.x ?? defaultX(dataset.summary);
+    const split = spec.split && xKind(dataset.summary, x) === 'cat' && spec.split !== x ? spec.split : '';
+    return { kind: 'genes', gene: spec.gene ?? '', layer: spec.layer ?? null, x, split, cells: spec.cells ?? 'all', o: { ...OPTS_DEF, ...(spec.o ?? {}) }, load: 0 };
+  }
+
+  /** Open a Genes tab, or focus the open one with the same gene, X, Split by and layer; `background`: Cmd/Ctrl+click.
+   *  Returns its id. */
+  openGenes(spec: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }, background = false): string {
+    return this.open(this.genesTab(spec), background);
+  }
+
+  /** The strip's + → Gene plot: the main plot's gene with X to choose, else an empty tab ("Choose a gene"). */
+  addGenePlot(): string {
+    const g = this.mainControls.gene;
+    if (g) return this.openGenes({ gene: g.gene, layer: g.layer, x: '' }, false);
+    const id = `p${++this.seq}`;
+    this.tabs = [...this.tabs, { ...this.genesTab({}), id }];
+    this.current = id;
+    return id;
+  }
+
+  /** Change a Genes tab's settings. A data change (gene, layer, X, Split by, Cells, bins, fit) counts a load; X that is
+   *  not a category drops Split by. */
+  genesSet(id: string, patch: GenesPatch) {
+    const t = this.tabs.find((x) => x.id === id);
+    if (t?.kind !== 'genes') return;
+    const { o, ...rest } = patch;
+    Object.assign(t, rest);
+    if (o) t.o = { ...t.o, ...o };
+    if (t.split && (xKind(dataset.summary, t.x) !== 'cat' || t.split === t.x)) t.split = '';
+    if (changesData(patch)) t.load++;
+  }
+
+  /** "Show on embedding": the main plot colored by the gene (in its layer), in view. */
+  genesShowEmb(gene: string, layer: string | null) {
+    if (!gene) return;
+    const m = this.mainControls;
+    this.setMain({ ...m, gene: { gene, layer, colorscale: m.gene?.colorscale ?? null } });
+    this.current = MAIN;
+  }
+
+  /** The gene the gene search shows: the cell plot's gene color, or a Genes tab's gene; '' on figure tabs. */
+  get geneNow(): string {
+    const cur = this.active;
+    if (!cur) return this.mainControls.gene?.gene ?? '';
+    if (cur.kind === 'genes') return cur.gene;
+    if (cur.kind === 'color') return cur.controls.gene?.gene ?? '';
+    return '';
+  }
+
+  /** × in the gene search: a Genes tab shows "Choose a gene"; a cell plot goes back to its color column. */
+  clearGeneNow() {
+    const cur = this.active;
+    if (cur?.kind === 'genes') this.genesSet(cur.id, { gene: '' });
+    else if (!cur || cur.kind === 'color') this.clearGene();
+  }
+
+  /** A shortcut's body (HANDOFF "Shortcuts", "On a Genes tab"). On a Genes tab: the shortcut already shown does nothing;
+   *  another open Genes tab with the same gene, X, Split by and layer is focused (it takes the shortcut's marks); else
+   *  the tab changes in place (X, Split by, marks; a trend clears Split by). Elsewhere, or with `newTab` (Cmd/Ctrl):
+   *  a Genes tab in the foreground (on a Genes tab with its layer), or the open one with that identity, focused, taking
+   *  the marks. Returns the tab shown. */
+  goShortcut(sc: Shortcut, gene: string, newTab: boolean, matches: (t: GenesTab) => boolean): string | null {
+    if (!gene) return null;
+    const { x, split, mark } = scTarget(sc);
+    const cur = this.active;
+    const onG = cur?.kind === 'genes' ? cur : null;
+    const takeMarks = (t: GenesTab) => {
+      if (mark && t.o.mark !== mark) t.o = { ...t.o, mark };
+    };
+    if (onG && !newTab) {
+      if (matches(onG)) return onG.id;
+      const other = this.tabs.find((t): t is GenesTab => t.kind === 'genes' && t.id !== onG.id && t.gene === gene && t.x === x && t.split === split && t.layer === onG.layer);
+      if (other) {
+        takeMarks(other);
+        this.current = other.id;
+        return other.id;
+      }
+      this.genesSet(onG.id, mark ? { x, split, o: { mark } } : { x, split: '' });
+      return onG.id;
+    }
+    const id = this.openGenes({ gene, x, split, layer: onG ? onG.layer : null, o: mark ? { mark } : {} }, false);
+    const t = this.tabs.find((u) => u.id === id);
+    if (t?.kind === 'genes') takeMarks(t);
+    return id;
   }
 
   /** The Gene Expression step's plot: with a horizontal axis its own tab ("CD3E vs total_counts", the color scale

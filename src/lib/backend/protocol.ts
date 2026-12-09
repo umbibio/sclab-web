@@ -106,6 +106,8 @@ export interface EnvInfo {
   /** kernel backend: the bytes the kernel may use (its cgroup limit, else the host's memory), the size checks' limit;
    *  absent in Pyodide (WebAssembly's 4 GB) */
   memory_limit?: number | null;
+  /** sclab's expression_by_group takes `split_by` (sclab 0.5.0.dev62): the Genes tab's Split by; absent: no */
+  genes_split?: boolean;
 }
 
 export interface PackageVersion {
@@ -708,6 +710,12 @@ export interface GenesGroup {
   whisker_high: number;
   p5: number;
   p95: number;
+  /** the extremes of the cells (sclab 0.5.0.dev62; computed by sclab_web before) */
+  min?: number;
+  max?: number;
+  /** with `split_by`: the Split by value and its index in the column's categories (the palette slot) */
+  split?: string;
+  split_cat?: number;
 }
 
 /** `genes.by_group` result (the numbers of the violins). Buffers: `grid` (float32, n_grid: the shared value axis, from the
@@ -724,8 +732,14 @@ export interface GenesByGroup {
   cells: 'all' | 'selection';
   /** every category of `groupby` in order, empty ones too (plot.color's order: palette slot = index % 20) */
   categories: string[];
-  /** the groups with cells, in category order */
+  /** the groups with cells, in category order; with `split_by` one entry per (group, split) pair with cells, in group
+   *  then split order */
   groups: GenesGroup[];
+  /** the Split by column (null: none), its values with cells in category order, and sclab's colors for them (null:
+   *  none, the app's palette by `split_cat`) */
+  split_by?: string | null;
+  splits?: string[] | null;
+  split_colors?: string[] | null;
   /** the violins' shared kernel bandwidth; null when fewer than 2 cells express the gene */
   bandwidth: number | null;
   expr_threshold: number;
@@ -1119,6 +1133,8 @@ export interface Methods {
       expr_threshold?: number;
       n_grid?: number;
       seed?: number;
+      /** a second categorical column (sclab 0.5.0.dev62, env.info genes_split): dodged sub-groups */
+      split_by?: string | null;
     } & GenesCells;
     result: GenesByGroup | GenesMiss;
   };

@@ -180,6 +180,7 @@ def env_info():
         "sclab": sclab.__version__,
         "python": sys.version.split()[0],
         "pyodide": pyo,
+        "genes_split": _genes_split_ok(),
     }
 
 
@@ -2590,6 +2591,20 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
 _GENES_MIN_FIT = 50  # the LOESS needs this many cells (the design's minimum)
 
 
+def _genes_split_ok() -> bool:
+    """Whether sclab's expression_by_group takes ``split_by`` (sclab 0.5.0.dev62): the Genes tab's Split by."""
+    import inspect
+
+    try:
+        from sclab.tools import expression_by_group
+    except ImportError:
+        return False
+    try:
+        return "split_by" in inspect.signature(expression_by_group).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _genes_clean(o):
     """``o`` with NaN and infinity as None (JSON has neither), numpy scalars as Python numbers."""
     import numpy as np
@@ -2671,7 +2686,7 @@ def _genes_args(layer: str, selection: dict | None, **opts) -> str:
 
 @method("genes.by_group")
 def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str | None = "all", selection: dict | None = None,
-                   n_points: int = 0, expr_threshold: float = 0, n_grid: int = 64, seed: int = 0):
+                   n_points: int = 0, expr_threshold: float = 0, n_grid: int = 64, seed: int = 0, split_by: str | None = None):
     """One gene by a categorical obs column, for the Genes tab's violins (sclab.tools.expression_by_group; the box numbers
     cover every cell of the group, the violin the expressing ones). ``layer`` None: the default layer (as plot.color),
     "X": X. ``cells`` "all" | "selection" (``selection``: filters / shape / mask as filter_rows'); ``n_points`` > 0: at most
@@ -2679,6 +2694,10 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
 
     Result ``{"state": "ok", gene, groupby, layer, layer_label, categories, groups, ...}`` (see protocol.ts GenesByGroup), or
     ``{"state": "miss", reason, message, why}`` for a gene, layer or column that is not there (the tab says so).
+    ``split_by`` (sclab 0.5.0.dev62, see _genes_split_ok): a second categorical column; one entry per non-empty (group,
+    split) pair, in group then split order, each with ``split`` and ``split_cat`` (its index in the column's categories);
+    top level ``splits`` (with cells, in category order) and ``split_colors`` (sclab's colors for them, or None). One
+    shared grid and bandwidth for every entry. Every entry has ``min`` and ``max``.
     Buffers: ``grid`` (float32, n_grid: the violins' shared value axis), ``density`` (float32, groups x n_grid row-major),
     and with points ``points_group`` (uint16, index into ``groups``), ``points_cell`` (uint32, position in adata),
     ``points_value`` (float32)."""
@@ -2694,6 +2713,14 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     kind = pd.api.types.infer_dtype(adata.obs[groupby], skipna=True)
     if kind not in ("categorical", "string", "boolean", "empty"):
         return _genes_miss("not_categorical", f"'{groupby}' is not categories", f"it holds {kind} values", groupby=groupby)
+    if split_by:
+        if split_by not in adata.obs.columns:
+            return _genes_miss("column", f"column '{split_by}' missing", None, groupby=split_by)
+        skind = pd.api.types.infer_dtype(adata.obs[split_by], skipna=True)
+        if skind not in ("categorical", "string", "boolean", "empty"):
+            return _genes_miss("not_categorical", f"'{split_by}' is not categories", f"it holds {skind} values", groupby=split_by)
+        if not _genes_split_ok():
+            raise ValueError("Split by needs sclab 0.5.0.dev62")
     lay, label, v, miss = _genes_scope(adata, gene, layer)
     if miss:
         return {**miss, "groupby": groupby}
@@ -2701,7 +2728,7 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     from sclab.tools import expression_by_group
 
     res = expression_by_group(adata, gene, groupby, layer=None if lay == "X" else lay, mask=mask, n_grid=int(n_grid),
-                              expr_threshold=float(expr_threshold))
+                              expr_threshold=float(expr_threshold), **({"split_by": split_by} if split_by else {}))
     groups = res["groups"]
     n_cells = int(adata.n_obs if mask is None else mask.sum())
     if not groups:
@@ -2710,19 +2737,37 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     categories = [str(c) for c in codes_all.categories]
     index = {c: i for i, c in enumerate(categories)}
     keep = (codes_all.codes >= 0) & (np.ones(adata.n_obs, bool) if mask is None else mask)
+    split_codes = None
+    split_cats: list = []
+    if split_by:
+        sc_all = pd.Categorical(adata.obs[split_by])
+        split_cats = [str(c) for c in sc_all.categories]
+        split_codes = sc_all.codes
+        keep &= split_codes >= 0
+    split_index = {c: i for i, c in enumerate(split_cats)}
     x = v.astype(np.float64)
     rng = np.random.default_rng(seed)
     cap = max(1, int(n_points) // len(groups)) if n_points > 0 else 0
     pg, pc, pv = [], [], []
     out = []
     for gi, g in enumerate(groups):
-        cat = index[g["group"]]
-        cell = np.flatnonzero(keep & (codes_all.codes == cat))
+        cat = index[str(g["group"])]
+        inside = keep & (codes_all.codes == cat)
+        scat = None
+        if split_codes is not None:
+            scat = split_index[str(g["split"])]
+            inside &= split_codes == scat
+        cell = np.flatnonzero(inside)
         vals = x[cell]
         p5, p95 = np.quantile(vals, [0.05, 0.95])
         entry = {k: g[k] for k in ("group", "n", "n_expressing", "pct_expressing", "zero_fraction", "mean", "median", "q1", "q3", "whisker_low", "whisker_high")}
         # pct_expressing is 0-100, zero_fraction 0-1 (sclab); whisker_*: Tukey's (1.5 IQR); p5 / p95: the 5-95% whiskers
-        entry.update({"cat": cat, "p5": float(p5), "p95": float(p95)})
+        entry.update({"group": str(g["group"]), "cat": cat, "p5": float(p5), "p95": float(p95)})
+        # sclab dev62 adds the extremes on every entry; an older sclab: from the cells
+        entry["min"] = g["min"] if "min" in g else float(vals.min())
+        entry["max"] = g["max"] if "max" in g else float(vals.max())
+        if scat is not None:
+            entry.update({"split": str(g["split"]), "split_cat": scat})
         out.append(entry)
         if cap:
             pick = np.sort(rng.choice(cell, min(cap, len(cell)), replace=False))
@@ -2736,21 +2781,38 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
         _BUFFERS.update(points_group=np.concatenate(pg), points_cell=np.concatenate(pc), points_value=np.ascontiguousarray(np.concatenate(pv), dtype=np.float32))
     n = int(sum(e["n"] for e in out))
     q = json.dumps
-    L = _genes_code_head(f"{gene} by {groupby}", label, selection if mask is not None else None)
-    L += [f"s = sclab.tools.expression_by_group(adata, {q(gene)}, {q(groupby)}, {_genes_args(lay, selection if mask is not None else None, **({'expr_threshold': float(expr_threshold)} if expr_threshold else {}))})",
+    splits: list = []
+    split_colors = None
+    if split_by:
+        splits = [c for c in split_cats if any(e.get("split") == c for e in out)]
+        raw = res.get("split_colors")
+        if isinstance(raw, dict):
+            split_colors = [raw.get(c) for c in splits]
+        elif isinstance(raw, (list, tuple)) and len(raw) == len(splits):
+            split_colors = list(raw)
+        elif isinstance(raw, (list, tuple)) and len(raw) == len(split_cats):
+            split_colors = [raw[split_index[c]] for c in splits]
+        if split_colors is not None and not all(isinstance(c, str) for c in split_colors):
+            split_colors = None
+    opts = ({"split_by": split_by} if split_by else {}) | ({"expr_threshold": float(expr_threshold)} if expr_threshold else {})
+    L = _genes_code_head(f"{gene} by {groupby}" + (f" × {split_by}" if split_by else ""), label, selection if mask is not None else None)
+    L += [f"s = sclab.tools.expression_by_group(adata, {q(gene)}, {q(groupby)}, {_genes_args(lay, selection if mask is not None else None, **opts)})",
           '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
           '# grid and density: the violin of the expressing cells (its area is the fraction expressing)', '',
           'top = max(max(g["density"]) for g in s["groups"]) or 1',
           'fig = go.Figure()',
           'for i, g in enumerate(s["groups"]):',
           '    half = 0.45 * np.asarray(g["density"]) / top',
-          '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
+          ('    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=f\'{g["group"]} · {g["split"]}\')'
+           if split_by else
+           '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])'),
           f'fig.update_layout(template="simple_white", height=600, yaxis_title={q(f"{gene} · {label}")},',
           '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
           'fig']
     return _genes_clean({
         "state": "ok", "gene": gene, "groupby": groupby, "layer": lay, "layer_label": label, "cells": "selection" if mask is not None else "all",
         "categories": categories, "groups": out, "bandwidth": res["bandwidth"], "expr_threshold": float(expr_threshold),
+        "split_by": split_by or None, "splits": splits if split_by else None, "split_colors": split_colors,
         "n": n, "n_cells": n_cells, "n_dropped": n_cells - n,
         "value_range": [groups[0]["grid"][0], groups[0]["grid"][-1]], "n_grid": int(len(grid)),
         "points": {"n": int(sum(len(a) for a in pg)), "per_group": cap} if cap else None,

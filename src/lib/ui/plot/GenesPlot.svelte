@@ -1,0 +1,967 @@
+<!-- A Genes plot tab (GenePlot.dc.html, mode "plot"; HANDOFF "Genes plot tab"): the control row (Gene: a chip with ×, or a
+     search; Layer; X: categories, then numbers; Split by for a category X; Cells: All | Selection), the caption (gene,
+     by / along, X, × Split by, cells, notes, Show on embedding; the Split by key, the mark key and Save on the right),
+     and the chart (genesDraw.ts) with a fixed y-axis column. Every data change (gene, layer, X, Split by, Cells, bins,
+     fit) asks Python (genes.by_group / genes.trend) and shows "Computing summaries"; marks redraw at once. States: no
+     gene ("Choose a gene"), X to choose, sclab's reasons ("XIST not in the data", "Column 'x' not found", "No cells ·
+     selection is empty"), too many sub-groups ("96 groups · 60 at most"). Split by needs sclab with split_by
+     (env.info genes_split): until then the select is off, "Needs sclab 0.5.0.dev62". While a step runs Python is busy:
+     the tab keeps what it shows and asks once it is free. Not built: Pin (views of kind genes), the SVG export, Focus. -->
+<script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { fmtCount } from '../../nb';
+  import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
+  import { saveBytes } from '../../download';
+  import { readTheme } from '../../plot/colormaps';
+  import {
+    AXIS_W,
+    catModel,
+    drawAxis,
+    drawCat,
+    drawNum,
+    geometry,
+    hitAt,
+    numModel,
+    tipOf,
+    yScale,
+    type CatModel,
+    type GenesGeo,
+    type GenesTheme,
+    type NumModel,
+  } from '../../plot/genesDraw';
+  import { dataset } from '../../state/dataset.svelte';
+  import { selSig } from '../../state/gpSelection';
+  import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
+  import {
+    catColumns,
+    defaultLayer,
+    layerOptions,
+    MIN_FIT,
+    nValues,
+    numColumns,
+    PTS_MAX,
+    SCROLL_GROUPS,
+    SPLIT_NEEDS,
+    splitOff,
+    tooManyGroups,
+    xKind,
+  } from '../../state/genes';
+  import { plotData } from '../../state/plotData.svelte';
+  import { logByDefault, plots, type GenesTab } from '../../state/plots.svelte';
+  import { runtime, toErrorInfo } from '../../state/runtime.svelte';
+  import { selection } from '../../state/selection.svelte';
+  import { selectRun } from '../../state/selectRun.svelte';
+  import { steps } from '../../state/steps.svelte';
+  import { toasts } from '../../state/toasts.svelte';
+  import { views } from '../../state/views.svelte';
+  import Icon from '../Icon.svelte';
+
+  let { tab }: { tab: GenesTab } = $props();
+
+  const s = $derived(dataset.summary);
+  const kind = $derived(xKind(s, tab.x));
+  const isCat = $derived(kind === 'cat');
+  const cats = $derived(catColumns(s));
+  const nums = $derived(numColumns(s));
+  const layers = $derived(layerOptions(s));
+  const layer = $derived(tab.layer ?? defaultLayer(s));
+  const splitOk = $derived(!!runtime.env?.genes_split);
+  const sel = $derived(selection.current);
+  const selN = $derived(sel?.count ?? 0);
+  const onSel = $derived(tab.cells === 'selection');
+  const set = (patch: Parameters<typeof plots.genesSet>[1]) => plots.genesSet(tab.id, patch);
+
+  // ---------------------------------------------------------------- the gene field
+  let q = $state('');
+  let hits = $state<GeneHit[]>([]);
+  let hitIdx = $state(0);
+  let qTimer: ReturnType<typeof setTimeout> | undefined;
+  let qSeq = 0;
+  function typed(v: string) {
+    q = v;
+    clearTimeout(qTimer);
+    if (!v.trim()) {
+      hits = [];
+      return;
+    }
+    const n = ++qSeq;
+    qTimer = setTimeout(() => {
+      geneSearch.search(v).then(
+        (r) => {
+          if (n !== qSeq) return;
+          hits = r;
+          hitIdx = 0;
+        },
+        () => {},
+      );
+    }, 120);
+  }
+  function pickGene(g: string) {
+    q = '';
+    hits = [];
+    geneSearch.chose(g);
+    set({ gene: g });
+  }
+  function geneKey(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown' && hits.length) {
+      e.preventDefault();
+      hitIdx = (hitIdx + 1) % hits.length;
+    } else if (e.key === 'ArrowUp' && hits.length) {
+      e.preventDefault();
+      hitIdx = (hitIdx - 1 + hits.length) % hits.length;
+    } else if (e.key === 'Enter' && hits[hitIdx]) {
+      e.preventDefault();
+      pickGene(hits[hitIdx].gene);
+    } else if (e.key === 'Escape') {
+      q = '';
+      hits = [];
+    }
+  }
+
+  // ---------------------------------------------------------------- what to show
+  /** Split by choices: the other categorical columns; more than 8 values off */
+  const splitOpts = $derived(cats.filter((c) => c !== tab.x).map((c) => ({ v: c, off: splitOff(nValues(s, c)) })));
+  /** Why there is no chart ('' = there is one): no gene, X to choose, the columns, the sub-group limit, the selection */
+  const blocked = $derived.by((): { k: 'empty' | 'nox' | 'miss'; title?: string; why?: string } | null => {
+    if (!tab.gene) return { k: 'empty' };
+    if (!tab.x) return { k: 'nox' };
+    if (!kind) return { k: 'miss', title: `Column '${tab.x}' not found` };
+    if (tab.split && !s?.obs.some((o) => o.name === tab.split)) return { k: 'miss', title: `Column '${tab.split}' not found` };
+    const many = tab.split ? tooManyGroups(nValues(s, tab.x), nValues(s, tab.split)) : '';
+    if (many) return { k: 'miss', title: many, why: 'Choose fewer groups or Split by None' };
+    if (onSel && !selN) return { k: 'miss', title: 'No cells · selection is empty' };
+    return null;
+  });
+
+  /** the request (without the selection's param), as a key: data changes only */
+  const req = $derived.by(() => {
+    if (blocked) return null;
+    const base = { gene: tab.gene, ...(tab.layer ? { layer: tab.layer } : {}) };
+    if (isCat) return { m: 'genes.by_group' as const, p: { ...base, groupby: tab.x, n_points: PTS_MAX, ...(tab.split && splitOk ? { split_by: tab.split } : {}) } };
+    const o = tab.o;
+    return {
+      m: 'genes.trend' as const,
+      p: { ...base, x_key: tab.x, bins: o.bins, binning: o.binMode, fit: o.fit === 'loess' ? ('loess' as const) : null, frac: o.smooth, n_points: PTS_MAX, hist: [64, 48] as [number, number], x_log: logByDefault(tab.x) },
+    };
+  });
+  const reqKey = $derived(req ? JSON.stringify([req, onSel ? (sel ? selSig(sel) : '') : '']) : '');
+
+  type Res = GenesByGroup | GenesTrend | GenesMiss;
+  let res = $state.raw<Res | null>(null);
+  let resKey = $state('');
+  let loading = $state(false);
+  let error = $state('');
+  let seq = 0;
+  /** the selection's param per selection (a mask is stored once) */
+  let selParam: { sig: string; p: Record<string, unknown> } | null = null;
+
+  $effect(() => {
+    const id = plotData.dataId();
+    const key = reqKey;
+    const r = req;
+    if (!r || !id) {
+      seq++;
+      loading = false;
+      return;
+    }
+    const want = `${id}|${key}`;
+    if (want === resKey && res) return;
+    if (steps.busy) return;
+    const n = ++seq;
+    loading = true;
+    error = '';
+    const cur = sel;
+    (async () => {
+      let cells: Record<string, unknown> = {};
+      if (onSel && cur) {
+        const sig = selSig(cur);
+        if (selParam?.sig !== sig) selParam = { sig, p: await selectRun.paramsOf(cur) };
+        cells = { cells: 'selection', selection: selParam.p };
+      }
+      return runtime.backend.call(r.m, { ...r.p, ...cells } as never) as Promise<Res>;
+    })().then(
+      (out) => {
+        if (n !== seq) return;
+        res = out;
+        resKey = want;
+        loading = false;
+      },
+      (e) => {
+        if (n !== seq) return;
+        loading = false;
+        const info = toErrorInfo(e);
+        if (info.type !== 'Stopped') {
+          error = info.message.split('\n')[0] || info.type;
+          res = null;
+          resKey = '';
+        }
+      },
+    );
+  });
+
+  const ok = $derived(!blocked && res && res.state === 'ok' && resKey.endsWith(`|${reqKey}`) ? res : null);
+  const okCat = $derived(ok && 'groups' in ok ? ok : null);
+  const okNum = $derived(ok && 'bins' in ok ? ok : null);
+  const miss = $derived(!blocked && res && res.state === 'miss' && resKey.endsWith(`|${reqKey}`) ? res : null);
+  const missTitle = $derived.by(() => {
+    if (!miss) return '';
+    if (miss.reason === 'column' || miss.reason === 'not_categorical' || miss.reason === 'not_numeric') return `Column '${miss.groupby ?? miss.x_key ?? tab.x}' not found`;
+    if (miss.reason === 'no_cells') return onSel ? 'No cells · selection is empty' : 'No cells';
+    return miss.message;
+  });
+  const missWhy = $derived(miss?.reason === 'gene' && miss.hvg_only && miss.why ? miss.why.charAt(0).toUpperCase() + miss.why.slice(1) : '');
+  const showLoading = $derived(!blocked && !miss && (loading || (!ok && !error)));
+  const chartOn = $derived(!blocked && !!ok && !loading);
+
+  // ---------------------------------------------------------------- caption
+  const nCells = $derived(ok ? ok.n : onSel ? selN : (s?.n_obs ?? 0));
+  const notes = $derived.by(() => {
+    const out: string[] = [];
+    if (okCat && !okCat.split_by && okCat.groups.length > SCROLL_GROUPS) out.push(`${okCat.groups.length} groups · scroll`);
+    if (okNum && okNum.n_dropped) out.push(`${fmtCount(okNum.n_dropped, 'cell')} without ${tab.x}`);
+    if (okNum && tab.o.fit === 'loess' && !okNum.fit) out.push(okNum.fit_note || `Fit needs ${MIN_FIT}+ cells`);
+    if (okCat && onSel) {
+      const nG = new Set(okCat.groups.map((g) => g.cat)).size;
+      if (nG < okCat.categories.length) out.push(`${nG} of ${okCat.categories.length} groups in the selection`);
+    }
+    return out;
+  });
+  const strip = $derived(tab.o.mark === 'strip');
+  const keys = $derived.by(() => {
+    if (!ok) return [] as string[];
+    if (okCat) return strip ? ['cells', 'median'] : tab.o.box ? ['violin', 'box'] : ['violin'];
+    return okNum?.fit ? ['mean', 'fit'] : ['mean'];
+  });
+  const splitKeys = $derived.by(() => {
+    if (!okCat?.split_by) return [];
+    const th = theme();
+    const m = catModel(okCat, th.cat);
+    return m.splitLabels.map((l, j) => ({ label: l, color: m.splitColors[j] }));
+  });
+
+  // ---------------------------------------------------------------- the chart
+  let area = $state<HTMLDivElement>();
+  let scroller = $state<HTMLDivElement>();
+  let cv = $state<HTMLCanvasElement>();
+  let axCv = $state<HTMLCanvasElement>();
+  let hov = $state(-1);
+  let tip = $state<{ x: number; y: number; flip: boolean; title: string; lines: string[] } | null>(null);
+  let size = $state(0);
+  let drawn: { m: CatModel | NumModel; G: GenesGeo } | null = null;
+
+  function theme(): GenesTheme {
+    const el = area ?? document.documentElement;
+    const t = readTheme(el);
+    const css = getComputedStyle(el);
+    const v = (n: string, fb: string) => css.getPropertyValue(n).trim() || fb;
+    return { ink: t.ink, axis: t.axis, frame: t.frame, track: v('--sc-gray-4', '#E9EAEE'), point: t.point, halo: t.halo, hover: v('--sc-surface-2', '#F7F8FA'), cat: t.cat, font: t.font, mono: t.mono };
+  }
+
+  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (okCat ? catModel(okCat, th.cat) : okNum ? numModel(okNum, logByDefault(tab.x)) : null);
+  const drawOpts = $derived({ ...tab.o });
+
+  function sizeCanvas(el: HTMLCanvasElement, w: number, h: number) {
+    const dpr = window.devicePixelRatio || 1;
+    el.width = Math.round(w * dpr);
+    el.height = Math.round(h * dpr);
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    const ctx = el.getContext('2d');
+    if (!ctx) return null;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return ctx;
+  }
+
+  $effect(() => {
+    void size;
+    const o = drawOpts;
+    const h = hov;
+    if (!chartOn || !cv || !axCv || !scroller) return;
+    const th = theme();
+    const m = modelOf(th);
+    if (!m) return;
+    const W = Math.max(120, scroller.clientWidth);
+    const H0 = Math.max(200, scroller.clientHeight);
+    const G0 = geometry(m, W, H0);
+    cv.style.width = `${G0.cw}px`;
+    cv.style.height = '1px';
+    const H = Math.max(200, scroller.clientHeight || H0);
+    const G = geometry(m, W, H);
+    const ctx = sizeCanvas(cv, G.cw, H);
+    const actx = sizeCanvas(axCv, AXIS_W, H);
+    if (!ctx || !actx) return;
+    const Ys = yScale(m, G);
+    drawAxis(actx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
+    if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, o, h);
+    else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, o, tab.x, h);
+    drawn = { m, G };
+  });
+
+  $effect(() => {
+    const el = scroller;
+    if (!el) return;
+    const ro = new ResizeObserver(() => size++);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  function move(e: PointerEvent) {
+    if (!drawn || !cv || !area) return;
+    const r = cv.getBoundingClientRect();
+    const i = hitAt(drawn.m, drawn.G, e.clientX - r.left, e.clientY - r.top);
+    const t = i >= 0 ? tipOf(drawn.m, i, tab.x, tab.split, strip) : null;
+    const ar = area.getBoundingClientRect();
+    const tx = e.clientX - ar.left;
+    const ty = e.clientY - ar.top;
+    if (i !== hov) hov = i;
+    tip = t ? { x: tx, y: ty, flip: tx > ar.width - 220, ...t } : null;
+  }
+  function leave() {
+    hov = -1;
+    tip = null;
+  }
+
+  const ariaLabel = $derived.by(() => {
+    if (okCat) return `${strip ? 'Strip plot of ' : 'Violin plot of '}${tab.gene} (${okCat.layer_label}) by ${tab.x}${okCat.split_by ? ` split by ${okCat.split_by}` : ''}, ${okCat.groups.length} groups, with % expressing per group`;
+    if (okNum) return `${tab.gene} (${okNum.layer_label}) along ${tab.x}, ${okNum.bins.n.length} bins${okNum.fit ? ' with a LOESS fit' : ''}, with % expressing per bin`;
+    return '';
+  });
+
+  // ---------------------------------------------------------------- Save (PNG at the Views dpi)
+  let saveOpen = $state(false);
+  async function savePng() {
+    saveOpen = false;
+    if (!drawn || !scroller) return;
+    const scale = views.dpi / 100;
+    const th = theme();
+    const { m, G } = drawn;
+    const H = scroller.clientHeight;
+    const out = document.createElement('canvas');
+    out.width = Math.round((AXIS_W + G.cw) * scale);
+    out.height = Math.round(H * scale);
+    const ctx = out.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = readTheme(area ?? document.documentElement).bg;
+    ctx.fillRect(0, 0, AXIS_W + G.cw, H);
+    const Ys = yScale(m, G);
+    drawAxis(ctx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
+    ctx.translate(AXIS_W, 0);
+    if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, tab.o, -1);
+    else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, tab.o, tab.x, -1);
+    const blob = await new Promise<Blob | null>((r) => out.toBlob(r, 'image/png'));
+    if (!blob) {
+      toasts.push('error', "Can't save the figure · PNG export failed");
+      return;
+    }
+    const name = plots.label(tab).replace(/[^\w.\- ]+/g, ' ').trim().replace(/\s+/g, '_') || 'genes';
+    saveBytes(`${name}.png`, new Uint8Array(await blob.arrayBuffer()), 'image/png');
+  }
+  function docDown(e: PointerEvent) {
+    const t = e.target as Element | null;
+    if (saveOpen && !t?.closest?.('[data-gp-menu]')) saveOpen = false;
+  }
+
+  const SKEL = [0.5, 0.15, 0.62, 0.2, 0.08, 0.55, 0.3, 0.1, 0.12, 0.06, 0.07, 0.25];
+
+  onDestroy(() => clearTimeout(qTimer));
+</script>
+
+<svelte:document onpointerdown={docDown} />
+
+<div class="gp">
+  <div class="ctl" role="toolbar" aria-label="Gene plot">
+    <div class="grp" role="group" aria-label="Gene">
+      <span class="lbl">Gene</span>
+      <span class="genebox">
+        {#if tab.gene}
+          <span class="chip">
+            <span class="chiptext mono">{tab.gene}</span>
+            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {tab.gene}" title="Clear" onclick={() => set({ gene: '' })}><Icon name="x" size={14} /></button>
+          </span>
+        {:else}
+          <Icon name="search" size={14} style="flex:0 0 auto;margin-left:var(--sc-s-2);color:var(--sc-muted)" />
+          <input
+            type="search"
+            class="geneq"
+            value={q}
+            oninput={(e) => typed(e.currentTarget.value)}
+            onkeydown={geneKey}
+            placeholder="Search genes"
+            aria-label="Search genes"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          {#if q.trim()}
+            <div class="sugg" role="listbox" aria-label="Genes">
+              {#each hits as h, i (h.gene)}
+                <button type="button" data-sc="row" role="option" aria-selected={i === hitIdx} class="sugrow mono" class:on={i === hitIdx} onpointerdown={(e) => e.preventDefault()} onclick={() => pickGene(h.gene)}>{h.gene}</button>
+              {:else}
+                <span class="none">No match</span>
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </span>
+    </div>
+    <label class="grp"
+      ><span class="lbl">Layer</span>
+      <select class="field sel" data-sc="field" value={layer} onchange={(e) => set({ layer: e.currentTarget.value })}>
+        {#each layers as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+      </select>
+    </label>
+    <label class="grp"
+      ><span class="lbl">X</span>
+      <select class="field sel mono" data-sc="field" value={tab.x} onchange={(e) => set({ x: e.currentTarget.value })}>
+        <option value="" disabled>Choose…</option>
+        {#if tab.x && !kind}<option value={tab.x}>{tab.x}</option>{/if}
+        <optgroup label="Categories">{#each cats as c (c)}<option value={c}>{c}</option>{/each}</optgroup>
+        <optgroup label="Numbers">{#each nums as c (c)}<option value={c}>{c}</option>{/each}</optgroup>
+      </select>
+    </label>
+    {#if isCat}
+      <label class="grp" title={splitOk ? undefined : SPLIT_NEEDS}
+        ><span class="lbl">Split by</span>
+        <select class="field sel mono" data-sc="field" value={tab.split} disabled={!splitOk} onchange={(e) => set({ split: e.currentTarget.value })}>
+          <option value="">None</option>
+          {#each splitOpts as o (o.v)}<option value={o.v} disabled={!!o.off} title={o.off || undefined}>{o.v}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    <div class="grp" role="group" aria-label="Cells">
+      <span class="lbl">Cells</span>
+      <div class="seg" role="radiogroup" aria-label="Cells">
+        <button type="button" role="radio" data-sc="seg" aria-checked={!onSel} class:on={!onSel} onclick={() => onSel && set({ cells: 'all' })}>All</button>
+        <button
+          type="button"
+          role="radio"
+          data-sc="seg"
+          aria-checked={onSel}
+          aria-disabled={!selN}
+          class:on={onSel}
+          class:off={!selN}
+          title={selN ? undefined : 'No selection'}
+          onclick={() => selN && !onSel && set({ cells: 'selection' })}>{selN ? `Selection · ${selN.toLocaleString('en-US')}` : 'Selection'}</button
+        >
+      </div>
+    </div>
+  </div>
+
+  <div class="cap">
+    {#if tab.gene && tab.x}
+      <strong class="capgene mono">{tab.gene}</strong>
+      <span>{kind === 'num' ? 'along' : 'by'}</span>
+      <strong class="capx mono">{tab.x}</strong>
+      {#if okCat?.split_by}<span>×</span><strong class="capx mono">{okCat.split_by}</strong>{/if}
+      <span><span class="num">{nCells.toLocaleString('en-US')}</span>&nbsp;{onSel ? 'cells · selection' : 'cells'}</span>
+      {#each notes as n (n)}<span class="note"><Icon name="info" size={14} />{n}</span>{/each}
+      <button type="button" data-sc="link" class="emb" title="Color the cell plot by {tab.gene}" onclick={() => plots.genesShowEmb(tab.gene, tab.layer)}>
+        <Icon name="chart-scatter" size={14} />Show on embedding
+      </button>
+    {/if}
+    <span class="capright">
+      {#if okCat?.split_by}
+        <span class="key" role="note" aria-label="Split by {okCat.split_by}">
+          <span class="mono keyname">{okCat.split_by}</span>
+          {#each splitKeys as k (k.label)}<span class="keyitem"><span class="sw" style="background:{k.color}" aria-hidden="true"></span>{k.label}</span>{/each}
+        </span>
+      {/if}
+      {#if tab.gene && tab.x}
+        <span class="key" role="note" aria-label="Key">
+          {#each keys as k (k)}
+            <span class="keyitem">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                {#if k === 'violin'}<path d="M8 2C11 5 12 8 8 14C4 8 5 5 8 2Z" style="fill:var(--sc-ink-2);opacity:.35" />
+                {:else if k === 'box'}<path d="M6.5 5h3v6h-3z" style="fill:var(--sc-ink)" /><path d="M8 1v4M8 11v4" fill="none" style="stroke:var(--sc-ink);stroke-width:1;opacity:.6" />
+                {:else if k === 'cells'}<path d="M4 5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM9 9a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3zM12 4a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0-3z" style="fill:var(--sc-ink-2);opacity:.6" />
+                {:else if k === 'median'}<path d="M3 8h10" fill="none" style="stroke:var(--sc-ink);stroke-width:2;stroke-linecap:round" />
+                {:else if k === 'mean'}<path d="M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6z" style="fill:var(--sc-ink)" /><path d="M8 1v14" fill="none" style="stroke:var(--sc-ink);stroke-width:2;opacity:.75" />
+                {:else}{#if tab.o.band}<path d="M1 6h14v4H1z" style="fill:var(--sc-cat-1);opacity:.16" />{/if}<path d="M1 8h14" fill="none" style="stroke:var(--sc-cat-1);stroke-width:2" />{/if}
+              </svg>
+              {k === 'violin' ? 'Violin · expressing cells' : k === 'box' ? 'Box · all cells' : k === 'cells' ? 'Cells' : k === 'median' ? 'Median' : k === 'mean' ? 'Bin mean · IQR' : tab.o.band ? 'LOESS · 95% band' : 'LOESS'}
+            </span>
+          {/each}
+        </span>
+      {/if}
+      <span class="tools" role="toolbar" aria-label="Plot tools">
+        <span class="menuwrap" data-gp-menu>
+          <button
+            type="button"
+            data-sc="btn-icon"
+            class="tool"
+            aria-label="Save figure"
+            aria-haspopup="menu"
+            aria-expanded={saveOpen}
+            aria-disabled={!chartOn}
+            title="Save figure"
+            onclick={() => chartOn && (saveOpen = !saveOpen)}><Icon name="download" size={16} /></button
+          >
+          {#if saveOpen}
+            <div class="menu" role="menu" aria-label="Save figure">
+              <button type="button" data-sc="row" role="menuitem" class="item" onclick={savePng}>PNG · {views.dpi}&nbsp;dpi</button>
+            </div>
+          {/if}
+        </span>
+      </span>
+    </span>
+  </div>
+
+  <div class="area" bind:this={area}>
+    {#if chartOn}
+      <div class="axcol"><canvas bind:this={axCv} aria-hidden="true"></canvas></div>
+      <div class="scroll" bind:this={scroller}>
+        <canvas bind:this={cv} role="img" aria-label={ariaLabel} onpointermove={move} onpointerleave={leave}></canvas>
+      </div>
+      {#if tip}
+        <div class="tip" role="tooltip" style={tip.flip ? `right:calc(100% - ${Math.round(tip.x - 12)}px);top:${Math.max(2, Math.round(tip.y - 12))}px` : `left:${Math.round(tip.x + 12)}px;top:${Math.max(2, Math.round(tip.y - 12))}px`}>
+          <strong class="mono">{tip.title}</strong>
+          {#each tip.lines as l (l)}<span>{l}</span>{/each}
+        </div>
+      {/if}
+    {:else if blocked?.k === 'empty'}
+      <div class="center">
+        <Icon name="search" size={24} style="color:var(--sc-muted)" />
+        <strong>Choose a gene</strong>
+        <span class="sub">Or click a gene in a result table</span>
+      </div>
+    {:else if blocked?.k === 'nox'}
+      <div class="center">
+        <strong>Choose X</strong>
+        <span class="sub">A category gives violins; a number gives a trend</span>
+      </div>
+    {:else if blocked?.k === 'miss' || miss}
+      <div class="center" role="status">
+        <Icon name="info" size={20} style="color:var(--sc-muted)" />
+        <strong>{blocked?.title ?? missTitle}</strong>
+        {#if blocked?.why || missWhy}<span class="sub">{blocked?.why || missWhy}</span>{/if}
+      </div>
+    {:else if error}
+      <div class="center" role="status">
+        <Icon name="circle-alert" size={20} style="color:var(--sc-danger)" />
+        <strong>Can't compute the summaries</strong>
+        <span class="sub">{error}</span>
+      </div>
+    {:else if showLoading}
+      <div class="load" role="status" aria-live="polite">
+        <span class="sweep" aria-hidden="true"><span></span></span>
+        <span class="loadlbl">Computing summaries</span>
+        <div class="skel" aria-hidden="true">{#each SKEL as h, i (i)}<span style="height:{Math.round(20 + h * 70)}%"></span>{/each}</div>
+      </div>
+    {/if}
+  </div>
+</div>
+
+<style>
+  .gp {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+  }
+  .ctl {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2) var(--sc-s-4);
+    padding: var(--sc-s-2) var(--sc-s-2) 0 var(--sc-s-4);
+  }
+  .grp {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+  }
+  .lbl {
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .sel {
+    width: auto;
+    min-width: 88px;
+    max-width: 220px;
+  }
+  .sel.mono {
+    min-width: 120px;
+    font-size: var(--sc-fs-sm);
+  }
+  .mono {
+    font-family: var(--sc-font-mono);
+  }
+  .genebox {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    box-sizing: border-box;
+    width: 168px;
+    height: var(--sc-h-md);
+    padding: 0 2px;
+    border: 1px solid var(--sc-field);
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface);
+  }
+  .chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: var(--sc-h-sm);
+    margin-left: 1px;
+    padding: 0 26px 0 var(--sc-s-2);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-2);
+  }
+  .chiptext {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
+  }
+  .chipx {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    margin-top: -10px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .geneq {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 28px;
+    border: 0;
+    padding: 0 var(--sc-s-1);
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+  }
+  .sugg {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 4px);
+    left: -1px;
+    width: 168px;
+    max-height: 240px;
+    overflow: auto;
+    box-sizing: border-box;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .sugrow {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink);
+  }
+  .sugrow.on {
+    background: var(--sc-surface-sunk);
+  }
+  .none {
+    padding: var(--sc-s-1) var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .seg {
+    display: inline-flex;
+    flex: 0 0 auto;
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    height: var(--sc-h-md);
+    border: 0;
+    padding: 0 var(--sc-s-3);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    background: var(--sc-surface);
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line-strong);
+  }
+  .seg button.on {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .seg button.off {
+    background: var(--sc-surface-2);
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .cap {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--sc-s-1) var(--sc-s-2);
+    min-height: 32px;
+    padding: var(--sc-s-1) var(--sc-s-2) 0 var(--sc-s-4);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .capgene {
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+    letter-spacing: var(--sc-tracking-tight);
+    color: var(--sc-ink);
+  }
+  .capx {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .num {
+    color: var(--sc-ink);
+  }
+  .note {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .emb {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    height: 24px;
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-link);
+  }
+  .capright {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    margin-left: auto;
+    flex: 0 0 auto;
+  }
+  .key {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    color: var(--sc-ink-2);
+  }
+  .keyname {
+    color: var(--sc-ink);
+  }
+  .keyitem {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .sw {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .menuwrap {
+    position: relative;
+    display: flex;
+  }
+  .tool {
+    box-sizing: border-box;
+    width: var(--sc-h-md);
+    height: var(--sc-h-md);
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-md);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .tool[aria-disabled='true'] {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .tool[aria-expanded='true'] {
+    background: var(--sc-surface-sunk);
+  }
+  .menu {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + var(--sc-s-2));
+    right: 0;
+    min-width: 176px;
+    box-sizing: border-box;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+  }
+  .item {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    color: var(--sc-ink);
+    white-space: nowrap;
+  }
+  .area {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    margin: var(--sc-s-2) var(--sc-s-2) var(--sc-s-2) 0;
+  }
+  .axcol {
+    flex: 0 0 88px;
+    width: 88px;
+  }
+  .axcol canvas,
+  .scroll canvas {
+    display: block;
+  }
+  .scroll {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .tip {
+    position: absolute;
+    z-index: 3;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--sc-s-1) var(--sc-s-2);
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    font-size: var(--sc-fs-sm);
+    line-height: 16px;
+    color: var(--sc-ink);
+    white-space: nowrap;
+  }
+  .tip strong {
+    font-weight: var(--sc-fw-semibold);
+  }
+  .center {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-6);
+    text-align: center;
+  }
+  .center strong {
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-ink);
+  }
+  .sub {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .load {
+    position: relative;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    padding: var(--sc-s-3) var(--sc-s-4) var(--sc-s-8) 88px;
+    gap: var(--sc-s-3);
+  }
+  .sweep {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 2px;
+    overflow: hidden;
+    background: var(--sc-gray-4);
+  }
+  .sweep span {
+    display: block;
+    width: 30%;
+    height: 100%;
+    background: var(--sc-run);
+    animation: gp-sweep var(--sc-dur-sweep, 1.4s) linear infinite;
+  }
+  @keyframes gp-sweep {
+    from {
+      margin-left: -30%;
+    }
+    to {
+      margin-left: 100%;
+    }
+  }
+  .loadlbl {
+    align-self: flex-end;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    line-height: 16px;
+  }
+  .skel {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-around;
+    gap: var(--sc-s-3);
+    border-bottom: 1px solid var(--sc-plot-frame);
+  }
+  .skel span {
+    flex: 1 1 0;
+    max-width: 48px;
+    border-radius: var(--sc-r-md);
+    background: var(--sc-surface-sunk);
+  }
+</style>

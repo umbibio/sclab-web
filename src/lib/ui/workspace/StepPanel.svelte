@@ -66,7 +66,9 @@
   const errLine = $derived(
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
   );
-  const canRun = $derived(steps.canRun(name));
+  /** Gene Expression is a plot action: its button opens a Genes tab (no job) */
+  const genesStep = $derived(schema?.name === 'gene_expression');
+  const canRun = $derived(genesStep ? steps.canOpenGenes(name) : steps.canRun(name));
   /** "Next · <step>": the row's slot after this one (none for the last step, a step outside the row, view only).
    *  Run is always primary; after a current success Next is primary too. */
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
@@ -139,7 +141,7 @@
   const kernel = () => toasts.push('info', 'Connect a kernel in Settings');
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
-  const runLabel = $derived(offer ? 'Install and run' : schema?.run_label || 'Run');
+  const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : schema?.run_label || 'Run');
   /** "Needs scrublet + 7 deps · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
     if (!offer) return '';
@@ -191,12 +193,14 @@
         <div class="fields">
           {#each shown as p (p.name)}
             {@const hvg = hvgField(p)}
-            {#if umap && p.name === 'n_components'}
+            {#if genesStep && p.name === 'colorscale'}
+              <!-- the Genes tab has no color scale (HANDOFF "Genes plot tab": Color scale is gone) -->
+            {:else if umap && p.name === 'n_components'}
               <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={busy || ui.viewOnly} onchange={(v) => steps.setDims(name, v)} />
             {:else if schema.name === 'attach_metadata' && p.name === 'path'}
               <TableField step={name} label={p.label} values={vals} locked={busy || ui.viewOnly} set={(k, v) => steps.setValue(name, k, v)} />
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
-              <GeneField step={name} label={p.label} value={vals[p.name]} locked={busy || ui.viewOnly} onchange={(v) => steps.setValue(name, p.name, v)} />
+              <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : busy || ui.viewOnly} onchange={(v) => steps.setValue(name, p.name, v)} />
             {:else}
             <ParamField
               step={name}

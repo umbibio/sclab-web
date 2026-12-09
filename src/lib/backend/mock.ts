@@ -39,7 +39,8 @@ import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
 
-const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7' };
+// genes_split: the mock's expression_by_group takes split_by, as sclab 0.5.0.dev62 (the Genes tab's Split by)
+const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true };
 
 /** The bundle's core packages and on-demand features (a real manifest's shape; versions as of dev37). */
 const pv = (name: string, version: string) => ({ name, version });
@@ -1323,6 +1324,12 @@ export class MockBackend implements Backend {
     const col = obs.cols.find((o) => o.name === colName);
     const key = byGroup ? { groupby: colName } : { x_key: colName };
     if (!info || !col) return miss('column', `column '${colName}' missing`, null, key);
+    // Split by (sclab 0.5.0.dev62 split_by): a second categorical column
+    const sName: string | null = byGroup && p.split_by ? p.split_by : null;
+    const sInfo = sName ? MOCK_SUMMARY.obs.find((o) => o.name === sName) : null;
+    const sCol = sName ? obs.cols.find((o) => o.name === sName) : null;
+    if (sName && (!sInfo || !sCol)) return miss('column', `column '${sName}' missing`, null, { groupby: sName });
+    if (sInfo && sInfo.kind === 'numeric') return miss('not_categorical', `'${sName}' is not categories`, `it holds ${sInfo.dtype.startsWith('int') ? 'integer' : 'floating'} values`, { groupby: sName });
     if (byGroup && info.kind === 'numeric') return miss('not_categorical', `'${colName}' is not categories`, `it holds ${info.dtype.startsWith('int') ? 'integer' : 'floating'} values`, key);
     if (!byGroup && info.kind !== 'numeric') return miss('not_numeric', `'${colName}' is not a number`, null, key);
     const layer: string = p.layer ?? 'counts_log1p';
@@ -1348,7 +1355,13 @@ export class MockBackend implements Backend {
       const cats = this.categoriesOf(info);
       const at = new Map(cats.map((c, j) => [c, j]));
       const codes = Int32Array.from(col.values, (a) => (a === null ? -1 : (at.get(String(a)) ?? -1)));
-      const r = genesByGroup({ ...gene, groupby: p.groupby, codes, categories: cats, nPoints: p.n_points ?? 0 });
+      let split: { splitBy: string; splitCodes: Int32Array; splitCategories: string[] } | null = null;
+      if (sInfo && sCol) {
+        const sc = this.categoriesOf(sInfo);
+        const sAt = new Map(sc.map((c, j) => [c, j]));
+        split = { splitBy: sInfo.name, splitCodes: Int32Array.from(sCol.values, (a) => (a === null ? -1 : (sAt.get(String(a)) ?? -1))), splitCategories: sc };
+      }
+      const r = genesByGroup({ ...gene, groupby: p.groupby, codes, categories: cats, nPoints: p.n_points ?? 0, ...(split ?? {}) });
       return r ?? miss('no_cells', 'No cells', null, { gene: p.gene, groupby: p.groupby, n_cells: keep ? keep.reduce((a, b) => a + b, 0) : obs.index.length });
     }
     const x = Float64Array.from(col.values, (a) => (a === null ? NaN : Number(a)));

@@ -15,6 +15,7 @@
   import CellPlot from '../plot/CellPlot.svelte';
   import SelectionChip from '../plot/SelectionChip.svelte';
   import FitPreviewFigure from '../plot/FitPreviewFigure.svelte';
+  import GenesPlot from '../plot/GenesPlot.svelte';
   import VarianceFigure from '../plot/VarianceFigure.svelte';
   import StartFigure from '../plot/StartFigure.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
@@ -177,6 +178,8 @@
         {#key act.id}<CellPlot tabId={act.id} controls={exprControls(act.expr)} highlight={[]} name={plots.label(act)} geneY />{/key}
       {:else if act.kind === 'fitpreview'}
         <FitPreviewFigure step={act.step} />
+      {:else if act.kind === 'genes'}
+        {#key act.id}<GenesPlot tab={act} />{/key}
       {:else if act.kind === 'variance'}
         <div class="startfig"><VarianceFigure data={act.data} /></div>
       {:else if act.kind === 'start'}

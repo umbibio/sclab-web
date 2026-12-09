@@ -120,6 +120,10 @@ export interface ByGroupInput {
   exprThreshold?: number;
   nGrid?: number;
   seed?: number;
+  /** Split by (sclab 0.5.0.dev62 split_by): the column's name, its code per cell (-1 missing) and categories */
+  splitBy?: string | null;
+  splitCodes?: ArrayLike<number> | null;
+  splitCategories?: string[];
 }
 
 /** sclab's expression_by_group + the 5-95% whiskers + `points` (a sample shared evenly by the groups); null when no cell
@@ -131,13 +135,16 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
   const N = x.length;
   let nCells = 0;
   for (let i = 0; i < N; i++) if (!keep || keep[i]) nCells++;
-  const cells: number[][] = categories.map(() => []);
+  // with Split by: one unit per (group, split) pair with cells, group then split order; cells missing either label left out
+  const sc = inp.splitBy && inp.splitCodes ? inp.splitCodes : null;
+  const ns = sc ? (inp.splitCategories ?? []).length : 1;
+  const cells: number[][] = Array.from({ length: categories.length * ns }, () => []);
   let lo = Infinity;
   let hi = -Infinity;
   const pooled: number[] = [];
   for (let i = 0; i < N; i++) {
-    if (codes[i] < 0 || (keep && !keep[i])) continue;
-    cells[codes[i]].push(i);
+    if (codes[i] < 0 || (keep && !keep[i]) || (sc && sc[i] < 0)) continue;
+    cells[codes[i] * ns + (sc ? sc[i] : 0)].push(i);
     if (x[i] < lo) lo = x[i];
     if (x[i] > hi) hi = x[i];
     if (x[i] > thr) pooled.push(x[i]);
@@ -175,9 +182,10 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
       for (let g = 0; g < nGrid; g++) d[g] = area > 0 ? (d[g] * frac) / area : 0;
     }
     density.set(d, gi * nGrid);
+    const cat = Math.floor(k / ns);
     groups.push({
-      group: categories[k],
-      cat: k,
+      group: categories[cat],
+      cat,
       n: idx.length,
       n_expressing: expressing.length,
       pct_expressing: 100 * frac,
@@ -190,6 +198,9 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
       whisker_high: [...v].reverse().find((a) => a <= q3 + 1.5 * iqr)!,
       p5: quantile(v, 0.05),
       p95: quantile(v, 0.95),
+      min: v[0],
+      max: v[v.length - 1],
+      ...(sc ? { split: inp.splitCategories![k % ns], split_cat: k % ns } : {}),
     });
     if (cap) {
       for (const i of sample(idx, cap, rand)) {
@@ -208,6 +219,9 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
     cells: keep ? 'selection' : 'all',
     categories,
     groups,
+    split_by: sc ? inp.splitBy! : null,
+    splits: sc ? inp.splitCategories!.filter((c, j) => groups.some((g) => g.split_cat === j)) : null,
+    split_colors: null,
     bandwidth: fin(h),
     expr_threshold: thr,
     n,
@@ -228,9 +242,10 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
   }
   const sel = keep ? (inp.selection ?? null) : null;
   const q = JSON.stringify;
-  const L = codeHead(`${inp.gene} by ${inp.groupby}`, inp.layerLabel, sel);
+  const L = codeHead(`${inp.gene} by ${inp.groupby}${sc ? ` × ${inp.splitBy}` : ''}`, inp.layerLabel, sel);
+  const extra: [string, string][] = [...(sc ? [['split_by', pyStr(inp.splitBy!)] as [string, string]] : []), ...(thr ? [['expr_threshold', pyNum(thr)] as [string, string]] : [])];
   L.push(
-    `s = sclab.tools.expression_by_group(adata, ${q(inp.gene)}, ${q(inp.groupby)}, ${args(inp.layer, sel, thr ? [['expr_threshold', pyNum(thr)]] : [])})`,
+    `s = sclab.tools.expression_by_group(adata, ${q(inp.gene)}, ${q(inp.groupby)}, ${args(inp.layer, sel, extra)})`,
     '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
     '# grid and density: the violin of the expressing cells (its area is the fraction expressing)',
     '',
@@ -238,7 +253,9 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
     'fig = go.Figure()',
     'for i, g in enumerate(s["groups"]):',
     '    half = 0.45 * np.asarray(g["density"]) / top',
-    '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
+    sc
+      ? `    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=f'{g["group"]} · {g["split"]}')`
+      : '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
     `fig.update_layout(template="simple_white", height=600, yaxis_title=${pyStr(`${inp.gene} · ${inp.layerLabel}`)},`,
     '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
     'fig',

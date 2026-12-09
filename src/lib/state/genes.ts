@@ -1,0 +1,336 @@
+// The Genes plot tab and the gene search's shortcuts (HANDOFF "Genes plot tab", "Gene search in the plot area";
+// GenePlot.dc.html, LayoutB.dc.html genesTab / gsSc*). Pure helpers (no runes), so node tests can import them: the
+// tab's settings and name, what changes the summaries, the shortcuts (the saved list, labels, editing, moving, which one
+// matches a tab) and the gene search's ranking.
+import type { DatasetSummary } from '../backend';
+
+// ---------------------------------------------------------------- the tab
+
+/** Split by needs sclab's expression_by_group with `split_by` (env.info `genes_split`); until then the control is off
+ *  with this tooltip. The one place that names the version. */
+export const SPLIT_SCLAB = '0.5.0.dev62';
+export const SPLIT_NEEDS = `Needs sclab ${SPLIT_SCLAB}`;
+
+/** a Split by column holds at most this many values; X groups x Split by values at most SPLIT_GROUPS_MAX */
+export const SPLIT_VALS_MAX = 8;
+export const SPLIT_GROUPS_MAX = 60;
+/** the LOESS needs this many cells (sclab's minimum, as the design) */
+export const MIN_FIT = 50;
+/** sampled cells for Points / Strip / the trend's points */
+export const PTS_MAX = 2000;
+/** more groups than this: each keeps its minimum width and the chart scrolls ("52 groups · scroll") */
+export const SCROLL_GROUPS = 30;
+
+export type GenesMark = 'violin' | 'strip';
+
+/** The display options (the inspector's Plot tab while a Genes tab is current). */
+export interface GenesOpts {
+  mark: GenesMark;
+  box: boolean;
+  /** Tukey's 1.5 x IQR or the 5th-95th percentiles */
+  whisk: 'tukey' | 'pct';
+  points: boolean;
+  /** violin width: density x fraction expressing (comparable), or each scaled to its own peak */
+  width: 'pct' | 'equal';
+  cellsAs: 'points' | 'density';
+  bins: number;
+  binMode: 'width' | 'quantile';
+  fit: 'none' | 'loess';
+  smooth: number;
+  band: boolean;
+}
+
+export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, band: true };
+
+/** What a Genes tab shows. `layer` null: the default layer; `x` '': X to choose; `split` '': none. */
+export interface GenesSpec {
+  gene: string;
+  layer: string | null;
+  x: string;
+  split: string;
+  cells: 'all' | 'selection';
+  o: GenesOpts;
+}
+
+/** Options that change the summaries (the others redraw at once). */
+const DATA_OPTS: (keyof GenesOpts)[] = ['bins', 'binMode', 'fit', 'smooth'];
+
+/** Whether `patch` asks Python for new numbers (gene, layer, X, Split by, Cells, bins, fit). */
+export function changesData(patch: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): boolean {
+  if (['gene', 'layer', 'x', 'split', 'cells'].some((k) => k in patch)) return true;
+  return !!patch.o && DATA_OPTS.some((k) => k in patch.o!);
+}
+
+/** Categorical obs columns (categories, booleans, text): violins. */
+export const catColumns = (s: DatasetSummary | null): string[] => (s?.obs ?? []).filter((c) => c.kind !== 'numeric').map((c) => c.name);
+/** Numeric obs columns: a trend. */
+export const numColumns = (s: DatasetSummary | null): string[] => (s?.obs ?? []).filter((c) => c.kind === 'numeric').map((c) => c.name);
+/** Values of a categorical column ('' unknown: text and boolean columns carry none in the summary; a boolean has 2). */
+export function nValues(s: DatasetSummary | null, col: string): number | null {
+  const c = s?.obs.find((o) => o.name === col);
+  if (!c) return null;
+  if (c.kind === 'bool') return 2;
+  return c.n_categories ?? null;
+}
+
+/** The trend's numbers: pseudotime first when present, then A-Z (LayoutB gsNumCols). */
+export function trendColumns(s: DatasetSummary | null): string[] {
+  const all = numColumns(s);
+  const rest = all.filter((c) => c !== 'pseudotime').sort((a, b) => a.localeCompare(b));
+  return all.includes('pseudotime') ? ['pseudotime', ...rest] : rest;
+}
+
+/** X of a new tab: leiden when there is one, else the first category ('' when the data has none: X to choose). */
+export function defaultX(s: DatasetSummary | null): string {
+  const cats = catColumns(s);
+  return cats.includes('leiden') ? 'leiden' : (cats[0] ?? '');
+}
+
+/** The default layer of a gene, as sclab picks it: the unscaled layer named like X without "_scale", else X. */
+export function defaultLayer(s: DatasetSummary | null): string {
+  const xn = s?.x_name ?? '';
+  const l = xn.endsWith('_scale') ? xn.slice(0, -'_scale'.length) : '';
+  return l && s?.layers.includes(l) ? l : 'X';
+}
+
+/** Layer choices: X (named by what it holds), then the layers. */
+export const layerOptions = (s: DatasetSummary | null) => [{ v: 'X', label: s?.x_name ? `X · ${s.x_name}` : 'X' }, ...(s?.layers ?? []).map((v) => ({ v, label: v }))];
+
+/** Whether X is a category (violins), a number (a trend), or neither ('': not in the data or not chosen). */
+export function xKind(s: DatasetSummary | null, x: string): 'cat' | 'num' | '' {
+  const c = s?.obs.find((o) => o.name === x);
+  return !c ? '' : c.kind === 'numeric' ? 'num' : 'cat';
+}
+
+/** The tab's name: "CD3E · by leiden", "CD3E · by leiden × condition", "GNLY · along pseudotime", "CD3E" (X to choose),
+ *  "Gene plot" (no gene). */
+export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat' | 'num' | ''): string {
+  if (!t.gene) return 'Gene plot';
+  if (!t.x) return t.gene;
+  if (kind === 'num') return `${t.gene} · along ${t.x}`;
+  return `${t.gene} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
+}
+
+/** The identity of a Genes tab: one tab per gene + X + Split by + layer (opening the same again focuses it). */
+export const genesKey = (t: Pick<GenesSpec, 'gene' | 'x' | 'split' | 'layer'>) => `genes|${t.gene}|${t.x}|${t.split}|${t.layer ?? ''}`;
+
+/** "96 groups · 60 at most" when X groups x Split by values is over the limit ('' when it fits or is unknown). */
+export function tooManyGroups(nx: number | null, ns: number | null): string {
+  if (!nx || !ns) return '';
+  const n = nx * ns;
+  return n > SPLIT_GROUPS_MAX ? `${n.toLocaleString('en-US')} groups · ${SPLIT_GROUPS_MAX} at most` : '';
+}
+
+/** Why a Split by column is off ('' = it can be chosen): too many values. */
+export function splitOff(n: number | null): string {
+  return n != null && n > SPLIT_VALS_MAX ? `${n} values · ${SPLIT_VALS_MAX} at most` : '';
+}
+
+// ---------------------------------------------------------------- shortcuts
+
+export type ShortcutKind = 'violin' | 'strip' | 'trend';
+
+/** A shortcut: violins or a strip by `col` (Split by `split`), or a trend along `col`. */
+export interface Shortcut {
+  id: string;
+  kind: ShortcutKind;
+  col: string;
+  split: string;
+}
+
+export const SC_KEY = 'sclab.geneShortcuts';
+export const SC_MAX = 6;
+/** menus list columns with a search field past this many */
+export const SC_SEARCH = 8;
+/** the state text keeps at least this width; shortcuts fold into "+N" first */
+export const STATE_MIN = 120;
+export const SC_DEF: Shortcut[] = [
+  { id: 's1', kind: 'violin', col: 'leiden', split: '' },
+  { id: 's2', kind: 'trend', col: 'pseudotime', split: '' },
+];
+export const SC_KINDS: [ShortcutKind, string][] = [
+  ['violin', 'Violin'],
+  ['strip', 'Strip'],
+  ['trend', 'Trend'],
+];
+
+/** The button text: the columns only ("leiden", "leiden × condition"); the kind is the icon. */
+export const scShort = (sc: Shortcut) => sc.col + (sc.split ? ` × ${sc.split}` : '');
+/** The full label: "Violins by leiden × condition", "Strip by sample", "Along pseudotime". */
+export const scLabel = (sc: Shortcut) =>
+  sc.kind === 'trend' ? `Along ${sc.col}` : `${sc.kind === 'strip' ? 'Strip by ' : 'Violins by '}${sc.col}${sc.split ? ` × ${sc.split}` : ''}`;
+
+const scValid = (x: unknown): x is Shortcut => {
+  const o = x as Shortcut;
+  return !!o && typeof o.id === 'string' && !!o.id && (o.kind === 'violin' || o.kind === 'strip' || o.kind === 'trend') && typeof o.col === 'string' && !!o.col;
+};
+
+/** A saved list made safe: valid entries, unique ids, at most SC_MAX; a trend has no Split by, nor a column split by itself. */
+export function scClean(list: unknown[]): Shortcut[] {
+  const seen = new Set<string>();
+  return list
+    .filter((x): x is Shortcut => {
+      if (!scValid(x) || seen.has(x.id)) return false;
+      seen.add(x.id);
+      return true;
+    })
+    .slice(0, SC_MAX)
+    .map((x) => ({ id: x.id, kind: x.kind, col: x.col, split: x.kind === 'trend' || typeof x.split !== 'string' || x.split === x.col ? '' : x.split }));
+}
+
+type Store = Pick<Storage, 'getItem' | 'setItem'> | null | undefined;
+
+/** The saved list (an empty list stays empty); the defaults when nothing is saved or it can't be read. */
+export function scLoad(store: Store): Shortcut[] {
+  try {
+    const raw = store?.getItem(SC_KEY);
+    if (raw) {
+      const a = JSON.parse(raw);
+      if (Array.isArray(a)) return scClean(a);
+    }
+  } catch {
+    // storage off or bad data: the defaults
+  }
+  return SC_DEF.map((x) => ({ ...x }));
+}
+
+export function scSave(store: Store, list: Shortcut[]) {
+  try {
+    store?.setItem(SC_KEY, JSON.stringify(list));
+  } catch {
+    // storage off: the shortcuts last this session
+  }
+}
+
+/** The next free id ("s3"). */
+export function scNewId(list: Shortcut[]): string {
+  let n = 0;
+  for (const x of list) {
+    const m = /^s(\d+)$/.exec(x.id);
+    if (m) n = Math.max(n, Number(m[1]));
+  }
+  return `s${n + 1}`;
+}
+
+/** `list` with shortcut `id` moved to index `to`; null when it can't move. */
+export function scMove(list: Shortcut[], id: string, to: number): Shortcut[] | null {
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0 || to < 0 || to >= list.length || to === i) return null;
+  const out = list.slice();
+  const [it] = out.splice(i, 1);
+  out.splice(to, 0, it);
+  return out;
+}
+
+/** A drop at slot `slot` (0 = before the first .. n = after the last) as the index the shortcut ends at; null: no move. */
+export function scDropIndex(list: Shortcut[], id: string, slot: number): number | null {
+  const i = list.findIndex((x) => x.id === id);
+  if (i < 0) return null;
+  const to = slot > i ? slot - 1 : slot;
+  return to === i ? null : to;
+}
+
+/** A choice in a submenu (LayoutB gsScPick). Violin / Strip: `field` 'col' (Group by) or 'split' (Split by); Trend: the
+ *  column. `target` '' (the + menu): the first choice adds a shortcut. Another categorical kind starts from `defCat`. A
+ *  Split by over SPLIT_VALS_MAX values (`nvals`) is refused. Returns the list, the shortcut's id and the live message. */
+export function scPick(
+  list: Shortcut[],
+  target: string,
+  kind: ShortcutKind,
+  field: 'col' | 'split',
+  col: string,
+  defCat: string,
+  nvals: (c: string) => number | null = () => null,
+): { list: Shortcut[]; id: string; live: string } | null {
+  if (field === 'split' && col && splitOff(nvals(col))) return null;
+  const i = list.findIndex((x) => x.id === target);
+  const cur = i >= 0 ? list[i] : null;
+  let next: Omit<Shortcut, 'id'>;
+  if (kind === 'trend') next = { kind, col, split: '' };
+  else {
+    const base = cur && cur.kind === kind ? cur : { col: defCat, split: '' };
+    next = { kind, col: field === 'col' ? col : base.col, split: field === 'split' ? col : base.split };
+    if (next.split === next.col) next.split = '';
+  }
+  const out = list.slice();
+  if (cur) {
+    out[i] = { id: cur.id, ...next };
+    return { list: out, id: cur.id, live: '' };
+  }
+  if (list.length >= SC_MAX) return null;
+  const id = scNewId(list);
+  out.push({ id, ...next });
+  return { list: out, id, live: 'Shortcut added' };
+}
+
+/** The first column a shortcut uses that `cols` lacks ('' when all are there). */
+export function scMissing(sc: Shortcut, cols: readonly string[]): string {
+  if (!cols.includes(sc.col)) return sc.col;
+  if (sc.split && !cols.includes(sc.split)) return sc.split;
+  return '';
+}
+
+/** Whether a Genes tab shows this shortcut: the same X and, for violins and strips, Split by and marks (Trend: X). */
+export function scMatches(sc: Shortcut, t: Pick<GenesSpec, 'x' | 'split'> & { o: Pick<GenesOpts, 'mark'> }): boolean {
+  if (t.x !== sc.col) return false;
+  if (sc.kind === 'trend') return true;
+  return (t.split || '') === (sc.split || '') && t.o.mark === (sc.kind === 'strip' ? 'strip' : 'violin');
+}
+
+/** A shortcut as the tab settings it sets: X, Split by (a trend clears it) and, for violins and strips, the marks. */
+export function scTarget(sc: Shortcut): { x: string; split: string; mark: GenesMark | null } {
+  return sc.kind === 'trend' ? { x: sc.col, split: '', mark: null } : { x: sc.col, split: sc.split, mark: sc.kind === 'strip' ? 'strip' : 'violin' };
+}
+
+/** "Mac" platforms say ⌘ for Ctrl+click (Ctrl+click is a right click there). */
+export const modKey = (platform: string) => (/Mac|iPhone|iPad/.test(platform) ? '⌘' : 'Ctrl');
+
+/** A shortcut's tooltip: a missing column; on a Genes tab "Show violins by leiden · Ctrl+click for a new tab"; else
+ *  "Genes tab · CD3E · violins by leiden". */
+export function scTitle(sc: Shortcut, missing: string, onGenes: boolean, gene: string, mod: string): string {
+  if (missing) return `No column '${missing}' in this dataset`;
+  const l = scLabel(sc);
+  const low = l.charAt(0).toLowerCase() + l.slice(1);
+  return onGenes ? `Show ${low} · ${mod}+click for a new tab` : `Genes tab · ${gene} · ${low}`;
+}
+
+/** How many shortcuts show before "+N" (LayoutB gsScVals): `widths` estimated per shortcut, `room` the width they may
+ *  take with "+" (Infinity: all). */
+export function scFit(widths: number[], room: number, addW = 28, moreW = 40): number {
+  const upto = (k: number) => widths.slice(0, k).reduce((a, w) => a + w + 2, 0);
+  if (upto(widths.length) + addW <= room) return widths.length;
+  let n = 0;
+  while (n < widths.length && upto(n + 1) + moreW + 2 + addW <= room) n++;
+  return n;
+}
+
+// ---------------------------------------------------------------- gene search
+
+export const GS_MAX = 8;
+export const GS_RECENT_MAX = 5;
+
+/** Order hits as the search lists them (LayoutB gsMatch): symbol prefix first, then symbol contains, then gene id
+ *  contains (from 4 characters); at most GS_MAX. */
+export function gsRank(q: string, rows: { gene: string; id: string }[]): { gene: string; id: string }[] {
+  const u = q.trim().toUpperCase();
+  if (!u) return [];
+  const pre: typeof rows = [];
+  const mid: typeof rows = [];
+  const ids: typeof rows = [];
+  for (const r of rows) {
+    const g = r.gene.toUpperCase();
+    if (g.startsWith(u)) pre.push(r);
+    else if (g.includes(u)) mid.push(r);
+    else if (u.length >= 4 && r.id.toUpperCase().includes(u)) ids.push(r);
+  }
+  return [...pre, ...mid, ...ids].slice(0, GS_MAX);
+}
+
+/** The recent list after choosing `gene`: newest first, at most GS_RECENT_MAX. */
+export const gsRecent = (list: string[], gene: string) => [gene, ...list.filter((g) => g !== gene)].slice(0, GS_RECENT_MAX);
+
+/** The var column holding gene ids, if the data has one. */
+export function geneIdColumn(s: DatasetSummary | null): string | null {
+  const cols = s?.var_columns ?? [];
+  return ['gene_ids', 'gene_id', 'ensembl_id', 'ensembl', 'gene_ids-0', 'feature_id'].find((c) => cols.includes(c)) ?? null;
+}

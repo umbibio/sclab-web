@@ -240,7 +240,7 @@ eq(plots.handEdited, true, 'changing the color in the plot controls is a hand ed
 reset();
 withData(PCA_UMAP, ['leiden', 'stage']);
 plots.update({ marker_size: 2 });
-plots.focus(plots.pickGene('CD3E', true).id);
+plots.focus(plots.pickColumn('leiden', true).id); // a colored tab (a gene with Cmd/Ctrl opens a Genes tab)
 plots.pickColumn('stage'); // a colored tab, not the main plot
 eq(plots.handEdited, false, 'a display control or another tab is not');
 // dataset open / workflow switch: [plot] as far as the data has it
