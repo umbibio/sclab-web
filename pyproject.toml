@@ -24,6 +24,8 @@ dependencies = [
     "psutil>=5.9",
     "h5py>=3.10",
     "zarr>=3",
+    # HVG flavor seurat_v3_paper (the browser bundle has it): History replays the same params in a kernel
+    "scikit-misc>=0.5",
 ]
 
 [project.optional-dependencies]
