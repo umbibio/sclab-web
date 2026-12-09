@@ -17,11 +17,24 @@
 // into MEMFS, OPFS browser storage, S3, package installs, exports read back from MEMFS) reject with 'Unsupported'.
 import type { Backend, CallOptions } from '../backend';
 import type { S3Auth } from '../../storage/s3auth';
-import { BackendError, type BackendErrorInfo, type BackendEvent, type EnvInfo, type Method, type ParamsOf, type ResultOf, type SnapshotStatus } from '../protocol';
+import {
+  BackendError,
+  type BackendErrorInfo,
+  type BackendEvent,
+  type DatasetSource,
+  type EnvInfo,
+  type Method,
+  type ParamsOf,
+  type ResultOf,
+  type SnapshotStatus,
+  type StagedFile,
+} from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
+import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
+import { browserReach, REACH_WORKER } from './diagnose';
 import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
-import { compatible, MIN_SCLAB, sclabOk, type Hello } from './version';
+import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
 
 export const COMM_TARGET = 'sclab_web';
@@ -39,7 +52,6 @@ export interface KernelBackendOptions {
 
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
-  'dataset.stage': 'Opening files from this browser',
   'table.upload': 'Tables from this browser',
   'packages.install': 'Installing packages',
   'snapshot.save': 'Browser storage',
@@ -52,6 +64,8 @@ const UNSUPPORTED: Partial<Record<Method, string>> = {
   's3.resume': 'Save to S3',
   's3.discard': 'Save to S3',
 };
+
+const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `${what} · not available with a Jupyter kernel yet` });
 
 const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
 
@@ -91,6 +105,15 @@ interface Probe {
   error?: string;
 }
 
+/** The reach probe worker's URL (absolute against the page: the pages build has a relative base); null without a page. */
+function reachWorkerUrl(doc: Document | undefined): string | null {
+  try {
+    return doc ? new URL(`${import.meta.env.BASE_URL}${REACH_WORKER}`, doc.baseURI).href : null;
+  } catch {
+    return null;
+  }
+}
+
 function defaultDeps(): KernelDeps {
   const g = globalThis as typeof globalThis & { sessionStorage?: Storage; document?: Document; location?: Location };
   let storage: Storage | null = null;
@@ -105,6 +128,7 @@ function defaultDeps(): KernelDeps {
     storage,
     cookie: () => g.document?.cookie ?? '',
     pageOrigin: g.location?.origin ?? '',
+    reach: browserReach(reachWorkerUrl(g.document)),
     navigationType: () => {
       try {
         return (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? 'navigate';
@@ -141,13 +165,20 @@ export class KernelBackend implements Backend {
   private commId: string | null = null;
   /** the package registered: 'sclab_web' or the private one */
   module: string | null = null;
+  /** the registered package's hello(): versions and the environment's package manager */
+  hello: Hello | null = null;
+  /** the comm of a connection that was lost: a Retry that reaches the same kernel uses it again */
+  private lostComm: string | null = null;
   private ready = false;
   /** our own restart (Stop) or boot is under way: the kernel's restart status is expected */
   private booting = false;
-  private lastMemory: { used: number; limit: number; live?: number } | null = null;
+  /** the handshake again after the kernel restarted on its own: calls made meanwhile wait for it (Reopen right away) */
+  private rehandshake: Promise<void> | null = null;
+  private lastMemory: { used: number; limit: number; live?: number; source?: 'cgroup' | 'host' } | null = null;
   /** kept for the S3 work of a later version (the browser signs; credentials never reach the kernel) */
   private s3Auth: S3Auth[] = [];
   private sourcesCache: Promise<Record<string, string>> | null = null;
+  private filesCache: JupyterFiles | null = null;
 
   constructor(
     private readonly profile: KernelProfile,
@@ -163,6 +194,30 @@ export class KernelBackend implements Backend {
     // leaving the page: close the comm (the kernel frees it for a reload of this tab) and the socket; the kernel stays
     if (typeof w.addEventListener === 'function' && typeof (globalThis as { document?: unknown }).document !== 'undefined')
       w.addEventListener('pagehide', () => this.detach());
+  }
+
+  /** The base URL of the Jupyter server (never the token). */
+  get baseUrl(): string {
+    return this.profile.baseUrl;
+  }
+
+  /** The same origin as the page (the local app: its cookie login). */
+  get sameOrigin(): boolean {
+    return this.profile.sameOrigin;
+  }
+
+  /** The kernel environment's package manager (hello), null before boot or from an older kernel package. */
+  get packageManager(): PackageManager | null {
+    return this.hello?.package_manager ?? null;
+  }
+
+  /** Retry after the connection was lost: reconnect to the same kernel (its data kept); the app's comm comes back. */
+  async reconnect(): Promise<void> {
+    try {
+      await this.conn.retry();
+    } catch (e) {
+      throw this.toError(e);
+    }
   }
 
   /** Values to redact from logs and reports: the token. */
@@ -224,6 +279,7 @@ export class KernelBackend implements Backend {
     if (!sclabOk(probe.sclab))
       throw new BackendError({ type: 'SclabTooOld', message: `sclab ${probe.sclab} in the kernel · needs ${MIN_SCLAB} or later` });
     let module: string;
+    let hello = probe.hello;
     if (probe.module === priv) module = priv;
     else if (probe.module === 'sclab_web' && compatible(probe.hello, this.opts.appVersion)) module = 'sclab_web';
     else {
@@ -231,9 +287,12 @@ export class KernelBackend implements Backend {
       const pushed = await this.runMarked<{ hello: Hello | null; error?: string; traceback?: string }>(pushCode(priv, files), 'Sending the app\'s Python');
       if (!pushed.hello) throw new BackendError({ type: 'BootstrapFailed', message: `The app's Python failed in the kernel · ${pushed.error ?? 'no answer'}`, traceback: pushed.traceback });
       module = priv;
+      hello = pushed.hello;
     }
     await this.runMarked(registerCode(module), 'Registering');
     this.module = module;
+    this.hello = hello;
+    this.lostComm = null;
     this.commId = uuid();
     // a reload of this tab: its old comm (left open if the page died before pagehide) is taken over. A duplicated tab
     // has the same kernel id (sessionStorage is copied) but isn't a reload: the kernel refuses it (KernelRefused) and
@@ -242,7 +301,7 @@ export class KernelBackend implements Backend {
     this.conn.send(makeMessage('shell', 'comm_open', { comm_id: this.commId, target_name: COMM_TARGET, data }, this.conn.session));
     this.ready = true;
     const env = await withTimeout(this.request('env.info', {}), this.timeout, 'env.info');
-    if (env.memory_limit == null && this.lastMemory) return { ...env, memory_limit: this.lastMemory.limit };
+    if (env.memory_limit == null && this.lastMemory) return { ...env, memory_limit: this.lastMemory.limit, memory_source: this.lastMemory.source ?? null };
     return env;
   }
 
@@ -299,11 +358,51 @@ export class KernelBackend implements Backend {
 
   // ------------------------------------------------------------------ calls
 
+  /** The Jupyter server's files (contents API): the Server files listing and the backend switch's transfers. */
+  files(): JupyterFiles {
+    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie, reach: this.deps.reach }));
+  }
+
+  /**
+   * A file on the server (a contents path) into this browser: the kernel reads it in pieces of `chunkBytes` that come
+   * as binary buffers over the comm (`dataset.read_file`), never through Jupyter's files/ (which a cross-origin page
+   * could only reach with the token in its URL). The kernel holds one piece at a time; progress after each; an abort
+   * stops before the next piece (type 'Cancelled').
+   */
+  async download(path: string, o: TransferOptions & { chunkBytes?: number } = {}): Promise<Blob> {
+    const step = o.chunkBytes ?? CHUNK_BYTES;
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let done = 0;
+    for (;;) {
+      if (o.signal?.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+      const r = await this.request('dataset.read_file', { path, offset: done, length: step });
+      if (o.signal?.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+      if (r.n && r.data) {
+        parts.push(r.data as Uint8Array<ArrayBuffer>);
+        done += r.data.length;
+      }
+      o.onProgress?.(done, r.size);
+      if (done >= r.size) break;
+      if (!r.n) throw new BackendError({ type: 'KernelHTTPError', message: `Download from ${this.host} incomplete · ${done} of ${r.size} bytes` });
+    }
+    return new Blob(parts, { type: 'application/x-hdf5' });
+  }
+
+  /** "localhost:8888" */
+  get host(): string {
+    return new URL(this.profile.baseUrl).host;
+  }
+
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     const what = UNSUPPORTED[method];
     const p = params as Record<string, unknown>;
-    if (what || ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source))
-      return Promise.reject(new BackendError({ type: 'Unsupported', message: `${what ?? 'Opening files from this browser'} · not available with a Jupyter kernel yet` }));
+    if (what) return Promise.reject(unsupported(what));
+    // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
+    if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
+    if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
+      const { source, ...rest } = p;
+      return this.stage(source as DatasetSource, opts).then((staged) => this.call(method, { ...rest, staged } as ParamsOf<M>, opts));
+    }
     // browser storage: none in kernel mode (the app then skips restore points and browser copies)
     if (method === 'snapshot.status') return Promise.resolve(NO_STORAGE as ResultOf<M>);
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
@@ -311,12 +410,21 @@ export class KernelBackend implements Backend {
     return this.request(method, this.wireParams(method, p), opts);
   }
 
+  /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
+   *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place). A file or folder from this browser:
+   *  Unsupported. */
+  private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
+    if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
+    if (source?.kind === 'url') return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+    return Promise.reject(unsupported('Opening files from this browser'));
+  }
+
   /** The params Python's handler takes, as the Pyodide worker passes them. */
   private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
     if (method === 'dataset.open' || method === 'dataset.view') {
       const staged = p.staged as { path: string; name: string };
       return method === 'dataset.open'
-        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null }
+        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, ...(p.origin ? { origin: p.origin } : {}) }
         : { path: staged.path, name: staged.name, workflow: p.workflow ?? null };
     }
     // the size check's base: the kernel's memory in use now
@@ -325,6 +433,7 @@ export class KernelBackend implements Backend {
   }
 
   private request<M extends Method>(method: M, params: unknown, opts?: CallOptions): Promise<ResultOf<M>> {
+    if ((!this.ready || !this.commId) && this.rehandshake) return this.rehandshake.then(() => this.request(method, params, opts));
     if (!this.ready || !this.commId) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
     const m = makeMessage('shell', 'comm_msg', { comm_id: this.commId, data: { id, method, params: params ?? {} } }, this.conn.session);
@@ -360,6 +469,16 @@ export class KernelBackend implements Backend {
     this.commId = null;
     this.ready = false;
     this.conn.dispose();
+  }
+
+  /** Another backend took over (Disconnect, a switch to the browser): the kernel the app started is shut down. */
+  async dispose(): Promise<void> {
+    if (this.commId) this.conn.send(makeMessage('shell', 'comm_close', { comm_id: this.commId, data: {} }, this.conn.session));
+    try {
+      await this.shutdown();
+    } catch {
+      /* unreachable now: the server culls it */
+    }
   }
 
   /** Shut the kernel down (tests; a later "Shut down kernel" action). */
@@ -452,7 +571,7 @@ export class KernelBackend implements Backend {
         this.failAll({ type: 'KernelRefused', message: String(e.message || 'Another tab is using this kernel') });
         return;
       }
-      if (e?.type === 'memory') this.lastMemory = { used: e.used, limit: e.limit, ...(e.live != null ? { live: e.live } : {}) };
+      if (e?.type === 'memory') this.lastMemory = { used: e.used, limit: e.limit, ...(e.live != null ? { live: e.live } : {}), ...(e.source ? { source: e.source } : {}) };
       this.route(typeof data.id === 'number' ? data.id : null, e);
       return;
     }
@@ -498,7 +617,14 @@ export class KernelBackend implements Backend {
 
   private onConnState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) {
     if (s === 'connecting') return;
+    if (s === 'connected' && !this.ready && this.lostComm && !this.booting) {
+      // Retry reached the same kernel: its comm (and the app's data) is still there
+      this.commId = this.lostComm;
+      this.lostComm = null;
+      this.ready = true;
+    }
     if (s === 'lost') {
+      if (this.commId) this.lostComm = this.commId;
       this.ready = false;
       this.commId = null;
       this.failAll({ type: 'KernelLost', message: info.message ?? 'Lost the connection to the kernel' });
@@ -516,9 +642,12 @@ export class KernelBackend implements Backend {
     this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message });
     if (state === 'restarting') {
       this.booting = true;
-      void this.handshake()
+      const h = (this.rehandshake = this.handshake().then(() => {})
         .catch((e) => this.emit({ type: 'connection', state: 'lost', message: this.toError(e).message }))
-        .finally(() => (this.booting = false));
+        .finally(() => {
+          this.booting = false;
+          if (this.rehandshake === h) this.rehandshake = null;
+        }));
     }
   }
 

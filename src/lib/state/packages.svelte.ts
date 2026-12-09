@@ -106,6 +106,11 @@ class Packages {
     if (this.canCancel(feature)) runtime.backend.cancelInstall();
   }
 
+  /** An install is downloading or waiting (Settings → Storage keeps the runtime cache until it ends). */
+  get installing(): boolean {
+    return this.order.length > 0;
+  }
+
   canCancel(feature: string): boolean {
     return this.attempts[feature]?.state === 'installing' && this.order[0] === feature;
   }
@@ -167,8 +172,17 @@ class Packages {
     }
   }
 
-  /** Python restarted (a Stop, Retry): what was installed is gone until it is ready and read again. */
-  sync(status: typeof runtime.status) {
+  private gen = 0;
+
+  /** Python restarted (a Stop, Retry), or another backend took over (`gen`): what was installed is gone until it is
+   *  ready and read again. */
+  sync(status: typeof runtime.status, gen = this.gen) {
+    if (gen !== this.gen) {
+      this.gen = gen;
+      this.seq++;
+      this.info = null;
+      this.attempts = {};
+    }
     if (status === 'booting') {
       this.seq++;
       this.info = null;
@@ -186,6 +200,7 @@ export const packages = new Packages();
 $effect.root(() => {
   $effect(() => {
     const status = runtime.status;
-    untrack(() => packages.sync(status));
+    const gen = runtime.gen;
+    untrack(() => packages.sync(status, gen));
   });
 });

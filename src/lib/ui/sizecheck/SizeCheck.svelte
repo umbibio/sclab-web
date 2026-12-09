@@ -1,6 +1,6 @@
-<!-- Size check before opening (SizeCheck.dc.html, Python in this browser only): what the file headers say, the
-     verdict against the 4 GB limit, a barcode cap for raw 10x files, then the opening phases, or an error.
-     Not built: kernel variants, the view-only (Zarr) path except its disabled button, re-check after reading.
+<!-- Size check before opening (SizeCheck.dc.html): what the file headers say, the
+     verdict against the backend's limit (4 GB in the browser, the kernel's with a Jupyter kernel), a barcode cap for raw 10x files, then the opening phases, or an error.
+     Not built: "Open on the kernel instead", the view-only (Zarr) path except its disabled button, re-check after reading.
      `embedded` (SizeCheck.dc.html): the dialog over the workspace's loader only (Workspace places it in the loader's box),
      not over the whole page. -->
 <script lang="ts">
@@ -44,7 +44,8 @@
       })
       .catch(() => {}); // no estimate (older sclab): no row
   });
-  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg));
+  // a Jupyter kernel: judged against its limit, with what it uses now
+  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg, runtime.backend.kind === 'kernel' ? { used: runtime.memory?.used ?? null } : null));
   /** sent with Open: only while the row shows */
   const hvgOn = $derived(v.hvgChecked);
 
@@ -52,7 +53,7 @@
   const facts = $derived([
     p.deferred
       ? { label: 'Download size', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'not downloaded yet', known: info.bytes > 0 }
-      : { label: 'File size', value: fmtSize(info.bytes), note: 'in browser memory', known: true },
+      : { label: 'File size', value: fmtSize(info.bytes), note: p.source.kind === 'server' ? 'on the server' : 'in browser memory', known: true },
     {
       label: raw10x ? 'Barcodes' : 'Cells',
       value: info.n_obs != null ? fmtInt(info.n_obs) : 'unknown',
@@ -100,7 +101,7 @@
   /** a Zarr: nothing copied, no size check; it opens in view only */
   const zarr = $derived(info.format === 'zarr');
   const phases = $derived([
-    ...(zarr || p.deferred ? [] : [{ st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` }]),
+    ...(zarr || p.deferred || p.source.kind === 'server' ? [] : [{ st: 'done', label: copyLabel, detail: `${fmtSize(p.staged.bytes)} in ${fmtDuration(p.stageSecs)}` }]),
     ...readStages.map((r) => ({
       st: r.secs == null && p.phase === 'reading' ? 'now' : 'done',
       label: r.label,
@@ -181,7 +182,7 @@
         <section aria-label="Verdict" class="verdict {v.level}">
           <div class="vhead">
             <Icon name={LEVEL_ICON[v.level][0]} size={16} style="color:{LEVEL_ICON[v.level][1]}" />
-            <strong>{v.head}</strong>
+            <strong>{p.source.kind === 'server' ? v.head.replace('this browser', 'this kernel') : v.head}</strong>
           </div>
           <div class="vitems">
             {#each v.items as it (it.name)}
@@ -219,7 +220,7 @@
           class="btn"
           data-sc="btn-primary"
           disabled={!v.openOk}
-          title={v.openTip || undefined}
+          title={(p.source.kind === 'server' ? v.openTip.replace('this browser', 'this kernel') : v.openTip) || undefined}
           onclick={() => openPending(maxBarcodes, hvgOn)}>Open</button
         >
       </div>

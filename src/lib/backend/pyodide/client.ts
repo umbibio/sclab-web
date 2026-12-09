@@ -123,6 +123,16 @@ export class PyodideBackend implements Backend {
     });
   }
 
+  /** Another backend took over: the worker (and its memory) goes. */
+  async dispose(): Promise<void> {
+    this.worker?.terminate();
+    this.worker = null;
+    this.bootWait?.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
+    this.bootWait = null;
+    for (const p of this.pending.values()) p.reject(new BackendError({ type: 'Stopped', message: 'Stopped' }));
+    this.pending.clear();
+  }
+
   private onMessage(m: WireFromWorker) {
     switch (m.kind) {
       case 'event': {

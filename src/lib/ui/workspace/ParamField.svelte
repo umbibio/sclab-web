@@ -86,10 +86,18 @@
   <div class="param">
     {#if p.type !== 'Bool'}
       <div class="head">
-        <label for={uid} class="lbl">
-          {label}
-          {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
-        </label>
+        {#if p.type === 'Choice' && multiple}
+          <!-- a checkbox group isn't a labelable element: the heading names it through aria-labelledby -->
+          <span id="{uid}-label" class="lbl">
+            {label}
+            {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
+          </span>
+        {:else}
+          <label for={uid} class="lbl">
+            {label}
+            {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
+          </label>
+        {/if}
         {#if reset}{@render resetBtn(reset)}{/if}
       </div>
     {/if}
@@ -143,7 +151,7 @@
     {:else if p.type === 'Bool'}
       <div class="head">
         <label class="bool {kind}" title={tip || undefined}>
-          <input type="checkbox" checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
+          <input type="checkbox" id={uid} name={uid} checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
           <span>{label}</span>
           {#if help && note === null}<span class="cap">{help}</span>{/if}
         </label>
@@ -168,11 +176,11 @@
         </datalist>
       {/if}
     {:else if p.type === 'Choice' && multiple}
-      <div class="chips" id={uid} role="group" aria-label={label}>
+      <div class="chips" id={uid} role="group" aria-labelledby="{uid}-label">
         {#each options as [l, v] (l)}
           {@const on = arr.some((x) => same(x, v))}
           <label data-sc="chip" class="chip {kind}" class:on>
-            <input type="checkbox" checked={on} disabled={dis} onchange={(e) => toggleOpt(v, e.currentTarget.checked)} />
+            <input type="checkbox" name={uid} value={l} checked={on} disabled={dis} onchange={(e) => toggleOpt(v, e.currentTarget.checked)} />
             {l}
           </label>
         {/each}
@@ -207,6 +215,7 @@
         />
         <span class="cap">to</span>
         <input
+          id="{uid}-to"
           class="field mono {kind}" class:bad={!!error} aria-invalid={error ? true : undefined}
           data-sc="field"
           type="number"

@@ -6,6 +6,9 @@
 // fresh bootstrap, a dropped socket (reconnect, the reply kept by the server arrives), the kernel gone (KernelLost), a
 // kernel that died (KernelRestarted, usable again), reattach after a reload (takeover; the old page's comm closes), a
 // duplicated tab (refused, Retry starts its own kernel), an unreachable server, a wrong token, a server that echoes it.
+// Then as a cross-origin isolated page sees the server (scripts/browser-fetch.mjs: CORS and COEP; the fake sends
+// Jupyter's headers): Connect works, a reload's stale kernel id (an unreadable 404) starts a new kernel, and a failure is
+// told apart (diagnose.ts): wrong token, origin not allowed (not set, or another origin), can't reach, can't tell.
 // Throughout: the token is never in an error, an event, a console line or a REST URL.
 //
 //   node scripts/test-kernel.mjs
@@ -14,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
+import { browserFetch, reachFrom } from './browser-fetch.mjs';
 import { startFakeJupyter } from './fake-jupyter.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -83,7 +87,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i + 1 < order.length; i++) eq(V.compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
   eq(V.compareVersions('1.0', '1.0.0'), 0, '1.0 == 1.0.0');
   ok(Number.isNaN(V.compareVersions('a.b', '1')), 'unparsable: NaN');
-  ok(V.sclabOk('0.5.0.dev60') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev59') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
+  ok(V.sclabOk('0.5.0.dev61') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev60') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
   const h = { protocol: 1, sclab_web: '0.1.0-dev.17', sclab: '0.5.0', python: '3.12' };
   ok(V.compatible(h, APP), 'same protocol and version');
   ok(V.compatible({ ...h, sclab_web: '0.1.0.dev17' }, APP), 'PEP 440 form of the same version');
@@ -120,14 +124,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   eq(P.profileFromPage(doc('{"baseUrl":"/prefix/","auth":{"kind":"token","token":"x"}}'), 'http://h:8888').auth, { kind: 'cookie' }, 'page profile: a token in it is ignored');
   eq(P.profileFromPage(doc('{"baseUrl":"/prefix/"}'), 'http://h:8888').baseUrl, 'http://h:8888/prefix/', 'page profile: prefix');
 
-  let asked = 0;
-  const ask = (m) => (asked++, note(m), TOKEN);
-  eq(P.devProfile('?backend=pyodide', 'http://localhost:5173/', ask), null, 'dev: not kernel');
-  const dev = P.devProfile('?backend=kernel&kernel=http://localhost:8888', 'http://localhost:5173/app/', ask);
-  eq([dev.baseUrl, dev.auth, dev.sameOrigin, asked], ['http://localhost:8888/', { kind: 'token', token: TOKEN }, false, 1], 'dev: cross origin asks the token');
-  const same = P.devProfile('?backend=kernel', 'http://localhost:8888/sclab/', ask);
-  eq([same.baseUrl, same.auth, asked], ['http://localhost:8888/', { kind: 'cookie' }, 1], 'dev: same origin uses the cookie, no prompt');
-  eq(P.devProfile('?backend=kernel&kernel=http://h:1/', 'http://x/', () => null).auth, { kind: 'token', token: '' }, 'dev: prompt cancelled = no token');
+  eq(P.devKernelAddress('?backend=pyodide', 'http://localhost:5173/'), null, 'dev hint: not kernel');
+  eq(P.devKernelAddress('?backend=kernel&kernel=http://localhost:8888', 'http://localhost:5173/app/'), 'http://localhost:8888/', 'dev hint: the address only');
+  eq(P.devKernelAddress('?backend=kernel', 'http://localhost:8888/sclab/'), 'http://localhost:8888/', 'dev hint: same origin');
+  const typed = P.typedProfile(' http://localhost:8888 ', ` ${TOKEN} `, 'http://localhost:5173/app/');
+  eq([typed.baseUrl, typed.auth, typed.sameOrigin], ['http://localhost:8888/', { kind: 'token', token: TOKEN }, false], 'typed: cross origin carries the token');
+  const sameTyped = P.typedProfile('/', TOKEN, 'http://localhost:8888/sclab/');
+  eq([sameTyped.baseUrl, sameTyped.auth, sameTyped.sameOrigin], ['http://localhost:8888/', { kind: 'cookie' }, true], 'typed: same origin uses the cookie, the token is dropped');
+  eq(P.kernelHost('http://localhost:8888/'), 'localhost:8888', 'host');
 }
 
 // ---------------------------------------------------------------- wire framing
@@ -166,13 +170,13 @@ const memStorage = () => {
   return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
 };
 
-function backend(fake, { token = TOKEN, storage = memStorage(), nav = 'navigate', files = appFiles, backoff = [20, 20, 20, 20, 20], baseUrl = fake?.baseUrl } = {}) {
+function backend(fake, { token = TOKEN, storage = memStorage(), nav = 'navigate', files = appFiles, backoff = [20, 20, 20, 20, 20], baseUrl = fake?.baseUrl, deps = {} } = {}) {
   const prof = { baseUrl, auth: { kind: 'token', token }, sameOrigin: false };
   const b = new KernelBackend(prof, {
     appVersion: APP,
     sources: async () => files,
     timeout: 3000,
-    deps: { storage, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff, navigationType: () => nav },
+    deps: { storage, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff, navigationType: () => nav, ...deps },
   });
   const events = [];
   b.subscribe((e) => events.push(note(e)));
@@ -187,7 +191,8 @@ try {
   const { b, events, storage } = backend(fake);
   eq([b.kind, b.label, b.canInterrupt], ['kernel', `Kernel · ${new URL(fake.baseUrl).host}`, true], 'kind, label, canInterrupt');
   const env = await b.boot(onBoot);
-  eq(env, { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30 }, 'env.info, memory_limit from the memory event');
+  eq(env, { sclab: '0.5.0.dev61', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30, memory_source: 'cgroup' }, 'env.info, memory_limit (and its source) from the memory event');
+  eq(b.packageManager?.kind, 'pip', 'hello: the package manager');
   eq(bootLog.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], 'boot phases');
   eq(b.module, 'sclab_web', 'the installed package is used');
   const k = [...fake.kernels.values()][0];
@@ -207,12 +212,25 @@ try {
   const nf = await rejects(b.call('no.such', {}), 'unknown method');
   eq([nf.type, nf.message, nf.traceback], ['NotImplementedError', "Unknown method 'no.such'", 'Traceback ...'], 'a Python error comes back as it is');
 
+  eq(
+    await b.call('dataset.open', { staged: { path: 'sclab-web-tmp/a.h5ad', name: 'pbmc', bytes: 0 }, workflow: 'standard', origin: { source: 'pbmc.h5ad', max_barcodes: null } }),
+    { received: { path: 'sclab-web-tmp/a.h5ad', name: 'pbmc', max_barcodes: null, workflow: 'standard', origin: { source: 'pbmc.h5ad', max_barcodes: null } } },
+    'dataset.open: a moved dataset carries its origin',
+  );
+  // sources the kernel reads: a server file (nothing copied), a URL (the kernel downloads it)
+  const srv = { kind: 'server', path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', where: 'host/data/', bytes: 10 };
+  eq(await b.call('dataset.stage', { source: srv }), { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', bytes: 10 }, 'dataset.stage: a server file is dataset.server_file');
+  const urlEvs = [];
+  eq(await b.call('dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad', name: 'a.h5ad' } }, { onEvent: (e) => urlEvs.push(e) }), { path: 'sclab-web-tmp/u.h5ad', name: 'a.h5ad', bytes: 3 }, 'dataset.stage: a URL is dataset.fetch_url');
+  eq(urlEvs.map((e) => e.type === 'progress' && e.label), ['Downloading'], "the kernel's download progress");
+  eq(await b.call('dataset.open', { source: srv, max_barcodes: null, workflow: 'standard' }), { received: { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: null, workflow: 'standard' } }, 'dataset.open of a server source: staged, then opened');
+
   // host-side methods: Unsupported
   const file = new Blob(['x']);
   const unsupported = [
-    ['dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad' } }],
+    ['dataset.stage', { source: { kind: 'file', file } }],
     ['dataset.open', { source: { kind: 'file', file } }],
-    ['dataset.view', { source: { kind: 'url', url: 'http://x/a.zarr' } }],
+    ['dataset.view', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
     ['table.upload', { file, name: 't.csv' }],
     ['packages.install', { feature: 'scrublet' }],
     ['snapshot.save', { id: 'a' }],
@@ -248,7 +266,7 @@ try {
   const conn = events.slice(before).filter((e) => e.type === 'connection');
   eq(conn.map((e) => e.state), ['reconnecting', 'connected'], 'connection events: reconnecting, connected');
   eq([conn[0].attempt, conn[0].of], [1, 5], 'reconnect attempt 1 of 5');
-  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev60', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
+  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev61', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
 
   // Stop: pending calls Stopped, kernel restarted, bootstrap again
   const long = b.call('debug.sleep', { seconds: 5 });
@@ -291,7 +309,7 @@ try {
   eq([refused.type, refused.message], ['KernelRefused', 'Another tab is using this kernel'], 'a second tab gets a clear refusal');
   eq(dupStorage.m.size, 0, 'the refused tab forgets the kernel');
   await dup.b.stop(() => {});
-  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev60', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
+  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev61', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
   await dup.b.shutdown();
   eq(fake.kernels.size, 1, 'shutdown deletes the kernel');
 
@@ -388,7 +406,7 @@ for (const lost of [1, 2]) {
   e = await bootFails({ token: '' }, { scenario: 'installed' }, 'no token');
   eq([e.type, / needs a token$/.test(e.message)], ['KernelAuth', true], 'no token: needs a token');
   e = await bootFails({ baseUrl: 'http://127.0.0.1:9/' }, null, 'unreachable');
-  eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9 · not running, or it doesn't allow this page · --ServerApp.allow_origin=http://localhost:5173"], 'unreachable or CORS: one clear message with the origin to allow');
+  eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9"], 'unreachable (node reads an opaque answer itself: nothing answers)');
   // a server that echoes the Authorization header into its error bodies: scrubbed
   const f = await startFakeJupyter({ token: TOKEN, appVersion: APP, leaky: true });
   try {
@@ -396,6 +414,63 @@ for (const lost of [1, 2]) {
     e = await rejects(b.boot(() => {}), 'leaky 404');
     eq([e.type, e.message], ['KernelHTTPError', `Jupyter server at ${new URL(f.baseUrl).host} · not a Jupyter Server API here · Not found · token [redacted]`], 'an echoed token is scrubbed from the message');
     b.detach();
+  } finally {
+    await f.close();
+  }
+}
+
+// ---------------------------------------------------------------- as a cross-origin isolated page sees the server
+{
+  const ORIGIN = 'http://localhost:5173';
+  const page = () => browserFetch({ origin: ORIGIN });
+  const f = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, allowOrigin: ORIGIN });
+  try {
+    // the origin allowed, the right token: Connect works through CORS (preflights, the allowed origin in every answer)
+    let bf = page();
+    const storage = memStorage();
+    const { b } = backend(f, { storage, deps: { fetch: bf, reach: reachFrom() } });
+    await b.boot(() => {});
+    eq((await b.call('env.info', {})).sclab, '0.5.0.dev61', 'the page: boots and calls through CORS');
+    ok(bf.log.every(([, , r]) => r === 'ok'), 'the page could read every answer');
+    b.detach();
+    // a reload whose kernel is gone: its GET is a 404 without CORS headers (unreadable); the server, origin and token
+    // are fine, so it counts as gone: a new kernel, no takeover
+    const stale = [...storage.m.keys()][0];
+    const oldId = storage.m.get(stale);
+    f.remove(oldId);
+    bf = page();
+    const r2 = backend(f, { storage, nav: 'reload', deps: { fetch: bf, reach: reachFrom() } });
+    await r2.b.boot(() => {});
+    ok(bf.log.some(([m, path, r]) => m === 'GET' && path.startsWith('/api/kernels/') && r === 'cors'), "the stale kernel's 404 was unreadable");
+    eq([r2.b.conn.reattached, f.kernels.size, !!storage.m.get(stale) && storage.m.get(stale) !== oldId], [false, 1, true], 'a stale kernel id: a new kernel started');
+    r2.b.detach();
+
+    // a wrong token: Jupyter's 403 has no CORS headers (the page reads nothing), GET api does: "Wrong token"
+    bf = page();
+    let e = await bootFails({ token: 'wrong-token-1234', deps: { fetch: bf, reach: reachFrom() } }, { scenario: 'installed', allowOrigin: ORIGIN }, 'the page: wrong token');
+    eq([e.type, e.message.includes('refused the token'), e.message.includes('wrong-token-1234')], ['KernelAuth', true, false], 'the page, a wrong token: KernelAuth');
+    ok(bf.log.some(([m, path, r]) => m === 'POST' && path === '/api/kernels' && r === 'cors'), "the page, a wrong token: the 403 itself was unreadable");
+    e = await bootFails({ token: '', deps: { fetch: page(), reach: reachFrom() } }, { scenario: 'installed', allowOrigin: ORIGIN }, 'the page: no token');
+    eq([e.type, / needs a token$/.test(e.message)], ['KernelAuth', true], 'the page, no token: needs a token');
+
+    // the origin not allowed (allow_origin not set, or another origin): KernelOrigin with the command
+    for (const allowOrigin of [null, 'http://127.0.0.1:5173']) {
+      bf = page();
+      e = await bootFails({ deps: { fetch: bf, reach: reachFrom() } }, { scenario: 'installed', allowOrigin }, `the page: origin not allowed (${allowOrigin})`);
+      eq([e.type, e.message], ['KernelOrigin', `The Jupyter server at ${e.message.split(' ')[4]} doesn't allow this page · --ServerApp.allow_origin=${ORIGIN}`], `the page, allow_origin ${allowOrigin ?? 'not set'}: origin not allowed`);
+      ok(bf.log.every(([, , r]) => r === 'cors'), `the page, allow_origin ${allowOrigin ?? 'not set'}: nothing readable`);
+    }
+    // what the old probe did: an opaque no-cors request from the isolated page is blocked by COEP (no CORP from Jupyter)
+    bf = page();
+    await rejects(bf(f.baseUrl + 'api', { mode: 'no-cors' }), 'no-cors under COEP');
+    eq(bf.log, [['GET', '/api', 'coep']], "the page's own no-cors probe: blocked by COEP require-corp");
+    ok(f.requests.filter((q) => q.method !== 'WS').every((q) => !q.tokenInUrl), 'the page: no REST request with the token in its URL');
+
+    // nothing there: can't reach; the probe can't tell (a browser without COEP credentialless): the combined message
+    e = await bootFails({ baseUrl: 'http://127.0.0.1:9/', deps: { fetch: page(), reach: reachFrom() } }, null, 'the page: unreachable');
+    eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9"], "the page, nothing there: can't reach");
+    e = await bootFails({ deps: { fetch: page(), reach: async () => null } }, { scenario: 'installed', allowOrigin: null }, 'the page: cannot tell');
+    eq([e.type, e.message.endsWith(`· not running, or it doesn't allow this page · --ServerApp.allow_origin=${ORIGIN}`)], ['KernelUnreachable', true], "the page, the probe can't tell: both causes named");
   } finally {
     await f.close();
   }

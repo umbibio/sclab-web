@@ -38,7 +38,9 @@
           ? 'Merge'
           : dsJob.kind === 'load'
             ? LOAD_LABEL
-            : 'Switch'
+            : dsJob.kind === 'backend'
+              ? 'the backend switch'
+              : 'Switch'
         : load
         ? LOAD_LABEL
         : job.action
@@ -68,6 +70,7 @@
       default:
         if (fail) return 'Saving to S3';
         if (load || dsLoad) return 'Restoring session';
+        if (r?.reopen) return `Reopening ${r.reopen}`;
         if (r?.stop) return `Restoring to before ${r.to}`;
         return r?.stage === 'replay' && r.replay ? `Restoring · replaying ${r.replay.split(' · ')[0]}` : 'Restoring';
     }
@@ -150,6 +153,11 @@
       {/if}
       {#if dsJob && !dsJob.cancel}
         <!-- switching: nothing to cancel -->
+      {:else if dsJob?.onCancel}
+        <div class="act">
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
+          {#if dsJob.cancelNote}<span class="hint">{dsJob.cancelNote}</span>{/if}
+        </div>
       {:else if canCancel || s3job}
         <div class="act">
           <button
@@ -187,7 +195,7 @@
       {/if}
     </div>
   {:else if job.phase === 'cancelling'}
-    <div class="body ink2">{s3job ? 'Aborting the upload' : 'Waiting for the next Python instruction'}</div>
+    <div class="body ink2">{s3job ? 'Aborting the upload' : dsJob?.onCancel ? 'Stopping the switch' : 'Waiting for the next Python instruction'}</div>
   {:else if native}
     <div class="body">
       <p>In native code · Cancel may not respond</p>

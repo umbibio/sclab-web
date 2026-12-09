@@ -28,6 +28,7 @@
   }
 
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
+  const SERVER_NOTE = 'Read on the kernel machine · size check first, against kernel memory';
   /** a 10x mtx folder (S3 listing, local folder or folder URL): its roles, and why Open is off */
   const mtx = $derived(picker.mtxView);
   const mtxSel = $derived.by((): Sel | null => {
@@ -112,6 +113,22 @@
       };
     }
     if (src.kind === 'mtx') return null; // shown by mtxSel
+    if (src.kind === 'server') {
+      // Server files (Jupyter kernel): read in place on the kernel machine
+      const sf = formatOf(src.name) || 'h5ad';
+      const view = sf === 'zarr';
+      return {
+        name: view ? `${src.name}/` : src.name,
+        view,
+        rows: [
+          { label: 'Source', value: src.where, mono: true },
+          { label: 'Format', value: FMT_LONG[sf], mono: false },
+          { label: 'Size', value: src.bytes != null ? fmtSize(src.bytes) : 'Not reported · many files', mono: src.bytes != null },
+          { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
+        ],
+        note: view ? VIEW_NOTE : SERVER_NOTE,
+      };
+    }
     const fmt = formatOf(src.file.name) || 'h5ad';
     return {
       name: src.file.name,
@@ -129,7 +146,7 @@
   /** Empty state: '' while a URL check runs (a spinner shows instead). */
   const noSelText = $derived.by(() => {
     if (picker.tab === 'local') return 'No file chosen';
-    if (picker.tab === 's3') return 'No dataset selected';
+    if (picker.tab === 's3' || picker.tab === 'server') return 'No dataset selected';
     if (!picker.urlText.trim()) return 'No dataset selected';
     if (picker.busy) return '';
     if (picker.unchecked) return 'URL not checked';

@@ -3,7 +3,7 @@
 // a GET of its consolidated metadata, zarr.json; a folder URL: each 10x mtx file probed by name). A local .zarr or 10x
 // mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
 // (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
-import type { DatasetSource, MtxSourceFile } from '../backend';
+import type { DatasetSource, MtxSourceFile, ServerSource } from '../backend';
 import {
   MTX_ROLES,
   STD_SHOWN,
@@ -24,7 +24,8 @@ import {
 import type { S3Location } from '../storage/s3';
 import { fmtSize } from './clock.svelte';
 
-export type SourceTab = 's3' | 'url' | 'local';
+/** 'server': Server files, the Local file tab's place with a Jupyter kernel */
+export type SourceTab = 's3' | 'url' | 'local' | 'server';
 export type CheckStatus = 'ok' | 'failed' | 'todo' | 'running';
 export type Format = 'h5ad' | 'h5' | 'zarr' | 'mtx';
 
@@ -221,6 +222,8 @@ class Picker {
   /** the S3 tab's selection: an object, or a 10x mtx folder (never both) */
   s3Object = $state.raw<S3Object | null>(null);
   s3Mtx = $state<MtxChoice | null>(null);
+  /** Server files (Jupyter kernel): a file or .zarr folder on the server */
+  server = $state.raw<ServerSource | null>(null);
 
   readonly parts = $derived(parseUrl(this.urlText));
 
@@ -516,6 +519,7 @@ class Picker {
       }));
       return { kind: 'mtx', name: this.parts.name, where: `${this.parts.host}/${this.parts.name}/`, files };
     }
+    if (this.tab === 'server') return this.server;
     if (this.tab === 's3') {
       if (this.s3Mtx) return this.mtxSource(this.s3Mtx);
       const o = this.s3Object;

@@ -1,13 +1,15 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: the dataset switcher, a 384 px menu under it), View only, backend,
      job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), the Messages
      bell (MessagesBell), full screen, Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
-     opens the switcher; View only is disabled and Export hidden. Not built: backend-details menu, Saved state, Source. -->
+     opens the switcher; View only is disabled and Export hidden. The backend button (Pyodide, or "Kernel · host:port" with the connection's state) opens Settings → Backend; with a
+     kernel the save state reads "No restore points". Not built: Saved state in the browser, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { datasets, sourceTip } from '../../state/datasets.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { backendButton } from '../../state/kernelLock.svelte';
   import { s3save } from '../../state/s3save.svelte';
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -23,7 +25,9 @@
   const cur = $derived(datasets.current);
   const dsName = $derived(cur?.name ?? sum?.name ?? '');
   const srcTip = $derived(dataset.source ? sourceTip(dataset.source) : datasets.mergedFrom(cur));
-  const label = runtime.backend.label;
+  const label = $derived(runtime.backend.label);
+  const kernel = $derived(runtime.backend.kind === 'kernel');
+  const btn = $derived(backendButton(kernel, label, runtime.conn));
 
   const job = $derived(steps.job);
   const jobText = $derived.by(() => {
@@ -103,7 +107,7 @@
 
 <svelte:document onpointerdown={onDown} onkeydown={onKey} />
 
-<header>
+<header class:narrow={ui.narrow}>
   <Logo />
   {#if sum}
     <span class="ds-wrap" data-ds-wrap>
@@ -120,7 +124,7 @@
       >
         <span class="ds-name">{dsName}</span>
         <span class="ds-shape">{fmtInt(sum.n_obs)} × {fmtInt(sum.n_vars)}</span>
-        <span class="ds-tag mono" title="Dataset location">{label}</span>
+        {#if !ui.narrow}<span class="ds-tag mono" title="Dataset location">{kernel ? 'Kernel' : label}</span>{/if}
         <Icon name="chevron-down" size={16} />
       </button>
       {#if datasets.menu}<DatasetMenu />{/if}
@@ -145,10 +149,22 @@
     </span>
   {/if}
   <ViewOnlySwitch reason={viewReason} />
-  <div class="backend" title="Backend">
-    <Icon name="monitor" size={16} />
-    <span>{label}</span>
-  </div>
+  <button type="button" data-sc="top-btn" class="backend" data-conn={kernel ? runtime.conn.state : undefined} aria-label={btn.aria} title={btn.tip} onclick={() => ui.openSettings('backend')}>
+    {#if btn.icon === 'monitor'}
+      <Icon name="monitor" size={16} />
+    {:else if btn.icon === 'spinner'}
+      <Icon name="loader-circle" size={16} spin style="color:var(--sc-top-run)" />
+    {:else if btn.icon === 'x'}
+      <Icon name="x" size={16} style="color:var(--sc-top-danger)" />
+    {:else if btn.icon === 'warning'}
+      <Icon name="triangle-alert" size={16} style="color:var(--sc-top-danger)" />
+    {:else}
+      <Icon name="check" size={16} style="color:var(--sc-top-ok)" />
+    {/if}
+    <span class="backend-label" title={label}>{label}</span>
+    {#if btn.extra}<span class={btn.tone === 'run' ? 'reconn' : 'connbad'}>{btn.extra}</span>{/if}
+    <Icon name="chevron-down" size={16} />
+  </button>
 
   <div class="spacer"></div>
 
@@ -159,6 +175,12 @@
     </span>
   {/if}
   <MemoryMeter />
+  {#if sum && kernel}
+    <span class="saved" title="No restore points">
+      <Icon name="check" size={16} style="color:var(--sc-top-ok)" />
+      {#if !ui.narrow}<span class="saved-text">No restore points</span>{/if}
+    </span>
+  {/if}
   {#if sum}
     <button
       type="button"
@@ -201,6 +223,10 @@
     color: var(--sc-top-ink);
     line-height: var(--sc-lh-snug);
   }
+  /* 1280 laptop (TopBar.dc.html narrow): column gap 8; no location tag or save text (tooltips keep them) */
+  header.narrow {
+    gap: 0 var(--sc-s-2);
+  }
   .ds-wrap {
     position: relative;
     flex: 0 8 auto;
@@ -239,13 +265,19 @@
     color: var(--sc-top-muted);
   }
   .ds-shape {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--sc-fs-sm);
     color: var(--sc-top-ink-2);
   }
   .ds-tag {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: var(--sc-fs-sm);
     line-height: 18px;
     padding: 0 var(--sc-s-1);
@@ -254,16 +286,57 @@
     color: var(--sc-top-muted);
   }
   .backend {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--sc-s-2);
+    box-sizing: border-box;
     height: var(--sc-h-md);
-    padding: 0 var(--sc-s-3);
+    padding: 0 var(--sc-s-2) 0 var(--sc-s-3);
     border: 1px solid var(--sc-top-line);
     border-radius: var(--sc-r-md);
+    background: transparent;
+    color: var(--sc-top-ink-2);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .backend :global(svg) {
+    flex: 0 0 auto;
+  }
+  .backend-label {
+    min-width: 0;
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .reconn {
+    flex: 0 0 auto;
+    color: var(--sc-top-run-ink);
+    font-weight: var(--sc-fw-medium);
+  }
+  .connbad {
+    flex: 0 0 auto;
+    color: var(--sc-top-danger);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .saved {
+    flex: 0 1 auto;
+    min-width: 16px;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
     color: var(--sc-top-ink-2);
     white-space: nowrap;
+    overflow: hidden;
+  }
+  .saved-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .spacer {
     flex: 1 1 auto;

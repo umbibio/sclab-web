@@ -3,7 +3,7 @@
 // arrays. The same formulas as sclab (quantiles by linear interpolation as numpy, one Scott bandwidth for the violins,
 // LOESS local linear with tricube weights and the pointwise band), so scripts/check-genes.mjs holds the mock against the
 // real sclab number for number. Pure functions: the host (mock.ts) picks the gene's values, the columns and the cells.
-import type { GenesBins, GenesByGroup, GenesGroup, GenesTrend } from './protocol';
+import type { GenesBins, GenesByGroup, GenesGroup, GenesMiss, GenesTrend } from './protocol';
 
 export const GENES_MIN_FIT = 50;
 
@@ -278,8 +278,12 @@ export interface TrendInput {
   selection?: Record<string, unknown> | null;
   bins?: number;
   binning?: 'quantile' | 'width';
-  fit?: 'loess' | null;
+  fit?: 'loess' | 'spline' | null;
   frac?: number;
+  /** spline: higher, rougher (sclab's default 1) */
+  roughness?: number;
+  /** x cyclic with this period (spline only) */
+  period?: number | null;
   ci?: number;
   nPoints?: number;
   hist?: [number, number] | null;
@@ -387,13 +391,160 @@ function localLinear(xs: Float64Array, ys: Float64Array, x0: number[], k: number
   return { fit, sumL2, selfL };
 }
 
-/** sclab's expression_trend + the sampled cells and the 2D histogram; null when no cell has a finite x. */
-export function genesTrend(inp: TrendInput): GenesTrend | null {
-  const { values: y, x, keep } = inp;
+/** first index of the ascending `xs` with xs[i] > v */
+function upperBound(xs: Float64Array, v: number): number {
+  let i = 0;
+  let top = xs.length;
+  while (i < top) {
+    const m = (i + top) >> 1;
+    if (xs[m] <= v) i = m + 1;
+    else top = m;
+  }
+  return i;
+}
+
+/** cellflow's choose_grid_size on the ascending `xs`: the largest of 1024, 512, ... 2 equal intervals over [lo, hi] with
+ *  no empty one (both ends closed); 1 when none (sclab's spline then refuses: under 4). */
+function chooseGridSize(xs: Float64Array, lo: number, hi: number): number {
+  if (!(hi > lo)) return 1;
+  for (let g = 1024; g >= 2; g >>= 1) {
+    const e = linspace(lo, hi, g + 1);
+    let empty = false;
+    for (let j = 0; j < g && !empty; j++) empty = upperBound(xs, e[j + 1]) - lowerBound(xs, e[j]) <= 0;
+    if (!empty) return g;
+  }
+  return 1;
+}
+
+/** Solves (I + lam D'D) z = m (D: second differences; a symmetric pentadiagonal system, banded Cholesky). */
+function whittaker(m: number[], lam: number): number[] {
+  const M = m.length;
+  const b0 = new Float64Array(M).fill(1);
+  const b1 = new Float64Array(M); // A[i][i-1]
+  const b2 = new Float64Array(M); // A[i][i-2]
+  for (let k = 0; k + 2 < M; k++) {
+    const d = [1, -2, 1];
+    for (let a = 0; a < 3; a++) {
+      b0[k + a] += lam * d[a] * d[a];
+      for (let c = 0; c < a; c++) (a - c === 1 ? b1 : b2)[k + a] += lam * d[a] * d[c];
+    }
+  }
+  const l0 = new Float64Array(M);
+  const l1 = new Float64Array(M);
+  const l2 = new Float64Array(M);
+  for (let i = 0; i < M; i++) {
+    if (i >= 2) l2[i] = b2[i] / l0[i - 2];
+    if (i >= 1) l1[i] = (b1[i] - (i >= 2 ? l2[i] * l1[i - 1] : 0)) / l0[i - 1];
+    l0[i] = Math.sqrt(b0[i] - l1[i] * l1[i] - l2[i] * l2[i]);
+  }
+  const w = new Float64Array(M);
+  for (let i = 0; i < M; i++) w[i] = (m[i] - (i >= 1 ? l1[i] * w[i - 1] : 0) - (i >= 2 ? l2[i] * w[i - 2] : 0)) / l0[i];
+  const z = new Array<number>(M);
+  for (let i = M - 1; i >= 0; i--) z[i] = (w[i] - (i + 1 < M ? l1[i + 1] * z[i + 1] : 0) - (i + 2 < M ? l2[i + 2] * z[i + 2] : 0)) / l0[i];
+  return z;
+}
+
+/** A stand-in for sclab's fit="spline" (cellflow's NDBSpline and a bootstrap band), on the ascending `xs`: the same grid
+ *  (choose_grid_size), the same window means (each grid point: the cells within one grid step, wrapping with a period),
+ *  then a discrete smoothing (Whittaker, the spline's lam on x rescaled to [0, 1]) instead of the cubic smoothing spline,
+ *  and the band z * the sd of the windows' sem (pooled for a window of one cell or sd 0) through that smoothing instead
+ *  of the bootstrap of the same noise. The same shape as the real answer, close but not equal numbers (the curve within
+ *  ~1e-3 of the real one); null when there is no grid of 4+ intervals (sclab: ValueError). */
+function splineFit(xs: Float64Array, ys: Float64Array, lo: number, hi: number, period: number | null, roughness: number, ci: number, nGrid: number) {
+  const G = chooseGridSize(xs, lo, hi);
+  if (G < 4) return null;
+  const step = (hi - lo) / G;
+  const nodes = linspace(lo, hi, G + 1);
+  const shifts = period != null ? [0, period, -period] : [0];
+  const cnt = new Array<number>(G + 1).fill(0);
+  const s1 = new Array<number>(G + 1).fill(0);
+  const s2 = new Array<number>(G + 1).fill(0);
+  nodes.forEach((v, j) => {
+    for (const sh of shifts) {
+      const a = lowerBound(xs, v - step + sh);
+      const b = upperBound(xs, v + step + sh);
+      for (let i = a; i < b; i++) {
+        cnt[j]++;
+        s1[j] += ys[i];
+        s2[j] += ys[i] * ys[i];
+      }
+    }
+  });
+  const mu = s1.map((s, j) => s / cnt[j]);
+  const lam = 1 / G / 10 ** roughness;
+  const lamD = lam * G ** 3; // the penalty of f'' on spacing 1 / G, as sums of squared second differences
+  let z: number[];
+  if (period != null) {
+    const one = mu.slice(0, G); // the cycle once (the last node is the first)
+    const zz = whittaker([...one, ...one, ...one], lamD);
+    z = [...zz.slice(G, 2 * G), zz[2 * G]];
+  } else z = whittaker(mu, lamD);
+  const v = mu.map((m, j) => (Math.max(s2[j] / cnt[j] - m * m, 0) * cnt[j]) / Math.max(cnt[j] - 1, 1));
+  let num = 0;
+  let den = 0;
+  cnt.forEach((c, j) => {
+    if (c > 1) {
+      num += (c - 1) * v[j];
+      den += c - 1;
+    }
+  });
+  const pooled = den > 0 ? Math.sqrt(num / den) : NaN;
+  const sem = v.map((vj, j) => (cnt[j] < 2 || vj === 0 ? pooled : Math.sqrt(vj)) / Math.sqrt(cnt[j]));
+  // the smoothed noise's sd at each node (what the bootstrap's refits spread by): sum_i S[k][i]^2 sem_i^2, S the smoother
+  const varZ = new Array<number>(G + 1).fill(0);
+  const M = period != null ? 3 * G : G + 1;
+  for (let i = 0; i < (period != null ? G : G + 1); i++) {
+    const e = new Array<number>(M).fill(0);
+    if (period != null) for (let c = 0; c < 3; c++) e[i + c * G] = 1;
+    else e[i] = 1;
+    const col = whittaker(e, lamD);
+    for (let k = 0; k <= G; k++) varZ[k] += col[period != null ? G + k : k] ** 2 * sem[i] ** 2;
+  }
+  const sdZ = varZ.map(Math.sqrt);
+  const zq = normInv((1 + ci) / 2);
+  const grid = linspace(lo, hi, nGrid);
+  const at = (arr: number[], g: number) => {
+    const p = Math.min(G, Math.max(0, (g - lo) / step));
+    const i = Math.min(G - 1, Math.floor(p));
+    return arr[i] + (arr[i + 1] - arr[i]) * (p - i);
+  };
+  const yv = grid.map((g) => at(z, g));
+  const half = grid.map((g) => zq * at(sdZ, g));
+  return {
+    x: grid,
+    y: yv.map(fin),
+    lo: yv.map((a, j) => fin(a - half[j])),
+    hi: yv.map((a, j) => fin(a + half[j])),
+    roughness,
+    grid_size: G,
+    lam,
+  };
+}
+
+/** A fit sclab refuses, as the real backend's miss (reason `fit`). */
+function fitMiss(gene: string, xKey: string, message: string, why: string | null): GenesMiss {
+  return { state: 'miss', reason: 'fit', message, why, gene, x_key: xKey };
+}
+
+/** sclab's expression_trend + the sampled cells and the 2D histogram; null when no cell has a finite x; a miss (reason
+ *  `fit`) for a fit sclab refuses (LOESS with a period, a spline without a grid). The spline is a stand-in (splineFit). */
+export function genesTrend(inp: TrendInput): GenesTrend | GenesMiss | null {
+  const { values: y, keep } = inp;
   const nBins = inp.bins ?? 20;
   const binning = inp.binning ?? 'quantile';
   const thr = inp.exprThreshold ?? 0;
   const nGrid = inp.nGrid ?? 100;
+  const period = inp.period ?? null;
+  if (period != null && (inp.fit === 'loess' || !(period > 0)))
+    return period > 0 ? fitMiss(inp.gene, inp.xKey, 'LOESS is not periodic', 'use the spline') : fitMiss(inp.gene, inp.xKey, 'Period must be above 0', null);
+  // as sclab: x modulo the period, in [0, period)
+  const x =
+    period == null
+      ? inp.x
+      : Float64Array.from(inp.x, (v) => {
+          const r = ((v % period) + period) % period;
+          return r >= period ? 0 : r;
+        });
   const N = y.length;
   let nCells = 0;
   let nDropped = 0;
@@ -409,10 +560,12 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
   const n = idx.length;
   const xs = Float64Array.from(idx, (i) => x[i]);
   const ys = Float64Array.from(idx, (i) => y[i]);
+  const [lo, hi] = period != null ? [0, period] : [xs[0], xs[n - 1]];
   let edges: number[];
   if (binning === 'quantile') {
     edges = [...new Set(linspace(0, 1, nBins + 1).map((q) => quantile(xs, q)))];
-  } else edges = linspace(xs[0], xs[n - 1], nBins + 1);
+    if (period != null) edges = [...new Set([0, ...edges.slice(1, -1), period])];
+  } else edges = linspace(lo, hi, nBins + 1);
   if (edges.length < 2) edges = [edges[0], edges[0]];
   const bounds = edges.slice(1, -1).map((e) => {
     let a = 0;
@@ -445,9 +598,12 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
   }
   let fit: GenesTrend['fit'] = null;
   let fitNote: string | null = null;
-  if (inp.fit === 'loess') {
-    if (n < GENES_MIN_FIT) fitNote = `Fit needs ${GENES_MIN_FIT}+ cells`;
-    else {
+  if (inp.fit && n < GENES_MIN_FIT) fitNote = `Fit needs ${GENES_MIN_FIT}+ cells`;
+  else if (inp.fit === 'spline') {
+    fit = splineFit(xs, ys, lo, hi, period, inp.roughness ?? 1, inp.ci ?? 0.95, nGrid);
+    if (!fit) return fitMiss(inp.gene, inp.xKey, 'No spline fit', 'too few distinct x values, or gaps · use LOESS');
+  } else if (inp.fit === 'loess') {
+    {
       const k = Math.min(n, Math.max(2, Math.ceil((inp.frac ?? 0.3) * n)));
       const grid = linspace(xs[0], xs[n - 1], nGrid);
       const { fit: yhat, sumL2 } = localLinear(xs, ys, grid, k);
@@ -480,7 +636,8 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
     bins,
     fit,
     fit_note: fitNote,
-    x_range: [xs[0], xs[n - 1]],
+    period,
+    x_range: [lo, hi],
     y_range: [ys.reduce((a, b) => Math.min(a, b), Infinity), ys.reduce((a, b) => Math.max(a, b), -Infinity)],
     points: null,
     hist: null,
@@ -497,7 +654,7 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
     const [nx, ny] = inp.hist;
     const [x0, x1] = out.x_range;
     const [y0, y1] = out.y_range;
-    const log = !!inp.xLog && x0 > 0;
+    const log = !!inp.xLog && x0 > 0 && period == null;
     const xe = x1 > x0 ? (log ? Array.from({ length: nx + 1 }, (_, i) => Math.exp(Math.log(x0) + ((Math.log(x1) - Math.log(x0)) * i) / nx)) : linspace(x0, x1, nx + 1)) : linspace(x0 - 0.5, x1 + 0.5, nx + 1);
     const ye = y1 > y0 ? linspace(y0, y1, ny + 1) : linspace(y0 - 0.5, y1 + 0.5, ny + 1);
     if (log) {
@@ -522,7 +679,9 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
   const sel = keep ? (inp.selection ?? null) : null;
   const q = JSON.stringify;
   const opts: [string, string][] = [['bins', String(nBins)], ['binning', pyStr(binning)]];
-  if (fit) opts.push(['fit', pyStr('loess')], ['frac', pyNum(inp.frac ?? 0.3)]);
+  if (fit && inp.fit === 'loess') opts.push(['fit', pyStr('loess')], ['frac', pyNum(inp.frac ?? 0.3)]);
+  else if (fit) opts.push(['fit', pyStr('spline')], ['roughness', pyNum(inp.roughness ?? 1)], ['seed', String(Math.round(inp.seed ?? 0))]);
+  if (period != null) opts.push(['period', pyNum(period)]);
   if (thr) opts.push(['expr_threshold', pyNum(thr)]);
   const L = codeHead(`${inp.gene} along ${inp.xKey}`, inp.layerLabel, sel);
   L.push(
@@ -535,7 +694,7 @@ export function genesTrend(inp: TrendInput): GenesTrend | null {
   );
   if (fit) {
     L.push(
-      'fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="LOESS")',
+      `fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="${inp.fit === 'loess' ? 'LOESS' : 'Spline'}")`,
       `fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="${Math.round(100 * (inp.ci ?? 0.95))}% band")`,
     );
   }

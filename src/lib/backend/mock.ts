@@ -1365,7 +1365,7 @@ export class MockBackend implements Backend {
       return r ?? miss('no_cells', 'No cells', null, { gene: p.gene, groupby: p.groupby, n_cells: keep ? keep.reduce((a, b) => a + b, 0) : obs.index.length });
     }
     const x = Float64Array.from(col.values, (a) => (a === null ? NaN : Number(a)));
-    const r = genesTrend({ ...gene, xKey: p.x_key, x, bins: p.bins, binning: p.binning, fit: p.fit ?? null, frac: p.frac, ci: p.ci, nPoints: p.n_points ?? 2000, hist: p.hist ?? null, xLog: !!p.x_log });
+    const r = genesTrend({ ...gene, xKey: p.x_key, x, bins: p.bins, binning: p.binning, fit: p.fit ?? null, frac: p.frac, roughness: p.roughness, period: p.period ?? null, ci: p.ci, nPoints: p.n_points ?? 2000, hist: p.hist ?? null, xLog: !!p.x_log });
     if (r) return r;
     const nCells = keep ? keep.reduce((a, b) => a + b, 0) : obs.index.length;
     return miss('no_cells', 'No cells', nCells ? `${nCells.toLocaleString('en-US')} cells without ${p.x_key}` : null, { gene: p.gene, x_key: p.x_key, n_cells: nCells, n_dropped: nCells });
@@ -1608,6 +1608,11 @@ export class MockBackend implements Backend {
     onEvent({ type: 'boot', phase: 'ready', status: 'ok' });
     this.memory();
     return ENV;
+  }
+
+  /** Another backend took over: nothing to free. */
+  async dispose(): Promise<void> {
+    this.listeners.clear();
   }
 
   async stop(onEvent: (e: BackendEvent) => void) {

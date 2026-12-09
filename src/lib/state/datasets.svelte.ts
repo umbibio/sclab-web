@@ -10,6 +10,7 @@ import { BASELINE, gb, memoryLimit } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt } from './clock.svelte';
+import { KC_NA } from './kernelLock.svelte';
 import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
@@ -100,6 +101,7 @@ export const CLOSE_TEXT = {
   title: (name: string) => `Close ${name}?`,
   line: 'Changes since the last export',
   noStorage: 'No browser storage',
+  noKernelStorage: 'No dataset storage with a Jupyter kernel',
   noSource: 'No source · discarding removes it from the list',
   job: 'Closing dataset',
   closed: (name: string) => `Closed ${name}`,
@@ -143,6 +145,7 @@ export function sourceTip(src: DatasetSource | null): string {
   if (src.kind === 'url') return src.url;
   if (src.kind === 'dir') return `Local folder: ${src.name}`;
   if (src.kind === 'mtx') return src.where ? `10x mtx folder: ${src.where}` : `Local folder: ${src.name}`;
+  if (src.kind === 'server') return `Jupyter server: ${src.where}${src.name}`;
   return `Local file: ${src.file.name}`;
 }
 
@@ -240,7 +243,25 @@ class Datasets {
     this.rename = null;
   }
 
-  /** A row: the current one closes the menu, a not-loaded one asks to load first, else the switch runs. */
+  /** A Jupyter kernel (v1) keeps no datasets: no browser copies to load from or write to. */
+  get noStore(): boolean {
+    return runtime.backend.kind === 'kernel';
+  }
+
+  /** With a kernel, a dataset that must be written before it leaves can't leave: refused (LayoutB beRefuse). */
+  private refused(): boolean {
+    const r = this.current;
+    if (!this.noStore || !r || !this.mustWrite(r)) return false;
+    this.closeMenu();
+    toasts.push('warning', `Can't keep ${r.name} · export it first`, {
+      label: 'Export…',
+      run: () => void import('./s3save.svelte').then((m) => m.s3save.open()),
+    });
+    return true;
+  }
+
+  /** A row: the current one closes the menu, a not-loaded one asks to load first, else the switch runs. With a kernel
+   *  every other row loads from its source. */
   pick(id: string) {
     const r = this.rec(id);
     if (!r || this.block) return;
@@ -248,7 +269,8 @@ class Datasets {
       this.closeMenu();
       return;
     }
-    if (r.copy == null) {
+    if (this.refused()) return;
+    if (r.copy == null || this.noStore) {
       if (!r.source) {
         toasts.push('error', `Can't load ${r.name} · not in browser storage`);
         return;
@@ -564,7 +586,7 @@ class Datasets {
   /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
    *  opens. */
   add() {
-    if (this.block) return;
+    if (this.block || this.refused()) return;
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();
@@ -675,7 +697,7 @@ class Datasets {
     if (!r || id !== this.currentId || this.block) return;
     this.closeMenu();
     if (this.editOf(r) === 'Modified') {
-      const st = await runtime.backend.call('snapshot.status', {}).catch(() => null);
+      const st = this.noStore ? null : await runtime.backend.call('snapshot.status', {}).catch(() => null);
       this.dialog = { kind: 'close', id, storage: !!st?.available };
       return;
     }
@@ -705,7 +727,7 @@ class Datasets {
 
   /** "Discard changes": closes at once, no job, nothing written. The browser copy (an older one too) is cleared: a
    *  dataset with a source turns Not loaded (it reloads from there); one without (a merge) leaves the list. */
-  async discard(id: string): Promise<void> {
+  async discard(id: string, quiet = false): Promise<void> {
     this.dialog = null;
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
@@ -721,7 +743,7 @@ class Datasets {
     await this.toNone();
     if (hadCopy) await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR }).catch(() => {});
     log.event(`Closed ${r.name} · changes discarded`);
-    toasts.push('info', CLOSE_TEXT.discarded(r.name));
+    if (!quiet) toasts.push('info', CLOSE_TEXT.discarded(r.name));
   }
 
   /**
@@ -821,6 +843,7 @@ class Datasets {
   /** Why Unload is disabled for `r` ('' = enabled). */
   unloadBlock(r: DsRecord): string {
     if (r.id === this.currentId) return 'Current dataset';
+    if (this.noStore) return KC_NA;
     if (r.copy == null) return 'Not in browser storage';
     if (!r.source) return 'No source · export to keep it';
     return '';

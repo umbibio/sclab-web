@@ -2,7 +2,7 @@
 // in node, no Python. The numbers are held against the real sclab by scripts/check-genes.mjs; here the shapes the tab
 // reads: the groups in category order with palette keys as plot.color, the violins' integrals, the box numbers over all
 // cells, the buffers, a selection as filters, the miss states, n_dropped, LOESS off under 50 cells, the 2D histogram,
-// determinism and the statistics helpers.
+// the spline stand-in and a period, determinism and the statistics helpers.
 //
 //   node scripts/test-genes.mjs
 import { mkdtempSync } from 'node:fs';
@@ -91,6 +91,32 @@ eq([0, 0.25, 0.5, 0.75, 1].map((p) => quantile(q, p)), [1, 2, 3, 4, 10], 'quanti
   const log = genesTrend({ gene: 'G', xKey: 'x', layer: 'L', layerLabel: 'L', values: y, x: x.map((v) => v + 1), keep: null, hist: [4, 4], xLog: true });
   close(log.hist.x_edges[2] / log.hist.x_edges[1], log.hist.x_edges[1] / log.hist.x_edges[0], 1e-12, 'x_log: geometric edges');
 }
+{
+  // the spline stand-in (sclab 0.5.0.dev61's fit="spline"): the real answer's shape; numbers in scripts/check-genes.mjs
+  const x = Array.from({ length: 600 }, (_, i) => i / 600);
+  const y = x.map((v, i) => 3 + 2 * Math.sin(2 * Math.PI * v) + ((i * 7919) % 13) / 13 - 0.5);
+  const base = { gene: 'G', xKey: 'pt', layer: 'L', layerLabel: 'L', values: y, x, keep: null };
+  const s = genesTrend({ ...base, fit: 'spline', hist: [8, 4], nPoints: 0 });
+  const f = s.fit;
+  eq([s.state, s.period, Object.keys(f)], ['ok', null, ['x', 'y', 'lo', 'hi', 'roughness', 'grid_size', 'lam']], 'spline: ok, fit x y lo hi roughness grid_size lam');
+  eq([f.x.length, f.roughness, f.grid_size, f.lam], [100, 1, 512, 1 / 512 / 10], 'spline: 100 points, roughness 1, the grid (no empty interval), lam = 1 / grid_size / 10^roughness');
+  ok(f.lo.every((v, i) => v < f.y[i] && f.y[i] < f.hi[i]) && Math.abs(f.y[25] - 5) < 0.2 && Math.abs(f.y[74] - 1) < 0.2, 'spline: follows the sine, a band around it');
+  ok(s.code.includes('fit="spline", roughness=1.0, seed=0') && s.code.includes('name="Spline"'), 'spline: the code');
+  const rough = genesTrend({ ...base, fit: 'spline', roughness: 3 });
+  eq([rough.fit.roughness, rough.fit.lam], [3, 1 / 512 / 1000], 'roughness 3: lam 1000 times smaller');
+  // a period: three cycles folded onto one
+  const p = genesTrend({ ...base, x: x.map((v) => 3 * v), fit: 'spline', period: 1, binning: 'width', bins: 4, hist: [5, 3], nPoints: 30 });
+  eq([p.period, p.x_range, p.fit.x[0], p.fit.x[99], p.bins.left, p.bins.right[3], p.hist.x_edges[0], p.hist.x_edges[5]], [1, [0, 1], 0, 1, [0, 0.25, 0.5, 0.75], 1, 0, 1], 'period 1: bins, fit, histogram over [0, 1]');
+  ok(Array.from(p.points_x).every((v) => v >= 0 && v < 1) && p.code.includes('period=1.0'), 'period: points folded into [0, 1), the code');
+  const pq = genesTrend({ ...base, x: x.map((v) => 0.1 + 0.8 * v), fit: 'spline', period: 1, bins: 4 });
+  eq([pq.bins.left[0], pq.bins.right[pq.bins.right.length - 1]], [0, 1], 'period, quantile bins: the outer edges at 0 and the period');
+  const miss = (r) => [r.state, r.reason, r.message, r.why];
+  eq(miss(genesTrend({ ...base, fit: 'loess', period: 1 })), ['miss', 'fit', 'LOESS is not periodic', 'use the spline'], 'LOESS with a period: miss fit');
+  eq(miss(genesTrend({ ...base, fit: 'spline', period: 0 })), ['miss', 'fit', 'Period must be above 0', null], 'period 0: miss fit');
+  eq(miss(genesTrend({ ...base, x: x.map((v) => (v < 0.5 ? 1 : 2)), fit: 'spline' })), ['miss', 'fit', 'No spline fit', 'too few distinct x values, or gaps · use LOESS'], 'two-level X: no spline grid, miss fit');
+  const few = genesTrend({ ...base, keep: x.map((_, i) => (i < 30 ? 1 : 0)), fit: 'spline' });
+  eq([few.fit, few.fit_note], [null, `Fit needs ${GENES_MIN_FIT}+ cells`], 'spline under 50 cells: no fit, the note');
+}
 
 // ---------------------------------------------------------------- the mock backend
 const b = new MockBackend();
@@ -142,4 +168,8 @@ for (const ge of [27000, 28000, 29000, 29500, 30000, 30300]) {
 }
 ok(small.state === 'ok' && small.n < GENES_MIN_FIT, `a selection of ${small.n} cells (under 50)`);
 eq([small.fit, small.fit_note], [null, 'Fit needs 50+ cells'], 'under 50 cells: no fit, the note');
+const sp = await call('genes.trend', { gene: g, x_key: 'total_counts', fit: 'spline', roughness: 2, hist: null, n_points: 0 });
+eq([sp.state, sp.fit?.roughness, sp.fit?.y.length, typeof sp.fit?.grid_size, typeof sp.fit?.lam, sp.period], ['ok', 2, 100, 'number', 'number', null], 'backend: genes.trend fit spline, roughness through');
+const spp = await call('genes.trend', { gene: g, x_key: 'total_counts', fit: 'loess', period: 1000 });
+eq([spp.state, spp.reason, spp.x_key], ['miss', 'fit', 'total_counts'], 'backend: LOESS with a period, miss fit');
 console.log(`\n${n} checks passed`);

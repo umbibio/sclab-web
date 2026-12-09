@@ -4,16 +4,18 @@
 <script lang="ts">
   import { version } from '../../../../package.json';
   import { BROWSERS, browser, browserFeatures, type BrowserId } from '../../state/browser';
-  import { PHASES, PHASE_TITLE, runtime } from '../../state/runtime.svelte';
+  import { PHASES, runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
   import AppHeader from '../common/AppHeader.svelte';
   import ProgressBar from '../common/ProgressBar.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
-  import { CAUSES, bootTotal, headline, phaseRows } from './bootModel';
+  import { bootCauses, bootTotal, headline, phaseRows, phaseTitle } from './bootModel';
   import Notices from './Notices.svelte';
 
   const head = $derived(headline());
+  const causes = $derived(bootCauses());
+  const kernel = $derived(runtime.backend.kind === 'kernel');
   const rows = $derived(phaseRows());
   const ready = $derived(runtime.status === 'ready');
   const failed = $derived(runtime.status === 'failed');
@@ -38,7 +40,7 @@
   async function copyDetails() {
     const e = runtime.error;
     const text = [
-      `Failed in phase ${failIdx + 1}: ${PHASE_TITLE[PHASES[failIdx]]}`,
+      `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`,
       e ? `${e.type}: ${e.message}` : '',
       e?.traceback ?? '',
       `Browser: ${BROWSERS[browser].name}`,
@@ -118,7 +120,7 @@
           <div class="fail-box" role="alert">
             <div class="fail-head">
               <Icon name="x" size={16} style="color:var(--sc-danger)" />
-              <span>Failed in phase {failIdx + 1}: {PHASE_TITLE[PHASES[failIdx]]}</span>
+              <span>{kernel ? 'Kernel connection failed' : `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`}</span>
             </div>
             <pre>{failText}</pre>
             <div class="actions">
@@ -129,10 +131,10 @@
           <div>
             <h2 class="h-sm">Likely causes</h2>
             <ul class="causes">
-              {#each CAUSES as c (c.name)}
+              {#each causes as c (c.name)}
                 <li>
                   <span class="grow"><strong>{c.name}</strong> · {c.text}</span>
-                  {#if c.phase === PHASES[failIdx]}<span class="tag">likely</span>{/if}
+                  {#if c.likely}<span class="tag">likely</span>{/if}
                 </li>
               {/each}
             </ul>

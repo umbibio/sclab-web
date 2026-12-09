@@ -18,6 +18,30 @@ const isolation = {
 // Python runs in a kernel), written to src/py/sclab_web/static for the wheel.
 const kernelBuild = process.env.SCLAB_KERNEL_BUILD === '1'
 
+// The kernel connection's reach probe (src/lib/backend/kernel/diagnose.ts) runs in a worker served with COEP
+// credentialless instead: there an opaque answer from a Jupyter server isn't blocked as under require-corp. The
+// dev/preview servers serve it themselves with that header; the pages build's service worker sets it.
+const REACH_WORKER = 'kernel-reach-worker.js'
+
+function reachWorker(): Plugin {
+  const source = () => readFileSync(new URL(`./public/${REACH_WORKER}`, import.meta.url))
+  const serve = (req: { url?: string }, res: import('node:http').ServerResponse, next: () => void) => {
+    if (!(req.url ?? '').split('?')[0].endsWith(`/${REACH_WORKER}`)) return next()
+    res.writeHead(200, {
+      'Content-Type': 'text/javascript',
+      'Cache-Control': 'no-cache',
+      'Cross-Origin-Embedder-Policy': 'credentialless',
+      'Cross-Origin-Opener-Policy': 'same-origin',
+    })
+    res.end(source())
+  }
+  return {
+    name: 'sclab-kernel-reach-worker',
+    configureServer: (server) => void server.middlewares.use(serve),
+    configurePreviewServer: (server) => void server.middlewares.use(serve),
+  }
+}
+
 /** The kernel build's page: without the cross-origin-isolation service worker, with the favicon from public/. */
 function kernelPage(): Plugin {
   return {
@@ -30,7 +54,7 @@ function kernelPage(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [svelte(), ...(kernelBuild ? [kernelPage()] : [])],
+  plugins: [svelte(), reachWorker(), ...(kernelBuild ? [kernelPage()] : [])],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },
   server: { headers: isolation },
   preview: { headers: isolation },

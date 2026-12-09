@@ -240,6 +240,7 @@
       <button type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => (browsing = true)}>Browse S3</button>
       <input
         type="url"
+        name="{uid}-url"
         class="field url"
         data-sc="field"
         aria-label="Table URL"
@@ -248,7 +249,7 @@
         bind:value={url}
         onkeydown={urlKey}
       />
-      <input bind:this={input} type="file" accept={ACCEPT} hidden onchange={picked} />
+      <input bind:this={input} type="file" name="{uid}-file" accept={ACCEPT} hidden onchange={picked} />
     </div>
   </div>
   {#if error}

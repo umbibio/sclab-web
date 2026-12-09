@@ -106,6 +106,8 @@ export interface EnvInfo {
   /** kernel backend: the bytes the kernel may use (its cgroup limit, else the host's memory), the size checks' limit;
    *  absent in Pyodide (WebAssembly's 4 GB) */
   memory_limit?: number | null;
+  /** kernel backend: what memory_limit is: the cgroup's limit, or the host's memory (shared with other programs) */
+  memory_source?: 'cgroup' | 'host' | null;
   /** sclab's expression_by_group takes `split_by` (sclab 0.5.0.dev62): the Genes tab's Split by; absent: no */
   genes_split?: boolean;
 }
@@ -673,8 +675,9 @@ export type GenesCells = { cells?: 'all' } | { cells: 'selection'; selection: Re
  *  `not_numeric` (X): the column is the wrong kind; `no_cells`: no cell with a value in the chosen cells. */
 export interface GenesMiss {
   state: 'miss';
-  reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells';
-  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells" */
+  /** `fit`: sclab refused the trend's fit (genes.trend: LOESS with a period; no spline grid: too few distinct x or gaps) */
+  reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells' | 'fit';
+  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells", "No spline fit" */
   message: string;
   /** the line under it, when there is one: "the data holds the 2,000 HVGs only", "4,210 cells without dpt_pseudotime" */
   why: string | null;
@@ -793,11 +796,22 @@ export interface GenesTrend {
   binning: 'quantile' | 'width';
   expr_threshold: number;
   bins: GenesBins;
-  /** LOESS at `n_grid` x values (lo / hi: the band, null when fewer than 3 cells; y, lo and hi are null where sclab's fit
-   *  is undefined: a gap between a few tied x values); null without `fit` or under 50 cells */
-  fit: { x: number[]; y: (number | null)[]; lo: (number | null)[]; hi: (number | null)[] } | null;
+  /** The fit at `n_grid` x values (LOESS: lo / hi the band, null when fewer than 3 cells; y, lo and hi are null where
+   *  sclab's fit is undefined: a gap between a few tied x values. Spline: lo / hi a bootstrap band, null when no window
+   *  has 2 cells; also `roughness`, `grid_size` and `lam`, on x rescaled to [0, 1]); null without `fit` or under 50 cells */
+  fit: {
+    x: number[];
+    y: (number | null)[];
+    lo: (number | null)[];
+    hi: (number | null)[];
+    roughness?: number;
+    grid_size?: number;
+    lam?: number;
+  } | null;
   /** why `fit` is null though asked for: "Fit needs 50+ cells" */
   fit_note: string | null;
+  /** x is cyclic with this period (x modulo it; bins, fit, points, histogram and `x_range` over [0, period]); null: not */
+  period: number | null;
   x_range: [number, number];
   y_range: [number, number];
   points: { n: number } | null;
@@ -917,7 +931,25 @@ export type DatasetSource =
   | { kind: 'url'; url: string; name?: string; s3?: S3Location }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
-  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] };
+  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
+  | ServerSource;
+
+/** A file or .zarr folder on the Jupyter server (Server files, kernel mode): its contents path, read in place by the
+ *  kernel (`dataset.stage` copies nothing). `where`: "localhost:8888/data/" (the size check's Source line). */
+export interface ServerSource {
+  kind: 'server';
+  path: string;
+  name: string;
+  where: string;
+  /** bytes from the listing (null: a folder) */
+  bytes: number | null;
+}
+
+/** Where a dataset moved between backends came from: what the generated code reads and the cap it was read with. */
+export interface DatasetOrigin {
+  source: string | null;
+  max_barcodes: number | null;
+}
 
 /** One file of a 10x mtx folder, under the standard name sclab reads (`matrix.mtx.gz`, `features.tsv.gz`, `genes.tsv`,
  *  ...), whatever it was called where it came from. The host puts the files into one folder (`dataset.stage`): a `file`
@@ -995,10 +1027,34 @@ export interface Methods {
   'dataset.open': {
     /** `workflow`: a built-in's key or TOML text: the one chosen in the app. The host always sends it, so a workflow stored
      *  in the file (sclab still writes uns["sclab"]["workflow"]) never wins; omitted: the file's own, else Standard */
-    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null };
+    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null; origin?: DatasetOrigin | null };
     result: DatasetSummary;
   };
-  'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
+  /** The open dataset's name, what the generated code reads (`source`; null for a merge) and its barcode cap: carried
+   *  to the other backend when the dataset moves there (`dataset.open`'s `origin`). */
+  'dataset.origin': { params: Record<string, never>; result: DatasetOrigin & { name: string } };
+  /** Kernel only (backend switch): the open dataset as a temporary gzip .h5ad under the server root (a lazy Zarr is
+   *  loaded first), for the browser to download (`dataset.read_file`). `path`: its contents path. */
+  'dataset.save_temp': { params: Record<string, never>; result: DatasetOrigin & { path: string; bytes: number; name: string; seconds: number } };
+  /** Kernel only (`dataset.stage` of a server source): a file or folder on the server as a staged file, nothing
+   *  copied; FileNotFoundError when it isn't there. */
+  'dataset.server_file': { params: { path: string }; result: StagedFile };
+  /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
+   *  a .zarr URL is read in place. */
+  'dataset.fetch_url': { params: { url: string; name?: string | null }; result: StagedFile };
+  /** Kernel only: up to `length` bytes (at most 64 MB) of a file under the server root from `offset`, as the binary
+   *  buffer `data` (absent when none are left): how the browser downloads a file from the server (the backend switch),
+   *  through the comm rather than Jupyter's files/ (which a cross-origin page could only reach with the token in its
+   *  URL). `size`: the file's size. */
+  'dataset.read_file': { params: { path: string; offset: number; length: number }; result: { size: number; offset: number; n: number; data?: Uint8Array } };
+  /** Kernel only: delete a temp file (a contents path in the temp folder) once the other side has it. */
+  'dataset.drop_temp': { params: { path: string }; result: { deleted: boolean } };
+  /** Kernel only: can the kernel read this URL (HEAD, else a ranged GET; at most `timeout` s)? Never throws for a
+   *  network error. */
+  'source.probe': { params: { url: string; timeout?: number }; result: { ok: boolean; status: number | null; bytes: number | null; reason: string } };
+  /** The stored cell masks (`selection.store`) as positions: a replay in the other backend stores them again. */
+  'selection.masks': { params: Record<string, never>; result: { masks: Record<string, number[]> } };
+  'dataset.summary':{ params: Record<string, never>; result: DatasetSummary };
   /** Open a .zarr lazily (a staged folder, or a URL read in place; sclab's lazy Session): view only, summary `lazy:
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
@@ -1138,9 +1194,12 @@ export interface Methods {
     } & GenesCells;
     result: GenesByGroup | GenesMiss;
   };
-  /** One gene along a numeric obs column: bins, a LOESS fit with its band, a sample of the cells and a 2D histogram (sclab
-   *  expression_trend). `hist` [nx, ny] (null: none), `x_log`: log-spaced x bins of the histogram (count columns). Misses
-   *  and errors as genes.by_group; under 50 cells `fit` is null with a `fit_note`. Typed arrays, transferred. */
+  /** One gene along a numeric obs column: bins, a LOESS or spline fit with its band, a sample of the cells and a 2D
+   *  histogram (sclab expression_trend). `hist` [nx, ny] (null: none), `x_log`: log-spaced x bins of the histogram (count
+   *  columns). Spline (sclab 0.5.0.dev61): `roughness` (default 1; higher, rougher), `seed` (its band's bootstrap and the
+   *  sample); `period`: x cyclic (spline only). Suggested: spline + period for a cyclic pseudotime, spline for an open one,
+   *  LOESS for raw skewed columns such as total_counts. Misses and errors as genes.by_group, plus reason `fit` when sclab
+   *  refuses the fit; under 50 cells `fit` is null with a `fit_note`. Typed arrays, transferred. */
   'genes.trend': {
     params: {
       gene: string;
@@ -1148,8 +1207,10 @@ export interface Methods {
       layer?: string | null;
       bins?: number;
       binning?: 'quantile' | 'width';
-      fit?: 'loess' | null;
+      fit?: 'loess' | 'spline' | null;
       frac?: number;
+      roughness?: number;
+      period?: number | null;
       ci?: number;
       n_points?: number;
       hist?: [number, number] | null;
@@ -1264,11 +1325,13 @@ export type ResultOf<M extends Method> = Methods[M]['result'];
 export type BootPhase = 'isolation' | 'download' | 'start' | 'ready';
 
 export type BackendEvent =
-  | { type: 'boot'; phase: BootPhase; status: 'running' | 'ok' | 'skipped' | 'failed'; done?: number; total?: number; message?: string }
+  /** download phase: done/total are bytes from the network (total 0: nothing to download); cached: bytes read from this
+   *  device's runtime cache (running: expected, ok: read) */
+  | { type: 'boot'; phase: BootPhase; status: 'running' | 'ok' | 'skipped' | 'failed'; done?: number; total?: number; cached?: number; message?: string }
   | { type: 'progress'; label: string; done?: number; total?: number }
   | { type: 'log'; stream: 'stdout' | 'stderr'; text: string }
   /** used: the wasm memory size (grows, never shrinks); live: bytes allocated now (malloc), when the host can tell */
-  | { type: 'memory'; used: number; limit: number; live?: number }
+  | { type: 'memory'; used: number; limit: number; live?: number; source?: 'cgroup' | 'host' }
   /** kernel backend: the socket to the Jupyter server. reconnecting: attempt `attempt` of `of`; lost: gave up (pending
    *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
    *  calls rejected with type 'KernelRestarted') */
@@ -1278,7 +1341,8 @@ export type BackendEvent =
 
 export interface BackendErrorInfo {
   /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload'; kernel backend: 'Unsupported' (a
-   *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelAuth',
+   *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelOrigin' (the
+   *  server answers, but not to this page's origin), 'KernelAuth',
    *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
    *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
   type: string;

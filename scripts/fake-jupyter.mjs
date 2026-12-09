@@ -9,6 +9,17 @@
 //
 // scenario: 'installed' (sclab_web of the app's version) · 'old-version' (another sclab_web) · 'missing' (no sclab_web) ·
 // 'no-sclab' · 'old-sclab'. leaky: error bodies echo the request's Authorization header (scrub must remove it).
+// Headers and origin checks as jupyter_server 2.21 sends them (scripts/browser-fetch.mjs reads them as a browser does):
+// `allowOrigin` (--ServerApp.allow_origin; null: not set) goes into Access-Control-Allow-Origin of every answer that
+// isn't an error; an error answer (403, 404, 500, ...) has no CORS header at all; a token-authenticated answer with no
+// allowOrigin echoes the request's Origin. A preflight (OPTIONS) is answered without login, echoing the Origin when
+// allowOrigin is set and Authorization is asked for; files/ answers no preflight (405). GET /api needs no login; an API
+// request from another origin that allowOrigin doesn't name, without the token, is a 404. No answer carries
+// Cross-Origin-Resource-Policy.
+// The contents API and files/ serve an in-memory root (fake.files, fake.dirs; fake.chunks logs uploads; fake.quota,
+// fake.filesDelayMs, fake.putDelayMs); dataset.read_file reads that root over the comm (fake.reads, fake.readDelayMs);
+// fake.handlers[method] answers comm calls a test scripts (the backend switch),
+// fake.fallback(method, params) any other method the canned replies don't know.
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -45,7 +56,7 @@ function encodeFrame(msg, buffers) {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev60', dropIopub = 0 } = {}) {
+export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev61', dropIopub = 0, packageManager = 'pip', memSource = 'cgroup', allowOrigin = null } = {}) {
   // dropIopub: the first N execute_requests lose their iopub output (a PUB/SUB subscription not live yet after a restart)
   let iopubToDrop = dropIopub;
   const kernels = new Map();
@@ -85,6 +96,80 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
     else s.queue.push(f);
   };
 
+  // ---------------------------------------------------------------- the contents API and files/ (an in-memory root)
+  // files: contents path -> Buffer; dirs: contents paths of folders ('' the root). Like Jupyter's LargeFileManager a
+  // PUT with `chunk` 1 creates the file, 2.. append, -1 appends the last; the parent folder must exist. `quota`: bytes
+  // the "disk" holds (a chunk beyond it fails as Jupyter does with ENOSPC). `filesDelayMs`: files/ sends 64 KB pieces
+  // this far apart (an abort test).
+  const files = new Map();
+  const dirs = new Set(['']);
+  const chunks = []; // every upload request: {path, chunk, bytes}
+  const parentOf = (p) => p.split('/').slice(0, -1).join('/');
+  const used = () => [...files.values()].reduce((s, b) => s + b.length, 0);
+  const model = (p, withContent) => {
+    const name = p.split('/').pop() ?? '';
+    if (dirs.has(p)) {
+      const kids = [];
+      if (withContent) {
+        for (const d of dirs) if (d && parentOf(d) === p) kids.push(model(d, false));
+        for (const f of files.keys()) if (parentOf(f) === p) kids.push(model(f, false));
+      }
+      return { name, path: p, type: 'directory', size: null, last_modified: '2026-12-08T10:00:00Z', content: withContent ? kids : null };
+    }
+    return { name, path: p, type: name.endsWith('.ipynb') ? 'notebook' : 'file', size: files.get(p).length, last_modified: '2026-12-07T09:00:00Z', content: null };
+  };
+  function contentsApi(req, res, path) {
+    const parts = [];
+    req.on('data', (c) => parts.push(c));
+    req.on('end', () => (req.method === 'PUT' && fake.putDelayMs ? setTimeout(answer, fake.putDelayMs) : answer()));
+    function answer() {
+      if (req.method === 'GET') {
+        if (!dirs.has(path) && !files.has(path)) return json(res, 404, { message: `No such file or directory: ${path}` });
+        return json(res, 200, model(path, true));
+      }
+      if (req.method === 'DELETE') {
+        if (!files.delete(path) && !dirs.delete(path)) return json(res, 404, { message: `File or directory does not exist: ${path}` });
+        return json(res, 204);
+      }
+      if (req.method === 'PUT') {
+        const body = JSON.parse(Buffer.concat(parts).toString('utf8') || '{}');
+        if (!dirs.has(parentOf(path))) return json(res, 500, { message: `Unexpected error while saving file: ${path} [Errno 2] No such file or directory` });
+        if (body.type === 'directory') {
+          dirs.add(path);
+          return json(res, 201, model(path, false));
+        }
+        if (body.type !== 'file' || body.format !== 'base64') return json(res, 400, { message: 'Must specify format of file contents as base64' });
+        const bytes = Buffer.from(body.content ?? '', 'base64');
+        chunks.push({ path, chunk: body.chunk, bytes: bytes.length });
+        const prev = body.chunk === 1 || body.chunk == null ? Buffer.alloc(0) : (files.get(path) ?? Buffer.alloc(0));
+        if (fake.quota != null && used() - (files.get(path)?.length ?? 0) + prev.length + bytes.length > fake.quota)
+          return json(res, 500, { message: `Unexpected error while saving file: ${path} [Errno 28] No space left on device` });
+        files.set(path, Buffer.concat([prev, bytes]));
+        return json(res, 200, model(path, false));
+      }
+      return json(res, 405, { message: 'Method not allowed' });
+    }
+  }
+  function serveFile(req, res, path) {
+    const b = files.get(path);
+    if (!b) return json(res, 404, { message: 'Not found' });
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(b.length) });
+    if (!fake.filesDelayMs) return res.end(b);
+    let at = 0;
+    const tick = () => {
+      if (res.destroyed) return;
+      const end = Math.min(b.length, at + 65536);
+      res.write(b.subarray(at, end));
+      at = end;
+      if (at >= b.length) res.end();
+      else setTimeout(tick, fake.filesDelayMs);
+    };
+    tick();
+  }
+  /** a test's own comm answers, by method: (params, {files, event, kernel}) => result | {error} | Promise */
+  const handlers = {};
+  const fake = { quota: null, filesDelayMs: 0, putDelayMs: 0, readDelayMs: 0, reads: [], allowOrigin };
+
   const resetKernel = (k) => {
     k.registered = null;
     k.privateLoaded = new Set();
@@ -96,7 +181,36 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   const http = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     requests.push({ method: req.method, path: url.pathname, tokenInUrl: url.searchParams.has('token'), auth: !!req.headers.authorization });
+    const origin = req.headers.origin;
+    const tokenAuthed = !!token && authed(req, url);
+    const api = url.pathname === '/api' || url.pathname.startsWith('/api/');
+    // CORS as Jupyter sets it in prepare(); an error answer loses it (tornado's send_error clears the headers)
+    const writeHead = res.writeHead.bind(res);
+    res.writeHead = (status, headers = {}) => {
+      const h = { ...headers };
+      if (status < 400) {
+        if (fake.allowOrigin) h['Access-Control-Allow-Origin'] = fake.allowOrigin;
+        else if (tokenAuthed && origin) h['Access-Control-Allow-Origin'] = origin;
+      }
+      return writeHead(status, h);
+    };
+    if (req.method === 'OPTIONS') {
+      if (!api) return json(res, 405, { message: 'Method not allowed' });
+      const wantsAuth = (req.headers['access-control-request-headers'] ?? '').toLowerCase().split(',').some((x) => x.trim() === 'authorization');
+      const h = { 'Access-Control-Allow-Headers': 'accept, content-type, authorization, x-xsrftoken', 'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE, OPTIONS' };
+      if (fake.allowOrigin) h['Access-Control-Allow-Origin'] = wantsAuth && origin ? origin : fake.allowOrigin;
+      writeHead(200, h);
+      return res.end();
+    }
+    // APIHandler.check_origin: another origin than the server's own, not allowed, no token → 404
+    const ownOrigin = `http://${req.headers.host}`;
+    const badOrigin = api && origin && origin !== ownOrigin && !tokenAuthed && fake.allowOrigin !== '*' && fake.allowOrigin !== origin;
+    if (url.pathname === '/api' && req.method === 'GET') return badOrigin ? json(res, 404, { message: 'Not Found', reason: null }) : json(res, 200, { version: '2.21.1' });
     if (!authed(req, url)) return json(res, 403, { message: leaky ? `Forbidden · got ${req.headers.authorization ?? 'nothing'}` : 'Forbidden' });
+    if (badOrigin) return json(res, 404, { message: 'Not Found', reason: null });
+    if (url.pathname === '/api/status' && req.method === 'GET') return json(res, 200, { started: '2026-12-09T10:00:00Z', kernels: kernels.size, connections: 0 });
+    if (url.pathname === '/api/contents' || url.pathname.startsWith('/api/contents/')) return contentsApi(req, res, decodeURIComponent(url.pathname.slice('/api/contents'.length)).replace(/^\/+|\/+$/g, ''));
+    if (url.pathname.startsWith('/files/')) return serveFile(req, res, decodeURIComponent(url.pathname.slice('/files/'.length)));
     const m = url.pathname.match(/^\/api\/kernels(?:\/([^/]+))?(?:\/(interrupt|restart))?$/);
     if (!m) return json(res, 404, { message: leaky ? `Not found · ${req.headers.authorization}` : 'Not found' });
     const [, id, action] = m;
@@ -158,7 +272,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
 
   // ---------------------------------------------------------------- the kernel
 
-  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7' });
+  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' } });
 
   function runCode(k, code) {
     const arg = (fn) => {
@@ -237,7 +351,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       }
       if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_close', { comm_id: k.comm.id, data: {} });
       k.comm = { id: comm_id, session };
-      send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 300 * 2 ** 20, limit: 16 * 2 ** 30 } } });
+      send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 300 * 2 ** 20, limit: 16 * 2 ** 30, source: memSource } } });
       return;
     }
     if (type === 'comm_close') {
@@ -249,7 +363,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       if (k.comm?.id !== comm_id) return;
       const reply = (body, buffers) => {
         send('iopub', 'comm_msg', { comm_id, data: { id: data.id, ...body } }, buffers);
-        send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 310 * 2 ** 20, limit: 16 * 2 ** 30 } } });
+        send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 310 * 2 ** 20, limit: 16 * 2 ** 30, source: memSource } } });
       };
       const event = (e) => send('iopub', 'comm_msg', { comm_id, data: { id: data.id, event: e } });
       const p = data.params ?? {};
@@ -273,9 +387,61 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
           const codes = new Uint8Array([0, 1, 1]);
           return reply({ ok: true, result: { n: 3, x_label: 'UMAP1' }, buffers: [{ name: 'x', dtype: '<f4', n: 3 }, { name: 'codes', dtype: '|u1', n: 3 }] }, [x, codes]);
         }
+        case 'dataset.server_file':
+          return reply({ ok: true, result: { path: p.path, name: p.path.split('/').pop(), bytes: 10 } });
+        case 'dataset.read_file': {
+          // as kernel.py: up to `length` bytes from `offset` as the buffer `data` (none when nothing is left)
+          if (handlers[data.method]) break;
+          const b = files.get(p.path);
+          if (!b) return reply({ ok: false, error: { type: 'FileNotFoundError', message: `No such file on the server: ${p.path}` } });
+          const piece = b.subarray(p.offset, p.offset + Math.min(p.length, 64 * 2 ** 20));
+          fake.reads.push({ path: p.path, offset: p.offset, n: piece.length });
+          const body = { ok: true, result: { size: b.length, offset: p.offset, n: piece.length } };
+          if (!piece.length) return reply(body);
+          const go = () => reply({ ...body, buffers: [{ name: 'data', dtype: '|u1', n: piece.length }] }, [new Uint8Array(piece)]);
+          if (fake.readDelayMs) setTimeout(go, fake.readDelayMs);
+          else go();
+          return;
+        }
+        case 'dataset.fetch_url':
+          event({ type: 'progress', label: 'Downloading', done: 3, total: 3 });
+          return reply({ ok: true, result: { path: 'sclab-web-tmp/u.h5ad', name: p.name ?? 'u.h5ad', bytes: 3 } });
         case 'dataset.open':
         case 'estimate.pipeline':
+          if (handlers[data.method]) break;
           return reply({ ok: true, result: { received: p } });
+        default:
+          break;
+      }
+      const h = handlers[data.method] ?? (fake.fallback && !["env.info", "debug.sleep"].includes(data.method) ? (q) => fake.fallback(data.method, q) : null);
+      if (h) {
+        // a test's own answer: a result, {error}, or a promise of one (slow calls); `interrupt` rejects a running one
+        const run = Promise.resolve().then(() => h(p, { files, event, kernel: k }));
+        let settled = false;
+        k.running = {
+          timer: null,
+          reply: (body) => {
+            settled = true;
+            reply(body);
+          },
+        };
+        run.then(
+          (r) => {
+            if (settled) return;
+            settled = true;
+            k.running = null;
+            reply(r && r.error ? { ok: false, error: r.error } : { ok: true, result: r });
+          },
+          (e) => {
+            if (settled) return;
+            settled = true;
+            k.running = null;
+            reply({ ok: false, error: { type: e.type ?? 'Error', message: String(e.message ?? e) } });
+          },
+        );
+        return;
+      }
+      switch (data.method) {
         default:
           return reply({ ok: false, error: { type: 'NotImplementedError', message: `Unknown method '${data.method}'`, traceback: 'Traceback ...' } });
       }
@@ -284,10 +450,14 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
 
   await new Promise((r) => http.listen(0, '127.0.0.1', r));
   const { port } = http.address();
-  return {
+  return Object.assign(fake, {
     baseUrl: `http://127.0.0.1:${port}/`,
     kernels,
     requests,
+    files,
+    dirs,
+    chunks,
+    handlers,
     /** close every socket from the server's side (a network drop) */
     dropSockets() {
       for (const k of kernels.values()) for (const s of k.sessions.values()) s.ws?.terminate();
@@ -308,5 +478,5 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       await new Promise((r) => http.close(r));
       http.closeAllConnections?.();
     },
-  };
+  });
 }

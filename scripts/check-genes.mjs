@@ -1,12 +1,13 @@
-// Node Pyodide check of the Genes plot tab's data (genes.by_group, genes.trend) on the real sclab (0.5.0.dev60 and later:
+// Node Pyodide check of the Genes plot tab's data (genes.by_group, genes.trend) on the real sclab (0.5.0.dev61 and later:
 // sclab.tools.expression_by_group / expression_trend, which had never run in Pyodide): the rpc as the worker calls it
 // (replies and buffers through MEMFS files), on the synthetic file after QC -> ... -> Leiden and a Guided Pseudotime on a
 // selection (NaN for the cells outside it). Checks: the shapes the protocol promises; every number against numpy on the
 // same cells (n, pct_expressing 0-100, zero_fraction, quartiles, Tukey and 5-95% whiskers, the violin integral = the
 // expressing fraction); group order and palette keys as plot.color; the buffers (dtypes, lengths); a selection as filters,
 // as a stored id and as the recorded embedded mask; n_dropped counting NaN and inf; the miss states; LOESS off under 50
-// cells; the 2D histogram and the sample; no change to the dataset (uns, obs, History); the Code text run as Python; and the
-// mock backend (src/lib/backend/mockGenes.ts) against the real answers, number for number. Prints each call's time.
+// cells; the spline (roughness, a period) and sclab's refusals of a fit as a miss; the 2D histogram and the sample; no
+// change to the dataset (uns, obs, History); the Code text run as Python; and the mock backend (src/lib/backend/mockGenes.ts)
+// against the real answers, number for number (the spline's curve and band: close). Prints each call's time.
 //   node scripts/check-genes.mjs <sclab-web root> <synthetic.h5ad>
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -273,6 +274,22 @@ const trFew2 = await call('genes.trend', { gene, x_key: 'total_counts', cells: '
 assert(trFew2.fit_note === null, 'no fit asked: no note');
 const trSel = await call('genes.trend', { gene, x_key: 'total_counts', cells: 'selection', selection: filt, fit: 'loess' }, 'trend, filters selection');
 assert(trSel.n === nSel && trSel.cells === 'selection' && trSel.fit, `trend on the selection: ${trSel.n} cells`);
+// the spline (sclab 0.5.0.dev61): open and periodic along the pseudotime; sclab's refusals as a miss
+const trSp = await call('genes.trend', { gene, x_key: 'pt', fit: 'spline', hist: [48, 32] }, 'trend along pseudotime (spline)');
+{
+  const f = trSp.fit;
+  assert(trSp.state === 'ok' && trSp.period === null && ['x', 'y', 'lo', 'hi'].every((k) => f[k].length === 100 && f[k].every(Number.isFinite)) && f.lo.every((l, i) => l <= f.y[i] && f.y[i] <= f.hi[i]), 'spline: x y lo hi on 100 points, finite, lo <= y <= hi');
+  assert(f.roughness === 1 && f.grid_size >= 4 && near(f.lam, 1 / f.grid_size / 10, 1e-12), `spline: roughness 1, grid_size ${f.grid_size}, lam = 1 / grid_size / 10`);
+  assert(trSp.code.includes('fit="spline", roughness=1.0, seed=0'), 'spline: the code names it');
+}
+const trSp3 = await call('genes.trend', { gene, x_key: 'pt', fit: 'spline', roughness: 3, hist: null, n_points: 0 }, 'trend along pseudotime (spline, roughness 3)');
+assert(trSp3.fit.roughness === 3 && near(trSp3.fit.lam, trSp.fit.lam / 100, 1e-12), 'roughness 3: lam 100 times smaller');
+const ptMax = peek('float(np.nanmax(a.obs["pt"].to_numpy(dtype=float)))');
+const trSpP = await call('genes.trend', { gene, x_key: 'pt', fit: 'spline', period: 1, hist: [48, 32] }, 'trend along pseudotime (spline, period 1)');
+assert(trSpP.state === 'ok' && trSpP.period === 1 && trSpP.x_range.join() === '0,1' && trSpP.fit.x[0] === 0 && trSpP.fit.x[99] === 1 && trSpP.hist.x_edges[0] === 0 && trSpP.hist.x_edges[48] === 1, `period 1 (pt max ${ptMax.toFixed(3)}): fit, histogram and x_range over [0, 1]`);
+assert(near(trSpP.fit.y[0], trSpP.fit.y[99], 1e-6) && trSpP.bins.left[0] === 0 && trSpP.bins.right.at(-1) === 1 && trSpP.code.includes('period=1.0'), 'period: the curve closes (y(0) = y(1)); the bins reach 0 and 1; the code');
+const trLoP = await call('genes.trend', { gene, x_key: 'pt', fit: 'loess', period: 1 });
+assert(trLoP.state === 'miss' && trLoP.reason === 'fit' && trLoP.message === 'LOESS is not periodic' && trLoP.x_key === 'pt', `LOESS with a period: miss fit, "${trLoP.message}" · ${trLoP.why}`);
 
 // ---------------------------------------------------------------- the dataset is as it was
 const after = await snapshot();
@@ -292,7 +309,9 @@ assert(JSON.stringify(afterObs.obs) === JSON.stringify(before.obs) && afterObs.o
   assert(JSON.stringify(viaSel) === JSON.stringify(bgS.groups.map((g) => g.n)), 'the by_group Code view with a selection runs: group sizes match');
   const viaTrend = run(trSel.code, '[ns["s"]["n"], len(ns["s"]["fit"]["x"]), float(ns["s"]["bins"]["mean"].iloc[0])]');
   assert(viaTrend[0] === trSel.n && viaTrend[1] === 100 && near(viaTrend[2], trSel.bins.mean[0], 1e-9), 'the trend Code view with a selection and a fit runs: n, fit, first bin mean');
-  const syntax = peek(`[bool(__import__("ast").parse(c)) for c in ${JSON.stringify([bg.code, tr.code, trNo.code, bgS.code, trSel.code])}]`);
+  const viaSpline = run(trSpP.code, '[ns["s"]["fit"]["y"][0], ns["s"]["fit"]["grid_size"]]');
+  assert(near(viaSpline[0], trSpP.fit.y[0], 1e-9) && viaSpline[1] === trSpP.fit.grid_size, 'the periodic spline\'s Code view runs: the same curve');
+  const syntax = peek(`[bool(__import__("ast").parse(c)) for c in ${JSON.stringify([bg.code, tr.code, trNo.code, bgS.code, trSel.code, trSp.code, trSpP.code])}]`);
   assert(syntax.every(Boolean), 'every Code view parses as Python');
 }
 
@@ -357,6 +376,29 @@ mismatch(withoutCode(genesTrend({ ...trBase, x: xPt, xKey: 'pt', fit: 'loess', h
   mismatch(withoutCode(m), withoutCode(trFew), 'trend on 30 cells (fit off, note)', 1e-6);
   mismatch(withoutCode(genesTrend({ ...trBase, keep: maskOf(filt), selection: filt, fit: 'loess', nPoints: 2000, hist: null })), withoutCode(trSel), 'trend on a filters selection', 1e-6);
 }
+// the spline: a stand-in in the mock (a discrete smoothing of the same window means, the band through it): everything
+// but the fit's curve and band number for number; those close (curve within 1% of the y range, band width within 15%)
+for (const [opts, real, what] of [
+  [{ fit: 'spline', hist: [48, 32] }, trSp, 'spline'],
+  [{ fit: 'spline', roughness: 3, hist: null, nPoints: 0 }, trSp3, 'spline, roughness 3'],
+  [{ fit: 'spline', period: 1, hist: [48, 32] }, trSpP, 'spline, period 1'],
+]) {
+  const m = genesTrend({ ...trBase, x: xPt, xKey: 'pt', nPoints: 2000, ...opts });
+  const curve = (o) => ({ ...o, code: undefined, fit: { ...o.fit, y: undefined, lo: undefined, hi: undefined } });
+  mismatch(curve(m), curve(real), `trend along pseudotime, ${what} (all but the curve and band)`, 1e-6);
+  assert(m.code === real.code, `${what}: the Code view text is identical`);
+  const span = real.y_range[1] - real.y_range[0];
+  let dy = 0;
+  let wm = 0;
+  let wr = 0;
+  for (let i = 0; i < 100; i++) {
+    dy = Math.max(dy, Math.abs(m.fit.y[i] - real.fit.y[i]));
+    wm += m.fit.hi[i] - m.fit.lo[i];
+    wr += real.fit.hi[i] - real.fit.lo[i];
+  }
+  assert(dy <= 0.01 * span && Math.abs(wm / wr - 1) <= 0.15, `mock ~ real: ${what}: curve within ${(dy / span * 100).toFixed(3)}% of the y range, band width ${(wm / wr).toFixed(3)} of the real one`);
+}
+mismatch(genesTrend({ ...trBase, x: xPt, xKey: 'pt', fit: 'loess', period: 1 }), trLoP, 'LOESS with a period (miss)');
 
 // a numeric column with two distinct values, and one with a single value (sclab 0.5.0.dev60: the LOESS widens its window to
 // two distinct x, linear between the two level means, the mean with a z * sd / sqrt(n) band for one x): a fully finite fit,
@@ -369,8 +411,11 @@ const trOne = await call('genes.trend', { gene, x_key: 'x_one', fit: 'loess', bi
 assert(trOne.state === 'ok' && finiteFit(trOne) && trOne.fit.y.every((v) => v === trOne.fit.y[0]) && trOne.fit.lo[0] < trOne.fit.y[0] && trOne.fit.y[0] < trOne.fit.hi[0], 'single-value X: a finite fit, constant (the mean), with a band around it, no RuntimeWarning');
 const trCont = await call('genes.trend', { gene, x_key: 'total_counts', fit: 'loess', hist: null, n_points: 0 }, 'trend, continuous X (no warning)');
 assert(finiteFit(trCont), 'continuous X: finite fit, no RuntimeWarning');
+const trTieSp = await call('genes.trend', { gene, x_key: 'x_tied', fit: 'spline', bins: 2, hist: null, n_points: 0 });
+assert(trTieSp.state === 'miss' && trTieSp.reason === 'fit' && trTieSp.message === 'No spline fit' && /LOESS/.test(trTieSp.why), `two-level X with the spline: miss fit, "${trTieSp.message}" · ${trTieSp.why}`);
 await py.runPythonAsync('import warnings\nwarnings.filters.pop(0)');
 mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trTie), 'trend with tied X', 1e-6);
+mismatch(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'spline', hist: null, nPoints: 0 }), trTieSp, 'spline on tied X (miss)');
 mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_one', x: Float64Array.from(peek('a.obs["x_one"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trOne), 'trend with a single-value X', 1e-6);
 await py.runPythonAsync('import sclab_web.rpc as r\nr.S.adata.obs.drop(columns=["x_tied", "x_one"], inplace=True)');
 
