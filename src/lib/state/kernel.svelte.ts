@@ -36,7 +36,7 @@ export function gbText(bytes: number): string {
  * The command that installs `pkg` into a kernel's environment, by its package manager (hello's package_manager kind;
  * unknown: pip). conda: `python -m pip install` (whether conda-forge has it can't be known here); pixi: `pixi add
  * --pypi`; uv: `uv pip install`; pip, none or unknown: `pip install`. `min`: the oldest version that works, pinned the
- * same way in every form and quoted for the shell (`"sclab>=0.5.0.dev60"`). `upgrade`: -U where the tool has it (pixi
+ * same way in every form and quoted for the shell (`"sclab>=0.5.0.dev61"`). `upgrade`: -U where the tool has it (pixi
  * add updates the pin itself).
  */
 export function installCommand(pkg: string, manager?: PackageManager['kind'] | null, min?: string | null, upgrade = false): string {
