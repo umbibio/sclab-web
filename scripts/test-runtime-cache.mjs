@@ -373,7 +373,7 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   globalThis.location = { protocol: 'http:', search: '?backend=mock' };
   const store = new Map();
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-  const { runtime, stripModel, phaseRows } = await import(pathToFileURL(join(out, 'state.js')).href);
+  const { runtime, stripModel, phaseRows, headline, phaseTitle } = await import(pathToFileURL(join(out, 'state.js')).href);
   const MB = 2 ** 20;
   const set = (download) => {
     runtime.status = 'booting';
@@ -382,6 +382,12 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
     runtime.phases.start = { status: 'todo' };
   };
   const row = () => phaseRows()[1];
+  const titles = () => [stripModel().title, row().title, headline().subtitle];
+  const fail = (download) => {
+    set(download);
+    runtime.status = 'failed';
+    return [headline().subtitle, phaseTitle('download')];
+  };
   const strip = () => {
     const s = stripModel();
     return { title: s.title, detail: s.detail, measure: s.measure ?? '', bar: s.bar };
@@ -390,23 +396,37 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   set({ status: 'running', done: 0, total: 0, cached: 54 * MB });
   eq(strip(), { title: 'Reading the runtime', detail: 'From cache', measure: '', bar: 'ind' }, 'strip: all from cache');
   eq([row().detail, row().measure, row().bar], ['From cache · nothing to download', '', 'ind'], 'row: all from cache, running');
+  eq(titles(), ['Reading the runtime', 'Loading the Python runtime', 'Loading the Python runtime'], 'titles: all from cache (strip, phase 2, headline)');
   set({ status: 'ok', done: 0, total: 0, cached: 54 * MB, endedAt: Date.now() });
   eq([row().detail, row().measure], ['From cache · nothing downloaded', 'from cache'], 'row: all from cache, done');
 
   set({ status: 'running', done: 0, total: 54 * MB });
   eq(row().detail, 'Later visits use the browser cache', 'row: first visit, running');
+  eq(titles(), ['Downloading runtime', 'Downloading the Python runtime', 'Downloading the Python runtime'], 'titles: first visit, before any bytes');
+  set({ status: 'running' });
+  eq([row().title, headline().subtitle], ['Downloading the Python runtime', 'Downloading the Python runtime'], 'titles: before the worker reports the plan');
   set({ status: 'running', done: 38 * MB, total: 54 * MB, cached: 0 });
   eq(strip(), { title: 'Downloading runtime', detail: '38 of 54 MB · later visits use the browser cache', measure: '70%', bar: 'det' }, 'strip: first visit');
   set({ status: 'ok', done: 54 * MB, total: 54 * MB, cached: 0, endedAt: Date.now() });
   eq(row().detail, '54 MB downloaded', 'row: first visit, done');
 
   set({ status: 'running', done: 6 * MB, total: 12 * MB, cached: 42 * MB });
-  eq(strip(), { title: 'Downloading runtime', detail: '6 of 12 MB · 42 MB from cache', measure: '50%', bar: 'det' }, 'strip: new release, part from cache');
+  eq(strip(), { title: 'Updating runtime', detail: '6 of 12 MB · 42 MB from cache', measure: '50%', bar: 'det' }, 'strip: new release, part from cache');
+  eq(titles(), ['Updating runtime', 'Updating the Python runtime', 'Updating the Python runtime'], 'titles: new release (strip, phase 2, headline)');
   eq([row().detail, row().measure, row().bar], ['42 MB from cache', '6 of 12 MB', 'det'], 'row: new release, running');
   set({ status: 'ok', done: 12 * MB, total: 12 * MB, cached: 42 * MB, endedAt: Date.now() });
   eq(row().detail, '12 MB downloaded · 42 MB from cache', 'row: new release, done');
   set({ status: 'ok', done: 11173, total: 11173, cached: 53 * MB, endedAt: Date.now() });
   eq(row().detail, '11 KB downloaded · 53 MB from cache', 'row: new release with one small changed wheel, done');
+
+  // a failure in phase 2 names the variant that was running
+  eq(fail({ status: 'failed', done: 0, total: 0, cached: 54 * MB }), ['Phase 2 of 4 failed · Loading the Python runtime', 'Loading the Python runtime'], 'failure: all from cache');
+  eq(fail({ status: 'failed', done: 6 * MB, total: 12 * MB, cached: 42 * MB }), ['Phase 2 of 4 failed · Updating the Python runtime', 'Updating the Python runtime'], 'failure: new release');
+  eq(fail({ status: 'failed', done: 6 * MB, total: 54 * MB, cached: 0 }), ['Phase 2 of 4 failed · Downloading the Python runtime', 'Downloading the Python runtime'], 'failure: first visit');
+  set({ status: 'ok', done: 6 * MB, total: 12 * MB, cached: 42 * MB, endedAt: Date.now() });
+  runtime.phases.start = { status: 'failed' };
+  runtime.status = 'failed';
+  eq([headline().subtitle, phaseTitle('start')], ['Phase 3 of 4 failed · Starting Python and loading sclab', 'Starting Python and loading sclab'], 'failure: phase 3 title unchanged');
 }
 
 console.log(`test-runtime-cache: ${n} checks passed`);

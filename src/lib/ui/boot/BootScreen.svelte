@@ -4,13 +4,13 @@
 <script lang="ts">
   import { version } from '../../../../package.json';
   import { BROWSERS, browser, browserFeatures, type BrowserId } from '../../state/browser';
-  import { PHASES, PHASE_TITLE, runtime } from '../../state/runtime.svelte';
+  import { PHASES, runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
   import AppHeader from '../common/AppHeader.svelte';
   import ProgressBar from '../common/ProgressBar.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import Icon from '../Icon.svelte';
-  import { bootCauses, bootTotal, headline, phaseRows } from './bootModel';
+  import { bootCauses, bootTotal, headline, phaseRows, phaseTitle } from './bootModel';
   import Notices from './Notices.svelte';
 
   const head = $derived(headline());
@@ -40,7 +40,7 @@
   async function copyDetails() {
     const e = runtime.error;
     const text = [
-      `Failed in phase ${failIdx + 1}: ${PHASE_TITLE[PHASES[failIdx]]}`,
+      `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`,
       e ? `${e.type}: ${e.message}` : '',
       e?.traceback ?? '',
       `Browser: ${BROWSERS[browser].name}`,
@@ -120,7 +120,7 @@
           <div class="fail-box" role="alert">
             <div class="fail-head">
               <Icon name="x" size={16} style="color:var(--sc-danger)" />
-              <span>{kernel ? 'Kernel connection failed' : `Failed in phase ${failIdx + 1}: ${PHASE_TITLE[PHASES[failIdx]]}`}</span>
+              <span>{kernel ? 'Kernel connection failed' : `Failed in phase ${failIdx + 1}: ${phaseTitle(PHASES[failIdx])}`}</span>
             </div>
             <pre>{failText}</pre>
             <div class="actions">

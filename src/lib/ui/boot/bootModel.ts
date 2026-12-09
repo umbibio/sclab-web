@@ -35,6 +35,20 @@ const allCached = (ph: PhaseState) => ph.total === 0 && (ph.cached ?? 0) > 0;
 /** "· 41 MB from cache" when part of the runtime came from the cache (a new release reusing unchanged files). */
 const cachedTail = (ph: PhaseState) => ((ph.cached ?? 0) > 0 ? ` · ${fmtMB(ph.cached!)}\u00a0MB from cache` : '');
 
+/** What phase 2 does this run (Boot board RT_TITLE): downloads everything (nothing cached), loads from the cache (all
+ *  cached) or updates (part cached: a new release). Before the worker's first report: downloading. */
+const RT_TITLE = { none: 'Downloading the Python runtime', full: 'Loading the Python runtime', part: 'Updating the Python runtime' };
+function runtimeMode(): keyof typeof RT_TITLE {
+  const ph = runtime.phases.download;
+  if ((ph.cached ?? 0) <= 0) return 'none';
+  return ph.total === 0 ? 'full' : 'part';
+}
+
+/** A phase's title on the boot screen (its row, the failure line): phase 2 names the variant that ran. */
+export function phaseTitle(p: BootPhase): string {
+  return p === 'download' ? RT_TITLE[runtimeMode()] : PHASE_TITLE[p];
+}
+
 export function envLine(): string {
   const env = runtime.env;
   if (!env) return '';
@@ -76,7 +90,7 @@ export function stripModel(): StripModel {
       return {
         tone: 'run',
         shape: 'running',
-        title: 'Downloading runtime',
+        title: runtimeMode() === 'part' ? 'Updating runtime' : 'Downloading runtime',
         measure: `${pct}%`,
         detail: `${fmtMB(ph.done ?? 0)} of ${fmtMB(ph.total)}\u00a0MB${cachedTail(ph) || ' · later visits use the browser cache'}`,
         bar: 'det',
@@ -162,7 +176,7 @@ export function phaseRows(): PhaseRow[] {
     return {
       phase: p,
       num: `Phase ${i + 1}`,
-      title: PHASE_TITLE[p],
+      title: phaseTitle(p),
       status: st,
       stateText: STATE_TEXT[st],
       detail: detailOf(p, st),
@@ -187,7 +201,7 @@ export function headline(): { title: string; subtitle: string; overall: string; 
     const i = Math.max(0, runtime.failedIndex);
     return {
       title: 'sclab could not start',
-      subtitle: `Phase ${i + 1} of 4 failed · ${PHASE_TITLE[PHASES[i]]}`,
+      subtitle: `Phase ${i + 1} of 4 failed · ${phaseTitle(PHASES[i])}`,
       overall: `Phase ${i + 1} of 4 failed`,
       kind: 'failed',
     };
@@ -195,7 +209,7 @@ export function headline(): { title: string; subtitle: string; overall: string; 
   const i = runtime.currentIndex;
   if (PHASES[i] === 'isolation')
     return { title: 'First-time setup', subtitle: 'Installs a service worker · later starts are faster', overall: 'Phase 1 of 4', kind: 'running' };
-  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: 'Downloading the Python runtime', overall: `Phase ${i + 1} of 4`, kind: 'running' };
+  if (PHASES[i] === 'download') return { title: 'Starting sclab', subtitle: phaseTitle('download'), overall: `Phase ${i + 1} of 4`, kind: 'running' };
   return { title: 'Starting sclab', subtitle: 'Loading Python in this browser', overall: `Phase ${i + 1} of 4`, kind: 'running' };
 }
 
