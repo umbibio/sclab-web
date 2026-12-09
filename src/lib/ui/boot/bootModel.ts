@@ -197,7 +197,7 @@ export function kernelCauses(): { name: string; text: string; likely: boolean }[
   return [
     { name: `Can't reach ${runtime.kernelHost}`, text: 'Start Jupyter there', likely: t === 'KernelUnreachable' },
     { name: 'Wrong token', text: 'Copy it from the Jupyter start-up output', likely: t === 'KernelAuth' },
-    { name: 'Origin not allowed', text: `Restart Jupyter with --ServerApp.allow_origin=${origin}`, likely: false },
+    { name: 'Origin not allowed', text: `Restart Jupyter with --ServerApp.allow_origin=${origin}`, likely: t === 'KernelOrigin' },
   ];
 }
 

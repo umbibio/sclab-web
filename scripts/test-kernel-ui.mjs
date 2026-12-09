@@ -1,7 +1,8 @@
 // The kernel connection in the app (track A of the kernel UI): runtime.switchBackend and the kernel store
 // (state/kernel.svelte.ts) in node, against scripts/fake-jupyter.mjs for the kernel and MockBackend for the browser. No
-// DOM, no Python. Checks: the install command per package manager (pure function); Test and Connect results and their
-// wording (unreachable, origin not allowed, wrong token, sclab too old, kernel in use); Test switches nothing and shuts
+// DOM, no Python. The kernel's fetch is a cross-origin isolated page's (scripts/browser-fetch.mjs: CORS, COEP) and the
+// fake sends Jupyter's headers. Checks: the install command per package manager (pure function); Test and Connect
+// results and their wording (unreachable, origin not allowed, wrong token, sclab too old, kernel in use); Test switches nothing and shuts
 // its kernel down; Connect with no dataset switches at once ("Switched to Jupyter kernel"), with a dataset goes through
 // backendSwitch (cancel stays, switch takes over without a toast of its own); Remember on this device on and off; the
 // token is never in app state, a toast, the log, the bug report or the URL; the connection's states drive the top bar,
@@ -15,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { browserFetch, reachFrom } from './browser-fetch.mjs';
 import { startFakeJupyter } from './fake-jupyter.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -96,20 +98,20 @@ eq(
 // ---------------------------------------------------------------- failures as the form shows them (pure)
 
 const err = (type, message = '') => new S.BackendError({ type, message });
-eq(failureOf(err('KernelUnreachable'), 'localhost:8888', ORIGIN, false), { ok: false, id: 'unreachable', text: "Can't reach localhost:8888 · start Jupyter there", act: 'retry', actLabel: 'Retry' }, 'unreachable');
+eq(failureOf(err('KernelUnreachable'), 'localhost:8888', ORIGIN), { ok: false, id: 'unreachable', text: "Can't reach localhost:8888 · start Jupyter there", act: 'retry', actLabel: 'Retry' }, 'unreachable');
 eq(
-  failureOf(err('KernelUnreachable'), 'localhost:8888', ORIGIN, true),
+  failureOf(err('KernelOrigin'), 'localhost:8888', ORIGIN),
   { ok: false, id: 'origin', text: 'Origin not allowed · restart Jupyter with this option', code: `jupyter server --ServerApp.allow_origin=${ORIGIN}` },
-  'it answers but the page may not read it: origin not allowed, the command with this origin',
+  'it answers but not to this origin: origin not allowed, the command with this origin',
 );
-eq(failureOf(err('KernelAuth'), 'h', ORIGIN, null).text, 'Wrong token · copy it from the Jupyter start-up output', 'wrong token');
-eq(failureOf(err('SclabMissing'), 'h', ORIGIN, null), { ok: false, id: 'nosclab', text: 'sclab not installed in this kernel', code: `pip install "sclab>=${MIN_SCLAB}"` }, 'sclab missing: the command');
+eq(failureOf(err('KernelAuth'), 'h', ORIGIN).text, 'Wrong token · copy it from the Jupyter start-up output', 'wrong token');
+eq(failureOf(err('SclabMissing'), 'h', ORIGIN), { ok: false, id: 'nosclab', text: 'sclab not installed in this kernel', code: `pip install "sclab>=${MIN_SCLAB}"` }, 'sclab missing: the command');
 eq(
-  failureOf(err('SclabTooOld', 'sclab 0.4.2 in the kernel · needs 0.5.0.dev60 or newer'), 'h', ORIGIN, null),
+  failureOf(err('SclabTooOld', 'sclab 0.4.2 in the kernel · needs 0.5.0.dev60 or newer'), 'h', ORIGIN),
   { ok: false, id: 'oldsclab', text: `sclab 0.4.2 in this kernel · needs ${MIN_SCLAB} or newer`, code: `pip install -U "sclab>=${MIN_SCLAB}"` },
   'sclab too old: its version, the upgrade command',
 );
-eq(failureOf(err('KernelRefused'), 'h', ORIGIN, null), { ok: false, id: 'tab', text: 'Kernel in use by another tab', act: 'newkernel', actLabel: 'Start new kernel' }, 'kernel in use by another tab');
+eq(failureOf(err('KernelRefused'), 'h', ORIGIN), { ok: false, id: 'tab', text: 'Kernel in use by another tab', act: 'newkernel', actLabel: 'Start new kernel' }, 'kernel in use by another tab');
 
 // ---------------------------------------------------------------- the top bar's backend button (pure)
 
@@ -132,13 +134,13 @@ eq(
 
 const pyDir = join(root, 'src/py/sclab_web');
 const appFiles = Object.fromEntries(readdirSync(pyDir).filter((f) => KERNEL_FILES.includes(f)).map((f) => [f, readFileSync(join(pyDir, f), 'utf8')]));
-/** the network: down (every request fails), or the page's origin not allowed (only no-cors requests get through) */
-const net = { down: false, blockOrigin: false };
-const fetchFn = (url, init) => {
-  if (net.down) return Promise.reject(new TypeError('Failed to fetch'));
-  if (net.blockOrigin && init?.mode !== 'no-cors') return Promise.reject(new TypeError('Failed to fetch'));
-  return globalThis.fetch(url, init);
-};
+/** the network down: every request fails. Otherwise as a cross-origin isolated page at ORIGIN sees the server; the
+ *  reach probe as the credentialless worker runs it. */
+const net = { down: false };
+const page = browserFetch({ origin: ORIGIN });
+const fetchFn = (url, init) => (net.down ? Promise.reject(new TypeError('Failed to fetch')) : page(url, init));
+const reachProbe = reachFrom();
+const reach = (url) => (net.down ? Promise.resolve(false) : reachProbe(url));
 const tabStorage = new Map();
 const built = [];
 backendFactories.pyodide = () => {
@@ -153,6 +155,7 @@ backendFactories.kernel = (profile, o = {}) => {
     timeout: 3000,
     deps: {
       fetch: fetchFn,
+      reach,
       WebSocket: globalThis.WebSocket,
       storage: { getItem: (k) => tabStorage.get(k) ?? null, setItem: (k, v) => tabStorage.set(k, String(v)), removeItem: (k) => tabStorage.delete(k) },
       cookie: () => '',
@@ -188,7 +191,7 @@ async function visible() {
   ]);
 }
 
-const fake = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, packageManager: 'conda' });
+const fake = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, packageManager: 'conda', allowOrigin: ORIGIN });
 const host = new URL(fake.baseUrl).host;
 try {
   await runtime.boot();
@@ -203,11 +206,18 @@ try {
   await until(() => fake.kernels.size === 0, 'the test kernel is shut down');
   eq(tabStorage.size, 0, "Test keeps no kernel id for this tab");
 
-  eq((await kernelUi.test(fake.baseUrl, 'wrong-token')).id, 'token', 'Test with a wrong token: wrong token');
+  // a wrong token: Jupyter's 403 carries no CORS headers, so the page reads nothing; GET api tells it apart
+  eq((await kernelUi.test(fake.baseUrl, 'wrong-token')).text, 'Wrong token · copy it from the Jupyter start-up output', 'Test with a wrong token: wrong token');
   eq((await kernelUi.test('http://127.0.0.1:9/', TOKEN)).text, "Can't reach 127.0.0.1:9 · start Jupyter there", 'Test against nothing: can\'t reach');
-  net.blockOrigin = true;
-  eq((await kernelUi.test(fake.baseUrl, TOKEN)).code, `jupyter server --ServerApp.allow_origin=${ORIGIN}`, 'Test, the server answers but not to this origin: the allow_origin command');
-  net.blockOrigin = false;
+  // the server started without this origin (allow_origin not set, or another one): the allow_origin command
+  for (const other of [null, 'http://127.0.0.1:5173']) {
+    fake.allowOrigin = other;
+    const r = await kernelUi.test(fake.baseUrl, TOKEN);
+    eq([r.id, r.text, r.code], ['origin', 'Origin not allowed · restart Jupyter with this option', `jupyter server --ServerApp.allow_origin=${ORIGIN}`], `Test, allow_origin ${other ?? 'not set'}: origin not allowed, the command`);
+  }
+  fake.allowOrigin = ORIGIN;
+  eq(fake.kernels.size, 0, 'the failed Tests left no kernel behind (another origin allowed: stopped before POST api/kernels)');
+  ok(page.log.some(([m, p, r]) => m === 'POST' && p === '/api/kernels' && r === 'cors'), 'the failures above were unreadable to the page');
   eq(kernelUi.profile('http://', ''), null, 'not an address: no profile');
 
   // ---- Connect with no dataset: at once, the toast, the state of the new backend; Remember off: nothing stored

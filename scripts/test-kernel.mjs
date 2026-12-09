@@ -6,6 +6,9 @@
 // fresh bootstrap, a dropped socket (reconnect, the reply kept by the server arrives), the kernel gone (KernelLost), a
 // kernel that died (KernelRestarted, usable again), reattach after a reload (takeover; the old page's comm closes), a
 // duplicated tab (refused, Retry starts its own kernel), an unreachable server, a wrong token, a server that echoes it.
+// Then as a cross-origin isolated page sees the server (scripts/browser-fetch.mjs: CORS and COEP; the fake sends
+// Jupyter's headers): Connect works, a reload's stale kernel id (an unreadable 404) starts a new kernel, and a failure is
+// told apart (diagnose.ts): wrong token, origin not allowed (not set, or another origin), can't reach, can't tell.
 // Throughout: the token is never in an error, an event, a console line or a REST URL.
 //
 //   node scripts/test-kernel.mjs
@@ -14,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
+import { browserFetch, reachFrom } from './browser-fetch.mjs';
 import { startFakeJupyter } from './fake-jupyter.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -166,13 +170,13 @@ const memStorage = () => {
   return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
 };
 
-function backend(fake, { token = TOKEN, storage = memStorage(), nav = 'navigate', files = appFiles, backoff = [20, 20, 20, 20, 20], baseUrl = fake?.baseUrl } = {}) {
+function backend(fake, { token = TOKEN, storage = memStorage(), nav = 'navigate', files = appFiles, backoff = [20, 20, 20, 20, 20], baseUrl = fake?.baseUrl, deps = {} } = {}) {
   const prof = { baseUrl, auth: { kind: 'token', token }, sameOrigin: false };
   const b = new KernelBackend(prof, {
     appVersion: APP,
     sources: async () => files,
     timeout: 3000,
-    deps: { storage, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff, navigationType: () => nav },
+    deps: { storage, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff, navigationType: () => nav, ...deps },
   });
   const events = [];
   b.subscribe((e) => events.push(note(e)));
@@ -402,7 +406,7 @@ for (const lost of [1, 2]) {
   e = await bootFails({ token: '' }, { scenario: 'installed' }, 'no token');
   eq([e.type, / needs a token$/.test(e.message)], ['KernelAuth', true], 'no token: needs a token');
   e = await bootFails({ baseUrl: 'http://127.0.0.1:9/' }, null, 'unreachable');
-  eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9 · not running, or it doesn't allow this page · --ServerApp.allow_origin=http://localhost:5173"], 'unreachable or CORS: one clear message with the origin to allow');
+  eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9"], 'unreachable (node reads an opaque answer itself: nothing answers)');
   // a server that echoes the Authorization header into its error bodies: scrubbed
   const f = await startFakeJupyter({ token: TOKEN, appVersion: APP, leaky: true });
   try {
@@ -410,6 +414,63 @@ for (const lost of [1, 2]) {
     e = await rejects(b.boot(() => {}), 'leaky 404');
     eq([e.type, e.message], ['KernelHTTPError', `Jupyter server at ${new URL(f.baseUrl).host} · not a Jupyter Server API here · Not found · token [redacted]`], 'an echoed token is scrubbed from the message');
     b.detach();
+  } finally {
+    await f.close();
+  }
+}
+
+// ---------------------------------------------------------------- as a cross-origin isolated page sees the server
+{
+  const ORIGIN = 'http://localhost:5173';
+  const page = () => browserFetch({ origin: ORIGIN });
+  const f = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP, allowOrigin: ORIGIN });
+  try {
+    // the origin allowed, the right token: Connect works through CORS (preflights, the allowed origin in every answer)
+    let bf = page();
+    const storage = memStorage();
+    const { b } = backend(f, { storage, deps: { fetch: bf, reach: reachFrom() } });
+    await b.boot(() => {});
+    eq((await b.call('env.info', {})).sclab, '0.5.0.dev60', 'the page: boots and calls through CORS');
+    ok(bf.log.every(([, , r]) => r === 'ok'), 'the page could read every answer');
+    b.detach();
+    // a reload whose kernel is gone: its GET is a 404 without CORS headers (unreadable); the server, origin and token
+    // are fine, so it counts as gone: a new kernel, no takeover
+    const stale = [...storage.m.keys()][0];
+    const oldId = storage.m.get(stale);
+    f.remove(oldId);
+    bf = page();
+    const r2 = backend(f, { storage, nav: 'reload', deps: { fetch: bf, reach: reachFrom() } });
+    await r2.b.boot(() => {});
+    ok(bf.log.some(([m, path, r]) => m === 'GET' && path.startsWith('/api/kernels/') && r === 'cors'), "the stale kernel's 404 was unreadable");
+    eq([r2.b.conn.reattached, f.kernels.size, !!storage.m.get(stale) && storage.m.get(stale) !== oldId], [false, 1, true], 'a stale kernel id: a new kernel started');
+    r2.b.detach();
+
+    // a wrong token: Jupyter's 403 has no CORS headers (the page reads nothing), GET api does: "Wrong token"
+    bf = page();
+    let e = await bootFails({ token: 'wrong-token-1234', deps: { fetch: bf, reach: reachFrom() } }, { scenario: 'installed', allowOrigin: ORIGIN }, 'the page: wrong token');
+    eq([e.type, e.message.includes('refused the token'), e.message.includes('wrong-token-1234')], ['KernelAuth', true, false], 'the page, a wrong token: KernelAuth');
+    ok(bf.log.some(([m, path, r]) => m === 'POST' && path === '/api/kernels' && r === 'cors'), "the page, a wrong token: the 403 itself was unreadable");
+    e = await bootFails({ token: '', deps: { fetch: page(), reach: reachFrom() } }, { scenario: 'installed', allowOrigin: ORIGIN }, 'the page: no token');
+    eq([e.type, / needs a token$/.test(e.message)], ['KernelAuth', true], 'the page, no token: needs a token');
+
+    // the origin not allowed (allow_origin not set, or another origin): KernelOrigin with the command
+    for (const allowOrigin of [null, 'http://127.0.0.1:5173']) {
+      bf = page();
+      e = await bootFails({ deps: { fetch: bf, reach: reachFrom() } }, { scenario: 'installed', allowOrigin }, `the page: origin not allowed (${allowOrigin})`);
+      eq([e.type, e.message], ['KernelOrigin', `The Jupyter server at ${e.message.split(' ')[4]} doesn't allow this page · --ServerApp.allow_origin=${ORIGIN}`], `the page, allow_origin ${allowOrigin ?? 'not set'}: origin not allowed`);
+      ok(bf.log.every(([, , r]) => r === 'cors'), `the page, allow_origin ${allowOrigin ?? 'not set'}: nothing readable`);
+    }
+    // what the old probe did: an opaque no-cors request from the isolated page is blocked by COEP (no CORP from Jupyter)
+    bf = page();
+    await rejects(bf(f.baseUrl + 'api', { mode: 'no-cors' }), 'no-cors under COEP');
+    eq(bf.log, [['GET', '/api', 'coep']], "the page's own no-cors probe: blocked by COEP require-corp");
+    ok(f.requests.filter((q) => q.method !== 'WS').every((q) => !q.tokenInUrl), 'the page: no REST request with the token in its URL');
+
+    // nothing there: can't reach; the probe can't tell (a browser without COEP credentialless): the combined message
+    e = await bootFails({ baseUrl: 'http://127.0.0.1:9/', deps: { fetch: page(), reach: reachFrom() } }, null, 'the page: unreachable');
+    eq([e.type, e.message], ['KernelUnreachable', "Can't reach the Jupyter server at 127.0.0.1:9"], "the page, nothing there: can't reach");
+    e = await bootFails({ deps: { fetch: page(), reach: async () => null } }, { scenario: 'installed', allowOrigin: null }, 'the page: cannot tell');
+    eq([e.type, e.message.endsWith(`· not running, or it doesn't allow this page · --ServerApp.allow_origin=${ORIGIN}`)], ['KernelUnreachable', true], "the page, the probe can't tell: both causes named");
   } finally {
     await f.close();
   }

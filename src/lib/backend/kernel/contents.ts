@@ -5,19 +5,19 @@
 //   upload    PUT    api/contents/<path>  {type: 'file', format: 'base64', chunk: 1, 2, …, -1, content}
 //                                          Jupyter's LargeFileManager: chunk 1 creates the file, the next ones append,
 //                                          -1 is the last; the folder is made first (PUT {type: 'directory'})
-//   download  GET    files/<path>                             streamed, progress from Content-Length
 //   remove    DELETE api/contents/<path>
 //
-// Auth as every REST call (profile.ts): the token in the Authorization header, or same-origin cookie + X-XSRFToken.
-// One exception: a cross-origin download. Jupyter answers no CORS preflight on files/ (only its API handlers do), so
-// that GET must be a "simple" request without an Authorization header: the token goes into its query (Jupyter's own
-// `?token=`, which its request log redacts), as for the kernel socket. That URL is never logged, shown or put in an
-// error. Abort: an AbortSignal; the call rejects with type 'Cancelled' (a partial upload is deleted).
+// Auth as every REST call (profile.ts): the token in the Authorization header, or same-origin cookie + X-XSRFToken;
+// never in a URL. A download (server → browser) doesn't use Jupyter's files/: that handler answers no CORS preflight, so
+// a cross-origin page could only reach it with the token in the query. The kernel reads the file in pieces over the
+// comm instead (KernelBackend.download, `dataset.read_file`). Abort: an AbortSignal; the call rejects with type
+// 'Cancelled' (a partial upload is deleted).
 import { BackendError } from '../protocol';
+import { diagnose, type ReachProbe } from './diagnose';
 import { restCredentials, restHeaders, restUrl, scrub, type KernelProfile } from './profile';
 
 /** The server folder the backend switch's temporary files go to (under the server root; not hidden: Jupyter's
- *  files/ serves no hidden path). The kernel deletes what it wrote or opened there at the latest when it shuts down. */
+ *  contents API refuses hidden paths). The kernel deletes what it wrote or opened there at the latest when it shuts down. */
 export const TEMP_DIR = 'sclab-web-tmp';
 /** Upload chunk: 8 MB of file (about 11 MB of base64 JSON per request; Jupyter's body limit is 512 MB). */
 export const CHUNK_BYTES = 8 * 2 ** 20;
@@ -50,6 +50,8 @@ export interface FilesDeps {
   fetch: typeof fetch;
   /** document.cookie (cookie mode's _xsrf) */
   cookie: () => string;
+  /** does anything answer at a URL (diagnose.ts); null: can't tell */
+  reach?: ReachProbe;
 }
 
 /** "data/My file.h5ad" -> "data/My%20file.h5ad" (each segment encoded, slashes kept). */
@@ -143,63 +145,6 @@ export class JupyterFiles {
     }
   }
 
-  // ------------------------------------------------------------------ download
-
-  /** The URL of files/<path> and how to fetch it (see the top: a cross-origin token goes into the query). */
-  private fileRequest(path: string): { url: string; init: RequestInit } {
-    const p = this.profile;
-    const url = new URL(restUrl(p, `files/${encodePath(path)}`));
-    const init: RequestInit = { method: 'GET', cache: 'no-store', credentials: restCredentials(p) };
-    if (p.auth.kind === 'token' && p.auth.token) {
-      if (p.sameOrigin) init.headers = { Authorization: `token ${p.auth.token}` };
-      else url.searchParams.set('token', p.auth.token);
-    }
-    return { url: url.href, init };
-  }
-
-  /** Download files/<path>, streamed (progress against Content-Length). */
-  async download(path: string, o: TransferOptions = {}): Promise<Blob> {
-    const { url, init } = this.fileRequest(path);
-    let res: Response;
-    try {
-      res = await this.deps.fetch(url, { ...init, signal: o.signal });
-    } catch (e) {
-      if (isAbort(e) || o.signal?.aborted) throw cancelled();
-      throw new BackendError({ type: 'KernelUnreachable', message: `Can't reach the Jupyter server at ${this.host}` });
-    }
-    if (!res.ok) throw await this.httpError(res, `files/${path}`);
-    const total = Number(res.headers.get('Content-Length')) || 0;
-    const parts: Uint8Array<ArrayBuffer>[] = [];
-    let done = 0;
-    o.onProgress?.(0, total);
-    try {
-      if (!res.body) {
-        const b = new Uint8Array(await res.arrayBuffer());
-        parts.push(b);
-        done = b.length;
-      } else {
-        const reader = res.body.getReader();
-        for (;;) {
-          if (o.signal?.aborted) {
-            void reader.cancel().catch(() => {});
-            throw cancelled();
-          }
-          const { done: end, value } = await reader.read();
-          if (end) break;
-          parts.push(value as Uint8Array<ArrayBuffer>);
-          done += value.length;
-          o.onProgress?.(done, total);
-        }
-      }
-    } catch (e) {
-      if (isAbort(e) || o.signal?.aborted) throw cancelled();
-      if (e instanceof BackendError) throw e;
-      throw new BackendError({ type: 'KernelHTTPError', message: `Download from ${this.host} broke off · ${scrub(String((e as Error)?.message ?? e), this.profile)}` });
-    }
-    if (total && done !== total) throw new BackendError({ type: 'KernelHTTPError', message: `Download from ${this.host} incomplete · ${done} of ${total} bytes` });
-    return new Blob(parts, { type: 'application/x-hdf5' });
-  }
-
   // ------------------------------------------------------------------ delete
 
   /** Delete a file (gone already: fine). */
@@ -222,13 +167,24 @@ export class JupyterFiles {
       });
     } catch (e) {
       if (isAbort(e) || signal?.aborted) throw cancelled();
-      throw new BackendError({ type: 'KernelUnreachable', message: `Can't reach the Jupyter server at ${this.host}` });
+      // nothing readable (diagnose.ts): cross-origin, an error answer (a wrong token's 403, a 404) reads like this too
+      const cause = this.profile.sameOrigin ? 'unreachable' : await diagnose(this.profile, this.deps.fetch, this.deps.reach);
+      if (cause === 'unreadable' && missingOk) return null;
+      throw this.failure(cause);
     }
     if (res.status === 404 && missingOk) return null;
     if (!res.ok) throw await this.httpError(res, decodeURIComponent(path.replace(/\?.*$/, '')));
     if (res.status === 204) return null;
     const text = await res.text();
     return (text ? JSON.parse(text) : null) as T | null;
+  }
+
+  /** A request that got nothing readable, by its cause. */
+  private failure(cause: Awaited<ReturnType<typeof diagnose>>): BackendError {
+    if (cause === 'token') return new BackendError({ type: 'KernelAuth', message: `The Jupyter server at ${this.host} refused the token` });
+    if (cause === 'origin') return new BackendError({ type: 'KernelOrigin', message: `The Jupyter server at ${this.host} doesn't allow this page` });
+    if (cause === 'unreadable') return new BackendError({ type: 'KernelHTTPError', message: `Jupyter server at ${this.host} · the request failed · no readable answer` });
+    return new BackendError({ type: 'KernelUnreachable', message: `Can't reach the Jupyter server at ${this.host}` });
   }
 
   /** An HTTP error as a BackendError without the token: auth, not found, the disk full (DiskFull), else the status. */

@@ -3,6 +3,7 @@
 // A dropped socket is reopened with the same session id (the server replays what it buffered meanwhile): 5 attempts
 // with backoff, then the connection is lost. Errors never carry the token (`scrub`).
 import { BackendError } from '../protocol';
+import { diagnose, type FailureCause, type ReachProbe } from './diagnose';
 import { kernelLabel, restCredentials, restHeaders, restUrl, scrub, wsUrl, type KernelProfile } from './profile';
 import { decodeMessage, encodeMessage, uuid, type JupyterMessage } from './wire';
 
@@ -28,6 +29,8 @@ export interface KernelDeps {
   backoff?: number[];
   /** how the page was reached ('reload', 'navigate', ...: PerformanceNavigationTiming.type) */
   navigationType: () => string;
+  /** does anything answer at a URL (diagnose.ts: tells "Origin not allowed" from "Can't reach"); null: can't tell */
+  reach?: ReachProbe;
 }
 
 export const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
@@ -74,7 +77,8 @@ export class JupyterConnection {
 
   // ------------------------------------------------------------------ REST
 
-  /** A REST call; null for 204 (or 404 with `missingOk`). Errors: KernelUnreachable, KernelAuth, KernelHTTPError. */
+  /** A REST call; null for 204 (or 404 with `missingOk`). Errors: KernelUnreachable, KernelOrigin, KernelAuth,
+   *  KernelHTTPError. */
   async rest<T>(method: string, path: string, body?: unknown, missingOk = false): Promise<T | null> {
     let res: Response;
     try {
@@ -86,8 +90,14 @@ export class JupyterConnection {
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
       });
     } catch {
-      // a refused connection and a CORS rejection look the same to a page: a TypeError, nothing else
-      throw new BackendError({ type: 'KernelUnreachable', message: this.unreachable() });
+      // nothing readable: a refused connection, an origin the server doesn't allow and (cross-origin) any error answer,
+      // a wrong token's 403 too, look the same to a page. diagnose.ts tells them apart.
+      if (this.profile.sameOrigin) throw new BackendError({ type: 'KernelUnreachable', message: this.unreachable('unreachable') });
+      const cause = await diagnose(this.profile, this.deps.fetch, this.deps.reach);
+      // an error answer the page can't read while the server, origin and token are fine: for a lookup that may miss
+      // (this tab's kernel, a shutdown) that is its 404
+      if (cause === 'unreadable' && missingOk) return null;
+      throw this.failure(cause);
     }
     if (res.status === 401 || res.status === 403) throw new BackendError({ type: 'KernelAuth', message: this.authMessage() });
     if (res.status === 404 && missingOk) return null;
@@ -107,8 +117,23 @@ export class JupyterConnection {
     return (text ? JSON.parse(text) : null) as T | null;
   }
 
-  private unreachable(): string {
-    return this.profile.sameOrigin
+  /** The error of a request that got nothing readable, by its cause (diagnose.ts). */
+  private failure(cause: FailureCause): BackendError {
+    switch (cause) {
+      case 'token':
+        return new BackendError({ type: 'KernelAuth', message: this.authMessage() });
+      case 'origin':
+        return new BackendError({ type: 'KernelOrigin', message: `The Jupyter server at ${this.host} doesn't allow this page · --ServerApp.allow_origin=${this.deps.pageOrigin}` });
+      case 'unreadable':
+        return new BackendError({ type: 'KernelHTTPError', message: `Jupyter server at ${this.host} · the request failed · no readable answer` });
+      default:
+        return new BackendError({ type: 'KernelUnreachable', message: this.unreachable(cause) });
+    }
+  }
+
+  /** 'unknown': the page can't tell a server that isn't there from one that doesn't allow this origin */
+  private unreachable(cause: 'unreachable' | 'unknown'): string {
+    return cause === 'unreachable'
       ? `Can't reach the Jupyter server at ${this.host}`
       : `Can't reach the Jupyter server at ${this.host} · not running, or it doesn't allow this page · --ServerApp.allow_origin=${this.deps.pageOrigin}`;
   }
@@ -123,6 +148,9 @@ export class JupyterConnection {
   /** Reattach to this tab's kernel if it still exists, else start one; then open the socket. */
   async start(): Promise<void> {
     this.state = 'connecting';
+    // cross-origin: GET api first (no login, no token). A server that doesn't allow this page then fails here, before
+    // a POST that would start a kernel the page can't learn about (with another origin allowed, the preflight passes)
+    if (!this.profile.sameOrigin) await this.rest('GET', 'api');
     const stored = this.readStored();
     let model: KernelModel | null = null;
     if (stored) model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(stored)}`, undefined, true);

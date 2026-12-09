@@ -9,8 +9,16 @@
 //
 // scenario: 'installed' (sclab_web of the app's version) · 'old-version' (another sclab_web) · 'missing' (no sclab_web) ·
 // 'no-sclab' · 'old-sclab'. leaky: error bodies echo the request's Authorization header (scrub must remove it).
+// Headers and origin checks as jupyter_server 2.21 sends them (scripts/browser-fetch.mjs reads them as a browser does):
+// `allowOrigin` (--ServerApp.allow_origin; null: not set) goes into Access-Control-Allow-Origin of every answer that
+// isn't an error; an error answer (403, 404, 500, ...) has no CORS header at all; a token-authenticated answer with no
+// allowOrigin echoes the request's Origin. A preflight (OPTIONS) is answered without login, echoing the Origin when
+// allowOrigin is set and Authorization is asked for; files/ answers no preflight (405). GET /api needs no login; an API
+// request from another origin that allowOrigin doesn't name, without the token, is a 404. No answer carries
+// Cross-Origin-Resource-Policy.
 // The contents API and files/ serve an in-memory root (fake.files, fake.dirs; fake.chunks logs uploads; fake.quota,
-// fake.filesDelayMs, fake.putDelayMs); fake.handlers[method] answers comm calls a test scripts (the backend switch),
+// fake.filesDelayMs, fake.putDelayMs); dataset.read_file reads that root over the comm (fake.reads, fake.readDelayMs);
+// fake.handlers[method] answers comm calls a test scripts (the backend switch),
 // fake.fallback(method, params) any other method the canned replies don't know.
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -48,7 +56,7 @@ function encodeFrame(msg, buffers) {
 
 // ---------------------------------------------------------------- the server
 
-export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev60', dropIopub = 0, packageManager = 'pip', memSource = 'cgroup' } = {}) {
+export async function startFakeJupyter({ token = '', scenario = 'installed', appVersion = '0.1.0-dev.17', leaky = false, sclab = '0.5.0.dev60', dropIopub = 0, packageManager = 'pip', memSource = 'cgroup', allowOrigin = null } = {}) {
   // dropIopub: the first N execute_requests lose their iopub output (a PUB/SUB subscription not live yet after a restart)
   let iopubToDrop = dropIopub;
   const kernels = new Map();
@@ -160,7 +168,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   }
   /** a test's own comm answers, by method: (params, {files, event, kernel}) => result | {error} | Promise */
   const handlers = {};
-  const fake = { quota: null, filesDelayMs: 0, putDelayMs: 0 };
+  const fake = { quota: null, filesDelayMs: 0, putDelayMs: 0, readDelayMs: 0, reads: [], allowOrigin };
 
   const resetKernel = (k) => {
     k.registered = null;
@@ -173,7 +181,34 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   const http = createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     requests.push({ method: req.method, path: url.pathname, tokenInUrl: url.searchParams.has('token'), auth: !!req.headers.authorization });
+    const origin = req.headers.origin;
+    const tokenAuthed = !!token && authed(req, url);
+    const api = url.pathname === '/api' || url.pathname.startsWith('/api/');
+    // CORS as Jupyter sets it in prepare(); an error answer loses it (tornado's send_error clears the headers)
+    const writeHead = res.writeHead.bind(res);
+    res.writeHead = (status, headers = {}) => {
+      const h = { ...headers };
+      if (status < 400) {
+        if (fake.allowOrigin) h['Access-Control-Allow-Origin'] = fake.allowOrigin;
+        else if (tokenAuthed && origin) h['Access-Control-Allow-Origin'] = origin;
+      }
+      return writeHead(status, h);
+    };
+    if (req.method === 'OPTIONS') {
+      if (!api) return json(res, 405, { message: 'Method not allowed' });
+      const wantsAuth = (req.headers['access-control-request-headers'] ?? '').toLowerCase().split(',').some((x) => x.trim() === 'authorization');
+      const h = { 'Access-Control-Allow-Headers': 'accept, content-type, authorization, x-xsrftoken', 'Access-Control-Allow-Methods': 'GET, PUT, POST, PATCH, DELETE, OPTIONS' };
+      if (fake.allowOrigin) h['Access-Control-Allow-Origin'] = wantsAuth && origin ? origin : fake.allowOrigin;
+      writeHead(200, h);
+      return res.end();
+    }
+    // APIHandler.check_origin: another origin than the server's own, not allowed, no token → 404
+    const ownOrigin = `http://${req.headers.host}`;
+    const badOrigin = api && origin && origin !== ownOrigin && !tokenAuthed && fake.allowOrigin !== '*' && fake.allowOrigin !== origin;
+    if (url.pathname === '/api' && req.method === 'GET') return badOrigin ? json(res, 404, { message: 'Not Found', reason: null }) : json(res, 200, { version: '2.21.1' });
     if (!authed(req, url)) return json(res, 403, { message: leaky ? `Forbidden · got ${req.headers.authorization ?? 'nothing'}` : 'Forbidden' });
+    if (badOrigin) return json(res, 404, { message: 'Not Found', reason: null });
+    if (url.pathname === '/api/status' && req.method === 'GET') return json(res, 200, { started: '2026-12-09T10:00:00Z', kernels: kernels.size, connections: 0 });
     if (url.pathname === '/api/contents' || url.pathname.startsWith('/api/contents/')) return contentsApi(req, res, decodeURIComponent(url.pathname.slice('/api/contents'.length)).replace(/^\/+|\/+$/g, ''));
     if (url.pathname.startsWith('/files/')) return serveFile(req, res, decodeURIComponent(url.pathname.slice('/files/'.length)));
     const m = url.pathname.match(/^\/api\/kernels(?:\/([^/]+))?(?:\/(interrupt|restart))?$/);
@@ -354,6 +389,20 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
         }
         case 'dataset.server_file':
           return reply({ ok: true, result: { path: p.path, name: p.path.split('/').pop(), bytes: 10 } });
+        case 'dataset.read_file': {
+          // as kernel.py: up to `length` bytes from `offset` as the buffer `data` (none when nothing is left)
+          if (handlers[data.method]) break;
+          const b = files.get(p.path);
+          if (!b) return reply({ ok: false, error: { type: 'FileNotFoundError', message: `No such file on the server: ${p.path}` } });
+          const piece = b.subarray(p.offset, p.offset + Math.min(p.length, 64 * 2 ** 20));
+          fake.reads.push({ path: p.path, offset: p.offset, n: piece.length });
+          const body = { ok: true, result: { size: b.length, offset: p.offset, n: piece.length } };
+          if (!piece.length) return reply(body);
+          const go = () => reply({ ...body, buffers: [{ name: 'data', dtype: '|u1', n: piece.length }] }, [new Uint8Array(piece)]);
+          if (fake.readDelayMs) setTimeout(go, fake.readDelayMs);
+          else go();
+          return;
+        }
         case 'dataset.fetch_url':
           event({ type: 'progress', label: 'Downloading', done: 3, total: 3 });
           return reply({ ok: true, result: { path: 'sclab-web-tmp/u.h5ad', name: p.name ?? 'u.h5ad', bytes: 3 } });

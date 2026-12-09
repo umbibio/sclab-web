@@ -30,7 +30,8 @@ import {
   type StagedFile,
 } from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
-import { JupyterFiles } from './contents';
+import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
+import { browserReach, REACH_WORKER } from './diagnose';
 import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
@@ -104,6 +105,15 @@ interface Probe {
   error?: string;
 }
 
+/** The reach probe worker's URL (absolute against the page: the pages build has a relative base); null without a page. */
+function reachWorkerUrl(doc: Document | undefined): string | null {
+  try {
+    return doc ? new URL(`${import.meta.env.BASE_URL}${REACH_WORKER}`, doc.baseURI).href : null;
+  } catch {
+    return null;
+  }
+}
+
 function defaultDeps(): KernelDeps {
   const g = globalThis as typeof globalThis & { sessionStorage?: Storage; document?: Document; location?: Location };
   let storage: Storage | null = null;
@@ -118,6 +128,7 @@ function defaultDeps(): KernelDeps {
     storage,
     cookie: () => g.document?.cookie ?? '',
     pageOrigin: g.location?.origin ?? '',
+    reach: browserReach(reachWorkerUrl(g.document)),
     navigationType: () => {
       try {
         return (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type ?? 'navigate';
@@ -349,7 +360,32 @@ export class KernelBackend implements Backend {
 
   /** The Jupyter server's files (contents API): the Server files listing and the backend switch's transfers. */
   files(): JupyterFiles {
-    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie }));
+    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie, reach: this.deps.reach }));
+  }
+
+  /**
+   * A file on the server (a contents path) into this browser: the kernel reads it in pieces of `chunkBytes` that come
+   * as binary buffers over the comm (`dataset.read_file`), never through Jupyter's files/ (which a cross-origin page
+   * could only reach with the token in its URL). The kernel holds one piece at a time; progress after each; an abort
+   * stops before the next piece (type 'Cancelled').
+   */
+  async download(path: string, o: TransferOptions & { chunkBytes?: number } = {}): Promise<Blob> {
+    const step = o.chunkBytes ?? CHUNK_BYTES;
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let done = 0;
+    for (;;) {
+      if (o.signal?.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+      const r = await this.request('dataset.read_file', { path, offset: done, length: step });
+      if (o.signal?.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+      if (r.n && r.data) {
+        parts.push(r.data as Uint8Array<ArrayBuffer>);
+        done += r.data.length;
+      }
+      o.onProgress?.(done, r.size);
+      if (done >= r.size) break;
+      if (!r.n) throw new BackendError({ type: 'KernelHTTPError', message: `Download from ${this.host} incomplete · ${done} of ${r.size} bytes` });
+    }
+    return new Blob(parts, { type: 'application/x-hdf5' });
   }
 
   /** "localhost:8888" */

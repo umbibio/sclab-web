@@ -3,17 +3,19 @@
 // File, dataset.open of a staged file with its origin) and a REAL Jupyter Server (the `sclab-web` command of
 // .venv-kernel, 127.0.0.1, a random port and token, root_dir a temp dir holding a copy of the dataset), driven through
 // the app's own modules bundled for Node (backendSwitch, the contents API client, KernelBackend; the app's other state
-// on the mock backend). The kernel runs this checkout's Python (the app's version is forced to differ: sources pushed).
+// on the mock backend). The kernel's fetch is a cross-origin isolated page's (scripts/browser-fetch.mjs: CORS and COEP
+// applied to the real server's answers; the server allows http://localhost:5173). The kernel runs this checkout's Python (the app's version is forced to differ: sources pushed).
 // The server is started and stopped within this command. Synthetic data only.
 //
 //   node scripts/check-kernel-move.mjs <synthetic.h5ad>   (or SCLAB_SYNTHETIC=<file>; SCLAB_KERNEL_VENV=<venv>)
 //
 // 1 the browser opens the file, runs QC, Preprocess, PCA, Neighbors, Cluster, stores two selections and keeps one;
 // 2 the move to the kernel (export, chunked upload to sclab-web-tmp/, open with the origin, temp deleted): summary,
-//   History, stored selections and the origin identical; 3 the move back (save_temp, size check, download with the token
-//   in the query, open in the browser): identical again; 4 the fallback to the kernel (the move made to fail): reopen
+//   History, stored selections and the origin identical; 3 the move back (save_temp, size check, download through the
+//   comm (dataset.read_file), open in the browser): identical again; 4 the fallback to the kernel (the move made to fail): reopen
 //   the server file and replay, the stored selection remapped, the same cells kept; 5 the fallback to the browser:
-//   download the server file, size check, replay; 6 no temp file left; the token in no console line or error.
+//   download the server file, size check, replay; 6 no temp file left; the token in no console line, error or REST
+//   URL; 8 failures as the page sees the real server: a wrong token, an origin not allowed, nothing there.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -23,6 +25,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { browserFetch, reachFrom } from './browser-fetch.mjs';
 import { rpcReply } from './pyfiles.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -219,9 +222,19 @@ try {
     return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
   };
   const files = Object.fromEntries(readdirSync(pydir).filter((f) => f.endsWith('.py')).map((f) => [f, readFileSync(join(pydir, f), 'utf8')]));
+  // the page at the allowed origin; every URL it requests is kept (none may hold the token: the socket's is not a fetch)
+  const PAGE = 'http://localhost:5173';
+  const urls = [];
+  const pageFetch = (origin) => {
+    const f = browserFetch({ origin });
+    const g = (u, i) => (urls.push(String(u)), f(u, i));
+    g.log = f.log;
+    return g;
+  };
+  const page = pageFetch(PAGE);
   const kb = new KernelBackend(
     { baseUrl: base, auth: { kind: 'token', token: TOKEN }, sameOrigin: false },
-    { appVersion: '0.1.0-dev.9998', sources: async () => files, timeout: 600_000, deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', navigationType: () => 'navigate' } },
+    { appVersion: '0.1.0-dev.9998', sources: async () => files, timeout: 600_000, deps: { fetch: page, reach: reachFrom(), storage: memStorage(), cookie: () => '', pageOrigin: PAGE, navigationType: () => 'navigate' } },
   );
   await kb.boot(() => {});
   assert(kb.module !== 'sclab_web', `the kernel runs this checkout's Python (pushed as ${kb.module})`);
@@ -346,6 +359,38 @@ try {
     const bid = maskId(b.history.find((h) => h.step === 'filter_rows').params.mask);
     assert(JSON.stringify(bm[bid]) === JSON.stringify(keep), `5. the stored selection travelled: ${bid} in the browser, the same ${keep.length} cells`);
     assert(lines.includes(`Downloading ${FILE} from 127.0.0.1:${port}`) && lines.includes('Size check'), `5. lines: ${lines.filter((l) => !/ \d+ of /.test(l)).join(' → ')}`);
+  }
+
+  // ================================================================ 8. failures as the page sees the real server
+  {
+    const bootErr = async (profile, origin) => {
+      const b = new KernelBackend(profile, { appVersion: '0.1.0-dev.9998', sources: async () => files, timeout: 30_000, deps: { fetch: pageFetch(origin), reach: reachFrom(), storage: null, cookie: () => '', pageOrigin: origin, backoff: [10], navigationType: () => 'navigate' } });
+      try {
+        await b.boot(() => {});
+      } catch (e) {
+        b.detach?.();
+        return e;
+      }
+      throw new Error('FAILED: 8. the boot should have failed');
+    };
+    const kernelsBefore = (await (await fetch(`${base}api/kernels`, { headers: { Authorization: `token ${TOKEN}` } })).json()).length;
+    let e = await bootErr({ baseUrl: base, auth: { kind: 'token', token: 'not-the-token' }, sameOrigin: false }, PAGE);
+    same([e.type, e.message], ['KernelAuth', `The Jupyter server at 127.0.0.1:${port} refused the token`], '8. a wrong token (its 403 unreadable to the page): KernelAuth');
+    e = await bootErr({ baseUrl: base, auth: { kind: 'token', token: TOKEN }, sameOrigin: false }, 'http://localhost:9999');
+    same([e.type, e.message], ['KernelOrigin', `The Jupyter server at 127.0.0.1:${port} doesn't allow this page · --ServerApp.allow_origin=http://localhost:9999`], '8. another page origin: KernelOrigin');
+    const closed = await freePort();
+    e = await bootErr({ baseUrl: `http://127.0.0.1:${closed}/`, auth: { kind: 'token', token: TOKEN }, sameOrigin: false }, PAGE);
+    same([e.type, e.message], ['KernelUnreachable', `Can't reach the Jupyter server at 127.0.0.1:${closed}`], "8. nothing there: KernelUnreachable");
+    const kernelsAfter = (await (await fetch(`${base}api/kernels`, { headers: { Authorization: `token ${TOKEN}` } })).json()).length;
+    same(kernelsAfter, kernelsBefore, '8. the failed boots started no kernel');
+    const nc = pageFetch(PAGE);
+    let blocked = false;
+    await nc(`${base}api`, { mode: 'no-cors' }).catch(() => (blocked = true));
+    same([blocked, nc.log], [true, [['GET', '/api', 'coep']]], "8. the page's own no-cors probe: blocked by COEP (the server sends no CORP)");
+    // the moves above (1-5), as the page made them
+    same(urls.filter((u) => u.includes(TOKEN) || u.includes('token=')), [], '8. no REST URL of the moves holds the token');
+    assert(urls.some((u) => u.includes('/api/contents/')) && !urls.some((u) => u.includes('/files/')), '8. uploads through the contents API, downloads through the comm (no files/)');
+    same(page.log.filter(([, , r]) => r !== 'ok'), [], '8. the page could read every answer of the moves');
   }
 
   // ================================================================ 7. a replay that stops: the browser's default Preprocess
