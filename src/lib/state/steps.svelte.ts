@@ -1617,7 +1617,7 @@ class Steps {
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
       const tail = lost ? ` · ${fmtCount(lost, 'later step')} lost` : '';
       if (o.reopen) {
-        runtime.conn = { state: 'connected' }; // the kernel has the data again
+        runtime.dataBack(); // the kernel has the data again
         toasts.push(lost ? 'warning' : 'success', `Reopened ${o.reopen}${tail}`);
       }
       else if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);

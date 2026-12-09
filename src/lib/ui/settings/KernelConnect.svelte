@@ -7,11 +7,13 @@
      state/kernel.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { gbText, kernelUi, readRemembered, versionsLine } from '../../state/kernel.svelte';
+  import { gbText, kernelUi, readRemembered, versionsLine, type KcResult } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
 
-  const kept = readRemembered();
+  // the dev hint's address wins; a remembered token only goes with its own address
+  const remembered = readRemembered();
+  const kept = remembered && (!kernelUi.hinted || remembered.url === kernelUi.startAddress) ? remembered : null;
   let address = $state(kept?.url ?? kernelUi.startAddress);
   let keep = $state(!!kept);
   let showToken = $state(false);
@@ -65,20 +67,27 @@
   }
 
   const token = () => tokenEl?.value ?? '';
+  /** what Retry repeats: the last Test or Connect */
+  let last: 'test' | 'connect' = 'connect';
 
   function test() {
-    if (filled && !busy) void kernelUi.test(address, token());
+    if (!filled || busy) return;
+    last = 'test';
+    void kernelUi.test(address, token());
   }
 
   async function connect() {
     if (!filled || busy) return;
+    last = 'connect';
     const r = await kernelUi.connect(address, token(), keep);
     if (r?.ok && tokenEl) tokenEl.value = '';
   }
 
-  /** Retry runs Connect again; Start new kernel too (the refused kernel was forgotten: a new one starts). */
-  function resAct() {
-    void connect();
+  /** Retry runs the last Test or Connect again; Start new kernel connects (the refused kernel was forgotten: a new one
+   *  starts). */
+  function resAct(act: KcResult['act']) {
+    if (act === 'retry' && last === 'test') test();
+    else void connect();
   }
 
   function copy(text: string) {
@@ -199,7 +208,7 @@
           <Icon name={res.ok ? 'circle-check' : 'circle-x'} size={16} style="margin-top:2px;flex:0 0 auto" />
           <span class="restext">{res.text}</span>
           {#if res.act}
-            <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={busy} onclick={resAct}>{res.actLabel}</button>
+            <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={busy} onclick={() => resAct(res.act)}>{res.actLabel}</button>
           {/if}
         </div>
         {#if res.code}

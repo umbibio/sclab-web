@@ -45,7 +45,7 @@
     </div>
   {/if}
   {#if runtime.switching === 'pyodide'}
-    <p class="muted">Starting Python in the browser</p>
+    <p class="muted" role="status">Switching to the browser</p>
   {:else if !local && !kernel && shown !== 'kernel'}
     <div role="status" class="card-line">
       <span class="ok-i" aria-hidden="true">✓</span>

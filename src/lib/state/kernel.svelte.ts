@@ -4,6 +4,7 @@
 // install commands. The token lives in the form's input and in the backend's profile only: never in this store's
 // state, a toast, the log, a bug report or the URL. Remember on this device keeps {url, token} in localStorage
 // (REMEMBER_KEY) and nothing else does.
+import { untrack } from 'svelte';
 import { backendFactories, pageProfile, type Backend, type EnvInfo, type KernelOptions } from '../backend';
 import { MIN_SCLAB, type PackageManager } from '../backend/kernel/version';
 import { devKernelAddress, kernelHost, typedProfile, type KernelProfile } from '../backend/kernel/profile';
@@ -153,6 +154,8 @@ class KernelUi {
   seg = $state<'pyodide' | 'kernel'>('pyodide');
   /** The address the form starts with: the dev hint (?backend=kernel&kernel=), else the default */
   readonly startAddress: string;
+  /** the address came from the dev hint (it wins over a remembered one) */
+  readonly hinted: boolean;
   /** For tests in node: the kernel deps (fetch, WebSocket) Test and Connect use */
   options: KernelOptions = {};
 
@@ -164,6 +167,7 @@ class KernelUi {
       hint = null;
     }
     this.startAddress = hint ?? DEFAULT_ADDRESS;
+    this.hinted = !!hint;
     if (hint) this.seg = 'kernel';
   }
 
@@ -279,7 +283,7 @@ class KernelUi {
   /** Reopen after the kernel restarted with no data: reopen the source and replay History. */
   reopen() {
     if (!dataset.summary) {
-      runtime.conn = { state: 'connected' };
+      runtime.dataBack();
       return;
     }
     steps.reopenAll();
@@ -295,7 +299,7 @@ class KernelUi {
     } else if (c.state === 'restarted') {
       if (!dataset.summary) {
         // nothing was lost: the kernel is usable as it is
-        runtime.conn = { state: 'connected' };
+        runtime.dataBack();
         return;
       }
       toasts.push('error', 'Kernel restarted · no data', { label: 'Reopen', run: () => this.reopen() }, CONN_KEY);
@@ -313,7 +317,7 @@ $effect.root(() => {
   let last = datasets.currentId;
   $effect(() => {
     const id = datasets.currentId;
-    if (id !== last && runtime.conn.state === 'restarted') runtime.conn = { state: 'connected' };
+    if (id !== last) untrack(() => runtime.dataBack());
     last = id;
   });
 });

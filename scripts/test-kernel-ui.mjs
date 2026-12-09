@@ -272,9 +272,15 @@ try {
   const re = lastToast();
   eq([re.text, re.act?.label, hostLock(), selectRun.reason('drop')], ['Kernel restarted · no data', 'Reopen', REOPEN_FIRST, REOPEN_FIRST], 'restarted: toast + Reopen, locked "Reopen the dataset first"');
   eq(backendButton(true, runtime.backend.label, runtime.conn).extra, 'restarted · no data', 'top bar: restarted · no data');
+  await until(() => k.registered === 'sclab_web' && k.comm, 'registered again after the second crash');
+  fake.dropSockets();
+  await until(() => runtime.conn.state === 'reconnecting', 'reconnecting after the restart');
+  await until(() => runtime.conn.state !== 'reconnecting', 'back after the restart');
+  eq([runtime.conn.state, hostLock()], ['restarted', REOPEN_FIRST], 'a reconnect brings no data back: still restarted, still locked');
   dataset.summary = null;
   eq(hostLock(), '', 'no dataset (closed): nothing to reopen, nothing locked');
-  runtime.conn = { state: 'connected' };
+  runtime.dataBack();
+  eq(runtime.conn.state, 'connected', 'dataBack: connected');
 
   // ---- Close of a modified dataset with a kernel: the no-storage note
   eq(CLOSE_TEXT.noKernelStorage, 'No dataset storage with a Jupyter kernel', 'Close note with a kernel');

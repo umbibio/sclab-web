@@ -109,6 +109,8 @@ class Runtime {
   private unsubscribe: () => void = () => {};
   /** the credentialed S3 buckets last given to a backend: the next one gets them too */
   private s3Auth: S3Auth[] | null = null;
+  /** the kernel restarted on its own since the data was last there: a reconnect doesn't bring it back (dataBack does) */
+  private noData = false;
   /** secrets of backends this page had (a kernel token), still redacted from bug reports after a switch */
   private pastSecrets = new Set<string>();
 
@@ -134,7 +136,8 @@ class Runtime {
 
   private setConn(e: Extract<BackendEvent, { type: 'connection' }>) {
     const prev = this.conn;
-    const next: Connection =
+    if (e.state === 'restarted') this.noData = true;
+    let next: Connection =
       e.state === 'reconnecting'
         ? { state: 'reconnecting', attempt: e.attempt, of: e.of }
         : e.state === 'lost'
@@ -142,6 +145,8 @@ class Runtime {
           : e.state === 'restarted'
             ? { state: 'restarted', message: e.message }
             : { state: 'connected' };
+    // connected again after a restart: still no data in the kernel
+    if (next.state === 'connected' && this.noData) next = { state: 'restarted', message: 'The kernel was restarted and has no data' };
     this.conn = next;
     this.onConnection?.(next, prev);
   }
@@ -275,9 +280,17 @@ class Runtime {
     return this.settle(this.backend.boot(this.onEvent));
   }
 
+  /** The kernel holds the app's data again (reopened after a restart), or nothing needs it (no dataset, another one):
+   *  the connection reads connected. */
+  dataBack() {
+    this.noData = false;
+    if (this.conn.state === 'restarted') this.conn = { state: 'connected' };
+  }
+
   /** Discard the runtime and start a fresh one (Retry after a failed boot, and Stop). */
   restart(): Promise<EnvInfo> {
     this.reset();
+    this.noData = false;
     if (this.conn.state !== 'connected') this.conn = { state: 'connected' };
     return this.settle(this.backend.stop(this.onEvent));
   }
@@ -361,6 +374,7 @@ class Runtime {
     this.gen++;
     this.reset();
     this.conn = { state: 'connected' };
+    this.noData = false;
     this.memory = null;
     resetMemoryLimit();
     for (const e of phases) this.onEvent(e);
