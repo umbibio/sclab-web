@@ -35,6 +35,7 @@
   import {
     catColumns,
     defaultLayer,
+    fitName,
     layerOptions,
     MIN_FIT,
     nValues,
@@ -139,9 +140,22 @@
     const base = { gene: tab.gene, ...(tab.layer ? { layer: tab.layer } : {}) };
     if (isCat) return { m: 'genes.by_group' as const, p: { ...base, groupby: tab.x, n_points: PTS_MAX, ...(tab.split && splitOk ? { split_by: tab.split } : {}) } };
     const o = tab.o;
+    // a period with a spline or no fit (LOESS is not periodic: the period waits)
+    const cyclic = !!o.period && o.fit !== 'loess';
     return {
       m: 'genes.trend' as const,
-      p: { ...base, x_key: tab.x, bins: o.bins, binning: o.binMode, fit: o.fit === 'loess' ? ('loess' as const) : null, frac: o.smooth, n_points: PTS_MAX, hist: [64, 48] as [number, number], x_log: logByDefault(tab.x) },
+      p: {
+        ...base,
+        x_key: tab.x,
+        bins: o.bins,
+        binning: o.binMode,
+        fit: o.fit === 'none' ? null : o.fit,
+        ...(o.fit === 'loess' ? { frac: o.smooth } : o.fit === 'spline' ? { roughness: o.roughness } : {}),
+        ...(cyclic ? { period: o.period } : {}),
+        n_points: PTS_MAX,
+        hist: [64, 48] as [number, number],
+        x_log: !cyclic && logByDefault(tab.x),
+      },
     };
   });
   const reqKey = $derived(req ? JSON.stringify([req, onSel ? (sel ? selSig(sel) : '') : '']) : '');
@@ -209,7 +223,9 @@
     if (miss.reason === 'no_cells') return onSel ? 'No cells · selection is empty' : 'No cells';
     return miss.message;
   });
-  const missWhy = $derived(miss?.reason === 'gene' && miss.hvg_only && miss.why ? miss.why.charAt(0).toUpperCase() + miss.why.slice(1) : '');
+  const missWhy = $derived(
+    !miss?.why || (miss.reason === 'gene' && !miss.hvg_only) || miss.reason === 'column' ? '' : miss.why.charAt(0).toUpperCase() + miss.why.slice(1),
+  );
   const showLoading = $derived(!blocked && !miss && (loading || (!ok && !error)));
   const chartOn = $derived(!blocked && !!ok && !loading);
 
@@ -219,7 +235,7 @@
     const out: string[] = [];
     if (okCat && !okCat.split_by && okCat.groups.length > SCROLL_GROUPS) out.push(`${okCat.groups.length} groups · scroll`);
     if (okNum && okNum.n_dropped) out.push(`${fmtCount(okNum.n_dropped, 'cell')} without ${tab.x}`);
-    if (okNum && tab.o.fit === 'loess' && !okNum.fit) out.push(okNum.fit_note || `Fit needs ${MIN_FIT}+ cells`);
+    if (okNum && tab.o.fit !== 'none' && !okNum.fit) out.push(okNum.fit_note || `Fit needs ${MIN_FIT}+ cells`);
     if (okCat && onSel) {
       const nG = new Set(okCat.groups.map((g) => g.cat)).size;
       if (nG < okCat.categories.length) out.push(`${nG} of ${okCat.categories.length} groups in the selection`);
@@ -310,7 +326,7 @@
     if (!drawn || !cv || !area) return;
     const r = cv.getBoundingClientRect();
     const i = hitAt(drawn.m, drawn.G, e.clientX - r.left, e.clientY - r.top);
-    const t = i >= 0 ? tipOf(drawn.m, i, tab.x, tab.split, strip) : null;
+    const t = i >= 0 ? tipOf(drawn.m, i, tab.x, tab.split, strip, fitName(tab.o.fit)) : null;
     const ar = area.getBoundingClientRect();
     const tx = e.clientX - ar.left;
     const ty = e.clientY - ar.top;
@@ -324,7 +340,7 @@
 
   const ariaLabel = $derived.by(() => {
     if (okCat) return `${strip ? 'Strip plot of ' : 'Violin plot of '}${tab.gene} (${okCat.layer_label}) by ${tab.x}${okCat.split_by ? ` split by ${okCat.split_by}` : ''}, ${okCat.groups.length} groups, with % expressing per group`;
-    if (okNum) return `${tab.gene} (${okNum.layer_label}) along ${tab.x}, ${okNum.bins.n.length} bins${okNum.fit ? ' with a LOESS fit' : ''}, with % expressing per bin`;
+    if (okNum) return `${tab.gene} (${okNum.layer_label}) along ${tab.x}, ${okNum.bins.n.length} bins${okNum.fit ? ` with a ${fitName(tab.o.fit)} fit` : ''}, with % expressing per bin`;
     return '';
   });
 
@@ -479,7 +495,7 @@
                 {:else if k === 'mean'}<path d="M8 5a3 3 0 1 1 0 6a3 3 0 1 1 0-6z" style="fill:var(--sc-ink)" /><path d="M8 1v14" fill="none" style="stroke:var(--sc-ink);stroke-width:2;opacity:.75" />
                 {:else}{#if tab.o.band}<path d="M1 6h14v4H1z" style="fill:var(--sc-cat-1);opacity:.16" />{/if}<path d="M1 8h14" fill="none" style="stroke:var(--sc-cat-1);stroke-width:2" />{/if}
               </svg>
-              {k === 'violin' ? 'Violin · expressing cells' : k === 'box' ? 'Box · all cells' : k === 'cells' ? 'Cells' : k === 'median' ? 'Median' : k === 'mean' ? 'Bin mean · IQR' : tab.o.band ? 'LOESS · 95% band' : 'LOESS'}
+              {k === 'violin' ? 'Violin · expressing cells' : k === 'box' ? 'Box · all cells' : k === 'cells' ? 'Cells' : k === 'median' ? 'Median' : k === 'mean' ? 'Bin mean · IQR' : tab.o.band ? `${fitName(tab.o.fit)} · 95% band` : fitName(tab.o.fit)}
             </span>
           {/each}
         </span>
@@ -510,8 +526,8 @@
   <div class="area" bind:this={area}>
     {#if chartOn}
       <div class="axcol"><canvas bind:this={axCv} aria-hidden="true"></canvas></div>
-      <div class="scroll" bind:this={scroller}>
-        <canvas bind:this={cv} role="img" aria-label={ariaLabel} onpointermove={move} onpointerleave={leave}></canvas>
+      <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel}>
+        <canvas bind:this={cv} onpointermove={move} onpointerleave={leave}></canvas>
       </div>
       {#if tip}
         <div class="tip" role="tooltip" style={tip.flip ? `right:calc(100% - ${Math.round(tip.x - 12)}px);top:${Math.max(2, Math.round(tip.y - 12))}px` : `left:${Math.round(tip.x + 12)}px;top:${Math.max(2, Math.round(tip.y - 12))}px`}>

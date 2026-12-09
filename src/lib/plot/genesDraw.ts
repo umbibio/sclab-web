@@ -754,7 +754,7 @@ export function hitAt(m: CatModel | NumModel, G: GenesGeo, x: number, y: number)
 }
 
 /** The tooltip of unit or bin `i`: a title and lines (GenePlot.dc.html hover). */
-export function tipOf(m: CatModel | NumModel, i: number, x: string, split: string, strip: boolean): { title: string; lines: string[] } | null {
+export function tipOf(m: CatModel | NumModel, i: number, x: string, split: string, strip: boolean, fitName = 'LOESS'): { title: string; lines: string[] } | null {
   if (m.kind === 'cat') {
     const u = m.units[i];
     if (!u) return null;
@@ -773,7 +773,7 @@ export function tipOf(m: CatModel | NumModel, i: number, x: string, split: strin
   if (m.fit && m.fit.length) {
     let best = m.fit[0];
     for (const f of m.fit) if (Math.abs(f.x - b.xc) < Math.abs(best.x - b.xc)) best = f;
-    if (best.y != null) lines.push(`LOESS ${valText(best.y)}`);
+    if (best.y != null) lines.push(`${fitName} ${valText(best.y)}`);
   }
   return { title, lines };
 }

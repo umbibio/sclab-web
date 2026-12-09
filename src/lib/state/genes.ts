@@ -35,12 +35,20 @@ export interface GenesOpts {
   cellsAs: 'points' | 'density';
   bins: number;
   binMode: 'width' | 'quantile';
-  fit: 'none' | 'loess';
+  /** sclab 0.5.0.dev61: LOESS (Smoothness = frac) or a spline (Roughness; a Period for a cyclic X) */
+  fit: GenesFit;
   smooth: number;
+  roughness: number;
+  /** x is cyclic with this period (spline only; null: not) */
+  period: number | null;
   band: boolean;
 }
 
-export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, band: true };
+export type GenesFit = 'none' | 'loess' | 'spline';
+export const ROUGH_MIN = 0.1;
+export const ROUGH_MAX = 10;
+
+export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, roughness: 1, period: null, band: true };
 
 /** What a Genes tab shows. `layer` null: the default layer; `x` '': X to choose; `split` '': none. */
 export interface GenesSpec {
@@ -53,13 +61,24 @@ export interface GenesSpec {
 }
 
 /** Options that change the summaries (the others redraw at once). */
-const DATA_OPTS: (keyof GenesOpts)[] = ['bins', 'binMode', 'fit', 'smooth'];
+const DATA_OPTS: (keyof GenesOpts)[] = ['bins', 'binMode', 'fit', 'smooth', 'roughness', 'period'];
 
 /** Whether `patch` asks Python for new numbers (gene, layer, X, Split by, Cells, bins, fit). */
 export function changesData(patch: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): boolean {
   if (['gene', 'layer', 'x', 'split', 'cells'].some((k) => k in patch)) return true;
   return !!patch.o && DATA_OPTS.some((k) => k in patch.o!);
 }
+
+/** The fit a trend along `x` starts with (scLab Dev, sclab 0.5.0.dev61): a spline with a period for a cyclic pseudotime
+ *  (`period`: its period, else null), a spline for an open one and other numbers, LOESS for raw skewed columns (the count
+ *  columns drawn on a log axis: total_counts, n_genes_by_counts). */
+export function trendFit(x: string, period: number | null, skewed: (c: string) => boolean): Pick<GenesOpts, 'fit' | 'period'> {
+  if (skewed(x)) return { fit: 'loess', period: null };
+  return { fit: 'spline', period: period && period > 0 ? period : null };
+}
+
+/** The fit's name in the key and the hover: "LOESS", "Spline". */
+export const fitName = (f: GenesFit) => (f === 'spline' ? 'Spline' : 'LOESS');
 
 /** Categorical obs columns (categories, booleans, text): violins. */
 export const catColumns = (s: DatasetSummary | null): string[] => (s?.obs ?? []).filter((c) => c.kind !== 'numeric').map((c) => c.name);

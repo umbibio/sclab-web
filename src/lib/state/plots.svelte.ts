@@ -12,7 +12,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
-import { changesData, defaultX, genesKey, genesName, OPTS_DEF, scTarget, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { changesData, defaultX, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
 
@@ -476,6 +476,8 @@ class Plots {
   handEdited = $state(false);
   /** categories highlighted on the main plot */
   mainHighlight = $state<number[]>([]);
+  /** The period of a cyclic pseudotime column (null: not cyclic); set by the pseudotime store. */
+  periodOf: (column: string) => number | null = () => null;
   private seq = 0;
 
   /** The main plot's controls resolved against the open data: data and axes that exist, the default color. */
@@ -640,8 +642,15 @@ class Plots {
    *  default display options. */
   genesTab(spec: Partial<Omit<GenesSpec, 'o'>> & { o?: Partial<GenesOpts> }): Omit<GenesTab, 'id'> {
     const x = spec.x ?? defaultX(dataset.summary);
-    const split = spec.split && xKind(dataset.summary, x) === 'cat' && spec.split !== x ? spec.split : '';
-    return { kind: 'genes', gene: spec.gene ?? '', layer: spec.layer ?? null, x, split, cells: spec.cells ?? 'all', o: { ...OPTS_DEF, ...(spec.o ?? {}) }, load: 0 };
+    const k = xKind(dataset.summary, x);
+    const split = spec.split && k === 'cat' && spec.split !== x ? spec.split : '';
+    const fit = k === 'num' ? this.fitFor(x) : {};
+    return { kind: 'genes', gene: spec.gene ?? '', layer: spec.layer ?? null, x, split, cells: spec.cells ?? 'all', o: { ...OPTS_DEF, ...fit, ...(spec.o ?? {}) }, load: 0 };
+  }
+
+  /** The fit a trend along `x` starts with (genes.ts trendFit). */
+  fitFor(x: string) {
+    return trendFit(x, this.periodOf(x), logByDefault);
   }
 
   /** Open a Genes tab, or focus the open one with the same gene, X, Split by and layer; `background`: Cmd/Ctrl+click.
@@ -666,7 +675,10 @@ class Plots {
     const t = this.tabs.find((x) => x.id === id);
     if (t?.kind !== 'genes') return;
     const { o, ...rest } = patch;
+    const newX = rest.x !== undefined && rest.x !== t.x;
     Object.assign(t, rest);
+    // another number on X starts with its own fit (a spline, a period for a cyclic pseudotime, LOESS for counts)
+    if (newX && xKind(dataset.summary, t.x) === 'num' && !(o && 'fit' in o)) t.o = { ...t.o, ...this.fitFor(t.x) };
     if (o) t.o = { ...t.o, ...o };
     if (t.split && (xKind(dataset.summary, t.x) !== 'cat' || t.split === t.x)) t.split = '';
     if (changesData(patch)) t.load++;
