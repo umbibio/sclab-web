@@ -265,13 +265,19 @@
     color: var(--sc-top-muted);
   }
   .ds-shape {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--sc-fs-sm);
     color: var(--sc-top-ink-2);
   }
   .ds-tag {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
     font-size: var(--sc-fs-sm);
     line-height: 18px;
     padding: 0 var(--sc-s-1);
@@ -302,6 +308,7 @@
   }
   .backend-label {
     min-width: 0;
+    max-width: 260px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
