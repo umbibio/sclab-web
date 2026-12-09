@@ -15,7 +15,7 @@
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
   import { saveBytes, saveText } from '../../download';
   import { readTheme } from '../../plot/colormaps';
-  import { genesModel, genesRequest, genesSvg, genesTheme } from '../../plot/genesFigure';
+  import { genesModel, genesRequest, genesSvg, genesTheme, splitLegend } from '../../plot/genesFigure';
   import {
     AXIS_W,
     drawAxis,
@@ -385,14 +385,24 @@
     const th = theme();
     const { m, G } = drawn;
     const H = scroller.clientHeight;
+    const W = AXIS_W + G.cw;
+    const bg = readTheme(area ?? document.documentElement).bg;
     const out = document.createElement('canvas');
-    out.width = Math.round((AXIS_W + G.cw) * scale);
-    out.height = Math.round(H * scale);
     const ctx = out.getContext('2d');
     if (!ctx) return;
+    const measure = (font: string, text: string) => {
+      ctx.font = font;
+      return ctx.measureText(text).width;
+    };
+    // Split by's legend band above the chart, as in the SVG (none without Split by)
+    const leg = splitLegend(th, bg, m, W, H, measure);
+    out.width = Math.round(W * scale);
+    out.height = Math.round((leg.top + H) * scale);
     ctx.scale(scale, scale);
-    ctx.fillStyle = readTheme(area ?? document.documentElement).bg;
-    ctx.fillRect(0, 0, AXIS_W + G.cw, H);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, leg.top + H);
+    leg.paint(ctx);
+    ctx.translate(0, leg.top);
     const Ys = yScale(m, G);
     drawAxis(ctx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
     ctx.translate(AXIS_W, 0);

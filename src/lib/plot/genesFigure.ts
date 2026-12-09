@@ -121,9 +121,61 @@ export function drawGenesFigure(
 const LEG_ROW = 20;
 const LEG_PAD = 8;
 
+type Measure = (font: string, text: string) => number;
+
+/** Split by's legend band above the chart (PNG and SVG alike; none without Split by): the column, then a swatch and label
+ *  per value, wrapped to the figure width `w`. Returns the band's height and a painter for any canvas-like context. */
+export function splitLegend(
+  th: GenesTheme,
+  bg: string,
+  m: CatModel | NumModel,
+  w: number,
+  H: number,
+  measure: Measure,
+): { top: number; paint: (ctx: CanvasRenderingContext2D) => void } {
+  const split = m.kind === 'cat' ? m.split : '';
+  const keys = m.kind === 'cat' && split ? m.splitLabels.map((l, j) => ({ label: l, color: m.splitColors[j] })) : [];
+  if (!keys.length) return { top: 0, paint: () => {} };
+  const fnt = `12px ${th.font}`;
+  const nameFont = `500 12px ${th.mono}`;
+  const nameW = measure(nameFont, split) + 12;
+  const rows: { x: number; row: number; k: (typeof keys)[number] }[] = [];
+  let x = AXIS_W + nameW;
+  let row = 0;
+  for (const k of keys) {
+    const iw = 10 + 6 + measure(fnt, k.label) + 14;
+    if (x + iw > w - LEG_PAD && x > AXIS_W + (row ? 0 : nameW)) {
+      row++;
+      x = AXIS_W;
+    }
+    rows.push({ x, row, k });
+    x += iw;
+  }
+  const top = LEG_PAD + (row + 1) * LEG_ROW;
+  const paint = (ctx: CanvasRenderingContext2D) => {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, top + H);
+    ctx.font = nameFont;
+    ctx.fillStyle = th.axis;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(split, AXIS_W, LEG_PAD + LEG_ROW / 2);
+    ctx.font = fnt;
+    for (const { x: kx, row: r, k } of rows) {
+      const cy = LEG_PAD + r * LEG_ROW + LEG_ROW / 2;
+      ctx.fillStyle = k.color;
+      ctx.beginPath();
+      ctx.roundRect(kx, cy - 5, 10, 10, 2);
+      ctx.fill();
+      ctx.fillStyle = th.ink;
+      ctx.fillText(k.label, kx + 16, cy);
+    }
+  };
+  return { top, paint };
+}
+
 /** The figure as a vector SVG: the same drawing as the PNG (genesDraw through a canvas-like SVG writer, so violins, box,
- *  strip points, trend, band, bins, % tracks, axes and labels are shapes and text), `H` high, with Split by's legend in a
- *  band above the chart (the column, then a swatch and label per value, wrapped to the figure's width). `G` is the chart's geometry (as drawn on screen); `measure` the text width in the browser. */
+ *  strip points, trend, band, bins, % tracks, axes and labels are shapes and text), `H` high, with Split by's legend band
+ *  above the chart (splitLegend). `G` is the chart's geometry (as drawn on screen); `measure` the text width in the browser. */
 export function genesSvg(
   th: GenesTheme,
   bg: string,
@@ -132,52 +184,18 @@ export function genesSvg(
   f: GenesFig,
   layerLabel: string,
   H: number,
-  measure: (font: string, text: string) => number = estimateWidth,
+  measure: Measure = estimateWidth,
 ): string {
   const w = AXIS_W + G.cw;
   const svg = new SvgCanvas(measure);
   const ctx = svg as unknown as CanvasRenderingContext2D;
-  const split = m.kind === 'cat' ? m.split : '';
-  const keys = m.kind === 'cat' && split ? m.splitLabels.map((l, j) => ({ label: l, color: m.splitColors[j] })) : [];
-  let top = 0;
-  if (keys.length) {
-    // rows first (their height shifts the chart down)
-    const fnt = `12px ${th.font}`;
-    const nameFont = `500 12px ${th.mono}`;
-    const nameW = measure(nameFont, split) + 12;
-    const rows: { x: number; row: number; k: (typeof keys)[number] }[] = [];
-    let x = AXIS_W + nameW;
-    let row = 0;
-    for (const k of keys) {
-      const iw = 10 + 6 + measure(fnt, k.label) + 14;
-      if (x + iw > w - LEG_PAD && x > AXIS_W + (row ? 0 : nameW)) {
-        row++;
-        x = AXIS_W;
-      }
-      rows.push({ x, row, k });
-      x += iw;
-    }
-    top = LEG_PAD + (row + 1) * LEG_ROW;
-    svg.fillStyle = bg;
-    svg.fillRect(0, 0, w, top + H);
-    svg.font = nameFont;
-    svg.fillStyle = th.axis;
-    svg.textBaseline = 'middle';
-    svg.fillText(split, AXIS_W, LEG_PAD + LEG_ROW / 2);
-    svg.font = fnt;
-    for (const { x: kx, row: r, k } of rows) {
-      const cy = LEG_PAD + r * LEG_ROW + LEG_ROW / 2;
-      svg.fillStyle = k.color;
-      svg.beginPath();
-      svg.roundRect(kx, cy - 5, 10, 10, 2);
-      svg.fill();
-      svg.fillStyle = th.ink;
-      svg.fillText(k.label, kx + 16, cy);
-    }
-    svg.translate(0, top);
+  const leg = splitLegend(th, bg, m, w, H, measure);
+  if (leg.top) {
+    leg.paint(ctx);
+    svg.translate(0, leg.top);
   }
   paintGenes(ctx, th, bg, m, G, f, layerLabel, H);
-  return svg.svg(w, top + H);
+  return svg.svg(w, leg.top + H);
 }
 
 /** The figure's width for a `W` x `H` box (a chart with many groups is wider). */
