@@ -21,6 +21,10 @@ export function memoryLimit(): number {
 export function setMemoryLimit(bytes: number | null | undefined) {
   if (bytes && bytes > 0) limit = bytes;
 }
+/** Back to WebAssembly's 4 GB (another backend took over). */
+export function resetMemoryLimit() {
+  limit = WASM_LIMIT;
+}
 export const BASELINE = 224 * 2 ** 20; // wasm after `import sclab`
 const CSR_BYTES_PER_NNZ = 8; // float32 data + int32 indices
 const LOAD_FACTOR = 1.6;

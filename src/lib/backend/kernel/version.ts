@@ -67,12 +67,21 @@ export function sameVersion(a: string | null | undefined, b: string | null | und
   return !!a && !!b && compareVersions(a, b) === 0;
 }
 
+/** The kernel environment's package manager (sclab_web.pkgmgr): what installs into it. */
+export interface PackageManager {
+  kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none';
+  exe?: string | null;
+  prefix?: string;
+  reason?: string;
+}
+
 /** What sclab_web.kernel's hello() returns. */
 export interface Hello {
   protocol: number | string;
   sclab_web: string;
   sclab: string | null;
   python: string;
+  package_manager?: PackageManager;
 }
 
 /** Can the app use this kernel package as it is: the same protocol and the app's own version? */

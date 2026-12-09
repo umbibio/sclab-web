@@ -24,6 +24,9 @@ class State:
     """Process-wide state: the open dataset, wrapped in a headless sclab Session."""
 
     session = None  # sclab.session.Session
+    # where this Python runs: "browser" (Pyodide, installs on demand) or "kernel" (a Jupyter kernel: its own
+    # environment, read-only; sclab_web.kernel.register sets it)
+    environment: str = "browser"
     # features the host can install on demand: {"scrublet": {"packages": [...], "bytes": n}}
     installable: dict = {}
     # the bundle's always-loaded packages (names) and its lock {name: {"version", "depends"}}, for packages.list
@@ -793,6 +796,11 @@ def _bundled_feature(needs: list) -> str | None:
 
 _NOT_INSTALLED = "not installed"
 _KERNEL = "needs a Jupyter kernel"
+_NOT_IN_KERNEL = "not installed in the kernel"
+
+
+def _in_kernel() -> bool:
+    return S.environment == "kernel"
 
 
 def _label_options(state: dict) -> None:
@@ -811,17 +819,17 @@ def _label_options(state: dict) -> None:
             label, value = (o[0], o[1]) if isinstance(o, (list, tuple)) else (str(o), o)
             needs = needs_by.get(value) if isinstance(value, str) else None
             if needs:
-                label = f"{label} · {_NOT_INSTALLED if _bundled_feature(needs) else _KERNEL}"
+                label = f"{label} · {_NOT_IN_KERNEL if _in_kernel() else _NOT_INSTALLED if _bundled_feature(needs) else _KERNEL}"
             labels[value if isinstance(value, str) else None] = label
             opts.append([label, value])
         p["options"] = opts
         value = p.get("value")
         shown = p.get("visible", True) is not False  # a hidden param (scDblFinder's backend) blocks nothing
         # the first such param says why (the flavor, not scDblFinder's backend after it)
-        if not kernel_only and shown and isinstance(value, str) and needs_by.get(value) and not _bundled_feature(needs_by[value]):
+        if not kernel_only and shown and isinstance(value, str) and needs_by.get(value) and (_in_kernel() or not _bundled_feature(needs_by[value])):
             kernel_only = True
             state["install"] = None
-            state["unavailable"] = labels.get(value, f"{value} · {_KERNEL}")
+            state["unavailable"] = labels.get(value, f"{value} · {_NOT_IN_KERNEL if _in_kernel() else _KERNEL}")
             state["reason"] = state["unavailable"]
 
 
@@ -1270,8 +1278,11 @@ def packages_list():
     """What the bundle holds, for Settings: sclab, Python and Pyodide versions, the always-loaded
     ``core`` packages, and per on-demand feature its packages (with what they pull in), download
     bytes, whether it is installed and the steps that need it (``used_by``). Works without a
-    dataset."""
+    dataset. In a Jupyter kernel: the kernel's own environment (read-only): sclab's optional features that steps use,
+    installed or not, and the main packages as the core."""
     titles = _step_titles()
+    if _in_kernel():
+        return _kernel_packages(titles)
     core = _closure(S.core)
     seen = set(core)
     features = []
@@ -1290,6 +1301,36 @@ def packages_list():
     return {
         **env_info(),
         "core": [{"name": n, "version": _version(n)} for n in core],
+        "features": features,
+    }
+
+
+# the kernel's "core": what sclab-web needs in any environment (listed with the kernel's versions)
+_KERNEL_CORE = ("sclab", "anndata", "numpy", "scipy", "pandas", "scikit-learn", "h5py", "zarr")
+
+
+def _kernel_packages(titles: dict[str, str]) -> dict:
+    """packages.list in a Jupyter kernel: sclab's optional features that steps use (its pip names with the kernel's
+    versions, None when missing; nothing to download), and the main packages."""
+    from sclab._compat import FEATURES
+
+    features = []
+    for feature, f in FEATURES.items():
+        used = _used_by(feature, titles)
+        if not used:
+            continue
+        features.append(
+            {
+                "feature": feature,
+                "packages": [{"name": n, "version": _version(n)} for n in f.pip],
+                "bytes": 0,
+                "installed": _feature_installed(feature),
+                "used_by": used,
+            }
+        )
+    return {
+        **env_info(),
+        "core": [{"name": n, "version": _version(n)} for n in _KERNEL_CORE],
         "features": features,
     }
 

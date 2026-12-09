@@ -9,6 +9,7 @@ import { maskIndices, toFilterParams, fullText, type Selection } from '../plot/s
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
+import { hostLock } from './kernelLock.svelte';
 import { keptToast, ranMarks } from './ranmarks';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { selection } from './selection.svelte';
@@ -104,6 +105,8 @@ class SelectRun {
   /** Why an action can't run ('' = it can): view only or not loaded, nothing selected, everything selected (Keep and
    *  Drop only). */
   reason(kind: KeepKind | 'label'): string {
+    const lock = hostLock();
+    if (lock) return lock;
     if (ui.viewOnly || dataset.lazy) return LOAD_FIRST_TIP;
     if (selection.pending) return LOADING_TIP;
     const sel = selection.current;

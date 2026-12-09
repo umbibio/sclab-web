@@ -1,15 +1,26 @@
 // The Python runtime: the Backend instance, its boot phases, environment and memory.
 // Boot runs as soon as the app loads (beside the picker); Retry and Stop both restart it via backend.stop().
+// switchBackend replaces the backend at run time (the browser's Pyodide <-> a Jupyter kernel): the new one boots on its
+// own first (the connection form shows its errors), a dataset open is handed to backendSwitch (move it, or cancel),
+// then the new backend takes over: events, the call log, S3 credentials, env, memory and the connection state follow
+// it, and the old one is disposed. `gen` counts the backends this page had (stores that read the old backend's state
+// reset on it).
 import { log } from './log.svelte';
-import { setMemoryLimit } from '../sizing';
+import { resetMemoryLimit, setMemoryLimit } from '../sizing';
 import {
   BackendError,
   createBackend,
+  createFor,
   type Backend,
   type BackendEvent,
+  type BackendTarget,
   type BootPhase,
   type EnvInfo,
+  type KernelOptions,
 } from '../backend';
+import type { S3Auth } from '../storage/s3auth';
+import { backendSwitch } from './backendSwitch.svelte';
+import { toasts } from './toasts.svelte';
 
 export type PhaseStatus = 'todo' | 'running' | 'ok' | 'skipped' | 'failed';
 
@@ -43,6 +54,18 @@ export function toErrorInfo(e: unknown): ErrorInfo {
   return { type: 'Error', message: String(e) };
 }
 
+/** The kernel connection as the app shows it (top bar, Settings → Backend, the locks). `lost` from the backend reads
+ *  `disconnected`; `restarted`: the kernel restarted on its own and holds no data. Always `connected` in Pyodide. */
+export type ConnState = 'connected' | 'reconnecting' | 'disconnected' | 'restarted';
+
+export interface Connection {
+  state: ConnState;
+  /** reconnecting: attempt `attempt` of `of` */
+  attempt?: number;
+  of?: number;
+  message?: string;
+}
+
 /** The session log's line for a kernel connection change: "Kernel · reconnecting · 2 of 5" */
 function connectionText(e: Extract<BackendEvent, { type: 'connection' }>): string {
   if (e.state === 'reconnecting') return `Kernel · reconnecting${e.attempt ? ` · ${e.attempt} of ${e.of}` : ''}`;
@@ -56,8 +79,14 @@ const freshPhases = (): Record<BootPhase, PhaseState> => ({
   ready: { status: 'todo' },
 });
 
+/** "Jupyter kernel" / "the browser", for the switch's toasts */
+export const backendName = (kind: Backend['kind']) => (kind === 'kernel' ? 'Jupyter kernel' : 'the browser');
+
 class Runtime {
-  readonly backend: Backend = createBackend();
+  /** The backend in use; replaced by switchBackend. Read it at the time of use (never keep it). */
+  backend = $state.raw<Backend>(createBackend());
+  /** The backends this page had: 0 for the first, +1 per switch. */
+  gen = $state(0);
   status = $state<'booting' | 'ready' | 'failed'>('booting');
   phases = $state(freshPhases());
   env = $state<EnvInfo | null>(null);
@@ -65,21 +94,61 @@ class Runtime {
   startedAt = $state(0);
   endedAt = $state(0);
   /** used: the wasm memory size (the top bar's meter; never shrinks) · live: bytes allocated now, when the backend
-   *  reports it (the base of the size estimates: sclab's are extra memory above what is in use) */
-  memory = $state<{ used: number; limit: number; live?: number } | null>(null);
+   *  reports it (the base of the size estimates: sclab's are extra memory above what is in use) · source (kernel): the
+   *  limit is the cgroup's or the host's memory */
+  memory = $state<{ used: number; limit: number; live?: number; source?: 'cgroup' | 'host' } | null>(null);
+  /** The kernel connection (always connected for Pyodide). */
+  conn = $state<Connection>({ state: 'connected' });
+  /** A switch under way: the backend being started ('kernel' while Connect runs, 'pyodide' for the browser). */
+  switching = $state<BackendTarget['kind'] | null>(null);
+  /** Connection changes, for the app's toasts and locks (state/kernel.svelte.ts). */
+  onConnection: ((c: Connection, prev: Connection) => void) | null = null;
+  /** Is a dataset open (a switch hands it to backendSwitch first)? Set by state/kernel.svelte.ts. */
+  datasetOpen: () => boolean = () => false;
   private waiters: (() => void)[] = [];
+  private unsubscribe: () => void = () => {};
+  /** the credentialed S3 buckets last given to a backend: the next one gets them too */
+  private s3Auth: S3Auth[] | null = null;
+  /** secrets of backends this page had (a kernel token), still redacted from bug reports after a switch */
+  private pastSecrets = new Set<string>();
 
   constructor() {
-    this.backend.subscribe((e) => {
+    this.adopt(this.backend);
+  }
+
+  /** Listen to `b`'s global events and log its calls. */
+  private adopt(b: Backend) {
+    this.unsubscribe();
+    const mine = b;
+    this.unsubscribe = b.subscribe((e) => {
+      if (this.backend !== mine) return;
       if (e.type === 'memory') this.setMemory(e);
       else if (e.type === 'log') log.backendEvent(e);
-      else if (e.type === 'connection') log.event(connectionText(e));
+      else if (e.type === 'connection') {
+        log.event(connectionText(e));
+        this.setConn(e);
+      }
     });
-    this.instrument(this.backend);
+    this.instrument(b);
+  }
+
+  private setConn(e: Extract<BackendEvent, { type: 'connection' }>) {
+    const prev = this.conn;
+    const next: Connection =
+      e.state === 'reconnecting'
+        ? { state: 'reconnecting', attempt: e.attempt, of: e.of }
+        : e.state === 'lost'
+          ? { state: 'disconnected', message: e.message }
+          : e.state === 'restarted'
+            ? { state: 'restarted', message: e.message }
+            : { state: 'connected' };
+    this.conn = next;
+    this.onConnection?.(next, prev);
   }
 
   /** Feed the session log from every call: its `log` events (the caller's onEvent still runs) and its errors with
-   *  tracebacks. A call without onEvent is left alone, so its events reach the global subscriber as before. */
+   *  tracebacks. A call without onEvent is left alone, so its events reach the global subscriber as before. The S3
+   *  credentials given to it are kept for a later backend. */
   private instrument(b: Backend) {
     const call = b.call.bind(b) as Backend['call'];
     b.call = ((method, params, opts) => {
@@ -94,6 +163,11 @@ class Runtime {
         throw e;
       });
     }) as Backend['call'];
+    const setS3 = b.setS3Auth.bind(b);
+    b.setS3Auth = (list) => {
+      this.s3Auth = list;
+      setS3(list);
+    };
   }
 
   /** Index (0-based) of the phase that failed, or -1. */
@@ -109,9 +183,26 @@ class Runtime {
     return j >= 0 ? j : PHASES.length - 1;
   }
 
+  /** A Jupyter kernel is the backend. */
+  get isKernel(): boolean {
+    return this.backend.kind === 'kernel';
+  }
+
+  /** "localhost:8888" of the kernel in use ('' in Pyodide). */
+  get kernelHost(): string {
+    const b = this.backend as Backend & { baseUrl?: string };
+    if (b.kind !== 'kernel' || !b.baseUrl) return '';
+    return new URL(b.baseUrl).host;
+  }
+
+  /** The secrets to redact from a bug report: the backend's and those of backends this page had. */
+  secrets(): string[] {
+    return [...new Set([...this.pastSecrets, ...(this.backend.secrets?.() ?? [])])];
+  }
+
   /** The meter, and the size checks' limit (the kernel's limit in kernel mode; 4 GB in Pyodide). */
   private setMemory(e: Extract<BackendEvent, { type: 'memory' }>) {
-    this.memory = { used: e.used, limit: e.limit, live: e.live };
+    this.memory = { used: e.used, limit: e.limit, live: e.live, ...(e.source ? { source: e.source } : {}) };
     setMemoryLimit(e.limit);
   }
 
@@ -144,20 +235,28 @@ class Runtime {
     this.endedAt = 0;
   }
 
+  /** The env of a backend that is ready: status, limit, waiters. */
+  private ready(env: EnvInfo) {
+    this.env = env;
+    setMemoryLimit(env.memory_limit);
+    this.status = 'ready';
+    this.endedAt = Date.now();
+    for (const ph of PHASES) if (this.phases[ph].status === 'todo' || this.phases[ph].status === 'running') this.phases[ph].status = 'ok';
+    const w = this.waiters;
+    this.waiters = [];
+    w.forEach((fn) => fn());
+  }
+
+  /** Boot or restart of the backend in use; a backend replaced meanwhile settles nothing. */
   private settle(p: Promise<EnvInfo>): Promise<EnvInfo> {
+    const b = this.backend;
     return p.then(
       (env) => {
-        this.env = env;
-        setMemoryLimit(env.memory_limit);
-        this.status = 'ready';
-        this.endedAt = Date.now();
-        for (const ph of PHASES) if (this.phases[ph].status === 'todo' || this.phases[ph].status === 'running') this.phases[ph].status = 'ok';
-        const w = this.waiters;
-        this.waiters = [];
-        w.forEach((fn) => fn());
+        if (this.backend === b) this.ready(env);
         return env;
       },
       (e) => {
+        if (this.backend !== b) throw e;
         const info = toErrorInfo(e);
         // the phase in progress (or the next one) failed
         const ph = PHASES[this.currentIndex];
@@ -179,6 +278,7 @@ class Runtime {
   /** Discard the runtime and start a fresh one (Retry after a failed boot, and Stop). */
   restart(): Promise<EnvInfo> {
     this.reset();
+    if (this.conn.state !== 'connected') this.conn = { state: 'connected' };
     return this.settle(this.backend.stop(this.onEvent));
   }
 
@@ -192,6 +292,79 @@ class Runtime {
   whenReady(): Promise<void> {
     if (this.status === 'ready') return Promise.resolve();
     return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  /** Retry of a lost kernel connection: the same attempts again; the kernel's data is kept. Resolves true when it is
+   *  back (the connection event says so too). */
+  async reconnect(): Promise<boolean> {
+    const b = this.backend as Backend & { reconnect?: () => Promise<void> };
+    if (!b.reconnect || this.conn.state !== 'disconnected') return false;
+    try {
+      await b.reconnect();
+      return true;
+    } catch (e) {
+      const info = toErrorInfo(e);
+      if (this.backend === b && this.conn.state !== 'disconnected') this.conn = { state: 'disconnected', message: info.message };
+      return false;
+    }
+  }
+
+  /**
+   * Make `target` the backend: the browser's Pyodide or a Jupyter kernel. The new backend boots first, on its own (the
+   * one in use goes on meanwhile); a boot that fails rejects with its error (the connection form shows it) and nothing
+   * changes. With a dataset open, `backendSwitch.request(from, to)` decides next: 'cancel' keeps the backend in use
+   * (the new one is disposed), 'switch' goes on (the dataset moved, or was left). Then the new backend takes over and
+   * the old one is disposed. Without a dataset the switch is immediate (toast "Switched to Jupyter kernel" / "Switched
+   * to the browser"). Resolves 'switch' or 'cancel'.
+   */
+  async switchBackend(target: BackendTarget, o: KernelOptions = {}): Promise<'switch' | 'cancel'> {
+    if (this.switching) throw new BackendError({ type: 'Busy', message: 'A backend switch is under way' });
+    const from = this.backend;
+    this.switching = target.kind;
+    let next: Backend | null = null;
+    try {
+      next = createFor(target, o);
+      if (this.s3Auth) next.setS3Auth(this.s3Auth);
+      const phases: BackendEvent[] = [];
+      // its global events while it boots (the kernel's first memory report): replayed once it takes over
+      const early: BackendEvent[] = [];
+      const unsub = next.subscribe((e) => early.push(e));
+      let env: EnvInfo;
+      try {
+        env = await next.boot((e) => phases.push(e));
+      } finally {
+        unsub();
+      }
+      const withData = this.datasetOpen();
+      if (withData && (await backendSwitch.request(from, next)) === 'cancel') {
+        void next.dispose?.().catch(() => {});
+        return 'cancel';
+      }
+      this.take(next, env, [...phases, ...early.filter((e) => e.type === 'memory')]);
+      for (const s of from.secrets?.() ?? []) this.pastSecrets.add(s);
+      void from.dispose?.().catch(() => {});
+      log.event(`Backend · ${next.label}`);
+      if (!withData) toasts.push('success', `Switched to ${backendName(next.kind)}`);
+      return 'switch';
+    } catch (e) {
+      if (next && this.backend !== next) void next.dispose?.().catch(() => {});
+      throw e;
+    } finally {
+      this.switching = null;
+    }
+  }
+
+  /** `next` (booted: `env`, its boot events `phases`) is the backend now. */
+  private take(next: Backend, env: EnvInfo, phases: BackendEvent[]) {
+    this.backend = next;
+    this.adopt(next);
+    this.gen++;
+    this.reset();
+    this.conn = { state: 'connected' };
+    this.memory = null;
+    resetMemoryLimit();
+    for (const e of phases) this.onEvent(e);
+    this.ready(env);
   }
 }
 
