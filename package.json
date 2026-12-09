@@ -37,8 +37,10 @@
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",
+    "test:kernel-move": "node scripts/test-kernel-move.mjs",
     "test:kernel-ui": "node scripts/test-kernel-ui.mjs",
-    "check:kernel": "node scripts/check-kernel.mjs"
+    "check:kernel": "node scripts/check-kernel.mjs",
+    "check:kernel-move": "node scripts/check-kernel-move.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

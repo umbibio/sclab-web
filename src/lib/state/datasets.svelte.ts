@@ -145,6 +145,7 @@ export function sourceTip(src: DatasetSource | null): string {
   if (src.kind === 'url') return src.url;
   if (src.kind === 'dir') return `Local folder: ${src.name}`;
   if (src.kind === 'mtx') return src.where ? `10x mtx folder: ${src.where}` : `Local folder: ${src.name}`;
+  if (src.kind === 'server') return `Jupyter server: ${src.where}${src.name}`;
   return `Local file: ${src.file.name}`;
 }
 
@@ -726,7 +727,7 @@ class Datasets {
 
   /** "Discard changes": closes at once, no job, nothing written. The browser copy (an older one too) is cleared: a
    *  dataset with a source turns Not loaded (it reloads from there); one without (a merge) leaves the list. */
-  async discard(id: string): Promise<void> {
+  async discard(id: string, quiet = false): Promise<void> {
     this.dialog = null;
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
@@ -742,7 +743,7 @@ class Datasets {
     await this.toNone();
     if (hadCopy) await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR }).catch(() => {});
     log.event(`Closed ${r.name} · changes discarded`);
-    toasts.push('info', CLOSE_TEXT.discarded(r.name));
+    if (!quiet) toasts.push('info', CLOSE_TEXT.discarded(r.name));
   }
 
   /**

@@ -313,6 +313,8 @@ async function stageMtx(id: number, src: Extract<DatasetSource, { kind: 'mtx' }>
 async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile> {
   if (src.kind === 'dir') return mountDir(src);
   if (src.kind === 'mtx') return stageMtx(id, src);
+  // the backend switch downloads it first and stages the download (a 'file')
+  if (src.kind === 'server') throw new Error(`${src.name} is on the Jupyter server · the kernel reads it`);
   if (src.kind === 'url' && isZarr(src.url)) return { path: src.url, name: src.name ?? urlName(src.url), bytes: 0 };
   let name: string;
   let bytes: Uint8Array;
@@ -798,7 +800,8 @@ async function route(id: number, method: string, params: any): Promise<string | 
   }
   if (method === 'dataset.open') {
     emit({ type: 'progress', label: 'Reading dataset' }, id);
-    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null });
+    // origin: a dataset moved from the kernel (backend switch) keeps what the generated code reads
+    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}) });
   }
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));

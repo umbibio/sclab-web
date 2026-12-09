@@ -86,6 +86,27 @@ Default: move the dataset as a temporary `.h5ad`, not a replay (user decision 20
   History (`session.replay`), carrying stored selections with remapped ids; a source the destination can't reach
   means Export… first, then reopen without History.
 
+As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/contents.ts`, `sclab_web/kernel.py`):
+
+- `runtime.switchBackend` boots `to`, then `backendSwitch.request(from, to)` → `'switch' | 'cancel'` (the confirm,
+  the move or the fallback run on `to` directly), then the takeover, then `backendSwitch.afterSwitch(to)` (summary,
+  steps, results; or the dataset closed after Switch without it).
+- Kernel methods: `dataset.save_temp` → `{path, bytes, name, source, max_barcodes}` (gzip, `sclab-web-tmp/<uuid>.h5ad`
+  under the server root, not hidden: `/files/` serves no hidden path); `dataset.drop_temp {path}`;
+  `dataset.server_file {path}` and `dataset.fetch_url {url, name?}` stage for `dataset.open`; `source.probe {url,
+  timeout}`. Both backends: `dataset.origin`, `dataset.open {…, origin}` (the moved file's generated code still reads
+  the original), `selection.masks`. Kernels start with `path: ''` (cwd = server root; contents paths resolve there).
+- Contents API: listing `GET api/contents/<dir>?content=1`; upload `PUT` in 8 MB base64 chunks (1, 2, …, -1; the
+  folder made first; a failed or aborted upload deletes its partial file); download `GET files/<path>` streamed. A
+  cross-origin download puts the token in the query (`/files/` answers no CORS preflight; Jupyter redacts it in its
+  log); the app never logs or shows that URL.
+- Too large for the browser (the size verdict of the temp file against 4 GB): the verdict, then the fallback.
+- URL probe: from the destination (kernel `source.probe`; the browser `fetch`), HEAD then a 1-byte GET where HEAD is
+  refused, 4 s each; not reachable → Export… / Switch without it. S3 with credentials kept in this browser is not
+  reachable from the kernel (v1); a Jupyter server file going to the browser is downloaded, size-checked, replayed.
+- A replay that stops (a step fails, or sclab refuses it: "replayed with other params than recorded") lands on the
+  data as it is in the destination; the failed step is a History attempt when it did not run.
+
 ## Later
 
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.

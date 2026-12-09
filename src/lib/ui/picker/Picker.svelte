@@ -18,6 +18,7 @@
   import { stripModel } from '../boot/bootModel';
   import LocalSource from './LocalSource.svelte';
   import S3Source from './S3Source.svelte';
+  import ServerSource from './ServerSource.svelte';
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
@@ -26,13 +27,17 @@
   let { embedded = false }: { embedded?: boolean } = $props();
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
-  /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). One more
-   *  source (the kernel's Server files) goes in here. */
+  /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
+   *  Jupyter kernel, Server files takes Local file's place (Picker.dc.html). */
   const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
     { id: 's3', label: 'S3', off: kernel ? KC_NA : '' },
     { id: 'url', label: 'URL', off: '' },
-    { id: 'local', label: 'Local file', off: '' },
+    kernel ? { id: 'server', label: 'Server files', off: '' } : { id: 'local', label: 'Local file', off: '' },
   ]);
+  $effect(() => {
+    if (kernel && picker.tab === 'local') picker.tab = 'server';
+    else if (!kernel && picker.tab === 'server') picker.tab = 'local';
+  });
   /** the tab in view can't be used: its reason and what to do instead */
   const tabNa = $derived.by(() => {
     const t = tabs.find((x) => x.id === picker.tab);
@@ -176,6 +181,8 @@
             <S3Source />
           {:else if picker.tab === 'url'}
             <UrlSource />
+          {:else if picker.tab === 'server'}
+            <ServerSource />
           {:else}
             <LocalSource />
           {/if}

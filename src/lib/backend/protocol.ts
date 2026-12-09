@@ -905,7 +905,25 @@ export type DatasetSource =
   | { kind: 'url'; url: string; name?: string; s3?: S3Location }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
-  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] };
+  | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }
+  | ServerSource;
+
+/** A file or .zarr folder on the Jupyter server (Server files, kernel mode): its contents path, read in place by the
+ *  kernel (`dataset.stage` copies nothing). `where`: "localhost:8888/data/" (the size check's Source line). */
+export interface ServerSource {
+  kind: 'server';
+  path: string;
+  name: string;
+  where: string;
+  /** bytes from the listing (null: a folder) */
+  bytes: number | null;
+}
+
+/** Where a dataset moved between backends came from: what the generated code reads and the cap it was read with. */
+export interface DatasetOrigin {
+  source: string | null;
+  max_barcodes: number | null;
+}
 
 /** One file of a 10x mtx folder, under the standard name sclab reads (`matrix.mtx.gz`, `features.tsv.gz`, `genes.tsv`,
  *  ...), whatever it was called where it came from. The host puts the files into one folder (`dataset.stage`): a `file`
@@ -983,10 +1001,29 @@ export interface Methods {
   'dataset.open': {
     /** `workflow`: a built-in's key or TOML text: the one chosen in the app. The host always sends it, so a workflow stored
      *  in the file (sclab still writes uns["sclab"]["workflow"]) never wins; omitted: the file's own, else Standard */
-    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null };
+    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null; origin?: DatasetOrigin | null };
     result: DatasetSummary;
   };
-  'dataset.summary': { params: Record<string, never>; result: DatasetSummary };
+  /** The open dataset's name, what the generated code reads (`source`; null for a merge) and its barcode cap: carried
+   *  to the other backend when the dataset moves there (`dataset.open`'s `origin`). */
+  'dataset.origin': { params: Record<string, never>; result: DatasetOrigin & { name: string } };
+  /** Kernel only (backend switch): the open dataset as a temporary gzip .h5ad under the server root (a lazy Zarr is
+   *  loaded first), for the browser to download (`/files/<path>`). `path`: its contents path. */
+  'dataset.save_temp': { params: Record<string, never>; result: DatasetOrigin & { path: string; bytes: number; name: string; seconds: number } };
+  /** Kernel only (`dataset.stage` of a server source): a file or folder on the server as a staged file, nothing
+   *  copied; FileNotFoundError when it isn't there. */
+  'dataset.server_file': { params: { path: string }; result: StagedFile };
+  /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
+   *  a .zarr URL is read in place. */
+  'dataset.fetch_url': { params: { url: string; name?: string | null }; result: StagedFile };
+  /** Kernel only: delete a temp file (a contents path in the temp folder) once the other side has it. */
+  'dataset.drop_temp': { params: { path: string }; result: { deleted: boolean } };
+  /** Kernel only: can the kernel read this URL (HEAD, else a ranged GET; at most `timeout` s)? Never throws for a
+   *  network error. */
+  'source.probe': { params: { url: string; timeout?: number }; result: { ok: boolean; status: number | null; bytes: number | null; reason: string } };
+  /** The stored cell masks (`selection.store`) as positions: a replay in the other backend stores them again. */
+  'selection.masks': { params: Record<string, never>; result: { masks: Record<string, number[]> } };
+  'dataset.summary':{ params: Record<string, never>; result: DatasetSummary };
   /** Open a .zarr lazily (a staged folder, or a URL read in place; sclab's lazy Session): view only, summary `lazy:
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into

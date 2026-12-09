@@ -19,7 +19,6 @@ import {
   type KernelOptions,
 } from '../backend';
 import type { S3Auth } from '../storage/s3auth';
-import { backendSwitch } from './backendSwitch.svelte';
 import { toasts } from './toasts.svelte';
 
 export type PhaseStatus = 'todo' | 'running' | 'ok' | 'skipped' | 'failed';
@@ -349,7 +348,9 @@ class Runtime {
         unsub();
       }
       const withData = this.datasetOpen();
-      if (withData && (await backendSwitch.request(from, next)) === 'cancel') {
+      // loaded when needed: backendSwitch imports the app's state, which imports this module
+      const sw = withData ? (await import('./backendSwitch.svelte')).backendSwitch : null;
+      if (sw && (await sw.request(from, next)) === 'cancel') {
         void next.dispose?.().catch(() => {});
         return 'cancel';
       }
@@ -357,6 +358,8 @@ class Runtime {
       for (const s of from.secrets?.() ?? []) this.pastSecrets.add(s);
       void from.dispose?.().catch(() => {});
       log.event(`Backend · ${next.label}`);
+      // the dataset the switch brought (summary, steps, results), or none (Switch without it)
+      if (sw) await sw.afterSwitch(next);
       if (!withData) toasts.push('success', `Switched to ${backendName(next.kind)}`);
       return 'switch';
     } catch (e) {

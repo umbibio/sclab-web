@@ -17,8 +17,20 @@
 // into MEMFS, OPFS browser storage, S3, package installs, exports read back from MEMFS) reject with 'Unsupported'.
 import type { Backend, CallOptions } from '../backend';
 import type { S3Auth } from '../../storage/s3auth';
-import { BackendError, type BackendErrorInfo, type BackendEvent, type EnvInfo, type Method, type ParamsOf, type ResultOf, type SnapshotStatus } from '../protocol';
+import {
+  BackendError,
+  type BackendErrorInfo,
+  type BackendEvent,
+  type DatasetSource,
+  type EnvInfo,
+  type Method,
+  type ParamsOf,
+  type ResultOf,
+  type SnapshotStatus,
+  type StagedFile,
+} from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
+import { JupyterFiles } from './contents';
 import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
@@ -39,7 +51,6 @@ export interface KernelBackendOptions {
 
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
-  'dataset.stage': 'Opening files from this browser',
   'table.upload': 'Tables from this browser',
   'packages.install': 'Installing packages',
   'snapshot.save': 'Browser storage',
@@ -52,6 +63,8 @@ const UNSUPPORTED: Partial<Record<Method, string>> = {
   's3.resume': 'Save to S3',
   's3.discard': 'Save to S3',
 };
+
+const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `${what} · not available with a Jupyter kernel yet` });
 
 const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
 
@@ -148,10 +161,13 @@ export class KernelBackend implements Backend {
   private ready = false;
   /** our own restart (Stop) or boot is under way: the kernel's restart status is expected */
   private booting = false;
+  /** the handshake again after the kernel restarted on its own: calls made meanwhile wait for it (Reopen right away) */
+  private rehandshake: Promise<void> | null = null;
   private lastMemory: { used: number; limit: number; live?: number; source?: 'cgroup' | 'host' } | null = null;
   /** kept for the S3 work of a later version (the browser signs; credentials never reach the kernel) */
   private s3Auth: S3Auth[] = [];
   private sourcesCache: Promise<Record<string, string>> | null = null;
+  private filesCache: JupyterFiles | null = null;
 
   constructor(
     private readonly profile: KernelProfile,
@@ -331,11 +347,26 @@ export class KernelBackend implements Backend {
 
   // ------------------------------------------------------------------ calls
 
+  /** The Jupyter server's files (contents API): the Server files listing and the backend switch's transfers. */
+  files(): JupyterFiles {
+    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie }));
+  }
+
+  /** "localhost:8888" */
+  get host(): string {
+    return new URL(this.profile.baseUrl).host;
+  }
+
   call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     const what = UNSUPPORTED[method];
     const p = params as Record<string, unknown>;
-    if (what || ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source))
-      return Promise.reject(new BackendError({ type: 'Unsupported', message: `${what ?? 'Opening files from this browser'} · not available with a Jupyter kernel yet` }));
+    if (what) return Promise.reject(unsupported(what));
+    // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
+    if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
+    if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
+      const { source, ...rest } = p;
+      return this.stage(source as DatasetSource, opts).then((staged) => this.call(method, { ...rest, staged } as ParamsOf<M>, opts));
+    }
     // browser storage: none in kernel mode (the app then skips restore points and browser copies)
     if (method === 'snapshot.status') return Promise.resolve(NO_STORAGE as ResultOf<M>);
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
@@ -343,12 +374,21 @@ export class KernelBackend implements Backend {
     return this.request(method, this.wireParams(method, p), opts);
   }
 
+  /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
+   *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place). A file or folder from this browser:
+   *  Unsupported. */
+  private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
+    if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
+    if (source?.kind === 'url') return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+    return Promise.reject(unsupported('Opening files from this browser'));
+  }
+
   /** The params Python's handler takes, as the Pyodide worker passes them. */
   private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
     if (method === 'dataset.open' || method === 'dataset.view') {
       const staged = p.staged as { path: string; name: string };
       return method === 'dataset.open'
-        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null }
+        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, ...(p.origin ? { origin: p.origin } : {}) }
         : { path: staged.path, name: staged.name, workflow: p.workflow ?? null };
     }
     // the size check's base: the kernel's memory in use now
@@ -357,6 +397,7 @@ export class KernelBackend implements Backend {
   }
 
   private request<M extends Method>(method: M, params: unknown, opts?: CallOptions): Promise<ResultOf<M>> {
+    if ((!this.ready || !this.commId) && this.rehandshake) return this.rehandshake.then(() => this.request(method, params, opts));
     if (!this.ready || !this.commId) return Promise.reject(new BackendError({ type: 'BackendError', message: 'Python is not running' }));
     const id = this.nextId++;
     const m = makeMessage('shell', 'comm_msg', { comm_id: this.commId, data: { id, method, params: params ?? {} } }, this.conn.session);
@@ -565,9 +606,12 @@ export class KernelBackend implements Backend {
     this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message });
     if (state === 'restarting') {
       this.booting = true;
-      void this.handshake()
+      const h = (this.rehandshake = this.handshake().then(() => {})
         .catch((e) => this.emit({ type: 'connection', state: 'lost', message: this.toError(e).message }))
-        .finally(() => (this.booting = false));
+        .finally(() => {
+          this.booting = false;
+          if (this.rehandshake === h) this.rehandshake = null;
+        }));
     }
   }
 
