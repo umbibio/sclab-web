@@ -163,8 +163,10 @@ def test_trend_spline(adata):
     miss(rpc.genes_trend("G0", "phase", layer="X", fit="spline", period=0), "Period must be above 0")
     adata.obs["two"] = np.repeat([1.0, 2.0], 120)  # no grid of 4 intervals without an empty one
     r2 = rpc.genes_trend("G0", "two", layer="X", fit="spline")
-    miss(r2, "No spline fit")
-    assert "LOESS" in r2["why"]
+    # only the spline is refused: the bins and points stay, the message is a note
+    assert r2["state"] == "ok" and r2["fit"] is None and r2["fit_note"].startswith("No spline fit") and "LOESS" in r2["fit_note"], r2
+    assert len(r2["bins"]["n"]) and sum(r2["bins"]["n"]) == 240
+    taken()
     assert rpc.genes_trend("G0", "two", layer="X", fit="loess", n_points=0)["fit"]  # LOESS takes it
     taken()
 

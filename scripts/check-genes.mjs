@@ -412,10 +412,10 @@ assert(trOne.state === 'ok' && finiteFit(trOne) && trOne.fit.y.every((v) => v ==
 const trCont = await call('genes.trend', { gene, x_key: 'total_counts', fit: 'loess', hist: null, n_points: 0 }, 'trend, continuous X (no warning)');
 assert(finiteFit(trCont), 'continuous X: finite fit, no RuntimeWarning');
 const trTieSp = await call('genes.trend', { gene, x_key: 'x_tied', fit: 'spline', bins: 2, hist: null, n_points: 0 });
-assert(trTieSp.state === 'miss' && trTieSp.reason === 'fit' && trTieSp.message === 'No spline fit' && /LOESS/.test(trTieSp.why), `two-level X with the spline: miss fit, "${trTieSp.message}" · ${trTieSp.why}`);
+assert(trTieSp.state === 'ok' && trTieSp.fit === null && /^No spline fit/.test(trTieSp.fit_note) && /LOESS/.test(trTieSp.fit_note) && trTieSp.bins.n.length === 2, `two-level X with the spline: bins stay, fit null, note "${trTieSp.fit_note}"`);
 await py.runPythonAsync('import warnings\nwarnings.filters.pop(0)');
 mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trTie), 'trend with tied X', 1e-6);
-mismatch(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'spline', hist: null, nPoints: 0 }), trTieSp, 'spline on tied X (miss)');
+mismatch(genesTrend({ ...gx, xKey: 'x_tied', x: Float64Array.from(peek('a.obs["x_tied"].tolist()')), keep: null, bins: 2, fit: 'spline', hist: null, nPoints: 0 }), trTieSp, 'spline on tied X (bins, no fit, note)');
 mismatch(withoutCode(genesTrend({ ...gx, xKey: 'x_one', x: Float64Array.from(peek('a.obs["x_one"].tolist()')), keep: null, bins: 2, fit: 'loess', hist: null, nPoints: 0 })), withoutCode(trOne), 'trend with a single-value X', 1e-6);
 await py.runPythonAsync('import sclab_web.rpc as r\nr.S.adata.obs.drop(columns=["x_tied", "x_one"], inplace=True)');
 

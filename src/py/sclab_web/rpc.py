@@ -2981,7 +2981,8 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     The spline (sclab 0.5.0.dev61; ``roughness``: higher, rougher; ``seed``: its band's bootstrap, and the sample's) also
     returns ``roughness``, ``grid_size`` and ``lam`` in ``fit``. ``period``: x is cyclic (x modulo ``period``; bins,
     fit, points, histogram and ``x_range`` over [0, period]); not with LOESS. sclab's refusals of a fit (LOESS with a
-    period, x without a spline grid: too few distinct values or gaps) are a miss with reason ``fit``.
+    period) are a miss with reason ``fit``; a spline that finds no grid (too few distinct values or gaps) leaves the bins and
+    points and comes as ``fit`` null with a ``fit_note``.
 
     Result ``{"state": "ok", ...}`` (see protocol.ts GenesTrend) or ``{"state": "miss", ...}`` as genes.by_group. Buffers
     ``points_x``, ``points_y`` (float32) and ``hist_counts`` (uint32, nx x ny: ``hist_counts[i * ny + j]`` is x bin i, y bin j)."""
@@ -3015,20 +3016,29 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     use = np.isfinite(x) & (np.ones(adata.n_obs, bool) if mask is None else mask)
     # under the minimum the fit is off: not computed (sclab's LOESS on a few tied x warns)
     spline = {"roughness": float(roughness), "period": period, "seed": int(seed)} if fit == "spline" or period is not None else {}
+
+    def trend(fit_):
+        return expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
+                                fit=fit_, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold), **spline)
+
+    spline_note = None
     try:
-        res = expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
-                               fit=fit if int(use.sum()) >= _GENES_MIN_FIT else None, frac=float(frac), ci=float(ci), n_grid=int(n_grid),
-                               expr_threshold=float(expr_threshold), **spline)
+        res = trend(fit if int(use.sum()) >= _GENES_MIN_FIT else None)
     except ValueError as e:
-        if (miss := _genes_fit_miss(str(e), **ids)) is None:
+        if str(e).startswith("fit='spline' needs"):
+            # the data are fine, only the spline is refused: bins and points stay, the message is a note
+            res = trend(None)
+            spline_note = "No spline fit · too few distinct x values, or gaps" + ("" if period is not None else " · use LOESS")
+        elif (miss := _genes_fit_miss(str(e), **ids)) is not None:
+            return miss
+        else:
             raise
-        return miss
     n, n_dropped = int(res["n"]), int(res["n_dropped"])
     n_cells = int(adata.n_obs if mask is None else mask.sum())
     if not n:
         return _genes_miss("no_cells", "No cells", f"{n_dropped:,} cells without {x_key}" if n_dropped else None, gene=gene, x_key=x_key, n_cells=n_cells, n_dropped=n_dropped)
     curve = res["fit"]
-    fit_note = f"Fit needs {_GENES_MIN_FIT}+ cells" if fit and n < _GENES_MIN_FIT else None
+    fit_note = spline_note or (f"Fit needs {_GENES_MIN_FIT}+ cells" if fit and n < _GENES_MIN_FIT else None)
     table = res["bins"]
     cols = {c: table[c].tolist() for c in table.columns}
 
