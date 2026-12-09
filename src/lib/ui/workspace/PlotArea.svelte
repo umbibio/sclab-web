@@ -173,8 +173,8 @@
   }
 
   const all = $derived([
-    { id: MAIN, label: plots.mainLabel, main: true },
-    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), main: false })),
+    { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
+    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false })),
   ]);
 
   function onKey(e: KeyboardEvent, i: number) {
@@ -223,7 +223,7 @@
               class:x={!t.main}
               aria-selected={plots.current === t.id}
               tabindex={plots.current === t.id ? 0 : -1}
-              title={t.label}
+              title={t.tip}
               onclick={() => plots.focus(t.id)}
               onkeydown={(e) => onKey(e, i)}
               onauxclick={(e) => aux(e, t.id, t.main)}

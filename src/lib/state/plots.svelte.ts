@@ -521,14 +521,23 @@ class Plots {
     return this.mainControls.data_key;
   }
 
+  /** The tab's tooltip: its name, with the pinned view it is bound to when the name doesn't say ("CD3E · by leiden · View 3"). */
+  tip(t: PlotTab): string {
+    const l = this.label(t);
+    return t.kind === 'genes' && t.view && t.view.name !== l ? `${l} · ${t.view.name}` : l;
+  }
+
   /** Name of the main tab: what it shows. */
   get mainLabel(): string {
     const c = this.mainControls;
     return dimsTitle(c) ?? plotTitle(c);
   }
 
+  /** A Genes tab keeps its descriptive name ("CD3E · by leiden") while its view has the default name "View 3": the
+   *  binding shows in the tooltip (`tip`). A view named by hand names the tab. */
   label(t: PlotTab): string {
-    if ((t.kind === 'color' || t.kind === 'genes') && t.view) return t.view.name;
+    if (t.kind === 'color' && t.view) return t.view.name;
+    if (t.kind === 'genes' && t.view && !/^View \d+$/.test(t.view.name)) return t.view.name;
     if (t.kind === 'color') {
       const c = colorOf(t.controls);
       const d = dimsOf(t.controls);
