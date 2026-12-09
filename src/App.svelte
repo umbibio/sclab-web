@@ -3,6 +3,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { runtime } from './lib/state/runtime.svelte';
+  import { storagePersist } from './lib/state/storagePersist.svelte';
   import { ui } from './lib/state/ui.svelte';
   import BootScreen from './lib/ui/boot/BootScreen.svelte';
   import Picker from './lib/ui/picker/Picker.svelte';
@@ -10,9 +11,13 @@
   import S3ConnectDialog from './lib/ui/s3/S3ConnectDialog.svelte';
 
   onMount(() => {
-    runtime.boot().catch(() => {
-      /* shown in the boot strip and on Startup details */
-    });
+    runtime
+      .boot()
+      .catch(() => {
+        /* shown in the boot strip and on Startup details */
+      })
+      // the runtime cache is filled: ask to keep this site's storage (once; see storagePersist)
+      .finally(() => storagePersist.request());
   });
 </script>
 

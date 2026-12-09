@@ -5,7 +5,7 @@
 // 2. Install it once with micropip under node, freeze the environment to a lock file, prune
 //    the lock to what got installed, and copy every wheel next to the runtime.
 // 3. Write manifest.json (packages to load, total bytes for the boot progress bar).
-// The browser then boots with loadPyodide({lockFileURL}) + loadPackage(): no PyPI at run time.
+// The browser then boots with loadPyodide({lockFileContents}) + loadPackage(): no PyPI at run time.
 //
 //   node scripts/build-pyodide.mjs [--sclab-repo PATH] [--ref develop] [--wheel FILE] [--out public/pyodide]
 //
@@ -191,12 +191,21 @@ for (const [feature, opt] of Object.entries(OPTIONAL)) {
 }
 const runtimeBytes = [...runtime, 'sclab-lock.json'].reduce((s, f) => s + statSync(join(out, f)).size, 0);
 const loadBytes = [...needed].reduce((s, k) => s + fileBytes(k), 0);
+// size and sha256 of the runtime files and the lock: the app's runtime cache keys them by content (the wheels by the
+// lock's sha256), so a new release reuses what didn't change
+const files = Object.fromEntries(
+  [...runtime, 'sclab-lock.json'].map((f) => {
+    const bytes = readFileSync(join(out, f));
+    return [f, { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }];
+  }),
+);
 const manifest = {
   pyodide: pyoVersion,
   sclab: sclabVersion,
   sclab_commit: sclabCommit,
   packages: PACKAGES,
   total_bytes: runtimeBytes + loadBytes,
+  files,
   optional,
   built: new Date().toISOString(),
 };

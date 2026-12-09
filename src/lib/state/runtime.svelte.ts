@@ -17,6 +17,8 @@ export interface PhaseState {
   status: PhaseStatus;
   done?: number;
   total?: number;
+  /** download: bytes from this device's runtime cache (expected while running, read when done) */
+  cached?: number;
   startedAt?: number;
   endedAt?: number;
   message?: string;
@@ -132,6 +134,7 @@ class Runtime {
     ph.status = e.status;
     if (e.done !== undefined) ph.done = e.done;
     if (e.total !== undefined) ph.total = e.total;
+    if (e.cached !== undefined) ph.cached = e.cached;
     if (e.message) ph.message = e.message;
   };
 
