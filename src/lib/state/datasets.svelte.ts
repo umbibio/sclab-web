@@ -706,7 +706,7 @@ class Datasets {
 
   /** "Discard changes": closes at once, no job, nothing written. The browser copy (an older one too) is cleared: a
    *  dataset with a source turns Not loaded (it reloads from there); one without (a merge) leaves the list. */
-  async discard(id: string): Promise<void> {
+  async discard(id: string, quiet = false): Promise<void> {
     this.dialog = null;
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
@@ -722,7 +722,7 @@ class Datasets {
     await this.toNone();
     if (hadCopy) await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR }).catch(() => {});
     log.event(`Closed ${r.name} · changes discarded`);
-    toasts.push('info', CLOSE_TEXT.discarded(r.name));
+    if (!quiet) toasts.push('info', CLOSE_TEXT.discarded(r.name));
   }
 
   /**

@@ -170,11 +170,15 @@ export interface Job {
  *  Stop restores the open dataset as it is: nothing written), "Loading dataset" (a not-loaded dataset from its source:
  *  Cancel, and Stop brings back the dataset left, as datasets.svelte.ts does it). */
 export interface DatasetJob {
-  kind: 'switch' | 'merge' | 'load';
+  kind: 'switch' | 'merge' | 'load' | 'backend';
   title: string;
   cancel: boolean;
   /** load: the dataset Cancel and Stop go back to ('' none) */
   back?: string;
+  /** backend (the backend switch, backendSwitch.svelte.ts): Cancel calls this instead of interrupting Python (it aborts
+   *  a transfer and interrupts whichever backend runs), and shows always, with this note ("pbmc stays in the browser") */
+  onCancel?: () => void;
+  cancelNote?: string;
 }
 
 /** Export… of a dataset that is not the open one: its browser copy, gzip-compressed by Python (snapshot.export). */
@@ -1703,6 +1707,12 @@ class Steps {
   cancel() {
     if (this.job.phase !== 'running' && this.job.phase !== 'saving') return;
     if (this.job.dataset && !this.job.dataset.cancel) return;
+    if (this.job.dataset?.onCancel) {
+      this.job.phase = 'cancelling';
+      log.event(`${this.job.dataset.title} · cancel requested`);
+      this.job.dataset.onCancel();
+      return;
+    }
     this.job.phase = 'cancelling';
     log.event(`${this.ctx?.label || this.job.step} · cancel requested`);
     runtime.backend.cancel();
@@ -1732,6 +1742,15 @@ class Steps {
     this.snapAt = at;
     this.snapBytes = bytes;
     this.snapOwn = own;
+  }
+
+  /** The open dataset moved to the other backend (backendSwitch.svelte.ts): its restore point stays in browser storage
+   *  behind it, so Stop reopens the source and replays from now on. */
+  dropRestorePoint() {
+    this.snapId = null;
+    this.snapAt = 0;
+    this.snapBytes = 0;
+    this.snapOwn = null;
   }
 
   /** Stop: restart Python, then restore to before the running step. */

@@ -112,7 +112,8 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   function contentsApi(req, res, path) {
     const parts = [];
     req.on('data', (c) => parts.push(c));
-    req.on('end', () => {
+    req.on('end', () => (req.method === 'PUT' && fake.putDelayMs ? setTimeout(answer, fake.putDelayMs) : answer()));
+    function answer() {
       if (req.method === 'GET') {
         if (!dirs.has(path) && !files.has(path)) return json(res, 404, { message: `No such file or directory: ${path}` });
         return json(res, 200, model(path, true));
@@ -138,7 +139,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
         return json(res, 200, model(path, false));
       }
       return json(res, 405, { message: 'Method not allowed' });
-    });
+    }
   }
   function serveFile(req, res, path) {
     const b = files.get(path);
@@ -158,7 +159,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   }
   /** a test's own comm answers, by method: (params, {files, event, kernel}) => result | {error} | Promise */
   const handlers = {};
-  const fake = { quota: null, filesDelayMs: 0 };
+  const fake = { quota: null, filesDelayMs: 0, putDelayMs: 0 };
 
   const resetKernel = (k) => {
     k.registered = null;
