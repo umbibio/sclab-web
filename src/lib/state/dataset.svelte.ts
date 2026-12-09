@@ -43,7 +43,7 @@ export interface Pending {
 
 export function sourceName(src: DatasetSource): string {
   if (src.kind === 'file') return src.file.name;
-  if (src.kind === 'dir' || src.kind === 'mtx') return src.name;
+  if (src.kind === 'dir' || src.kind === 'mtx' || src.kind === 'server') return src.name;
   if (src.name) return src.name;
   const path = src.url.split(/[?#]/)[0];
   return path.split('/').filter(Boolean).pop() ?? src.url;
@@ -55,9 +55,10 @@ const sameFile = (a: File, b: File) => a.name === b.name && a.size === b.size &&
  *  files (path, size, date). A Not loaded dataset reopened from it takes its entry back. */
 export function sameSource(a: DatasetSource, b: DatasetSource): boolean {
   if (a.kind === 'url') return b.kind === 'url' && a.url === b.url;
+  if (a.kind === 'server') return b.kind === 'server' && a.path === b.path;
   if (a.kind === 'file') return b.kind === 'file' && sameFile(a.file, b.file);
   if (a.kind === 'dir') return b.kind === 'dir' && a.name === b.name && a.files.length === b.files.length && a.files.every((f, i) => f.path === b.files[i].path && sameFile(f.file, b.files[i].file));
-  if (b.kind !== 'mtx' || a.name !== b.name || a.files.length !== b.files.length) return false;
+  if (a.kind !== 'mtx' || b.kind !== 'mtx' || a.name !== b.name || a.files.length !== b.files.length) return false;
   return a.files.every((f, i) => {
     const g = b.files[i];
     return f.name === g.name && f.url === g.url && (f.file && g.file ? sameFile(f.file, g.file) : f.file === g.file);
@@ -67,6 +68,7 @@ export function sameSource(a: DatasetSource, b: DatasetSource): boolean {
 /** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
 export function sourceWhere(src: DatasetSource): string {
   if (src.kind === 'mtx') return src.where ?? 'This computer';
+  if (src.kind === 'server') return src.where;
   if (src.kind !== 'url') return 'This computer';
   const path = src.url.replace(/^[a-z]+:\/\//i, '').split(/[?#]/)[0];
   return path.slice(0, path.lastIndexOf('/') + 1) || path;
@@ -82,7 +84,9 @@ export const plainSource = (s: DatasetSource): DatasetSource =>
       ? { kind: 'dir', name: s.name, files: s.files.map((f) => ({ path: f.path, file: f.file })) }
       : s.kind === 'mtx'
         ? { kind: 'mtx', name: s.name, ...(s.where ? { where: s.where } : {}), files: s.files.map((f) => ({ name: f.name, file: f.file, url: f.url, bytes: f.bytes })) }
-        : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
+        : s.kind === 'server'
+          ? { kind: 'server', path: s.path, name: s.name, where: s.where, bytes: s.bytes }
+          : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
 
 /** A Zarr opened in view only (dataset.view): what Load reads, and whether it can (data size decides, not format). */
 export interface Lazy {

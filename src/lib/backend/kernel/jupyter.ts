@@ -127,7 +127,9 @@ export class JupyterConnection {
     let model: KernelModel | null = null;
     if (stored) model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(stored)}`, undefined, true);
     this.reattached = !!model;
-    if (!model) model = await this.rest<KernelModel>('POST', 'api/kernels', { name: this.profile.kernelName ?? 'python3' });
+    // path '': the kernel runs in the server's root_dir, so contents paths (Server files, the switch's temp files) are
+    // the kernel's relative paths too (without a path it would inherit the server process's working directory)
+    if (!model) model = await this.rest<KernelModel>('POST', 'api/kernels', { name: this.profile.kernelName ?? 'python3', path: '' });
     if (!model?.id) throw new BackendError({ type: 'KernelHTTPError', message: `Jupyter server at ${this.host} · no kernel started` });
     this.kernelId = model.id;
     this.writeStored(model.id);

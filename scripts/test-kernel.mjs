@@ -207,12 +207,25 @@ try {
   const nf = await rejects(b.call('no.such', {}), 'unknown method');
   eq([nf.type, nf.message, nf.traceback], ['NotImplementedError', "Unknown method 'no.such'", 'Traceback ...'], 'a Python error comes back as it is');
 
+  eq(
+    await b.call('dataset.open', { staged: { path: 'sclab-web-tmp/a.h5ad', name: 'pbmc', bytes: 0 }, workflow: 'standard', origin: { source: 'pbmc.h5ad', max_barcodes: null } }),
+    { received: { path: 'sclab-web-tmp/a.h5ad', name: 'pbmc', max_barcodes: null, workflow: 'standard', origin: { source: 'pbmc.h5ad', max_barcodes: null } } },
+    'dataset.open: a moved dataset carries its origin',
+  );
+  // sources the kernel reads: a server file (nothing copied), a URL (the kernel downloads it)
+  const srv = { kind: 'server', path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', where: 'host/data/', bytes: 10 };
+  eq(await b.call('dataset.stage', { source: srv }), { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', bytes: 10 }, 'dataset.stage: a server file is dataset.server_file');
+  const urlEvs = [];
+  eq(await b.call('dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad', name: 'a.h5ad' } }, { onEvent: (e) => urlEvs.push(e) }), { path: 'sclab-web-tmp/u.h5ad', name: 'a.h5ad', bytes: 3 }, 'dataset.stage: a URL is dataset.fetch_url');
+  eq(urlEvs.map((e) => e.type === 'progress' && e.label), ['Downloading'], "the kernel's download progress");
+  eq(await b.call('dataset.open', { source: srv, max_barcodes: null, workflow: 'standard' }), { received: { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: null, workflow: 'standard' } }, 'dataset.open of a server source: staged, then opened');
+
   // host-side methods: Unsupported
   const file = new Blob(['x']);
   const unsupported = [
-    ['dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad' } }],
+    ['dataset.stage', { source: { kind: 'file', file } }],
     ['dataset.open', { source: { kind: 'file', file } }],
-    ['dataset.view', { source: { kind: 'url', url: 'http://x/a.zarr' } }],
+    ['dataset.view', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
     ['table.upload', { file, name: 't.csv' }],
     ['packages.install', { feature: 'scrublet' }],
     ['snapshot.save', { id: 'a' }],

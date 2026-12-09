@@ -15,6 +15,7 @@
   import { stripModel } from '../boot/bootModel';
   import LocalSource from './LocalSource.svelte';
   import S3Source from './S3Source.svelte';
+  import ServerSource from './ServerSource.svelte';
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
@@ -22,11 +23,17 @@
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
-  const TABS: [SourceTab, string][] = [
+  /** with a Jupyter kernel, Server files takes Local file's place (Picker.dc.html) */
+  const kernel = $derived(runtime.backend.kind === 'kernel');
+  const TABS = $derived<[SourceTab, string][]>([
     ['s3', 'S3'],
     ['url', 'URL'],
-    ['local', 'Local file'],
-  ];
+    kernel ? ['server', 'Server files'] : ['local', 'Local file'],
+  ]);
+  $effect(() => {
+    if (kernel && picker.tab === 'local') picker.tab = 'server';
+    else if (!kernel && picker.tab === 'server') picker.tab = 'local';
+  });
 
   const strip = $derived(stripModel());
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
@@ -85,6 +92,8 @@
             <S3Source />
           {:else if picker.tab === 'url'}
             <UrlSource />
+          {:else if picker.tab === 'server'}
+            <ServerSource />
           {:else}
             <LocalSource />
           {/if}

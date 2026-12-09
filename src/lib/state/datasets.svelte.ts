@@ -143,6 +143,7 @@ export function sourceTip(src: DatasetSource | null): string {
   if (src.kind === 'url') return src.url;
   if (src.kind === 'dir') return `Local folder: ${src.name}`;
   if (src.kind === 'mtx') return src.where ? `10x mtx folder: ${src.where}` : `Local folder: ${src.name}`;
+  if (src.kind === 'server') return `Jupyter server: ${src.where}${src.name}`;
   return `Local file: ${src.file.name}`;
 }
 
