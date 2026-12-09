@@ -1,10 +1,11 @@
 // Drawing of the 1D plot (Plot.dc.html draw1D) on a 2D canvas: ungrouped a histogram or a density in the neutral point
 // grey, the value axis horizontal; grouped violins or strips in the category colors, groups along the horizontal axis
 // in legend order and the value vertical (many groups wrap into rows sharing the value scale). A range selection shows
-// as a light ink band with its end values; the selected cells (`cells`, any selection; else the band's) are drawn ink.
+// as a light ink band with its end values; the selected cells (`cells`, any selection; else the band's) are drawn ink,
+// and on violins each violin becomes a gray outline with the selected cells' violin inside (same density scale).
 // The same routine draws the screen and the PNG export (`scale` device px per CSS px).
 import type { PlotTheme } from './colormaps';
-import { autoBins, extent, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupStats } from './dist1d';
+import { autoBins, extent, groupSelection, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupSelection, type GroupStats } from './dist1d';
 import { axisTicks } from './ticks';
 
 export interface DistInput {
@@ -23,6 +24,22 @@ export interface DistModel {
   groups: GroupStats[] | null;
   /** the whole density (ungrouped), computed on first use */
   density?: ReturnType<typeof kde>;
+  /** the selected cells' violins per group (index as `groups`), for the selection `cells` they were computed from */
+  selected?: { cells: Uint8Array; groups: GroupSelection[] };
+}
+
+/** The groups' selected shares for the selection `cells` (cached on the model while the selection is the same array). */
+export function groupSelections(m: DistModel, cells: Uint8Array): GroupSelection[] {
+  if (!m.groups) return [];
+  if (m.selected?.cells !== cells) m.selected = { cells, groups: m.groups.map((g) => groupSelection(m.input.values, g, cells)) };
+  return m.selected.groups;
+}
+
+/** Per category code: the group's cells in the selection and in all (finite values); null without a grouped plot. */
+export function selectedCounts(m: DistModel, cells: Uint8Array): Map<number, { n: number; of: number }> | null {
+  if (!m.groups || cells.length !== m.input.values.length) return null;
+  const sel = groupSelections(m, cells);
+  return new Map(m.groups.map((g, q) => [g.code, { n: sel[q].n, of: g.n }]));
 }
 
 export function distModel(input: DistInput): DistModel | null {
@@ -290,6 +307,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     }
   }
   const cats = group?.categories ?? [];
+  const gsel = cells ? groupSelections(m, cells) : null;
   groups.forEach((g, q) => {
     const row = rows[Math.floor(q / per)];
     const cx = gx0 + ((q % per) + 0.5) * slot;
@@ -319,29 +337,49 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     } else {
       const hw = slot * 0.42;
       const at = (k: number) => g.min + ((g.max - g.min) * k) / (VIOLIN_GRID - 1);
-      ctx.beginPath();
-      for (let k = 0; k < VIOLIN_GRID; k++) {
-        const x = cx - g.shape[k] * hw;
-        if (k) ctx.lineTo(x, Y(at(k)));
-        else ctx.moveTo(x, Y(at(k)));
+      /** a violin of `shape` (half widths, 1 = hw) along the group's grid */
+      const outline = (shape: Float64Array) => {
+        ctx.beginPath();
+        for (let k = 0; k < VIOLIN_GRID; k++) {
+          const x = cx - shape[k] * hw;
+          if (k) ctx.lineTo(x, Y(at(k)));
+          else ctx.moveTo(x, Y(at(k)));
+        }
+        for (let k = VIOLIN_GRID - 1; k >= 0; k--) ctx.lineTo(cx + shape[k] * hw, Y(at(k)));
+        ctx.closePath();
+      };
+      outline(g.shape);
+      if (gsel) {
+        // a selection: the violin is a gray outline, the selected cells' violin inside it (same scale), no box
+        ctx.strokeStyle = t.unused;
+        ctx.lineWidth = 1;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+        const s = gsel[q];
+        if (s.n) {
+          outline(s.shape);
+          ctx.fillStyle = t.pointSel;
+          ctx.globalAlpha = 0.6;
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
+      } else {
+        ctx.fillStyle = col;
+        ctx.globalAlpha = dim ? 0.7 : 0.9;
+        ctx.fill();
+        ctx.strokeStyle = t.ink;
+        ctx.globalAlpha = 0.55;
+        ctx.lineWidth = 1;
+        line(ctx, cx + 0.5, Y(g.q05), cx + 0.5, Y(g.q95));
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = t.ink;
+        ctx.fillRect(cx - 2, Y(g.q75), 4, Math.max(1, Y(g.q25) - Y(g.q75)));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = t.halo;
+        ctx.beginPath();
+        ctx.arc(cx, Y(g.q50), 2.2, 0, Math.PI * 2);
+        ctx.fill();
       }
-      for (let k = VIOLIN_GRID - 1; k >= 0; k--) ctx.lineTo(cx + g.shape[k] * hw, Y(at(k)));
-      ctx.closePath();
-      ctx.fillStyle = col;
-      ctx.globalAlpha = dim ? 0.7 : 0.9;
-      ctx.fill();
-      ctx.strokeStyle = t.ink;
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 1;
-      line(ctx, cx + 0.5, Y(g.q05), cx + 0.5, Y(g.q95));
-      ctx.globalAlpha = 0.8;
-      ctx.fillStyle = t.ink;
-      ctx.fillRect(cx - 2, Y(g.q75), 4, Math.max(1, Y(g.q25) - Y(g.q75)));
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = t.halo;
-      ctx.beginPath();
-      ctx.arc(cx, Y(g.q50), 2.2, 0, Math.PI * 2);
-      ctx.fill();
     }
     // the group's label under its slot, bold while highlighted
     ctx.font = font(t, hl.has(g.code));

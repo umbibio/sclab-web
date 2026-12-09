@@ -2,10 +2,10 @@
      as violins or strips; a canvas sized to its box (grouped rows below 150 px make the box scroll). Dragging along the
      value axis selects a range of cells: the band draws live and the range goes to `onrange` on release, with how it
      combines (selKeys: the keys held at release, once the pointer moved 4 px). Grouped, a click on a group's label
-     picks its category (`oncat`, with the keys held). `cells`: the selected cells, drawn ink. -->
+     picks its category (`oncat`, with the keys held). `cells`: the selected cells, drawn ink (violins: a gray outline with the selected cells' violin inside). -->
 <script lang="ts">
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
-  import { distHeight, distModel, drawDist, groupAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import { distHeight, distModel, drawDist, groupAt, selectedCounts, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
   import type { SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf } from '../../plot/selKeys';
 
@@ -42,8 +42,8 @@
     onrange?: (lo: number, hi: number, op: SelOp) => void;
     /** grouped: a group's label was clicked (its category code), and how it combines */
     oncat?: (code: number, op: SelOp) => void;
-    /** the tooltip over a group's label ("Select leiden = 3") */
-    catTip?: (code: number) => string;
+    /** the tooltip over a group's label ("Select leiden = 3"), with the group's selected cells of all while a selection exists */
+    catTip?: (code: number, sel: { n: number; of: number } | null) => string;
   } = $props();
 
   let tip = $state('');
@@ -131,7 +131,7 @@
     if (!drag) {
       const g = oncat ? groupAt(geo, p.x, p.y) : null;
       overCat = g != null;
-      tip = g != null && catTip ? catTip(g) : '';
+      tip = g != null && catTip ? catTip(g, model && cells ? (selectedCounts(model, cells)?.get(g) ?? null) : null) : '';
       return;
     }
     const at = valueAt(geo, p.x, p.y, true, drag.row >= 0 ? drag.row : null);
@@ -172,6 +172,7 @@
     onpointerleave={() => ((overCat = false), (tip = ''))}
     onpointerup={up}
     onpointercancel={up}
+    onlostpointercapture={up}
   ></canvas>
 </div>
 

@@ -3,7 +3,7 @@
 //
 //   node scripts/test-plot-math.mjs
 import assert from 'node:assert/strict';
-import { autoBins, countIn, extent, groupStats, histogram, jitter, kde, padRange, quantile, rangeLabel, rangeText, silverman, stride, finiteSorted } from '../src/lib/plot/dist1d.ts';
+import { autoBins, countIn, extent, groupSelection, groupStats, groupTip, histogram, jitter, kde, padRange, quantile, rangeLabel, rangeText, silverman, stride, finiteSorted } from '../src/lib/plot/dist1d.ts';
 import { cameraFromJSON, cameraToJSON, DIST_MAX, homeCamera, orbit, sameCamera } from '../src/lib/plot/camera3d.ts';
 
 let checks = 0;
@@ -120,6 +120,59 @@ ok('groupStats: counts, quartiles and violin peak per category', () => {
   // a constant group: a flat violin
   const c = groupStats(new Float32Array(4).fill(2), new Uint8Array(4), 1);
   assert.ok(c[0].shape.every((x) => x === 1));
+});
+
+
+ok('groupSelection: the selected cells\' violin on the group\'s own scale (width = selected share)', () => {
+  const n = 6000;
+  const v = normals(n, 7);
+  const codes = new Uint8Array(n);
+  for (let i = 0; i < n; i++) codes[i] = i % 3;
+  const gs = groupStats(v, codes, 3);
+  const g = gs[1];
+  // all of the group selected: the same shape
+  const all = new Uint8Array(n);
+  for (let i = 0; i < n; i++) all[i] = codes[i] === 1 ? 1 : 0;
+  const sa = groupSelection(v, g, all);
+  assert.equal(sa.n, g.n);
+  for (let k = 0; k < sa.shape.length; k++) near(sa.shape[k], g.shape[k], 1e-9, `all selected k=${k}`);
+  // every 10th cell of the group (spread over the values): about a tenth of the width everywhere the group has cells
+  const tenth = new Uint8Array(n);
+  let m = 0;
+  for (let j = 0; j < g.idx.length; j++) if (j % 10 === 0) (tenth[g.idx[j]] = 1), m++;
+  const st = groupSelection(v, g, tenth);
+  assert.equal(st.n, m);
+  for (let k = 14; k < 35; k++) near(st.shape[k] / g.shape[k], m / g.n, 0.03, `a tenth selected k=${k}`);
+  // the share is a share of the group: a selection covering the upper half of the values has the outer width there
+  // and none below the median (a smoothing tail aside)
+  const upper = new Uint8Array(n);
+  for (let j = 0; j < g.idx.length; j++) if (v[g.idx[j]] > g.q50) upper[g.idx[j]] = 1;
+  const su = groupSelection(v, g, upper);
+  const top = Math.round(((g.q95 - g.min) / (g.max - g.min)) * (g.shape.length - 1));
+  const bot = Math.round(((g.q05 - g.min) / (g.max - g.min)) * (g.shape.length - 1));
+  near(su.shape[top] / g.shape[top], 1, 0.1, 'upper half selected: full width at the top');
+  assert.ok(su.shape[bot] / g.shape[bot] < 0.05, 'upper half selected: none at the bottom');
+  // another group's cells only: nothing; a flat (constant) group: the share as a flat width
+  const none = groupSelection(v, g, all.map((a, i) => (codes[i] === 0 ? 1 : 0)));
+  assert.equal(none.n, 0);
+  assert.ok(none.shape.every((a) => a === 0));
+  const cv = new Float32Array(10).fill(2);
+  const cg = groupStats(cv, new Uint8Array(10), 1)[0];
+  const half = new Uint8Array(10);
+  half.fill(1, 0, 4);
+  const sc = groupSelection(cv, cg, half);
+  assert.ok(sc.shape.every((a) => Math.abs(a - 0.4) < 1e-12));
+  // missing values are not in the group: the share is over its finite cells
+  const w = Float32Array.from([1, 2, 3, NaN, 4, 5]);
+  const wg = groupStats(w, new Uint8Array(6), 1)[0];
+  assert.equal(groupSelection(w, wg, Uint8Array.from([1, 1, 0, 1, 0, 0])).n, 2);
+});
+
+ok('groupTip: the group label tooltip with the selected count', () => {
+  assert.equal(groupTip('Select leiden = 3', null), 'Select leiden = 3');
+  assert.equal(groupTip('Select leiden = 3', { n: 0, of: 1180 }), 'Select leiden = 3');
+  assert.equal(groupTip('Select leiden = 3', { n: 412, of: 1180 }), 'Select leiden = 3 · 412 of 1,180 selected');
+  assert.equal(groupTip('Select leiden = 3', { n: 12345, of: 123456 }), 'Select leiden = 3 · 12,345 of 123,456 selected');
 });
 
 ok('stride and jitter', () => {
