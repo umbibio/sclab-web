@@ -120,6 +120,10 @@ export interface ByGroupInput {
   exprThreshold?: number;
   nGrid?: number;
   seed?: number;
+  /** Split by (sclab 0.5.0.dev62 split_by): the column's name, its code per cell (-1 missing) and categories */
+  splitBy?: string | null;
+  splitCodes?: ArrayLike<number> | null;
+  splitCategories?: string[];
 }
 
 /** sclab's expression_by_group + the 5-95% whiskers + `points` (a sample shared evenly by the groups); null when no cell
@@ -131,13 +135,16 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
   const N = x.length;
   let nCells = 0;
   for (let i = 0; i < N; i++) if (!keep || keep[i]) nCells++;
-  const cells: number[][] = categories.map(() => []);
+  // with Split by: one unit per (group, split) pair with cells, group then split order; cells missing either label left out
+  const sc = inp.splitBy && inp.splitCodes ? inp.splitCodes : null;
+  const ns = sc ? (inp.splitCategories ?? []).length : 1;
+  const cells: number[][] = Array.from({ length: categories.length * ns }, () => []);
   let lo = Infinity;
   let hi = -Infinity;
   const pooled: number[] = [];
   for (let i = 0; i < N; i++) {
-    if (codes[i] < 0 || (keep && !keep[i])) continue;
-    cells[codes[i]].push(i);
+    if (codes[i] < 0 || (keep && !keep[i]) || (sc && sc[i] < 0)) continue;
+    cells[codes[i] * ns + (sc ? sc[i] : 0)].push(i);
     if (x[i] < lo) lo = x[i];
     if (x[i] > hi) hi = x[i];
     if (x[i] > thr) pooled.push(x[i]);
@@ -175,9 +182,10 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
       for (let g = 0; g < nGrid; g++) d[g] = area > 0 ? (d[g] * frac) / area : 0;
     }
     density.set(d, gi * nGrid);
+    const cat = Math.floor(k / ns);
     groups.push({
-      group: categories[k],
-      cat: k,
+      group: categories[cat],
+      cat,
       n: idx.length,
       n_expressing: expressing.length,
       pct_expressing: 100 * frac,
@@ -190,6 +198,9 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
       whisker_high: [...v].reverse().find((a) => a <= q3 + 1.5 * iqr)!,
       p5: quantile(v, 0.05),
       p95: quantile(v, 0.95),
+      min: v[0],
+      max: v[v.length - 1],
+      ...(sc ? { split: inp.splitCategories![k % ns], split_cat: k % ns } : {}),
     });
     if (cap) {
       for (const i of sample(idx, cap, rand)) {
@@ -208,6 +219,9 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
     cells: keep ? 'selection' : 'all',
     categories,
     groups,
+    split_by: sc ? inp.splitBy! : null,
+    splits: sc ? inp.splitCategories!.filter((c, j) => groups.some((g) => g.split_cat === j)) : null,
+    split_colors: null,
     bandwidth: fin(h),
     expr_threshold: thr,
     n,
@@ -227,23 +241,7 @@ export function genesByGroup(inp: ByGroupInput): GenesByGroup | null {
     out.points_value = Float32Array.from(pc, (i) => x[i]);
   }
   const sel = keep ? (inp.selection ?? null) : null;
-  const q = JSON.stringify;
-  const L = codeHead(`${inp.gene} by ${inp.groupby}`, inp.layerLabel, sel);
-  L.push(
-    `s = sclab.tools.expression_by_group(adata, ${q(inp.gene)}, ${q(inp.groupby)}, ${args(inp.layer, sel, thr ? [['expr_threshold', pyNum(thr)]] : [])})`,
-    '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
-    '# grid and density: the violin of the expressing cells (its area is the fraction expressing)',
-    '',
-    'top = max(max(g["density"]) for g in s["groups"]) or 1',
-    'fig = go.Figure()',
-    'for i, g in enumerate(s["groups"]):',
-    '    half = 0.45 * np.asarray(g["density"]) / top',
-    '    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=g["group"])',
-    `fig.update_layout(template="simple_white", height=600, yaxis_title=${pyStr(`${inp.gene} · ${inp.layerLabel}`)},`,
-    '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
-    'fig',
-  );
-  out.code = L.join('\n') + '\n';
+  out.code = byGroupCode(inp.gene, inp.groupby, inp.layer, inp.layerLabel, sel, sc ? inp.splitBy! : null, thr);
   return out;
 }
 
@@ -660,15 +658,87 @@ export function genesTrend(inp: TrendInput): GenesTrend | GenesMiss | null {
     out.hist = { nx, ny, x_edges: xe, y_edges: ye, max: counts.reduce((a, b) => Math.max(a, b), 0), x_log: log };
   }
   const sel = keep ? (inp.selection ?? null) : null;
+  out.code = trendCode(inp.gene, inp.xKey, inp.layer, inp.layerLabel, sel, nBins, binning, fit ? (inp.fit ?? 'loess') : null, inp.frac ?? 0.3, inp.roughness ?? 1,
+    inp.seed ?? 0, period, inp.ci ?? 0.95, thr);
+  return out;
+}
+
+// ---------------------------------------------------------------- the Code view's text (as sclab_web.rpc writes it)
+
+/** genes.by_group's code (rpc _by_group_code): sclab's call and a plotly figure; with `nPoints` a strip of the sample. */
+export function byGroupCode(
+  gene: string,
+  groupby: string,
+  layer: string,
+  layerLabel: string,
+  sel: Record<string, unknown> | null,
+  splitBy: string | null,
+  thr = 0,
+  nPoints = 0,
+): string {
   const q = JSON.stringify;
-  const opts: [string, string][] = [['bins', String(nBins)], ['binning', pyStr(binning)]];
-  if (fit && inp.fit === 'loess') opts.push(['fit', pyStr('loess')], ['frac', pyNum(inp.frac ?? 0.3)]);
-  else if (fit) opts.push(['fit', pyStr('spline')], ['roughness', pyNum(inp.roughness ?? 1)], ['seed', String(Math.round(inp.seed ?? 0))]);
+  const name = splitBy ? `f'{g["group"]} · {g["split"]}'` : 'g["group"]';
+  const L = codeHead(`${gene} by ${groupby}${splitBy ? ` × ${splitBy}` : ''}`, layerLabel, sel);
+  const extra: [string, string][] = [
+    ...(splitBy ? [['split_by', pyStr(splitBy)] as [string, string]] : []),
+    ...(thr ? [['expr_threshold', pyNum(thr)] as [string, string]] : []),
+    ...(nPoints ? [['n_points', String(Math.round(nPoints))] as [string, string]] : []),
+  ];
+  L.push(
+    `s = sclab.tools.expression_by_group(adata, ${q(gene)}, ${q(groupby)}, ${args(layer, sel, extra)})`,
+    '# s["groups"]: per group n, pct_expressing (0-100), mean, median, q1, q3, whisker_low, whisker_high (all cells, zeros included);',
+    nPoints ? '# points: a sample of the cells (index, value)' : '# grid and density: the violin of the expressing cells (its area is the fraction expressing)',
+    '',
+    'fig = go.Figure()',
+  );
+  if (nPoints)
+    L.push(
+      'for g in s["groups"]:',
+      `    fig.add_box(y=g["points"]["value"], name=${name}, boxpoints="all", jitter=0.6, fillcolor="rgba(0,0,0,0)", line_width=0)`,
+      `fig.update_layout(template="simple_white", height=600, yaxis_title=${pyStr(`${gene} · ${layerLabel}`)})`,
+    );
+  else
+    L.push(
+      'top = max(max(g["density"]) for g in s["groups"]) or 1',
+      'for i, g in enumerate(s["groups"]):',
+      '    half = 0.45 * np.asarray(g["density"]) / top',
+      `    fig.add_scatter(x=np.r_[i - half, (i + half)[::-1]], y=np.r_[g["grid"], g["grid"][::-1]], fill="toself", mode="lines", name=${name})`,
+      `fig.update_layout(template="simple_white", height=600, yaxis_title=${pyStr(`${gene} · ${layerLabel}`)},`,
+      '                  xaxis=dict(tickvals=list(range(len(s["groups"]))), ticktext=[g["group"] for g in s["groups"]]))',
+    );
+  L.push('fig');
+  return L.join('\n') + '\n';
+}
+
+/** genes.trend's code (rpc _trend_code): sclab's call with the fit (LOESS: frac; spline: roughness, seed) and the period. */
+export function trendCode(
+  gene: string,
+  xKey: string,
+  layer: string,
+  layerLabel: string,
+  sel: Record<string, unknown> | null,
+  nBins: number,
+  binning: string,
+  fit: 'loess' | 'spline' | null,
+  frac = 0.3,
+  roughness = 1,
+  seed = 0,
+  period: number | null = null,
+  ci = 0.95,
+  thr = 0,
+): string {
+  const q = JSON.stringify;
+  const opts: [string, string][] = [
+    ['bins', String(nBins)],
+    ['binning', pyStr(binning)],
+  ];
+  if (fit === 'loess') opts.push(['fit', pyStr('loess')], ['frac', pyNum(frac)]);
+  else if (fit) opts.push(['fit', pyStr('spline')], ['roughness', pyNum(roughness)], ['seed', String(Math.round(seed))]);
   if (period != null) opts.push(['period', pyNum(period)]);
   if (thr) opts.push(['expr_threshold', pyNum(thr)]);
-  const L = codeHead(`${inp.gene} along ${inp.xKey}`, inp.layerLabel, sel);
+  const L = codeHead(`${gene} along ${xKey}`, layerLabel, sel);
   L.push(
-    `s = sclab.tools.expression_trend(adata, ${q(inp.gene)}, ${q(inp.xKey)}, ${args(inp.layer, sel, opts)})`,
+    `s = sclab.tools.expression_trend(adata, ${q(gene)}, ${q(xKey)}, ${args(layer, sel, opts)})`,
     '# s["bins"]: a DataFrame with n, mean, sd, sem, q1, median, q3, pct_expressing (0-100) per bin' + (fit ? '; s["fit"]: x, y, lo, hi' : ''),
     '',
     'fig = go.Figure()',
@@ -677,16 +747,14 @@ export function genesTrend(inp: TrendInput): GenesTrend | GenesMiss | null {
   );
   if (fit) {
     L.push(
-      `fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="${inp.fit === 'loess' ? 'LOESS' : 'Spline'}")`,
-      `fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="${Math.round(100 * (inp.ci ?? 0.95))}% band")`,
+      `fig.add_scatter(x=s["fit"]["x"], y=s["fit"]["y"], mode="lines", name="${fit === 'loess' ? 'LOESS' : 'Spline'}")`,
+      `fig.add_scatter(x=s["fit"]["x"] + s["fit"]["x"][::-1], y=s["fit"]["hi"] + s["fit"]["lo"][::-1], fill="toself", mode="none", name="${Math.round(100 * ci)}% band")`,
     );
   }
-  L.push(`fig.update_layout(template="simple_white", height=600, xaxis_title=${q(inp.xKey)}, yaxis_title=${pyStr(`${inp.gene} · ${inp.layerLabel}`)})`, 'fig');
-  out.code = L.join('\n') + '\n';
-  return out;
+  L.push(`fig.update_layout(template="simple_white", height=600, xaxis_title=${q(xKey)}, yaxis_title=${pyStr(`${gene} · ${layerLabel}`)})`, 'fig');
+  return L.join('\n') + '\n';
 }
 
-// ---------------------------------------------------------------- the Code view's text (as sclab_web.rpc writes it)
 
 /** Python's repr of a float or int (1.0, 0.3, 2). */
 function pyNum(v: number): string {

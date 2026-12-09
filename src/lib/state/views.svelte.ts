@@ -7,6 +7,10 @@
 //
 // "data changed since pin": each step declares what it writes (WRITES), a view what it reads (`reads`); a successful
 // History entry after the pin that writes something the view reads gets the badge, its tooltip naming the steps.
+//
+// A Genes view (source "genes", HANDOFF "Genes plot tab" Pin) saves a Genes tab's gene, layer, X, Split by and display
+// options; its thumbnail and PNG are drawn from Python's summaries as the tab draws them, its Code is the sclab call
+// (genes.code); Restore opens a Genes tab bound to it. Gene plots have no History step: Pin and Code are their record.
 import type { DatasetSummary, HistoryEntry, PlotColor, ViewSpec } from '../backend';
 import { readTheme } from '../plot/colormaps';
 import { fileSafe, savePng } from '../plot/exportFigure';
@@ -14,11 +18,30 @@ import { saveBytes } from '../download';
 import { cameraFromJSON, cameraToJSON, sameCamera, type CameraState } from '../plot/camera3d';
 import { sameView, type View } from '../plot/render';
 import { viewCode } from '../plot/viewCode';
-import { drawThumb, encodeView, viewFigure } from '../plot/viewFigure';
+import { drawThumb, encodeView, THUMB_H, THUMB_W, viewFigure } from '../plot/viewFigure';
+import type { GenesByGroup, GenesMiss, GenesTrend } from '../backend';
+import { drawGenesFigure, genesCodeParams, genesFigureWidth, genesModel, genesRequest, genesTheme, type GenesFig } from '../plot/genesFigure';
+import { defaultLayer, genesState, genesSummary, OPTS_DEF, PTS_MAX, xKind, type GenesOpts } from './genes';
 import { columnWrites } from './columns';
 import { dataset } from './dataset.svelte';
 import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
-import { BIN_OPTS, basisName, COLORSCALES, dimsOf, distOf, embeddings, freshControls, plots, varName, widthOf, type Colorscale, type DistSpec, type PlotControls } from './plots.svelte';
+import {
+  BIN_OPTS,
+  basisName,
+  COLORSCALES,
+  dimsOf,
+  distOf,
+  embeddings,
+  freshControls,
+  logByDefault,
+  plots,
+  varName,
+  widthOf,
+  type Colorscale,
+  type DistSpec,
+  type GenesTab,
+  type PlotControls,
+} from './plots.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -113,8 +136,21 @@ export function writesOf(h: HistoryEntry): string[] {
   return typeof w === 'function' ? w(h.params ?? {}) : (w ?? []);
 }
 
-/** What a view reads: its data key (metadata: its two axis columns), the gene's layer or the color column, the size column. */
+/** A Genes view's figure settings (null: not a Genes view). */
+export function genesFigOf(spec: ViewSpec): GenesFig | null {
+  const g = spec.source === 'genes' ? spec.genes : undefined;
+  if (!g) return null;
+  return { gene: String(g.gene ?? ''), layer: g.layer ?? null, x: String(g.x ?? ''), split: String(g.split ?? ''), o: { ...OPTS_DEF, ...(g.o as Partial<GenesOpts>) } };
+}
+
+/** What a view reads: its data key (metadata: its two axis columns), the gene's layer or the color column, the size
+ *  column; a Genes view its layer, X and Split by. */
 function reads(spec: ViewSpec): string[] {
+  const f = genesFigOf(spec);
+  if (f) {
+    const lay = f.layer ?? defaultLayer(dataset.summary);
+    return [lay === 'X' ? 'X' : `layers:${lay}`, `obs:${f.x}`, ...(f.split ? [`obs:${f.split}`] : [])];
+  }
   const c = spec.controls;
   const r = c.data_key === 'metadata' ? [`obs:${c.selected_axes_1}`, `obs:${c.selected_axes_2}`] : [`obsm:${c.data_key}`];
   const gene = spec.source === 'gene' ? spec.gene : undefined;
@@ -262,6 +298,29 @@ const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 
 type ViewData = { pos: Positions; color: PlotColor | null; colorError: string };
 
+/** A Genes view's summaries, all cells (a miss: its message). */
+async function fetchGenes(f: GenesFig): Promise<GenesByGroup | GenesTrend | { missing: string }> {
+  const kind = xKind(dataset.summary, f.x);
+  if (!kind) return { missing: f.x ? `column '${f.x}' missing` : 'No X' };
+  const r = genesRequest(f, kind, !!runtime.env?.genes_split, logByDefault(f.x), PTS_MAX);
+  const out = (await runtime.backend.call(r.m, r.p as never)) as GenesByGroup | GenesTrend | GenesMiss;
+  return out.state === 'miss' ? { missing: out.message } : out;
+}
+
+/** A Genes view drawn as the tab draws it, `w` x `h` CSS px at `scale`; null when it can't be. */
+function genesCanvas(r: GenesByGroup | GenesTrend, f: GenesFig, w: number, h: number, scale: number, el: Element): HTMLCanvasElement | null {
+  const th = genesTheme(el);
+  const m = genesModel(r, th, logByDefault(f.x));
+  const fw = genesFigureWidth(m, w, h);
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(fw * scale));
+  cv.height = Math.max(1, Math.round(h * scale));
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  drawGenesFigure(ctx, th, readTheme(el).bg, m, f, r.layer_label, w, h, scale);
+  return cv;
+}
+
 /** Positions and colors of `c` on the open data (plotData caches them); `missing` when there is nothing to plot. */
 async function fetchData(c: PlotControls): Promise<ViewData | { missing: string }> {
   const r = coordsRequest(c);
@@ -389,6 +448,8 @@ class Views {
   /** "UMAP · 2D · leiden", "PCA · 1D · PC1 by leiden" (LayoutB) */
   summary(v: ViewItem): string {
     if (v.kind === 'snapshot') return 'Snapshot · PNG only';
+    const f = genesFigOf(v.spec);
+    if (f) return genesSummary(f, xKind(dataset.summary, f.x), defaultLayer(dataset.summary));
     const c = controlsOf(v.spec);
     const d = c.n_dimensions;
     if (d === '1D') {
@@ -419,6 +480,7 @@ class Views {
 
   /** The data the view needs is gone: Restore is disabled (data key missing). */
   blocked(v: PinnedView): string {
+    if (v.spec.source === 'genes') return ''; // the Genes tab says what is missing
     const c = v.spec.controls;
     const key = String(c.data_key);
     if (key !== 'metadata' && !embeddings(dataset.summary).some((o) => o.key === key)) return `${basisName(key)} missing`;
@@ -449,6 +511,17 @@ class Views {
     const spec = v.spec;
     const c = spec.controls;
     const s = dataset.summary;
+    const f = genesFigOf(spec);
+    if (f) {
+      const cols = new Set((s?.obs ?? []).map((o) => o.name));
+      for (const col of [f.x, f.split]) if (col && !cols.has(col)) b(`column '${col}' missing`);
+      const err = this.thumbs[v.id]?.colorError;
+      if (err && !out.length) b(err);
+      const ch = this.changes(spec);
+      if (ch === null) b('data changed since pin', 'Pinned on other data');
+      else if (ch.length) b('data changed since pin', `${ch.join(', ')} ran after pin`);
+      return out;
+    }
     const blocked = this.blocked(v);
     if (blocked) b(blocked);
     else {
@@ -500,6 +573,31 @@ class Views {
     toasts.push('success', `${spec.name} updated`);
   }
 
+  /** Pin a Genes tab (`update`: the view it is bound to): gene, layer, X, Split by and display options; `size` the
+   *  figure's size on screen (its PNG). The tab is bound to the view from now on. */
+  pinGenes(t: GenesTab, size: [number, number], update = false): PinnedView | undefined {
+    const old = update && t.view ? this.view(t.view.id) : undefined;
+    if (update && !old) return;
+    const s = dataset.summary;
+    const base = old ? { id: old.id, name: old.spec.name, created: old.spec.created ?? '' } : { id: this.newId(), name: this.nextName(), created: new Date().toISOString().replace(/\.\d+Z$/, 'Z') };
+    const spec: ViewSpec = {
+      v: 3,
+      ...base,
+      source: 'genes',
+      controls: {},
+      backend: 'sclab-web',
+      n_obs: s?.n_obs ?? 0,
+      genes: { gene: t.gene, layer: t.layer, x: t.x, split: t.split, o: { ...t.o } },
+      web: { history_success: successes(s), size: [Math.round(size[0]), Math.round(size[1])] },
+    };
+    const v: PinnedView = { kind: 'view', id: spec.id, spec };
+    this.items = old ? this.items.map((x) => (x.id === spec.id ? v : x)) : [...this.items, v];
+    plots.linkTab(t.id, { id: v.id, name: spec.name, base: genesState(t) });
+    if (old) toasts.push('success', `${spec.name} updated`);
+    else toasts.push('success', `${spec.name} pinned`, this.openAct());
+    return v;
+  }
+
   /** Pin a result figure: a snapshot of its canvas (PNG only, the thumbnail), with `render` to draw it again at any dpi. */
   async snapshot(name: string, canvas: HTMLCanvasElement, cssW: number, cssH: number, render: FigureRender | null = null) {
     const cv = document.createElement('canvas');
@@ -523,6 +621,14 @@ class Views {
   restore(id: string) {
     const v = this.view(id);
     if (!v || this.blocked(v)) return;
+    const f = genesFigOf(v.spec);
+    if (f) {
+      const tabId = plots.openGenesView({ id, name: v.spec.name, base: genesState(f) }, f);
+      const t = plots.tabs.find((x) => x.id === tabId);
+      if (t?.kind === 'genes' && t.view) t.view.base = genesState(t);
+      ui.section = 'analyze';
+      return;
+    }
     const controls = controlsOf(v.spec);
     const zoom = this.zoomOf(v);
     const cam = this.cameraOf(v);
@@ -576,7 +682,18 @@ class Views {
   /** The Python of a view (the Code dialog); '' when there is none. */
   code(id: string): string {
     const v = this.view(id);
-    return v ? viewCode(v.spec, dataset.summary) : '';
+    return v && v.spec.source !== 'genes' ? viewCode(v.spec, dataset.summary) : '';
+  }
+
+  /** The Python of a view: a Genes view's from Python (genes.code: the sclab call with its params), else `code`. */
+  async codeOf(id: string): Promise<string> {
+    const v = this.view(id);
+    const f = v ? genesFigOf(v.spec) : null;
+    if (!f) return this.code(id);
+    const kind = xKind(dataset.summary, f.x);
+    if (!kind) throw new Error(`column '${f.x}' missing`);
+    const { code } = await runtime.backend.call('genes.code', genesCodeParams(f, kind, !!runtime.env?.genes_split));
+    return code;
   }
 
   /** PNG at the Views dpi: a view drawn as the plot's Save draws it, at the size it was pinned at; a snapshot drawn again at that dpi. */
@@ -589,6 +706,18 @@ class Views {
       if (v.kind === 'snapshot') {
         toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
         saveBytes(`${file}.png`, new Uint8Array(await (await this.snapshotPng(v, dpi / 100)).arrayBuffer()), 'image/png');
+        return;
+      }
+      const f = genesFigOf(v.spec);
+      if (f) {
+        const r = await fetchGenes(f);
+        if ('missing' in r) throw new Error(r.missing);
+        const [w, h] = v.spec.web?.size ?? [900, 520];
+        const cv = genesCanvas(r, f, w, h, dpi / 100, document.body);
+        const blob = cv && (await new Promise<Blob | null>((res) => cv.toBlob(res, 'image/png')));
+        if (!blob) throw new Error('PNG export failed');
+        toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
+        saveBytes(`${file}.png`, new Uint8Array(await blob.arrayBuffer()), 'image/png');
         return;
       }
       const c = controlsOf(v.spec);
@@ -636,7 +765,34 @@ class Views {
   }
 
   private thumbKey(v: PinnedView): string {
+    const f = genesFigOf(v.spec);
+    if (f) return `${plotData.dataId()}|genes|${genesState(f)}|${!!runtime.env?.genes_split}`;
     return `${plotData.dataId()}|${stateKey(controlsOf(v.spec), this.zoomOf(v), this.cameraOf(v))}`;
+  }
+
+  /** A Genes view's thumbnail: the figure at its pinned size, scaled into the card (centered on the background). */
+  private async genesThumb(v: PinnedView, f: GenesFig, key: string, el: Element): Promise<Thumb> {
+    const r = await fetchGenes(f);
+    if ('missing' in r) return { key, url: '', colorError: r.missing };
+    const [w, h] = v.spec.web?.size ?? [640, 360];
+    const fig = genesCanvas(r, f, w, h, 1, el);
+    const cv = document.createElement('canvas');
+    cv.width = THUMB_W;
+    cv.height = THUMB_H;
+    const ctx = cv.getContext('2d');
+    if (!fig || !ctx) return { key, url: '', colorError: '' };
+    const th = readTheme(el);
+    ctx.fillStyle = th.bg;
+    ctx.fillRect(0, 0, THUMB_W, THUMB_H);
+    const k = Math.min((THUMB_W - 8) / fig.width, (THUMB_H - 8) / fig.height);
+    const dw = fig.width * k;
+    const dh = fig.height * k;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(fig, (THUMB_W - dw) / 2, (THUMB_H - dh) / 2, dw, dh);
+    ctx.strokeStyle = th.frame;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, THUMB_W - 1, THUMB_H - 1);
+    return { key, url: cv.toDataURL('image/png'), colorError: '' };
   }
 
   /** A view's thumbnail is out of date (drawn for other data or another state). */
@@ -656,12 +812,16 @@ class Views {
         const key = this.thumbKey(v);
         let thumb: Thumb;
         try {
-          const c = controlsOf(v.spec);
-          const d = await fetchData(c);
-          if ('missing' in d) thumb = { key, url: '', colorError: '' };
+          const f = genesFigOf(v.spec);
+          if (f) thumb = await this.genesThumb(v, f, key, el);
           else {
-            const zoom = this.zoomOf(v);
-            thumb = { key, url: drawThumb(c, d.pos, encodeView(c, d.pos, d.color), zoom, readTheme(el)), colorError: d.colorError };
+            const c = controlsOf(v.spec);
+            const d = await fetchData(c);
+            if ('missing' in d) thumb = { key, url: '', colorError: '' };
+            else {
+              const zoom = this.zoomOf(v);
+              thumb = { key, url: drawThumb(c, d.pos, encodeView(c, d.pos, d.color), zoom, readTheme(el)), colorError: d.colorError };
+            }
           }
         } catch (e) {
           if (toErrorInfo(e).type === 'Stopped') return;

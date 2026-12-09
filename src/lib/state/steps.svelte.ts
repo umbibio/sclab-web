@@ -960,6 +960,20 @@ class Steps {
     );
   }
 
+  /** Gene Expression's "Open in Genes tab": its gene (and layer, X) in a Genes tab; false without a gene. */
+  openGenes(name: string): boolean {
+    const p = this.params(name, true) ?? {};
+    if (!String(p.gene_input ?? '').trim()) return false;
+    plots.showGeneStep(p);
+    ui.section = 'analyze';
+    return true;
+  }
+
+  /** Whether Gene Expression's button can open its tab: a dataset and a gene. */
+  canOpenGenes(name: string): boolean {
+    return !!dataset.summary && !!String(this.values[name]?.gene_input ?? '').trim();
+  }
+
   /** A Zarr in view only: the step asks to load the dataset first. Every step for now (LAZY_STEPS_RUN); later sclab's
    *  per-step `needs_load` (panel_state), unknown until the panel came: true. */
   needsLoad(name: string): boolean {
@@ -997,6 +1011,8 @@ class Steps {
    * Resolves true when it ran and succeeded.
    */
   async run(name: string, action = '', overrides: Record<string, unknown> = {}): Promise<boolean> {
+    // Gene Expression is a plot action (HANDOFF "Genes plot tab"): "Open in Genes tab", no job, no History entry
+    if (!action && this.schema(name)?.name === 'gene_expression') return this.openGenes(name);
     if (action && this.canAction(name, action) && (await this.viewAction(name, action))) return true;
     // a Zarr in view only: running a step asks to load it first (too large: nothing to do)
     if (ui.viewOnly && !action && this.needsLoad(name)) {

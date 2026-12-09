@@ -79,6 +79,29 @@ import {
   X,
 } from 'lucide-static';
 
+// The Genes tab's marks (LayoutB.dc.html shortcuts; not in Lucide): a violin outline, a strip (dots in three columns),
+// a trend line on axes.
+const svg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${body}</svg>`;
+const dot = (x: number, y: number) => `<circle cx="${x}" cy="${y}" r=".5" fill="currentColor"/>`;
+const Violin = svg('<path d="M12 3c-2 4-5 6-5 10s3 6 5 8c2-2 5-4 5-8s-3-6-5-10Z"/>');
+const Strip = svg(
+  [
+    [6, 8],
+    [6.5, 13],
+    [5.5, 17],
+    [12, 5],
+    [12.5, 10],
+    [11.5, 15],
+    [12, 19],
+    [18, 11],
+    [17.5, 15],
+    [18.5, 19],
+  ]
+    .map(([x, y]) => dot(x, y))
+    .join(''),
+);
+const Trend = svg('<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 16c3 0 4-8 7-8s3 4 6 4"/>');
+
 const RAW = {
   archive: Archive,
   'arrow-down': ArrowDown,
@@ -155,6 +178,9 @@ const RAW = {
   upload: Upload,
   workflow: Workflow,
   x: X,
+  'mark-violin': Violin,
+  'mark-strip': Strip,
+  'mark-trend': Trend,
 } as const;
 
 export type IconName = keyof typeof RAW;

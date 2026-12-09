@@ -10,7 +10,7 @@ export type Origin = 'inspector' | 'data';
  *  cell plot in view takes the color (plots.pick); Cmd/Ctrl+click opens a plot tab in the background. */
 export function pickEntity(type: string, value: string, newTab: boolean, from: Origin): PlotTab | null {
   let tab;
-  if (type === 'gene') tab = plots.pickGene(value, newTab);
+  if (type === 'gene') tab = plots.pickGene(value, newTab, from !== 'data');
   else if (type === 'obs') tab = plots.pickColumn(value, newTab);
   else return null;
   if (from === 'data' && !newTab) ui.section = 'analyze';

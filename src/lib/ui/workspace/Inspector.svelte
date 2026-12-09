@@ -10,7 +10,9 @@
   import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
+  import GenesOptions from '../plot/GenesOptions.svelte';
   import PlotControls from '../plot/PlotControls.svelte';
+  import { plots } from '../../state/plots.svelte';
   import ResultsPanel from '../results/ResultsPanel.svelte';
   import ViewsPanel from '../views/ViewsPanel.svelte';
   import JobCard from './JobCard.svelte';
@@ -126,7 +128,11 @@
     {:else if tab === 'results'}
       <ResultsPanel />
     {:else if tab === 'plot'}
-      <PlotControls />
+      {#if plots.active?.kind === 'genes'}
+        <GenesOptions tab={plots.active} />
+      {:else}
+        <PlotControls />
+      {/if}
     {:else if tab === 'views'}
       <ViewsPanel />
     {:else if tab === 'select'}

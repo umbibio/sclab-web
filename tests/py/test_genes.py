@@ -167,3 +167,63 @@ def test_trend_spline(adata):
     assert "LOESS" in r2["why"]
     assert rpc.genes_trend("G0", "two", layer="X", fit="loess", n_points=0)["fit"]  # LOESS takes it
     taken()
+
+
+def test_by_group_split(adata):
+    """Split by (sclab 0.5.0.dev62 split_by): entries per non-empty (group, split) in group then split order, one shared
+    grid, min / max on every entry, the splits with cells, sclab's colors or None; gated on sclab's signature."""
+    if not rpc._genes_split_ok():
+        with pytest.raises(ValueError, match="Split by needs sclab"):
+            rpc.genes_by_group("G0", "leiden", split_by="flag")
+        return
+    adata.obs["cond"] = pd.Categorical(np.tile(["a", "b"], 120), categories=["a", "b", "c"])
+    r = json.loads(json.dumps(rpc.genes_by_group("G0", "leiden", split_by="cond", n_points=60)))
+    b = taken()
+    assert r["state"] == "ok" and r["split_by"] == "cond" and r["splits"] == ["a", "b"]  # "c" has no cells
+    assert [(g["group"], g["split"]) for g in r["groups"]] == [(x, s) for x in "012" for s in "ab"]
+    assert [g["cat"] for g in r["groups"]] == [0, 0, 1, 1, 2, 2]
+    assert b["density"].shape == (6, r["n_grid"]) and len(b["grid"]) == r["n_grid"]
+    assert all(g["min"] <= g["median"] <= g["max"] for g in r["groups"])
+    assert sum(g["n"] for g in r["groups"]) == r["n"] == 240
+    assert r["split_colors"] is None or (len(r["split_colors"]) == 2 and all(isinstance(c, str) for c in r["split_colors"]))
+    m = rpc.genes_by_group("G0", "leiden", split_by="nope")
+    assert m["state"] == "miss" and m["reason"] == "column"
+    plain = rpc.genes_by_group("G0", "leiden")
+    taken()
+    assert all("min" in g and "max" in g for g in plain["groups"]) and "split" not in plain["groups"][0]
+
+
+def test_genes_code(adata):
+    """A pinned Genes view's Code: the call genes.by_group / genes.trend write for the same params."""
+    by = rpc.genes_by_group("G0", "leiden", layer="counts")
+    taken()
+    c = rpc.genes_code("by_group", {"gene": "G0", "groupby": "leiden", "layer": "counts"})["code"]
+    assert c == by["code"] and compile(c, "code", "exec")
+    s = rpc.genes_code("by_group", {"gene": "G0", "groupby": "leiden", "n_points": 200})["code"]
+    assert "n_points=200" in s and "add_box" in s and compile(s, "code", "exec")
+    tr = rpc.genes_trend("G0", "pt", fit="spline", roughness=2, period=1, bins=12, binning="quantile")
+    taken()
+    p = {"gene": "G0", "x_key": "pt", "fit": "spline", "roughness": 2, "period": 1, "bins": 12, "binning": "quantile"}
+    c = rpc.genes_code("trend", p)["code"]
+    assert c == tr["code"] and 'fit="spline"' in c and "roughness=2" in c and "period=1" in c and compile(c, "code", "exec")
+    with pytest.raises(ValueError):
+        rpc.genes_code("dot", {})
+
+
+def test_views_genes_round_trip(adata):
+    """Genes views are stored beside sclab's list (uns["sclab"]["genes_views"]) and come back in the Views order."""
+    ctl = {"v": 3, "id": "a", "name": "View 1", "source": "controls", "controls": {"data_key": "X_umap", "color": "leiden"}, "n_obs": 240}
+    gv = {
+        "v": 3,
+        "id": "b",
+        "name": "View 2",
+        "source": "genes",
+        "controls": {},
+        "n_obs": 240,
+        "genes": {"gene": "G0", "layer": None, "x": "leiden", "split": "", "o": {"mark": "violin"}},
+    }
+    assert rpc.views_save([gv, ctl])["saved"] == 2
+    assert "genes_views" in adata.uns["sclab"]
+    back = rpc.views_load()["views"]
+    assert [v["id"] for v in back] == ["b", "a"] and back[0]["genes"]["x"] == "leiden"
+    assert rpc.views_save([ctl])["saved"] == 1 and [v["id"] for v in rpc.views_load()["views"]] == ["a"]

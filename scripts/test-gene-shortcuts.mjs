@@ -1,0 +1,330 @@
+// Gene search shortcuts and Genes tabs (HANDOFF "Gene search in the plot area", "Genes plot tab"), in node on the mock
+// backend: the pure rules of genes.ts (the saved list made safe, persistence, reorder, the 6 limit, a submenu choice, the
+// 8-value Split by limit, matching and the tooltip, "+N" fitting, the gene search ranking, a trend's starting fit), then
+// the stores: a shortcut on a cell plot opens a Genes tab; on a Genes tab it switches the tab in place, focuses an open
+// tab that already shows it, does nothing when pressed; Cmd/Ctrl+click opens a new tab; a gene on a Genes tab changes
+// its gene; tab identity; a missing column.
+//
+//   node scripts/test-gene-shortcuts.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'gene-shortcuts-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  plugins: [svelte()],
+  resolve: { conditions: ['browser'] },
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/gene-shortcuts.entry.ts'), formats: ['es'], fileName: 'state' } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+const saved = new Map();
+const fakeStore = () => {
+  const m = new Map();
+  return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+};
+globalThis.localStorage = { getItem: (k) => saved.get(k) ?? null, setItem: (k, v) => saved.set(k, String(v)), removeItem: (k) => saved.delete(k) };
+globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
+const { G, geneShortcuts, plots, MAIN, dataset, runtime, steps, openPending, views, genesFigOf, genesCodeParams, genesRequest } = await import(pathToFileURL(join(out, 'state.js')).href);
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+  console.log(`ok ${what}`);
+};
+const sc = (id, kind, col, split = '') => ({ id, kind, col, split });
+const ids = (l) => l.map((x) => x.id);
+
+// ================================================================ the saved list
+eq(G.scLoad(null), G.SC_DEF, 'nothing saved: Violins by leiden, Along pseudotime');
+{
+  const st = fakeStore();
+  st.setItem(G.SC_KEY, '{not json');
+  eq(G.scLoad(st), G.SC_DEF, 'unreadable: the defaults');
+  st.setItem(G.SC_KEY, '[]');
+  eq(G.scLoad(st), [], 'an empty list stays empty');
+  const l = [sc('s1', 'strip', 'sample'), sc('s4', 'violin', 'leiden', 'condition')];
+  G.scSave(st, l);
+  eq(JSON.parse(st.m.get('sclab.geneShortcuts')), l, 'saved under sclab.geneShortcuts as { id, kind, col, split }');
+  eq(G.scLoad(st), l, 'loaded back as saved');
+  const bad = [sc('a', 'violin', 'leiden'), sc('a', 'strip', 'x'), { id: 'b', kind: 'pie', col: 'c' }, sc('c', 'trend', 'pt', 'leiden'), sc('d', 'violin', 'leiden', 'leiden'), sc('e', 'violin', ''), ...[1, 2, 3, 4, 5].map((i) => sc(`z${i}`, 'violin', 'leiden'))];
+  eq(
+    G.scClean(bad).map((x) => [x.id, x.split]),
+    [['a', ''], ['c', ''], ['d', ''], ['z1', ''], ['z2', ''], ['z3', '']],
+    'made safe: no duplicate ids or unknown kinds or empty columns; a trend and a column split by itself lose Split by; 6 at most',
+  );
+}
+
+// ================================================================ reorder, add, edit
+{
+  const l = [sc('s1', 'violin', 'leiden'), sc('s2', 'trend', 'pseudotime'), sc('s3', 'strip', 'sample'), sc('s4', 'violin', 'stage')];
+  eq(ids(G.scMove(l, 's1', 2)), ['s2', 's3', 's1', 's4'], 'move to index 2');
+  eq(G.scMove(l, 's1', 0), null, 'no move in place');
+  eq(G.scMove(l, 's4', 4), null, 'no move past the end');
+  eq([G.scDropIndex(l, 's1', 3), G.scDropIndex(l, 's1', 0), G.scDropIndex(l, 's1', 1), G.scDropIndex(l, 's4', 0), G.scDropIndex(l, 's2', 4)], [2, null, null, 0, 3], 'a drop slot as the index it ends at (beside itself: none)');
+  eq(G.scNewId(l), 's5', 'the next id');
+
+  const nv = (c) => ({ leiden: 12, condition: 3, stage: 9, sample: 2 })[c] ?? null;
+  let r = G.scPick(l, '', 'violin', 'split', 'condition', 'leiden', nv);
+  eq([r.list.length, r.list[4], r.live], [5, sc('s5', 'violin', 'leiden', 'condition'), 'Shortcut added'], 'the + menu: the first choice adds one (Group by the default)');
+  eq(G.scPick(l, 's1', 'violin', 'split', 'stage', 'leiden', nv), null, 'Split by over 8 values refused');
+  r = G.scPick(l, 's1', 'violin', 'split', 'condition', 'leiden', nv);
+  eq([r.list[0], r.id, r.live], [sc('s1', 'violin', 'leiden', 'condition'), 's1', ''], 'Split by on an existing shortcut, in place');
+  r = G.scPick(r.list, 's1', 'violin', 'col', 'condition', 'leiden', nv);
+  eq(r.list[0], sc('s1', 'violin', 'condition', ''), 'Group by the Split by column drops Split by');
+  r = G.scPick(l, 's3', 'violin', 'col', 'stage', 'leiden', nv);
+  eq(r.list[2], sc('s3', 'violin', 'stage', ''), 'Strip to Violin starts from the default Group by, then the choice');
+  r = G.scPick(G.scPick(l, 's1', 'violin', 'split', 'sample', 'leiden', nv).list, 's1', 'trend', 'col', 'pseudotime', 'leiden', nv);
+  eq(r.list[0], sc('s1', 'trend', 'pseudotime', ''), 'Trend drops Split by');
+  const six = [...l, sc('s5', 'trend', 'x'), sc('s6', 'trend', 'y')];
+  eq(G.scPick(six, '', 'trend', 'col', 'z', 'leiden', nv), null, '6 shortcuts at most');
+}
+
+// ================================================================ labels, matching, tooltip, fit
+{
+  const v = sc('s1', 'violin', 'leiden', 'condition');
+  eq([G.scShort(v), G.scLabel(v), G.scLabel(sc('a', 'strip', 'sample')), G.scLabel(sc('a', 'trend', 'pseudotime'))], ['leiden × condition', 'Violins by leiden × condition', 'Strip by sample', 'Along pseudotime'], 'button text: the columns; full label');
+  const tab = { x: 'leiden', split: 'condition', o: { mark: 'violin' } };
+  eq([G.scMatches(v, tab), G.scMatches(v, { ...tab, o: { mark: 'strip' } }), G.scMatches(v, { ...tab, split: '' }), G.scMatches(sc('t', 'trend', 'leiden'), tab)], [true, false, false, true], 'matching: X, Split by and marks (Trend: X)');
+  eq([G.modKey('MacIntel'), G.modKey('Linux x86_64'), G.modKey('Win32')], ['⌘', 'Ctrl', 'Ctrl'], 'Cmd on a Mac');
+  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', true, 'CD3E', 'Ctrl'), 'Show violins by leiden · Ctrl+click for a new tab', 'tooltip on a Genes tab');
+  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', true, 'CD3E', '⌘'), 'Show violins by leiden · ⌘+click for a new tab', 'tooltip on a Genes tab, Mac');
+  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', false, 'CD3E', 'Ctrl'), 'Genes tab · CD3E · violins by leiden', 'tooltip on a cell plot');
+  eq(G.scTitle(v, 'condition', true, 'CD3E', 'Ctrl'), "No column 'condition' in this dataset", 'tooltip of a missing column');
+  eq([G.scMissing(v, ['leiden']), G.scMissing(v, ['condition']), G.scMissing(v, ['leiden', 'condition'])], ['condition', 'leiden', ''], 'the first missing column');
+  eq([G.scFit([80, 80, 80], Infinity), G.scFit([80, 80, 80], 300), G.scFit([80, 80, 80], 200), G.scFit([80, 80, 80], 60)], [3, 3, 1, 0], 'how many fit before "+N"');
+  eq([G.tooManyGroups(32, 3), G.tooManyGroups(12, 5), G.splitOff(12), G.splitOff(8)], ['96 groups · 60 at most', '', '12 values · 8 at most', ''], 'the limits\' wording');
+}
+
+// ================================================================ gene search ranking, recent, a trend's fit
+{
+  const rows = [
+    { gene: 'XCD3', id: 'ENSG01' },
+    { gene: 'CD3E', id: 'ENSG00000198851' },
+    { gene: 'GNLY', id: 'ENSG0000CD3X' },
+    { gene: 'CD3D', id: 'ENSG00000167286' },
+  ];
+  eq(G.gsRank('cd3', rows).map((r) => r.gene), ['CD3E', 'CD3D', 'XCD3'], 'symbol prefix, then contains; ids only from 4 characters');
+  eq(G.gsRank('0198', rows).map((r) => r.gene), ['CD3E'], 'gene id contains');
+  eq(G.gsRank('  ', rows), [], 'blank: none');
+  eq(G.gsRank('E', Array.from({ length: 20 }, (_, i) => ({ gene: `E${i}`, id: '' }))).length, 8, '8 at most');
+  eq(G.gsRecent(['A', 'B', 'C', 'D', 'E'], 'C'), ['C', 'A', 'B', 'D', 'E'], 'recent: newest first, no duplicates');
+  eq(G.gsRecent(['A', 'B', 'C', 'D', 'E'], 'F'), ['F', 'A', 'B', 'C', 'D'], 'recent: 5 at most');
+  const skew = (c) => c === 'total_counts';
+  eq([G.trendFit('total_counts', null, skew), G.trendFit('pseudotime', 1, skew), G.trendFit('dpt_pseudotime', null, skew)], [{ fit: 'loess', period: null }, { fit: 'spline', period: 1 }, { fit: 'spline', period: null }], 'a trend starts with LOESS for counts, a spline with a period for a cyclic pseudotime, else a spline');
+  eq(G.changesData({ o: { mark: 'strip', box: false } }), false, 'marks change no data');
+  eq([G.changesData({ x: 'a' }), G.changesData({ o: { roughness: 2 } }), G.changesData({ o: { period: 1 } })], [true, true, true], 'X, roughness, period change the data');
+}
+
+// ================================================================ the stores, on the mock data
+await runtime.boot();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+await openPending(null);
+for (let t = 0; !(dataset.summary && !dataset.pending && !steps.busy); t += 20) {
+  if (t > 60000) throw new Error('timed out: open');
+  await new Promise((r) => setTimeout(r, 20));
+}
+const base = dataset.summary;
+dataset.summary = { ...base, obs: [...base.obs, { name: 'condition', kind: 'categorical', dtype: 'category', n_categories: 3 }] };
+const genesTabs = () => plots.tabs.filter((t) => t.kind === 'genes');
+const cur = () => plots.active;
+
+// the shortcuts store: defaults, persisted on change
+geneShortcuts.reload();
+eq(ids(geneShortcuts.list), ['s1', 's2'], 'store: the defaults when nothing is saved');
+eq(geneShortcuts.missing(geneShortcuts.list[1]), 'pseudotime', 'Along pseudotime is missing without a pseudotime column');
+const added = geneShortcuts.pick('', 'trend', 'col', 'total_counts');
+eq([added, geneShortcuts.live, JSON.parse(saved.get('sclab.geneShortcuts')).length], ['s3', 'Shortcut added', 3], 'added and saved');
+eq(geneShortcuts.pick('s1', 'violin', 'split', 'stage'), null, 'Split by stage (9 values) refused');
+eq(geneShortcuts.pick('s1', 'violin', 'split', 'condition'), 's1', 'Split by condition');
+eq(geneShortcuts.move('s3', 0), true, 'moved');
+eq([ids(geneShortcuts.list), geneShortcuts.live], [['s3', 's1', 's2'], 'Moved to position 1 of 3'], 'the live message');
+geneShortcuts.remove('s2');
+eq([ids(geneShortcuts.list), geneShortcuts.live, JSON.parse(saved.get('sclab.geneShortcuts')).map((x) => x.id)], [['s3', 's1'], 'Shortcut removed', ['s3', 's1']], 'removed and saved');
+geneShortcuts.pick('s1', 'violin', 'split', '');
+plots.reset();
+plots.update({ color: 'leiden' });
+eq(geneShortcuts.defCat(), 'leiden', 'a new violin groups by the plot\'s color column when it is a category');
+plots.update({ color: 'total_counts' });
+eq(geneShortcuts.defCat(), G.catColumns(dataset.summary)[0], 'else by the first category');
+
+// on the cell plot: a shortcut opens a Genes tab in the foreground; none pressed there
+plots.reset();
+plots.pickGene('CD3E');
+eq([plots.current, plots.geneNow], [MAIN, 'CD3E'], 'the main plot colored by CD3E');
+const [sT, sV] = [geneShortcuts.list[0], geneShortcuts.list[1]];
+eq(geneShortcuts.list.map((x) => geneShortcuts.pressed(x)), [false, false], 'on a cell plot none is pressed');
+eq(geneShortcuts.title(sV, 'Linux'), 'Genes tab · CD3E · violins by leiden', 'tooltip on the cell plot');
+const a = geneShortcuts.go(sV, false);
+eq([plots.current, cur().kind, cur().gene, cur().x, cur().split, cur().o.mark, plots.label(cur())], [a, 'genes', 'CD3E', 'leiden', '', 'violin', 'CD3E · by leiden'], 'Violins by leiden: a Genes tab, in view');
+eq([geneShortcuts.pressed(sV), geneShortcuts.pressed(sT)], [true, false], 'the matching shortcut is pressed');
+eq(geneShortcuts.title(sV, 'MacIntel'), 'Show violins by leiden · ⌘+click for a new tab', 'tooltip on the Genes tab');
+const load0 = cur().load;
+eq(geneShortcuts.go(sV, false), a, 'the pressed shortcut does nothing');
+eq([genesTabs().length, cur().load], [1, load0], 'no new tab, no reload');
+
+// on the Genes tab: Trend switches the tab in place (X follows, Split by cleared, gene / layer / Cells / display stay)
+plots.genesSet(a, { split: 'condition', layer: 'counts', cells: 'all', o: { box: false } });
+const load1 = cur().load;
+eq(geneShortcuts.go(sT, false), a, 'Along total_counts: the same tab');
+eq([cur().x, cur().split, cur().gene, cur().layer, cur().o.box, cur().o.fit, cur().load > load1, plots.label(cur())], ['total_counts', '', 'CD3E', 'counts', false, 'loess', true, 'CD3E · along total_counts'], 'in place: X, Split by cleared, LOESS along counts; gene, layer and display stay; reloads; renamed');
+eq([geneShortcuts.pressed(sT), geneShortcuts.pressed(sV)], [true, false], 'pressed follows');
+
+// Ctrl/Cmd+click: a new tab in the foreground with the current layer
+const b = geneShortcuts.go(sV, true);
+eq([b !== a, plots.current, cur().x, cur().layer, genesTabs().length], [true, b, 'leiden', 'counts', 2], 'Ctrl+click: a new Genes tab, in view, with the current layer');
+// a shortcut whose tab is already open elsewhere: focus it (it takes the marks)
+eq(geneShortcuts.go(sT, false), a, 'Along total_counts from the other tab: the open one is focused');
+eq([plots.current, genesTabs().length, plots.tabs.find((t) => t.id === b).x], [a, 2, 'leiden'], 'focused, nothing changed in place');
+plots.focus(b);
+const sS = sc('x1', 'strip', 'leiden');
+const load2 = cur().load;
+eq(geneShortcuts.go(sS, false), b, 'Strip by leiden on the violins: in place');
+eq([cur().o.mark, cur().load], ['strip', load2], 'marks follow, no reload');
+plots.focus(a);
+plots.genesSet(a, { x: 'is_doublet' });
+eq(geneShortcuts.go(sV, false), b, 'Violins by leiden: the open tab focused and takes the marks');
+eq([plots.current, cur().o.mark], [b, 'violin'], 'violins again');
+// Ctrl/Cmd+click on the same identity from a cell plot focuses the open tab
+plots.focus(MAIN);
+plots.pickGene('CD3E');
+plots.update({ gene: { gene: 'CD3E', layer: 'counts', colorscale: null } });
+eq(geneShortcuts.go(sV, true), b, 'from the cell plot (layer counts): the open tab with that identity');
+
+// a missing column: nothing opens
+const sM = sc('m', 'violin', 'leiden', 'treatment');
+eq([geneShortcuts.missing(sM), geneShortcuts.go(sM, false), geneShortcuts.title(sM)], ['treatment', null, "No column 'treatment' in this dataset"], 'missing column: muted, does nothing');
+
+// a gene on a Genes tab changes its gene; Cmd/Ctrl+click on a gene opens a Genes tab in the background
+plots.focus(b);
+plots.pickGene('GNLY');
+eq([plots.current, cur().gene, plots.label(cur())], [b, 'GNLY', 'GNLY · by leiden'], 'a gene on a Genes tab: its gene');
+const before = genesTabs().length;
+const t2 = plots.pickGene('MS4A1', true);
+eq([t2.kind, t2.gene, plots.current, genesTabs().length], ['genes', 'MS4A1', b, before + 1], 'Ctrl+click on a gene: a Genes tab in the background');
+eq(plots.pickGene('MS4A1', true).id, t2.id, 'the same again: the same tab');
+plots.clearGeneNow();
+eq([cur().gene, plots.label(cur())], ['', 'Gene plot'], '× on a Genes tab: Choose a gene');
+
+// the strip's + → Gene plot: the main plot's gene with X to choose, else empty
+plots.reset();
+plots.addGenePlot();
+eq([cur().gene, cur().x, plots.label(cur())], ['', 'leiden', 'Gene plot'], '+ → Gene plot: an empty tab (X the default category)');
+plots.focus(MAIN);
+plots.update({ color: 'is_doublet' });
+plots.addGenePlot();
+eq(cur().x, 'is_doublet', "+ → Gene plot: X the cell plot's color column when it is a category");
+plots.focus(MAIN);
+plots.update({ color: 'total_counts' });
+plots.addGenePlot();
+eq(cur().x, G.catColumns(dataset.summary)[0], '+ → Gene plot: else the first category (no leiden preference)');
+eq(geneShortcuts.defCat(), plots.defaultCat(), 'a new shortcut and an empty Gene plot share the rule');
+plots.focus(MAIN);
+plots.update({ color: 'leiden' });
+plots.focus(MAIN);
+plots.pickGene('CD3E');
+plots.addGenePlot();
+eq([cur().gene, cur().x, plots.label(cur())], ['CD3E', '', 'CD3E'], '+ → Gene plot with the main plot\'s gene: X to choose');
+
+// a trend's fit: a closed path's pseudotime gets a spline with period 1; another X takes its default unless Fit was
+// picked by hand on this tab and still works there (LOESS can't wrap around)
+const was = plots.periodOf;
+plots.periodOf = (x) => (x === 'qc_score' ? 1 : null);
+const p = plots.openGenes({ gene: 'CD3E', x: 'qc_score' });
+eq([cur().id, cur().o.fit, cur().o.period, cur().fitHand], [p, 'spline', 1, false], 'cyclic: spline + period');
+plots.genesSet(p, { x: 'total_counts' });
+eq([cur().o.fit, cur().o.period], ['loess', null], 'X to a count column: LOESS, no period');
+plots.genesSet(p, { x: 'barcode_rank', o: { fit: 'none' } });
+eq([cur().o.fit, cur().fitHand], ['none', true], 'a fit chosen with X stays, by hand');
+plots.genesSet(p, { x: 'total_counts' });
+eq(cur().o.fit, 'none', 'a hand-picked None stays on another X');
+plots.genesSet(p, { o: { fit: 'loess' } });
+plots.genesSet(p, { x: 'barcode_rank' });
+eq([cur().o.fit, cur().o.period], ['loess', null], 'a hand-picked LOESS stays on another plain X');
+plots.genesSet(p, { x: 'qc_score' });
+eq([cur().o.fit, cur().o.period], ['spline', 1], "a hand-picked LOESS on a cyclic X: the default (spline + period)");
+plots.genesSet(p, { o: { fit: 'spline' } });
+plots.genesSet(p, { x: 'total_counts' });
+eq([cur().o.fit, cur().o.period], ['spline', null], 'a hand-picked spline stays on a count column, no period');
+const q = plots.openGenes({ gene: 'CD3E', x: 'barcode_rank' });
+plots.genesSet(q, { x: 'total_counts' });
+eq([cur().o.fit, cur().fitHand], ['loess', false], 'not picked by hand: each X its default');
+
+// one Smoothness slider: the spline's roughness inverted on a log scale, roughness 1 in the middle
+eq([G.splineSmooth(1), G.splineSmooth(10), G.splineSmooth(0.1), G.splineSmooth(1000)], [0.5, 0, 1, 0], 'spline Smoothness of roughness 1, 10, 0.1 (clamped)');
+eq([G.smoothRough(0.5), G.smoothRough(0), G.smoothRough(1), G.smoothRough(0.75)], [1, 10, 0.1, 0.32], 'roughness of Smoothness 0.5, 0, 1, 0.75');
+eq(G.splineSmooth(G.smoothRough(0.3)).toFixed(2), '0.30', 'round trip (the 2-digit roughness)');
+eq(G.LOESS_CYCLIC, "LOESS can't wrap around · choose Spline", 'the Cyclic disabled reason');
+
+// ================================================================ Pin and Code of a Genes tab (a Genes view)
+views.items = [];
+const v1t = plots.openGenes({ gene: 'CD3E', x: 'leiden' });
+const tv = () => plots.tabs.find((t) => t.id === v1t);
+const v1 = views.pinGenes(tv(), [800, 500]);
+eq([v1.spec.source, v1.spec.genes.gene, v1.spec.genes.x, v1.spec.genes.split, v1.spec.web.size], ['genes', 'CD3E', 'leiden', '', [800, 500]], 'Pin: a Genes view with the tab\'s settings and size');
+eq([tv().view?.id, plots.label(tv())], [v1.id, v1.spec.name], 'the tab is bound to it and named after it');
+eq(tv().view.base, G.genesState(tv()), 'Same as the view while unchanged');
+eq(views.summary(v1), 'Genes · CD3E by leiden', 'summary');
+eq([views.blocked(v1), views.badges(v1).map((b) => b.text)], ['', []], 'not blocked, no badges');
+plots.genesSet(v1t, { o: { box: false } });
+eq(tv().view.base === G.genesState(tv()), false, 'a display option changed: Pin offers Update / New view');
+const v1u = views.pinGenes(tv(), [800, 500], true);
+eq([v1u.id, views.items.length, v1u.spec.genes.o.box, tv().view.base === G.genesState(tv())], [v1.id, 1, false, true], 'Update: the same view, the new settings');
+plots.genesSet(v1t, { split: 'condition' });
+const v2 = views.pinGenes(tv(), [800, 500]);
+eq([views.items.length, tv().view.id, views.summary(v2)], [2, v2.id, 'Genes · CD3E by leiden × condition'], 'New view: bound to the new one; summary with Split by');
+dataset.summary = { ...dataset.summary, obs: dataset.summary.obs.filter((o) => o.name !== 'condition') };
+eq(views.badges(v2).map((b) => b.text), ["column 'condition' missing"], 'a missing Split by column: a badge');
+dataset.summary = { ...dataset.summary, obs: [...dataset.summary.obs, { name: 'condition', kind: 'categorical', dtype: 'category', n_categories: 3 }] };
+
+// Restore: a Genes tab bound to the view, focused when open
+plots.close(v1t);
+const r1 = (views.restore(v1.id), plots.current);
+eq([cur().kind, cur().gene, cur().x, cur().split, cur().o.box, cur().view?.id, plots.label(cur())], ['genes', 'CD3E', 'leiden', '', false, v1.id, v1.spec.name], 'Restore: a Genes tab with the view\'s settings, bound');
+plots.focus(MAIN);
+views.restore(v1.id);
+eq([plots.current, genesTabs().filter((t) => t.view?.id === v1.id).length], [r1, 1], 'Restore again: the bound tab focused');
+views.rename(v1.id, 'CD3E violins');
+eq(plots.label(cur()), 'CD3E violins', 'renaming the view renames the tab');
+
+// Code: the sclab calls with the same params (genes.code)
+const c1 = await views.codeOf(v1.id);
+eq([c1.includes('sclab.tools.expression_by_group(adata, "CD3E", "leiden"'), c1.includes('split_by')], [true, false], 'Code of violins: expression_by_group');
+const c2 = await views.codeOf(v2.id);
+eq(c2.includes('split_by="condition"'), true, 'Code with Split by: split_by');
+plots.genesSet(r1, { o: { mark: 'strip' } });
+const v3 = views.pinGenes(cur(), [800, 500], false);
+eq(genesCodeParams(genesFigOf(v3.spec), 'cat', true), { kind: 'by_group', params: { gene: 'CD3E', groupby: 'leiden', n_points: 200 } }, 'a strip: its sample in the call (n_points 200)');
+eq((await views.codeOf(v3.id)).includes('n_points=200'), true, 'Code of a strip: n_points=200');
+plots.periodOf = (x) => (x === 'qc_score' ? 1 : null);
+const t4 = plots.openGenes({ gene: 'GNLY', x: 'qc_score' });
+plots.genesSet(t4, { o: { roughness: 2 } });
+const v4 = views.pinGenes(cur(), [800, 500]);
+eq(views.summary(v4), 'Genes · GNLY along qc_score', 'summary of a trend');
+eq(genesCodeParams(genesFigOf(v4.spec), 'num', true), { kind: 'trend', params: { gene: 'GNLY', x_key: 'qc_score', bins: 20, binning: 'width', fit: 'spline', roughness: 2, period: 1 } }, 'trend params: bins, binning, fit, roughness, period');
+const c4 = await views.codeOf(v4.id);
+eq(['sclab.tools.expression_trend(adata, "GNLY", "qc_score"', 'fit="spline"', 'roughness=2', 'period=1'].map((x) => c4.includes(x)), [true, true, true, true], 'Code of a cyclic spline trend');
+plots.genesSet(t4, { o: { fit: 'loess', smooth: 0.4 } });
+const p5 = genesCodeParams({ ...genesFigOf(v4.spec), o: cur().o }, 'num', true).params;
+eq([p5.fit, p5.frac, 'period' in p5, 'roughness' in p5], ['loess', 0.4, false, false], 'LOESS: frac, no period (it waits)');
+eq(genesRequest(cur(), 'num', true, true, 100).p.x_log, true, 'a count-like X without a period: log x in the tab request');
+plots.periodOf = was;
+
+// the dataset keeps Genes views (views.save / views.load)
+const all = views.items.map((v) => v.spec);
+await runtime.backend.call('views.save', { views: all });
+const back = (await runtime.backend.call('views.load', {})).views;
+eq([back.length, back.filter((v) => v.source === 'genes').length, back.map((v) => v.id)], [all.length, all.length, all.map((v) => v.id)], 'saved and loaded with their order');
+
+console.log(`\n${n} checks passed`);
+process.exit(0);

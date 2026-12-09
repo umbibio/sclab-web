@@ -1490,6 +1490,11 @@ class Pseudotime {
 
 export const pseudotime = new Pseudotime();
 steps.ranHooks.push((key) => void pseudotime.ran(key));
+// the Genes tab's trend along a pseudotime of a closed path: a spline with period 1 (sclab's pseudotime runs 0 to 1)
+plots.periodOf = (x) => {
+  const it = steps.items.find((i) => i.step.name === 'guided_pseudotime' && pseudotime.keyAdded(i.key) === x);
+  return it && pseudotime.fitted(x) && pseudotime.isClosed(it.key) ? 1 : null;
+};
 
 // a new or closed dataset (steps.reset empties the list) starts over; a drawing whose data went away ends; Cells'
 // counts are asked again when the data changes

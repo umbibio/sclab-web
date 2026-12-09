@@ -7,6 +7,8 @@
   import { steps } from '../../state/steps.svelte';
   import { DPI_MAX, DPI_MIN, views, type ViewItem } from '../../state/views.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { toErrorInfo } from '../../state/runtime.svelte';
+  import { toasts } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
   import CodeDialog from './CodeDialog.svelte';
 
@@ -14,9 +16,14 @@
   /** the open Code dialog: the view's name and Python, and the button that opened it (focus returns there) */
   let codeDlg = $state<{ name: string; code: string; opener: HTMLElement } | null>(null);
 
-  function openCode(id: string, name: string, opener: HTMLElement) {
-    const code = views.code(id);
-    if (code) codeDlg = { name, code, opener };
+  /** a Genes view's Code comes from Python (genes.code) */
+  async function openCode(id: string, name: string, opener: HTMLElement) {
+    try {
+      const code = await views.codeOf(id);
+      if (code) codeDlg = { name, code, opener };
+    } catch (e) {
+      toasts.push('error', `Can't show the code · ${toErrorInfo(e).message.split('\n')[0]}`);
+    }
   }
 
   // draw missing or outdated thumbnails (they depend on the data, the views and the theme)
@@ -33,7 +40,7 @@
   const shownId = $derived.by(() => {
     if (plots.current === MAIN || ui.section !== 'analyze') return '';
     const t = plots.active;
-    return t?.kind === 'color' ? (t.view?.id ?? '') : '';
+    return t?.kind === 'color' || t?.kind === 'genes' ? (t.view?.id ?? '') : '';
   });
 
   function rename(v: ViewItem, e: Event) {

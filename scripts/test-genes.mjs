@@ -136,6 +136,24 @@ ok(bg.code.startsWith(`# ${g} by leiden · counts_log1p`) && bg.code.includes('e
 console.log(`  (${bg.groups.length} groups, ${bg.n} cells in ${ms.toFixed(0)} ms)`);
 const again = await call('genes.by_group', { gene: g, groupby: 'leiden', n_points: 2000 });
 eq(Array.from(again.points_cell), Array.from(bg.points_cell), 'the same call samples the same cells');
+// Split by (sclab 0.5.0.dev62 split_by): one entry per non-empty (group, split), group then split order, one shared
+// grid, min and max on every entry, the splits with cells, split_colors null (the app's palette)
+{
+  const env = await call('env.info', {});
+  eq(env.genes_split, true, 'env.info: the mock has Split by');
+  const sp = await call('genes.by_group', { gene: g, groupby: 'leiden', split_by: 'is_doublet', n_points: 2000 });
+  eq([sp.state, sp.split_by, sp.split_colors], ['ok', 'is_doublet', null], 'split: split_by, no sclab colors');
+  ok(sp.splits.length >= 1 && sp.splits.every((x) => typeof x === 'string'), `splits (${sp.splits.join(', ')})`);
+  const order = sp.groups.map((x) => [x.cat, sp.splits.indexOf(x.split)]);
+  ok(order.every((o, i) => i === 0 || o[0] > order[i - 1][0] || (o[0] === order[i - 1][0] && o[1] > order[i - 1][1])), 'entries in group then split order');
+  ok(sp.groups.every((x) => x.n > 0 && x.min <= x.median && x.median <= x.max), 'non-empty entries with min and max');
+  eq([sp.density.length, sp.grid.length], [sp.groups.length * sp.n_grid, sp.n_grid], 'one shared grid for all entries');
+  eq(sp.groups.reduce((a, x) => a + x.n, 0), sp.n, 'the entries hold every cell with both labels');
+  const miss = await call('genes.by_group', { gene: g, groupby: 'leiden', split_by: 'nope' });
+  eq([miss.state, miss.reason], ['miss', 'column'], 'split_by a missing column: a miss');
+  const plain = await call('genes.by_group', { gene: g, groupby: 'leiden' });
+  ok(plain.groups.every((x) => x.min <= x.max) && !plain.split_by, 'without split_by: min and max, no split_by');
+}
 const bX = await call('genes.by_group', { gene: g, groupby: 'leiden', layer: 'X' });
 eq([bX.layer, bX.layer_label], ['X', 'counts_log1p_scale'], 'layer X: its caption name');
 const bs = await call('genes.by_group', { gene: g, groupby: 'is_doublet', cells: 'selection', selection: { filters: { leiden: { isin: ['0', '1', '2'] } } } });
