@@ -582,7 +582,8 @@ export function genesTrend(inp: TrendInput): GenesTrend | GenesMiss | null {
   if (inp.fit && n < GENES_MIN_FIT) fitNote = `Fit needs ${GENES_MIN_FIT}+ cells`;
   else if (inp.fit === 'spline') {
     fit = splineFit(xs, ys, lo, hi, period, inp.roughness ?? 1, inp.ci ?? 0.95, nGrid);
-    if (!fit) return fitMiss(inp.gene, inp.xKey, 'No spline fit', 'too few distinct x values, or gaps · use LOESS');
+    // the data are fine, only the fit is refused: points and bins stay, the message is a note (not a miss)
+    if (!fit) fitNote = period != null ? 'No spline fit · too few distinct x values, or gaps' : 'No spline fit · too few distinct x values, or gaps · use LOESS';
   } else if (inp.fit === 'loess') {
     {
       const k = Math.min(n, Math.max(2, Math.ceil((inp.frac ?? 0.3) * n)));

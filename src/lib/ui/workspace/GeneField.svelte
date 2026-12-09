@@ -1,5 +1,6 @@
 <!-- Gene Expression's Gene (StepPanel.dc.html, Gene): a search over the gene names ("Search 18,210 genes", var.table, as
-     the plot controls' gene search); picking a hit sets the value. The step's schema has the genes as options; rpc
+     the plot controls' gene search); picking a hit sets the value, shown as a chip with a clear button (× empties the
+     value and goes back to the search). The step's schema has the genes as options; rpc
      leaves them out of panel_state, so they don't travel on every refresh. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
@@ -60,6 +61,14 @@
     open = false;
   }
 
+  let input: HTMLInputElement | undefined = $state();
+  function clear() {
+    onchange('');
+    q = '';
+    editing = true;
+    queueMicrotask(() => input?.focus());
+  }
+
   function key(e: KeyboardEvent) {
     if (e.key === 'ArrowDown' && hits.length) {
       e.preventDefault();
@@ -90,8 +99,15 @@
 
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
+  {#if gene && !editing}
+    <span class="chip">
+      <span class="chiptxt mono" id={uid}>{gene}</span>
+      <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear {gene}" title="Clear" disabled={locked} onclick={clear}><Icon name="x" size={14} /></button>
+    </span>
+  {:else}
   <span class="searchwrap">
     <input
+      bind:this={input}
       id={uid}
       type="search"
       class="field search mono"
@@ -128,6 +144,7 @@
       </div>
     {/if}
   </span>
+  {/if}
 </div>
 
 <style>
@@ -139,6 +156,45 @@
   .lbl {
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink-2);
+  }
+  .chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    box-sizing: border-box;
+    height: var(--sc-h-sm);
+    padding: 0 28px 0 var(--sc-s-2);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface);
+  }
+  .chiptxt {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink);
+  }
+  .chipx {
+    position: absolute;
+    right: var(--sc-s-1);
+    top: 50%;
+    margin-top: -10px;
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .chipx:hover:not(:disabled) {
+    background: var(--sc-surface-2);
+    color: var(--sc-ink);
   }
   .searchwrap {
     position: relative;

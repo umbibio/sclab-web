@@ -113,7 +113,8 @@ eq([0, 0.25, 0.5, 0.75, 1].map((p) => quantile(q, p)), [1, 2, 3, 4, 10], 'quanti
   const miss = (r) => [r.state, r.reason, r.message, r.why];
   eq(miss(genesTrend({ ...base, fit: 'loess', period: 1 })), ['miss', 'fit', 'LOESS is not periodic', 'use the spline'], 'LOESS with a period: miss fit');
   eq(miss(genesTrend({ ...base, fit: 'spline', period: 0 })), ['miss', 'fit', 'Period must be above 0', null], 'period 0: miss fit');
-  eq(miss(genesTrend({ ...base, x: x.map((v) => (v < 0.5 ? 1 : 2)), fit: 'spline' })), ['miss', 'fit', 'No spline fit', 'too few distinct x values, or gaps · use LOESS'], 'two-level X: no spline grid, miss fit');
+  const two = genesTrend({ ...base, x: x.map((v) => (v < 0.5 ? 1 : 2)), fit: 'spline', bins: 2 });
+  eq([two.state, two.fit, two.fit_note, two.bins.n.length], ['ok', null, 'No spline fit · too few distinct x values, or gaps · use LOESS', 2], 'two-level X: no spline grid, the bins stay with a note (not a miss)');
   const few = genesTrend({ ...base, keep: x.map((_, i) => (i < 30 ? 1 : 0)), fit: 'spline' });
   eq([few.fit, few.fit_note], [null, `Fit needs ${GENES_MIN_FIT}+ cells`], 'spline under 50 cells: no fit, the note');
 }

@@ -29,27 +29,50 @@
   const menu = $derived(open && (rows.length > 0 || !!qt));
   const cur = $derived(Math.min(idx, Math.max(0, rows.length - 1)));
 
+  /** the query the hits are for (they lag the field by the debounce and the search) */
+  let hitsFor = '';
+  /** a pending timer (the debounce); Enter typed before the hits came: choose the best match when they arrive */
+  let waiting = false;
+  let queued = false;
+
+  function run(t: string) {
+    waiting = false;
+    const n = ++seq;
+    geneSearch.search(t).then(
+      (r) => {
+        if (n !== seq) return;
+        hits = r;
+        hitsFor = t;
+        idx = 0;
+        const go = queued && r.length;
+        queued = false;
+        if (go) choose(r[0].gene);
+      },
+      () => {
+        if (n !== seq) return;
+        hits = [];
+        hitsFor = t;
+        queued = false;
+      },
+    );
+  }
+
   function type(v: string) {
     q = v;
     open = true;
     idx = 0;
+    queued = false;
+    hitsFor = '';
     clearTimeout(timer);
+    waiting = false;
     const t = v.trim();
     if (!t) {
       hits = [];
+      seq++;
       return;
     }
-    const n = ++seq;
-    timer = setTimeout(() => {
-      geneSearch.search(t).then(
-        (r) => {
-          if (n === seq) hits = r;
-        },
-        () => {
-          if (n === seq) hits = [];
-        },
-      );
-    }, 120);
+    waiting = true;
+    timer = setTimeout(() => run(t), 120);
   }
 
   function choose(g: string) {
@@ -77,7 +100,16 @@
       if (rows.length) idx = (cur + (k === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
     } else if (k === 'Enter') {
       e.preventDefault();
-      if (rows.length) choose(rows[cur].gene);
+      if (!qt || hitsFor === qt) {
+        if (rows.length) choose(rows[cur].gene);
+      } else {
+        // the matches are still coming: ask for them now and choose the best one when they arrive
+        queued = true;
+        if (waiting) {
+          clearTimeout(timer);
+          run(qt);
+        }
+      }
     }
   }
 

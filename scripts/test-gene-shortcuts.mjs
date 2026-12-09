@@ -272,7 +272,8 @@ const v1t = plots.openGenes({ gene: 'CD3E', x: 'leiden' });
 const tv = () => plots.tabs.find((t) => t.id === v1t);
 const v1 = views.pinGenes(tv(), [800, 500]);
 eq([v1.spec.source, v1.spec.genes.gene, v1.spec.genes.x, v1.spec.genes.split, v1.spec.web.size], ['genes', 'CD3E', 'leiden', '', [800, 500]], 'Pin: a Genes view with the tab\'s settings and size');
-eq([tv().view?.id, plots.label(tv())], [v1.id, v1.spec.name], 'the tab is bound to it and named after it');
+eq([tv().view?.id, plots.label(tv()), plots.tip(tv())], [v1.id, 'CD3E · by leiden', `CD3E · by leiden · ${v1.spec.name}`], 'the tab is bound to it, keeps its descriptive name; the tooltip names the view');
+eq(/^View \d+$/.test(v1.spec.name), true, 'the view has the default name');
 eq(tv().view.base, G.genesState(tv()), 'Same as the view while unchanged');
 eq(views.summary(v1), 'Genes · CD3E by leiden', 'summary');
 eq([views.blocked(v1), views.badges(v1).map((b) => b.text)], ['', []], 'not blocked, no badges');
@@ -290,12 +291,12 @@ dataset.summary = { ...dataset.summary, obs: [...dataset.summary.obs, { name: 'c
 // Restore: a Genes tab bound to the view, focused when open
 plots.close(v1t);
 const r1 = (views.restore(v1.id), plots.current);
-eq([cur().kind, cur().gene, cur().x, cur().split, cur().o.box, cur().view?.id, plots.label(cur())], ['genes', 'CD3E', 'leiden', '', false, v1.id, v1.spec.name], 'Restore: a Genes tab with the view\'s settings, bound');
+eq([cur().kind, cur().gene, cur().x, cur().split, cur().o.box, cur().view?.id, plots.label(cur())], ['genes', 'CD3E', 'leiden', '', false, v1.id, 'CD3E · by leiden'], 'Restore: a Genes tab with the view\'s settings, bound; a default view name shows the descriptive name');
 plots.focus(MAIN);
 views.restore(v1.id);
 eq([plots.current, genesTabs().filter((t) => t.view?.id === v1.id).length], [r1, 1], 'Restore again: the bound tab focused');
 views.rename(v1.id, 'CD3E violins');
-eq(plots.label(cur()), 'CD3E violins', 'renaming the view renames the tab');
+eq([plots.label(cur()), plots.tip(cur())], ['CD3E violins', 'CD3E violins'], 'a view renamed by hand names the tab (no repeat in the tooltip)');
 
 // Code: the sclab calls with the same params (genes.code)
 const c1 = await views.codeOf(v1.id);

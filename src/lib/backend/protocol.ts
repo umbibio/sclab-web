@@ -675,9 +675,9 @@ export type GenesCells = { cells?: 'all' } | { cells: 'selection'; selection: Re
  *  `not_numeric` (X): the column is the wrong kind; `no_cells`: no cell with a value in the chosen cells. */
 export interface GenesMiss {
   state: 'miss';
-  /** `fit`: sclab refused the trend's fit (genes.trend: LOESS with a period; no spline grid: too few distinct x or gaps) */
+  /** `fit`: sclab refused the trend's fit (genes.trend: LOESS with a period, a period that is not above 0); a spline that finds no grid (too few distinct x or gaps) is no miss: `fit_note` */
   reason: 'gene' | 'layer' | 'column' | 'not_categorical' | 'not_numeric' | 'no_cells' | 'fit';
-  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells", "No spline fit" */
+  /** the title: "CD3E not in the data", "layer 'x' missing", "No cells", "LOESS is not periodic" */
   message: string;
   /** the line under it, when there is one: "the data holds the 2,000 HVGs only", "4,210 cells without dpt_pseudotime" */
   why: string | null;
@@ -808,7 +808,7 @@ export interface GenesTrend {
     grid_size?: number;
     lam?: number;
   } | null;
-  /** why `fit` is null though asked for: "Fit needs 50+ cells" */
+  /** why `fit` is null though asked for: "Fit needs 50+ cells", "No spline fit · too few distinct x values, or gaps · use LOESS" */
   fit_note: string | null;
   /** x is cyclic with this period (x modulo it; bins, fit, points, histogram and `x_range` over [0, period]); null: not */
   period: number | null;

@@ -27,6 +27,7 @@
   import Icon from '../Icon.svelte';
   import CombineCalls from './CombineCalls.svelte';
   import GeneField from './GeneField.svelte';
+  import GeneXField from './GeneXField.svelte';
   import NeedsLoad from './NeedsLoad.svelte';
   import ParamField from './ParamField.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
@@ -212,6 +213,8 @@
               <TableField step={name} label={p.label} values={vals} locked={ctlOff} set={(k, v) => steps.setValue(name, k, v)} />
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
               <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+            {:else if genesStep && p.name === 'time_key'}
+              <GeneXField step={name} value={vals[p.name]} locked={false} onchange={(v) => steps.setValue(name, p.name, v)} />
             {:else}
             <ParamField
               step={name}

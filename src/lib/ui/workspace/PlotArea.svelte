@@ -147,12 +147,33 @@
   /** the 1280 laptop width (LayoutB): a narrower gene search */
   const laptop = $derived(winW < 1440);
   const gsW = $derived(laptop ? 176 : 200);
-  /** the shortcuts' room: the row less the selection chip (28% at most), the search, the gaps and the state text's 120 px */
+  let measure: CanvasRenderingContext2D | null = null;
+  function textW(t: string, mono: boolean): number {
+    if (typeof document === 'undefined') return t.length * 7;
+    measure ??= document.createElement('canvas').getContext('2d');
+    if (!measure) return t.length * 7;
+    const cs = getComputedStyle(selRow ?? document.body);
+    measure.font = `500 12px ${mono ? cs.getPropertyValue('--sc-font-mono') || 'monospace' : cs.fontFamily || 'sans-serif'}`;
+    return measure.measureText(t).width;
+  }
+  /** The state text's minimum before shortcuts fold into "+N": at least STATE_MIN, and while a gene colors the plot
+   *  the parts up to and including Color (Data, Dimensions, Color: the gene and its layer) so the gene stays readable
+   *  when the inspector narrows the row; Size ellipsizes first (HANDOFF: the state text truncates, then shortcuts fold). */
+  const stateMin = $derived.by(() => {
+    const i = stateParts.findIndex(([l]) => l === 'Color');
+    if (i < 0 || !shortOn) return STATE_MIN;
+    let w = 0;
+    stateParts.slice(0, i + 1).forEach(([l, v, mono], k) => {
+      w += textW(`${l} `, false) + textW(v, mono) + (k ? 16 : 0);
+    });
+    return Math.min(Math.max(STATE_MIN, Math.ceil(w) + 8), 420);
+  });
+  /** the shortcuts' room: the row less the selection chip (28% at most), the search, the gaps and the state text's minimum */
   const scRoom = $derived.by(() => {
     if (!rowW || !selRow) return Infinity;
     const chip = selRow.querySelector<HTMLElement>(':scope > .chip');
     const chipW = Math.min(chip?.scrollWidth ?? 0, 0.28 * rowW);
-    return rowW - chipW - gsW - 12 * 3 - STATE_MIN;
+    return rowW - chipW - gsW - 12 * 3 - stateMin;
   });
   $effect(() => {
     const el = selRow;
@@ -173,8 +194,8 @@
   }
 
   const all = $derived([
-    { id: MAIN, label: plots.mainLabel, main: true },
-    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), main: false })),
+    { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
+    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false })),
   ]);
 
   function onKey(e: KeyboardEvent, i: number) {
@@ -223,7 +244,7 @@
               class:x={!t.main}
               aria-selected={plots.current === t.id}
               tabindex={plots.current === t.id ? 0 : -1}
-              title={t.label}
+              title={t.tip}
               onclick={() => plots.focus(t.id)}
               onkeydown={(e) => onKey(e, i)}
               onauxclick={(e) => aux(e, t.id, t.main)}
