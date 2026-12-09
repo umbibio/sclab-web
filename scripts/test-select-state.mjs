@@ -161,7 +161,7 @@ eq(selection.live, null, 'cleared');
   const r2 = tcRange('add', at(0.6), at(0.9));
   const res2 = ap(r2);
   const or2 = or(boxCells, r2.cells);
-  eq([res2.op, selection.current.count, S.maskReason(selection.current)], ['add', S.countMask(or2), 'added shape'], '2D ∪ 1D: a mask, its reason');
+  eq([res2.op, selection.current.count, S.maskReason(selection.current)], ['add', S.countMask(or2), 'shape combined with a filter'], '2D ∪ 1D: a mask, its reason');
   eq(S.summaryOf(selection.current), 'box on UMAP + range on total_counts', 'summary in drawing order');
 
   // Alt-range on top of it: subtract from the mask selection

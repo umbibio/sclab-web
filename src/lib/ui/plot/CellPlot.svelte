@@ -678,6 +678,7 @@
           label={aria}
           onrange={setRange}
           oncat={grouped ? setCat : undefined}
+          catTip={(code) => (shown1?.group && dist.group && code < shown1.group.categories.length ? `Select ${valsText(dist.group, [shown1.group.categories[code]])}` : '')}
         />
       {/if}
     {:else if is3}

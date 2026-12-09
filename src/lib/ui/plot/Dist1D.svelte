@@ -22,6 +22,7 @@
     label,
     onrange,
     oncat,
+    catTip,
   }: {
     input: DistInput;
     hist: 'hist' | 'density';
@@ -41,8 +42,11 @@
     onrange?: (lo: number, hi: number, op: SelOp) => void;
     /** grouped: a group's label was clicked (its category code), and how it combines */
     oncat?: (code: number, op: SelOp) => void;
+    /** the tooltip over a group's label ("Select leiden = 3") */
+    catTip?: (code: number) => string;
   } = $props();
 
+  let tip = $state('');
   let wrap = $state<HTMLDivElement>();
   let cv = $state<HTMLCanvasElement>();
   let w = $state(0);
@@ -125,7 +129,9 @@
     if (!geo) return;
     const p = local(e);
     if (!drag) {
-      overCat = !!oncat && groupAt(geo, p.x, p.y) != null;
+      const g = oncat ? groupAt(geo, p.x, p.y) : null;
+      overCat = g != null;
+      tip = g != null && catTip ? catTip(g) : '';
       return;
     }
     const at = valueAt(geo, p.x, p.y, true, drag.row >= 0 ? drag.row : null);
@@ -159,10 +165,11 @@
     aria-label={label}
     class:sel={!!onrange}
     class:pick={overCat}
+    title={overCat && tip ? tip : undefined}
     style="width:{w}px;height:{ch}px"
     onpointerdown={down}
     onpointermove={move}
-    onpointerleave={() => (overCat = false)}
+    onpointerleave={() => ((overCat = false), (tip = ''))}
     onpointerup={up}
     onpointercancel={up}
   ></canvas>

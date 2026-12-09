@@ -410,13 +410,14 @@ function join(a: SclabFilter, b: SclabFilter): SclabFilter | null {
 /** Mask reasons of the combinations sclab's filters can't write (placeholders until design words them). */
 export const WHY = {
   severalShapes: 'several shapes',
-  severalViews: 'shapes on several views',
-  intersected: 'intersected shapes',
+  severalViews: 'shapes on different plots',
+  intersected: 'overlap of two shapes',
   subtracted: 'subtracted shape',
-  addedShape: 'added shape',
-  acrossColumns: 'union across columns',
-  disjoint: 'disjoint ranges',
+  addedShape: 'shape combined with a filter',
+  acrossColumns: 'OR across columns',
+  disjoint: 'separate ranges',
   gap: 'range with a gap',
+  missing: 'range leaves out missing values',
 } as const;
 
 /** one part alone as a form */
@@ -490,8 +491,8 @@ function less(f: FilterForm, g: FilterForm, p: SelShape): Formed {
     if (!(lo > f0) && !(hi < f1)) not = { between: [1, 0] };
     else if (!(lo > f0)) not = fromBounds(nextAfter(hi, true), own ? f1 : Infinity);
     else if (!(hi < f1)) not = fromBounds(own ? f0 : -Infinity, nextAfter(lo, false));
-    else return { why: WHY.gap };
-    if (!not) return { why: WHY.gap };
+    else return { why: !own && s?.nan ? WHY.missing : WHY.gap };
+    if (!not) return { why: !own && s?.nan ? WHY.missing : WHY.gap };
   }
   return conj(f, { filters: { [c]: not }, shape: null, on: null });
 }

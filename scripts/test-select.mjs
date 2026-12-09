@@ -302,7 +302,7 @@ const why = (shapes, filters) => maskReason(rec(shapes, filters));
 ok('ranges on one column: union of overlapping ranges, intersect, trim stay filters; disjoint or a gap is a mask', () => {
   assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('add', 'tc', 200, 500)]), { filters: { tc: { between: [100, 500] } }, shape: null });
   assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('add', 'tc', 300, 500)]), { filters: { tc: { between: [100, 500] } }, shape: null }, 'touching ranges');
-  assert.equal(why([rng('set', 'tc', 100, 200), rng('add', 'tc', 300, 500)]), 'disjoint ranges');
+  assert.equal(why([rng('set', 'tc', 100, 200), rng('add', 'tc', 300, 500)]), 'separate ranges');
   assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('and', 'tc', 200, 500)]), { filters: { tc: { between: [200, 300] } }, shape: null });
   // subtract the top: [100, 200) as an inclusive bound just below 200
   const top = code([rng('set', 'tc', 100, 300), rng('sub', 'tc', 200, 500)]).filters.tc.between;
@@ -311,7 +311,7 @@ ok('ranges on one column: union of overlapping ranges, intersect, trim stay filt
   const bottom = code([rng('set', 'tc', 100, 300), rng('sub', 'tc', 0, 150)]).filters.tc.between;
   assert.ok(bottom[0] > 150 && bottom[0] < 150.0000001 && bottom[1] === 300);
   assert.equal(why([rng('set', 'tc', 100, 300), rng('sub', 'tc', 150, 200)]), 'range with a gap');
-  assert.equal(why([rng('set', 'tc', 100, 300), rng('add', 'pct', 1, 2)]), 'union across columns');
+  assert.equal(why([rng('set', 'tc', 100, 300), rng('add', 'pct', 1, 2)]), 'OR across columns');
   assert.deepEqual(code([rng('set', 'tc', 100, 300), rng('and', 'pct', 1, 2)]), { filters: { tc: { between: [100, 300] }, pct: { between: [1, 2] } }, shape: null });
 });
 
@@ -330,12 +330,12 @@ ok('across views: a shape ∩ a 1D range or category stays code; shape combos an
   assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), rng('and', 'tc', 100, 300)]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO });
   assert.deepEqual(code([rng('set', 'tc', 100, 300), shp('and', ULASSO, 'UMAP')]), { filters: { tc: { between: [100, 300] } }, shape: ULASSO }, '1D first, then Ctrl-lasso');
   assert.equal(summaryOf(rec([shp('set', ULASSO, 'UMAP'), cat('and', 'leiden', ['3'])])), 'lasso on UMAP ∩ leiden = 3');
-  assert.equal(why([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')]), 'added shape', '1D range, then Shift-lasso');
+  assert.equal(why([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')]), 'shape combined with a filter', '1D range, then Shift-lasso');
   assert.equal(summaryOf(rec([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')])), 'range on tc + lasso on UMAP');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', UBOX, 'UMAP')]), 'several shapes');
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', PBOX, 'PCA')]), 'shapes on several views');
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', UBOX, 'UMAP')]), 'intersected shapes');
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', PBOX, 'PCA')]), 'shapes on several views');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', PBOX, 'PCA')]), 'shapes on different plots');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', UBOX, 'UMAP')]), 'overlap of two shapes');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', PBOX, 'PCA')]), 'shapes on different plots');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('sub', UBOX, 'UMAP')]), 'subtracted shape');
   // the same shape added again changes nothing: still code
   assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), shp('add', ULASSO, 'UMAP')]).shape, ULASSO);
@@ -347,7 +347,7 @@ ok("subtract a range reaching the variable's end: one bound (no missing values),
   const tr = (o) => rng('sub', 'tc', 500, 900, { ext: [10, 900], ...o });
   assert.ok(code([shp('set', ULASSO, 'UMAP'), tr({})]).filters.tc.le < 500);
   assert.ok('ge' in code([shp('set', ULASSO, 'UMAP'), rng('sub', 'tc', 0, 500, { ext: [10, 900] })]).filters.tc);
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), tr({ nan: true })]), 'range with a gap', 'missing values would leave the mask');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), tr({ nan: true })]), 'range leaves out missing values', 'missing values would leave the mask');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), tr({ ext: null })]), 'range with a gap', 'ends unknown');
   // filters only, then Alt-drag: all cells minus the range, ANDed with the card
   const f = { column: 'leiden', filter: { isin: ['0'] }, text: 'leiden = 0' };
