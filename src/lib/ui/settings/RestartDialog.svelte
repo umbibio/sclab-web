@@ -91,6 +91,7 @@
     margin: 0;
     padding: var(--sc-s-4) var(--sc-s-4) 0;
     overflow-wrap: anywhere;
+    white-space: pre-line;
   }
   .foot {
     display: flex;

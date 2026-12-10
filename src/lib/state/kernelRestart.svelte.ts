@@ -5,6 +5,8 @@
 // + Reopen, locked until reopened); no source to reopen → "Save…" (the dataset's Save dialog) or "Restart anyway".
 // No dataset: Restart / Cancel.
 import { fmtCount } from '../nb';
+import { gb } from '../sizing';
+import { datasets } from './datasets.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages } from './packages.svelte';
@@ -42,6 +44,16 @@ export function kernelReopenable(): boolean {
 /** History entries a replay runs again (as the restore's). */
 const replaySteps = () => (dataset.summary?.history ?? []).filter((h) => !h.status || h.status === 'success').length;
 
+/** The other datasets live in the kernel: a restart loses them too (they turn Not loaded); replay covers the current one. */
+export function othersLostLine(): string {
+  const others = datasets.liveRecs.filter((d) => d.id !== datasets.currentId);
+  if (!others.length) return '';
+  const bytes = others.reduce((a, d) => a + d.bytes, 0);
+  return `${others.length === 1 ? `${others[0].name} is` : `${others.length} other datasets are`} also lost · ${gb(bytes)}`;
+}
+
+const withOthers = (body: string) => [body, othersLostLine()].filter(Boolean).join('\n');
+
 class KernelRestart {
   /** the confirm is open */
   open = $state(false);
@@ -54,14 +66,16 @@ class KernelRestart {
   get view(): RestartView | null {
     if (!this.open) return null;
     const cancel: RestartButton = { label: 'Cancel', style: 'secondary', run: () => this.cancel() };
-    if (!dataset.summary) return { title: 'Restart the kernel?', body: '', buttons: [cancel, { label: 'Restart', style: 'primary', run: () => void this.restart() }] };
+    if (!dataset.summary) return { title: 'Restart the kernel?', body: withOthers(''), buttons: [cancel, { label: 'Restart', style: 'primary', run: () => void this.restart() }] };
     if (kernelReopenable()) {
       const n = replaySteps();
       return {
         title: 'Restart the kernel?',
-        body: n
-          ? `Kernel data is lost. The dataset is reopened from its source and the ${fmtCount(n, 'step')} in History run again.`
-          : 'Kernel data is lost. The dataset is reopened from its source.',
+        body: withOthers(
+          n
+            ? `Kernel data is lost. The dataset is reopened from its source and the ${fmtCount(n, 'step')} in History run again.`
+            : 'Kernel data is lost. The dataset is reopened from its source.',
+        ),
         buttons: [
           cancel,
           { label: 'Restart only', style: 'secondary', run: () => void this.restart() },
@@ -71,7 +85,7 @@ class KernelRestart {
     }
     return {
       title: 'Restart the kernel?',
-      body: 'Kernel data is lost. This dataset has no source to reopen · save it first',
+      body: withOthers('Kernel data is lost. This dataset has no source to reopen · save it first'),
       buttons: [
         cancel,
         { label: 'Restart anyway', style: 'danger', run: () => void this.restart() },

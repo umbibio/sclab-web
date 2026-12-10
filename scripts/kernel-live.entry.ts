@@ -16,3 +16,4 @@ export { ui } from '../src/lib/state/ui.svelte';
 export { openPending } from '../src/lib/state/session';
 export { verdict, ROOM_HEAD } from '../src/lib/ui/sizecheck/verdict';
 export { setMemoryLimit, memoryLimit } from '../src/lib/sizing';
+export { kernelRestart } from '../src/lib/state/kernelRestart.svelte';

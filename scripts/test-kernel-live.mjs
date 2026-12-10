@@ -247,6 +247,11 @@ try {
   eq(await live(), ['pbmc', 'bladder', 'big'], 'the orphan was unloaded');
   backendSwitch.request = realRequest;
 
+  // ---- Restart kernel's confirm names the other live datasets (they are lost too; replay covers the current one)
+  S.kernelRestart.ask();
+  eq(S.kernelRestart.view?.body.split('\n').at(-1), '3 other datasets are also lost · 3.3\u00a0GB', 'Restart kernel: the others lost, with their size');
+  S.kernelRestart.cancel();
+
   // ---- the kernel restarts: every dataset it held is lost
   py = new MockBackend();
   py.liveMode = true;
