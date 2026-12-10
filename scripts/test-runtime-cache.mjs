@@ -375,7 +375,7 @@ const r3 = release(net, base3, { pyodide: '315.0.0', built: 't3', wheels: [A, B2
   const store = new Map();
   globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
   const { runtime, stripModel, phaseRows, headline, phaseTitle, runtimeStore, storagePersist, packages, toasts } = await import(pathToFileURL(join(out, 'state.js')).href);
-  const MB = 2 ** 20;
+  const MB = 1e6; // decimal, as displayed
   const set = (download) => {
     runtime.status = 'booting';
     runtime.phases.isolation = { status: 'ok' };

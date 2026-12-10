@@ -1,7 +1,7 @@
 // Size check wording (SizeCheck.dc.html, Pyodide and Jupyter kernel variants), from src/lib/sizing.ts estimates. With a
 // kernel the limit is the kernel's (memoryLimit follows the backend in use).
 // Fragments joined by " · ", no trailing periods.
-import { fmtCount } from '../../nb';
+import { fmtCount, GB } from '../../nb';
 import type { DatasetInfo } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { memoryLimit, estimate, gb, type Level } from '../../sizing';
@@ -58,8 +58,8 @@ export interface HvgOption {
 
 /** "3.4 → 1.9 GB" (one unit when both are GB) */
 function fromTo(a: number, b: number): string {
-  if (a < 2 ** 30 || b < 2 ** 30) return `${gb(a)} → ${gb(b)}`;
-  return `${(a / 2 ** 30).toFixed(1)} → ${gb(b)}`;
+  if (a < GB || b < GB) return `${gb(a)} → ${gb(b)}`;
+  return `${(a / GB).toFixed(1)} → ${gb(b)}`;
 }
 
 function hvgDetail(from: number | null, to: number | null, nTop: number | null, nMethods: number | null): string {

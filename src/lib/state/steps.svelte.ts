@@ -24,7 +24,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBlob, saveBytes, XLSX_MIME } from '../download';
-import { fmtCount } from '../nb';
+import { fmtCount, GB, MB } from '../nb';
 import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
@@ -240,8 +240,8 @@ const DROPS_CELLS = new Set(['drop_doublets']);
 
 /** "0.9 / 1.8 GB" (MB below 1 GB). */
 export function bytesPair(done: number, total: number): string {
-  if (total >= 2 ** 30) return `${(done / 2 ** 30).toFixed(1)} / ${(total / 2 ** 30).toFixed(1)}\u00a0GB`;
-  return `${Math.round(done / 2 ** 20)} / ${Math.max(1, Math.round(total / 2 ** 20))}\u00a0MB`;
+  if (total >= GB) return `${(done / GB).toFixed(1)} / ${(total / GB).toFixed(1)}\u00a0GB`;
+  return `${Math.round(done / MB)} / ${Math.max(1, Math.round(total / MB))}\u00a0MB`;
 }
 
 /** After Cancel, how long to wait for KeyboardInterrupt before offering Stop (JobCard "cannot be interrupted"). */
@@ -1881,7 +1881,7 @@ export function hasHvgMethod(vals: Record<string, unknown> | undefined): boolean
 }
 
 export function mb(bytes: number): string {
-  const m = bytes / 2 ** 20;
+  const m = bytes / MB;
   return `${m < 100 ? m.toFixed(1) : Math.round(m)}\u00a0MB`;
 }
 

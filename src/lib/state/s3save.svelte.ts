@@ -14,7 +14,7 @@ import { keySuffix } from '../storage/s3auth';
 import { bucketId, connLabel, type Connection } from '../storage/s3conn';
 import { headObject } from '../storage/s3upload';
 import { BackendError, type BackendEvent, type S3UploadFailure } from '../backend/protocol';
-import { sizePair } from '../nb';
+import { MB, sizePair } from '../nb';
 import { fmtSize } from './clock.svelte';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
@@ -35,11 +35,11 @@ export function exName(name: string, fmt: SaveFormat): string {
   return n ? n + (fmt === 'zarr' ? '.zarr' : '.h5ad') : '';
 }
 
-/** "120 of 480" (MB): whole MB from 10 MB up, one decimal below. A MB is 2^20 bytes, as in fmtSize, gb and sizePair (the
- *  app's one convention for file sizes). */
+/** "120 of 480" (MB): whole MB from 10 MB up, one decimal below. A MB is 10^6 bytes, as in fmtSize, gb and sizePair (the
+ *  app's one convention for file sizes: decimal). */
 export function mbPair(done: number, total: number): string {
-  const d = total >= 10 * 2 ** 20 ? 0 : 1;
-  const mb = (x: number) => (x / 2 ** 20).toFixed(d);
+  const d = total >= 10 * MB ? 0 : 1;
+  const mb = (x: number) => (x / MB).toFixed(d);
   return `${mb(Math.min(done, total))} of ${mb(total)}`;
 }
 

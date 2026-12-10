@@ -3,6 +3,7 @@
      dataset (badge, "N files · size"); its roles are chosen in Selected data, and it is copied into browser memory. -->
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
+  import { gb, WASM_LIMIT } from '../../sizing';
   import { FMT_LONG, dirFromEntry, dirFromInput, formatOf, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
 
@@ -106,7 +107,7 @@
 <p class="notice">
   <Icon name="info" size={16} style="color:var(--sc-muted);margin-top:2px" />
   <span
-    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the 4\u00a0GB limit · not uploaded'}</span
+    >{picker.dir && fmt === 'zarr' ? 'Read in place · opens view only · load to compute · not uploaded' : 'Loaded into browser memory · counts against the ' + gb(WASM_LIMIT) + ' limit · not uploaded'}</span
   >
 </p>
 

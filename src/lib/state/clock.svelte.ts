@@ -1,4 +1,6 @@
 // One shared 1 s clock for elapsed-time displays (boot phases, job card, top-bar job chip).
+import { GB, KB, MB } from '../nb';
+
 class Clock {
   now = $state(Date.now());
   constructor() {
@@ -23,13 +25,13 @@ export function fmtDuration(seconds: number): string {
 
 /** Bytes as MB with no decimals ("38 of 71 MB" style). */
 export function fmtMB(bytes: number): string {
-  return `${Math.round(bytes / 2 ** 20)}`;
+  return `${Math.round(bytes / MB)}`;
 }
 
 export function fmtSize(bytes: number): string {
-  if (bytes >= 2 ** 30) return `${(bytes / 2 ** 30).toFixed(1)}\u00a0GB`;
-  if (bytes >= 2 ** 20) return `${Math.round(bytes / 2 ** 20)}\u00a0MB`;
-  if (bytes >= 2 ** 10) return `${Math.round(bytes / 2 ** 10)}\u00a0KB`;
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1)}\u00a0GB`;
+  if (bytes >= MB) return `${Math.round(bytes / MB)}\u00a0MB`;
+  if (bytes >= KB) return `${Math.round(bytes / KB)}\u00a0KB`;
   return `${bytes}\u00a0B`;
 }
 

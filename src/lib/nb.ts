@@ -18,9 +18,16 @@ export const fmtAgo = (ms: number): string => {
   return `${Math.floor(m / 60)}\u00a0h ago`;
 };
 
+/** Displayed sizes are decimal everywhere (1 MB = 1,000,000 bytes, 1 GB = 10^9): one file shows one number whichever
+ *  screen shows it, and the size check compares like with like. Part sizes, chunk sizes and the WebAssembly limit stay
+ *  binary in the logic (2 ** 20, 2 ** 30); only what is displayed goes through these. */
+export const KB = 1e3;
+export const MB = 1e6;
+export const GB = 1e9;
+
 /** "120 of 240 MB" (the total's unit for both, after a no-break space). */
 export function sizePair(done: number, total: number): string {
-  const [u, d] = total >= 2 ** 30 ? ['GB', 2 ** 30] : total >= 2 ** 20 ? ['MB', 2 ** 20] : ['KB', 2 ** 10];
-  const f = (n: number) => (d === 2 ** 30 ? (n / d).toFixed(1) : String(Math.round(n / d)));
+  const [u, d] = total >= GB ? ['GB', GB] : total >= MB ? ['MB', MB] : ['KB', KB];
+  const f = (n: number) => (d === GB ? (n / d).toFixed(1) : String(Math.round(n / d)));
   return `${f(done)} of ${f(total)}\u00a0${u}`;
 }

@@ -730,7 +730,7 @@ def dataset_load(workflow: str | None = None):
         if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
             s.set_workflow(wf)
     a = s.adata
-    print(f"Loaded {S.name}: {a.n_obs} x {a.n_vars}, {total / 2**20:.0f} MB in {time.perf_counter() - t0:.1f} s")
+    print(f"Loaded {S.name}: {a.n_obs} x {a.n_vars}, {total / 1e6:.0f} MB in {time.perf_counter() - t0:.1f} s")
     return summary()
 
 

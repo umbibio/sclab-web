@@ -8,7 +8,7 @@
   import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
   import { cancelReading, openPending, openView } from '../../state/session';
   import { runtime } from '../../state/runtime.svelte';
-  import { DEFAULT_MAX_BARCODES, estimate } from '../../sizing';
+  import { DEFAULT_MAX_BARCODES, estimate, gb, WASM_LIMIT } from '../../sizing';
   import { sizePair } from '../../nb';
   import { RESTART_SECONDS, aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
@@ -278,7 +278,7 @@
           <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:3px" />
           <div class="errtext">
             <strong>{oom ? 'Out of memory' : "Can't read this file"}</strong>
-            <p>{oom ? '4\u00a0GB limit reached · nothing opened' : err.message.split('\n')[0]}</p>
+            <p>{oom ? `${gb(WASM_LIMIT)} limit reached · nothing opened` : err.message.split('\n')[0]}</p>
           </div>
         </div>
         <div class="errfacts">

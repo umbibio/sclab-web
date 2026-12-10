@@ -10,6 +10,9 @@
 // These are rough. They decide a traffic light, not an exact number. Revisit after sclab's
 // frugal QC lands.
 import type { DatasetInfo } from './backend/protocol';
+// decimal, as nb.ts's MB and GB (not imported: this file also loads bare in node tests)
+const MB = 1e6;
+const GB = 1e9;
 
 export const WASM_LIMIT = 4 * 2 ** 30;
 let limit = WASM_LIMIT;
@@ -49,8 +52,8 @@ export const DEFAULT_MAX_BARCODES = 50_000;
 
 /** "1.7 GB", "640 MB" */
 export function gb(bytes: number): string {
-  if (bytes < 2 ** 30) return `${Math.round(bytes / 2 ** 20)}\u00a0MB`;
-  return `${(bytes / 2 ** 30).toFixed(1).replace(/\.0$/, '')}\u00a0GB`;
+  if (bytes < GB) return `${Math.round(bytes / MB)}\u00a0MB`;
+  return `${(bytes / GB).toFixed(1).replace(/\.0$/, '')}\u00a0GB`;
 }
 
 // ---------------------------------------------------------------- early warning, before a download
