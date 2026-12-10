@@ -152,6 +152,9 @@ try {
   ex2.setDest('s3');
   ex2.go('results/');
   await until(() => !!ex2.hit, 'HEAD finds the file');
+  await until(() => !ex2.listing, 'results/ listed');
+  eq([ex2.folders, ex2.files, ex2.emptyText], [[], 1, 'No folders here · 1\u00a0file'], 'only folders are listed: the empty line says the files are there');
+  eq(ex.emptyText, 'No folders here', 'a folder without files: plain empty line');
   eq(ex2.hitText.replace(/\d{4}-\d\d-\d\d$/, 'DATE'), 'pbmc.h5ad exists · 24\u00a0MB · DATE', 'overwrite warning');
   s3save.saveForm(ex2);
   eq([ex2.confirm, s3save.form === ex2, ex2.overwriteText.startsWith('Overwrites s3://private/results/pbmc.h5ad · 24\u00a0MB · ')], [true, true, true], 'Replace asks first');

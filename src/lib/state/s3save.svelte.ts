@@ -120,6 +120,9 @@ export class ExportForm {
   newErr = $state('');
   /** the folder's sub-folders, listed; `listErr`: why not */
   folders = $state.raw<string[]>([]);
+  /** files in the folder (only folders are listed): the empty line says so; `moreFiles`: the listing has another page */
+  files = $state(0);
+  moreFiles = $state(false);
   listing = $state(false);
   listErr = $state('');
   /** the target exists (HEAD): its size (null for a .zarr folder) and date */
@@ -254,6 +257,8 @@ export class ExportForm {
     const loc = this.loc();
     const n = ++this.listSeq;
     this.folders = [];
+    this.files = 0;
+    this.moreFiles = false;
     this.listErr = '';
     if (!loc || !this.writable) return;
     this.listing = true;
@@ -267,8 +272,15 @@ export class ExportForm {
       return;
     }
     const names = res.folders.map((f) => f.name);
+    this.files = res.files.length;
+    this.moreFiles = res.next != null;
     this.folders = [...new Set([...names, ...extra])].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     if (this.fmt === 'zarr' && names.includes(this.file) && !this.hit) this.hit = { size: null, modified: '' };
+  }
+
+  /** The browser's empty line: "No folders here", with the files it does not list ("· 3 files"). */
+  get emptyText(): string {
+    return this.files ? `No folders here · ${this.files}${this.moreFiles ? '+' : ''}\u00a0${this.files === 1 && !this.moreFiles ? 'file' : 'files'}` : 'No folders here';
   }
 
   /** The name in this folder exists? (HEAD of the file, or of a .zarr's zarr.json), a moment after the last edit. */
