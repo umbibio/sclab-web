@@ -6,6 +6,7 @@
 // (REMEMBER_KEY) and nothing else does. Under a JupyterHub (setup 4, the page served by the user's own Hub server):
 // the lapses' toasts (signed out + Sign in, the server stopped + Start server) and where those go.
 import { untrack } from 'svelte';
+import { GB } from '../nb';
 import { backendFactories, pageProfile, type Backend, type EnvInfo, type KernelOptions } from '../backend';
 import { MIN_SCLAB, type PackageManager } from '../backend/kernel/version';
 import { devKernelAddress, HUB_SIGNED_OUT, HUB_STOPPED, hubSignInUrl, hubSpawnUrl, kernelHost, typedProfile, type HubInfo, type KernelProfile } from '../backend/kernel/profile';
@@ -24,11 +25,9 @@ export const REMEMBER_KEY = 'sclab-web:kernel-connection';
 /** the dedupe key of the connection's toasts: a newer one replaces the last */
 const CONN_KEY = 'kernel:connection';
 
-const GB = 2 ** 30;
-/** "64 GB", "3.5 GB" (no-break space) */
+/** "68.7 GB", "3.5 GB" (decimal, no-break space; one decimal, as the memory meter) */
 export function gbText(bytes: number): string {
-  const g = bytes / GB;
-  return `${g >= 10 ? Math.round(g) : g.toFixed(1).replace(/\.0$/, '')} GB`;
+  return `${(bytes / GB).toFixed(1).replace(/\.0$/, '')} GB`;
 }
 
 // ---------------------------------------------------------------- install commands

@@ -7,7 +7,7 @@
      takes seconds per phase: a status line "Downloading table · 12 of 34 MB", then "Reading table · …" (the preview,
      then the panel's own read until its Columns list arrives), with Cancel while downloading or previewing. -->
 <script lang="ts">
-  import { fmtCount } from '../../nb';
+  import { fmtCount, MB } from '../../nb';
   import { onDestroy } from 'svelte';
   import type { BackendEvent, TablePreview } from '../../backend';
   import { fmtInt, fmtMB } from '../../state/clock.svelte';
@@ -62,7 +62,7 @@
   const status = $derived.by(() => {
     if (phase) {
       const { label, done, total } = phase;
-      return total && total >= 2 ** 20 && done != null ? `${label} · ${fmtMB(done)} of ${fmtMB(total)} MB` : label;
+      return total && total >= MB && done != null ? `${label} · ${fmtMB(done)} of ${fmtMB(total)} MB` : label;
     }
     return parsing ? 'Reading table' : '';
   });

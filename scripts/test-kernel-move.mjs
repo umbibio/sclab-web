@@ -71,9 +71,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const bytesOf = (n, seed = 7) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 255);
 
 // ---------------------------------------------------------------- pure helpers
-eq(sw.sizePair(120 * 2 ** 20, 240 * 2 ** 20), '120 of 240 MB', 'sizePair MB');
-eq(sw.sizePair(512, 3 * 2 ** 10), '1 of 3 KB', 'sizePair KB');
-eq(sw.sizePair(2 ** 30, 2.5 * 2 ** 30), '1.0 of 2.5 GB', 'sizePair GB');
+eq(sw.sizePair(120e6, 240e6), '120 of 240 MB', 'sizePair MB');
+eq(sw.sizePair(512, 3e3), '1 of 3 KB', 'sizePair KB');
+eq(sw.sizePair(1e9, 2.5e9), '1.0 of 2.5 GB', 'sizePair GB');
 const params = { filters: { n_genes: { min: 1 } }, mask: 'sel2', nested: [{ mask: 'sel1' }, { mask: { id: 'sel3', n_obs: 9, bits: 'AA' } }], other: 'sel1' };
 eq([...sw.maskIds(params)].sort(), ['sel1', 'sel2', 'sel3'], 'maskIds: strings and {id} under mask keys, any depth');
 eq(sw.remapMasks(params, { sel1: 'sel5', sel2: 'sel6', sel3: 'sel7' }), { filters: { n_genes: { min: 1 } }, mask: 'sel6', nested: [{ mask: 'sel5' }, { mask: { id: 'sel7', n_obs: 9, bits: 'AA' } }], other: 'sel1' }, 'remapMasks: only mask keys change');
@@ -389,7 +389,7 @@ try {
   {
     const p = switchBackend(browser, kb);
     await until(() => v()?.line.includes('about'), 'confirm');
-    eq([v().title, v().line, v().notes, labels()], ['Switch to Jupyter kernel?', `${NAME} moves to the kernel · about 80 MB`, [], ['Cancel', 'Switch']], 'confirm to the kernel');
+    eq([v().title, v().line, v().notes, labels()], ['Switch to Jupyter kernel?', `${NAME} moves to the kernel · about 84\u00a0MB`, [], ['Cancel', 'Switch']], 'confirm to the kernel');
     click('Cancel');
     eq([await p, current === browser, backendSwitch.dialog], ['cancel', true, null], 'Cancel: nothing changes');
   }
@@ -404,7 +404,7 @@ try {
     eq(await p, 'switch', 'moved to the kernel');
     w.stop();
     eq([...w.titles], ['Moving to Jupyter kernel'], 'job title');
-    ok(w.lines[0] === `Saving ${NAME}` && w.lines.includes('Uploading to the kernel · 0 of 20 MB') && w.lines.includes('Uploading to the kernel · 16 of 20 MB') && w.lines.at(-1) === 'Opening in the kernel', `job lines ${JSON.stringify(w.lines)}`);
+    ok(w.lines[0] === `Saving ${NAME}` && w.lines.includes('Uploading to the kernel · 0 of 21\u00a0MB') && w.lines.includes('Uploading to the kernel · 17 of 21\u00a0MB') && w.lines.at(-1) === 'Opening in the kernel', `job lines ${JSON.stringify(w.lines)}`);
     eq(fake.chunks.map((c) => c.chunk), [1, 2, -1], 'uploaded in 8 MB chunks');
     ok(K.opened.path.startsWith(`${TEMP_DIR}/`) && K.opened.path.endsWith('.h5ad'), 'opened from the temp folder');
     ok(K.openBytes && Buffer.compare(K.openBytes, Buffer.from(EXPORT)) === 0, 'the kernel read the exported bytes');
@@ -421,7 +421,7 @@ try {
     const w = watch();
     const p = switchBackend(kb, browser);
     await until(() => v()?.line.includes('about'), 'confirm');
-    eq([v().title, v().line, v().notes], ['Switch to the browser?', `${NAME} moves to the browser · about 80 MB`, ['Size check first · browser limit 4 GB']], 'confirm to the browser');
+    eq([v().title, v().line, v().notes], ['Switch to the browser?', `${NAME} moves to the browser · about 84\u00a0MB`, ['Size check first · browser limit 4.3\u00a0GB']], 'confirm to the browser');
     click('Switch');
     eq(await p, 'switch', 'moved to the browser');
     w.stop();

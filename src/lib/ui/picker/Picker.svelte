@@ -10,6 +10,7 @@
   import { datasets } from '../../state/datasets.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
   import { gbText, kernelUi } from '../../state/kernel.svelte';
+  import { gb, WASM_LIMIT } from '../../sizing';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -50,9 +51,9 @@
   const facts = $derived.by(() => {
     if (shownBackend !== 'kernel')
       return [
-        { label: 'Memory limit', value: '4 GB WebAssembly cap; any single array stays under 2 GiB.' },
+        { label: 'Memory limit', value: `${gb(WASM_LIMIT)} WebAssembly cap; any single array stays under ${gb(2 ** 31)}.` },
         { label: 'Steps available', value: 'All steps except R-based ones (Pseudobulk DE) and scanorama.' },
-        { label: 'Size verdicts', value: 'Judged against the 4 GB cap.' },
+        { label: 'Size verdicts', value: `Judged against the ${gb(WASM_LIMIT)} cap.` },
       ];
     const m = runtime.memory;
     const limit = m?.limit ?? runtime.env?.memory_limit ?? null;

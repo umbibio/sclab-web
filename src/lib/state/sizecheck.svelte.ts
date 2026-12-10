@@ -11,6 +11,7 @@
 // The limit is RAM, never a cell count. Not a modal, never blocks Run.
 import { runtime } from './runtime.svelte';
 import { memoryLimit } from '../sizing';
+import { GB } from '../nb';
 import type { HistoryEntry } from '../backend';
 
 /** sclab's step names */
@@ -48,7 +49,7 @@ class SizeCheck {
   /** "Peak about 3.4 / 4 GB · may run out of memory" while the notice is up, else '' */
   get notice(): string {
     if (this.state !== 'notice' || this.peak == null) return '';
-    return `Peak about ${(this.peak / 2 ** 30).toFixed(1)} / ${Math.round(memoryLimit() / 2 ** 30)}\u00a0GB · may run out of memory`;
+    return `Peak about ${(this.peak / GB).toFixed(1)} / ${(memoryLimit() / GB).toFixed(1).replace(/\.0$/, '')}\u00a0GB · may run out of memory`;
   }
 
   /** After Continue anyway: Run on long steps carries a warning icon with this tooltip. */

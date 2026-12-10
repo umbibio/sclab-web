@@ -23,7 +23,7 @@ import type { Backend, DatasetInfo, DatasetOrigin, DatasetSource, DatasetSummary
 import { BackendError } from '../backend';
 import { KernelBackend } from '../backend/kernel/client';
 import { TEMP_DIR } from '../backend/kernel/contents';
-import { memoryLimit, setMemoryLimit, WASM_LIMIT } from '../sizing';
+import { gb, memoryLimit, setMemoryLimit, WASM_LIMIT } from '../sizing';
 import { verdict, type Verdict } from '../ui/sizecheck/verdict';
 import { fmtSize } from './clock.svelte';
 import { dataset, plainSource } from './dataset.svelte';
@@ -276,7 +276,7 @@ class BackendSwitch {
       return {
         title,
         line: `${c.name} moves to ${where(c.to)}${d.bytes ? ` · about ${fmtSize(d.bytes * TRANSFER_RATIO)}` : ''}`,
-        notes: toK ? [] : ['Size check first · browser limit 4 GB'],
+        notes: toK ? [] : [`Size check first · browser limit ${gb(WASM_LIMIT)}`],
         width: 480,
         buttons: [cancel, { label: 'Switch', style: 'primary', run: () => this.startMove() }],
       };
@@ -285,7 +285,7 @@ class BackendSwitch {
       return {
         title: `Size check · ${d.file}`,
         line: d.v.head,
-        notes: [...d.v.items.map((i) => `${i.name} · ${i.text}`), 'Checked against Python in this browser · 4 GB'],
+        notes: [...d.v.items.map((i) => `${i.name} · ${i.text}`), `Checked against Python in this browser · ${gb(WASM_LIMIT)}`],
         width: 480,
         verdict: d.v,
         buttons: [

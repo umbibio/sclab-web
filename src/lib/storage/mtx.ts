@@ -6,6 +6,9 @@
 // chosen files to sclab under those standard names, so a prefix or a renamed file is no problem; a
 // mixed-compression choice is (see `checkRoles`).
 
+// decimal (1 GB = 10^9 bytes, as every displayed size; nb.ts's GB, not imported: this file also loads bare in node tests)
+const GB = 1e9;
+
 export type MtxRole = 'matrix' | 'features' | 'barcodes';
 export interface MtxRoles {
   matrix?: string;
@@ -332,5 +335,5 @@ export function probeModel(p: Pick<MtxProbe, 'roles' | 'sizes'>): MtxRolesModel 
 
 /** "about 0.9 GB" in memory for a matrix file of `matrixBytes` (about 5.4x its size), '' when unknown. */
 export function loadEstimate(matrixBytes: number): string {
-  return matrixBytes > 0 ? `about ${Math.max(0.1, (matrixBytes * 5.4) / 2 ** 30).toFixed(1)}\u00a0GB` : '';
+  return matrixBytes > 0 ? `about ${Math.max(0.1, (matrixBytes * 5.4) / GB).toFixed(1)}\u00a0GB` : '';
 }

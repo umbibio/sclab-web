@@ -67,7 +67,7 @@
   const hubStatus = $derived.by(() => {
     const c = runtime.conn;
     if (c.state === 'disconnected' && c.cause === 'signedOut') return { tone: 'bad', title: HUB_SIGNED_OUT, line: 'Kernel data kept', act: 'Sign in' };
-    if (c.state === 'disconnected' && c.cause === 'stopped') return { tone: 'bad', title: HUB_STOPPED, line: 'No kernel data', act: 'Start server' };
+    if (c.state === 'disconnected' && c.cause === 'stopped') return { tone: 'bad', title: HUB_STOPPED, line: runtime.datasetOpen() ? 'Kernel data lost · Reopen the dataset' : '', act: 'Start server' };
     if (c.state !== 'connected') return status;
     const title = `Jupyter kernel · your JupyterHub server${hub?.serverName ? ` · ${hub.serverName}` : ''}`;
     return { tone: 'neutral', title, line: verLine, act: '' };

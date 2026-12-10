@@ -7,7 +7,7 @@
      generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
      (CombineCalls). -->
 <script lang="ts">
-  import { fmtCount } from '../../nb';
+  import { fmtCount, GB } from '../../nb';
   import { clock } from '../../state/clock.svelte';
   import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
@@ -81,8 +81,8 @@
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
   const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
   const est = $derived(steps.estimate(name));
-  const gb = (b: number) => (b / 2 ** 30).toFixed(1);
-  const LIMIT_GB = String(Math.round(memoryLimit() / 2 ** 30));
+  const gb = (b: number) => (b / GB).toFixed(1).replace(/\.0$/, '');
+  const LIMIT_GB = gb(memoryLimit());
   /** Integration: a long estimate shows under the Flavor select (tied to it), not in the run area. */
   const flavorSlow = $derived(schema?.name === 'integration' && est?.seconds != null ? est.seconds : null);
   const flavorHint = $derived(

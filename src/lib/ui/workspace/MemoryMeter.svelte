@@ -3,12 +3,11 @@
      host's memory ("shared host"). -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
+  import { GB, MB } from '../../nb';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
-  const GB = 2 ** 30;
-  const MB = 2 ** 20;
   /** "1.2", "4" */
   const gb = (b: number) => (b / GB).toFixed(1).replace(/\.0$/, '');
   const mem = $derived(runtime.memory);

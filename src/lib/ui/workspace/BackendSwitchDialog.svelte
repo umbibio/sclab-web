@@ -4,6 +4,7 @@
      state/backendSwitch.svelte.ts has the words; Escape, the close button or Cancel change nothing. -->
 <script lang="ts">
   import { backendSwitch } from '../../state/backendSwitch.svelte';
+  import { gb, WASM_LIMIT } from '../../sizing';
   import Icon from '../Icon.svelte';
 
   const view = $derived(backendSwitch.view);
@@ -41,7 +42,7 @@
           {#each v.items as it (it.name)}<dt>{it.name}</dt><dd>{it.text}</dd>{/each}
           <dt>{v.memLabel}</dt><dd>{v.memValue}</dd>
         </dl>
-        <p class="note">Checked against Python in this browser · 4&nbsp;GB</p>
+        <p class="note">Checked against Python in this browser · {gb(WASM_LIMIT)}</p>
       {:else}
         <p class="body">{view.line}</p>
         {#each view.notes as note (note)}
