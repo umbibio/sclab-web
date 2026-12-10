@@ -24,7 +24,7 @@ import {
   type WorkflowInfo,
 } from '../backend';
 import { baseName, saveBlob, saveBytes, XLSX_MIME } from '../download';
-import { fmtCount, GB, MB } from '../nb';
+import { fmtCount, GB, MB, sizePair } from '../nb';
 import { fromSclab, stepEstimate, type StepEstimate } from '../sizing';
 import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
@@ -202,7 +202,7 @@ export interface AfterLoad {
 
 export interface ExportJob {
   id: number;
-  kind: 'excel' | 'h5ad' | 's3';
+  kind: 'excel' | 'h5ad' | 's3' | 'server';
   /** uns key ('' for .h5ad) */
   key: string;
   /** "DE · leiden · wilcoxon"; the file name for .h5ad */
@@ -211,10 +211,13 @@ export interface ExportJob {
   contrasts: number;
 }
 
-/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad", "Exporting to S3"). */
-export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : e.kind === 's3' ? 'to S3' : 'Excel');
-/** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export", "S3 save"). */
-export const exportLabel = (e: Pick<ExportJob, 'kind'>) => (e.kind === 's3' ? 'S3 save' : `${exportWhat(e)} export`);
+/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad", "Exporting to S3", "Exporting to the
+ *  server"). */
+export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : e.kind === 's3' ? 'to S3' : e.kind === 'server' ? 'to the server' : 'Excel');
+/** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export", "S3 save", "Server save"). */
+export const exportLabel = (e: Pick<ExportJob, 'kind'>) => (e.kind === 's3' ? 'S3 save' : e.kind === 'server' ? 'Server save' : `${exportWhat(e)} export`);
+/** A download from a kernel above this many bytes is held in this tab's memory until saved: a warning says so. */
+export const BIG_DOWNLOAD = 2 * GB;
 const EXCEL_LABEL = exportLabel({ kind: 'excel' });
 const H5AD_LABEL = exportLabel({ kind: 'h5ad' });
 /** Label of the load job (LayoutB: "Cancelling Loading", "Loading cannot be interrupted"); its card title "Loading dataset". */
@@ -1321,8 +1324,24 @@ class Steps {
     this.job = { ...idleJob(), phase: 'running', startedAt: started, export: { id, kind: 'h5ad', key: '', name: file, contrasts: 0 } };
     log.event(`${H5AD_LABEL} · ${file} · started`);
     const mine = () => this.ctx === ctx && this.job.export?.id === id && this.job.phase !== 'restoring';
+    // a kernel writes the file on its side, then this browser downloads it ("Downloading from the kernel · 120 of 480 MB")
+    const kernel = runtime.isKernel;
+    let warned = false;
     const onEvent = (e: BackendEvent) => {
-      if (mine() && e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
+      if (!mine()) return;
+      if (e.type === 'log' && e.text.trim()) this.job.lastLine = lastLine(e.text);
+      if (e.type !== 'progress' || !kernel || this.job.phase !== 'running') return;
+      if (e.label === 'Writing') {
+        this.job.progress = null;
+        this.job.lastLine = 'Writing on the kernel';
+      } else if (e.label === 'Downloading' && e.total) {
+        this.job.progress = (e.done ?? 0) / e.total;
+        this.job.lastLine = `Downloading from the kernel · ${sizePair(e.done ?? 0, e.total)}`;
+        if (!warned && e.total > BIG_DOWNLOAD) {
+          warned = true;
+          toasts.push('warning', `Large download · ${fmtSize(e.total)} held in browser memory until saved`);
+        }
+      }
     };
     try {
       const res = copy
@@ -1331,7 +1350,7 @@ class Steps {
       if (!mine()) return; // stopped, or the dataset was closed
       this.endJob();
       const secs = (Date.now() - started) / 1000;
-      const blob = new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' });
+      const blob = 'blob' in res && res.blob ? res.blob : new Blob([res.bytes as Uint8Array<ArrayBuffer>], { type: 'application/x-hdf5' });
       this.exportBlob = { id, blob };
       saveBlob(file, blob);
       if (copy) copy.done();
@@ -1350,7 +1369,7 @@ class Steps {
       this.endJob();
       if (err.type === 'Cancelled' || err.type === 'KeyboardInterrupt') {
         log.event(`${H5AD_LABEL} · canceled`);
-        toasts.push('info', '.h5ad export canceled · nothing saved');
+        toasts.push('info', kernel && !copy ? 'Download canceled · temporary file removed' : '.h5ad export canceled · nothing saved');
       } else {
         const why = firstLine(err.message) || err.type;
         log.event(`${H5AD_LABEL} · failed · ${err.type}: ${why}`);
@@ -1377,6 +1396,26 @@ class Steps {
 
   endS3Save(id: number) {
     if (this.s3SaveIs(id)) this.endJob();
+  }
+
+  /** Saving to the server's files with a kernel (state/serverSave.svelte.ts): an export job like the S3 save. Returns
+   *  the job's id, 0 when an export can't start now. */
+  beginServerSave(file: string): number {
+    if (this.exportH5adBlock) return 0;
+    const id = ++this.exportSeq;
+    const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    this.ctx = { name: '', label: exportLabel({ kind: 'server' }), before, snapId: this.snapId, started: true, export: true };
+    this.job = { ...idleJob(), phase: 'running', startedAt: Date.now(), export: { id, kind: 'server', key: '', name: file, contrasts: 0 } };
+    return id;
+  }
+
+  /** The server save `id` still runs (not stopped, not replaced). */
+  serverSaveIs(id: number): boolean {
+    return this.job.export?.kind === 'server' && this.job.export.id === id && this.job.phase !== 'restoring';
+  }
+
+  endServerSave(id: number) {
+    if (this.serverSaveIs(id)) this.endJob();
   }
 
   // ---------------------------------------------------------------- loading a Zarr opened in view only
