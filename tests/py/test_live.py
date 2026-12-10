@@ -111,6 +111,41 @@ def test_two_live_isolated_switch_close(files, kernel_env):
     assert call("dataset.activate", id=k2)["n_obs"] == 80
 
 
+def test_open_without_activating(files, tmp_path, kernel_env):
+    """activate=False (Undo of a Remove on a row that is not current): the slot is added and listed, the active dataset
+    stays active and untouched (its History, stored selection, name), and the new slot activates like any other."""
+    one, two = files
+    k1 = call("dataset.open", path=one, name="one")["live_id"]
+    sel = call("selection.store", indices=list(range(0, 120, 2)))["id"]
+    r = call("step.run", step="filter_rows", params={"mask": sel})
+    hist = [h["step"] for h in r["summary"]["history"]]
+    s = call("dataset.open", path=two, name="two", activate=False)
+    k2 = s["live_id"]
+    assert k2 != k1 and s["n_obs"] == 80 and s["history"] == [] and s["bytes"] > 0
+    # the active slot is unchanged; the new one is listed with the size the summary gave
+    assert rpc.S.active == k1
+    live = call("dataset.live")
+    assert live["active"] == k1
+    assert [(d["id"], d["name"]) for d in live["datasets"]] == [(k1, "one"), (k2, "two")]
+    assert live["datasets"][1]["bytes"] == s["bytes"]
+    cur = call("dataset.summary")
+    assert (cur["name"], cur["n_obs"], cur["live_id"]) == ("one", 60, k1)
+    assert [h["step"] for h in cur["history"]] == hist
+    assert sel in call("selection.masks")["masks"]
+    # switching to it later: its own summary and History
+    a = call("dataset.activate", id=k2)
+    assert (a["live_id"], a["name"], a["n_obs"], a["history"]) == (k2, "two", 80, [])
+    assert call("selection.masks")["masks"] == {}
+    # a read that fails leaves the active dataset active
+    (tmp_path / "bad.h5ad").write_text("not hdf5")
+    fail("dataset.open", path=str(tmp_path / "bad.h5ad"), name="bad", activate=False)
+    assert rpc.S.active == k2 and [d["id"] for d in call("dataset.live")["datasets"]] == [k1, k2]
+    # nothing active: the new slot is added, still none active
+    call("dataset.close")
+    s3 = call("dataset.open", path=one, name="one-again", activate=False)
+    assert rpc.S.active is None and s3["live_id"] in [d["id"] for d in call("dataset.live")["datasets"]]
+
+
 def test_unload_and_failed_open_keeps_active(files, tmp_path, kernel_env):
     one, two = files
     k1 = call("dataset.open", path=one, name="one")["live_id"]

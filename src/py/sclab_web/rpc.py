@@ -130,8 +130,9 @@ def _set_active(key: str | None) -> None:
 
 
 @contextlib.contextmanager
-def _reading(replace: bool = False):
-    """A dataset about to be read into a fresh slot, which becomes the active one once the body succeeds.
+def _reading(replace: bool = False, activate: bool = True):
+    """A dataset about to be read into a fresh slot, which becomes the active one once the body succeeds (the caller
+    then hands it back with ``_opened`` when it was not to be: ``activate`` False).
 
     Browser: the active dataset is freed first (one at a time), as ``replace``. Kernel: it stays live under its id
     (an open adds), unless ``replace`` (a reopen of the same dataset: Restore, Reopen after a restart), which frees it
@@ -139,7 +140,8 @@ def _reading(replace: bool = False):
     again (kernel, adding), or none (it was freed)."""
     prev = S.active
     add = S.multi and not replace
-    _release_table()
+    if activate or not add:  # a background read leaves the active dataset's parsed table alone
+        _release_table()
     key = None
     if not add and prev is not None:
         del S.datasets[prev]
@@ -160,6 +162,18 @@ def _reading(replace: bool = False):
         key = f"{S.tag}-{S.seq}"
     S.datasets[key] = S.live
     S.active = key
+
+
+def _opened(prev: str | None, activate: bool) -> dict:
+    """The summary of the dataset just read (it is the active one at this point). ``activate`` False in a kernel, the
+    read having added a slot: the dataset that was active (``prev``, if still there) is active again, and the
+    summary carries the new slot's ``bytes`` (what dataset.live lists). Nothing of the active dataset was touched but
+    the module's per-dataset caches, which are derived and read again."""
+    out = summary()
+    if not activate and S.multi and S.active != prev:
+        out["bytes"] = _slot_bytes(S.live)
+        _set_active(prev if prev in S.datasets else None)
+    return out
 
 
 def _slot_bytes(slot: Live) -> int:
@@ -530,7 +544,7 @@ def _mtx_inspect(path: str) -> dict:
 @method("dataset.open")
 def dataset_open(
     path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None,
-    replace: bool = False,
+    replace: bool = False, activate: bool = True,
 ):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
@@ -539,12 +553,14 @@ def dataset_open(
     .h5ad (``{"source", "max_barcodes"}``, ``dataset.origin`` there): what the generated code reads
     and the cap it was read with stay the original's, not the temporary file's. In the browser it replaces the open
     dataset; in a kernel it is added to the datasets in memory and becomes the active one, unless ``replace`` (a
-    reopen of the active dataset), see _reading."""
+    reopen of the active dataset), see _reading. ``activate`` False (kernel): the new slot is added but the active
+    dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
-    with _reading(replace):
+    prev = S.active
+    with _reading(replace, activate):
         S.name = name or path.rsplit("/", 1)[-1]
         # the generated code reads the file by its original name, not the staging path
         S.source, S.max_barcodes = S.name, cap
@@ -553,7 +569,7 @@ def dataset_open(
         adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
         _new_session(adata, workflow)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
-    return summary()
+    return _opened(prev, activate)
 
 
 @method("snapshot.write")
@@ -849,20 +865,21 @@ def _need_loaded():
 
 
 @method("dataset.view")
-def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False):
+def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True):
     """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
-    until dataset.load. ``workflow``, ``replace``: as dataset.open."""
+    until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
-    with _reading(replace):
+    prev = S.active
+    with _reading(replace, activate):
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
         S.source, S.max_barcodes = S.name, None
         adata = read_adata(path, lazy=True)
         _new_session(adata, workflow)
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
-    return summary()
+    return _opened(prev, activate)
 
 
 @method("dataset.load")
