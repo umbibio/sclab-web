@@ -45,7 +45,9 @@
     "test:kernel-ui": "node scripts/test-kernel-ui.mjs",
     "check:kernel": "node scripts/check-kernel.mjs",
     "check:kernel-move": "node scripts/check-kernel-move.mjs",
-    "check:kernel-s3": "node scripts/check-kernel-s3.mjs"
+    "check:kernel-s3": "node scripts/check-kernel-s3.mjs",
+    "hub:env": "node scripts/hub-env.mjs",
+    "check:hub": "node scripts/check-hub.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
