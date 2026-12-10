@@ -389,7 +389,7 @@ try {
   {
     const p = switchBackend(browser, kb);
     await until(() => v()?.line.includes('about'), 'confirm');
-    eq([v().title, v().line, v().notes, labels()], ['Switch to Jupyter kernel?', `${NAME} moves to the kernel · about 240 MB`, [], ['Cancel', 'Switch']], 'confirm to the kernel');
+    eq([v().title, v().line, v().notes, labels()], ['Switch to Jupyter kernel?', `${NAME} moves to the kernel · about 80 MB`, [], ['Cancel', 'Switch']], 'confirm to the kernel');
     click('Cancel');
     eq([await p, current === browser, backendSwitch.dialog], ['cancel', true, null], 'Cancel: nothing changes');
   }
@@ -421,7 +421,7 @@ try {
     const w = watch();
     const p = switchBackend(kb, browser);
     await until(() => v()?.line.includes('about'), 'confirm');
-    eq([v().title, v().line, v().notes], ['Switch to the browser?', `${NAME} moves to the browser · about 240 MB`, ['Size check first · browser limit 4 GB']], 'confirm to the browser');
+    eq([v().title, v().line, v().notes], ['Switch to the browser?', `${NAME} moves to the browser · about 80 MB`, ['Size check first · browser limit 4 GB']], 'confirm to the browser');
     click('Switch');
     eq(await p, 'switch', 'moved to the browser');
     w.stop();

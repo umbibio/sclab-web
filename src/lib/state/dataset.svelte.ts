@@ -202,13 +202,16 @@ class Dataset {
     }
   }
 
-  /** Size check Open: read the staged file. The caller prepares the workspace after. */
-  async openPending(maxBarcodes: number | null, workflow: string): Promise<DatasetSummary> {
+  /** Size check Open: read the staged file. The caller prepares the workspace after. `onPhase` (a caller without the
+   *  size check on screen, the job card): called when a remote folder's download makes progress (`dl`), and when the
+   *  backend starts reading (`dl` null). */
+  async openPending(maxBarcodes: number | null, workflow: string, onPhase?: (dl: { done: number; total?: number } | null) => void): Promise<DatasetSummary> {
     const p = this.pending;
     if (!p) throw new Error('Nothing to open');
     Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: '', stages: [], error: null });
     try {
-      if (p.deferred) await this.stageDeferred(p);
+      if (p.deferred) await this.stageDeferred(p, onPhase);
+      onPhase?.(null);
       const summary = await runtime.backend.call(
         'dataset.open',
         { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow },
@@ -246,7 +249,7 @@ class Dataset {
 
   /** Open of a header-checked remote mtx folder: download it (progress `p.dl`), then read the staged folder's headers
    *  again (its own shape wins over the header's). Stages: Downloading, Reading 10x mtx; dataset.open's follow. */
-  private async stageDeferred(p: Pending): Promise<void> {
+  private async stageDeferred(p: Pending, onPhase?: (dl: { done: number; total?: number } | null) => void): Promise<void> {
     if (p.staged.path) {
       // staged by an earlier try (out of memory, Try again): no second download
       p.stages = [{ label: 'Downloading', at: p.startedAt, secs: p.stageSecs }];
@@ -262,7 +265,10 @@ class Dataset {
       { source: plainSource(p.source) },
       {
         onEvent: (e) => {
-          if (e.type === 'progress') p.dl = { done: e.done ?? 0, total: e.total };
+          if (e.type === 'progress') {
+            p.dl = { done: e.done ?? 0, total: e.total };
+            onPhase?.(p.dl);
+          }
         },
       },
     );

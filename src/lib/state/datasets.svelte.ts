@@ -9,7 +9,8 @@ import { baseName } from '../download';
 import { BASELINE, gb, memoryLimit } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
-import { fmtInt } from './clock.svelte';
+import { fmtInt, fmtSize } from './clock.svelte';
+import { sizePair } from '../nb';
 import { KC_NA } from './kernelLock.svelte';
 import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
 import { log } from './log.svelte';
@@ -614,6 +615,9 @@ class Datasets {
     const name = (reuse && this.rec(reuse)?.name) || this.uniqueName(baseName(p.staged.name));
     const size = p.info.load_bytes ?? p.staged.bytes;
     const loading = () => `Loading ${name} · ${gb(size)}`;
+    // a Jupyter kernel: its phases by their names in the size check ("Downloading to the kernel", "Reading on the kernel")
+    const kernel = runtime.backend.kind === 'kernel';
+    const reading = () => (kernel ? `Reading on the kernel · ${name} · ${gb(size)}` : loading());
     const prev = this.current;
     p.phase = 'reading'; // the size check steps aside for the job
     this.loaderOpen = false;
@@ -637,7 +641,10 @@ class Datasets {
     try {
       line(loading());
       if (o.view) await dataset.openView(workflows.ref);
-      else await dataset.openPending(o.maxBarcodes, workflows.ref);
+      else
+        await dataset.openPending(o.maxBarcodes, workflows.ref, (dl) =>
+          line(dl ? (kernel ? `Downloading to the kernel · ${dl.total ? sizePair(dl.done, dl.total) : fmtSize(dl.done)}` : loading()) : reading()),
+        );
       if (!steps.datasetJobIs(t)) return;
       await this.opened(reuse);
       const r = this.current!;

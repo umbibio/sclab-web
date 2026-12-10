@@ -153,7 +153,7 @@
                 {:else if f.listErr}
                   <p class="empty">{f.listErr}</p>
                 {:else if !f.folders.length}
-                  <p class="empty">No folders here</p>
+                  <p class="empty">{f.emptyText}</p>
                 {/if}
               </div>
             </div>

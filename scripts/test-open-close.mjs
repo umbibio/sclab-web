@@ -241,5 +241,18 @@ eq(datasets.removeBlock(), 'Only dataset', 'one dataset left');
 await datasets.close(datasets.currentId);
 eq([datasets.none, datasets.loader, datasets.list.length], [true, true, 1], 'closing the only dataset: No dataset, the record stays');
 
+// ---------- with a Jupyter kernel the job's line names the phase ----------
+// "Reading on the kernel · name · size" while the kernel reads (the size check's own phase title); a remote folder's
+// download first shows "Downloading to the kernel · x of y"
+Object.defineProperty(runtime.backend, 'kind', { value: 'kernel', configurable: true });
+datasets.add();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/ileum.h5ad' });
+const lines = [];
+const sample = setInterval(() => steps.job.dataset && lines.push(steps.job.lastLine), 5);
+await datasets.openFromLoader({ view: false, maxBarcodes: null, keepHvg: false });
+clearInterval(sample);
+delete runtime.backend.kind;
+eq(lines.some((l) => /^Reading on the kernel · ileum · \d+\u00a0MB$/.test(l)), true, 'kernel: the job line is "Reading on the kernel · name · size" while it reads');
+
 console.log(`ok · ${n} checks on Open dataset…, No dataset and Close (mock backend)`);
 process.exit(0);
