@@ -11,6 +11,8 @@ same code runs in a kernel.
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import gc
 import json
 import sys
 import time
@@ -20,10 +22,30 @@ from typing import Any, Callable
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
-class State:
-    """Process-wide state: the open dataset, wrapped in a headless sclab Session."""
+class Live:
+    """One dataset in memory: its headless sclab Session (the AnnData, History, workflow, stored selections), the
+    lazily opened Zarr store (dataset.view), its name, what the generated code reads and its barcode cap."""
 
-    session = None  # sclab.session.Session
+    __slots__ = ("session", "store", "name", "source", "max_barcodes")
+
+    def __init__(self):
+        self.session = None  # sclab.session.Session
+        # a Zarr opened lazily (dataset.view): its root group (sclab.io.open_zarr), for gene values and what the
+        # store holds; None once loaded (dataset.load) or for a dataset read whole
+        self.store = None
+        self.name: str | None = None
+        self.source: str | None = None
+        self.max_barcodes: int | None = None
+
+
+class State:
+    """Process-wide state: the datasets in memory (a registry of ``Live`` slots by id) and the active one, which every
+    method acts on (``S.session``, ``S.adata``, ``S.name``, ... are the active slot's).
+
+    In the browser (Pyodide) one dataset at a time: an open replaces the active one. In a Jupyter kernel
+    (``environment == "kernel"``) several stay live: an open adds a slot and makes it active, the others keep their
+    data, History and caches until dataset.unload or dataset.close; dataset.activate switches between them."""
+
     # where this Python runs: "browser" (Pyodide, installs on demand) or "kernel" (a Jupyter kernel: its own
     # environment, read-only; sclab_web.kernel.register sets it)
     environment: str = "browser"
@@ -32,17 +54,28 @@ class State:
     # the bundle's always-loaded packages (names) and its lock {name: {"version", "depends"}}, for packages.list
     core: list = []
     lock: dict = {}
-    name: str | None = None
-    source: str | None = None
-    max_barcodes: int | None = None
     # workflows imported this session: {name: TOML text}
     custom: dict = {}
-    # a Zarr opened lazily (dataset.view): its root group (sclab.io.open_zarr), for gene values and
-    # what the store holds; None once loaded (dataset.load) or for a dataset read whole
-    store = None
     # host hook for progress of long reads: progress(label, done, total) (the Pyodide worker
     # sets a JS function: a "progress" event of the running request); None: print nothing
     progress: Callable | None = None
+
+    def __init__(self):
+        self.live = Live()  # the active dataset's slot (an empty one when none is open)
+        self.active: str | None = None  # its id in ``datasets`` (None: no dataset open)
+        self.datasets: dict[str, Live] = {}
+        self.seq = 0
+
+    @property
+    def multi(self) -> bool:
+        """Several datasets stay in memory (a Jupyter kernel)."""
+        return self.environment == "kernel"
+
+    session = property(lambda self: self.live.session, lambda self, v: setattr(self.live, "session", v))
+    store = property(lambda self: self.live.store, lambda self, v: setattr(self.live, "store", v))
+    name = property(lambda self: self.live.name, lambda self, v: setattr(self.live, "name", v))
+    source = property(lambda self: self.live.source, lambda self, v: setattr(self.live, "source", v))
+    max_barcodes = property(lambda self: self.live.max_barcodes, lambda self, v: setattr(self.live, "max_barcodes", v))
 
     @property
     def adata(self):
@@ -50,6 +83,14 @@ class State:
 
 
 S = State()
+
+
+def method(name: str):
+    def deco(fn):
+        HANDLERS[name] = fn
+        return fn
+
+    return deco
 
 
 def set_progress(fn) -> None:
@@ -69,12 +110,117 @@ def _new_session(adata, workflow=None):
     S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
 
 
-def method(name: str):
-    def deco(fn):
-        HANDLERS[name] = fn
-        return fn
+# ---------------------------------------------------------------- the datasets in memory (State's registry)
 
-    return deco
+
+def _clear_caches() -> None:
+    """Per-dataset caches of the module: the active dataset changed."""
+    _TOTALS.clear()
+    _index_text.clear()
+    _BUFFERS.clear()
+
+
+def _set_active(key: str | None) -> None:
+    S.live = S.datasets[key] if key is not None else Live()
+    S.active = key
+    _clear_caches()
+
+
+@contextlib.contextmanager
+def _reading(replace: bool = False):
+    """A dataset about to be read into a fresh slot, which becomes the active one once the body succeeds.
+
+    Browser: the active dataset is freed first (one at a time), as ``replace``. Kernel: it stays live under its id
+    (an open adds), unless ``replace`` (a reopen of the same dataset: Restore, Reopen after a restart), which frees it
+    first and gives the new slot its id. A read that fails or is canceled leaves the dataset that was active active
+    again (kernel, adding), or none (it was freed)."""
+    prev = S.active
+    add = S.multi and not replace
+    _release_table()
+    key = None
+    if not add and prev is not None:
+        del S.datasets[prev]
+        key, prev = (prev if S.multi else None), None
+    if not S.multi:
+        S.datasets.clear()
+    S.live, S.active = Live(), None
+    _clear_caches()
+    if not add:
+        gc.collect()
+    try:
+        yield
+    except BaseException:
+        _set_active(prev if prev in S.datasets else None)
+        raise
+    if key is None:
+        S.seq += 1
+        key = f"k{S.seq}"
+    S.datasets[key] = S.live
+    S.active = key
+
+
+def _slot_bytes(slot: Live) -> int:
+    """A live dataset's size in memory (a Zarr in view only: what loading reads)."""
+    s = slot.session
+    if s is None:
+        return 0
+    if slot.store is not None and s.bytes_to_load is not None:
+        return int(s.bytes_to_load or 0)
+    return _adata_bytes(s.adata)
+
+
+def _drop(key: str) -> int:
+    """Free live dataset ``key`` (the active one: then none is active). Returns its size."""
+    slot = S.datasets.pop(key)
+    n = _slot_bytes(slot)
+    if key == S.active:
+        _release_table()
+        _set_active(None)
+    slot.session = slot.store = None
+    return n
+
+
+@method("dataset.live")
+def dataset_live():
+    """The datasets in memory and the active one: ``{active, datasets: [{id, name, bytes, lazy}]}``."""
+    out = []
+    for key, slot in S.datasets.items():
+        if slot.session is None:
+            continue
+        lazy = slot.store is not None and slot.session.bytes_to_load is not None
+        out.append({"id": key, "name": slot.name, "bytes": _slot_bytes(slot), "lazy": lazy})
+    return {"active": S.active, "datasets": out}
+
+
+@method("dataset.activate")
+def dataset_activate(id: str, workflow: str | None = None):
+    """Make live dataset ``id`` the active one (every method acts on it from now on); the one active so far stays in
+    memory as it is. ``workflow``: the one chosen in the app (set if it differs from the dataset's session). Returns
+    its summary. LookupError when ``id`` is not in memory (unloaded, or the kernel restarted)."""
+    if id not in S.datasets:
+        raise LookupError(f"{id} is not in memory")
+    if id != S.active:
+        _release_table()
+        _set_active(id)
+    s = S.session
+    if workflow is not None and s is not None:
+        wf = _parse_workflow(workflow)
+        if s.workflow is None or s.workflow.to_toml() != wf.to_toml():
+            s.set_workflow(wf)
+    return summary()
+
+
+@method("dataset.unload")
+def dataset_unload(ids: list):
+    """Free the live datasets ``ids`` (unknown ids are skipped; the active one: then none is active). Returns
+    ``{unloaded: [id, ...], bytes}``: what was freed and their size."""
+    gone, n = [], 0
+    for key in ids:
+        if key in S.datasets:
+            n += _drop(key)
+            gone.append(key)
+    gc.collect()
+    return {"unloaded": gone, "bytes": n}
 
 
 async def dispatch_to(name: str, params_json: str, out_path: str) -> int:
@@ -249,6 +395,8 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
+    if S.multi and adata is S.adata:
+        out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
     if store is not None:
         # X is not loaded: what the store holds (layer_keys lists the store's layers already)
@@ -378,26 +526,29 @@ def _mtx_inspect(path: str) -> dict:
 
 @method("dataset.open")
 def dataset_open(
-    path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None
+    path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None,
+    replace: bool = False,
 ):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
     it: workflows live in the app, not in the data (sclab dev27+ stores none and ignores an old
     copy); None: Standard. ``origin``: a dataset moved here from the other backend as a temporary
     .h5ad (``{"source", "max_barcodes"}``, ``dataset.origin`` there): what the generated code reads
-    and the cap it was read with stay the original's, not the temporary file's."""
+    and the cap it was read with stay the original's, not the temporary file's. In the browser it replaces the open
+    dataset; in a kernel it is added to the datasets in memory and becomes the active one, unless ``replace`` (a
+    reopen of the active dataset), see _reading."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
-    S.session = S.store = None  # free the old dataset before reading the new one
-    S.name = name or path.rsplit("/", 1)[-1]
-    # the generated code reads the file by its original name, not the staging path
-    S.source, S.max_barcodes = S.name, cap
-    if isinstance(origin, dict):
-        S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
-    adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
-    _new_session(adata, workflow)
+    with _reading(replace):
+        S.name = name or path.rsplit("/", 1)[-1]
+        # the generated code reads the file by its original name, not the staging path
+        S.source, S.max_barcodes = S.name, cap
+        if isinstance(origin, dict):
+            S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
+        adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
+        _new_session(adata, workflow)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()
 
@@ -497,25 +648,29 @@ def snapshot_read(path: str, workflow: str | None = None, name: str | None = Non
     generated code reads; None for a merge) and ``max_barcodes``."""
     from anndata import read_h5ad
 
-    S.session = S.store = None
-    if name:
-        S.name = name
-    if source is not _KEEP:
-        S.source = source
-    if max_barcodes is not _KEEP:
-        S.max_barcodes = max_barcodes
-    _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
+    old = (S.name, S.source, S.max_barcodes)
+    with _reading(replace=True):
+        S.name, S.source, S.max_barcodes = old
+        if name:
+            S.name = name
+        if source is not _KEEP:
+            S.source = source
+        if max_barcodes is not _KEEP:
+            S.max_barcodes = max_barcodes
+        _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
     return summary()
 
 
 @method("dataset.close")
 def dataset_close():
-    """Free the open dataset and any merge inputs (Close): no dataset stays loaded."""
-    import gc
-
+    """Free the open (active) dataset and any merge inputs (Close): none is active. In a kernel the other live
+    datasets stay."""
     _release_table()
-    S.session = S.store = None
-    S.name = S.source = S.max_barcodes = None
+    if S.active is not None:
+        _drop(S.active)
+    _set_active(None)
+    if not S.multi:
+        S.datasets.clear()
     _MERGE.clear()
     gc.collect()
     return {}
@@ -691,18 +846,18 @@ def _need_loaded():
 
 
 @method("dataset.view")
-def dataset_view(path: str, name: str | None = None, workflow: str | None = None):
+def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False):
     """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
-    until dataset.load. ``workflow``: as dataset.open."""
+    until dataset.load. ``workflow``, ``replace``: as dataset.open."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
-    S.session = S.store = None
-    S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
-    S.source, S.max_barcodes = S.name, None
-    adata = read_adata(path, lazy=True)
-    _new_session(adata, workflow)
-    S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
+    with _reading(replace):
+        S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
+        S.source, S.max_barcodes = S.name, None
+        adata = read_adata(path, lazy=True)
+        _new_session(adata, workflow)
+        S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()
 
@@ -3712,6 +3867,13 @@ def _merge_inputs(inputs: list, label: str) -> list[tuple[dict, Any, Any]]:
         if key == _CURRENT:
             _need_loaded()
             orig, layer = S.adata, getattr(S.session.dataset, "counts_layer", None)
+        elif key in S.datasets:  # a dataset live in the kernel: used where it is
+            slot = S.datasets[key]
+            if slot.session is None:
+                raise LookupError(f"{i.get('name') or key} not read")
+            if slot.store is not None and slot.session.bytes_to_load is not None:
+                raise RuntimeError(f"{i.get('name') or slot.name} · {_LOAD_FIRST}")
+            orig, layer = slot.session.adata, getattr(slot.session.dataset, "counts_layer", None)
         else:
             orig, layer = _MERGE.get(key), None
             if orig is None:
@@ -3735,8 +3897,8 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
     until merge.create or merge.release. Replaces an input of the same key."""
     from sclab.io import read_adata
 
-    if key == _CURRENT:
-        raise ValueError("The open dataset is already in memory")
+    if key == _CURRENT or key in S.datasets:
+        raise ValueError("The dataset is already in memory")
     _MERGE.pop(key, None)
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
@@ -3904,9 +4066,10 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     merged.uns.setdefault("sclab", {})["settings"] = {"batch_key": label, "counts_layer": _MERGE_COUNTS}
     del adatas, parts
     _MERGE.clear()
-    S.session = S.store = None  # the open dataset was an input: free it
-    S.name, S.source, S.max_barcodes = name, None, None
-    _new_session(merged, workflow)
+    # browser: the open dataset was an input, freed; kernel: the inputs stay live, the merged dataset is added
+    with _reading():
+        S.name, S.source, S.max_barcodes = name, None, None
+        _new_session(merged, workflow)
     print(f"Merged {len(values)} datasets: {merged.n_obs} x {merged.n_vars} in {time.perf_counter() - t0:.1f} s")
     return summary()
 
