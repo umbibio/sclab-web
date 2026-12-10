@@ -41,7 +41,6 @@ UNSUPPORTED = frozenset(
         "dataset.stage",
         "result.xlsx_write",
         "packages.install",
-        "table.upload",
     }
 )
 UNSUPPORTED_PREFIXES = ("snapshot.", "s3.")
@@ -61,6 +60,7 @@ def hello() -> dict:
         "sclab": sclab.__version__,
         "python": sys.version.split()[0],
         "package_manager": detect_package_manager(sys.prefix, os.environ),
+        "root": os.path.abspath(_root()),
     }
 
 
@@ -202,6 +202,97 @@ def server_file(path: str):
         raise FileNotFoundError(f"No such file on the server: {path}")
     size = os.path.getsize(p) if os.path.isfile(p) else 0
     return {"path": str(path), "name": os.path.basename(str(path).rstrip("/")), "bytes": int(size)}
+
+
+# ---------------------------------------------------------------- Attach Metadata's tables (kernel only)
+# The step's ``path`` on a kernel is the absolute path the kernel opens (the History's code view replays it on this
+# machine; the History row shows it relative to the root). A table is picked from the server's files
+# (table.server_file) or comes from this browser or a URL (table.adopt: a temp file moved to UPLOAD_DIR). Whatever path
+# a table call carries must resolve inside the server's root (symlinks followed): _inside_root, applied to
+# table.preview and to the Attach Metadata step's calls (_table_guard).
+
+UPLOAD_DIR = ".sclab/uploads"
+_COMPOUND = (".csv.gz", ".tsv.gz", ".txt.gz")
+
+
+def _inside_root(path: str) -> str:
+    """The absolute path of ``path`` (a contents path, or an absolute one) when it is inside the server's root, else
+    ValueError: ``..`` and a symlink that leads out of the root both resolve before the check. The path returned
+    is not resolved (the root's own name stays in it)."""
+    p = str(path)
+    if not p or "://" in p or "\x00" in p:
+        raise ValueError(f"Not a file on the server: {path}")
+    root = os.path.realpath(_root())
+    joined = os.path.abspath(os.path.join(_root(), p))
+    real = os.path.realpath(joined)
+    if os.path.commonpath([root, real]) != root:
+        raise ValueError("Outside the server's folder")
+    return joined
+
+
+def _staged_table(abs_path: str) -> dict:
+    """``{path, rel, name, bytes}`` of a table file inside the root: ``path`` as the kernel opens it, ``rel`` its contents path."""
+    root = os.path.abspath(_root())
+    return {
+        "path": abs_path,
+        "rel": os.path.relpath(abs_path, root).replace(os.sep, "/"),
+        "name": os.path.basename(abs_path),
+        "bytes": int(os.path.getsize(abs_path)),
+    }
+
+
+@rpc.method("table.server_file")
+def table_server_file(path: str):
+    """A table file picked in the server files (``path``: its contents path), nothing copied. ``{path, rel, name,
+    bytes}``. FileNotFoundError when it isn't a file there, ValueError when it leads outside the root."""
+    p = _inside_root(path)
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    return _staged_table(p)
+
+
+@rpc.method("table.adopt")
+def table_adopt(path: str, name: str):
+    """Keep a table that came from this browser (or a URL the kernel downloaded) in UPLOAD_DIR under the root, as
+    ``name`` ("<name> (2)" before the extension when that is taken): the temp file ``path`` (a contents path in
+    TEMP_DIR) is moved there, so the History can replay it. ``{path, rel, name, bytes}``."""
+    src = _temp_abs(path)
+    if not os.path.isfile(src):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    base = os.path.basename(str(name).replace("\\", "/")) or "table.csv"
+    folder = os.path.join(_root(), UPLOAD_DIR)
+    os.makedirs(folder, exist_ok=True)
+    ext = next((base[-len(c) :] for c in _COMPOUND if base.lower().endswith(c)), None) or os.path.splitext(base)[1]
+    stem = base[: len(base) - len(ext)]
+    target, n = os.path.join(folder, base), 1
+    while os.path.lexists(target):
+        n += 1
+        target = os.path.join(folder, f"{stem} ({n}){ext}")
+    os.replace(src, target)
+    _TEMP.discard(src)
+    return _staged_table(os.path.abspath(target))
+
+
+def _table_guard(fn, direct: bool = False):
+    """A handler of a call that reads Attach Metadata's table: its path must be inside the root (_inside_root), and what
+    is read is the absolute path that was checked (a contents path is made absolute: the step records that one).
+    ``direct``: ``path`` is a parameter of the call (table.preview); else the call is a step's (panel, run, action),
+    and only attach_metadata's ``params["path"]`` counts: other steps' calls pass."""
+
+    def handler(*a, **kw):
+        if direct:
+            path = kw.get("path")
+            if isinstance(path, str) and path:
+                kw["path"] = _inside_root(path)
+        elif str(kw.get("step", "")).lower().replace(" ", "_") == "attach_metadata":
+            params = kw.get("params") or {}
+            path = params.get("path")
+            if isinstance(path, str) and path:
+                kw["params"] = {**params, "path": _inside_root(path)}
+        return fn(*a, **kw)
+
+    handler.__doc__ = fn.__doc__
+    return handler
 
 
 def _url_name(url: str) -> str:
@@ -830,6 +921,9 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["dataset.open"] = _rooted(rpc.dataset_open, track=True)
     rpc.HANDLERS["dataset.view"] = _rooted(rpc.dataset_view)
     rpc.HANDLERS["dataset.inspect"] = _rooted(rpc.dataset_inspect)
+    rpc.HANDLERS["table.preview"] = _table_guard(rpc.table_preview, direct=True)
+    for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
+        rpc.HANDLERS[name] = _table_guard(fn)
     if not _atexit_set:
         atexit.register(_cleanup)
         _atexit_set.append(True)
