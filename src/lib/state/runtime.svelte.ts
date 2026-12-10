@@ -109,6 +109,13 @@ class Runtime {
   onConnection: ((c: Connection, prev: Connection) => void) | null = null;
   /** Is a dataset open (a switch hands it to backendSwitch first)? Set by state/kernel.svelte.ts. */
   datasetOpen: () => boolean = () => false;
+  /** A Jupyter kernel being left holds datasets the app keeps (state/datasets.svelte.ts): it is detached, not shut down,
+   *  after the dataset that moved is closed there. */
+  keepKernel: () => boolean = () => false;
+  /** A kernel's data is gone (it restarted on its own, or Stop restarted it): the datasets it held are lost. */
+  onDataLost: (() => void) | null = null;
+  /** A backend is ready to use (first boot, a switch, a reattach): the app checks which datasets it holds. */
+  onBackend: (() => void) | null = null;
   private waiters: (() => void)[] = [];
   private unsubscribe: () => void = () => {};
   /** the credentialed S3 buckets last given to a backend: the next one gets them too */
@@ -140,7 +147,10 @@ class Runtime {
 
   private setConn(e: Extract<BackendEvent, { type: 'connection' }>) {
     const prev = this.conn;
-    if (e.state === 'restarted') this.noData = true;
+    if (e.state === 'restarted') {
+      this.noData = true;
+      this.onDataLost?.();
+    }
     let next: Connection =
       e.state === 'reconnecting'
         ? { state: 'reconnecting', attempt: e.attempt, of: e.of }
@@ -282,7 +292,10 @@ class Runtime {
   /** First boot, on app load. */
   boot(): Promise<EnvInfo> {
     this.reset();
-    return this.settle(this.backend.boot(this.onEvent));
+    return this.settle(this.backend.boot(this.onEvent)).then((env) => {
+      this.onBackend?.();
+      return env;
+    });
   }
 
   /** The kernel holds the app's data again (reopened after a restart), or nothing needs it (no dataset, another one):
@@ -303,6 +316,7 @@ class Runtime {
   restart(): Promise<EnvInfo> {
     this.reset();
     this.noData = false;
+    if (this.backend.kind === 'kernel') this.onDataLost?.();
     if (this.conn.state !== 'connected') this.conn = { state: 'connected' };
     return this.settle(this.backend.stop(this.onEvent));
   }
@@ -367,12 +381,20 @@ class Runtime {
         void next.dispose?.().catch(() => {});
         return 'cancel';
       }
+      // a kernel left with datasets the app keeps there: the dataset that moved is closed in it, the rest stay
+      const keep = from.kind === 'kernel' && this.keepKernel();
+      if (keep) await from.call('dataset.close', {}).catch(() => {});
       this.take(next, env, [...phases, ...early.filter((e) => e.type === 'memory')]);
       for (const s of from.secrets?.() ?? []) this.pastSecrets.add(s);
-      void from.dispose?.().catch(() => {});
+      const detach = (from as Backend & { detach?: () => void }).detach;
+      if (keep && detach) {
+        detach.call(from);
+        log.event('Backend · kernel kept with its datasets');
+      } else void from.dispose?.().catch(() => {});
       log.event(`Backend · ${next.label}`);
       // the dataset the switch brought (summary, steps, results), or none (Switch without it)
       if (sw) await sw.afterSwitch(next);
+      this.onBackend?.();
       if (!withData) toasts.push('success', `Switched to ${backendName(next.kind)}`);
       return 'switch';
     } catch (e) {

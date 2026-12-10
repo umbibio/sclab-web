@@ -15,8 +15,10 @@
 // and .zarr, reopened; Replace; a path outside the root refused; Download: dataset.export_h5ad through the kernel's temp
 // file, and a server file downloaded via dataset.read_file byte for byte; Excel's temp file); 7 the token in no error,
 // event, console line or Python-visible place; 8 the same-origin
-// profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected;
-// 9 package installs (when uv is on PATH): a kernel on a throwaway uv venv under the temp dir (.venv-kernel's packages
+// profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
+// 9 several datasets live: a second open keeps the first, dataset.live / activate (History per dataset), merge of two
+// live datasets read in place (the inputs stay), dataset.unload, Close frees only the active.
+// 10 package installs (when uv is on PATH): a kernel on a throwaway uv venv under the temp dir (.venv-kernel's packages
 // through a .pth, a kernelspec of its own) installs a local wheel (no network) through packages.install: the plan, the
 // manager's output as log events, the result; a PEP 508 refusal; then the package imports in that environment.
 import { spawn, spawnSync } from 'node:child_process';
@@ -124,7 +126,7 @@ const env = {
   IPYTHONDIR: join(tmp, 'ipython'),
   PATH: `${join(venv, 'bin')}:${process.env.PATH}`,
 };
-// 9: a throwaway uv venv for a kernel that may install into its own environment (.venv-kernel stays as it is)
+// 10: a throwaway uv venv for a kernel that may install into its own environment (.venv-kernel stays as it is)
 const uvBin = spawnSync('uv', ['--version']).status === 0 ? 'uv' : null;
 const instEnv = join(tmp, 'envs', 'inst');
 const wheelPath = join(tmp, 'wheels', 'sclabchk-1.0-py3-none-any.whl');
@@ -498,6 +500,44 @@ try {
     assert(again.n_obs === N && again.history.length === 0, `5. reopen works (${again.n_obs} cells, fresh history)`);
   }
 
+  // ================================================================ 9. several datasets live in the kernel
+  {
+    const first = await b.call('dataset.summary', {});
+    const idA = first.live_id;
+    assert(typeof idA === 'string' && idA.length > 0, `9. the open dataset has a live id (${idA})`);
+    const qc = await b.call('step.run', { step: 'qc', params: {} });
+    assert(qc.summary.history.length === 1 && qc.summary.live_id === idA, '9. a step on A: one History entry');
+    const sB = await timed('dataset.open B (a second one, A stays)', () => b.call('dataset.open', { staged: { path: dataPath, name: 'second.h5ad' } }));
+    const idB = sB.live_id;
+    assert(idB && idB !== idA && sB.history.length === 0, `9. B opened with its own id (${idB}), no history`);
+    let lv = await b.call('dataset.live', {});
+    same([lv.active, lv.datasets.map((d) => d.id)], [idB, [idA, idB]], '9. dataset.live: both in memory, B active');
+    assert(lv.datasets.every((d) => d.bytes > 0 && d.lazy === false), `9. sizes reported (${lv.datasets.map((d) => d.bytes).join(', ')} bytes)`);
+    const t0 = Date.now();
+    const back = await b.call('dataset.activate', { id: idA });
+    const ms = Date.now() - t0;
+    assert(back.live_id === idA && JSON.stringify(back.history.map((h) => h.step)) === JSON.stringify(qc.summary.history.map((h) => h.step)), `9. activate A: its History as left (${back.history.map((h) => h.step).join(', ')}), ${ms} ms`);
+    const col = await b.call('plot.color', { column: 'total_counts' });
+    assert(col.kind === 'numeric' && col.values.length === N, '9. plot.color on A after the switch');
+    const toB = await b.call('dataset.activate', { id: idB });
+    assert(toB.live_id === idB && toB.history.length === 0, '9. activate B: no QC there');
+    const miss = await rejects(b.call('dataset.activate', { id: 'nope' }), '9. activate an unknown id');
+    assert(miss.type === 'LookupError', `9. activate an unknown id: ${miss.type}`);
+    // merge the two where they are: nothing staged
+    const inputs = [{ key: idA, value: 'A', name: 'A' }, { key: idB, value: 'B', name: 'B' }];
+    const pv = await timed('merge.preview of two live datasets', () => b.call('merge.preview', { inputs, join: 'inner', label: 'batch', equalize_depth: false }));
+    assert(pv.datasets.length === 2 && pv.errors.length === 0 && pv.datasets.every((r) => r.n_obs === N), `9. merge.preview: two inputs of ${N} cells`);
+    const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false }));
+    assert(m.n_obs === 2 * N && m.history.length === 1 && m.history[0].step === 'merge' && m.live_id && m.live_id !== idA && m.live_id !== idB, `9. merge.create: ${m.n_obs} cells, one merge entry, its own id`);
+    lv = await b.call('dataset.live', {});
+    same([lv.active, lv.datasets.map((d) => d.id)], [m.live_id, [idA, idB, m.live_id]], '9. the inputs stay live, the merge is active');
+    const un = await b.call('dataset.unload', { ids: [idA, idB] });
+    assert(JSON.stringify(un.unloaded) === JSON.stringify([idA, idB]) && un.bytes > 0, `9. dataset.unload A and B: ${un.bytes} bytes freed`);
+    same((await b.call('dataset.live', {})).datasets.map((d) => d.id), [m.live_id], '9. only the merge left');
+    await b.call('dataset.close', {});
+    same((await b.call('dataset.live', {})).datasets.length, 0, '9. Close frees the active one');
+  }
+
   // Unsupported methods and options of this backend
   {
     const e = await rejects(b.call('dataset.stage', {}), 'dataset.stage');
@@ -590,8 +630,8 @@ try {
     await cb.shutdown();
   }
 
-  // ================================================================ 9. package installs into the kernel's environment
-  if (!uvBin) console.log('skip · 9. no uv on PATH: no throwaway venv for the install check');
+  // ================================================================ 10. package installs into the kernel's environment
+  if (!uvBin) console.log('skip · 10. no uv on PATH: no throwaway venv for the install check');
   else {
     // the app's own Python (pushed sources: the installed sclab_web may be an older one without installs)
     const ib = new KernelBackend({ ...prof, kernelName: 'sclab-install-check' }, {
@@ -601,23 +641,23 @@ try {
       deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', WebSocket: TrackedSocket, navigationType: () => 'navigate' },
     });
     await timed('boot (install-check kernel)', () => ib.boot((e) => note(e)));
-    same(ib.packageManager?.kind, 'uv', '9. the throwaway venv: package manager uv');
+    same(ib.packageManager?.kind, 'uv', '10. the throwaway venv: package manager uv');
     const plan = note(await ib.call('packages.plan', { feature: 'scrublet' }));
-    assert(plan.ok && plan.route === 'uv' && plan.command.startsWith('uv pip install --python ') && plan.target.how === 'uv', `9. packages.plan: ${plan.command} · Into ${plan.target.path} (${plan.target.how})`);
-    const bad = await rejects(ib.call('packages.install', { packages: ['--index-url=https://example.org/simple'] }), '9. an option as a requirement');
-    same(bad.type, 'BadRequirement', '9. a requirement that is an option: BadRequirement, nothing runs');
+    assert(plan.ok && plan.route === 'uv' && plan.command.startsWith('uv pip install --python ') && plan.target.how === 'uv', `10. packages.plan: ${plan.command} · Into ${plan.target.path} (${plan.target.how})`);
+    const bad = await rejects(ib.call('packages.install', { packages: ['--index-url=https://example.org/simple'] }), '10. an option as a requirement');
+    same(bad.type, 'BadRequirement', '10. a requirement that is an option: BadRequirement, nothing runs');
     const lines = [];
     const res = note(
       await timed('install a local wheel', () =>
         ib.call('packages.install', { packages: [`sclabchk @ ${pathToFileURL(wheelPath).href}`] }, { onEvent: (e) => e.type === 'log' && lines.push(e.text) }),
       ),
     );
-    same([res.installed, res.route, res.changed, res.restart], [true, 'uv', { sclabchk: '1.0' }, []], '9. packages.install: installed by uv, changed, no restart needed');
-    assert(lines.join('').includes('sclabchk'), `9. the manager's output came as log events (${lines.length}): ${lines.join('').trim().split('\n').pop()}`);
+    same([res.installed, res.route, res.changed, res.restart], [true, 'uv', { sclabchk: '1.0' }, []], '10. packages.install: installed by uv, changed, no restart needed');
+    assert(lines.join('').includes('sclabchk'), `10. the manager's output came as log events (${lines.length}): ${lines.join('').trim().split('\n').pop()}`);
     const imp = spawnSync(join(instEnv, 'bin/python'), ['-c', 'import sclabchk; print(sclabchk.__version__)'], { encoding: 'utf8' });
-    same(imp.stdout.trim(), '1.0', '9. the package is in the kernel environment');
+    same(imp.stdout.trim(), '1.0', '10. the package is in the kernel environment');
     const list = await ib.call('packages.list', {});
-    assert(Array.isArray(list.features) && list.features.some((f) => f.feature === 'scrublet'), '9. packages.list answers after the install');
+    assert(Array.isArray(list.features) && list.features.some((f) => f.feature === 'scrublet'), '10. packages.list answers after the install');
     await ib.shutdown();
   }
 

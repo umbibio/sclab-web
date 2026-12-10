@@ -64,7 +64,6 @@ const UNSUPPORTED: Partial<Record<Method, string>> = {
   'snapshot.save': 'browser storage',
   'snapshot.restore': 'browser storage',
   'snapshot.export': 'browser storage',
-  'merge.stage': 'merging datasets not open',
 };
 
 /** A Save to S3 from the kernel: its temp .h5ad on the kernel, and a failed upload's state for s3.resume. */
@@ -457,6 +456,9 @@ export class KernelBackend implements Backend {
     if (method === 'table.upload') return this.uploadTable(p as ParamsOf<'table.upload'>, opts) as Promise<ResultOf<M>>;
     // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
+    // a merge input from its source, staged on the kernel side (a dataset live in the kernel needs none: it is read in
+    // place); a browser copy: there is none here
+    if (method === 'merge.stage') return this.mergeStage(params as ParamsOf<'merge.stage'>, opts) as Promise<ResultOf<M>>;
     if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
       const { source, ...rest } = p;
       return this.stage(source as DatasetSource, opts).then((staged) => this.call(method, { ...rest, staged } as ParamsOf<M>, opts));
@@ -469,6 +471,15 @@ export class KernelBackend implements Backend {
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
     if (method === 'snapshot.delete') return Promise.resolve({ deleted: 0 } as ResultOf<M>);
     return this.request(method, this.wireParams(method, p), opts);
+  }
+
+  /** merge.stage here: the source staged as dataset.stage does (a server file in place, a URL downloaded by the kernel),
+   *  then read by merge.add_input. Progress "Reading <name>". */
+  private async mergeStage(p: ParamsOf<'merge.stage'>, opts?: CallOptions) {
+    if (p.snapshot || !p.source) throw unsupported('browser storage');
+    opts?.onEvent?.({ type: 'progress', label: `Reading ${p.name}` });
+    const staged = await this.stage(p.source, opts);
+    return this.request('merge.add_input', { key: p.key, path: staged.path, max_barcodes: p.max_barcodes ?? null }, opts);
   }
 
   /** The running table upload's abort (cancel) */
@@ -696,9 +707,10 @@ export class KernelBackend implements Backend {
   private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
     if (method === 'dataset.open' || method === 'dataset.view') {
       const staged = p.staged as { path: string; name: string };
+      const replace = p.replace ? { replace: true } : {};
       return method === 'dataset.open'
-        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, ...(p.origin ? { origin: p.origin } : {}) }
-        : { path: staged.path, name: staged.name, workflow: p.workflow ?? null };
+        ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, ...(p.origin ? { origin: p.origin } : {}), ...replace }
+        : { path: staged.path, name: staged.name, workflow: p.workflow ?? null, ...replace };
     }
     // the size check's base: the kernel's memory in use now
     if (method === 'estimate.pipeline') return { ...p, heap_bytes: p.heap_bytes ?? this.lastMemory?.live ?? this.lastMemory?.used ?? null };

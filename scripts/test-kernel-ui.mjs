@@ -244,7 +244,7 @@ try {
   ok(packages.info !== infoBefore, 'the packages list of the browser is gone after the switch (read again from the kernel)');
 
   // ---- the v1 limits with no dataset
-  eq([datasets.noStore, datasets.unloadBlock({ id: 'x', copy: 1, source: { kind: 'url', url: 'u' } })], [true, KC_NA], 'switcher: no storage, Unload disabled with the reason');
+  eq([datasets.noStore, datasets.unloadBlock({ id: 'x', copy: 1, source: { kind: 'url', url: 'u' }, live: null })], [true, 'Not in kernel memory'], 'switcher: no storage, Unload of a dataset not in kernel memory disabled with the reason');
   const v = verdict({ format: 'h5ad', bytes: 1e9, n_obs: 100000, n_vars: 30000, matrices: [{ name: 'X', nnz: 5e7 }] }, null, null, false, { used: 3.1e9 });
   eq([v.head, v.items.find((i) => i.name === 'Full pipeline')?.text.includes('kernel uses 3.1'), v.memValue.endsWith('of 17.2\u00a0GB')], ['Fits this kernel', true, true], 'size check: against the kernel');
   eq(verdict({ format: 'h5ad', bytes: 1e9, n_obs: 100000, n_vars: 30000, matrices: [{ name: 'X', nnz: 5e7 }] }, null).head, 'Fits this browser', 'size check without a kernel host: the browser wording');

@@ -94,6 +94,8 @@ export const MOCK_SUMMARY: DatasetSummary = {
 /** the file's columns, restored on the next open after the column steps */
 const BASE_OBS = JSON.parse(JSON.stringify(MOCK_SUMMARY.obs)) as typeof MOCK_SUMMARY.obs;
 const BASE_VAR = [...MOCK_SUMMARY.var_columns];
+/** the file's History, a new dataset's in the kernel's live mode */
+const BASE_HISTORY = JSON.parse(JSON.stringify(MOCK_SUMMARY.history)) as HistoryEntry[];
 
 const STEP = (o: Partial<StepSchema> & Pick<StepSchema, 'name' | 'label' | 'order'>): StepSchema => ({
   description: o.label,
@@ -1688,7 +1690,122 @@ export class MockBackend implements Backend {
     }
   }
 
+  // ---------------------------------------------------------------- a kernel's datasets in memory (liveMode)
+  /** Act as a Jupyter kernel's Python does with several datasets (the kernel UI tests, behind fake-jupyter): opens and
+   *  merges add a dataset (`live_id` in its summary), dataset.live / activate / unload, Close frees the active one. The
+   *  mock's one dataset state (name, shape, History) is kept per id while another is active. */
+  liveMode = false;
+  /** size in memory per live id (dataset.live, dataset.bytes); 1.1 GB when not set */
+  liveBytes = new Map<string, number>();
+  private liveSeq = 0;
+  private liveActive: string | null = null;
+  private liveKept = new Map<string, { name: string; lazy: boolean; n_obs: number; n_vars: number; history: HistoryEntry[] }>();
+
+  private liveStash() {
+    if (this.liveActive == null) return;
+    this.liveKept.set(this.liveActive, {
+      name: this.name,
+      lazy: this.lazy,
+      n_obs: MOCK_SUMMARY.n_obs,
+      n_vars: MOCK_SUMMARY.n_vars,
+      history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)),
+    });
+  }
+
+  private liveRestore(id: string) {
+    const k = this.liveKept.get(id)!;
+    this.name = k.name;
+    this.lazy = k.lazy;
+    MOCK_SUMMARY.n_obs = k.n_obs;
+    MOCK_SUMMARY.n_vars = k.n_vars;
+    MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(k.history)));
+    this.liveActive = id;
+  }
+
+  private liveSize = (id: string) => this.liveBytes.get(id) ?? 1.1e9;
+
   async call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    if (!this.liveMode) return this.callOne(method, params, opts);
+    const p = params as Record<string, any>;
+    const withId = (r: unknown) => ({ ...(r as DatasetSummary), live_id: this.liveActive });
+    switch (method) {
+      case 'dataset.live': {
+        this.liveStash();
+        const datasets = [...this.liveKept.entries()].map(([id, k]) => ({ id, name: k.name, bytes: this.liveSize(id), lazy: k.lazy }));
+        return { active: this.liveActive, datasets } as ResultOf<M>;
+      }
+      case 'dataset.activate': {
+        if (!this.liveKept.has(p.id) && p.id !== this.liveActive) throw new BackendError({ type: 'LookupError', message: `${p.id} is not in memory` });
+        this.liveStash();
+        this.liveRestore(p.id);
+        return withId(this.summary()) as ResultOf<M>;
+      }
+      case 'dataset.unload': {
+        const gone: string[] = [];
+        let bytes = 0;
+        this.liveStash();
+        for (const id of p.ids as string[]) {
+          if (!this.liveKept.delete(id)) continue;
+          gone.push(id);
+          bytes += this.liveSize(id);
+          if (id === this.liveActive) this.liveActive = null;
+        }
+        return { unloaded: gone, bytes } as ResultOf<M>;
+      }
+      case 'dataset.close': {
+        if (this.liveActive) this.liveKept.delete(this.liveActive);
+        this.liveActive = null;
+        return this.callOne(method, params, opts);
+      }
+      case 'dataset.bytes':
+        if (this.liveActive && !this.lazy) return { bytes: this.liveSize(this.liveActive) } as ResultOf<M>;
+        return this.callOne(method, params, opts);
+      case 'merge.preview':
+      case 'merge.create': {
+        // live inputs: their kept shapes, read where they are
+        this.liveStash();
+        for (const i of p.inputs as { key: string; name: string }[]) {
+          const k = this.liveKept.get(i.key);
+          if (k && i.key !== this.liveActive) this.mergeIn.set(i.key, { n_obs: k.n_obs, n_vars: k.n_vars, name: k.name });
+        }
+        const r = await this.callOne(method, params, opts);
+        if (method === 'merge.preview') return r;
+        this.liveActive = `k${++this.liveSeq}`;
+        const m = r as DatasetSummary;
+        MOCK_SUMMARY.n_obs = m.n_obs;
+        MOCK_SUMMARY.n_vars = m.n_vars;
+        MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(m.history)));
+        this.liveStash();
+        return withId(r) as ResultOf<M>;
+      }
+      case 'dataset.open':
+      case 'dataset.view': {
+        const prev = this.liveActive;
+        const replace = !!p.replace && prev != null;
+        this.liveStash();
+        let r: unknown;
+        try {
+          r = await this.callOne(method, params, opts);
+        } catch (e) {
+          if (prev) this.liveRestore(prev);
+          throw e;
+        }
+        if (!replace) MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(BASE_HISTORY)));
+        this.liveActive = replace ? prev : `k${++this.liveSeq}`;
+        this.liveStash();
+        return withId({ ...(r as DatasetSummary), history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)) }) as ResultOf<M>;
+      }
+      default: {
+        const r = await this.callOne(method, params, opts);
+        // every summary Python sends carries the active dataset's id
+        if (r && typeof r === 'object' && 'n_obs' in r && 'history' in r) return withId(r) as ResultOf<M>;
+        if (r && typeof r === 'object' && 'summary' in r && (r as { summary?: unknown }).summary) return { ...r, summary: withId((r as { summary: unknown }).summary) } as ResultOf<M>;
+        return r;
+      }
+    }
+  }
+
+  private async callOne<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     const p = params as Record<string, any>;
     let result: unknown;
     switch (method) {

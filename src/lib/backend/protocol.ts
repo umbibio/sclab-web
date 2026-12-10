@@ -68,6 +68,17 @@ export interface DatasetSummary {
   /** lazy only: what X and the layers take loaded (sclab's bytes_to_load and the int32 index upcast; `dataset.load`'s
    *  progress total) */
   load_bytes?: number;
+  /** a Jupyter kernel: the dataset's id among the datasets in its memory (`dataset.live`); absent in the browser */
+  live_id?: string | null;
+}
+
+/** One dataset in a Jupyter kernel's memory (`dataset.live`): its id, name, size in memory (a Zarr in view only: what
+ *  loading reads). */
+export interface LiveDataset {
+  id: string;
+  name: string;
+  bytes: number;
+  lazy: boolean;
 }
 
 /** add_column's dtype names (sclab): category, bool (nullable boolean), int (Int64), float, string. */
@@ -625,8 +636,8 @@ export interface SnapshotInfo {
 /** Where a snapshot lives (OPFS): restore points (only the latest is kept) or the copies of datasets left by a switch. */
 export type SnapshotDir = 'restore' | 'datasets';
 
-/** A merge input (merge.preview, merge.create): `key` "current" is the open dataset, the others were read by
- *  merge.stage; `value` is its cells' value in the label column; `name` the dataset's name (rows and messages). */
+/** A merge input (merge.preview, merge.create): `key` "current" is the open dataset, a live id (`dataset.live`) a
+ *  dataset in a kernel's memory, read where it is; the others were read by merge.stage; `value` is its cells' value in the label column; `name` the dataset's name (rows and messages). */
 export interface MergeInput {
   key: string;
   value: string;
@@ -1085,9 +1096,23 @@ export interface Methods {
   'dataset.open': {
     /** `workflow`: a built-in's key or TOML text: the one chosen in the app. The host always sends it, so a workflow stored
      *  in the file (sclab still writes uns["sclab"]["workflow"]) never wins; omitted: the file's own, else Standard */
-    params: ({ staged: StagedFile } | { source: DatasetSource }) & { max_barcodes?: number | null; workflow?: string | null; origin?: DatasetOrigin | null };
+    params: ({ staged: StagedFile } | { source: DatasetSource }) & {
+      max_barcodes?: number | null;
+      workflow?: string | null;
+      origin?: DatasetOrigin | null;
+      /** a Jupyter kernel: the read replaces the active dataset (a reopen: Restore, Reopen) instead of being added to
+       *  the datasets in memory; ignored in the browser (one dataset at a time) */
+      replace?: boolean;
+    };
     result: DatasetSummary;
   };
+  /** Kernel only: the datasets in memory and the active one (the one every other method acts on). */
+  'dataset.live': { params: Record<string, never>; result: { active: string | null; datasets: LiveDataset[] } };
+  /** Kernel only: make live dataset `id` the active one, at once (the one left stays in memory as it is). `workflow`:
+   *  the one chosen in the app, set if it differs. LookupError when it is no longer in memory. */
+  'dataset.activate': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
+  /** Kernel only: free live datasets (unknown ids skipped; the active one: then none is active). `bytes`: freed. */
+  'dataset.unload': { params: { ids: string[] }; result: { unloaded: string[]; bytes: number } };
   /** The open dataset's name, what the generated code reads (`source`; null for a merge) and its barcode cap: carried
    *  to the other backend when the dataset moves there (`dataset.open`'s `origin`). */
   'dataset.origin': { params: Record<string, never>; result: DatasetOrigin & { name: string } };
@@ -1138,7 +1163,7 @@ export interface Methods {
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
    *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
-  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null }; result: DatasetSummary };
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean }; result: DatasetSummary };
   /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
    *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
    *  session (`lazy: false`). */
@@ -1378,13 +1403,15 @@ export interface Methods {
     params: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null };
     result: { key: string; n_obs: number; n_vars: number; bytes: number };
   };
+  /** Python's half of merge.stage: read the input staged at `path` (the kernel backend calls it after staging). */
+  'merge.add_input': { params: { key: string; path: string; max_barcodes?: number | null }; result: { key: string; n_obs: number; n_vars: number; bytes: number } };
   /** Free the merge inputs read so far, except `keep`. */
   'merge.release': { params: { keep?: string[] }; result: { released: number; kept: string[] } };
   /** What merge.create would make (sclab merge_preview): per input, the result's shape, errors and warnings.
    *  ValueError "Values must differ", "Values required", "Label column required"; LookupError "<name> not read". */
   'merge.preview': { params: { inputs: MergeInput[]; join: 'inner' | 'outer'; label: string; equalize_depth: boolean }; result: MergePreview };
   /** Merge the inputs into dataset `name` (sclab merge_datasets), the open one from now on: one "merge" History entry,
-   *  the label column as its batch key; the inputs are freed. Cancel leaves everything as it was. */
+   *  the label column as its batch key; the inputs are freed (a kernel: the live inputs stay, the merge is added). Cancel leaves everything as it was. */
   'merge.create': {
     params: { inputs: MergeInput[]; name: string; join: 'inner' | 'outer'; label: string; equalize_depth: boolean; workflow?: string | null };
     result: DatasetSummary;

@@ -4,9 +4,16 @@
 // is "Not loaded" and loads from its source again. Each keeps its own History (in its data), step statuses (from that
 // History) and plot color. A merge reads its inputs into memory together, temporarily (rpc merge.*), and the merged
 // dataset becomes the current one with one "merge" History entry and the label column as its batch key.
+//
+// With a Jupyter kernel several datasets stay in its memory ("live", rpc's registry): opening another one adds it, a
+// live row switches at once (dataset.activate, no save, no reload), a merge reads live inputs where they are and adds the
+// merged dataset. Unload frees one; when an open, a load or a merge needs more memory than is free (the kernel's limit
+// minus the live datasets), "Not enough kernel memory" offers to unload others first. Leaving the kernel for the browser
+// moves the current dataset only: the others stay in the kernel (detached, not shut down) and show "In kernel" until the
+// kernel is back; a kernel that restarted or is gone loses them (Not loaded).
 import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
 import { baseName } from '../download';
-import { BASELINE, gb, memoryLimit } from '../sizing';
+import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
@@ -66,6 +73,24 @@ export interface DsRecord {
    *  whose parent names are the label column's values (editable in the merge dialog) */
   parents: { id: string; name: string }[] | null;
   plot: PlotState | null;
+  /** its id in a Jupyter kernel's memory (rpc dataset.live): live there (the current one's follows its summary); kept
+   *  while the browser is in use (the kernel was left with it); null: not in a kernel */
+  live: string | null;
+  /** the kernel it was live in restarted or is gone: its data was lost (the row's tooltip) */
+  lost?: boolean;
+}
+
+/** "Not enough kernel memory": the other live datasets to unload before `run` goes on (an open, a load, a merge's
+ *  preview). `need`: what it needs, `free`: what is free now; `keep`: rows not offered (the inputs of a merge). */
+export interface MemAsk {
+  name: string;
+  need: number;
+  free: number;
+  verb: 'open' | 'preview';
+  sel: Record<string, boolean>;
+  keep: string[];
+  run: () => void;
+  busy: boolean;
 }
 
 /** The merge dialog's choices (LayoutB `mg`) and its preview. Any change drops the preview; Create needs one without
@@ -109,6 +134,25 @@ export const CLOSE_TEXT = {
   discarded: (name: string) => `Closed ${name} · changes discarded`,
 };
 
+/** The words of datasets live in a Jupyter kernel's memory (design 2026-12-10; sizes decimal, NBSP from gb). */
+export const LIVE_TEXT = {
+  tag: (bytes: number) => `In kernel · ${gb(bytes)}`,
+  /** a row kept in the kernel while the browser is in use */
+  parked: 'In kernel',
+  parkedTip: 'Switch back to the kernel to open',
+  lostTip: 'Kernel data lost · Reopen the dataset',
+  unloadTip: 'Free kernel memory',
+  notLive: 'Not in kernel memory',
+  unloadTitle: (name: string) => `Unload ${name}?`,
+  unload: 'Unload',
+  unloaded: (name: string, bytes: number) => `Unloaded ${name} · ${gb(bytes)} freed`,
+  unloadedN: (n: number, bytes: number) => `Unloaded ${n} datasets · ${gb(bytes)} freed`,
+  memTitle: 'Not enough kernel memory',
+  memLine: (name: string, need: number, free: number) => `${name} needs about ${gb(need)} · ${gb(free)} free`,
+  memLost: 'Changes are lost · export first',
+  memGo: (verb: string, n: number, frees: number | null) => (frees != null && n ? `Unload ${n} and ${verb} · frees ${gb(frees)}` : `Unload and ${verb}`),
+};
+
 /** The job of Open dataset… (the loader's size check Open). */
 export const OPEN_TITLE = 'Opening dataset';
 
@@ -133,10 +177,10 @@ export function nameError(name: string, list: DsRecord[], exceptId = ''): string
   return '';
 }
 
-/** The memory check of a merge: peak about need, free = the memory limit (WebAssembly's, or the kernel's) minus the app's baseline. */
-export function mergeMemory(bytes: number, join: 'inner' | 'outer') {
-  const need = bytes * MERGE_FACTOR[join];
-  const free = memoryLimit() - BASELINE;
+/** The memory check of a merge: peak about need, free = the memory limit (WebAssembly's, or the kernel's) minus the app's
+ *  baseline. A kernel: `inMemory`, the inputs live there already (not needed again), and `free` the kernel's free memory. */
+export function mergeMemory(bytes: number, join: 'inner' | 'outer', inMemory = 0, free = memoryLimit() - BASELINE) {
+  const need = bytes * MERGE_FACTOR[join] - inMemory;
   return { need, free, tooBig: need > free, warn: need <= free && need / free >= MERGE_WARN };
 }
 
@@ -164,12 +208,17 @@ class Datasets {
   lastId = $state<string | null>(null);
   /** Open dataset… (the switcher's footer): the loader replaces Analyze, the current dataset stays until the new one opens */
   loaderOpen = $state(false);
+  /** "Not enough kernel memory" */
+  memAsk = $state<MemAsk | null>(null);
   private seq = 0;
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
 
   constructor() {
     steps.exportedHooks.push(() => this.markSaved());
+    runtime.keepKernel = () => this.list.some((d) => d.id !== this.currentId && d.live != null);
+    runtime.onDataLost = () => this.lostAll();
+    runtime.onBackend = () => void this.syncLive();
   }
 
   rec(id: string | null): DsRecord | undefined {
@@ -230,6 +279,8 @@ class Datasets {
     else {
       ui.closeCatalog();
       this.menu = true;
+      // a kernel: the current dataset's size as it is now (its row's "In kernel · 1.1 GB")
+      if (this.noStore && this.current && !steps.busy) void this.measure(this.current);
     }
   }
 
@@ -244,25 +295,196 @@ class Datasets {
     this.rename = null;
   }
 
-  /** A Jupyter kernel (v1) keeps no datasets: no browser copies to load from or write to. */
+  /** A Jupyter kernel keeps no browser copies to load from or write to; its datasets stay live in its memory. */
   get noStore(): boolean {
     return runtime.backend.kind === 'kernel';
   }
 
-  /** With a kernel, a dataset that must be written before it leaves can't leave: refused (LayoutB beRefuse). */
-  private refused(): boolean {
-    const r = this.current;
-    if (!this.noStore || !r || !this.mustWrite(r)) return false;
+  // ---------------------------------------------------------------- datasets live in a kernel
+
+  /** `r`'s id in the kernel's memory: the current one's from its summary (a reopen gives it a new one). */
+  liveOf(r: DsRecord): string | null {
+    if (r.id === this.currentId) return dataset.summary?.live_id ?? r.live;
+    return r.live;
+  }
+
+  /** In the memory of the kernel in use. */
+  isLive(r: DsRecord): boolean {
+    return this.noStore && !!this.liveOf(r);
+  }
+
+  /** Kept in the kernel the browser left: listed, opened only once the kernel is back. */
+  isParked(r: DsRecord): boolean {
+    return !this.noStore && r.id !== this.currentId && r.live != null;
+  }
+
+  /** The datasets live in the kernel in use, the current one included. */
+  get liveRecs(): DsRecord[] {
+    return this.noStore ? this.list.filter((d) => !!this.liveOf(d)) : [];
+  }
+
+  /** Kernel memory free for another dataset: the limit minus the baseline and the live datasets (`except` not counted). */
+  kernelFree(except: string[] = []): number {
+    return memoryLimit() - BASELINE - this.liveRecs.filter((d) => !except.includes(d.id)).reduce((a, d) => a + d.bytes, 0);
+  }
+
+  /** Not live any more (unloaded, or the kernel lost it): Not loaded, its changes gone. */
+  private dropLive(r: DsRecord, lost = false) {
+    Object.assign(r, { live: null, lost, edit: '' as EditState, savedHist: null, plot: null });
+  }
+
+  /** The kernel's data is gone (it restarted, Stop restarted it): every dataset it held is lost. The current one's
+   *  summary stays until it is reopened (Reopen). */
+  lostAll() {
+    for (const r of this.list) {
+      if (r.id === this.currentId) {
+        r.live = null;
+        const s = dataset.summary;
+        if (s?.live_id) s.live_id = null;
+      } else if (r.live != null) {
+        log.event(`Kernel data lost · ${r.name}`);
+        this.dropLive(r, true);
+      }
+    }
+  }
+
+  /** The kernel in use (after boot, a switch, a reattach) against the records: those it no longer holds are lost (a new
+   *  kernel, or one that restarted while the browser was in use); datasets it holds that no record knows (a page reload)
+   *  are unloaded. Sizes are refreshed. */
+  async syncLive(): Promise<void> {
+    if (!this.noStore) return;
+    let res;
+    try {
+      res = await runtime.backend.call('dataset.live', {});
+    } catch {
+      return;
+    }
+    const sizes = new Map(res.datasets.map((d) => [d.id, d.bytes]));
+    const known = new Set<string>();
+    for (const r of this.list) {
+      const id = this.liveOf(r);
+      if (!id) continue;
+      if (sizes.has(id)) {
+        known.add(id);
+        r.bytes = sizes.get(id)!;
+      } else if (r.id !== this.currentId) {
+        log.event(`Kernel data lost · ${r.name}`);
+        this.dropLive(r, true);
+      }
+    }
+    const orphans = [...sizes.keys()].filter((id) => !known.has(id));
+    if (orphans.length) await runtime.backend.call('dataset.unload', { ids: orphans }).catch(() => {});
+  }
+
+  /**
+   * Make a dataset live in the kernel the current one: at once, no job, nothing written or read (dataset.activate); the
+   * one left stays live as it is. Toast "Switched to <name>". Not in memory any more: Not loaded, the error toast, the
+   * dataset left current again.
+   */
+  async activate(id: string, quiet = false): Promise<boolean> {
+    const r = this.rec(id);
+    if (!r || this.block || !this.isLive(r)) return false;
+    if (id === this.currentId) return true;
     this.closeMenu();
-    toasts.push('warning', `Can't keep ${r.name} · export it first`, {
-      label: 'Export…',
-      run: () => void import('./s3save.svelte').then((m) => m.s3save.open()),
-    });
+    views.autosave();
+    const prev = this.current;
+    try {
+      await this.leave();
+      await this.enter(r, 'live');
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type === 'Stopped') return false;
+      this.dropLive(r, true);
+      if (prev && prev !== r && this.isLive(prev)) {
+        try {
+          await this.enter(prev, 'live');
+        } catch {
+          steps.stale = true;
+        }
+      }
+      toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      return false;
+    }
+    log.event(`Switched to ${r.name}`);
+    if (!quiet) toasts.push('success', `Switched to ${r.name}`);
     return true;
   }
 
-  /** A row: the current one closes the menu, a not-loaded one asks to load first, else the switch runs. With a kernel
-   *  every other row loads from its source. */
+  /** Export… of a dataset: a live one that isn't current becomes current first (the export writes the open one). */
+  async openExport(id: string) {
+    const r = this.rec(id);
+    if (!r) return;
+    this.closeMenu();
+    this.memAsk = null;
+    if (id !== this.currentId && this.isLive(r) && !(await this.activate(id))) return;
+    const { s3save } = await import('./s3save.svelte');
+    s3save.open(id);
+  }
+
+  /** With a kernel, before `run` (an open, a load, a merge's preview) that needs `need` bytes: true when "Not enough
+   *  kernel memory" was asked instead (unloading other live datasets can make room; the current one and `keep` are not
+   *  offered). Fits, or no unload would help (the size check said so): false, the caller goes on. */
+  askMemory(name: string, need: number, verb: MemAsk['verb'], run: () => void, keep: string[] = []): boolean {
+    if (!this.noStore || !need) return false;
+    const free = this.kernelFree();
+    const can = free + this.memRows(keep).reduce((a, d) => a + d.bytes, 0);
+    if (need <= free || need > can) return false;
+    this.memAsk = { name, need, free, verb, sel: {}, keep, run, busy: false };
+    return true;
+  }
+
+  /** The ask's checklist: the live datasets but the current one and `keep`. */
+  memRows(keep = this.memAsk?.keep ?? []): DsRecord[] {
+    return this.liveRecs.filter((d) => d.id !== this.currentId && !keep.includes(d.id));
+  }
+
+  /** What the checked rows free, and whether that is enough. */
+  get memPlan(): { n: number; frees: number; enough: boolean; label: string } | null {
+    const a = this.memAsk;
+    if (!a) return null;
+    const rows = this.memRows().filter((d) => a.sel[d.id]);
+    const frees = rows.reduce((x, d) => x + d.bytes, 0);
+    const enough = rows.length > 0 && a.free + frees >= a.need;
+    return { n: rows.length, frees, enough, label: LIVE_TEXT.memGo(a.verb, rows.length, enough ? frees : null) };
+  }
+
+  cancelMemory() {
+    this.memAsk = null;
+  }
+
+  /** "Unload 2 and open": the checked datasets leave the kernel's memory, then what was asked for goes on. */
+  async confirmMemory() {
+    const a = this.memAsk;
+    const plan = this.memPlan;
+    if (!a || !plan?.enough || a.busy) return;
+    a.busy = true;
+    const rows = this.memRows().filter((d) => a.sel[d.id]);
+    try {
+      const freed = await this.unloadLive(rows);
+      toasts.push('info', rows.length === 1 ? LIVE_TEXT.unloaded(rows[0].name, freed) : LIVE_TEXT.unloadedN(rows.length, freed));
+    } catch (e) {
+      a.busy = false;
+      toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+      return;
+    }
+    this.memAsk = null;
+    a.run();
+  }
+
+  /** Free live datasets (not the current one) in the kernel: they turn Not loaded. Returns the bytes freed. */
+  private async unloadLive(rows: DsRecord[]): Promise<number> {
+    const ids = rows.map((d) => this.liveOf(d)).filter((x): x is string => !!x);
+    const res = await runtime.backend.call('dataset.unload', { ids });
+    for (const d of rows) {
+      this.dropLive(d);
+      log.event(`Unloaded ${d.name} · kernel memory`);
+    }
+    return res.bytes || rows.reduce((x, d) => x + d.bytes, 0);
+  }
+
+  /** A row: the current one closes the menu, a live one (kernel) switches at once, one kept in a kernel left is not
+   *  available, a not-loaded one asks to load first, else the switch runs. With a kernel every other row loads from its
+   *  source. */
   pick(id: string) {
     const r = this.rec(id);
     if (!r || this.block) return;
@@ -270,7 +492,11 @@ class Datasets {
       this.closeMenu();
       return;
     }
-    if (this.refused()) return;
+    if (this.isParked(r)) return;
+    if (this.isLive(r)) {
+      void this.activate(id);
+      return;
+    }
     if (r.copy == null || this.noStore) {
       if (!r.source) {
         toasts.push('error', `Can't load ${r.name} · not in browser storage`);
@@ -287,11 +513,15 @@ class Datasets {
     this.dialog = null;
   }
 
-  /** The load ask's Load. */
+  /** The load ask's Load (with a kernel: its memory checked first). */
   confirmLoad() {
     const d = this.dialog;
     this.dialog = null;
-    if (d?.kind === 'load') void this.switchTo(d.id, true);
+    if (d?.kind !== 'load') return;
+    const r = this.rec(d.id);
+    const go = () => void this.switchTo(d.id, true);
+    if (r && this.askMemory(r.name, r.bytes, 'open', go)) return;
+    go();
   }
 
   // ---------------------------------------------------------------- open, leave, enter
@@ -309,7 +539,7 @@ class Datasets {
    *  current dataset leaves (a clean one turns Not loaded then, and opening it again stays a new entry). */
   reusableFor(src: DatasetSource | undefined): string | null {
     if (!src) return null;
-    return this.list.find((d) => d.id !== this.currentId && d.copy == null && d.source && sameSource(d.source, src))?.id ?? null;
+    return this.list.find((d) => d.id !== this.currentId && d.copy == null && d.live == null && d.source && sameSource(d.source, src))?.id ?? null;
   }
 
   /** The picker opened a new dataset (dataset.summary is it): a record, now the current one. `reuse`: the Not loaded
@@ -343,6 +573,7 @@ class Datasets {
       edit: '',
       parents: null,
       plot: null,
+      live: s.live_id ?? null,
     };
     this.list = old ? this.list.map((d) => (d.id === old.id ? r : d)) : [...this.list, r];
     this.currentId = r.id;
@@ -366,9 +597,10 @@ class Datasets {
   }
 
   /** The current dataset must be written to browser storage before it leaves memory: it changed since opened or
-   *  exported, it has no source (a merge), or its copy is older than it. A Zarr in view only never changed. */
+   *  exported, it has no source (a merge), or its copy is older than it. A Zarr in view only never changed. A kernel:
+   *  never (it stays live there). */
   private mustWrite(r: DsRecord): boolean {
-    if (dataset.lazy) return false;
+    if (dataset.lazy || this.noStore) return false;
     const n = doneLen(dataset.summary?.history);
     return this.editOf(r) === 'Modified' || !r.source || (r.copy != null && r.copyHist !== n);
   }
@@ -397,6 +629,7 @@ class Datasets {
     if (s) r.shape = [s.n_obs, s.n_vars];
     r.edit = this.editOf(r);
     r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited };
+    if (this.noStore) r.live = dataset.summary?.live_id ?? r.live;
     await this.measure(r);
   }
 
@@ -414,10 +647,13 @@ class Datasets {
     this.lastId = r.id;
   }
 
-  /** Make `r` the current dataset: from its browser copy or its source. Python's open dataset is replaced. */
-  private async enter(r: DsRecord, from: 'copy' | 'source', onLoad?: (done: number, total: number) => void): Promise<void> {
+  /** Make `r` the current dataset: from its browser copy or its source (Python's open dataset is replaced; a kernel adds
+   *  it to its datasets in memory), or a live one in the kernel (activated as it is). */
+  private async enter(r: DsRecord, from: 'copy' | 'source' | 'live', onLoad?: (done: number, total: number) => void): Promise<void> {
     let summary: DatasetSummary;
-    if (from === 'copy') {
+    if (from === 'live') {
+      summary = await runtime.backend.call('dataset.activate', { id: this.liveOf(r)!, workflow: workflows.ref });
+    } else if (from === 'copy') {
       summary = await runtime.backend.call('snapshot.restore', {
         id: copyId(r),
         dir: COPY_DIR,
@@ -438,6 +674,7 @@ class Datasets {
         : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref });
     }
     if (summary.name !== r.name) summary = await runtime.backend.call('dataset.rename', { name: r.name });
+    if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
     dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape });
     this.currentId = r.id;
     this.lastId = null;
@@ -476,6 +713,10 @@ class Datasets {
   async switchTo(id: string, fromSource: boolean) {
     const r = this.rec(id);
     if (!r || this.block || id === this.currentId) return;
+    if (this.isLive(r)) {
+      await this.activate(id);
+      return;
+    }
     const from = fromSource || r.copy == null ? 'source' : 'copy';
     if (from === 'source' && !r.source) return;
     this.closeMenu();
@@ -521,7 +762,7 @@ class Datasets {
       if (back) {
         try {
           line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
-          await this.enter(back, back.copy != null ? 'copy' : 'source');
+          await this.enter(back, this.fromOf(back));
         } catch (e2) {
           if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
           steps.stale = true;
@@ -536,7 +777,12 @@ class Datasets {
 
   /** The dataset to return to after a load from source stopped, was cancelled or failed: the one left, if it can load. */
   private backTo(prev: DsRecord | undefined, r?: DsRecord): DsRecord | undefined {
-    return prev && prev.id !== r?.id && this.list.includes(prev) && (prev.copy != null || prev.source) ? prev : undefined;
+    return prev && prev.id !== r?.id && this.list.includes(prev) && (prev.copy != null || prev.source || this.isLive(prev)) ? prev : undefined;
+  }
+
+  /** Where a dataset comes back from: live in the kernel, its browser copy, else its source. */
+  private fromOf(r: DsRecord): 'live' | 'copy' | 'source' {
+    return this.isLive(r) ? 'live' : r.copy != null ? 'copy' : 'source';
   }
 
   /** Stop during "Loading dataset": Python restarts, then the dataset left loads again (its copy, else its source). */
@@ -579,7 +825,7 @@ class Datasets {
       return;
     }
     const r = this.rec(this.lastId) ?? this.list[this.list.length - 1];
-    if (!r) return;
+    if (!r || this.isParked(r)) return;
     this.loaderOpen = false;
     void this.switchTo(r.id, r.copy == null);
   }
@@ -587,7 +833,7 @@ class Datasets {
   /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
    *  opens. */
   add() {
-    if (this.block || this.refused()) return;
+    if (this.block) return;
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();
@@ -604,7 +850,7 @@ class Datasets {
    * interrupt) and Stop go back to the dataset left ("Opening canceled · back to X"); a failed read goes back to it too
    * and shows the error in the size check (Try again, Choose another dataset). `view`: a Zarr, opened lazily.
    */
-  async openFromLoader(o: { view: boolean; maxBarcodes: number | null; keepHvg: boolean }): Promise<void> {
+  async openFromLoader(o: { view: boolean; maxBarcodes: number | null; keepHvg: boolean }, memChecked = false): Promise<void> {
     const p = dataset.pending;
     if (!p) return;
     if (this.block) {
@@ -613,6 +859,8 @@ class Datasets {
     }
     const reuse = this.reusableFor(p.source);
     const name = (reuse && this.rec(reuse)?.name) || this.uniqueName(baseName(p.staged.name));
+    // a kernel: the other datasets stay in its memory; not enough left asks to unload some first
+    if (!memChecked && !o.view && this.askMemory(name, Math.max(0, (estimate(p.info, o.maxBarcodes).load_bytes ?? 0) - BASELINE), 'open', () => void this.openFromLoader(o, true))) return;
     const size = p.info.load_bytes ?? p.staged.bytes;
     const loading = () => `Loading ${name} · ${gb(size)}`;
     // a Jupyter kernel: its phases by their names in the size check ("Downloading to the kernel", "Reading on the kernel")
@@ -666,7 +914,7 @@ class Datasets {
       if (back) {
         try {
           line(`Loading ${back.name} · ${gb(back.copy ?? back.bytes)}`);
-          await this.enter(back, back.copy != null ? 'copy' : 'source');
+          await this.enter(back, this.fromOf(back));
         } catch (e2) {
           if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
           steps.stale = true;
@@ -727,6 +975,7 @@ class Datasets {
       return;
     }
     await this.toNone();
+    r.live = null; // a kernel freed it (dataset.close)
     steps.endDatasetJob();
     log.event(`Closed ${r.name}`);
     toasts.push('info', CLOSE_TEXT.closed(r.name));
@@ -739,6 +988,7 @@ class Datasets {
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
     const hadCopy = r.copy != null;
+    r.live = null; // a kernel frees it (dataset.close)
     if (r.source) {
       Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null });
       this.lastId = r.id;
@@ -814,6 +1064,7 @@ class Datasets {
     const r = this.rec(id);
     if (!r) return;
     this.rowMenu = '';
+    if (id !== this.currentId && this.isLive(r) && !(await this.activate(id))) return;
     if (id === this.currentId) {
       this.closeMenu();
       void steps.exportH5ad();
@@ -847,10 +1098,15 @@ class Datasets {
     if (r) r.savedHist = doneLen(dataset.summary?.history);
   }
 
-  /** Why Unload is disabled for `r` ('' = enabled). */
+  /** Why Unload is disabled for `r` ('' = enabled). A kernel: Unload frees its memory. */
   unloadBlock(r: DsRecord): string {
     if (r.id === this.currentId) return 'Current dataset';
-    if (this.noStore) return KC_NA;
+    if (this.noStore) {
+      if (!this.isLive(r)) return LIVE_TEXT.notLive;
+      if (!r.source) return 'No source · export to keep it';
+      return '';
+    }
+    if (this.isParked(r)) return KC_NA;
     if (r.copy == null) return 'Not in browser storage';
     if (!r.source) return 'No source · export to keep it';
     return '';
@@ -873,6 +1129,15 @@ class Datasets {
     const r = this.rec(id);
     this.dialog = null;
     if (!r || this.unloadBlock(r)) return;
+    if (this.noStore) {
+      try {
+        const freed = await this.unloadLive([r]);
+        toasts.push('info', LIVE_TEXT.unloaded(r.name, freed));
+      } catch (e) {
+        toasts.push('error', `Can't unload ${r.name} · ${firstLine(toErrorInfo(e).message)}`);
+      }
+      return;
+    }
     const freed = r.copy ?? 0;
     r.copy = null;
     r.copyHist = 0;
@@ -889,6 +1154,7 @@ class Datasets {
   /** The unload ask's Export…: export the copy (the row turns Saved), close the dialog. */
   async exportThenClose(id: string) {
     this.dialog = null;
+    if (this.noStore) return this.openExport(id); // a kernel: the Export dialog on it (current first)
     await this.exportRow(id);
   }
 
@@ -926,6 +1192,9 @@ class Datasets {
     const at = this.list.indexOf(r);
     const wasCurrent = id === this.currentId;
     if (wasCurrent) await this.capture(r);
+    // a kernel frees it (Undo brings the row back Not loaded)
+    const liveId = this.noStore ? this.liveOf(r) : null;
+    if (liveId) this.dropLive(r);
     this.list = this.list.filter((d) => d.id !== id);
     // its browser copy stays until this page closes (Undo brings it back); the next page clears it
     const undo = {
@@ -943,9 +1212,11 @@ class Datasets {
       // Undo brings back what it has: its copy, else its source
       if (r.copy == null) r.edit = '';
       this.currentId = null;
-      const next = this.list.find((d) => d.copy != null) ?? this.list.find((d) => d.source);
+      const next = this.list.find((d) => this.isLive(d)) ?? this.list.find((d) => d.copy != null) ?? this.list.find((d) => d.source && !this.isParked(d));
       if (next) void this.switchTo(next.id, next.copy == null);
+      else void this.toNone();
     }
+    if (liveId) void runtime.backend.call('dataset.unload', { ids: [liveId] }).catch(() => {});
   }
 
   // ---------------------------------------------------------------- merge
@@ -954,11 +1225,12 @@ class Datasets {
     return this.list.length < 2 ? 'Needs 2 datasets' : this.block;
   }
 
-  /** Merge datasets…: the current dataset and those in browser storage are checked (else the first two). */
+  /** Merge datasets…: the current dataset and those in browser storage (a kernel: those in its memory) are checked (else
+   *  the first two). */
   openMerge() {
     if (this.mergeBlock) return;
     this.closeMenu();
-    const ready = this.list.filter((d) => d.id === this.currentId || d.copy != null);
+    const ready = this.list.filter((d) => d.id === this.currentId || (this.noStore ? this.isLive(d) : d.copy != null));
     const sel: Record<string, boolean> = {};
     for (const d of ready.length >= 2 ? ready : this.list.slice(0, 2)) sel[d.id] = true;
     const vals: Record<string, string> = {};
@@ -1031,12 +1303,14 @@ class Datasets {
   }
 
   private inputs(m: MergeForm): MergeInput[] {
-    return this.mergeRecs(m).map((d) => ({ key: d.id === this.currentId ? 'current' : d.id, value: (m.vals[d.id] ?? d.name).trim(), name: d.name }));
+    // a dataset live in the kernel goes by its live id: read where it is
+    const key = (d: DsRecord) => (d.id === this.currentId ? 'current' : this.isLive(d) ? this.liveOf(d)! : d.id);
+    return this.mergeRecs(m).map((d) => ({ key: key(d), value: (m.vals[d.id] ?? d.name).trim(), name: d.name }));
   }
 
   /** Preview: the memory check first (all inputs in memory together); then the inputs not in memory are read (their
    *  browser copy, else their source) and sclab's merge preview runs. */
-  async previewMerge() {
+  async previewMerge(memChecked = false) {
     const m = this.merge;
     const c = this.mergeCheck();
     if (!m || !c.canPreview || m.busy || this.block) return;
@@ -1045,8 +1319,13 @@ class Datasets {
     const cur = this.current;
     if (cur && recs.includes(cur)) await this.measure(cur);
     const bytes = recs.reduce((a, d) => a + d.bytes, 0);
-    const mem = mergeMemory(bytes, m.join);
+    // a kernel: inputs live there already count once, and the free memory is what the live datasets leave
+    const mem = this.noStore
+      ? mergeMemory(bytes, m.join, recs.filter((d) => this.isLive(d)).reduce((a, d) => a + d.bytes, 0), this.kernelFree())
+      : mergeMemory(bytes, m.join);
     m.error = '';
+    const ids = recs.map((d) => d.id);
+    if (mem.tooBig && !memChecked && this.askMemory(m.name.trim() || 'merged', mem.need, 'preview', () => void this.previewMerge(true), ids)) return;
     if (mem.tooBig) {
       Object.assign(m, { preview: null, mem: { need: mem.need, free: mem.free, warn: mem.warn }, previewKey: key });
       return;
@@ -1055,7 +1334,8 @@ class Datasets {
       const keep = recs.filter((d) => d.id !== this.currentId).map((d) => d.id);
       await this.release(keep);
       for (const d of recs) {
-        if (d.id === this.currentId || this.read.has(d.id)) continue;
+        if (d.id === this.currentId || this.read.has(d.id) || this.isLive(d)) continue;
+        if (this.isParked(d)) throw new Error(`${d.name} · ${LIVE_TEXT.parkedTip}`);
         if (d.copy == null && !d.source) throw new Error(`Can't load ${d.name} · not in browser storage`);
         m.busy = `Reading ${d.name}`;
         await runtime.backend.call('merge.stage', {
@@ -1129,6 +1409,7 @@ class Datasets {
         edit: 'Modified',
         parents: recs.map((d) => ({ id: d.id, name: d.name })),
         plot: null,
+        live: summary.live_id ?? null,
       };
       this.list = [...this.list, r];
       r = this.list[this.list.length - 1]; // the list's own (reactive) record
@@ -1139,8 +1420,8 @@ class Datasets {
       plots.pickColumn(label);
       await this.measure(r);
       // no source to reopen: its browser copy now is Stop's restore point (without browser storage Stop stays off,
-      // "No source · export to keep it")
-      if (mine()) {
+      // "No source · export to keep it"); a kernel keeps it live
+      if (mine() && !this.noStore) {
         steps.job.lastLine = `Saving ${name} to browser storage`;
         try {
           await this.writeCopy(r);

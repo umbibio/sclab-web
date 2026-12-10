@@ -1,10 +1,11 @@
 <!-- The switcher's asks (LayoutB.dc.html dsDlg): load a not-loaded dataset from its source ("Load into memory · 0.5 GB ·
      about 15 s", Cancel / Load), clear a Modified copy from browser storage (Cancel / Export… / Clear), remove a dataset
-     a merge came from (Cancel / Remove), close a modified dataset (Cancel / Discard changes / Keep in browser, or Export…
+     a merge came from (Cancel / Remove), unload a Modified dataset from a kernel's memory ("Unload Bladder?", Cancel /
+     Export… / Unload), close a modified dataset (Cancel / Discard changes / Keep in browser, or Export…
      without browser storage; CLOSE_TEXT has the words). Escape, the close button or Cancel change nothing. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { CLOSE_TEXT, datasets } from '../../state/datasets.svelte';
+  import { CLOSE_TEXT, datasets, LIVE_TEXT } from '../../state/datasets.svelte';
   import { s3save } from '../../state/s3save.svelte';
   import { gb } from '../../sizing';
   import { aboutTime } from '../../timings';
@@ -24,7 +25,14 @@
       const notes = [...(dlg.storage ? [] : [none]), ...(d.source ? [] : [CLOSE_TEXT.noSource])];
       return { title: CLOSE_TEXT.title(d.name), line: CLOSE_TEXT.line, notes, width: 440, muted: false };
     }
-    if (dlg.kind === 'unload') return { title: `Clear ${d.name} from browser storage?`, line: 'Changes since the last export are lost', width: 440, muted: false, notes: [] as string[] };
+    if (dlg.kind === 'unload')
+      return {
+        title: datasets.noStore ? LIVE_TEXT.unloadTitle(d.name) : `Clear ${d.name} from browser storage?`,
+        line: 'Changes since the last export are lost',
+        width: 440,
+        muted: false,
+        notes: [] as string[],
+      };
     const kids = datasets.kids(d.id).map((k) => `“${k.name}”`);
     return { title: `Remove ${d.name}`, line: `${kids.join(', ')} ${kids.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`, width: 480, muted: false, notes: [] as string[] };
   });
@@ -76,7 +84,7 @@
           <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.confirmLoad()}>Load</button>
         {:else if dlg.kind === 'unload'}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void datasets.exportThenClose(d.id)}>Export…</button>
-          <button type="button" class="btn" data-sc="btn-danger" bind:this={primary} onclick={() => void datasets.doUnload(d.id)}>Clear</button>
+          <button type="button" class="btn" data-sc="btn-danger" bind:this={primary} onclick={() => void datasets.doUnload(d.id)}>{datasets.noStore ? LIVE_TEXT.unload : 'Clear'}</button>
         {:else}
           <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => void datasets.doRemove(d.id)}>Remove</button>
         {/if}
