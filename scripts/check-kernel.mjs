@@ -400,8 +400,12 @@ try {
       const r = await fetch(new URL(u, `${base}sclab/`), { headers: { Authorization: `token ${TOKEN}` } });
       assert(r.status === 200 && (await r.arrayBuffer()).byteLength > 0, `8. ${u}: 200`);
     }
+    // the build's files are public, as Jupyter's /static/ (a JupyterHub server can't authenticate a module script by
+    // cookie: scripts/check-hub.mjs); the page is not
     const unauth = await fetch(new URL(refs.find((u) => /\.js/.test(u)), `${base}sclab/`), { redirect: 'manual' });
-    assert(unauth.status !== 200, `8. assets need the login too (HTTP ${unauth.status})`);
+    assert(unauth.status === 200, `8. assets need no login (HTTP ${unauth.status})`);
+    const page = await fetch(`${base}sclab/`, { redirect: 'manual' });
+    assert(page.status === 302, `8. the page needs the login (HTTP ${page.status})`);
   }
 
   // ---- the same-origin app's own mode: cookie login + XSRF header, as the page does (setup 3)

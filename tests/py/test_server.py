@@ -84,10 +84,21 @@ def server(request, tmp_path_factory):
 
 def test_requires_login(server):
     url, base = server
-    for path in ("sclab/", "sclab/index.html", "sclab/favicon.svg", "sclab"):
+    for path in ("sclab/", "sclab/index.html", "sclab"):
         status, headers, _ = get(url + path)
         assert status == 302, path
         assert "login" in headers["Location"], path
+
+
+def test_assets_public_page_not(server):
+    # the build's files are public, as Jupyter's /static/ (a JupyterHub server can't authenticate a module script by
+    # cookie); the page itself is not, and no other path serves it
+    url, base = server
+    status, headers, body = get(url + "sclab/favicon.svg")
+    assert status == 200 and "svg" in headers["Content-Type"]
+    for path in ("sclab/%69ndex.html", "sclab/./index.html", "sclab/assets/../index.html", "sclab/missing.js", "sclab/../sclab/index.html"):
+        status, headers, body = get(url + path)
+        assert status != 200, (path, status)  # a login redirect, 403 or 404: never the page
 
 
 def test_index_with_profile(server):
@@ -96,7 +107,7 @@ def test_index_with_profile(server):
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     m = re.search(r'<script id="sclab-kernel" type="application/json">(.*?)</script>', body)
     assert m, body[:500]
-    assert json.loads(m.group(1)) == {"baseUrl": base, "sameOrigin": True}
+    assert json.loads(m.group(1)) == {"baseUrl": base, "sameOrigin": True}  # no hub: not a JupyterHub server
     assert body.count('id="sclab-kernel"') == 1
     assert TOKEN not in body  # no token in the page
 
@@ -124,10 +135,9 @@ def test_token_query_logs_in_and_assets(server):
     status, headers, body = get(url + f"sclab/?token={TOKEN}")
     assert status == 200 and "sclab-kernel" in body
     asset = re.search(r'src="\./(assets/[^"]+\.js)"', body).group(1)
-    status, headers, _ = get(url + "sclab/" + asset)
-    assert status == 302  # no cookie sent: login needed
-    status, headers, js = get(url + "sclab/" + asset, {"Authorization": f"token {TOKEN}"})
-    assert status == 200 and "javascript" in headers["Content-Type"]
+    for headers in ({}, {"Authorization": f"token {TOKEN}"}):  # public, as Jupyter's /static/
+        status, h, js = get(url + "sclab/" + asset, headers)
+        assert status == 200 and "javascript" in h["Content-Type"]
 
 
 def test_redirect_without_slash(server):
