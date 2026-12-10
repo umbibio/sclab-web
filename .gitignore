@@ -24,7 +24,7 @@ dist-ssr
 *.sw?
 
 # generated Pyodide + sclab bundle (npm run build:pyodide)
-public/pyodide/
+public/pyodide
 
 # research data must never be committed
 *.h5ad
@@ -39,7 +39,7 @@ __pycache__/
 .playwright-cli/
 
 # kernel backend: dev venv and the bundled kernel web build (npm run build:kernel)
-.venv-kernel/
-src/py/sclab_web/static/
+.venv-kernel
+src/py/sclab_web/static
 *.egg-info/
 dist-py/
