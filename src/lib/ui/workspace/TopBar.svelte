@@ -11,7 +11,7 @@
   import { runtime } from '../../state/runtime.svelte';
   import { backendButton } from '../../state/kernelLock.svelte';
   import { s3save } from '../../state/s3save.svelte';
-  import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
+  import { exportingText, exportLabel, LOAD_LABEL, LOAD_TITLE, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Logo from '../common/Logo.svelte';
   import Icon from '../Icon.svelte';
@@ -42,7 +42,7 @@
     if (job.export) {
       if (job.phase === 'cancelling') return `${exportLabel(job.export)} canceling…`;
       if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
-      return `Exporting ${exportWhat(job.export)} ${clock.since(job.startedAt)}\u00a0s`;
+      return `${exportingText(job.export)} ${clock.since(job.startedAt)}\u00a0s`;
     }
     if (job.load) {
       if (job.phase === 'cancelling') return `${LOAD_LABEL} canceling…`;
@@ -65,7 +65,7 @@
       : job.phase === 'restoring'
         ? 'Restoring'
         : job.export
-          ? `Exporting ${exportWhat(job.export)}`
+          ? exportingText(job.export)
           : job.load
             ? LOAD_TITLE
             : steps.busy

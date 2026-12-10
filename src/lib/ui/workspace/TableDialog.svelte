@@ -1,5 +1,5 @@
 <!-- Choose a table (LayoutB.dc.html dialog, Attach Metadata > Browse…): a browser for table files. Top: the Source
-     select (Server files with a kernel, the configured buckets, "Other bucket…", then "URL" after a divider: one field
+     select in groups (Server: Server files with a kernel, its host the tooltip; S3: the configured buckets, "Other bucket…"; Web: "URL": one field
      "Table URL", Enter uses it) and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
@@ -108,8 +108,12 @@
         <label class="lbl grow">
           Source
           <span class="selwrap">
-            <select name="table-source" class="field" class:locked={b.locked} data-sc="field" aria-label="Source" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
-              {#each b.options as o (o.value)}<option value={o.value} disabled={o.disabled}>{o.label}</option>{/each}
+            <select name="table-source" class="field" class:locked={b.locked} data-sc="field" aria-label="Source" title={b.sourceTitle || undefined} value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
+              {#each b.groups as g (g.label)}
+                <optgroup label={g.label}>
+                  {#each g.options as o (o.value)}<option value={o.value} title={o.title}>{o.label}</option>{/each}
+                </optgroup>
+              {/each}
             </select>
             {#if b.locked}<Icon name="lock" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px;pointer-events:none" />{/if}
           </span>

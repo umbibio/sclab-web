@@ -239,7 +239,8 @@ try {
   let tb = new TableBrowser(null);
   tb.start();
   await until(() => tb.state === 'listed', 'table dialog: server root');
-  eq([tb.mode, tb.bucket === SERVER, tb.options[0], tb.options.at(-1).value, tb.crumbs.map((c) => c.label), tb.atDataset, tb.datasetLink], ['server', true, { value: SERVER, label: 'Server files' }, URL_SOURCE, ['Server'], false, false], 'table dialog: with a kernel and no dataset it starts at the server root, Server files first in the Source select');
+  eq([tb.mode, tb.bucket === SERVER, tb.options[0], tb.options.at(-1).value, tb.crumbs.map((c) => c.label), tb.atDataset, tb.datasetLink], ['server', true, { value: SERVER, label: 'Server files', title: tb.sv.host }, URL_SOURCE, ['Server'], false, false], 'table dialog: with a kernel and no dataset it starts at the server root, Server files first in the Source select');
+  eq([tb.groups.map((g) => g.label), tb.sourceTitle === tb.sv.host && tb.sv.host !== ''], [['Server', 'S3', 'Web'], true], 'table dialog: Source groups Server, S3, Web; the host is the select tooltip');
   eq(tb.table.rows.map((r) => r.name), ['data', 'tables', 'up', 'readme.txt'], 'table dialog: the root lists (the temp folder hidden), readme.txt is a table file');
   tb.go('tables');
   await until(() => tb.state === 'listed' && tb.sv.path === 'tables', 'table dialog: tables');

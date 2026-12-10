@@ -212,9 +212,13 @@ export interface ExportJob {
   contrasts: number;
 }
 
-/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad", "Exporting to S3", "Exporting to the
+/** What the export job writes ("Exporting Excel", "Locked while exporting .h5ad", "Exporting to S3", "Saving to the
  *  server"). */
 export const exportWhat = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'h5ad' ? '.h5ad' : e.kind === 's3' ? 'to S3' : e.kind === 'server' ? 'to the server' : 'Excel');
+/** The export job as a status ("Exporting Excel", "Exporting to S3", "Saving to the server"); in a lock text it follows
+ *  "Locked while" in lower case. */
+export const exportingText = (e: Pick<ExportJob, 'kind'>) => (e.kind === 'server' ? 'Saving to the server' : `Exporting ${exportWhat(e)}`);
+export const exportLockText = (e: Pick<ExportJob, 'kind'>) => `Locked while ${e.kind === 'server' ? 'saving to the server' : `exporting ${exportWhat(e)}`}`;
 /** Label of the export job in logs, the job card and Stop ("Excel export", ".h5ad export", "S3 save", "Server save"). */
 export const exportLabel = (e: Pick<ExportJob, 'kind'>) => (e.kind === 's3' ? 'S3 save' : e.kind === 'server' ? 'Server save' : `${exportWhat(e)} export`);
 /** A download from a kernel above this many bytes is held in this tab's memory until saved: a warning says so. */
@@ -1309,7 +1313,7 @@ class Steps {
 
   /** Why the dataset can't be exported as .h5ad now ('' = it can): a Zarr in view only has to be loaded first. */
   get exportH5adBlock(): string {
-    if (this.job.export) return `Exporting ${exportWhat(this.job.export)}`;
+    if (this.job.export) return exportingText(this.job.export);
     if (this.busy) return 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     if (dataset.lazy) return LOAD_FIRST;
@@ -1318,7 +1322,7 @@ class Steps {
 
   /** Why a dataset's browser copy can't be exported now ('' = it can): the open dataset needn't be loaded. */
   get exportCopyBlock(): string {
-    if (this.job.export) return `Exporting ${exportWhat(this.job.export)}`;
+    if (this.job.export) return exportingText(this.job.export);
     if (this.busy) return 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     return '';
@@ -1355,7 +1359,7 @@ class Steps {
         this.job.lastLine = `Downloading from the kernel · ${sizePair(e.done ?? 0, e.total)}`;
         if (!warned && e.total > BIG_DOWNLOAD) {
           warned = true;
-          toasts.push('warning', `Large download · ${fmtSize(e.total)} held in browser memory until saved`);
+          toasts.push('warning', `Large download · ${fmtSize(e.total)} stays in browser memory until saved`);
         }
       }
     };
@@ -1442,7 +1446,7 @@ class Steps {
     if (!lz) return 'Loaded';
     if (lz.tooLarge) return 'Too large to load · view only';
     if (this.job.phase === 'restoring') return 'Restoring';
-    if (this.busy) return this.job.export ? `Exporting ${exportWhat(this.job.export)}` : this.job.load ? LOAD_TITLE : 'Step running';
+    if (this.busy) return this.job.export ? exportingText(this.job.export) : this.job.load ? LOAD_TITLE : 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     return '';
   }

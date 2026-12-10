@@ -12,7 +12,7 @@
   import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
   import type { ParamSchema, ParamState } from '../../backend';
-  import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
+  import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
@@ -189,7 +189,7 @@
       {:else if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
-          {job.export ? `Locked while exporting ${exportWhat(job.export)}` : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
+          {job.export ? exportLockText(job.export) : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
       {/if}
 
