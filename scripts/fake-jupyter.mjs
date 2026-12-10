@@ -272,7 +272,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
 
   // ---------------------------------------------------------------- the kernel
 
-  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' } });
+  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' }, root: '/srv/root' });
 
   function runCode(k, code) {
     const arg = (fn) => {

@@ -37,6 +37,8 @@ export interface RowSource {
   label: (step: string, slot?: string, slotLabel?: string) => string;
   duration: (i: number) => number | undefined;
   shapeAfter: (i: number) => [number, number] | undefined;
+  /** the Jupyter root of the kernel in use (absolute): an Attach Metadata table inside it shows relative to it */
+  root?: string | null;
   /** history index the latest restore point sits right before: it holds the state after the last successful row below it */
   restorePointAt: number | null;
   /** history entry `i` is the second run of a job (UMAP 2D, then 3D) */
@@ -68,8 +70,17 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
 
 /** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
-export const rowParams = (step: string, p: Record<string, unknown> | null | undefined): string =>
-  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? p);
+export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
+  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, p, root));
+
+/** Attach Metadata on a kernel records the table's absolute path (the code view replays it on that machine); the row
+ *  shows it under the Jupyter root: "data/pbmc/metadata.csv", ".sclab/uploads/metadata.csv". Any other path stays. */
+export function tablePath(step: string, p: Record<string, unknown> | null | undefined, root?: string | null): Record<string, unknown> | null | undefined {
+  const path = p?.path;
+  if (!root || typeof path !== 'string' || key(step) !== 'attach_metadata') return p;
+  const base = root.replace(/\/+$/, '');
+  return path.startsWith(`${base}/`) ? { ...p, path: path.slice(base.length + 1) } : p;
+}
 
 const statusOf = (e: HistoryEntry): RowStatus => {
   const s = e.status as string | undefined;
@@ -128,7 +139,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -142,7 +153,7 @@ export function historyRows(src: RowSource): HistRow[] {
       {
         id: `e${i}`,
         step: src.label(e.step, e.slot, e.slot_label),
-        params: rowParams(e.step, e.params),
+        params: rowParams(e.step, e.params, src.root),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
         pair: !!src.paired?.(i) && st === 'success',

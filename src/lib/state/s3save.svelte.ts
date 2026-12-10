@@ -4,7 +4,8 @@
 // beginS3Save): Python writes the file into the worker's memory, the worker uploads it ("Uploading 120 of 480 MB", a
 // determinate bar), Cancel aborts it and nothing is written. A failure leaves the job card in its error mode with Resume
 // (network lost: the upload continues where it stopped) or Reconnect (credentials expired: the dialog, then the upload
-// continues), and Dismiss. Done: "Saved to s3://… · Open in S3" (the picker's S3 tab at the folder).
+// continues), and Dismiss. Done: "Saved to s3://… · Open in S3" (the picker's S3 tab at the folder). With a kernel the
+// dialog leads with Server files (serverSave.svelte.ts: the kernel writes into the Jupyter server's folders).
 //
 // What goes to the worker is the bucket and key only: the credentials are the connection store's (s3conn.svelte.ts),
 // signed in the worker's fetch. The recorded text (log, toasts) names s3:// paths, never a presigned URL.
@@ -23,6 +24,7 @@ import { runtime, toErrorInfo } from './runtime.svelte';
 import { s3 } from './s3.svelte';
 import { s3conn } from './s3conn.svelte';
 import { s3connect } from './s3connect.svelte';
+import { serverHome, serverSave, ServerDest } from './serverSave.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -106,9 +108,14 @@ export function failureOf(u: S3UploadFailure): { text: string; action: SaveFailu
  *  the session (as in the mock). */
 const made = new Map<string, string[]>();
 
+export type ExportDest = 'server' | 'download' | 's3';
+
 export class ExportForm {
   readonly id: string;
-  dest = $state<'download' | 's3'>('download');
+  /** with a kernel: Server files (the default), Download, S3; else Download, S3 */
+  dest = $state<ExportDest>('download');
+  /** the Server files destination (kernel only; serverSave.svelte.ts) */
+  readonly sv: ServerDest | null = null;
   /** bucketId of the chosen connection, '' none */
   bucket = $state('');
   /** folder, '' or ending in '/' */
@@ -138,6 +145,11 @@ export class ExportForm {
     this.name = `${baseName(name)}.h5ad`;
     const w = s3conn.list.find((c) => s3conn.writable(c));
     if (w) this.bucket = bucketId(w);
+    if (runtime.isKernel) {
+      this.sv = new ServerDest(this, serverHome(datasets.rec(id)?.source) ?? '');
+      this.dest = 'server';
+      void this.sv.start(id === datasets.currentId);
+    }
   }
 
   get conn(): Connection | undefined {
@@ -208,7 +220,8 @@ export class ExportForm {
     this.checkName();
   }
 
-  setDest(d: 'download' | 's3') {
+  setDest(d: ExportDest) {
+    if (d === 'server' && !this.sv) return;
     this.dest = d;
     if (d === 's3') this.refresh();
   }
@@ -289,7 +302,7 @@ export class ExportForm {
     const n = ++this.headSeq;
     this.hit = null;
     const loc = this.loc('');
-    if (!loc || !this.writable || this.nameError) return;
+    if (this.dest !== 's3' || !loc || !this.writable || this.nameError) return;
     const key = `${this.path}${this.file}`;
     const zarr = this.fmt === 'zarr';
     this.headT = setTimeout(async () => {
@@ -333,6 +346,7 @@ export class ExportForm {
     clearTimeout(this.headT);
     this.listSeq++;
     this.headSeq++;
+    this.sv?.dispose();
   }
 }
 
@@ -388,6 +402,18 @@ class S3Save {
 
   /** Save (or Replace, confirmed) from the dialog. */
   saveForm(f: ExportForm) {
+    if (f.dest === 'server') {
+      const sv = f.sv;
+      if (!sv?.ready || f.nameError || this.block(f.id) || !this.isCurrent(f.id)) return;
+      if (sv.hit && !f.confirm) {
+        f.confirm = true;
+        return;
+      }
+      const spec = { dsId: f.id, folder: sv.folder, file: f.file, fmt: f.fmt, replace: !!sv.hit };
+      this.close();
+      void serverSave.save(spec);
+      return;
+    }
     const c = f.conn;
     if (!c || !f.writable || f.nameError || this.block(f.id)) return;
     if (f.hit && !f.confirm) {

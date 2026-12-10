@@ -14,9 +14,11 @@
 //
 // Cancel = POST interrupt (KeyboardInterrupt: the reply is type 'Cancelled'). Stop = POST restart: pending calls reject
 // with 'Stopped', then the bootstrap runs again. Methods whose work the Pyodide worker does in the browser (files read
-// into MEMFS, OPFS browser storage, exports read back from MEMFS) reject with 'Unsupported'. Package installs run the
-// environment's own manager in the kernel (packages.plan, packages.install; cancelInstall interrupts). S3 works
-// through URLs this browser signs (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here.
+// into MEMFS, OPFS browser storage) reject with 'Unsupported'. Package installs run the environment's own manager in
+// the kernel (packages.plan, packages.install; cancelInstall interrupts). S3 works through URLs this browser signs
+// (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here. Download (.h5ad) and Excel: the kernel
+// writes a temp file that this browser downloads over the comm (dataset.read_file); Export · Server files is the
+// kernel's own dataset.save_server.
 import type { Backend, CallOptions } from '../backend';
 import { objectUrl } from '../../storage/s3';
 import { authFor, redact, signingFetch, type S3Auth } from '../../storage/s3auth';
@@ -32,10 +34,11 @@ import {
   type ResultOf,
   type SnapshotStatus,
   type StagedFile,
+  type StagedTable,
   type S3Target,
 } from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
-import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
+import { CHUNK_BYTES, JupyterFiles, TEMP_DIR, type TransferOptions } from './contents';
 import { browserReach, REACH_WORKER } from './diagnose';
 import { JupyterConnection, type ConnectionState, type KernelDeps, type StateInfo } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
@@ -58,13 +61,10 @@ export interface KernelBackendOptions {
 
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
-  'table.upload': 'tables from this browser',
   'snapshot.save': 'browser storage',
   'snapshot.restore': 'browser storage',
   'snapshot.export': 'browser storage',
   'merge.stage': 'merging datasets not open',
-  'result.xlsx': 'Excel export',
-  'dataset.export_h5ad': 'h5ad export',
 };
 
 /** A Save to S3 from the kernel: its temp .h5ad on the kernel, and a failed upload's state for s3.resume. */
@@ -212,6 +212,8 @@ export class KernelBackend implements Backend {
   private putting = false;
   /** Cancel arrived while the kernel still wrote the file: the upload doesn't start */
   private cancelBeforeUpload = false;
+  /** the running download of an export (.h5ad, Excel) from the kernel: cancel() aborts it */
+  private exportAbort: AbortController | null = null;
   private sourcesCache: Promise<Record<string, string>> | null = null;
   private filesCache: JupyterFiles | null = null;
 
@@ -245,6 +247,11 @@ export class KernelBackend implements Backend {
   /** The kernel environment's package manager (hello), null before boot or from an older kernel package. */
   get packageManager(): PackageManager | null {
     return this.hello?.package_manager ?? null;
+  }
+
+  /** The Jupyter root the kernel runs in (absolute; hello), null before boot: contents paths are relative to it. */
+  get root(): string | null {
+    return this.hello?.root ?? null;
   }
 
   /** Retry after the connection was lost: reconnect to the same kernel (its data kept); the app's comm comes back. */
@@ -446,17 +453,53 @@ export class KernelBackend implements Backend {
           throw this.clean(e);
         }) as Promise<ResultOf<M>>;
     }
+    // Attach Metadata's table: from this browser (uploaded) or a URL (downloaded by the kernel), kept under the root
+    if (method === 'table.upload') return this.uploadTable(p as ParamsOf<'table.upload'>, opts) as Promise<ResultOf<M>>;
     // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
     if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
       const { source, ...rest } = p;
       return this.stage(source as DatasetSource, opts).then((staged) => this.call(method, { ...rest, staged } as ParamsOf<M>, opts));
     }
+    // Download (Export) and Excel: the kernel writes a temp file, this browser downloads it through the comm
+    if (method === 'dataset.export_h5ad') return this.exportH5ad(opts) as Promise<ResultOf<M>>;
+    if (method === 'result.xlsx') return this.exportXlsx((params as ParamsOf<'result.xlsx'>).key, opts) as Promise<ResultOf<M>>;
     // browser storage: none in kernel mode (the app then skips restore points and browser copies)
     if (method === 'snapshot.status') return Promise.resolve(NO_STORAGE as ResultOf<M>);
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
     if (method === 'snapshot.delete') return Promise.resolve({ deleted: 0 } as ResultOf<M>);
     return this.request(method, this.wireParams(method, p), opts);
+  }
+
+  /** The running table upload's abort (cancel) */
+  private tableAbort: AbortController | null = null;
+
+  /** table.upload here: a file from this browser goes to the server in 8 MB chunks (the contents API, into the temp
+   *  folder; progress "Uploading"), a URL is downloaded by the kernel (as a dataset's; progress "Downloading"); then
+   *  table.adopt keeps it as `.sclab/uploads/<name>` under the root (the contents API refuses a hidden folder). */
+  private async uploadTable(p: ParamsOf<'table.upload'>, opts?: CallOptions): Promise<StagedTable> {
+    let staged: StagedFile;
+    if ('url' in p) {
+      staged = await this.stage({ kind: 'url', url: p.url, ...(p.name ? { name: p.name } : {}) } as DatasetSource, opts);
+    } else {
+      const ac = (this.tableAbort = new AbortController());
+      const path = `${TEMP_DIR}/${uuid()}${/\.[A-Za-z0-9]{1,8}$/.exec(p.name)?.[0] ?? ''}`;
+      try {
+        await this.files().upload(path, p.file, {
+          signal: ac.signal,
+          onProgress: (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total }),
+        });
+      } finally {
+        this.tableAbort = null;
+      }
+      staged = { path, name: p.name, bytes: p.file.size };
+    }
+    try {
+      return await this.request('table.adopt', { path: staged.path, name: staged.name }, opts);
+    } catch (e) {
+      await this.files().remove(staged.path).catch(() => {});
+      throw e;
+    }
   }
 
   /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
@@ -483,6 +526,51 @@ export class KernelBackend implements Backend {
       });
     }
     return Promise.reject(unsupported('opening files from this browser'));
+  }
+
+  // ------------------------------------------------------------------ Download (the kernel writes, this browser downloads)
+
+  /** dataset.export_h5ad: the kernel writes the open dataset to a temp .h5ad (dataset.save_temp; progress 'Writing'),
+   *  then this browser downloads it in 8 MB pieces (progress 'Downloading', bytes); the temp file is deleted after,
+   *  whatever happened. Cancel interrupts the write, or stops the download before its next piece. */
+  private async exportH5ad(opts?: CallOptions): Promise<{ blob: Blob }> {
+    opts?.onEvent?.({ type: 'progress', label: 'Writing' });
+    return this.fetchTemp(() => this.request('dataset.save_temp', {}, opts), opts, (blob) => ({ blob }));
+  }
+
+  /** result.xlsx: the kernel writes the workbook to a temp file (result.xlsx_temp), this browser downloads it. */
+  private async exportXlsx(key: string, opts?: CallOptions): Promise<{ filename: string; bytes: Uint8Array }> {
+    let filename = `${key}.xlsx`;
+    return this.fetchTemp(
+      async () => {
+        const t = await this.request('result.xlsx_temp', { key }, opts);
+        filename = t.filename || filename;
+        return t;
+      },
+      opts,
+      async (blob) => ({ filename, bytes: new Uint8Array(await blob.arrayBuffer()) }),
+    );
+  }
+
+  /** Write a temp file on the kernel (`write`), download it, delete it. A Cancel before the download starts counts. */
+  private async fetchTemp<T>(write: () => Promise<{ path: string; bytes: number }>, opts: CallOptions | undefined, done: (blob: Blob) => T | Promise<T>): Promise<T> {
+    const ac = (this.exportAbort = new AbortController());
+    try {
+      const t = await write();
+      try {
+        if (ac.signal.aborted) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+        opts?.onEvent?.({ type: 'progress', label: 'Downloading', done: 0, total: t.bytes });
+        const blob = await this.download(t.path, {
+          signal: ac.signal,
+          onProgress: (d, total) => opts?.onEvent?.({ type: 'progress', label: 'Downloading', done: d, total }),
+        });
+        return await done(blob);
+      } finally {
+        await this.request('dataset.drop_temp', { path: t.path }).catch(() => {});
+      }
+    } finally {
+      if (this.exportAbort === ac) this.exportAbort = null;
+    }
   }
 
   // ------------------------------------------------------------------ Save to S3 (the kernel writes and uploads)
@@ -630,6 +718,8 @@ export class KernelBackend implements Backend {
   }
 
   cancel() {
+    this.tableAbort?.abort();
+    this.exportAbort?.abort();
     if (!this.pending.size) return;
     void this.conn.interrupt().catch(() => {
       /* the reply still comes, or the connection's state says why not */

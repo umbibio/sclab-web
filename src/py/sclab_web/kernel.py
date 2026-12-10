@@ -41,7 +41,6 @@ UNSUPPORTED = frozenset(
         "dataset.export_zarr",
         "dataset.stage",
         "result.xlsx_write",
-        "table.upload",
     }
 )
 UNSUPPORTED_PREFIXES = ("snapshot.", "s3.")
@@ -61,6 +60,7 @@ def hello() -> dict:
         "sclab": sclab.__version__,
         "python": sys.version.split()[0],
         "package_manager": detect_package_manager(sys.prefix, os.environ),
+        "root": os.path.abspath(_root()),
     }
 
 
@@ -202,6 +202,207 @@ def server_file(path: str):
         raise FileNotFoundError(f"No such file on the server: {path}")
     size = os.path.getsize(p) if os.path.isfile(p) else 0
     return {"path": str(path), "name": os.path.basename(str(path).rstrip("/")), "bytes": int(size)}
+
+
+# ---------------------------------------------------------------- saving to the server's files (kernel only)
+# The Export dialog's "Server files" destination: the kernel writes the open dataset straight to a path under the root
+# (.h5ad gzip, or a web .zarr folder as Save to S3 writes it). The write goes to a hidden sibling first and takes the
+# name only when complete, so a failed or canceled write leaves the old file as it was; Replace swaps the old one out
+# after. An Excel export with a kernel is written to a temp file the browser downloads (result.xlsx_temp).
+
+
+class DiskFull(OSError):
+    """The server's disk (or quota) is full: nothing was written."""
+
+
+_NOSPACE = re.compile(r"no space left|disk quota|ENOSPC|EDQUOT|errno = 28\b|errno = 122\b", re.I)
+_NOSPACE_ERRNO = (28, 122)  # ENOSPC, EDQUOT (Linux)
+
+
+def _tree_bytes(p: str) -> int:
+    if os.path.isfile(p):
+        return int(os.path.getsize(p))
+    total = 0
+    for d, _, files in os.walk(p):
+        for f in files:
+            with contextlib.suppress(OSError):
+                total += os.path.getsize(os.path.join(d, f))
+    return total
+
+
+def _rm_tree(p: str) -> None:
+    import shutil
+
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p, ignore_errors=True)
+    elif os.path.lexists(p):
+        with contextlib.suppress(OSError):
+            os.remove(p)
+
+
+@rpc.method("dataset.save_server")
+def save_server(path: str, fmt: str = "h5ad", replace: bool = False):
+    """Write the open dataset to ``path`` (a contents path under the root, ending in .h5ad or .zarr as ``fmt``): a
+    gzip .h5ad (as the browser's export) or a web .zarr folder (sclab.io.write_web_zarr, as Save to S3). The folder is
+    made if needed. FileExistsError when the name is taken and ``replace`` is false; ValueError for a path outside the
+    root; PermissionError when the folder is read only; DiskFull when the disk is. ``{path, bytes, seconds}``."""
+    import uuid
+
+    S = rpc.S
+    fmt = "zarr" if str(fmt) == "zarr" else "h5ad"
+    rel = str(path)
+    p = _inside_root(rel)
+    name = os.path.basename(p)
+    if not name.lower().endswith(f".{fmt}") or len(name) <= len(fmt) + 1:
+        raise ValueError(f"Not a .{fmt} name: {name}")
+    if os.path.realpath(p) == os.path.realpath(_root()):
+        raise ValueError("Not a file name")
+    if os.path.lexists(p) and not replace:
+        raise FileExistsError(f"Already exists: {rel}")
+    if rpc._lazy_store() is not None:
+        rpc.dataset_load()
+    rpc._need_loaded()
+    folder = os.path.dirname(p)
+    t0 = time.perf_counter()
+    tmp = os.path.join(folder, f".part-{uuid.uuid4().hex[:8]}.{name}")  # hidden; ends in the format's extension
+    old = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        _TEMP.add(os.path.realpath(tmp))
+        if fmt == "zarr":
+            from sclab.io import write_web_zarr
+
+            os.mkdir(tmp)  # the folder's permission shows here, before the write
+            os.rmdir(tmp)
+            write_web_zarr(S.adata, tmp)
+        else:
+            with open(tmp, "wb"):
+                pass
+            S.adata.write_h5ad(tmp, compression="gzip")
+        if os.path.lexists(p):
+            old = os.path.join(folder, f".old-{uuid.uuid4().hex[:8]}.{name}")
+            os.replace(p, old)
+        os.replace(tmp, p)
+    except BaseException as e:
+        _rm_tree(tmp)
+        if old and not os.path.lexists(p):
+            with contextlib.suppress(OSError):
+                os.replace(old, p)
+            old = None
+        if isinstance(e, OSError) and not isinstance(e, (PermissionError, FileExistsError)) and (e.errno in _NOSPACE_ERRNO or _NOSPACE.search(str(e))):
+            raise DiskFull("Disk full on the server") from None
+        raise
+    finally:
+        _TEMP.discard(os.path.realpath(tmp))
+    if old:
+        _rm_tree(old)
+    return {"path": os.path.relpath(p, os.path.abspath(_root())).replace(os.sep, "/"), "bytes": _tree_bytes(p),
+            "seconds": round(time.perf_counter() - t0, 2)}
+
+
+@rpc.method("result.xlsx_temp")
+def xlsx_temp(key: str):
+    """Result ``key`` as .xlsx in a temp file for the browser to download (dataset.read_file, then dataset.drop_temp).
+    ``{path, bytes, filename}``."""
+    rel, p = _new_temp(".xlsx")
+    try:
+        out = rpc.result_xlsx_write(key, p)
+    except BaseException:
+        _remove(p)
+        _TEMP.discard(os.path.realpath(p))
+        raise
+    return {"path": rel, "bytes": int(os.path.getsize(p)), "filename": out["filename"]}
+
+
+# ---------------------------------------------------------------- Attach Metadata's tables (kernel only)
+# The step's ``path`` on a kernel is the absolute path the kernel opens (the History's code view replays it on this
+# machine; the History row shows it relative to the root). A table is picked from the server's files
+# (table.server_file) or comes from this browser or a URL (table.adopt: a temp file moved to UPLOAD_DIR). Whatever path
+# a table call carries must resolve inside the server's root (symlinks followed): _inside_root, applied to
+# table.preview and to the Attach Metadata step's calls (_table_guard).
+
+UPLOAD_DIR = ".sclab/uploads"
+_COMPOUND = (".csv.gz", ".tsv.gz", ".txt.gz")
+
+
+def _inside_root(path: str) -> str:
+    """The absolute path of ``path`` (a contents path, or an absolute one) when it is inside the server's root, else
+    ValueError: ``..`` and a symlink that leads out of the root both resolve before the check. The path returned
+    is not resolved (the root's own name stays in it)."""
+    p = str(path)
+    if not p or "://" in p or "\x00" in p:
+        raise ValueError(f"Not a file on the server: {path}")
+    root = os.path.realpath(_root())
+    joined = os.path.abspath(os.path.join(_root(), p))
+    real = os.path.realpath(joined)
+    if os.path.commonpath([root, real]) != root:
+        raise ValueError("Outside the server's folder")
+    return joined
+
+
+def _staged_table(abs_path: str) -> dict:
+    """``{path, rel, name, bytes}`` of a table file inside the root: ``path`` as the kernel opens it, ``rel`` its contents path."""
+    root = os.path.abspath(_root())
+    return {
+        "path": abs_path,
+        "rel": os.path.relpath(abs_path, root).replace(os.sep, "/"),
+        "name": os.path.basename(abs_path),
+        "bytes": int(os.path.getsize(abs_path)),
+    }
+
+
+@rpc.method("table.server_file")
+def table_server_file(path: str):
+    """A table file picked in the server files (``path``: its contents path), nothing copied. ``{path, rel, name,
+    bytes}``. FileNotFoundError when it isn't a file there, ValueError when it leads outside the root."""
+    p = _inside_root(path)
+    if not os.path.isfile(p):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    return _staged_table(p)
+
+
+@rpc.method("table.adopt")
+def table_adopt(path: str, name: str):
+    """Keep a table that came from this browser (or a URL the kernel downloaded) in UPLOAD_DIR under the root, as
+    ``name`` ("<name> (2)" before the extension when that is taken): the temp file ``path`` (a contents path in
+    TEMP_DIR) is moved there, so the History can replay it. ``{path, rel, name, bytes}``."""
+    src = _temp_abs(path)
+    if not os.path.isfile(src):
+        raise FileNotFoundError(f"No such file on the server: {path}")
+    base = os.path.basename(str(name).replace("\\", "/")) or "table.csv"
+    folder = os.path.join(_root(), UPLOAD_DIR)
+    os.makedirs(folder, exist_ok=True)
+    ext = next((base[-len(c) :] for c in _COMPOUND if base.lower().endswith(c)), None) or os.path.splitext(base)[1]
+    stem = base[: len(base) - len(ext)]
+    target, n = os.path.join(folder, base), 1
+    while os.path.lexists(target):
+        n += 1
+        target = os.path.join(folder, f"{stem} ({n}){ext}")
+    os.replace(src, target)
+    _TEMP.discard(src)
+    return _staged_table(os.path.abspath(target))
+
+
+def _table_guard(fn, direct: bool = False):
+    """A handler of a call that reads Attach Metadata's table: its path must be inside the root (_inside_root), and what
+    is read is the absolute path that was checked (a contents path is made absolute: the step records that one).
+    ``direct``: ``path`` is a parameter of the call (table.preview); else the call is a step's (panel, run, action),
+    and only attach_metadata's ``params["path"]`` counts: other steps' calls pass."""
+
+    def handler(*a, **kw):
+        if direct:
+            path = kw.get("path")
+            if isinstance(path, str) and path:
+                kw["path"] = _inside_root(path)
+        elif str(kw.get("step", "")).lower().replace(" ", "_") == "attach_metadata":
+            params = kw.get("params") or {}
+            path = params.get("path")
+            if isinstance(path, str) and path:
+                kw["params"] = {**params, "path": _inside_root(path)}
+        return fn(*a, **kw)
+
+    handler.__doc__ = fn.__doc__
+    return handler
 
 
 def _url_name(url: str) -> str:
@@ -843,6 +1044,9 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["dataset.open"] = _rooted(rpc.dataset_open, track=True)
     rpc.HANDLERS["dataset.view"] = _rooted(rpc.dataset_view)
     rpc.HANDLERS["dataset.inspect"] = _rooted(rpc.dataset_inspect)
+    rpc.HANDLERS["table.preview"] = _table_guard(rpc.table_preview, direct=True)
+    for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
+        rpc.HANDLERS[name] = _table_guard(fn)
     if not _atexit_set:
         atexit.register(_cleanup)
         _atexit_set.append(True)

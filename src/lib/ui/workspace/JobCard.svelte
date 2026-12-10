@@ -11,7 +11,8 @@
      without a source and without a restore point ("No source · export to keep it"). Saving to S3 is a job too: the file
      name while Python writes it, then "Uploading 120 of 480 MB" with a determinate bar; Cancel ("Nothing written") aborts
      the upload ("Aborting the upload" meanwhile). A failed save leaves the card in its error mode (danger): the error, its
-     action (Resume, Reconnect) and Dismiss (state/s3save.svelte.ts). -->
+     action (Resume, Reconnect) and Dismiss (state/s3save.svelte.ts). Saving to the server's files with a kernel: "Saving
+     to the server", "Writing on the kernel", Cancel interrupts the write ("Nothing written"). -->
 <script lang="ts">
   import { nb } from '../../nb';
   import { clock } from '../../state/clock.svelte';
@@ -70,6 +71,7 @@
         if (load) return LOAD_TITLE;
         if (!exp) return steps.item(job.step) ? `${label} running` : label; // Keep selected, Label: the title is the label
         if (exp.kind === 's3') return 'Saving to S3';
+        if (exp.kind === 'server') return 'Saving to the server';
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;
       case 'cancelling':
         return `Canceling ${label}`;
@@ -185,7 +187,7 @@
             onclick={() => (s3job ? s3save.cancel() : steps.cancel())}>Cancel</button
           >
           {#if !load && !dsLoad}<span class="hint"
-            >{s3job
+            >{s3job || exp?.kind === 'server'
                 ? 'Nothing written'
                 : dsJob
                 ? 'Next Python instruction · nothing written'

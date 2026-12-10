@@ -269,13 +269,11 @@ try {
     ['dataset.stage', { source: { kind: 'file', file } }],
     ['dataset.open', { source: { kind: 'file', file } }],
     ['dataset.view', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
-    ['table.upload', { file, name: 't.csv' }],
     ['snapshot.save', { id: 'a' }],
     ['snapshot.restore', { id: 'a' }],
     ['snapshot.export', { id: 'a' }],
     ['merge.stage', { key: 'k', name: 'n' }],
-    ['result.xlsx', { key: 'de' }],
-    ['dataset.export_h5ad', {}],
+    // result.xlsx and dataset.export_h5ad work with a kernel (a temp file downloaded: scripts/test-kernel-save.mjs)
     // Save to S3 works with a kernel (scripts/check-kernel-s3.mjs), except a browser copy and a .zarr
     ['s3.save', { job: 'j', target: {}, fmt: 'h5ad', copy: { id: 'c' } }],
     ['s3.save', { job: 'j', target: {}, fmt: 'zarr' }],
@@ -284,6 +282,31 @@ try {
     const e = await rejects(b.call(m, p), m);
     eq([e.type, /^Not available with a kernel yet: [^·]+$/.test(e.message)], ['Unsupported', true], `${m}: Unsupported`);
   }
+  // Attach Metadata's tables: a file from this browser goes up in chunks (progress "Uploading"), then table.adopt keeps it under the
+  // root; a URL is downloaded by the kernel first (dataset.fetch_url); a server file is table.server_file as it is
+  eq(b.root, '/srv/root', 'hello: the Jupyter root');
+  const adopted = [];
+  fake.handlers['table.adopt'] = (p, { files }) => {
+    adopted.push(p);
+    if (p.name === 'bad.csv') return { error: { type: 'ValueError', message: 'Not a table' } };
+    return { path: `/srv/root/.sclab/uploads/${p.name}`, rel: `.sclab/uploads/${p.name}`, name: p.name, bytes: files.get(p.path)?.length ?? 3 };
+  };
+  fake.handlers['table.server_file'] = (p) => ({ path: `/srv/root/${p.path}`, rel: p.path, name: p.path.split('/').pop(), bytes: 12 });
+  const tevs = [];
+  const text = 'barcode,x\nc1,1\n';
+  const up = await b.call('table.upload', { file: new Blob([text]), name: 'meta.csv' }, { onEvent: (e) => tevs.push(note(e)) });
+  eq([up.path, up.rel, up.name, up.bytes], ['/srv/root/.sclab/uploads/meta.csv', '.sclab/uploads/meta.csv', 'meta.csv', text.length], 'table.upload: the kernel keeps the file under .sclab/uploads, the absolute path comes back');
+  ok(/^sclab-web-tmp\/[0-9a-f-]+\.csv$/.test(adopted[0].path) && adopted[0].name === 'meta.csv', 'table.upload: adopted from a temp file of the temp folder, under the browser file\'s name');
+  eq(tevs.map((e) => [e.type, e.label, e.done, e.total]), [['progress', 'Uploading', 0, text.length], ['progress', 'Uploading', text.length, text.length]], 'table.upload: Uploading progress');
+  const uurl = await b.call('table.upload', { url: 'http://x/a.csv', name: 'a.csv' });
+  eq([adopted[1], uurl.rel], [{ path: 'sclab-web-tmp/u.h5ad', name: 'a.csv' }, '.sclab/uploads/a.csv'], 'table.upload of a URL: downloaded by the kernel (dataset.fetch_url), then adopted');
+  const temps = () => [...fake.files.keys()].filter((f) => f.startsWith('sclab-web-tmp/')).length;
+  const tempsBefore = temps(); // the fake's adopt moves nothing
+  const bad = await rejects(b.call('table.upload', { file: new Blob(['zzz']), name: 'bad.csv' }), 'a refused table');
+  eq([bad.type, temps() - tempsBefore], ['ValueError', 0], 'table.upload: a table the kernel refuses leaves no temp file behind');
+  eq(await b.call('table.server_file', { path: 'data/meta.csv' }), { path: '/srv/root/data/meta.csv', rel: 'data/meta.csv', name: 'meta.csv', bytes: 12 }, 'table.server_file: the kernel answers with the absolute path');
+  delete fake.handlers['table.adopt'];
+  delete fake.handlers['table.server_file'];
   b.setS3Auth([{ endpoint: 'https://s3.example.org', bucket: 'b', style: 'path', region: 'us-east-1', credentials: { accessKeyId: 'AKIDX', secretAccessKey: 'sx' } }]);
   const z = await rejects(b.call('dataset.stage', { source: { kind: 'url', url: 'https://s3.example.org/b/d.zarr' } }), 'credentialed zarr');
   eq([z.type, z.message], ['Unsupported', 'Not available with a kernel yet: .zarr in a bucket with credentials'], 'a .zarr in a bucket with credentials: Unsupported');
