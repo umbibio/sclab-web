@@ -13,6 +13,8 @@
 // (idle, and during a call); 2b Attach Metadata from the server's files (table.server_file, a path outside the root refused,
 // a browser file uploaded to .sclab/uploads); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
 // profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
+// 9 several datasets live: a second open keeps the first, dataset.live / activate (History per dataset), merge of two
+// live datasets read in place (the inputs stay), dataset.unload, Close frees only the active.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -421,6 +423,44 @@ try {
     assert(gone, `5. dataset.summary fails on the empty kernel (${gone.type}: ${gone.message.slice(0, 60)})`);
     const again = await timed('dataset.open after stop', () => b.call('dataset.open', { staged: { path: dataPath, name: basename(dataPath) } }));
     assert(again.n_obs === N && again.history.length === 0, `5. reopen works (${again.n_obs} cells, fresh history)`);
+  }
+
+  // ================================================================ 9. several datasets live in the kernel
+  {
+    const first = await b.call('dataset.summary', {});
+    const idA = first.live_id;
+    assert(typeof idA === 'string' && idA.length > 0, `9. the open dataset has a live id (${idA})`);
+    const qc = await b.call('step.run', { step: 'qc', params: {} });
+    assert(qc.summary.history.length === 1 && qc.summary.live_id === idA, '9. a step on A: one History entry');
+    const sB = await timed('dataset.open B (a second one, A stays)', () => b.call('dataset.open', { staged: { path: dataPath, name: 'second.h5ad' } }));
+    const idB = sB.live_id;
+    assert(idB && idB !== idA && sB.history.length === 0, `9. B opened with its own id (${idB}), no history`);
+    let lv = await b.call('dataset.live', {});
+    same([lv.active, lv.datasets.map((d) => d.id)], [idB, [idA, idB]], '9. dataset.live: both in memory, B active');
+    assert(lv.datasets.every((d) => d.bytes > 0 && d.lazy === false), `9. sizes reported (${lv.datasets.map((d) => d.bytes).join(', ')} bytes)`);
+    const t0 = Date.now();
+    const back = await b.call('dataset.activate', { id: idA });
+    const ms = Date.now() - t0;
+    assert(back.live_id === idA && JSON.stringify(back.history.map((h) => h.step)) === JSON.stringify(qc.summary.history.map((h) => h.step)), `9. activate A: its History as left (${back.history.map((h) => h.step).join(', ')}), ${ms} ms`);
+    const col = await b.call('plot.color', { column: 'total_counts' });
+    assert(col.kind === 'numeric' && col.values.length === N, '9. plot.color on A after the switch');
+    const toB = await b.call('dataset.activate', { id: idB });
+    assert(toB.live_id === idB && toB.history.length === 0, '9. activate B: no QC there');
+    const miss = await rejects(b.call('dataset.activate', { id: 'nope' }), '9. activate an unknown id');
+    assert(miss.type === 'LookupError', `9. activate an unknown id: ${miss.type}`);
+    // merge the two where they are: nothing staged
+    const inputs = [{ key: idA, value: 'A', name: 'A' }, { key: idB, value: 'B', name: 'B' }];
+    const pv = await timed('merge.preview of two live datasets', () => b.call('merge.preview', { inputs, join: 'inner', label: 'batch', equalize_depth: false }));
+    assert(pv.datasets.length === 2 && pv.errors.length === 0 && pv.datasets.every((r) => r.n_obs === N), `9. merge.preview: two inputs of ${N} cells`);
+    const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false }));
+    assert(m.n_obs === 2 * N && m.history.length === 1 && m.history[0].step === 'merge' && m.live_id && m.live_id !== idA && m.live_id !== idB, `9. merge.create: ${m.n_obs} cells, one merge entry, its own id`);
+    lv = await b.call('dataset.live', {});
+    same([lv.active, lv.datasets.map((d) => d.id)], [m.live_id, [idA, idB, m.live_id]], '9. the inputs stay live, the merge is active');
+    const un = await b.call('dataset.unload', { ids: [idA, idB] });
+    assert(JSON.stringify(un.unloaded) === JSON.stringify([idA, idB]) && un.bytes > 0, `9. dataset.unload A and B: ${un.bytes} bytes freed`);
+    same((await b.call('dataset.live', {})).datasets.map((d) => d.id), [m.live_id], '9. only the merge left');
+    await b.call('dataset.close', {});
+    same((await b.call('dataset.live', {})).datasets.length, 0, '9. Close frees the active one');
   }
 
   // Unsupported methods and options of this backend

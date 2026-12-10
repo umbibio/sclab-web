@@ -1722,7 +1722,7 @@ export class MockBackend implements Backend {
     this.liveActive = id;
   }
 
-  private liveSize = (id: string) => this.liveBytes.get(id) ?? Math.round(1.1 * GB);
+  private liveSize = (id: string) => this.liveBytes.get(id) ?? 1.1e9;
 
   async call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.liveMode) return this.callOne(method, params, opts);
