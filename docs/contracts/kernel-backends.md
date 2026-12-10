@@ -79,7 +79,11 @@ interface KernelProfile {
 ## Differences from Pyodide (v1)
 
 - Files: datasets are paths on the server (Jupyter contents API lists them). Upload, OPFS snapshots
-  ("Keep in browser"), packages.install and S3 are not in v1: those methods fail with `Unsupported`.
+  ("Keep in browser") and packages.install are not in v1: those methods fail with `Unsupported`.
+- S3 works, with the files moving between the bucket and the kernel machine and the credentials staying in the
+  browser (below, "S3 with a kernel"). Not with a kernel: a `.zarr` in a bucket with credentials (read in place, one
+  request per chunk), Save to S3 as `.zarr`, saving a browser copy (there is none), tables for Attach Metadata from
+  this browser or a bucket (`table.upload`).
 - Memory meter: kernel RSS against the cgroup limit, else host memory.
 - Every option the kernel's environment has installed is offered.
 - If the kernel restarted, its data is gone: "The kernel was restarted and has no data", reopen from source.
@@ -125,16 +129,55 @@ As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/conte
   request failed · no readable answer", not DiskFull.
 - Too large for the browser (the size verdict of the temp file against 4 GB): the verdict, then the fallback.
 - URL probe: from the destination (kernel `source.probe`; the browser `fetch`), HEAD then a 1-byte GET where HEAD is
-  refused, 4 s each; not reachable → Export… / Switch without it. S3 with credentials kept in this browser is not
-  reachable from the kernel (v1); a Jupyter server file going to the browser is downloaded, size-checked, replayed.
+  refused, 4 s each; not reachable → Export… / Switch without it. S3 with credentials kept in this browser is probed
+  and reopened from the kernel through presigned URLs (KernelBackend signs them; the new backend gets the credentials
+  before the switch); its secret gone (a session-only connection after a reload) → not reachable, nothing probed. A
+  Jupyter server file going to the browser is downloaded, size-checked, replayed.
 - A replay that stops (a step fails, or sclab refuses it: "replayed with other params than recorded") lands on the
   data as it is in the destination; the failed step is a History attempt when it did not run.
+
+## S3 with a kernel
+
+The browser signs short-lived URLs (SigV4 query auth); typed credentials never reach the kernel. Listing, the Connect
+dialog, public buckets and every browser-side request (HEAD, listing, CreateMultipartUpload, Complete, Abort) are as in
+the browser; only the bytes go through the kernel. Built in `src/lib/backend/kernel/s3.ts`, `client.ts` (stage,
+s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
+
+- Presign: `presign(auth, url, method, KERNEL_PRESIGN_SECONDS = 3600)`, `X-Amz-Security-Token` for temporary
+  credentials, UNSIGNED-PAYLOAD. A public bucket's object goes as a plain URL.
+- Open: `dataset.fetch_url {url, name, key}` (one object) or `dataset.fetch_files {files: [{name, url, bytes?}],
+  name, key}` (a 10x mtx folder: one presigned URL per file) stream to `sclab-web-tmp/<key>…` with progress
+  "Downloading"; the size check is the usual one, against kernel memory. `key` is a browser-chosen hex id, so a
+  second try continues the same file (Range) or skips the files done.
+- Save: the kernel writes the open dataset (`dataset.save_temp`, progress "Writing"), then uploads it.
+  Up to one part's size (16 MiB, as the browser's): `s3.put_object {path, url, content_type, base, total}`. Above:
+  the browser creates the multipart upload, signs `PART_BATCH = 8` UploadPart URLs per `s3.put_parts {path,
+  part_size, parts: [{n, url}], base, total}` call (the kernel's shell thread runs one call at a time, so the
+  browser drives the batches), gets `{parts: [{n, etag}], failed}` back, and completes or aborts. Progress
+  "Uploading". Only files under `sclab-web-tmp/` go out.
+- A PUT is retried 3 times after a dropped connection or a transient 5xx; an answer sent before the body is read (an
+  expired link, a refusal) is heard, not taken for a network loss. Proxies as urllib's (`*_proxy`, `no_proxy`).
+- Expired link: signed again once, silently, and the transfer continues (a download from where it stopped, an upload
+  from the failed part). Expired again: `LinkExpired` ("Download link expired" · "Retry to continue") or an upload
+  failure of kind `link` ("Upload link expired · Retry to continue", Retry continues the same multipart upload). The
+  kernel can't reach the host: `Unreachable` ("The kernel can't reach host:port" · "Check the kernel machine's
+  network or proxy"; Retry, Cancel). Other failures keep the browser path's texts (credentials, missing object,
+  access denied, quota, network lost → Resume).
+- Cancel: the multipart upload is aborted and the kernel's running PUT interrupted; while the kernel still writes, the
+  upload never starts. While uploading, the tab signs the parts: the job card says "Keep this tab open until the
+  upload finishes" and leaving the page asks first (beforeunload).
+- Presigned URLs are secrets too. They go into kernel call params and nowhere else: History and the recorded source
+  keep the plain object URL (and the `s3` location); Python strips the query from every URL it puts in an error or a
+  log (`scrub_urls`; error replies of every method are scrubbed, tracebacks included, exceptions raised `from None`);
+  KernelBackend redacts errors of S3 transfers again; the session log (errors, events, output) and the bug report cut
+  `X-Amz-*` values (`redact`). Tested by `check:kernel-s3` (grep of the log, bug report, History, source, toasts,
+  console and the kernel's output for `X-Amz-`, `Signature` and the secrets, failures included) and
+  `tests/py/test_kernel_s3.py`.
 
 ## Later
 
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
 - Setup 4: JupyterHub (OAuth, per-user servers, spawn progress through the hub API), deployment image.
-- S3 in kernel mode: the browser signs short-lived URLs; typed credentials never reach the kernel.
 - Server-side workspace replaces "Keep in browser"; reattach after reload.
 - Package installs into the kernel use the environment's own manager: `hello()` reports
   `package_manager: {kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none', exe, prefix, reason?}` (pixi env, conda-meta,
