@@ -251,9 +251,15 @@ class HTTPError(Exception):
 
 
 def _host(url: str) -> str:
+    """"s3.example.org", or "127.0.0.1:9000" with a port (never the userinfo)."""
     from urllib.parse import urlsplit
 
-    return urlsplit(url).hostname or "the server"
+    u = urlsplit(url)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    return f"{u.hostname}:{port}" if u.hostname and port else (u.hostname or "the server")
 
 
 def _plain(url: str) -> str:
@@ -268,11 +274,16 @@ def _check_url(url: str) -> None:
 def _refusal(e) -> tuple[int, str | None, bool]:
     """An error answer's status, S3 code, and whether it says a presigned URL expired."""
     try:
-        body = e.read(16384).decode("utf-8", "replace")
+        body = e.read(16384)
     except Exception:  # noqa: BLE001
-        body = ""
-    m = re.search(r"<Code>([^<]*)</Code>", body)
-    return int(e.code), (m.group(1) if m else None), int(e.code) == 403 and "request has expired" in body.lower()
+        body = b""
+    return _refusal_of(int(e.code), body)
+
+
+def _refusal_of(status: int, body: bytes) -> tuple[int, str | None, bool]:
+    text = body[:16384].decode("utf-8", "replace")
+    m = re.search(r"<Code>([^<]*)</Code>", text)
+    return status, (m.group(1) if m else None), status == 403 and "request has expired" in text.lower()
 
 
 def _total_of(r, have: int) -> int | None:
@@ -465,14 +476,68 @@ class _Slice:
         return b
 
 
+def _connection(url: str, timeout: float):
+    """(connection, request target, extra headers) for ``url``: through the proxy the environment names, unless
+    no_proxy covers the host, as urllib does (an https URL tunnels through it with CONNECT)."""
+    import base64
+    from http.client import HTTPConnection, HTTPSConnection
+    from urllib.parse import unquote, urlsplit
+    from urllib.request import getproxies, proxy_bypass
+
+    u = urlsplit(url)
+    https = u.scheme.lower() == "https"
+    host = u.hostname or ""
+    port = u.port or (443 if https else 80)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    proxy = None if proxy_bypass(host) else getproxies().get(u.scheme.lower())
+    if not proxy:
+        return (HTTPSConnection if https else HTTPConnection)(host, port, timeout=timeout), path, {}
+    p = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    auth = {}
+    if p.username:
+        cred = base64.b64encode(f"{unquote(p.username)}:{unquote(p.password or '')}".encode()).decode()
+        auth = {"Proxy-Authorization": f"Basic {cred}"}
+    if https:
+        conn = HTTPSConnection(p.hostname, p.port or 80, timeout=timeout)
+        conn.set_tunnel(host, port, headers=auth)
+        return conn, path, {}
+    return HTTPConnection(p.hostname, p.port or 80, timeout=timeout), url, auth
+
+
+def _send_put(url: str, path: str, offset: int, length: int, headers: dict, count) -> tuple[int, Any, bytes]:
+    """One PUT of a slice of ``path``: (status, headers, body). A server that answers before the body is all sent (an
+    expired link, a refusal) and closes the connection is still heard: its answer is read. OSError or HTTPException
+    when there is no answer."""
+    from http.client import HTTPException
+
+    conn, target, extra = _connection(url, 120)
+    try:
+        conn.putrequest("PUT", target, skip_accept_encoding=True)
+        for k, v in {**headers, **extra}.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        try:
+            with open(path, "rb") as f:
+                body = _Slice(f, offset, length, count)
+                while chunk := body.read(1 << 20):
+                    conn.send(chunk)
+        except OSError as sending:
+            try:
+                r = conn.getresponse()
+            except (OSError, HTTPException):
+                raise sending from None
+        else:
+            r = conn.getresponse()
+        return int(r.status), r.headers, r.read()
+    finally:
+        conn.close()
+
+
 def _put(url: str, path: str, offset: int, length: int, content_type: str, sent) -> dict:
     """PUT a slice of ``path`` to ``url`` (presigned), retried PUT_RETRIES times after a dropped connection or a
     transient 5xx. ``{"etag"}`` or ``{"failed": {status, code, kind}}``: kind "expired" (the link ran out), "network"
     (no answer, every time) or "refused" (any other error answer: the browser maps its status and code)."""
     from http.client import HTTPException
-    from urllib.error import HTTPError as UrlHTTPError
-    from urllib.error import URLError
-    from urllib.request import Request, urlopen
 
     _check_url(url)
     last: dict = {"status": None, "code": None, "kind": "network"}
@@ -487,23 +552,23 @@ def _put(url: str, path: str, offset: int, length: int, content_type: str, sent)
 
         headers = {"Content-Length": str(length), "Content-Type": content_type, "User-Agent": "sclab-web"}
         try:
-            with open(path, "rb") as f, urlopen(Request(url, data=_Slice(f, offset, length, count), method="PUT", headers=headers), timeout=120) as r:
-                r.read()
-                return {"etag": r.headers.get("ETag")}
-        except UrlHTTPError as e:
-            sent(-moved[0])
-            status, code, expired = _refusal(e)
-            if expired:
-                return {"failed": {"status": status, "code": code, "kind": "expired"}}
-            if status >= 500 and status != 507 and (not code or code in _TRANSIENT or status == 503):
-                last = {"status": status, "code": code, "kind": "network"}
-                continue
-            return {"failed": {"status": status, "code": code, "kind": "refused"}}
+            status, rh, body = _send_put(url, path, offset, length, headers, count)
         except ValueError:
             raise ValueError(f"Not a URL: {_plain(url)}") from None
-        except (URLError, OSError, HTTPException):
+        except (OSError, HTTPException):
             sent(-moved[0])
             last = {"status": None, "code": None, "kind": "network"}
+            continue
+        if 200 <= status < 300:
+            return {"etag": rh.get("ETag")}
+        sent(-moved[0])
+        status, code, expired = _refusal_of(status, body)
+        if expired:
+            return {"failed": {"status": status, "code": code, "kind": "expired"}}
+        if status >= 500 and status != 507 and (not code or code in _TRANSIENT or status == 503):
+            last = {"status": status, "code": code, "kind": "network"}
+            continue
+        return {"failed": {"status": status, "code": code, "kind": "refused"}}
     return {"failed": last}
 
 

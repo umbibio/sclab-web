@@ -105,6 +105,12 @@ def s3():
 
         def do_PUT(self):
             path, q = self._q()
+            if "early" in q:
+                # S3's way with an expired link: the answer comes before the body is read, then the connection closes
+                self._err(403, "AccessDenied", "Request has expired")
+                self.wfile.flush()
+                self.close_connection = True
+                return
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             if self._fault(path, q):
                 return
@@ -164,9 +170,9 @@ def test_fetch_presigned_and_errors(root, comm, s3):
     assert r["ok"] is False and r["error"]["type"] == "HTTPError"
     assert r["error"]["message"] == f"Could not download {base}/b/data/none.h5ad: HTTP 404"
     assert clean(r)
-    # nothing listening: Unreachable names the host only
+    # nothing listening: Unreachable names the host and port only
     r = comm.call("dataset.fetch_url", {"url": f"http://127.0.0.1:9/b/p.h5ad?{SIG}", "name": "p.h5ad"})
-    assert r["ok"] is False and r["error"] == {**r["error"], "type": "Unreachable", "message": "The kernel can't reach 127.0.0.1"}
+    assert r["ok"] is False and r["error"] == {**r["error"], "type": "Unreachable", "message": "The kernel can't reach 127.0.0.1:9"}
     assert clean(r)
     # a connection cut half way: Unreachable, nothing kept
     fake.objects["/b/data/q.h5ad"] = os.urandom(2**20 + 3)
@@ -239,6 +245,10 @@ def test_put_object_and_parts(root, comm, s3):
     parts = [{"n": n, "url": signed(base, f"/b/out/e{n}", "expired=1" if n == 2 else "")} for n in (1, 2, 3)]
     r = ok(comm.call("s3.put_parts", {"path": "sclab-web-tmp/up.h5ad", "part_size": ps, "parts": parts}))
     assert [p["n"] for p in r["parts"]] == [1] and r["failed"] == {"status": 403, "code": "AccessDenied", "kind": "expired", "n": 2}
+    # the answer before the body is read, the connection closed mid-body: still heard as an expired link
+    (root / "sclab-web-tmp" / "big.h5ad").write_bytes(os.urandom(48 * 2**20))
+    r = ok(comm.call("s3.put_object", {"path": "sclab-web-tmp/big.h5ad", "url": signed(base, "/b/out/big", "early=1")}, timeout=60))
+    assert r == {"failed": {"status": 403, "code": "AccessDenied", "kind": "expired"}}
     # denied, network, transient that persists
     r = ok(comm.call("s3.put_object", {"path": "sclab-web-tmp/up.h5ad", "url": signed(base, "/b/out/x", "deny=1")}))
     assert r == {"failed": {"status": 403, "code": "AccessDenied", "kind": "refused"}}
