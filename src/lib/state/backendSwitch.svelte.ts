@@ -39,6 +39,9 @@ import { workflows } from './workflows.svelte';
 
 /** A source probe's timeout (each request: HEAD, then a 1-byte GET where HEAD is refused). */
 export const PROBE_SECONDS = 4;
+/** The moved .h5ad is gzip-compressed (dataset.export_h5ad, dataset.save_temp): about a third of the dataset's size in
+ *  memory (dataset.bytes), which is what the confirm's "about N" estimates. */
+export const TRANSFER_RATIO = 1 / 3;
 /** Steps whose results can differ slightly after a replay in the other backend (LayoutB KC_DIFF), by History step. */
 export const DIFF: Record<string, string> = { cluster: 'Leiden', leiden: 'Leiden', umap: 'UMAP' };
 
@@ -272,7 +275,7 @@ class BackendSwitch {
     if (d.kind === 'confirm') {
       return {
         title,
-        line: `${c.name} moves to ${where(c.to)}${d.bytes ? ` · about ${fmtSize(d.bytes)}` : ''}`,
+        line: `${c.name} moves to ${where(c.to)}${d.bytes ? ` · about ${fmtSize(d.bytes * TRANSFER_RATIO)}` : ''}`,
         notes: toK ? [] : ['Size check first · browser limit 4 GB'],
         width: 480,
         buttons: [cancel, { label: 'Switch', style: 'primary', run: () => this.startMove() }],
