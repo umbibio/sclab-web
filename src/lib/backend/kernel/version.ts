@@ -82,6 +82,8 @@ export interface Hello {
   sclab: string | null;
   python: string;
   package_manager?: PackageManager;
+  /** the Jupyter root as the kernel sees it (absolute): the folder contents paths are relative to */
+  root?: string;
 }
 
 /** Can the app use this kernel package as it is: the same protocol and the app's own version? */

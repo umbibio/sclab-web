@@ -33,17 +33,25 @@ const BADGE: Record<string, string> = { h5ad: '.h5ad', h5: '10x h5', zarr: 'Zarr
 const inZarr = (path: string) => /(^|\/)[^/]+\.zarr(\/|$)/i.test(path);
 
 /** The connected kernel's files, or null (Pyodide, or the kernel not ready). */
-function kernelFiles(): { files: JupyterFiles; host: string } | null {
+export function kernelFiles(): { files: JupyterFiles; host: string } | null {
   const b = runtime.backend;
   if (!(b instanceof KernelBackend) || runtime.status !== 'ready') return null;
   return { files: b.files(), host: b.host };
 }
 
-class ServerFiles {
+/** Why a folder didn't list, for the table dialog's wording: 'notfound' (it moved or was removed), 'denied' (the server
+ *  refused a folder under the root, which listed before: its own permission), else 'other' (`error` says). */
+export type ServerErrorKind = 'denied' | 'notfound' | 'other';
+
+/** One folder of the connected kernel's server at a time (contents API, backend/kernel/contents.ts): the listing, the
+ *  breadcrumb and the counts, with no opinion on which files are offered. The Server files tab (ServerFiles below) and
+ *  the Attach Metadata table dialog (state/tablebrowser.svelte.ts) build on it. */
+export class ServerListing {
   /** the folder shown ('' the root) */
   path = $state('');
   status = $state<ServerStatus>('idle');
   error = $state('');
+  errorKind = $state<ServerErrorKind>('other');
   dirs = $state.raw<{ name: string; path: string }[]>([]);
   files = $state.raw<{ name: string; path: string; size: number | null; modified: string }[]>([]);
   /** the Filter field: narrows this folder's rows */
@@ -82,6 +90,8 @@ class ServerFiles {
       this.dirs = [];
       this.files = [];
       this.error = (e as Error)?.message ?? String(e);
+      const type = (e as { type?: string })?.type;
+      this.errorKind = type === 'NotFound' ? 'notfound' : path && type === 'KernelAuth' ? 'denied' : 'other';
       this.status = 'error';
     }
   }
@@ -97,6 +107,26 @@ class ServerFiles {
     return [{ label: this.host, path: '' }, ...segs.map((s, i) => ({ label: s, path: segs.slice(0, i + 1).join('/') }))];
   }
 
+  /** Items in the folder (before the filter). */
+  get loaded(): number {
+    return this.dirs.length + this.files.length;
+  }
+
+  /** Forget the listing (the backend changed). */
+  reset() {
+    this.seq++;
+    this.path = '';
+    this.status = 'idle';
+    this.error = '';
+    this.errorKind = 'other';
+    this.dirs = [];
+    this.files = [];
+    this.q = '';
+  }
+}
+
+/** The Server files tab: datasets (.h5ad, 10x .h5, .zarr folders), selected into the picker. */
+class ServerFiles extends ServerListing {
   /** Rows (folders first), after the filter. */
   get rows(): ServerRow[] {
     const q = this.q.trim().toLowerCase();
@@ -116,11 +146,6 @@ class ServerFiles {
     return out;
   }
 
-  /** Items in the folder (before the filter). */
-  get loaded(): number {
-    return this.dirs.length + this.files.length;
-  }
-
   /** The source a row opens as. */
   sourceOf(r: ServerRow): ServerSource {
     const dir = r.path.split('/').slice(0, -1).join('/');
@@ -135,15 +160,9 @@ class ServerFiles {
     return picker.server?.path === r.path;
   }
 
-  /** Forget the listing (the backend changed). */
-  reset() {
-    this.seq++;
-    this.path = '';
-    this.status = 'idle';
-    this.error = '';
-    this.dirs = [];
-    this.files = [];
-    this.q = '';
+  /** Forget the listing and the selection (the backend changed). */
+  override reset() {
+    super.reset();
     picker.server = null;
   }
 }

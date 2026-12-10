@@ -139,6 +139,13 @@ class Dataset {
     return src && (src.kind === 'url' || src.kind === 'mtx') ? (src.s3 ?? null) : null;
   }
 
+  /** The folder of the Jupyter server the open dataset was picked in (a contents path, '' the root; the Attach Metadata
+   *  table browser starts there); null for any other source. */
+  get serverDir(): string | null {
+    const src = this.source;
+    return src?.kind === 'server' ? src.path.split('/').slice(0, -1).join('/') : null;
+  }
+
   /** Picker Continue: wait for Python, stage the file, read its headers. Then the size check shows. */
   async prepare(source: DatasetSource): Promise<void> {
     this.error = null;

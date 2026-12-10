@@ -1,5 +1,5 @@
-<!-- Choose a table (LayoutB.dc.html dialog, Attach Metadata > Browse S3): a bucket browser for table files. Top: the Bucket
-     select (configured buckets, then "Other bucket…") and a Filter; below, the breadcrumb with a "Dataset folder" tag
+<!-- Choose a table (LayoutB.dc.html dialog, Attach Metadata > Browse…): a browser for table files. Top: the Source
+     select (Server files with a kernel, the configured buckets, then "Other bucket…") and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
      selected). A credentialed bucket: the lock over the select, its key's last four in the option; one whose credentials
@@ -15,27 +15,38 @@
   import type { TableRow } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
 
-  let { origin, onuse, onclose }: { origin: S3Location | null; onuse: (c: TableChoice) => void; onclose: () => void } = $props();
+  let {
+    origin,
+    serverDir = null,
+    onuse,
+    onclose,
+  }: { origin: S3Location | null; serverDir?: string | null; onuse: (c: TableChoice) => void; onclose: () => void } = $props();
 
   // a dialog is opened for one origin: the browser starts there
   // svelte-ignore state_referenced_locally
-  const b = new TableBrowser(origin);
+  const b = new TableBrowser(origin, serverDir);
   onMount(() => b.start());
 
   const tbl = $derived(b.table);
   const err = $derived(b.error);
-  const listed = $derived(b.status === 'listed' && !(b.loaded === 0 && !b.loc?.prefix));
+  const listed = $derived(b.state === 'listed' && (b.mode === 'server' ? b.loaded > 0 : !(b.loaded === 0 && !b.loc?.prefix)));
   /** Footer states of a listed folder */
   const noTables = $derived(listed && !tbl.hasLive);
   const noMatch = $derived(listed && tbl.hasLive && tbl.rows.length === 0);
-  const idle = $derived(b.other && b.status === 'idle');
+  const idle = $derived(b.mode === 's3' && b.other && b.status === 'idle');
   const panel = $derived.by((): ErrorPanel | { icon: 'folder-open'; title: string; sub: string; paste: boolean; reconnect?: boolean } | null => {
+    if (b.mode === 'server') {
+      const e = b.serverError;
+      if (e) return { icon: e.icon, title: e.title, sub: '', paste: false };
+      if (b.state === 'listed' && b.loaded === 0) return { icon: 'folder-open' as const, title: 'Folder is empty', sub: '', paste: false };
+      return null;
+    }
     if (b.status === 'reconnect') return RECONNECT_PANEL;
     if (b.status === 'error' && err) return errorPanel(err, b.loc);
     if (b.status === 'listed' && b.loaded === 0 && !b.loc?.prefix) return { icon: 'folder-open' as const, title: 'Bucket is empty', sub: '', paste: false };
     return null;
   });
-  const hint = $derived(b.sel ? b.files.find((f) => f.key === b.sel) : undefined);
+  const hint = $derived(b.selected);
 
   let dlg: HTMLDivElement;
   onMount(() => dlg?.focus());
@@ -87,15 +98,15 @@
     <div class="body">
       <div class="fields">
         <label class="lbl grow">
-          Bucket
+          Source
           <span class="selwrap">
-            <select name="table-bucket" class="field" class:locked={b.locked} data-sc="field" aria-label="Bucket" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
+            <select name="table-source" class="field" class:locked={b.locked} data-sc="field" aria-label="Source" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
               {#each b.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
             </select>
             {#if b.locked}<Icon name="lock" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px;pointer-events:none" />{/if}
           </span>
         </label>
-        {#if b.status === 'listed'}
+        {#if b.state === 'listed'}
           <span class="search">
             <input name="table-filter" class="field" data-sc="field" type="search" placeholder="Filter" aria-label="Filter this folder" bind:value={b.q} />
             <Icon name="search" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px" />
@@ -123,7 +134,7 @@
           S3-compatible endpoint
         </button>
         {#if b.formError}<p class="alert" role="alert">{b.formError}</p>{/if}
-      {:else if b.loc}
+      {:else if b.mode === 'server' ? b.sv.status !== 'idle' : b.loc}
         <div class="crumbbar">
           <nav aria-label="Breadcrumb" class="crumbs">
             <ol>
@@ -147,7 +158,7 @@
       {/if}
 
       {#if listed}
-        <div role="table" aria-label="Bucket listing" class="table">
+        <div role="table" aria-label={b.mode === 'server' ? 'Server listing' : 'Bucket listing'} class="table">
           <div role="row" class="grid head-row">
             <span role="columnheader">Name</span><span role="columnheader" class="r">Size</span><span role="columnheader">Modified</span>
           </div>
@@ -197,7 +208,7 @@
             {/if}
           </div>
         </div>
-      {:else if b.status === 'listing'}
+      {:else if b.state === 'listing'}
         <div role="status" aria-label="Listing" class="table">
           <span class="listing"><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />Listing…</span>
           {#each [62, 48, 70, 40] as w (w)}
@@ -220,7 +231,7 @@
       {/if}
     </div>
     <div class="foot-bar">
-      {#if hint}<span class="msg" role="status">{hint.name} · {fmtSize(hint.size)}</span>{/if}
+      {#if hint}<span class="msg" role="status">{hint.name}{hint.size != null ? ` · ${fmtSize(hint.size)}` : ''}</span>{/if}
       <button type="button" class="btn" data-sc="btn-secondary" onclick={onclose}>Cancel</button>
       <button type="button" class="btn" data-sc="btn-primary" disabled={!b.sel} onclick={() => use()}>Use table</button>
     </div>

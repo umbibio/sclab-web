@@ -250,7 +250,7 @@ try {
   tb.q = '';
   eq(tb.count, '8 items', 'browser: count line');
   const pick = tb.choose();
-  eq(pick, { url: `${fake.origin}/demo/tables/cell_annotations.csv`, name: 'cell_annotations.csv', where: 's3 · demo/tables/' }, 'browser: Use table gives the object URL, name and source line');
+  eq(pick, { kind: 'url', url: `${fake.origin}/demo/tables/cell_annotations.csv`, name: 'cell_annotations.csv', where: 's3 · demo/tables/' }, 'browser: Use table gives the object URL, name and source line');
   const body = await (await fetch(pick.url)).text();
   eq([body.split('\n')[0], body.split('\n').length], ['barcode,cell_type,donor', 302], 'browser: the URL downloads the synthetic table');
   tb.click(tb.table.rows.find((r) => r.name === 'old'));
