@@ -6,7 +6,7 @@
 // (REMEMBER_KEY) and nothing else does. Under a JupyterHub (setup 4, the page served by the user's own Hub server):
 // the lapses' toasts (signed out + Sign in, the server stopped + Start server) and where those go.
 import { untrack } from 'svelte';
-import { GB } from '../nb';
+import { gbNum } from '../sizing';
 import { backendFactories, pageProfile, type Backend, type EnvInfo, type KernelOptions } from '../backend';
 import { MIN_SCLAB, type PackageManager } from '../backend/kernel/version';
 import { devKernelAddress, HUB_SIGNED_OUT, HUB_STOPPED, hubSignInUrl, hubSpawnUrl, kernelHost, typedProfile, type HubInfo, type KernelProfile } from '../backend/kernel/profile';
@@ -27,7 +27,7 @@ const CONN_KEY = 'kernel:connection';
 
 /** "68.7 GB", "3.5 GB" (decimal, no-break space; one decimal, as the memory meter) */
 export function gbText(bytes: number): string {
-  return `${(bytes / GB).toFixed(1).replace(/\.0$/, '')} GB`;
+  return `${gbNum(bytes)} GB`;
 }
 
 // ---------------------------------------------------------------- install commands

@@ -374,7 +374,7 @@ try {
   picker.urlText = `${fake.origin}/demo/huge-claimed.h5ad`;
   eq([picker.urlBytes, picker.urlSize], [0, ''], 'url: bytes are of the checked URL only, none before the check');
   await picker.checkUrl();
-  eq([picker.urlBytes, earlyWarning(picker.urlBytes) !== null, earlyWarningText(earlyWarning(picker.urlBytes))], [400 * 2 ** 20, true, 'Likely too large · about 5\u00a0GB needed · 4.1\u00a0GB free'], 'early: URL tab, 400 MB Content-Length warns');
+  eq([picker.urlBytes, earlyWarning(picker.urlBytes) !== null, earlyWarningText(earlyWarning(picker.urlBytes))], [400 * 2 ** 20, true, 'Likely too large · about 5.0\u00a0GB needed · 4.1\u00a0GB free'], 'early: URL tab, 400 MB Content-Length warns');
   picker.urlText = `${fake.origin}/demo/pbmc-10k_filtered.h5`;
   eq(picker.parts.fmt, 'h5', 'url: .h5 file');
   await picker.checkUrl();

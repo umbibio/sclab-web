@@ -299,7 +299,7 @@ try {
     const n0 = toasts.msgs.length;
     s3save.download(datasets.currentId);
     await until(() => !steps.busy && saved.length, 'downloaded (large)');
-    eq(toasts.msgs.slice(n0).map((m) => [m.kind, m.text]).find((m) => m[0] === 'warning'), ['warning', `Large download · 2.1${NB}GB held in browser memory until saved`], 'large: warned');
+    eq(toasts.msgs.slice(n0).map((m) => [m.kind, m.text]).find((m) => m[0] === 'warning'), ['warning', `Large download · 2.1${NB}GB stays in browser memory until saved`], 'large: warned');
     K.reportBytes = null;
   }
 

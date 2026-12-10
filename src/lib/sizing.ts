@@ -50,10 +50,15 @@ export function neighborsSeconds(cells: number): number {
 }
 export const DEFAULT_MAX_BARCODES = 50_000;
 
-/** "1.7 GB", "640 MB" */
+/** "1.7 GB", "2.0 GB" (one decimal always, so lists and the meter align), "640 MB"; from 100 GB up no decimal ("128 GB") */
 export function gb(bytes: number): string {
   if (bytes < GB) return `${Math.round(bytes / MB)}\u00a0MB`;
-  return `${(bytes / GB).toFixed(1).replace(/\.0$/, '')}\u00a0GB`;
+  return `${gbNum(bytes)}\u00a0GB`;
+}
+/** The GB figure alone: "2.0", "17.2", "128" */
+export function gbNum(bytes: number): string {
+  const g = bytes / GB;
+  return g < 99.95 ? g.toFixed(1) : String(Math.round(g));
 }
 
 // ---------------------------------------------------------------- early warning, before a download
