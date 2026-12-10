@@ -4,7 +4,9 @@
      genes only | All genes · missing as 0), Equalize depth (binomial thinning to the lowest median counts). Preview runs
      the memory check first (peak = inputs × 1.8 inner, × 2.4 outer, against the memory free after the app's baseline),
      then reads the inputs not in memory and shows sclab's merge preview per dataset, the memory line and the warnings.
-     Any change drops the preview; Create needs one without blocking errors. -->
+     Any change drops the preview; Create needs one without blocking errors. A Jupyter kernel: the datasets in its memory
+     are checked by default and read where they are; the memory line counts the kernel's free memory (its limit minus the
+     live datasets), and too little asks to unload others first ("Not enough kernel memory"). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
@@ -89,7 +91,7 @@
           </div>
           {#each datasets.list as d (d.id)}
             {@const on = !!m.sel[d.id]}
-            {@const notLoaded = d.copy == null && d.id !== datasets.currentId}
+            {@const notLoaded = d.copy == null && d.id !== datasets.currentId && !datasets.isLive(d)}
             {@const shape = datasets.shapeOf(d)}
             <div class="trow" role="row">
               <input name="merge-use-{d.id}" type="checkbox" class="cb" checked={on} aria-label="Merge {d.name}" onchange={() => toggle(d.id)} />

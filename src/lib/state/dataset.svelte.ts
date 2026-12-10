@@ -331,7 +331,7 @@ class Dataset {
 
   /** After Stop of a load: open the restaged Zarr lazily again (view only, as before the load). */
   async reopenView(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
-    const summary = await runtime.backend.call('dataset.view', { staged: plainStaged(staged), workflow });
+    const summary = await runtime.backend.call('dataset.view', { staged: plainStaged(staged), workflow, replace: true });
     this.summary = summary;
     if (this.info && this.source) this.lazy = lazyOf(this.info, this.source, summary);
     return summary;
@@ -357,7 +357,8 @@ class Dataset {
 
   /** Open a restaged file with the same barcode cap, and the workflow chosen in the app (a built-in's key or TOML). */
   async reopen(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
-    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow });
+    // a kernel: in place of the open dataset (not added beside it)
+    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow, replace: true });
     this.summary = summary;
     return summary;
   }

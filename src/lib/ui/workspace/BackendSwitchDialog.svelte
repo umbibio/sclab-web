@@ -49,6 +49,10 @@
           <p class="note">
             {#if note === 'Checking source…'}<Icon name="loader-circle" size={14} spin style="color:var(--sc-run);vertical-align:-2px" />{/if}
             {note}
+            {#if view.links?.[note]}
+              {@const l = view.links[note]}
+              <button type="button" class="link" data-sc="link" onclick={l.run}>{l.label}</button>
+            {/if}
           </p>
         {/each}
       {/if}
@@ -66,6 +70,16 @@
 {/if}
 
 <style>
+  .link {
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-link);
+    text-decoration: underline;
+    cursor: pointer;
+  }
   .scrim {
     position: fixed;
     inset: 0;

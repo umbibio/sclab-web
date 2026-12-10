@@ -72,48 +72,65 @@ function hvgDetail(from: number | null, to: number | null, nTop: number | null, 
     .join(' · ');
 }
 
-/** The Jupyter kernel the check is against: what its process uses now (null: not reported yet). */
+/** The Jupyter kernel the check is against: what its process uses now (null: not reported yet); the datasets live in
+ *  its memory (`live` bytes, `n` of them), which the check counts as taken. */
 export interface KernelHost {
   used: number | null;
+  live?: number;
+  n?: number;
 }
+
+/** Shown when the file fits the kernel only once other datasets are unloaded: Open then asks which. */
+export const ROOM_HEAD = 'Not enough kernel memory';
+export const ROOM_FOOT = 'Open asks which datasets to unload';
 
 /** `cap`: barcodes kept from a raw 10x file, or null for all. `hvg`: the Keep only HVGs option (null: no estimate, no
  *  row); `keepHvg`: it is checked, so the peak is the reduced one. `kernel`: checked against a Jupyter kernel (null: this
  *  browser). */
 export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | null = null, keepHvg = false, kernel: KernelHost | null = null): Verdict {
-  const plain = estimate(info, cap);
+  // a kernel holding other datasets: checked against what they leave free
+  const taken = kernel?.live ?? 0;
+  const max = memoryLimit() - taken;
+  const plain = estimate(info, cap, 0, max);
   // the row shows only where it can change the outcome: "warn", or "over" when the reduced peak decides the verdict
   // (today "over" means the load alone is over the limit, which Keep only HVGs can't help, so no row there);
   // checked, it stays even when the reduced peak fits
   const helps = !!hvg && hvg.saved > 0 && plain.level !== 'ok';
-  const reduced = helps ? estimate(info, cap, hvg.saved) : plain;
+  const reduced = helps ? estimate(info, cap, hvg.saved, max) : plain;
   const showHvg = helps && (plain.level === 'warn' || reduced.level !== 'over');
   // shown yet still over the limit with it: disabled (a checked box then counts for nothing)
   const hvgDisabled = showHvg && reduced.level === 'over';
   const hvgChecked = showHvg && keepHvg && !hvgDisabled;
   const e = hvgChecked ? reduced : plain;
   const where = kernel ? 'kernel' : 'browser';
-  const head = {
-    ok: `Fits this ${where}`,
-    warn: 'May run out of memory',
-    over: `Too large for this ${where}`,
-  }[e.level];
+  // over only because of the other datasets: unloading some makes room (Open asks which)
+  const room = taken > 0 && e.level === 'over' && estimate(info, cap, hvgChecked ? hvg!.saved : 0).level !== 'over';
+  const head = room
+    ? ROOM_HEAD
+    : {
+        ok: `Fits this ${where}`,
+        warn: 'May run out of memory',
+        over: `Too large for this ${where}`,
+      }[e.level];
 
   const items: { name: string; text: string }[] = [];
-  const LIMIT = gb(memoryLimit());
+  if (taken > 0) items.push({ name: 'In kernel', text: `${fmtCount(kernel?.n ?? 1, 'dataset')} · ${gb(taken)}` });
+  const LIMIT = gb(max);
+  const FREE = taken > 0 ? ' free' : '';
+  const lim = taken > 0 ? `${LIMIT} free` : `limit ${LIMIT}`;
   const load = e.load_bytes;
   const peak = e.pipeline_bytes;
-  items.push({ name: 'Load', text: load == null ? 'unknown' : e.over_load ? `needs about ${gb(load)} · limit ${LIMIT}` : `about ${gb(load)}` });
+  items.push({ name: 'Load', text: load == null ? 'unknown' : e.over_load ? `needs about ${gb(load)} · ${lim}` : `about ${gb(load)}` });
   if (e.over_load) items.push({ name: 'View only', text: 'not available' });
   else {
     if (peak != null)
       items.push({
         name: 'Full pipeline',
         text: e.over_pipeline
-          ? `peak about ${gb(peak)} · over ${LIMIT} limit`
+          ? `peak about ${gb(peak)} · ${taken > 0 ? lim : `over ${LIMIT} limit`}`
           : kernel
-            ? `peak about ${gb(peak)}${kernel.used != null ? ` · kernel uses ${gb(kernel.used)} now` : ` of ${LIMIT}`}`
-            : `peak about ${gb(peak)} · ${gb(memoryLimit() - peak)} free`,
+            ? `peak about ${gb(peak)}${kernel.used != null ? ` · kernel uses ${gb(kernel.used)} now` : ` of ${LIMIT}${FREE}`}`
+            : `peak about ${gb(peak)} · ${gb(max - peak)} free`,
       });
     if (e.neighbors_seconds != null) items.push({ name: 'Neighbors', text: `slow · about ${minutes(e.neighbors_seconds)}` });
   }
@@ -123,8 +140,8 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     ? 'Memory to load (est.)'
     : `Peak · full pipeline${capped ? ` · top ${fmtInt(cap!)} barcodes` : ''} (est.)`;
   const shown = e.over_load ? load : peak;
-  const memValue = shown == null ? 'unknown' : e.over_load ? `about ${gb(shown)} · limit ${LIMIT}` : `${gb(shown)} of ${LIMIT}`;
-  const memPct = shown == null ? 0 : Math.min(100, (shown / memoryLimit()) * 100);
+  const memValue = shown == null ? 'unknown' : e.over_load ? `about ${gb(shown)} · ${lim}` : `${gb(shown)} of ${LIMIT}${FREE}`;
+  const memPct = shown == null ? 0 : Math.min(100, (shown / max) * 100);
 
   return {
     level: e.level,
@@ -133,9 +150,9 @@ export function verdict(info: DatasetInfo, cap: number | null, hvg: HvgOption | 
     memLabel,
     memValue,
     memPct,
-    openOk: e.level !== 'over',
-    openTip: e.level === 'over' && load != null ? `Loading needs about ${gb(load)} · this ${where} has ${LIMIT}` : '',
-    footNote: e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
+    openOk: e.level !== 'over' || room,
+    openTip: e.level === 'over' && !room && load != null ? `Loading needs about ${gb(load)} · this ${where} has ${LIMIT}${FREE}` : '',
+    footNote: room ? ROOM_FOOT : e.level === 'over' ? 'Choose another dataset' : 'Opening reads the file into memory',
     hvg: showHvg,
     hvgDetail: showHvg ? hvgDetail(plain.pipeline_bytes, reduced.pipeline_bytes, hvg.nTop, hvg.nMethods) : '',
     hvgDisabled,

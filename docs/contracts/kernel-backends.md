@@ -152,6 +152,53 @@ interface KernelProfile {
 - Memory meter: kernel RSS against the cgroup limit, else a JupyterHub spawner's `MEM_LIMIT`, else host memory.
 - Every option the kernel's environment has installed is offered.
 - If the kernel restarted, its data is gone: "The kernel was restarted and has no data", reopen from source.
+- Several datasets stay in the kernel's memory at once (below); the browser holds one at a time, the others are
+  "Not loaded" or "In browser" (an OPFS copy).
+
+## Several datasets in the kernel
+
+The host usually has room for more than one dataset: with a kernel, opening a dataset adds it to the kernel's memory
+instead of replacing the open one, so datasets can be worked on side by side and merged without a save/restore round
+trip (2026-12-10).
+
+Registry (`sclab_web/rpc.py`): `State.datasets` maps a live id to its slot (`Live`: session, store, name, source,
+max_barcodes); `State.active` is the id every other method acts on (`S.session`, `S.name`, ... delegate to it). Ids are
+`<tag>-<n>`, the tag random per process, so a restarted kernel never reuses an id the page still holds. In the browser
+(`environment != "kernel"`) the registry holds one slot, as before: Pyodide behaves as it did.
+
+- `dataset.open` / `dataset.view` with a kernel add a slot and make it active (the previous one stays); `replace: true`
+  (Reopen, Reopen as view) reads into the active slot, keeping its id. A failed read leaves the previous active.
+  `snapshot.read` always replaces. Summaries carry `live_id` (the active id).
+- `dataset.live` → `{active, datasets: [{id, name, bytes, lazy}]}`.
+- `dataset.activate {id, workflow?}` → the summary; LookupError "<id> is not in memory" for an id it doesn't hold.
+- `dataset.unload {ids}` → `{unloaded: [id, ...], bytes}` (gc after). `dataset.close` frees only the active one.
+- Merge: an input's `key` may be a live id, read where it is (a View-only one: "<name> · Load the data into memory
+  first"); `merge.stage` of a dataset that is not live stages it on the server (`merge.add_input`). `merge.create` adds
+  the merge as a new live dataset; the live inputs stay.
+
+App (`src/lib/state/datasets.svelte.ts`, `LIVE_TEXT`): a record's `live` is its id in the kernel.
+
+- Switcher rows in memory, the current one included: "In kernel · 1.1 GB"; a click switches at once
+  (`dataset.activate`, toast "Switched to <name>"); other rows keep "Not loaded" (Load reads from the source).
+- Row menu Unload ("Free kernel memory"; disabled on the current row: "Current dataset"): clean at once, toast
+  "Unloaded <name> · 2.0 GB freed"; Modified asks "Unload <name>?" · "Changes since the last export are lost" (Cancel /
+  Export… / Unload). Remove of a live row unloads it.
+- Memory: the top bar meter's tooltip lists the datasets ("pbmc-12k 1.1 GB · Bladder 2.0 GB"); the size check counts
+  the kernel's limit minus the live datasets ("In kernel" row, "Not enough kernel memory" when unloading would make
+  room, Open stays enabled); an open, a load or a merge preview that needs more than is free asks "Not enough kernel
+  memory" (`MemoryAskDialog.svelte`): "<name> needs about 6.2 GB · 2.4 GB free", a checklist of the other live datasets
+  (size, " · Modified"; a checked Modified row: "Changes are lost · export first" with Export…), Cancel and "Unload and
+  open" (merge: "Unload and preview"), enabled once the checked rows free enough: "Unload 2 and open · frees 4.1 GB".
+- Merge: the live datasets are checked by default; the memory line uses the kernel's free memory.
+- Kernel → browser with several live: only the current dataset moves; the confirm adds "2 other datasets stay in the
+  kernel · 3.0 GB" and, per Modified one, "<name> has unsaved changes · they're lost if the kernel stops" with Export…
+  (cancels the switch, that dataset becomes current, its Export dialog). The kernel is detached, not shut down
+  (`KernelBackend.detach`); in the browser those rows show "In kernel", disabled ("Switch back to the kernel to
+  open"). Connecting to the kernel again (the same server, the kernel id remembered in the tab) reattaches: the rows are
+  live again; a dataset the kernel holds that no record knows (left by an earlier page) is unloaded. A different kernel
+  or a stop: they become "Not loaded".
+- Kernel restart, Stop, or a lost kernel: every live dataset is lost, the rows "Not loaded" with the tooltip "Kernel
+  data lost · Reopen the dataset".
 
 ## Switching backend with a dataset open
 
@@ -244,7 +291,8 @@ s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
 - Setup 4 leftovers: the deployment repo (image with the wheel and sclab; Z2JH values: default_url, mem_limit,
   culling); spawn progress inside the app; per-user subdomains checked.
-- Server-side workspace replaces "Keep in browser"; reattach after reload.
+- Server-side workspace replaces "Keep in browser"; reattach after reload (today the datasets a reloaded page finds in
+  the kernel are unloaded: nothing records what they were).
 - Package installs into the kernel use the environment's own manager: `hello()` reports
   `package_manager: {kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none', exe, prefix, reason?}` (pixi env, conda-meta,
   uv's pyvenv.cfg, `python -m pip`; 'none' for an externally managed system Python). Installs then run

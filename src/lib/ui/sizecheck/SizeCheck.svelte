@@ -6,6 +6,7 @@
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset, sourceName, sourceWhere } from '../../state/dataset.svelte';
+  import { datasets } from '../../state/datasets.svelte';
   import { cancelReading, openPending, openView } from '../../state/session';
   import { runtime } from '../../state/runtime.svelte';
   import { DEFAULT_MAX_BARCODES, estimate, gb, WASM_LIMIT } from '../../sizing';
@@ -47,8 +48,17 @@
       })
       .catch(() => {}); // no estimate (older sclab): no row
   });
-  // a Jupyter kernel: judged against its limit, with what it uses now
-  const v = $derived(verdict(info, maxBarcodes, hvgOption, keepHvg, runtime.backend.kind === 'kernel' ? { used: runtime.memory?.used ?? null } : null));
+  // a Jupyter kernel: judged against its limit minus the datasets live in it, with what it uses now
+  const live = $derived(datasets.liveRecs);
+  const v = $derived(
+    verdict(
+      info,
+      maxBarcodes,
+      hvgOption,
+      keepHvg,
+      runtime.backend.kind === 'kernel' ? { used: runtime.memory?.used ?? null, ...(live.length ? { live: live.reduce((a, d) => a + d.bytes, 0), n: live.length } : {}) } : null,
+    ),
+  );
   /** sent with Open: only while the row shows */
   const hvgOn = $derived(v.hvgChecked);
 

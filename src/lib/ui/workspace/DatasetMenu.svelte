@@ -4,12 +4,14 @@
      Row tooltip: the source. Click switches (a not-loaded row asks to load first); disabled while a step runs. ⋯ opens
      Close (the current row only, first), Rename, Export…, Unload, Remove to the right of the button (from the fifth row,
      aligned to its bottom). Footer: Open dataset… (the loader replaces Analyze) and Merge datasets… (needs 2 datasets).
-     With no dataset the list has no checked row. -->
+     With no dataset the list has no checked row. A Jupyter kernel: every dataset in its memory, the current one too,
+     shows "In kernel · 1.1 GB" and switches at once; Unload frees kernel memory. In the browser, the datasets left in a
+     kernel show "In kernel", disabled ("Switch back to the kernel to open"). -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { datasets, nameError, sourceTip, type DsRecord } from '../../state/datasets.svelte';
+  import { datasets, LIVE_TEXT, nameError, sourceTip, type DsRecord } from '../../state/datasets.svelte';
   import { gb } from '../../sizing';
   import { s3save } from '../../state/s3save.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -18,8 +20,12 @@
   const block = $derived(datasets.block);
 
   function tag(d: DsRecord): string {
-    if (d.id === datasets.currentId) return dataset.lazy ? 'View only' : '';
-    // a kernel keeps no datasets: no "In browser" rows
+    const cur = d.id === datasets.currentId;
+    if (cur && dataset.lazy) return 'View only';
+    if (datasets.isLive(d)) return LIVE_TEXT.tag(d.bytes);
+    if (datasets.isParked(d)) return LIVE_TEXT.parked;
+    if (cur) return '';
+    // a kernel keeps no browser copies: no "In browser" rows
     return d.copy != null && !datasets.noStore ? `In browser · ${gb(d.copy)}` : 'Not loaded';
   }
 
@@ -31,6 +37,8 @@
 
   function tip(d: DsRecord): string {
     if (block && d.id !== datasets.currentId) return block;
+    if (datasets.isParked(d)) return LIVE_TEXT.parkedTip;
+    if (d.lost && d.id !== datasets.currentId) return LIVE_TEXT.lostTip;
     if (d.source) return sourceTip(d.source);
     return datasets.mergedFrom(d) || d.name;
   }
@@ -45,11 +53,15 @@
   function acts(d: DsRecord): Act[] {
     const cur = d.id === datasets.currentId;
     const unload = datasets.unloadBlock(d);
+    // a dataset live in the kernel exports once current (it becomes current first)
+    const live = !cur && datasets.isLive(d);
     return [
       ...(cur ? [{ label: 'Close', dis: block, run: () => void datasets.close(d.id) }] : []),
       { label: 'Rename', dis: '', run: () => startRename(d.id) },
-      { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => (datasets.closeMenu(), s3save.open(d.id)) },
-      { label: 'Unload', dis: unload, tip: 'Free browser storage', run: () => datasets.unload(d.id) },
+      live
+        ? { label: 'Export…', dis: block, run: () => void datasets.openExport(d.id) }
+        : { label: 'Export…', dis: cur ? steps.exportH5adBlock : d.copy == null ? 'Load into memory first' : block || steps.exportCopyBlock, run: () => (datasets.closeMenu(), s3save.open(d.id)) },
+      { label: 'Unload', dis: unload, tip: datasets.noStore ? LIVE_TEXT.unloadTip : 'Free browser storage', run: () => datasets.unload(d.id) },
       { label: 'Remove', dis: datasets.removeBlock() || (cur ? block : ''), run: () => datasets.remove(d.id) },
     ];
   }
@@ -80,7 +92,7 @@
   <span role="presentation" class="head">Datasets</span>
   {#each datasets.list as d, idx (d.id)}
     {@const cur = d.id === datasets.currentId}
-    {@const off = !!block && !cur}
+    {@const off = (!!block && !cur) || datasets.isParked(d)}
     {@const t = tag(d)}
     <div class="row" role="none">
       {#if datasets.rename?.id === d.id}
