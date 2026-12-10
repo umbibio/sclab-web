@@ -6,7 +6,6 @@
 // No dataset: Restart / Cancel.
 import { fmtCount } from '../nb';
 import { gb } from '../sizing';
-import { datasets } from './datasets.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages } from './packages.svelte';
@@ -44,9 +43,15 @@ export function kernelReopenable(): boolean {
 /** History entries a replay runs again (as the restore's). */
 const replaySteps = () => (dataset.summary?.history ?? []).filter((h) => !h.status || h.status === 'success').length;
 
+/** The live datasets but the current one: set by datasets.svelte (imported here it would make an import cycle). */
+let liveOthers: () => { name: string; bytes: number }[] = () => [];
+export function setLiveOthers(f: typeof liveOthers) {
+  liveOthers = f;
+}
+
 /** The other datasets live in the kernel: a restart loses them too (they turn Not loaded); replay covers the current one. */
 export function othersLostLine(): string {
-  const others = datasets.liveRecs.filter((d) => d.id !== datasets.currentId);
+  const others = liveOthers();
   if (!others.length) return '';
   const bytes = others.reduce((a, d) => a + d.bytes, 0);
   return `${others.length === 1 ? `${others[0].name} is` : `${others.length} other datasets are`} also lost · ${gb(bytes)}`;

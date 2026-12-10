@@ -14,6 +14,7 @@
 import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
+import { setLiveOthers } from './kernelRestart.svelte';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
@@ -218,6 +219,7 @@ class Datasets {
     steps.exportedHooks.push(() => this.markSaved());
     runtime.keepKernel = () => this.list.some((d) => d.id !== this.currentId && d.live != null);
     runtime.onDataLost = () => this.lostAll();
+    setLiveOthers(() => this.liveRecs.filter((d) => d.id !== this.currentId));
     runtime.onBackend = () => void this.syncLive();
   }
 
