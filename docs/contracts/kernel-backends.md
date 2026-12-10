@@ -133,6 +133,15 @@ interface KernelProfile {
 - S3 works, with the files moving between the bucket and the kernel machine and the credentials staying in the
   browser (below, "S3 with a kernel"). Not with a kernel: a `.zarr` in a bucket with credentials (read in place, one
   request per chunk), Save to S3 as `.zarr`, saving a browser copy (there is none).
+- Saving (Export dialog, `state/serverSave.svelte.ts`): Destination "Server files | Download | S3", Server files the
+  default. Server files: `dataset.save_server {path, fmt: 'h5ad' | 'zarr', replace}` writes the open dataset in place
+  (gzip `.h5ad`, or a web `.zarr` folder as Save to S3 writes it); the path must resolve inside the root
+  (`kernel._inside_root`); the write goes to a hidden `.part-<id>.<name>` sibling and takes the name when complete, so
+  a failed or canceled write keeps the old file; a taken name needs `replace` (FileExistsError); a read-only folder is
+  PermissionError, a full disk DiskFull. The dataset is then marked Saved (as after an S3 save). Download:
+  `dataset.export_h5ad` is the kernel's temp `.h5ad` (`dataset.save_temp`) downloaded through the comm
+  (`dataset.read_file`, 8 MB pieces; progress "Writing", then "Downloading"), dropped after; the browser holds the
+  whole file before saving it (a warning above 2 GB). Excel: `result.xlsx_temp`, downloaded the same way.
 - Attach Metadata's tables (`path` of the step is the absolute path the kernel opens; the History row shows it under
   the Jupyter root): picked in the Choose a table dialog's Server files (`table.server_file`, read in place), taken
   from this browser (uploaded in 8 MB chunks to the temp folder, then `table.adopt` keeps it as
