@@ -57,12 +57,12 @@ export interface KernelBackendOptions {
 
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
-  'table.upload': 'Tables from this browser',
-  'packages.install': 'Installing packages',
-  'snapshot.save': 'Browser storage',
-  'snapshot.restore': 'Browser storage',
-  'snapshot.export': 'Browser storage',
-  'merge.stage': 'Merging datasets not open',
+  'table.upload': 'tables from this browser',
+  'packages.install': 'installing packages',
+  'snapshot.save': 'browser storage',
+  'snapshot.restore': 'browser storage',
+  'snapshot.export': 'browser storage',
+  'merge.stage': 'merging datasets not open',
   'result.xlsx': 'Excel export',
   'dataset.export_h5ad': 'h5ad export',
 };
@@ -89,7 +89,7 @@ const urlName = (url: string) => {
   }
 };
 
-const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `${what} · not available with a Jupyter kernel yet` });
+const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `Not available with a kernel yet: ${what}` });
 
 const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
 
@@ -469,7 +469,7 @@ export class KernelBackend implements Backend {
     const sign = (url: string) => signFor(this.s3Auth, url);
     if (source?.kind === 'url') {
       if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
-      if (isZarrUrl(source.url)) return Promise.reject(unsupported('A .zarr in a bucket with credentials'));
+      if (isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
       const name = source.name ?? urlName(source.url);
       return fetchSigned(rpc, sign, { url: source.url, name }, opts).catch((e) => {
         throw this.clean(e);
@@ -481,7 +481,7 @@ export class KernelBackend implements Backend {
         throw this.clean(e);
       });
     }
-    return Promise.reject(unsupported('Opening files from this browser'));
+    return Promise.reject(unsupported('opening files from this browser'));
   }
 
   // ------------------------------------------------------------------ Save to S3 (the kernel writes and uploads)
@@ -490,8 +490,8 @@ export class KernelBackend implements Backend {
    *  it through URLs signed here (s3Upload). A browser copy or a .zarr: Unsupported with a kernel. */
   private async s3Save(p: ParamsOf<'s3.save'>, opts?: CallOptions): Promise<{ bytes: number; files: number }> {
     this.cancelBeforeUpload = false; // here, not when the write starts: a Cancel while it waits counts
-    if (p.copy) throw unsupported('Saving a browser copy');
-    if (p.fmt === 'zarr') throw unsupported('Saving as .zarr');
+    if (p.copy) throw unsupported('saving a browser copy');
+    if (p.fmt === 'zarr') throw unsupported('saving as .zarr');
     const old = this.saves.get(p.job);
     if (old) await this.freeSave(old);
     opts?.onEvent?.({ type: 'progress', label: 'Writing' });
