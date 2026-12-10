@@ -523,8 +523,21 @@ try {
     assert(toB.live_id === idB && toB.history.length === 0, '9. activate B: no QC there');
     const miss = await rejects(b.call('dataset.activate', { id: 'nope' }), '9. activate an unknown id');
     assert(miss.type === 'LookupError', `9. activate an unknown id: ${miss.type}`);
+    // an open that doesn't activate (Undo of a Remove on a row that isn't current): B stays active and untouched
+    const sC = await timed('dataset.open C with activate: false', () => b.call('dataset.open', { staged: { path: dataPath, name: 'third.h5ad' }, activate: false }));
+    const idC = sC.live_id;
+    assert(idC && idC !== idA && idC !== idB && sC.history.length === 0 && sC.bytes > 0, `9. activate: false: C added with its own id (${idC}) and size (${sC.bytes} bytes)`);
+    lv = await b.call('dataset.live', {});
+    same([lv.active, lv.datasets.map((d) => d.id)], [idB, [idA, idB, idC]], '9. B is still active, C listed by dataset.live');
+    assert(lv.datasets.find((d) => d.id === idC).bytes === sC.bytes, '9. dataset.live reports the size the open returned');
+    const cur = await b.call('dataset.summary', {});
+    assert(cur.live_id === idB && cur.n_obs === N && cur.history.length === 0, '9. the active dataset is unchanged');
+    const toC = await b.call('dataset.activate', { id: idC });
+    assert(toC.live_id === idC && toC.name === 'third.h5ad' && toC.n_obs === N && toC.history.length === 0, '9. activate C: its own summary and History');
+    await b.call('dataset.activate', { id: idB });
+    assert((await b.call('dataset.unload', { ids: [idC] })).unloaded[0] === idC, '9. C unloaded');
     // merge the two where they are: nothing staged
-    const inputs = [{ key: idA, value: 'A', name: 'A' }, { key: idB, value: 'B', name: 'B' }];
+    const inputs =[{ key: idA, value: 'A', name: 'A' }, { key: idB, value: 'B', name: 'B' }];
     const pv = await timed('merge.preview of two live datasets', () => b.call('merge.preview', { inputs, join: 'inner', label: 'batch', equalize_depth: false }));
     assert(pv.datasets.length === 2 && pv.errors.length === 0 && pv.datasets.every((r) => r.n_obs === N), `9. merge.preview: two inputs of ${N} cells`);
     const m = await timed('merge.create of two live datasets', () => b.call('merge.create', { inputs, name: 'merged', join: 'inner', label: 'batch', equalize_depth: false }));
