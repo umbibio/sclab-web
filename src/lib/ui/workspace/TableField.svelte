@@ -102,6 +102,8 @@
     const a = ask;
     clearTimeout(timer);
     if (!a) {
+      // an upload under way has no path yet: setting `busy` re-runs this, and it must not drop the upload's answer
+      if (busy) return;
       seq++;
       preview = null;
       error = '';
