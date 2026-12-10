@@ -1,7 +1,7 @@
 <!-- The switcher's asks (LayoutB.dc.html dsDlg): load a not-loaded dataset from its source ("Load into memory · 0.5 GB ·
      about 15 s", Cancel / Load), clear a Modified copy from browser storage (Cancel / Export… / Clear), remove a dataset
      a merge came from (Cancel / Remove), unload a Modified dataset from a kernel's memory ("Unload Bladder?", Cancel /
-     Export… / Unload), close a modified dataset (Cancel / Discard changes / Keep in browser, or Export…
+     Export… / Unload), remove a Modified dataset live in a kernel ("Remove Bladder?", Cancel / Export… / Remove), close a modified dataset (Cancel / Discard changes / Keep in browser, or Export…
      without browser storage; CLOSE_TEXT has the words). Escape, the close button or Cancel change nothing. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
@@ -28,11 +28,12 @@
     if (dlg.kind === 'unload')
       return {
         title: datasets.noStore ? LIVE_TEXT.unloadTitle(d.name) : `Clear ${d.name} from browser storage?`,
-        line: 'Changes since the last export are lost',
+        line: LIVE_TEXT.changesLost,
         width: 440,
         muted: false,
         notes: [] as string[],
       };
+    if (dlg.kind === 'removeLive') return { title: LIVE_TEXT.removeTitle(d.name), line: LIVE_TEXT.changesLost, width: 440, muted: false, notes: [] as string[] };
     const kids = datasets.kids(d.id).map((k) => `“${k.name}”`);
     return { title: `Remove ${d.name}`, line: `${kids.join(', ')} ${kids.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`, width: 480, muted: false, notes: [] as string[] };
   });
@@ -82,6 +83,9 @@
           {/if}
         {:else if dlg.kind === 'load'}
           <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.confirmLoad()}>Load</button>
+        {:else if dlg.kind === 'removeLive'}
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void datasets.exportThenClose(d.id)}>{CLOSE_TEXT.export}</button>
+          <button type="button" class="btn" data-sc="btn-danger" bind:this={primary} onclick={() => void datasets.doRemove(d.id)}>{LIVE_TEXT.remove}</button>
         {:else if dlg.kind === 'unload'}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void datasets.exportThenClose(d.id)}>Export…</button>
           <button type="button" class="btn" data-sc="btn-danger" bind:this={primary} onclick={() => void datasets.doUnload(d.id)}>{datasets.noStore ? LIVE_TEXT.unload : 'Clear'}</button>

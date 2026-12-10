@@ -14,7 +14,7 @@
 import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
-import { setLiveOthers } from './kernelRestart.svelte';
+import { setCurrentName, setLiveOthers } from './kernelRestart.svelte';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
@@ -117,7 +117,7 @@ export interface MergeForm {
 }
 
 /** `close`: Close of a modified dataset asks first; `storage`: whether browser storage can take it (Keep in browser). */
-export type DsDialog = { kind: 'load' | 'unload' | 'remove'; id: string } | { kind: 'close'; id: string; storage: boolean } | null;
+export type DsDialog = { kind: 'load' | 'unload' | 'remove' | 'removeLive'; id: string } | { kind: 'close'; id: string; storage: boolean } | null;
 
 /** Close's words in one place (the button labels may still change after the design review). */
 export const CLOSE_TEXT = {
@@ -146,6 +146,10 @@ export const LIVE_TEXT = {
   notLive: 'Not in kernel memory',
   unloadTitle: (name: string) => `Unload ${name}?`,
   unload: 'Unload',
+  /** Remove on a Modified dataset live in the kernel: asks like Unload */
+  removeTitle: (name: string) => `Remove ${name}?`,
+  remove: 'Remove',
+  changesLost: 'Changes since the last export are lost',
   unloaded: (name: string, bytes: number) => `Unloaded ${name} · ${gb(bytes)} freed`,
   unloadedN: (n: number, bytes: number) => `Unloaded ${n} datasets · ${gb(bytes)} freed`,
   memTitle: 'Not enough kernel memory',
@@ -220,6 +224,7 @@ class Datasets {
     runtime.keepKernel = () => this.list.some((d) => d.id !== this.currentId && d.live != null);
     runtime.onDataLost = () => this.lostAll();
     setLiveOthers(() => this.liveRecs.filter((d) => d.id !== this.currentId));
+    setCurrentName(() => this.current?.name);
     runtime.onBackend = () => void this.syncLive();
   }
 
@@ -1184,17 +1189,33 @@ class Datasets {
       this.dialog = { kind: 'remove', id };
       return;
     }
+    if (this.removeAsks(this.rec(id)!)) {
+      this.closeMenu();
+      this.dialog = { kind: 'removeLive', id };
+      return;
+    }
     void this.doRemove(id);
   }
 
+  /** A Modified dataset live in a kernel asks before it is removed (its changes are lost, Undo reloads the source). */
+  private removeAsks(r: DsRecord): boolean {
+    return this.isLive(r) && this.editOf(r) === 'Modified';
+  }
+
   async doRemove(id: string) {
+    const was = this.dialog;
     this.dialog = null;
     const r = this.rec(id);
     if (!r || this.removeBlock() || (id === this.currentId && this.block)) return;
+    // the merge ask was answered: a Modified live dataset asks next
+    if (was?.kind === 'remove' && this.removeAsks(r)) {
+      this.dialog = { kind: 'removeLive', id };
+      return;
+    }
     const at = this.list.indexOf(r);
     const wasCurrent = id === this.currentId;
     if (wasCurrent) await this.capture(r);
-    // a kernel frees it (Undo brings the row back Not loaded)
+    // a kernel frees it (Undo reloads it from its source)
     const liveId = this.noStore ? this.liveOf(r) : null;
     if (liveId) this.dropLive(r);
     this.list = this.list.filter((d) => d.id !== id);
@@ -1206,6 +1227,11 @@ class Datasets {
         const l = [...this.list];
         l.splice(Math.min(at, l.length), 0, r);
         this.list = l;
+        // it was live in the kernel: Undo loads it again from its source (no source or a busy app: it stays Not loaded)
+        if (liveId && r.source && this.noStore) {
+          const go = () => void this.switchTo(r.id, true);
+          if (!this.askMemory(r.name, r.bytes, 'open', go)) go();
+        }
       },
     };
     toasts.push('info', `Removed ${r.name}`, undo);
