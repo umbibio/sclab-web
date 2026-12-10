@@ -1,6 +1,6 @@
 # Kernel backends
 
-How sclab-web runs Python outside the browser. Status: v1 in progress (setups 1 and 3 below).
+How sclab-web runs Python outside the browser. Status: v1 in progress (setups 1, 3 and 4 below).
 
 ## Setups
 
@@ -9,7 +9,7 @@ How sclab-web runs Python outside the browser. Status: v1 in progress (setups 1 
 | 1 | Localhost server | any static host (pages) | user's `jupyter server` | cross-origin | token header |
 | 2 | Remote HTTPS server (later) | any static host | remote Jupyter Server | cross-origin, https/wss only | token header, maybe a proxy login |
 | 3 | Local app | `sclab-web` command (Jupyter server extension) | the same server | same origin | Jupyter cookie + XSRF |
-| 4 | Hosted multi-user (later) | JupyterHub user server, or a static host | one isolated server per user | same origin (or configured) | hub OAuth |
+| 4 | JupyterHub | each user's own single-user server (the extension, as setup 3) | that server | same origin | the Hub's login (its OAuth cookie) + XSRF |
 
 One protocol for all of them: Jupyter Server REST + kernel WebSocket, with sclab-web's RPC carried in a Jupyter comm.
 The app never assumes `localhost`; everything comes from a connection profile.
@@ -26,6 +26,55 @@ The app never assumes `localhost`; everything comes from a connection profile.
   - `sclab-web` command: starts Jupyter Server with the extension and opens `…/sclab/` (setup 3).
   - Depends on `sclab`, `jupyter_server`, `ipykernel`.
 
+## Setup 4: JupyterHub
+
+Setup 3 on every user's own server (decided 2026-12-09): the `sclab-web` wheel in the single-user image; its extension
+serves the app at `/user/<name>/sclab/` (named servers `/user/<name>/<server>/sclab/`), same origin, signed in through
+the Hub (no token in the browser, no allowed origin, no OAuth code of ours). The deployment (image, Z2JH values) lives
+in a separate repo. Checked end to end by `npm run check:hub` (scripts/check-hub.mjs: a real JupyterHub 6.2 with
+configurable-http-proxy, DummyAuthenticator, SimpleLocalProcessSpawner, all on 127.0.0.1; `npm run hub:env` installs it
+under `$TMPDIR`, nothing into .venv-kernel).
+
+- **Required config**: none beyond the wheel. `c.Spawner.default_url = '/sclab/'` opens the app when the server starts
+  (`/user/<name>/` redirects there; JupyterLab stays at `/lab`). Cookie-authenticated websockets must stay allowed
+  (`HubOAuth.allow_websocket_cookie_auth`, default on): the kernel socket carries no token. No JupyterLab launcher entry
+  (it would need jupyter-server-proxy or a lab extension).
+- **Assets are public**: the build's files other than `index.html` are served without a login, as Jupyter's own
+  `/static/`. A Hub server checks XSRF on every cookie-authenticated request that is not a page load (`Sec-Fetch-Mode`
+  other than navigate); a module script loads in CORS mode without an XSRF header, so it was refused and sent through
+  OAuth in a loop. `index.html` (the profile) still needs the login, and no other path or spelling serves it.
+- **XSRF**: every REST call sends `X-XSRFToken` from the `_xsrf` cookie (path `/user/<name>/`; the most specific one first,
+  as browsers order them); the Hub needs it on GETs too. The page sets it (IndexHandler touches `xsrf_token`).
+- **Profile**: under `jupyterhub-singleuser` (told by its identity provider's `hub_auth`, not by `JUPYTERHUB_*` variables
+  alone: a server started by hand in a Hub terminal inherits them) the injected JSON adds
+  `hub: {user, server_name, hub_prefix, control_panel, login}` (the owner, '' for the default server, `/hub/`,
+  `/hub/home`, `/hub/login`; absolute URLs when the Hub has its own host). Never `JUPYTERHUB_API_TOKEN` or a cookie
+  value; the identity provider's `token` is not read.
+- **Settings → Backend**: no segment (the build has no Pyodide, as in setup 3: there is no switch to the browser); a
+  card "Jupyter kernel · your JupyterHub server" (" · <server>" for a named one), the version line, a "Hub control
+  panel" link (new tab), the connection's state with its action.
+- **Lapses** (`profile.ts hubLapse`, `jupyter.ts lapseOf`; any REST call of the kernel connection or the contents API,
+  the reconnect attempts included). Behind the Hub's proxy, as checked against JupyterHub 6.2:
+  - Signed out (the server's cookie gone or refused): 403 (a 401/403 is confirmed by `GET api/status`, so a folder
+    refused for its permissions is not a lapse); the Hub's own session gone too: a redirect that ends on the Hub's login
+    page (HTML). The connection is lost at once with cause `signedOut` (`KernelAuth` · "Signed out of JupyterHub"); this
+    tab's kernel id is kept. Sign in = the Hub's login with `next` back to the app; the reloaded page reattaches the
+    same kernel with its data.
+  - The server stopped (culled, stopped from the control panel): its socket closes; the proxy hands the path to the
+    Hub, which answers 424 (503 with `use_legacy_stopped_server_status_code`; 502/503 from the proxy). Lost at once with
+    cause `stopped` (`KernelServerStopped` · "JupyterHub server stopped"), no five attempts; the kernel id is forgotten.
+    Start server = the Hub's spawn page (`/hub/spawn/<user>[/<server>]`) with `next` back to the app; a new kernel boots,
+    the data is reopened from its source.
+  - A kernel culled by the server itself: as before ("The kernel no longer exists").
+  - Toasts "Signed out of JupyterHub" + Sign in, "JupyterHub server stopped" + Start server; the top bar's tooltip says
+    which; the boot screen's causes become the Hub's.
+- **Memory meter**: the cgroup limit (in a container `/sys/fs/cgroup/memory.max`, v1 `memory.limit_in_bytes`); none
+  found, the spawner's `MEM_LIMIT` (`Spawner.mem_limit`, inherited by the kernel; e.g. SystemdSpawner, whose unit cgroup
+  isn't the process's root one), shown as a limit; else the host's memory.
+- **Not supported**: per-user subdomains untested (the URLs are absolute then; `next` is the whole URL); a Hub that
+  disables cookie-authenticated websockets; spawn progress inside the app (Start server goes to the Hub's pages); the
+  pages build talking to a Hub server cross-origin (that is setup 2 with a Hub token).
+
 ## Connection profile
 
 ```ts
@@ -34,6 +83,7 @@ interface KernelProfile {
   auth: { kind: 'token'; token: string } | { kind: 'cookie' };  // cookie: same origin, X-XSRFToken from _xsrf
   sameOrigin: boolean;
   kernelName?: string;        // default 'python3'
+  hub?: { user: string; serverName: string; hubPrefix: string; controlPanel: string; login: string };  // setup 4
 }
 ```
 
@@ -84,7 +134,7 @@ interface KernelProfile {
   browser (below, "S3 with a kernel"). Not with a kernel: a `.zarr` in a bucket with credentials (read in place, one
   request per chunk), Save to S3 as `.zarr`, saving a browser copy (there is none), tables for Attach Metadata from
   this browser or a bucket (`table.upload`).
-- Memory meter: kernel RSS against the cgroup limit, else host memory.
+- Memory meter: kernel RSS against the cgroup limit, else a JupyterHub spawner's `MEM_LIMIT`, else host memory.
 - Every option the kernel's environment has installed is offered.
 - If the kernel restarted, its data is gone: "The kernel was restarted and has no data", reopen from source.
 
@@ -177,7 +227,8 @@ s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
 ## Later
 
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
-- Setup 4: JupyterHub (OAuth, per-user servers, spawn progress through the hub API), deployment image.
+- Setup 4 leftovers: the deployment repo (image with the wheel and sclab; Z2JH values: default_url, mem_limit,
+  culling); spawn progress inside the app; per-user subdomains checked.
 - Server-side workspace replaces "Keep in browser"; reattach after reload.
 - Package installs into the kernel use the environment's own manager: `hello()` reports
   `package_manager: {kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none', exe, prefix, reason?}` (pixi env, conda-meta,
