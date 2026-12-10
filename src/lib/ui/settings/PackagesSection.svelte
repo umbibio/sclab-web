@@ -1,38 +1,30 @@
 <!-- Settings > Packages (LayoutB.dc.html): the optional packages (install on demand, this session only; Install, Retry,
      Cancel) and the read-only core list. Status is shared with the step panel's install line and job (state/packages).
-     "Install at startup" (a proposal) is not built: STARTUP_ENABLED stays false in the state module. A Jupyter kernel (v1):
-     the kernel's own environment, read-only; a missing package shows the command that installs it there, to copy. -->
+     "Install at startup" (a proposal) is not built: STARTUP_ENABLED stays false in the state module. A Jupyter kernel: the
+     kernel's own environment; Install asks first (InstallDialog: the exact command, where it goes, or why it can't), then
+     runs the environment's manager there; its card (KernelInstallCard) sits under the row: progress and output, Stop,
+     the outcome; Retry after a failure; "Installed · restart the kernel to use it" + Restart kernel when the kernel had
+     an old version imported. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { packages, type FeatureState } from '../../state/packages.svelte';
-  import { installCommand, kernelManager } from '../../state/kernel.svelte';
+  import { kernelRestart } from '../../state/kernelRestart.svelte';
+  import { clock } from '../../state/clock.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
   import { mb } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import Icon from '../Icon.svelte';
+  import KernelInstallCard from './KernelInstallCard.svelte';
 
   const features = $derived(packages.features);
   const core = $derived(packages.info?.core ?? []);
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
-  /** kernel: the command that installs what the feature misses (all its packages when none is reported) */
-  const kernelCmd = (f: FeatureState) => {
-    const miss = f.packages.filter((p) => !p.version).map((p) => p.name);
-    return installCommand((miss.length ? miss : f.packages.map((p) => p.name)).join(' ') || f.feature, kernelManager());
+  /** kernel: the elapsed time of a running install, "0:42" */
+  const elapsed = (f: FeatureState) => {
+    const s = clock.since(packages.runs[f.feature]?.startedAt);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
-  let copied = $state('');
-  let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  function copy(f: FeatureState, cmd: string) {
-    try {
-      void navigator.clipboard?.writeText(cmd);
-    } catch {
-      /* clipboard refused */
-    }
-    copied = f.feature;
-    clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => (copied = ''), 1500);
-  }
-  $effect(() => () => clearTimeout(copyTimer));
 
   let open = $state<Record<string, boolean>>({});
   let coreOpen = $state(false);
@@ -54,6 +46,21 @@
       if (type === 'Cancelled') toasts.push('info', 'Install canceled · nothing installed');
       // a failure shows in the row (Failed · reason, Retry); Stop restarts Python and clears it
       else if (type !== 'Stopped') toasts.push('error', `Can't install ${f.feature} · ${packages.feature(f.feature)?.message ?? 'failed'}`, { label: 'Retry', run: () => void install(f) });
+    }
+  }
+
+  /** Kernel: the confirm, then the environment's manager; the card under the row shows how it goes. */
+  async function kernelInstall(f: FeatureState) {
+    const choice = await packages.confirm(f.feature);
+    if (!choice) return;
+    try {
+      const res = await packages.install(f.feature, undefined, choice);
+      if (res.restart?.length) toasts.push('warning', `Installed ${f.feature} · restart the kernel to use it`, { label: 'Restart kernel', run: () => kernelRestart.ask() });
+      else toasts.push('success', `Installed ${f.feature}${res.version ? ` ${res.version}` : ''}`);
+    } catch (e) {
+      const type = toErrorInfo(e).type;
+      if (type === 'Cancelled') toasts.push('warning', 'Install stopped · the environment may be left partly installed');
+      else if (type !== 'Stopped') toasts.push('error', `Can't install ${f.feature} · ${packages.feature(f.feature)?.message ?? 'failed'}`, { label: 'Retry', run: () => void kernelInstall(f) });
     }
   }
 </script>
@@ -108,11 +115,20 @@
             <span role="cell" class="dl">{kernel ? '–' : download(f)}</span>
             <span role="cell" class="status">
               {#if kernel}
-                <span class="st {f.installed ? 'installed' : 'missing'}">
-                  {#if f.installed}<Icon name="circle-check" size={16} />{/if}
-                  {f.installed ? 'Installed' : 'Not installed'}
+                <span class="st {f.status}">
+                  {#if f.status === 'installed'}<Icon name="circle-check" size={16} />{/if}
+                  {#if f.status === 'failed'}<Icon name="circle-x" size={16} />{/if}
+                  {#if f.status === 'restart'}<Icon name="triangle-alert" size={16} />{/if}
+                  {f.status === 'installed'
+                    ? 'Installed'
+                    : f.status === 'installing'
+                      ? `Installing · ${elapsed(f)}`
+                      : f.status === 'failed'
+                        ? `Failed · ${f.message}`
+                        : f.status === 'restart'
+                          ? 'Installed · restart the kernel to use it'
+                          : 'Not installed'}
                 </span>
-                {#if !f.installed}<code class="cmd">{kernelCmd(f)}</code>{/if}
               {:else}
               <span class="st {f.status}">
                 {#if f.status === 'installed'}<Icon name="circle-check" size={16} />{/if}
@@ -139,10 +155,23 @@
             </span>
             <span role="cell" class="act">
               {#if kernel}
-                {#if !f.installed}
-                  {@const cmd = kernelCmd(f)}
-                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(f, cmd)}
-                    >{copied === f.feature ? 'Copied' : 'Copy'}</button
+                {#if f.status === 'restart'}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-sc="btn-secondary"
+                    disabled={!!kernelRestart.block}
+                    title={kernelRestart.block || undefined}
+                    onclick={() => kernelRestart.ask()}>Restart kernel</button
+                  >
+                {:else if f.status === 'not-installed' || f.status === 'failed'}
+                  <button
+                    type="button"
+                    class="btn btn-sm"
+                    data-sc="btn-secondary"
+                    aria-label="{f.status === 'failed' ? 'Retry' : 'Install'} {f.feature}"
+                    disabled={!!packages.ask}
+                    onclick={() => void kernelInstall(f)}>{f.status === 'failed' ? 'Retry' : 'Install'}</button
                   >
                 {/if}
               {:else if f.status === 'installing'}
@@ -166,6 +195,13 @@
               {/if}
             </span>
           </div>
+          {#if kernel && packages.runs[f.feature]}
+            <div role="row">
+              <div role="cell" aria-colspan="7" class="detail">
+                <KernelInstallCard feature={f.feature} />
+              </div>
+            </div>
+          {/if}
           {#if isOpen}
             <div role="row">
               <div role="cell" aria-colspan="7" class="detail">
@@ -237,16 +273,6 @@
   }
   .muted {
     color: var(--sc-muted);
-  }
-  .cmd {
-    display: block;
-    margin-top: var(--sc-s-1);
-    font-family: var(--sc-font-mono);
-    font-size: var(--sc-fs-sm);
-    line-height: var(--sc-lh-body);
-    color: var(--sc-ink);
-    overflow-wrap: anywhere;
-    user-select: all;
   }
   .mono {
     font-family: var(--sc-font-mono);
@@ -342,6 +368,10 @@
   }
   .st.failed {
     color: var(--sc-danger-ink);
+    font-weight: var(--sc-fw-medium);
+  }
+  .st.restart {
+    color: var(--sc-warn-ink);
     font-weight: var(--sc-fw-medium);
   }
   .st.installing {

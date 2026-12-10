@@ -14,7 +14,8 @@
 //
 // Cancel = POST interrupt (KeyboardInterrupt: the reply is type 'Cancelled'). Stop = POST restart: pending calls reject
 // with 'Stopped', then the bootstrap runs again. Methods whose work the Pyodide worker does in the browser (files read
-// into MEMFS, OPFS browser storage, package installs, exports read back from MEMFS) reject with 'Unsupported'. S3 works
+// into MEMFS, OPFS browser storage, exports read back from MEMFS) reject with 'Unsupported'. Package installs run the
+// environment's own manager in the kernel (packages.plan, packages.install; cancelInstall interrupts). S3 works
 // through URLs this browser signs (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here.
 import type { Backend, CallOptions } from '../backend';
 import { objectUrl } from '../../storage/s3';
@@ -58,7 +59,6 @@ export interface KernelBackendOptions {
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
   'table.upload': 'tables from this browser',
-  'packages.install': 'installing packages',
   'snapshot.save': 'browser storage',
   'snapshot.restore': 'browser storage',
   'snapshot.export': 'browser storage',
@@ -104,6 +104,7 @@ interface Pending {
   reject: (e: unknown) => void;
   opts?: CallOptions;
   msgId: string;
+  method?: Method;
 }
 
 /** ms to wait for an execute's iopub output (stdout, idle) once its shell reply is in */
@@ -622,7 +623,7 @@ export class KernelBackend implements Backend {
     const id = this.nextId++;
     const m = makeMessage('shell', 'comm_msg', { comm_id: this.commId, data: { id, method, params: params ?? {} } }, this.conn.session);
     return new Promise<ResultOf<M>>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts, msgId: m.header.msg_id });
+      this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts, msgId: m.header.msg_id, method });
       this.byMsg.set(m.header.msg_id, id);
       this.conn.send(m);
     });
@@ -635,8 +636,14 @@ export class KernelBackend implements Backend {
     });
   }
 
+  /** Cancel of a package install: the kernel's interrupt, when the install is the call it runs (the first pending: calls
+   *  run in order); its handler ends the manager's process tree and the call rejects with 'Cancelled'. */
   cancelInstall() {
-    /* packages.install is Unsupported */
+    const first = Math.min(...this.pending.keys());
+    if (this.pending.get(first)?.method !== 'packages.install') return;
+    void this.conn.interrupt().catch(() => {
+      /* the reply still comes, or the connection's state says why not */
+    });
   }
 
   setS3Auth(list: S3Auth[]) {

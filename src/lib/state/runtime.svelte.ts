@@ -292,6 +292,13 @@ class Runtime {
     if (this.conn.state === 'restarted') this.conn = { state: 'connected' };
   }
 
+  /** The kernel was restarted at the user's request (Restart kernel · Restart only) with a dataset open: its data is gone,
+   *  as after a restart on its own (locked "Reopen the dataset first" until dataBack), without that restart's toast. */
+  lostData() {
+    this.noData = true;
+    this.conn = { state: 'restarted', message: 'The kernel was restarted and has no data' };
+  }
+
   /** Discard the runtime and start a fresh one (Retry after a failed boot, and Stop). */
   restart(): Promise<EnvInfo> {
     this.reset();

@@ -249,7 +249,6 @@ try {
     ['dataset.open', { source: { kind: 'file', file } }],
     ['dataset.view', { source: { kind: 'dir', name: 'a.zarr', files: [] } }],
     ['table.upload', { file, name: 't.csv' }],
-    ['packages.install', { feature: 'scrublet' }],
     ['snapshot.save', { id: 'a' }],
     ['snapshot.restore', { id: 'a' }],
     ['snapshot.export', { id: 'a' }],

@@ -11,6 +11,8 @@
   import Picker from './lib/ui/picker/Picker.svelte';
   import Workspace from './lib/ui/workspace/Workspace.svelte';
   import S3ConnectDialog from './lib/ui/s3/S3ConnectDialog.svelte';
+  import InstallDialog from './lib/ui/settings/InstallDialog.svelte';
+  import RestartDialog from './lib/ui/settings/RestartDialog.svelte';
 
   onMount(() => {
     runtime
@@ -31,3 +33,6 @@
   <Picker />
 {/if}
 <S3ConnectDialog />
+<!-- a kernel install's confirm and Restart kernel's (Settings → Packages, a step's Install and run) -->
+<InstallDialog />
+<RestartDialog />
