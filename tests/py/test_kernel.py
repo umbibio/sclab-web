@@ -49,9 +49,26 @@ def test_reply_shape_and_errors(comm):
 
 
 def test_unsupported(comm):
-    for m in ("snapshot.read", "packages.install", "dataset.export_h5ad", "s3.list"):
+    for m in ("snapshot.read", "dataset.export_h5ad", "s3.list"):
         r = comm.call(m)
         assert r["ok"] is False and r["error"]["type"] == "Unsupported", m
+
+
+def test_packages_plan_and_refusals(comm):
+    """packages.plan / packages.install over the comm (nothing is installed here: tests/py/test_pkginstall.py installs
+    into throwaway venvs): the plan of a feature, PEP 508 checks before anything runs."""
+    r = comm.call("packages.plan", {"feature": "scrublet"})
+    assert r["ok"] is True, r
+    p = r["result"]
+    assert p["feature"] == "scrublet" and p["packages"] == ["scrublet"]
+    assert p["kind"] in ("uv", "pip", "conda", "pixi", "none")
+    assert "scrublet" in p["command"] and "argv" not in p
+    assert set(p["target"]) == {"path", "how"}
+    for bad in (["-r", "x"], ["--index-url=http://x"], ["a b"], ["x\n-e y"], ["/abs/path"], [""]):
+        r = comm.call("packages.install", {"packages": bad})
+        assert r["ok"] is False and r["error"]["type"] == "BadRequirement", bad
+    r = comm.call("packages.plan", {"feature": "R"})
+    assert r["ok"] is False and r["error"]["type"] == "BadRequirement"
 
 
 def test_events(comm):
@@ -87,6 +104,8 @@ def test_packages_list_is_the_kernel_environment(comm):
     for f in res["features"]:
         assert f["bytes"] == 0 and f["used_by"], f
         assert isinstance(f["installed"], bool)
+        # the app installs it, except R's bridge (rpy2 / anndata2ri: their command to copy)
+        assert f["installable"] is not any(p["name"] in ("rpy2", "anndata2ri") for p in f["packages"]), f
         assert all(p["name"] for p in f["packages"])
     core = {c["name"]: c["version"] for c in res["core"]}
     assert core["sclab"] and core["numpy"]

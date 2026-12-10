@@ -418,24 +418,28 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
         // a test's own answer: a result, {error}, or a promise of one (slow calls); `interrupt` rejects a running one
         const run = Promise.resolve().then(() => h(p, { files, event, kernel: k }));
         let settled = false;
-        k.running = {
+        // the call an interrupt rejects; one answered later leaves a newer call's mark alone
+        const mine = {
           timer: null,
           reply: (body) => {
             settled = true;
             reply(body);
           },
         };
+        k.running = mine;
+        const done = () => {
+          settled = true;
+          if (k.running === mine) k.running = null;
+        };
         run.then(
           (r) => {
             if (settled) return;
-            settled = true;
-            k.running = null;
+            done();
             reply(r && r.error ? { ok: false, error: r.error } : { ok: true, result: r });
           },
           (e) => {
             if (settled) return;
-            settled = true;
-            k.running = null;
+            done();
             reply({ ok: false, error: { type: e.type ?? 'Error', message: String(e.message ?? e) } });
           },
         );

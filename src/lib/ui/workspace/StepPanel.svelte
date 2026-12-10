@@ -25,6 +25,7 @@
   import { hostLock } from '../../state/kernelLock.svelte';
   import { kernelUi } from '../../state/kernel.svelte';
   import Icon from '../Icon.svelte';
+  import KernelInstallCard from '../settings/KernelInstallCard.svelte';
   import CombineCalls from './CombineCalls.svelte';
   import GeneField from './GeneField.svelte';
   import GeneXField from './GeneXField.svelte';
@@ -153,8 +154,13 @@
   const offerLine = $derived.by(() => {
     if (!offer) return '';
     const n = (packages.feature(offer.feature)?.packages.length ?? 1) - 1;
-    return `Needs ${offer.label}${n > 0 ? ` + ${fmtCount(n, 'dep')}` : ''} · ${mb(offer.bytes)}`;
+    // a kernel: its own manager installs it (nothing downloaded by the app)
+    return `Needs ${offer.label}${n > 0 ? ` + ${fmtCount(n, 'dep')}` : ''}${runtime.backend.kind === 'kernel' ? '' : ` · ${mb(offer.bytes)}`}`;
   });
+  /** a kernel install of this step's package that failed: its card (the last error line, the output, the command) */
+  const failedInstall = $derived(
+    runtime.backend.kind === 'kernel' && offer && run?.install && packages.runs[offer.feature]?.state === 'failed' ? offer.feature : '',
+  );
 </script>
 
 {#if !schema}
@@ -322,6 +328,7 @@
                 <pre>{run.error.traceback}</pre>
               </details>
             {/if}
+            {#if failedInstall && !mine}<KernelInstallCard feature={failedInstall} head={false} />{/if}
           {/if}
 
           {#if blockedLine && !reasons.unavailable && !busy && !ui.tableFetching}

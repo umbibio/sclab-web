@@ -33,14 +33,14 @@ from .pkgmgr import detect_package_manager
 TARGET = "sclab_web"
 PROTOCOL = 1
 
-# Methods the browser-only parts of the app use (files staged in the page, OPFS snapshots, S3, installs): refused here
+# Methods the browser-only parts of the app use (files staged in the page, OPFS snapshots, S3): refused here. Package
+# installs run the environment's own manager (pkginstall, registered by register()).
 UNSUPPORTED = frozenset(
     {
         "dataset.export_h5ad",
         "dataset.export_zarr",
         "dataset.stage",
         "result.xlsx_write",
-        "packages.install",
     }
 )
 UNSUPPORTED_PREFIXES = ("snapshot.", "s3.")
@@ -1020,6 +1020,19 @@ _bridge = _Bridge()
 _atexit_set: list = []
 
 
+def _register_installs() -> None:
+    """packages.plan / packages.install through the environment's own manager (pkginstall), and the features the app
+    offers to install (steps' "Install and run", Settings → Packages)."""
+    from . import pkginstall
+
+    rpc.HANDLERS["packages.plan"] = pkginstall.rpc_plan
+    rpc.HANDLERS["packages.install"] = pkginstall.rpc_install
+    try:
+        rpc.S.installable = pkginstall.offerable()
+    except Exception:  # noqa: BLE001 - an sclab without FEATURES: nothing offered
+        rpc.S.installable = {}
+
+
 def register(root: str | None = None) -> None:
     """Register the comm target in this kernel (safe to call again). ``root``: the folder contents paths are relative
     to (default: the kernel's working directory, the server's root_dir)."""
@@ -1038,6 +1051,7 @@ def register(root: str | None = None) -> None:
         atexit.register(_cleanup)
         _atexit_set.append(True)
     rpc.set_progress(_bridge.progress)
-    rpc.S.environment = "kernel"  # packages: the kernel's own environment, read-only
+    rpc.S.environment = "kernel"  # packages: the kernel's own environment
+    _register_installs()
     # re-registering replaces the target, so a second copy of the sources (a newer app) takes over
     get_comm_manager().register_target(TARGET, _bridge.on_open)

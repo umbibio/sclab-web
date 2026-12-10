@@ -30,7 +30,8 @@ import { REPLAY_STEP_SECONDS, RESTART_SECONDS } from '../timings';
 import { fmtSize } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
-import { packages } from './packages.svelte';
+import { packages, type InstallChoice } from './packages.svelte';
+import { kernelRestart } from './kernelRestart.svelte';
 import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { ranMarks, runKey } from './ranmarks';
@@ -1023,6 +1024,14 @@ class Steps {
       return false;
     }
     if (action ? !this.canAction(name, action) : !this.canRun(name)) return false;
+    // with a kernel an install changes the user's environment: it asks first (Cancel runs nothing)
+    let choice: InstallChoice | undefined;
+    const ask = !action && runtime.backend.kind === 'kernel' ? this.installOffer(name) : null;
+    if (ask) {
+      const c = await packages.confirm(ask.feature);
+      if (!c || !this.canRun(name)) return false;
+      choice = c;
+    }
     const preview = action in PREVIEWS;
     clearTimeout(this.timers[name]);
     const schema = this.schema(name);
@@ -1056,8 +1065,8 @@ class Steps {
     try {
       const offer = this.installOffer(name);
       if (offer && !action) {
-        await this.install(name, offer.feature, offer.label);
-        if (!this.canRunAfterInstall(name)) {
+        const usable = await this.install(name, offer.feature, offer.label, choice);
+        if (!usable || !this.canRunAfterInstall(name)) {
           this.endJob(); // still blocked (the panel says why)
           return false;
         }
@@ -1119,6 +1128,13 @@ class Steps {
       if (this.ctx !== ctx) return false;
       const info = toErrorInfo(e);
       if (info.type === 'Stopped' || this.job.phase === 'restoring') return false; // stop() takes over
+      if (e instanceof InstallError && runtime.backend.kind === 'kernel' && isInterrupt(e.info.type)) {
+        // Stop of a kernel install: the manager's processes ended, some packages may be in
+        log.event(`${label} · install of ${e.label} stopped`);
+        this.endJob();
+        toasts.push('warning', 'Install stopped · the environment may be left partly installed');
+        return false;
+      }
       if (e instanceof InstallError) {
         const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(e.info.message);
         this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true };
@@ -1555,11 +1571,14 @@ class Steps {
     return !!s && stepKeys(s).some((k) => NOT_TRANSACTIONAL.has(k));
   }
 
-  /** packages.install, then steps.list again (the step is available now) and its real panel. */
-  private async install(name: string, feature: string, what: string) {
+  /** packages.install, then steps.list again (the step is available now) and its real panel. Kernel: `choice` is the
+   *  confirm's answer; an install the kernel had an old version of imported needs a restart first (toast "Installed
+   *  scrublet · restart the kernel to use it" + Restart kernel): false, the step doesn't run. */
+  private async install(name: string, feature: string, what: string, choice?: InstallChoice): Promise<boolean> {
     Object.assign(this.job, { phase: 'installing', install: what, progress: 0, lastLine: `Installing ${what}` });
+    let restart = false;
     try {
-      await packages.install(feature, (p) => (this.job.progress = p));
+      restart = !!(await packages.install(feature, (p) => (this.job.progress = p), choice)).restart?.length;
     } catch (e) {
       const info = toErrorInfo(e);
       if (info.type === 'Stopped') throw e;
@@ -1567,6 +1586,8 @@ class Steps {
     }
     this.setList(await runtime.backend.call('steps.list', {}));
     await this.refreshPanel(name);
+    if (restart) toasts.push('warning', `Installed ${what} · restart the kernel to use it`, { label: 'Restart kernel', run: () => kernelRestart.ask() });
+    return !restart;
   }
 
   private canRunAfterInstall(name: string): boolean {
@@ -1711,6 +1732,16 @@ class Steps {
     if (this.busy || !s) return;
     const before = s.history.map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
     void this.restore({ name: '', label: s.name, before, snapId: null, started: true, export: true }, { stop: false, outcome: 'reopened', reopen: s.name });
+  }
+
+  /** Restart kernel · Restart and replay (a package installed while an old version was imported): restart the kernel,
+   *  then reopen the source and replay the whole History (the job "Reopening <name>": restarting Python, reopening,
+   *  replaying). Toast "Reopened <name>". */
+  restartAndReplay() {
+    const s = dataset.summary;
+    if (this.busy || !s) return;
+    const before = s.history.map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+    void this.restore({ name: '', label: s.name, before, snapId: null, started: true, export: true }, { stop: true, outcome: 'reopened', reopen: s.name });
   }
 
   /** Toast "Reopen dataset": reopen the source and replay (Python already restarted, no restore point). */

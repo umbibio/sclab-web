@@ -22,8 +22,16 @@
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
+  import KernelInstallCard from '../settings/KernelInstallCard.svelte';
+  import { packages } from '../../state/packages.svelte';
 
   const job = $derived(steps.job);
+  /** a kernel install of the step's feature (its card has the progress, output and Stop) */
+  const kernelFeature = $derived.by(() => {
+    if (job.phase !== 'installing' || runtime.backend.kind !== 'kernel') return '';
+    const f = steps.installOffer(job.step)?.feature ?? job.install;
+    return packages.runs[f] ? f : '';
+  });
   const exp = $derived(job.export);
   const load = $derived(job.load);
   const dsJob = $derived(job.dataset);
@@ -125,7 +133,7 @@
       <Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />
     {/if}
     <span class="title">{nb(title)}</span>
-    {#if !fail && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
+    {#if !fail && !kernelFeature && job.phase !== 'restoring' && job.phase !== 'saving'}<span class="elapsed">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
   </div>
 
   {#if fail}
@@ -135,6 +143,11 @@
         {#if fail.action}<button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3save.act()}>{fail.action}</button>{/if}
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => void s3save.dismiss()}>Dismiss</button>
       </div>
+    </div>
+  {:else if job.phase === 'installing' && kernelFeature}
+    <!-- a kernel install: the manager's command and elapsed time, its last line, the output, Stop -->
+    <div class="body">
+      <KernelInstallCard feature={kernelFeature} head={false} />
     </div>
   {:else if job.phase === 'installing'}
     <div class="body">

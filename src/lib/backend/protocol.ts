@@ -138,8 +138,57 @@ export interface PackageFeature {
   /** extra download */
   bytes: number;
   installed: boolean;
+  /** kernel: the app installs it with the environment's manager (false: R's bridge; its command to copy only) */
+  installable?: boolean;
   /** steps that need it (sclab's own word while unavailable, else a fallback); [] when none is known */
   used_by: { step: string; title: string }[];
+}
+
+/** Why an install into a kernel's environment can't run from the app (sclab_web.pkginstall): a system Python (PEP 668),
+ *  an environment this user can't write (with, or without, pip's user site as the way out), no manager found. */
+export type InstallRefusal = 'external' | 'readonly' | 'readonly-user' | 'none';
+
+/** packages.plan (kernel): the command an install runs, where it installs, or why it can't. */
+export interface InstallPlan {
+  feature: string | null;
+  /** can run (Install); false: `refusal` says why, `command` is still the one to copy */
+  ok: boolean;
+  /** PEP 508 requirements it installs */
+  packages: string[];
+  /** the environment's manager (hello's package_manager kind) */
+  kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none';
+  /** what runs: the manager, or 'user' (pip --user); null when refused */
+  route: 'uv' | 'conda' | 'pixi' | 'pip' | 'user' | null;
+  refusal: InstallRefusal | null;
+  /** the manager detection's reason (kind 'none') */
+  reason?: string | null;
+  /** the exact command, as a shell line to copy ("uv pip install --python ~/.venv/bin/python scrublet") */
+  command: string;
+  /** the manager's command name for the progress line ("uv pip install") */
+  tool: string;
+  /** where it installs: a path (relative to the server root, or ~/…) and how ("uv", "conda, with pip", "pip --user") */
+  target: { path: string; how: string };
+  /** pixi: the manifest it edits and its project folder (~/…) */
+  manifest?: string | null;
+  project?: string | null;
+  /** refusal 'readonly-user': the install for this user instead (packages.install with `user: true`) */
+  user?: { command: string; target: { path: string; how: string }; tool: string } | null;
+}
+
+/** packages.install's answer. The Pyodide worker answers `{feature, installed}` only. */
+export interface InstallResult {
+  feature: string;
+  installed: true;
+  /** kernel: the feature's own package's version now */
+  version?: string | null;
+  packages?: string[];
+  route?: InstallPlan['route'];
+  command?: string;
+  /** distributions the install changed: name -> version */
+  changed?: Record<string, string>;
+  /** kernel: changed distributions the kernel had imported already: they take effect after a kernel restart */
+  restart?: string[];
+  seconds?: number;
 }
 
 export interface PackageList extends EnvInfo {
@@ -1166,7 +1215,10 @@ export interface Methods {
   /** Download and load a feature's packages (progress events "Installing <feature>"), then
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
-  'packages.install': { params: { feature: string }; result: { feature: string; installed: true } };
+  'packages.install': { params: { feature: string; upgrade?: boolean; user?: boolean }; result: InstallResult };
+  /** Kernel only: what packages.install with the same params would run in the kernel's environment, or why it can't
+   *  (nothing runs). Fails with BadRequirement for a feature the app doesn't install. */
+  'packages.plan': { params: { feature: string; upgrade?: boolean; user?: boolean }; result: InstallPlan };
   /** The bundle for Settings: versions, the core packages and every on-demand feature with its install state. Works
    *  without a dataset (`used_by` is then sclab's per-feature step list or a fallback). */
   'packages.list': { params: Record<string, never>; result: PackageList };
