@@ -37,7 +37,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, cookie: '' };
 const M = await import(pathToFileURL(join(out, 'move.js')).href);
-const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories, s3conn } = M;
+const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, TableBrowser, SERVER, OTHER, SERVER_DENIED, SERVER_MISSING, rowParams, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories, s3conn } = M;
 
 const TOKEN = 'tok-77aa-SECRET-beef';
 const APP = '0.1.0-dev.17';
@@ -230,6 +230,73 @@ try {
   serverFiles.reset();
   eq([serverFiles.status, picker.server], ['idle', null], 'reset forgets the listing and the selection');
   picker.tab = 's3';
+
+  // ---- Attach Metadata's table dialog on Server files (the same listing, table files only)
+  fake.dirs.add('tables');
+  fake.dirs.add('tables/old');
+  fake.dirs.add('tables/empty');
+  for (const [f, text] of [['tables/meta.csv', 'barcode,x\n'], ['tables/donors.tsv', 'a\tb\n'], ['tables/b.xlsx', 'x'], ['tables/c.csv.gz', 'x'], ['tables/README.md', '# hi'], ['tables/pbmc.h5ad', 'x'], ['tables/old/older.csv', 'x']]) fake.files.set(f, Buffer.from(text));
+  let tb = new TableBrowser(null);
+  tb.start();
+  await until(() => tb.state === 'listed', 'table dialog: server root');
+  eq([tb.mode, tb.bucket === SERVER, tb.options[0], tb.options.at(-1).value, tb.crumbs.map((c) => c.label), tb.atDataset, tb.datasetLink], ['server', true, { value: SERVER, label: 'Server files' }, OTHER, ['Server'], false, false], 'table dialog: with a kernel and no dataset it starts at the server root, Server files first in the Source select');
+  eq(tb.table.rows.map((r) => r.name), ['data', 'tables', 'up', 'readme.txt'], 'table dialog: the root lists (the temp folder hidden), readme.txt is a table file');
+  tb.go('tables');
+  await until(() => tb.state === 'listed' && tb.sv.path === 'tables', 'table dialog: tables');
+  eq(tb.table.rows.map((r) => [r.name, r.kind, r.live]), [['empty', 'dir', true], ['old', 'dir', true], ['b.xlsx', 'file', true], ['c.csv.gz', 'file', true], ['donors.tsv', 'file', true], ['meta.csv', 'file', true], ['pbmc.h5ad', 'file', false], ['README.md', 'file', false]], 'table dialog: table files are live (csv, tsv, gz, xlsx), the rest greyed out');
+  eq(tb.crumbs, [{ label: 'Server', prefix: '' }, { label: 'tables', prefix: 'tables' }], 'table dialog: breadcrumb from "Server"');
+  tb.click(tb.table.rows.find((r) => r.name === 'README.md'));
+  eq([tb.sel, tb.choose('tables/README.md')], ['', null], 'table dialog: a greyed-out file is not selectable');
+  tb.click(tb.table.rows.find((r) => r.name === 'meta.csv'));
+  eq([tb.sel, tb.selected], ['tables/meta.csv', { name: 'meta.csv', size: 10 }], 'table dialog: a click selects, the size line');
+  tb.q = 'CSV';
+  eq([tb.table.rows.map((r) => r.name), tb.count], [['c.csv.gz', 'meta.csv'], '2 of 8 items'], 'table dialog: filter and count line');
+  tb.q = '';
+  eq(tb.choose(), { kind: 'server', path: 'tables/meta.csv', name: 'meta.csv', where: `server · ${host}/tables/` }, 'table dialog: Use table gives the contents path, the name and the source line');
+  tb.go('tables/empty');
+  await until(() => tb.state === 'listed' && tb.sv.path === 'tables/empty', 'table dialog: empty folder');
+  eq([tb.loaded, tb.sel, tb.serverError], [0, '', null], 'table dialog: an empty folder (the dialog says "Folder is empty")');
+  tb.go('tables/gone');
+  await until(() => tb.state === 'error', 'table dialog: a folder that moved');
+  eq([tb.serverError.title, SERVER_MISSING], [SERVER_MISSING, 'Folder not found · it may have moved'], 'table dialog: a folder that is gone');
+  const realList = kb.files().list.bind(kb.files());
+  kb.files().list = async (dir) => {
+    if (dir === 'tables/locked') throw Object.assign(new Error('refused'), { type: 'KernelAuth' });
+    return realList(dir);
+  };
+  tb.go('tables/locked');
+  await until(() => tb.state === 'error', 'table dialog: a refused folder');
+  eq(tb.serverError.title, SERVER_DENIED, 'table dialog: a folder the server refuses');
+  eq(SERVER_DENIED, "Can't open this folder · permission denied on the server", 'permission wording');
+  tb.go('');
+  await until(() => tb.state === 'listed', 'table dialog: back to the root');
+  eq(tb.serverError, null, 'table dialog: the error is gone after another folder');
+  tb.pickBucket(OTHER);
+  eq([tb.mode, tb.other, tb.bucket === OTHER, tb.state], ['s3', true, true, 'idle'], 'table dialog: Other bucket… leaves Server files');
+  tb.pickBucket(SERVER);
+  await until(() => tb.state === 'listed' && tb.mode === 'server', 'table dialog: Server files again');
+  // the open dataset came from the server: starts in its folder, tagged; the link goes back there
+  tb = new TableBrowser(null, 'data');
+  tb.start();
+  await until(() => tb.state === 'listed', 'table dialog: dataset folder');
+  eq([tb.sv.path, tb.atDataset, tb.datasetLink], ['data', true, false], 'table dialog: starts in the dataset\'s folder, tagged');
+  tb.go('tables');
+  await until(() => tb.sv.path === 'tables' && tb.state === 'listed', 'table dialog: tables again');
+  eq([tb.atDataset, tb.datasetLink], [false, true], 'table dialog: elsewhere shows the Dataset folder link');
+  tb.goDataset();
+  await until(() => tb.sv.path === 'data' && tb.state === 'listed', 'table dialog: back to the dataset folder');
+  eq([tb.atDataset, tb.datasetLink], [true, false], 'table dialog: the link goes back');
+  // no kernel connected: no Server files option, the bucket start as before
+  app.backend = realBackend;
+  tb = new TableBrowser(null);
+  eq(tb.options.map((o) => o.value).includes(SERVER), false, 'table dialog: Server files only with a kernel');
+  // the History row shows the table's path under the Jupyter root; the code view keeps the absolute path
+  eq(rowParams('attach_metadata', { path: '/srv/root/data/pbmc/metadata.csv', on: 'barcode' }, '/srv/root'), 'path=data/pbmc/metadata.csv, on=barcode', 'History row: path relative to the Jupyter root');
+  eq(rowParams('attach_metadata', { path: '/srv/root/.sclab/uploads/metadata.csv' }, '/srv/root/'), 'path=.sclab/uploads/metadata.csv', 'History row: an upload under .sclab/uploads');
+  eq([rowParams('attach_metadata', { path: '/elsewhere/a.csv' }, '/srv/root'), rowParams('attach_metadata', { path: 'uploads/a.csv' }, null), rowParams('qc', { path: '/srv/root/x' }, '/srv/root')], ['path=/elsewhere/a.csv', 'path=uploads/a.csv', 'path=/srv/root/x'], 'History row: other paths and other steps stay as recorded');
+  app.backend = kb;
+  kb.files().list = realList;
+  serverFiles.reset();
   app.backend = realBackend;
 
   // ---------------------------------------------------------------- the switch: app state
