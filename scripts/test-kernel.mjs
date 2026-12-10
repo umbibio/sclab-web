@@ -242,6 +242,27 @@ try {
   eq(urlEvs.map((e) => e.type === 'progress' && e.label), ['Downloading'], "the kernel's download progress");
   eq(await b.call('dataset.open', { source: srv, max_barcodes: null, workflow: 'standard' }), { received: { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: null, workflow: 'standard' } }, 'dataset.open of a server source: staged, then opened');
 
+  // package installs run in the kernel: cancelInstall interrupts only while the install is the call it runs
+  {
+    let interrupts = 0;
+    fake.handlers['packages.install'] = (_p, { event }) => {
+      event({ type: 'log', stream: 'stdout', text: 'Collecting scrublet\n' });
+      return new Promise(() => {}); // until the interrupt
+    };
+    const before = fake.requests.filter((r) => r.path?.endsWith('/interrupt')).length;
+    const slowCall = b.call('debug.sleep', { seconds: 0.3 });
+    b.cancelInstall(); // a step runs, not an install: nothing interrupted
+    eq((await slowCall).slept, 0.3, 'cancelInstall while another call runs: that call goes on');
+    const lines = [];
+    const inst = b.call('packages.install', { feature: 'scrublet' }, { onEvent: (e) => e.type === 'log' && lines.push(e.text) });
+    for (let t = 0; t < 3000 && !lines.length; t += 10) await sleep(10);
+    b.cancelInstall();
+    const ce = await rejects(inst, 'install canceled');
+    interrupts = fake.requests.filter((r) => r.path?.endsWith('/interrupt')).length - before;
+    eq([ce.type, lines, interrupts], ['Cancelled', ['Collecting scrublet\n'], 1], "cancelInstall: the kernel's interrupt, the install Cancelled, its output seen");
+    delete fake.handlers['packages.install'];
+  }
+
   // host-side methods: Unsupported
   const file = new Blob(['x']);
   const unsupported = [

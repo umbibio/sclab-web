@@ -288,7 +288,9 @@ class Packages {
     this.ask = null;
     this.askResolve = null;
     if (!resolve) return;
-    resolve(choice && a?.plan ? { user: choice.user, plan: $state.snapshot(a.plan) as InstallPlan } : null);
+    // only what the plan allows: its own install when it can run, the user's when it offers one
+    const allowed = !!choice && !!a?.plan && (choice.user ? !!a.plan.user && a.user : a.plan.ok);
+    resolve(allowed ? { user: choice!.user, plan: $state.snapshot(a!.plan) as InstallPlan } : null);
   }
 
   /** "Install for my user" (the environment is read-only): the confirm shows the install for this user. */

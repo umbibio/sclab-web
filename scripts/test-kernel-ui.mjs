@@ -293,6 +293,148 @@ try {
   runtime.dataBack();
   eq(runtime.conn.state, 'connected', 'dataBack: connected');
 
+  // ---- package installs into the kernel's environment: the confirm (packages.plan), the card, failure, Stop, the
+  // install for this user, installed while imported (restart needed) and Restart kernel's confirm and Restart anyway
+  {
+    const { kernelRestart, kernelReopenable, DATA_LOST, refusalText, targetLine, manifestLine } = S;
+    let installed = false;
+    let behave = 'ok';
+    const installs = [];
+    const plan = {
+      feature: 'scrublet', ok: true, packages: ['scrublet'], kind: 'conda', route: 'conda', refusal: null, reason: null,
+      command: '/opt/conda/envs/sc/bin/python -m pip install scrublet', tool: 'pip install',
+      target: { path: '/opt/conda/envs/sc', how: 'conda, with pip' }, manifest: null, project: null, user: null,
+    };
+    let planNow = plan;
+    Object.assign(fake.handlers, {
+      'packages.list': () => ({
+        sclab: '0.5.0.dev62', python: '3.12.7', pyodide: null, core: [],
+        features: [{ feature: 'scrublet', packages: [{ name: 'scrublet', version: installed ? '0.2.3' : null }], bytes: 0, installed, used_by: [{ step: 'doublet_detection', title: 'Doublet Detection' }] }],
+      }),
+      'packages.plan': () => planNow,
+      'packages.install': async (p, { event }) => {
+        installs.push(p);
+        event({ type: 'progress', label: 'Installing scrublet' });
+        // what kernel.py's _LogWriter sends for each line the manager prints (credentials already stripped there)
+        event({ type: 'log', stream: 'stdout', text: 'Looking in indexes: https://***@idx.example/simple\n' });
+        event({ type: 'log', stream: 'stdout', text: 'Collecting scrublet\n' });
+        if (behave === 'slow') await new Promise(() => {}); // until the interrupt
+        if (behave === 'fail') return { error: { type: 'InstallFailed', message: 'ERROR: No matching distribution found for scrublet' } };
+        installed = true;
+        return { feature: 'scrublet', installed: true, version: '0.2.3', packages: ['scrublet'], route: p.user ? 'user' : 'conda', command: plan.command, changed: { scrublet: '0.2.3' }, restart: behave === 'restart' ? ['scrublet'] : [], seconds: 1 };
+      },
+    });
+    await packages.refresh();
+    eq(packages.feature('scrublet')?.status, 'not-installed', 'kernel packages: scrublet not installed');
+
+    // the confirm: the exact command and where it goes; Cancel installs nothing
+    let asked = packages.confirm('scrublet');
+    await until(() => packages.ask?.plan, 'the plan is read for the confirm');
+    eq([packages.ask.feature, packages.ask.plan.command, targetLine(packages.ask.plan.target), manifestLine(packages.ask.plan)], ['scrublet', plan.command, 'Into /opt/conda/envs/sc (conda, with pip)', ''], 'confirm: the command, where it goes');
+    packages.answer(null);
+    eq([await asked, packages.ask, installs.length], [null, null, 0], 'confirm Cancel: nothing installed');
+
+    // Install: the card has the tool, the command, the output; done with the version; the list read again
+    asked = packages.confirm('scrublet');
+    await until(() => packages.ask?.plan, 'plan');
+    packages.answer({ user: false });
+    const choice = await asked;
+    eq([choice.user, choice.plan.command], [false, plan.command], 'confirm Install: the choice');
+    const res = await packages.install('scrublet', undefined, choice);
+    const run = packages.runs.scrublet;
+    eq([res.version, run.state, run.tool, run.command, run.version], ['0.2.3', 'done', 'pip install', plan.command, '0.2.3'], 'installed: the card (tool, command, version)');
+    eq(run.lines, ['Looking in indexes: https://***@idx.example/simple', 'Collecting scrublet'], "the card: the manager's output, line by line");
+    eq(installs.at(-1), { feature: 'scrublet' }, 'packages.install params');
+    await until(() => packages.feature('scrublet')?.status === 'installed', 'the list read again: installed');
+    packages.dismiss('scrublet');
+    eq(packages.runs.scrublet, undefined, 'a done card can be dismissed');
+
+    // failed: the last error line in the status and the card, its output kept
+    installed = false;
+    behave = 'fail';
+    await packages.refresh();
+    const failed = await packages.install('scrublet', undefined, choice).catch((e) => e);
+    const fr = packages.runs.scrublet;
+    eq([failed.type, packages.feature('scrublet').status, packages.feature('scrublet').message, fr.state, fr.message, fr.lines.length], ['InstallFailed', 'failed', 'ERROR: No matching distribution found for scrublet', 'failed', 'ERROR: No matching distribution found for scrublet', 2], 'failed: the last error line, the output kept');
+
+    // Stop: the kernel's interrupt (only while the install is the call it runs); the card goes, not installed
+    behave = 'slow';
+    const slow = packages.install('scrublet', undefined, choice);
+    await until(() => packages.runs.scrublet?.state === 'installing' && packages.runs.scrublet.lines.length === 2, 'installing');
+    eq([packages.feature('scrublet').status, packages.canCancel('scrublet')], ['installing', true], 'installing: Stop possible');
+    packages.cancel('scrublet');
+    const stopped = await slow.catch((e) => e);
+    eq([stopped.type, packages.runs.scrublet, packages.feature('scrublet').status], ['Cancelled', undefined, 'not-installed'], 'Stop: Cancelled, the card gone, not installed');
+    eq((await runtime.backend.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'the kernel answers after Stop');
+
+    // a read-only environment with pip's user site: Install for my user, then Install
+    behave = 'ok';
+    planNow = { ...plan, ok: false, route: null, refusal: 'readonly-user', user: { command: '/opt/conda/envs/sc/bin/python -m pip install --user scrublet', target: { path: '~/.local', how: 'pip --user' }, tool: 'pip install' } };
+    asked = packages.confirm('scrublet');
+    await until(() => packages.ask?.plan, 'plan');
+    eq(refusalText(packages.ask.plan.refusal), 'The environment is read-only · install into your home folder instead', 'read-only: install into your home folder');
+    packages.answer({ user: false });
+    eq(await asked, null, 'a refused plan never installs (no Install button; answer without the user choice: nothing)');
+    asked = packages.confirm('scrublet');
+    await until(() => packages.ask?.plan, 'plan');
+    packages.forUser();
+    eq([packages.ask.user, targetLine(packages.ask.plan.user.target)], [true, 'Into ~/.local (pip --user)'], 'Install for my user: its target');
+    packages.answer({ user: true });
+    const mine = await asked;
+    behave = 'restart';
+    installed = false;
+    await packages.refresh();
+    const r3 = await packages.install('scrublet', undefined, mine);
+    eq([installs.at(-1), packages.runs.scrublet.command], [{ feature: 'scrublet', user: true }, mine.plan.user.command], 'the install for this user: user: true, its command on the card');
+    eq([r3.restart, packages.feature('scrublet').status, packages.runs.scrublet.state], [['scrublet'], 'restart', 'restart'], 'imported already: Installed · restart the kernel to use it');
+    planNow = plan;
+
+    // the other refusals' words
+    eq(
+      [refusalText('external'), refusalText('readonly'), refusalText('none', 'pixi environment, pixi not on PATH')],
+      [
+        'This Python is managed by the system · use a virtual environment or ask the administrator',
+        'The environment is read-only · ask the administrator to add it to the image',
+        "Can't install from the app · pixi environment, pixi not on PATH",
+      ],
+      'refusals: system Python, read-only, no manager',
+    );
+    eq(manifestLine({ ...plan, route: 'pixi', manifest: '~/projects/atlas/pixi.toml', project: '~/projects/atlas' }), 'Adds scrublet to pixi.toml in ~/projects/atlas', 'pixi: the manifest line');
+
+    // Restart kernel's confirm: no dataset, a dataset whose source the kernel reads again, one with no source
+    kernelRestart.ask();
+    eq([kernelRestart.view.title, kernelRestart.view.body, kernelRestart.view.buttons.map((b) => b.label)], ['Restart the kernel?', '', ['Cancel', 'Restart']], 'Restart kernel, no dataset: Restart');
+    dataset.summary = { name: 'pbmc', n_obs: 100, n_vars: 50, history: [{ step: 'qc' }, { step: 'pca' }, { step: 'umap', status: 'failed' }] };
+    dataset.source = { kind: 'server', path: 'pbmc.h5ad', name: 'pbmc.h5ad', where: host, bytes: 10 };
+    ok(kernelReopenable(), 'a server file: reopenable');
+    eq(
+      [kernelRestart.view.body, kernelRestart.view.buttons.map((b) => `${b.label}:${b.style}`)],
+      ['Kernel data is lost. The dataset is reopened from its source and the 2\u00a0steps in History run again.', ['Cancel:secondary', 'Restart only:secondary', 'Restart and replay:primary']],
+      'Restart kernel with a dataset: Restart and replay, Restart only',
+    );
+    dataset.source = { kind: 'file', file: new Blob(['x']) };
+    eq(
+      [kernelRestart.view.body, kernelRestart.view.buttons.map((b) => `${b.label}:${b.style}`)],
+      ['Kernel data is lost. This dataset has no source to reopen · save it first', ['Cancel:secondary', 'Restart anyway:danger', 'Save…:primary']],
+      'no source to reopen: Save…, Restart anyway',
+    );
+    // Restart anyway: the kernel restarts; the data is gone: the toast, the lock; the install card goes with the old Python
+    kernelRestart.view.buttons.find((b) => b.label === 'Restart anyway').run();
+    eq(kernelRestart.open, false, 'the confirm closes');
+    await until(() => runtime.conn.state === 'restarted' && runtime.status === 'ready', 'restarted, data lost');
+    eq([lastToast().text, lastToast().act?.label, hostLock(), packages.runs.scrublet], [DATA_LOST, 'Reopen', REOPEN_FIRST, undefined], 'Restart anyway: "Kernel data lost · Reopen the dataset" + Reopen, locked');
+    await until(() => packages.feature('scrublet')?.status === 'installed', 'the list read again after the restart');
+    dataset.summary = null;
+    dataset.source = null;
+    runtime.dataBack();
+    // no dataset: Restart, toast
+    kernelRestart.ask();
+    kernelRestart.view.buttons.find((b) => b.label === 'Restart').run();
+    await until(() => lastToast().text === 'Kernel restarted' && runtime.status === 'ready', 'Restart with no dataset: Kernel restarted');
+    eq(runtime.conn.state, 'connected', 'no dataset: connected after the restart');
+    for (const m of ['packages.list', 'packages.plan', 'packages.install']) delete fake.handlers[m];
+  }
+
   // ---- Close of a modified dataset with a kernel: the no-storage note
   eq(CLOSE_TEXT.noKernelStorage, 'No dataset storage with a Jupyter kernel', 'Close note with a kernel');
 
