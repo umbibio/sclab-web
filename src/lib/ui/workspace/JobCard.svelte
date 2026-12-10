@@ -151,6 +151,10 @@
       {:else}
         <code>{(job.part ? [job.part, job.lastLine].filter(Boolean).join(' · ') : job.lastLine) || ' '}</code>
       {/if}
+      {#if s3job && s3save.keepOpen}
+        <!-- a Jupyter kernel uploads: this tab signs the parts -->
+        <span class="hint">Keep this tab open until the upload finishes</span>
+      {/if}
       {#if dsJob && !dsJob.cancel}
         <!-- switching: nothing to cancel -->
       {:else if dsJob?.onCancel}

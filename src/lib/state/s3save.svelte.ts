@@ -14,6 +14,7 @@ import { keySuffix } from '../storage/s3auth';
 import { bucketId, connLabel, type Connection } from '../storage/s3conn';
 import { headObject } from '../storage/s3upload';
 import { BackendError, type BackendEvent, type S3UploadFailure } from '../backend/protocol';
+import { sizePair } from '../nb';
 import { fmtSize } from './clock.svelte';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
@@ -56,7 +57,7 @@ export interface SaveSpec {
 /** A failed save, as the job card's error mode shows it. */
 export interface SaveFailure {
   text: string;
-  action: 'Resume' | 'Reconnect' | '';
+  action: 'Resume' | 'Reconnect' | 'Retry' | '';
   /** the worker's job id (s3.resume, s3.discard) */
   job: string;
   spec: SaveSpec;
@@ -64,10 +65,23 @@ export interface SaveFailure {
   resumable: boolean;
 }
 
+/** While a kernel uploads, closing or reloading the tab asks first (the browser's leave-page prompt): the tab signs the
+ *  parts. Returns the release. */
+function holdTab(): () => void {
+  const w = globalThis as typeof globalThis & { addEventListener?: Window['addEventListener']; removeEventListener?: Window['removeEventListener'] };
+  if (typeof w.addEventListener !== 'function' || typeof (globalThis as { document?: unknown }).document === 'undefined') return () => {};
+  const ask = (e: BeforeUnloadEvent) => {
+    e.preventDefault();
+    e.returnValue = '';
+  };
+  w.addEventListener('beforeunload', ask);
+  return () => w.removeEventListener?.('beforeunload', ask);
+}
+
 const s3Path = (spec: SaveSpec) => `s3://${spec.conn.bucket}/${spec.folder}${spec.file}`;
 
 /** The job card's text and action for a failed upload (LayoutB EX_FAILS). */
-function failureOf(u: S3UploadFailure): { text: string; action: SaveFailure['action'] } {
+export function failureOf(u: S3UploadFailure): { text: string; action: SaveFailure['action'] } {
   switch (u.kind) {
     case 'network':
       return u.resumable ? { text: `Network lost at ${mbPair(u.done, u.total)}\u00a0MB`, action: 'Resume' } : { text: 'Network lost · nothing written', action: '' };
@@ -77,6 +91,9 @@ function failureOf(u: S3UploadFailure): { text: string; action: SaveFailure['act
       return { text: 'Quota exceeded · nothing written', action: '' };
     case 'expired':
       return { text: 'Credentials expired', action: 'Reconnect' };
+    case 'link':
+      // a kernel's upload: a part's signed link expired again after the silent re-sign
+      return { text: 'Upload link expired · Retry to continue', action: 'Retry' };
     default:
       return { text: `Can't save to S3 · ${u.code ?? 'upload failed'}`, action: '' };
   }
@@ -318,6 +335,9 @@ class S3Save {
   failed = $state<SaveFailure | null>(null);
   /** the upload part has begun (Cancel then aborts it; before, Python is interrupted) */
   private uploading = false;
+  /** a Jupyter kernel's upload runs: this tab signs its parts (the job card says to keep it open; leaving asks first).
+   *  The function lets the tab go. */
+  keepOpen = $state<(() => void) | null>(null);
   private exportId = 0;
   private seq = 0;
 
@@ -381,18 +401,21 @@ class S3Save {
     this.uploading = false;
     const path = s3Path(spec);
     const started = Date.now();
+    // a Jupyter kernel writes and uploads; this tab signs the parts, so it has to stay open meanwhile
+    const kernel = runtime.backend.kind === 'kernel';
     log.event(`S3 save · ${path} · ${resume ? 'resumed' : 'started'}`);
     const onEvent = (e: BackendEvent) => {
       if (e.type !== 'progress' || !steps.s3SaveIs(id)) return;
       // Python writes the file first (seconds; longer for a big dataset): say so, the card had no line then
       if (e.label === 'Writing' && !this.uploading) {
         steps.job.progress = null;
-        steps.job.lastLine = `Writing ${spec.file}`;
+        steps.job.lastLine = kernel ? 'Writing on the kernel' : `Writing ${spec.file}`;
       }
       if (e.label === 'Uploading' && e.total) {
+        if (!this.uploading && kernel && !this.keepOpen) this.keepOpen = holdTab();
         this.uploading = true;
         steps.job.progress = e.total ? (e.done ?? 0) / e.total : null;
-        steps.job.lastLine = `Uploading ${mbPair(e.done ?? 0, e.total)}\u00a0MB`;
+        steps.job.lastLine = kernel ? `Uploading from the kernel · ${sizePair(e.done ?? 0, e.total)}` : `Uploading ${mbPair(e.done ?? 0, e.total)}\u00a0MB`;
       }
     };
     const target = { ...spec.conn, key: `${spec.folder}${spec.file}` };
@@ -432,6 +455,9 @@ class S3Save {
       log.event(`S3 save · ${path} · failed · ${up.kind}${up.code ? ` ${up.code}` : ''} at ${mbPair(up.done, up.total)}\u00a0MB`);
       this.failed = { ...f, job, spec, resumable: up.resumable };
       toasts.push('error', f.text, f.action ? { label: f.action, run: () => this.act() } : null);
+    } finally {
+      this.keepOpen?.();
+      this.keepOpen = null;
     }
   }
 
@@ -449,7 +475,7 @@ class S3Save {
   act() {
     const f = this.failed;
     if (!f) return;
-    if (f.action === 'Resume') {
+    if (f.action === 'Resume' || f.action === 'Retry') {
       this.resume();
       return;
     }

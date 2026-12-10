@@ -8,6 +8,7 @@
 <script lang="ts">
   import { baseName } from '../../download';
   import { datasets } from '../../state/datasets.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import { s3connect } from '../../state/s3connect.svelte';
   import { s3save, type ExportForm } from '../../state/s3save.svelte';
   import Icon from '../Icon.svelte';
@@ -70,6 +71,7 @@
             <button type="button" role="radio" data-sc="seg" aria-checked={s3} class:on={s3} onclick={() => f.setDest('s3')}>S3</button>
           </div>
         </div>
+        {#if s3 && runtime.isKernel}<p class="hint">Written and uploaded by the kernel</p>{/if}
 
         {#if !s3}
           <div class="dl">

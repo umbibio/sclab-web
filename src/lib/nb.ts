@@ -17,3 +17,10 @@ export const fmtAgo = (ms: number): string => {
   if (m < 60) return `${m}\u00a0min ago`;
   return `${Math.floor(m / 60)}\u00a0h ago`;
 };
+
+/** "120 of 240 MB" (the total's unit for both, after a no-break space). */
+export function sizePair(done: number, total: number): string {
+  const [u, d] = total >= 2 ** 30 ? ['GB', 2 ** 30] : total >= 2 ** 20 ? ['MB', 2 ** 20] : ['KB', 2 ** 10];
+  const f = (n: number) => (d === 2 ** 30 ? (n / d).toFixed(1) : String(Math.round(n / d)));
+  return `${f(done)} of ${f(total)}\u00a0${u}`;
+}

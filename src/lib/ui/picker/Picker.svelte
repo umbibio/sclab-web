@@ -1,7 +1,7 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Above them, the Backend card (Python in
      this browser or a Jupyter kernel: KernelConnect, the facts) and the Browser runtime strip (Python boots meanwhile);
-     beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel (v1) S3 stays
-     listed, disabled with the reason (its panel says so). Resume session, Import and Example datasets are not built. `embedded` (Picker.dc.html):
+     beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel S3 works the same
+     (the kernel downloads, this browser signs: Selected data says so). Resume session, Import and Example datasets are not built. `embedded` (Picker.dc.html):
      the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
      workspace already runs Python); the host (Workspace) shows the size check over it. -->
@@ -9,7 +9,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
-  import { gbText, KC_NA, kernelUi } from '../../state/kernel.svelte';
+  import { gbText, kernelUi } from '../../state/kernel.svelte';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -30,7 +30,7 @@
   /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
    *  Jupyter kernel, Server files takes Local file's place (Picker.dc.html). */
   const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
-    { id: 's3', label: 'S3', off: kernel ? KC_NA : '' },
+    { id: 's3', label: 'S3', off: '' },
     { id: 'url', label: 'URL', off: '' },
     kernel ? { id: 'server', label: 'Server files', off: '' } : { id: 'local', label: 'Local file', off: '' },
   ]);

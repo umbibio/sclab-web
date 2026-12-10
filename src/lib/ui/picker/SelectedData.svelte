@@ -9,6 +9,8 @@
   import { dataset } from '../../state/dataset.svelte';
   import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
   import { loadEstimate } from '../../storage/mtx';
+  import { sizePair } from '../../nb';
+  import { kernelOpenError } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { EARLY_WARNING_NOTE, earlyWarning, earlyWarningText } from '../../sizing';
   import { openView } from '../../state/session';
@@ -29,6 +31,9 @@
 
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
   const SERVER_NOTE = 'Read on the kernel machine · size check first, against kernel memory';
+  /** an S3 object with a Jupyter kernel: the kernel downloads it (this browser signs the link) */
+  const S3_KERNEL_NOTE = 'Downloaded by the kernel · size check first, against kernel memory';
+  const kernel = $derived(runtime.backend.kind === 'kernel');
   /** a 10x mtx folder (S3 listing, local folder or folder URL): its roles, and why Open is off */
   const mtx = $derived(picker.mtxView);
   const mtxSel = $derived.by((): Sel | null => {
@@ -78,7 +83,7 @@
           { label: 'Size', value: obj.size != null ? fmtSize(obj.size) : 'Not reported · many files', mono: obj.size != null },
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
-        note: view ? VIEW_NOTE : 'Downloaded into browser memory · then size check',
+        note: view ? VIEW_NOTE : kernel ? S3_KERNEL_NOTE : 'Downloaded into browser memory · then size check',
         ...(!view && earlyOf(obj.size) ? { early: earlyOf(obj.size) } : {}),
       };
     }
@@ -162,18 +167,21 @@
     if (!o) return null;
     if (o.waiting) return { tone: 'run', shape: 'running', title: 'Waiting for Python', detail: o.name, bar: 'ind' };
     const pct = o.total ? Math.round(((o.done ?? 0) / o.total) * 100) : undefined;
+    // a Jupyter kernel downloads it: "Downloading to the kernel", "1.2 of 3.4 GB"
+    const toKernel = kernel && o.label === 'Downloading';
     return {
       tone: 'run',
       shape: 'running',
-      title: o.label || (o.header ? 'Reading matrix header' : 'Copying file'),
+      title: toKernel ? 'Downloading to the kernel' : o.label || (o.header ? 'Reading matrix header' : 'Copying file'),
       measure: pct !== undefined ? `${pct}%` : fmtDuration(clock.since(o.startedAt)),
-      detail: o.lastLine || (o.total ? `${fmtSize(o.done ?? 0)} of ${fmtSize(o.total)}` : o.name),
+      detail: o.lastLine || (o.total ? (toKernel ? sizePair(o.done ?? 0, o.total) : `${fmtSize(o.done ?? 0)} of ${fmtSize(o.total)}`) : o.name),
       bar: pct !== undefined ? 'det' : 'ind',
       pct,
     };
   });
 
   const err = $derived(dataset.error);
+  const kerr = $derived(kernelOpenError(err));
 
   function go() {
     const src = picker.source;
@@ -269,7 +277,19 @@
   {#if strip}
     <CompactStrip m={strip} />
   {/if}
-  {#if err}
+  {#if err && kerr}
+    <!-- the kernel's download: what happened · what to do, and its buttons -->
+    <div class="notice danger" role="alert">
+      <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
+      <span class="kerr">
+        <span><strong>{kerr.what}</strong> · {kerr.todo}</span>
+        <span class="kerr-act">
+          <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={go}>Retry</button>
+          {#if kerr.cancel}<button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => (dataset.error = null)}>Cancel</button>{/if}
+        </span>
+      </span>
+    </div>
+  {:else if err}
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
       <span><strong>Could not open</strong> · {err.type}: {err.message}</span>
@@ -472,5 +492,14 @@
   .notice span {
     line-height: var(--sc-lh-body);
     overflow-wrap: anywhere;
+  }
+  .kerr {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+  }
+  .kerr-act {
+    display: flex;
+    gap: var(--sc-s-2);
   }
 </style>

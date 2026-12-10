@@ -9,6 +9,7 @@
   import { cancelReading, openPending, openView } from '../../state/session';
   import { runtime } from '../../state/runtime.svelte';
   import { DEFAULT_MAX_BARCODES, estimate } from '../../sizing';
+  import { sizePair } from '../../nb';
   import { RESTART_SECONDS, aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
@@ -17,6 +18,8 @@
   let { embedded = false }: { embedded?: boolean } = $props();
 
   const p = $derived(dataset.pending!);
+  /** a Jupyter kernel downloads and reads it: "Downloading to the kernel", "Reading on the kernel" */
+  const kernel = $derived(runtime.backend.kind === 'kernel');
   const info = $derived(p.info);
   const raw10x = $derived(info.format === '10x-h5');
   const canCap = $derived(raw10x && info.can_cap_barcodes && info.n_obs != null);
@@ -53,7 +56,7 @@
   const facts = $derived([
     p.deferred
       ? { label: 'Download size', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'not downloaded yet', known: info.bytes > 0 }
-      : { label: 'File size', value: fmtSize(info.bytes), note: p.source.kind === 'server' ? 'on the server' : 'in browser memory', known: true },
+      : { label: 'File size', value: fmtSize(info.bytes), note: p.source.kind === 'server' ? 'on the server' : kernel ? 'on the kernel machine' : 'in browser memory', known: true },
     {
       label: raw10x ? 'Barcodes' : 'Cells',
       value: info.n_obs != null ? fmtInt(info.n_obs) : 'unknown',
@@ -79,18 +82,24 @@
     p.phase === 'error' ? 'Could not open' : p.phase === 'check' ? 'Size check before opening' : `Opening ${p.staged.name}`,
   );
   const elapsed = $derived(clock.since(p.startedAt));
-  const copyLabel = $derived(p.source.kind === 'url' ? 'Downloading' : 'Copying file');
+  const shown = (label: string) => (!kernel ? label : label === 'Downloading' ? 'Downloading to the kernel' : label === 'Reading' ? 'Reading on the kernel' : label);
+  const copyLabel = $derived(p.source.kind === 'url' ? shown('Downloading') : 'Copying file');
   // reading phases as the backend reports them; "Reading" until the first progress label arrives
-  const readStages = $derived(p.stages.length ? p.stages : [{ label: 'Reading', at: p.startedAt, secs: p.phase === 'reading' ? null : p.readSecs }]);
-  /** the remote mtx download in progress: "Downloading · 142 / 172 MB", or "Downloading · 142 MB" when the total is unknown */
+  const readStages = $derived(
+    (p.stages.length ? p.stages : [{ label: 'Reading', at: p.startedAt, secs: p.phase === 'reading' ? null : p.readSecs }]).map((s) => ({ ...s, label: shown(s.label) })),
+  );
+  /** the remote mtx download in progress: "Downloading · 142 / 172 MB", or "Downloading · 142 MB" when the total is unknown
+   *  (a kernel: "Downloading to the kernel · 1.2 of 3.4 GB") */
   const dl = $derived(p.phase === 'reading' ? p.dl : null);
   const dlPct = $derived(dl?.total ? Math.min(100, (dl.done / dl.total) * 100) : null);
   const current = $derived(
     p.phase === 'preparing'
       ? 'Preparing the workspace'
       : dl
-        ? `Downloading · ${dl.total ? `${fmtSize(dl.done)} / ${fmtSize(dl.total)}` : fmtSize(dl.done)}`
-        : (readStages[readStages.length - 1]?.label ?? 'Reading'),
+        ? kernel
+          ? `${shown('Downloading')}${dl.total ? ` · ${sizePair(dl.done, dl.total)}` : ` · ${fmtSize(dl.done)}`}`
+          : `Downloading · ${dl.total ? `${fmtSize(dl.done)} / ${fmtSize(dl.total)}` : fmtSize(dl.done)}`
+        : (readStages[readStages.length - 1]?.label ?? shown('Reading')),
   );
   /** "From matrix header · 11,834 × 18,210 · 24.1M non-zeros" over the facts of a remote mtx folder */
   const headerLine = $derived(

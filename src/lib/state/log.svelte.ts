@@ -1,7 +1,10 @@
 // The session log (History & tables, Log tab): Python output, app events and errors. Memory only, capped.
 // Output comes from `log` BackendEvents (per call and global), events from the step flow and every toast,
-// errors from failed backend calls (with their tracebacks). Nothing is stored beyond the page's life.
+// errors from failed backend calls (with their tracebacks). Nothing is stored beyond the page's life. A presigned URL's
+// query values (X-Amz-Signature, -Credential, -Security-Token …) are cut from every line as it comes in: a URL the
+// browser signed for a kernel is a secret, and the session log goes into bug reports.
 import type { BackendEvent } from '../backend';
+import { redact } from '../storage/s3auth';
 import type { ToastKind } from './toasts.svelte';
 
 export const OUTPUT_MAX = 5000;
@@ -72,20 +75,20 @@ class Log {
     const at = Date.now();
     for (const raw of e.text.split('\n')) {
       const text = raw.split('\r').pop()!.trimEnd();
-      if (text.trim()) this._output.push({ id: ++this.seq, at, stream: e.stream, text, call });
+      if (text.trim()) this._output.push({ id: ++this.seq, at, stream: e.stream, text: redact(text), call });
     }
     trim(this._output, OUTPUT_MAX);
     this.rev++;
   }
 
   event(text: string, src: 'step' | 'toast' = 'step', level: ToastKind | null = null) {
-    this._events.push({ id: ++this.seq, at: Date.now(), text, src, level });
+    this._events.push({ id: ++this.seq, at: Date.now(), text: redact(text), src, level });
     trim(this._events, EVENTS_MAX);
     this.rev++;
   }
 
   error(where: string, e: { type: string; message: string; traceback?: string }) {
-    this._errors.push({ id: ++this.seq, at: Date.now(), where, type: e.type, message: e.message, traceback: e.traceback });
+    this._errors.push({ id: ++this.seq, at: Date.now(), where, type: e.type, message: redact(e.message), traceback: e.traceback == null ? e.traceback : redact(e.traceback) });
     trim(this._errors, ERRORS_MAX);
     this.rev++;
   }
