@@ -5,7 +5,7 @@ export { JupyterFiles, TEMP_DIR } from '../src/lib/backend/kernel/contents';
 export * as sw from '../src/lib/state/backendSwitch.svelte';
 export { backendSwitch } from '../src/lib/state/backendSwitch.svelte';
 export { serverFiles } from '../src/lib/state/serverFiles.svelte';
-export { TableBrowser, SERVER, OTHER, SERVER_DENIED, SERVER_MISSING } from '../src/lib/state/tablebrowser.svelte';
+export { TableBrowser, SERVER, OTHER, URL_SOURCE, SERVER_DENIED, SERVER_MISSING } from '../src/lib/state/tablebrowser.svelte';
 export { rowParams } from '../src/lib/ui/history/historyRows';
 export { picker } from '../src/lib/state/picker.svelte';
 export { datasets } from '../src/lib/state/datasets.svelte';

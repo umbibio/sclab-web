@@ -37,7 +37,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, cookie: '' };
 const M = await import(pathToFileURL(join(out, 'move.js')).href);
-const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, TableBrowser, SERVER, OTHER, SERVER_DENIED, SERVER_MISSING, rowParams, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories, s3conn } = M;
+const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, TableBrowser, SERVER, OTHER, URL_SOURCE, SERVER_DENIED, SERVER_MISSING, rowParams, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories, s3conn } = M;
 
 const TOKEN = 'tok-77aa-SECRET-beef';
 const APP = '0.1.0-dev.17';
@@ -239,7 +239,7 @@ try {
   let tb = new TableBrowser(null);
   tb.start();
   await until(() => tb.state === 'listed', 'table dialog: server root');
-  eq([tb.mode, tb.bucket === SERVER, tb.options[0], tb.options.at(-1).value, tb.crumbs.map((c) => c.label), tb.atDataset, tb.datasetLink], ['server', true, { value: SERVER, label: 'Server files' }, OTHER, ['Server'], false, false], 'table dialog: with a kernel and no dataset it starts at the server root, Server files first in the Source select');
+  eq([tb.mode, tb.bucket === SERVER, tb.options[0], tb.options.at(-1).value, tb.crumbs.map((c) => c.label), tb.atDataset, tb.datasetLink], ['server', true, { value: SERVER, label: 'Server files' }, URL_SOURCE, ['Server'], false, false], 'table dialog: with a kernel and no dataset it starts at the server root, Server files first in the Source select');
   eq(tb.table.rows.map((r) => r.name), ['data', 'tables', 'up', 'readme.txt'], 'table dialog: the root lists (the temp folder hidden), readme.txt is a table file');
   tb.go('tables');
   await until(() => tb.state === 'listed' && tb.sv.path === 'tables', 'table dialog: tables');

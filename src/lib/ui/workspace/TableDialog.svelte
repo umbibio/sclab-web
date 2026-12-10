@@ -1,5 +1,6 @@
 <!-- Choose a table (LayoutB.dc.html dialog, Attach Metadata > Browse…): a browser for table files. Top: the Source
-     select (Server files with a kernel, the configured buckets, then "Other bucket…") and a Filter; below, the breadcrumb with a "Dataset folder" tag
+     select (Server files with a kernel, the configured buckets, "Other bucket…", then "URL" after a divider: one field
+     "Table URL", Enter uses it) and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
      selected). A credentialed bucket: the lock over the select, its key's last four in the option; one whose credentials
@@ -18,13 +19,14 @@
   let {
     origin,
     serverDir = null,
+    tableUrl = null,
     onuse,
     onclose,
-  }: { origin: S3Location | null; serverDir?: string | null; onuse: (c: TableChoice) => void; onclose: () => void } = $props();
+  }: { origin: S3Location | null; serverDir?: string | null; tableUrl?: string | null; onuse: (c: TableChoice) => void; onclose: () => void } = $props();
 
   // a dialog is opened for one origin: the browser starts there
   // svelte-ignore state_referenced_locally
-  const b = new TableBrowser(origin, serverDir);
+  const b = new TableBrowser(origin, serverDir, tableUrl);
   onMount(() => b.start());
 
   const tbl = $derived(b.table);
@@ -67,6 +69,12 @@
     }
   }
 
+  function urlKey(e: KeyboardEvent) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    use();
+  }
+
   function fieldKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -101,7 +109,7 @@
           Source
           <span class="selwrap">
             <select name="table-source" class="field" class:locked={b.locked} data-sc="field" aria-label="Source" value={b.bucket} onchange={(e) => b.pickBucket(e.currentTarget.value)}>
-              {#each b.options as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+              {#each b.options as o (o.value)}<option value={o.value} disabled={o.disabled}>{o.label}</option>{/each}
             </select>
             {#if b.locked}<Icon name="lock" size={16} style="color:var(--sc-muted);position:absolute;left:8px;top:8px;pointer-events:none" />{/if}
           </span>
@@ -114,7 +122,24 @@
         {/if}
       </div>
 
-      {#if b.other}
+      {#if b.mode === 'url'}
+        <label class="lbl">
+          Table URL
+          <input
+            name="table-url"
+            class="field mono"
+            data-sc="field"
+            type="url"
+            placeholder="https://…/metadata.csv"
+            spellcheck="false"
+            aria-invalid={b.urlError ? true : undefined}
+            bind:value={b.urlText}
+            onblur={() => (b.urlTouched = true)}
+            onkeydown={urlKey}
+          />
+        </label>
+        {#if b.urlError}<p class="alert" role="alert">{b.urlError}</p>{:else}<p class="cap">csv, tsv, txt, gz or xlsx</p>{/if}
+      {:else if b.other}
         <div class="fields">
           {#if b.otEpOpen}
             <label class="lbl grow">
@@ -233,7 +258,7 @@
     <div class="foot-bar">
       {#if hint}<span class="msg" role="status">{hint.name}{hint.size != null ? ` · ${fmtSize(hint.size)}` : ''}</span>{/if}
       <button type="button" class="btn" data-sc="btn-secondary" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn" data-sc="btn-primary" disabled={!b.sel} onclick={() => use()}>Use table</button>
+      <button type="button" class="btn" data-sc="btn-primary" disabled={!b.canUse} onclick={() => use()}>Use table</button>
     </div>
   </div>
 </div>

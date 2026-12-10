@@ -16,8 +16,15 @@ import { ServerListing } from './serverFiles.svelte';
 
 /** The Source select's value for "Other bucket…". */
 export const OTHER = '__other';
-/** ... and for "Server files". */
+/** ... for "Server files", for "URL" (the last option, after a divider that is no choice). */
 export const SERVER = '__server';
+export const URL_SOURCE = '__url';
+export const DIVIDER = '__divider';
+
+/** A table address the app can download: http(s). */
+export const isTableUrl = (text: string): boolean => /^https?:\/\/\S+$/i.test(text.trim());
+/** under the URL field when it is not an address (on blur or Enter) */
+export const URL_INVALID = 'Use an https:// address';
 
 /** What Use table hands over: a table on S3 (the https URL to download, the file name and the source line "s3 · bucket/dir/"),
  *  or one on the server (its contents path, the file name and the source line "server · localhost:8888/dir/"). */
@@ -41,7 +48,10 @@ export class TableBrowser extends S3Listing {
   sel = $state('');
 
   /** Server files or a bucket is shown */
-  mode = $state<'server' | 's3'>('s3');
+  mode = $state<'server' | 's3' | 'url'>('s3');
+  /** the URL source's field, and whether it was left (blur or Enter) so that a wrong address is told */
+  urlText = $state('');
+  urlTouched = $state(false);
   /** the server's folder, listed in Server files mode */
   readonly sv = new ServerListing();
 
@@ -49,14 +59,23 @@ export class TableBrowser extends S3Listing {
   /** the folder of the server the open dataset came from (a contents path, '' the root), null for any other source */
   private serverDir: string | null;
 
-  constructor(origin: S3Location | null, serverDir: string | null = null) {
+  private tableUrl: string | null;
+
+  constructor(origin: S3Location | null, serverDir: string | null = null, tableUrl: string | null = null) {
     super();
     this.origin = origin;
     this.serverDir = serverDir;
+    this.tableUrl = tableUrl;
   }
 
   /** Open at the start place. */
   start() {
+    // the table in use came from a pasted URL: the dialog opens on it, the field filled
+    if (this.tableUrl) {
+      this.mode = 'url';
+      this.urlText = this.tableUrl;
+      return;
+    }
     if (this.serverDir !== null && this.sv.connected) return void this.openServer(this.serverDir);
     if (!this.origin && this.sv.connected) return void this.openServer('');
     const at = startPlace(this.origin, s3conn.list);
@@ -83,17 +102,17 @@ export class TableBrowser extends S3Listing {
 
   /** The Source select's options: Server files (a kernel is connected), the configured buckets, the one shown if it is
    *  not among them (removed in Settings while open), then Other bucket…. */
-  get options(): { value: string; label: string }[] {
+  get options(): { value: string; label: string; disabled?: boolean }[] {
     const cred = (c: Connection) => (c.auth ? (s3conn.isLost(c) ? ' · Reconnect · credentials not kept' : ` · ${keySuffix(c.auth.keyId)}`) : '');
     const list = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) + cred(c) }));
     const loc = this.loc;
     if (!this.other && loc && !list.some((o) => o.value === bucketId(loc))) list.push({ value: bucketId(loc), label: connLabel(loc) });
-    return [...(this.sv.connected ? [{ value: SERVER, label: 'Server files' }] : []), ...list, { value: OTHER, label: 'Other bucket…' }];
+    return [...(this.sv.connected ? [{ value: SERVER, label: 'Server files' }] : []), ...list, { value: OTHER, label: 'Other bucket…' }, { value: DIVIDER, label: '──────', disabled: true }, { value: URL_SOURCE, label: 'URL' }];
   }
 
   /** The select's value. */
   get bucket(): string {
-    return this.mode === 'server' ? SERVER : this.other || !this.loc ? OTHER : bucketId(this.loc);
+    return this.mode === 'url' ? URL_SOURCE : this.mode === 'server' ? SERVER : this.other || !this.loc ? OTHER : bucketId(this.loc);
   }
 
   /** The bucket shown has credentials: the lock on the select. */
@@ -103,6 +122,14 @@ export class TableBrowser extends S3Listing {
 
   /** A choice in the Source select. */
   pickBucket(id: string) {
+    if (id === DIVIDER) return;
+    if (id === URL_SOURCE) {
+      this.reset();
+      this.mode = 'url';
+      this.other = false;
+      this.sel = '';
+      return;
+    }
     if (id === SERVER) {
       void this.openServer('');
       return;
@@ -215,6 +242,20 @@ export class TableBrowser extends S3Listing {
   }
 
   /** The count line under the table: "3 items", "1 of 6 items" with the filter, "· more in bucket" past the first page. */
+  get urlOk(): boolean {
+    return isTableUrl(this.urlText);
+  }
+
+  /** Use table can go: a table is selected, or a valid address is typed (URL source). */
+  get canUse(): boolean {
+    return this.mode === 'url' ? this.urlOk : !!this.sel;
+  }
+
+  /** The wrong-address line, after the field was left (blur or Enter). */
+  get urlError(): string {
+    return this.mode === 'url' && this.urlTouched && !this.urlOk ? URL_INVALID : '';
+  }
+
   get count(): string {
     const shown = this.table.rows.length;
     return `${this.q.trim() ? `${shown.toLocaleString('en-US')} of ` : ''}${this.loaded.toLocaleString('en-US')} items${this.next ? ' · more in bucket' : ''}`;
@@ -247,6 +288,11 @@ export class TableBrowser extends S3Listing {
 
   /** The selected table, or null. Use table: the bucket is marked as just used. */
   choose(key = this.sel): TableChoice | null {
+    if (this.mode === 'url') {
+      this.urlTouched = true;
+      // the address as given: the download names the file itself, the History records the URL
+      return this.urlOk ? { kind: 'url', url: this.urlText.trim(), name: '', where: '' } : null;
+    }
     if (this.mode === 'server') {
       const f = this.sv.files.find((x) => x.path === key);
       if (!f || !isTableFile(f.name)) return null;

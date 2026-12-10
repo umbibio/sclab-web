@@ -1,5 +1,6 @@
 <!-- Attach Metadata's Table (StepPanel.dc.html, File): drop a table, Choose file (Replace file once one is picked) or
-     paste an https:// URL, or Browse… (TableDialog: a table file of the Jupyter server's files (kernel only) or of a bucket;
+     Browse… (TableDialog: a table file of the Jupyter server's files (kernel only), of a bucket, or a pasted URL (the dialog's
+     last Source, opened again on it while the table in use came from it);
      an S3 file is downloaded by its https URL, the field showing its name and the source line "s3 · bucket/dir/"
      meanwhile; a server file is read where it is, with the source line "server · host/dir/"). The browser's file goes to
      uploads/ in Python's working directory (table.upload); its relative path is the step's `path`; with a kernel the
@@ -44,7 +45,9 @@
   let errName = $state('');
   let busy = $state(false);
   let over = $state(false);
-  let url = $state('');
+  /** the table in use was taken from this pasted URL (the dialog opens on it): the path it was saved under */
+  let fromUrl = $state<{ path: string; url: string } | null>(null);
+  const tableUrl = $derived(fromUrl && fromUrl.path === path ? fromUrl.url : null);
   /** the Choose a table dialog is open */
   let browsing = $state(false);
   /** a table taken from S3 and still downloading: its name and source line */
@@ -145,7 +148,8 @@
     const shownName = 'file' in src ? src.file.name : 'server' in src ? src.name : (src.name ?? src.url.split('?')[0].split('/').pop() ?? src.url);
     const where = 'file' in src ? '' : (src.where ?? '');
     if (where) fetching = { name: shownName, where };
-    phase = { label: 'server' in src ? reading : 'url' in src ? 'Downloading table' : kernel ? 'Uploading to the kernel' : reading, cancel: !('server' in src) };
+    // a kernel fetches a URL itself: it reads on the kernel; the browser downloads it first
+    phase = { label: 'server' in src ? reading : 'url' in src ? (kernel ? reading : 'Downloading table') : kernel ? 'Uploading to the kernel' : reading, cancel: !('server' in src) };
     try {
       const up =
         'server' in src
@@ -160,7 +164,7 @@
       if (k !== seq) return;
       preview = pv;
       error = '';
-      url = '';
+      fromUrl = 'url' in src && !where ? { path: up.path, url: src.url } : null;
       // the line under the name: where an S3 or server table came from, or that a kernel kept the browser's file
       from = where ? { path: up.path, where } : 'file' in src && 'rel' in up ? { path: up.path, where: COPIED } : null;
       // the request the values below make (req's keys in order): answered by this preview
@@ -185,7 +189,7 @@
   /** Use table in the dialog: close it, then download an S3 table by its https URL or read a server file where it is. */
   function useTable(c: TableChoice) {
     browsing = false;
-    void upload(c.kind === 'server' ? { server: c.path, name: c.name, where: c.where } : { url: c.url, name: c.name, where: c.where });
+    void upload(c.kind === 'server' ? { server: c.path, name: c.name, where: c.where } : { url: c.url, ...(c.name ? { name: c.name } : {}), ...(c.where ? { where: c.where } : {}) });
   }
 
   function picked(e: Event & { currentTarget: HTMLInputElement }) {
@@ -199,13 +203,6 @@
     over = false;
     const f = e.dataTransfer?.files?.[0];
     if (f) void upload({ file: f });
-  }
-
-  function urlKey(e: KeyboardEvent) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const u = url.trim();
-    if (/^https?:\/\//i.test(u)) void upload({ url: u });
   }
 
   const match = $derived.by(() => {
@@ -253,17 +250,6 @@
         {path || fetching ? 'Replace file' : 'Choose file'}
       </button>
       <button type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => (browsing = true)}>Browse…</button>
-      <input
-        type="url"
-        name="{uid}-url"
-        class="field url"
-        data-sc="field"
-        aria-label="Table URL"
-        placeholder="or paste an https:// URL"
-        disabled={locked || busy}
-        bind:value={url}
-        onkeydown={urlKey}
-      />
       <input bind:this={input} type="file" name="{uid}-file" accept={ACCEPT} hidden onchange={picked} />
     </div>
   </div>
@@ -282,7 +268,7 @@
     </div>
   {/if}
 </div>
-{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} onuse={useTable} onclose={() => (browsing = false)} />{/if}
+{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} {tableUrl} onuse={useTable} onclose={() => (browsing = false)} />{/if}
 
 <style>
   .param {
@@ -352,10 +338,6 @@
   }
   .row .btn {
     gap: var(--sc-s-1);
-  }
-  .url {
-    flex: 1 1 160px;
-    width: auto;
   }
   .pv {
     display: flex;

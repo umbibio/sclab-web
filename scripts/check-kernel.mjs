@@ -342,6 +342,17 @@ try {
     assert(evs.some((e) => e.type === 'progress' && e.label === 'Uploading' && e.done === csv.length), '2b. table.upload reports Uploading progress');
     assert(!existsSync(join(rootDir, 'sclab-web-tmp')) || readdirSync(join(rootDir, 'sclab-web-tmp')).length === 0, '2b. no temp file is left behind');
     assert((await b.call('table.preview', { path: up2.path })).matched === fin.n_obs, '2b. the uploaded table previews');
+    // a pasted URL: the kernel fetches it (progress), then keeps it under .sclab/uploads like a browser file
+    const { createServer: httpServer } = await import('node:http');
+    const web = httpServer((_, res) => res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Length': Buffer.byteLength(csv) }).end(csv));
+    await new Promise((r) => web.listen(0, '127.0.0.1', r));
+    try {
+      const upu = await b.call('table.upload', { url: `http://127.0.0.1:${web.address().port}/from_url.csv` }, { onEvent: (e) => evs.push(e) });
+      assert(upu.rel === '.sclab/uploads/from_url.csv' && readFileSync(upu.path, 'utf8') === csv, `2b. table.upload of a URL: fetched by the kernel, kept as ${upu.rel}`);
+      assert((await b.call('table.preview', { path: upu.path })).matched === fin.n_obs, '2b. the table from a URL previews');
+    } finally {
+      web.close();
+    }
   }
 
   // ================================================================ 4. Cancel

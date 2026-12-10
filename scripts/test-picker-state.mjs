@@ -26,7 +26,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, DIVIDER, URL_SOURCE, URL_INVALID, isTableUrl, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -231,7 +231,7 @@ try {
   tb.start();
   await until(() => tb.status === 'listed', 'table browser: start listing');
   eq([tb.loc.bucket, tb.loc.prefix, tb.other, tb.bucket === conn.bucketId(tb.loc), tb.atDataset, tb.datasetLink], ['demo', '', false, true, false, false], "browser: starts at the newest bucket's root");
-  eq([tb.options.length, tb.options.at(-1).value], [3, OTHER], 'browser: the configured buckets, then Other bucket…');
+  eq([tb.options.map((o) => o.value === OTHER ? 'other' : o.value === DIVIDER ? 'divider' : o.value === URL_SOURCE ? 'url' : 'bucket'), tb.options.find((o) => o.value === DIVIDER).disabled, tb.options.at(-1).label], [['bucket', 'bucket', 'other', 'divider', 'url'], true, 'URL'], 'browser: the configured buckets, Other bucket…, a divider that is no choice, then URL');
   tb.go('tables/');
   await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/', 'table browser: tables/');
   eq(
@@ -280,14 +280,37 @@ try {
   tb = new TableBrowser({ endpoint: fake.origin, bucket: 'locked', prefix: '', style: 'path' });
   tb.start();
   await until(() => tb.status === 'error', 'table browser: locked');
-  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other'], true], 'browser: the bucket shown joins the select');
+  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other', '──────', 'URL'], true], 'browser: the bucket shown joins the select');
   eq([errorPanel(tb.error, tb.loc).title, errorPanel(tb.error, tb.loc).paste], ["Can't list · bucket doesn't allow this site", true], 'browser: a denied listing reads as not allowed');
+
+  // the URL source: one field, Use table for a valid address, the address as given
+  tb = new TableBrowser(null);
+  tb.pickBucket(DIVIDER);
+  eq([tb.mode, tb.bucket === URL_SOURCE], ['s3', false], 'url: the divider is no choice');
+  tb.pickBucket(URL_SOURCE);
+  eq([tb.mode, tb.bucket === URL_SOURCE, tb.canUse, tb.urlError, tb.state, tb.locked], ['url', true, false, '', 'idle', false], 'url: Use table is off until an address is typed, nothing is said before the field is left');
+  tb.urlText = 'ftp://x/a.csv';
+  tb.urlTouched = true;
+  eq([tb.canUse, tb.urlError, tb.choose()], [false, URL_INVALID, null], 'url: a wrong address on blur or Enter says so, nothing is used');
+  eq(URL_INVALID, 'Use an https:// address', 'url: the wording');
+  tb.urlText = '  https://example.org/files/metadata.tsv.gz?sig=1  ';
+  eq([tb.canUse, tb.urlError, tb.choose()], [true, '', { kind: 'url', url: 'https://example.org/files/metadata.tsv.gz?sig=1', name: '', where: '' }], 'url: a valid address enables Use table and is used as given (name left to the download)');
+  tb.urlText = 'https://example.org/notes.pdf';
+  eq(tb.canUse, true, 'url: a wrong extension is allowed (the reading error covers it)');
+  eq([isTableUrl('https://a'), isTableUrl('http://a/b.csv'), isTableUrl('https://'), isTableUrl('https://a b'), isTableUrl('s3://b/k.csv'), isTableUrl('')], [true, true, false, false, false, false], 'url: what counts as an address');
+  // the table in use came from a URL: the dialog opens on it, filled; any other start place stays
+  tb = new TableBrowser(demoDir('tables/'), null, 'https://example.org/m.csv');
+  tb.start();
+  eq([tb.mode, tb.urlText, tb.canUse, tb.bucket === URL_SOURCE, tb.urlError], ['url', 'https://example.org/m.csv', true, true, ''], 'url: opens on URL with the field filled');
+  tb.pickBucket(conn.bucketId({ endpoint: fake.origin, bucket: 'demo' }));
+  await until(() => tb.mode === 's3' && tb.status === 'listed', 'url: back to a bucket');
+  eq([tb.mode, tb.canUse], ['s3', false], 'url: another source leaves the URL source');
 
   // no buckets: Other bucket…
   for (const c of s3conn.list.slice()) s3conn.remove(c);
   tb = new TableBrowser(null);
   tb.start();
-  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER]], 'browser: no buckets starts at Other bucket…');
+  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER, DIVIDER, URL_SOURCE]], 'browser: no buckets starts at Other bucket…');
   await tb.list();
   eq(tb.formError, 'Enter a bucket name', 'other: List needs a name');
   tb.otName = 'definitely not a bucket!';
