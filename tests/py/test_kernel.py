@@ -49,9 +49,26 @@ def test_reply_shape_and_errors(comm):
 
 
 def test_unsupported(comm):
-    for m in ("snapshot.read", "packages.install", "dataset.export_h5ad", "s3.list"):
+    for m in ("snapshot.read", "dataset.export_h5ad", "s3.list"):
         r = comm.call(m)
         assert r["ok"] is False and r["error"]["type"] == "Unsupported", m
+
+
+def test_packages_plan_and_refusals(comm):
+    """packages.plan / packages.install over the comm (nothing is installed here: tests/py/test_pkginstall.py installs
+    into throwaway venvs): the plan of a feature, PEP 508 checks before anything runs."""
+    r = comm.call("packages.plan", {"feature": "scrublet"})
+    assert r["ok"] is True, r
+    p = r["result"]
+    assert p["feature"] == "scrublet" and p["packages"] == ["scrublet"]
+    assert p["kind"] in ("uv", "pip", "conda", "pixi", "none")
+    assert "scrublet" in p["command"] and "argv" not in p
+    assert set(p["target"]) == {"path", "how"}
+    for bad in (["-r", "x"], ["--index-url=http://x"], ["a b"], ["x\n-e y"], ["/abs/path"], [""]):
+        r = comm.call("packages.install", {"packages": bad})
+        assert r["ok"] is False and r["error"]["type"] == "BadRequirement", bad
+    r = comm.call("packages.plan", {"feature": "R"})
+    assert r["ok"] is False and r["error"]["type"] == "BadRequirement"
 
 
 def test_events(comm):

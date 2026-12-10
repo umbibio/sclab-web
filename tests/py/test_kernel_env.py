@@ -53,3 +53,19 @@ def test_kernel_labels(env):
     # the selected one can't run: the reason Run is disabled, no install offer
     assert st["unavailable"] == "scrublet · not installed in the kernel"
     assert st["install"] is None
+
+
+def test_kernel_labels_installable(env):
+    """A kernel whose app can install the option's package (pkginstall.offerable): Install and run, not blocked."""
+    env.environment = "kernel"
+    env.installable = {"scrublet": {"packages": ["scrublet"], "bytes": 0}}
+    st = _state("scrublet")
+    rpc._label_options(st)
+    assert [o[0] for o in st["params"]["flavor"]["options"]][:2] == [
+        "scrublet · not installed in the kernel",
+        "doubletdetection · not installed in the kernel",
+    ]
+    assert "unavailable" not in st
+    st = _state("doubletdetection")
+    rpc._label_options(st)
+    assert st["unavailable"] == "doubletdetection · not installed in the kernel"

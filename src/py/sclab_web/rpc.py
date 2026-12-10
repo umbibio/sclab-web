@@ -822,8 +822,9 @@ def _in_kernel() -> bool:
 def _label_options(state: dict) -> None:
     """Choices whose options need packages (sclab's ``option_needs``, dev40: every option listed, [] = nothing to
     install): "scrublet · not installed" when the bundle can install it, "doubletdetection · needs a Jupyter kernel"
-    when it can't. A selected kernel-only option is why Run is disabled ("<option> · needs a Jupyter kernel");
-    a selected installable one is Install and run (``install``)."""
+    when it can't; in a kernel "scrublet · not installed in the kernel". A selected option the app can't install is why
+    Run is disabled ("<option> · needs a Jupyter kernel"); a selected installable one (the bundle's, or in a kernel
+    one the app installs with the environment's manager: pkginstall.offerable) is Install and run (``install``)."""
     kernel_only = False
     for p in (state.get("params") or {}).values():
         needs_by = p.get("option_needs")
@@ -842,7 +843,7 @@ def _label_options(state: dict) -> None:
         value = p.get("value")
         shown = p.get("visible", True) is not False  # a hidden param (scDblFinder's backend) blocks nothing
         # the first such param says why (the flavor, not scDblFinder's backend after it)
-        if not kernel_only and shown and isinstance(value, str) and needs_by.get(value) and (_in_kernel() or not _bundled_feature(needs_by[value])):
+        if not kernel_only and shown and isinstance(value, str) and needs_by.get(value) and not _bundled_feature(needs_by[value]):
             kernel_only = True
             state["install"] = None
             state["unavailable"] = labels.get(value, f"{value} · {_NOT_IN_KERNEL if _in_kernel() else _KERNEL}")
