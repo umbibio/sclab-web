@@ -35,10 +35,11 @@ export function exName(name: string, fmt: SaveFormat): string {
   return n ? n + (fmt === 'zarr' ? '.zarr' : '.h5ad') : '';
 }
 
-/** "120 of 480" (MB): whole MB from 10 MB up, one decimal below. */
+/** "120 of 480" (MB): whole MB from 10 MB up, one decimal below. A MB is 2^20 bytes, as in fmtSize, gb and sizePair (the
+ *  app's one convention for file sizes). */
 export function mbPair(done: number, total: number): string {
-  const d = total >= 10e6 ? 0 : 1;
-  const mb = (x: number) => (x / 1e6).toFixed(d);
+  const d = total >= 10 * 2 ** 20 ? 0 : 1;
+  const mb = (x: number) => (x / 2 ** 20).toFixed(d);
   return `${mb(Math.min(done, total))} of ${mb(total)}`;
 }
 

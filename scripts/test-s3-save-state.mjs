@@ -141,7 +141,7 @@ try {
     if (steps.job.lastLine) lines.add(steps.job.lastLine);
     await sleep(5);
   }
-  eq([...lines].some((l) => /^Uploading \d+ of 25\u00a0MB$/.test(l)), true, 'job line: "Uploading X of 25 MB"');
+  eq([...lines].some((l) => /^Uploading \d+ of 24\u00a0MB$/.test(l)), true, 'job line: "Uploading X of 24 MB" (MB = 2^20 bytes, as everywhere)');
   eq([objects.get('results/pbmc.h5ad')?.data.length, lastToast()], [MB24, 'Saved to s3://private/results/pbmc.h5ad'], 'saved: object written, toast');
   eq(toasts.msgs.at(-1).act?.label, 'Open in S3', 'toast action: Open in S3');
   eq([uploads.size, sent.some((s) => s.includes('"s3.save"'))], [0, true], 'multipart completed (no upload left open)');
@@ -183,8 +183,8 @@ try {
   fault = (url) => (url.includes('partNumber=2') ? (part2++, new TypeError('fetch failed')) : undefined);
   await startSave('net');
   await until(() => !steps.busy, 'network lost', 20000);
-  eq([s3save.failed?.text, s3save.failed?.action, part2], ['Network lost at 17 of 25\u00a0MB', 'Resume', 4], 'network lost: the line, Resume, the part tried 4 times');
-  eq([lastToast(), uploads.size], ['Network lost at 17 of 25\u00a0MB', 1], 'toast; the multipart kept for Resume');
+  eq([s3save.failed?.text, s3save.failed?.action, part2], ['Network lost at 16 of 24\u00a0MB', 'Resume', 4], 'network lost: the line, Resume, the part tried 4 times');
+  eq([lastToast(), uploads.size], ['Network lost at 16 of 24\u00a0MB', 1], 'toast; the multipart kept for Resume');
   fault = null;
   sent.length = 0;
   s3save.act();
