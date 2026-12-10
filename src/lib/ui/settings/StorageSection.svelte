@@ -8,7 +8,6 @@
      Above it, with either backend, "Python runtime" (LayoutB "Runtime cache"): the runtime cache's size on this device,
      whether the browser keeps it, and Clear (state/runtimeStore.svelte.ts). -->
 <script lang="ts">
-  import { KC_NA } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { runtimeStore } from '../../state/runtimeStore.svelte';
   import { lastUsed } from '../../state/s3.svelte';
@@ -99,16 +98,12 @@
       onclick={() => void runtimeStore.clear()}>Clear</button
     >
   </div>
-  {#if runtime.backend.kind === 'kernel'}
-    <!-- Jupyter kernel (v1): no S3; the saved buckets are kept for the browser -->
-    <h4 id="set-s3" class="off">S3 connections</h4>
-    <div role="status" class="na">
-      <strong>{KC_NA}</strong>
-      <span>Saved buckets stay for the browser</span>
-    </div>
-  {:else}
   <h4 id="set-s3">S3 connections</h4>
   <p class="muted">Buckets you open are added here. Public buckets need no credentials.</p>
+  {#if runtime.backend.kind === 'kernel'}
+    <!-- a Jupyter kernel: the kernel moves the files, this browser signs (backend/kernel/s3.ts) -->
+    <p class="muted">With a kernel, files move between the bucket and the kernel machine. Credentials stay in this browser.</p>
+  {/if}
   {#if rows.length}
     <ul aria-labelledby="set-s3" class="list">
       {#each rows as c (c.bucket + c.endpoint)}
@@ -165,7 +160,6 @@
     <Icon name={epOpen ? 'chevron-down' : 'chevron-right'} size={16} />
     S3-compatible endpoint
   </button>
-  {/if}
 </section>
 
 {#if forget}
@@ -234,26 +228,6 @@
     font-size: var(--sc-fs-sm);
     line-height: var(--sc-lh-body);
     color: var(--sc-muted);
-  }
-  h4.off {
-    color: var(--sc-faint);
-  }
-  .na {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    box-sizing: border-box;
-    padding: var(--sc-s-3);
-    border-radius: var(--sc-r-md);
-    background: var(--sc-surface-2);
-    border: 1px solid var(--sc-line-soft);
-    font-size: var(--sc-fs-sm);
-    line-height: var(--sc-lh-body);
-    color: var(--sc-muted);
-  }
-  .na strong {
-    font-weight: var(--sc-fw-medium);
-    color: var(--sc-ink);
   }
   .list {
     list-style: none;

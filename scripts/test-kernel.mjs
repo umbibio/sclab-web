@@ -239,14 +239,20 @@ try {
     ['merge.stage', { key: 'k', name: 'n' }],
     ['result.xlsx', { key: 'de' }],
     ['dataset.export_h5ad', {}],
-    ['s3.save', { job: 'j', target: {}, fmt: 'h5ad' }],
-    ['s3.resume', { job: 'j' }],
-    ['s3.discard', { job: 'j' }],
+    // Save to S3 works with a kernel (scripts/check-kernel-s3.mjs), except a browser copy and a .zarr
+    ['s3.save', { job: 'j', target: {}, fmt: 'h5ad', copy: { id: 'c' } }],
+    ['s3.save', { job: 'j', target: {}, fmt: 'zarr' }],
   ];
   for (const [m, p] of unsupported) {
     const e = await rejects(b.call(m, p), m);
     eq([e.type, /not available with a Jupyter kernel yet$/.test(e.message)], ['Unsupported', true], `${m}: Unsupported`);
   }
+  b.setS3Auth([{ endpoint: 'https://s3.example.org', bucket: 'b', style: 'path', region: 'us-east-1', credentials: { accessKeyId: 'AKIDX', secretAccessKey: 'sx' } }]);
+  const z = await rejects(b.call('dataset.stage', { source: { kind: 'url', url: 'https://s3.example.org/b/d.zarr' } }), 'credentialed zarr');
+  eq(z.type, 'Unsupported', 'a .zarr in a bucket with credentials: Unsupported');
+  b.setS3Auth([]);
+  eq((await rejects(b.call('s3.resume', { job: 'none' }), 's3.resume of nothing')).type, 'S3Upload', 's3.resume of an unknown job: S3Upload (nothing to resume)');
+  eq(await b.call('s3.discard', { job: 'none' }), {}, 's3.discard of an unknown job: nothing to do');
   eq((await b.call('snapshot.status', {})).available, false, 'no browser storage');
   eq([await b.call('snapshot.list', {}), await b.call('snapshot.delete', {})], [[], { deleted: 0 }], 'browser storage: empty');
 

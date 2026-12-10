@@ -21,7 +21,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import sys
+import time
 from typing import Any
 
 from . import rpc
@@ -43,6 +45,8 @@ UNSUPPORTED = frozenset(
     }
 )
 UNSUPPORTED_PREFIXES = ("snapshot.", "s3.")
+# ... except the kernel's half of S3: transfers through URLs the browser presigned (the credentials stay in the browser)
+KERNEL_S3 = frozenset({"s3.put_object", "s3.put_parts"})
 
 
 def hello() -> dict:
@@ -105,10 +109,25 @@ def _new_temp(suffix: str) -> tuple[str, str]:
     return rel, p
 
 
+def _remove(p: str) -> bool:
+    """Delete a temp file or folder, and a download's partial file next to it; False if nothing was there."""
+    import shutil
+
+    gone = False
+    for q in (p, p + ".part"):
+        if os.path.isdir(q) and not os.path.islink(q):
+            shutil.rmtree(q, ignore_errors=True)
+            gone = True
+        elif os.path.lexists(q):
+            with contextlib.suppress(OSError):
+                os.remove(q)
+                gone = True
+    return gone
+
+
 def _cleanup() -> None:
     for p in list(_TEMP):
-        with contextlib.suppress(OSError):
-            os.remove(p)
+        _remove(p)
         _TEMP.discard(p)
     with contextlib.suppress(OSError):
         os.rmdir(os.path.join(_root(), TEMP_DIR))  # only when empty: other kernels' files stay
@@ -140,14 +159,11 @@ def save_temp():
 
 @rpc.method("dataset.drop_temp")
 def drop_temp(path: str):
-    """Delete a temp file (``path``: its contents path) once the other side has it. ``{deleted}``."""
+    """Delete a temp file or folder (``path``: its contents path) once the other side has it, with a download's partial
+    file. ``{deleted}``."""
     p = _temp_abs(path)
     _TEMP.discard(p)
-    try:
-        os.remove(p)
-    except FileNotFoundError:
-        return {"deleted": False}
-    return {"deleted": True}
+    return {"deleted": _remove(p)}
 
 
 READ_MAX = 64 * 2**20  # the most one dataset.read_file answers
@@ -194,44 +210,214 @@ def _url_name(url: str) -> str:
     return unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]) or "dataset"
 
 
-@rpc.method("dataset.fetch_url")
-def fetch_url(url: str, name: str | None = None):
-    """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
-    dataset.open reads. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel
-    (KeyboardInterrupt) deletes the partial file."""
+# ---------------------------------------------------------------- downloads and S3 transfers (kernel only)
+# With a kernel, files move between a bucket and the kernel machine; the browser keeps the S3 credentials and hands
+# the kernel presigned URLs (SigV4 query auth: a GET to download, PUTs of a whole object or of multipart parts to
+# upload). Such a URL is a secret too (whoever holds it reads or writes that object until it expires), so none goes
+# into an error, a log line or a result here: errors name the host or the URL without its query, and every error reply
+# of the comm is scrubbed once more (scrub_error). The upload never reads a file outside TEMP_DIR.
+
+_URL_QUERY = re.compile(r"((?:https?|s3)://[^\s?#'\"<>]+)[?#][^\s'\"<>]*", re.I)
+_AMZ_PARAM = re.compile(r"(X-Amz-[A-Za-z-]+)(=|%3D)[^&\s'\"<>]*", re.I)
+_KEY = re.compile(r"[0-9a-f]{8,64}")
+_TRANSIENT = frozenset({"InternalError", "ServiceUnavailable", "SlowDown", "RequestTimeout", "RequestTimeoutException"})
+PUT_RETRIES = 3  # attempts after the first, for a dropped connection or a transient 5xx (as the browser's uploads)
+
+
+def scrub_urls(text: Any) -> str:
+    """``text`` with every URL's query string and fragment cut, and any X-Amz-* query value that is left emptied."""
+    return _AMZ_PARAM.sub(r"\1\2…", _URL_QUERY.sub(r"\1", str(text)))
+
+
+def scrub_error(err: dict) -> dict:
+    """An error reply's message and traceback through scrub_urls."""
+    out = dict(err)
+    for k in ("message", "traceback"):
+        if isinstance(out.get(k), str):
+            out[k] = scrub_urls(out[k])
+    return out
+
+
+class Unreachable(Exception):
+    """No answer from a host (refused, no route, a name not resolved, a timeout, a dropped connection)."""
+
+
+class LinkExpired(Exception):
+    """A presigned URL ran out of time (S3: 403 AccessDenied "Request has expired"): the browser signs a new one."""
+
+
+class HTTPError(Exception):
+    """A refused download, as the browser words it: "Could not download <url without query>: HTTP 403"."""
+
+
+def _host(url: str) -> str:
+    """"s3.example.org", or "127.0.0.1:9000" with a port (never the userinfo)."""
+    from urllib.parse import urlsplit
+
+    u = urlsplit(url)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    return f"{u.hostname}:{port}" if u.hostname and port else (u.hostname or "the server")
+
+
+def _plain(url: str) -> str:
+    return scrub_urls(str(url).split("?", 1)[0].split("#", 1)[0])
+
+
+def _check_url(url: str) -> None:
+    if not re.match(r"https?://", str(url), re.I):
+        raise ValueError(f"Not an http(s) URL: {_plain(url)}")
+
+
+def _refusal(e) -> tuple[int, str | None, bool]:
+    """An error answer's status, S3 code, and whether it says a presigned URL expired."""
+    try:
+        body = e.read(16384)
+    except Exception:  # noqa: BLE001
+        body = b""
+    return _refusal_of(int(e.code), body)
+
+
+def _refusal_of(status: int, body: bytes) -> tuple[int, str | None, bool]:
+    text = body[:16384].decode("utf-8", "replace")
+    m = re.search(r"<Code>([^<]*)</Code>", text)
+    return status, (m.group(1) if m else None), status == 403 and "request has expired" in text.lower()
+
+
+def _total_of(r, have: int) -> int | None:
+    rng = r.headers.get("Content-Range") or ""
+    tail = rng.rsplit("/", 1)[-1] if "/" in rng else ""
+    if tail.isdigit():
+        return int(tail)
+    n = int(r.headers.get("Content-Length") or 0)
+    return have + n if n else None
+
+
+def _get(url: str, part: str, on_bytes) -> int:
+    """GET ``url`` into ``part``; a partial file already there is continued with a Range request (a server that
+    ignores Range sends it whole again). ``on_bytes(have, total)`` per chunk. Returns the size. Raises LinkExpired,
+    HTTPError or Unreachable, with no query string in the message."""
+    from http.client import HTTPException
+    from urllib.error import HTTPError as UrlHTTPError
+    from urllib.error import URLError
     from urllib.request import Request, urlopen
 
+    _check_url(url)
+    have = os.path.getsize(part) if os.path.exists(part) else 0
+    headers = {"User-Agent": "sclab-web", **({"Range": f"bytes={have}-"} if have else {})}
+    try:
+        r = urlopen(Request(url, headers=headers), timeout=60)
+    except UrlHTTPError as e:
+        status, _code, expired = _refusal(e)
+        if status == 416 and have:
+            return have  # the partial file was complete
+        if expired:
+            raise LinkExpired("Download link expired") from None
+        raise HTTPError(f"Could not download {_plain(url)}: HTTP {status}") from None
+    except ValueError:
+        raise ValueError(f"Not a URL: {_plain(url)}") from None
+    except (URLError, OSError, HTTPException):
+        raise Unreachable(f"The kernel can't reach {_host(url)}") from None
+    with r:
+        if have and r.status != 206:
+            have = 0
+        total = _total_of(r, have)
+        with open(part, "ab" if have else "wb") as f:
+            while True:
+                try:
+                    chunk = r.read(1 << 20)
+                except (OSError, HTTPException):
+                    raise Unreachable(f"The kernel can't reach {_host(url)}") from None
+                if not chunk:
+                    break
+                f.write(chunk)
+                have += len(chunk)
+                on_bytes(have, total)
+    if total is not None and have < total:
+        # the connection closed early (http.client returns the short read without an error)
+        raise Unreachable(f"The kernel can't reach {_host(url)}")
+    return have
+
+
+def _temp_target(key: str | None, suffix: str) -> tuple[str, str]:
+    """(contents path, absolute path) of a new temp file or folder: named by ``key`` (the browser's id for this
+    download, so a second try after the link expired continues it), else a new name."""
+    if key is None:
+        return _new_temp(suffix)
+    if not _KEY.fullmatch(str(key)):
+        raise ValueError("Bad temp key")
+    rel = f"{TEMP_DIR}/{key}{suffix}"
+    os.makedirs(os.path.join(_root(), TEMP_DIR), exist_ok=True)
+    p = os.path.join(_root(), rel)
+    _TEMP.add(os.path.realpath(p))
+    return rel, p
+
+
+@rpc.method("dataset.fetch_url")
+def fetch_url(url: str, name: str | None = None, key: str | None = None):
+    """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
+    dataset.open reads. ``url`` may be presigned (S3 with credentials kept in the browser): ``name`` then comes from
+    the browser. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel (KeyboardInterrupt) and
+    a failure delete the partial file, except LinkExpired: the browser signs the URL again and calls with the same
+    ``key``, and the download continues where it stopped."""
     name = name or _url_name(url)
     if name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
         return {"path": url, "name": name, "bytes": 0}
     suffix = os.path.splitext(name)[1] or ".h5ad"
-    rel, p = _new_temp(suffix)
-    done = 0
+    rel, p = _temp_target(key, suffix)
+    prog = rpc.S.progress
     try:
-        with urlopen(Request(url, headers={"User-Agent": "sclab-web"}), timeout=60) as r, open(p, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0) or None
-            prog = rpc.S.progress
-            while True:
-                chunk = r.read(1 << 20)
-                if not chunk:
-                    break
-                f.write(chunk)
-                done += len(chunk)
-                if prog is not None:
-                    prog("Downloading", done, total)
-    except BaseException:
-        _TEMP.discard(os.path.realpath(p))
-        with contextlib.suppress(OSError):
-            os.remove(p)
+        n = _get(url, p + ".part", lambda have, total: prog is not None and prog("Downloading", have, total))
+        os.replace(p + ".part", p)
+    except LinkExpired:
         raise
-    return {"path": rel, "name": name, "bytes": done}
+    except BaseException:
+        _remove(p)
+        _TEMP.discard(os.path.realpath(p))
+        raise
+    return {"path": rel, "name": name, "bytes": n}
+
+
+@rpc.method("dataset.fetch_files")
+def fetch_files(files: list, name: str, key: str | None = None):
+    """Download a folder's files (a 10x mtx folder: ``files`` = ``[{name, url, bytes?}]``, each under the name sclab
+    reads) into one temp folder; ``url`` may be presigned. Progress "Downloading" over all files (a total when every
+    size is known). ``{path, name, bytes}``. Failures as dataset.fetch_url: LinkExpired keeps the files done and the
+    partial one for the next call with the same ``key``."""
+    rel, d = _temp_target(key, "")
+    os.makedirs(d, exist_ok=True)
+    sizes = [f.get("bytes") for f in files]
+    total = sum(int(b) for b in sizes) if sizes and all(sizes) else None
+    prog = rpc.S.progress
+    before = 0
+    try:
+        for f in files:
+            fname = os.path.basename(str(f["name"]).replace("\\", "/")) or "file"
+            dest = os.path.join(d, fname)
+            if os.path.isfile(dest):
+                before += os.path.getsize(dest)
+                continue
+            base = before
+            n = _get(str(f["url"]), dest + ".part", lambda have, _t: prog is not None and prog("Downloading", base + have, total))
+            os.replace(dest + ".part", dest)
+            before += n
+    except LinkExpired:
+        raise
+    except BaseException:
+        _remove(d)
+        _TEMP.discard(os.path.realpath(d))
+        raise
+    return {"path": rel, "name": name, "bytes": before}
 
 
 @rpc.method("source.probe")
 def source_probe(url: str, timeout: float = 4.0):
-    """Can the kernel read ``url``? A HEAD request (a GET of the first byte where HEAD is refused), at most
-    ``timeout`` seconds. ``{ok, status, bytes, reason}``; never raises for a network error."""
-    from urllib.error import HTTPError, URLError
+    """Can the kernel read ``url`` (plain or presigned)? A HEAD request (a GET of the first byte where HEAD is
+    refused), at most ``timeout`` seconds. ``{ok, status, bytes, reason}``; never raises for a network error."""
+    from urllib.error import HTTPError as UrlHTTPError
+    from urllib.error import URLError
     from urllib.request import Request, urlopen
 
     probe = url.rstrip("/") + "/zarr.json" if url.rstrip("/").lower().endswith(".zarr") else url
@@ -244,14 +430,182 @@ def source_probe(url: str, timeout: float = 4.0):
                 rng = r.headers.get("Content-Range") or ""
                 n = int(rng.rsplit("/", 1)[-1]) if "/" in rng and rng.rsplit("/", 1)[-1].isdigit() else int(r.headers.get("Content-Length") or 0)
                 return {"ok": True, "status": int(r.status), "bytes": n or None, "reason": ""}
-        except HTTPError as e:
+        except UrlHTTPError as e:
             if i == 0 and e.code in (403, 405, 501):
-                continue  # HEAD refused: try a ranged GET
+                continue  # HEAD refused (or a URL presigned for GET): try a ranged GET
             return {"ok": False, "status": int(e.code), "bytes": None, "reason": f"HTTP {e.code}"}
         except (URLError, OSError, ValueError) as e:
-            reason = str(getattr(e, "reason", "") or e) or type(e).__name__
+            reason = scrub_urls(str(getattr(e, "reason", "") or e) or type(e).__name__)
             break
     return {"ok": False, "status": None, "bytes": None, "reason": reason}
+
+
+class _Progress:
+    """Progress events "Uploading": ``base`` bytes done before this call, plus what is sent, of ``total``; at most
+    every 0.1 s."""
+
+    def __init__(self, base: int, total: int):
+        self.done, self.total, self.at = int(base), int(total), 0.0
+
+    def __call__(self, n: int) -> None:
+        self.done += n
+        now = time.monotonic()
+        if now - self.at >= 0.1:
+            self.flush(now)
+
+    def flush(self, now: float | None = None) -> None:
+        self.at = time.monotonic() if now is None else now
+        prog = rpc.S.progress
+        if prog is not None:
+            prog("Uploading", max(0, self.done), self.total)
+
+
+class _Slice:
+    """``length`` bytes of an open file from ``offset``, as a request body read in blocks; ``sent(n)`` per block."""
+
+    def __init__(self, f, offset: int, length: int, sent):
+        f.seek(offset)
+        self.f, self.left, self.sent = f, length, sent
+
+    def read(self, n: int = -1) -> bytes:
+        if self.left <= 0:
+            return b""
+        b = self.f.read(self.left if n is None or n < 0 else min(n, self.left))
+        self.left -= len(b)
+        self.sent(len(b))
+        return b
+
+
+def _connection(url: str, timeout: float):
+    """(connection, request target, extra headers) for ``url``: through the proxy the environment names, unless
+    no_proxy covers the host, as urllib does (an https URL tunnels through it with CONNECT)."""
+    import base64
+    from http.client import HTTPConnection, HTTPSConnection
+    from urllib.parse import unquote, urlsplit
+    from urllib.request import getproxies, proxy_bypass
+
+    u = urlsplit(url)
+    https = u.scheme.lower() == "https"
+    host = u.hostname or ""
+    port = u.port or (443 if https else 80)
+    path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+    proxy = None if proxy_bypass(host) else getproxies().get(u.scheme.lower())
+    if not proxy:
+        return (HTTPSConnection if https else HTTPConnection)(host, port, timeout=timeout), path, {}
+    p = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+    auth = {}
+    if p.username:
+        cred = base64.b64encode(f"{unquote(p.username)}:{unquote(p.password or '')}".encode()).decode()
+        auth = {"Proxy-Authorization": f"Basic {cred}"}
+    if https:
+        conn = HTTPSConnection(p.hostname, p.port or 80, timeout=timeout)
+        conn.set_tunnel(host, port, headers=auth)
+        return conn, path, {}
+    return HTTPConnection(p.hostname, p.port or 80, timeout=timeout), url, auth
+
+
+def _send_put(url: str, path: str, offset: int, length: int, headers: dict, count) -> tuple[int, Any, bytes]:
+    """One PUT of a slice of ``path``: (status, headers, body). A server that answers before the body is all sent (an
+    expired link, a refusal) and closes the connection is still heard: its answer is read. OSError or HTTPException
+    when there is no answer."""
+    from http.client import HTTPException
+
+    conn, target, extra = _connection(url, 120)
+    try:
+        conn.putrequest("PUT", target, skip_accept_encoding=True)
+        for k, v in {**headers, **extra}.items():
+            conn.putheader(k, v)
+        conn.endheaders()
+        try:
+            with open(path, "rb") as f:
+                body = _Slice(f, offset, length, count)
+                while chunk := body.read(1 << 20):
+                    conn.send(chunk)
+        except OSError as sending:
+            try:
+                r = conn.getresponse()
+            except (OSError, HTTPException):
+                raise sending from None
+        else:
+            r = conn.getresponse()
+        return int(r.status), r.headers, r.read()
+    finally:
+        conn.close()
+
+
+def _put(url: str, path: str, offset: int, length: int, content_type: str, sent) -> dict:
+    """PUT a slice of ``path`` to ``url`` (presigned), retried PUT_RETRIES times after a dropped connection or a
+    transient 5xx. ``{"etag"}`` or ``{"failed": {status, code, kind}}``: kind "expired" (the link ran out), "network"
+    (no answer, every time) or "refused" (any other error answer: the browser maps its status and code)."""
+    from http.client import HTTPException
+
+    _check_url(url)
+    last: dict = {"status": None, "code": None, "kind": "network"}
+    for i in range(1 + PUT_RETRIES):
+        if i:
+            time.sleep(0.5 * 2 ** (i - 1))
+        moved = [0]
+
+        def count(n: int) -> None:
+            moved[0] += n
+            sent(n)
+
+        headers = {"Content-Length": str(length), "Content-Type": content_type, "User-Agent": "sclab-web"}
+        try:
+            status, rh, body = _send_put(url, path, offset, length, headers, count)
+        except ValueError:
+            raise ValueError(f"Not a URL: {_plain(url)}") from None
+        except (OSError, HTTPException):
+            sent(-moved[0])
+            last = {"status": None, "code": None, "kind": "network"}
+            continue
+        if 200 <= status < 300:
+            return {"etag": rh.get("ETag")}
+        sent(-moved[0])
+        status, code, expired = _refusal_of(status, body)
+        if expired:
+            return {"failed": {"status": status, "code": code, "kind": "expired"}}
+        if status >= 500 and status != 507 and (not code or code in _TRANSIENT or status == 503):
+            last = {"status": status, "code": code, "kind": "network"}
+            continue
+        return {"failed": {"status": status, "code": code, "kind": "refused"}}
+    return {"failed": last}
+
+
+@rpc.method("s3.put_object")
+def put_object(path: str, url: str, content_type: str = "application/octet-stream", base: int = 0, total: int | None = None):
+    """Save to S3, a whole object: PUT the temp file ``path`` (a contents path in TEMP_DIR) to ``url``, presigned by
+    the browser. Progress "Uploading" (``base`` + sent, of ``total``). ``{"etag"}`` or ``{"failed": …}`` (_put)."""
+    p = _temp_abs(path)
+    size = os.path.getsize(p)
+    prog = _Progress(base, total or size)
+    out = _put(url, p, 0, size, content_type, prog)
+    prog.flush()
+    return out
+
+
+@rpc.method("s3.put_parts")
+def put_parts(path: str, part_size: int, parts: list, base: int = 0, total: int | None = None):
+    """Save to S3, a batch of a multipart upload the browser started: part ``n`` is bytes ``(n-1)·part_size`` of the
+    temp file ``path``, PUT to its presigned UploadPart ``url``, in order. ``{"parts": [{n, etag}], "failed": None |
+    {n, status, code, kind}}``: the parts done before a failure count. Progress "Uploading" as s3.put_object."""
+    p = _temp_abs(path)
+    size = os.path.getsize(p)
+    part_size = int(part_size)
+    prog = _Progress(base, total or size)
+    done: list = []
+    for item in parts:
+        n = int(item["n"])
+        off = (n - 1) * part_size
+        if n < 1 or off >= max(size, 1):
+            raise ValueError(f"No part {n} in a file of {size} bytes")
+        r = _put(str(item["url"]), p, off, min(part_size, size - off), "application/octet-stream", prog)
+        if "failed" in r:
+            prog.flush()
+            return {"parts": done, "failed": {**r["failed"], "n": n}}
+        done.append({"n": n, "etag": r["etag"]})
+    prog.flush()
+    return {"parts": done, "failed": None}
 
 
 def _server_path(path: str) -> str:
@@ -413,7 +767,7 @@ class _Bridge:
             name = data.get("method")
             if not isinstance(name, str):
                 raise ValueError("A request needs a method")
-            if name in UNSUPPORTED or name.startswith(UNSUPPORTED_PREFIXES):
+            if name in UNSUPPORTED or (name.startswith(UNSUPPORTED_PREFIXES) and name not in KERNEL_S3):
                 raise _Unsupported(f"{name} is not available with a kernel")
             params = data.get("params")
             with contextlib.redirect_stdout(_LogWriter(self, "stdout")) as so, contextlib.redirect_stderr(
@@ -438,6 +792,8 @@ class _Bridge:
             out = {"ok": False, "error": {"type": type(e).__name__, "message": str(e) or type(e).__name__}}
         finally:
             self.current = None
+        if out and not out.get("ok") and isinstance(out.get("error"), dict):
+            out["error"] = scrub_error(out["error"])
         self.send(comm, {"id": rid, **out}, buffers or None)
         self.memory(comm)
 

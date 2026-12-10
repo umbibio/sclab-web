@@ -65,6 +65,15 @@ export function sameSource(a: DatasetSource, b: DatasetSource): boolean {
   });
 }
 
+/** A Jupyter kernel's download that failed in a way the user acts on (what happened · what to do; Retry, and Cancel
+ *  where there is something to give up): the kernel can't reach the host ("The kernel can't reach s3.example.org"), or
+ *  the signed link expired again after the silent re-sign. null: any other error, shown as "Could not open · …". */
+export function kernelOpenError(e: Pick<ErrorInfo, 'type' | 'message'> | null): { what: string; todo: string; cancel: boolean } | null {
+  if (e?.type === 'Unreachable') return { what: e.message.split('\n')[0], todo: "Check the kernel machine's network or proxy", cancel: true };
+  if (e?.type === 'LinkExpired') return { what: 'Download link expired', todo: 'Retry to continue', cancel: false };
+  return null;
+}
+
 /** "s3.example.org/bucket/dir/" for a URL, "This computer" for a local file. */
 export function sourceWhere(src: DatasetSource): string {
   if (src.kind === 'mtx') return src.where ?? 'This computer';

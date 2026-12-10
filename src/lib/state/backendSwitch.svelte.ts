@@ -43,8 +43,9 @@ export const PROBE_SECONDS = 4;
 export const DIFF: Record<string, string> = { cluster: 'Leiden', leiden: 'Leiden', umap: 'UMAP' };
 
 /** Can the destination read the open dataset's source: 'ok' · 'dl' (a Jupyter server file, going to the browser: it is
- *  downloaded, then size-checked) · 'no' (a file in this browser, or S3 with credentials kept here, going to the
- *  kernel; an unreachable URL) · 'nosrc' (a merge). */
+ *  downloaded, then size-checked) · 'no' (a file in this browser going to the kernel; S3 with credentials this browser
+ *  no longer has; an unreachable URL) · 'nosrc' (a merge). S3 with credentials kept here is probed from the kernel
+ *  through a presigned URL (KernelBackend signs it), like any URL. */
 export type Reach = 'ok' | 'dl' | 'no' | 'nosrc';
 
 export type SwitchDialog =
@@ -111,12 +112,8 @@ const firstLine = (s: string) => s.split('\n')[0];
 const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt';
 const cancelled = () => new BackendError({ type: 'Cancelled', message: 'Canceled' });
 
-/** "120 of 240 MB" (the total's unit for both). */
-export function sizePair(done: number, total: number): string {
-  const [u, d] = total >= 2 ** 30 ? ['GB', 2 ** 30] : total >= 2 ** 20 ? ['MB', 2 ** 20] : ['KB', 2 ** 10];
-  const f = (n: number) => (d === 2 ** 30 ? (n / d).toFixed(1) : String(Math.round(n / d)));
-  return `${f(done)} of ${f(total)} ${u}`;
-}
+import { sizePair } from '../nb';
+export { sizePair };
 
 /** Stored selection ids a value names: every string (or {id}) under a `mask` key, at any depth. */
 export function maskIds(v: unknown, out: Set<string> = new Set()): Set<string> {
@@ -387,8 +384,9 @@ class BackendSwitch {
     else if (src.kind === 'file' || src.kind === 'dir') reach = 'no';
     else if (src.kind === 'url' || src.kind === 'mtx') {
       url = sourceUrl(src);
-      // S3 with credentials kept in this browser: the kernel can't sign (v1)
-      reach = !url || (src.s3 && s3conn.find(src.s3)?.auth) ? 'no' : null;
+      // S3 with credentials: reachable while this browser has them (it presigns the kernel's URLs); gone after a reload
+      // of a session-only connection
+      reach = !url || (src.s3 && s3conn.isLost(src.s3)) ? 'no' : null;
     } else reach = 'no';
     this.dialog = { kind: 'fallback', reason, reach };
     log.event(`Backend switch · couldn't move ${c.name} · ${reason}`);

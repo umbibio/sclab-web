@@ -5,7 +5,7 @@
 import { dataset } from './dataset.svelte';
 import { runtime, type Connection } from './runtime.svelte';
 
-/** The reason on what a kernel can't do in v1 (S3, browser storage, package installs, Resume session). */
+/** The reason on what a kernel can't do in v1 (browser storage, package installs, Resume session). */
 export const KC_NA = 'Not available with a Jupyter kernel yet';
 export const KERNEL_DISCONNECTED = 'Kernel disconnected';
 export const REOPEN_FIRST = 'Reopen the dataset first';
