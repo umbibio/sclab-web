@@ -103,7 +103,7 @@ const viaPy = (method, p) => (kcalls.push(method), py.call(method, p));
 fake.fallback = viaPy;
 // the wire params of a read (path, name) as the mock takes them (a staged file)
 for (const m of ['dataset.open', 'dataset.view'])
-  fake.handlers[m] = (p) => viaPy(m, { staged: { path: p.path, name: p.name, bytes: 1 }, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, replace: !!p.replace });
+  fake.handlers[m] = (p) => viaPy(m, { staged: { path: p.path, name: p.name, bytes: 1 }, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, replace: !!p.replace, ...(p.activate === false ? { activate: false } : {}) });
 const live = async () => (await py.call('dataset.live', {})).datasets.map((d) => d.name.replace(/\.h5ad$/, ''));
 
 async function openServer(file) {
@@ -190,7 +190,57 @@ try {
   await until(() => datasets.current?.name === 'cells' && !steps.busy, 'cells open');
   const C = datasets.current;
   datasets.pick(B.id);
-  await until(() => datasets.currentId === B.id && !steps.busy, 'back to bladder');
+  await until(() => datasets.currentId === B.id && !steps.busy && lastToast() === 'Switched to bladder', 'back to bladder');
+
+  // ---- Undo of a Remove on a live row that is not current: restored in the kernel, still not current
+  {
+    const was = JSON.stringify(dataset.summary);
+    const stepsWas = JSON.stringify(steps.list);
+    kcalls.length = 0;
+    datasets.remove(C.id);
+    await until(() => !datasets.list.includes(C) && kcalls.includes('dataset.unload'), 'cells removed, the kernel told to free it');
+    eq(await live(), ['pbmc', 'bladder'], 'the kernel freed cells');
+    eq([datasets.currentId, datasets.liveRecs.map((d) => d.name)], [B.id, ['pbmc', 'bladder']], 'Remove of a non-current live row: bladder stays current');
+    const undo2 = toasts.msgs.at(-1);
+    eq([undo2.text, undo2.act?.label], ['Removed cells', 'Undo'], 'Removed cells: Undo');
+    kcalls.length = 0;
+    // a slow read: longer than a toast's 4 s, which must stay
+    const openIt = fake.handlers['dataset.open'];
+    fake.handlers['dataset.open'] = async (p) => (await sleep(4300), openIt(p));
+    toasts.act(undo2.id);
+    const restoring = toasts.msgs.at(-1);
+    eq([restoring.text, toasts.shown.includes(restoring.id)], ['Restoring cells', true], 'toast while it reloads: Restoring cells');
+    ok(datasets.list.includes(C) && !datasets.isLive(C), 'back in the list, Not loaded until it is read');
+    await sleep(4200);
+    eq(toasts.shown.includes(restoring.id), true, 'still shown after 4 s: it stays while loading');
+    await until(() => datasets.isLive(C), 'cells live again');
+    fake.handlers['dataset.open'] = openIt;
+    eq(toasts.shown.includes(restoring.id), false, 'the toast closes once it is live');
+    eq([datasets.currentId, JSON.stringify(dataset.summary), JSON.stringify(steps.list)], [B.id, was, stepsWas], 'the current dataset, its summary and steps did not change');
+    ok(kcalls.includes('dataset.open') && !kcalls.includes('dataset.activate'), 'the read added a slot, no activate');
+    eq([(await py.call('dataset.live', {})).active, dataset.summary.live_id], [B.live, B.live], "the kernel's active dataset is still bladder");
+    eq([(await live()).sort(), LIVE_TEXT.tag(C.bytes), toasts.msgs.at(-1).text], [['bladder', 'cells', 'pbmc'], LIVE_TEXT.tag(1.1 * GB), 'Restoring cells'], 'the row tag is In kernel again; no other toast');
+    // switching to it later: its own summary and History
+    datasets.pick(C.id);
+    await until(() => datasets.currentId === C.id && !steps.busy && lastToast() === 'Switched to cells', 'switched to restored cells');
+    eq([dataset.summary.name, dataset.summary.history.length, datasets.editOf(C)], ['cells', 3, ''], 'the restored dataset: its own summary and History (a fresh read: 3 base steps, none of the current dataset)');
+    datasets.pick(B.id);
+    await until(() => datasets.currentId === B.id && !steps.busy && lastToast() === 'Switched to bladder', 'back to bladder again');
+    // a read that fails: the load error toast, the row stays Not loaded, the current dataset untouched
+    kcalls.length = 0;
+    datasets.remove(C.id);
+    await until(() => !datasets.list.includes(C) && kcalls.includes('dataset.unload'), 'cells removed again');
+    fake.handlers['dataset.open'] = () => ({ error: { type: 'OSError', message: 'disk gone' } });
+    toasts.act(toasts.msgs.at(-1).id);
+    await until(() => toasts.msgs.at(-1).kind === 'error', 'restore failed');
+    eq([toasts.msgs.at(-1).text, datasets.isLive(C), datasets.currentId, toasts.shown.some((id) => toasts.msgs.find((m) => m.id === id)?.text === 'Restoring cells')], ["Can't load cells · disk gone", false, B.id, false], 'a failed restore: the load error toast, Not loaded, bladder current, no stuck toast');
+    fake.handlers['dataset.open'] = openIt;
+    datasets.pick(C.id);
+    datasets.confirmLoad();
+    await until(() => datasets.currentId === C.id && !steps.busy, 'cells loaded again');
+    datasets.pick(B.id);
+    await until(() => datasets.currentId === B.id && !steps.busy, 'bladder current once more');
+  }
   A.bytes = 9 * GB;
   C.bytes = 6 * GB;
   py.liveBytes.set(C.live, 6 * GB);

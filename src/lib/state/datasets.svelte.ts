@@ -216,6 +216,8 @@ class Datasets {
   /** "Not enough kernel memory" */
   memAsk = $state<MemAsk | null>(null);
   private seq = 0;
+  /** rows being read into the kernel's memory in the background (Undo of a Remove): ignored by a pick or a switch */
+  private restoring = new Set<string>();
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
 
@@ -379,7 +381,8 @@ class Datasets {
         this.dropLive(r, true);
       }
     }
-    const orphans = [...sizes.keys()].filter((id) => !known.has(id));
+    // a dataset being restored in the background has no record id yet
+    const orphans = this.restoring.size ? [] : [...sizes.keys()].filter((id) => !known.has(id));
     if (orphans.length) await runtime.backend.call('dataset.unload', { ids: orphans }).catch(() => {});
   }
 
@@ -499,7 +502,7 @@ class Datasets {
       this.closeMenu();
       return;
     }
-    if (this.isParked(r)) return;
+    if (this.isParked(r) || this.restoring.has(id)) return;
     if (this.isLive(r)) {
       void this.activate(id);
       return;
@@ -670,15 +673,7 @@ class Datasets {
         max_barcodes: r.maxBarcodes,
       });
     } else {
-      if (!r.source) throw new Error(`${r.name} has no source`);
-      const staged = await runtime.backend.call(
-        'dataset.stage',
-        { source: plainSource(r.source) },
-        { onEvent: (e) => e.type === 'progress' && e.total && onLoad?.(e.done ?? 0, e.total) },
-      );
-      summary = r.lazy
-        ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref })
-        : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref });
+      summary = await this.readSource(r, true, onLoad);
     }
     if (summary.name !== r.name) summary = await runtime.backend.call('dataset.rename', { name: r.name });
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
@@ -688,6 +683,22 @@ class Datasets {
     this.loaderOpen = false;
     await this.prepare(r);
     if (from === 'copy') this.seed(r);
+  }
+
+  /** Read `r` from its source (staged first): Python's open dataset is replaced (a kernel adds it to its datasets in
+   *  memory). `activate` false (a kernel): the dataset that was active stays active; the summary is the new one's, with
+   *  its `live_id` and `bytes`. */
+  private async readSource(r: DsRecord, activate: boolean, onLoad?: (done: number, total: number) => void): Promise<DatasetSummary> {
+    if (!r.source) throw new Error(`${r.name} has no source`);
+    const staged = await runtime.backend.call(
+      'dataset.stage',
+      { source: plainSource(r.source) },
+      { onEvent: (e) => e.type === 'progress' && e.total && onLoad?.(e.done ?? 0, e.total) },
+    );
+    const quiet = activate ? {} : { activate: false };
+    return r.lazy
+      ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref, ...quiet })
+      : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref, ...quiet });
   }
 
   /** The workspace on the current dataset: steps, results, tables, views; its plot as it was left. */
@@ -719,7 +730,7 @@ class Datasets {
    */
   async switchTo(id: string, fromSource: boolean) {
     const r = this.rec(id);
-    if (!r || this.block || id === this.currentId) return;
+    if (!r || this.block || id === this.currentId || this.restoring.has(id)) return;
     if (this.isLive(r)) {
       await this.activate(id);
       return;
@@ -779,6 +790,38 @@ class Datasets {
       steps.endDatasetJob();
       if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
       else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+    }
+  }
+
+  /** Undo of a Remove on a live row that was not current: read from its source into the kernel's memory again, still not
+   *  current (the current dataset, its summary, plots and steps are not touched; Undo doesn't move the user). Sticky toast
+   *  "Restoring <name>" meanwhile, then the row is In kernel again. A failure: the load error toast, the row Not loaded.
+   *  Nothing happens when the app is busy or the row is already coming back. */
+  private async restoreLive(r: DsRecord): Promise<void> {
+    if (this.block || this.restoring.has(r.id) || !this.list.includes(r) || this.isLive(r)) return;
+    this.restoring.add(r.id);
+    const toast = toasts.push('info', `Restoring ${r.name}`, null, undefined, true);
+    try {
+      const summary = await this.readSource(r, false);
+      const id = summary.live_id;
+      if (!id) throw new Error('no live id');
+      if (this.list.includes(r) && !this.isLive(r)) {
+        Object.assign(r, { live: id, lost: false });
+        if (summary.bytes) r.bytes = summary.bytes;
+        log.event(`Restored ${r.name}`);
+      } else {
+        // removed again meanwhile (or loaded another way): the copy just read is freed
+        await runtime.backend.call('dataset.unload', { ids: [id] }).catch(() => {});
+      }
+    } catch (e) {
+      const err = toErrorInfo(e);
+      if (err.type !== 'Stopped') {
+        log.event(`Restore ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
+        toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      }
+    } finally {
+      this.restoring.delete(r.id);
+      toasts.close(toast, true);
     }
   }
 
@@ -1227,9 +1270,10 @@ class Datasets {
         const l = [...this.list];
         l.splice(Math.min(at, l.length), 0, r);
         this.list = l;
-        // it was live in the kernel: Undo loads it again from its source (no source or a busy app: it stays Not loaded)
+        // it was live in the kernel: Undo loads it again from its source (no source or a busy app: it stays Not loaded);
+        // a row that was not current comes back in the kernel's memory still not current, the current one stays
         if (liveId && r.source && this.noStore) {
-          const go = () => void this.switchTo(r.id, true);
+          const go = () => void (wasCurrent ? this.switchTo(r.id, true) : this.restoreLive(r));
           if (!this.askMemory(r.name, r.bytes, 'open', go)) go();
         }
       },
