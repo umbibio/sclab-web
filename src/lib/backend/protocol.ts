@@ -127,6 +127,8 @@ export interface PackageFeature {
   /** extra download */
   bytes: number;
   installed: boolean;
+  /** kernel: the app installs it with the environment's manager (false: R's bridge; its command to copy only) */
+  installable?: boolean;
   /** steps that need it (sclab's own word while unavailable, else a fallback); [] when none is known */
   used_by: { step: string; title: string }[];
 }

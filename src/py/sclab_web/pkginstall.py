@@ -129,7 +129,7 @@ def _shell(arg: str, home: str | None) -> str:
 def display(argv: list[str], home: str | None, tool: str | None = None) -> str:
     """The command a person can copy and run: ``argv`` as shell words, ``tool`` (the manager's name, "uv") first
     instead of its absolute path."""
-    return " ".join([tool or _shell(argv[0], home)] + [_shell(a, home) for a in argv[1:]])
+    return strip_credentials(" ".join([tool or _shell(argv[0], home)] + [_shell(a, home) for a in argv[1:]]))
 
 
 # ---------------------------------------------------------------- the plan
@@ -533,7 +533,7 @@ def rpc_plan(feature: str | None = None, packages: list | None = None, upgrade: 
     p = plan(reqs, upgrade=bool(upgrade), user=bool(user), root=kernel._root(), **this_environment())
     p.pop("argv", None)
     p.pop("cwd", None)
-    return {**p, "feature": feature}
+    return {**p, "packages": [strip_credentials(r) for r in p["packages"]], "feature": feature}
 
 
 def rpc_install(feature: str | None = None, packages: list | None = None, upgrade: bool = False, user: bool = False) -> dict:
@@ -549,7 +549,7 @@ def rpc_install(feature: str | None = None, packages: list | None = None, upgrad
         raise InstallRefused(f"Can't install here · {p['refusal']}")
     prog = rpc.S.progress
     if prog is not None:
-        prog(f"Installing {feature or ', '.join(reqs)}")
+        prog(strip_credentials(f"Installing {feature or ', '.join(reqs)}"))
 
     def line(text: str) -> None:
         sys.stdout.write(text + "\n")  # the call's stdout: a log event per line (kernel._LogWriter)
@@ -562,4 +562,4 @@ def rpc_install(feature: str | None = None, packages: list | None = None, upgrad
         pips = list((rpc.S.installable.get(feature) or {}).get("packages") or [])
         own = next((n for n in pips if canon(n) == canon(feature)), pips[0] if pips else None)
         version = rpc._version(own) if own else None
-    return {"feature": feature, "installed": True, "version": version, **out}
+    return {"feature": feature, "installed": True, "version": version, **out, "packages": [strip_credentials(r) for r in out["packages"]]}

@@ -104,6 +104,8 @@ def test_packages_list_is_the_kernel_environment(comm):
     for f in res["features"]:
         assert f["bytes"] == 0 and f["used_by"], f
         assert isinstance(f["installed"], bool)
+        # the app installs it, except R's bridge (rpy2 / anndata2ri: their command to copy)
+        assert f["installable"] is not any(p["name"] in ("rpy2", "anndata2ri") for p in f["packages"]), f
         assert all(p["name"] for p in f["packages"])
     core = {c["name"]: c["version"] for c in res["core"]}
     assert core["sclab"] and core["numpy"]

@@ -1295,8 +1295,8 @@ def packages_list():
     """What the bundle holds, for Settings: sclab, Python and Pyodide versions, the always-loaded
     ``core`` packages, and per on-demand feature its packages (with what they pull in), download
     bytes, whether it is installed and the steps that need it (``used_by``). Works without a
-    dataset. In a Jupyter kernel: the kernel's own environment (read-only): sclab's optional features that steps use,
-    installed or not, and the main packages as the core."""
+    dataset. In a Jupyter kernel: the kernel's own environment: sclab's optional features that steps use, installed
+    or not (``installable``: the app installs it there), and the main packages as the core."""
     titles = _step_titles()
     if _in_kernel():
         return _kernel_packages(titles)
@@ -1343,6 +1343,8 @@ def _kernel_packages(titles: dict[str, str]) -> dict:
                 "bytes": 0,
                 "installed": _feature_installed(feature),
                 "used_by": used,
+                # the app installs it with the environment's manager (pkginstall.offerable); else only its command
+                "installable": feature in S.installable,
             }
         )
     return {

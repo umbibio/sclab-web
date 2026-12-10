@@ -10,6 +10,7 @@
   import { packages, type FeatureState } from '../../state/packages.svelte';
   import { kernelRestart } from '../../state/kernelRestart.svelte';
   import { clock } from '../../state/clock.svelte';
+  import { installCommand, kernelManager } from '../../state/kernel.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
   import { mb } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
@@ -25,6 +26,26 @@
     const s = clock.since(packages.runs[f.feature]?.startedAt);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
+
+  /** kernel: a feature the app doesn't install (R's bridge): the command that installs what it misses, to copy */
+  const manual = (f: FeatureState) => kernel && f.installable === false && !f.installed;
+  const kernelCmd = (f: FeatureState) => {
+    const miss = f.packages.filter((p) => !p.version).map((p) => p.name);
+    return installCommand((miss.length ? miss : f.packages.map((p) => p.name)).join(' ') || f.feature, kernelManager());
+  };
+  let copied = $state('');
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  function copy(f: FeatureState, cmd: string) {
+    try {
+      void navigator.clipboard?.writeText(cmd);
+    } catch {
+      /* clipboard refused */
+    }
+    copied = f.feature;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = ''), 1500);
+  }
+  $effect(() => () => clearTimeout(copyTimer));
 
   let open = $state<Record<string, boolean>>({});
   let coreOpen = $state(false);
@@ -129,6 +150,7 @@
                           ? 'Installed · restart the kernel to use it'
                           : 'Not installed'}
                 </span>
+                {#if manual(f)}<code class="cmd">{kernelCmd(f)}</code>{/if}
               {:else}
               <span class="st {f.status}">
                 {#if f.status === 'installed'}<Icon name="circle-check" size={16} />{/if}
@@ -155,7 +177,12 @@
             </span>
             <span role="cell" class="act">
               {#if kernel}
-                {#if f.status === 'restart'}
+                {#if manual(f)}
+                  {@const cmd = kernelCmd(f)}
+                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(f, cmd)}
+                    >{copied === f.feature ? 'Copied' : 'Copy'}</button
+                  >
+                {:else if f.status === 'restart'}
                   <button
                     type="button"
                     class="btn btn-sm"
@@ -273,6 +300,16 @@
   }
   .muted {
     color: var(--sc-muted);
+  }
+  .cmd {
+    display: block;
+    margin-top: var(--sc-s-1);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-body);
+    color: var(--sc-ink);
+    overflow-wrap: anywhere;
+    user-select: all;
   }
   .mono {
     font-family: var(--sc-font-mono);

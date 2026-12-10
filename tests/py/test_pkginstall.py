@@ -97,6 +97,11 @@ def test_strip_credentials():
     assert out == "Looking in indexes: https://***@pypi.example.org/simple, http://***@h:8080/x red"
 
 
+def test_command_has_no_credentials(tmp_path):
+    p = P.plan(["tiny @ https://alice:s3cret@idx.example/tiny-1.0-py3-none-any.whl"], manager={"kind": "pip"}, python="/py", prefix=str(tmp_path), purelib=str(tmp_path))
+    assert "s3cret" not in p["command"] and "https://***@idx.example/" in p["command"]
+
+
 def test_child_env_drops_tokens():
     env = P.child_env({"JUPYTER_TOKEN": "t", "JUPYTERHUB_API_TOKEN": "h", "PATH": "/bin"})
     assert "JUPYTER_TOKEN" not in env and "JUPYTERHUB_API_TOKEN" not in env
