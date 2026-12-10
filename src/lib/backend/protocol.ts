@@ -70,6 +70,8 @@ export interface DatasetSummary {
   load_bytes?: number;
   /** a Jupyter kernel: the dataset's id among the datasets in its memory (`dataset.live`); absent in the browser */
   live_id?: string | null;
+  /** an open with `activate: false`: the new slot's size in memory (what `dataset.live` lists) */
+  bytes?: number;
 }
 
 /** One dataset in a Jupyter kernel's memory (`dataset.live`): its id, name, size in memory (a Zarr in view only: what
@@ -1103,6 +1105,9 @@ export interface Methods {
       /** a Jupyter kernel: the read replaces the active dataset (a reopen: Restore, Reopen) instead of being added to
        *  the datasets in memory; ignored in the browser (one dataset at a time) */
       replace?: boolean;
+      /** a Jupyter kernel: `false` adds the dataset to those in memory but keeps the active one active (Undo of a Remove
+       *  restores a row in the background); the summary then is the new dataset's, with its `live_id` and `bytes` */
+      activate?: boolean;
     };
     result: DatasetSummary;
   };
@@ -1163,7 +1168,7 @@ export interface Methods {
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
    *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
-  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean }; result: DatasetSummary };
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean }; result: DatasetSummary };
   /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
    *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
    *  session (`lazy: false`). */

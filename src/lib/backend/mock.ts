@@ -1793,6 +1793,13 @@ export class MockBackend implements Backend {
         if (!replace) MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(BASE_HISTORY)));
         this.liveActive = replace ? prev : `k${++this.liveSeq}`;
         this.liveStash();
+        if (p.activate === false && !replace && prev != null) {
+          // added in the background: the dataset that was active stays active, as it was
+          const added = this.liveActive;
+          const res = { ...(r as DatasetSummary), history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)), live_id: added, bytes: this.liveSize(added!) };
+          this.liveRestore(prev);
+          return res as ResultOf<M>;
+        }
         return withId({ ...(r as DatasetSummary), history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)) }) as ResultOf<M>;
       }
       default: {
