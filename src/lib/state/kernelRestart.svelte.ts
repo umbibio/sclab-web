@@ -49,12 +49,20 @@ export function setLiveOthers(f: typeof liveOthers) {
   liveOthers = f;
 }
 
-/** The other datasets live in the kernel: a restart loses them too (they turn Not loaded); replay covers the current one. */
+/** The current dataset's name in the switcher (set by datasets.svelte too); the summary's name until then. */
+let currentName: () => string | undefined = () => undefined;
+export function setCurrentName(f: typeof currentName) {
+  currentName = f;
+}
+const nameNow = () => currentName() || dataset.summary?.name || 'The dataset';
+
+/** The other datasets live in the kernel: a restart loses them too (they turn Not loaded); replay covers the current one.
+ *  "Also lost: 3 other datasets · 3.3 GB", "Also lost: Bladder · 2.0 GB" */
 export function othersLostLine(): string {
   const others = liveOthers();
   if (!others.length) return '';
   const bytes = others.reduce((a, d) => a + d.bytes, 0);
-  return `${others.length === 1 ? `${others[0].name} is` : `${others.length} other datasets are`} also lost · ${gb(bytes)}`;
+  return `Also lost: ${others.length === 1 ? others[0].name : `${others.length} other datasets`} · ${gb(bytes)}`;
 }
 
 const withOthers = (body: string) => [body, othersLostLine()].filter(Boolean).join('\n');
@@ -78,8 +86,8 @@ class KernelRestart {
         title: 'Restart the kernel?',
         body: withOthers(
           n
-            ? `Kernel data is lost. The dataset is reopened from its source and the ${fmtCount(n, 'step')} in History run again.`
-            : 'Kernel data is lost. The dataset is reopened from its source.',
+            ? `Kernel data is lost · ${nameNow()} reopens from its source and replays ${fmtCount(n, 'step')}`
+            : `Kernel data is lost · ${nameNow()} reopens from its source`,
         ),
         buttons: [
           cancel,
@@ -90,7 +98,7 @@ class KernelRestart {
     }
     return {
       title: 'Restart the kernel?',
-      body: withOthers('Kernel data is lost. This dataset has no source to reopen · save it first'),
+      body: withOthers(`${nameNow()} has no source to reopen · save it first`),
       buttons: [
         cancel,
         { label: 'Restart anyway', style: 'danger', run: () => void this.restart() },
