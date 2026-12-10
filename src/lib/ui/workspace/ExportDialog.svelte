@@ -4,7 +4,10 @@
      (folders only, breadcrumb, New folder with an inline name and Create), File name, Format ".h5ad (gzip) | .zarr"
      (zarr: "Folder of chunks · opens lazily"; the open dataset only), the s3:// path, and the overwrite warning when the
      name exists (Save turns into a danger Replace that asks first: "Replace <name>?"). The size isn't guessed: the job
-     card shows it once the file is written. State: state/s3save.svelte.ts. -->
+     card shows it once the file is written. With a kernel: Destination "Server files | Download | S3", Server files first
+     and the default: the same folder browser on the Jupyter server's folders (breadcrumb from "Server", New folder made
+     on the server), File name, Format, the path under the Jupyter root with "about N" on the right, the same overwrite
+     warning and Replace confirm (state/serverSave.svelte.ts). State: state/s3save.svelte.ts. -->
 <script lang="ts">
   import { baseName } from '../../download';
   import { datasets } from '../../state/datasets.svelte';
@@ -19,12 +22,18 @@
   const block = $derived(s3save.block(f.id));
   const current = $derived(s3save.isCurrent(f.id));
   const s3 = $derived(f.dest === 's3');
+  /** the Server files destination (kernel only) */
+  const sv = $derived(f.dest === 'server' ? f.sv : null);
   const crumbs = $derived.by(() => {
+    if (sv) return sv.crumbs;
     const segs = f.path.split('/').filter(Boolean);
     return [{ label: f.conn?.bucket ?? 'bucket', path: '' }, ...segs.map((s, i) => ({ label: s, path: segs.slice(0, i + 1).join('/') + '/' }))];
   });
-  const canSave = $derived(!block && f.writable && !f.nameError);
-  const saveTitle = $derived(block || (!f.writable ? 'Choose a writable bucket' : f.nameError) || undefined);
+  /** the folder browser's state, S3's or the server's */
+  const br = $derived(sv ?? f);
+  const hit = $derived(sv ? sv.hit : f.hit);
+  const canSave = $derived(!block && (sv ? sv.ready : f.writable) && !f.nameError);
+  const saveTitle = $derived(block || (sv ? (!sv.ready ? 'Choose a folder' : f.nameError) : !f.writable ? 'Choose a writable bucket' : f.nameError) || undefined);
 
   let dlg = $state<HTMLDivElement | null>(null);
   $effect(() => dlg?.focus());
@@ -39,15 +48,15 @@
   function newKey(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      f.newCommit();
+      void br.newCommit();
     } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      f.newCancel();
+      br.newCancel();
     }
   }
   function go() {
-    if (!s3) s3save.download(f.id);
+    if (f.dest === 'download') s3save.download(f.id);
     else s3save.saveForm(f);
   }
 </script>
@@ -67,18 +76,22 @@
         <div role="radiogroup" aria-label="Destination" class="row">
           <span class="rlabel">Destination</span>
           <div class="seg">
-            <button type="button" role="radio" data-sc="seg" aria-checked={!s3} class:on={!s3} onclick={() => f.setDest('download')}>Download</button>
+            {#if f.sv}
+              <button type="button" role="radio" data-sc="seg" aria-checked={!!sv} class:on={!!sv} onclick={() => f.setDest('server')}>Server files</button>
+            {/if}
+            <button type="button" role="radio" data-sc="seg" aria-checked={f.dest === 'download'} class:on={f.dest === 'download'} onclick={() => f.setDest('download')}>Download</button>
             <button type="button" role="radio" data-sc="seg" aria-checked={s3} class:on={s3} onclick={() => f.setDest('s3')}>S3</button>
           </div>
         </div>
         {#if s3 && runtime.isKernel}<p class="hint">Written and uploaded by the kernel</p>{/if}
 
-        {#if !s3}
+        {#if f.dest === 'download'}
           <div class="dl">
             <span class="mono strong">{baseName(d?.name)}.h5ad</span>
             <span class="hint">.h5ad (gzip)</span>
           </div>
         {:else}
+          {#if s3}
           <label class="lbl">
             Bucket
             <select
@@ -102,8 +115,9 @@
               <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => f.pickBucket('__connect')}>Connect with credentials</button>
             </div>
           {/if}
+          {/if}
 
-          {#if f.writable}
+          {#if sv || f.writable}
             <div role="group" aria-label="Folder" class="browser">
               <div class="bhead">
                 <nav aria-label="Folder path" class="crumbs">
@@ -112,20 +126,20 @@
                       {@const cur = i === crumbs.length - 1}
                       <li>
                         {#if i > 0}<span class="sep" aria-hidden="true">/</span>{/if}
-                        <button type="button" class="btn crumb" class:cur data-sc="btn-quiet" aria-current={cur ? 'page' : undefined} disabled={cur} onclick={() => f.go(c.path)}>{c.label}</button>
+                        <button type="button" class="btn crumb" class:cur data-sc="btn-quiet" aria-current={cur ? 'page' : undefined} disabled={cur} onclick={() => br.go(c.path)}>{c.label}</button>
                       </li>
                     {/each}
                   </ol>
                 </nav>
-                {#if !f.newOn}
-                  <button type="button" class="btn btn-sm newbtn" data-sc="btn-ghost" onclick={() => f.newStart()}><Icon name="folder-plus" size={16} />New folder</button>
+                {#if !br.newOn}
+                  <button type="button" class="btn btn-sm newbtn" data-sc="btn-ghost" onclick={() => br.newStart()}><Icon name="folder-plus" size={16} />New folder</button>
                 {/if}
               </div>
-              {#if f.newOn}
+              {#if br.newOn}
                 <div class="newrow">
                   <!-- svelte-ignore a11y_autofocus -->
                   <input
-                    name="export-new-folder"
+                    name={sv ? 'export-server-new-folder' : 'export-new-folder'}
                     class="field mono"
                     data-sc="field"
                     type="text"
@@ -133,27 +147,27 @@
                     aria-label="New folder name"
                     spellcheck="false"
                     autofocus
-                    bind:value={f.newName}
-                    oninput={() => (f.newErr = '')}
+                    bind:value={br.newName}
+                    oninput={() => (br.newErr = '')}
                     onkeydown={newKey}
                   />
-                  <button type="button" class="btn btn-sm" data-sc={f.newName.trim() ? 'btn-secondary' : undefined} disabled={!f.newName.trim()} onclick={() => f.newCommit()}>Create</button>
-                  <button type="button" class="icon-btn" data-sc="btn-icon" aria-label="Cancel new folder" title="Cancel" onclick={() => f.newCancel()}><Icon name="x" size={16} /></button>
-                  {#if f.newErr}<span role="alert" class="newerr">{f.newErr}</span>{/if}
+                  <button type="button" class="btn btn-sm" data-sc={br.newName.trim() ? 'btn-secondary' : undefined} disabled={!br.newName.trim()} onclick={() => void br.newCommit()}>Create</button>
+                  <button type="button" class="icon-btn" data-sc="btn-icon" aria-label="Cancel new folder" title="Cancel" onclick={() => br.newCancel()}><Icon name="x" size={16} /></button>
+                  {#if br.newErr}<span role="alert" class="newerr">{br.newErr}</span>{/if}
                 </div>
               {/if}
               <div class="blist">
-                {#each f.folders as name (name)}
-                  <button type="button" class="frow" data-sc="row" aria-label="Open folder {name}" onclick={() => f.go(`${f.path}${name}/`)}>
+                {#each br.folders as name (name)}
+                  <button type="button" class="frow" data-sc="row" aria-label="Open folder {name}" onclick={() => (sv ? sv.go(sv.folder ? `${sv.folder}/${name}` : name) : f.go(`${f.path}${name}/`))}>
                     <Icon name="folder" size={16} style="color:var(--sc-muted)" /><span>{name}/</span>
                   </button>
                 {/each}
-                {#if f.listing}
+                {#if br.listing}
                   <p class="empty"><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />Listing…</p>
-                {:else if f.listErr}
-                  <p class="empty">{f.listErr}</p>
-                {:else if !f.folders.length}
-                  <p class="empty">{f.emptyText}</p>
+                {:else if br.listErr}
+                  <p class="empty">{br.listErr}</p>
+                {:else if !br.folders.length}
+                  <p class="empty">{br.emptyText}</p>
                 {/if}
               </div>
             </div>
@@ -180,22 +194,25 @@
             </div>
             {#if f.fmt === 'zarr'}<span class="hint">Folder of chunks · opens lazily</span>{/if}
           </div>
-          {#if f.preview}
-            <div class="preview"><span>{f.preview}</span></div>
+          {#if sv ? sv.preview : f.preview}
+            <div class="preview">
+              <span>{sv ? sv.preview : f.preview}</span>
+              {#if sv?.sizeText}<span class="size">{sv.sizeText}</span>{/if}
+            </div>
           {/if}
-          {#if f.hit}
+          {#if hit}
             <div role="alert" class="warn">
               <Icon name="triangle-alert" size={16} style="margin-top:2px" />
-              <span>{f.hitText}</span>
+              <span>{sv ? sv.hitText : f.hitText}</span>
             </div>
           {/if}
         {/if}
       </div>
       <div class="foot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3save.close()}>Cancel</button>
-        {#if !s3}
+        {#if f.dest === 'download'}
           <button type="button" class="btn" data-sc={block ? undefined : 'btn-primary'} disabled={!!block} title={block || undefined} onclick={go}>Download</button>
-        {:else if f.hit}
+        {:else if hit}
           <button type="button" class="btn" data-sc={canSave ? 'btn-danger' : undefined} disabled={!canSave} title={saveTitle} onclick={go}>Replace</button>
         {:else}
           <button type="button" class="btn" data-sc={canSave ? 'btn-primary' : undefined} disabled={!canSave} title={saveTitle} onclick={go}>Save</button>
@@ -210,7 +227,7 @@
           <Icon name="x" size={16} />
         </button>
       </div>
-      <p class="line">{f.overwriteText}</p>
+      <p class="line">{sv ? sv.overwriteText : f.overwriteText}</p>
       <div class="foot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (f.confirm = false)}>Cancel</button>
         <button type="button" class="btn" data-sc="btn-danger" onclick={() => s3save.saveForm(f)}>Replace</button>
@@ -480,6 +497,11 @@
     font-size: var(--sc-fs-sm);
     color: var(--sc-ink);
     overflow-wrap: anywhere;
+  }
+  .size {
+    margin-left: auto;
+    color: var(--sc-muted);
+    white-space: nowrap;
   }
   .warn {
     display: flex;

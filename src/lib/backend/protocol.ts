@@ -1072,6 +1072,13 @@ export interface Methods {
   'dataset.read_file': { params: { path: string; offset: number; length: number }; result: { size: number; offset: number; n: number; data?: Uint8Array } };
   /** Kernel only: delete a temp file (a contents path in the temp folder) once the other side has it. */
   'dataset.drop_temp': { params: { path: string }; result: { deleted: boolean } };
+  /** Kernel only (Export · Server files): write the open dataset to `path`, a contents path under the server root ending
+   *  in `.h5ad` (gzip) or `.zarr` (a web .zarr folder, as Save to S3); the folder is made if needed. The write takes the
+   *  name only when complete (a failed or canceled one leaves the old file). FileExistsError when the name is taken and
+   *  `replace` is false; ValueError outside the root; PermissionError for a read-only folder; DiskFull. */
+  'dataset.save_server': { params: { path: string; fmt: 'h5ad' | 'zarr'; replace?: boolean }; result: { path: string; bytes: number; seconds: number } };
+  /** Kernel only (result.xlsx with a kernel): the result as .xlsx in a temp file for the browser to download. */
+  'result.xlsx_temp': { params: { key: string }; result: { path: string; bytes: number; filename: string } };
   /** Kernel only: can the kernel read this URL (HEAD, else a ranged GET; at most `timeout` s)? Never throws for a
    *  network error. */
   'source.probe': { params: { url: string; timeout?: number }; result: { ok: boolean; status: number | null; bytes: number | null; reason: string } };
@@ -1181,8 +1188,9 @@ export interface Methods {
   'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
-  /** The open dataset with every result as .h5ad bytes (anndata write_h5ad, uncompressed); not for a Zarr in view only. */
-  'dataset.export_h5ad': { params: Record<string, never>; result: { bytes: Uint8Array } };
+  /** The open dataset with every result as .h5ad bytes (anndata write_h5ad, gzip); not for a Zarr in view only. A kernel
+   *  answers a Blob instead (the file downloaded from the kernel in pieces: progress 'Writing', then 'Downloading'). */
+  'dataset.export_h5ad': { params: Record<string, never>; result: { bytes: Uint8Array; blob?: undefined } | { blob: Blob; bytes?: undefined } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
   /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running

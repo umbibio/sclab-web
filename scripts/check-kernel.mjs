@@ -11,7 +11,10 @@
 // progress / log / memory events; 3 plot.coords / plot.color as typed arrays from binary buffers; 4 Cancel -> Cancelled,
 // the kernel answers after; 5 Stop -> Stopped, restart, re-bootstrap, the dataset gone, reopen; 6 a dropped socket
 // (idle, and during a call); 2b Attach Metadata from the server's files (table.server_file, a path outside the root refused,
-// a browser file uploaded to .sclab/uploads); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
+// a browser file uploaded to .sclab/uploads); 2c saving with a kernel (Export · Server files: dataset.save_server as .h5ad
+// and .zarr, reopened; Replace; a path outside the root refused; Download: dataset.export_h5ad through the kernel's temp
+// file, and a server file downloaded via dataset.read_file byte for byte; Excel's temp file); 7 the token in no error,
+// event, console line or Python-visible place; 8 the same-origin
 // profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -353,6 +356,47 @@ try {
     } finally {
       web.close();
     }
+  }
+
+  // ================================================================ 2c. saving with a kernel
+  {
+    const before = await b.call('dataset.summary', {});
+    const tempLeft = () => existsSync(join(rootDir, 'sclab-web-tmp')) && readdirSync(join(rootDir, 'sclab-web-tmp')).length > 0;
+    // Export · Server files: the kernel writes in place, the folder made
+    const sv = await timed('dataset.save_server (.h5ad)', () => b.call('dataset.save_server', { path: 'saved/out.h5ad', fmt: 'h5ad' }));
+    const onDisk = readFileSync(join(rootDir, 'saved/out.h5ad'));
+    assert(sv.path === 'saved/out.h5ad' && sv.bytes === onDisk.length && onDisk.subarray(0, 8).equals(Buffer.from([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a])), `2c. save_server wrote saved/out.h5ad (${sv.bytes} bytes, HDF5)`);
+    assert(readdirSync(join(rootDir, 'saved')).every((n) => !n.startsWith('.')), '2c. no part file left');
+    const exists = await rejects(b.call('dataset.save_server', { path: 'saved/out.h5ad', fmt: 'h5ad' }), 'save over a taken name');
+    assert(exists.type === 'FileExistsError', `2c. a taken name without replace: ${exists.type}`);
+    await b.call('dataset.save_server', { path: 'saved/out.h5ad', fmt: 'h5ad', replace: true });
+    assert(existsSync(join(rootDir, 'saved/out.h5ad')) && readdirSync(join(rootDir, 'saved')).every((n) => !n.startsWith('.')), '2c. Replace: written again, nothing left over');
+    for (const bad of ['../outside.h5ad', join(tmp, 'outside.h5ad'), 'saved/../../outside.h5ad']) {
+      const e = await rejects(b.call('dataset.save_server', { path: bad, fmt: 'h5ad' }), `save outside the root ${bad}`);
+      assert(e.type === 'ValueError' && !existsSync(join(tmp, 'outside.h5ad')), `2c. outside the root refused (${bad.replace(tmp, '<tmp>')}: ${e.message})`);
+    }
+    const zs = await timed('dataset.save_server (.zarr)', () => b.call('dataset.save_server', { path: 'saved/out.zarr', fmt: 'zarr' }));
+    assert(zs.path === 'saved/out.zarr' && existsSync(join(rootDir, 'saved/out.zarr/zarr.json')), `2c. save_server wrote the .zarr folder (${zs.bytes} bytes)`);
+    // the saved files reopen from the server: same cells, same History
+    for (const path of ['saved/out.h5ad', 'saved/out.zarr']) {
+      const s = await timed(`reopen ${path}`, () => b.call('dataset.open', { staged: { path, name: basename(path), bytes: 0 }, max_barcodes: null, workflow: null }));
+      same([s.n_obs, s.n_vars, s.history.map((h) => h.step)], [before.n_obs, before.n_vars, before.history.map((h) => h.step)], `2c. ${path} reopens with the same shape and History`);
+    }
+    // Download: a server file through the comm (dataset.read_file in pieces), byte for byte
+    const dl = await b.download('saved/out.h5ad', { chunkBytes: 64 * 1024 });
+    assert(Buffer.from(await dl.arrayBuffer()).equals(readFileSync(join(rootDir, 'saved/out.h5ad'))), `2c. download via read_file: ${dl.size} bytes, identical`);
+    // Download (Export): the kernel's temp .h5ad, downloaded and dropped
+    const evs2 = [];
+    const ex = await timed('dataset.export_h5ad (kernel temp + download)', () => b.call('dataset.export_h5ad', {}, { onEvent: (e) => evs2.push(e) }));
+    const exb = Buffer.from(await ex.blob.arrayBuffer());
+    const dls = evs2.filter((e) => e.type === 'progress' && e.label === 'Downloading');
+    assert(exb.subarray(0, 4).equals(Buffer.from([0x89, 0x48, 0x44, 0x46])) && evs2[0]?.label === 'Writing' && dls.at(-1)?.done === exb.length && dls.at(-1)?.total === exb.length, `2c. export_h5ad: Writing, then Downloading to ${exb.length} bytes (HDF5)`);
+    assert(!tempLeft(), '2c. export_h5ad: the temp file dropped');
+    const reread = spawnSync(join(venv, 'bin/python'), ['-I', '-c', 'import sys, anndata as ad; a = ad.read_h5ad(sys.argv[1]); print(a.n_obs, a.n_vars)', join(rootDir, 'saved/out.h5ad')], { encoding: 'utf8' }).stdout.trim();
+    same(reread, `${before.n_obs} ${before.n_vars}`, '2c. anndata reads the saved file');
+    // Excel: a missing result fails, no temp left
+    const xe = await rejects(b.call('result.xlsx', { key: 'no_such_result' }), 'result.xlsx of a missing key');
+    assert(xe.type === 'KeyError' && !tempLeft(), `2c. result.xlsx of a missing result: ${xe.type}, no temp left`);
   }
 
   // ================================================================ 4. Cancel

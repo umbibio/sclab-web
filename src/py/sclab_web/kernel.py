@@ -204,6 +204,116 @@ def server_file(path: str):
     return {"path": str(path), "name": os.path.basename(str(path).rstrip("/")), "bytes": int(size)}
 
 
+# ---------------------------------------------------------------- saving to the server's files (kernel only)
+# The Export dialog's "Server files" destination: the kernel writes the open dataset straight to a path under the root
+# (.h5ad gzip, or a web .zarr folder as Save to S3 writes it). The write goes to a hidden sibling first and takes the
+# name only when complete, so a failed or canceled write leaves the old file as it was; Replace swaps the old one out
+# after. An Excel export with a kernel is written to a temp file the browser downloads (result.xlsx_temp).
+
+
+class DiskFull(OSError):
+    """The server's disk (or quota) is full: nothing was written."""
+
+
+_NOSPACE = re.compile(r"no space left|disk quota|ENOSPC|EDQUOT|errno = 28\b|errno = 122\b", re.I)
+_NOSPACE_ERRNO = (28, 122)  # ENOSPC, EDQUOT (Linux)
+
+
+def _tree_bytes(p: str) -> int:
+    if os.path.isfile(p):
+        return int(os.path.getsize(p))
+    total = 0
+    for d, _, files in os.walk(p):
+        for f in files:
+            with contextlib.suppress(OSError):
+                total += os.path.getsize(os.path.join(d, f))
+    return total
+
+
+def _rm_tree(p: str) -> None:
+    import shutil
+
+    if os.path.isdir(p) and not os.path.islink(p):
+        shutil.rmtree(p, ignore_errors=True)
+    elif os.path.lexists(p):
+        with contextlib.suppress(OSError):
+            os.remove(p)
+
+
+@rpc.method("dataset.save_server")
+def save_server(path: str, fmt: str = "h5ad", replace: bool = False):
+    """Write the open dataset to ``path`` (a contents path under the root, ending in .h5ad or .zarr as ``fmt``): a
+    gzip .h5ad (as the browser's export) or a web .zarr folder (sclab.io.write_web_zarr, as Save to S3). The folder is
+    made if needed. FileExistsError when the name is taken and ``replace`` is false; ValueError for a path outside the
+    root; PermissionError when the folder is read only; DiskFull when the disk is. ``{path, bytes, seconds}``."""
+    import uuid
+
+    S = rpc.S
+    fmt = "zarr" if str(fmt) == "zarr" else "h5ad"
+    rel = str(path)
+    p = _inside_root(rel)
+    name = os.path.basename(p)
+    if not name.lower().endswith(f".{fmt}") or len(name) <= len(fmt) + 1:
+        raise ValueError(f"Not a .{fmt} name: {name}")
+    if os.path.realpath(p) == os.path.realpath(_root()):
+        raise ValueError("Not a file name")
+    if os.path.lexists(p) and not replace:
+        raise FileExistsError(f"Already exists: {rel}")
+    if rpc._lazy_store() is not None:
+        rpc.dataset_load()
+    rpc._need_loaded()
+    folder = os.path.dirname(p)
+    t0 = time.perf_counter()
+    tmp = os.path.join(folder, f".part-{uuid.uuid4().hex[:8]}.{name}")  # hidden; ends in the format's extension
+    old = None
+    try:
+        os.makedirs(folder, exist_ok=True)
+        _TEMP.add(os.path.realpath(tmp))
+        if fmt == "zarr":
+            from sclab.io import write_web_zarr
+
+            os.mkdir(tmp)  # the folder's permission shows here, before the write
+            os.rmdir(tmp)
+            write_web_zarr(S.adata, tmp)
+        else:
+            with open(tmp, "wb"):
+                pass
+            S.adata.write_h5ad(tmp, compression="gzip")
+        if os.path.lexists(p):
+            old = os.path.join(folder, f".old-{uuid.uuid4().hex[:8]}.{name}")
+            os.replace(p, old)
+        os.replace(tmp, p)
+    except BaseException as e:
+        _rm_tree(tmp)
+        if old and not os.path.lexists(p):
+            with contextlib.suppress(OSError):
+                os.replace(old, p)
+            old = None
+        if isinstance(e, OSError) and not isinstance(e, (PermissionError, FileExistsError)) and (e.errno in _NOSPACE_ERRNO or _NOSPACE.search(str(e))):
+            raise DiskFull("Disk full on the server") from None
+        raise
+    finally:
+        _TEMP.discard(os.path.realpath(tmp))
+    if old:
+        _rm_tree(old)
+    return {"path": os.path.relpath(p, os.path.abspath(_root())).replace(os.sep, "/"), "bytes": _tree_bytes(p),
+            "seconds": round(time.perf_counter() - t0, 2)}
+
+
+@rpc.method("result.xlsx_temp")
+def xlsx_temp(key: str):
+    """Result ``key`` as .xlsx in a temp file for the browser to download (dataset.read_file, then dataset.drop_temp).
+    ``{path, bytes, filename}``."""
+    rel, p = _new_temp(".xlsx")
+    try:
+        out = rpc.result_xlsx_write(key, p)
+    except BaseException:
+        _remove(p)
+        _TEMP.discard(os.path.realpath(p))
+        raise
+    return {"path": rel, "bytes": int(os.path.getsize(p)), "filename": out["filename"]}
+
+
 # ---------------------------------------------------------------- Attach Metadata's tables (kernel only)
 # The step's ``path`` on a kernel is the absolute path the kernel opens (the History's code view replays it on this
 # machine; the History row shows it relative to the root). A table is picked from the server's files

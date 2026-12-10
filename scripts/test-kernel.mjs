@@ -253,8 +253,7 @@ try {
     ['snapshot.restore', { id: 'a' }],
     ['snapshot.export', { id: 'a' }],
     ['merge.stage', { key: 'k', name: 'n' }],
-    ['result.xlsx', { key: 'de' }],
-    ['dataset.export_h5ad', {}],
+    // result.xlsx and dataset.export_h5ad work with a kernel (a temp file downloaded: scripts/test-kernel-save.mjs)
     // Save to S3 works with a kernel (scripts/check-kernel-s3.mjs), except a browser copy and a .zarr
     ['s3.save', { job: 'j', target: {}, fmt: 'h5ad', copy: { id: 'c' } }],
     ['s3.save', { job: 'j', target: {}, fmt: 'zarr' }],
