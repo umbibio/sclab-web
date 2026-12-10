@@ -646,6 +646,15 @@ def _cgroup_limit() -> int | None:
     return None
 
 
+def _spawner_limit() -> int | None:
+    """The memory limit a JupyterHub spawner gave this server (``Spawner.mem_limit`` as ``MEM_LIMIT``, bytes; the kernel
+    inherits it). Used when no cgroup limit is found: KubeSpawner and DockerSpawner enforce it in the container's
+    cgroup, which is read first; SystemdSpawner's unit cgroup is not this process's root cgroup, so its limit comes
+    from here."""
+    text = os.environ.get("MEM_LIMIT", "").strip()
+    return int(text) if text.isdigit() and 0 < int(text) < 2**60 else None
+
+
 def _host_memory() -> int | None:
     try:
         import psutil
@@ -656,14 +665,16 @@ def _host_memory() -> int | None:
 
 
 def memory_info() -> dict | None:
-    """The kernel process's resident memory against the cgroup limit, else the host's memory."""
+    """The kernel process's resident memory against the cgroup limit, else a JupyterHub spawner's MEM_LIMIT, else the
+    host's memory."""
     try:
         import psutil
 
         used = int(psutil.Process().memory_info().rss)
     except Exception:  # noqa: BLE001
         return None
-    cgroup = _cgroup_limit()
+    # a limit (source 'cgroup': the meter says "memory limit", not the shared host's memory)
+    cgroup = _cgroup_limit() or _spawner_limit()
     host = _host_memory()
     limit = cgroup or host
     if not limit:

@@ -132,6 +132,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const sameTyped = P.typedProfile('/', TOKEN, 'http://localhost:8888/sclab/');
   eq([sameTyped.baseUrl, sameTyped.auth, sameTyped.sameOrigin], ['http://localhost:8888/', { kind: 'cookie' }, true], 'typed: same origin uses the cookie, the token is dropped');
   eq(P.kernelHost('http://localhost:8888/'), 'localhost:8888', 'host');
+
+  // a JupyterHub server's page (setup 4): the hub fields, no token
+  const hubJson = { user: 'alice', server_name: '', hub_prefix: '/hub/', control_panel: '/hub/home', login: '/hub/login' };
+  const hp = P.profileFromPage(doc(JSON.stringify({ baseUrl: '/user/alice/', sameOrigin: true, hub: hubJson })), 'https://hub.example.org');
+  eq([hp.baseUrl, hp.auth, hp.hub], ['https://hub.example.org/user/alice/', { kind: 'cookie' }, { user: 'alice', serverName: '', hubPrefix: '/hub/', controlPanel: '/hub/home', login: '/hub/login' }], 'hub page profile');
+  eq(P.profileFromPage(doc(JSON.stringify({ baseUrl: '/', hub: { ...hubJson, login: 'javascript:alert(1)' } })), 'http://h').hub, undefined, 'hub: a login that is no http(s) URL drops the hub fields');
+  eq(P.profileFromPage(doc(JSON.stringify({ baseUrl: '/', hub: { user: 'alice' } })), 'http://h').hub, undefined, 'hub: incomplete fields: none');
+  const sub = P.profileFromPage(doc(JSON.stringify({ baseUrl: '/user/alice/', hub: { ...hubJson, control_panel: 'https://hub.example.org/hub/home', login: 'https://hub.example.org/hub/login' } })), 'https://alice.hub.example.org').hub;
+  eq([sub.controlPanel, sub.login], ['https://hub.example.org/hub/home', 'https://hub.example.org/hub/login'], 'hub on its own host (per-user subdomains): absolute URLs kept');
+  eq(P.hubSignInUrl(hp.hub, 'https://hub.example.org/user/alice/sclab/?x=1#h'), '/hub/login?next=' + encodeURIComponent('/user/alice/sclab/?x=1'), 'Sign in: the Hub login, next = this page');
+  eq(P.hubSignInUrl(sub, 'https://alice.hub.example.org/user/alice/sclab/'), 'https://hub.example.org/hub/login?next=' + encodeURIComponent('https://alice.hub.example.org/user/alice/sclab/'), 'Sign in on another host: next is the whole URL');
+  eq(P.hubSpawnUrl(hp.hub, 'https://hub.example.org/user/alice/sclab/'), '/hub/spawn/alice?next=' + encodeURIComponent('/user/alice/sclab/'), 'Start server: the spawn page, next = this page');
+  eq(P.hubSpawnUrl({ ...hp.hub, serverName: 'big one' }, 'https://hub.example.org/user/alice/big%20one/sclab/'), '/hub/spawn/alice/big%20one?next=' + encodeURIComponent('/user/alice/big%20one/sclab/'), 'Start server: a named server');
+  const R = (status, { redirected = false, type = 'application/json' } = {}) => ({ status, redirected, headers: new Headers({ 'Content-Type': type }) });
+  eq([403, 401, 424, 502, 503, 404, 500, 200].map((st) => P.hubLapse(hp, R(st))), ['signedOut', 'signedOut', 'stopped', 'stopped', 'stopped', null, null, null], 'hub lapses by status');
+  eq([P.hubLapse(hp, R(200, { redirected: true, type: 'text/html; charset=UTF-8' })), P.hubLapse(hp, R(424, { redirected: true }))], ['signedOut', 'stopped'], 'hub: redirected to a login page / to the Hub (server stopped)');
+  eq([P.hubLapse(cookie, R(403)), P.hubLapse(tok, R(424))], [null, null], 'no hub: no lapse (the usual errors)');
 }
 
 // ---------------------------------------------------------------- wire framing
@@ -338,6 +355,88 @@ try {
   ok(fake.requests.filter((q) => q.method === 'WS').every((q) => q.tokenInUrl), 'socket: token in its URL');
 } finally {
   await fake.close();
+}
+
+// ---- a JupyterHub server lapses (setup 4): signed out, the server stopped; a refused folder is neither
+{
+  const f = await startFakeJupyter({ token: TOKEN, scenario: 'installed', appVersion: APP });
+  // what the Hub's proxy answers instead of the server (check-hub.mjs runs a real Hub)
+  let mode = null;
+  const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const hubFetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    if (mode === 'signedOut') return json(403, { message: 'Forbidden' });
+    if (mode === 'stopped') return json(424, { message: 'JupyterHub server no longer running' });
+    if (mode === 'login') {
+      const r = new Response('<!DOCTYPE html><title>JupyterHub</title>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      Object.defineProperty(r, 'redirected', { value: true });
+      return r;
+    }
+    if (mode === 'perm' && path.startsWith('/api/contents/')) return json(403, { message: 'Permission denied: secret' });
+    return fetch(url, init);
+  };
+  const hub = { user: 'alice', serverName: '', hubPrefix: '/hub/', controlPanel: '/hub/home', login: '/hub/login' };
+  const storage = memStorage();
+  const prof = { baseUrl: f.baseUrl, auth: { kind: 'token', token: TOKEN }, sameOrigin: false, hub };
+  const b = new KernelBackend(prof, { appVersion: APP, sources: async () => appFiles, timeout: 3000, deps: { storage, fetch: hubFetch, cookie: () => '', pageOrigin: 'http://localhost:5173', backoff: [20, 20, 20, 20, 20], navigationType: () => 'navigate' } });
+  const events = [];
+  b.subscribe((e) => events.push(note(e)));
+  try {
+    await b.boot(() => {});
+    const conn = () => events.filter((e) => e.type === 'connection');
+    const booted = conn().length;
+    // a folder the server refuses (its permissions): an error, the login is fine (api/status answers)
+    mode = 'perm';
+    const refused = await rejects(b.files().list('secret'), 'refused folder');
+    mode = null;
+    ok(refused.type !== 'KernelServerStopped' && refused.message !== 'Signed out of JupyterHub', `a refused folder is no lapse (${refused.type})`);
+    eq(conn().length, booted, 'a refused folder: the connection stays');
+    eq((await b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'calls work after a refused folder');
+
+    // signed out: the next REST call (here Server files) gets 403; the connection is lost at once, cause signedOut
+    const running = b.call('debug.sleep', { seconds: 5 });
+    await sleep(20);
+    mode = 'signedOut';
+    const so = await rejects(b.files().list(''), 'signed out');
+    eq([so.type, so.message], ['KernelAuth', 'Signed out of JupyterHub'], 'signed out: KernelAuth · Signed out of JupyterHub');
+    const lostSo = conn().at(-1);
+    eq([lostSo.state, lostSo.cause, lostSo.message], ['lost', 'signedOut', 'Signed out of JupyterHub'], 'connection event: lost, cause signedOut');
+    eq((await rejects(running, 'pending at sign-out')).type, 'KernelLost', 'the pending call rejects (KernelLost)');
+    eq(storage.m.size, 1, "signed out: this tab's kernel id kept (signing in reloads and reattaches)");
+    // Retry while still signed out: lost again at the first attempt, no five tries
+    const tries = conn().length;
+    await rejects(b.reconnect(), 'retry signed out');
+    eq([conn().at(-1).state, conn().at(-1).cause], ['lost', 'signedOut'], 'Retry while signed out: lost again, signedOut');
+    eq(conn().slice(tries).filter((e) => e.state === 'reconnecting').length, 1, 'Retry while signed out: one attempt');
+    // signed in again (another tab): Retry reconnects to the same kernel, its data kept
+    mode = null;
+    await b.reconnect();
+    eq(conn().at(-1).state, 'connected', 'signed in again: Retry reconnects');
+    eq((await b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'calls work after signing in again');
+
+    // the Hub's own session gone too: the call is redirected to its login page (HTML): signed out
+    mode = 'login';
+    f.dropSockets();
+    await waitFor(() => conn().at(-1).state === 'lost', 'redirected to the Hub login while reconnecting: lost');
+    eq(conn().at(-1).cause, 'signedOut', 'a login page instead of JSON: signedOut');
+    mode = null;
+    await b.reconnect();
+
+    // the server stopped (culled, or from the control panel): the socket drops, the proxy hands the path to the Hub (424)
+    const t0 = Date.now();
+    mode = 'stopped';
+    f.dropSockets();
+    await waitFor(() => conn().at(-1).state === 'lost', 'the server stopped: lost');
+    const st = conn().at(-1);
+    eq([st.cause, st.message], ['stopped', 'JupyterHub server stopped'], 'the server stopped: cause stopped');
+    ok(Date.now() - t0 < 1000, 'the server stopped: no five attempts');
+    eq(storage.m.size, 0, 'the server stopped: the kernel is forgotten (it went with the server)');
+    eq((await rejects(b.call('env.info', {}), 'after stop')).message, 'Python is not running', 'no calls after the server stopped');
+    mode = null;
+  } finally {
+    b.detach();
+    await f.close();
+  }
 }
 
 // ---- the app's sources pushed: no sclab_web in the kernel, another version

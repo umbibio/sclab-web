@@ -1,10 +1,13 @@
 // One Jupyter kernel over Jupyter Server's REST API and its kernel WebSocket. Start or reattach (the kernel id is kept
 // in sessionStorage: a reload reattaches if the kernel still exists), send and receive messages, interrupt, restart.
 // A dropped socket is reopened with the same session id (the server replays what it buffered meanwhile): 5 attempts
-// with backoff, then the connection is lost. Errors never carry the token (`scrub`).
-import { BackendError } from '../protocol';
+// with backoff, then the connection is lost. Errors never carry the token (`scrub`). A JupyterHub server (setup 4)
+// can lapse under the app: the Hub no longer accepts this browser's login (signed out) or it stopped the server
+// (culled, stopped from the control panel). Any REST answer that says so (profile.ts hubLapse) ends the connection
+// at once, with that cause: the reconnect attempts can't help.
+import { BackendError, type LostCause } from '../protocol';
 import { diagnose, type FailureCause, type ReachProbe } from './diagnose';
-import { kernelLabel, restCredentials, restHeaders, restUrl, scrub, wsUrl, type KernelProfile } from './profile';
+import { HUB_SIGNED_OUT, HUB_STOPPED, hubLapse, kernelLabel, restCredentials, restHeaders, restUrl, scrub, wsUrl, type KernelProfile } from './profile';
 import { decodeMessage, encodeMessage, uuid, type JupyterMessage } from './wire';
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'lost';
@@ -34,6 +37,34 @@ export interface KernelDeps {
 }
 
 export const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
+
+/** The error of a call that saw a JupyterHub lapse: signed out (KernelAuth), the server stopped (KernelServerStopped). */
+export function lapseError(cause: LostCause): BackendError {
+  return cause === 'signedOut'
+    ? new BackendError({ type: 'KernelAuth', message: HUB_SIGNED_OUT })
+    : new BackendError({ type: 'KernelServerStopped', message: HUB_STOPPED });
+}
+
+/** A JupyterHub lapse in `res` (profile.ts hubLapse); null: none. A 401/403 is confirmed by GET api/status (it needs
+ *  the login and nothing else): a call can also be refused for its own reasons (a folder's permissions) while the login
+ *  is fine. */
+export async function lapseOf(p: KernelProfile, res: Response, fetchFn: typeof fetch, cookie: () => string): Promise<LostCause | null> {
+  const lapse = hubLapse(p, res);
+  if (lapse !== 'signedOut' || res.redirected) return lapse;
+  try {
+    const st = await fetchFn(restUrl(p, 'api/status'), { method: 'GET', headers: restHeaders(p, cookie()), credentials: restCredentials(p), cache: 'no-store' });
+    return hubLapse(p, st);
+  } catch {
+    return null;
+  }
+}
+
+export interface StateInfo {
+  attempt?: number;
+  of?: number;
+  message?: string;
+  cause?: LostCause;
+}
 const STORE_KEY = 'sclab-web:kernel:';
 
 interface KernelModel {
@@ -51,7 +82,7 @@ export class JupyterConnection {
   state: ConnectionState = 'connecting';
   onMessage: (m: JupyterMessage) => void = () => {};
   /** state changes: reconnect attempts (`attempt` of `of`), lost (`message`) */
-  onState: (s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) => void = () => {};
+  onState: (s: ConnectionState, info: StateInfo) => void = () => {};
 
   private ws: WebSocket | null = null;
   /** frames sent while the socket is down: sent once it is back */
@@ -99,6 +130,12 @@ export class JupyterConnection {
       if (cause === 'unreadable' && missingOk) return null;
       throw this.failure(cause);
     }
+    const lapse = await lapseOf(this.profile, res, this.deps.fetch, this.deps.cookie);
+    if (lapse) {
+      const err = lapseError(lapse);
+      this.lapsed(lapse, err.message);
+      throw err;
+    }
     if (res.status === 401 || res.status === 403) throw new BackendError({ type: 'KernelAuth', message: this.authMessage() });
     if (res.status === 404 && missingOk) return null;
     if (!res.ok) {
@@ -141,6 +178,16 @@ export class JupyterConnection {
   private authMessage(): string {
     if (this.profile.auth.kind === 'cookie') return `Not logged in to the Jupyter server at ${this.host}`;
     return this.profile.auth.token ? `The Jupyter server at ${this.host} refused the token` : `The Jupyter server at ${this.host} needs a token`;
+  }
+
+  /** A JupyterHub lapse seen by a call (this connection's or the contents API's) after the connection was up: the
+   *  connection is lost with its cause. Signed out keeps this tab's kernel id (signing in reloads the page, which
+   *  reattaches); the server stopped took the kernel with it. Nothing while connecting (that call fails on its own). */
+  lapsed(cause: LostCause, message: string) {
+    if (this.disposed || (this.state !== 'connected' && this.state !== 'reconnecting')) return;
+    this.closeSocket();
+    if (cause === 'stopped') this.clearStored();
+    this.setState('lost', { message, cause });
   }
 
   // ------------------------------------------------------------------ kernel
@@ -310,6 +357,8 @@ export class JupyterConnection {
           return;
         } catch (e) {
           if (e instanceof BackendError && e.type === 'KernelLost') throw e;
+          // a JupyterHub lapse: the connection is lost already (lapsed), with its cause
+          if (this.state === 'lost') throw e;
           last = e instanceof Error ? e.message : String(e);
         }
       }
@@ -321,7 +370,7 @@ export class JupyterConnection {
     return this.reconnecting;
   }
 
-  private setState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string } = {}) {
+  private setState(s: ConnectionState, info: StateInfo = {}) {
     this.state = s;
     this.onState(s, info);
   }

@@ -2,6 +2,7 @@
 // LayoutB kernelLock): the connection is reconnecting or lost ("Kernel disconnected"), or the kernel restarted on its
 // own and holds no data ("Reopen the dataset first"). Run, the step actions and Select's Keep/Drop/Label take it, the
 // same way as a running job. Nothing is locked in Pyodide or without a dataset.
+import { HUB_SIGNED_OUT, HUB_STOPPED } from '../backend/kernel/profile';
 import { dataset } from './dataset.svelte';
 import { runtime, type Connection } from './runtime.svelte';
 
@@ -36,7 +37,8 @@ export function backendButton(kernel: boolean, label: string, c: Connection): Ba
     case 'reconnecting':
       return { icon: 'spinner', extra: tries ? `reconnecting · ${tries}` : 'reconnecting…', tone: 'run', tip: 'Backend settings', aria: `Backend: ${label}, reconnecting${tries ? `, ${tries}` : ''}` };
     case 'disconnected':
-      return { icon: 'x', extra: 'disconnected', tone: 'danger', tip: 'Kernel connection lost', aria: `Backend: ${label}, disconnected` };
+      // a JupyterHub lapse: the tooltip says which (signed out, the server stopped)
+      return { icon: 'x', extra: 'disconnected', tone: 'danger', tip: c.cause === 'signedOut' ? HUB_SIGNED_OUT : c.cause === 'stopped' ? HUB_STOPPED : 'Kernel connection lost', aria: `Backend: ${label}, disconnected` };
     case 'restarted':
       return { icon: 'warning', extra: 'restarted · no data', tone: 'danger', tip: 'Kernel restarted · no data', aria: `Backend: ${label}, restarted, no data` };
     default:

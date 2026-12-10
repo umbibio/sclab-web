@@ -4,6 +4,8 @@
 // never logged, never sent to Python, never put into History, params, errors or bug reports: every message built from
 // a server reply goes through `scrub`.
 
+import type { LostCause } from '../protocol';
+
 export interface KernelProfile {
   /** 'http://localhost:8888/' or the same-origin base_url; always ends with '/' */
   baseUrl: string;
@@ -13,6 +15,22 @@ export interface KernelProfile {
   sameOrigin: boolean;
   /** default 'python3' */
   kernelName?: string;
+  /** the page is served by a JupyterHub single-user server (setup 4): the Hub's non-secret facts */
+  hub?: HubInfo;
+}
+
+/** A JupyterHub single-user server's facts, as the server extension injects them (never a token or a cookie). */
+export interface HubInfo {
+  /** the server's owner */
+  user: string;
+  /** '' for the default server, else the named server's name */
+  serverName: string;
+  /** '/hub/' (or '<base_url>hub/') */
+  hubPrefix: string;
+  /** the Hub's control panel ('/hub/home', or absolute with per-user subdomains) */
+  controlPanel: string;
+  /** the Hub's login page ('/hub/login') */
+  login: string;
 }
 
 /** `<script id="sclab-kernel" type="application/json">{"baseUrl": …}</script>`, injected by the server extension. */
@@ -33,7 +51,7 @@ export function normalizeBase(url: string, against?: string): string {
 export function profileFromPage(doc: Pick<Document, 'getElementById'>, pageOrigin: string): KernelProfile | null {
   const el = doc.getElementById(PROFILE_SCRIPT_ID);
   if (!el) return null;
-  let raw: { baseUrl?: unknown; kernelName?: unknown };
+  let raw: { baseUrl?: unknown; kernelName?: unknown; hub?: unknown };
   try {
     raw = JSON.parse(el.textContent || '{}');
   } catch {
@@ -45,8 +63,66 @@ export function profileFromPage(doc: Pick<Document, 'getElementById'>, pageOrigi
     auth: { kind: 'cookie' },
     sameOrigin: new URL(baseUrl).origin === pageOrigin,
     ...(typeof raw.kernelName === 'string' && raw.kernelName ? { kernelName: raw.kernelName } : {}),
+    ...hubFromJson(raw.hub, pageOrigin),
   };
 }
+
+/** The profile's `hub` (snake_case from the server); none unless every field is there. Its URLs must be http(s), on
+ *  this page's origin unless absolute (a Hub with per-user subdomains). */
+function hubFromJson(raw: unknown, pageOrigin: string): { hub?: HubInfo } {
+  if (!raw || typeof raw !== 'object') return {};
+  const h = raw as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' ? v : null);
+  const url = (v: unknown) => {
+    const t = str(v);
+    if (!t) return null;
+    try {
+      const u = new URL(t, pageOrigin + '/');
+      return u.protocol === 'https:' || u.protocol === 'http:' ? (u.origin === pageOrigin ? u.pathname : u.href) : null;
+    } catch {
+      return null;
+    }
+  };
+  const user = str(h.user), serverName = str(h.server_name) ?? '', hubPrefix = str(h.hub_prefix), controlPanel = url(h.control_panel), login = url(h.login);
+  if (!user || !hubPrefix || !controlPanel || !login) return {};
+  return { hub: { user, serverName, hubPrefix, controlPanel, login } };
+}
+
+/** Where 'Sign in' goes: the Hub's login with `next` back to this page (a path; the whole URL when the login is on
+ *  another host). */
+export function hubSignInUrl(hub: HubInfo, pageHref: string): string {
+  const page = new URL(pageHref);
+  page.hash = '';
+  const absolute = /^https?:/i.test(hub.login);
+  const next = absolute ? page.href : page.pathname + page.search;
+  return `${hub.login}?next=${encodeURIComponent(next)}`;
+}
+
+/** Where 'Start server' goes: the Hub's spawn page of this server, `next` back to this page. */
+export function hubSpawnUrl(hub: HubInfo, pageHref: string): string {
+  const page = new URL(pageHref);
+  const login = /^https?:/i.test(hub.login) ? new URL(hub.login) : null;
+  const base = (login ? login.origin : '') + hub.hubPrefix.replace(/\/?$/, '/');
+  const who = encodeURIComponent(hub.user) + (hub.serverName ? '/' + encodeURIComponent(hub.serverName) : '');
+  const next = login ? page.origin + page.pathname : page.pathname;
+  return `${base}spawn/${who}?next=${encodeURIComponent(next)}`;
+}
+
+/** How a JupyterHub server's answer says the connection lapsed (null: it didn't). Behind the Hub's proxy (checked
+ *  against JupyterHub 6.2): signed out, a cookie-authenticated call gets 403 (or, the Hub's own session gone too, a
+ *  redirect that ends on its login page); the server stopped, the proxy hands its path to the Hub, which answers 424
+ *  (503 with use_legacy_stopped_server_status_code; 502/503 from the proxy while the server is down). */
+export function hubLapse(p: KernelProfile, res: Pick<Response, 'status' | 'redirected' | 'headers'>): LostCause | null {
+  if (!p.hub) return null;
+  if (res.status === 401 || res.status === 403) return 'signedOut';
+  if (res.status === 424 || res.status === 502 || res.status === 503) return 'stopped';
+  if (res.redirected && /text\/html/i.test(res.headers.get('content-type') ?? '')) return 'signedOut';
+  return null;
+}
+
+/** The texts of a lapse (state/kernel.svelte.ts shows them; the error of the call that saw it). */
+export const HUB_SIGNED_OUT = 'Signed out of JupyterHub';
+export const HUB_STOPPED = 'JupyterHub server stopped';
 
 /** Dev hint `?backend=kernel&kernel=http://localhost:8888/`: the address the connection form starts with (and its
  *  Jupyter kernel segment shown); null unless `backend=kernel`. Nothing connects by itself, the token is typed in the

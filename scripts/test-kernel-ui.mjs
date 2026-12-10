@@ -341,5 +341,42 @@ try {
   await fake.close();
 }
 
+// ---------------------------------------------------------------- a page served by a JupyterHub server (setup 4)
+{
+  // the page profile the extension injects under jupyterhub-singleuser (no token: never)
+  const tag = JSON.stringify({ baseUrl: '/user/alice/', sameOrigin: true, hub: { user: 'alice', server_name: '', hub_prefix: '/hub/', control_panel: '/hub/home', login: '/hub/login' } });
+  const plain = globalThis.document.getElementById;
+  const savedLocation = globalThis.location;
+  const went = [];
+  globalThis.document.getElementById = (id) => (id === 'sclab-kernel' ? { textContent: tag } : null);
+  globalThis.location = { protocol: 'http:', search: '', origin: ORIGIN, href: `${ORIGIN}/user/alice/sclab/?x=1`, assign: (u) => went.push(u) };
+  try {
+    eq([kernelUi.local, kernelUi.hub?.user, kernelUi.hub?.controlPanel], [true, 'alice', '/hub/home'], 'hub page: local, the hub facts');
+    // signed out: toast + Sign in (the Hub login, back to this page)
+    kernelUi.onConnection({ state: 'disconnected', message: 'Signed out of JupyterHub', cause: 'signedOut' }, { state: 'connected' });
+    eq([lastToast().text, lastToast().act?.label], ['Signed out of JupyterHub', 'Sign in'], 'signed out: toast with Sign in');
+    lastToast().act.run();
+    eq(went.at(-1), '/hub/login?next=' + encodeURIComponent('/user/alice/sclab/?x=1'), 'Sign in: the Hub login with next back to the app');
+    // the server stopped: toast + Start server (the Hub's spawn page, back here)
+    kernelUi.onConnection({ state: 'disconnected', message: 'JupyterHub server stopped', cause: 'stopped' }, { state: 'reconnecting', attempt: 1, of: 5 });
+    eq([lastToast().text, lastToast().act?.label], ['JupyterHub server stopped', 'Start server'], 'the server stopped: toast with Start server');
+    lastToast().act.run();
+    eq(went.at(-1), '/hub/spawn/alice?next=' + encodeURIComponent('/user/alice/sclab/'), 'Start server: the spawn page, next back to the app');
+    // the same lapse again (a Retry that failed the same way): no second toast
+    const count = toasts.msgs.length;
+    kernelUi.onConnection({ state: 'disconnected', cause: 'stopped' }, { state: 'disconnected', cause: 'stopped' });
+    eq(toasts.msgs.length, count, 'the same lapse again: no new toast');
+    // top bar tooltip names the lapse
+    eq(backendButton(true, 'Kernel · h', { state: 'disconnected', cause: 'signedOut' }).tip, 'Signed out of JupyterHub', 'top bar: signed out');
+    eq(backendButton(true, 'Kernel · h', { state: 'disconnected', cause: 'stopped' }).tip, 'JupyterHub server stopped', 'top bar: the server stopped');
+    // boot screen: the Hub's causes, not a token's or an origin's
+    eq(kernelCauses().map((x) => x.name), ['Signed out of JupyterHub', 'JupyterHub server stopped', `Can't reach ${runtime.kernelHost}`], 'boot screen: the Hub causes');
+    eq(went.every((u) => !u.includes('token')), true, 'no token in any URL the app goes to');
+  } finally {
+    globalThis.document.getElementById = plain;
+    globalThis.location = savedLocation;
+  }
+}
+
 console.log(`test-kernel-ui: ${n} checks passed`);
 process.exit(0);

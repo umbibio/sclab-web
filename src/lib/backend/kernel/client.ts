@@ -36,7 +36,7 @@ import {
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
 import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
 import { browserReach, REACH_WORKER } from './diagnose';
-import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupyter';
+import { JupyterConnection, type ConnectionState, type KernelDeps, type StateInfo } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
@@ -395,7 +395,7 @@ export class KernelBackend implements Backend {
 
   /** The Jupyter server's files (contents API): the Server files listing and the backend switch's transfers. */
   files(): JupyterFiles {
-    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie, reach: this.deps.reach }));
+    return (this.filesCache ??= new JupyterFiles(this.profile, { fetch: this.deps.fetch, cookie: this.deps.cookie, reach: this.deps.reach, onLapse: (c, m) => this.conn.lapsed(c, m) }));
   }
 
   /**
@@ -806,7 +806,7 @@ export class KernelBackend implements Backend {
     for (const fn of this.listeners) fn(e);
   }
 
-  private onConnState(s: ConnectionState, info: { attempt?: number; of?: number; message?: string }) {
+  private onConnState(s: ConnectionState, info: StateInfo) {
     if (s === 'connecting') return;
     if (s === 'connected' && !this.ready && this.lostComm && !this.booting) {
       // Retry reached the same kernel: its comm (and the app's data) is still there

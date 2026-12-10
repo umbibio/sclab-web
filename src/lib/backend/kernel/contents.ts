@@ -12,8 +12,9 @@
 // a cross-origin page could only reach it with the token in the query. The kernel reads the file in pieces over the
 // comm instead (KernelBackend.download, `dataset.read_file`). Abort: an AbortSignal; the call rejects with type
 // 'Cancelled' (a partial upload is deleted).
-import { BackendError } from '../protocol';
+import { BackendError, type LostCause } from '../protocol';
 import { diagnose, type ReachProbe } from './diagnose';
+import { lapseError, lapseOf } from './jupyter';
 import { restCredentials, restHeaders, restUrl, scrub, type KernelProfile } from './profile';
 
 /** The server folder the backend switch's temporary files go to (under the server root; not hidden: Jupyter's
@@ -52,6 +53,8 @@ export interface FilesDeps {
   cookie: () => string;
   /** does anything answer at a URL (diagnose.ts); null: can't tell */
   reach?: ReachProbe;
+  /** a JupyterHub lapse (signed out, the server stopped) seen here: the kernel connection ends with it */
+  onLapse?: (cause: LostCause, message: string) => void;
 }
 
 /** "data/My file.h5ad" -> "data/My%20file.h5ad" (each segment encoded, slashes kept). */
@@ -171,6 +174,12 @@ export class JupyterFiles {
       const cause = this.profile.sameOrigin ? 'unreachable' : await diagnose(this.profile, this.deps.fetch, this.deps.reach);
       if (cause === 'unreadable' && missingOk) return null;
       throw this.failure(cause);
+    }
+    const lapse = await lapseOf(this.profile, res, this.deps.fetch, this.deps.cookie);
+    if (lapse) {
+      const err = lapseError(lapse);
+      this.deps.onLapse?.(lapse, err.message);
+      throw err;
     }
     if (res.status === 404 && missingOk) return null;
     if (!res.ok) throw await this.httpError(res, decodeURIComponent(path.replace(/\?.*$/, '')));

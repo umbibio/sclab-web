@@ -38,6 +38,26 @@ npm run test:py         # pytest: real kernel + comm round trip, server extensio
 uv build --wheel        # after build:kernel: the wheel with the web build inside
 ```
 
+### Run on JupyterHub
+
+Install the `sclab-web` wheel into the single-user environment (the image the spawner starts). Its server extension is
+enabled on install; each user's own server then serves the app at `/user/<name>/sclab/` (named servers:
+`/user/<name>/<server>/sclab/`), signed in through the Hub. No token in the browser, no extra origin or proxy setup.
+
+```python
+# jupyterhub_config.py
+c.Spawner.default_url = '/sclab/'   # open the app when a server starts (users can still go to /lab)
+c.Spawner.mem_limit = '16G'         # optional: the memory meter uses the cgroup limit, else this
+```
+
+Settings → Backend shows "your JupyterHub server" with a link to the Hub control panel. If the Hub session ends, the
+app offers Sign in (the kernel and its data are kept); if the Hub stops the server (culling, control panel), it offers
+Start server (the data is gone; reopen it from its source). Leave `allow_websocket_cookie_auth` at its default (on).
+
+```bash
+npm run hub:env && npm run build:kernel && npm run check:hub   # end-to-end check against a real local JupyterHub
+```
+
 ## Layout
 
 | Path | |
