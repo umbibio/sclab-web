@@ -14,9 +14,12 @@
 //
 // Cancel = POST interrupt (KeyboardInterrupt: the reply is type 'Cancelled'). Stop = POST restart: pending calls reject
 // with 'Stopped', then the bootstrap runs again. Methods whose work the Pyodide worker does in the browser (files read
-// into MEMFS, OPFS browser storage, S3, package installs, exports read back from MEMFS) reject with 'Unsupported'.
+// into MEMFS, OPFS browser storage, package installs, exports read back from MEMFS) reject with 'Unsupported'. S3 works
+// through URLs this browser signs (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here.
 import type { Backend, CallOptions } from '../backend';
-import type { S3Auth } from '../../storage/s3auth';
+import { objectUrl } from '../../storage/s3';
+import { authFor, redact, signingFetch, type S3Auth } from '../../storage/s3auth';
+import { discard, UploadError, type MultipartState } from '../../storage/s3upload';
 import {
   BackendError,
   type BackendErrorInfo,
@@ -28,6 +31,7 @@ import {
   type ResultOf,
   type SnapshotStatus,
   type StagedFile,
+  type S3Target,
 } from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
 import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
@@ -36,6 +40,7 @@ import { JupyterConnection, type ConnectionState, type KernelDeps } from './jupy
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
+import { fetchSigned, signFor, uploadFromKernel, type KernelRpc } from './s3';
 
 export const COMM_TARGET = 'sclab_web';
 
@@ -60,9 +65,28 @@ const UNSUPPORTED: Partial<Record<Method, string>> = {
   'merge.stage': 'Merging datasets not open',
   'result.xlsx': 'Excel export',
   'dataset.export_h5ad': 'h5ad export',
-  's3.save': 'Save to S3',
-  's3.resume': 'Save to S3',
-  's3.discard': 'Save to S3',
+};
+
+/** A Save to S3 from the kernel: its temp .h5ad on the kernel, and a failed upload's state for s3.resume. */
+interface KernelSave {
+  job: string;
+  target: S3Target;
+  /** contents path of the kernel's temp file */
+  path: string;
+  total: number;
+  partSize?: number;
+  resume: MultipartState | null;
+}
+
+const isZarrUrl = (url: string) => /\.zarr\/?$/i.test(url.split(/[?#]/)[0]);
+
+/** The file name of a URL (its last path segment, decoded). */
+const urlName = (url: string) => {
+  try {
+    return decodeURIComponent(new URL(url).pathname.replace(/\/+$/, '').split('/').pop() || 'dataset');
+  } catch {
+    return 'dataset';
+  }
 };
 
 const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `${what} · not available with a Jupyter kernel yet` });
@@ -175,8 +199,18 @@ export class KernelBackend implements Backend {
   /** the handshake again after the kernel restarted on its own: calls made meanwhile wait for it (Reopen right away) */
   private rehandshake: Promise<void> | null = null;
   private lastMemory: { used: number; limit: number; live?: number; source?: 'cgroup' | 'host' } | null = null;
-  /** kept for the S3 work of a later version (the browser signs; credentials never reach the kernel) */
+  /** the credentialed buckets: URLs handed to the kernel are presigned with them here (never sent to the kernel) */
   private s3Auth: S3Auth[] = [];
+  /** this browser's requests to S3 (a multipart upload's create, complete, abort): signed for credentialed buckets */
+  private s3fetch: ReturnType<typeof signingFetch>;
+  /** Save to S3: failed uploads kept for s3.resume, by job */
+  private saves = new Map<string, KernelSave>();
+  /** the running upload's abort (cancelUpload) */
+  private uploadAbort: AbortController | null = null;
+  /** a kernel PUT call is in flight (cancelUpload interrupts it) */
+  private putting = false;
+  /** Cancel arrived while the kernel still wrote the file: the upload doesn't start */
+  private cancelBeforeUpload = false;
   private sourcesCache: Promise<Record<string, string>> | null = null;
   private filesCache: JupyterFiles | null = null;
 
@@ -188,6 +222,7 @@ export class KernelBackend implements Backend {
     this.timeout = opts.timeout ?? 120_000;
     this.deps = { ...defaultDeps(), ...opts.deps };
     this.conn = new JupyterConnection(profile, this.deps);
+    this.s3fetch = signingFetch(this.deps.fetch, () => this.s3Auth);
     this.conn.onMessage = (m) => this.onMessage(m);
     this.conn.onState = (s, info) => this.onConnState(s, info);
     const w = globalThis as typeof globalThis & { addEventListener?: (t: string, f: () => void) => void };
@@ -397,6 +432,19 @@ export class KernelBackend implements Backend {
     const what = UNSUPPORTED[method];
     const p = params as Record<string, unknown>;
     if (what) return Promise.reject(unsupported(what));
+    // Save to S3: the kernel writes and uploads, this browser signs
+    if (method === 's3.save') return this.s3Save(params as ParamsOf<'s3.save'>, opts) as Promise<ResultOf<M>>;
+    if (method === 's3.resume') return this.s3Resume((params as ParamsOf<'s3.resume'>).job, opts) as Promise<ResultOf<M>>;
+    if (method === 's3.discard') return this.s3Discard((params as ParamsOf<'s3.discard'>).job) as Promise<ResultOf<M>>;
+    // a URL in a credentialed bucket: probed through a presigned GET (the kernel tries HEAD, then a 1-byte GET)
+    if (method === 'source.probe') {
+      const pp = params as ParamsOf<'source.probe'>;
+      return signFor(this.s3Auth, pp.url)
+        .then((url) => this.request('source.probe', { ...pp, url }, opts))
+        .catch((e) => {
+          throw this.clean(e);
+        }) as Promise<ResultOf<M>>;
+    }
     // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
     if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
@@ -411,12 +459,148 @@ export class KernelBackend implements Backend {
   }
 
   /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
-   *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place). A file or folder from this browser:
-   *  Unsupported. */
+   *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place), a 10x mtx folder of URLs downloaded into
+   *  one folder (dataset.fetch_files). A URL in a credentialed bucket goes presigned (kernel/s3.ts fetchSigned: an
+   *  expired link is signed again once). A file or folder from this browser, a .zarr in a credentialed bucket (read in
+   *  place, a request per chunk): Unsupported. */
   private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
     if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
-    if (source?.kind === 'url') return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+    const rpc = this.request.bind(this) as KernelRpc;
+    const sign = (url: string) => signFor(this.s3Auth, url);
+    if (source?.kind === 'url') {
+      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+      if (isZarrUrl(source.url)) return Promise.reject(unsupported('A .zarr in a bucket with credentials'));
+      const name = source.name ?? urlName(source.url);
+      return fetchSigned(rpc, sign, { url: source.url, name }, opts).catch((e) => {
+        throw this.clean(e);
+      });
+    }
+    if (source?.kind === 'mtx' && source.files.length && source.files.every((f) => f.url && !f.file)) {
+      const files = source.files.map((f) => ({ name: f.name, url: f.url!, ...(f.bytes ? { bytes: f.bytes } : {}) }));
+      return fetchSigned(rpc, sign, { files, name: source.name.replace(/\/+$/, '') }, opts).catch((e) => {
+        throw this.clean(e);
+      });
+    }
     return Promise.reject(unsupported('Opening files from this browser'));
+  }
+
+  // ------------------------------------------------------------------ Save to S3 (the kernel writes and uploads)
+
+  /** s3.save: the kernel writes the open dataset to a temp .h5ad (dataset.save_temp; progress 'Writing'), then uploads
+   *  it through URLs signed here (s3Upload). A browser copy or a .zarr: Unsupported with a kernel. */
+  private async s3Save(p: ParamsOf<'s3.save'>, opts?: CallOptions): Promise<{ bytes: number; files: number }> {
+    this.cancelBeforeUpload = false; // here, not when the write starts: a Cancel while it waits counts
+    if (p.copy) throw unsupported('Saving a browser copy');
+    if (p.fmt === 'zarr') throw unsupported('Saving as .zarr');
+    const old = this.saves.get(p.job);
+    if (old) await this.freeSave(old);
+    opts?.onEvent?.({ type: 'progress', label: 'Writing' });
+    const t = await this.request('dataset.save_temp', {}, opts);
+    return this.s3Upload({ job: p.job, target: p.target, path: t.path, total: t.bytes, partSize: p.partSize, resume: null }, opts);
+  }
+
+  private async s3Resume(job: string, opts?: CallOptions): Promise<{ bytes: number; files: number }> {
+    this.cancelBeforeUpload = false;
+    const j = this.saves.get(job);
+    if (!j) throw new BackendError({ type: 'S3Upload', message: 'Nothing to resume', upload: { kind: 'other', done: 0, total: 0, resumable: false } });
+    return this.s3Upload(j, opts);
+  }
+
+  /** Dismiss a failed save: its multipart upload aborted (this browser's request), the kernel's temp file deleted. */
+  private async s3Discard(job: string): Promise<Record<string, never>> {
+    const j = this.saves.get(job);
+    if (!j) return {};
+    if (j.resume) await discard(objectUrl({ ...j.target, prefix: '' }, j.target.key), j.resume, this.s3fetch);
+    await this.freeSave(j);
+    return {};
+  }
+
+  private async freeSave(j: KernelSave) {
+    this.saves.delete(j.job);
+    await this.request('dataset.drop_temp', { path: j.path }).catch(() => {});
+  }
+
+  /** The upload of a written save (kernel/s3.ts uploadFromKernel), as the worker's: progress 'Uploading', a failure as
+   *  an 'S3Upload' error, a resumable one (network lost, expired credentials or link) kept for s3.resume. */
+  private async s3Upload(j: KernelSave, opts?: CallOptions): Promise<{ bytes: number; files: number }> {
+    if (this.cancelBeforeUpload) {
+      this.cancelBeforeUpload = false;
+      await this.freeSave(j);
+      throw new BackendError({ type: 'Cancelled', message: 'Upload canceled' });
+    }
+    const url = objectUrl({ ...j.target, prefix: '' }, j.target.key);
+    const auth = authFor(this.s3Auth, url);
+    if (!auth) {
+      // the credentials are gone (not kept after a reload): Reconnect, then resume
+      this.saves.set(j.job, j);
+      throw new BackendError({ type: 'S3Upload', message: 'Credentials expired', upload: { kind: 'expired', done: 0, total: j.total, resumable: true } });
+    }
+    const ac = (this.uploadAbort = new AbortController());
+    const rpc = (async (method: Method, params: unknown, o?: CallOptions) => {
+      this.putting = true;
+      try {
+        return await this.request(method, params, o);
+      } finally {
+        this.putting = false;
+      }
+    }) as KernelRpc;
+    try {
+      await uploadFromKernel(
+        {
+          rpc,
+          auth,
+          fetch: this.s3fetch,
+          path: j.path,
+          size: j.total,
+          url,
+          partSize: j.partSize,
+          contentType: 'application/x-hdf5',
+          signal: ac.signal,
+          onProgress: (done) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total: j.total }),
+          onEvent: opts?.onEvent,
+        },
+        j.resume,
+      );
+      await this.freeSave(j);
+      return { bytes: j.total, files: 1 };
+    } catch (e) {
+      if (!(e instanceof UploadError)) {
+        await this.freeSave(j);
+        throw this.clean(e);
+      }
+      if (e.kind === 'cancelled') {
+        await this.freeSave(j);
+        throw new BackendError({ type: 'Cancelled', message: 'Upload canceled' });
+      }
+      const resumable = ((e.kind === 'network' || e.kind === 'expired') && !!e.resume) || e.kind === 'link';
+      if (resumable) {
+        j.resume = (e.resume as MultipartState | undefined) ?? null;
+        this.saves.set(j.job, j);
+      } else await this.freeSave(j);
+      throw new BackendError({
+        type: 'S3Upload',
+        message: this.redactText(e.message),
+        upload: { kind: e.kind, done: e.done, total: j.total, resumable, ...(e.code ? { code: e.code } : {}) },
+      });
+    } finally {
+      if (this.uploadAbort === ac) this.uploadAbort = null;
+    }
+  }
+
+  /** Text without a presigned URL's query or an S3 secret (on top of the kernel's own scrubbing). */
+  private redactText(t: string): string {
+    return redact(t, this.s3Auth.flatMap((a) => [a.credentials.secretAccessKey, a.credentials.sessionToken ?? '']));
+  }
+
+  /** An error of an S3 transfer with its texts redacted. */
+  private clean(e: unknown): unknown {
+    if (!(e instanceof BackendError)) return e;
+    return new BackendError({
+      type: e.type,
+      message: this.redactText(e.message),
+      ...(e.traceback ? { traceback: this.redactText(e.traceback) } : {}),
+      ...(e.upload ? { upload: e.upload } : {}),
+    });
   }
 
   /** The params Python's handler takes, as the Pyodide worker passes them. */
@@ -459,8 +643,15 @@ export class KernelBackend implements Backend {
     this.s3Auth = list.map((a) => ({ ...a, credentials: { ...a.credentials } }));
   }
 
+  /** Cancel of a Save to S3: the upload's requests stop (the kernel's running PUT is interrupted) and its multipart
+   *  upload is aborted; while the kernel still writes the file, the upload won't start (the caller interrupts the write). */
   cancelUpload() {
-    /* s3.save is Unsupported */
+    if (!this.uploadAbort) {
+      this.cancelBeforeUpload = true;
+      return;
+    }
+    this.uploadAbort.abort();
+    if (this.putting) void this.conn.interrupt().catch(() => {});
   }
 
   /** Close the comm and the socket; the kernel stays (this tab's reload reattaches to it). */
