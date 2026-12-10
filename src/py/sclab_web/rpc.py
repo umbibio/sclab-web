@@ -17,6 +17,7 @@ import json
 import sys
 import time
 import traceback
+import uuid
 from typing import Any, Callable
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
@@ -65,6 +66,8 @@ class State:
         self.active: str | None = None  # its id in ``datasets`` (None: no dataset open)
         self.datasets: dict[str, Live] = {}
         self.seq = 0
+        # ids differ across processes (a restarted kernel never reuses an id the app still holds)
+        self.tag = uuid.uuid4().hex[:6]
 
     @property
     def multi(self) -> bool:
@@ -154,7 +157,7 @@ def _reading(replace: bool = False):
         raise
     if key is None:
         S.seq += 1
-        key = f"k{S.seq}"
+        key = f"{S.tag}-{S.seq}"
     S.datasets[key] = S.live
     S.active = key
 

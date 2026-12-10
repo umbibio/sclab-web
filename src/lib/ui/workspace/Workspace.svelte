@@ -21,6 +21,7 @@
   import { columns } from '../../state/columns.svelte';
   import { selectRun } from '../../state/selectRun.svelte';
   import DatasetDialog from './DatasetDialog.svelte';
+  import MemoryAskDialog from './MemoryAskDialog.svelte';
   import BackendSwitchDialog from './BackendSwitchDialog.svelte';
   import { backendSwitch } from '../../state/backendSwitch.svelte';
   import ExportDialog from './ExportDialog.svelte';
@@ -95,6 +96,7 @@
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if backendSwitch.dialog}<BackendSwitchDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
+  {#if datasets.memAsk}<MemoryAskDialog />{/if}
   {#if s3save.form}<ExportDialog form={s3save.form} />{/if}
 </div>
 

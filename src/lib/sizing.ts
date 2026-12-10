@@ -114,8 +114,9 @@ export interface SizeEstimate {
  *  by the kept share of barcodes, assuming the kept (top) barcodes hold most counts: an
  *  upper bound proportional to cells, never above the file's total.
  *  `savedBytes`: what "Keep only HVGs" takes off Preprocess's peak (sclab's estimate, from `estimate.shape`); the
- *  full-pipeline peak drops by it, but never below the memory the file takes to load. */
-export function estimate(info: DatasetInfo, maxBarcodes: number | null = null, savedBytes = 0): SizeEstimate {
+ *  full-pipeline peak drops by it, but never below the memory the file takes to load. `max`: the memory it is checked
+ *  against (a kernel holding other datasets: its limit minus theirs). */
+export function estimate(info: DatasetInfo, maxBarcodes: number | null = null, savedBytes = 0, max = memoryLimit()): SizeEstimate {
   const x = info.matrices.find((m) => m.name === 'X') ?? info.matrices[0];
   const total = info.matrices.reduce((s, m) => s + m.nnz, 0);
   let nnz = x ? x.nnz : null;
@@ -129,7 +130,6 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null, s
   const load = all ? BASELINE + LOAD_FACTOR * CSR_BYTES_PER_NNZ * all : null;
   let pipeline = nnz != null ? BASELINE + PIPELINE_BYTES_PER_NNZ * nnz : null;
   if (pipeline != null && savedBytes > 0) pipeline = Math.max(pipeline - savedBytes, load ?? 0);
-  const max = memoryLimit();
   const over_load = load != null && load > max;
   const over_pipeline = pipeline != null && pipeline > max;
   const near = over_pipeline || (pipeline ?? 0) >= 0.75 * max;

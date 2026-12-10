@@ -71,6 +71,8 @@ export interface DialogView {
   buttons: DialogButton[];
   /** the size verdict ('size' only) */
   verdict?: Verdict;
+  /** a note's link, by the note's text (Export… of a dataset staying in the kernel) */
+  links?: Record<string, { label: string; run: () => void }>;
 }
 
 export interface SwitchOptions {
@@ -115,7 +117,7 @@ const firstLine = (s: string) => s.split('\n')[0];
 const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt';
 const cancelled = () => new BackendError({ type: 'Cancelled', message: 'Canceled' });
 
-import { sizePair } from '../nb';
+import { fmtCount, sizePair } from '../nb';
 export { sizePair };
 
 /** Stored selection ids a value names: every string (or {id}) under a `mask` key, at any depth. */
@@ -246,6 +248,9 @@ class BackendSwitch {
     }
     dataset.summary = l.summary;
     dataset.lazy = null;
+    // where it lives now: its id in the kernel's memory, or none in the browser
+    const cur = datasets.current;
+    if (cur) cur.live = l.summary.live_id ?? null;
     steps.dropRestorePoint();
     steps.stale = false;
     if (l.stop && !l.stop.landed) {
@@ -273,12 +278,24 @@ class BackendSwitch {
     const title = toK ? 'Switch to Jupyter kernel?' : 'Switch to the browser?';
     const cancel: DialogButton = { label: 'Cancel', style: 'secondary', run: () => this.cancelDialog() };
     if (d.kind === 'confirm') {
+      // leaving a kernel: the other datasets in its memory stay there (only this one moves)
+      const others = toK ? [] : datasets.liveRecs.filter((r) => r.id !== datasets.currentId);
+      const links: Record<string, { label: string; run: () => void }> = {};
+      const stay = others.length
+        ? [`${fmtCount(others.length, 'other dataset')} ${others.length === 1 ? 'stays' : 'stay'} in the kernel · ${gb(others.reduce((a, r) => a + r.bytes, 0))}`]
+        : [];
+      for (const r of others.filter((o) => datasets.editOf(o) === 'Modified')) {
+        const note = `${r.name} has unsaved changes · they're lost if the kernel stops`;
+        stay.push(note);
+        links[note] = { label: 'Export…', run: () => this.exportOther(r.id) };
+      }
       return {
         title,
         line: `${c.name} moves to ${where(c.to)}${d.bytes ? ` · about ${fmtSize(d.bytes * TRANSFER_RATIO)}` : ''}`,
-        notes: toK ? [] : [`Size check first · browser limit ${gb(WASM_LIMIT)}`],
+        notes: toK ? [] : [`Size check first · browser limit ${gb(WASM_LIMIT)}`, ...stay],
         width: 480,
         buttons: [cancel, { label: 'Switch', style: 'primary', run: () => this.startMove() }],
+        ...(Object.keys(links).length ? { links } : {}),
       };
     }
     if (d.kind === 'size') {
@@ -361,6 +378,12 @@ class BackendSwitch {
     const id = datasets.currentId;
     this.finish('cancel');
     void import('./s3save.svelte').then(({ s3save }) => s3save.open(id));
+  }
+
+  /** Export… of a dataset staying in the kernel: the switch is off, that dataset becomes current, its Export dialog. */
+  private exportOther(id: string) {
+    this.finish('cancel');
+    void datasets.openExport(id);
   }
 
   /** Switch without it: the dataset is closed (Not loaded when it has a source; a merge leaves the list). */
