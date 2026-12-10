@@ -3,11 +3,12 @@
 // the connection's toasts (disconnected + Retry, reconnected, restarted + Reopen); the v1 limits' wording; the copyable
 // install commands. The token lives in the form's input and in the backend's profile only: never in this store's
 // state, a toast, the log, a bug report or the URL. Remember on this device keeps {url, token} in localStorage
-// (REMEMBER_KEY) and nothing else does.
+// (REMEMBER_KEY) and nothing else does. Under a JupyterHub (setup 4, the page served by the user's own Hub server):
+// the lapses' toasts (signed out + Sign in, the server stopped + Start server) and where those go.
 import { untrack } from 'svelte';
 import { backendFactories, pageProfile, type Backend, type EnvInfo, type KernelOptions } from '../backend';
 import { MIN_SCLAB, type PackageManager } from '../backend/kernel/version';
-import { devKernelAddress, kernelHost, typedProfile, type KernelProfile } from '../backend/kernel/profile';
+import { devKernelAddress, HUB_SIGNED_OUT, HUB_STOPPED, hubSignInUrl, hubSpawnUrl, kernelHost, typedProfile, type HubInfo, type KernelProfile } from '../backend/kernel/profile';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
@@ -167,6 +168,24 @@ class KernelUi {
     return !!pageProfile();
   }
 
+  /** The page is served by a JupyterHub single-user server: the Hub's facts (its control panel, login), else null. */
+  get hub(): HubInfo | null {
+    return pageProfile()?.hub ?? null;
+  }
+
+  /** Sign in again (signed out of the Hub): the Hub's login, back to this page after it (a reload: it reattaches this
+   *  tab's kernel, its data kept). */
+  signIn() {
+    const hub = this.hub;
+    if (hub && typeof location !== 'undefined') location.assign(hubSignInUrl(hub, location.href));
+  }
+
+  /** Start the server again (the Hub stopped it): the Hub's spawn page, back to this page once it runs. */
+  startServer() {
+    const hub = this.hub;
+    if (hub && typeof location !== 'undefined') location.assign(hubSpawnUrl(hub, location.href));
+  }
+
   /** This page's origin, for the allow_origin command. */
   get origin(): string {
     return typeof location !== 'undefined' ? location.origin : '';
@@ -281,7 +300,11 @@ class KernelUi {
   /** The connection changed: toasts (LayoutB kcGaveUp, kcReconnect, kcRestarted). */
   onConnection(c: Connection, prev: Connection) {
     const host = runtime.kernelHost;
-    if (c.state === 'disconnected' && prev.state !== 'disconnected') {
+    if (c.state === 'disconnected' && c.cause && this.hub) {
+      if (c.cause === prev.cause && prev.state === 'disconnected') return;
+      if (c.cause === 'signedOut') toasts.push('error', HUB_SIGNED_OUT, { label: 'Sign in', run: () => this.signIn() }, CONN_KEY);
+      else toasts.push('error', HUB_STOPPED, { label: 'Start server', run: () => this.startServer() }, CONN_KEY);
+    } else if (c.state === 'disconnected' && prev.state !== 'disconnected') {
       toasts.push('error', `Kernel disconnected · ${host}`, { label: 'Retry', run: () => void this.retry() }, CONN_KEY);
     } else if (c.state === 'connected' && (prev.state === 'reconnecting' || prev.state === 'disconnected')) {
       toasts.push('success', `Reconnected to ${host}`, null, CONN_KEY);

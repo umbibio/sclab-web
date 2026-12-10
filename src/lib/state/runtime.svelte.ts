@@ -17,6 +17,7 @@ import {
   type BootPhase,
   type EnvInfo,
   type KernelOptions,
+  type LostCause,
 } from '../backend';
 import type { S3Auth } from '../storage/s3auth';
 import { toasts } from './toasts.svelte';
@@ -65,6 +66,8 @@ export interface Connection {
   attempt?: number;
   of?: number;
   message?: string;
+  /** disconnected from a JupyterHub server: signed out of the Hub, or the Hub stopped the server */
+  cause?: LostCause;
 }
 
 /** The session log's line for a kernel connection change: "Kernel · reconnecting · 2 of 5" */
@@ -142,7 +145,7 @@ class Runtime {
       e.state === 'reconnecting'
         ? { state: 'reconnecting', attempt: e.attempt, of: e.of }
         : e.state === 'lost'
-          ? { state: 'disconnected', message: e.message }
+          ? { state: 'disconnected', message: e.message, ...(e.cause ? { cause: e.cause } : {}) }
           : e.state === 'restarted'
             ? { state: 'restarted', message: e.message }
             : { state: 'connected' };

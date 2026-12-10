@@ -1355,15 +1355,21 @@ export type BackendEvent =
   | { type: 'memory'; used: number; limit: number; live?: number; source?: 'cgroup' | 'host' }
   /** kernel backend: the socket to the Jupyter server. reconnecting: attempt `attempt` of `of`; lost: gave up (pending
    *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
-   *  calls rejected with type 'KernelRestarted') */
-  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string };
+   *  calls rejected with type 'KernelRestarted'). cause (a JupyterHub server, lost): 'signedOut', the Hub no longer
+   *  accepts this browser's login (sign in again; the kernel and its data are kept); 'stopped', the Hub stopped the
+   *  server (culled, or stopped from the control panel): the kernel and its data are gone */
+  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string; cause?: LostCause };
+
+/** Why a JupyterHub server's connection was lost (the 'connection' event's cause). */
+export type LostCause = 'signedOut' | 'stopped';
 
 // ---------- errors ----------
 
 export interface BackendErrorInfo {
   /** Python exception type, or 'Cancelled' / 'Stopped' / 'BackendError' / 'S3Upload'; kernel backend: 'Unsupported' (a
    *  method that needs the browser's host side, not in kernel mode yet), 'KernelUnreachable', 'KernelOrigin' (the
-   *  server answers, but not to this page's origin), 'KernelAuth',
+   *  server answers, but not to this page's origin), 'KernelAuth' (under a JupyterHub: signed out), 'KernelServerStopped' (the
+   *  JupyterHub server stopped),
    *  'KernelHTTPError', 'KernelLost', 'KernelRestarted', 'KernelTimeout', 'SclabMissing', 'SclabTooOld',
    *  'BootstrapFailed', 'CommClosed', 'KernelRefused' (another tab has the kernel) */
   type: string;

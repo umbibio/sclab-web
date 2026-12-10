@@ -1,6 +1,7 @@
 // Text and state for the boot strip and the boot screen, derived from the runtime store.
 // Wording follows Boot.dc.html and Picker.dc.html. Call these inside $derived so they track the store.
-import type { BootPhase } from '../../backend';
+import { pageProfile, type BootPhase } from '../../backend';
+import { HUB_SIGNED_OUT, HUB_STOPPED } from '../../backend/kernel/profile';
 import { BROWSERS, browser } from '../../state/browser';
 import { clock, fmtDuration, fmtMB, fmtSize } from '../../state/clock.svelte';
 import { PHASES, PHASE_TITLE, runtime, type PhaseState, type PhaseStatus } from '../../state/runtime.svelte';
@@ -224,6 +225,13 @@ export const CAUSES: { name: string; text: string; phase: BootPhase | '' }[] = [
 export function kernelCauses(): { name: string; text: string; likely: boolean }[] {
   const t = runtime.error?.type ?? '';
   const origin = typeof location !== 'undefined' ? location.origin : '<this origin>';
+  // served by a JupyterHub server: same origin (no token, no allowed origin); the Hub's own lapses instead
+  if (pageProfile()?.hub)
+    return [
+      { name: HUB_SIGNED_OUT, text: 'Sign in again', likely: t === 'KernelAuth' },
+      { name: HUB_STOPPED, text: 'Start it from the Hub control panel', likely: t === 'KernelServerStopped' },
+      { name: `Can't reach ${runtime.kernelHost}`, text: 'Reload the page', likely: t === 'KernelUnreachable' },
+    ];
   return [
     { name: `Can't reach ${runtime.kernelHost}`, text: 'Start Jupyter there', likely: t === 'KernelUnreachable' },
     { name: 'Wrong token', text: 'Copy it from the Jupyter start-up output', likely: t === 'KernelAuth' },

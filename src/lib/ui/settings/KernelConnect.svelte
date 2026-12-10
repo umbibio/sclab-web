@@ -1,5 +1,7 @@
 <!-- Jupyter kernel connection (KernelConnect.dc.html): the one kernel form, in Settings → Backend and in the picker's
-     Backend card. The local app (the page served by sclab-web's Jupyter server extension): a read-only card. A kernel in
+     Backend card. The local app (the page served by sclab-web's Jupyter server extension): a read-only card; served by a
+     JupyterHub server, the card says so, links the Hub's control panel and shows the connection's state (signed out:
+     Sign in; the server stopped: Start server). A kernel in
      use: its status (connected, reconnecting, disconnected, restarted) and its action (Disconnect, Retry, Reopen).
      Otherwise the form: Server address, Token (masked, show/hide), Remember on this device; Test and Connect, the run
      line, one result line with its action or a command to copy. The token is read from its input when Test or Connect
@@ -7,6 +9,7 @@
      state/kernel.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { HUB_SIGNED_OUT, HUB_STOPPED } from '../../backend/kernel/profile';
   import { gbText, kernelUi, readRemembered, versionsLine, type KcResult } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
@@ -28,6 +31,7 @@
   });
 
   const local = kernelUi.local;
+  const hub = kernelUi.hub;
   const connected = $derived(runtime.backend.kind === 'kernel' && !local);
   const run = $derived(kernelUi.running);
   const res = $derived(kernelUi.result);
@@ -58,6 +62,23 @@
         return { tone: 'ok', title: `Connected · ${host}`, line: verLine, act: 'Disconnect' };
     }
   });
+
+  /** The JupyterHub card: its title while connected, else the connection's state (a lapse: its own title and action) */
+  const hubStatus = $derived.by(() => {
+    const c = runtime.conn;
+    if (c.state === 'disconnected' && c.cause === 'signedOut') return { tone: 'bad', title: HUB_SIGNED_OUT, line: 'Kernel data kept', act: 'Sign in' };
+    if (c.state === 'disconnected' && c.cause === 'stopped') return { tone: 'bad', title: HUB_STOPPED, line: 'No kernel data', act: 'Start server' };
+    if (c.state !== 'connected') return status;
+    const title = `Jupyter kernel · your JupyterHub server${hub?.serverName ? ` · ${hub.serverName}` : ''}`;
+    return { tone: 'neutral', title, line: verLine, act: '' };
+  });
+
+  function hubAct() {
+    const c = runtime.conn;
+    if (c.state === 'disconnected' && c.cause === 'signedOut') kernelUi.signIn();
+    else if (c.state === 'disconnected' && c.cause === 'stopped') kernelUi.startServer();
+    else statusAct();
+  }
 
   function statusAct() {
     const c = runtime.conn.state;
@@ -110,7 +131,25 @@
 </script>
 
 <div class="kc">
-  {#if local}
+  {#if local && hub}
+    <div role="status" class="block {hubStatus.tone}" data-kc-hub={runtime.conn.cause ?? runtime.conn.state}>
+      {#if hubStatus.tone === 'neutral'}
+        <Icon name="check" size={16} style="color:var(--sc-ok);margin-top:2px;flex:0 0 auto" />
+      {:else if hubStatus.tone === 'run'}
+        <Icon name="loader-circle" size={16} spin style="color:var(--sc-run);margin-top:2px;flex:0 0 auto" />
+      {:else}
+        <Icon name="circle-x" size={16} style="color:var(--sc-danger);margin-top:2px;flex:0 0 auto" />
+      {/if}
+      <div class="lines">
+        <strong>{hubStatus.title}</strong>
+        {#if hubStatus.line}<span class="ver">{hubStatus.line}</span>{/if}
+        <a class="hublink" href={hub.controlPanel} target="_blank" rel="noopener">Hub control panel</a>
+      </div>
+      {#if hubStatus.act}
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={hubAct}>{hubStatus.act}</button>
+      {/if}
+    </div>
+  {:else if local}
     <div role="status" class="block neutral">
       <Icon name="check" size={16} style="color:var(--sc-ok);margin-top:2px;flex:0 0 auto" />
       <div class="lines">
@@ -275,6 +314,10 @@
   }
   .lines strong {
     font-weight: var(--sc-fw-semibold);
+  }
+  .hublink {
+    align-self: flex-start;
+    font-size: var(--sc-fs-sm);
   }
   .ver {
     font-size: var(--sc-fs-sm);
