@@ -11,10 +11,13 @@
 // progress / log / memory events; 3 plot.coords / plot.color as typed arrays from binary buffers; 4 Cancel -> Cancelled,
 // the kernel answers after; 5 Stop -> Stopped, restart, re-bootstrap, the dataset gone, reopen; 6 a dropped socket
 // (idle, and during a call); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
-// profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
-import { spawn } from 'node:child_process';
+// profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected;
+// 9 package installs (when uv is on PATH): a kernel on a throwaway uv venv under the temp dir (.venv-kernel's packages
+// through a .pth, a kernelspec of its own) installs a local wheel (no network) through packages.install: the plan, the
+// manager's output as log events, the result; a PEP 508 refusal; then the package imports in that environment.
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -117,6 +120,34 @@ const env = {
   IPYTHONDIR: join(tmp, 'ipython'),
   PATH: `${join(venv, 'bin')}:${process.env.PATH}`,
 };
+// 9: a throwaway uv venv for a kernel that may install into its own environment (.venv-kernel stays as it is)
+const uvBin = spawnSync('uv', ['--version']).status === 0 ? 'uv' : null;
+const instEnv = join(tmp, 'envs', 'inst');
+const wheelPath = join(tmp, 'wheels', 'sclabchk-1.0-py3-none-any.whl');
+if (uvBin) {
+  const made = spawnSync(uvBin, ['venv', '--offline', '--quiet', '--python', join(venv, 'bin/python'), instEnv], { env: { ...process.env, VIRTUAL_ENV: '' } });
+  if (made.status !== 0) throw new Error(`uv venv failed: ${made.stderr}`);
+  const purelib = (py) => spawnSync(py, ['-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], { encoding: 'utf8' }).stdout.trim();
+  writeFileSync(join(purelib(join(instEnv, 'bin/python')), 'zz_sclab_kernel_env.pth'), `import site; site.addsitedir(${JSON.stringify(purelib(join(venv, 'bin/python')))})\n`);
+  mkdirSync(join(tmp, 'data', 'kernels', 'sclab-install-check'), { recursive: true });
+  writeFileSync(
+    join(tmp, 'data', 'kernels', 'sclab-install-check', 'kernel.json'),
+    JSON.stringify({ argv: [join(instEnv, 'bin/python'), '-m', 'ipykernel_launcher', '-f', '{connection_file}'], display_name: 'sclab install check', language: 'python' }),
+  );
+  // a minimal wheel: module sclabchk, version 1.0
+  mkdirSync(dirname(wheelPath), { recursive: true });
+  const mk = [
+    'import sys, zipfile',
+    'info = "sclabchk-1.0.dist-info"',
+    'files = {"sclabchk/__init__.py": "__version__ = \'1.0\'\\n", info + "/METADATA": "Metadata-Version: 2.1\\nName: sclabchk\\nVersion: 1.0\\n",',
+    '         info + "/WHEEL": "Wheel-Version: 1.0\\nGenerator: check\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n", info + "/top_level.txt": "sclabchk\\n"}',
+    'with zipfile.ZipFile(sys.argv[1], "w") as z:',
+    '    for k, v in files.items(): z.writestr(k, v)',
+    '    z.writestr(info + "/RECORD", "".join(k + ",,\\n" for k in files) + info + "/RECORD,,\\n")',
+  ].join('\n');
+  const w = spawnSync(join(venv, 'bin/python'), ['-c', mk, wheelPath], { encoding: 'utf8' });
+  if (w.status !== 0) throw new Error(`wheel: ${w.stderr}`);
+}
 const { openSync } = await import('node:fs');
 const logFd = openSync(logPath, 'w');
 const server = spawn(
@@ -461,6 +492,37 @@ try {
     const ce2 = await Promise.race([long, sleep(15000).then(() => 'timeout')]);
     assert(ce2?.type === 'Cancelled', `8. cookie mode: Cancel (an XSRF-checked POST) -> ${ce2?.type}`);
     await cb.shutdown();
+  }
+
+  // ================================================================ 9. package installs into the kernel's environment
+  if (!uvBin) console.log('skip · 9. no uv on PATH: no throwaway venv for the install check');
+  else {
+    // the app's own Python (pushed sources: the installed sclab_web may be an older one without installs)
+    const ib = new KernelBackend({ ...prof, kernelName: 'sclab-install-check' }, {
+      appVersion: '0.1.0-dev.9999',
+      sources: async () => files,
+      timeout: 120_000,
+      deps: { storage: memStorage(), cookie: () => '', pageOrigin: 'http://localhost:5173', WebSocket: TrackedSocket, navigationType: () => 'navigate' },
+    });
+    await timed('boot (install-check kernel)', () => ib.boot((e) => note(e)));
+    same(ib.packageManager?.kind, 'uv', '9. the throwaway venv: package manager uv');
+    const plan = note(await ib.call('packages.plan', { feature: 'scrublet' }));
+    assert(plan.ok && plan.route === 'uv' && plan.command.startsWith('uv pip install --python ') && plan.target.how === 'uv', `9. packages.plan: ${plan.command} · Into ${plan.target.path} (${plan.target.how})`);
+    const bad = await rejects(ib.call('packages.install', { packages: ['--index-url=https://example.org/simple'] }), '9. an option as a requirement');
+    same(bad.type, 'BadRequirement', '9. a requirement that is an option: BadRequirement, nothing runs');
+    const lines = [];
+    const res = note(
+      await timed('install a local wheel', () =>
+        ib.call('packages.install', { packages: [`sclabchk @ ${pathToFileURL(wheelPath).href}`] }, { onEvent: (e) => e.type === 'log' && lines.push(e.text) }),
+      ),
+    );
+    same([res.installed, res.route, res.changed, res.restart], [true, 'uv', { sclabchk: '1.0' }, []], '9. packages.install: installed by uv, changed, no restart needed');
+    assert(lines.join('').includes('sclabchk'), `9. the manager's output came as log events (${lines.length}): ${lines.join('').trim().split('\n').pop()}`);
+    const imp = spawnSync(join(instEnv, 'bin/python'), ['-c', 'import sclabchk; print(sclabchk.__version__)'], { encoding: 'utf8' });
+    same(imp.stdout.trim(), '1.0', '9. the package is in the kernel environment');
+    const list = await ib.call('packages.list', {});
+    assert(Array.isArray(list.features) && list.features.some((f) => f.feature === 'scrublet'), '9. packages.list answers after the install');
+    await ib.shutdown();
   }
 
   // ================================================================ 7. the token nowhere

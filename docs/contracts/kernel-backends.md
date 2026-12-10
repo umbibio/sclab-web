@@ -129,7 +129,8 @@ interface KernelProfile {
 ## Differences from Pyodide (v1)
 
 - Files: datasets are paths on the server (Jupyter contents API lists them). Upload, OPFS snapshots
-  ("Keep in browser") and packages.install are not in v1: those methods fail with `Unsupported`.
+  ("Keep in browser") are not in v1: those methods fail with `Unsupported`. Packages install into the kernel's own
+  environment with its own manager (below, "Package installs").
 - S3 works, with the files moving between the bucket and the kernel machine and the credentials staying in the
   browser (below, "S3 with a kernel"). Not with a kernel: a `.zarr` in a bucket with credentials (read in place, one
   request per chunk), Save to S3 as `.zarr`, saving a browser copy (there is none), tables for Attach Metadata from
@@ -230,7 +231,50 @@ s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
 - Setup 4 leftovers: the deployment repo (image with the wheel and sclab; Z2JH values: default_url, mem_limit,
   culling); spawn progress inside the app; per-user subdomains checked.
 - Server-side workspace replaces "Keep in browser"; reattach after reload.
-- Package installs into the kernel use the environment's own manager: `hello()` reports
-  `package_manager: {kind: 'uv' | 'conda' | 'pixi' | 'pip' | 'none', exe, prefix, reason?}` (pixi env, conda-meta,
-  uv's pyvenv.cfg, `python -m pip`; 'none' for an externally managed system Python). Installs then run
-  `uv pip install --python <exe>`, `conda/mamba install`, `pixi add`, or `pip install` accordingly.
+- Package installs: conda packages (`conda/mamba install`; pip into the conda env today), pixi's non-default
+  environments (`pixi add` writes the default feature), upgrades from the UI (`upgrade` is in the protocol, no button).
+
+## Package installs
+
+Settings → Packages and a step's "Install and run" install sclab's optional features into the kernel's own environment
+with that environment's manager. Built in `sclab_web/pkginstall.py` (registered by `kernel.register()`),
+`state/packages.svelte.ts`, `state/kernelRestart.svelte.ts`, `ui/settings/{InstallDialog,KernelInstallCard,RestartDialog}`.
+
+- Detection (`pkgmgr.detect_package_manager`, `hello().package_manager`: `{kind, exe, prefix, reason?}`) picks the
+  route; the target is always the kernel's interpreter (`sys.executable`, `sys.prefix`):
+
+  | kind | runs | notes |
+  |---|---|---|
+  | uv (uv's pyvenv.cfg, uv on PATH) | `uv pip install --python <python> …` | |
+  | conda (conda-meta) | `<python> -m pip install …` | pip into the conda env, as the copyable command always said |
+  | pixi (`<project>/.pixi/envs/<env>`) | `pixi add --pypi --manifest-path <project>/pixi.toml …` | edits the manifest (the confirm says so); pyproject.toml when there is no pixi.toml |
+  | pip (a venv with pip) | `<python> -m pip install …` | |
+  | user (read-only env, pip's user site on) | `<python> -m pip install --user …` | only after "Install for my user" |
+
+- `packages.plan {feature, upgrade?, user?}` → `{ok, packages, kind, route, refusal, reason, command, tool, target:
+  {path, how}, manifest?, project?, user?}`: nothing runs. `command` is the exact command as a shell line (paths under
+  home as `~/…`), shown and copyable in every case. Refusals: `external` (PEP 668 EXTERNALLY-MANAGED: "This Python is
+  managed by the system · use a virtual environment or ask the administrator"), `readonly-user` (site-packages or the
+  scripts folder not writable by the server's user, pip's user site on: "The environment is read-only · install into
+  your home folder instead" + "Install for my user"), `readonly` ("… · ask the administrator to add it to the image";
+  a venv has no user site), `none` (no manager found: "Can't install from the app · <reason>").
+- `packages.install {feature | packages: [PEP 508], upgrade?, user?}`: the same plan, then the manager as a subprocess
+  (argv, never a shell; its own process group; stdin closed; PIP_NO_INPUT, no progress bars, no colour; Jupyter/Hub
+  tokens removed from its environment). Each output line is a `log` event of the call (credentials in URLs replaced:
+  `https://***@host`). A requirement that is not PEP 508 (an option, a path, several in one string) fails with
+  `BadRequirement` before anything runs. Exit code ≠ 0: `InstallFailed` with the manager's last error line. Timeouts:
+  30 min in all, 10 min without output. Cancel = the kernel's interrupt (KernelBackend.cancelInstall, only while the
+  install is the call the kernel runs): SIGTERM then SIGKILL to the manager's process group, `Cancelled`.
+- After an install: a user install's site folder is added to `sys.path`; for a feature, the session is rebuilt
+  (`rpc.packages_installed`) so step options flip from "not installed"; the app reads `packages.list` again.
+  `{installed, version, changed: {dist: version}, restart: [dist]}`: `restart` lists changed distributions whose
+  modules the kernel had imported already: "Installed · restart the kernel to use it" + Restart kernel.
+- Restart kernel asks first: no dataset → Restart; a source the kernel can read again (a server file, a URL, S3 while
+  this browser has the credentials) → "Restart and replay" (restart, reopen, replay History: the Stop restore job) or
+  "Restart only"; no source → "Save…" (the Save dialog) or "Restart anyway". Restart only / anyway: "Kernel data lost ·
+  Reopen the dataset" + Reopen, locked as after a restart on its own.
+- Which features: sclab's optional features (`sclab._compat.FEATURES`) whose pip packages work alone (not rpy2 /
+  anndata2ri: R); `rpc.S.installable` in the kernel, so step options and steps offer "Install and run" there too
+  (the confirm first). Tests: `tests/py/test_pkginstall.py` (uv and pip venvs under $TMPDIR, local wheels, no
+  network: success, failure, PEP 508, not writable, already imported, cancel), `test:kernel-ui`, `check:kernel` §9 (a
+  real kernel on a throwaway uv venv installs a local wheel).
