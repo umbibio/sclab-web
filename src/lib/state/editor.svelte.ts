@@ -7,7 +7,7 @@
 import type { CheckedDraft, DraftOp, FormParam, StepSchema, WorkflowDraft, WorkflowInfo, WorkflowIssue } from '../backend';
 import { saveText } from '../download';
 import { runtime, toErrorInfo } from './runtime.svelte';
-import { exportWhat, steps } from './steps.svelte';
+import { exportLockText, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { tomlFileName, workflows } from './workflows.svelte';
@@ -86,7 +86,7 @@ class Editor {
   get lockText(): string {
     const job = steps.job;
     if (workflows.switching) return 'Locked while switching workflow';
-    return job.export ? `Locked while exporting ${exportWhat(job.export)}` : job.step ? `Locked while ${steps.label(job.step)} runs` : 'Locked while running';
+    return job.export ? exportLockText(job.export) : job.step ? `Locked while ${steps.label(job.step)} runs` : 'Locked while running';
   }
 
   get current(): CheckedDraft | undefined {

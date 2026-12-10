@@ -1,17 +1,18 @@
-<!-- Memory meter (TopBar.dc.html): "1.2 / 4 GB", from the backend's `memory` events. Amber at 75 % of the limit,
+<!-- Memory meter (TopBar.dc.html): "1.2 / 4.3 GB", from the backend's `memory` events. Amber at 75 % of the limit,
      red at 90 %. Exact numbers in the tooltip. A Jupyter kernel: its memory against the cgroup limit, else against the
      host's memory ("shared host"); the tooltip lists the datasets in its memory ("pbmc-12k 1.1 GB · Bladder 2.0 GB"). -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { GB, MB } from '../../nb';
+  import { MB } from '../../nb';
+  import { gbNum } from '../../sizing';
   import { datasets } from '../../state/datasets.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { gb as size } from '../../sizing';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
-  /** "1.2", "4" */
-  const gb = (b: number) => (b / GB).toFixed(1).replace(/\.0$/, '');
+  /** "1.2", "4.0" */
+  const gb = gbNum;
   const mem = $derived(runtime.memory);
   const kernel = $derived(runtime.backend.kind === 'kernel');
   const host = $derived(kernel && mem?.source === 'host');

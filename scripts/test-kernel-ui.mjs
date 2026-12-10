@@ -409,13 +409,13 @@ try {
     ok(kernelReopenable(), 'a server file: reopenable');
     eq(
       [kernelRestart.view.body, kernelRestart.view.buttons.map((b) => `${b.label}:${b.style}`)],
-      ['Kernel data is lost. The dataset is reopened from its source and the 2\u00a0steps in History run again.', ['Cancel:secondary', 'Restart only:secondary', 'Restart and replay:primary']],
+      ['Kernel data is lost · pbmc reopens from its source and replays 2\u00a0steps', ['Cancel:secondary', 'Restart only:secondary', 'Restart and replay:primary']],
       'Restart kernel with a dataset: Restart and replay, Restart only',
     );
     dataset.source = { kind: 'file', file: new Blob(['x']) };
     eq(
       [kernelRestart.view.body, kernelRestart.view.buttons.map((b) => `${b.label}:${b.style}`)],
-      ['Kernel data is lost. This dataset has no source to reopen · save it first', ['Cancel:secondary', 'Restart anyway:danger', 'Save…:primary']],
+      ['pbmc has no source to reopen · save it first', ['Cancel:secondary', 'Restart anyway:danger', 'Save…:primary']],
       'no source to reopen: Save…, Restart anyway',
     );
     // Restart anyway: the kernel restarts; the data is gone: the toast, the lock; the install card goes with the old Python

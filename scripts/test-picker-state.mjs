@@ -26,7 +26,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, DIVIDER, URL_SOURCE, URL_INVALID, isTableUrl, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, URL_SOURCE, URL_INVALID, isTableUrl, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -231,7 +231,8 @@ try {
   tb.start();
   await until(() => tb.status === 'listed', 'table browser: start listing');
   eq([tb.loc.bucket, tb.loc.prefix, tb.other, tb.bucket === conn.bucketId(tb.loc), tb.atDataset, tb.datasetLink], ['demo', '', false, true, false, false], "browser: starts at the newest bucket's root");
-  eq([tb.options.map((o) => o.value === OTHER ? 'other' : o.value === DIVIDER ? 'divider' : o.value === URL_SOURCE ? 'url' : 'bucket'), tb.options.find((o) => o.value === DIVIDER).disabled, tb.options.at(-1).label], [['bucket', 'bucket', 'other', 'divider', 'url'], true, 'URL'], 'browser: the configured buckets, Other bucket…, a divider that is no choice, then URL');
+  eq([tb.options.map((o) => o.value === OTHER ? 'other' : o.value === URL_SOURCE ? 'url' : 'bucket'), tb.options.at(-1).label], [['bucket', 'bucket', 'other', 'url'], 'URL'], 'browser: the configured buckets, Other bucket…, then URL');
+  eq(tb.groups.map((g) => [g.label, g.options.length]), [['S3', 3], ['Web', 1]], 'browser: Source options grouped S3 (buckets, Other bucket…) and Web (URL), no divider, no Server without a kernel');
   tb.go('tables/');
   await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/', 'table browser: tables/');
   eq(
@@ -280,13 +281,11 @@ try {
   tb = new TableBrowser({ endpoint: fake.origin, bucket: 'locked', prefix: '', style: 'path' });
   tb.start();
   await until(() => tb.status === 'error', 'table browser: locked');
-  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other', '──────', 'URL'], true], 'browser: the bucket shown joins the select');
+  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other', 'URL'], true], 'browser: the bucket shown joins the select');
   eq([errorPanel(tb.error, tb.loc).title, errorPanel(tb.error, tb.loc).paste], ["Can't list · bucket doesn't allow this site", true], 'browser: a denied listing reads as not allowed');
 
   // the URL source: one field, Use table for a valid address, the address as given
   tb = new TableBrowser(null);
-  tb.pickBucket(DIVIDER);
-  eq([tb.mode, tb.bucket === URL_SOURCE], ['s3', false], 'url: the divider is no choice');
   tb.pickBucket(URL_SOURCE);
   eq([tb.mode, tb.bucket === URL_SOURCE, tb.canUse, tb.urlError, tb.state, tb.locked], ['url', true, false, '', 'idle', false], 'url: Use table is off until an address is typed, nothing is said before the field is left');
   tb.urlText = 'ftp://x/a.csv';
@@ -310,7 +309,7 @@ try {
   for (const c of s3conn.list.slice()) s3conn.remove(c);
   tb = new TableBrowser(null);
   tb.start();
-  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER, DIVIDER, URL_SOURCE]], 'browser: no buckets starts at Other bucket…');
+  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER, URL_SOURCE]], 'browser: no buckets starts at Other bucket…');
   await tb.list();
   eq(tb.formError, 'Enter a bucket name', 'other: List needs a name');
   tb.otName = 'definitely not a bucket!';
@@ -375,7 +374,7 @@ try {
   picker.urlText = `${fake.origin}/demo/huge-claimed.h5ad`;
   eq([picker.urlBytes, picker.urlSize], [0, ''], 'url: bytes are of the checked URL only, none before the check');
   await picker.checkUrl();
-  eq([picker.urlBytes, earlyWarning(picker.urlBytes) !== null, earlyWarningText(earlyWarning(picker.urlBytes))], [400 * 2 ** 20, true, 'Likely too large · about 5\u00a0GB needed · 4.1\u00a0GB free'], 'early: URL tab, 400 MB Content-Length warns');
+  eq([picker.urlBytes, earlyWarning(picker.urlBytes) !== null, earlyWarningText(earlyWarning(picker.urlBytes))], [400 * 2 ** 20, true, 'Likely too large · about 5.0\u00a0GB needed · 4.1\u00a0GB free'], 'early: URL tab, 400 MB Content-Length warns');
   picker.urlText = `${fake.origin}/demo/pbmc-10k_filtered.h5`;
   eq(picker.parts.fmt, 'h5', 'url: .h5 file');
   await picker.checkUrl();

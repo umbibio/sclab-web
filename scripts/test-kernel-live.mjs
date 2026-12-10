@@ -166,6 +166,25 @@ try {
   datasets.closeDialog();
   ok(datasets.isLive(A), 'Cancel: pbmc stays');
 
+  // ---- Remove on a live row: a Modified one asks (Cancel / Export… / Remove), a clean one goes at once and Undo reloads it
+  datasets.remove(A.id);
+  eq(datasets.dialog, { kind: 'removeLive', id: A.id }, 'Remove of Modified live pbmc: asks first');
+  datasets.closeDialog();
+  ok(datasets.list.includes(A) && datasets.isLive(A), 'Cancel: pbmc stays, live');
+  kcalls.length = 0;
+  datasets.remove(B.id); // bladder: current, clean
+  await until(() => datasets.currentId === A.id && !steps.busy, 'bladder removed, pbmc current');
+  eq([datasets.dialog, datasets.list.includes(B), lastToast()], [null, false, 'Removed bladder'], 'Remove of a clean live row: at once, toast with Undo');
+  await until(() => kcalls.includes('dataset.unload'), 'the kernel was told to free bladder');
+  eq(await live(), ['pbmc'], 'the kernel freed bladder');
+  kcalls.length = 0;
+  const undoMsg = toasts.msgs.at(-1);
+  eq(undoMsg.act?.label, 'Undo', 'Removed bladder: Undo');
+  toasts.act(undoMsg.id);
+  await until(() => datasets.currentId === B.id && datasets.isLive(B) && !steps.busy, 'Undo: bladder reloaded from its source');
+  ok(datasets.list.includes(B) && kcalls.includes('dataset.open'), 'Undo: back in the list, loaded again from the source (live, not Not loaded)');
+  eq((await live()).sort(), ['bladder', 'pbmc'], 'the kernel holds both again');
+
   // ---- not enough kernel memory before an open
   await openServer('cells.h5ad');
   await until(() => datasets.current?.name === 'cells' && !steps.busy, 'cells open');
@@ -189,12 +208,12 @@ try {
   eq(datasets.memRows().map((d) => d.name), ['pbmc', 'cells'], 'the checklist: the other live datasets (not the current one)');
   eq([datasets.memPlan.enough, datasets.memPlan.label], [false, 'Unload and open'], 'nothing checked: Unload and open, disabled');
   ask.sel = { [A.id]: true };
-  eq([datasets.memPlan.enough, datasets.memPlan.label, datasets.editOf(A)], [true, 'Unload 1 and open · frees 9 GB', 'Modified'], 'pbmc checked: enough, its changes would be lost');
+  eq([datasets.memPlan.enough, datasets.memPlan.label, datasets.editOf(A)], [true, 'Unload 1 and open · frees 9.0 GB', 'Modified'], 'pbmc checked: enough, its changes would be lost');
   ask.sel = { [C.id]: true };
-  eq(datasets.memPlan.label, 'Unload 1 and open · frees 6 GB', 'cells checked instead');
+  eq(datasets.memPlan.label, 'Unload 1 and open · frees 6.0 GB', 'cells checked instead');
   await datasets.confirmMemory();
   await until(() => datasets.current?.name === 'big' && !steps.busy, 'big open after the unload');
-  ok(toasts.msgs.some((m) => m.text === 'Unloaded cells · 6 GB freed'), 'toast: Unloaded cells · 6 GB freed');
+  ok(toasts.msgs.some((m) => m.text === 'Unloaded cells · 6.0 GB freed'), 'toast: Unloaded cells · 6.0 GB freed');
   eq(await live(), ['pbmc', 'bladder', 'big'], 'cells left the kernel, big came in');
   eq([datasets.isLive(C), datasets.memAsk], [false, null], 'cells Not loaded, the ask gone');
 
@@ -249,7 +268,7 @@ try {
 
   // ---- Restart kernel's confirm names the other live datasets (they are lost too; replay covers the current one)
   S.kernelRestart.ask();
-  eq(S.kernelRestart.view?.body.split('\n').at(-1), '3 other datasets are also lost · 3.3\u00a0GB', 'Restart kernel: the others lost, with their size');
+  eq(S.kernelRestart.view?.body.split('\n').at(-1), 'Also lost: 3 other datasets · 3.3\u00a0GB', 'Restart kernel: the others lost, with their size');
   S.kernelRestart.cancel();
 
   // ---- the kernel restarts: every dataset it held is lost

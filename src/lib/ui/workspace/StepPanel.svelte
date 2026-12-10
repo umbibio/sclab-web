@@ -7,17 +7,17 @@
      generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
      (CombineCalls). -->
 <script lang="ts">
-  import { fmtCount, GB } from '../../nb';
+  import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
   import { DETECTION_STEP } from '../../state/combine';
   import { dataset } from '../../state/dataset.svelte';
   import type { ParamSchema, ParamState } from '../../backend';
-  import { exportWhat, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
+  import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
-  import { memoryLimit } from '../../sizing';
+  import { gbNum, memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
   import { UMAP_DIMS } from '../../state/umapDims';
   import { ui } from '../../state/ui.svelte';
@@ -82,7 +82,7 @@
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
   const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
   const est = $derived(steps.estimate(name));
-  const gb = (b: number) => (b / GB).toFixed(1).replace(/\.0$/, '');
+  const gb = gbNum;
   const LIMIT_GB = gb(memoryLimit());
   /** Integration: a long estimate shows under the Flavor select (tied to it), not in the run area. */
   const flavorSlow = $derived(schema?.name === 'integration' && est?.seconds != null ? est.seconds : null);
@@ -189,7 +189,7 @@
       {:else if busy}
         <div class="locked">
           <Icon name="lock" size={14} />
-          {job.export ? `Locked while exporting ${exportWhat(job.export)}` : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
+          {job.export ? exportLockText(job.export) : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
         </div>
       {/if}
 

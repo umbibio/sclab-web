@@ -16,10 +16,9 @@ import { ServerListing } from './serverFiles.svelte';
 
 /** The Source select's value for "Other bucket…". */
 export const OTHER = '__other';
-/** ... for "Server files", for "URL" (the last option, after a divider that is no choice). */
+/** ... for "Server files", for "URL" (the last option, in the Web group). */
 export const SERVER = '__server';
 export const URL_SOURCE = '__url';
-export const DIVIDER = '__divider';
 
 /** A table address the app can download: http(s). */
 export const isTableUrl = (text: string): boolean => /^https?:\/\/\S+$/i.test(text.trim());
@@ -35,6 +34,13 @@ export type TableChoice =
 /** The panels of a folder of the server that didn't list. */
 export const SERVER_DENIED = "Can't open this folder · permission denied on the server";
 export const SERVER_MISSING = 'Folder not found · it may have moved';
+
+/** An option of the Source select; `title` is its tooltip. */
+export interface SourceOption {
+  value: string;
+  label: string;
+  title?: string;
+}
 
 export class TableBrowser extends S3Listing {
   /** Other bucket…: the form instead of a bucket's listing */
@@ -100,14 +106,28 @@ export class TableBrowser extends S3Listing {
     return this.sv.list(path);
   }
 
-  /** The Source select's options: Server files (a kernel is connected), the configured buckets, the one shown if it is
-   *  not among them (removed in Settings while open), then Other bucket…. */
-  get options(): { value: string; label: string; disabled?: boolean }[] {
+  /** The Source select's groups: Server (Server files, a kernel is connected; its title is the host), S3 (the configured
+   *  buckets, the one shown if it is not among them (removed in Settings while open), then Other bucket…), Web (URL). */
+  get groups(): { label: string; options: SourceOption[] }[] {
     const cred = (c: Connection) => (c.auth ? (s3conn.isLost(c) ? ' · Reconnect · credentials not kept' : ` · ${keySuffix(c.auth.keyId)}`) : '');
-    const list = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) + cred(c) }));
+    const list: SourceOption[] = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) + cred(c) }));
     const loc = this.loc;
     if (!this.other && loc && !list.some((o) => o.value === bucketId(loc))) list.push({ value: bucketId(loc), label: connLabel(loc) });
-    return [...(this.sv.connected ? [{ value: SERVER, label: 'Server files' }] : []), ...list, { value: OTHER, label: 'Other bucket…' }, { value: DIVIDER, label: '──────', disabled: true }, { value: URL_SOURCE, label: 'URL' }];
+    return [
+      ...(this.sv.connected ? [{ label: 'Server', options: [{ value: SERVER, label: 'Server files', title: this.sv.host }] }] : []),
+      { label: 'S3', options: [...list, { value: OTHER, label: 'Other bucket…' }] },
+      { label: 'Web', options: [{ value: URL_SOURCE, label: 'URL' }] },
+    ];
+  }
+
+  /** The groups' options in order. */
+  get options(): SourceOption[] {
+    return this.groups.flatMap((g) => g.options);
+  }
+
+  /** The Source select's tooltip: the server's address while Server files is shown. */
+  get sourceTitle(): string {
+    return this.mode === 'server' ? this.sv.host : '';
   }
 
   /** The select's value. */
@@ -122,7 +142,6 @@ export class TableBrowser extends S3Listing {
 
   /** A choice in the Source select. */
   pickBucket(id: string) {
-    if (id === DIVIDER) return;
     if (id === URL_SOURCE) {
       this.reset();
       this.mode = 'url';
