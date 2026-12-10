@@ -35,12 +35,12 @@
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
   import { gradient } from '../../plot/colormaps';
-  import { countFinite, countIn, rangeLabel } from '../../plot/dist1d';
+  import { countFinite, countIn, groupTip, rangeLabel } from '../../plot/dist1d';
   import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue, withUse } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { inBox, inPolygon, inRange, invertMask, valsText, type DrawnShape, type SelOp } from '../../plot/select';
+  import { inBox, inPolygon, inRange, invertMask, isWholeRange, valsText, type DrawnShape, type SelOp } from '../../plot/select';
   import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf, type ModKeys } from '../../plot/selKeys';
   import { fmtInt } from '../../state/clock.svelte';
   import {
@@ -296,8 +296,14 @@
   const valueLabel = $derived(shown1 ? shown1.values.label || varShort : varShort);
   /** the range selected on this variable, while it alone is the shared selection */
   const range = $derived(
-    is1 && shown1 && memo.range?.key === shown1.key && selCur?.shapes.length === 1 && selCur.shapes[0].shape === memo.range.shape ? memo.range : null,
+    is1 && shown1 && memo.range?.key === shown1.key && isWholeRange(selCur, memo.range.shape) ? memo.range : null,
   );
+  // a remembered range the selection no longer holds as a part (replaced, cleared elsewhere) is forgotten, so no later
+  // selection can bring its band back
+  $effect(() => {
+    const r = memo.range;
+    if (r && !selCur?.shapes.some((s) => s.shape === r.shape)) memo.range = null;
+  });
   /** 1D: the selected cells, drawn ink */
   const cells1 = $derived(is1 && selCur && shown1 && selCur.mask.length === shown1.values.values.length ? selCur.mask : null);
 
@@ -329,6 +335,13 @@
     const cells = new Uint8Array(g.codes.length);
     for (let i = 0; i < cells.length; i++) if (g.codes[i] === code) cells[i] = 1;
     applied(selection.apply({ op, shape, on: column, exact: true }, cells), op);
+  }
+
+  /** The tooltip over a group's label: "Select leiden = 3", with " · 412 of 1,180 selected" once part of the group is in */
+  function catTip(code: number, sel: { n: number; of: number } | null): string {
+    const g = shown1?.group;
+    if (!g || !dist.group || code >= g.categories.length) return '';
+    return groupTip(`Select ${valsText(dist.group, [g.categories[code]])}`, sel);
   }
 
   function clearSelection() {
@@ -682,7 +695,7 @@
           label={aria}
           onrange={setRange}
           oncat={grouped ? setCat : undefined}
-          catTip={(code) => (shown1?.group && dist.group && code < shown1.group.categories.length ? `Select ${valsText(dist.group, [shown1.group.categories[code]])}` : '')}
+          {catTip}
         />
       {/if}
     {:else if is3}

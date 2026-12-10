@@ -336,6 +336,14 @@ export function partsOf(sel: Pick<Selection, 'shapes' | 'range'>): SelShape[] {
   return out;
 }
 
+/** Whether the 1D range `shape` is the whole drawn selection now (one part, this one): only then its band shows. Parts
+ *  as `partsOf` reads them, so an older record's range counts; a composite selection, another shape or none: false. */
+export function isWholeRange(sel: Pick<Selection, 'shapes' | 'range'> | null, shape: object | undefined): boolean {
+  if (!sel || !shape) return false;
+  const parts = partsOf(sel);
+  return parts.length === 1 && parts[0].shape === shape;
+}
+
 const is2D = (s: SelShape) => s.shape.type === 'box' || s.shape.type === 'lasso';
 
 // ---------------------------------------------------------------- the parts as filters (sclab's filter language)

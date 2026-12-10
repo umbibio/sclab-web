@@ -20,6 +20,7 @@ import {
   inPolygon,
   inRange,
   invertMask,
+  isWholeRange,
   maskReason,
   modeOf,
   selectionEntryText,
@@ -451,6 +452,28 @@ ok("random part sequences: whenever the record is code, sclab's filters and shap
   }
   console.log(`   ${asCode} sequences as code (same cells), ${asMask} as mask`);
   assert.ok(asCode > 150 && asMask > 50, `${asCode} code, ${asMask} mask`);
+});
+
+ok('isWholeRange: the 1D band shows only while that one range is the whole selection', () => {
+  const rg = (a, b) => ({ type: 'range', column: 'total_counts', lo: a, hi: b, text: `total_counts ${a}–${b}`, ext: [0, 1000], nan: false });
+  const lassoS = { type: 'lasso', basis: 'X_umap', dims: [0, 1], polygon: [[0, 0], [1, 0], [1, 1]] };
+  const boxS = { type: 'box', basis: 'X_umap', dims: [0, 1], x: [0, 1], y: [0, 1] };
+  const part = (op, shape) => ({ op, shape, on: 'x', exact: true });
+  const r1 = rg(601, 686);
+  const only = { shapes: [part('set', r1)] };
+  assert.equal(isWholeRange(only, r1), true, 'the range alone');
+  assert.equal(isWholeRange(null, r1), false, 'no selection');
+  assert.equal(isWholeRange(only, undefined), false, 'no remembered range');
+  // the remembered range after the selection became "lasso − box": no band
+  assert.equal(isWholeRange({ shapes: [part('set', lassoS), part('sub', boxS)] }, r1), false, 'lasso − box');
+  assert.equal(isWholeRange({ shapes: [part('set', lassoS)] }, r1), false, 'a lasso alone');
+  // a range Ctrl-intersected into a composite: its band stays hidden
+  const r2 = rg(10, 20);
+  assert.equal(isWholeRange({ shapes: [part('set', lassoS), part('and', r2)] }, r2), false, 'range ∩ a shape');
+  assert.equal(isWholeRange({ shapes: [part('set', r1), part('and', r2)] }, r1), false, 'two ranges');
+  // an older record keeps its range apart from the shapes: that is a part too
+  assert.equal(isWholeRange({ shapes: [], range: part('set', r1) }, r1), true, 'older record: the range alone');
+  assert.equal(isWholeRange({ shapes: [part('set', lassoS)], range: part('set', r1) }, r1), false, 'older record: range ∩ shape');
 });
 
 ok('History text of filter_rows / apply_label entries', () => {
