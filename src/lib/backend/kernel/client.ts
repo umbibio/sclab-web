@@ -31,10 +31,11 @@ import {
   type ResultOf,
   type SnapshotStatus,
   type StagedFile,
+  type StagedTable,
   type S3Target,
 } from '../protocol';
 import { MARK, privateName, probeCode, pushCode, readMarked, registerCode, stripAnsi } from './bootstrap';
-import { CHUNK_BYTES, JupyterFiles, type TransferOptions } from './contents';
+import { CHUNK_BYTES, JupyterFiles, TEMP_DIR, type TransferOptions } from './contents';
 import { browserReach, REACH_WORKER } from './diagnose';
 import { JupyterConnection, type ConnectionState, type KernelDeps, type StateInfo } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
@@ -57,7 +58,6 @@ export interface KernelBackendOptions {
 
 /** What each host-side method is, for its Unsupported message. */
 const UNSUPPORTED: Partial<Record<Method, string>> = {
-  'table.upload': 'tables from this browser',
   'packages.install': 'installing packages',
   'snapshot.save': 'browser storage',
   'snapshot.restore': 'browser storage',
@@ -244,6 +244,11 @@ export class KernelBackend implements Backend {
   /** The kernel environment's package manager (hello), null before boot or from an older kernel package. */
   get packageManager(): PackageManager | null {
     return this.hello?.package_manager ?? null;
+  }
+
+  /** The Jupyter root the kernel runs in (absolute; hello), null before boot: contents paths are relative to it. */
+  get root(): string | null {
+    return this.hello?.root ?? null;
   }
 
   /** Retry after the connection was lost: reconnect to the same kernel (its data kept); the app's comm comes back. */
@@ -445,6 +450,8 @@ export class KernelBackend implements Backend {
           throw this.clean(e);
         }) as Promise<ResultOf<M>>;
     }
+    // Attach Metadata's table: from this browser (uploaded) or a URL (downloaded by the kernel), kept under the root
+    if (method === 'table.upload') return this.uploadTable(p as ParamsOf<'table.upload'>, opts) as Promise<ResultOf<M>>;
     // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
     if ((method === 'dataset.open' || method === 'dataset.view') && p && 'source' in p && p.source) {
@@ -456,6 +463,37 @@ export class KernelBackend implements Backend {
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
     if (method === 'snapshot.delete') return Promise.resolve({ deleted: 0 } as ResultOf<M>);
     return this.request(method, this.wireParams(method, p), opts);
+  }
+
+  /** The running table upload's abort (cancel) */
+  private tableAbort: AbortController | null = null;
+
+  /** table.upload here: a file from this browser goes to the server in 8 MB chunks (the contents API, into the temp
+   *  folder; progress "Uploading"), a URL is downloaded by the kernel (as a dataset's; progress "Downloading"); then
+   *  table.adopt keeps it as `.sclab/uploads/<name>` under the root (the contents API refuses a hidden folder). */
+  private async uploadTable(p: ParamsOf<'table.upload'>, opts?: CallOptions): Promise<StagedTable> {
+    let staged: StagedFile;
+    if ('url' in p) {
+      staged = await this.stage({ kind: 'url', url: p.url, ...(p.name ? { name: p.name } : {}) } as DatasetSource, opts);
+    } else {
+      const ac = (this.tableAbort = new AbortController());
+      const path = `${TEMP_DIR}/${uuid()}${/\.[A-Za-z0-9]{1,8}$/.exec(p.name)?.[0] ?? ''}`;
+      try {
+        await this.files().upload(path, p.file, {
+          signal: ac.signal,
+          onProgress: (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total }),
+        });
+      } finally {
+        this.tableAbort = null;
+      }
+      staged = { path, name: p.name, bytes: p.file.size };
+    }
+    try {
+      return await this.request('table.adopt', { path: staged.path, name: staged.name }, opts);
+    } catch (e) {
+      await this.files().remove(staged.path).catch(() => {});
+      throw e;
+    }
   }
 
   /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel
@@ -629,6 +667,7 @@ export class KernelBackend implements Backend {
   }
 
   cancel() {
+    this.tableAbort?.abort();
     if (!this.pending.size) return;
     void this.conn.interrupt().catch(() => {
       /* the reply still comes, or the connection's state says why not */

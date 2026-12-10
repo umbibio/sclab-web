@@ -972,6 +972,12 @@ export interface StagedFile {
   bytes: number;
 }
 
+/** A table on a kernel (`table.server_file`, `table.adopt`): `path` is the absolute path the kernel opens (the step's
+ *  `path`, recorded in the History's code), `rel` the same under the Jupyter root ("data/meta.csv"). */
+export interface StagedTable extends StagedFile {
+  rel: string;
+}
+
 /** A metadata table as Attach Metadata previews it (`table.preview`). */
 export interface TablePreview {
   /** file name */
@@ -1330,7 +1336,13 @@ export interface Methods {
   /** Attach Metadata's table (JS only in the worker): a picked file, or one downloaded from `url`, written to
    *  `uploads/<name>` in the working directory; `path` is that relative path, the step's `path`. A download sends
    *  progress events "Downloading" (bytes); Cancel (`cancel`) aborts it. */
-  'table.upload': { params: { file: Blob; name: string } | { url: string; name?: string }; result: StagedFile };
+  'table.upload': { params: { file: Blob; name: string } | { url: string; name?: string }; result: StagedFile | StagedTable };
+  /** Kernel only: a table picked in the server files (`path`: its contents path), read in place, nothing copied.
+   *  ValueError when it leads outside the Jupyter root (every table call is checked: `..` and symlinks included). */
+  'table.server_file': { params: { path: string }; result: StagedTable };
+  /** Kernel only (table.upload's second half): a temp file the kernel holds (`path` in the temp folder) kept as
+   *  `.sclab/uploads/<name>` under the root ("<name> (2)" when taken), so the History can replay it. */
+  'table.adopt': { params: { path: string; name: string }; result: StagedTable };
   /** Attach Metadata's preview of a table matched on column `on` (null: the barcode-like column) to the cell (gene)
    *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. A .csv/.tsv/.txt
    *  (.gz) is read by chunks: progress events "Reading table" (bytes of the file); Cancel interrupts it. */

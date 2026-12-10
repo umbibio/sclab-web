@@ -10,11 +10,12 @@
 // 2 dataset.open + QC -> Preprocess -> PCA -> Neighbors -> UMAP -> Cluster (Leiden) through step.run: summary changes,
 // progress / log / memory events; 3 plot.coords / plot.color as typed arrays from binary buffers; 4 Cancel -> Cancelled,
 // the kernel answers after; 5 Stop -> Stopped, restart, re-bootstrap, the dataset gone, reopen; 6 a dropped socket
-// (idle, and during a call); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
+// (idle, and during a call); 2b Attach Metadata from the server's files (table.server_file, a path outside the root refused,
+// a browser file uploaded to .sclab/uploads); 7 the token in no error, event, console line or Python-visible place; 8 the same-origin
 // profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -302,6 +303,57 @@ try {
   }
   const first = (await b.call('dataset.summary', {})).var_columns;
   assert(Array.isArray(first), '3. a call after the buffer calls still works (no stale buffers)');
+
+  // ================================================================ 2b. Attach Metadata from the server's files
+  {
+    const cells = spawnSync(join(venv, 'bin/python'), ['-I', '-c', 'import sys, anndata as ad; print("\\n".join(ad.read_h5ad(sys.argv[1], backed="r").obs_names))', dataPath], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    assert(cells.length === fin.n_obs, `2b. the dataset's ${cells.length} barcodes read for a synthetic metadata table`);
+    const csv = `barcode,site,batch_x\n${cells.map((c, i) => `${c},site${i % 3},B${i % 2}`).join('\n')}\n`;
+    mkdirSync(join(rootDir, 'tables'));
+    writeFileSync(join(rootDir, 'tables', 'meta.csv'), csv);
+    writeFileSync(join(tmp, 'outside.csv'), 'barcode,secret\nx,1\n');
+    symlinkSync(join(tmp, 'outside.csv'), join(rootDir, 'tables', 'link.csv'));
+    const listed = await b.files().list('tables');
+    assert(listed.files.some((f) => f.name === 'meta.csv'), '2b. the server files list the table');
+    const st = await b.call('table.server_file', { path: 'tables/meta.csv' });
+    assert(st.rel === 'tables/meta.csv' && st.name === 'meta.csv' && st.bytes === csv.length && st.path.startsWith('/') && st.path.endsWith('/tables/meta.csv'), `2b. table.server_file: the absolute path comes back (${st.path})`);
+    assert(b.root && st.path === `${b.root}/tables/meta.csv`, '2b. hello names the root the path is under');
+    const pv = await b.call('table.preview', { path: st.path });
+    assert(pv.on === 'barcode' && pv.matched === fin.n_obs && pv.n_rows === fin.n_obs, `2b. table.preview of the server path: ${pv.matched} of ${pv.total} cells matched`);
+    // nothing outside the root is read: .., a symlink out, an absolute path elsewhere, and the step's own path
+    for (const bad of ['../outside.csv', 'tables/link.csv', join(tmp, 'outside.csv')]) {
+      const e = await rejects(b.call('table.preview', { path: bad }), `table.preview ${bad}`);
+      assert(e.type === 'ValueError' && !String(e.message).includes('secret'), `2b. table.preview refuses ${bad.replace(tmp, '<tmp>')} (${e.type}: ${e.message})`);
+      const e2 = await rejects(b.call('step.run', { step: 'attach_metadata', params: { path: bad, on: 'barcode' } }), `step.run ${bad}`);
+      assert(e2.type === 'ValueError', `2b. the step refuses ${bad.replace(tmp, '<tmp>')}`);
+    }
+    const before = (await b.call('dataset.summary', {})).obs.map((c) => c.name);
+    const run = await b.call('step.run', { step: 'attach_metadata', params: { path: st.path, on: 'barcode' } });
+    const after = run.summary.obs.map((c) => c.name);
+    assert(run.entry.status === 'success' && run.entry.params.path === st.path && ['site', 'batch_x'].every((c) => after.includes(c) && !before.includes(c)), `2b. step.run attach_metadata by server path: obs columns site, batch_x appear (${after.length - before.length} new)`);
+    const code = (await b.call('session.code', {})).code;
+    assert(code.includes(st.path), '2b. the code view reads the table by the absolute path the kernel opened');
+    // Choose file with a kernel: uploaded in chunks, kept under .sclab/uploads, "(2)" when the name is taken
+    const evs = [];
+    const up1 = await b.call('table.upload', { file: new Blob([csv]), name: 'meta.csv' }, { onEvent: (e) => evs.push(e) });
+    const up2 = await b.call('table.upload', { file: new Blob([csv]), name: 'meta.csv' });
+    assert(up1.rel === '.sclab/uploads/meta.csv' && up2.rel === '.sclab/uploads/meta (2).csv', `2b. table.upload keeps the file under .sclab/uploads (${up1.rel}, ${up2.rel})`);
+    assert(readFileSync(up1.path, 'utf8') === csv && up1.path === `${b.root}/.sclab/uploads/meta.csv`, '2b. the uploaded file is on the server, its path absolute');
+    assert(evs.some((e) => e.type === 'progress' && e.label === 'Uploading' && e.done === csv.length), '2b. table.upload reports Uploading progress');
+    assert(!existsSync(join(rootDir, 'sclab-web-tmp')) || readdirSync(join(rootDir, 'sclab-web-tmp')).length === 0, '2b. no temp file is left behind');
+    assert((await b.call('table.preview', { path: up2.path })).matched === fin.n_obs, '2b. the uploaded table previews');
+    // a pasted URL: the kernel fetches it (progress), then keeps it under .sclab/uploads like a browser file
+    const { createServer: httpServer } = await import('node:http');
+    const web = httpServer((_, res) => res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Length': Buffer.byteLength(csv) }).end(csv));
+    await new Promise((r) => web.listen(0, '127.0.0.1', r));
+    try {
+      const upu = await b.call('table.upload', { url: `http://127.0.0.1:${web.address().port}/from_url.csv` }, { onEvent: (e) => evs.push(e) });
+      assert(upu.rel === '.sclab/uploads/from_url.csv' && readFileSync(upu.path, 'utf8') === csv, `2b. table.upload of a URL: fetched by the kernel, kept as ${upu.rel}`);
+      assert((await b.call('table.preview', { path: upu.path })).matched === fin.n_obs, '2b. the table from a URL previews');
+    } finally {
+      web.close();
+    }
+  }
 
   // ================================================================ 4. Cancel
   {

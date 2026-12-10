@@ -1,7 +1,12 @@
 <!-- Attach Metadata's Table (StepPanel.dc.html, File): drop a table, Choose file (Replace file once one is picked) or
-     paste an https:// URL, or Browse S3 (TableDialog: a table file of a bucket, downloaded by its https URL; the field
-     shows its name and the source line "s3 · bucket/dir/" meanwhile). The file goes to uploads/ in Python's working directory (table.upload); its relative path is
-     the step's `path`, and its barcode-like column becomes the Key column. Below: the table's size ("1,700,000 rows ·
+     Browse… (TableDialog: a table file of the Jupyter server's files (kernel only), of a bucket, or a pasted URL (the dialog's
+     last Source, opened again on it while the table in use came from it);
+     an S3 file is downloaded by its https URL, the field showing its name and the source line "s3 · bucket/dir/"
+     meanwhile; a server file is read where it is, with the source line "server · host/dir/"). The browser's file goes to
+     uploads/ in Python's working directory (table.upload); its relative path is the step's `path`; with a kernel the
+     file goes to the server (Uploading to the kernel · 3.1 of 12 MB) and is kept as .sclab/uploads/<name> (the line
+     "Copied to .sclab/uploads on the server"), and the `path` is the absolute path the kernel opens (table.server_file,
+     table.upload's result). The table's barcode-like column becomes the Key column. Below: the table's size ("1,700,000 rows ·
      15 columns") and the match line ("11,790 of 11,834 cells matched · 44 not in table"), recomputed when the key
      column, dataset key or target changes (table.preview); or "Can't read annotations.csv · <reason>". A big table
      takes seconds per phase: a status line "Downloading table · 12 of 34 MB", then "Reading table · …" (the preview,
@@ -28,6 +33,8 @@
   }: { step: string; label: string; values: Record<string, unknown>; locked: boolean; set: (param: string, v: unknown) => void } = $props();
 
   const ACCEPT = '.csv,.tsv,.txt,.gz,.xlsx';
+  /** the muted line under a table a kernel kept for the browser's file */
+  const COPIED = 'Copied to .sclab/uploads on the server';
   const uid = $derived(`p-${step}-path`.replace(/\s+/g, '_'));
   const path = $derived(typeof values.path === 'string' ? values.path : '');
   const name = $derived(path.split('/').pop() ?? '');
@@ -38,14 +45,19 @@
   let errName = $state('');
   let busy = $state(false);
   let over = $state(false);
-  let url = $state('');
+  /** the table in use was taken from this pasted URL (the dialog opens on it): the path it was saved under */
+  let fromUrl = $state<{ path: string; url: string } | null>(null);
+  const tableUrl = $derived(fromUrl && fromUrl.path === path ? fromUrl.url : null);
   /** the Choose a table dialog is open */
   let browsing = $state(false);
   /** a table taken from S3 and still downloading: its name and source line */
   let fetching = $state<{ name: string; where: string } | null>(null);
-  /** where the table in use came from (S3 only), for the path it was saved under */
+  /** where the table in use came from (S3, the server's files, or the copy a kernel kept), for the path it was saved under */
   let from = $state<{ path: string; where: string } | null>(null);
   const whereLine = $derived(fetching ? fetching.where : from && from.path === path ? from.where : '');
+  /** a kernel reads the table itself: its phase is worded "Reading on the kernel" */
+  const kernel = $derived(runtime.isKernel);
+  const reading = $derived(kernel ? 'Reading on the kernel' : 'Reading table');
   let input = $state<HTMLInputElement>();
   let seq = 0;
   /** a failed upload (Replace file with an unreadable one) keeps its error over the previous table until the request
@@ -64,7 +76,7 @@
       const { label, done, total } = phase;
       return total && total >= MB && done != null ? `${label} · ${fmtMB(done)} of ${fmtMB(total)} MB` : label;
     }
-    return parsing ? 'Reading table' : '';
+    return parsing ? reading : '';
   });
   const canCancel = $derived(!!phase?.cancel && (phase.label === 'Downloading table' || runtime.backend.canInterrupt));
   /** progress events of the call `k` (a newer one owns the line) */
@@ -105,7 +117,7 @@
 
   async function load(r: ReturnType<typeof req>) {
     const k = ++seq;
-    phase = { label: 'Reading table', cancel: false };
+    phase = { label: reading, cancel: false };
     try {
       const pv = await runtime.backend.call('table.preview', r, { onEvent: progress(k) });
       if (k !== seq) return;
@@ -127,27 +139,34 @@
     runtime.backend.cancel();
   }
 
-  /** Upload a table, then preview it with its barcode-like column as the key column. */
-  async function upload(src: { file: File } | { url: string; name?: string; where?: string }) {
+  /** Take a table (a file of this browser, a URL, a file of the server's files), then preview it with its barcode-like
+   *  column as the key column. A server file is read where it is: no copy, no download. */
+  async function upload(src: { file: File } | { url: string; name?: string; where?: string } | { server: string; name: string; where: string }) {
     if (locked || busy) return;
     busy = true;
     const k = ++seq;
-    const shownName = 'file' in src ? src.file.name : (src.name ?? src.url.split('?')[0].split('/').pop() ?? src.url);
-    if ('url' in src && src.where) fetching = { name: shownName, where: src.where };
-    phase = { label: 'url' in src ? 'Downloading table' : 'Reading table', cancel: true };
+    const shownName = 'file' in src ? src.file.name : 'server' in src ? src.name : (src.name ?? src.url.split('?')[0].split('/').pop() ?? src.url);
+    const where = 'file' in src ? '' : (src.where ?? '');
+    if (where) fetching = { name: shownName, where };
+    // a kernel fetches a URL itself: it reads on the kernel; the browser downloads it first
+    phase = { label: 'server' in src ? reading : 'url' in src ? (kernel ? reading : 'Downloading table') : kernel ? 'Uploading to the kernel' : reading, cancel: !('server' in src) };
     try {
-      const up = await runtime.backend.call(
-        'table.upload',
-        'file' in src ? { file: src.file, name: src.file.name } : { url: src.url, ...(src.name ? { name: src.name } : {}) },
-        { onEvent: progress(k) },
-      );
-      if (k === seq) phase = { label: 'Reading table', cancel: true };
+      const up =
+        'server' in src
+          ? await runtime.backend.call('table.server_file', { path: src.server })
+          : await runtime.backend.call(
+              'table.upload',
+              'file' in src ? { file: src.file, name: src.file.name } : { url: src.url, ...(src.name ? { name: src.name } : {}) },
+              { onEvent: progress(k) },
+            );
+      if (k === seq) phase = { label: reading, cancel: true };
       const pv = await runtime.backend.call('table.preview', { ...req(null), path: up.path }, { onEvent: progress(k) });
       if (k !== seq) return;
       preview = pv;
       error = '';
-      url = '';
-      from = 'url' in src && src.where ? { path: up.path, where: src.where } : null;
+      fromUrl = 'url' in src && !where ? { path: up.path, url: src.url } : null;
+      // the line under the name: where an S3 or server table came from, or that a kernel kept the browser's file
+      from = where ? { path: up.path, where } : 'file' in src && 'rel' in up ? { path: up.path, where: COPIED } : null;
       // the request the values below make (req's keys in order): answered by this preview
       answered = JSON.stringify({ ...req(pv.on), path: up.path });
       set('path', up.path);
@@ -167,10 +186,10 @@
     }
   }
 
-  /** Use table in the dialog: close it and download the table by its https URL. */
-  function useS3(c: TableChoice) {
+  /** Use table in the dialog: close it, then download an S3 table by its https URL or read a server file where it is. */
+  function useTable(c: TableChoice) {
     browsing = false;
-    void upload({ url: c.url, name: c.name, where: c.where });
+    void upload(c.kind === 'server' ? { server: c.path, name: c.name, where: c.where } : { url: c.url, ...(c.name ? { name: c.name } : {}), ...(c.where ? { where: c.where } : {}) });
   }
 
   function picked(e: Event & { currentTarget: HTMLInputElement }) {
@@ -184,13 +203,6 @@
     over = false;
     const f = e.dataTransfer?.files?.[0];
     if (f) void upload({ file: f });
-  }
-
-  function urlKey(e: KeyboardEvent) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const u = url.trim();
-    if (/^https?:\/\//i.test(u)) void upload({ url: u });
   }
 
   const match = $derived.by(() => {
@@ -222,7 +234,7 @@
   >
     {#if fetching || path}
       <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching ? fetching.name : name}</span></span>
-      {#if whereLine}<span class="where mono">{whereLine}</span>{/if}
+      {#if whereLine}<span class="where" class:mono={whereLine !== COPIED}>{whereLine}</span>{/if}
     {:else}
       <span class="hint">Drop .csv, .tsv, .txt, .gz or .xlsx</span>
     {/if}
@@ -237,18 +249,7 @@
         {#if busy}<Icon name="loader-circle" size={16} spin />{:else if locked}<Icon name="lock" size={16} />{/if}
         {path || fetching ? 'Replace file' : 'Choose file'}
       </button>
-      <button type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => (browsing = true)}>Browse S3</button>
-      <input
-        type="url"
-        name="{uid}-url"
-        class="field url"
-        data-sc="field"
-        aria-label="Table URL"
-        placeholder="or paste an https:// URL"
-        disabled={locked || busy}
-        bind:value={url}
-        onkeydown={urlKey}
-      />
+      <button type="button" class="btn" data-sc="btn-secondary" disabled={locked || busy} onclick={() => (browsing = true)}>Browse…</button>
       <input bind:this={input} type="file" name="{uid}-file" accept={ACCEPT} hidden onchange={picked} />
     </div>
   </div>
@@ -267,7 +268,7 @@
     </div>
   {/if}
 </div>
-{#if browsing}<TableDialog origin={dataset.s3Dir} onuse={useS3} onclose={() => (browsing = false)} />{/if}
+{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} {tableUrl} onuse={useTable} onclose={() => (browsing = false)} />{/if}
 
 <style>
   .param {
@@ -337,10 +338,6 @@
   }
   .row .btn {
     gap: var(--sc-s-1);
-  }
-  .url {
-    flex: 1 1 160px;
-    width: auto;
   }
   .pv {
     display: flex;

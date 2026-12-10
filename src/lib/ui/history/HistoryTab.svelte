@@ -1,7 +1,9 @@
 <!-- History tab (Secondary.dc.html): one row per run. Cancelled and failed runs are muted rows with a status tag and no
      restore-point icon. The archive icon marks the last successful row before the latest restore point (its state). -->
 <script lang="ts">
+  import { KernelBackend } from '../../backend/kernel/client';
   import { dataset, sourceName } from '../../state/dataset.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
@@ -22,6 +24,7 @@
       duration: (i) => steps.duration(i),
       shapeAfter: (i) => steps.shapeAfter(i),
       paired: (i) => steps.paired(i),
+      root: runtime.backend instanceof KernelBackend ? runtime.backend.root : null,
       restorePointAt: steps.restorePointAt,
     }),
   );

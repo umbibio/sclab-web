@@ -137,7 +137,7 @@ export interface TableRow {
  *  `hasLive`: the folder holds something to open or select (before the filter). */
 export function tableRows(
   folders: { name: string; prefix: string }[],
-  files: { name: string; key: string; size: number; modified: string }[],
+  files: { name: string; key: string; size: number | null; modified: string }[],
   q: string,
 ): { rows: TableRow[]; hasLive: boolean } {
   const f = q.trim().toLowerCase();
