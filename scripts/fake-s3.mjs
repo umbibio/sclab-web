@@ -35,7 +35,9 @@
 // (a PutObject / part / completed object over it: 400 EntityTooLarge), minPartBytes (5 MiB), failPart / dropPart (N or [N, M]:
 // the Nth UploadPart request since start, or since faults.reset(), answers 500 InternalError / has its connection dropped; the
 // retry is the next request and succeeds). The result has `private` (objects, uploads, usedBytes(), clear()) and `faults`
-// (failPart, dropPart arrays and partCalls, all assignable), `keys`, `region`.
+// (failPart, dropPart arrays and partCalls, all assignable; expire = N: the next N presigned requests without an Origin
+// header answer 403 "Request has expired", counted in `expired`; partDelayMs: each UploadPart waits first), `keys`,
+// `region`.
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -250,7 +252,7 @@ function verifySigV4(req, now) {
     if (tok !== key.sessionToken) return E(400, 'InvalidToken', 'The provided token is malformed or otherwise invalid.');
     if (key.expired) return E(400, 'ExpiredToken', 'The provided token has expired.');
   }
-  return { key, payloadHash };
+  return { key, payloadHash, presigned };
 }
 
 const CORS_EXPOSE = 'ETag, Content-Length, Content-Range, Content-Type, Last-Modified, x-amz-request-id, x-amz-id-2, x-amz-version-id';
@@ -265,8 +267,20 @@ function createPrivateBucket({ quotaBytes = Infinity, maxObjectBytes = Infinity,
     failPart: [failPart].flat().filter((n) => n !== undefined),
     dropPart: [dropPart].flat().filter((n) => n !== undefined),
     partCalls: 0,
+    /** the next N presigned requests without an Origin header (a link a non-browser client holds: a Jupyter kernel's
+     *  GET, PUT, UploadPart) answer 403 AccessDenied "Request has expired", as a link past its X-Amz-Expires does: a
+     *  client that signs again once gets through when N is 1, and fails when N is 2. A page's requests (signed just
+     *  before they go) are not touched. */
+    expire: 0,
+    /** presigned requests answered as expired so far */
+    expired: 0,
+    /** ms each UploadPart waits before it is read (a slow link, for a Cancel mid-upload) */
+    partDelayMs: 0,
     reset() {
       faults.partCalls = 0;
+      faults.expire = 0;
+      faults.expired = 0;
+      faults.partDelayMs = 0;
     },
   };
   const usedBytes = () => {
@@ -308,6 +322,12 @@ function createPrivateBucket({ quotaBytes = Infinity, maxObjectBytes = Infinity,
       req.resume();
       return fail(...auth.error);
     }
+    if (auth.presigned && faults.expire > 0 && !req.headers.origin) {
+      faults.expire--;
+      faults.expired++;
+      req.resume();
+      return fail(403, 'AccessDenied', 'Request has expired', '<X-Amz-Expires>1</X-Amz-Expires>');
+    }
     const writes = req.method !== 'GET' && req.method !== 'HEAD';
     if (writes && auth.key.readOnly) {
       req.resume();
@@ -320,6 +340,7 @@ function createPrivateBucket({ quotaBytes = Infinity, maxObjectBytes = Infinity,
     if (isPart) {
       faults.partCalls++;
       if (faults.dropPart.includes(faults.partCalls)) return req.socket.destroy();
+      if (faults.partDelayMs) await new Promise((r) => setTimeout(r, faults.partDelayMs));
     }
     const failThis = isPart && faults.failPart.includes(faults.partCalls);
 

@@ -37,7 +37,7 @@ const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, cookie: '' };
 const M = await import(pathToFileURL(join(out, 'move.js')).href);
-const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories } = M;
+const { KernelBackend, JupyterFiles, TEMP_DIR, sw, backendSwitch, serverFiles, picker, datasets, dataset, runtime, steps, toasts, kernelUi, backendFactories, s3conn } = M;
 
 const TOKEN = 'tok-77aa-SECRET-beef';
 const APP = '0.1.0-dev.17';
@@ -512,6 +512,45 @@ try {
     eq(await p, 'cancel', 'cancel');
     K.probe = true;
     fake.quota = null;
+  }
+
+  // ---- S3 with credentials kept in this browser: probed from the kernel through a presigned URL (no note on the confirm);
+  // its secret gone (a session-only connection after a reload): not reachable, nothing probed
+  {
+    const loc = { endpoint: 'http://s3.example.test', bucket: 'private', style: 'path', prefix: '' };
+    const S3SRC = `${loc.endpoint}/private/data/pbmc.h5ad`;
+    s3conn.connect(loc, { keyId: 'AKIDEXAMPLE', region: 'us-east-1', access: 'ro', remember: false, token: false }, { secretAccessKey: 'example-secret-for-tests' });
+    kb.setS3Auth(s3conn.auths); // runtime.switchBackend hands the new backend the credentials
+    reset({ kind: 'url', url: S3SRC, s3: { ...loc, prefix: 'data/' } });
+    fillDisk();
+    let p = switchBackend(browser, kb);
+    await until(() => v()?.line.includes('about'), 'confirm');
+    eq(v().notes, [], 'S3 with credentials: no note on the confirm');
+    click('Switch');
+    await until(() => v()?.line.startsWith("Couldn't move") && !v().notes.includes('Checking source…'), 'fallback');
+    const probed = new URL(K.probes.at(-1));
+    eq(
+      [probed.origin + probed.pathname, probed.searchParams.has('X-Amz-Signature'), labels()[1]],
+      [S3SRC, true, 'Reopen from source and replay 3 steps'],
+      'S3 with credentials: probed from the kernel, presigned; replay offered',
+    );
+    click('Cancel');
+    eq(await p, 'cancel', 'cancel');
+    fake.quota = null;
+    s3conn.secrets = {}; // a reload dropped the session-only secret
+    eq(s3conn.isLost(loc), true, 'credentials not kept');
+    fillDisk();
+    const probes = K.probes.length;
+    p = switchBackend(browser, kb);
+    await until(() => v()?.line.includes('about'), 'confirm');
+    click('Switch');
+    await until(() => v()?.line.startsWith("Couldn't move"), 'fallback');
+    eq([v().notes[0], K.probes.length], ["Its source isn't reachable from the kernel", probes], 'S3 credentials not kept: not reachable, nothing probed');
+    click('Cancel');
+    eq(await p, 'cancel', 'cancel');
+    fake.quota = null;
+    s3conn.remove(loc);
+    kb.setS3Auth([]);
   }
 
   // ---- a local file going to the kernel: not reachable, no probe

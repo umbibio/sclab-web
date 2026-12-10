@@ -16,3 +16,4 @@ export { openPending } from '../src/lib/state/session';
 export { log } from '../src/lib/state/log.svelte';
 export { kernelUi } from '../src/lib/state/kernel.svelte';
 export { backendFactories } from '../src/lib/backend';
+export { s3conn } from '../src/lib/state/s3conn.svelte';

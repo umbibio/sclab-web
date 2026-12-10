@@ -5,7 +5,7 @@
 // abort), injected part failures and a retry, presigned URLs, CORS, quota. Synthetic data and fake keys only.
 //
 //   node scripts/test-s3-auth.mjs
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { startFakeS3, FAKE_S3_KEYS as K } from './fake-s3.mjs';
 import { presignUrl, sha256Hex, signRequest, UNSIGNED_PAYLOAD } from '../src/lib/storage/sigv4.ts';
 
@@ -43,6 +43,41 @@ const host = 'https://examplebucket.s3.amazonaws.com';
   const pre = await presignUrl({ ...aws, url: `${host}/test.txt`, expiresIn: 86400 });
   eq(new URL(pre).searchParams.get('X-Amz-Signature'), 'aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404', 'AWS example: presigned GET (query string)');
   eq(await sha256Hex(''), 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'sha256Hex of nothing');
+}
+
+// ---- a presigned UploadPart URL with a session token (what the browser hands a Jupyter kernel), against SigV4 computed
+// here from the spec with node:crypto: canonical query sorted by name, values RFC 3986-encoded, UNSIGNED-PAYLOAD ----
+{
+  const enc = (v) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const hmac = (k, d) => createHmac('sha256', k).update(d).digest();
+  const sha = (d) => createHash('sha256').update(d).digest('hex');
+  const creds = { accessKeyId: 'ASIAEXAMPLETEMP', secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY', sessionToken: 'IQoJb3JpZ2luX2VjE+example/token==' };
+  const now = new Date('2026-12-09T10:11:12Z');
+  const url = 'https://s3.eu-central-1.example.org/my-bucket/out/a%20b.h5ad?partNumber=7&uploadId=VXBsb2FkIElE.x~y';
+  const got = new URL(await presignUrl({ method: 'PUT', url, region: 'eu-central-1', credentials: creds, expiresIn: 3600, now }));
+  const date = '20261209T101112Z';
+  const scope = `20261209/eu-central-1/s3/aws4_request`;
+  const q = [
+    ['X-Amz-Algorithm', 'AWS4-HMAC-SHA256'],
+    ['X-Amz-Credential', `${creds.accessKeyId}/${scope}`],
+    ['X-Amz-Date', date],
+    ['X-Amz-Expires', '3600'],
+    ['X-Amz-Security-Token', creds.sessionToken],
+    ['X-Amz-SignedHeaders', 'host'],
+    ['partNumber', '7'],
+    ['uploadId', 'VXBsb2FkIElE.x~y'],
+  ];
+  const cq = q.map(([k, v]) => [enc(k), enc(v)]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map(([k, v]) => `${k}=${v}`).join('&');
+  const canonical = ['PUT', '/my-bucket/out/a%20b.h5ad', cq, 'host:s3.eu-central-1.example.org\n', 'host', 'UNSIGNED-PAYLOAD'].join('\n');
+  const toSign = ['AWS4-HMAC-SHA256', date, scope, sha(canonical)].join('\n');
+  const key = hmac(hmac(hmac(hmac(`AWS4${creds.secretAccessKey}`, '20261209'), 'eu-central-1'), 's3'), 'aws4_request');
+  const want = createHmac('sha256', key).update(toSign).digest('hex');
+  eq(got.searchParams.get('X-Amz-Signature'), want, 'presigned UploadPart (partNumber, uploadId, session token): the signature as computed from the spec');
+  eq(
+    [got.searchParams.get('partNumber'), got.searchParams.get('uploadId'), got.searchParams.get('X-Amz-Security-Token'), got.searchParams.get('X-Amz-Expires'), got.pathname],
+    ['7', 'VXBsb2FkIElE.x~y', creds.sessionToken, '3600', '/my-bucket/out/a%20b.h5ad'],
+    'presigned UploadPart: its own query kept, the token in X-Amz-Security-Token, the path as it was',
+  );
 }
 
 // ---- against the fake S3 ----
@@ -213,6 +248,16 @@ try {
   eq(await errOf(await fetch(await presignUrl({ ...cred, method: 'PUT', url: fake.origin + P('/ro.txt'), credentials: K.ro }), { method: 'PUT', body: 'x' })), [403, 'AccessDenied'], 'presigned PUT by the read-only key: AccessDenied');
   eq(await errOf(await fetch(await presignUrl({ ...cred, url: preBase, expiresIn: 60 }).then((u) => u.replace('X-Amz-Expires=60', 'X-Amz-Expires=61')))), [403, 'SignatureDoesNotMatch'], 'a changed X-Amz-Expires: SignatureDoesNotMatch');
   eq(await errOf(await fetch(fake.origin + P('/pre%20signed.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256'))), [400, 'AuthorizationQueryParametersError'], 'incomplete presigned query: AuthorizationQueryParametersError');
+  // the fault switch for a kernel's links: the next N presigned requests without an Origin answer "Request has expired"
+  fake.faults.expire = 2;
+  const tmpPre = (u, method = 'GET') => presignUrl({ ...cred, method, url: u, credentials: K.temp });
+  eq(await errOf(await fetch(await tmpPre(preBase), { headers: { origin: 'http://localhost:5173' } })).then((x) => x[0]), 200, 'expire fault: a page request (Origin) is not touched');
+  const ex = await fetch(await tmpPre(preBase));
+  eq([ex.status, /Request has expired/.test(await ex.text())], [403, true], 'expire fault: a presigned GET without Origin expires');
+  eq(await errOf(await fetch(await tmpPre(fake.origin + P('/kernel-put.txt'), 'PUT'), { method: 'PUT', body: 'x' })), [403, 'AccessDenied'], 'expire fault: so does a presigned PUT (the second)');
+  eq([(await fetch(await tmpPre(preBase))).status, fake.faults.expired, fake.faults.expire], [200, 2, 0], 'expire fault: then requests go through; `expired` counts');
+  eq((await call(fake, 'GET', P('/pre%20signed.txt'))).status, 200, 'expire fault: header-signed requests never expire this way');
+  fake.faults.reset();
 
   // CORS
   const pre = (method, headers, origin = 'http://127.0.0.1:5173') => fetch(fake.origin + P('/x'), { method: 'OPTIONS', headers: { origin, 'access-control-request-method': method, 'access-control-request-headers': headers } });
