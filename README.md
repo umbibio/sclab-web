@@ -58,6 +58,12 @@ Start server (the data is gone; reopen it from its source). Leave `allow_websock
 npm run hub:env && npm run build:kernel && npm run check:hub   # end-to-end check against a real local JupyterHub
 ```
 
+## Plugins
+
+Third-party packages add steps through a `sclab_web.plugins` entry point; Settings → Packages lists them. Writing one:
+[docs/contracts/plugins.md](docs/contracts/plugins.md); example: `examples/plugins/sclab-celltypist` (CellTypist,
+kernel only).
+
 ## Layout
 
 | Path | |
