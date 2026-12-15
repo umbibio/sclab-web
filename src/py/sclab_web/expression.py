@@ -718,11 +718,10 @@ def code(script: str, adata) -> str:
     if n.get("legacy"):
         lines.insert(i + 1, _x_line(n["layer"], False))
         return "\n".join(lines)
-    o = n.get("open") or n
-    block = choice_code(o["layer"], o["counts"], bool(o.get("file_x")), o.get("target"))
-    lines[i + 1 : i + 1] = block
-    cur = n["counts"]
-    if cur.get("none") or o["counts"].get("none"):
+    o = n.get("open")  # None: nothing chosen at open (the set_expression entries carry their own code)
+    if o is not None:
+        lines[i + 1 : i + 1] = choice_code(o["layer"], o["counts"], bool(o.get("file_x")), o.get("target"))
+    if n["counts"].get("none") or (o is not None and o["counts"].get("none")):
         for k, ln in enumerate(lines):
             if ln.startswith("if counts_layer not in adata.layers:") and k + 1 < len(lines):
                 del lines[k : k + 2]

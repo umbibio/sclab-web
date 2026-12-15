@@ -403,3 +403,26 @@ def test_step_keep_exact_and_replay(mixed, tmp_path):
     call("dataset.open", path=path, name="f.h5ad", x_layer="logcounts", counts={"layer": "raw"}, replace=True)
     call("session.replay", entries=json.loads(json.dumps(hist, default=str)))
     assert rpc.S.adata.n_obs == N - rows.sum() and rpc.S.session.dataset.counts_layer == "counts"
+
+
+def test_step_on_a_file_with_nothing_chosen(tmp_path):
+    # X and a counts layer: no choice at open, so the script's only expression code is the step's own
+    c = _counts()
+    path = _write(tmp_path, {"counts": c}, x=_lognorm(c))
+    s = call("dataset.open", path=path, name="f.h5ad")
+    assert "expression" not in s
+    r = call("step.run", step="set_expression", params={"x_layer": "X", "counts": "rebuild:X"})
+    assert r["summary"]["expression"]["text"] == f"X kept · counts rebuilt ({N:,} exact)"
+    assert "open" not in r["summary"]["expression"]
+    a = rpc.S.adata
+    assert rpc.S.session.dataset.counts_layer == "counts_rebuilt" and np.array_equal(a.layers["counts_rebuilt"].toarray(), c)
+    code = call("session.code")["code"]
+    assert code.count("def rebuild_counts(") == 1
+    _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), a)
+
+
+def test_view_only_keeps_the_load_reason(tmp_path):
+    c = _counts()
+    path = _write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c), fmt="zarr")
+    call("dataset.view", path=path, name="f.zarr", counts={"none": True})
+    assert call("step.panel_state", step="qc")["reason"] != "Needs counts · set them in Expression data"

@@ -1640,7 +1640,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     _label_options(state)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
-    if S.adata is not None and (needs := expression.counts_reason(_session(), step, state)):
+    if S.adata is not None and _lazy_store() is None and (needs := expression.counts_reason(_session(), step, state)):
         state["reason"] = needs  # Expression data's Counts is None: "Needs counts · set them in Expression data"
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
