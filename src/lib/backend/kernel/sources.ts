@@ -4,7 +4,7 @@ const FILES = import.meta.glob('../../../py/sclab_web/*.py', { query: '?raw', im
 
 /** What the kernel needs (sclab_web.kernel and what it imports); not the server extension (server.py) or the command
  *  (cli.py), which import Jupyter Server. */
-export const KERNEL_FILES = ['__init__.py', '_version.py', 'kernel.py', 'pkginstall.py', 'pkgmgr.py', 'rpc.py'];
+export const KERNEL_FILES = ['__init__.py', '_version.py', 'expression.py', 'kernel.py', 'pkginstall.py', 'pkgmgr.py', 'rpc.py'];
 
 /** file name -> text */
 export async function appSources(): Promise<Record<string, string>> {
