@@ -2124,7 +2124,7 @@ export class MockBackend implements Backend {
             data = new Blob([['barcode,cell_type', ...obs.index.slice(44).map((b, i) => `${b},T${i % 5}`)].join('\n')]);
             opts?.onEvent?.({ type: 'progress', label: 'Downloading', done: data.size, total: data.size });
           }
-          return await l.add({ data, name, kind: p.kind as FileKind });
+          return await l.add({ data, name, kind: p.kind as FileKind, replace: !!p.replace });
         }
         case 'files.remove':
           return await l.remove(p.sha256, !!p.force);

@@ -66,9 +66,12 @@ export class TableBrowser extends S3Listing {
   private serverDir: string | null;
 
   private tableUrl: string | null;
+  /** the files that can be picked (a step's file field: its kind's; Settings → Add server file…: any) */
+  private readonly accept: (name: string) => boolean;
 
-  constructor(origin: S3Location | null, serverDir: string | null = null, tableUrl: string | null = null) {
+  constructor(origin: S3Location | null, serverDir: string | null = null, tableUrl: string | null = null, accept: (name: string) => boolean = isTableFile) {
     super();
+    this.accept = accept;
     this.origin = origin;
     this.serverDir = serverDir;
     this.tableUrl = tableUrl;
@@ -235,9 +238,10 @@ export class TableBrowser extends S3Listing {
         sv.dirs.map((d) => ({ name: d.name, prefix: d.path })),
         sv.files.map((f) => ({ name: f.name, key: f.path, size: f.size, modified: f.modified })),
         this.q,
+        this.accept,
       );
     }
-    return tableRows(this.folders, this.files, this.q);
+    return tableRows(this.folders, this.files, this.q, this.accept);
   }
 
   /** The folder shown is the open dataset's: the "Dataset folder" tag. */
@@ -314,13 +318,13 @@ export class TableBrowser extends S3Listing {
     }
     if (this.mode === 'server') {
       const f = this.sv.files.find((x) => x.path === key);
-      if (!f || !isTableFile(f.name)) return null;
+      if (!f || !this.accept(f.name)) return null;
       const dir = f.path.split('/').slice(0, -1).join('/');
       return { kind: 'server', path: f.path, name: f.name, where: `server · ${this.sv.host}/${dir ? `${dir}/` : ''}` };
     }
     const loc = this.loc;
     const f = this.files.find((x) => x.key === key);
-    if (!loc || !f || !isTableFile(f.name)) return null;
+    if (!loc || !f || !this.accept(f.name)) return null;
     s3conn.touch(loc);
     return { kind: 'url', url: objectUrl(loc, f.key), name: f.name, where: `s3 · ${loc.bucket}/${f.key.slice(0, f.key.length - f.name.length)}` };
   }

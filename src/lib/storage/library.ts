@@ -4,7 +4,7 @@
 // `name` is the current name (a rename only changes the index); `stored` the name inside the folder. The last removed
 // file waits in `trash` (its folder kept) for Undo (restore) until the next remove or add. Used by the Pyodide worker
 // and, over an in-memory folder, by the mock backend; tests run it over a fake OPFS (scripts/test-files.mjs).
-import type { FileKind, FileUse, LibraryFile } from '../files';
+import { freeName, type FileKind, type FileUse, type LibraryFile } from '../files';
 
 /** The folder operations the library needs (an OPFS directory: opfsDir; tests: a fake). */
 export interface LibDir {
@@ -183,10 +183,11 @@ export class FileLibrary {
   }
 
   /** Add a file. The same fingerprint already there: nothing added (`existing`). A file of the same name with other
-   *  contents is replaced (`replaced`: History that used it then finds it "changed"). */
-  add(p: { data: Blob; name: string; kind: FileKind }): Promise<{ file: LibraryFile; existing: boolean; replaced: boolean }> {
+   *  contents is never replaced silently: the new one gets a free name ("markers (2).csv"), unless `replace` (Add file's
+   *  "Replace"; `replaced`: History that used the old one then finds it "changed"). */
+  add(p: { data: Blob; name: string; kind: FileKind; replace?: boolean }): Promise<{ file: LibraryFile; existing: boolean; replaced: boolean }> {
     return this.serial(async () => {
-      const name = cleanName(p.name);
+      let name = cleanName(p.name);
       if (!name) throw new LibraryError('ValueError', 'Name required');
       const kind = KINDS.includes(p.kind) ? p.kind : 'other';
       const bytes = new Uint8Array(await p.data.arrayBuffer());
@@ -195,6 +196,7 @@ export class FileLibrary {
       const same = ix.files.find((f) => f.sha256 === sha);
       if (same) return { file: this.out(same), existing: true, replaced: false };
       await this.purge(ix);
+      if (!p.replace) name = freeName(name, ix.files);
       const old = ix.files.find((f) => f.name === name);
       if (old) {
         ix.files = ix.files.filter((f) => f !== old);

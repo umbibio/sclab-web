@@ -11,12 +11,26 @@
 // name, another fingerprint), else "missing". The generated code reads the plain file name, with the sha256 in a
 // comment (files.code_names), so a notebook next to the file works.
 //
-// Strings: the designer's spec (Files, 2026-12-15) unless marked "invented".
+// Strings: the designer's spec and review (Files, 2026-12-15) unless marked "invented".
 import { fmtCount, fmtSize } from './nb';
 
 export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'other';
 
 export const FILE_KINDS: FileKind[] = ['markers', 'gene_sets', 'table', 'model', 'reference', 'other'];
+
+/** The server files a step's field of each kind can pick (the others listed greyed out, as Browse does for tables).
+ *  A .zarr store is a folder: the library holds files, so only a single-file .zarr is taken. */
+export const KIND_FILES: Record<FileKind, RegExp> = {
+  markers: /\.(csv|tsv|txt|gz|xlsx)$/i,
+  table: /\.(csv|tsv|txt|gz|xlsx)$/i,
+  gene_sets: /\.gmt$/i,
+  model: /\.(pkl|pt)$/i,
+  reference: /\.(h5ad|zarr)$/i,
+  other: /./,
+};
+/** Settings → Add server file…: any file */
+export const anyFile = (_name: string): boolean => true;
+export const kindAccepts = (kind: FileKind) => (name: string): boolean => KIND_FILES[kind].test(name);
 
 /** The Kind column and select ("other" shows only where a file has it). */
 export const KIND_LABEL: Record<FileKind, string> = {
@@ -25,7 +39,7 @@ export const KIND_LABEL: Record<FileKind, string> = {
   table: 'Cell table',
   model: 'Model',
   reference: 'Reference dataset',
-  other: 'Other', // invented
+  other: 'Other',
 };
 
 /** One step that used a library file (recorded after its run: files.use). */
@@ -155,7 +169,7 @@ export const FILES_TEXT = {
   rename: 'Rename',
   download: 'Download',
   delete: 'Delete',
-  rowMenu: 'File actions', // invented (the ⋯ button's accessible name)
+  rowMenu: 'File actions', // the ⋯ button's accessible name
   shaTip: (sha: string) => `sha256 ${shortSha(sha)}`,
   nameRequired: 'Name required',
   nameUsed: 'Name already used',
@@ -170,13 +184,21 @@ export const FILES_TEXT = {
   addKind: 'Kind',
   add: 'Add',
   already: (name: string) => `Already in Files as ${name}`,
-  replaces: (name: string) => `Replaces ${name}`, // invented
+  /** Add file, the name of another file typed back: amber, the Add button a danger "Replace" */
+  replaces: (name: string, steps: number) => `Replaces ${name}${steps ? ` · ${fmtCount(steps, 'step')} will show it changed` : ''}`,
+  replace: 'Replace',
+  /** Add file, the file's own name taken by other contents: muted, under the free name prefilled */
+  differs: (name: string) => `A different ${name} exists`,
+  /** the server file dialog from a step's field or Settings (TableDialog's title and button) */
+  serverTitle: 'Choose a file',
+  useFile: 'Use file', // invented
+  noneOfKind: 'No files of this kind in this folder', // invented (a field's server dialog, nothing it can pick)
   fieldValue: (name: string, size: number) => `${name} · ${fmtSize(size)}`,
   choose: 'Choose a file',
   serverFile: 'Server file…',
-  otherSource: 'S3 or URL…', // invented (the browser's way to the table dialog's S3 and URL sources)
+  otherSource: 'S3 or URL…', // the browser's way to the table dialog's S3 and URL sources
   manage: 'Manage files',
-  preview: 'Preview', // invented (the disclosure's label)
+  preview: 'Preview', // the disclosure's label
   tableSize: (rows: number, cols: number) => `${fmtCount(rows, 'row')} · ${fmtCount(cols, 'column')}`,
   geneSets: (n: number, median: number) => `${fmtCount(n, 'gene set')} · median ${fmtCount(median, 'gene')}`,
   missing: (name: string) => `${name} · missing`,
@@ -186,8 +208,8 @@ export const FILES_TEXT = {
   chooseAnother: 'Choose another',
   replayStopped: (label: string, name: string, status: 'changed' | 'missing') => `Replay stopped at ${label} · ${name} ${status}`,
   moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
-  cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`, // invented
-  cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // invented ("Can't delete markers.csv · …")
+  cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`,
+  cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // "Can't delete markers.csv · …"
 };
 
 /** "Dec 15, 2026" */
@@ -195,3 +217,13 @@ export const fmtAdded = (iso: string) => {
   const t = Date.parse(iso);
   return Number.isNaN(t) ? '' : new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 };
+
+/** "markers (2).csv" when "markers.csv" is taken. */
+export function freeName(name: string, taken: { name: string }[]): string {
+  const ext = /(\.(csv|tsv|txt)\.gz|\.[^.]+)$/i.exec(name)?.[0] ?? '';
+  const stem = name.slice(0, name.length - ext.length);
+  let n = 1;
+  let out = name;
+  while (taken.some((t) => t.name === out)) out = `${stem} (${++n})${ext}`;
+  return out;
+}

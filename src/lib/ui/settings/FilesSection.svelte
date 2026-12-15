@@ -2,10 +2,11 @@
      the files are kept), the usage line "12 files · 84 MB", a toolbar (Upload…, with a kernel Add server file…, a
      "Filter files" search and the kind select "All kinds"), then Name, Kind, Size, Added, Used by (step chips, or "Not
      used") and the row menu ⋯ (Rename inline, Download, Delete). The row's tooltip is its fingerprint. Delete of an
-     unused file is at once (toast with Undo); a used one asks first. State: files (state/files.svelte.ts). -->
+     unused file is at once (toast with Undo); a used one asks first. Add server file…: any file of the server's
+     (inside its root), then Add file (kind detected, never a silent replace). State: files (state/files.svelte.ts). -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { detectKind, fmtAdded, FILES_TEXT as T, KIND_LABEL, type LibraryFile } from '../../files';
+  import { anyFile, detectKind, fmtAdded, FILES_TEXT as T, KIND_LABEL, type LibraryFile } from '../../files';
   import { fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { files } from '../../state/files.svelte';
@@ -45,7 +46,7 @@
   }
   function useServer(c: TableChoice) {
     browsing = false;
-    if (c.kind === 'server') void files.addServer(c.path, c.name);
+    if (c.kind === 'server') files.openAdd({ server: c.path, name: c.name });
     else void runtime.backend.call('files.add', { url: c.url, kind: detectKind(c.name || c.url) }).then(() => files.load());
   }
   function act(f: LibraryFile, what: 'rename' | 'download' | 'delete') {
@@ -151,7 +152,7 @@
   {/if}
 </section>
 
-{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} onuse={useServer} onclose={() => (browsing = false)} />{/if}
+{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} accept={anyFile} title={T.serverTitle} useLabel={T.useFile} onuse={useServer} onclose={() => (browsing = false)} />{/if}
 
 {#if files.confirm}
   {@const c = files.confirm}

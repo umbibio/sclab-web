@@ -2,11 +2,13 @@
 // (AddFileDialog.svelte), the file field of steps (FileField.svelte, TableField.svelte), and the History hooks: a run's
 // use of a file (Used by), a replay's check of the files its entries name, a backend move's carrying them along.
 import type { Backend, HistoryEntry } from '../backend';
+import { cleanName } from '../storage/library';
 import { saveBytes } from '../download';
 import {
   detectKind,
   FILE_KINDS,
   FILES_TEXT as T,
+  freeName,
   KIND_LABEL,
   libRef,
   mapRefs,
@@ -21,12 +23,17 @@ import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
+export { freeName };
+
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 /** bytes the Add file dialog reads for its preview and kind */
 const HEAD_BYTES = 64 * 1024;
 
-/** The Add file dialog (Upload… in Settings or in a step's field): Name (prefilled), Kind (detected; preset and locked
- *  from a field), a short preview of the file's first bytes, Add. */
+/** The Add file dialog (Upload… in Settings or in a step's field; Add server file… in Settings): Name (prefilled),
+ *  Kind (detected; preset and locked from a field), a short preview of the file's first bytes (a file from this
+ *  browser), Add. Another file of the same name is never replaced silently: the name is prefilled free
+ *  ("markers (2).csv", the muted "A different markers.csv exists"); typing the taken name back says "Replaces …" (and
+ *  how many History steps will show it changed) and Add becomes a danger "Replace". */
 export class AddFile {
   name = $state('');
   kind = $state<FileKind>('table');
@@ -35,19 +42,27 @@ export class AddFile {
   error = $state('');
   /** a phase under way ("Uploading", "Downloading") with its bytes */
   progress = $state<{ label: string; done?: number; total?: number } | null>(null);
+  /** the file's own name, when another file already has it (the "A different … exists" note) */
+  readonly taken: string;
 
   constructor(
-    readonly file: Blob & { name?: string },
+    readonly file: (Blob & { name?: string }) | { server: string; name: string },
     readonly locked: FileKind | null,
     private readonly done: (f: LibraryFile) => void,
     readonly close: () => void,
   ) {
-    this.name = file.name ?? 'file';
-    this.kind = locked ?? detectKind(this.name);
+    const own = cleanName(file.name ?? 'file') || 'file';
+    this.taken = files.list.some((f) => f.name === own) ? own : '';
+    this.name = this.taken ? freeName(own, files.list) : own;
+    this.kind = locked ?? detectKind(own);
   }
 
-  /** Read the file's first bytes: its kind (unless locked) and preview. */
+  /** Read the file's first bytes: its kind (unless locked) and preview. A server file: its kind by name. */
   async init() {
+    if (!(this.file instanceof Blob)) {
+      this.preview = { kind: 'none' };
+      return;
+    }
     try {
       const head = this.file.slice(0, HEAD_BYTES);
       const text = /\.gz$/i.test(this.name) ? '' : await head.text();
@@ -58,10 +73,19 @@ export class AddFile {
     }
   }
 
-  /** "Replaces markers.csv" (invented) while the name is taken */
+  /** the library's file the name typed names (Add then replaces it), or null */
+  get replacing(): LibraryFile | null {
+    const n = cleanName(this.name);
+    return (n && files.list.find((f) => f.name === n)) || null;
+  }
+  /** amber: "Replaces markers.csv · 2 steps will show it changed" */
   get replaces(): string {
-    const n = this.name.trim();
-    return n && files.list.some((f) => f.name === n) ? T.replaces(n) : '';
+    const r = this.replacing;
+    return r ? T.replaces(r.name, r.used_by.length) : '';
+  }
+  /** muted: "A different markers.csv exists" (while the name is a free one) */
+  get differs(): string {
+    return this.taken && !this.replacing ? T.differs(this.taken) : '';
   }
 
   async add() {
@@ -73,8 +97,10 @@ export class AddFile {
     if (this.busy) return;
     this.busy = true;
     this.error = '';
+    const replace = !!this.replacing;
     try {
-      const r = await runtime.backend.call('files.add', { file: this.file, name, kind: this.kind }, {
+      const src = this.file instanceof Blob ? { file: this.file, name } : { server: this.file.server, name };
+      const r = await runtime.backend.call('files.add', { ...src, kind: this.kind, replace }, {
         onEvent: (e) => {
           if (e.type === 'progress') this.progress = { label: e.label, done: e.done, total: e.total };
         },
@@ -162,7 +188,7 @@ class Files {
   }
 
   /** Upload… : the Add file dialog for `file`; `kind` presets and locks the kind (a field's). */
-  openAdd(file: Blob & { name?: string }, kind: FileKind | null = null, done: (f: LibraryFile) => void = () => {}) {
+  openAdd(file: (Blob & { name?: string }) | { server: string; name: string }, kind: FileKind | null = null, done: (f: LibraryFile) => void = () => {}) {
     const a = new AddFile(file, kind, done, () => {
       if (this.adding === a) this.adding = null;
     });
@@ -171,7 +197,8 @@ class Files {
     return a;
   }
 
-  /** Add server file… (kernel): copied into the library by the kernel. */
+  /** A server file (kernel) chosen from a step's field: copied in by the kernel as the field's kind (a name taken by
+   *  other contents: a free name, never a silent replace). Settings → Add server file… opens Add file instead. */
   async addServer(path: string, name: string, kind: FileKind | null = null): Promise<LibraryFile | null> {
     try {
       const r = await runtime.backend.call('files.add', { server: path, name, kind: kind ?? detectKind(name) });
@@ -336,15 +363,6 @@ export async function carryFiles(from: Backend, to: Backend, list: LibraryFile[]
   }
 }
 
-/** "markers (2).csv" when "markers.csv" is taken. */
-export function freeName(name: string, taken: { name: string }[]): string {
-  const ext = /(\.(csv|tsv|txt)\.gz|\.[^.]+)$/i.exec(name)?.[0] ?? '';
-  const stem = name.slice(0, name.length - ext.length);
-  let n = 1;
-  let out = name;
-  while (taken.some((t) => t.name === out)) out = `${stem} (${++n})${ext}`;
-  return out;
-}
 
 /** The file field of a step (FileField.svelte; TableField uses it for Attach Metadata's table): a select-style button
  *  with the file's name and size, its popover (the library's files of the field's kind, the newest first, a search above

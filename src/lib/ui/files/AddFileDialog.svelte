@@ -1,7 +1,10 @@
-<!-- Add file (Files spec 2026-12-15; Upload… in Settings → Files or in a step's field): Name (prefilled), Kind (detected,
-     editable; preset and locked from a field), a short preview of the file's first bytes, Add. The same fingerprint
-     already in Files: nothing added, the toast "Already in Files as markers.csv", that file selected. A name in use:
-     "Replaces markers.csv" (invented) under the name. State: files.adding (state/files.svelte.ts). -->
+<!-- Add file (Files spec and review 2026-12-15; Upload… in Settings → Files or in a step's field, Add server file… in
+     Settings): Name (prefilled), Kind (detected, editable; preset and locked from a field), a short preview of the
+     file's first bytes, Add. The same fingerprint already in Files: nothing added, the toast "Already in Files as
+     markers.csv", that file selected. Never a silent replace: the file's own name taken by other contents prefills a
+     free one ("markers (2).csv") with the muted "A different markers.csv exists"; the taken name typed back shows the
+     amber "Replaces markers.csv · 2 steps will show it changed" and Add becomes a danger "Replace". State: files.adding
+     (state/files.svelte.ts). -->
 <script lang="ts">
   import { FILES_TEXT as T, KIND_LABEL } from '../../files';
   import { sizePair } from '../../nb';
@@ -54,7 +57,7 @@
             onkeydown={(e) => e.key === 'Enter' && void a.add()}
           />
         </label>
-        {#if a.replaces}<span class="mut">{a.replaces}</span>{/if}
+        {#if a.replaces}<span class="warn" role="status">{a.replaces}</span>{:else if a.differs}<span class="mut">{a.differs}</span>{/if}
         <label class="lbl">
           {T.addKind}
           <select name="addfile-kind" class="field" data-sc="field" bind:value={a.kind} disabled={!!a.locked}>
@@ -67,8 +70,8 @@
       </div>
       <div class="dfoot">
         <button type="button" class="btn" data-sc="btn-secondary" disabled={a.busy} onclick={() => a.close()}>{T.cancel}</button>
-        <button type="button" class="btn" data-sc="btn-primary" disabled={a.busy || !a.name.trim()} onclick={() => void a.add()}>
-          {#if a.busy}<Icon name="loader-circle" size={16} spin />{/if}{T.add}
+        <button type="button" class="btn" data-sc={a.replacing ? 'btn-danger' : 'btn-primary'} disabled={a.busy || !a.name.trim()} onclick={() => void a.add()}>
+          {#if a.busy}<Icon name="loader-circle" size={16} spin />{/if}{a.replacing ? T.replace : T.add}
         </button>
       </div>
     </div>
@@ -132,6 +135,16 @@
     margin-top: calc(-1 * var(--sc-s-2));
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
+  }
+  .warn {
+    margin-top: calc(-1 * var(--sc-s-2));
+    align-self: flex-start;
+    padding: 2px var(--sc-s-2);
+    border: 1px solid var(--sc-warn-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-warn-soft);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-warn-ink);
   }
   .err {
     font-size: var(--sc-fs-sm);

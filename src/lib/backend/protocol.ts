@@ -1601,10 +1601,10 @@ export interface Methods {
    *  "data/.sclab/files"); `bytes`: their total size. */
   'files.list': { params: Record<string, never>; result: { files: LibraryFile[]; dir: string; bytes: number } };
   /** Add a file of this browser, a URL (downloaded: progress "Downloading"), or a server file (kernel only: copied in).
-   *  The same fingerprint already there: nothing added, `existing`; a file of that name with other contents is replaced
-   *  (`replaced`). */
+   *  The same fingerprint already there: nothing added, `existing`; a file of that name with other contents is never
+   *  replaced silently: the new one gets a free name ("markers (2).csv"), unless `replace` (then `replaced`). */
   'files.add': {
-    params: ({ file: Blob; name: string } | { url: string; name?: string } | { server: string; name?: string }) & { kind: FileKind };
+    params: ({ file: Blob; name: string } | { url: string; name?: string } | { server: string; name?: string }) & { kind: FileKind; replace?: boolean };
     result: { file: LibraryFile; existing: boolean; replaced: boolean };
   };
   /** Remove a file. Used by a History step: FileInUse unless `force`. Undo: files.restore. */

@@ -279,6 +279,14 @@ try {
     assert(fs2.existing && fs2.file.sha256 === sha, '1b. files.add (server file): the same fingerprint is already in Files');
     const fl = await b.call('files.list', {});
     assert(fl.files.length === 1 && fl.dir.endsWith('/.sclab/files') && fl.bytes === csv.length, `1b. files.list (${fl.dir})`);
+    // the same name with other contents: never replaced silently (a free name), unless replace
+    mkdirSync(join(rootDir, 'libsrc', 'v2'), { recursive: true });
+    writeFileSync(join(rootDir, 'libsrc', 'v2', 'lib_meta.csv'), 'barcode,site\nx,1\n');
+    const fd = await b.call('files.add', { server: 'libsrc/v2/lib_meta.csv', kind: 'table' });
+    assert(!fd.existing && !fd.replaced && fd.file.name === 'lib_meta (2).csv' && (await b.call('files.resolve', { name: 'lib_meta.csv', sha256: sha })).status === 'ok', `1b. files.add of a taken name: a free name (${fd.file.name}), the old one kept`);
+    await b.call('files.remove', { sha256: fd.file.sha256 });
+    const outside = await rejects(b.call('files.add', { server: '../outside.csv', kind: 'table' }), 'files.add outside the root');
+    assert(outside.type === 'ValueError', `1b. files.add refuses a server file outside the root (${outside.type}: ${outside.message})`);
     assert((await b.call('table.preview', { path: `/files/${sha}/meta.csv` })).matched === fin.n_obs, "1b. the browser's library path reads this kernel's copy");
     const frun = await b.call('step.run', { step: 'attach_metadata', params: { path: fa.file.path, on: 'barcode', overwrite: true } });
     assert(frun.entry.status === 'success' && frun.entry.params.path === fa.file.path, '1b. step.run attach_metadata by library path');

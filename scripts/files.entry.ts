@@ -6,6 +6,7 @@ export { FileLibrary, LibraryError, memoryDir, opfsDir, sha256Hex } from '../src
 export { AddFile, carryFiles, checkEntryFiles, FileFieldState, files, freeName, historyFileText, usedFiles } from '../src/lib/state/files.svelte';
 export { paramParts, rowParams } from '../src/lib/ui/history/historyRows';
 export { MockBackend } from '../src/lib/backend/mock';
+export { tableRows } from '../src/lib/storage/s3conn';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui } from '../src/lib/state/ui.svelte';

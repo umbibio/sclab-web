@@ -3,7 +3,8 @@
      "Table URL", Enter uses it) and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
-     selected). A credentialed bucket: the lock over the select, its key's last four in the option; one whose credentials
+     selected). From a step's file field or Settings → Files (the Files library): `accept` (the files that can be
+     picked: the field's kind's, or any), `title`, `useLabel`, `noneLabel`. A credentialed bucket: the lock over the select, its key's last four in the option; one whose credentials
      were not kept lists as "Credentials not kept" with Reconnect. Other bucket has "Connect with credentials" next to
      List. State: state/tablebrowser.svelte.ts. -->
 <script lang="ts">
@@ -20,13 +21,27 @@
     origin,
     serverDir = null,
     tableUrl = null,
+    accept = undefined,
+    title = 'Choose a table',
+    useLabel = 'Use table',
+    noneLabel = 'No tables in this folder',
     onuse,
     onclose,
-  }: { origin: S3Location | null; serverDir?: string | null; tableUrl?: string | null; onuse: (c: TableChoice) => void; onclose: () => void } = $props();
+  }: {
+    origin: S3Location | null;
+    serverDir?: string | null;
+    tableUrl?: string | null;
+    accept?: (name: string) => boolean;
+    title?: string;
+    useLabel?: string;
+    noneLabel?: string;
+    onuse: (c: TableChoice) => void;
+    onclose: () => void;
+  } = $props();
 
   // a dialog is opened for one origin: the browser starts there
   // svelte-ignore state_referenced_locally
-  const b = new TableBrowser(origin, serverDir, tableUrl);
+  const b = new TableBrowser(origin, serverDir, tableUrl, accept);
   onMount(() => b.start());
 
   const tbl = $derived(b.table);
@@ -98,7 +113,7 @@
 <div class="scrim">
   <div bind:this={dlg} class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-s3-table-title" tabindex="-1">
     <div class="head">
-      <h2 id="sc-s3-table-title">Choose a table</h2>
+      <h2 id="sc-s3-table-title">{title}</h2>
       <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={onclose}>
         <Icon name="x" size={16} />
       </button>
@@ -192,7 +207,7 @@
             <span role="columnheader">Name</span><span role="columnheader" class="r">Size</span><span role="columnheader">Modified</span>
           </div>
           <div role="rowgroup" class="rows">
-            {#if noTables}<p class="none">No tables in this folder</p>{/if}
+            {#if noTables}<p class="none">{noneLabel}</p>{/if}
             {#if noMatch}<p class="none">No matches in this folder</p>{/if}
             {#each tbl.rows as r (r.kind + r.key)}
               {@const sel = r.kind === 'file' && b.sel === r.key}
@@ -262,7 +277,7 @@
     <div class="foot-bar">
       {#if hint}<span class="msg" role="status">{hint.name}{hint.size != null ? ` · ${fmtSize(hint.size)}` : ''}</span>{/if}
       <button type="button" class="btn" data-sc="btn-secondary" onclick={onclose}>Cancel</button>
-      <button type="button" class="btn" data-sc="btn-primary" disabled={!b.canUse} onclick={() => use()}>Use table</button>
+      <button type="button" class="btn" data-sc="btn-primary" disabled={!b.canUse} onclick={() => use()}>{useLabel}</button>
     </div>
   </div>
 </div>

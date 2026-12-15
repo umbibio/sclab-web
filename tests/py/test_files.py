@@ -119,12 +119,24 @@ def test_add_list_resolve_rename_remove(lib, tmp_path):
     assert not os.path.isdir(root / ".sclab/files" / sha) and os.path.isdir(root / ".sclab/files" / other)
 
 
+def test_free_name():
+    taken = ["markers.csv", "markers (2).csv", "m.csv.gz", "sets"]
+    assert files.free_name("markers.csv", taken) == "markers (3).csv"
+    assert files.free_name("m.csv.gz", taken) == "m (2).csv.gz"
+    assert files.free_name("sets", taken) == "sets (2)"
+    assert files.free_name("new.gmt", taken) == "new.gmt"
+
+
 def test_changed_and_missing(lib, tmp_path):
     L, _ = lib
     old = L.add(_src(tmp_path, "a.csv", "barcode,x\nc1,1\n"), "meta.csv", "table", move=False)["file"]
-    # a file of the same name with other contents replaces it: History's fingerprint now finds "changed"
-    new = L.add(_src(tmp_path, "b.csv", "barcode,x\nc1,2\n"), "meta.csv", "table", move=False)
-    assert new["replaced"] is True and new["existing"] is False
+    # a file of the same name with other contents is never replaced silently: a free name
+    free = L.add(_src(tmp_path, "c.csv", "barcode,x\nc1,3\n"), "meta.csv", "table", move=False)
+    assert free["file"]["name"] == "meta (2).csv" and free["replaced"] is False
+    assert L.resolve("meta.csv", old["sha256"])["status"] == "ok"
+    # replace (Add file's "Replace"): History's fingerprint now finds "changed"
+    new = L.add(_src(tmp_path, "b.csv", "barcode,x\nc1,2\n"), "meta.csv", "table", move=False, replace=True)
+    assert new["replaced"] is True and new["existing"] is False and new["file"]["name"] == "meta.csv"
     got = L.resolve("meta.csv", old["sha256"])
     assert got["status"] == "changed" and got["file"]["sha256"] == new["file"]["sha256"] and got["path"] == new["file"]["path"]
     assert not os.path.exists(old["path"])

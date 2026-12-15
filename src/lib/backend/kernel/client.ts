@@ -520,7 +520,8 @@ export class KernelBackend implements Backend {
   /** files.add here: a server file is copied in by the kernel; a file from this browser goes up into the temp folder
    *  (progress "Uploading"), a URL is downloaded by the kernel (progress "Downloading"), then moved in. */
   private async addFile(p: ParamsOf<'files.add'>, opts?: CallOptions): Promise<ResultOf<'files.add'>> {
-    if ('server' in p) return this.request('files.add', { server: p.server, kind: p.kind, ...(p.name ? { name: p.name } : {}) }, opts) as Promise<ResultOf<'files.add'>>;
+    const replace = !!p.replace;
+    if ('server' in p) return this.request('files.add', { server: p.server, kind: p.kind, replace, ...(p.name ? { name: p.name } : {}) }, opts) as Promise<ResultOf<'files.add'>>;
     let staged: StagedFile;
     if ('url' in p) staged = await this.stage({ kind: 'url', url: p.url, ...(p.name ? { name: p.name } : {}) } as DatasetSource, opts);
     else {
@@ -537,7 +538,7 @@ export class KernelBackend implements Backend {
       staged = { path, name: p.name, bytes: p.file.size };
     }
     try {
-      return (await this.request('files.add', { temp: staged.path, name: staged.name, kind: p.kind }, opts)) as ResultOf<'files.add'>;
+      return (await this.request('files.add', { temp: staged.path, name: staged.name, kind: p.kind, replace }, opts)) as ResultOf<'files.add'>;
     } catch (e) {
       await this.files().remove(staged.path).catch(() => {});
       throw e;

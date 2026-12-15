@@ -144,6 +144,18 @@ def _clean(name: Any) -> str:
     return re.sub(r"[/\\]", "_", str(name or "")).strip()
 
 
+def free_name(name: str, taken: list[str]) -> str:
+    """"markers (2).csv" when "markers.csv" is taken (as files.ts freeName)."""
+    m = re.search(r"(\.(csv|tsv|txt)\.gz|\.[^.]+)$", name, re.I)
+    ext = m.group(0) if m else ""
+    stem = name[: len(name) - len(ext)]
+    out, n = name, 1
+    while out in taken:
+        n += 1
+        out = f"{stem} ({n}){ext}"
+    return out
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -205,9 +217,10 @@ class KernelLibrary:
         out = [self._out(f) for f in files]
         return {"files": out, "dir": self.dir_label(), "bytes": sum(f["size"] for f in out)}
 
-    def add(self, src: str, name: str, kind: str, move: bool) -> dict:
+    def add(self, src: str, name: str, kind: str, move: bool, replace: bool = False) -> dict:
         """Add file ``src`` (moved in when ``move``, else copied) as ``name``. Same fingerprint already there: nothing
-        added (``existing``); a file of that name with other contents is replaced (``replaced``)."""
+        added (``existing``); a file of that name with other contents is never replaced silently: the new one gets a
+        free name ("markers (2).csv"), unless ``replace`` (then ``replaced``)."""
         name = _clean(name)
         if not name:
             raise ValueError("Name required")
@@ -221,6 +234,8 @@ class KernelLibrary:
                     os.remove(src)
             return {"file": self._out(same), "existing": True, "replaced": False}
         self._purge(ix)
+        if not replace:
+            name = free_name(name, [f["name"] for f in ix["files"]])
         old = next((f for f in ix["files"] if f["name"] == name), None)
         if old is not None:
             ix["files"].remove(old)
@@ -331,7 +346,8 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
     lib = _LIB[0] = KernelLibrary(root)
     H = rpc.HANDLERS
 
-    def add(kind: str = "other", name: str | None = None, temp: str | None = None, server: str | None = None):
+    def add(kind: str = "other", name: str | None = None, temp: str | None = None, server: str | None = None,
+            replace: bool = False):
         if temp:
             src, move = temp_abs(temp), True
         elif server:
@@ -340,7 +356,7 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
             raise ValueError("Nothing to add")
         if not os.path.isfile(src):
             raise FileNotFoundError(f"No such file on the server: {server or temp}")
-        return lib.add(src, name or os.path.basename(src), kind, move)
+        return lib.add(src, name or os.path.basename(src), kind, move, bool(replace))
 
     def read_preview(sha256: str):
         e = lib._find(lib._read(), sha256)

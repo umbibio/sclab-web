@@ -494,7 +494,7 @@ async function filesCall(id: number, method: string, p: any): Promise<unknown> {
       if ('server' in p) throw { type: 'Unsupported', message: 'Server files need a Jupyter kernel' } satisfies BackendErrorInfo;
       const data: Blob = 'file' in p ? p.file : new Blob([(await downloadTable(id, p.url)) as Uint8Array<ArrayBuffer>]);
       const name: string = 'file' in p ? p.name : (p.name ?? urlFileName(p.url, 'file'));
-      return l.add({ data, name, kind: p.kind as FileKind });
+      return l.add({ data, name, kind: p.kind as FileKind, replace: !!p.replace });
     }
     case 'files.remove':
       return l.remove(p.sha256, !!p.force);

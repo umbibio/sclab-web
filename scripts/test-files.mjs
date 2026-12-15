@@ -43,7 +43,7 @@ globalThis.document = {
   body: { appendChild() {} },
 };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui } = S;
+const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -143,8 +143,11 @@ eq([...lib.entries.get(sha).entries.keys()], ['markers.csv'], 'rename: stored un
 eq((await L.blob(sha)).file.name, 'pbmc_markers.csv', 'blob: the current name');
 const r1 = await L.resolve('markers.csv', sha);
 eq([r1.status, r1.file.name], ['ok', 'pbmc_markers.csv'], 'resolve: by fingerprint first, whatever the name');
-const t2 = await L.add({ data: new Blob(['barcode,x\nc1,2\n']), name: 'cells.csv', kind: 'table' });
-eq([t2.replaced, lib.entries.has(t1.file.sha256)], [true, false], 'add: a name in use with other contents replaces it');
+const t1b = await L.add({ data: new Blob(['barcode,x\nc1,3\n']), name: 'cells.csv', kind: 'table' });
+eq([t1b.replaced, t1b.file.name, (await L.resolve('cells.csv', t1.file.sha256)).status], [false, 'cells (2).csv', 'ok'], 'add: a name in use with other contents is never replaced silently (a free name)');
+await L.remove(t1b.file.sha256);
+const t2 = await L.add({ data: new Blob(['barcode,x\nc1,2\n']), name: 'cells.csv', kind: 'table', replace: true });
+eq([t2.replaced, t2.file.name, lib.entries.has(t1.file.sha256)], [true, 'cells.csv', false], 'add (replace): replaced');
 const r2 = await L.resolve('cells.csv', t1.file.sha256);
 eq([r2.status, r2.file.sha256, r2.path], ['changed', t2.file.sha256, t2.file.path], 'resolve: same name, another fingerprint → changed');
 eq(await L.resolve('nope.csv', t1.file.sha256), { status: 'missing', path: null, file: null }, 'resolve: missing');
@@ -238,13 +241,51 @@ eq(
   ],
   'Kind column labels, newest first',
 );
-const replacing = files.openAdd(new File(['x'], 'cells.csv'), null, () => {});
-eq(replacing.replaces, 'Replaces cells.csv', 'Add file: a name in use says so');
-replacing.close();
+// the same name, other contents: never a silent replace
+const cellsOld = files.list.find((f) => f.name === 'cells.csv');
+await mock.call('files.use', { sha256: cellsOld.sha256, use: { dataset: 'pbmc', step: 'attach_metadata', slot: null, label: 'Attach metadata' } });
+await mock.call('files.use', { sha256: cellsOld.sha256, use: { dataset: 'pbmc', step: 'attach_metadata', slot: 1, label: 'Attach metadata' } });
+await files.load();
+const cells2 = 'barcode,cell_type,donor\nAAAC-1,NK,D1\n';
+const again = files.openAdd(new File([cells2], 'cells.csv'), null, () => {});
+eq([again.name, again.differs, again.replaces, again.replacing], ['cells (2).csv', 'A different cells.csv exists', '', null], 'Add file: a free name prefilled, the muted note');
+again.name = 'cells.csv';
+eq([again.differs, again.replaces, again.replacing?.name, F.FILES_TEXT.replace], ['', `Replaces cells.csv · 2${NB}steps will show it changed`, 'cells.csv', 'Replace'], 'Add file: the taken name typed back: Replaces …, Add becomes Replace');
+again.name = 'other.csv';
+eq([again.differs, again.replaces], ['A different cells.csv exists', ''], 'Add file: another free name');
+again.close();
 eq(files.adding, null, 'Add file: Cancel');
+const sets = files.list.find((f) => f.name === 'sets.gmt');
+const rep = files.openAdd(new File(['SET_C\t\tX\n'], 'sets.gmt'), null, () => {});
+rep.name = 'sets.gmt';
+eq(rep.replaces, 'Replaces sets.gmt', 'Replaces: an unused file names no steps');
+await rep.add();
+const repNow = files.list.find((f) => f.name === 'sets.gmt');
+eq([files.list.filter((f) => f.name.startsWith('sets')).length, repNow.sha256 !== sets.sha256, (await mock.call('files.resolve', { name: 'sets.gmt', sha256: sets.sha256 })).status], [1, true, 'changed'], 'Replace: the old one goes, History finds it changed');
+const dupName = files.openAdd(new File([cells2], 'cells.csv'), null, () => {});
+await dupName.add();
+eq([files.list.find((f) => f.name === 'cells.csv').sha256, files.list.some((f) => f.name === 'cells (2).csv')], [cellsOld.sha256, true], 'Add (free name): the old one kept');
+// a server file from Settings → Add server file…: Add file with its kind detected by name (the mock has no server)
+const srv = files.openAdd({ server: 'refs/atlas.h5ad', name: 'atlas.h5ad' });
+await srv.init();
+eq([srv.name, srv.kind, srv.preview], ['atlas.h5ad', 'reference', { kind: 'none' }], 'Add server file…: Add file, the kind by name');
+await srv.add();
+eq(srv.error, 'Server files need a Jupyter kernel', 'Add server file… without a kernel: the error');
+srv.close();
+// the server dialog: a field's kind picks its files, the rest greyed out; Settings: any file
+const names = ['m.csv', 'm.tsv', 'm.txt', 'm.csv.gz', 'm.xlsx', 's.gmt', 'model.pkl', 'model.pt', 'ref.h5ad', 'ref.zarr', 'notes.pdf'];
+const pick = (k) => names.filter(F.kindAccepts(k));
+eq(
+  [pick('gene_sets'), pick('markers'), pick('table'), pick('model'), pick('reference'), names.filter(F.anyFile).length],
+  [['s.gmt'], ['m.csv', 'm.tsv', 'm.txt', 'm.csv.gz', 'm.xlsx'], ['m.csv', 'm.tsv', 'm.txt', 'm.csv.gz', 'm.xlsx'], ['model.pkl', 'model.pt'], ['ref.h5ad', 'ref.zarr'], names.length],
+  'KIND_FILES: what each kind picks',
+);
+const rows = tableRows([{ name: 'sub', prefix: 'sub/' }], names.map((n) => ({ name: n, key: n, size: 1, modified: '' })), '', F.kindAccepts('gene_sets'));
+eq([rows.rows.filter((r) => r.live).map((r) => r.name), rows.rows.length], [['sub', 's.gmt'], names.length + 1], 'the dialog: the field kind\'s files live, the rest listed greyed out');
+eq(tableRows([], names.map((n) => ({ name: n, key: n, size: 1, modified: '' })), '').rows.filter((r) => r.live).length, 5, 'the dialog: tables by default (Attach Metadata)');
 // filters
 files.query = 'cell';
-eq(files.shown.map((f) => f.name), ['cells.csv'], 'Filter files');
+eq(files.shown.map((f) => f.name), ['cells (2).csv', 'cells.csv'], 'Filter files');
 files.query = '';
 files.kind = 'gene_sets';
 eq(files.shown.map((f) => f.name), ['sets.gmt'], 'kind select');
@@ -299,7 +340,7 @@ eq([fld.searchable, fld.options.map((f) => f.name)], [true, ['m3.csv']], 'field:
 // Used by, then Delete: a used file asks; an unused one goes at once with Undo
 const cellsFile = files.list.find((f) => f.name === 'cells.csv');
 await files.noteUse({ path: cellsFile.path, on: 'barcode' }, { dataset: 'pbmc', step: 'attach_metadata', slot: null, label: 'Attach metadata' });
-eq(files.bySha.get(cellsFile.sha256).used_by.map((u) => u.label), ['Attach metadata'], 'a run records Used by');
+eq(files.bySha.get(cellsFile.sha256).used_by.map((u) => u.slot), [null, 1], 'a run records Used by (once per dataset, step and slot)');
 await files.remove(files.bySha.get(cellsFile.sha256));
 eq(
   [files.confirm?.name, F.FILES_TEXT.confirmTitle('cells.csv'), F.FILES_TEXT.confirmLine(2)],
