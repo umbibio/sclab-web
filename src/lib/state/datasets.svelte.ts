@@ -11,7 +11,8 @@
 // minus the live datasets), "Not enough kernel memory" offers to unload others first. Leaving the kernel for the browser
 // moves the current dataset only: the others stay in the kernel (detached, not shut down) and show "In kernel" until the
 // kernel is back; a kernel that restarted or is gone loses them (Not loaded).
-import type { DatasetInfo, DatasetSource, DatasetSummary, HistoryEntry, MergeInput, MergePreview } from '../backend';
+import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, MergeInput, MergePreview } from '../backend';
+import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
 import { setCurrentName, setLiveOthers } from './kernelRestart.svelte';
@@ -79,6 +80,8 @@ export interface DsRecord {
   live: string | null;
   /** the kernel it was live in restarted or is gone: its data was lost (the row's tooltip) */
   lost?: boolean;
+  /** the expression choice it was opened with (`summary.expression.open`): a read of its source sends it again */
+  expression?: ExpressionChoice;
 }
 
 /** "Not enough kernel memory": the other live datasets to unload before `run` goes on (an open, a load, a merge's
@@ -584,6 +587,7 @@ class Datasets {
       parents: null,
       plot: null,
       live: s.live_id ?? null,
+      expression: reopenChoice(s.expression),
     };
     this.list = old ? this.list.map((d) => (d.id === old.id ? r : d)) : [...this.list, r];
     this.currentId = r.id;
@@ -695,7 +699,7 @@ class Datasets {
       { source: plainSource(r.source) },
       { onEvent: (e) => e.type === 'progress' && e.total && onLoad?.(e.done ?? 0, e.total) },
     );
-    const quiet = activate ? {} : { activate: false };
+    const quiet = { ...(activate ? {} : { activate: false }), ...choiceParams(r.expression ?? {}) };
     return r.lazy
       ? await runtime.backend.call('dataset.view', { staged, workflow: workflows.ref, ...quiet })
       : await runtime.backend.call('dataset.open', { staged, max_barcodes: r.maxBarcodes, workflow: workflows.ref, ...quiet });

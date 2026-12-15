@@ -263,12 +263,22 @@ eq(lines.some((l) => /^Reading on the kernel · ileum · \d+\u00a0MB$/.test(l)),
   await openPending(null);
   await until(() => !dataset.pending && !steps.busy, 'open a file with X');
   eq(warnings().length, before, 'a file with X: no warning');
+  // the size check's Expression data section showed: its choice replaces the toast
   datasets.add();
   await dataset.prepare({ kind: 'url', url: 'http://example.test/nox.h5ad' });
+  eq(!!dataset.pending.expression, true, 'a file with no X: the size check has the Expression data section');
   await openPending(null);
   await until(() => !dataset.pending && !steps.busy, 'open a file with no X');
-  eq(warnings().slice(before), ['No X in the file · using layer logcounts as X · steps that need counts may be off'], 'a file with no X: one warning toast');
-  eq(dataset.summary.open_warnings?.length, 1, 'the summary carries it');
+  eq(warnings().length, before, 'a file with no X, chosen in the size check: no warning toast');
+  eq(dataset.summary.expression?.open?.text, 'X ← logcounts · counts rebuilt (6,505 exact)', 'the choice is recorded');
+  // no choice sent (an app without the section): the backend picks and warns
+  datasets.add();
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/nox2.h5ad' });
+  dataset.pending.expression = null;
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy, 'open a file with no X, no choice');
+  eq(warnings().slice(before), ['No X in the file · using layer logcounts as X · steps that need counts may be off'], 'no choice sent: one warning toast');
+  eq([dataset.summary.open_warnings?.length, dataset.summary.expression?.auto], [1, true], 'the summary carries it');
 }
 
 console.log(`ok · ${n} checks on Open dataset…, No dataset and Close (mock backend)`);

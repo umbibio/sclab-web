@@ -76,6 +76,73 @@ export interface DatasetSummary {
    *  layer in its place ("No X in the file · using layer <name> as X", plus " · steps that need counts may be off" when
    *  the layer is not integer-valued). Absent when there are none; the summary carries them for as long as the data does. */
   open_warnings?: string[];
+  /** The expression data chosen at open (the size check's Expression data section, or the backend's defaults), or
+   *  changed after by the Expression data step: absent when the file had X and a counts-like matrix and nothing was
+   *  chosen (as before). */
+  expression?: ExpressionNote;
+}
+
+/** What a matrix of a file holds, from a sample of its rows (`dataset.inspect`'s `expression`). `counts`: non-negative
+ *  integers; `lognorm_reversible`: log1p of counts scaled per cell, which expm1 and the cell's smallest value turn back
+ *  into whole numbers; `lognorm`: non-negative, non-integer, expm1 row sums near-constant, not reversible; `other`:
+ *  negatives (scaled) or anything else. */
+export type MatrixKind = 'counts' | 'lognorm_reversible' | 'lognorm' | 'other';
+
+export interface LayerKind {
+  /** the layer's name; "X" for the file's X (listed first when the file has one) */
+  name: string;
+  kind: MatrixKind;
+  /** "Integer counts", "Log-normalized · reversible", "Log-normalized", "Scaled or other" */
+  label: string;
+  /** lognorm_reversible: the fraction of the sampled cells that invert exactly (0..1) */
+  reversible_fraction?: number;
+  /** lognorm kinds: the expm1 row sum the cells were scaled to (e.g. 10000); null when it varies */
+  target_sum?: number | null;
+  /** lognorm_reversible: cells that invert exactly, of `n_cells` (all cells read when small enough; else from the
+   *  sample, `exact_estimated`) */
+  n_exact?: number;
+  n_cells?: number;
+  exact_estimated?: boolean;
+}
+
+/** The counts layer to use: an existing (integer) layer, counts rebuilt from a reversible log-normalized layer
+ *  ("X": the file's X; `keep_exact`: drop the cells that don't invert exactly), or none (steps that need counts are
+ *  off). */
+export type CountsChoice = { layer: string } | { rebuild: string; keep_exact?: boolean } | { none: true };
+
+/** `dataset.inspect`'s expression facts of an .h5ad or a local .zarr: X and each layer's kind, and the size check's
+ *  Expression data section with its defaults. */
+export interface ExpressionInfo {
+  has_x: boolean;
+  /** X first (when present), then the layers in the file's order */
+  layers: LayerKind[];
+  /** the section shows: no X, or no counts-like matrix (X integer serves as counts: no section) */
+  show: boolean;
+  /** "No X in the file", "No counts layer found", "No X and no counts layer in the file"; null when not shown */
+  headline: string | null;
+  /** Use as X: a layer's name, null to keep X */
+  default_x: string | null;
+  default_counts: CountsChoice;
+}
+
+/** The expression choice the open dataset carries (uns["sclab"], it travels with a snapshot or an export). */
+export interface ExpressionNote {
+  /** the layer used as X; null: the file's X */
+  x_layer: string | null;
+  counts: CountsChoice;
+  /** the counts layer steps use; null with counts none */
+  counts_layer: string | null;
+  /** counts rebuilt: cells that inverted exactly, of `n_cells` (before any drop of the others) */
+  n_exact?: number;
+  n_cells?: number;
+  /** the backend chose (no choice was sent: a Zarr's load, a merge input, an older app) */
+  auto: boolean;
+  /** as the history shows it: "X ← logcounts · counts rebuilt (6,505 exact)" */
+  text: string;
+  /** the choice made at open, kept when the Expression data step changes it later: the History load row shows its
+   *  `text`, and a reopen of the source (Stop, the switcher) sends it again. Absent when the open chose nothing (the
+   *  file had X and a counts-like matrix). */
+  open?: { x_layer: string | null; counts: CountsChoice; text: string };
 }
 
 /** One dataset in a Jupyter kernel's memory (`dataset.live`): its id, name, size in memory (a Zarr in view only: what
@@ -497,6 +564,9 @@ export interface PanelState {
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
   combined?: { rule: string; methods: string[] } | null;
+  /** Expression data (rpc, `set_expression`): the muted line under Counts ("All 8,057 cells exact", "6,505 of 8,057
+   *  cells exact · the rest rounded", "Steps that need counts are off"), null for a layer */
+  expression?: { counts_note: string | null };
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along
@@ -1091,6 +1161,15 @@ export interface DatasetInfo {
   missing?: string[];
   /** mtx folder: why it can't be read as one dataset (several prefixes) */
   problem?: string;
+  /** .h5ad, local .zarr: what X and the layers hold, for the size check's Expression data section */
+  expression?: ExpressionInfo;
+}
+
+/** The expression choice an open sends (`dataset.open`, `dataset.view` for its later load, `dataset.load`): omitted,
+ *  the backend's defaults (those of `ExpressionInfo`). `x_layer` null keeps X. */
+export interface ExpressionChoice {
+  x_layer?: string | null;
+  counts?: CountsChoice;
 }
 
 export interface Methods {
@@ -1112,7 +1191,7 @@ export interface Methods {
       /** a Jupyter kernel: `false` adds the dataset to those in memory but keeps the active one active (Undo of a Remove
        *  restores a row in the background); the summary then is the new dataset's, with its `live_id` and `bytes` */
       activate?: boolean;
-    };
+    } & ExpressionChoice;
     result: DatasetSummary;
   };
   /** Kernel only: the datasets in memory and the active one (the one every other method acts on). */
@@ -1172,11 +1251,11 @@ export interface Methods {
    *  true`. Plots, obs/var tables, colors by obs column or gene and dot plots (from the store's gene-major copies of X
    *  and the layers that have one), views and results read; sclab refuses the steps that read X ("Load the data into
    *  memory first", panel_state `needs_load`) until `dataset.load`. `workflow`: as dataset.open. */
-  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean }; result: DatasetSummary };
+  'dataset.view': { params: ({ staged: StagedFile } | { source: DatasetSource }) & { workflow?: string | null; replace?: boolean; activate?: boolean } & ExpressionChoice; result: DatasetSummary };
   /** Load X and the layers of the lazily opened dataset in place: progress events "Loading dataset" (done/total bytes,
    *  total = `load_bytes`). Cancel leaves it view only, as it was. Views pinned meanwhile are kept. Then a compute
    *  session (`lazy: false`). */
-  'dataset.load': { params: { workflow?: string | null }; result: DatasetSummary };
+  'dataset.load': { params: { workflow?: string | null } & ExpressionChoice; result: DatasetSummary };
   /** Steps in the active workflow's order (its slots' steps first); a step it names that isn't installed is a
    *  placeholder with `available: false`, `unavailable: "Not installed"`. */
   'steps.list': { params: Record<string, never>; result: StepSchema[] };

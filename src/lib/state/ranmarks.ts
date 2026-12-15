@@ -32,6 +32,24 @@ export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<st
   return marks;
 }
 
+/** The Expression data step (state/expression EXPR_STEP; not imported: this module stays free of others). */
+const EXPR = 'set_expression';
+
+/** Steps marked after the Expression data step changed X or the counts: run keys whose last successful run came
+ *  before the last successful set_expression (that step itself, selection and column steps and hidden steps never;
+ *  a rerun clears). */
+export function exprMarks(history: readonly HistoryEntry[]): Set<string> {
+  const last = new Map<string, number>();
+  let lastExpr = -1;
+  history.forEach((e, i) => {
+    if ((e.status ?? 'success') !== 'success') return;
+    if (e.step === EXPR) lastExpr = i;
+    if (e.step === EXPR || SELECTION_STEPS.has(e.step) || HIDDEN_STEPS.has(e.step)) return;
+    last.set(runKey(e), i);
+  });
+  return new Set([...last].filter(([, i]) => i < lastExpr).map(([k]) => k));
+}
+
 /** "Ran on 11,834 cells" (muted line of a result of a marked step) */
 export const ranOnText = (n: number) => `Ran on ${fmtCount(n, 'cell')}`;
 /** "Ran on 11,834 cells · rerun to update" (step chip tooltip) */

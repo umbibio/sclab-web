@@ -16,6 +16,7 @@
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
+  import { EXPR_STEP, EXPR_TIP } from '../../state/expression';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { gbNum, memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -56,6 +57,10 @@
   const reasons = $derived(steps.reasons(name));
   /** cells the step's last run saw, after a Keep / Drop (0: not marked) */
   const ranOn = $derived(steps.ranOn(name));
+  /** ran before the Expression data step changed X or the counts */
+  const exprMarked = $derived(steps.exprMarked(name));
+  /** Expression data: the muted line under Counts ("6,505 of 8,057 cells exact · the rest rounded") */
+  const countsNote = $derived(schema?.name === EXPR_STEP ? (panel?.expression?.counts_note ?? null) : null);
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
@@ -171,6 +176,7 @@
       <div class="title">
         <h3>{steps.label(name)}</h3>
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
+        {#if exprMarked}<p class="cap">{EXPR_TIP}</p>{/if}
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if offer}
@@ -233,6 +239,9 @@
               tip={hvg?.tip ?? ''}
               disabled={hvg?.disabled ?? false}
             />
+            {/if}
+            {#if p.name === 'counts' && countsNote && panel.params.counts?.visible}
+              <p class="cap">{countsNote}</p>
             {/if}
             {#if p.name === 'flavor' && flavorHint}
               <div class="size warn flavor-hint">

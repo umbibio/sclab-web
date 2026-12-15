@@ -5,7 +5,10 @@ import {
   BackendError,
   type BackendEvent,
   type ColumnKind,
+  type CountsChoice,
   type DatasetSummary,
+  type ExpressionInfo,
+  type ExpressionNote,
   type EnvInfo,
   type PackageList,
   type PackageVersion,
@@ -35,6 +38,7 @@ import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from '
 import { countMask, inBox, inPolygon } from '../plot/select';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
+import { countsFromKey, countsKey, EXPR_STEP, expressionText, NEEDS_COUNTS } from '../state/expression';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -285,6 +289,37 @@ const LOAD_FIRST = 'Load the data into memory first';
 /** The steps sclab runs on a Zarr not loaded yet (lazy_ok, dev31); the others give LOAD_FIRST. */
 const LAZY_OK = new Set(['neighbors', 'umap', 'cluster', 'transfer_metadata', 'guided_pseudotime', 'attach_metadata', 'gene_expression', 'combine_doublets']);
 
+/** Cells of the mock's files with no X or no counts layer (the designer's example: 6,505 of 8,057 exact). */
+const EXPR_CELLS = 8_057;
+const LOGCOUNTS_PARTIAL = { name: 'logcounts', kind: 'lognorm_reversible', label: 'Log-normalized · reversible', reversible_fraction: 0.807, target_sum: 10_000, n_exact: 6_505, n_cells: EXPR_CELLS } as const;
+const LOGCOUNTS_EXACT = { ...LOGCOUNTS_PARTIAL, reversible_fraction: 1, n_exact: EXPR_CELLS } as const;
+const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other' } as const;
+/** dataset.inspect's expression facts of the mock's files, by name: "nox" (no X: logcounts 6,505 of 8,057 exact, scaled),
+ *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled);
+ *  any other file: none (it has X and counts). */
+function mockExpression(name: string): ExpressionInfo | undefined {
+  if (/noxraw/i.test(name))
+    return { has_x: false, layers: [{ ...LOGCOUNTS_EXACT }, { name: 'raw', kind: 'counts', label: 'Integer counts' }], show: true,
+      headline: 'No X in the file', default_x: 'logcounts', default_counts: { layer: 'raw' } };
+  if (/nox/i.test(name))
+    return { has_x: false, layers: [{ ...LOGCOUNTS_PARTIAL }, { ...SCALED }], show: true,
+      headline: 'No X and no counts layer in the file', default_x: 'logcounts', default_counts: { rebuild: 'logcounts' } };
+  if (/nocounts/i.test(name))
+    return { has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, { ...SCALED }], show: true,
+      headline: 'No counts layer found', default_x: null, default_counts: { none: true } };
+  return undefined;
+}
+/** The note the backend records for a choice on one of those files. */
+function mockNote(info: ExpressionInfo, x: string | null, counts: CountsChoice, auto: boolean, open?: ExpressionNote['open']): ExpressionNote {
+  const src = 'rebuild' in counts ? info.layers.find((l) => l.name === counts.rebuild) : undefined;
+  const n = src?.n_exact != null ? { n_exact: src.n_exact, n_cells: src.n_cells } : {};
+  const text = expressionText(x, counts, src?.n_exact, src?.n_cells);
+  const counts_layer = 'layer' in counts ? counts.layer : 'rebuild' in counts ? 'counts' : null;
+  return { x_layer: x, counts, counts_layer, ...n, auto, text, open: open ?? { x_layer: x, counts, text } };
+}
+/** The steps that need counts (a param defaulting to the counts layer): refused while Counts is None. */
+const NEEDS_COUNTS_STEPS = new Set(['qc', 'preprocess', 'doublet_detection']);
+
 const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params'][number]['type']; name: string; label: string }) => ({
   help: '',
   visible: true,
@@ -358,6 +393,13 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
       P({ type: 'Choice', name: 'groupby', label: 'Stratify by', options: { source: 'ObsColumns' } }),
       P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
+    ] }),
+  // sclab-web's own step (rpc expression.py): which matrix is X and which holds the counts; options from `adaptMock`
+  STEP({ name: EXPR_STEP, description: EXPR_STEP, label: 'Expression data', short_label: 'Expression', category: 'processing', order: 4, run_label: 'Apply',
+    params: [
+      P({ type: 'Choice', name: 'x_layer', label: 'Use as X', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'counts', label: 'Counts', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Bool', name: 'keep_exact', label: 'Keep only the exact cells', default: false }),
     ] }),
   // sclab dev30: headless; their panels get app wording and options from rpc (see `adaptMock`)
   STEP({ name: 'attach_metadata', description: 'Attach Metadata', label: 'Attach metadata', short_label: 'Metadata', category: 'processing', order: 5, run_label: 'Attach metadata',
@@ -721,7 +763,32 @@ export class MockBackend implements Backend {
   private lazyBytes = 1.8 * 1e9;
 
   private summary(): DatasetSummary {
-    return { ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}) };
+    return { ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary() };
+  }
+  /** The open file's expression facts (mockExpression) and the choice recorded for it (null: none). */
+  private expr: { info: ExpressionInfo; note: ExpressionNote | null } | null = null;
+  /** The summary's expression part: the note, and the old toast when the backend chose (no choice sent; nox only). */
+  private exprSummary(): Partial<DatasetSummary> {
+    const note = this.expr?.note;
+    if (!note) return {};
+    const warn = note.auto && /nox/i.test(this.name) && !/noxraw/i.test(this.name);
+    return { expression: note, ...(warn ? { open_warnings: ['No X in the file · using layer logcounts as X · steps that need counts may be off'] } : {}) };
+  }
+  /** An open of `name` with the choice sent (`x_layer`, `counts`; absent: the defaults, auto). */
+  private openExpression(name: string, p: { x_layer?: string | null; counts?: CountsChoice }) {
+    const info = mockExpression(name);
+    if (!info) {
+      this.expr = null;
+      return;
+    }
+    const sent = p.x_layer !== undefined || p.counts !== undefined;
+    const x = p.x_layer !== undefined ? p.x_layer : info.default_x;
+    const counts = p.counts ?? info.default_counts;
+    this.expr = { info, note: mockNote(info, x, counts, !sent) };
+  }
+  /** Counts are None: the steps that need them say so (rpc's reason, linked to the Expression data step). */
+  private noCounts(): boolean {
+    return !!this.expr?.note && 'none' in this.expr.note.counts;
   }
   /** `?backend=mock&batches=1`: the data has a batch column (workflow slots with when = "has_batches" join the row) */
   private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
@@ -897,6 +964,9 @@ export class MockBackend implements Backend {
       const reason = ps.gene_input.value ? null : 'Choose a gene';
       return { ...panel, reason, tool: '' };
     }
+    if (step === EXPR_STEP) return this.exprPanel(panel, values);
+    // the steps that need counts while Counts is None (rpc's reason, after sclab's own)
+    if (NEEDS_COUNTS_STEPS.has(step) && this.noCounts()) return { ...panel, reason: NEEDS_COUNTS };
     if (step !== 'attach_metadata') return panel;
     const path = String(values.path ?? '');
     const target = values.target === 'var' ? 'var' : 'obs';
@@ -918,6 +988,54 @@ export class MockBackend implements Backend {
     else if (on && this.preview({ path, on, key: (values.key as string) ?? null, target }).problem) reason = 'Choose another key column';
     else if (!(ps.columns.value as unknown[]).length) reason = "Choose the 'Columns' to add";
     return { ...panel, reason, tool: 'Python · sclab.preprocess.add_metadata' };
+  }
+
+  /** The Expression data panel as rpc gives it: Use as X (the layers; X when it isn't one), Counts (integer layers,
+   *  Rebuild from each reversible one, None) at the current choice, Keep only the exact cells for a partial rebuild,
+   *  and the note under Counts. A dataset without the facts (any other mock file): X and its counts layer. */
+  private exprPanel(panel: PanelState, values: Record<string, unknown>): PanelState {
+    const ps = panel.params;
+    const info = this.expr?.info;
+    const note = this.expr?.note;
+    const layers = info?.layers ?? [{ name: 'X', kind: 'lognorm', label: 'Log-normalized' }, { name: 'counts', kind: 'counts', label: 'Integer counts' }];
+    const xs = layers.map((l): [string, unknown] => [`${l.name} · ${l.label}`, l.name]);
+    const cs: [string, unknown][] = [
+      ...layers.filter((l) => l.kind === 'counts').map((l): [string, unknown] => [`${l.name} · Integer counts`, `layer:${l.name}`]),
+      ...layers.filter((l) => l.kind === 'lognorm_reversible').map((l): [string, unknown] => [`Rebuild from ${l.name}`, `rebuild:${l.name}`]),
+      ['None', 'none'],
+    ];
+    const x = typeof values.x_layer === 'string' ? values.x_layer : (note?.x_layer ?? 'X');
+    const c = typeof values.counts === 'string' ? values.counts : note ? countsKey(note.counts) : (cs[0][1] as string);
+    ps.x_layer = { ...ps.x_layer, options: xs, value: x };
+    ps.counts = { ...ps.counts, options: cs, value: c };
+    delete ps.x_layer.reason;
+    delete ps.counts.reason;
+    const src = c.startsWith('rebuild:') ? layers.find((l) => l.name === c.slice(8)) : undefined;
+    const fmt = (n: number) => n.toLocaleString('en-US');
+    const partial = src?.n_exact != null && src.n_cells != null && src.n_exact < src.n_cells;
+    ps.keep_exact = { ...ps.keep_exact, visible: partial, ...(partial ? { label: `Keep only the ${fmt(src!.n_exact!)} exact cells` } : {}) };
+    const countsNote =
+      c === 'none'
+        ? 'Steps that need counts are off'
+        : src?.n_exact != null && src.n_cells != null
+          ? partial
+            ? `${fmt(src.n_exact)} of ${fmt(src.n_cells)} cells exact · the rest rounded`
+            : `All ${fmt(src.n_cells)} cells exact`
+          : null;
+    return { ...panel, reason: null, tool: 'Python · numpy', expression: { counts_note: countsNote } };
+  }
+
+  /** Expression data's run: the new choice, recorded as rpc records it (the counts as their key, the exact cells). */
+  private exprRun(params: Record<string, unknown>): Record<string, unknown> {
+    const info = this.expr?.info ?? { has_x: true, layers: [], show: false, headline: null, default_x: null, default_counts: { layer: 'counts' } };
+    const x = typeof params.x_layer === 'string' ? params.x_layer : 'X';
+    const key = typeof params.counts === 'string' ? params.counts : 'none';
+    const counts = countsFromKey(key, params.keep_exact === true);
+    const note = mockNote(info, x === 'X' ? null : x, counts, false, this.expr?.note?.open);
+    this.expr = { info, note };
+    const out: Record<string, unknown> = { x_layer: x, counts: key, keep_exact: params.keep_exact === true };
+    if (note.n_exact != null) Object.assign(out, { n_exact: note.n_exact, n_cells: note.n_cells });
+    return out;
   }
 
   /** Attach Metadata's run on the mock: the table's columns join obs as categories, the cells' values cycling the
@@ -1875,7 +1993,7 @@ export class MockBackend implements Backend {
         else
           result = { format: 'h5ad', format_label: 'AnnData .h5ad, gzip', bytes: 94_859_278, n_obs: 18_518, n_vars: 8799,
             matrices: ['X', 'counts', 'counts_log1p'].map((n) => ({ name: n, nnz: nnz(8.5), dtype: 'float32', sparse: true })),
-            obsm: ['X_2Dumap', 'X_3Dumap', 'X_pca'], can_cap_barcodes: false };
+            obsm: ['X_2Dumap', 'X_3Dumap', 'X_pca'], can_cap_barcodes: false, ...(mockExpression(name) ? { expression: mockExpression(name) } : {}) };
         break;
       }
       case 'dataset.open': {
@@ -1897,8 +2015,10 @@ export class MockBackend implements Backend {
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS; // the file's views
-        // a file with no X (a name with "nox"): sclab-web's Python puts a layer in its place and warns
-        result = { ...MOCK_SUMMARY, name, ...(/nox/i.test(name) ? { open_warnings: ['No X in the file · using layer logcounts as X · steps that need counts may be off'] } : {}) };
+        // a file with no X or no counts layer (mockExpression): the choice sent, else the backend's defaults (then the
+        // old warning toast, for "nox")
+        this.openExpression(name, p);
+        result = { ...MOCK_SUMMARY, name, ...this.exprSummary() };
         break;
       }
       case 'dataset.view': {
@@ -1915,6 +2035,7 @@ export class MockBackend implements Backend {
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS;
+        this.expr = null;
         result = this.summary();
         break;
       }
@@ -2084,8 +2205,10 @@ export class MockBackend implements Backend {
         }
         // sclab refuses the steps that read X while it is not loaded
         if (this.lazy && !LAZY_OK.has(p.step)) throw valueError(LOAD_FIRST);
+        // rpc refuses the steps that need counts while Counts is None
+        if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
         // Gene Expression (plot only) and Attach Metadata are quick; sclab records their resolved values
-        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata';
+        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === EXPR_STEP;
         await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
         let params = p.params;
@@ -2095,6 +2218,7 @@ export class MockBackend implements Backend {
           if (panel.reason) throw valueError(panel.reason);
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') this.attach(params);
+          if (p.step === EXPR_STEP) params = this.exprRun(params);
         }
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
@@ -2123,7 +2247,7 @@ export class MockBackend implements Backend {
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
-        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry };
+        result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry };
         break;
       case 'results.list':
         result = [...this.results.values()].map((r) => r.info);
