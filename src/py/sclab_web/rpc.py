@@ -34,7 +34,8 @@ class Live:
     def __init__(self):
         self.session = None  # sclab.session.Session
         # a Zarr opened lazily (dataset.view): its root group (sclab.io.open_zarr), for gene values and what the
-        # store holds; None once loaded (dataset.load) or for a dataset read whole
+        # store holds; an .h5ad read lazily (view only until its layer roles): the open h5py File (_close_store);
+        # None once loaded (dataset.load, the step Layer roles) or for a dataset read whole
         self.store = None
         self.name: str | None = None
         self.source: str | None = None
@@ -173,6 +174,17 @@ def _clear_caches() -> None:
     _BUFFERS.clear()
 
 
+def _close_store(slot: Live) -> None:
+    """Forget a slot's store; an .h5ad's (an h5py File, read lazily: view only for want of layer roles) is closed
+    (sclab's load_x closes it once loaded; a cancelled load leaves it open). A Zarr's root group holds no file."""
+    store, slot.store = slot.store, None
+    if store is not None and type(store).__module__.startswith("h5py"):
+        try:
+            store.close()
+        except Exception:  # noqa: BLE001 - closed already
+            pass
+
+
 def _set_active(key: str | None) -> None:
     S.live = S.datasets[key] if key is not None else Live()
     S.active = key
@@ -194,9 +206,11 @@ def _reading(replace: bool = False, activate: bool = True):
         _release_table()
     key = None
     if not add and prev is not None:
-        del S.datasets[prev]
+        _close_store(S.datasets.pop(prev))
         key, prev = (prev if S.multi else None), None
     if not S.multi:
+        for slot in S.datasets.values():
+            _close_store(slot)
         S.datasets.clear()
     S.live, S.active = Live(), None
     _clear_caches()
@@ -205,6 +219,7 @@ def _reading(replace: bool = False, activate: bool = True):
     try:
         yield
     except BaseException:
+        _close_store(S.live)  # the new slot, never registered
         _set_active(prev if prev in S.datasets else None)
         raise
     if key is None:
@@ -243,7 +258,8 @@ def _drop(key: str) -> int:
     if key == S.active:
         _release_table()
         _set_active(None)
-    slot.session = slot.store = None
+    _close_store(slot)
+    slot.session = None
     return n
 
 
@@ -762,6 +778,8 @@ def dataset_close():
         _drop(S.active)
     _set_active(None)
     if not S.multi:
+        for slot in S.datasets.values():
+            _close_store(slot)
         S.datasets.clear()
     _MERGE.clear()
     gc.collect()
@@ -1777,12 +1795,10 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
 
 
 def _loaded_by_step() -> None:
-    """The step Layer roles loaded a view-only dataset: its store is no longer needed (an .h5ad's file closed)."""
+    """The step Layer roles loaded a view-only dataset: its store is no longer needed (an .h5ad's file: sclab's load_x
+    closed it)."""
     if S.store is not None and S.session is not None and S.session.bytes_to_load is None:
-        close = getattr(S.store, "close", None)
-        if callable(close) and type(S.store).__module__.startswith("h5py"):
-            close()
-        S.store = None
+        _close_store(S.live)
 
 
 # steps whose runs report progress (sclab dev48: Session.run(progress=cb), cb(i, n)), by the label of the job's sub-line.

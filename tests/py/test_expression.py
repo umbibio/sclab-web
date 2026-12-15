@@ -447,8 +447,8 @@ def test_no_roles_x_not_counts(tmp_path):
 
 
 def test_workaround_feature_detected(tmp_path, monkeypatch):
-    # the pinned sclab (dev64) copies only raw counts into a missing counts layer: the probe sees it, so with a log X
-    # nothing stands in for the counts layer; a sclab that copies any X turns the workaround on
+    # the pinned sclab (dev66, as dev64) copies only raw counts into a missing counts layer: the probe sees it, so with
+    # a log X nothing stands in for the counts layer; a sclab that copies any X turns the workaround on
     assert expression.sclab_copies_x() is False
     c = _counts()
     path = _write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c))

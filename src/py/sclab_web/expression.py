@@ -15,14 +15,15 @@ dialog applies the confident ones (``plan``). adata.raw with X's genes is a row 
   counts layer; none: the steps that need counts say so. Recorded in ``adata.uns["sclab"]["web_x_layer"]`` (JSON,
   ``note``; it travels with a snapshot or an export, and the generated code reproduces it, ``code``);
 - view only: no matrix to analyze (Decide later; or no X and nothing chosen, nothing recorded): the dataset opens
-  lazily, X and the layers left in the file (sclab's lazy read, as a Zarr in view only; an .h5ad through h5py), and
+  lazily, X and the layers left in the file (sclab's lazy read, as a Zarr in view only; an .h5ad too, sclab dev66), and
   every step says "Set layer roles first" until the step Layer roles names one (it loads them then). A Session is
   never built on an AnnData whose X is None and isn't lazy (``check_x``);
 - the steps "Layer roles" (set_layer_roles) and "Transform layer" (transform_layer) after opening.
 
-sclab copies X into a missing counts layer when X looks like raw counts (dev64, the pin; before dev64 whatever X held).
-With roles that name no Raw counts, ``no_copy`` keeps it from doing so: X stands in as the counts layer while sclab
-builds the dataset, then that entry is removed (feature-detected, ``sclab_copies_x``, for a sclab that copies any X).
+sclab copies X into a missing counts layer when X looks like raw counts (dev64 to dev66, the pin; before dev64
+whatever X held; sclab's counts_layer=None, after dev66, is to replace this). With roles that name no Raw counts,
+``no_copy`` keeps it from doing so: X stands in as the counts layer while sclab builds the dataset, then that entry is
+removed (feature-detected, ``sclab_copies_x``, for a sclab that copies any X).
 The generated script calls sclab's ``ensure_x_and_counts`` after its load line: the roles' lines go before it, and it
 is dropped where it would differ from the app (no Raw counts; view only at open, the step Layer roles sets X).
 """
@@ -951,18 +952,16 @@ def _stored_note(group) -> dict | None:
 
 
 def read_lazy(path: str):
-    """``path`` read with X and the layers left in it (sclab's lazy read: a .zarr by read_adata(lazy=True), an .h5ad
-    through h5py the same way, the file kept open), and the open group (for the summary and gene values)."""
-    p = str(path).rstrip("/").lower()
-    if p.endswith(".zarr"):
-        from sclab.io import open_zarr, read_adata
+    """``path`` read with X and the layers left in it (sclab's ``read_adata(lazy=True)``: a .zarr, or a local .h5ad,
+    whose file stays open until load_x closes it), and the open group (for the summary and gene values): a .zarr's
+    root group (sclab.io.open_zarr), an .h5ad's h5py File (the one sclab reads from: close it to free a dataset never
+    loaded)."""
+    from sclab.io import open_zarr, read_adata
 
-        return read_adata(path, lazy=True), open_zarr(path)
-    import h5py
-    from sclab._io import _read_in_parts
-
-    f = h5py.File(path, "r")
-    return _read_in_parts(f, None, True, None), f
+    adata = read_adata(path, lazy=True)
+    if str(path).rstrip("/").lower().endswith(".zarr"):
+        return adata, open_zarr(path)
+    return adata, _lazy_group(adata)
 
 
 def load(adata) -> None:
@@ -987,8 +986,8 @@ _COPIES = None
 
 
 def sclab_copies_x() -> bool:
-    """Whether sclab's DatasetCore copies a non-count X into a missing counts layer (dev62 did; dev64, the pin, copies
-    raw counts only: False). Probed once on a 1 x 2 matrix."""
+    """Whether sclab's DatasetCore copies a non-count X into a missing counts layer (dev62 did; dev64 to dev66, the
+    pin, copy raw counts only: False). Probed once on a 1 x 2 matrix."""
     global _COPIES
     if _COPIES is None:
         import numpy as np
