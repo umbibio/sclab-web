@@ -38,6 +38,12 @@ npm run test:py         # pytest: real kernel + comm round trip, server extensio
 uv build --wheel        # after build:kernel: the wheel with the web build inside
 ```
 
+With JupyterLab installed (`pip install "sclab-web[lab]"`, or `node scripts/kernel-env.mjs --lab`), the same server
+serves Lab at `/lab`. The app's kernel menu (top bar) then has Open in JupyterLab and Open a notebook on this kernel
+(`<dataset>-live.ipynb`, `from sclab_web import live; adata = live.adata()`, sharing the app's kernel); design in
+docs/contracts/kernel-backends.md ("JupyterLab and a notebook on the app's kernel"). End-to-end check:
+`npm run check:kernel-lab -- --venv <venv with the lab extra>`.
+
 ### Run on JupyterHub
 
 Install the `sclab-web` wheel into the single-user environment (the image the spawner starts). Its server extension is

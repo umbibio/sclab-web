@@ -24,6 +24,8 @@
   import Icon from '../Icon.svelte';
   import KernelInstallCard from '../settings/KernelInstallCard.svelte';
   import { packages } from '../../state/packages.svelte';
+  import { lab } from '../../state/lab.svelte';
+  import { LAB } from '../../state/labStrings';
 
   const job = $derived(steps.job);
   /** a kernel install of the step's feature (its card has the progress, output and Stop) */
@@ -159,6 +161,8 @@
       {@render bar()}
       {#if job.phase === 'saving'}
         <span class="line">Saving restore point</span>
+      {:else if runtime.activity.waiting}
+        <span class="line">{LAB.waiting}</span>
       {:else if dsJob}
         <span class="line" title={job.lastLine}>{job.lastLine}</span>
       {:else if exp && !job.lastLine}
@@ -174,7 +178,7 @@
         <!-- switching: nothing to cancel -->
       {:else if dsJob?.onCancel}
         <div class="act">
-          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => steps.cancel()}>Cancel</button>
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => lab.cancel(label, () => steps.cancel())}>Cancel</button>
           {#if dsJob.cancelNote}<span class="hint">{dsJob.cancelNote}</span>{/if}
         </div>
       {:else if canCancel || s3job}
@@ -184,7 +188,7 @@
             class="btn"
             data-sc="btn-secondary"
             title={load ? 'Stays view only' : dsLoad ? `Next Python instruction · ${backTo}` : undefined}
-            onclick={() => (s3job ? s3save.cancel() : steps.cancel())}>Cancel</button
+            onclick={() => (s3job ? s3save.cancel() : lab.cancel(label, () => steps.cancel()))}>Cancel</button
           >
           {#if !load && !dsLoad}<span class="hint"
             >{s3job || exp?.kind === 'server'

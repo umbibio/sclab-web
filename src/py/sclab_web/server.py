@@ -7,6 +7,10 @@ are the app's public code, hold no user data, and a browser loads them as module
 XSRF header), which a JupyterHub single-user server refuses to authenticate by cookie. Auto-enabled by
 ``jupyter-config/jupyter_server_config.d/sclab_web.json``.
 
+With JupyterLab installed (``sclab-web[lab]``) the server serves it at ``{base_url}lab`` too (its own server
+extension); the profile then says where (``lab``), and the app offers "Open in JupyterLab" and "Open a notebook on this
+kernel".
+
 Under ``jupyterhub-singleuser`` (setup 4, docs/contracts/kernel-backends.md) the profile also says so: ``hub`` with the
 server's owner, its name and the Hub's control panel and login URLs. Nothing secret goes into the page: no token (the
 single-user server's ``JUPYTERHUB_API_TOKEN`` included), no cookie value.
@@ -50,20 +54,38 @@ def hub_info(identity_provider, environ=None) -> dict | None:
     }
 
 
-def profile_tag(base_url: str, hub: dict | None = None) -> str:
+def lab_url(serverapp) -> str | None:
+    """Where this server serves JupyterLab (``{base_url}lab``), or None when it doesn't (not installed, or the
+    ``jupyterlab`` server extension disabled)."""
+    mgr = getattr(serverapp, "extension_manager", None)
+    if mgr is None:
+        return None
+    ext = mgr.extensions.get("jupyterlab")
+    if ext is None or not ext.enabled or not mgr.linked_extensions.get("jupyterlab"):
+        return None
+    for app in mgr.extension_apps.get("jupyterlab", ()):
+        url = getattr(app, "app_url", None)
+        if isinstance(url, str) and url:
+            return url_path_join(serverapp.base_url, url)
+    return None
+
+
+def profile_tag(base_url: str, hub: dict | None = None, lab: str | None = None) -> str:
     """The script tag the app reads (``#sclab-kernel``): a same-origin KernelProfile without a token (the cookie
-    login covers it); under a Hub, its ``hub`` fields."""
+    login covers it); under a Hub, its ``hub`` fields; ``lab``: JupyterLab's path on this server, when it serves it."""
     profile: dict = {"baseUrl": base_url, "sameOrigin": True}
     if hub:
         profile["hub"] = hub
+    if lab:
+        profile["lab"] = lab
     data = json.dumps(profile)
     # nothing in the JSON may close the tag
     data = data.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
     return f'<script id="sclab-kernel" type="application/json">{data}</script>'
 
 
-def inject(html: str, base_url: str, hub: dict | None = None) -> str:
-    tag = profile_tag(base_url, hub)
+def inject(html: str, base_url: str, hub: dict | None = None, lab: str | None = None) -> str:
+    tag = profile_tag(base_url, hub, lab)
     i = html.lower().find("</head>")
     return html[:i] + tag + html[i:] if i >= 0 else tag + html
 
@@ -81,7 +103,7 @@ class IndexHandler(JupyterHandler):
         self.set_header("Content-Type", "text/html; charset=UTF-8")
         self.set_header("Cache-Control", "no-cache")
         hub = hub_info(self.identity_provider)
-        self.finish(inject(index.read_text(encoding="utf-8"), self.base_url, hub))
+        self.finish(inject(index.read_text(encoding="utf-8"), self.base_url, hub, lab_url(self.serverapp)))
 
 
 class StaticHandler(FileFindHandler):

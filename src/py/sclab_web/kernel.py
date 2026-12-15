@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any
 
-from . import rpc
+from . import live, rpc
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -1004,6 +1004,7 @@ class _Bridge:
             out = {"ok": False, "error": {"type": type(e).__name__, "message": str(e) or type(e).__name__}}
         finally:
             self.current = None
+            live.app_called()
         if out and not out.get("ok") and isinstance(out.get("error"), dict):
             out["error"] = scrub_error(out["error"])
         self.send(comm, {"id": rid, **out}, buffers or None)
@@ -1018,6 +1019,75 @@ _bridge = _Bridge()
 
 
 _atexit_set: list = []
+# when register() ran last (time.monotonic()): sclab_web.live finds the package the app uses by it
+_REGISTERED: list = [0.0]
+
+
+# ---------------------------------------------------------------- a notebook on this kernel (sclab_web.live)
+
+
+@rpc.method("live.check")
+def live_check():
+    """Changes made outside the app (a notebook's cells) not reported yet: History rows added. ``{found: [{id, name,
+    changes}]}``."""
+    return {"found": live.after_cell(rpc) if _current() else []}
+
+
+@rpc.method("live.notebook")
+def live_notebook(name: str | None = None):
+    """The notebook the app opened on this kernel (its file name): named in History rows of changes made there."""
+    live._NOTEBOOK[0] = str(name) if name else None
+    return {}
+
+
+def _current() -> bool:
+    """This package is the one the app registered last (an older copy's state is not the app's)."""
+    best = max((getattr(m, "_REGISTERED", [0.0])[0] for n, m in list(sys.modules.items()) if m is not None and n.endswith(".kernel") and (n == "sclab_web.kernel" or n.startswith("_sclab_web_app_"))), default=0.0)
+    return _REGISTERED[0] > 0 and _REGISTERED[0] >= best
+
+
+def _pre_cell(*_a) -> None:
+    if _current():
+        with contextlib.suppress(Exception):
+            live.before_cell(rpc)
+
+
+def _post_cell(*_a) -> None:
+    if _current():
+        try:
+            live.after_cell(rpc)
+        except Exception as e:  # noqa: BLE001 - never break the notebook's cell
+            print(f"sclab-web: could not check the data · {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _session_code(fn):
+    """session.code with each "Changed outside the app" row as a comment line (live.code_lines)."""
+
+    def handler(*a, **kw):
+        out = fn(*a, **kw)
+        adata = rpc.S.adata
+        if adata is not None and isinstance(out, dict) and isinstance(out.get("code"), str):
+            from sclab import read_step_history
+
+            out["code"] = live.code_lines(out["code"], read_step_history(adata))
+        return out
+
+    handler.__doc__ = fn.__doc__
+    return handler
+
+
+def _cell_hooks() -> None:
+    """IPython's pre_run_cell / post_run_cell (a notebook's cells; the app's own code runs silent, without them)."""
+    try:
+        from IPython import get_ipython
+    except ImportError:
+        return
+    ip = get_ipython()
+    if ip is None:
+        return
+    for name, fn in (("pre_run_cell", _pre_cell), ("post_run_cell", _post_cell)):
+        if fn not in ip.events.callbacks.get(name, []):
+            ip.events.register(name, fn)
 
 
 def _register_installs() -> None:
@@ -1053,5 +1123,9 @@ def register(root: str | None = None) -> None:
     rpc.set_progress(_bridge.progress)
     rpc.S.environment = "kernel"  # packages: the kernel's own environment
     _register_installs()
+    rpc.HANDLERS["session.code"] = _session_code(rpc.session_code)
+    live._EVENT[0] = lambda ev: _bridge.event(ev, id=None)
+    _REGISTERED[0] = time.monotonic()
+    _cell_hooks()
     # re-registering replaces the target, so a second copy of the sources (a newer app) takes over
     get_comm_manager().register_target(TARGET, _bridge.on_open)

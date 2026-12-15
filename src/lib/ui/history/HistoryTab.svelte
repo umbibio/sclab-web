@@ -10,6 +10,7 @@
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import { historyRows } from './historyRows';
+  import { LAB } from '../../state/labStrings';
 
   const loadParams = $derived.by(() => {
     const src = dataset.source;
@@ -65,13 +66,14 @@
       <tr id="hist-{r.id}" data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair} class:hl={r.index !== null && citations.focusRow === r.index}>
         <td class="r n">{r.n}</td>
         <td class="step">
-          {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{r.step}
+          {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
           {#if r.rp}
             <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
           {/if}
         </td>
         <td class="params">
           {r.params}
+          {#if r.outside}<span class="nrepro">{LAB.notReproducible}</span>{/if}
           {#if refs.length}
             <span class="refs"
               >{CIT.refs}
@@ -140,6 +142,18 @@
     display: inline-flex;
     vertical-align: middle;
     margin-right: var(--sc-s-1);
+    color: var(--sc-muted);
+  }
+  .outside {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-right: var(--sc-s-1);
+    color: var(--sc-warn);
+  }
+  .nrepro {
+    display: block;
+    margin-top: 2px;
+    font-family: var(--sc-font-ui);
     color: var(--sc-muted);
   }
   .rp {

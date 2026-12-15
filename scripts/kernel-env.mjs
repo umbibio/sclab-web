@@ -2,7 +2,8 @@
 // (built from a git ref of the sclab checkout, from a clean `git archive`; the checkout is only read) and this package
 // in editable mode, plus the test extras.
 //
-//   node scripts/kernel-env.mjs [--sclab-repo PATH] [--ref 90c13af] [--wheel FILE] [--venv .venv-kernel]
+//   node scripts/kernel-env.mjs [--sclab-repo PATH] [--ref 90c13af] [--wheel FILE] [--venv .venv-kernel] [--lab]
+//   --lab: JupyterLab too (the package's `lab` extra), e.g. a throwaway venv for npm run check:kernel-lab
 //   .venv-kernel/bin/sclab-web            run the app (needs `npm run build:kernel` first)
 //   .venv-kernel/bin/python -m pytest     the Python tests
 //
@@ -34,6 +35,7 @@ const { values: args } = parseArgs({
     wheel: { type: 'string' },
     venv: { type: 'string', default: join(root, '.venv-kernel') },
     python: { type: 'string', default: '3.12' },
+    lab: { type: 'boolean', default: false },
   },
 });
 
@@ -60,7 +62,7 @@ try {
     wheel = join(out, readdirSync(out).find((f) => f.endsWith('.whl')));
   }
   // sclab's wheel first (this package asks for sclab>=...: the local wheel satisfies it), then the editable install
-  run(uv, ['pip', 'install', '--python', py, '--prerelease', 'allow', wheel, '-e', `${root}[test]`]);
+  run(uv, ['pip', 'install', '--python', py, '--prerelease', 'if-necessary', wheel, '-e', `${root}[${args.lab ? 'test,lab' : 'test'}]`]);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
