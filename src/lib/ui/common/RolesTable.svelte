@@ -3,13 +3,19 @@
      most 6 rows before it scrolls, then Analyze with. One Raw counts: the option is disabled in the other rows ("Raw
      counts · counts has it"); a Raw counts row whose values aren't whole numbers gets the amber "Not whole numbers".
      Analyze with a layer: the muted "Steps read <layer> · nothing is copied". Shared by the size check and the step
-     Layer roles (state/expression holds the words and the rules). -->
+     Layer roles (state/expression holds the words and the rules).
+     Inferred roles (designer's spec, cautious inference): an inferred row's muted "Suggested" tag after its select
+     (tooltip: why) until the user changes or confirms it; an unset row's select reads "Choose a role" and, while any
+     row is unset, "Matrices without a role are ignored" under the table; a name its content contradicts: the Detected
+     cell amber ("Named counts · not whole numbers"); adata.raw with other genes: a muted row, "Not usable". -->
 <script lang="ts">
-  import type { LayerRole, MatrixKind } from '../../backend';
+  import type { LayerRole, RawOther, RoleMatrix } from '../../backend';
   import {
     ANALYZE_LABEL,
     analyzeNote,
     analyzeOptions,
+    anyUnset,
+    CHOOSE_ROLE,
     COL_DETECTED,
     COL_MATRIX,
     COL_ROLE,
@@ -17,7 +23,13 @@
     LATER,
     NOT_WHOLE,
     notWhole,
+    RAW_NOT_USABLE,
+    RAW_OTHER_TIP,
+    rawOtherLabel,
     roleOptions,
+    SUGGESTED,
+    suggestedTip,
+    UNSET_NOTE,
     type RolesForm,
   } from '../../state/expression';
 
@@ -25,14 +37,17 @@
     matrices,
     hasX,
     form,
+    rawOther = null,
     later = true,
     locked = false,
     prefix,
     onchange,
   }: {
-    matrices: { name: string; kind: MatrixKind; label: string }[];
+    matrices: RoleMatrix[];
     hasX: boolean;
     form: RolesForm;
+    /** adata.raw with other genes: shown muted, not usable */
+    rawOther?: RawOther | null;
     /** offer Decide later always (the size check); the step only while nothing qualifies */
     later?: boolean;
     locked?: boolean;
@@ -43,17 +58,23 @@
 
   const names = $derived(matrices.map((m) => m.name));
   const options = $derived(analyzeOptions(names, form.roles, hasX, later));
+  const unset = $derived(anyUnset(names, form.roles));
+  /** rows the user changed or confirmed (opened, then left): no "Suggested" tag */
+  let seen = $state<Record<string, boolean>>({});
+  let armed: Record<string, boolean> = {};
 
   function setRole(name: string, role: LayerRole) {
+    seen[name] = true;
     const roles = { ...form.roles, [name]: role };
     onchange({ roles, analyze: keepAnalyze(names, roles, hasX, form.analyze) });
   }
   function setAnalyze(v: string) {
     onchange({ roles: form.roles, analyze: v === LATER ? null : v });
   }
+  const tagged = (m: RoleMatrix): boolean => !!m.hint && form.roles[m.name] !== undefined && !seen[m.name];
 </script>
 
-<div class="wrap" class:scroll={matrices.length > 6}>
+<div class="wrap" class:scroll={matrices.length + (rawOther ? 1 : 0) > 6}>
   <table>
     <thead>
       <tr><th scope="col">{COL_MATRIX}</th><th scope="col">{COL_DETECTED}</th><th scope="col">{COL_ROLE}</th></tr>
@@ -62,26 +83,43 @@
       {#each matrices as m (m.name)}
         <tr>
           <td class="mono">{m.name}</td>
-          <td class="muted">{m.label}</td>
+          {#if m.conflict}<td class="amber-cell">{m.conflict}</td>{:else}<td class="muted">{m.label}</td>{/if}
           <td>
-            <select
-              name="{prefix}-{m.name}"
-              class="field"
-              data-sc="field"
-              aria-label="{COL_ROLE}: {m.name}"
-              disabled={locked}
-              value={form.roles[m.name] ?? 'ignore'}
-              onchange={(e) => setRole(m.name, e.currentTarget.value as LayerRole)}
-            >
-              {#each roleOptions(form.roles, m.name) as o (o.value)}<option value={o.value} disabled={o.disabled}>{o.label}</option>{/each}
-            </select>
+            <div class="cell">
+              <select
+                name="{prefix}-{m.name}"
+                class="field"
+                data-sc="field"
+                aria-label="{COL_ROLE}: {m.name}"
+                disabled={locked}
+                value={form.roles[m.name] ?? ''}
+                onpointerdown={() => (armed[m.name] = true)}
+                onkeydown={() => (armed[m.name] = true)}
+                onblur={() => {
+                  if (armed[m.name]) seen[m.name] = true;
+                }}
+                onchange={(e) => setRole(m.name, e.currentTarget.value as LayerRole)}
+              >
+                {#if form.roles[m.name] === undefined}<option value="" disabled>{CHOOSE_ROLE}</option>{/if}
+                {#each roleOptions(form.roles, m.name) as o (o.value)}<option value={o.value} disabled={o.disabled}>{o.label}</option>{/each}
+              </select>
+              {#if tagged(m)}<span class="tag" title={suggestedTip(m.hint!, form.roles[m.name])}>{SUGGESTED}</span>{/if}
+            </div>
             {#if notWhole(m.kind, form.roles[m.name])}<span class="amber">{NOT_WHOLE}</span>{/if}
           </td>
         </tr>
       {/each}
+      {#if rawOther}
+        <tr class="off" title={RAW_OTHER_TIP}>
+          <td class="mono">{rawOther.name}</td>
+          <td>{rawOtherLabel(rawOther.n_vars)}</td>
+          <td>{RAW_NOT_USABLE}</td>
+        </tr>
+      {/if}
     </tbody>
   </table>
 </div>
+{#if unset}<p class="unset">{UNSET_NOTE}</p>{/if}
 <label class="analyze">
   <span class="lbl">{ANALYZE_LABEL}</span>
   <select
@@ -139,6 +177,32 @@
   }
   td select {
     width: 100%;
+  }
+  .cell {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .cell select {
+    flex: 1;
+    min-width: 0;
+  }
+  .tag {
+    flex: none;
+    color: var(--sc-muted);
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  .amber-cell {
+    color: var(--sc-warn-ink);
+  }
+  tr.off td {
+    color: var(--sc-muted);
+  }
+  .unset {
+    margin-top: var(--sc-s-1);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
   }
   .amber {
     display: block;

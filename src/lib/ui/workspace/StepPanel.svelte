@@ -252,6 +252,7 @@
                 matrices={roleMatrices}
                 hasX={roleMatrices.some((m) => m.name === 'X')}
                 form={rolesForm}
+                rawOther={panel?.layer_roles?.raw_other ?? null}
                 later={false}
                 locked={ctlOff}
                 prefix="step-roles"

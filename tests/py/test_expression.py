@@ -120,7 +120,8 @@ def test_lognorm_not_reversible(tmp_path):
     e = call("dataset.inspect", path=path)["expression"]
     assert e["layers"][0]["name"] == "X" and e["layers"][0]["kind"] == "lognorm"
     assert e["layers"][0]["label"] == "Log-normalized" and e["layers"][0]["target_sum"] == 10000.0
-    assert e["show"] and e["roles"] == {"X": "lognorm", "ln": "lognorm"} and e["analyze"] == "X"
+    # X next to another matrix and an unknown name: nothing inferred, Decide later
+    assert e["show"] and e["roles"] == {} and e["analyze"] is None
 
 
 def test_k_counts_smallest_value(tmp_path):
@@ -165,19 +166,178 @@ def test_suggested_roles(mixed):
     path, _, _ = mixed
     e = call("dataset.inspect", path=path)["expression"]
     assert e["has_x"] is False and e["show"] and e["from_sclab"] is False
-    assert e["roles"] == {"raw": "counts", "logcounts": "lognorm", "partial": "lognorm", "scaled": "ignore"}
-    assert e["analyze"] == "logcounts"  # the first Log-normalized layer
+    # name and content agree: raw, logcounts, scaled; "partial" (an unknown name) unset
+    assert e["roles"] == {"raw": "counts", "logcounts": "lognorm", "scaled": "scaled"}
+    assert e["analyze"] == "logcounts"  # the inferred Log-normalized layer
+    assert {l["name"]: l.get("hint") for l in e["layers"]} == {"raw": "name", "logcounts": "name", "partial": None,
+                                                                "scaled": "name"}
 
 
 def test_suggestions_one_raw_counts(tmp_path):
     c = _counts()
-    # X integer counts: no section (as before); a layer named "counts" is the Raw counts one before X
+    # X integer counts next to layers: the section; the layer named "counts" is Raw counts, X and "other" unset
     e = call("dataset.inspect", path=_write(tmp_path, {"counts": c, "other": c}, x=c))["expression"]
-    assert e["show"] is False
-    assert e["roles"] == {"X": "ignore", "counts": "counts", "other": "ignore"} and e["analyze"] == "counts"
+    assert e["show"] is True
+    assert e["roles"] == {"counts": "counts"} and e["analyze"] == "counts"
     # only a scaled X: nothing to analyze by default (Decide later)
     e = call("dataset.inspect", path=_write(tmp_path, {}, x=_scaled(c)))["expression"]
-    assert e["show"] and e["roles"] == {"X": "ignore"} and e["analyze"] is None
+    assert e["show"] and e["roles"] == {} and e["analyze"] is None
+
+
+# ---------------------------------------------------------------- the inference matrix (names and content)
+
+
+def _infer(tmp_path, layers: dict, x=None, raw=None):
+    """dataset.inspect's expression of a file with ``layers``, ``x`` and an adata.raw (``raw``: (matrix, gene names))."""
+    a = ad.AnnData(
+        X=None if x is None else sp.csr_matrix(x.astype(np.float32)),
+        obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+        var=pd.DataFrame(index=[f"g{i}" for i in range(G)]),
+    )
+    for k, m in layers.items():
+        a.layers[k] = sp.csr_matrix(m.astype(np.float32))
+    if raw is not None:
+        m, genes = raw
+        r = ad.AnnData(sp.csr_matrix(m.astype(np.float32)), obs=a.obs.copy(), var=pd.DataFrame(index=genes))
+        a.raw = r
+    out = tmp_path / f"i{len(list(tmp_path.iterdir()))}.h5ad"
+    a.write_h5ad(out)
+    return str(out), call("dataset.inspect", path=str(out))["expression"]
+
+
+def _rows(e):
+    return {l["name"]: (l.get("hint"), l.get("conflict")) for l in e["layers"]}
+
+
+def test_infer_x_alone(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {}, x=c)
+    assert e["roles"] == {"X": "counts"} and e["analyze"] == "X" and _rows(e) == {"X": ("content", None)}
+    assert e["show"] is False  # integer X alone: no section, as before
+    _, e = _infer(tmp_path, {}, x=_lognorm(c))
+    assert e["roles"] == {"X": "lognorm"} and e["analyze"] == "X" and e["show"] and _rows(e)["X"] == ("content", None)
+
+
+def test_infer_counts_and_logcounts(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"counts": c, "logcounts": _lognorm(c)})
+    assert e["roles"] == {"counts": "counts", "logcounts": "lognorm"} and e["analyze"] == "logcounts"
+    assert _rows(e) == {"counts": ("name", None), "logcounts": ("name", None)}
+
+
+def test_infer_seurat(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"counts": c, "data": _lognorm(c), "scale.data": _scaled(c)}, x=_lognorm(c))
+    assert e["roles"] == {"counts": "counts", "data": "lognorm", "scale.data": "scaled"} and e["analyze"] == "data"
+    assert _rows(e)["X"] == (None, None)  # X never inferred next to other matrices
+
+
+def test_infer_names_case_and_separators(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"Raw-Counts": c, "Log.Norm": _lognorm(c), "Z_Score": _scaled(c)})
+    assert e["roles"] == {"Raw-Counts": "counts", "Log.Norm": "lognorm", "Z_Score": "scaled"}
+
+
+def test_infer_velocity_never_counts(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"spliced": c, "unspliced": _counts(1), "ambiguous": _counts(2)}, x=c)
+    assert e["roles"] == {} and e["analyze"] is None  # Decide later
+    assert all(v == (None, None) for v in _rows(e).values())
+    _, e = _infer(tmp_path, {"spliced": c, "unspliced": _counts(1), "logcounts": _lognorm(c)}, x=c)
+    assert e["roles"] == {"logcounts": "lognorm"} and e["analyze"] == "logcounts"
+
+
+def test_infer_counts_not_whole(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"counts": _lognorm(c), "lognorm": c})
+    assert e["roles"] == {} and e["analyze"] is None
+    assert _rows(e) == {"counts": (None, "Named counts · not whole numbers"), "lognorm": (None, "Named lognorm · whole numbers")}
+    _, e = _infer(tmp_path, {"scaled": _lognorm(c), "logcounts": _scaled(c)})
+    assert _rows(e) == {"scaled": (None, "Named scaled · no negative values"),
+                        "logcounts": (None, "Named logcounts · negative values")}
+
+
+def test_infer_two_named_counts(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"counts": c, "umi": _counts(1), "logcounts": _lognorm(c)})
+    assert e["roles"] == {"logcounts": "lognorm"} and e["analyze"] == "logcounts"
+    assert _rows(e)["counts"] == (None, None) and _rows(e)["umi"] == (None, None)
+
+
+def test_infer_x_int_and_a_lognorm_layer(tmp_path):
+    c = _counts()
+    for name in ("logcounts", "log1p"):
+        _, e = _infer(tmp_path, {name: _lognorm(c)}, x=c)
+        assert e["show"] and e["roles"] == {name: "lognorm"} and e["analyze"] == name  # X unset
+        assert _rows(e) == {"X": (None, None), name: ("name", None)}
+    _, e = _infer(tmp_path, {"counts": c}, x=c)  # integer X + integer "counts": counts the layer, X unset
+    assert e["roles"] == {"counts": "counts"} and e["analyze"] == "counts" and _rows(e)["X"] == (None, None)
+
+
+def test_infer_unknown_names(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"foo": c, "bar": _lognorm(c)})
+    assert e["roles"] == {} and e["analyze"] is None and e["show"]
+
+
+# ---------------------------------------------------------------- adata.raw
+
+
+GENES = [f"g{i}" for i in range(G)]
+
+
+def test_raw_same_genes_a_row(tmp_path):
+    c = _counts()
+    path, e = _infer(tmp_path, {}, x=_lognorm(c), raw=(c, GENES))
+    assert [(l["name"], l.get("raw", False), l["kind"]) for l in e["layers"]] == [("X", False, "lognorm_reversible"),
+                                                                                  ("raw", True, "counts")]
+    assert e["roles"] == {} and e["analyze"] is None and "raw_other" not in e  # never inferred: no name
+    s = call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "lognorm", "raw": "counts"}, analyze="X")
+    a = rpc.S.adata
+    assert "raw" in a.layers and a.layers["raw"] is a.raw.X  # adata.raw as a layer, by reference
+    assert s["expression"]["counts_layer"] == "raw" and rpc.S.session.dataset.counts_layer == "raw"
+    code = call("session.code")["code"]
+    assert 'adata.layers["raw"] = adata.raw.X' in code
+    _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), a)
+    # the step lists it as the layer now, once
+    ps = call("step.panel_state", step=expression.ROLES_STEP)
+    assert [m["name"] for m in ps["layer_roles"]["matrices"]] == ["X", "raw"]
+
+
+def test_raw_analyzed(tmp_path):
+    c = _counts()
+    path, _ = _infer(tmp_path, {}, x=_scaled(c), raw=(_lognorm(c), GENES))
+    call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "scaled", "raw": "lognorm"}, analyze="raw")
+    a = rpc.S.adata
+    assert a.X is a.layers["raw"] and expression.X_FILE in a.layers
+
+
+def test_raw_ignored_not_a_layer(tmp_path):
+    c = _counts()
+    path, _ = _infer(tmp_path, {"counts": c}, x=_lognorm(c), raw=(c, GENES))
+    call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "lognorm", "counts": "counts"}, analyze="X")
+    assert "raw" not in rpc.S.adata.layers
+    ps = call("step.panel_state", step=expression.ROLES_STEP)
+    assert [m["name"] for m in ps["layer_roles"]["matrices"]] == ["X", "counts", "raw"]
+    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"X": "lognorm", "raw": "counts"}, "analyze": "X"})
+    assert rpc.S.adata.layers["raw"] is rpc.S.adata.raw.X and r["entry"]["params"]["raw_layer"] == "raw"
+
+
+def test_raw_named_layer_and_adata_raw(tmp_path):
+    c = _counts()
+    _, e = _infer(tmp_path, {"raw": c}, x=_lognorm(c), raw=(_counts(3), GENES))
+    assert [l["name"] for l in e["layers"]] == ["X", "raw", "raw_2"] and e["roles"] == {"raw": "counts"}
+
+
+def test_raw_other_genes_not_usable(tmp_path):
+    c = _counts()
+    big = np.hstack([c, _counts(4)])
+    path, e = _infer(tmp_path, {}, x=_lognorm(c), raw=(big, [f"h{i}" for i in range(2 * G)]))
+    assert [l["name"] for l in e["layers"]] == ["X"] and e["raw_other"] == {"name": "raw", "n_vars": 2 * G}
+    assert "Unknown" not in str(fail("dataset.open", path=path, name=os.path.basename(path), roles={"raw": "counts"}, analyze="X"))
+    call("dataset.open", path=path, name=os.path.basename(path), roles={"X": "lognorm"}, analyze="X")
+    assert call("step.panel_state", step=expression.ROLES_STEP)["layer_roles"]["raw_other"] == {"name": "raw",
+                                                                                                "n_vars": 2 * G}
 
 
 def test_no_section_for_files_saved_by_sclab(tmp_path):
@@ -192,10 +352,28 @@ def test_no_section_for_files_saved_by_sclab(tmp_path):
 
 def test_x_counts_as_before(tmp_path):
     c = _counts()
-    path = _write(tmp_path, {"logcounts": _lognorm(c)}, x=c)
+    path = _write(tmp_path, {}, x=c)  # X alone: no roles (sclab's way)
     s = call("dataset.open", path=path, name="f.h5ad")
     assert "expression" not in s and "open_warnings" not in s
     assert "counts" in rpc.S.adata.layers  # sclab's copy of the integer X, as before
+
+
+def test_no_dialog_applies_only_confident_roles(tmp_path):
+    # integer X + "logcounts", opened with no dialog: logcounts Log-normalized and analyzed; X (no name) unset, kept
+    c = _counts()
+    s = call("dataset.open", path=_write(tmp_path, {"logcounts": _lognorm(c)}, x=c), name="f.h5ad")
+    assert "open_warnings" not in s and "roles_pending" not in s
+    assert s["expression"]["roles"] == {"logcounts": "lognorm"} and s["expression"]["counts_layer"] is None
+    a = rpc.S.adata
+    assert a.X is a.layers["logcounts"] and expression.X_FILE in a.layers and "counts" not in a.layers
+    assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS  # the existing reason
+    # a file saved by sclab: never inferred
+    call("dataset.close")
+    a = ad.read_h5ad(_write(tmp_path, {"logcounts": _lognorm(c)}, x=c))
+    a.uns["sclab"] = {"history": "[]"}
+    a.write_h5ad(tmp_path / "s.h5ad")
+    s = call("dataset.open", path=str(tmp_path / "s.h5ad"), name="s.h5ad")
+    assert "expression" not in s and rpc.S.adata.layers["logcounts"] is not rpc.S.adata.X
 
 
 # ---------------------------------------------------------------- the roles at open
@@ -259,10 +437,11 @@ def test_bad_roles(mixed):
 
 
 def test_no_roles_x_not_counts(tmp_path):
-    # X log data, no roles chosen (no dialog: an older app): X stays, no counts layer made from it
+    # X log data, no roles chosen (no dialog): "scaled" Scaled, X (unset) stays analyzed, no counts layer made from it
     c = _counts()
     s = call("dataset.open", path=_write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c)), name="f.h5ad")
-    assert "expression" not in s and "counts" not in rpc.S.adata.layers
+    assert s["expression"]["roles"] == {"scaled": "scaled"} and s["expression"]["analyze"] == "X"
+    assert "counts" not in rpc.S.adata.layers
     assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
     assert fail("step.run", step="qc")["message"] == expression.NEEDS_COUNTS
 
@@ -487,14 +666,14 @@ def test_transform_normalize_scale_copy(mixed, tmp_path):
 
 def test_transform_analyze_with(tmp_path):
     c = _counts()
-    path = _write(tmp_path, {"raw": c}, x=_scaled(c))
-    call("dataset.open", path=path, name="f.h5ad", roles={"X": "scaled", "raw": "counts"}, analyze="raw")
+    path = _write(tmp_path, {"c1": c}, x=_scaled(c))  # "c1": no name hint
+    call("dataset.open", path=path, name="f.h5ad", roles={"X": "scaled", "c1": "counts"}, analyze="c1")
     call("dataset.close")
     # X kept as the analyzed matrix (no roles): the new layer becomes X, the file's X kept
     call("dataset.open", path=path, name="f.h5ad")
-    assert _panel(source="raw", operation="normalize", new_name="ln", role="scaled", analyze=True)["reason"] == expression.ANALYZE_ROLE
+    assert _panel(source="c1", operation="normalize", new_name="ln", role="scaled", analyze=True)["reason"] == expression.ANALYZE_ROLE
     r = call("step.run", step=expression.TRANSFORM_STEP,
-             params={"source": "raw", "operation": "normalize", "new_name": "ln", "role": "lognorm", "analyze": True})
+             params={"source": "c1", "operation": "normalize", "new_name": "ln", "role": "lognorm", "analyze": True})
     a = rpc.S.adata
     assert a.X is a.layers["ln"] and expression.X_FILE in a.layers
     assert r["summary"]["expression"]["analyze"] == "ln" and r["entry"]["params"]["x_kept"] == expression.X_FILE
@@ -519,14 +698,14 @@ def test_replay_on_the_reopened_file(mixed):
 
 def test_replay_after_view_only(tmp_path):
     c = _counts()
-    path = _write(tmp_path, {"logcounts": _lognorm(c)})
+    path = _write(tmp_path, {"lc": _lognorm(c)})  # "lc": no name hint, nothing inferred
     call("dataset.open", path=path, name="f.h5ad")
-    call("step.run", step=expression.ROLES_STEP, params={"roles": {"logcounts": "lognorm"}, "analyze": "logcounts"})
+    call("step.run", step=expression.ROLES_STEP, params={"roles": {"lc": "lognorm"}, "analyze": "lc"})
     hist = json.loads(json.dumps(rpc.S.session.processor.step_history, default=str))
     s = call("dataset.open", path=path, name="f.h5ad", replace=True)
     assert s["roles_pending"] is True
     s = call("session.replay", entries=hist)
-    assert "roles_pending" not in s and rpc.S.adata.X is rpc.S.adata.layers["logcounts"]
+    assert "roles_pending" not in s and rpc.S.adata.X is rpc.S.adata.layers["lc"]
 
 
 # ---------------------------------------------------------------- the generated code
@@ -619,7 +798,7 @@ def test_code_roles_before_sclab_ensure(mixed, tmp_path, choice):
 def test_code_view_only_then_roles(mixed, tmp_path):
     # view only at open: the header's ensure call would pick a layer as X before the step Layer roles; it goes
     path, _, _ = mixed
-    call("dataset.open", path=path, name="f.h5ad")
+    call("dataset.open", path=path, name="f.h5ad", roles={}, analyze=None)
     call("step.run", step=expression.ROLES_STEP, params={"roles": ROLES, "analyze": "logcounts"})
     call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
     code = call("session.code")["code"]

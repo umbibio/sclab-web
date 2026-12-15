@@ -1,6 +1,7 @@
 // Node Pyodide check of Layer roles (sclab_web.expression) through the rpc, as the worker calls it (replies through
-// MEMFS files): dataset.inspect's kinds and suggested roles of a file with no X; dataset.open with nothing chosen (view
-// only: the .h5ad read lazily through h5py, the toast, plots' data, "Set layer roles first"); the step Layer roles
+// MEMFS files): dataset.inspect's kinds and inferred roles of a file with no X; dataset.open with no dialog (the
+// confident roles), nothing inferred (view only, the toast), adata.raw as a layer, Decide later (view only: the .h5ad
+// read lazily through h5py, plots' data, "Set layer roles first"); the step Layer roles
 // (loads, applies); Transform layer (a counts rebuild, int32, the exact cells); no Raw counts (the reason); an open
 // with roles; the generated code. The data is synthetic, made here.
 //   node scripts/check-expression.mjs <sclab-web root>
@@ -58,6 +59,12 @@ a.obs["batch"] = pd.Categorical(["a", "b"] * (n // 2))  # for PCA's reference ba
 a.var["highly_variable"] = np.arange(g) < g // 2
 os.makedirs("/data", exist_ok=True)
 a.write_h5ad("/data/nox.h5ad")
+u = ad.AnnData(obs=a.obs[[]].copy(), var=a.var[[]].copy())
+u.layers["m1"], u.layers["m2"] = a.layers["raw"], a.layers["logcounts"]  # names that hint nothing
+u.write_h5ad("/data/unnamed.h5ad")
+r = ad.AnnData(sp.csr_matrix(x.astype(np.float32)), obs=a.obs[[]].copy(), var=a.var[[]].copy())
+r.raw = ad.AnnData(sp.csr_matrix(c.astype(np.float32)), obs=a.obs[[]].copy(), var=a.var[[]].copy())  # adata.raw: counts, X's genes
+r.write_h5ad("/data/withraw.h5ad")
 N_EXACT = int((~rows).sum())
 `);
 const nExact = py.globals.get('N_EXACT');
@@ -69,11 +76,28 @@ assert(k.raw.kind === 'counts' && k.scaled.kind === 'other', 'raw counts, scaled
 assert(k.logcounts.kind === 'lognorm_reversible' && k.logcounts.reversible_fraction === 1 && k.logcounts.target_sum === 10000, 'logcounts reversible, 10,000');
 assert(k.partial.kind === 'lognorm_reversible' && k.partial.reversible_fraction < 1, 'partial: reversible for some cells');
 const sug = info.expression.roles;
-assert(sug.raw === 'counts' && sug.logcounts === 'lognorm' && sug.scaled === 'ignore' && info.expression.analyze === 'logcounts', `suggested: ${JSON.stringify(sug)} · ${info.expression.analyze}`);
+assert(JSON.stringify(sug) === JSON.stringify({ raw: 'counts', logcounts: 'lognorm', scaled: 'scaled' }) && info.expression.analyze === 'logcounts', `inferred (names and content agree; partial unset): ${JSON.stringify(sug)} · ${info.expression.analyze}`);
+assert(k.raw.hint === 'name' && k.partial.hint === undefined, 'raw Suggested, partial not');
 
-// nothing chosen: view only (lazy through h5py), the toast, plots' data; every step but Layer roles refused
+// no dialog: the confident roles applied
 let s = await call('dataset.open', { path: '/data/nox.h5ad', name: 'nox.h5ad' });
+assert(!s.roles_pending && !s.open_warnings && s.expression.open.text === 'analyze with logcounts · raw counts: raw', `no dialog: ${s.expression.open.text}`);
+assert(py.runPython('import sclab_web.rpc as r; r.S.adata.X is r.S.adata.layers["logcounts"]'), 'no dialog: X is logcounts');
+
+// nothing inferred, nothing chosen: view only, the toast
+s = await call('dataset.open', { path: '/data/unnamed.h5ad', name: 'unnamed.h5ad' });
 assert(s.roles_pending === true && !s.lazy && s.open_warnings?.[0] === 'Set layer roles first', 'view only, the toast');
+
+// adata.raw with X's genes: a row; a role makes it a layer
+const ri = await call('dataset.inspect', { path: '/data/withraw.h5ad' });
+assert(JSON.stringify(ri.expression.layers.map((e) => [e.name, e.kind, !!e.raw])) === JSON.stringify([['X', 'lognorm_reversible', false], ['raw', 'counts', true]]), 'adata.raw: a row');
+s = await call('dataset.open', { path: '/data/withraw.h5ad', name: 'withraw.h5ad', roles: { X: 'lognorm', raw: 'counts' }, analyze: 'X' });
+assert(s.expression.counts_layer === 'raw' && py.runPython('import sclab_web.rpc as r; r.S.adata.layers["raw"] is r.S.adata.raw.X'), 'adata.raw as the Raw counts layer');
+assert((await call('session.code', {})).code.includes('adata.layers["raw"] = adata.raw.X'), 'code: adata.raw as a layer');
+
+// Decide later: view only (lazy through h5py), plots' data; every step but Layer roles refused
+s = await call('dataset.open', { path: '/data/nox.h5ad', name: 'nox.h5ad', roles: {}, analyze: null });
+assert(s.roles_pending === true && !s.lazy && !s.open_warnings, 'Decide later: view only, no toast');
 assert(py.runPython('import sclab_web.rpc as r; r.S.adata.X is None and len(r.S.adata.layers) == 0'), 'nothing read but the metadata');
 assert(!!(await call('obs.table', { offset: 0, limit: 10 })), 'obs reads');
 assert((await call('step.panel_state', { step: 'qc' })).reason === 'Set layer roles first', 'QC: Set layer roles first');

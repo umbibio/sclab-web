@@ -1,5 +1,6 @@
 // Layer roles (designer's spec 2026-12-15): the role of each matrix of a file not saved by sclab (Raw counts,
-// Log-normalized, Scaled, Ignore) and the matrix to analyze, set by the user (detection only suggests). The size check's
+// Log-normalized, Scaled, Ignore) and the matrix to analyze, set by the user (the confident roles inferred from names
+// and content are prefilled, "Suggested"; the others unset, "Choose a role"). The size check's
 // "Layer roles" section and the step of the same name (the table, Analyze with, what Open sends), the steps' History
 // text, the reasons that link to the steps, view only until the roles are set. Every string in one place. Pure: no
 // stores, testable in node.
@@ -8,6 +9,8 @@ import type { ExpressionChoice, ExpressionInfo, ExpressionNote, LayerRole, Layer
 /** The steps (rpc expression.py): their names and History keys. */
 export const ROLES_STEP = 'set_layer_roles';
 export const TRANSFORM_STEP = 'transform_layer';
+
+const fmt = (n: number) => n.toLocaleString('en-US');
 
 // ---------- the words ----------
 export const ROLE_LABELS: Record<LayerRole, string> = { counts: 'Raw counts', lognorm: 'Log-normalized', scaled: 'Scaled', ignore: 'Ignore' };
@@ -25,6 +28,23 @@ export const VIEW_ONLY_TAG = 'View only';
 export const BANNER = 'View only · layer roles not set';
 export const BANNER_BUTTON = 'Set layer roles';
 export const TRANSFORM_LINK = 'Transform layer';
+/** an inferred row's tag, after its select, until the user changes or confirms it (designer's spec) */
+export const SUGGESTED = 'Suggested';
+export const SUGGESTED_NAME_TIP = 'Name and content agree';
+/** X alone, inferred from its content: the tag's tooltip */
+export const suggestedContentTip = (role: LayerRole | undefined): string =>
+  role === 'counts' ? 'Content looks like raw counts' : 'Content looks log-normalized';
+/** the tooltip of a row's "Suggested" tag */
+export const suggestedTip = (hint: 'name' | 'content', role: LayerRole | undefined): string =>
+  hint === 'name' ? SUGGESTED_NAME_TIP : suggestedContentTip(role);
+/** an unset row's select */
+export const CHOOSE_ROLE = 'Choose a role';
+/** under the table while a row is unset */
+export const UNSET_NOTE = 'Matrices without a role are ignored';
+/** adata.raw with other genes: the muted row */
+export const RAW_NOT_USABLE = 'Not usable';
+export const RAW_OTHER_TIP = 'adata.raw has a different gene set';
+export const rawOtherLabel = (nVars: number) => `${fmt(nVars)} genes · differs from X`;
 /** "Raw counts · counts has it": the Raw counts option of the other rows, disabled */
 export const rawTaken = (name: string) => `${ROLE_LABELS.counts} · ${name} has it`;
 /** the muted note under Analyze with, for a layer other than X */
@@ -36,8 +56,6 @@ export const NEEDS_COUNTS = 'Needs raw counts · see Layer roles';
 export const NEEDS_LOGNORM = 'Needs log-normalized data · see Layer roles';
 /** The earlier-step mark's tooltip after the Layer roles step (or a Transform layer that changed them) ran. */
 export const ROLES_TIP = 'Ran before layer roles changed · rerun to update';
-
-const fmt = (n: number) => n.toLocaleString('en-US');
 
 /** A select's option; `disabled` with its label saying why. */
 export interface Option {
@@ -68,13 +86,20 @@ export function analyzeOptions(names: string[], roles: LayerRoles, hasX: boolean
   return out;
 }
 
-/** Analyze with by default: X if its role qualifies, else the first Log-normalized layer, else the Raw counts one, else
- *  Decide later (null). */
+/** Analyze with by default: a Log-normalized matrix (X first), else the Raw counts one (X first), else Decide later
+ *  (null). (rpc default_analyze) */
 export function defaultAnalyze(names: string[], roles: LayerRoles, hasX: boolean): string | null {
-  if (hasX && ANALYZABLE.includes(roles.X)) return 'X';
   const layers = names.filter((n) => n !== 'X');
-  return layers.find((n) => roles[n] === 'lognorm') ?? layers.find((n) => roles[n] === 'counts') ?? null;
+  for (const role of ['lognorm', 'counts'] as LayerRole[]) {
+    if (hasX && roles.X === role) return 'X';
+    const k = layers.find((n) => roles[n] === role);
+    if (k !== undefined) return k;
+  }
+  return null;
 }
+
+/** Some row has no role: the muted note under the table. */
+export const anyUnset = (names: string[], roles: LayerRoles): boolean => names.some((n) => roles[n] === undefined);
 
 /** Analyze with kept when its option is still offered after a role change, else the default. */
 export function keepAnalyze(names: string[], roles: LayerRoles, hasX: boolean, analyze: string | null): string | null {
@@ -88,7 +113,7 @@ export interface RolesForm {
   analyze: string | null;
 }
 
-/** The suggestions (the backend's, from detection), as the form. */
+/** The inferred roles (the backend's: the confident ones; the others unset), as the form. */
 export function defaultForm(info: ExpressionInfo): RolesForm {
   return { roles: { ...info.roles }, analyze: info.analyze };
 }

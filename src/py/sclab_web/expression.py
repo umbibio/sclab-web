@@ -1,12 +1,14 @@
 """Layer roles: what X and each layer of a file hold, which matrix the analysis reads ("Analyze with") and which holds
-the raw counts. Nothing is chosen for the user: detection only suggests, the user sets the roles.
+the raw counts. Roles are inferred cautiously (``infer_roles``): X alone from its content; otherwise only a layer whose
+name and content agree, alone in its role (X and adata.raw never); the rest stay unset for the user. An open with no
+dialog applies the confident ones (``plan``). adata.raw with X's genes is a row too: a role makes it a layer.
 
 - detection: the kind of X and of each layer, from a sample of rows read cheaply (h5py / zarr slices for a file not
   opened yet, the matrix itself once in memory): "counts" (non-negative integers), "lognorm_reversible" (log1p of
   counts scaled per cell: expm1 of a row divided by its smallest value, or that value over k = 2..5, gives whole
   numbers), "lognorm" (non-negative, non-integer, expm1 row sums near-constant) and "other" (negatives: scaled; or
-  anything else). ``dataset.inspect`` reports it (``file_info``) with the suggested roles, for files not saved by
-  sclab whose X isn't raw counts (the size check's "Layer roles");
+  anything else). ``dataset.inspect`` reports it (``file_info``) with the inferred roles, for files not saved by
+  sclab with more than one matrix or whose X isn't raw counts (the size check's "Layer roles");
 - the roles at open (``dataset.open`` / ``view`` / ``load``'s ``roles`` and ``analyze``, ``apply_roles``): each
   matrix is Raw counts, Log-normalized, Scaled or Ignore; Analyze with names the matrix X is: a layer becomes X as a
   reference (nothing is copied; the file's X, if any, is kept as the layer "X_file"). The Raw counts one is the
@@ -141,7 +143,7 @@ def _classify_csr(data, indptr) -> dict:
     if data.size == 0:
         return {"kind": "counts"}  # all zeros
     if not np.all(np.isfinite(data)) or np.any(data < 0):
-        return {"kind": "other"}
+        return {"kind": "other", "negative": bool(np.any(data < 0))}
     if np.all(data == np.floor(data)):
         return {"kind": "counts"}
     _, exact = invert_rows(data, indptr)
@@ -264,7 +266,7 @@ def _classify(reader: _Reader, n_obs: int, full: bool) -> dict:
         elif np.all(np.isfinite(v)) and np.all(v >= 0):
             out = {"kind": "lognorm", "target_sum": None}
         else:
-            out = {"kind": "other"}
+            out = {"kind": "other", "negative": bool(np.any(v < 0))}
         return out
     datas, ptrs = [], []
     off = 0
@@ -327,41 +329,126 @@ def _lazy_group(adata):
     return _lazy_store(adata)
 
 
+# layer names that hint a role (lower case, "-", "_", "." and spaces dropped: raw_counts = raw.counts = rawcounts)
+NAME_HINTS = {
+    "counts": {"counts", "count", "raw", "rawcounts", "rawcount", "umi", "umis", "umicounts", "rawumi", "rawumis",
+               "rawdata"},
+    "lognorm": {"logcounts", "logcount", "log1p", "lognorm", "lognormalized", "lognormalised", "normalized",
+                "normalised", "norm", "data", "logdata", "lognormcounts"},
+    "scaled": {"scaled", "scale", "scaledata", "zscore", "zscores", "zscored"},
+}
+VELOCITY = {"spliced", "unspliced", "ambiguous", "matrix"}  # integer, never Raw counts
+_HINTED = ("counts", "lognorm", "scaled")
+RAW = "raw"  # adata.raw's row (another name when a layer has it, raw_name)
+# a name and its content disagree: the Detected cell's amber text (placeholders: "Named counts · not whole numbers")
+CONFLICTS = {"not_whole": "not whole numbers", "whole": "whole numbers", "negative": "negative values",
+             "not_log": "not log-normalized", "no_negative": "no negative values"}
+
+
+def _norm_name(name: str) -> str:
+    return re.sub(r"[-_.\s]", "", str(name)).lower()
+
+
+def name_hint(name: str) -> str | None:
+    """The role a layer's name hints ("counts", "lognorm", "scaled"), "velocity" (never inferred), else None."""
+    n = _norm_name(name)
+    if n in VELOCITY:
+        return "velocity"
+    return next((r for r in _HINTED if n in NAME_HINTS[r]), None)
+
+
+def _fits(e: dict, role: str) -> bool:
+    """The content fits the role: non-negative integers, log-normalized, negative values (scaled)."""
+    if role == "counts":
+        return e["kind"] == "counts"
+    if role == "lognorm":
+        return e["kind"] in _LOG_KINDS
+    return bool(e.get("negative"))
+
+
+def _structural(e: dict) -> bool:
+    """X and adata.raw: no name (never inferred next to other matrices)."""
+    return e["name"] == "X" or bool(e.get("raw"))
+
+
+def _conflict(e: dict, hint: str) -> str:
+    if hint == "counts":
+        why = CONFLICTS["negative" if e.get("negative") else "not_whole"]
+    elif hint == "lognorm":
+        why = CONFLICTS["whole" if e["kind"] == "counts" else "negative" if e.get("negative") else "not_log"]
+    else:
+        why = CONFLICTS["no_negative"]
+    return f"Named {e['name']} · {why}"
+
+
+def infer_roles(entries: list[dict]) -> dict:
+    """The roles inferred cautiously, ``{name: role}`` for the confident ones only; each entry gets ``hint`` ("name":
+    its name and content agree; "content": X alone) or ``conflict`` (the amber text). X alone: integer X Raw counts,
+    log-normalized X Log-normalized. More than one matrix: a layer gets a role when its name hints it, its content
+    fits, and no other layer's does; X and adata.raw never (no name). Unknown names, velocity layers, conflicts and
+    ties: unset."""
+    for e in entries:
+        e.pop("hint", None)
+        e.pop("conflict", None)
+    if len(entries) == 1 and entries[0]["name"] == "X":
+        e = entries[0]
+        role = "counts" if _fits(e, "counts") else "lognorm" if _fits(e, "lognorm") else None
+        if role is None:
+            return {}
+        e["hint"] = "content"
+        return {"X": role}
+    hints = {e["name"]: name_hint(e["name"]) for e in entries if not _structural(e)}
+    out: dict = {}
+    for role in _HINTED:
+        named = [e for e in entries if hints.get(e["name"]) == role]
+        agree = [e for e in named if _fits(e, role)]
+        for e in named:
+            if not _fits(e, role):
+                e["conflict"] = _conflict(e, role)
+        if len(agree) == 1:
+            out[agree[0]["name"]] = role
+            agree[0]["hint"] = "name"
+    return out
+
+
 def suggest_roles(entries: list[dict]) -> dict:
-    """The roles detection suggests (the designer's): one integer matrix is Raw counts (a layer named "counts", else X,
-    else the first), log-normalized ones Log-normalized, the rest (other integer ones, "Scaled or other") Ignore."""
-    ints = [e["name"] for e in entries if e["kind"] == "counts"]
-    first = "counts" if "counts" in ints else "X" if "X" in ints else (ints[0] if ints else None)
-    return {e["name"]: "counts" if e["name"] == first else "lognorm" if e["kind"] in _LOG_KINDS else "ignore"
-            for e in entries}
+    """The roles prefilled (``infer_roles``): the confident ones; the others unset ("Choose a role", ignored)."""
+    return infer_roles(entries)
 
 
 def default_analyze(roles: dict, has_x: bool) -> str | None:
-    """Analyze with, by default: X if its role qualifies, else the first Log-normalized layer, else the Raw counts layer,
-    else None (Decide later)."""
-    if has_x and roles.get("X") in _ANALYZABLE:
-        return "X"
-    layers = [k for k in roles if k != "X"]
-    return next((k for k in layers if roles[k] == "lognorm"), None) or next((k for k in layers if roles[k] == "counts"), None)
+    """Analyze with, by default: a Log-normalized matrix (X first), else the Raw counts one (X first), else None
+    (Decide later)."""
+    for role in _ANALYZABLE[::-1]:  # lognorm, then counts
+        if has_x and roles.get("X") == role:
+            return "X"
+        k = next((k for k in roles if k != "X" and roles[k] == role), None)
+        if k is not None:
+            return k
+    return None
 
 
-def _facts(entries: list[dict], has_x: bool, from_sclab: bool) -> dict:
+def _facts(entries: list[dict], has_x: bool, from_sclab: bool, raw_other: dict | None = None) -> dict:
     roles = suggest_roles(entries)
     x = entries[0] if has_x and entries else None
-    return {
+    out = {
         "has_x": has_x,
         "from_sclab": from_sclab,
         "layers": entries,
-        # the size check's section: a file not saved by sclab whose X isn't raw counts (or that has no X)
-        "show": not from_sclab and (x is None or x["kind"] != "counts"),
+        # the size check's section: a file not saved by sclab with more than one matrix, or whose X isn't raw counts
+        # (or that has no X)
+        "show": not from_sclab and (len(entries) > 1 or x is None or x["kind"] != "counts"),
         "roles": roles,
         "analyze": default_analyze(roles, has_x),
     }
+    if raw_other:
+        out["raw_other"] = raw_other
+    return out
 
 
-def _entries(readers: list[tuple[str, _Reader]], full: bool) -> list[dict]:
+def _entries(readers: list[tuple[str, _Reader]], full: bool, raw: str | None = None) -> list[dict]:
     """Each matrix described; reversible ones counted exactly while the values read whole stay within FULL_NNZ, all
-    matrices together; the others from the sample."""
+    matrices together; the others from the sample. ``raw``: the name of adata.raw's row (flagged ``raw``)."""
     out, budget = [], FULL_NNZ
     for name, r in readers:
         shape = getattr(r, "shape", None) or r.m.shape
@@ -370,7 +457,7 @@ def _entries(readers: list[tuple[str, _Reader]], full: bool) -> list[dict]:
         kind = _classify(r, r.n_obs, whole)
         if whole and "n_exact" in kind:
             budget -= cost
-        out.append(describe(name, kind))
+        out.append(describe(name, kind) | ({"raw": True} if name == raw else {}))
     return out
 
 
@@ -383,22 +470,76 @@ def _store_from_sclab(group) -> bool:
         return False
 
 
+def raw_name(names) -> str:
+    """adata.raw's row: "raw", unless a layer has that name."""
+    return _free(names, RAW)
+
+
+def _var_index(g):
+    import numpy as np
+    from anndata.io import read_elem
+
+    key = g.attrs.get("_index", "_index")
+    key = key.decode() if isinstance(key, bytes) else str(key)
+    return np.asarray(read_elem(g[key])).astype(str)
+
+
+def _store_raw(group, names) -> tuple[tuple[str, _Reader] | None, dict | None]:
+    """adata.raw in a store: (its row's name and reader) when its genes are X's, else None and ``raw_other``
+    ({"name", "n_vars"}: shown, not usable). (None, None) without one."""
+    import numpy as np
+
+    if "raw" not in group or "X" not in group["raw"]:
+        return None, None
+    r = _StoreReader(group["raw"]["X"])
+    try:
+        same = "var" in group["raw"] and np.array_equal(_var_index(group["raw"]["var"]), _var_index(group["var"]))
+    except Exception:  # noqa: BLE001 - genes that can't be told: not usable
+        same = False
+    if same and r.n_obs > 0:
+        return (raw_name(names), r), None
+    return None, {"name": RAW, "n_vars": int(r.shape[1])}
+
+
 def file_info(group, *, full: bool = True) -> dict | None:
-    """``dataset.inspect``'s ``expression`` for an h5ad's root (h5py) or a zarr's root group: X's and each layer's
-    kind, whether sclab saved it, the section's flag, the suggested roles and Analyze with. None when there is no
-    matrix (or it can't be told)."""
+    """``dataset.inspect``'s ``expression`` for an h5ad's root (h5py) or a zarr's root group: X's, each layer's and
+    adata.raw's kind (adata.raw: when its genes are X's; else ``raw_other``), whether sclab saved it, the section's
+    flag, the inferred roles and Analyze with. None when there is no matrix (or it can't be told)."""
     try:
         elems = []
         if "X" in group:
-            elems.append(("X", group["X"]))
-        if "layers" in group:
-            elems += [(k, group["layers"][k]) for k in group["layers"]]
+            elems.append(("X", _StoreReader(group["X"])))
+        names = list(group["layers"]) if "layers" in group else []
+        elems += [(k, _StoreReader(group["layers"][k])) for k in names]
+        raw, raw_other = _store_raw(group, names)
+        if raw is not None:
+            elems.append(raw)
         if not elems:
             return None
-        return _facts(_entries([(k, _StoreReader(e)) for k, e in elems], full), "X" in group, _store_from_sclab(group))
+        return _facts(_entries(elems, full, raw[0] if raw else None), "X" in group, _store_from_sclab(group),
+                      raw_other)
     except Exception as e:  # noqa: BLE001 - the size check goes on without it
         print(f"expression: {type(e).__name__}: {e}")
         return None
+
+
+def file_roles(path: str) -> dict | None:
+    """``file_info`` of an .h5ad or a local .zarr (kinds from the sample only), for an open with no dialog; None for
+    other formats."""
+    p = str(path).rstrip("/").lower()
+    try:
+        if p.endswith(".h5ad"):
+            import h5py
+
+            with h5py.File(path, "r") as f:
+                return file_info(f, full=False)
+        if p.endswith(".zarr") and not p.startswith(("http://", "https://")):
+            from sclab.io import open_zarr
+
+            return file_info(open_zarr(path), full=False)
+    except Exception as e:  # noqa: BLE001
+        print(f"expression.file_roles: {type(e).__name__}: {e}")
+    return None
 
 
 def _x_ref(adata) -> str | None:
@@ -410,25 +551,49 @@ def _x_ref(adata) -> str | None:
     return next((k for k in layer_keys(adata) if adata.layers[k] is adata.X), None)
 
 
-def matrices(adata) -> tuple[list[tuple[str, _Reader]], bool]:
-    """(name, reader) of X (when it is its own matrix, not a layer's reference) and of each layer, in memory or still in
-    the store of a lazy read; whether X is listed."""
+def mem_raw(adata, names=None) -> tuple[str | None, dict | None]:
+    """adata.raw of an AnnData in memory: (its row's name, None) when its genes are X's and no layer holds it already,
+    (None, raw_other) when they differ, (None, None) without one (or once a layer holds it)."""
+    from sclab.utils import layer_keys
+
+    raw = getattr(adata, "raw", None)
+    if raw is None:
+        return None, None
+    names = layer_keys(adata) if names is None else names
+    rx = raw.X
+    n = note(adata) or {}
+    if n.get("raw_layer") in names or any(k in adata.layers and adata.layers[k] is rx for k in names):
+        return None, None
+    if raw.var_names.equals(adata.var_names) and rx.shape[0] == adata.n_obs:
+        return raw_name(names), None
+    return None, {"name": RAW, "n_vars": int(rx.shape[1])}
+
+
+def matrices(adata) -> tuple[list[tuple[str, _Reader]], bool, str | None, dict | None]:
+    """(name, reader) of X (when it is its own matrix, not a layer's reference), of each layer, in memory or still in
+    the store of a lazy read, and of adata.raw (when usable, see mem_raw); whether X is listed; adata.raw's row name
+    (or None) and ``raw_other``."""
     from sclab.utils import layer_keys
 
     group = _lazy_group(adata)
     if group is not None:
-        out = [("X", _StoreReader(group["X"]))] if "X" in group else []
-        out += [(k, _StoreReader(group["layers"][k])) for k in (group["layers"] if "layers" in group else ())]
-        return out, "X" in group
-    has_x = adata.X is not None and _x_ref(adata) is None
-    out = ([("X", _MemReader(adata.X))] if has_x else []) + [(k, _MemReader(adata.layers[k])) for k in layer_keys(adata)]
-    return out, has_x
+        names = list(group["layers"]) if "layers" in group else []
+        has_x = "X" in group
+        out = ([("X", _StoreReader(group["X"]))] if has_x else []) + [(k, _StoreReader(group["layers"][k])) for k in names]
+    else:
+        has_x = adata.X is not None and _x_ref(adata) is None
+        names = layer_keys(adata)
+        out = ([("X", _MemReader(adata.X))] if has_x else []) + [(k, _MemReader(adata.layers[k])) for k in names]
+    raw, raw_other = mem_raw(adata, names)
+    if raw is not None:
+        out.append((raw, _MemReader(adata.raw.X)))
+    return out, has_x, raw, raw_other
 
 
 def adata_info(adata, *, full: bool = True) -> dict:
     """``file_info`` of an AnnData as it is now (X a layer's reference is listed once, as that layer)."""
-    readers, has_x = matrices(adata)
-    return _facts(_entries(readers, full), has_x, True)
+    readers, has_x, raw, raw_other = matrices(adata)
+    return _facts(_entries(readers, full, raw), has_x, True, raw_other)
 
 
 # ---------------------------------------------------------------- counts rebuilt from log-normalized data, other transforms
@@ -649,8 +814,16 @@ def apply_roles(adata, roles, analyze, *, at_open: bool = False, open_choice=Non
     names = layer_keys(adata)
     ref = _x_ref(adata)
     has_x = adata.X is not None and ref is None
-    roles = check_roles(roles, names, has_x)
+    raw, _ = mem_raw(adata, names)
+    roles = check_roles(roles, names + ([raw] if raw else []), has_x)
     prev = note(adata) or {}
+    raw_layer = prev.get("raw_layer")
+    if raw is not None and (roles.get(raw, "ignore") != "ignore" or analyze == raw):  # adata.raw, as a layer
+        adata.layers[raw] = adata.raw.X  # a reference, no copy
+        names.append(raw)
+        raw_layer = raw
+    elif raw is not None:
+        roles.pop(raw, None)
     if analyze == "X" and not has_x:
         if ref is None:
             raise ValueError("No X in the data")
@@ -678,6 +851,8 @@ def apply_roles(adata, roles, analyze, *, at_open: bool = False, open_choice=Non
             adata.layers[counts] = adata.X.copy()
     n = {"v": 2, "roles": roles, "analyze": analyze, "x_file": x_file, "counts_layer": counts, "counts_from_x": from_x,
          "open": prev.get("open"), "warn": False, "view_only_open": bool(prev.get("view_only_open"))}
+    if raw_layer:
+        n["raw_layer"] = raw_layer
     if at_open:
         n["open"] = open_choice
     write_note(adata, n)
@@ -713,12 +888,14 @@ def relink(adata) -> None:
         adata.X = lay
 
 
-def plan(has_x: bool, recorded: dict | None, roles=None, analyze=AUTO) -> dict:
+def plan(has_x: bool, recorded: dict | None, roles=None, analyze=AUTO, facts=None) -> dict:
     """What an open does: ``{"roles", "analyze", "explicit", "warn"}``. Roles or Analyze with given: those (Analyze
     with not given: its default for the roles; None: view only). Neither: the recorded roles (a file saved with them:
-    already applied in it); none recorded: X as it is, no roles (sclab's way) when there is an X, else view only with
-    the toast (``warn``). A file saved with roles keeps them, whatever is sent (a dataset moved between backends: the
-    choice sent again is applied in it already)."""
+    already applied in it); none recorded, an open with no dialog: the confident roles of ``facts`` (``file_info``;
+    a file not saved by sclab, not X alone), Analyze with their default, else X; otherwise X as it is, no
+    roles (sclab's way) when there is an X, else view only with the toast (``warn``). A file saved with roles keeps
+    them, whatever is sent (a dataset moved between backends: the choice sent again is applied in it already).
+    ``facts``: a callable giving them (read only when needed), or the dict."""
     if recorded is not None and not recorded.get("legacy"):
         return {"roles": recorded["roles"], "analyze": recorded["analyze"], "explicit": False, "warn": recorded.get("warn", False)}
     if roles is not None or analyze is not AUTO:
@@ -728,6 +905,13 @@ def plan(has_x: bool, recorded: dict | None, roles=None, analyze=AUTO) -> dict:
         return {"roles": roles, "analyze": analyze, "explicit": True, "warn": False}
     if recorded is not None:  # 0.1.0-dev.31's: a layer stood in for X
         return {"roles": {}, "analyze": recorded["analyze"], "explicit": False, "warn": False}
+    f = facts() if callable(facts) else facts
+    alone = f and len(f["layers"]) == 1 and f["layers"][0]["name"] == "X"  # X alone: sclab's way, as before
+    if f and not f["from_sclab"] and not alone and f["roles"]:
+        a = f["analyze"] or ("X" if has_x else None)
+        if a is not None:
+            return {"roles": dict(f["roles"]), "analyze": a, "explicit": True, "warn": False}
+        return {"roles": dict(f["roles"]), "analyze": None, "explicit": False, "warn": True}
     if has_x:
         return {"roles": None, "analyze": "X", "explicit": False, "warn": False}
     return {"roles": {}, "analyze": None, "explicit": False, "warn": True}
@@ -924,12 +1108,15 @@ def _q(s: str) -> str:
     return json.dumps(s)
 
 
-def roles_code(analyze, counts_layer, counts_from_x: bool, x_kept: str | None, roles: dict | None = None) -> list[str]:
-    """Lines applying roles (after the load line, or a set_layer_roles entry): the file's X kept as a layer, X the
-    analyzed layer (a reference), the counts layer the Raw counts one."""
+def roles_code(analyze, counts_layer, counts_from_x: bool, x_kept: str | None, roles: dict | None = None,
+               raw_layer: str | None = None) -> list[str]:
+    """Lines applying roles (after the load line, or a set_layer_roles entry): adata.raw made a layer, the file's X
+    kept as a layer, X the analyzed layer (a reference), the counts layer the Raw counts one."""
     lines = []
     if roles:
         lines.append("# layer roles: " + ", ".join(f"{k} {ROLE_LABELS[v]}" for k, v in roles.items()))
+    if raw_layer:
+        lines.append(f"adata.layers[{_q(raw_layer)}] = adata.raw.X  # adata.raw, as a layer")
     if x_kept:
         lines.append(f"adata.layers[{_q(x_kept)}] = adata.X  # the file's X, kept")
     if analyze not in (None, "X"):
@@ -973,7 +1160,7 @@ def code(script: str, adata) -> str:
     if applied:
         at = ensure if ensure is not None else at
         lines[at:at] = roles_code(o["analyze"], o.get("counts_layer"), bool(o.get("counts_from_x")), o.get("x_file"),
-                                  o.get("roles"))
+                                  o.get("roles"), o.get("raw_layer"))
     return "\n".join(lines)
 
 
@@ -1067,7 +1254,9 @@ def current_roles(step) -> dict:
     rec = n.get("roles") or {}
     out = {}
     for e in info["layers"]:
-        out[e["name"]] = rec.get(e["name"], info["roles"][e["name"]])
+        r = rec.get(e["name"], info["roles"].get(e["name"]))
+        if r is not None:  # unset: "Choose a role" (ignored)
+            out[e["name"]] = r
     if sum(v == "counts" for v in out.values()) > 1:  # a suggestion next to a recorded Raw counts
         keep = next((k for k in rec if rec[k] == "counts"), None)
         out = {k: ("ignore" if v == "counts" and k != keep else v) for k, v in out.items()}
@@ -1077,8 +1266,15 @@ def current_roles(step) -> dict:
 def roles_panel(step) -> dict:
     """The Layer roles panel's extras: each matrix with its detected kind, and whether the dataset is view only."""
     info = _info(step)
-    return {"matrices": [{k: e[k] for k in ("name", "kind", "label")} for e in info["layers"]],
-            "pending": pending(step.parent.dataset.adata)}
+    rec = (note(step.parent.dataset.adata) or {}).get("roles") or {}
+    keys = ("name", "kind", "label", "raw")
+    out = {"matrices": [{k: e[k] for k in keys if k in e}
+                        | ({k: e[k] for k in ("hint", "conflict") if k in e} if e["name"] not in rec else {})
+                        for e in info["layers"]],
+           "pending": pending(step.parent.dataset.adata)}
+    if info.get("raw_other"):
+        out["raw_other"] = info["raw_other"]
+    return out
 
 
 def _roles_value(step, params) -> dict:
@@ -1112,7 +1308,8 @@ def _analyze_default(step, params):
 
 def _source_options(step, params) -> list:
     roles = current_roles(step)
-    return [(f"{e['name']} · {ROLE_LABELS[roles[e['name']]]}", e["name"]) for e in _info(step)["layers"]]
+    return [(f"{e['name']} · {ROLE_LABELS[roles[e['name']]]}" if e["name"] in roles else e["name"], e["name"])
+            for e in _info(step)["layers"] if not e.get("raw")]
 
 
 def _entry(step, name):
@@ -1120,10 +1317,10 @@ def _entry(step, name):
 
 
 def _source_default(step, params):
-    layers = _info(step)["layers"]
+    layers = [e for e in _info(step)["layers"] if not e.get("raw")]
     roles = current_roles(step)
     return (next((e["name"] for e in layers if e["kind"] == "lognorm_reversible"), None)
-            or next((k for k, v in roles.items() if v == "counts"), None)
+            or next((e["name"] for e in layers if roles.get(e["name"]) == "counts"), None)
             or (layers[0]["name"] if layers else None))
 
 
@@ -1277,7 +1474,8 @@ def _step_classes():
             adata = self.parent.dataset.adata
             info = _info(self)
             try:
-                check_roles(params.get("roles"), layer_keys(adata), info["has_x"])
+                names = list(dict.fromkeys([*layer_keys(adata), *(e["name"] for e in info["layers"] if e["name"] != "X")]))
+                check_roles(params.get("roles"), names, info["has_x"])
             except ValueError as e:
                 return str(e)
             if params.get("analyze") is None:
@@ -1295,7 +1493,8 @@ def _step_classes():
             lazy = _lazy_group(adata) is not None
             if lazy:
                 load(adata)
-            prev = (note(adata) or {}).get("x_file")
+            prev_n = note(adata) or {}
+            prev, prev_raw = prev_n.get("x_file"), prev_n.get("raw_layer")
             n = apply_roles(adata, roles or {}, analyze)
             layer = n["counts_layer"] or absent_name(adata)
             if n["counts_from_x"] and layer not in adata.layers:
@@ -1304,6 +1503,8 @@ def _step_classes():
             # "raw_counts", not "counts_layer": sclab's codegen would render that key as its header variable
             rec.update(analyze=n["analyze"], raw_counts=n["counts_layer"], counts_from_x=n["counts_from_x"],
                        x_kept=n["x_file"] if n["x_file"] != prev else None)
+            if n.get("raw_layer") and n["raw_layer"] != prev_raw:
+                rec["raw_layer"] = n["raw_layer"]
             if layer != ds.counts_layer:
                 ds.set_counts_layer(layer)
             if lazy:
@@ -1313,7 +1514,8 @@ def _step_classes():
 
         def to_code(self, params: dict) -> str | None:
             return "\n".join(roles_code(params.get("analyze"), params.get("raw_counts"),
-                                        bool(params.get("counts_from_x")), params.get("x_kept"), params.get("roles")))
+                                        bool(params.get("counts_from_x")), params.get("x_kept"), params.get("roles"),
+                                        params.get("raw_layer")))
 
     class TransformLayer(Step):
         """A new layer from another: counts rebuilt from log-normalized data, normalized and log1p, scaled, or a

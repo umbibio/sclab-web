@@ -271,9 +271,9 @@ eq(lines.some((l) => /^Reading on the kernel · ileum · \d+\u00a0MB$/.test(l)),
   await until(() => !dataset.pending && !steps.busy, 'open a file with no X');
   eq(warnings().length, before, 'a file with no X, roles set in the size check: no warning toast');
   eq(dataset.summary.expression?.open?.text, 'analyze with logcounts · no raw counts', 'the choice is recorded');
-  // nothing chosen (an app path without the section): view only, and the backend warns
+  // nothing inferred, nothing chosen (an app path without the section): view only, and the backend warns
   datasets.add();
-  await dataset.prepare({ kind: 'url', url: 'http://example.test/nox2.h5ad' });
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/unnamed.h5ad' });
   dataset.pending.expression = null;
   await openPending(null);
   await until(() => !dataset.pending && !steps.busy, 'open a file with no X, no choice');
