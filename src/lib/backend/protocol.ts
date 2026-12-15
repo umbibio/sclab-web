@@ -72,6 +72,10 @@ export interface DatasetSummary {
   live_id?: string | null;
   /** an open with `activate: false`: the new slot's size in memory (what `dataset.live` lists) */
   bytes?: number;
+  /** notices about the file the backend opened (or loaded: a lazy one), shown as warnings: a file with no X opens with a
+   *  layer in its place ("No X in the file · using layer <name> as X", plus " · steps that need counts may be off" when
+   *  the layer is not integer-valued). Absent when there are none; the summary carries them for as long as the data does. */
+  open_warnings?: string[];
 }
 
 /** One dataset in a Jupyter kernel's memory (`dataset.live`): its id, name, size in memory (a Zarr in view only: what

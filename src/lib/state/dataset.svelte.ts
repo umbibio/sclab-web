@@ -6,6 +6,7 @@ import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mt
 import type { S3Location } from '../storage/s3';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
+import { toasts } from './toasts.svelte';
 
 /** Progress shown in the picker's Selected data while staging and inspecting. */
 export interface Opening {
@@ -247,11 +248,18 @@ class Dataset {
       this.openHistLen = summary.history.length;
       this.openSecs = p.readSecs;
       this.openShape = [summary.n_obs, summary.n_vars];
+      this.noteOpened(summary);
       return summary;
     } catch (e) {
       this.failPending(e);
       throw e;
     }
+  }
+
+  /** What the backend noticed about the file while opening it (`open_warnings`: a file with no X, a layer stands in): a
+   *  warning toast each, which stays until closed. */
+  private noteOpened(summary: DatasetSummary) {
+    for (const w of summary.open_warnings ?? []) toasts.push('warning', w, null, `open:${summary.name}:${w}`);
   }
 
   /** Open of a header-checked remote mtx folder: download it (progress `p.dl`), then read the staged folder's headers
@@ -341,6 +349,7 @@ class Dataset {
   loaded(summary: DatasetSummary) {
     this.summary = summary;
     this.lazy = null;
+    this.noteOpened(summary);
   }
 
   failPending(e: unknown) {
