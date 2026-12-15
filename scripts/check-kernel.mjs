@@ -337,6 +337,23 @@ try {
     const prog = progress.filter(([s]) => s === 'guided_pseudotime');
     assert(prog.length > 0, `2. progress events arrived (${prog.length}, ${[...new Set(prog.map(([, l]) => l))].join(' | ')})`);
   }
+  // citations: each reference names the History rows that recorded it (sclab_web.citations). The kernel runs the
+  // installed sclab_web here: an editable install of another checkout may predate them (skipped)
+  {
+    const hist = (await b.call('dataset.summary', {})).history;
+    const cites = await b.call('citations.list', {}).catch((e) => {
+      if (!String(e.message).startsWith('Unknown method')) throw e;
+      return null;
+    });
+    if (!cites) console.log('skip · 2. citations: the installed sclab_web has no citations.list');
+    else {
+      const at = (k) => cites.entries.find((e) => e.key === k)?.used_by.map((u) => hist[u.index]?.step) ?? [];
+      assert(at('leiden')[0] === 'Cluster' && at('scikit-learn')[0] === 'PCA', `2. citations.list: leiden ← ${at('leiden')}, scikit-learn ← ${at('scikit-learn')}`);
+      assert(at('sclab').includes('Guided Pseudotime'), `2. citations.list: Guided Pseudotime cites sclab (${at('sclab')})`);
+      const bib = await b.call('citations.export', { format: 'bibtex' });
+      assert((bib.match(/^@/gm) ?? []).length === cites.count, `2. citations.export: ${cites.count} BibTeX records`);
+    }
+  }
   const first = (await b.call('dataset.summary', {})).var_columns;
   assert(Array.isArray(first), '3. a call after the buffer calls still works (no stale buffers)');
 

@@ -47,6 +47,48 @@ export interface HistoryEntry {
   slot_label?: string;
 }
 
+/** One History run that recorded a reference (sclab_web.citations): `index` its History index, or null for a merged
+ *  dataset's parent's run (`parent` names the parent); `option` what distinguishes the run (HVG methods, a flavor). */
+export interface CitationUse {
+  index: number | null;
+  parent: string | null;
+  step: string;
+  slot?: string | null;
+  slot_label?: string | null;
+  option: string | null;
+}
+
+/** A reference as sclab renders it (sclab.citation), with the runs that used it. */
+export interface CitationRef {
+  key: string;
+  kind: 'article' | 'preprint' | 'software' | string;
+  text: string;
+  bibtex: string;
+  ris: string;
+  doi: string | null;
+  url: string | null;
+  year: number;
+  title: string;
+  /** the first author's family name */
+  authors_short: string;
+}
+
+export interface CitationEntry extends CitationRef {
+  /** "methods" (articles, preprints) or "software" (kind software, plus sclab, anndata and scanpy) */
+  section: 'methods' | 'software';
+  used_by: CitationUse[];
+  /** recorded before the app noted which step used it (an older file): listed with no step */
+  legacy: boolean;
+}
+
+export interface CitationList {
+  /** Methods (first use in History), then Software (sclab, anndata, scanpy, then A–Z) */
+  entries: CitationEntry[];
+  count: number;
+  /** distinct runs that recorded a listed reference */
+  steps: number;
+}
+
 export interface DatasetSummary {
   name: string;
   n_obs: number;
@@ -1319,6 +1361,10 @@ export interface Methods {
   /** Restore without a restore point: after reopening the source, replay these history
    *  entries (e.g. the summary's history up to the stopped step). */
   'session.replay': { params: { entries: HistoryEntry[] }; result: DatasetSummary };
+  /** The open dataset's references for the Citations tab (sclab_web.citations). */
+  'citations.list': { params: Record<string, never>; result: CitationList };
+  /** All of them as one string, in the tab's order, entries separated by a blank line. */
+  'citations.export': { params: { format: 'bibtex' | 'ris' | 'text' }; result: string };
   /** Download and load a feature's packages (progress events "Installing <feature>"), then
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */

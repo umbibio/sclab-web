@@ -1,7 +1,9 @@
 <!-- History tab (Secondary.dc.html): one row per run. Cancelled and failed runs are muted rows with a status tag and no
      restore-point icon. The archive icon marks the last successful row before the latest restore point (its state). -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { KernelBackend } from '../../backend/kernel/client';
+  import { CIT, citations } from '../../state/citations.svelte';
   import { dataset, sourceName } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -30,6 +32,12 @@
       restorePointAt: steps.restorePointAt,
     }),
   );
+
+  // a Citations chip: scroll to the run's row (highlighted while citations.focusRow names it)
+  $effect(() => {
+    const i = citations.focusRow;
+    if (i !== null) void tick().then(() => document.getElementById(`hist-e${i}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+  });
 </script>
 
 <table aria-label="Step history">
@@ -53,7 +61,8 @@
   </thead>
   <tbody>
     {#each rows as r (r.id)}
-      <tr data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair}>
+      {@const refs = r.index !== null ? (citations.byRow.get(r.index) ?? []) : []}
+      <tr id="hist-{r.id}" data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair} class:hl={r.index !== null && citations.focusRow === r.index}>
         <td class="r n">{r.n}</td>
         <td class="step">
           {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{r.step}
@@ -61,7 +70,15 @@
             <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
           {/if}
         </td>
-        <td class="params">{r.params}</td>
+        <td class="params">
+          {r.params}
+          {#if refs.length}
+            <span class="refs"
+              >{CIT.refs}
+              {#each refs as e, j (e.key)}{#if j}{' · '}{/if}<button type="button" class="ref" data-sc="link" onclick={() => citations.openEntry(e.key)}>{CIT.short(e)}</button>{/each}</span
+            >
+          {/if}
+        </td>
         <td class="stat">
           <span class="badge {r.status}" title={r.error ?? undefined}>
             <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status === 'cancelled' ? 'canceled' : r.status}
@@ -135,6 +152,27 @@
     font-family: var(--sc-font-mono);
     font-size: var(--sc-fs-sm);
     overflow-wrap: anywhere;
+  }
+  tr.hl td {
+    background: var(--sc-accent-soft);
+  }
+  .refs {
+    display: block;
+    margin-top: 2px;
+    font-family: var(--sc-font-ui);
+    color: var(--sc-muted);
+  }
+  .ref {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    color: var(--sc-link);
+    cursor: pointer;
+  }
+  .ref:hover {
+    color: var(--sc-link-hover);
+    text-decoration: underline;
   }
   .stat {
     padding-top: var(--sc-s-1);
