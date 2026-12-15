@@ -139,11 +139,13 @@ export function tableRows(
   folders: { name: string; prefix: string }[],
   files: { name: string; key: string; size: number | null; modified: string }[],
   q: string,
+  /** the files that can be picked (the others listed greyed out): table files unless given */
+  accept: (name: string) => boolean = isTableFile,
 ): { rows: TableRow[]; hasLive: boolean } {
   const f = q.trim().toLowerCase();
   const all: TableRow[] = [
     ...folders.map((d) => ({ kind: 'dir' as const, name: d.name, key: d.prefix, live: true, size: null, modified: '' })),
-    ...files.map((x) => ({ kind: 'file' as const, name: x.name, key: x.key, live: isTableFile(x.name), size: x.size, modified: x.modified.slice(0, 10) })),
+    ...files.map((x) => ({ kind: 'file' as const, name: x.name, key: x.key, live: accept(x.name), size: x.size, modified: x.modified.slice(0, 10) })),
   ];
   return { rows: f ? all.filter((r) => r.name.toLowerCase().includes(f)) : all, hasLive: all.some((r) => r.live) };
 }

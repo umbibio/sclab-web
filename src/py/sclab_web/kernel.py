@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any
 
-from . import live, rpc
+from . import files, live, rpc
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -390,15 +390,16 @@ def _table_guard(fn, direct: bool = False):
     and only attach_metadata's ``params["path"]`` counts: other steps' calls pass."""
 
     def handler(*a, **kw):
+        # a library path (files.py; the browser's after a move) reads this kernel's copy of the same fingerprint
         if direct:
             path = kw.get("path")
             if isinstance(path, str) and path:
-                kw["path"] = _inside_root(path)
+                kw["path"] = _inside_root(files.localize(path))
         elif str(kw.get("step", "")).lower().replace(" ", "_") == "attach_metadata":
             params = kw.get("params") or {}
             path = params.get("path")
             if isinstance(path, str) and path:
-                kw["params"] = {**params, "path": _inside_root(path)}
+                kw["params"] = {**params, "path": _inside_root(files.localize(path))}
         return fn(*a, **kw)
 
     handler.__doc__ = fn.__doc__
@@ -1117,6 +1118,7 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["table.preview"] = _table_guard(rpc.table_preview, direct=True)
     for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
         rpc.HANDLERS[name] = _table_guard(fn)
+    files.install_kernel(_root, _temp_abs, _inside_root)  # the Files library under <root>/.sclab/files
     if not _atexit_set:
         atexit.register(_cleanup)
         _atexit_set.append(True)

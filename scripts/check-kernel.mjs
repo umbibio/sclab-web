@@ -261,6 +261,42 @@ try {
     assert(s.n_obs > 0, `1. pushed package: dataset.open (${s.n_obs} x ${s.n_vars})`);
     const q = await b.call('step.run', { step: 'qc', params: {} });
     assert(q.entry.status === 'success', '1. pushed package: qc runs');
+    // 1b. the Files library (files.py, under <root>/.sclab/files), through the pushed sources (this checkout's Python;
+    // the installed package may be another checkout's): a browser file goes up and is moved in, a server file is copied
+    // in; Attach Metadata reads the library path (the browser's path of the same fingerprint too); the code reads the
+    // plain name; the bytes come back through the comm (a move, Download)
+    const cells = spawnSync(join(venv, 'bin/python'), ['-I', '-c', 'import sys, anndata as ad; print("\\n".join(ad.read_h5ad(sys.argv[1], backed="r").obs_names))', dataPath], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+    const csv = `barcode,site\n${cells.map((c, i) => `${c},site${i % 3}`).join('\n')}\n`;
+    mkdirSync(join(rootDir, 'libsrc'), { recursive: true });
+    writeFileSync(join(rootDir, 'libsrc', 'meta.csv'), csv);
+    const fin = { n_obs: s.n_obs };
+    const fevs = [];
+    const fa = await b.call('files.add', { file: new Blob([csv]), name: 'lib_meta.csv', kind: 'table' }, { onEvent: (e) => fevs.push(e) });
+    const sha = fa.file.sha256;
+    assert(!fa.existing && fa.file.path === `${b.root}/.sclab/files/${sha}/lib_meta.csv` && readFileSync(fa.file.path, 'utf8') === csv, `1b. files.add (upload): kept as .sclab/files/<sha256>/lib_meta.csv`);
+    assert(fevs.some((e) => e.type === 'progress' && e.label === 'Uploading'), '1b. files.add reports Uploading progress');
+    const fs2 = await b.call('files.add', { server: 'libsrc/meta.csv', kind: 'table' });
+    assert(fs2.existing && fs2.file.sha256 === sha, '1b. files.add (server file): the same fingerprint is already in Files');
+    const fl = await b.call('files.list', {});
+    assert(fl.files.length === 1 && fl.dir.endsWith('/.sclab/files') && fl.bytes === csv.length, `1b. files.list (${fl.dir})`);
+    // the same name with other contents: never replaced silently (a free name), unless replace
+    mkdirSync(join(rootDir, 'libsrc', 'v2'), { recursive: true });
+    writeFileSync(join(rootDir, 'libsrc', 'v2', 'lib_meta.csv'), 'barcode,site\nx,1\n');
+    const fd = await b.call('files.add', { server: 'libsrc/v2/lib_meta.csv', kind: 'table' });
+    assert(!fd.existing && !fd.replaced && fd.file.name === 'lib_meta (2).csv' && (await b.call('files.resolve', { name: 'lib_meta.csv', sha256: sha })).status === 'ok', `1b. files.add of a taken name: a free name (${fd.file.name}), the old one kept`);
+    await b.call('files.remove', { sha256: fd.file.sha256 });
+    const outside = await rejects(b.call('files.add', { server: '../outside.csv', kind: 'table' }), 'files.add outside the root');
+    assert(outside.type === 'ValueError', `1b. files.add refuses a server file outside the root (${outside.type}: ${outside.message})`);
+    assert((await b.call('table.preview', { path: `/files/${sha}/meta.csv` })).matched === fin.n_obs, "1b. the browser's library path reads this kernel's copy");
+    const frun = await b.call('step.run', { step: 'attach_metadata', params: { path: fa.file.path, on: 'barcode', overwrite: true } });
+    assert(frun.entry.status === 'success' && frun.entry.params.path === fa.file.path, '1b. step.run attach_metadata by library path');
+    await b.call('files.rename', { sha256: sha, name: 'cells.csv' });
+    const fcode = (await b.call('session.code', {})).code;
+    assert(new RegExp(`["']cells\\.csv["'].*# sha256 ${sha}`).test(fcode) && !fcode.includes('.sclab/files'), '1b. the code reads the library file by its plain (current) name, its sha256 in a comment');
+    assert((await b.call('files.resolve', { name: 'lib_meta.csv', sha256: sha })).status === 'ok', '1b. files.resolve by fingerprint after a rename');
+    const fr = await b.call('files.read', { sha256: sha });
+    assert(new TextDecoder().decode(fr.bytes) === csv && fr.file.name === 'cells.csv', '1b. files.read: the bytes through the comm');
+    assert(!existsSync(join(rootDir, 'sclab-web-tmp')) || readdirSync(join(rootDir, 'sclab-web-tmp')).length === 0, '1b. files.add leaves no temp file');
     await b.shutdown();
   }
 

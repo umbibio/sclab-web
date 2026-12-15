@@ -9,8 +9,15 @@
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
-  import { historyRows } from './historyRows';
+  import { historyRows, paramParts } from './historyRows';
   import { LAB } from '../../state/labStrings';
+  import { files } from '../../state/files.svelte';
+
+  // library files show their current names: the library of the backend in use
+  $effect(() => {
+    void runtime.backend;
+    void files.load();
+  });
 
   const loadParams = $derived.by(() => {
     const src = dataset.source;
@@ -72,7 +79,7 @@
           {/if}
         </td>
         <td class="params">
-          {r.params}
+          {#each paramParts(r.params) as part, j (j)}{#if part.fp}<span class="fp">{part.text}</span>{:else}{part.text}{/if}{/each}
           {#if r.outside}<span class="nrepro">{LAB.notReproducible}</span>{/if}
           {#if refs.length}
             <span class="refs"
@@ -160,6 +167,10 @@
     display: inline-flex;
     vertical-align: middle;
     margin-left: var(--sc-s-1);
+    color: var(--sc-muted);
+  }
+  .fp {
+    font-family: var(--sc-font-mono);
     color: var(--sc-muted);
   }
   .params {
