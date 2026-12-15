@@ -38,13 +38,13 @@
   };
   let copied = $state('');
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
-  function copy(f: FeatureState, cmd: string) {
+  function copy(key: string, cmd: string) {
     try {
       void navigator.clipboard?.writeText(cmd);
     } catch {
       /* clipboard refused */
     }
-    copied = f.feature;
+    copied = key;
     clearTimeout(copyTimer);
     copyTimer = setTimeout(() => (copied = ''), 1500);
   }
@@ -182,7 +182,7 @@
               {#if kernel}
                 {#if manual(f)}
                   {@const cmd = kernelCmd(f)}
-                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(f, cmd)}
+                  <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(f.feature, cmd)}
                     >{copied === f.feature ? 'Copied' : 'Copy'}</button
                   >
                 {:else if f.status === 'restart'}
@@ -274,7 +274,7 @@
 
     <h4 id="set-plugins">Plugins</h4>
     {#if !plugins.length}
-      <p class="muted">None installed</p>
+      <p class="muted">No plugins installed</p>
     {:else}
       <div role="table" aria-labelledby="set-plugins" class="table">
         <div role="rowgroup">
@@ -296,6 +296,17 @@
                   <span class="st failed" title={p.error}><Icon name="circle-x" size={16} />Failed · {p.error}</span>
                 {:else}
                   <span class="st installed"><Icon name="circle-check" size={16} />Loaded</span>
+                {/if}
+                {#if p.needs?.length}
+                  <!-- a step that can't run for a missing package: what to install (the step's reason links here) -->
+                  {@const cmd = installCommand(p.needs.join(' '), kernelManager())}
+                  <span class="st">Needs {p.needs.join(' · ')}</span>
+                  {#if kernel}
+                    <code class="cmd">{cmd}</code>
+                    <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-label="Copy {cmd}" onclick={() => copy(p.name, cmd)}
+                      >{copied === p.name ? 'Copied' : 'Copy'}</button
+                    >
+                  {/if}
                 {/if}
               </span>
             </div>

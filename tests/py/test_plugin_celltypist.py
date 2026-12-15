@@ -98,18 +98,25 @@ def test_panel(data, model):
     panel = call("step.panel_state", step="celltypist", params={})
     ps = panel["params"]
     assert panel["reason"] is None and panel["unavailable"] is None and panel["tool"] == "Python · celltypist.annotate"
-    assert ps["model"]["value"] == name and [name, name] in ps["model"]["options"]  # downloaded: no " · download"
-    assert ps["layer"]["value"] == "counts" and ps["layer"]["options"] == [["counts · normalized here", "counts"]]
+    assert ps["model"]["value"] == name and [name, name] in ps["model"]["options"]  # downloaded: no " · downloads on first run"
+    assert ps["layer"]["value"] == "counts" and ps["layer"]["options"] == [["counts · normalized for this step", "counts"]]
     assert ps["over_clustering"]["enabled"] is False and ["Auto", None] in ps["over_clustering"]["options"]
     assert call("step.panel_state", step="celltypist", params={"majority_voting": True})["params"]["over_clustering"]["enabled"]
     # a log1p layer that is not 10,000 per cell: why it can't run
     counts = rpc.S.adata.layers["counts"]
     rpc.S.adata.layers["raw_log1p"] = counts.log1p()
     panel = call("step.panel_state", step="celltypist", params={"layer": "raw_log1p"})
-    assert panel["reason"] == "raw_log1p · not log1p of 10,000 per cell · all genes"
+    assert panel["reason"] == "raw_log1p isn't log1p of 10,000 counts per cell · choose raw counts instead"
     good = counts.multiply(1e4 / counts.sum(axis=1)).tocsr().log1p()
     rpc.S.adata.layers["norm_log1p"] = good
     assert call("step.panel_state", step="celltypist", params={"layer": "norm_log1p"})["reason"] is None
+    # the same layer with genes zeroed (the highly variable ones only): it has only some genes
+    some = good.tolil()
+    some[:, : good.shape[1] // 2] = 0
+    rpc.S.adata.layers["hvg_log1p"] = some.tocsr()
+    panel = call("step.panel_state", step="celltypist", params={"layer": "hvg_log1p"})
+    assert panel["reason"] == "hvg_log1p has only some genes · CellTypist needs all genes"
+    del rpc.S.adata.layers["hvg_log1p"]
     # no input at all
     del rpc.S.adata.layers["raw_log1p"], rpc.S.adata.layers["norm_log1p"]
 
@@ -126,11 +133,11 @@ def test_reasons_offline_and_no_input(data, tmp_path, monkeypatch):
     monkeypatch.setattr(requests, "get", offline)
     monkeypatch.setattr(_step, "_index_failed", 0.0)
     panel = call("step.panel_state", step="celltypist", params={})
-    assert panel["params"]["model"]["options"] == [] and panel["reason"] == "No CellTypist model · offline · none downloaded"
+    assert panel["params"]["model"]["options"] == [] and panel["reason"] == "No model downloaded · connect to the internet to get one"
     monkeypatch.undo()
     rpc.S.session.dataset.counts_layer = "nope"  # neither counts nor a log1p layer
     try:
-        assert call("step.panel_state", step="celltypist", params={})["reason"] == "Needs counts or a log-normalized layer"
+        assert call("step.panel_state", step="celltypist", params={})["reason"] == "Needs raw counts or log-normalized data · see Layer roles"
     finally:
         rpc.S.session.dataset.counts_layer = "counts"
 
