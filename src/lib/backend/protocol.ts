@@ -217,6 +217,15 @@ export interface LiveDataset {
   name: string;
   bytes: number;
   lazy: boolean;
+  /** a kernel (sclab_web.kernel): its shape, History entries that changed the data (`done`), the History length when it
+   *  came into memory (`base_hist`, -1: a merge or unknown) and at the app's last export (`saved_hist`), and whether
+   *  steps ran since (`unsaved`): what a reattached tab adopts */
+  n_obs?: number;
+  n_vars?: number;
+  done?: number;
+  base_hist?: number;
+  saved_hist?: number | null;
+  unsaved?: boolean;
 }
 
 /** add_column's dtype names (sclab): category, bool (nullable boolean), int (Int64), float, string. */
@@ -1290,6 +1299,8 @@ export interface Methods {
   'dataset.activate': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
   /** Kernel only: free live datasets (unknown ids skipped; the active one: then none is active). `bytes`: freed. */
   'dataset.unload': { params: { ids: string[] }; result: { unloaded: string[]; bytes: number } };
+  /** kernel only: the app exported the active dataset (its "Saved"); another tab's Running kernels reads it as saved */
+  'dataset.mark_saved': { params: Record<string, never>; result: Record<string, never> };
   /** The open dataset's name, what the generated code reads (`source`; null for a merge) and its barcode cap: carried
    *  to the other backend when the dataset moves there (`dataset.open`'s `origin`). */
   'dataset.origin': { params: Record<string, never>; result: DatasetOrigin & { name: string } };
@@ -1668,8 +1679,20 @@ export type BackendEvent =
    *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
    *  calls rejected with type 'KernelRestarted'; `elsewhere`: another client restarted it, e.g. a notebook). cause (a JupyterHub server, lost): 'signedOut', the Hub no longer
    *  accepts this browser's login (sign in again; the kernel and its data are kept); 'stopped', the Hub stopped the
-   *  server (culled, or stopped from the control panel): the kernel and its data are gone */
-  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string; cause?: LostCause; elsewhere?: boolean }
+   *  server (culled, or stopped from the control panel): the kernel and its data are gone.
+   *  moved: another tab took the kernel over (pending calls rejected with 'KernelMoved'; the kernel and its data are
+   *  kept there). gone: the kernel no longer exists (shut down from another tab, culled after `idle` seconds, or from
+   *  this tab's Running kernels: `self`); its data is gone */
+  | {
+      type: 'connection';
+      state: 'connected' | 'reconnecting' | 'lost' | 'restarted' | 'moved' | 'gone';
+      attempt?: number;
+      of?: number;
+      message?: string;
+      cause?: LostCause;
+      elsewhere?: boolean;
+      reason?: 'elsewhere' | 'culled' | 'self' | 'unknown';
+    }
   /** kernel backend, another client of the kernel (a notebook on it): `busy`, it runs code now; `waiting`, an app call
    *  waits for it (held until the kernel is free) */
   | { type: 'activity'; busy: boolean; waiting: boolean }

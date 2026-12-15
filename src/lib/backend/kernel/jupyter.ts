@@ -64,6 +64,8 @@ export interface StateInfo {
   of?: number;
   message?: string;
   cause?: LostCause;
+  /** lost because the kernel no longer exists (shut down, culled), not the connection */
+  gone?: boolean;
 }
 const STORE_KEY = 'sclab-web:kernel:';
 
@@ -71,12 +73,19 @@ interface KernelModel {
   id: string;
   name: string;
   execution_state?: string;
+  /** sockets open on it now (Jupyter Server's count) */
+  connections?: number;
 }
 
 export class JupyterConnection {
   kernelId: string | null = null;
-  /** start() found this tab's kernel from before (a reload): the app takes its comm over */
+  /** start() found this tab's kernel from before (a reload, a restored tab): the app takes its comm over */
   reattached = false;
+  /** the kernel start() reattached had no socket open (no tab on it): a comm left open there is stale (a tab closed
+   *  before it could close it) and is taken over, as on a reload */
+  unattended = false;
+  /** ms since the epoch of the last message from the kernel */
+  lastSeen = 0;
   /** the session id of every message and of the socket: reconnecting with it gets the server's buffered messages */
   readonly session = uuid();
   state: ConnectionState = 'connecting';
@@ -192,9 +201,11 @@ export class JupyterConnection {
 
   // ------------------------------------------------------------------ kernel
 
-  /** Reattach to this tab's kernel if it still exists, else start one; then open the socket. */
-  async start(): Promise<void> {
+  /** Reattach to this tab's kernel if it still exists, else one `pick` chooses (a running kernel: "Attach to a running
+   *  kernel?"), else start one; then open the socket. */
+  async start(pick?: () => Promise<string | null>): Promise<void> {
     this.state = 'connecting';
+    this.disposed = false;
     // cross-origin: GET api first (no login, no token). A server that doesn't allow this page then fails here, before
     // a POST that would start a kernel the page can't learn about (with another origin allowed, the preflight passes)
     if (!this.profile.sameOrigin) await this.rest('GET', 'api');
@@ -202,6 +213,11 @@ export class JupyterConnection {
     let model: KernelModel | null = null;
     if (stored) model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(stored)}`, undefined, true);
     this.reattached = !!model;
+    this.unattended = !!model && model.connections === 0;
+    if (!model && pick) {
+      const id = await pick();
+      if (id) model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(id)}`, undefined, true);
+    }
     // path '': the kernel runs in the server's root_dir, so contents paths (Server files, the switch's temp files) are
     // the kernel's relative paths too (without a path it would inherit the server process's working directory)
     if (!model) model = await this.rest<KernelModel>('POST', 'api/kernels', { name: this.profile.kernelName ?? 'python3', path: '' });
@@ -245,6 +261,30 @@ export class JupyterConnection {
     this.clearStored();
     this.kernelId = null;
     this.reattached = false;
+    this.unattended = false;
+  }
+
+  /** Another tab took the kernel: a reload of this tab must not take it back (the id stays in memory for "Take it
+   *  back"). */
+  unstore() {
+    this.clearStored();
+  }
+
+  /** Make kernel `id` (running, chosen in Running kernels) this tab's: the socket to the kernel in use closes (that
+   *  kernel keeps running), one to `id` opens. KernelLost when it no longer exists. */
+  async attach(id: string): Promise<void> {
+    this.closeSocket();
+    this.outbox = [];
+    this.disposed = false;
+    this.state = 'connecting';
+    const model = await this.rest<KernelModel>('GET', `api/kernels/${encodeURIComponent(id)}`, undefined, true);
+    if (!model) throw new BackendError({ type: 'KernelLost', message: 'The kernel no longer exists' });
+    this.kernelId = id;
+    this.reattached = false;
+    this.unattended = false;
+    this.writeStored(id);
+    await this.openSocket();
+    this.setState('connected');
   }
 
   /** Close the socket for good; the kernel stays (a reload reattaches). */
@@ -316,6 +356,7 @@ export class JupyterConnection {
         } catch {
           return; // not a kernel message: ignored
         }
+        this.lastSeen = Date.now();
         this.onMessage(msg);
       };
       ws.onerror = () => {
@@ -349,7 +390,7 @@ export class JupyterConnection {
           if (!model) {
             this.clearStored();
             const message = 'The kernel no longer exists';
-            this.setState('lost', { message });
+            this.setState('lost', { message, gone: true });
             throw new BackendError({ type: 'KernelLost', message });
           }
           await this.openSocket();

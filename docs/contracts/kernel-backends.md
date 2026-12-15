@@ -124,7 +124,8 @@ interface KernelProfile {
    Binary payloads go in the message's `buffers`.
 4. Cancel: `POST /api/kernels/<id>/interrupt` (KeyboardInterrupt, reply type `Cancelled`).
    Stop: `POST /api/kernels/<id>/restart`; pending calls reject with `Stopped`.
-5. One kernel per app tab. A second tab on the same kernel gets a clear refusal, not shared state.
+5. One kernel per app tab. A second tab on the same kernel gets a clear refusal, not shared state (below, "Running
+   kernels and tabs").
 
 ## Differences from Pyodide (v1)
 
@@ -196,8 +197,9 @@ App (`src/lib/state/datasets.svelte.ts`, `LIVE_TEXT`): a record's `live` is its 
   (cancels the switch, that dataset becomes current, its Export dialog). The kernel is detached, not shut down
   (`KernelBackend.detach`); in the browser those rows show "In kernel", disabled ("Switch back to the kernel to
   open"). Connecting to the kernel again (the same server, the kernel id remembered in the tab) reattaches: the rows are
-  live again; a dataset the kernel holds that no record knows (left by an earlier page) is unloaded. A different kernel
-  or a stop: they become "Not loaded".
+  live again; a dataset the kernel holds that no record knows (left by an earlier page, a reload, a restored tab, a
+  kernel attached in Running kernels) is adopted: a row as the kernel has it (name, shape, its saved state), and with no
+  dataset open the one used last there becomes current. A different kernel or a stop: they become "Not loaded".
 - Kernel restart, Stop, or a lost kernel: every live dataset is lost, the rows "Not loaded" with the tooltip "Kernel
   data lost · Reopen the dataset".
 
@@ -328,10 +330,39 @@ s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
 - Setup 4 leftovers: the deployment repo (image with the wheel and sclab; Z2JH values: default_url, mem_limit,
   culling); spawn progress inside the app; per-user subdomains checked.
-- Server-side workspace replaces "Keep in browser"; reattach after reload (today the datasets a reloaded page finds in
-  the kernel are unloaded: nothing records what they were).
+- Server-side workspace replaces "Keep in browser" (a reattached kernel's datasets are adopted with name, shape and
+  saved state; their source, plot and views are not recorded).
 - Package installs: conda packages (`conda/mamba install`; pip into the conda env today), pixi's non-default
   environments (`pixi add` writes the default feature), upgrades from the UI (`upgrade` is in the protocol, no button).
+
+## Running kernels and tabs
+
+A tab keeps its kernel id in sessionStorage. The kernel's comm has one owner (`sclab_web.kernel._Bridge`, check and
+change under one lock: of two tabs opening at once the first wins, the second gets `refused`).
+- Reload: reattaches and takes the comm over (its own page left it). Restored tab (reopen closed tab, back/forward: the
+  same id, navigation `back_forward` or `navigate`): reattaches; it takes the comm over when no socket is open on the
+  kernel (`connections` 0 in `GET api/kernels/<id>`: the comm left open belongs to a page that is gone). A page restored
+  from the back/forward cache reloads. A duplicated tab while the first is connected: refused, it forgets the id and
+  starts its own kernel (or attaches a free one), never takes silently.
+- Datasets: the app adopts what a reattached kernel holds (`dataset.live` carries `n_obs`, `n_vars`, `done`,
+  `base_hist`, `saved_hist`, `unsaved`; the app's export calls `dataset.mark_saved`).
+- Settings → Backend → Running kernels (`ui/settings/RunningKernels.svelte`, `state/kernels.svelte.ts`, words in
+  `state/kernelsText.ts`): `GET api/kernels`; each idle kernel is asked what it holds by a silent `execute_request` on a
+  socket and session of its own, no code, one user expression (`status_json()`: owner, datasets, memory, culling), the
+  parent's username `sclab-web-probe` (the owning tab ignores it as a notebook's code). Busy kernels are not asked. A
+  kernel without sclab_web answers None: counted ("2 other kernels on this server"), not listed. An answer is reused
+  while the kernel's `last_activity` stays where the probe left it (a probe moves Jupyter's idle clock once).
+- Attach (free): the tab's comm closes (its kernel keeps running), the new kernel's datasets are adopted. Take over:
+  `comm_open` with `takeover`; the kernel closes the old comm with `{reason: "moved"}`: that tab dims, "This kernel
+  moved to another tab", Take it back / Start new kernel, and forgets the stored id. Shut down another tab's kernel:
+  `release_json('shutdown')` first (its comm closes with `{reason: "shutdown"}`: "Kernel shut down from another tab"),
+  then `DELETE api/kernels/<id>`.
+- On start without a kernel, free sclab kernels are offered ("Attach to a running kernel?") before a new one starts.
+- Culling: `MappingKernelManager.cull_idle_timeout` (sclab-env `start.sh --cull HOURS`, `cull_connected=False`); the
+  server extension passes it to kernels as `SCLAB_WEB_CULL_IDLE` / `SCLAB_WEB_CULL_INTERVAL`, `hello` and the status
+  report it: the list's header, the amber countdown of a free kernel, and "Kernel shut down after 2 h idle" when this
+  tab's kernel is gone after that long without a message.
+- Tests: `tests/py/test_kernel_attach.py`, `test:kernel-attach` (fake Jupyter), `check:kernel-attach` (a real server).
 
 ## Package installs
 

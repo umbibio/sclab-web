@@ -6,6 +6,7 @@ import { HUB_SIGNED_OUT, HUB_STOPPED } from '../backend/kernel/profile';
 import { dataset } from './dataset.svelte';
 import { runtime, type Connection } from './runtime.svelte';
 import { LAB } from './labStrings';
+import { KERNELS_TEXT } from './kernelsText';
 
 /** The reason on what a kernel can't do in v1 (browser storage, package installs, Resume session). */
 export const KC_NA = 'Not available with a Jupyter kernel yet';
@@ -18,6 +19,8 @@ export function hostLock(): string {
   const c = runtime.conn.state;
   if (c === 'reconnecting' || c === 'disconnected') return KERNEL_DISCONNECTED;
   if (c === 'restarted') return REOPEN_FIRST;
+  if (c === 'moved') return KERNELS_TEXT.movedStatus;
+  if (c === 'gone') return KERNELS_TEXT.shutDone;
   return '';
 }
 
@@ -42,6 +45,10 @@ export function backendButton(kernel: boolean, label: string, c: Connection, not
       return { icon: 'x', extra: 'disconnected', tone: 'danger', tip: c.cause === 'signedOut' ? HUB_SIGNED_OUT : c.cause === 'stopped' ? HUB_STOPPED : 'Kernel connection lost', aria: `Backend: ${label}, disconnected` };
     case 'restarted':
       return { icon: 'warning', extra: 'restarted · no data', tone: 'danger', tip: 'Kernel restarted · no data', aria: `Backend: ${label}, restarted, no data` };
+    case 'moved':
+      return { icon: 'x', extra: KERNELS_TEXT.movedStatus, tone: 'danger', tip: KERNELS_TEXT.moved, aria: `Backend: ${label}, ${KERNELS_TEXT.movedStatus}` };
+    case 'gone':
+      return { icon: 'x', extra: KERNELS_TEXT.goneStatus, tone: 'danger', tip: c.message ?? KERNELS_TEXT.shutDone, aria: `Backend: ${label}, ${KERNELS_TEXT.goneStatus}` };
     default:
       // a notebook's code runs in the kernel (a notebook on this kernel)
       if (notebookBusy) return { icon: 'spinner', extra: LAB.busy, tone: 'run', tip: LAB.busy, aria: `Backend: ${label}, ${LAB.busy}` };
