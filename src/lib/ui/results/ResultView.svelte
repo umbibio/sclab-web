@@ -10,7 +10,8 @@
   import { results } from '../../state/results.svelte';
   import Icon from '../Icon.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
-  import { expandFigure, pickEntity, pickGroup, type Origin } from './actions';
+  import { expandFigure, pickEntity, pickGroup, selectCategory, type Origin } from './actions';
+  import { opOf } from '../../plot/selKeys';
   import DotPlot from './DotPlot.svelte';
   import ResultHeader from './ResultHeader.svelte';
   import ResultTable from './ResultTable.svelte';
@@ -135,7 +136,13 @@
         </div>
       {/if}
       {#if kind.layout.includes('table')}
-        <ResultTable {info} {view} {size} onentity={(type, value, newTab) => pickEntity(type, value, newTab, from)} />
+        <ResultTable
+          {info}
+          {view}
+          {size}
+          onentity={(type, value, newTab, e) =>
+            type === 'category' ? void selectCategory(String(info.params.key_added ?? info.key), value, opOf(e), from) : pickEntity(type, value, newTab, from)}
+        />
       {/if}
     </div>
   </section>

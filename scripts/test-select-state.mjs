@@ -372,5 +372,38 @@ eq(pseudotime.curveLine(pv({ fit: 1727 })), 'Curve through 1,000\u00a0cells', 'f
 eq(pseudotime.curveLine(pv({ fit: null })), 'Curve through 1,000\u00a0cells', 'no fit subset');
 eq(pseudotime.curveLine(pv({ kind: 'polar', fit: null })), 'Curve through 1,000\u00a0cells', 'Polar');
 
+// ---------- scType's Results: a click on a cell type selects its cells (as a violin's label) ----------
+selection.clear();
+const M = dataset.summary.n_obs; // after the Keep above
+// a categorical column with two clusters of cells left
+let col = '';
+let lc = null;
+for (const o of dataset.summary.obs.filter((x) => x.kind === 'categorical')) {
+  const c = await call('plot.color', { column: o.name });
+  if (c.kind === 'categorical' && c.counts.filter((x) => x > 0).length >= 2) {
+    [col, lc] = [o.name, c];
+    break;
+  }
+}
+const nOf = (...ks) => lc.codes.reduce((a, c) => a + (ks.includes(c) ? 1 : 0), 0);
+const [ka, kb] = lc.categories.map((_, k) => k).sort((a, b) => nOf(b) - nOf(a));
+const [ca, cb] = [lc.categories[ka], lc.categories[kb]];
+eq(await S.selectCategory(col, ca, 'set', 'inspector'), true, 'cell type: applied');
+eq([selection.current.count, S.modeOf(selection.current), S.toFilterParams(selection.current).filters], [nOf(ka), 'code', { [col]: { isin: [ca] } }], 'cell type: its cells, as code (isin)');
+await S.selectCategory(col, cb, 'add', 'inspector');
+eq(selection.current.count, nOf(ka, kb), 'Shift: added');
+await S.selectCategory(col, ca, 'sub', 'inspector');
+eq(selection.current.count, nOf(kb), 'Alt: subtracted');
+eq(await S.selectCategory(col, 'Unknown', 'set', 'inspector'), false, 'Unknown without missing labels and no such category: nothing');
+// Unknown: the cells without a label (below the threshold), as mask; from History & tables, to Analyze
+const syn = { kind: 'categorical', codes: Uint8Array.from({ length: M }, (_, i) => (i % 3 === 0 ? 255 : i % 2)), categories: ['T0', 'T1'], counts: [], na_code: 255, n_na: Math.ceil(M / 3), column: 'sctype_syn' };
+const inner = runtime.backend.call;
+runtime.backend.call = (method, params, opts) => (method === 'plot.color' && params?.column === 'sctype_syn' ? Promise.resolve(syn) : inner(method, params, opts));
+S.ui.section = 'data';
+eq(await S.selectCategory('sctype_syn', 'Unknown', 'set', 'data'), true, 'Unknown: applied');
+eq([selection.current.count, S.modeOf(selection.current), S.ui.section], [Math.ceil(M / 3), 'mask', 'analyze'], 'Unknown: the unlabeled cells, as mask; to Analyze');
+runtime.backend.call = inner;
+selection.clear();
+
 console.log(`ok · ${n} checks on the selection state (mock backend)`);
 process.exit(0);

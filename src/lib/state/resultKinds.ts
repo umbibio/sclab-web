@@ -4,9 +4,11 @@
 // when sclab's registry lands only the lookup (results.list) changes, not this file's consumers.
 import type { ResultInfo } from '../backend';
 import type { IconName } from '../ui/icons';
+import { historyFileText } from './files.svelte';
+import { SCTYPE_TITLE, sctypeText } from './sctype';
 
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
-export type CellFormat = 'text' | 'num' | 'p' | 'pct';
+export type CellFormat = 'text' | 'num' | 'int' | 'p' | 'pct';
 
 /** "3_vs_rest" -> the condition "3" and the reference "rest". */
 export interface GroupParts {
@@ -42,7 +44,11 @@ export interface KindSpec {
   icon: IconName;
   layout: Block[];
   figures: FigureSpec[];
-  searchPlaceholder: string;
+  /** null: no search (a short table) */
+  searchPlaceholder: string | null;
+  /** the header's Export menu and Delete (scType's labels are data columns: neither) */
+  exportable: boolean;
+  deletable: boolean;
   /** Adjusted p-value cut-offs of the "padj ≤" selector (the first is the default); the cut-off filters the table and
    *  sets the volcano's threshold line. null: no such selector. */
   padj: number[] | null;
@@ -78,6 +84,8 @@ const DE: KindSpec = {
     { id: 'dot', label: 'Dot plot' },
   ],
   searchPlaceholder: 'Search genes',
+  exportable: true,
+  deletable: true,
   padj: [0.05, 0.01, 0.1],
   hasPValues: (info) => info.params.method !== 'logreg',
   // cell-level methods rank by score; pseudobulk methods (pseudobulk_edger, pseudobulk_limma) by p-value
@@ -111,7 +119,34 @@ const DE: KindSpec = {
   },
 };
 
-export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE };
+/** scType (designer spec 2026-12-15): "scType · sctype", a table of Cell type, Cells and Median score (saved scores
+ *  only), by Cells, Unknown last (rpc _sctype_table); a click on a cell type selects its cells (actions.selectCategory).
+ *  The summary is History's line of the run. */
+const SCTYPE: KindSpec = {
+  label: SCTYPE_TITLE,
+  unit: ['cell type', 'cell types'],
+  icon: 'tags',
+  layout: ['header', 'table'],
+  figures: [],
+  searchPlaceholder: null,
+  exportable: false,
+  deletable: false,
+  padj: null,
+  hasPValues: () => false,
+  defaultSort: () => ({ column: 'cells', desc: true }),
+  columns: [
+    { name: 'cell_type', label: () => 'Cell type', format: 'text', firstSort: 'asc', w: 'minmax(0,1fr)', wf: 'minmax(112px,1fr)' },
+    { name: 'cells', label: () => 'Cells', format: 'int', firstSort: 'desc', w: '64px', wf: '80px' },
+    { name: 'median_score', label: () => 'Median score', format: 'num', firstSort: 'desc', w: '96px', wf: '112px' },
+  ],
+  summary: (info) => sctypeText(info.params, historyFileText(info.params.markers_path)),
+  code(info) {
+    const col = q(String(info.params.key_added ?? info.key));
+    return `adata.obs[${col}].value_counts(dropna=False)\n`;
+  },
+};
+
+export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE };
 
 export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 
@@ -131,5 +166,6 @@ export function fmtCell(v: string | number | null, format: CellFormat): string {
   if (typeof v === 'string') return v;
   if (format === 'p') return v === 0 ? '0' : v.toExponential(1);
   if (format === 'pct') return `${Math.round(v * 100)}%`;
+  if (format === 'int') return Math.round(v).toLocaleString('en-US');
   return fmtNum(v);
 }

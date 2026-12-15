@@ -123,64 +123,68 @@
         <Icon name="history" size={16} />
       </button>
     {/if}
-    <span class="popwrap" data-export="1">
-      <button
-        bind:this={trigger}
-        type="button"
-        data-sc="btn-icon"
-        class="icon-btn"
-        aria-label="Export"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        title={busy ? busyWhy : 'Export'}
-        disabled={busy || !!results.exporting}
-        aria-busy={exporting}
-        onclick={() => (menuOpen ? closeMenu(false) : openMenu())}
-      >
-        <Icon name="download" size={16} />
-      </button>
-      {#if menuOpen}
-        <!-- svelte-ignore a11y_interactive_supports_focus -->
-        <div class="menu" role="menu" aria-label="Export" bind:this={menu} onkeydown={menuKey}>
-          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
-          {#if filtered}
-            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
-          {/if}
-          <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
-        </div>
-      {/if}
-    </span>
+    {#if kind.exportable}
+      <span class="popwrap" data-export="1">
+        <button
+          bind:this={trigger}
+          type="button"
+          data-sc="btn-icon"
+          class="icon-btn"
+          aria-label="Export"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title={busy ? busyWhy : 'Export'}
+          disabled={busy || !!results.exporting}
+          aria-busy={exporting}
+          onclick={() => (menuOpen ? closeMenu(false) : openMenu())}
+        >
+          <Icon name="download" size={16} />
+        </button>
+        {#if menuOpen}
+          <!-- svelte-ignore a11y_interactive_supports_focus -->
+          <div class="menu" role="menu" aria-label="Export" bind:this={menu} onkeydown={menuKey}>
+            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(false)}>{csvLabel}</button>
+            {#if filtered}
+              <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" onclick={() => csv(true)}>{allLabel}</button>
+            {/if}
+            <button type="button" data-sc="row" role="menuitem" class="item" tabindex="-1" disabled={!steps.canExport} onclick={excel}>{xlsxLabel}</button>
+          </div>
+        {/if}
+      </span>
+    {/if}
     <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Code" title="Copy code" onclick={() => results.copyCode(info)}>
       <Icon name="code" size={16} />
     </button>
-    <span class="delwrap" data-del="1">
-      <button
-        type="button"
-        data-sc="btn-icon"
-        class="icon-btn"
-        aria-label="Delete"
-        aria-haspopup="dialog"
-        aria-expanded={confirming}
-        title={noDelete || 'Delete'}
-        disabled={!!noDelete}
-        onclick={() => {
-          menuOpen = false;
-          confirming = !confirming;
-        }}
-      >
-        <Icon name="trash-2" size={16} />
-      </button>
-      {#if confirming}
-        <div class="confirm" role="alertdialog" aria-label="Delete {info.name}">
-          <strong>Delete {info.name}?</strong>
-          <span class="cap">Removes {info.key} from the dataset</span>
-          <div class="act">
-            <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>
-            <button type="button" class="btn" data-sc="btn-danger" onclick={del}>Delete</button>
+    {#if kind.deletable}
+      <span class="delwrap" data-del="1">
+        <button
+          type="button"
+          data-sc="btn-icon"
+          class="icon-btn"
+          aria-label="Delete"
+          aria-haspopup="dialog"
+          aria-expanded={confirming}
+          title={noDelete || 'Delete'}
+          disabled={!!noDelete}
+          onclick={() => {
+            menuOpen = false;
+            confirming = !confirming;
+          }}
+        >
+          <Icon name="trash-2" size={16} />
+        </button>
+        {#if confirming}
+          <div class="confirm" role="alertdialog" aria-label="Delete {info.name}">
+            <strong>Delete {info.name}?</strong>
+            <span class="cap">Removes {info.key} from the dataset</span>
+            <div class="act">
+              <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>
+              <button type="button" class="btn" data-sc="btn-danger" onclick={del}>Delete</button>
+            </div>
           </div>
-        </div>
-      {/if}
-    </span>
+        {/if}
+      </span>
+    {/if}
   </div>
   <p class="summary" title={kind.summary(info)}>{kind.summary(info)}</p>
 </header>
