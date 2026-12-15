@@ -200,10 +200,11 @@ class Lab {
     const name = this.datasetName();
     try {
       dataset.summary = await runtime.backend.call('dataset.summary', {});
-      if (!steps.busy) await steps.load();
     } catch {
       return;
     }
+    // the steps' states, results, tables follow the new data (a failure here leaves them as they were)
+    if (!steps.busy) await steps.load().catch(() => {});
     log.event(`${name} · changed outside the app · ${e.changes}`);
     toasts.push('info', LAB.changed(name), null, `lab:outside:${e.id}`);
   }

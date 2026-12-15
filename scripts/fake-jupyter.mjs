@@ -20,6 +20,11 @@
 // fake.filesDelayMs, fake.putDelayMs); dataset.read_file reads that root over the comm (fake.reads, fake.readDelayMs);
 // fake.handlers[method] answers comm calls a test scripts (the backend switch),
 // fake.fallback(method, params) any other method the canned replies don't know.
+// JupyterLab's side (scripts/test-kernel-lab.mjs): the sessions API (fake.nbSessions; POST binds a path to a kernel id),
+// a notebook PUT (type 'notebook', format 'json'), another client's code (fake.foreign(id, 'busy' | 'idle'): its iopub
+// status, the parent another session's execute_request; GET api/kernels/<id> says busy meanwhile), a restart by another
+// client (fake.restartElsewhere(id): its shutdown_reply with restart, then the new kernel's status "starting") and the
+// kernel's outside event on the app's comm (fake.outside(id, event)).
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -138,6 +143,10 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
           dirs.add(path);
           return json(res, 201, model(path, false));
         }
+        if (body.type === 'notebook' && body.format === 'json') {
+          files.set(path, Buffer.from(JSON.stringify(body.content), 'utf8'));
+          return json(res, 201, model(path, false));
+        }
         if (body.type !== 'file' || body.format !== 'base64') return json(res, 400, { message: 'Must specify format of file contents as base64' });
         const bytes = Buffer.from(body.content ?? '', 'base64');
         chunks.push({ path, chunk: body.chunk, bytes: bytes.length });
@@ -169,6 +178,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   /** a test's own comm answers, by method: (params, {files, event, kernel}) => result | {error} | Promise */
   const handlers = {};
   const fake = { quota: null, filesDelayMs: 0, putDelayMs: 0, readDelayMs: 0, reads: [], allowOrigin };
+  const nbSessions = [];
 
   const resetKernel = (k) => {
     k.registered = null;
@@ -211,6 +221,20 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
     if (url.pathname === '/api/status' && req.method === 'GET') return json(res, 200, { started: '2026-12-09T10:00:00Z', kernels: kernels.size, connections: 0 });
     if (url.pathname === '/api/contents' || url.pathname.startsWith('/api/contents/')) return contentsApi(req, res, decodeURIComponent(url.pathname.slice('/api/contents'.length)).replace(/^\/+|\/+$/g, ''));
     if (url.pathname.startsWith('/files/')) return serveFile(req, res, decodeURIComponent(url.pathname.slice('/files/'.length)));
+    if (url.pathname === '/api/sessions') {
+      if (req.method === 'GET') return json(res, 200, nbSessions);
+      let sb = '';
+      req.on('data', (c) => (sb += c));
+      req.on('end', () => {
+        const b = JSON.parse(sb || '{}');
+        const k = kernels.get(b.kernel?.id);
+        if (!k) return json(res, 404, { message: 'Kernel does not exist' });
+        const sess = { id: randomUUID(), path: b.path, name: b.name, type: b.type, kernel: { id: k.id, name: k.name, execution_state: 'idle' } };
+        nbSessions.push(sess);
+        json(res, 201, sess);
+      });
+      return;
+    }
     const m = url.pathname.match(/^\/api\/kernels(?:\/([^/]+))?(?:\/(interrupt|restart))?$/);
     if (!m) return json(res, 404, { message: leaky ? `Not found · ${req.headers.authorization}` : 'Not found' });
     const [, id, action] = m;
@@ -223,7 +247,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       }
       const k = id ? kernels.get(id) : null;
       if (!k) return json(res, 404, { message: `Kernel does not exist: ${id}` });
-      if (!action && req.method === 'GET') return json(res, 200, { id: k.id, name: k.name, execution_state: 'idle' });
+      if (!action && req.method === 'GET') return json(res, 200, { id: k.id, name: k.name, execution_state: k.execState ?? 'idle' });
       if (!action && req.method === 'DELETE') {
         kernels.delete(k.id);
         for (const s of k.sessions.values()) s.ws?.close();
@@ -473,6 +497,33 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       for (const session of k.sessions.keys()) deliver(k, session, 'iopub', 'status', { execution_state: 'restarting' });
       // ...and the restarted kernel is empty; the server's kernel_info shows it is up
     },
+    /** another client's code (a notebook's cell) starts or ends: its iopub status to every session; `silentIdle`: the
+     *  idle message is lost (only GET api/kernels/<id> tells) */
+    foreign(id, state, silentIdle = false) {
+      const k = kernels.get(id);
+      k.foreignMsg ??= randomUUID();
+      const parent = { header: { msg_id: k.foreignMsg, msg_type: 'execute_request', session: 'lab-session', username: '', date: '', version: '5.3' } };
+      k.execState = state;
+      if (!(state === 'idle' && silentIdle)) for (const session of k.sessions.keys()) deliver(k, session, 'iopub', 'status', { execution_state: state }, parent);
+      if (state === 'idle') k.foreignMsg = null;
+    },
+    /** another client restarted the kernel (POST .../restart from JupyterLab): no status from the server, the old
+     *  kernel's shutdown_reply (restart) and the new one's "starting" */
+    restartElsewhere(id) {
+      const k = kernels.get(id);
+      resetKernel(k);
+      const parent = { header: { msg_id: randomUUID(), msg_type: 'shutdown_request', session: 'server-session', username: '', date: '', version: '5.3' } };
+      for (const session of k.sessions.keys()) {
+        deliver(k, session, 'iopub', 'shutdown_reply', { status: 'ok', restart: true }, parent);
+        deliver(k, session, 'iopub', 'status', { execution_state: 'starting' });
+      }
+    },
+    /** the kernel's `outside` event (sclab_web.live) on the app's comm */
+    outside(id, event) {
+      const k = kernels.get(id);
+      if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_msg', { comm_id: k.comm.id, data: { id: null, event: { type: 'outside', ...event } } });
+    },
+    nbSessions,
     /** the kernel is gone (culled) */
     remove(id) {
       kernels.delete(id);
