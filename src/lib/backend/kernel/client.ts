@@ -1089,7 +1089,7 @@ export class KernelBackend implements Backend {
    *  app's package is registered again, so later calls work (on an empty kernel). */
   private onKernelRestarted(state: 'restarting' | 'dead', elsewhere = false) {
     const message =
-      state === 'dead' ? 'The kernel died and could not be restarted' : elsewhere ? 'The kernel was restarted elsewhere and has no data' : 'The kernel was restarted and has no data';
+      state === 'dead' ? 'The kernel died and could not be restarted' : elsewhere ? 'The kernel was restarted outside the app and has no data' : 'The kernel was restarted and has no data';
     this.ready = false;
     this.commId = null;
     this.failAll({ type: 'KernelRestarted', message });

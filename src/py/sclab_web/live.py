@@ -51,7 +51,7 @@ def _registered():
         if t > at:
             best, at = pkg, t
     if best is None:
-        raise RuntimeError("The sclab web app isn't using this kernel")
+        raise RuntimeError("This kernel isn't connected to the sclab app")
     return sys.modules[best + ".rpc"], sys.modules.get(best + ".live", sys.modules[__name__])
 
 
@@ -67,7 +67,7 @@ def _slot(rpc, id: str | None):
     for key, slot in S.datasets.items():
         if slot.name == id:
             return key, slot
-    raise LookupError(f"No dataset {id!r} in the app")
+    raise LookupError(f"No dataset named {id!r} in the app")
 
 
 def datasets() -> list[dict]:
@@ -191,7 +191,8 @@ def _plural(n: int, word: str) -> str:
 
 def diff(old: dict, new: dict) -> str:
     """What changed from fingerprint ``old`` to ``new``, in a few words:
-    ``shape 2,000 × 500 → 1,500 × 500 · obs +2 columns (cluster2, score) · obsm +X_new · X unchanged``."""
+    ``shape 2,000 × 500 → 1,500 × 500 · obs +2 columns (cluster2, score) · obsm +X_new · X unchanged``; changed keys
+    as ``obs −2 columns (a, b) · obsm changed (X_umap) · X changed``."""
     parts = []
     if old["shape"] != new["shape"]:
         a, b = old["shape"], new["shape"]
@@ -207,15 +208,18 @@ def diff(old: dict, new: dict) -> str:
         if gone:
             bits.append(f"−{_plural(len(gone), 'column')} ({_names(gone)})")
         if changed:
-            bits.append(f"~{_plural(len(changed), 'column')} ({_names(changed)})")
+            bits.append(f"changed ({_names(changed)})")
         if bits:
             parts.append(f"{box} " + ", ".join(bits))
     for box in ("obsm", "layers", "obsp", "uns"):
         o, n = old.get(box, {}), new.get(box, {})
         bits = [f"+{k}" for k in n if k not in o] + [f"−{k}" for k in o if k not in n]
-        bits += [f"~{k}" for k in n if k in o and n[k] != o[k]]
+        bits = bits[:6] + ([f"+{len(bits) - 6} more"] if len(bits) > 6 else [])
+        changed = [k for k in n if k in o and n[k] != o[k]]
+        if changed:
+            bits.append(f"changed ({_names(changed)})")
         if bits:
-            parts.append(f"{box} " + ", ".join(bits[:6] + ([f"+{len(bits) - 6} more"] if len(bits) > 6 else [])))
+            parts.append(f"{box} " + ", ".join(bits))
     parts.append("X unchanged" if old.get("X") == new.get("X") else "X changed")
     return " · ".join(parts)
 

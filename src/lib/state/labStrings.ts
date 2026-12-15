@@ -22,7 +22,7 @@ export const LAB = {
   keepRunning: 'Keep running',
   cancelBoth: 'Cancel both',
   restarted: 'The notebook restarted the kernel',
-  restartedElsewhere: 'The kernel was restarted elsewhere', // invented: no notebook attached that we know of
+  restartedElsewhere: 'The kernel was restarted outside the app', // invented: no notebook attached that we know of
   // changed outside the app
   changed: (name: string) => `${name} changed in the notebook · refreshed`,
   outsideStep: 'Changed outside the app',

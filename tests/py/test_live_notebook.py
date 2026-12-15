@@ -63,9 +63,31 @@ def test_diff_column_values_removed_keys_and_shape():
     a.obs["group"] = a.obs["group"].cat.rename_categories(["A", "B"])
     del a.layers["counts"]
     a.uns["note"] = "hi"
-    assert live.diff(old, live.fingerprint(a)) == "obs ~1 column (group) · layers −counts · uns +note · X unchanged"
+    assert live.diff(old, live.fingerprint(a)) == "obs changed (group) · layers −counts · uns +note · X unchanged"
     b = a[:10].copy()
     assert live.diff(live.fingerprint(a), live.fingerprint(b)).startswith("shape 40 × 20 → 10 × 20 · ")
+
+
+def test_diff_changed_keys_and_removed_columns():
+    a = _adata()
+    a.obs["a"] = 1.0
+    a.obs["b"] = 2.0
+    a.obsm["X_umap"] = np.zeros((a.n_obs, 2))
+    old = live.fingerprint(a)
+    del a.obs["a"], a.obs["b"]
+    a.obsm["X_umap"] = np.ones((a.n_obs, 2))
+    a.X = a.X.copy()
+    assert live.diff(old, live.fingerprint(a)) == "obs −2 columns (a, b) · obsm changed (X_umap) · X changed"
+
+
+def test_no_dataset_messages():
+    from types import SimpleNamespace
+
+    empty = SimpleNamespace(S=SimpleNamespace(active=None, session=None, datasets={}))
+    with pytest.raises(RuntimeError, match="^No dataset is open in the app$"):
+        live._slot(empty, None)
+    with pytest.raises(LookupError, match="^No dataset named 'nope' in the app$"):
+        live._slot(empty, "nope")
 
 
 def test_code_lines():
@@ -85,7 +107,7 @@ def test_not_attached(monkeypatch):
     for n, m in list(sys.modules.items()):
         if m is not None and n.endswith(".kernel") and hasattr(m, "_REGISTERED"):
             monkeypatch.setattr(m, "_REGISTERED", [0.0])
-    with pytest.raises(RuntimeError, match="isn't using this kernel"):
+    with pytest.raises(RuntimeError, match="This kernel isn't connected to the sclab app"):
         live.adata()
 
 

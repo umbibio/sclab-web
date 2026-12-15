@@ -221,6 +221,7 @@ ok(runtime.conn.elsewhere, 'by another client');
 await until(() => texts().includes(LAB.restarted), 'The notebook restarted the kernel');
 await until(() => texts().at(-1) === DATA_LOST && toasts.msgs.at(-1).act?.label === 'Reopen', 'then Kernel data lost · Reopen the dataset');
 ok(!texts().includes('Kernel restarted · no data'), 'not the restart-on-its-own toast');
+eq(LAB.restartedElsewhere, 'The kernel was restarted outside the app', 'no notebook attached: the other toast');
 
 lab.stop();
 await k.dispose?.().catch(() => {});
