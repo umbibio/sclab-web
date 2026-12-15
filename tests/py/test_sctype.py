@@ -146,3 +146,6 @@ def test_results_table(opened):
                                              "key_added": "sct2", "save_scores": False, "match_case": False})
     r2 = next(r for r in call("results.list") if r["key"] == "sct2")
     assert [c["name"] for c in r2["columns"]] == ["cell_type", "cells"] and r2["history_id"] == 1
+    t2 = call("result.table", key="sct2", group="")  # the column is absent from the table too, not empty
+    assert t2["columns"] == ["cell_type", "cells"] and all(len(x) == 2 for x in t2["rows"]) and t2["total"] == 3
+    assert call("result.table", key="sct2", group="", sort="median_score")["columns"] == ["cell_type", "cells"]
