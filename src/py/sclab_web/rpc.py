@@ -101,11 +101,90 @@ def set_progress(fn) -> None:
     S.progress = fn
 
 
-def _new_session(adata, workflow=None):
+_X_LAYER_UNS = "web_x_layer"  # in adata.uns["sclab"]: JSON {"layer", "counts_like"}, set when X was missing
+_X_SAMPLE = 100_000  # stored values looked at to tell integer-valued data
+
+
+def _integer_valued(m) -> bool:
+    """Whether the first stored values of a matrix (sparse or dense) are non-negative integers: counts. False when
+    it can't be told."""
+    import numpy as np
+    import scipy.sparse as sp
+
+    try:
+        if sp.issparse(m):
+            v = np.asarray(m.data[:_X_SAMPLE])
+        else:
+            rows = max(1, _X_SAMPLE // max(1, int(m.shape[1])))
+            v = np.asarray(m[:rows]).ravel()[:_X_SAMPLE]
+        if v.size == 0:
+            return True  # all zeros
+        return bool(np.all(np.isfinite(v)) and np.all(v >= 0) and np.all(v == np.floor(v)))
+    except Exception:
+        return False
+
+
+def _ensure_x(adata) -> None:
+    """A file made outside sclab can have no X (the data only in layers): sclab needs one, so a layer stands in for it, as
+    a reference (no copy): "counts", else the first integer-valued layer, else the first. Recorded in
+    ``adata.uns["sclab"]`` (it travels with a snapshot or an export), for the summary's warning and for the generated
+    code (``_x_layer_code``). No X and no layer: ValueError. Nothing to do when X is there."""
+    from sclab.utils import layer_keys
+
+    if adata.X is not None:
+        return
+    names = layer_keys(adata)
+    if not names:
+        raise ValueError("No expression matrix · the file has no X and no layers")
+    pick = "counts" if "counts" in names else next((k for k in names if _integer_valued(adata.layers[k])), names[0])
+    adata.X = adata.layers[pick]
+    if not isinstance(adata.uns.get("sclab"), dict):
+        adata.uns["sclab"] = {}
+    adata.uns["sclab"][_X_LAYER_UNS] = json.dumps({"layer": pick, "counts_like": _integer_valued(adata.layers[pick])})
+
+
+def _x_layer_note(adata) -> dict | None:
+    """What _ensure_x recorded in ``adata`` ({"layer", "counts_like"}), else None."""
+    uns = adata.uns.get("sclab") if hasattr(adata.uns, "get") else None
+    raw = uns.get(_X_LAYER_UNS) if isinstance(uns, dict) else None
+    try:
+        note = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+    return note if isinstance(note, dict) and isinstance(note.get("layer"), str) else None
+
+
+def _open_warnings(adata) -> list[str]:
+    """Notices the app shows after an open (``summary``'s ``open_warnings``)."""
+    note = _x_layer_note(adata)
+    if note is None:
+        return []
+    text = f"No X in the file · using layer {note['layer']} as X"
+    return [text if note.get("counts_like") else text + " · steps that need counts may be off"]
+
+
+def _x_layer_code(code: str, adata) -> str:
+    """The generated script with the substitution of _ensure_x right after its load line, so it reproduces the data."""
+    note = _x_layer_note(adata)
+    if note is None:
+        return code
+    lines = code.split("\n")
+    i = next((k for k, ln in enumerate(lines) if ln.startswith("adata = ")), None)
+    if i is None:
+        return code
+    lines.insert(i + 1, f"adata.X = adata.layers[{json.dumps(note['layer'])}]  # the file has no X")
+    return "\n".join(lines)
+
+
+def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
-    chosen in the app, which the host always sends; None: sclab's default."""
+    chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read with
+    ``read_adata(lazy=True)``, X not loaded (nothing to check yet, see dataset_load). A file with no X
+    gets a layer in its place first (_ensure_x), which sclab's Session would fail on."""
     from sclab.session import Session
 
+    if not lazy:
+        _ensure_x(adata)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
@@ -412,6 +491,8 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
+    if warns := _open_warnings(adata):
+        out["open_warnings"] = warns
     if S.multi and adata is S.adata:
         out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
@@ -483,6 +564,11 @@ def dataset_inspect(path: str):
                 m = _matrix_info(k, f["layers"][k])
                 if m:
                     info["matrices"].append(m)
+                    if info["n_obs"] is None:  # no X (see _ensure_x): the first layer gives the shape
+                        node = f["layers"][k]
+                        shape = node.attrs.get("shape") if isinstance(node, h5py.Group) else node.shape
+                        if shape is not None:
+                            info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
             info["obsm"] = list(f.get("obsm", {}).keys())
             info["format"] = "h5ad"
             info["format_label"] = "AnnData .h5ad" + (f", {comp}" if comp else "")
@@ -823,7 +909,7 @@ def _zarr_inspect(path: str) -> dict:
             continue
         sparse = len(arrs) == 3
         shape = tuple(elem.attrs["shape"]) if sparse else tuple(elem.shape)
-        if name == "X":
+        if name == "X" or n_obs is None:  # no X (see _ensure_x): the first layer gives the shape
             n_obs, n_vars = int(shape[0]), int(shape[1])
         nnz = int(arrs[0].shape[0]) if sparse else int(np.prod(shape))
         matrices.append({"name": name.split("/", 1)[-1], "nnz": nnz, "dtype": str(arrs[0].dtype), "sparse": sparse})
@@ -876,7 +962,7 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
         S.source, S.max_barcodes = S.name, None
         adata = read_adata(path, lazy=True)
-        _new_session(adata, workflow)
+        _new_session(adata, workflow, lazy=True)
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
@@ -890,14 +976,22 @@ def dataset_load(workflow: str | None = None):
     the one chosen in the app (set if it differs from the session's); None: the session's."""
     if _lazy_store() is None:
         return summary()
+    from sclab.io import load_x
+
     s = S.session
+    if not _x_and_layers(S.store):
+        raise ValueError("No expression matrix · the file has no X and no layers")
     t0 = time.perf_counter()
     total = _load_bytes()
     try:
-        s.load_x(progress=_load_progress("Loading dataset", total))
+        # Session.load_x, with a layer in X's place between its two steps (a store with no X, see _ensure_x)
+        load_x(s.adata, _load_progress("Loading dataset", total))
+        _ensure_x(s.adata)
+        s.dataset.load_adata(s.adata, copy=False)  # the counts layer
     except KeyboardInterrupt:
         if s.bytes_to_load is not None:
             raise
+        _ensure_x(s.adata)
         s.dataset.load_adata(s.adata, copy=False)  # the counts layer, as load_x ends (idempotent)
     S.store = None
     if workflow is not None:
@@ -1551,7 +1645,7 @@ def packages_installed(feature: str, errors: list | None = None):
                     slot.session.refresh()
         else:
             # the history lives in adata.uns, so the new session resumes it; the workflow stays the app's
-            _new_session(S.adata, S.session.workflow)
+            _new_session(S.adata, S.session.workflow, lazy=_lazy_store() is not None)
     return {"feature": feature, "installed": True}
 
 
@@ -1744,7 +1838,7 @@ def _starts_with(entries: list, done: list) -> bool:
 @method("session.code")
 def session_code():
     """The Python script that reproduces the analysis (same as the dashboard's)."""
-    return {"code": _session().to_code()}
+    return {"code": _x_layer_code(_session().to_code(), S.adata)}
 
 
 # ---------------------------------------------------------------- size check after QC
@@ -3930,6 +4024,7 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    _ensure_x(adata)
     _MERGE[key] = adata
     print(f"Read merge input {key}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return {"key": key, "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "bytes": _adata_bytes(adata)}

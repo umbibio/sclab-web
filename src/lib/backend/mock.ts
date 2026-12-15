@@ -1897,7 +1897,8 @@ export class MockBackend implements Backend {
         this.panelMemory.clear();
         this.useWorkflow(p.workflow);
         this.views = MOCK_VIEWS; // the file's views
-        result = { ...MOCK_SUMMARY, name };
+        // a file with no X (a name with "nox"): sclab-web's Python puts a layer in its place and warns
+        result = { ...MOCK_SUMMARY, name, ...(/nox/i.test(name) ? { open_warnings: ['No X in the file · using layer logcounts as X · steps that need counts may be off'] } : {}) };
         break;
       }
       case 'dataset.view': {

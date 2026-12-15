@@ -254,5 +254,22 @@ clearInterval(sample);
 delete runtime.backend.kind;
 eq(lines.some((l) => /^Reading on the kernel · ileum · \d+\u00a0MB$/.test(l)), true, 'kernel: the job line is "Reading on the kernel · name · size" while it reads');
 
+// ---------- a file with no X: the summary's open_warnings show as a warning toast ----------
+{
+  const warnings = () => toasts.msgs.filter((m) => m.kind === 'warning').map((m) => m.text);
+  const before = warnings().length;
+  datasets.add();
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/ileum.h5ad' });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy, 'open a file with X');
+  eq(warnings().length, before, 'a file with X: no warning');
+  datasets.add();
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/nox.h5ad' });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy, 'open a file with no X');
+  eq(warnings().slice(before), ['No X in the file · using layer logcounts as X · steps that need counts may be off'], 'a file with no X: one warning toast');
+  eq(dataset.summary.open_warnings?.length, 1, 'the summary carries it');
+}
+
 console.log(`ok · ${n} checks on Open dataset…, No dataset and Close (mock backend)`);
 process.exit(0);
