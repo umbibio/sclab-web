@@ -11,7 +11,11 @@
 //     same and on other scales;
 //   - colors on Log, the 1D bins and range texts, the Genes expression scale (dropped zeros, density per plotted unit);
 //   - view persistence: scales saved in web.scales, sclab's log_axes from Log only, older views Linear (or Log where
-//     sclab's log flag says so), Genes views without yscale Linear.
+//     sclab's log flag says so), Genes views without yscale Linear; count columns start Linear, older 1D views and
+//     stored records keep the Log they showed;
+//   - designer 2026-12-15: the color scale's NA note, the Genes tooltip as head and rows, the tick labels a value pill
+//     covers (label boxes from drawTicks, the 1D plot and the Genes axis), the caption line under the axes (hint left
+//     and truncating first, notes right).
 //
 //   node scripts/test-scale.mjs
 import { mkdtempSync } from 'node:fs';
@@ -271,6 +275,15 @@ const gauss = () => Math.sqrt(-2 * Math.log(R())) * Math.cos(2 * Math.PI * R());
   const lin = S.encode(6, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false });
   const lg = S.encode(6, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false, scale: 'log' });
   eq([lg.legend.min, lg.legend.max, lg.legend.na], [1, 1000, 2], 'Log color: ends in own units, the 0 joins NA');
+  // designer 2026-12-15 #3: the cells ≤ 0 stay NA grey, the caption says how many
+  eq([lg.legend.scaled, lin.legend.scaled], [1, 0], 'Log color: the scale leaves out the 0 (not the missing value)');
+  eq(lg.slot[0], lg.nSlots - 1, 'the 0 is drawn NA');
+  eq(S.colorNaNote(lg.legend.scaled, 'log'), '1 cell ≤ 0 shown as NA', 'color note (one)');
+  eq(S.colorNaNote(120, 'log'), '120 cells ≤ 0 shown as NA', 'color note: "120 cells ≤ 0 shown as NA"');
+  eq(S.colorNaNote(3, 'log1p'), '3 cells ≤ −1 shown as NA', 'color note on Log (x+1)');
+  eq([S.colorNaNote(0, 'log'), S.colorNaNote(5, 'linear')], ['', ''], 'no color note when nothing is left out');
+  const neg = S.encode(3, { kind: 'numeric', column: 'score', values: Float32Array.from([-2, -0.5, 3]), range: [-2, 3], n_nan: 0 }, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false, scale: 'log1p' });
+  eq([neg.legend.scaled, neg.legend.na], [1, 1], 'Log (x+1) color: ≤ −1 left out, NA');
   ok(lg.slot[2] - lg.slot[1] === lg.slot[3] - lg.slot[2], 'Log color: decades evenly spaced on the colormap');
   ok(lin.slot[2] - lin.slot[1] < lin.slot[4] - lin.slot[3], 'Linear color: not');
   eq(lg.valueText(3), '100', 'tooltip value stays in own units');
@@ -299,7 +312,12 @@ const gauss = () => Math.sqrt(-2 * Math.log(R())) * Math.cos(2 * Math.PI * R());
   eq(Ys.Y(-Infinity), Ys.Y(Ys.lo), 'Y(-Infinity) at the floor');
   near(Ys.V(Ys.Y(0.3)), 0.3, 1e-9, 'V inverts Y (crosshair)');
   ok(Ys.T.labels && Ys.T.labels.length >= 2, `Genes log ticks labeled (${Ys.T.labels})`);
-  eq(S.tipOf(ml, 0, 'leiden', '', false).lines[1].startsWith('Median 1.50'), true, 'Genes tooltip median in own units');
+  // Genes tooltip in the shared layout (designer 2026-12-15 #4): the group as the head line, label/value rows
+  const gt = S.tipOf(ml, 0, 'leiden', '', false);
+  eq(gt.head, 'leiden a', 'Genes tooltip head: the group');
+  eq(gt.rows.slice(0, 2), [{ label: 'median', value: '1.50' }, { label: 'n', value: '100' }], 'Genes tooltip rows: median (own units), n');
+  eq(gt.rows.map((r) => r.label), ['median', 'n', 'IQR', 'expressing'], 'Genes tooltip keeps IQR and % expressing');
+  eq(S.tipOf(ml, 0, 'leiden', '', true).rows.map((r) => r.label), ['median', 'n', 'expressing'], 'strips: no IQR');
   eq(S.scaleModel(m, 'log1p').dropped, 0, 'Log (x+1) keeps zeros');
   eq(S.scaleModel(m, 'linear'), m, 'Linear: the model itself');
   section('colors, 1D bins and ranges, Genes expression scale');
@@ -372,6 +390,80 @@ function transform1(v) {
   const w1 = S.withScales({ ...pre, n_dimensions: '1D', dist: { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' } });
   eq(S.scaleOfDist(w1.dist), 'log', 'stored 1D record of a count column (before the scales): Log, as it was drawn');
   section('view persistence (old views → Linear)');
+}
+
+// ---------------------------------------------------------------- pills hide the tick labels they cover (#5)
+{
+  // a canvas stand-in: every call a no-op, text 6 px per character
+  const fakeCtx = () => {
+    const o = { measureText: (t) => ({ width: String(t).length * 6 }), font: '', textAlign: 'start', textBaseline: 'alphabetic' };
+    return new Proxy(o, { get: (t, k) => (k in t ? t[k] : () => ({ addColorStop() {} })), set: (t, k, v) => ((t[k] = v), true) });
+  };
+  const th = { fsSm: 12, font: 'sans', axis: '#000', frame: '#ccc', ink: '#000', ink2: '#333', muted: '#777', line: '#ddd', surface: '#fff', bg: '#fff', point: '#888', pointSel: '#000', na: '#bbb', overlay: '#000', halo: '#fff', accent: '#00f', cat: ['#111', '#222', '#333'], mono: 'mono', unused: '#999' };
+  eq(S.textBox(20, 100, 50, 'center', 'middle', 12), { x: 90, y: 44, w: 20, h: 12 }, 'label box: centered, middle');
+  eq(S.textBox(20, 100, 50, 'right', 'middle', 12), { x: 80, y: 44, w: 20, h: 12 }, 'label box: right aligned');
+  eq(S.textBox(20, 100, 50, 'center', 'top', 12), { x: 90, y: 50, w: 20, h: 12 }, 'label box: top baseline');
+  const rect = { l: 48, t: 0, w: 400, h: 300 };
+  const marks = {
+    x: [{ px: 100, label: '10' }, { px: 130, label: '', minor: true }, { px: 200, label: '100' }, { px: 300, label: '1k' }],
+    y: [{ px: 50, label: '1k' }, { px: 150, label: '100' }, { px: 250, label: '10' }],
+  };
+  const lab = S.drawTicks(fakeCtx(), marks, rect, th, 1, { l: 0, r: 460 });
+  eq([lab.x.length, lab.y.length], [3, 3], 'drawTicks returns its labels (minors have none)');
+  eq(lab.x[0], { x: 94, y: 307, w: 12, h: 12 }, 'x label box under its tick (tick 4 + gap 3)');
+  eq(lab.y[1], { x: 23, y: 144, w: 18, h: 12 }, 'y label box left of the axis');
+  // an x pill 40 px wide at 205 covers "100" only; one between ticks covers none
+  eq(S.covered(lab.x, 'x', 185, 225).map((b) => b.x), [191], 'x pill over a label: that label hidden');
+  eq(S.covered(lab.x, 'x', 240, 280), [], 'x pill between labels: none hidden');
+  eq(S.covered(lab.x, 'x', 95, 205).length, 2, 'a wide pill: every label it touches');
+  eq(S.covered(lab.y, 'y', 143, 157).length, 1, 'y pill over a label: hidden');
+  eq(S.covered(lab.y, 'y', 90, 104), [], 'y pill between labels: none');
+  // 1D: the histogram's value and count labels, the violins' value labels
+  const vals = Float32Array.from({ length: 400 }, (_, i) => 1 + (i % 40) / 4);
+  const dm = S.distModel({ values: vals, scale: 'linear', group: null });
+  const opt = { hist: 'hist', bins: '20', gkind: 'violin', highlight: [], band: null, cells: null, theme: th, right: 0 };
+  const g1 = S.drawDist(fakeCtx(), dm, 500, 300, 1, opt);
+  ok(g1.kind === 'h' && g1.labels.x.length >= 3 && g1.labels.y.length >= 2, `1D histogram records its labels (${g1.labels.x.length} x, ${g1.labels.y.length} y)`);
+  ok(g1.labels.x.every((b) => b.y >= g1.y1), '1D value labels sit under the axis');
+  const codes = Uint8Array.from({ length: 400 }, (_, i) => i % 2);
+  const dg = S.distModel({ values: vals, scale: 'linear', group: { codes, categories: ['a', 'b'] } });
+  const g2 = S.drawDist(fakeCtx(), dg, 500, 300, 1, opt);
+  ok(g2.kind === 'g' && g2.labels.y.length >= 2 && g2.labels.y.every((b) => b.x + b.w <= g2.x0), '1D violins record their value labels left of the axis');
+  // Genes: the expression axis
+  const gl = S.drawAxis(fakeCtx(), { ...th, font: 'sans' }, G2(), Ys2(), 'CD3E · X', 'leiden');
+  ok(gl.length >= 2 && gl.every((b) => b.x + b.w <= 88), `Genes axis records its labels (${gl.length})`);
+  section('pills hide the tick labels they cover');
+}
+
+// ---------------------------------------------------------------- the caption line under the axes (#6)
+{
+  const { readFileSync } = await import('node:fs');
+  eq(S.footNotes('120 cells ≤ 0 not shown · use Log (x+1)', '4 cells ≤ 0 shown as NA'), '120 cells ≤ 0 not shown · use Log (x+1) · 4 cells ≤ 0 shown as NA', 'both notes on the right, joined');
+  eq([S.footNotes('', 'a'), S.footNotes('', '')], ['a', ''], 'empty notes left out');
+  const src = readFileSync(join(root, 'src/lib/ui/plot/CellPlot.svelte'), 'utf8');
+  const markup = src.slice(src.indexOf('<div class="foot"'));
+  ok(src.includes('<div class="foot"') && !src.includes('class="pill"'), 'the hint left the plot: no hint pill, a caption line');
+  ok(markup.indexOf('class="hint"') < markup.indexOf('class="dropped"'), 'hint on the left, notes on the right');
+  const css = (sel) => {
+    const i = src.indexOf(`\n  ${sel} {`);
+    return i < 0 ? '' : src.slice(i, src.indexOf('}', i));
+  };
+  ok(/flex: 0 1 auto/.test(css('.hint')) && /min-width: 0/.test(css('.hint')) && /overflow: hidden/.test(css('.hint')), 'the hint may shrink (truncates)');
+  ok(/text-overflow: ellipsis/.test(css('.hint > span')), 'the hint ends in an ellipsis');
+  ok(/flex: 0 0 auto/.test(css('.foot .dropped')) && /margin-left: auto/.test(css('.foot .dropped')), 'the notes keep their width, right-aligned: the hint truncates first');
+  ok(/color: var\(--sc-muted\)/.test(css('.foot')), 'the caption line is muted');
+  ok(/b: \(is1 \? 40 : 28\) \+ FOOT/.test(src), 'the plot box ends above the caption line');
+  section('the caption line under the axes');
+}
+
+function G2() {
+  const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);
+  const unit = { label: 'a', slab: '', gi: 0, si: 0, color: '#000', n: 100, pct: 0.6, q1: 0.5, med: 1.5, q3: 3, tlo: 0, thi: 5, p5: 0, p95: 4.5, dens: Float32Array.from(grid, () => 0.2), peak: 0.2, pts: [0, 1, 2] };
+  G2.m = { kind: 'cat', units: [unit], grid, wmax: 0.2, nG: 1, nS: 1, nAll: 1, split: '', splitLabels: [], splitColors: [], ylo: 0, yhi: 5, n: 100 };
+  return S.geometry(G2.m, 600, 400);
+}
+function Ys2() {
+  return S.yScale(G2.m, S.geometry(G2.m, 600, 400));
 }
 
 console.log(`ok · ${n} checks on axis scales and the hover readout`);

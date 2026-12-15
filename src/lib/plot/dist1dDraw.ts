@@ -8,6 +8,7 @@ import type { PlotTheme } from './colormaps';
 import { autoBins, extent, groupSelection, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupSelection, type GroupStats } from './dist1d';
 import { axisTicks } from './ticks';
 import type { AxisScale } from './scale';
+import { textBox, type AxisLabels } from './labelBoxes';
 
 export interface DistInput {
   /** values as plotted (the scale applied: log10 on Log), NaN missing or left out by the scale */
@@ -78,6 +79,8 @@ export type DistGeometry =
       hi: number;
       /** a histogram's bins: equal in plotted units (log-spaced on a log axis) over [lo, hi], cells per bin */
       bins: Float64Array | null;
+      /** the tick labels as drawn (the hover pills hide the ones they cover) */
+      labels: AxisLabels;
     }
   | {
       kind: 'g';
@@ -90,6 +93,8 @@ export type DistGeometry =
       slot: number;
       per: number;
       codes: number[];
+      /** the tick labels as drawn (the hover pills hide the ones they cover) */
+      labels: AxisLabels;
     };
 
 const MARGIN = { l: 52, r: 16, t: 10, b: 24 };
@@ -194,12 +199,15 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 1;
+  const fs = t.fsSm - 1;
+  const labels: AxisLabels = { x: [], y: [] };
   for (const tk of axisTicks(0, cmax, y1 - y0, 'linear', true)) {
     const y = Math.round(Y(tk.at)) + 0.5;
     ctx.strokeStyle = t.frame;
     line(ctx, x0, y, x1, y);
     ctx.fillStyle = t.axis;
     ctx.fillText(tk.label, x0 - 8, y);
+    labels.y.push(textBox(ctx.measureText(tk.label).width, x0 - 8, y, 'right', 'middle', fs));
   }
   if (band) {
     ctx.globalAlpha = 0.08;
@@ -270,9 +278,11 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   for (const tk of axisTicks(lo, hi, x1 - x0, scale, false)) {
     const x = Math.round(X(tk.at)) + 0.5;
     line(ctx, x, y1, x, y1 + (tk.minor ? 2 : 4));
-    if (!tk.minor) ctx.fillText(tk.label, x, y1 + 6);
+    if (tk.minor) continue;
+    ctx.fillText(tk.label, x, y1 + 6);
+    labels.x.push(textBox(ctx.measureText(tk.label).width, x, y1 + 6, 'center', 'top', fs));
   }
-  return { kind: 'h', x0, x1, y0, y1, lo, hi, bins: density ? null : series };
+  return { kind: 'h', x0, x1, y0, y1, lo, hi, bins: density ? null : series, labels };
 }
 
 function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupStats[], w: number, h: number, o: DistOptions): DistGeometry {
@@ -296,6 +306,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), scale, true);
   const YR = (row: { y0: number; y1: number }, v: number) => row.y1 - ((v - lo) / (hi - lo)) * (row.y1 - row.y0);
   ctx.lineWidth = 1;
+  const labels: AxisLabels = { x: [], y: [] };
   for (const row of rows) {
     ctx.font = font(t);
     ctx.textAlign = 'right';
@@ -311,6 +322,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       line(ctx, gx0, y, gx1, y);
       ctx.fillStyle = t.axis;
       ctx.fillText(tk.label, gx0 - 8, y);
+      labels.y.push(textBox(ctx.measureText(tk.label).width, gx0 - 8, y, 'right', 'middle', t.fsSm - 1));
     }
     ctx.strokeStyle = t.axis;
     line(ctx, gx0 - 0.5, row.y0, gx0 - 0.5, row.y1);
@@ -417,7 +429,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       tag(ctx, t, rangeText(band[0], scale), gx1 - 4, b + 9, 'right');
     }
   }
-  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code) };
+  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code), labels };
 }
 
 /** The category code of the group whose label is under (x, y) (grouped plots; null: none). */

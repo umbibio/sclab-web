@@ -185,7 +185,7 @@ function distSpecOf(spec: ViewSpec): DistSpec | null {
   const color = typeof c.color === 'string' ? c.color : '';
   const cat = (dataset.summary?.obs ?? []).some((o) => o.name === color && o.kind !== 'numeric');
   const nb = String(c.histogram_nbins ?? '');
-  return distWithScale({ v: `${c.data_key === 'metadata' ? 'obs' : 'comp'}:${ax}`, layer: null, hist: 'hist', bins: BIN_OPTS.includes(nb) ? nb : 'auto', group: cat ? color : null, gkind: 'violin' });
+  return distWithScale<DistSpec>({ v: `${c.data_key === 'metadata' ? 'obs' : 'comp'}:${ax}`, layer: null, hist: 'hist', bins: BIN_OPTS.includes(nb) ? nb : 'auto', group: cat ? color : null, gkind: 'violin' });
 }
 
 const dimsIn = (v: unknown) => (v === '1D' || v === '3D' ? v : '2D');

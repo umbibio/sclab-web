@@ -1,9 +1,11 @@
 <!-- The hover readout over a plot (Mockups 2026-12-15 "Crosshair"): dashed lines from the pointer to the axes (1 px,
      dash 3 3, --sc-ink-2 at 50 %), a value pill on each axis at the line (--sc-ink, --sc-surface text, 11 px tabular),
      and a tooltip 12 px right of and below the pointer, flipped at the edges (a monospace head line, a grid of label and
-     value rows, a color swatch, or one line). Coordinates in the plot's own CSS px; it takes no pointer events. Nothing
+     value rows, a color swatch, or one line). Tick labels a pill covers are hidden while it shows (designer 2026-12-15
+     #5: covered with the plot background). Coordinates in the plot's own CSS px; it takes no pointer events. Nothing
      animates, so reduced motion needs nothing more. -->
 <script module lang="ts">
+  import type { Box } from '../../plot/labelBoxes';
   export interface ReadoutRow {
     label: string;
     value: string;
@@ -24,10 +26,14 @@
     /** the axis line: x pills hang below this y, y pills end left of this x */
     pos: number;
     text: string;
+    /** the axis' tick labels as drawn: the ones the pill covers are hidden while it shows */
+    labels?: Box[];
   }
 </script>
 
 <script lang="ts">
+  import { covered } from '../../plot/labelBoxes';
+
   let {
     w,
     h,
@@ -57,6 +63,22 @@
     return `left:${Math.round(x)}px;top:${Math.round(y)}px`;
   });
   const snap = (v: number) => Math.round(v - 0.5) + 0.5;
+
+  /** each pill's measured size */
+  let pw = $state<number[]>([]);
+  let ph = $state<number[]>([]);
+  /** the tick labels under the pills (1 px of slack around each) */
+  const masks = $derived.by(() => {
+    if (!pointer) return [];
+    const out: Box[] = [];
+    pills.forEach((p, i) => {
+      if (!p.labels?.length) return;
+      const half = (p.axis === 'x' ? (pw[i] ?? 0) : (ph[i] ?? 0)) / 2;
+      if (!(half > 0)) return;
+      for (const b of covered(p.labels, p.axis, p.at - half, p.at + half)) out.push({ x: b.x - 1, y: b.y - 1, w: b.w + 2, h: b.h + 2 });
+    });
+    return out;
+  });
 </script>
 
 {#if pointer && lines.length}
@@ -66,8 +88,11 @@
     {/each}
   </svg>
 {/if}
-{#each pointer ? pills : [] as p (p.axis)}
-  <span class="pill {p.axis}" aria-hidden="true" style={p.axis === 'x' ? `left:${Math.round(p.at)}px;top:${Math.round(p.pos + 2)}px` : `right:calc(100% - ${Math.round(p.pos - 2)}px);top:${Math.round(p.at)}px`}
+{#each masks as m, i (i)}
+  <span class="mask" aria-hidden="true" style="left:{m.x}px;top:{m.y}px;width:{m.w}px;height:{m.h}px"></span>
+{/each}
+{#each pointer ? pills : [] as p, i (p.axis)}
+  <span class="pill {p.axis}" aria-hidden="true" bind:offsetWidth={pw[i]} bind:offsetHeight={ph[i]} style={p.axis === 'x' ? `left:${Math.round(p.at)}px;top:${Math.round(p.pos + 2)}px` : `right:calc(100% - ${Math.round(p.pos - 2)}px);top:${Math.round(p.at)}px`}
     >{p.text}</span
   >
 {/each}
@@ -101,6 +126,12 @@
     stroke-width: 1;
     stroke-dasharray: 3 3;
     shape-rendering: crispEdges;
+  }
+  .mask {
+    position: absolute;
+    z-index: 3;
+    pointer-events: none;
+    background: var(--sc-plot-bg);
   }
   .pill {
     position: absolute;

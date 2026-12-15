@@ -9,6 +9,7 @@ import type { GenesByGroup, GenesTrend } from '../backend';
 import { fwd, type AxisScale } from './scale';
 import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
+import { textBox, type Box } from './labelBoxes';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -408,8 +409,10 @@ export function h01(a: number, b: number): number {
 const fontOf = (th: GenesTheme, px: number, w = 400) => `${w === 400 ? '' : `${w} `}${px}px ${th.font}`;
 
 /** The fixed y-axis column: ticks, the rotated title "<gene> · <layer>", the X column beside the group labels, the
- *  track's label (by a category) or its ticks (along a number). */
-export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: GenesGeo, Ys: YScale, title: string, x: string) {
+ *  track's label (by a category) or its ticks (along a number). Returns the expression ticks' label boxes (the hover
+ *  pill hides the ones it covers). */
+export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: GenesGeo, Ys: YScale, title: string, x: string): Box[] {
+  const labels: Box[] = [];
   const xr = AXIS_W - 8;
   ctx.font = fontOf(th, 11);
   ctx.fillStyle = th.axis;
@@ -420,7 +423,9 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
   Ys.T.ticks.forEach((t, k) => {
     const y = Math.round(Ys.Y(t)) + 0.5;
     if (y < G.y0 - 1 || y > G.y1 + 1) return;
-    ctx.fillText(Ys.T.labels?.[k] ?? tickText(t, Ys.T.step), xr - 6, y);
+    const text = Ys.T.labels?.[k] ?? tickText(t, Ys.T.step);
+    ctx.fillText(text, xr - 6, y);
+    labels.push(textBox(ctx.measureText(text).width, xr - 6, y, 'right', 'middle', 11));
     ctx.beginPath();
     ctx.moveTo(xr - 3, y);
     ctx.lineTo(xr + 1, y);
@@ -470,6 +475,7 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
     ctx.lineTo(AXIS_W - 0.5, G.t1);
     ctx.stroke();
   }
+  return labels;
 }
 
 function roundBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
@@ -861,29 +867,45 @@ export function hitAt(m: CatModel | NumModel, G: GenesGeo, x: number, y: number)
   return -1;
 }
 
-/** The tooltip of unit or bin `i`: a title and lines (GenePlot.dc.html hover). */
-export function tipOf(mm: CatModel | NumModel, i: number, x: string, split: string, strip: boolean, fitName = 'LOESS'): { title: string; lines: string[] } | null {
+/** The tooltip of unit or bin `i`, in the plots' shared layout (HoverReadout): the group or bin as the head line, then
+ *  label and value rows ("median 2.41", "n 1,180", "IQR 1.20–3.40", "expressing 42%"). */
+export function tipOf(
+  mm: CatModel | NumModel,
+  i: number,
+  x: string,
+  split: string,
+  strip: boolean,
+  fitName = 'LOESS',
+): { head: string; rows: { label: string; value: string }[]; line?: string } | null {
   // the values in their own units
   const m: CatModel | NumModel = mm.raw ?? mm;
   if (m.kind === 'cat') {
     const u = m.units[i];
     if (!u) return null;
-    const title = `${x} ${u.label}${m.split ? ` · ${split} ${u.slab}` : ''}`;
-    const lines = strip
-      ? [`${fmtN(u.n)} cells`, `Median ${valText(u.med)}`, `${pctText(u.pct)} expressing`]
-      : [`${fmtN(u.n)} cells`, `Median ${valText(u.med)} · IQR ${valText(u.q1)}–${valText(u.q3)}`, `${pctText(u.pct)} expressing`];
-    return { title, lines };
+    const head = `${x} ${u.label}${m.split ? ` · ${split} ${u.slab}` : ''}`;
+    const rows = [
+      { label: 'median', value: valText(u.med) },
+      { label: 'n', value: fmtN(u.n) },
+      ...(strip ? [] : [{ label: 'IQR', value: `${valText(u.q1)}–${valText(u.q3)}` }]),
+      { label: 'expressing', value: pctText(u.pct) },
+    ];
+    return { head, rows };
   }
   const b = m.bins[i];
   if (!b) return null;
   const bx = (v: number) => (m.log ? fmtN(Math.pow(10, v)) : valText(v));
-  const title = `${x} ${bx(b.x0)}–${bx(b.x1)}`;
-  if (!b.n) return { title, lines: ['No cells'] };
-  const lines = [`${fmtN(b.n)} cells`, `Mean ${valText(b.mean)} · IQR ${valText(b.q1)}–${valText(b.q3)}`, `${pctText(b.pct)} expressing`];
+  const head = `${x} ${bx(b.x0)}–${bx(b.x1)}`;
+  if (!b.n) return { head, rows: [], line: 'No cells' };
+  const rows = [
+    { label: 'mean', value: valText(b.mean) },
+    { label: 'n', value: fmtN(b.n) },
+    { label: 'IQR', value: `${valText(b.q1)}–${valText(b.q3)}` },
+    { label: 'expressing', value: pctText(b.pct) },
+  ];
   if (m.fit && m.fit.length) {
     let best = m.fit[0];
     for (const f of m.fit) if (Math.abs(f.x - b.xc) < Math.abs(best.x - b.xc)) best = f;
-    if (best.y != null) lines.push(`${fitName} ${valText(best.y)}`);
+    if (best.y != null) rows.push({ label: fitName, value: valText(best.y) });
   }
-  return { title, lines };
+  return { head, rows };
 }

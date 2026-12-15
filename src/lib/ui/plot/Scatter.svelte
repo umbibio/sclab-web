@@ -22,6 +22,7 @@
   import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
+  import { NO_LABELS, type AxisLabels } from '../../plot/labelBoxes';
   import type { Positions } from '../../state/plotData.svelte';
   import { fmtAxis, fmtCell, inv, type AxisScale } from '../../plot/scale';
   import HoverReadout, { type Pill, type ReadoutRow, type ReadoutTip } from './HoverReadout.svelte';
@@ -265,7 +266,7 @@
     ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
-    if (ticks) drawTicks(ctx, viewTicks(v, rect, ticks.scales), rect, theme, dpr, { l: 0, r: w });
+    tickLabels = ticks ? drawTicks(ctx, viewTicks(v, rect, ticks.scales), rect, theme, dpr, { l: 0, r: w }) : NO_LABELS;
     drawOverlays(ctx);
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
@@ -828,6 +829,9 @@
 
   // ---------------------------------------------------------------- the readout
 
+  /** the tick labels as last drawn (the pills hide the ones they cover); read with the pointer, not tracked */
+  let tickLabels: AxisLabels = NO_LABELS;
+
   /** crosshair, pills and the cell's tooltip (see the top) */
   const readout = $derived.by(() => {
     const p = pointer;
@@ -839,7 +843,10 @@
     if (ticks) {
       const [dx, dy] = dataAt(p.x, p.y);
       lines.push({ x1: p.x, y1: p.y, x2: rect.l, y2: p.y }, { x1: p.x, y1: p.y, x2: p.x, y2: bottom });
-      pills.push({ axis: 'x', at: p.x, pos: bottom, text: fmtAxis(inv(ticks.scales[0], dx)) }, { axis: 'y', at: p.y, pos: rect.l, text: fmtAxis(inv(ticks.scales[1], dy)) });
+      pills.push(
+        { axis: 'x', at: p.x, pos: bottom, text: fmtAxis(inv(ticks.scales[0], dx)), labels: tickLabels.x },
+        { axis: 'y', at: p.y, pos: rect.l, text: fmtAxis(inv(ticks.scales[1], dy)), labels: tickLabels.y },
+      );
     }
     const i = hoverI;
     let tip: ReadoutTip | null = null;

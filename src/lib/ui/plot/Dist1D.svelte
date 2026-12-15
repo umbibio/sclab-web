@@ -210,14 +210,14 @@
       if (p.x < g.x0 || p.x > g.x1 || p.y < g.y0 || p.y > g.y1) return null;
       const v = g.lo + ((p.x - g.x0) / (g.x1 - g.x0)) * (g.hi - g.lo);
       lines.push({ x1: p.x, y1: p.y, x2: p.x, y2: g.y1 });
-      pills.push({ axis: 'x', at: p.x, pos: g.y1, text: fmtAxis(inv(s, v)) });
+      pills.push({ axis: 'x', at: p.x, pos: g.y1, text: fmtAxis(inv(s, v)), labels: g.labels.x });
       const b = dragging ? null : binAt(g, p.x, p.y);
       if (b) tipOut = { line: binTip(fmtAxis(inv(s, b.lo)), fmtAxis(inv(s, b.hi)), b.n) };
     } else {
       const r = rowValueAt(g, p.y);
       if (!r || p.x < g.x0 || p.x > g.x1) return null;
       lines.push({ x1: p.x, y1: p.y, x2: g.x0, y2: p.y });
-      pills.push({ axis: 'y', at: p.y, pos: g.x0, text: fmtAxis(inv(s, r.v)) });
+      pills.push({ axis: 'y', at: p.y, pos: g.x0, text: fmtAxis(inv(s, r.v)), labels: g.labels.y });
       const code = dragging ? null : slotAt(g, p.x, p.y);
       const st = code != null ? m.groups?.find((q) => q.code === code) : null;
       if (st) tipOut = { line: groupReadout(groupName, input.group?.categories[st.code] ?? String(st.code), fmtAxis(inv(s, st.q50)), st.n) };

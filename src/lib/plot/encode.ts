@@ -18,7 +18,16 @@ export type LegendItem = { k: number; label: string; count: number; slot: number
 export type Legend =
   | { kind: 'none' }
   | { kind: 'categorical'; items: LegendItem[]; na: number; highlighted: boolean }
-  | { kind: 'continuous'; scale: Colorscale; min: number; max: number; na: number; tf?: AxisScale };
+  | {
+      kind: 'continuous';
+      scale: Colorscale;
+      min: number;
+      max: number;
+      na: number;
+      tf?: AxisScale;
+      /** of `na`: the cells the color scale leaves out (≤ 0 on Log, ≤ −1 on Log (x+1)) */
+      scaled?: number;
+    };
 
 export interface Encoded {
   n: number;
@@ -171,6 +180,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
   const tf = o.scale ?? 'linear';
   let [lo, hi] = color.range ?? [0, 1];
   let na = color.n_nan;
+  let scaled = 0;
   if (tf !== 'linear') {
     // the range of what the scale keeps, in plotted units
     lo = Infinity;
@@ -189,7 +199,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
     const t = tf === 'linear' ? v : fwd(tf, v);
     if (Number.isNaN(t) || (o.gene && v <= 0)) {
       slot[i] = NA;
-      if (tf !== 'linear' && !Number.isNaN(v) && !(o.gene && v <= 0)) na++;
+      if (tf !== 'linear' && !Number.isNaN(v) && !(o.gene && v <= 0)) scaled++;
     } else slot[i] = Math.max(0, Math.min(LUT_SIZE - 1, Math.round(((t - lo) / span) * (LUT_SIZE - 1))));
   }
   // NA (and a gene's zeros) first, then low to high: the NA slot sorts before step 0
@@ -216,7 +226,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
     size,
     order,
     // the ends in the column's own units
-    legend: { kind: 'continuous', scale: o.colorscale, min: tf === 'linear' ? lo : inv(tf, lo), max: tf === 'linear' ? hi : inv(tf, hi), na, tf },
+    legend: { kind: 'continuous', scale: o.colorscale, min: tf === 'linear' ? lo : inv(tf, lo), max: tf === 'linear' ? hi : inv(tf, hi), na: na + scaled, tf, scaled },
     valueText: (i) => fmtValue(values[i]),
   };
 }

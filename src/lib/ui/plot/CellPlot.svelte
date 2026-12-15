@@ -21,7 +21,9 @@
      rotates, Shift+drag pans, the wheel zooms; Lasso and Box select "2D only"); 1D one variable's distribution
      (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
      value axis selects a range of cells; grouped, a click on a group's label selects its category; Escape clears it).
-     The hint pill at the bottom left says how to use 1D, 3D and the 2D selection tools.
+     The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
+     tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
+     Log (x+1)", "120 cells ≤ 0 shown as NA"); short of room the hint truncates first.
      The main plot draws Guided Pseudotime's path and fitted curve over the cells, and while a path is being drawn the
      drawing toolbar (LayoutB drawing mode: Clear, Abandon, Finish) with the drag drawing instead of panning (in 2D;
      the selection tools are off meanwhile).
@@ -42,7 +44,7 @@
   import { extent } from '../../plot/dist1d';
   import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, valsText, type DrawnShape, type SelOp } from '../../plot/select';
   import { fmtCell, inv, type AxisScale } from '../../plot/scale';
-  import { droppedNote, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
+  import { colorNaNote, droppedNote, footNotes, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf, type ModKeys } from '../../plot/selKeys';
@@ -119,8 +121,11 @@
 
   /** PNG resolution: the Views tab's (requirements §4.8: 50–1200, default 200; 100 = as on screen). */
   const DPI = $derived(views.dpi);
-  /** the plot's box inside the figure (Plot.dc.html: inset 52px 8px 28px 28px; 1D 40px at the bottom) */
-  const BOX = $derived({ l: 28, t: 52, r: 8, b: is1 ? 40 : 28 });
+  /** the caption line under the axes (hint, notes), px */
+  const FOOT = 20;
+  /** the plot's box inside the figure (Plot.dc.html: inset 52px 8px 28px 28px; 1D 40px at the bottom), above the
+   *  caption line */
+  const BOX = $derived({ l: 28, t: 52, r: 8, b: (is1 ? 40 : 28) + FOOT });
   /** legend rows drawn at most (the rest: "N more") */
   const LEGEND_MAX = 300;
 
@@ -422,6 +427,10 @@
     if (is3 || !shown) return '';
     return droppedNote(shown.pos.dropped ?? 0, scales.includes('log') ? 'log' : 'log1p');
   });
+  /** cells the color scale leaves out, drawn NA grey: "120 cells ≤ 0 shown as NA" */
+  const colorNote = $derived(!is1 && legend.kind === 'continuous' ? colorNaNote(legend.scaled ?? 0, legend.tf ?? 'linear') : '');
+  /** the caption line's right side */
+  const notes = $derived(footNotes(dropNote, colorNote));
 
   // ---------------------------------------------------------------- hover readout
 
@@ -723,7 +732,6 @@
     {/if}
     {#if nCells}<span><span class="ink">{nCells}</span>&nbsp;cells</span>{/if}
     {#if subError}<span class="warn"><NeedsLoad message={subError} /></span>{/if}
-    {#if dropNote}<span class="dropped">{dropNote}</span>{/if}
   </figcaption>
 
   <div
@@ -926,34 +934,40 @@
       <button type="button" class="btn btn-sm" data-sc="btn-secondary" title="Abandon · Escape" onclick={() => pseudotime.abandon()}>Abandon</button>
     </div>
   {:else if pathTag}
-    <span class="ptag" class:up={dims === '2D' && accepts}>{pathTag}</span>
+    <span class="ptag">{pathTag}</span>
   {/if}
 
-  {#if has && (is1 || is3 || accepts)}
-    <!-- the hint pill (Plot.dc.html): 1D range drag (horizontal for a histogram or density, vertical for groups); 3D
-         rotate; 2D with Lasso or Box on: the modifiers. The modifier line reads what is held (ink, medium) -->
-    <div class="pill" class:low={is1} role="status">
-      <Icon name={is3 ? 'rotate-3d' : is1 ? (grouped ? 'move-vertical' : 'move-horizontal') : selTool === 'box' ? 'square-dashed' : 'lasso'} size={14} />
-      {#if is3}
-        <span class="phead">Drag to rotate</span>
-        <span>Shift+drag to pan · {zoomKey}+drag or scroll to zoom</span>
-      {:else}
-        {#if is1}
-          {#if range}
-            <span class="phead">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%) · {range.text}</span>
-          {:else if selCur}
-            <span class="phead">{fmtCount(selCur.count, 'cell')} ({pct(selCur.count, selCur.total)}%) · {summaryOf(selCur)}</span>
+  {#if has}
+    <!-- the caption line under the axes: the hint (1D range drag, horizontal for a histogram or density, vertical for
+         groups; 3D rotate; 2D with Lasso or Box on: the modifiers, the modifier line reads what is held in ink, medium)
+         on the left, muted, truncating first; the notes on the right -->
+    <div class="foot" style="height:{FOOT}px">
+      {#if is1 || is3 || accepts}
+        <div class="hint" role="status">
+          <Icon name={is3 ? 'rotate-3d' : is1 ? (grouped ? 'move-vertical' : 'move-horizontal') : selTool === 'box' ? 'square-dashed' : 'lasso'} size={14} />
+          {#if is3}
+            <span class="phead">Drag to rotate</span>
+            <span>Shift+drag to pan · {zoomKey}+drag or scroll to zoom</span>
           {:else}
-            <span class="phead">No selection</span>
+            {#if is1}
+              {#if range}
+                <span class="phead">{fmtCount(range.n, 'cell')} ({pct(range.n, range.total)}%) · {range.text}</span>
+              {:else if selCur}
+                <span class="phead">{fmtCount(selCur.count, 'cell')} ({pct(selCur.count, selCur.total)}%) · {summaryOf(selCur)}</span>
+              {:else}
+                <span class="phead">No selection</span>
+              {/if}
+            {/if}
+            <span class:held={noSel || heldOp !== 'set'}>{hintLine}</span>
+            {#if is1 && selCur}
+              <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={clearSelection}>
+                <Icon name="x" size={14} />
+              </button>
+            {/if}
           {/if}
-        {/if}
-        <span class:held={noSel || heldOp !== 'set'}>{hintLine}</span>
-        {#if is1 && selCur}
-          <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={clearSelection}>
-            <Icon name="x" size={14} />
-          </button>
-        {/if}
+        </div>
       {/if}
+      {#if notes}<span class="dropped">{notes}</span>{/if}
     </div>
   {/if}
 
@@ -1211,7 +1225,7 @@
   .ptag {
     position: absolute;
     left: 44px;
-    bottom: 40px;
+    bottom: 60px;
     z-index: 2;
     box-sizing: border-box;
     height: 24px;
@@ -1226,29 +1240,48 @@
     color: var(--sc-ink);
     pointer-events: none;
   }
-  .pill {
+  .foot {
     position: absolute;
     z-index: 2;
-    left: var(--sc-s-8, 32px);
-    bottom: var(--sc-s-6, 24px);
-    max-width: calc(100% - 64px);
-    display: inline-flex;
+    left: var(--sc-s-4);
+    right: calc(var(--sc-s-2) + var(--legend-inset, 0px));
+    bottom: 2px;
+    display: flex;
     align-items: center;
-    gap: var(--sc-s-2);
-    box-sizing: border-box;
-    height: var(--sc-h-md);
-    padding: 0 var(--sc-s-3);
-    border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-md);
-    background: var(--sc-surface);
+    gap: var(--sc-s-3);
+    min-width: 0;
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
     white-space: nowrap;
+    pointer-events: none;
+  }
+  /* the hint: left, muted; it gives way to the notes (truncates first) */
+  .hint {
+    flex: 0 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
     overflow: hidden;
   }
-  .pill .held {
+  .hint > :global(svg) {
+    flex: 0 0 auto;
+  }
+  .hint > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hint > span:not(.phead) {
+    flex: 0 100 auto;
+  }
+  .hint .held {
     color: var(--sc-ink);
     font-weight: var(--sc-fw-medium);
+  }
+  .foot .dropped {
+    flex: 0 0 auto;
+    margin-left: auto;
   }
   .badge {
     position: absolute;
@@ -1267,23 +1300,20 @@
     pointer-events: none;
     user-select: none;
   }
-  .ptag.up {
-    bottom: 76px;
-  }
-  .pill.low {
-    bottom: 4px;
-  }
   .phead {
+    flex: 0 1 auto;
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink);
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .pillx {
+    flex: 0 0 auto;
+    pointer-events: auto;
     box-sizing: border-box;
     width: 20px;
     height: 20px;
-    margin-right: calc(-1 * var(--sc-s-2));
+    margin: 0;
     padding: 0;
     border: 0;
     border-radius: var(--sc-r-sm);
@@ -1300,7 +1330,7 @@
   }
   .xlab {
     position: absolute;
-    bottom: var(--sc-s-1);
+    bottom: calc(var(--sc-s-1) + 20px);
     left: 50%;
     transform: translateX(-50%);
     font-size: var(--sc-fs-sm);
@@ -1422,7 +1452,7 @@
     position: absolute;
     z-index: 2;
     right: calc(var(--sc-s-3) + var(--legend-inset, 0px));
-    bottom: var(--sc-s-8, 32px);
+    bottom: calc(var(--sc-s-8, 32px) + 20px);
     display: flex;
     flex-direction: column;
     gap: 2px;

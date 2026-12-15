@@ -31,6 +31,16 @@ export function droppedNote(n: number, s: AxisScale): string {
   return s === 'log1p' ? `${count(n)} ≤ −1 not shown` : `${count(n)} ≤ 0 not shown · use ${SCALE_LABEL.log1p}`;
 }
 
+/** The muted caption note of the cells a color scale leaves out (drawn NA grey): "120 cells ≤ 0 shown as NA"; on
+ *  Log (x+1) "3 cells ≤ −1 shown as NA". '' for none. */
+export function colorNaNote(n: number, s: AxisScale): string {
+  if (!(n > 0) || s === 'linear') return '';
+  return `${count(n)} ${s === 'log1p' ? '≤ −1' : '≤ 0'} shown as NA`;
+}
+
+/** The caption line's right side: the notes joined with " · " ('' for none). */
+export const footNotes = (...notes: string[]): string => notes.filter(Boolean).join(' · ');
+
 /** A histogram bin under the pointer: "1,000–1,250 · 312 cells" (a negative start: "−3.2 to −1.1 · 12 cells"). */
 export function binTip(lo: string, hi: string, n: number): string {
   return `${lo}${lo.startsWith('−') ? ' to ' : '–'}${hi} · ${count(n)}`;

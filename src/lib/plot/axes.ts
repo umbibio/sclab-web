@@ -3,6 +3,7 @@
 import type { PlotTheme } from './colormaps';
 import type { Rect } from './render';
 import type { AxisMarks } from './ticks';
+import { textBox, type AxisLabels } from './labelBoxes';
 
 /** Tick mark length and the gap to its label (CSS px). */
 export const TICK_LEN = 4;
@@ -35,8 +36,10 @@ function widthTabular(ctx: CanvasRenderingContext2D, text: string, digit: number
 /**
  * Ticks and labels along the bottom and left of `rect`. `ctx` has a transform of `scale` device px per CSS px; the
  * marks sit on whole device pixels. Labels that would leave [bounds.l, bounds.r] (x) or the top of the canvas are left out.
+ * Returns the drawn labels' boxes (the hover readout hides the ones a value pill covers).
  */
-export function drawTicks(ctx: CanvasRenderingContext2D, marks: AxisMarks, rect: Rect, t: PlotTheme, scale: number, bounds: { l: number; r: number }) {
+export function drawTicks(ctx: CanvasRenderingContext2D, marks: AxisMarks, rect: Rect, t: PlotTheme, scale: number, bounds: { l: number; r: number }): AxisLabels {
+  const out: AxisLabels = { x: [], y: [] };
   const lwDev = Math.max(1, Math.round(scale));
   const lw = lwDev / scale;
   const snap = (p: number) => (Math.round(p * scale - lwDev / 2) + lwDev / 2) / scale;
@@ -64,14 +67,19 @@ export function drawTicks(ctx: CanvasRenderingContext2D, marks: AxisMarks, rect:
     if (m.minor) continue;
     const half = widthTabular(ctx, m.label, digit) / 2;
     if (m.px - half < bounds.l || m.px + half > bounds.r) continue;
-    fillTabular(ctx, m.label, m.px, bottom + TICK_LEN + LABEL_GAP + t.fsSm / 2, 'center', digit);
+    const y = bottom + TICK_LEN + LABEL_GAP + t.fsSm / 2;
+    fillTabular(ctx, m.label, m.px, y, 'center', digit);
+    out.x.push(textBox(half * 2, m.px, y, 'center', 'middle', t.fsSm));
   }
   for (const m of marks.y) {
     if (m.minor) continue;
-    if (widthTabular(ctx, m.label, digit) > rect.l - TICK_LEN - LABEL_GAP - bounds.l) continue;
+    const lw = widthTabular(ctx, m.label, digit);
+    if (lw > rect.l - TICK_LEN - LABEL_GAP - bounds.l) continue;
     fillTabular(ctx, m.label, rect.l - TICK_LEN - LABEL_GAP, m.px, 'right', digit);
+    out.y.push(textBox(lw, rect.l - TICK_LEN - LABEL_GAP, m.px, 'right', 'middle', t.fsSm));
   }
   ctx.restore();
+  return out;
 }
 
 /** The same ticks as SVG elements (no text metrics there: the label overlap check is by character count). */
