@@ -234,3 +234,16 @@ def test_no_plugins_switch(site, monkeypatch):
         for _, (module, _, _) in PLUGINS.items():  # imported once: so that the next load registers them again
             sys.modules.pop(module, None)
     assert {p["name"] for p in call("env.info")["plugins"]} == {"fake", "broken", "dup", "bad"}
+
+
+def test_imported_before_load(site):
+    """A plugin module imported before sclab-web loads the entry points (e.g. in a notebook in the kernel): its steps
+    are still attributed to it, not refused as taken."""
+    plugins.reset()
+    for _, (module, _, _) in PLUGINS.items():
+        sys.modules.pop(module, None)
+    import fakeplug  # noqa: F401 - registers FakeLabel now
+
+    got = by_name(call("env.info")["plugins"])
+    assert got["fake"]["error"] is None
+    assert [s["name"] for s in got["fake"]["steps"]] == ["fake_label"]

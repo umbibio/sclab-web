@@ -37,7 +37,7 @@ GROUP = "sclab_web.plugins"
 _RESERVED = {"filter_rows", "apply_label", "drop_columns", "add_column", "set_categories", "load", "merge"}
 
 _plugins: list[dict] | None = None  # the plugins loaded, once per process (see load)
-_classes: dict[str, list] = {}  # entry point name -> the step classes it registered
+_classes: dict[str, list] = {}  # "<package>:<entry point>" -> the step classes it registered
 
 
 class PluginError(ImportError):
@@ -136,6 +136,7 @@ def _load_one(ep) -> dict:
         # what loading it registered; and the steps of its package registered before (imported earlier, e.g. in a
         # notebook in the kernel): theirs too
         root = ep.module.split(".")[0]
+        root = None if root == "sclab" else root  # never sclab's own steps
         claimed = {id(s) for steps in _classes.values() for s in steps}
         new = [
             s
@@ -150,8 +151,8 @@ def _load_one(ep) -> dict:
         for step in new:
             _guard(step, label)
         out["steps"] = [_step_info(s) for s in new]
-        _classes[ep.name] = new
-    except Exception as e:  # noqa: BLE001 - any failure of a third-party package is reported, not raised
+        _classes[f"{label}:{ep.name}"] = new
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - any failure of a third-party package is reported, not raised
         _unregister(new or [s for s in _registered() if id(s) not in ids])
         out["error"] = _first_line(e)
         print(f"Plugin {label} failed · {out['error']}", file=sys.stderr)
