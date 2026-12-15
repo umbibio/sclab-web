@@ -1,0 +1,40 @@
+# Wording
+
+House style: terse fragments joined by " · ", sentence case, no trailing period, no full sentences in UI chrome.
+Decimal units (GB = 1e9) with a no-break space before the unit. "Can't", not "Cannot" or "Could not". "Canceled".
+An error says what happened, then what to do: `Bucket not found · check the name and endpoint`.
+A capitalized word after " · " names a button or a section (`Upload link expired · Retry to continue`).
+
+## R
+
+Mention R only where the user can act on it: a Jupyter kernel whose machine has R (`R_HOME`, `R` on the PATH, or rpy2
+installed; rpc `_r_present`). Elsewhere (the browser, a kernel without R) R-only options are not listed, a choice left
+with one option is hidden (scDblFinder's Backend), and Settings → Packages leaves out the R packages. Generated code and
+History are not affected.
+
+## Glossary
+
+| Use | For | Not |
+| --- | --- | --- |
+| dataset | the data open in the app (one `.h5ad`, `.zarr`, 10x `.h5` or mtx folder) | file (except the file on disk), AnnData, adata |
+| cells × genes | the dataset's two axes | observations, variables, obs × var, n_obs |
+| column | a per-cell value (cluster, total_counts, a label) | obs column, metadata field |
+| layer | a named matrix of the dataset, X included (Layer dropdowns) | matrix |
+| matrix | only in Layer roles, where X, layers and `adata.raw` are listed together | |
+| result | a table a step adds (DE, markers); its key is the data's name | uns entry |
+| view only | opened without loading into memory (Zarr, large files) | lazy, lazily, view-only mode |
+| load into memory | what makes view-only data computable | materialize |
+| browser | Python running in this tab (Pyodide) | worker, WebAssembly, wasm |
+| Jupyter kernel / kernel | Python on a server | backend process, comm |
+| server | the machine the kernel runs on; "Server files" are its files | kernel machine, host |
+| shared machine | a kernel without its own memory limit | host RAM, shared host |
+| kernel limit | a kernel's own memory limit | cgroup limit, RSS |
+| browser storage | where the browser keeps datasets and Files | OPFS, MEMFS |
+| Files | the library of tables and gene sets steps use (Settings → Files) | library |
+| fingerprint | a file's content hash, shortened | sha256 |
+| package | an optional Python package (Settings → Packages) | dep, feature, extra |
+| restore point | a saved copy taken before a step | snapshot (of the dataset) |
+| History | the recorded steps; replayed to rebuild a dataset | log |
+| Log | the app's messages (Log tab) | console |
+| check | looking at a URL or a file before opening it | probe |
+| file type | `.h5ad`, `.h5`, `.zarr`, mtx | suffix, extension |

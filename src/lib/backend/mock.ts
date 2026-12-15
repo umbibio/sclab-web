@@ -1656,7 +1656,7 @@ export class MockBackend implements Backend {
     const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
     if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
     if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) return miss('layer', `layer '${layer}' missing`, null, { gene: p.gene, layer, layer_label: label, ...key });
-    if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
+    if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
     let v = mockGene(pl, p.gene);
     if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
     else if (layer === 'X') {
@@ -2638,7 +2638,7 @@ export class MockBackend implements Backend {
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
           // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend
-          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
+          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
           let v = mockGene(pl, p.gene);
           if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
           else if (layer === 'X') {

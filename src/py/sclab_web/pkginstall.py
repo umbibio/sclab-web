@@ -487,6 +487,14 @@ def install(
 
 # ---------------------------------------------------------------- RPC (kernel.register adds these)
 
+# why rpc_install refuses, in the words of the app's install dialog (packages.svelte.ts refusalText)
+_REFUSALS = {
+    "external": "this Python is managed by the system · use a virtual environment or ask the administrator",
+    "readonly": "the environment is read-only · ask the administrator to add it",
+    "readonly-user": "the environment is read-only · install into your home folder instead",
+    "none": "no package manager found · install it from a terminal",
+}
+
 # features whose packages pip can't make work alone (they need R): their commands are shown, never run from the app
 NOT_FROM_APP = frozenset({"rpy2", "anndata2ri"})
 
@@ -546,7 +554,7 @@ def rpc_install(feature: str | None = None, packages: list | None = None, upgrad
     reqs = _resolve(feature, packages)
     p = plan(reqs, upgrade=bool(upgrade), user=bool(user), root=kernel._root(), **this_environment())
     if not p["ok"]:
-        raise InstallRefused(f"Can't install here · {p['refusal']}")
+        raise InstallRefused(f"Can't install here · {_REFUSALS.get(p['refusal'], p['refusal'])}")
     prog = rpc.S.progress
     if prog is not None:
         prog(strip_credentials(f"Installing {feature or ', '.join(reqs)}"))

@@ -1066,7 +1066,7 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
         except KeyError:  # no gene-major copy of it in the store
             continue
         return cand, np.ascontiguousarray(v, dtype=np.float32)
-    raise LookupError(f"{_LOAD_FIRST} · no gene-major copy of {lay} in the store")
+    raise LookupError(f"{_LOAD_FIRST} · {lay} can't be read in view only")
 
 
 # ---------------------------------------------------------------- steps
@@ -2389,7 +2389,7 @@ def _lazy_columns(adata, genes: list, layer: str):
         try:
             cols.append(gene_values(S.store, _gene_index(adata, g), None if layer == "X" else layer))
         except KeyError as e:
-            raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
+            raise RuntimeError(f"{_LOAD_FIRST} · {layer} can't be read in view only") from e
     return sp.csr_matrix(np.column_stack(cols)) if cols else sp.csr_matrix((adata.n_obs, 0))
 
 
@@ -2475,7 +2475,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
             except KeyError as e:
                 if not lazy:
                     raise
-                raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
+                raise RuntimeError(f"{_LOAD_FIRST} · {layer} can't be read in view only") from e
         else:
             # a small AnnData of the genes: log2-CPM values and/or the other identities' cells left out
             import anndata as ad

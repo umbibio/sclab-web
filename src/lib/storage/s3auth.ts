@@ -147,8 +147,8 @@ export const TEST_TEXT: Record<TestOutcome, string> = {
   nobucket: 'Bucket not found · check the name and endpoint',
   expired: 'Credentials expired',
   denied: "Access denied · this key can't list the bucket",
-  network: "Can't reach the server",
-  other: 'Connection failed',
+  network: "Can't reach the server · check the endpoint",
+  other: 'Connection failed · check the endpoint and keys',
 };
 
 export const testKind = (o: TestOutcome): 'ok' | 'warn' | 'danger' => (o === 'rw' ? 'ok' : o === 'ro' ? 'warn' : 'danger');

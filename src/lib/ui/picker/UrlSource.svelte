@@ -12,7 +12,7 @@
   /** a folder URL after probing: the chosen files, for the Size fact */
   const mtxSize = $derived.by(() => {
     const m = view?.model;
-    if (!m) return 'Known after probing';
+    if (!m) return 'Known after checking';
     const found = m.roles.filter((r) => r.value).length;
     const known = m.bytes > 0 ? fmtSize(m.bytes) : 'Size not reported';
     return found < 3 ? `${known} (${found} of 3 files)` : known;

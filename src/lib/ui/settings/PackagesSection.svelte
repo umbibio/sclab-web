@@ -56,7 +56,7 @@
   /** the feature's own package (named like it, else the first); the rest is what it pulls in beyond the core */
   const own = (f: FeatureState) => f.packages.find((p) => p.name === f.feature) ?? f.packages[0];
   const deps = (f: FeatureState) => f.packages.filter((p) => p !== own(f));
-  const plural = (n: number) => fmtCount(n, 'dep');
+  const plural = (n: number) => fmtCount(n, 'package');
   const usedBy = (f: FeatureState) => [...new Set(f.used_by.map((u) => u.title))].join(', ') || '—';
   const download = (f: FeatureState) => `${mb(f.bytes)}${deps(f).length ? ` · ${plural(deps(f).length)}` : ''}`;
   const pct = (f: FeatureState) => Math.round(Math.min(1, Math.max(0, f.progress)) * 100);

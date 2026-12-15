@@ -77,7 +77,7 @@ export function unitText(axis: Axis, n: number): string {
 export const writtenWarning = (by: string) => `${by} output · rerunning ${by} replaces it`;
 
 /** the lock text while a job runs: "Locked while UMAP runs." */
-export const lockedWhile = (what: string) => `Locked while ${what || 'a job'} runs.`;
+export const lockedWhile = (what: string) => `Locked while ${what || 'a job'} runs`;
 
 export const droppedToast = (names: string[]) => `Dropped ${names.length === 1 ? names[0] : `${names.length}${NB}columns`}`;
 export const addedToast = (name: string) => `Added ${name}`;

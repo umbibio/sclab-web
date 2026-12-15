@@ -68,7 +68,7 @@
   const facts = $derived([
     p.deferred
       ? { label: 'Download size', value: info.bytes > 0 ? fmtSize(info.bytes) : 'unknown', note: 'not downloaded yet', known: info.bytes > 0 }
-      : { label: 'File size', value: fmtSize(info.bytes), note: p.source.kind === 'server' ? 'on the server' : kernel ? 'on the kernel machine' : 'in browser memory', known: true },
+      : { label: 'File size', value: fmtSize(info.bytes), note: p.source.kind === 'server' ? 'on the server' : kernel ? 'on the server' : 'in browser memory', known: true },
     {
       label: raw10x ? 'Barcodes' : 'Cells',
       value: info.n_obs != null ? fmtInt(info.n_obs) : 'unknown',
@@ -81,7 +81,7 @@
       note: info.n_vars != null ? 'from the file headers' : 'until the file is read',
       known: info.n_vars != null,
     },
-    { label: 'Non-zeros (nnz)', value: x ? count(x.nnz) : 'unknown', note: x ? `in ${x.name}` : 'until the file is read', known: !!x },
+    { label: 'Non-zero values', value: x ? count(x.nnz) : 'unknown', note: x ? `in ${x.name}` : 'until the file is read', known: !!x },
   ]);
 
   const LEVEL_ICON: Record<string, [IconName, string]> = {
@@ -91,7 +91,7 @@
   };
 
   const stageLabel = $derived(
-    p.phase === 'error' ? 'Could not open' : p.phase === 'check' ? 'Size check before opening' : `Opening ${p.staged.name}`,
+    p.phase === 'error' ? "Can't open" : p.phase === 'check' ? 'Size check before opening' : `Opening ${p.staged.name}`,
   );
   const elapsed = $derived(clock.since(p.startedAt));
   const shown = (label: string) => (!kernel ? label : label === 'Downloading' ? 'Downloading to the kernel' : label === 'Reading' ? 'Reading on the kernel' : label);
@@ -116,7 +116,7 @@
   /** "From matrix header · 11,834 × 18,210 · 24.1M non-zeros" over the facts of a remote mtx folder */
   const headerLine = $derived(
     p.deferred && info.n_obs != null && info.n_vars != null && x
-      ? `From matrix header · ${fmtInt(info.n_obs)} × ${fmtInt(info.n_vars)} · ${count(x.nnz)} non-zeros`
+      ? `From matrix header · ${fmtInt(info.n_obs)} × ${fmtInt(info.n_vars)} · ${count(x.nnz)} non-zero values`
       : 'Known from the file headers',
   );
   /** a Zarr: nothing copied, no size check; it opens in view only */

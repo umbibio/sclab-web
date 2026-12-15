@@ -110,7 +110,7 @@
       {#if runtime.phases.isolation.status === 'running'}
         <div class="first" role="status">
           <Icon name="info" size={16} style="color:var(--sc-muted)" />
-          <span class="grow"><strong>Page reloads once</strong> after the service worker installs · first visit only</span>
+          <span class="grow"><strong>Page reloads once</strong> after setup · first visit only</span>
           <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => location.reload()}>Reload now</button>
         </div>
       {/if}

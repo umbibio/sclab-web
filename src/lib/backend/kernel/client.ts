@@ -99,7 +99,7 @@ const urlName = (url: string) => {
 
 const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `Not available with a kernel yet: ${what}` });
 
-const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
+const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'No browser storage with a kernel' };
 
 /** numpy dtype str -> typed array */
 const TYPED: Record<string, new (b: ArrayBuffer, o: number, n: number) => ArrayBufferView> = {
