@@ -8,6 +8,8 @@
      were not kept lists as "Credentials not kept" with Reconnect. Other bucket has "Connect with credentials" next to
      List. State: state/tablebrowser.svelte.ts. -->
 <script lang="ts">
+  /** a .zarr store under a Files field: the right kind, but a folder (the library holds single files) */
+  const ZARR_TIP = '.zarr is a folder · Files holds single files, use .h5ad';
   import { onMount } from 'svelte';
   import { fmtSize } from '../../state/clock.svelte';
   import { s3connect } from '../../state/s3connect.svelte';
@@ -211,22 +213,24 @@
             {#if noMatch}<p class="none">No matches in this folder</p>{/if}
             {#each tbl.rows as r (r.kind + r.key)}
               {@const sel = r.kind === 'file' && b.sel === r.key}
+              {@const zarr = !!accept && r.kind === 'dir' && /\.zarr$/i.test(r.name)}
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
                 role="row"
                 tabindex="-1"
                 class="grid row"
-                class:live={r.live}
+                class:live={r.live && !zarr}
                 class:sel
-                data-sc={r.live ? 'row' : undefined}
+                data-sc={r.live && !zarr ? 'row' : undefined}
                 aria-selected={r.kind === 'file' && r.live ? sel : undefined}
-                onclick={() => rowClick(r)}
+                title={zarr ? ZARR_TIP : undefined}
+                onclick={() => !zarr && rowClick(r)}
                 ondblclick={() => r.kind === 'file' && r.live && use(r.key)}
-                onkeydown={(e) => rowKey(e, r)}
+                onkeydown={(e) => !zarr && rowKey(e, r)}
               >
                 <span role="cell" class="namecell">
                   <Icon name={r.kind === 'dir' ? 'folder' : 'file-text'} size={16} style="color:var(--sc-muted)" />
-                  {#if r.live}
+                  {#if r.live && !zarr}
                     <button
                       type="button"
                       class="nm"
@@ -240,7 +244,7 @@
                     <span class="nm muted">{r.name}</span>
                   {/if}
                 </span>
-                <span role="cell" class="r" class:faint={!r.live}>{r.size != null ? fmtSize(r.size) : ''}</span>
+                <span role="cell" class="r" class:faint={!r.live || zarr}>{r.size != null ? fmtSize(r.size) : ''}</span>
                 <span role="cell" class="cap">{r.modified}</span>
               </div>
             {/each}
