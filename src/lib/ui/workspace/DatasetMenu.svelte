@@ -11,6 +11,7 @@
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
+  import { VIEW_ONLY_TAG } from '../../state/expression';
   import { datasets, LIVE_TEXT, nameError, sourceTip, type DsRecord } from '../../state/datasets.svelte';
   import { gb } from '../../sizing';
   import { s3save } from '../../state/s3save.svelte';
@@ -21,7 +22,7 @@
 
   function tag(d: DsRecord): string {
     const cur = d.id === datasets.currentId;
-    if (cur && dataset.lazy) return 'View only';
+    if (cur && (dataset.lazy || dataset.rolesPending)) return VIEW_ONLY_TAG;
     if (datasets.isLive(d)) return LIVE_TEXT.tag(d.bytes);
     if (datasets.isParked(d)) return LIVE_TEXT.parked;
     if (cur) return '';

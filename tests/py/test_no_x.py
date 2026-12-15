@@ -1,5 +1,6 @@
-"""A file with no X (made outside sclab, the data only in layers) opens: a layer stands in for X (rpc._ensure_x), the
-summary warns, the generated code applies the same substitution, and the choice survives a snapshot. Synthetic files."""
+"""A file with no X (made outside sclab, the data only in layers): nothing is put in X for the user. Without layer roles
+it opens view only (lazily: no Session on an X of None), every step says "Set layer roles first", and the step Layer
+roles makes it analyzable. Synthetic files."""
 
 from __future__ import annotations
 
@@ -11,10 +12,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
-from sclab_web import rpc
-
-TEXT = "No X in the file · using layer logcounts as X"
-CAVEAT = " · counts rebuilt from logcounts"  # log1p(counts) inverts exactly: counts are rebuilt (sclab_web.expression)
+from sclab_web import expression, rpc
 
 
 def call(method, **params):
@@ -32,7 +30,9 @@ def fail(method, **params):
 def _no_x(path, layers, fmt="h5ad"):
     rng = np.random.default_rng(0)
     counts = rng.poisson(1.0, (30, 12))
+    counts[:, 0] += 1
     a = ad.AnnData(obs=pd.DataFrame(index=[f"c{i}" for i in range(30)]), var=pd.DataFrame(index=[f"g{i}" for i in range(12)]))
+    a.obsm["X_umap"] = rng.normal(size=(30, 2))
     mats = {"counts": sp.csr_matrix(counts.astype(np.float32)), "logcounts": sp.csr_matrix(np.log1p(counts).astype(np.float32))}
     for k in layers:
         a.layers[k] = mats[k]
@@ -49,32 +49,51 @@ def clean():
     call("dataset.close")
 
 
-def test_one_float_layer(tmp_path):
-    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts"]), name="nox.h5ad")
-    assert s["open_warnings"] == [TEXT + CAVEAT]
-    assert s["n_obs"] == 30 and s["x_dtype"] == "float32"
+def test_opens_view_only_with_nothing_assigned(tmp_path):
+    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
+    assert s["roles_pending"] is True and s["lazy"] is False  # not a Zarr to load: the roles first
+    assert s["open_warnings"] == [expression.SET_ROLES_FIRST]  # nothing was chosen: the toast
+    assert s["expression"]["pending"] is True and s["expression"]["analyze"] is None
+    a = rpc.S.adata
+    assert a.X is None and len([k for k in a.layers.keys() if k is not None]) == 0  # still in the file
+    assert set(s["layers"]) == {"logcounts", "counts"}
+    # browsing works: obs, obsm, plots of stored columns
+    assert call("plot.coords", data_key="X_umap", x=0, y=1)
+    assert call("obs.table", offset=0, limit=10)
+    # every step but Layer roles: "Set layer roles first"
+    for step in ("qc", "neighbors", "umap", expression.TRANSFORM_STEP):
+        ps = call("step.panel_state", step=step)
+        assert ps["reason"] == expression.SET_ROLES_FIRST and ps["needs_load"] is False, step
+    assert fail("step.run", step="umap")["message"] == expression.SET_ROLES_FIRST
+    ps = call("step.panel_state", step=expression.ROLES_STEP)
+    assert ps["reason"] is None
+    assert ps["layer_roles"]["pending"] is True
+    assert ps["params"]["roles"]["value"] == {"logcounts": "lognorm", "counts": "counts"}
+    assert ps["params"]["analyze"]["value"] == "logcounts"
+    assert fail("snapshot.write", path=str(tmp_path / "s.h5ad"))["message"] == expression.SET_ROLES_FIRST
+    assert call("dataset.live")["datasets"][0]["lazy"] is False
+
+
+def test_layer_roles_apply_after_view_only(tmp_path):
+    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
+    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"logcounts": "lognorm", "counts": "counts"}, "analyze": "logcounts"})
+    s = r["summary"]
+    assert "roles_pending" not in s and s["lazy"] is False and "open_warnings" not in s
+    assert s["expression"]["text"] == "analyze with logcounts · raw counts: counts"
     a = rpc.S.adata
     assert a.X is a.layers["logcounts"]  # a reference, no copy
-    assert a.layers["counts"].dtype == np.int32  # rebuilt from logcounts, not sclab's copy of X
-    assert np.array_equal(a.layers["counts"].toarray(), np.rint(np.expm1(a.layers["logcounts"].toarray())))
+    assert rpc.S.session.dataset.counts_layer == "counts" and rpc.S.store is None
+    assert r["entry"]["step"] == expression.ROLES_STEP
+    assert call("step.panel_state", step="qc")["reason"] is None
+    call("step.run", step="qc")
 
 
-def test_log_layer_as_x_counts_layer_as_counts(tmp_path):
-    # the designer's defaults: a log-normalized layer as X, the integer layer as counts
-    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
-    assert s["open_warnings"] == [TEXT]
-    assert rpc.S.adata.X is rpc.S.adata.layers["logcounts"]
-    assert rpc.S.session.dataset.counts_layer == "counts"
-
-
-def test_integer_layer_as_counts(tmp_path):
+def test_session_guard():
     a = ad.AnnData(obs=pd.DataFrame(index=list("abcd")), var=pd.DataFrame(index=list("wxyz")))
-    a.layers["lognorm"] = sp.csr_matrix(np.full((4, 4), 0.5, dtype=np.float32))
-    a.layers["raw"] = np.arange(16, dtype=np.int64).reshape(4, 4)  # dense integers
-    a.write_h5ad(tmp_path / "f.h5ad")
-    s = call("dataset.open", path=str(tmp_path / "f.h5ad"), name="f.h5ad")
-    assert s["open_warnings"] == ["No X in the file · using layer lognorm as X"]
-    assert rpc.S.session.dataset.counts_layer == "raw" and "counts" not in rpc.S.adata.layers
+    a.layers["l"] = np.ones((4, 4), dtype=np.float32)
+    with pytest.raises(ValueError, match=expression.NO_ANALYZE):
+        rpc._new_session(a)
+    assert "l" in a.layers and a.X is None  # nothing assigned
 
 
 def test_no_x_no_layers(tmp_path):
@@ -85,50 +104,45 @@ def test_no_x_no_layers(tmp_path):
     assert rpc.S.adata is None
 
 
-def test_generated_code_has_the_substitution(tmp_path):
-    call("dataset.open", path=_no_x(tmp_path, ["logcounts"]), name="nox.h5ad")
-    code = call("session.code")["code"]
-    lines = code.splitlines()
-    i = next(k for k, ln in enumerate(lines) if ln.startswith("adata = sclab.io.read_adata("))
-    assert lines[i + 1].startswith("def rebuild_counts(")  # the counts first, then X
-    j = next(k for k, ln in enumerate(lines) if ln.startswith('adata.X = adata.layers["logcounts"]'))
-    assert lines[j - 1].startswith('adata.layers["counts"], adata.obs["counts_rebuilt_exact"] = rebuild_counts(')
-    compile(code, "code", "exec")
-
-
 def test_normal_file_unchanged(tmp_path):
     a = ad.AnnData(sp.csr_matrix(np.ones((4, 4), dtype=np.float32)), obs=pd.DataFrame(index=list("abcd")), var=pd.DataFrame(index=list("wxyz")))
     a.write_h5ad(tmp_path / "n.h5ad")
     s = call("dataset.open", path=str(tmp_path / "n.h5ad"), name="n.h5ad")
-    assert "open_warnings" not in s
+    assert "open_warnings" not in s and "expression" not in s and "roles_pending" not in s
     assert "adata.X = " not in call("session.code")["code"]
 
 
-def test_snapshot_keeps_the_note(tmp_path):
-    call("dataset.open", path=_no_x(tmp_path, ["logcounts"]), name="nox.h5ad")
-    snap = str(tmp_path / "snap.h5ad")
-    call("snapshot.write", path=snap)
-    s = call("snapshot.read", path=snap)
-    assert s["open_warnings"] == [TEXT + CAVEAT]
+def test_legacy_note_still_reads(tmp_path):
+    # sclab-web 0.1.0-dev.31 recorded {"layer", "counts_like"} when a layer stood in for a missing X
+    rng = np.random.default_rng(0)
+    m = sp.csr_matrix(rng.poisson(1.0, (8, 5)).astype(np.float32))
+    a = ad.AnnData(m, obs=pd.DataFrame(index=[f"c{i}" for i in range(8)]), var=pd.DataFrame(index=[f"g{i}" for i in range(5)]))
+    a.layers["logcounts"] = m
+    a.uns["sclab"] = {"web_x_layer": json.dumps({"layer": "logcounts", "counts_like": False})}
+    a.write_h5ad(tmp_path / "old.h5ad")
+    s = call("snapshot.read", path=str(tmp_path / "old.h5ad"))
+    assert s["expression"]["analyze"] == "logcounts" and "roles_pending" not in s
+    assert rpc.S.adata.X is rpc.S.adata.layers["logcounts"]  # relinked: one matrix again
     assert 'adata.X = adata.layers["logcounts"]' in call("session.code")["code"]
 
 
 def test_merge_input_without_x(tmp_path):
-    p = _no_x(tmp_path, ["counts"])
-    r = call("merge.add_input", key="k1", path=p)
-    assert r["n_obs"] == 30 and rpc._MERGE["k1"].X is not None
+    assert fail("merge.add_input", key="k1", path=_no_x(tmp_path, ["counts"]))["message"] == expression.SET_ROLES_FIRST
     call("merge.release")
 
 
-def test_zarr_inspect_and_load(tmp_path):
+def test_zarr_view_only_then_roles(tmp_path):
     p = _no_x(tmp_path, ["logcounts"], fmt="zarr")
     info = call("dataset.inspect", path=p)
     assert (info["n_obs"], info["n_vars"]) == (30, 12)
     v = call("dataset.view", path=p, name="nox.zarr")
-    assert v["lazy"] is True and "open_warnings" not in v
-    s = call("dataset.load")
-    assert s["open_warnings"] == [TEXT + CAVEAT] and s["lazy"] is False
+    assert v["roles_pending"] is True and v["lazy"] is False and v["open_warnings"] == [expression.SET_ROLES_FIRST]
+    s = call("dataset.load")  # no roles: nothing loaded, never a layer picked
+    assert s["roles_pending"] is True and rpc.S.adata.X is None
+    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"logcounts": "lognorm"}, "analyze": "logcounts"})
+    assert "roles_pending" not in r["summary"] and r["summary"]["lazy"] is False
     assert rpc.S.adata.X is rpc.S.adata.layers["logcounts"]
+    assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
 
 
 def test_zarr_without_x_and_layers(tmp_path):
@@ -136,9 +150,9 @@ def test_zarr_without_x_and_layers(tmp_path):
     a.write_zarr(tmp_path / "e.zarr")
     call("dataset.view", path=str(tmp_path / "e.zarr"), name="e.zarr")
     assert "no X and no layers" in fail("dataset.load")["message"]
-    assert call("dataset.summary")["lazy"] is True  # still view only, nothing half loaded
 
 
 def test_h5ad_inspect_shape_without_x(tmp_path):
     info = call("dataset.inspect", path=_no_x(tmp_path, ["logcounts"]))
     assert (info["n_obs"], info["n_vars"]) == (30, 12)
+    assert info["expression"]["has_x"] is False and info["expression"]["show"] is True

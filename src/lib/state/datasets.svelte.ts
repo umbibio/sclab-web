@@ -80,7 +80,7 @@ export interface DsRecord {
   live: string | null;
   /** the kernel it was live in restarted or is gone: its data was lost (the row's tooltip) */
   lost?: boolean;
-  /** the expression choice it was opened with (`summary.expression.open`): a read of its source sends it again */
+  /** the layer roles it was opened with (`summary.expression.open`): a read of its source sends them again */
   expression?: ExpressionChoice;
 }
 

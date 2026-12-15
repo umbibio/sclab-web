@@ -71,7 +71,7 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
   return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
 }
 
-/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), the Expression data step's choice ("X ← logcounts · counts rebuilt (6,505 exact)"), else fmtParams
+/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), Layer roles and Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, p, root));
