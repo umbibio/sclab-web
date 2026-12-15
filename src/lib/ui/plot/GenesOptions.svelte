@@ -3,11 +3,14 @@
      Whiskers (1.5 × IQR | 5–95%, off without Box). Along a number: Cells (Points | Density), Bins (Number 5–100; Equal
      width | Quantile), Fit (None | LOESS | Spline; one Smoothness slider, higher = smoother: LOESS's frac, the spline's
      roughness inverted on a log scale; Cyclic with its Period, off under LOESS; the 95% band). Spline and Cyclic as agreed
-     with the design session 2026-12-09 (HANDOFF "Genes plot tab"; sclab 0.5.0.dev61). -->
+     with the design session 2026-12-09 (HANDOFF "Genes plot tab"; sclab 0.5.0.dev61). Expression scale (Linear | Log |
+     Log (x+1)) for violins, box plots and trends (Mockups 2026-12-15). -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
   import { LOESS_CYCLIC, smoothRough, splineSmooth, xKind, type GenesFit, type GenesOpts } from '../../state/genes';
   import { plots, type GenesTab } from '../../state/plots.svelte';
+  import { SCALES, type AxisScale } from '../../plot/scale';
+  import { SCALE_FIELD, SCALE_LABEL } from '../../plot/scaleText';
 
   let { tab }: { tab: GenesTab } = $props();
 
@@ -36,6 +39,7 @@
     ['width', 'Equal width'],
     ['quantile', 'Quantile'],
   ];
+  const YSCALES: Seg<AxisScale> = SCALES.map((v) => [v, SCALE_LABEL[v]]);
   const FITS: Seg<GenesFit> = [
     ['none', 'None'],
     ['loess', 'LOESS'],
@@ -97,6 +101,12 @@
     <strong class="head">Plot</strong>
     <span class="sub">{plots.label(tab)}</span>
   </div>
+  {#if kind}
+    <div class="lab" role="group" aria-label={SCALE_FIELD.genes}>
+      {SCALE_FIELD.genes}
+      {@render seg(SCALE_FIELD.genes, YSCALES, o.yscale ?? 'linear', (v) => set({ yscale: v }))}
+    </div>
+  {/if}
   {#if kind === 'cat'}
     <fieldset>
       <legend>Marks</legend>

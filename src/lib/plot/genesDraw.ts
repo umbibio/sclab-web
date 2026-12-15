@@ -6,6 +6,9 @@
 // track on the same x. The y axis is a column of its own so many groups scroll sideways under it. Pure functions: the
 // component sizes the canvases, the export draws the same at another scale.
 import type { GenesByGroup, GenesTrend } from '../backend';
+import { fwd, type AxisScale } from './scale';
+import { scaleSuffix } from './scaleText';
+import { axisTicks } from './ticks';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -84,6 +87,12 @@ export interface CatModel {
   yhi: number;
   /** cells used */
   n: number;
+  /** the expression axis (scaleModel): values as plotted; -Infinity where the scale leaves a value out */
+  yscale?: AxisScale;
+  /** the model in the values' own units (tooltips) */
+  raw?: CatModel;
+  /** cells the scale leaves out (at 0 on Log) */
+  dropped?: number;
 }
 
 /** The violins' model of a genes.by_group result; `pal` the categorical palette (--sc-cat-*). */
@@ -176,6 +185,11 @@ export interface NumModel {
   hist: { nx: number; ny: number; xe: number[]; ye: number[]; max: number; counts: Uint32Array } | null;
   n: number;
   dropped: number;
+  /** the expression axis (scaleModel): values as plotted; -Infinity where the scale leaves a value out */
+  yscale?: AxisScale;
+  raw?: NumModel;
+  /** cells the scale leaves out (at 0 on Log) */
+  yDropped?: number;
 }
 
 const lg = (v: number) => (v > 0 ? Math.log10(v) : NaN);
@@ -198,6 +212,71 @@ export function numModel(r: GenesTrend, log: boolean): NumModel {
   if (fit) for (const f of fit) if (f.hi != null && f.hi > yhi) yhi = f.hi;
   const h = r.hist && r.hist_counts ? { nx: r.hist.nx, ny: r.hist.ny, xe: r.hist.x_edges.map(tx), ye: r.hist.y_edges, max: r.hist.max, counts: r.hist_counts } : null;
   return { kind: 'num', log, xs, ys: py, xlo, xhi, ylo: Math.min(0, r.y_range[0]), yhi, bins, fit, hist: h, n: r.n, dropped: r.n_dropped };
+}
+
+// ---------------------------------------------------------------- the expression scale
+
+/** `v` on the expression scale: -Infinity where the scale leaves it out (marks clamp to the axis floor, cells skip). */
+const ys = (s: AxisScale, v: number) => {
+  const t = fwd(s, v);
+  return Number.isNaN(t) && !Number.isNaN(v) ? -Infinity : t;
+};
+
+/** A model on the expression scale `s` (Linear: `m` itself). Statistics are monotone, so they move with the axis; a
+ *  violin's density is per plotted unit (times dv/du), on the grid points the scale keeps; cells at values it leaves
+ *  out (zeros on Log: n × (1 − fraction expressing)) are counted as dropped. */
+export function scaleModel<M extends CatModel | NumModel>(m: M, s: AxisScale): M {
+  if (s === 'linear') return m;
+  const jac = (v: number) => Math.LN10 * (s === 'log' ? v : 1 + v);
+  let lo = Infinity;
+  let hi = -Infinity;
+  const see = (t: number) => {
+    if (!Number.isFinite(t)) return;
+    if (t < lo) lo = t;
+    if (t > hi) hi = t;
+  };
+  if (m.kind === 'cat') {
+    let k0 = 0;
+    while (k0 < m.grid.length && !Number.isFinite(fwd(s, m.grid[k0]))) k0++;
+    const grid = Array.from({ length: m.grid.length - k0 }, (_, j) => fwd(s, m.grid[k0 + j]));
+    grid.forEach(see);
+    let wmax = 0;
+    let dropped = 0;
+    const units = m.units.map((u) => {
+      const dens = new Float64Array(grid.length);
+      let peak = 0;
+      for (let j = 0; j < grid.length; j++) {
+        dens[j] = u.dens[k0 + j] * jac(m.grid[k0 + j]);
+        if (dens[j] > peak) peak = dens[j];
+      }
+      if (peak > wmax) wmax = peak;
+      if (s === 'log') dropped += Math.round(u.n * (1 - u.pct));
+      const t = { q1: ys(s, u.q1), med: ys(s, u.med), q3: ys(s, u.q3), tlo: ys(s, u.tlo), thi: ys(s, u.thi), p5: ys(s, u.p5), p95: ys(s, u.p95) };
+      Object.values(t).forEach(see);
+      const pts = u.pts.map((v) => ys(s, v));
+      pts.forEach(see);
+      return { ...u, ...t, pts, dens, peak };
+    });
+    see(fwd(s, m.yhi));
+    return { ...m, units, grid, wmax: wmax || 1, ylo: lo <= hi ? lo : 0, yhi: lo <= hi ? hi : 1, yscale: s, raw: m, dropped } as M;
+  }
+  const n = m as NumModel;
+  const y = new Float32Array(n.ys.length);
+  for (let i = 0; i < y.length; i++) {
+    y[i] = ys(s, n.ys[i]);
+    see(y[i]);
+  }
+  let dropped = 0;
+  const bins = n.bins.map((b) => {
+    if (s === 'log') dropped += Math.round(b.n * (1 - b.pct));
+    const t = { mean: ys(s, b.mean), q1: ys(s, b.q1), med: ys(s, b.med), q3: ys(s, b.q3) };
+    if (b.n) Object.values(t).forEach(see);
+    return { ...b, ...t };
+  });
+  const fit = n.fit ? n.fit.map((f) => ({ x: f.x, y: f.y == null ? null : ys(s, f.y), lo: f.lo == null ? null : ys(s, f.lo), hi: f.hi == null ? null : ys(s, f.hi) })) : null;
+  if (fit) for (const f of fit) [f.y, f.lo, f.hi].forEach((v) => v != null && see(v));
+  const hist = n.hist ? { ...n.hist, ye: n.hist.ye.map((v) => ys(s, v)) } : null;
+  return { ...n, ys: y, bins, fit, hist, ylo: lo <= hi ? lo : 0, yhi: lo <= hi ? hi : 1, yscale: s, raw: n, yDropped: dropped } as M;
 }
 
 // ---------------------------------------------------------------- geometry
@@ -282,16 +361,35 @@ export const valText = (v: number) => (Math.abs(v) >= 100 ? fmtN(v) : `${v < 0 ?
 export interface YScale {
   lo: number;
   hi: number;
-  T: { ticks: number[]; step: number };
+  /** tick values (plotted units); on a scaled axis their labels and the unlabeled minor ticks too */
+  T: { ticks: number[]; step: number; labels?: string[]; minor?: number[] };
+  /** plotted value to px; -Infinity (a value the scale leaves out) sits at the axis floor */
   Y: (v: number) => number;
+  /** plotted value at px y (the crosshair) */
+  V: (y: number) => number;
+  scale: AxisScale;
 }
 
 export function yScale(m: CatModel | NumModel, G: GenesGeo): YScale {
-  const lo = Math.min(0, m.ylo);
-  let hi = m.yhi > lo ? m.yhi * 1.04 + (m.yhi - lo) * 0.02 : lo + 1;
-  const T = niceTicks(lo, hi, 5);
-  hi = Math.max(hi, T.ticks[T.ticks.length - 1] ?? hi);
-  return { lo, hi, T, Y: (v) => G.y1 - ((v - lo) / (hi - lo || 1)) * (G.y1 - G.y0) };
+  const s = m.yscale ?? 'linear';
+  let lo: number;
+  let hi: number;
+  let T: YScale['T'];
+  if (s === 'linear') {
+    lo = Math.min(0, m.ylo);
+    hi = m.yhi > lo ? m.yhi * 1.04 + (m.yhi - lo) * 0.02 : lo + 1;
+    T = niceTicks(lo, hi, 5);
+    hi = Math.max(hi, T.ticks[T.ticks.length - 1] ?? hi);
+  } else {
+    const span = m.yhi - m.ylo || 1;
+    lo = m.ylo - span * 0.02;
+    hi = m.yhi + span * 0.04;
+    const tk = axisTicks(lo, hi, Math.max(40, G.y1 - G.y0), s, true);
+    const major = tk.filter((t) => !t.minor);
+    T = { ticks: major.map((t) => t.at), step: 1, labels: major.map((t) => t.label), minor: tk.filter((t) => t.minor).map((t) => t.at) };
+  }
+  const k = (G.y1 - G.y0) / (hi - lo || 1);
+  return { lo, hi, T, scale: s, Y: (v) => G.y1 - ((v === -Infinity ? lo : v) - lo) * k, V: (y) => lo + (G.y1 - y) / k };
 }
 
 const LOG_TICKS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
@@ -319,12 +417,20 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
   ctx.lineWidth = 1;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (const t of Ys.T.ticks) {
+  Ys.T.ticks.forEach((t, k) => {
     const y = Math.round(Ys.Y(t)) + 0.5;
-    if (y < G.y0 - 1 || y > G.y1 + 1) continue;
-    ctx.fillText(tickText(t, Ys.T.step), xr - 6, y);
+    if (y < G.y0 - 1 || y > G.y1 + 1) return;
+    ctx.fillText(Ys.T.labels?.[k] ?? tickText(t, Ys.T.step), xr - 6, y);
     ctx.beginPath();
     ctx.moveTo(xr - 3, y);
+    ctx.lineTo(xr + 1, y);
+    ctx.stroke();
+  });
+  for (const t of Ys.T.minor ?? []) {
+    const y = Math.round(Ys.Y(t)) + 0.5;
+    if (y < G.y0 - 1 || y > G.y1 + 1) continue;
+    ctx.beginPath();
+    ctx.moveTo(xr - 1, y);
     ctx.lineTo(xr + 1, y);
     ctx.stroke();
   }
@@ -337,7 +443,7 @@ export function drawAxis(ctx: CanvasRenderingContext2D, th: GenesTheme, G: Genes
   ctx.rotate(-Math.PI / 2);
   ctx.textAlign = 'center';
   ctx.font = fontOf(th, 12, 500);
-  ctx.fillText(title, 0, 0);
+  ctx.fillText(title + scaleSuffix(Ys.scale), 0, 0);
   ctx.restore();
   ctx.font = fontOf(th, 12);
   ctx.textAlign = 'right';
@@ -411,6 +517,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.fillStyle = col;
       ctx.globalAlpha = 0.55;
       u.pts.forEach((v, i) => {
+        if (!Number.isFinite(v)) return; // left out by the scale
         ctx.beginPath();
         ctx.arc(cx + (h01(i, seed) - 0.5) * jw, Y(v), 1.5, 0, 6.2832);
         ctx.fill();
@@ -431,7 +538,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.lineCap = 'butt';
     } else {
       // violin: expressing cells; width = density (it integrates to the fraction expressing), or each to its own peak
-      if (u.peak > 0) {
+      if (u.peak > 0 && m.grid.length > 1) {
         const wOf = (d: number) => (o.width === 'equal' ? d / u.peak : d / m.wmax) * hw;
         const ng = m.grid.length;
         ctx.beginPath();
@@ -458,6 +565,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
         ctx.globalAlpha = 0.6;
         const jw = Math.min(slot * 0.56, 48);
         u.pts.forEach((v, i) => {
+          if (!Number.isFinite(v)) return;
           ctx.beginPath();
           ctx.arc(cx + (h01(i, seed) - 0.5) * jw, Y(v), 1.4, 0, 6.2832);
           ctx.fill();
@@ -592,7 +700,7 @@ export function drawNum(ctx: CanvasRenderingContext2D, th: GenesTheme, m: NumMod
       if (!Number.isFinite(xa) || !Number.isFinite(xb)) continue;
       for (let j = 0; j < h.ny; j++) {
         const c = h.counts[i * h.ny + j];
-        if (!c) continue;
+        if (!c || !Number.isFinite(h.ye[j])) continue;
         ctx.globalAlpha = 0.07 + (0.5 * Math.log(1 + c)) / lmax;
         const ya = Y(h.ye[j + 1]);
         ctx.fillRect(xa, ya, Math.max(1, xb - xa), Math.max(1, Y(h.ye[j]) - ya));
@@ -603,7 +711,7 @@ export function drawNum(ctx: CanvasRenderingContext2D, th: GenesTheme, m: NumMod
     ctx.fillStyle = th.point;
     ctx.globalAlpha = clamp(0.5 * Math.sqrt(600 / Math.max(1, m.xs.length)), 0.18, 0.6);
     for (let p = 0; p < m.xs.length; p++) {
-      if (!Number.isFinite(m.xs[p])) continue;
+      if (!Number.isFinite(m.xs[p]) || !Number.isFinite(m.ys[p])) continue;
       ctx.beginPath();
       ctx.arc(X(m.xs[p]), Y(m.ys[p]), 1.5, 0, 6.2832);
       ctx.fill();
@@ -754,7 +862,9 @@ export function hitAt(m: CatModel | NumModel, G: GenesGeo, x: number, y: number)
 }
 
 /** The tooltip of unit or bin `i`: a title and lines (GenePlot.dc.html hover). */
-export function tipOf(m: CatModel | NumModel, i: number, x: string, split: string, strip: boolean, fitName = 'LOESS'): { title: string; lines: string[] } | null {
+export function tipOf(mm: CatModel | NumModel, i: number, x: string, split: string, strip: boolean, fitName = 'LOESS'): { title: string; lines: string[] } | null {
+  // the values in their own units
+  const m: CatModel | NumModel = mm.raw ?? mm;
   if (m.kind === 'cat') {
     const u = m.units[i];
     if (!u) return null;

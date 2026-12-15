@@ -7,11 +7,12 @@
 import type { PlotTheme } from './colormaps';
 import { autoBins, extent, groupSelection, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupSelection, type GroupStats } from './dist1d';
 import { axisTicks } from './ticks';
+import type { AxisScale } from './scale';
 
 export interface DistInput {
-  /** values as plotted (log10 on a log axis), NaN missing */
+  /** values as plotted (the scale applied: log10 on Log), NaN missing or left out by the scale */
   values: Float32Array;
-  log: boolean;
+  scale: AxisScale;
   /** grouped: category code per cell (codes ≥ categories.length: left out) */
   group: { codes: ArrayLike<number>; categories: string[] } | null;
 }
@@ -67,7 +68,17 @@ export interface DistOptions {
 
 /** Where the value axis is (for turning a pointer into a value): horizontal, or one row of groups per band. */
 export type DistGeometry =
-  | { kind: 'h'; x0: number; x1: number; y0: number; y1: number; lo: number; hi: number }
+  | {
+      kind: 'h';
+      x0: number;
+      x1: number;
+      y0: number;
+      y1: number;
+      lo: number;
+      hi: number;
+      /** a histogram's bins: equal in plotted units (log-spaced on a log axis) over [lo, hi], cells per bin */
+      bins: Float64Array | null;
+    }
   | {
       kind: 'g';
       x0: number;
@@ -141,7 +152,7 @@ function tag(ctx: CanvasRenderingContext2D, t: PlotTheme, text: string, x: numbe
 
 function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: number, o: DistOptions): DistGeometry {
   const t = o.theme;
-  const { values, log } = m.input;
+  const { values, scale } = m.input;
   const { lo, hi } = m;
   const x0 = MARGIN.l;
   const x1 = Math.max(x0 + 20, w - MARGIN.r - o.right);
@@ -183,7 +194,7 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 1;
-  for (const tk of axisTicks(0, cmax, y1 - y0, false, true)) {
+  for (const tk of axisTicks(0, cmax, y1 - y0, 'linear', true)) {
     const y = Math.round(Y(tk.at)) + 0.5;
     ctx.strokeStyle = t.frame;
     line(ctx, x0, y, x1, y);
@@ -245,8 +256,8 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
     const b = X(band[1]);
     edge(ctx, t, a, y0, a, y1);
     edge(ctx, t, b, y0, b, y1);
-    tag(ctx, t, rangeText(band[0], log), a - 4, y0 + 8, 'right');
-    tag(ctx, t, rangeText(band[1], log), b + 4, y0 + 8, 'left');
+    tag(ctx, t, rangeText(band[0], scale), a - 4, y0 + 8, 'right');
+    tag(ctx, t, rangeText(band[1], scale), b + 4, y0 + 8, 'left');
   }
   // the value axis
   ctx.strokeStyle = t.axis;
@@ -256,17 +267,17 @@ function drawSingle(ctx: CanvasRenderingContext2D, m: DistModel, w: number, h: n
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
   ctx.fillStyle = t.axis;
-  for (const tk of axisTicks(lo, hi, x1 - x0, log, false)) {
+  for (const tk of axisTicks(lo, hi, x1 - x0, scale, false)) {
     const x = Math.round(X(tk.at)) + 0.5;
-    line(ctx, x, y1, x, y1 + 4);
-    ctx.fillText(tk.label, x, y1 + 6);
+    line(ctx, x, y1, x, y1 + (tk.minor ? 2 : 4));
+    if (!tk.minor) ctx.fillText(tk.label, x, y1 + 6);
   }
-  return { kind: 'h', x0, x1, y0, y1, lo, hi };
+  return { kind: 'h', x0, x1, y0, y1, lo, hi, bins: density ? null : series };
 }
 
 function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupStats[], w: number, h: number, o: DistOptions): DistGeometry {
   const t = o.theme;
-  const { values, log, group } = m.input;
+  const { values, scale, group } = m.input;
   const { lo, hi } = m;
   const hl = new Set(o.highlight);
   const band = o.band;
@@ -282,7 +293,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   const gx0 = MARGIN.l + Math.max(0, (av - per * slot) / 2);
   const gx1 = gx0 + per * slot;
   const rows = Array.from({ length: nRows }, (_, r) => ({ y0: 8 + r * rowH + 6, y1: 8 + (r + 1) * rowH - LABEL_H }));
-  const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), log, true);
+  const ticks = axisTicks(lo, hi, Math.max(40, rows[0].y1 - rows[0].y0), scale, true);
   const YR = (row: { y0: number; y1: number }, v: number) => row.y1 - ((v - lo) / (hi - lo)) * (row.y1 - row.y0);
   ctx.lineWidth = 1;
   for (const row of rows) {
@@ -291,6 +302,11 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     ctx.textBaseline = 'middle';
     for (const tk of ticks) {
       const y = Math.round(YR(row, tk.at)) + 0.5;
+      if (tk.minor) {
+        ctx.strokeStyle = t.axis;
+        line(ctx, gx0 - 3, y, gx0, y);
+        continue;
+      }
       ctx.strokeStyle = t.frame;
       line(ctx, gx0, y, gx1, y);
       ctx.fillStyle = t.axis;
@@ -397,8 +413,8 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       const b = YR(row, band[0]);
       edge(ctx, t, gx0, a, gx1, a);
       edge(ctx, t, gx0, b, gx1, b);
-      tag(ctx, t, rangeText(band[1], log), gx1 - 4, a - 9, 'right');
-      tag(ctx, t, rangeText(band[0], log), gx1 - 4, b + 9, 'right');
+      tag(ctx, t, rangeText(band[1], scale), gx1 - 4, a - 9, 'right');
+      tag(ctx, t, rangeText(band[0], scale), gx1 - 4, b + 9, 'right');
     }
   }
   return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code) };
@@ -429,4 +445,32 @@ export function valueAt(g: DistGeometry, x: number, y: number, clamp: boolean, r
   }
   t = Math.max(0, Math.min(1, t));
   return { v: g.lo + t * (g.hi - g.lo), row: r };
+}
+
+/** The histogram bin under x (ungrouped histograms): its ends in plotted units and its cells; null elsewhere. */
+export function binAt(g: DistGeometry, x: number, y: number): { lo: number; hi: number; n: number } | null {
+  if (g.kind !== 'h' || !g.bins || x < g.x0 || x > g.x1 || y < g.y0 || y > g.y1) return null;
+  const nb = g.bins.length;
+  const k = Math.min(nb - 1, Math.max(0, Math.floor(((x - g.x0) / (g.x1 - g.x0)) * nb)));
+  const w = (g.hi - g.lo) / nb;
+  return { lo: g.lo + k * w, hi: g.lo + (k + 1) * w, n: g.bins[k] };
+}
+
+/** The group whose slot is under (x, y) in its row (grouped plots): its category code; null elsewhere. */
+export function slotAt(g: DistGeometry, x: number, y: number): number | null {
+  if (g.kind !== 'g' || !(g.slot > 0) || x < g.x0 || x >= g.x1) return null;
+  const r = g.rows.findIndex((b) => y >= b.y0 && y <= b.y1);
+  if (r < 0) return null;
+  const c = Math.floor((x - g.x0) / g.slot);
+  const q = r * g.per + c;
+  return c < g.per && q < g.codes.length ? g.codes[q] : null;
+}
+
+/** The row of a grouped plot under y and the value there (plotted units); null outside the rows. */
+export function rowValueAt(g: DistGeometry, y: number): { row: number; v: number; y: number } | null {
+  if (g.kind !== 'g') return null;
+  const r = g.rows.findIndex((b) => y >= b.y0 && y <= b.y1);
+  if (r < 0) return null;
+  const b = g.rows[r];
+  return { row: r, v: g.lo + ((b.y1 - y) / (b.y1 - b.y0)) * (g.hi - g.lo), y };
 }

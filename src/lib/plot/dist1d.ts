@@ -1,9 +1,10 @@
 // The numbers of the 1D plot (Plot.dc.html, dims '1D'): one variable as a histogram or a density, or grouped by a
-// categorical column as violins or strips. Pure functions on typed arrays, no DOM and no imports, so they run (and are
-// tested) anywhere: scripts/test-plot-math.mjs.
+// categorical column as violins or strips. Pure functions on typed arrays, no DOM (only scale.ts), so they run (and
+// are tested) anywhere: scripts/test-plot-math.mjs.
 //
 // Sizes: everything is one pass over the values (or a sort per group for the quartiles); densities are binned
 // Gaussian KDEs (values binned linearly onto the grid, then one convolution), so 10^6 cells cost a few ms.
+import { inv, type AxisScale } from './scale.ts';
 
 /** The finite values of `v`, sorted (strided down to at most `sample` of them). */
 export function finiteSorted(v: ArrayLike<number>, sample = Infinity): Float64Array {
@@ -298,13 +299,19 @@ export function countIn(v: ArrayLike<number>, lo: number, hi: number): number {
 
 const minus = (t: string) => (t.charAt(0) === '-' ? '−' + t.slice(1) : t);
 
-/** A range end in the variable's own units (a log10 axis back to counts): "1,671", "−3.29". */
-export function rangeText(v: number, log: boolean): string {
-  if (log) return Math.round(Math.pow(10, v)).toLocaleString('en-US');
+/** A range end in the variable's own units (a scaled axis back to its values): "1,671", "−3.29", "0.25". `scale`: a
+ *  boolean is Log (older callers). */
+export function rangeText(v: number, scale: AxisScale | boolean): string {
+  const s: AxisScale = scale === true ? 'log' : scale === false ? 'linear' : scale;
+  if (s !== 'linear') {
+    const u = inv(s, v);
+    return minus(Math.abs(u) >= 10 ? Math.round(u).toLocaleString('en-US') : String(Number(u.toPrecision(3))));
+  }
   return minus(Math.abs(v) >= 100 ? Math.round(v).toLocaleString('en-US') : v.toFixed(2));
 }
 
 /** "total_counts 1,671–4,649"; with a negative start "PC1 −3.29 to 7.41" (an en dash next to a minus misreads). */
-export function rangeLabel(name: string, lo: number, hi: number, log: boolean): string {
-  return `${name} ${rangeText(lo, log)}${lo < 0 && !log ? ' to ' : '–'}${rangeText(hi, log)}`;
+export function rangeLabel(name: string, lo: number, hi: number, scale: AxisScale | boolean): string {
+  const a = rangeText(lo, scale);
+  return `${name} ${a}${a.startsWith('−') ? ' to ' : '–'}${rangeText(hi, scale)}`;
 }

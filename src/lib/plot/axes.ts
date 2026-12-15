@@ -6,6 +6,8 @@ import type { AxisMarks } from './ticks';
 
 /** Tick mark length and the gap to its label (CSS px). */
 export const TICK_LEN = 4;
+/** Minor tick length (unlabeled, log axes). */
+const MINOR_LEN = 2;
 const LABEL_GAP = 3;
 
 /** Space the labels need outside the plot rect (CSS px): left of it, and below it. */
@@ -50,20 +52,22 @@ export function drawTicks(ctx: CanvasRenderingContext2D, marks: AxisMarks, rect:
   for (const m of marks.x) {
     const x = snap(m.px);
     ctx.moveTo(x, bottom);
-    ctx.lineTo(x, bottom + TICK_LEN);
+    ctx.lineTo(x, bottom + (m.minor ? MINOR_LEN : TICK_LEN));
   }
   for (const m of marks.y) {
     const y = snap(m.px);
     ctx.moveTo(rect.l, y);
-    ctx.lineTo(rect.l - TICK_LEN, y);
+    ctx.lineTo(rect.l - (m.minor ? MINOR_LEN : TICK_LEN), y);
   }
   ctx.stroke();
   for (const m of marks.x) {
+    if (m.minor) continue;
     const half = widthTabular(ctx, m.label, digit) / 2;
     if (m.px - half < bounds.l || m.px + half > bounds.r) continue;
     fillTabular(ctx, m.label, m.px, bottom + TICK_LEN + LABEL_GAP + t.fsSm / 2, 'center', digit);
   }
   for (const m of marks.y) {
+    if (m.minor) continue;
     if (widthTabular(ctx, m.label, digit) > rect.l - TICK_LEN - LABEL_GAP - bounds.l) continue;
     fillTabular(ctx, m.label, rect.l - TICK_LEN - LABEL_GAP, m.px, 'right', digit);
   }
@@ -78,17 +82,19 @@ export function svgTicks(marks: AxisMarks, rect: Rect, t: PlotTheme, bounds: { l
   const out: string[] = [];
   const snap = (p: number) => Math.round(p - 0.5) + 0.5;
   const lines = [
-    ...marks.x.map((m) => `M${snap(m.px)} ${bottom}v${TICK_LEN}`),
-    ...marks.y.map((m) => `M${rect.l} ${snap(m.px)}h${-TICK_LEN}`),
+    ...marks.x.map((m) => `M${snap(m.px)} ${bottom}v${m.minor ? MINOR_LEN : TICK_LEN}`),
+    ...marks.y.map((m) => `M${rect.l} ${snap(m.px)}h${-(m.minor ? MINOR_LEN : TICK_LEN)}`),
   ];
   if (lines.length) out.push(`<path d="${lines.join('')}" fill="none" stroke="${t.axis}" stroke-width="1"/>`);
   const text = `font-family="${font}" font-size="${t.fsSm}" fill="${t.axis}" style="font-variant-numeric:tabular-nums"`;
   for (const m of marks.x) {
+    if (m.minor) continue;
     const half = (m.label.length * cw) / 2;
     if (m.px - half < bounds.l || m.px + half > bounds.r) continue;
     out.push(`<text x="${m.px.toFixed(1)}" y="${(bottom + TICK_LEN + LABEL_GAP + t.fsSm / 2).toFixed(1)}" dy="0.35em" text-anchor="middle" ${text}>${m.label}</text>`);
   }
   for (const m of marks.y) {
+    if (m.minor) continue;
     if (m.label.length * cw > rect.l - TICK_LEN - LABEL_GAP - bounds.l) continue;
     out.push(`<text x="${rect.l - TICK_LEN - LABEL_GAP}" y="${m.px.toFixed(1)}" dy="0.35em" text-anchor="end" ${text}>${m.label}</text>`);
   }

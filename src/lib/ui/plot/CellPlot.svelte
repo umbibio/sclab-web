@@ -34,13 +34,17 @@
   import { fmtCount } from '../../nb';
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
-  import { gradient } from '../../plot/colormaps';
+  import { gradient, PALETTE_SIZE } from '../../plot/colormaps';
   import { countFinite, countIn, groupTip, rangeLabel } from '../../plot/dist1d';
   import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue, withUse } from '../../plot/encode';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { inBox, inPolygon, inRange, invertMask, isWholeRange, valsText, type DrawnShape, type SelOp } from '../../plot/select';
+  import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, valsText, type DrawnShape, type SelOp } from '../../plot/select';
+  import { fmtCell, inv, type AxisScale } from '../../plot/scale';
+  import { droppedNote, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
+  import type { ReadoutRow } from './HoverReadout.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf, type ModKeys } from '../../plot/selKeys';
   import { fmtInt } from '../../state/clock.svelte';
   import {
@@ -250,7 +254,9 @@
   const isGene = $derived(color?.kind === 'numeric' && !!color.gene);
   const scale = $derived(orderColor && use?.order ? use.order.scale : isGene ? (controls.gene?.colorscale ?? 'Oryel') : (controls.colorscale ?? 'viridis'));
   const emphasize = $derived(controls.emphasize_values && !orderColor);
-  const encBase = $derived(shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene }) : null);
+  /** a numeric color's scale on the colormap (not the initial order's 0 to 1) */
+  const colorTf = $derived<AxisScale>(orderColor ? 'linear' : controls.scale_color);
+  const encBase = $derived(shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene, scale: colorTf }) : null);
   /** the cell use over the colors: not used (outside Cells, no order) small and grey behind, outside the fit subset faded */
   const encUse = $derived.by(() => {
     const e = encBase;
@@ -288,12 +294,12 @@
   const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const grouped = $derived(is1 && !!shown1?.group);
   const distInput = $derived<DistInput | null>(
-    shown1 ? { values: shown1.values.values, log: shown1.values.log, group: shown1.group ? { codes: shown1.group.codes, categories: shown1.group.categories } : null } : null,
+    shown1 ? { values: shown1.values.values, scale: shown1.values.scale, group: shown1.group ? { codes: shown1.group.codes, categories: shown1.group.categories } : null } : null,
   );
   /** 1D grouped: the groups as a categorical legend (category colors, highlight as in 2D) */
   const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight, colorscale: 'viridis', emphasize: false, gene: false }) : null);
   const varShort = $derived(varName(controls.data_key, dist.v, width));
-  const valueLabel = $derived(shown1 ? shown1.values.label || varShort : varShort);
+  const valueLabel = $derived((shown1 ? shown1.values.label || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
   /** the range selected on this variable, while it alone is the shared selection */
   const range = $derived(
     is1 && shown1 && memo.range?.key === shown1.key && isWholeRange(selCur, memo.range.shape) ? memo.range : null,
@@ -312,9 +318,10 @@
     const s = shown1;
     if (!s) return;
     const v = s.values.values;
-    const text = rangeLabel(varShort, lo, hi, s.values.log);
+    const text = rangeLabel(varShort, lo, hi, s.values.scale);
     const p = varParts(dist.v);
-    const un = (a: number) => (s.values.log ? 10 ** a : a);
+    // the ends back in the variable's own units (sclab's between on the column)
+    const un = (a: number) => inv(s.values.scale, a);
     const ex = extent(v);
     const nan = countFinite(v) < v.length;
     const shape: RangeShape = { type: 'range', column: p?.t === 'obs' ? p.name : null, lo: un(lo), hi: un(hi), text, ext: ex ? [un(ex[0]), un(ex[1])] : null, nan };
@@ -352,8 +359,10 @@
   // ---------------------------------------------------------------- labels
 
   const meta = $derived(controls.data_key === 'metadata');
+  /** the axes' scales as plotted (embeddings and the gene axis: Linear) */
+  const scales = $derived<[AxisScale, AxisScale]>('missing' in creq ? ['linear', 'linear'] : creq.scale);
   /** obs scatters draw axis ticks; embeddings keep their axis titles only */
-  const ticks = $derived<{ log: [boolean, boolean] } | null>(meta ? { log: [controls.log_axes_1, controls.log_axes_2] } : null);
+  const ticks = $derived<{ scales: [AxisScale, AxisScale] } | null>(meta ? { scales } : null);
   const title = $derived(
     is1
       ? varShort || 'none'
@@ -363,17 +372,17 @@
           ? `${controls.selected_axes_1} × ${controls.selected_axes_2}`
           : basisName(controls.data_key),
   );
-  const axisTitle = (key: string, log: boolean) => {
-    if (meta) return `${key}${log ? ' (log)' : ''}`;
+  const axisTitle = (key: string, sc: AxisScale) => {
+    if (meta) return `${key}${scaleSuffix(sc)}`;
     const i = axisIndex(controls.data_key, key, width);
     return i >= 0 ? componentName(controls.data_key, i) : key;
   };
-  const axes3 = $derived<[string, string, string]>([axisTitle(controls.selected_axes_1, false), axisTitle(controls.selected_axes_2, false), axisTitle(controls.selected_axes_3, false)]);
+  const axes3 = $derived<[string, string, string]>([axisTitle(controls.selected_axes_1, 'linear'), axisTitle(controls.selected_axes_2, 'linear'), axisTitle(controls.selected_axes_3, 'linear')]);
   const xLabel = $derived(
-    is1 ? (grouped ? (dist.group ?? '') : valueLabel) : is3 ? '' : axisTitle(controls.selected_axes_1, controls.log_axes_1),
+    is1 ? (grouped ? (dist.group ?? '') : valueLabel) : is3 ? '' : axisTitle(controls.selected_axes_1, scales[0]),
   );
   const yLabel = $derived(
-    is1 ? (grouped ? valueLabel : dist.hist === 'density' ? 'Density' : 'Cells') : is3 ? '' : axisTitle(controls.selected_axes_2, controls.log_axes_2),
+    is1 ? (grouped ? valueLabel : dist.hist === 'density' ? 'Density' : 'Cells') : is3 ? '' : axisTitle(controls.selected_axes_2, scales[1]),
   );
   /** the color as the caption names it: "<gene> · <layer>", the column, or "none" */
   const colorLabel = $derived.by(() => {
@@ -407,6 +416,48 @@
       : `${is3 ? `${title} 3D, ${axes3.join(' × ')}` : title}, colored by ${colorLabel}`,
   );
   const subError = $derived(is1 ? (shown1?.groupError ?? '') : (shown?.colorError ?? ''));
+  /** cells a scale leaves out (one count across both axes): "120 cells ≤ 0 not shown · use Log (x+1)" */
+  const dropNote = $derived.by(() => {
+    if (is1) return shown1 ? droppedNote(shown1.values.dropped, shown1.values.scale) : '';
+    if (is3 || !shown) return '';
+    return droppedNote(shown.pos.dropped ?? 0, scales.includes('log') ? 'log' : 'log1p');
+  });
+
+  // ---------------------------------------------------------------- hover readout
+
+  /** the tooltip's color row: the column (or gene) and the cell's category with its swatch, or its value */
+  function colorRow(i: number): ReadoutRow | null {
+    const c = color;
+    if (!c || orderColor) return null;
+    const label = c.kind === 'numeric' && c.gene ? c.gene : (c.column ?? '');
+    if (c.kind === 'categorical') {
+      const k = c.codes[i];
+      if (k === c.na_code || k >= c.categories.length) return { label, value: NA_VALUE, swatch: 'var(--sc-plot-na)' };
+      return { label, value: c.categories[k], swatch: `var(--sc-cat-${(k % PALETTE_SIZE) + 1})` };
+    }
+    const v = c.values[i];
+    return { label, value: Number.isFinite(v) ? fmtCell(v) : NA_VALUE };
+  }
+
+  /** barcodes of hovered cells, per dataset state (obs.table's index, one row) */
+  let codes = new Map<number, Promise<string>>();
+  let codesFor = 0;
+  function barcode(i: number): Promise<string> {
+    const id = plotData.dataId();
+    if (id !== codesFor) {
+      codes = new Map();
+      codesFor = id;
+    }
+    let p = codes.get(i);
+    if (p) return p;
+    // Python is busy while a step runs: no barcode then
+    if (steps.busy) return Promise.reject(new Error('busy'));
+    p = runtime.backend.call('obs.table', { offset: i, limit: 1, columns: [] }).then((t) => String(t.rows[0]?.[0] ?? ''));
+    p.catch(() => codes.delete(i));
+    codes.set(i, p);
+    if (codes.size > 2000) codes.delete(codes.keys().next().value!);
+    return p;
+  }
 
   // ---------------------------------------------------------------- layout
 
@@ -450,7 +501,8 @@
       const sh = s.shape;
       if (sh.type !== 'box' && sh.type !== 'lasso') continue;
       if ((sh.basis ?? undefined) !== axes.basis || String(sh.dims[0]) !== String(axes.dims[0]) || String(sh.dims[1]) !== String(axes.dims[1])) continue;
-      out.push(sh.type === 'box' ? { op: s.op, kind: 'box', pts: [[sh.x[0], sh.y[0]], [sh.x[1], sh.y[1]]] } : { op: s.op, kind: 'lasso', pts: sh.polygon as [number, number][] });
+      // shapes are kept in data units: onto these axes' scales
+      out.push({ op: s.op, kind: sh.type, pts: outlineOn(sh, scales) });
     }
     return out;
   });
@@ -459,11 +511,15 @@
     const s = shown;
     const r = creq;
     if (!s || 'missing' in r) return;
-    const { x, y } = s.pos;
-    const cells = d.type === 'box' ? inBox(x, y, d.x[0], d.x[1], d.y[0], d.y[1]) : inPolygon(x, y, d.polygon);
+    const sc = r.scale;
     const axes = (meta || geneY ? { dims: [String(r.x), String(r.y)] as [string, string] } : { basis: r.data_key, dims: [Number(r.x), Number(r.y)] as [number, number] });
-    const shape: SclabShape = d.type === 'box' ? { type: 'box', ...axes, x: d.x, y: d.y } : { type: 'lasso', ...axes, polygon: d.polygon };
-    const why = r.gene_y ? 'gene on an axis' : r.log[0] || r.log[1] ? 'log axes' : undefined;
+    // the shape in data units: a box on scaled axes is still a box of values (sclab's code takes it); a lasso's edges
+    // bend off the axes it was drawn on, so it stays a mask there
+    const dd = drawnToData(d, sc);
+    const shape: SclabShape = 'x' in dd ? { type: 'box', ...axes, x: dd.x, y: dd.y } : { type: 'lasso', ...axes, ...dd };
+    const raw = s.pos.raw ?? { x: s.pos.x, y: s.pos.y };
+    const cells = cellsInShape(shape, raw, s.pos, sc);
+    const why = r.gene_y ? 'gene on an axis' : shape.type === 'lasso' && shape.scales ? 'log axes' : undefined;
     applied(selection.apply({ op, shape, on: title, exact: !why, why }, cells), op);
   }
 
@@ -623,7 +679,7 @@
     if (dims === '2D') {
       const snap = scatter?.snapshot();
       if (!snap?.theme || !shown || !enc) return;
-      spec = { ...common, rect: snap.rect, view: snap.view, diameter: snap.diameter, opacity: snap.opacity, theme: snap.theme, x: shown.pos.x, y: shown.pos.y, enc, ticks: ticks?.log ?? null };
+      spec = { ...common, rect: snap.rect, view: snap.view, diameter: snap.diameter, opacity: snap.opacity, theme: snap.theme, x: shown.pos.x, y: shown.pos.y, enc, ticks: ticks?.scales ?? null };
     } else {
       if (kind === 'svg') return;
       const r = raster(DPI / 100);
@@ -667,6 +723,7 @@
     {/if}
     {#if nCells}<span><span class="ink">{nCells}</span>&nbsp;cells</span>{/if}
     {#if subError}<span class="warn"><NeedsLoad message={subError} /></span>{/if}
+    {#if dropNote}<span class="dropped">{dropNote}</span>{/if}
   </figcaption>
 
   <div
@@ -693,6 +750,8 @@
           right={reserve}
           dim={loading}
           label={aria}
+          groupName={dist.group ?? ''}
+          hover={controls.enable_hover_info}
           onrange={setRange}
           oncat={grouped ? setCat : undefined}
           {catTip}
@@ -731,7 +790,9 @@
         dim={loading}
         {ticks}
         label={aria}
-        valueName={color ? legendTitle : ''}
+        axisNames={meta || geneY ? [controls.selected_axes_1, controls.selected_axes_2] : null}
+        colorRow={color && !orderColor ? colorRow : null}
+        {barcode}
         {memo}
         {overlays}
         ondraw={drawing ? (pts) => pseudotime.addStroke(pts) : null}
@@ -1002,6 +1063,9 @@
   }
   .warn {
     color: var(--sc-warn-ink);
+  }
+  .dropped {
+    color: var(--sc-muted);
   }
   .tools {
     position: absolute;

@@ -17,6 +17,7 @@ import { fileSafe, savePng } from '../plot/exportFigure';
 import { saveBytes } from '../download';
 import { cameraFromJSON, cameraToJSON, sameCamera, type CameraState } from '../plot/camera3d';
 import { sameView, type View } from '../plot/render';
+import { scaleOf } from '../plot/scale';
 import { viewCode } from '../plot/viewCode';
 import { drawThumb, encodeView, THUMB_H, THUMB_W, viewFigure } from '../plot/viewFigure';
 import type { GenesByGroup, GenesMiss, GenesTrend } from '../backend';
@@ -35,6 +36,7 @@ import {
   freshControls,
   logByDefault,
   plots,
+  scaleOfDist,
   varName,
   widthOf,
   type Colorscale,
@@ -168,7 +170,7 @@ const successes = (s: DatasetSummary | null) => (s?.history ?? []).filter(ok).le
 // ---------------------------------------------------------------- spec <-> plot controls
 
 const num = (v: unknown, fb: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fb);
-const scaleOf = (v: unknown): Colorscale | null => (COLORSCALES.includes(v as Colorscale) ? (v as Colorscale) : null);
+const colormapOf = (v: unknown): Colorscale | null => (COLORSCALES.includes(v as Colorscale) ? (v as Colorscale) : null);
 
 /** The 1D settings of a view: the app's own (web.dist), else from a notebook view (sclab's 1D histogram: axis 1 is the
  *  variable, a categorical color groups it, histogram_nbins). */
@@ -186,28 +188,33 @@ function distSpecOf(spec: ViewSpec): DistSpec | null {
 
 const dimsIn = (v: unknown) => (v === '1D' || v === '3D' ? v : '2D');
 
-/** A view's plot controls (1D, 2D or 3D as pinned; 3D shows in 2D on data without its components). */
+/** A view's plot controls (1D, 2D or 3D as pinned; 3D shows in 2D on data without its components). Scales: the app's
+ *  web.scales; an older view (or a notebook one) without them is Linear, or Log where sclab's log_axes_1 / log_axes_2
+ *  says so; its color Linear. */
 export function controlsOf(spec: ViewSpec): PlotControls {
   const c = spec.controls;
   const gene = spec.source === 'gene' && spec.gene ? spec.gene : null;
+  const sc = spec.web?.scales ?? {};
+  const meta = String(c.data_key ?? 'metadata') === 'metadata';
   return {
     ...freshControls(String(c.data_key ?? 'metadata')),
     n_dimensions: dimsIn(c.n_dimensions),
     selected_axes_1: String(c.selected_axes_1 ?? ''),
     selected_axes_2: String(c.selected_axes_2 ?? ''),
     selected_axes_3: String(c.selected_axes_3 ?? ''),
-    log_axes_1: !!c.log_axes_1,
-    log_axes_2: !!c.log_axes_2,
+    scale_1: meta ? scaleOf(sc.x, c.log_axes_1 ? 'log' : 'linear') : 'linear',
+    scale_2: meta ? scaleOf(sc.y, c.log_axes_2 ? 'log' : 'linear') : 'linear',
     log_axes_3: !!c.log_axes_3,
     dist: distSpecOf(spec),
     color: typeof c.color === 'string' && c.color ? c.color : null,
-    gene: gene ? { gene: gene.gene, layer: gene.layer ?? null, colorscale: scaleOf(gene.colorscale) } : null,
+    gene: gene ? { gene: gene.gene, layer: gene.layer ?? null, colorscale: colormapOf(gene.colorscale) } : null,
     marker_size: num(c.marker_size, 1),
     marker_opacity: num(c.marker_opacity, 1),
     aspect_equal: !!c.aspect_equal,
     enable_hover_info: c.enable_hover_info !== false,
     emphasize_values: c.emphasize_values !== false,
-    colorscale: scaleOf(spec.web?.colorscale),
+    colorscale: colormapOf(spec.web?.colorscale),
+    scale_color: scaleOf(sc.color),
   };
 }
 
@@ -216,7 +223,9 @@ function specOf(p: PinState, base: { id: string; name: string; created: string }
   const s = dataset.summary;
   const dims = dimsOf(c, s);
   const z = dims === '2D' ? p.zoom : null;
-  const dist = dims === '1D' ? distOf(c, s) : null;
+  const d1 = dims === '1D' ? distOf(c, s) : null;
+  // the scale as shown (a count column's default Log written out)
+  const dist = d1 && { ...d1, scale: scaleOfDist(d1) };
   return {
     v: 3,
     id: base.id,
@@ -231,8 +240,9 @@ function specOf(p: PinState, base: { id: string; name: string; created: string }
       selected_axes_2: c.selected_axes_2,
       ...(dims === '3D' && { selected_axes_3: c.selected_axes_3, log_axes_3: false }),
       ...(dist && dist.bins !== 'auto' && { histogram_nbins: Number(dist.bins) }),
-      log_axes_1: c.log_axes_1,
-      log_axes_2: c.log_axes_2,
+      // sclab knows log10 only: Log (x+1) shows as linear there
+      log_axes_1: c.scale_1 === 'log',
+      log_axes_2: c.scale_2 === 'log',
       color: c.color,
       sizeby: null,
       marker_size: c.marker_size,
@@ -255,6 +265,7 @@ function specOf(p: PinState, base: { id: string; name: string; created: string }
       history_success: successes(s),
       size: [Math.round(p.size[0]), Math.round(p.size[1])],
       colorscale: c.colorscale,
+      scales: { x: c.scale_1, y: c.scale_2, color: c.scale_color },
       ...(dist && { dist }),
       ...(dims === '3D' && p.camera && { camera: cameraToJSON(p.camera) }),
     },
@@ -269,9 +280,10 @@ export function stateKey(c: PlotControls, zoom: View | null, cam: CameraState | 
   const z = dims === '2D' && zoom ? [zoom.x0, zoom.x1, zoom.y0, zoom.y1].map(r6) : null;
   const k = dims === '3D' && cam ? cameraToJSON(cam) : null;
   const g = c.gene ? [c.gene.gene, c.gene.layer, c.gene.colorscale] : null;
-  const d = dims === '1D' ? distOf(c) : null;
+  const d0 = dims === '1D' ? distOf(c) : null;
+  const d = d0 && { ...d0, scale: scaleOfDist(d0) };
   const a3 = dims === '3D' ? c.selected_axes_3 : '';
-  return JSON.stringify([c.data_key, dims, c.selected_axes_1, c.selected_axes_2, a3, c.log_axes_1, c.log_axes_2, c.color, g, d, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, z, k]);
+  return JSON.stringify([c.data_key, dims, c.selected_axes_1, c.selected_axes_2, a3, c.scale_1, c.scale_2, c.color, g, d, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, c.scale_color, z, k]);
 }
 
 /** Whether a plot tab still shows the state `base` (a `stateKey`): the same controls, and the same zoom and camera up to
@@ -310,7 +322,7 @@ async function fetchGenes(f: GenesFig): Promise<GenesByGroup | GenesTrend | { mi
 /** A Genes view drawn as the tab draws it, `w` x `h` CSS px at `scale`; null when it can't be. */
 function genesCanvas(r: GenesByGroup | GenesTrend, f: GenesFig, w: number, h: number, scale: number, el: Element): HTMLCanvasElement | null {
   const th = genesTheme(el);
-  const m = genesModel(r, th, logByDefault(f.x));
+  const m = genesModel(r, th, logByDefault(f.x), f.o.yscale);
   const fw = genesFigureWidth(m, w, h);
   const cv = document.createElement('canvas');
   cv.width = Math.max(1, Math.round(fw * scale));

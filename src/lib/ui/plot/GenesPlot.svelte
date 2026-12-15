@@ -15,6 +15,9 @@
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
   import { saveBytes, saveText } from '../../download';
   import { readTheme } from '../../plot/colormaps';
+  import { fmtAxis, inv } from '../../plot/scale';
+  import { droppedNote } from '../../plot/scaleText';
+  import HoverReadout from './HoverReadout.svelte';
   import { genesModel, genesRequest, genesSvg, genesTheme, splitLegend } from '../../plot/genesFigure';
   import {
     AXIS_W,
@@ -29,6 +32,7 @@
     type GenesGeo,
     type GenesTheme,
     type NumModel,
+    type YScale,
   } from '../../plot/genesDraw';
   import { dataset } from '../../state/dataset.svelte';
   import { selSig } from '../../state/gpSelection';
@@ -243,6 +247,14 @@
     const out: string[] = [];
     if (okCat && !okCat.split_by && okCat.groups.length > SCROLL_GROUPS) out.push(`${okCat.groups.length} groups · scroll`);
     if (okNum && okNum.n_dropped) out.push(`${fmtCount(okNum.n_dropped, 'cell')} without ${tab.x}`);
+    // the expression scale's zeros (cells not expressing: n × (1 − fraction expressing))
+    if (tab.o.yscale === 'log') {
+      let z = 0;
+      if (okCat) for (const g of okCat.groups) z += Math.round(g.n * (1 - g.pct_expressing / 100));
+      if (okNum) okNum.bins.n.forEach((n, k) => (z += Math.round(n * (1 - okNum.bins.pct_expressing[k] / 100))));
+      const t = droppedNote(z, 'log');
+      if (t) out.push(t);
+    }
     if (okNum && tab.o.fit !== 'none' && !okNum.fit) out.push(okNum.fit_note || `Fit needs ${MIN_FIT}+ cells`);
     if (okCat && onSel) {
       const nG = new Set(okCat.groups.map((g) => g.cat)).size;
@@ -271,11 +283,13 @@
   let hov = $state(-1);
   let tip = $state<{ x: number; y: number; flip: boolean; title: string; lines: string[] } | null>(null);
   let size = $state(0);
-  let drawn: { m: CatModel | NumModel; G: GenesGeo } | null = null;
+  let drawn: { m: CatModel | NumModel; G: GenesGeo; Ys: YScale } | null = null;
+  /** the pointer over the chart (area px) for the y readout; null: none */
+  let pointer = $state<{ x: number; y: number; v: number } | null>(null);
 
   const theme = (): GenesTheme => genesTheme(area ?? document.documentElement);
 
-  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (ok ? genesModel(ok, th, logByDefault(tab.x)) : null);
+  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (ok ? genesModel(ok, th, logByDefault(tab.x), tab.o.yscale) : null);
   const drawOpts = $derived({ ...tab.o });
 
   function sizeCanvas(el: HTMLCanvasElement, w: number, h: number) {
@@ -313,7 +327,7 @@
     drawAxis(actx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
     if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, o, h);
     else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, o, tab.x, h);
-    drawn = { m, G };
+    drawn = { m, G, Ys };
   });
 
   $effect(() => {
@@ -334,17 +348,23 @@
     const ty = e.clientY - ar.top;
     if (i !== hov) hov = i;
     tip = t ? { x: tx, y: ty, flip: tx > ar.width - 220, ...t } : null;
+    // the y readout: a dashed line to the expression axis and its value there (original units on a scaled axis)
+    const cy = e.clientY - r.top;
+    const { G, Ys } = drawn;
+    pointer = cy >= G.y0 && cy <= G.y1 ? { x: tx, y: ty, v: inv(Ys.scale, Ys.V(cy)) } : null;
   }
   function leave() {
     hov = -1;
     tip = null;
+    pointer = null;
   }
   // the pointer can rest on the canvas while its chart changes (another tab, a new request, violins to trend): the
   // tooltip described the old marks, so it goes with them
   $effect(() => {
-    void [ok, chartOn, kind, tab.id];
+    void [ok, chartOn, kind, tab.id, tab.o.yscale];
     hov = -1;
     tip = null;
+    pointer = null;
   });
 
   const ariaLabel = $derived.by(() => {
@@ -610,6 +630,15 @@
       <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel}>
         <canvas bind:this={cv} onpointermove={move} onpointerleave={leave}></canvas>
       </div>
+      {#if pointer}
+        <HoverReadout
+          w={area?.clientWidth ?? 0}
+          h={area?.clientHeight ?? 0}
+          {pointer}
+          lines={[{ x1: pointer.x, y1: pointer.y, x2: AXIS_W, y2: pointer.y }]}
+          pills={[{ axis: 'y', at: pointer.y, pos: AXIS_W, text: fmtAxis(pointer.v) }]}
+        />
+      {/if}
       {#if tip && chartOn}
         <div class="tip" role="tooltip" style={tip.flip ? `right:calc(100% - ${Math.round(tip.x - 12)}px);top:${Math.max(2, Math.round(tip.y - 12))}px` : `left:${Math.round(tip.x + 12)}px;top:${Math.max(2, Math.round(tip.y - 12))}px`}>
           <strong class="mono">{tip.title}</strong>

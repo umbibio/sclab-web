@@ -5,7 +5,8 @@ import type { GenesByGroup, GenesTrend } from '../backend';
 import type { GenesOpts } from '../state/genes';
 import { readTheme } from './colormaps';
 import { SvgCanvas, estimateWidth } from './svgCanvas';
-import { AXIS_W, catModel, drawAxis, drawCat, drawNum, geometry, numModel, yScale, type CatModel, type GenesGeo, type GenesTheme, type NumModel } from './genesDraw';
+import type { AxisScale } from './scale';
+import { AXIS_W, scaleModel, catModel, drawAxis, drawCat, drawNum, geometry, numModel, yScale, type CatModel, type GenesGeo, type GenesTheme, type NumModel } from './genesDraw';
 
 /** What a Genes figure shows (a tab's or a pinned view's settings). */
 export interface GenesFig {
@@ -80,9 +81,9 @@ export function genesTheme(el: Element): GenesTheme {
   return { ink: t.ink, axis: t.axis, frame: t.frame, track: v('--sc-gray-4', '#E9EAEE'), point: t.point, halo: t.halo, hover: v('--sc-surface-2', '#F7F8FA'), cat: t.cat, font: t.font, mono: t.mono };
 }
 
-/** The model of a result (a count column's log x, not when cyclic). */
-export function genesModel(r: GenesByGroup | GenesTrend, th: GenesTheme, log: boolean): CatModel | NumModel {
-  return 'groups' in r ? catModel(r, th.cat) : numModel(r, log && r.period == null);
+/** The model of a result (a count column's log x, not when cyclic) on the expression scale `yscale`. */
+export function genesModel(r: GenesByGroup | GenesTrend, th: GenesTheme, log: boolean, yscale: AxisScale = 'linear'): CatModel | NumModel {
+  return scaleModel('groups' in r ? catModel(r, th.cat) : numModel(r, log && r.period == null), yscale);
 }
 
 /** Draw the figure (background, y axis, chart) for geometry `G` in a box `H` high, as the tab draws it. */

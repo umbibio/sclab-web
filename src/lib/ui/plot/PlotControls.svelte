@@ -6,6 +6,8 @@
      a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
      Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip). Size: marker size, emphasize.
      Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
+     Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
+     in 1D "Scale" for a column or a gene (Linear | Log | Log (x+1)); none for embeddings.
      Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
@@ -26,9 +28,12 @@
     groupColumns,
     numericColumns,
     plots,
+    scaleOfDist,
     varParts,
     type Colorscale,
   } from '../../state/plots.svelte';
+  import { SCALES, type AxisScale } from '../../plot/scale';
+  import { COLORMAP_FIELD, SCALE_FIELD, SCALE_LABEL } from '../../plot/scaleText';
   import Icon from '../Icon.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
 
@@ -156,7 +161,20 @@
   onDestroy(() => clearTimeout(searchT));
 
   const fmtX = (v: number) => `×${v.toFixed(1)}`;
+  /** 1D: the variable's scale (a component has none) */
+  const distScale = $derived(dist && varParts(dist.v)?.t !== 'comp' ? scaleOfDist(dist) : null);
 </script>
+
+{#snippet scaleSeg(label: string, name: string, value: AxisScale, pick: (v: AxisScale) => void)}
+  <div class="scalefield">
+    <span class="slab" id="pc-{name}">{label}</span>
+    <div class="seg sm" role="radiogroup" aria-labelledby="pc-{name}">
+      {#each SCALES as v (v)}
+        <button type="button" role="radio" data-sc="seg" aria-checked={value === v} class:on={value === v} onclick={() => pick(v)}>{SCALE_LABEL[v]}</button>
+      {/each}
+    </div>
+  </div>
+{/snippet}
 
 {#snippet geneSearch()}
         <label class="lab"
@@ -282,6 +300,22 @@
         {:else}
           {@render geneSearch()}
         {/if}
+      {:else if meta}
+        <!-- metadata: each axis field with its scale under it -->
+        <label class="lab"
+          >X axis
+          <select name="plot-axis-1" class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
+            {#each withCurrent(axisOpts, c.selected_axes_1) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+        {@render scaleSeg(SCALE_FIELD.x, 'scale-x', c.scale_1, (v) => plots.update({ scale_1: v }))}
+        <label class="lab"
+          >Y axis
+          <select name="plot-axis-2" class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
+            {#each withCurrent(axisOpts, c.selected_axes_2) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+        {@render scaleSeg(SCALE_FIELD.y, 'scale-y', c.scale_2, (v) => plots.update({ scale_2: v }))}
       {:else}
       <div class="two">
         <label class="lab"
@@ -314,6 +348,9 @@
           <button type="button" role="radio" data-sc="seg" aria-checked={shapeNow === v} class:on={shapeNow === v} onclick={() => pickShape(v)}>{label}</button>
         {/each}
       </div>
+      {#if distScale}
+        {@render scaleSeg(SCALE_FIELD.dist, 'scale-dist', distScale, (v) => plots.setDist({ scale: v }))}
+      {/if}
       {#if !grouped && dist.hist === 'hist'}
         <label class="lab"
           >Bins
@@ -372,7 +409,7 @@
           </select>
         </label>
         <label class="lab"
-          >Color scale
+          >{COLORMAP_FIELD}
           <select
             name="plot-scale"
             class="field"
@@ -386,6 +423,9 @@
           </select>
         </label>
       </div>
+      {#if continuous}
+        {@render scaleSeg(SCALE_FIELD.color, 'scale-color', c.scale_color, (v) => plots.update({ scale_color: v }))}
+      {/if}
     </fieldset>
 
     {/if}
@@ -517,6 +557,22 @@
   }
   .seg.two-seg {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scalefield {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+    margin-top: calc(-1 * var(--sc-s-1));
+  }
+  .slab {
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-muted);
+  }
+  .seg.sm button {
+    height: var(--sc-h-sm);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
   }
   .why {
     margin-top: calc(-1 * var(--sc-s-2));
