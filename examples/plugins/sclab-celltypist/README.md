@@ -14,7 +14,7 @@ and leidenalg, which have no Pyodide builds.
 | Param | |
 |---|---|
 | Model | celltypist's model list; downloaded on first use (`~/.celltypist`, or `$CELLTYPIST_FOLDER`). Offline: the downloaded models only |
-| Input | the counts layer (normalized to 10,000 per cell and log1p by the step), or a layer already like that (sclab's `counts_normt_log1p`, all genes) |
+| Layer | the counts layer (normalized to 10,000 per cell and log1p by the step), or a layer already like that (sclab's `counts_normt_log1p`, all genes) |
 | Majority voting, Clusters | refine labels per cluster: an obs column, or Auto (CellTypist's over-clustering) |
 | Column prefix | obs columns `<prefix>_label`, `<prefix>_conf` and, with voting, `<prefix>_majority` |
 

@@ -7,6 +7,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { ui } from '../../state/ui.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
+  import PluginMark from './PluginMark.svelte';
   import Icon from '../Icon.svelte';
   import { mb, steps, type CatalogRow } from '../../state/steps.svelte';
 
@@ -122,6 +123,7 @@
             <StatusIcon {st} />
             {#if r.num}<span class="num">{r.num}</span>{/if}
             <span class="lbl">{r.item.label}</span>
+            <PluginMark name={r.item.step.name} />
             {#if why}<span class="why">{why}</span>{/if}
             {#if lastTip}<span class="last">Last run</span>{/if}
             {#if r.item.step.install}

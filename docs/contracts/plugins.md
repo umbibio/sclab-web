@@ -85,7 +85,7 @@ schema.Choice("over_clustering", "Clusters", schema.Source(cluster_options, "Cel
 schema.Text("key_added", "Column prefix", "celltypist"),
 ```
 
-Option labels can say more than the value (`{"Immune_All_High.pkl · download": "Immune_All_High.pkl"}`). The UI style
+Option labels can say more than the value (`{"Immune_All_High.pkl · downloads on first run": "Immune_All_High.pkl"}`). The UI style
 is terse fragments joined by " · ", no sentences.
 
 ## 4. Panel state and reasons
@@ -97,9 +97,23 @@ is terse fragments joined by " · ", no sentences.
 | `warning(params) -> str \| None` | a caveat under Run | does not block |
 | `tool(params) -> str` | a muted line under Run | `"Python · celltypist.annotate"` |
 
-`params` are the merged values the run would get. Examples from CellTypist: `"No CellTypist model · offline · none
-downloaded"`, `"Needs counts or a log-normalized layer"`, `"counts_x_log1p · not log1p of 10,000 per cell · all
-genes"`.
+`params` are the merged values the run would get. Examples from CellTypist: `"No model downloaded · connect to the
+internet to get one"`, `"Needs raw counts or log-normalized data · see Layer roles"`, `"counts_x_log1p isn't log1p of
+10,000 counts per cell · choose raw counts instead"`, `"Column prefix required"`.
+
+**Links in a reason.** A reason that ends in one of these phrases shows them as a link in the step panel (the list is
+`src/lib/state/reasonLinks.ts`):
+
+| Ends with | Opens |
+|---|---|
+| `see Layer roles` | the Layer roles step |
+| `install it in Settings → Packages` | Settings, Packages |
+
+**A missing package.** Return sclab's `Missing(text, needs)` (`sclab._compat`) from `unavailable`, with the pip names
+in `needs`: `Missing("Needs celltypist", ["celltypist"])`. sclab-web appends ` · install it in Settings → Packages` to
+the reason of any plugin step that does this (so in a notebook the text stays plain), and Settings → Packages →
+Plugins lists the missing names under the plugin, with the install command to copy when the backend is a kernel. A
+plain string gets no link.
 
 Step context: `self.parent.dataset.adata`, `self.parent.dataset.counts_layer` (the counts layer, `"counts"` by
 default; sclab's Preprocess keeps `counts_normt_log1p`: library size to 10,000 then log1p), `self.parent.batch_key`,
@@ -149,7 +163,12 @@ users are meant to depend on it. A `layer` param equal to the counts layer arriv
 
 CellTypist is kernel only: it needs scanpy (numba, llvmlite) and leidenalg, which have no Pyodide 314 builds.
 
-Settings → Packages → Plugins lists every plugin found: its steps, its version, Loaded or Failed with the error.
+Settings → Packages → Plugins lists every plugin found: its steps, its version, Loaded or Failed with the error, and
+the packages its steps miss (`needs`, see section 4). With none installed it reads "No plugins installed".
+
+A plugin's steps carry a marker: a small muted puzzle piece after the label in the step row and in All steps (tooltip
+`Plugin · sclab-celltypist 0.1.0`), and the same text as a muted line under the step panel's title. The app reads which
+steps belong to which plugin from `env.info` `plugins[].steps`; History rows have no marker.
 
 ## 9. When a plugin fails
 
@@ -158,7 +177,7 @@ A plugin never stops the app:
 - An entry point that raises (an import error, any exception): Failed · `<error>` in Settings, the traceback in the Log
   (the output of the boot's `env.info` call). Steps it registered before failing are taken out.
 - A step whose `name` or `description` another step has (sclab's, or a plugin loaded before), or whose schema is not
-  plain JSON: the plugin is refused, with the reason (`step name taken · QC`).
+  plain JSON: the plugin is refused, with the reason (`Step name already used · QC`).
 - A step constructor that raises: the step is listed as unavailable, the error as its reason.
 - A source, `validate` or `function` that raises: that step's panel or run shows the error; the others are untouched.
 - `SCLAB_WEB_NO_PLUGINS=1` in the kernel's environment skips loading plugins (one that hangs or crashes Python).
@@ -215,6 +234,6 @@ CellTypist plugin.
 5. **Estimate hook.** `Session.estimate` and `panel_state()["estimate"]` use models keyed by sclab's step names; a
    plugin step gets "no model". Ask: an optional `estimate(params, adata) -> dict` on the step class.
 6. **`Missing` public.** A step's `unavailable` can return `sclab._compat.Missing(text, needs)` so `panel_state` lists
-   the pip packages to install (`needs`); it is private. Ask: export it (the plugin returns plain text meanwhile).
+   the pip packages to install (`needs`); it is private (the CellTypist plugin imports it). Ask: export it.
 7. **Import hoisting.** The script hoists only numpy, pandas, scanpy and `sclab.*` imports; a plugin repeats its imports
    in each block. Ask (minor): hoist the `import` lines a block starts with.

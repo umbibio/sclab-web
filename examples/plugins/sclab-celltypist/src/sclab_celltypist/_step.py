@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+from sclab._compat import Missing
 from sclab.dataset.processor import schema
 from sclab.dataset.processor._codegen import Name, call, literal
 from sclab.dataset.processor.step import ProcessorStepBase
@@ -74,7 +75,7 @@ def model_options(step, params) -> dict:
     local = downloaded_models()
     names = [m["filename"] for m in model_index() if "filename" in m]
     names += [n for n in local if n not in names]
-    return {(n if n in local else f"{n} · download"): n for n in names}
+    return {(n if n in local else f"{n} · downloads on first run"): n for n in names}
 
 
 def default_model(step, params) -> str | None:
@@ -90,7 +91,7 @@ def input_options(step, params) -> dict:
     Preprocess keeps ``counts_normt_log1p``: library size to 10,000 then log1p)."""
     counts = step.parent.dataset.counts_layer
     keys = layer_keys(step.parent.dataset.adata)
-    out = {f"{counts} · normalized here": counts} if counts in keys else {}
+    out = {f"{counts} · normalized for this step": counts} if counts in keys else {}
     out.update({k: k for k in keys if k != counts and k.endswith("log1p")})
     return out
 
@@ -105,11 +106,26 @@ def cluster_options(step, params) -> dict:
     return {"Auto": None, **{c: c for c in text_or_category_columns(obs)}}
 
 
-def not_log1p_10k(X) -> bool:
-    """The first cell is not log1p of 10,000 counts over all genes (celltypist.annotate's own check)."""
+def _first_row(X) -> np.ndarray:
     row = X[:1]
-    row = row.toarray() if hasattr(row, "toarray") else np.asarray(row)
-    return abs(np.expm1(row).sum() - TARGET_SUM) > 1
+    return (row.toarray() if hasattr(row, "toarray") else np.asarray(row)).ravel().astype("float64")
+
+
+def layer_problem(X, counts=None) -> str | None:
+    """Why the layer isn't what CellTypist expects, log1p of 10,000 counts per cell over all genes (celltypist.annotate
+    checks the first cell): "genes" when it is that for only some genes (the counts, normalized over all genes, match
+    where the layer is not zero: e.g. the highly variable genes only), "norm" for anything else, None when it fits."""
+    got = np.expm1(_first_row(X))
+    if abs(got.sum() - TARGET_SUM) <= 1:
+        return None
+    if counts is not None:
+        raw = _first_row(counts)
+        if raw.sum() > 0:
+            want = raw / raw.sum() * TARGET_SUM
+            seen = got > 0
+            if seen.any() and not seen.all() and np.allclose(got[seen], want[seen], rtol=1e-3):
+                return "genes"
+    return "norm"
 
 
 # ---------------------------------------------------------------- the run (and what the generated code does)
@@ -153,7 +169,7 @@ class CellTypist(ProcessorStepBase):
         schema.Choice("model", "Model", schema.Source(model_options, "CellTypistModels"),
                       schema.Source(default_model, "CellTypistDefaultModel"),
                       help="Downloaded on first use to celltypist's models folder"),
-        schema.Choice("layer", "Input", schema.Source(input_options, "CellTypistInputs"),
+        schema.Choice("layer", "Layer", schema.Source(input_options, "CellTypistInputs"),
                       schema.Source(default_input, "CellTypistDefaultInput"),
                       help="Counts, normalized to 10,000 per cell and log1p here, or a log1p layer like that"),
         schema.Bool("majority_voting", "Majority voting", False,
@@ -166,22 +182,27 @@ class CellTypist(ProcessorStepBase):
 
     def unavailable(self, params):
         if importlib.util.find_spec("celltypist") is None:
-            return "Needs celltypist · pip install celltypist"
+            # the pip names to install: the app adds "install it in Settings → Packages" (sclab_web.plugins) and lists
+            # the command there
+            return Missing("Needs celltypist", ["celltypist"])
         return super().unavailable(params)
 
     def validate(self, params):
         if not params.get("model"):
-            return "No CellTypist model · offline · none downloaded"
+            return "No model downloaded · connect to the internet to get one"
         layer = params.get("layer")
         if not layer:
-            return "Needs counts or a log-normalized layer"
+            return "Needs raw counts or log-normalized data · see Layer roles"
         adata = self.parent.dataset.adata
-        if layer != self.parent.dataset.counts_layer and not_log1p_10k(adata.layers[layer]):
-            return f"{layer} · not log1p of 10,000 per cell · all genes"
+        counts = self.parent.dataset.counts_layer
+        if layer != counts and (why := layer_problem(adata.layers[layer], adata.layers.get(counts))):
+            if why == "genes":
+                return f"{layer} has only some genes · CellTypist needs all genes"
+            return f"{layer} isn't log1p of 10,000 counts per cell · choose raw counts instead"
         if params.get("majority_voting") and adata.n_obs < MIN_CELLS_VOTING:
             return f"Majority voting needs {MIN_CELLS_VOTING} cells or more"
         if not str(params.get("key_added") or "").strip():
-            return "Name the columns"
+            return "Column prefix required"
         return None
 
     def tool(self, params):

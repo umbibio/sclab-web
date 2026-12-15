@@ -10,6 +10,7 @@
   import { EXPR_TIP } from '../../state/expression';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
+  import PluginMark from './PluginMark.svelte';
 
   /** `last`: a chip of the workflow row, which carries the last-run dot (a step outside the row gets none) */
   let { item, num = '', removable = false, last = false }: { item: StepItem; num?: string; removable?: boolean; last?: boolean } = $props();
@@ -45,6 +46,7 @@
   <StatusIcon {st} size={14} chip={selected ? 'current' : 'other'} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
+  <PluginMark name={item.step.name} />
   {#if ran || expr}<Icon name="clock" size={12} class="mark" />{/if}
   {#if lastTip}<span class="last" aria-hidden="true"></span>{/if}
 </button>
