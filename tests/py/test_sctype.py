@@ -103,6 +103,29 @@ def test_needs_lognorm_without_raw_counts(opened):
     assert panel(opened, "long.csv", layer="X")["reason"] is None
 
 
+def test_weight_column_none(opened):
+    """sclab dev69: weight_col=False is "None" (no weights); it survives the panel, the run, History and the code."""
+    p = panel(opened, "long.csv")["params"]["weight_col"]
+    assert p["visible"] and p["value"] is None  # the picker is there for a table, to choose None
+    assert p["options"][:2] == [["Detected", None], ["None", False]]
+    off = panel(opened, "long.csv", weight_col=False)
+    assert off["params"]["weight_col"]["value"] is False and off["params"]["weight_col"]["visible"]
+    assert off["reason"] is None and off["sctype"]["summary"] == "Long table · 19 markers · 3 cell types"
+    # a column literally named None shadows sclab's label: told apart, and the choice is that column
+    (opened / "none.csv").write_text("gene,cell_type,None\n" + "\n".join(f"{g},{t},1" for t, gs in TYPES.items() for g in gs) + "\n")
+    named = panel(opened, "none.csv", weight_col="None")
+    assert [lab for lab, v in named["params"]["weight_col"]["options"] if v == "None"] == ["None (column)"]
+    assert named["params"]["weight_col"]["value"] == "None" and named["reason"] is None
+    assert all(v is not False for _, v in named["params"]["weight_col"]["options"])
+    # a run without weights: History records False (not null, not ""), the code passes weight_col=False
+    r = call("step.run", step="sctype", params={"markers_path": str(opened / "long.csv"), "cluster_key": "leiden",
+                                                 "key_added": "nw", "weight_col": False, "match_case": False})
+    assert r["entry"]["params"]["weight_col"] is False
+    assert "weight_col=False" in call("session.code")["code"]
+    # gene and cell type columns can't be off: sclab refuses (the app never offers it)
+    assert panel(opened, "long.csv", gene_col=False)["reason"]
+
+
 def test_run_toast_history_outputs(opened):
     r = call("step.run", step="sctype", params={"markers_path": str(opened / "long.csv"), "markers_format": "auto",
                                                  "cluster_key": "leiden", "key_added": "sctype", "match_case": False})

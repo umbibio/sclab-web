@@ -3978,7 +3978,8 @@ def _sctype_info(values: dict) -> tuple[dict | None, int | None, str]:
 
 def _adapt_sctype(state: dict) -> None:
     """scType's panel in the app's words: labels, the Format options ("Detected · Long table"), the column selects
-    only when sclab can't tell them (or one is set), Layer without raw counts and scaled layers, and ``sctype``:
+    only when sclab can't tell them (or one is set; Weight column is always there, with "None": False), Layer
+    without raw counts and scaled layers, and ``sctype``:
     {``summary`` (the file: "Long table · 412 markers · 18 cell types"), ``match`` ("396 of 412 marker genes found"),
     ``match_low`` (under half: amber), ``unreadable`` ("Can't read as long table · no gene column"), ``overwrites``
     ("Overwrites sctype"), ``has_clusters``, ``has_neighbors``}; sclab's reasons mapped."""
@@ -4021,13 +4022,17 @@ def _adapt_sctype(state: dict) -> None:
         # sclab's "Not a ScTypeDB file: no column(s) tissueType, cellName": what is missing
         detail = error.split(": ", 1)[1] if error.startswith("Not a ") and ": " in error else error
         out["unreadable"] = f"Can't read as {what} · {detail[:1].lower() + detail[1:]}"
-    # the column selects: only when sclab can't tell them, or one is set
+    # the column selects: only when sclab can't tell them, or one is set; Weight column (sclab dev69) is always there
+    # for a table, as it offers "None" (False: no weights; a column literally named None is "None (column)")
     ambiguous = bool((info or {}).get("ambiguous_columns"))
     for k in SCTYPE_COLUMNS:
         if k in p:
-            if p[k].get("visible") and not ambiguous and values.get(k) is None:
+            if k != "weight_col" and p[k].get("visible") and not ambiguous and values.get(k) is None:
                 p[k]["visible"] = False
-            p[k]["options"] = [["Detected" if v is None else lab, v] for lab, v in p[k].get("options") or []]
+            p[k]["options"] = [
+                ["Detected" if v is None else "None (column)" if k == "weight_col" and v == "None" else lab, v]
+                for lab, v in p[k].get("options") or []
+            ]
     if "tissue" in p:
         p["tissue"]["options"] = [["Choose a tissue" if v is None else lab, v] for lab, v in p["tissue"].get("options") or []]
     # Layer: the log-normalized ones (not raw counts, not scaled, not set aside in Layer roles); the value stays

@@ -136,3 +136,6 @@ def test_sctype_markers_path_inside_the_root(root, comm):
     st = ok(comm.call("step.panel_state", {"step": "sctype", "params": {"markers_path": "data/markers.csv"}}))
     assert st["params"]["markers_path"]["value"] == str(root / "data/markers.csv")
     assert st["sctype"]["summary"] == "Long table · 8 markers · 2 cell types"
+    # the other params pass the guard as they are: weight_col False (no weights) is not coerced to null or ""
+    off = ok(comm.call("step.panel_state", {"step": "sctype", "params": {"markers_path": "data/markers.csv", "weight_col": False}}))
+    assert off["params"]["weight_col"]["value"] is False and off["params"]["weight_col"]["visible"]

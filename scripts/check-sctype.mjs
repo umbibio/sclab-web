@@ -95,4 +95,13 @@ const tab = await call('result.table', { key: 'sctype', group: '' });
 const cells = tab.rows.map((r) => r[1]);
 assert(tab.total === res[0].n_rows && cells.reduce((a, b) => a + b, 0) === 300 && cells.every((c, i) => !i || c <= cells[i - 1] || tab.rows[i][0] === 'Unknown'), `Results table: ${JSON.stringify(tab.rows)}`);
 assert(tab.rows.every((r) => typeof r[2] === 'number'), 'Results table: median scores');
+
+// Weight column "None" (sclab dev69, weight_col false): offered, kept as false through the panel, the run, History and the code
+st = await panel('long.csv');
+assert(st.params.weight_col.visible && JSON.stringify(st.params.weight_col.options.slice(0, 2)) === '[["Detected",null],["None",false]]', `Weight column: ${JSON.stringify(st.params.weight_col)}`);
+st = await panel('long.csv', { weight_col: false });
+assert(st.reason === null && st.params.weight_col.value === false && st.params.weight_col.visible, `weight off: ${st.reason} ${JSON.stringify(st.params.weight_col)}`);
+const off = await call('step.run', { step: 'sctype', params: { ...base_, markers_path: '/data/long.csv', key_added: 'noweight', weight_col: false } });
+assert(off.entry.params.weight_col === false, `History records weight_col false (${JSON.stringify(off.entry.params.weight_col)})`);
+assert((await call('session.code')).code.includes('weight_col=False'), 'the code passes weight_col=False');
 console.log('check-sctype: all passed');

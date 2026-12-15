@@ -78,9 +78,11 @@ eq(E.ROLES_TIP, 'Ran before layer roles changed · rerun to update', 'the mark t
 // ---------- the size check: a file with X and counts shows nothing new ----------
 await runtime.boot();
 const sent = [];
+const ran = [];
 const realCall = runtime.backend.call.bind(runtime.backend);
 runtime.backend.call = (method, params, opts) => {
   if (method === 'dataset.open') sent.push(params);
+  if (method === 'step.run') ran.push(params);
   return realCall(method, params, opts);
 };
 await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
@@ -161,7 +163,12 @@ steps.setValue(tfItem.key, 'new_name', 'logcounts');
 await until(() => steps.panels[tfItem.key]?.reason === 'Name already used', 'name used');
 steps.setValue(tfItem.key, 'new_name', 'counts');
 await until(() => steps.panels[tfItem.key]?.reason == null && steps.panels[tfItem.key]?.params.source.value === 'logcounts', 'name ok');
+// a value of false (scType's Weight column "None") is a value: kept in the form, sent as false, not null or ''
+steps.setValue(tfItem.key, 'keep_exact', false);
+await until(() => steps.panels[tfItem.key]?.params.keep_exact.value === false, 'keep_exact false');
+eq(steps.values[tfItem.key].keep_exact, false, 'false stays false in the form');
 eq(await steps.run(tfItem.key), true, 'Create layer');
+eq(ran.at(-1).params.keep_exact, false, 'false is sent as false');
 await until(() => !steps.busy, 'Create layer done');
 entry = dataset.summary.history[dataset.summary.history.length - 1];
 eq([rowParams(entry.step, entry.params), dataset.summary.expression.counts_layer], ['counts ← rebuild(logcounts) · 6,505 exact', 'counts'], 'History; counts is Raw counts');
