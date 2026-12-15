@@ -287,6 +287,42 @@ s3.save / s3.resume / s3.discard, cancelUpload) and `sclab_web/kernel.py`.
   console and the kernel's output for `X-Amz-`, `Signature` and the secrets, failures included) and
   `tests/py/test_kernel_s3.py`.
 
+## JupyterLab and a notebook on the app's kernel
+
+- Optional extra `sclab-web[lab]` (JupyterLab ≥ 4). JupyterLab's own server extension enables itself (its
+  `jupyter_server_config.d` file), so `sclab-web` serves Lab at `{base_url}lab` next to `{base_url}sclab/`; `--help`
+  says so. `server.lab_url()` reports it (enabled and linked) in the page's profile as `lab` (a path on the page's
+  origin; `profile.ts` drops anything else).
+- The kernel menu (top bar, kernel mode, same-origin profile only): Open in JupyterLab (`<lab>/tree/<dataset folder>`,
+  a new tab) and Open a notebook on this kernel. Without Lab both are disabled ("JupyterLab isn't installed on the
+  server"). Hidden in the browser and for a cross-origin kernel: there Lab's URL would need the token (the token never
+  goes in a URL).
+- Binding: the app writes `<dataset>-live.ipynb` next to the dataset (`-live-2`, `-live-3` when taken; never
+  overwrites; `PUT api/contents`, nbformat 4, first cell `from sclab_web import live` / `adata = live.adata()`), then
+  `POST api/sessions {path, type: notebook, kernel: {id: <the app's kernel>}}`. Lab finds the session by path and
+  joins that kernel. The tab is opened blank first (popup blockers), then pointed at the notebook.
+- `sclab_web.live` (kernel side; reads only the rpc state of the package the app registered last): `adata(id=None)`
+  (the active dataset's AnnData, the app's own object; "Set layer roles first" while roles are pending),
+  `session(id)`, `datasets()`, `note(text)` (a sclab History entry "Changed outside the app" through
+  `Processor.append_to_step_history`, so it is in the dataset's own history, not a web-side row), `check()`.
+- Other clients: the app's socket sees their iopub. A `status: busy` whose parent is another session's
+  `execute_request` → "Kernel busy · notebook running"; the app's calls are held (not sent; "Waiting for the
+  notebook") until idle (or `GET api/kernels/<id>` says idle, polled every 2 s while held). Cancel while held asks
+  "Cancel <step>? · This also interrupts the notebook's running cell" (Keep running / Cancel both: held calls rejected
+  unsent, kernel interrupted). A restart by another client (the old kernel's `shutdown_reply` with `restart`, or a
+  parentless `status: starting`) → "The notebook restarted the kernel", then the data-lost path.
+- Changed outside the app: IPython `pre_run_cell` / `post_run_cell` hooks (the app's own code runs silent and skips
+  them). Fingerprints of each dataset (shape; obs/var columns: dtype + hash of head/tail values; obsm/layers/X:
+  identity, shape, dtype, nnz, a sample digest; obsp/uns keys) are taken before a cell when an app call ran since
+  (a flag set per app call: no cost per call), compared after it. A difference adds the History entry (params:
+  `changes` "obs +2 columns (cluster2, score) · obsm +X_new · X unchanged", `notebook`), clears the app's caches for
+  the dataset and sends the `outside` event; the app re-reads the summary and steps and toasts "<dataset> changed in
+  the notebook · refreshed". The app also calls `live.check` when the notebook goes idle. History shows the row with
+  an amber icon and "Not reproducible · the notebook's code isn't recorded"; the generated code has
+  `# Changed outside the app (<notebook>) · not recorded`; replay stops there.
+- Tests: `tests/py/test_live_notebook.py`, `tests/py/test_lab.py`, `test:kernel-lab` (fake Jupyter),
+  `check:kernel-lab` (a real server with Lab: `node scripts/kernel-env.mjs --lab --venv $TMPDIR/lab-venv`).
+
 ## Later
 
 - Setup 2: https/wss only (browsers block plain-http remote hosts from an https page); SSH tunnel = setup 1.
