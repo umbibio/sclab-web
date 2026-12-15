@@ -1,5 +1,5 @@
 // One shared 1 s clock for elapsed-time displays (boot phases, job card, top-bar job chip).
-import { GB, KB, MB } from '../nb';
+import { MB } from '../nb';
 
 class Clock {
   now = $state(Date.now());
@@ -28,11 +28,7 @@ export function fmtMB(bytes: number): string {
   return `${Math.round(bytes / MB)}`;
 }
 
-export function fmtSize(bytes: number): string {
-  if (bytes >= GB) return `${(bytes / GB).toFixed(1)}\u00a0GB`;
-  if (bytes >= MB) return `${Math.round(bytes / MB)}\u00a0MB`;
-  if (bytes >= KB) return `${Math.round(bytes / KB)}\u00a0KB`;
-  return `${bytes}\u00a0B`;
-}
+// in nb.ts (no runes) so plain modules (files.ts, the mock backend) can use it
+export { fmtSize } from '../nb';
 
 export const fmtInt = (n: number) => n.toLocaleString('en-US');

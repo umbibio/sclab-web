@@ -12,8 +12,7 @@
 // comment (files.code_names), so a notebook next to the file works.
 //
 // Strings: the designer's spec (Files, 2026-12-15) unless marked "invented".
-import { fmtSize } from './state/clock.svelte';
-import { fmtCount } from './nb';
+import { fmtCount, fmtSize } from './nb';
 
 export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'other';
 

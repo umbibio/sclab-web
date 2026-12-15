@@ -25,6 +25,14 @@ export const KB = 1e3;
 export const MB = 1e6;
 export const GB = 1e9;
 
+/** "24 KB", "1.2 GB": decimal units, a no-break space before the unit. */
+export function fmtSize(bytes: number): string {
+  if (bytes >= GB) return `${(bytes / GB).toFixed(1)}\u00a0GB`;
+  if (bytes >= MB) return `${Math.round(bytes / MB)}\u00a0MB`;
+  if (bytes >= KB) return `${Math.round(bytes / KB)}\u00a0KB`;
+  return `${bytes}\u00a0B`;
+}
+
 /** "120 of 240 MB" (the total's unit for both, after a no-break space). */
 export function sizePair(done: number, total: number): string {
   const [u, d] = total >= GB ? ['GB', GB] : total >= MB ? ['MB', MB] : ['KB', KB];
