@@ -20,6 +20,8 @@ import { installSigner, type S3Auth } from '../../storage/s3auth';
 import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
+import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
+import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -369,6 +371,46 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
 /** The running table.upload download: Cancel (the client's cancel, message 'cancel-table') aborts it. */
 let tableAbort: AbortController | null = null;
 
+const urlFileName = (url: string, fallback: string) => decodeURIComponent(new URL(url, self.location.href).pathname.split('/').pop() || fallback);
+
+/** A table (or library file) downloaded from `url`, with progress events "Downloading" (bytes; total from
+ *  Content-Length) at most every 0.1 s; Cancel rejects with type 'Cancelled'. */
+async function downloadTable(id: number, url: string): Promise<Uint8Array> {
+  const ac = (tableAbort = new AbortController());
+  try {
+    const res = await fetch(url, { signal: ac.signal });
+    if (!res.ok) throw { type: 'HTTPError', message: `HTTP ${res.status}` } satisfies BackendErrorInfo;
+    const total = Number(res.headers.get('Content-Length')) || undefined;
+    const chunks: Uint8Array[] = [];
+    let done = 0;
+    let last = 0;
+    const reader = res.body!.getReader();
+    for (;;) {
+      const { done: end, value } = await reader.read();
+      if (end) break;
+      chunks.push(value);
+      done += value.byteLength;
+      const now = performance.now();
+      if (now - last > 100) {
+        last = now;
+        emit({ type: 'progress', label: 'Downloading', done, total }, id);
+      }
+    }
+    const bytes = new Uint8Array(done);
+    let at = 0;
+    for (const c of chunks) {
+      bytes.set(c, at);
+      at += c.byteLength;
+    }
+    return bytes;
+  } catch (e) {
+    if (ac.signal.aborted) throw { type: 'Cancelled', message: 'Download canceled' } satisfies BackendErrorInfo;
+    throw e;
+  } finally {
+    tableAbort = null;
+  }
+}
+
 /** table.upload (JS only): Attach Metadata's table, written to uploads/ under Python's working directory. The step
  *  gets the relative path (what its generated code records). A file of the same name is replaced. A URL is downloaded
  *  with progress events "Downloading" (bytes; total from Content-Length) at most every 0.1 s; Cancel rejects with type
@@ -380,39 +422,8 @@ async function uploadTable(id: number, p: { file: Blob; name: string } | { url: 
     name = p.name;
     bytes = new Uint8Array(await p.file.arrayBuffer());
   } else {
-    name = p.name ?? decodeURIComponent(new URL(p.url, self.location.href).pathname.split('/').pop() || 'table.csv');
-    const ac = (tableAbort = new AbortController());
-    try {
-      const res = await fetch(p.url, { signal: ac.signal });
-      if (!res.ok) throw { type: 'HTTPError', message: `HTTP ${res.status}` } satisfies BackendErrorInfo;
-      const total = Number(res.headers.get('Content-Length')) || undefined;
-      const chunks: Uint8Array[] = [];
-      let done = 0;
-      let last = 0;
-      const reader = res.body!.getReader();
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        chunks.push(value);
-        done += value.byteLength;
-        const now = performance.now();
-        if (now - last > 100) {
-          last = now;
-          emit({ type: 'progress', label: 'Downloading', done, total }, id);
-        }
-      }
-      bytes = new Uint8Array(done);
-      let at = 0;
-      for (const c of chunks) {
-        bytes.set(c, at);
-        at += c.byteLength;
-      }
-    } catch (e) {
-      if (ac.signal.aborted) throw { type: 'Cancelled', message: 'Download canceled' } satisfies BackendErrorInfo;
-      throw e;
-    } finally {
-      tableAbort = null;
-    }
+    name = p.name ?? urlFileName(p.url, 'table.csv');
+    bytes = await downloadTable(id, p.url);
   }
   const safe = name.replace(/[/\\]/g, '_');
   // an Excel table needs openpyxl (about 0.3 MB, on demand: optional feature "openpyxl")
@@ -424,6 +435,84 @@ async function uploadTable(id: number, p: { file: Blob; name: string } | { url: 
 }
 
 const ok =(result: unknown) => JSON.stringify({ ok: true, result });
+
+// ---------------------------------------------------------------- the Files library (OPFS, src/lib/files.ts)
+// Kept in OPFS sclab-files/ (storage/library.ts). Python reads a file at /files/<sha256>/<name>: mounted (WORKERFS: read
+// from the OPFS file on demand, nothing copied) when a call names it, so after Stop the new worker mounts it again on
+// its first use. A library path from elsewhere (a kernel's, an older name) is mapped to this library's copy of the same
+// fingerprint first.
+
+const FILES_OPFS = 'sclab-files';
+let library: FileLibrary | null = null;
+/** sha256 -> the name mounted under /files/<sha256>/ */
+const mounted = new Map<string, string>();
+/** the calls whose params may name a library file */
+const LOCALIZE = new Set(['step.panel_state', 'step.run', 'step.action', 'table.preview', 'session.replay']);
+
+async function lib(): Promise<FileLibrary> {
+  if (library) return library;
+  if (!navigator.storage?.getDirectory) throw { type: 'Unsupported', message: 'No browser storage (OPFS) here' } satisfies BackendErrorInfo;
+  const root = await navigator.storage.getDirectory();
+  return (library = new FileLibrary(opfsDir(await root.getDirectoryHandle(FILES_OPFS, { create: true })), pyodidePath));
+}
+
+/** Mount library file `sha256` for Python; its path. */
+async function mountFile(sha256: string): Promise<string> {
+  const { file, blob } = await (await lib()).blob(sha256);
+  const at = `${PYODIDE_FILES}/${sha256}`;
+  if (mounted.get(sha256) !== file.name) {
+    if (mounted.has(sha256)) {
+      py.FS.unmount(at);
+      mounted.delete(sha256);
+    }
+    py.FS.mkdirTree(at);
+    py.FS.mount(py.FS.filesystems.WORKERFS, { blobs: [{ name: file.name, data: blob }] }, at);
+    mounted.set(sha256, file.name);
+  }
+  // an Excel table needs openpyxl (on demand, as table.upload)
+  const xl = manifest?.optional?.openpyxl;
+  if (/\.xlsx$/i.test(file.name) && xl) await py.loadPackage(xl.packages, { messageCallback: () => {} });
+  return pyodidePath(sha256, file.name);
+}
+
+/** `params` with every library path this library has (by fingerprint) mounted and named as mounted. */
+async function localize(params: unknown): Promise<unknown> {
+  const refs = refsIn(params);
+  if (!refs.length) return params;
+  const l = await lib();
+  const paths = new Map<string, string>();
+  for (const r of refs) if (await l.get(r.sha256)) paths.set(r.sha256, await mountFile(r.sha256));
+  return mapRefs(params, (r) => paths.get(r.sha256));
+}
+
+async function filesCall(id: number, method: string, p: any): Promise<unknown> {
+  const l = await lib();
+  switch (method) {
+    case 'files.list':
+      return { files: await l.list(), dir: 'browser', bytes: await l.bytes() };
+    case 'files.add': {
+      if ('server' in p) throw { type: 'Unsupported', message: 'Server files need a Jupyter kernel' } satisfies BackendErrorInfo;
+      const data: Blob = 'file' in p ? p.file : new Blob([(await downloadTable(id, p.url)) as Uint8Array<ArrayBuffer>]);
+      const name: string = 'file' in p ? p.name : (p.name ?? urlFileName(p.url, 'file'));
+      return l.add({ data, name, kind: p.kind as FileKind });
+    }
+    case 'files.remove':
+      return l.remove(p.sha256, !!p.force);
+    case 'files.restore':
+      return l.restore(p.sha256);
+    case 'files.rename':
+      return l.rename(p.sha256, p.name);
+    case 'files.resolve':
+      return l.resolve(p.name, p.sha256);
+    case 'files.use':
+      return l.use(p.sha256, p.use);
+    case 'files.read': {
+      const { file, blob } = await l.blob(p.sha256);
+      return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };
+    }
+  }
+  throw new LibraryError('NotImplementedError', `Unknown method ${method}`);
+}
 
 // ---------------------------------------------------------------- restore points (OPFS)
 // The h5ad goes Python -> MEMFS (JS heap) -> OPFS file, so it's in the JS heap once, briefly.
@@ -815,6 +904,14 @@ function exprParams(params: { x_layer?: string | null; counts?: unknown }): Reco
 }
 
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
+  if (method === 'files.read_preview') return call('files.preview_path', { path: await mountFile(params.sha256) });
+  if (method.startsWith('files.')) return ok(await filesCall(id, method, params));
+  // the generated code reads library files by their current names
+  if (method === 'session.code') {
+    const files = await lib().then((l) => l.list()).catch(() => []);
+    return call(method, { names: Object.fromEntries(files.map((f) => [f.sha256, f.name])) });
+  }
+  if (LOCALIZE.has(method)) params = await localize(params);
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
   if (method === 'plot.coords' || method === 'plot.color' || method === 'result.dotplot' || method === 'pseudotime.fit_dots' || method === 'genes.by_group' || method === 'genes.trend') return withBuffers(method, params);

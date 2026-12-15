@@ -3,6 +3,9 @@
 // kernel comm. Every Python-side method is dispatched by src/py/sclab_web/rpc.py.
 import type { S3Location } from '../storage/s3';
 import type { S3Auth } from '../storage/s3auth';
+import type { FileKind, FilePreview, FileUse, LibraryFile } from '../files';
+
+export type { FileKind, FilePreview, FileUse, LibraryFile } from '../files';
 
 // ---------- data shapes ----------
 
@@ -1422,7 +1425,9 @@ export interface Methods {
    *  answers a Blob instead (the file downloaded from the kernel in pieces: progress 'Writing', then 'Downloading'). */
   'dataset.export_h5ad': { params: Record<string, never>; result: { bytes: Uint8Array; blob?: undefined } | { blob: Blob; bytes?: undefined } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
-  'session.code': { params: Record<string, never>; result: { code: string } };
+  /** `names`: the library's current file names by sha256 (the worker sends them: library paths in the code become
+   *  these plain names, src/lib/files.ts); a kernel uses its own library's. */
+  'session.code': { params: { names?: Record<string, string> }; result: { code: string } };
   /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running
    *  them; `heap_bytes`: memory in use now (the worker's allocated heap), so the peak = heap + the largest extra. */
   'estimate.pipeline': { params: { after?: string; heap_bytes?: number | null }; result: PipelineEstimate };
@@ -1587,6 +1592,32 @@ export interface Methods {
    *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. A .csv/.tsv/.txt
    *  (.gz) is read by chunks: progress events "Reading table" (bytes of the file); Cancel interrupts it. */
   'table.preview': { params: { path: string; on?: string | null; key?: string | null; target?: string | null }; result: TablePreview };
+  // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
+  /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
+   *  "data/.sclab/files"); `bytes`: their total size. */
+  'files.list': { params: Record<string, never>; result: { files: LibraryFile[]; dir: string; bytes: number } };
+  /** Add a file of this browser, a URL (downloaded: progress "Downloading"), or a server file (kernel only: copied in).
+   *  The same fingerprint already there: nothing added, `existing`; a file of that name with other contents is replaced
+   *  (`replaced`). */
+  'files.add': {
+    params: ({ file: Blob; name: string } | { url: string; name?: string } | { server: string; name?: string }) & { kind: FileKind };
+    result: { file: LibraryFile; existing: boolean; replaced: boolean };
+  };
+  /** Remove a file. Used by a History step: FileInUse unless `force`. Undo: files.restore. */
+  'files.remove': { params: { sha256: string; force?: boolean }; result: { file: LibraryFile } };
+  'files.restore': { params: { sha256: string }; result: { file: LibraryFile } };
+  /** ValueError "Name required" or "Name already used". */
+  'files.rename': { params: { sha256: string; name: string }; result: { file: LibraryFile } };
+  /** A History entry's file here: by fingerprint (any name), then by name ("changed"), else "missing". */
+  'files.resolve': { params: { name: string; sha256: string }; result: { status: 'ok' | 'missing' | 'changed'; path: string | null; file: LibraryFile | null } };
+  /** A short preview: a table's first 5 rows × 6 columns and its size; a .gmt's set count, median size, first names. */
+  'files.read_preview': { params: { sha256: string }; result: FilePreview };
+  /** A file's bytes (Download, a backend move). */
+  'files.read': { params: { sha256: string }; result: { file: LibraryFile; bytes: Uint8Array } };
+  /** Kernel only (files.read's first half): the file and its contents path under the root. */
+  'files.locate': { params: { sha256: string }; result: { file: LibraryFile; rel: string } };
+  /** Record a step that used the file (Used by). */
+  'files.use': { params: { sha256: string; use: FileUse }; result: Record<string, never> };
 }
 
 export type Method = keyof Methods;

@@ -454,6 +454,10 @@ export class KernelBackend implements Backend {
     }
     // Attach Metadata's table: from this browser (uploaded) or a URL (downloaded by the kernel), kept under the root
     if (method === 'table.upload') return this.uploadTable(p as ParamsOf<'table.upload'>, opts) as Promise<ResultOf<M>>;
+    // the Files library (sclab_web/files.py, under <root>/.sclab/files): a file from this browser or a URL arrives as a
+    // temp file the kernel moves in; a server file is copied in by the kernel; bytes come back through dataset.read_file
+    if (method === 'files.add') return this.addFile(p as ParamsOf<'files.add'>, opts) as Promise<ResultOf<M>>;
+    if (method === 'files.read') return this.readFile((p as ParamsOf<'files.read'>).sha256, opts) as Promise<ResultOf<M>>;
     // a source: a server file (nothing copied) or a URL the kernel downloads; a file from this browser can't open here
     if (method === 'dataset.stage') return this.stage(p.source as DatasetSource, opts) as Promise<ResultOf<M>>;
     // a merge input from its source, staged on the kernel side (a dataset live in the kernel needs none: it is read in
@@ -511,6 +515,40 @@ export class KernelBackend implements Backend {
       await this.files().remove(staged.path).catch(() => {});
       throw e;
     }
+  }
+
+  /** files.add here: a server file is copied in by the kernel; a file from this browser goes up into the temp folder
+   *  (progress "Uploading"), a URL is downloaded by the kernel (progress "Downloading"), then moved in. */
+  private async addFile(p: ParamsOf<'files.add'>, opts?: CallOptions): Promise<ResultOf<'files.add'>> {
+    if ('server' in p) return this.request('files.add', { server: p.server, kind: p.kind, ...(p.name ? { name: p.name } : {}) }, opts) as Promise<ResultOf<'files.add'>>;
+    let staged: StagedFile;
+    if ('url' in p) staged = await this.stage({ kind: 'url', url: p.url, ...(p.name ? { name: p.name } : {}) } as DatasetSource, opts);
+    else {
+      const ac = (this.tableAbort = new AbortController());
+      const path = `${TEMP_DIR}/${uuid()}${/\.[A-Za-z0-9]{1,8}$/.exec(p.name)?.[0] ?? ''}`;
+      try {
+        await this.files().upload(path, p.file, {
+          signal: ac.signal,
+          onProgress: (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Uploading', done, total }),
+        });
+      } finally {
+        this.tableAbort = null;
+      }
+      staged = { path, name: p.name, bytes: p.file.size };
+    }
+    try {
+      return (await this.request('files.add', { temp: staged.path, name: staged.name, kind: p.kind }, opts)) as ResultOf<'files.add'>;
+    } catch (e) {
+      await this.files().remove(staged.path).catch(() => {});
+      throw e;
+    }
+  }
+
+  /** files.read here: the file's contents path (files.locate), downloaded through the comm. */
+  private async readFile(sha256: string, opts?: CallOptions): Promise<ResultOf<'files.read'>> {
+    const { file, rel } = await this.request('files.locate', { sha256 }, opts);
+    const blob = await this.download(rel, { onProgress: (done, total) => opts?.onEvent?.({ type: 'progress', label: 'Downloading', done, total }) });
+    return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };
   }
 
   /** dataset.stage here: a server file as it is (dataset.server_file checks it's there), a URL downloaded by the kernel

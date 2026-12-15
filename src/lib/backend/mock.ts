@@ -32,6 +32,8 @@ import {
   type ViewSpec,
 } from './protocol';
 import { BASELINE } from '../sizing';
+import { libRef, pyodidePath, refsIn, textPreview, type FileKind } from '../files';
+import { FileLibrary, LibraryError, memoryDir } from '../storage/library';
 import { objectUrl } from '../storage/s3';
 import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
@@ -2010,9 +2012,76 @@ export class MockBackend implements Backend {
     }
   }
 
+  /** The Files library (as the worker's, in memory; kept across Stop like OPFS). */
+  readonly library = new FileLibrary(memoryDir(), pyodidePath);
+
+  /** files.* on the mock: the library's answers, its errors as a backend's. */
+  private async filesCall(method: string, p: Record<string, any>, opts?: CallOptions): Promise<unknown> {
+    const l = this.library;
+    try {
+      switch (method) {
+        case 'files.list':
+          return { files: await l.list(), dir: 'browser', bytes: await l.bytes() };
+        case 'files.add': {
+          if ('server' in p) throw new LibraryError('Unsupported', 'Server files need a Jupyter kernel');
+          await sleep(120);
+          let data: Blob;
+          let name: string;
+          if ('file' in p) [data, name] = [p.file as Blob, p.name as string];
+          else {
+            // a URL: a synthetic table of the mock's barcodes, as table.upload's
+            name = p.name ?? (String(p.url).split('/').pop() || 'annotations.csv');
+            const obs = (this.obsFrame ??= mockObs());
+            data = new Blob([['barcode,cell_type', ...obs.index.slice(44).map((b, i) => `${b},T${i % 5}`)].join('\n')]);
+            opts?.onEvent?.({ type: 'progress', label: 'Downloading', done: data.size, total: data.size });
+          }
+          return await l.add({ data, name, kind: p.kind as FileKind });
+        }
+        case 'files.remove':
+          return await l.remove(p.sha256, !!p.force);
+        case 'files.restore':
+          return await l.restore(p.sha256);
+        case 'files.rename':
+          return await l.rename(p.sha256, p.name);
+        case 'files.resolve':
+          return await l.resolve(p.name, p.sha256);
+        case 'files.use':
+          return await l.use(p.sha256, p.use);
+        case 'files.read': {
+          const { file, blob } = await l.blob(p.sha256);
+          return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };
+        }
+        case 'files.read_preview': {
+          const { file, blob } = await l.blob(p.sha256);
+          return textPreview(file.name, await blob.text(), true);
+        }
+      }
+    } catch (e) {
+      if (e instanceof LibraryError) throw new BackendError({ type: e.type, message: e.message });
+      throw e;
+    }
+    throw new BackendError({ type: 'NotImplementedError', message: `Unknown method ${method}` });
+  }
+
+  /** A call naming library files: their text where the mock reads tables (by the path as given). */
+  private async libTables(params: unknown) {
+    for (const r of refsIn(params)) {
+      const got = await this.library.resolve(r.name, r.sha256);
+      if (got.status !== 'ok') continue;
+      const text = await (await this.library.blob(r.sha256)).blob.text();
+      const walk = (v: unknown) => {
+        if (typeof v === 'string' && libRef(v)?.sha256 === r.sha256) this.tables.set(v, text);
+        else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
+      };
+      walk(params);
+    }
+  }
+
   private async callOne<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     const p = params as Record<string, any>;
     let result: unknown;
+    if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
+    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay') await this.libTables(params);
     switch (method) {
       case 'env.info':
         result = ENV;

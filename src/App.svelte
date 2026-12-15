@@ -13,6 +13,7 @@
   import S3ConnectDialog from './lib/ui/s3/S3ConnectDialog.svelte';
   import InstallDialog from './lib/ui/settings/InstallDialog.svelte';
   import RestartDialog from './lib/ui/settings/RestartDialog.svelte';
+  import AddFileDialog from './lib/ui/files/AddFileDialog.svelte';
 
   onMount(() => {
     runtime
@@ -36,3 +37,4 @@
 <!-- a kernel install's confirm and Restart kernel's (Settings → Packages, a step's Install and run) -->
 <InstallDialog />
 <RestartDialog />
+<AddFileDialog />

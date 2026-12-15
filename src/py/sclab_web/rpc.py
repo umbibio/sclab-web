@@ -1835,9 +1835,10 @@ def citations_export(format: str = "bibtex"):
 
 
 @method("session.code")
-def session_code():
-    """The Python script that reproduces the analysis (same as the dashboard's)."""
-    return {"code": expression.code(_session().to_code(), S.adata)}
+def session_code(names: dict | None = None):
+    """The Python script that reproduces the analysis (same as the dashboard's). Library files (files.py) read by their
+    plain name (``names``: the current names by sha256, sent by the browser's worker), with their sha256 in a comment."""
+    return {"code": files.code_names(expression.code(_session().to_code(), S.adata), names)}
 
 
 # ---------------------------------------------------------------- size check after QC
@@ -4210,3 +4211,7 @@ def debug_sleep(seconds: float):
     while time.perf_counter() - t0 < seconds:
         n += sum(range(10_000))  # keep the interpreter busy; checks for signals between bytecodes
     return {"slept": round(time.perf_counter() - t0, 2)}
+
+
+# the Files library (its preview method; a kernel serves the rest): imported last, it registers with this module
+from . import files  # noqa: E402

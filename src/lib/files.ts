@@ -1,0 +1,198 @@
+// The Files library (Settings → Files, the file field of steps): files steps can use, kept by this browser (OPFS
+// sclab-files/<sha256>/, storage/library.ts) or on a kernel's server (<root>/.sclab/files/<sha256>/, sclab_web/files.py).
+//
+// History convention (docs: here and sclab_web/files.py). sclab records a step's params as they were set (only its
+// schema's params, so a sibling param would be dropped), and its Attach Metadata reads `path` as a file path. A library
+// file therefore goes to a step as a content-addressed path that names both its fingerprint and its name:
+//     <files root>/<sha256>/<name>        browser: /files/<sha256>/<name> (Pyodide's FS, mounted on demand)
+//                                         kernel:  <root>/.sclab/files/<sha256>/<name>
+// so the History entry records {name, sha256} inside the path. `libRef` reads them back. Each backend maps any such path
+// to its own copy by sha256 (a rename or a backend move never breaks a replay), then by name (status "changed": same
+// name, another fingerprint), else "missing". The generated code reads the plain file name, with the sha256 in a
+// comment (files.code_names), so a notebook next to the file works.
+//
+// Strings: the designer's spec (Files, 2026-12-15) unless marked "invented".
+import { fmtSize } from './state/clock.svelte';
+import { fmtCount } from './nb';
+
+export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'other';
+
+export const FILE_KINDS: FileKind[] = ['markers', 'gene_sets', 'table', 'model', 'reference', 'other'];
+
+/** The Kind column and select ("other" shows only where a file has it). */
+export const KIND_LABEL: Record<FileKind, string> = {
+  markers: 'Marker table',
+  gene_sets: 'Gene sets',
+  table: 'Cell table',
+  model: 'Model',
+  reference: 'Reference dataset',
+  other: 'Other', // invented
+};
+
+/** One step that used a library file (recorded after its run: files.use). */
+export interface FileUse {
+  /** the dataset's name */
+  dataset: string;
+  /** the step (sclab's name) and its workflow slot, if any */
+  step: string;
+  slot?: string | null;
+  /** its label as History shows it */
+  label: string;
+}
+
+/** A file of the library. `path`: where this backend's Python reads it (the step's param). */
+export interface LibraryFile {
+  name: string;
+  kind: FileKind;
+  size: number;
+  sha256: string;
+  /** ISO time */
+  added: string;
+  used_by: FileUse[];
+  path: string;
+}
+
+/** files.read_preview */
+export type FilePreview =
+  | { kind: 'table'; columns: string[]; rows: string[][]; n_rows: number | null; n_cols: number }
+  | { kind: 'gene_sets'; n_sets: number; median_genes: number; names: string[] }
+  | { kind: 'none' };
+
+export type ResolveStatus = 'ok' | 'missing' | 'changed';
+
+/** A library path's fingerprint and name: `<anything>/files/<sha256>/<name>`; null for any other path. */
+export function libRef(path: unknown): { sha256: string; name: string } | null {
+  if (typeof path !== 'string') return null;
+  const m = /(?:^|\/)files\/([0-9a-f]{64})\/([^/]+)$/.exec(path);
+  return m ? { sha256: m[1], name: m[2] } : null;
+}
+
+/** Where the browser's Python reads a library file. */
+export const PYODIDE_FILES = '/files';
+export const pyodidePath = (sha256: string, name: string) => `${PYODIDE_FILES}/${sha256}/${name}`;
+
+/** Library refs anywhere in `v` (a step's params, a History entry). */
+export function refsIn(v: unknown, out: { sha256: string; name: string }[] = []): { sha256: string; name: string }[] {
+  if (typeof v === 'string') {
+    const r = libRef(v);
+    if (r && !out.some((o) => o.sha256 === r.sha256)) out.push(r);
+  } else if (Array.isArray(v)) for (const x of v) refsIn(x, out);
+  else if (v && typeof v === 'object') for (const x of Object.values(v)) refsIn(x, out);
+  return out;
+}
+
+/** `v` with every library path replaced by `map(ref)` (undefined: kept). */
+export function mapRefs(v: unknown, map: (r: { sha256: string; name: string }, path: string) => string | undefined): unknown {
+  if (typeof v === 'string') {
+    const r = libRef(v);
+    return r ? (map(r, v) ?? v) : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => mapRefs(x, map));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapRefs(x, map)]));
+  return v;
+}
+
+/** "3f2a…9c1d" */
+export const shortSha = (sha: string) => `${sha.slice(0, 4)}…${sha.slice(-4)}`;
+/** History's 8 characters */
+export const sha8 = (sha: string) => sha.slice(0, 8);
+
+const TABLE_RE = /\.(csv|tsv|txt)(\.gz)?$|\.xlsx$/i;
+
+/** The kind a new file probably is, by its name and first line: .gmt gene sets; .h5ad/.zarr/.loom a reference; model
+ *  files; a table naming markers (by name, or a gene column beside a cell type column) a marker table; else a cell table. */
+export function detectKind(name: string, head = ''): FileKind {
+  const n = name.toLowerCase();
+  if (/\.gmt$|\.gmx$/.test(n)) return 'gene_sets';
+  if (/\.(h5ad|zarr|loom|h5)$/.test(n)) return 'reference';
+  if (/\.(pkl|pickle|pt|pth|ckpt|joblib|model|onnx|bin)$/.test(n)) return 'model';
+  if (TABLE_RE.test(n)) {
+    if (/marker/.test(n)) return 'markers';
+    const cols = (head.split(/\r?\n/)[0] ?? '').toLowerCase().split(/[,\t]/).map((c) => c.trim().replace(/^"|"$/g, ''));
+    const gene = cols.some((c) => /^(gene|genes|gene_?symbol|marker|markers|symbol)s?$/.test(c));
+    const type = cols.some((c) => /^(cell_?type|celltype|type|cluster|tissue_?type)$/.test(c));
+    return gene && type ? 'markers' : 'table';
+  }
+  return 'other';
+}
+
+/** A short preview of a file's first bytes (the Add file dialog): a table's first rows × columns, a .gmt's first sets.
+ *  `complete`: the text is the whole file (row and set counts are exact). */
+export function textPreview(name: string, text: string, complete: boolean): FilePreview {
+  const n = name.toLowerCase().replace(/\.gz$/, '');
+  const lines = text.split(/\r?\n/);
+  if (!complete) lines.pop(); // the last line may be cut
+  const rows = lines.filter((l) => l.trim());
+  if (/\.(gmt|gmx)$/.test(n)) {
+    const sets = rows.map((l) => l.split('\t'));
+    const sizes = sets.map((s) => s.slice(2).filter((g) => g.trim()).length).sort((a, b) => a - b);
+    return { kind: 'gene_sets', n_sets: sets.length, median_genes: sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0, names: sets.slice(0, 3).map((s) => s[0]) };
+  }
+  if (/\.(csv|tsv|txt)$/.test(n)) {
+    const sep = n.endsWith('.csv') ? ',' : '\t';
+    const cells = (l: string) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+    const head = rows.length ? cells(rows[0]) : [];
+    return { kind: 'table', columns: head.slice(0, 6), rows: rows.slice(1, 6).map((r) => cells(r).slice(0, 6)), n_rows: complete ? Math.max(0, rows.length - 1) : null, n_cols: head.length };
+  }
+  return { kind: 'none' };
+}
+
+/** The strings of Files (spec 2026-12-15; "invented" where the spec gave none). */
+export const FILES_TEXT = {
+  section: 'Files',
+  introBrowser: 'Files steps can use · kept in this browser',
+  introKernel: (dir: string) => `Files steps can use · kept in ${dir} on the server`,
+  usage: (n: number, bytes: number) => `${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
+  upload: 'Upload…',
+  addServer: 'Add server file…',
+  filter: 'Filter files',
+  allKinds: 'All kinds',
+  colName: 'Name',
+  colKind: 'Kind',
+  colSize: 'Size',
+  colAdded: 'Added',
+  colUsed: 'Used by',
+  notUsed: 'Not used',
+  rename: 'Rename',
+  download: 'Download',
+  delete: 'Delete',
+  rowMenu: 'File actions', // invented (the ⋯ button's accessible name)
+  shaTip: (sha: string) => `sha256 ${shortSha(sha)}`,
+  nameRequired: 'Name required',
+  nameUsed: 'Name already used',
+  deleted: (name: string) => `Deleted ${name}`,
+  undo: 'Undo',
+  confirmTitle: (name: string) => `Delete ${name}?`,
+  confirmLine: (steps: number) => `Used by ${fmtCount(steps, 'step')} in History · replay will report it missing`,
+  cancel: 'Cancel',
+  empty: 'No files yet · upload one here or from a step',
+  addTitle: 'Add file',
+  addName: 'Name',
+  addKind: 'Kind',
+  add: 'Add',
+  already: (name: string) => `Already in Files as ${name}`,
+  replaces: (name: string) => `Replaces ${name}`, // invented
+  fieldValue: (name: string, size: number) => `${name} · ${fmtSize(size)}`,
+  choose: 'Choose a file',
+  serverFile: 'Server file…',
+  otherSource: 'S3 or URL…', // invented (the browser's way to the table dialog's S3 and URL sources)
+  manage: 'Manage files',
+  preview: 'Preview', // invented (the disclosure's label)
+  tableSize: (rows: number, cols: number) => `${fmtCount(rows, 'row')} · ${fmtCount(cols, 'column')}`,
+  geneSets: (n: number, median: number) => `${fmtCount(n, 'gene set')} · median ${fmtCount(median, 'gene')}`,
+  missing: (name: string) => `${name} · missing`,
+  missingNext: 'Upload it again or choose another',
+  changed: (name: string) => `${name} · changed since this step ran`,
+  useCurrent: 'Use current',
+  chooseAnother: 'Choose another',
+  replayStopped: (label: string, name: string, status: 'changed' | 'missing') => `Replay stopped at ${label} · ${name} ${status}`,
+  moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
+  cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`, // invented
+  cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // invented ("Can't delete markers.csv · …")
+};
+
+/** "Dec 15, 2026" */
+export const fmtAdded = (iso: string) => {
+  const t = Date.parse(iso);
+  return Number.isNaN(t) ? '' : new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+};
