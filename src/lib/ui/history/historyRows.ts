@@ -15,6 +15,8 @@ export interface HistRow {
   id: string;
   /** 0 is the load row */
   n: number;
+  /** the dataset History entry's index (null: the load row, or a session attempt not in the dataset's History) */
+  index: number | null;
   step: string;
   params: string;
   status: RowStatus;
@@ -119,6 +121,7 @@ export function historyRows(src: RowSource): HistRow[] {
   if (src.load) {
     rows.push({
       id: 'load',
+      index: null,
       n: 0,
       step: 'load',
       params: src.load.params,
@@ -140,7 +143,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -153,6 +156,7 @@ export function historyRows(src: RowSource): HistRow[] {
     push(
       {
         id: `e${i}`,
+        index: i,
         step: src.label(e.step, e.slot, e.slot_label),
         params: rowParams(e.step, e.params, src.root),
         status: st,

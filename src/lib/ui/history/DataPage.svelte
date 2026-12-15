@@ -1,13 +1,15 @@
 <!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Cells,
      Genes, Results, Citations, Log). The download group sits at the right of the History tab.
      Cells and Genes put their search, Columns and Download CSV there instead.
-     Built: History, Code, Cells, Genes, Results, Log. Placeholder: Citations. -->
+     The Citations tab's label counts its references ("Citations · 9"). -->
 <script lang="ts">
   import { baseName, saveText } from '../../download';
+  import { citations } from '../../state/citations.svelte';
   import { code } from '../../state/code.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { steps } from '../../state/steps.svelte';
   import { SEC_TABS, ui, type SecTab } from '../../state/ui.svelte';
+  import CitationsTab from './CitationsTab.svelte';
   import CodeTab from './CodeTab.svelte';
   import FrameTab from './FrameTab.svelte';
   import FrameTools from './FrameTools.svelte';
@@ -18,6 +20,14 @@
   import TabNote from './TabNote.svelte';
 
   const base = $derived(baseName(dataset.summary?.name));
+
+  // the references (tab label, Citations, History's References lines): after an open and each change of the data; a
+  // step running holds the Python worker, so wait
+  $effect(() => {
+    const s = dataset.summary;
+    if (!s) citations.reset();
+    else if (!steps.busy) void citations.load();
+  });
   const waiting = $derived(steps.busy);
 
   async function downloadScript() {
@@ -40,9 +50,7 @@
     document.getElementById(`sectab-${SEC_TABS[j][0]}`)?.focus();
   }
 
-  const NOTE: Partial<Record<SecTab, string>> = {
-    citations: 'Not built yet',
-  };
+  const NOTE: Partial<Record<SecTab, string>> = {};
 </script>
 
 <div class="page">
@@ -60,7 +68,7 @@
             aria-selected={ui.secTab === id}
             tabindex={ui.secTab === id ? 0 : -1}
             onclick={() => (ui.secTab = id)}
-            onkeydown={(e) => onKey(e, i)}>{label}</button
+            onkeydown={(e) => onKey(e, i)}>{id === 'citations' ? citations.tabLabel : label}</button
           >
         {/each}
       </div>
@@ -82,6 +90,8 @@
         <CodeTab />
       {:else if ui.secTab === 'log'}
         <LogTab />
+      {:else if ui.secTab === 'citations'}
+        <CitationsTab />
       {:else if ui.secTab === 'results'}
         <ResultsPage />
       {:else if ui.secTab === 'obs' || ui.secTab === 'genes'}
