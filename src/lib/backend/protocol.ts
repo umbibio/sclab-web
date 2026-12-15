@@ -389,7 +389,7 @@ export interface ActionSchema {
   style: 'danger' | 'info' | '';
 }
 
-export type StepCategory = 'pipeline' | 'processing' | 'analysis' | (string & {});
+export type StepCategory = 'pipeline' | 'processing' | 'analysis' | 'annotation' | (string & {});
 
 /** Entity type of a result column: "gene" cells are clickable (color the plot by that gene). */
 export type ColumnKind = 'gene' | 'number' | 'text';

@@ -107,7 +107,7 @@
   }
 
   // ---- Add step: the installed steps by category; "in workflow ×2" counts slots of that step ----
-  const ORDER = ['pipeline', 'processing', 'analysis'];
+  const ORDER = ['pipeline', 'processing', 'analysis', 'annotation'];
   const groups = $derived.by(() => {
     const q = catQuery.trim().toLowerCase();
     const by = new Map<string, { name: string; label: string; count: number }[]>();

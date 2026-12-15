@@ -18,6 +18,7 @@ import sys
 import time
 import traceback
 import uuid
+import warnings
 from typing import Any, Callable
 
 from . import citations, expression
@@ -108,9 +109,9 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
     not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). Never on an X of None
-    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles; sclab is kept
-    from copying an X that isn't raw counts into a missing one (expression.no_copy). The steps Layer roles and
-    Transform layer are added to it."""
+    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles, None when they
+    name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform layer are
+    added to it."""
     from sclab.session import Session
 
     from . import plugins
@@ -120,13 +121,34 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
-    counts_layer = None if lazy else expression.session_counts(adata)
-    if counts_layer is not None:
+    counts_layer = expression.DEFAULT if lazy else expression.session_counts(adata)
+    if counts_layer is not expression.DEFAULT:
         kw["counts_layer"] = counts_layer
     _release_table()
-    with expression.no_copy(adata, None if lazy else counts_layer) if not lazy else contextlib.nullcontext():
+    with _sclab_counts_warnings() as no_raw:
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
+
+
+@contextlib.contextmanager
+def _sclab_counts_warnings():
+    """sclab's dataset set-up (Session, load_adata): its warnings shown as they are (the Log); yields a list that
+    holds True after sclab dev67 warned "No layer is clearly raw counts" (the open's toast, expression.NO_RAW), and
+    its "Can't tell which matrix to analyze" raised as the app's reason (expression.CANT_TELL)."""
+    found: list = []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            yield found
+        except ValueError as e:
+            if str(e).startswith(expression.SCLAB_CANT_TELL):
+                raise ValueError(expression.CANT_TELL) from e
+            raise
+    for w in caught:
+        warnings.showwarning(w.message, w.category, w.filename, w.lineno)
+        if str(w.message).startswith(expression.SCLAB_NO_RAW):
+            found.append(True)
 
 
 def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap: int | None = None, read=None):
@@ -483,7 +505,11 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
-    if warns := expression.open_warnings(adata):
+    warns = expression.open_warnings(adata)
+    if adata is S.adata and getattr(S.session, "_web_no_raw", False) and expression.note(adata) is None:
+        if S.session.dataset.counts_layer not in layer_keys(adata):  # no roles set since, no counts layer chosen
+            warns.append(expression.NO_RAW)
+    if warns:
         out["open_warnings"] = warns
     if expr := expression.summary(adata):
         out["expression"] = expr
@@ -1032,7 +1058,7 @@ def dataset_load(workflow: str | None = None, roles: dict | None = None, analyze
 
 def _loaded(s, plan: dict) -> None:
     """The end of Session.load_x on a store just read: the layer roles (given ones applied, else the recorded ones),
-    then sclab's counts layer (a copy of X if missing, unless X isn't raw counts: expression.no_copy)."""
+    then the counts layer: the roles' (None: no raw counts), else sclab's."""
     if getattr(s, "_web_loaded", False):
         return
     if plan["explicit"]:
@@ -1047,10 +1073,11 @@ def _loaded(s, plan: dict) -> None:
         expression.relink(s.adata)
     expression.check_x(s.adata, False)
     layer = expression.session_counts(s.adata)
-    if layer is not None and layer != s.dataset.counts_layer:
+    if layer is not expression.DEFAULT and layer != s.dataset.counts_layer:
         s.dataset.set_counts_layer(layer)
-    with expression.no_copy(s.adata, layer):
+    with _sclab_counts_warnings() as no_raw:
         s.dataset.load_adata(s.adata, copy=False)
+    s._web_no_raw = bool(no_raw)
     s._web_loaded = True
 
 

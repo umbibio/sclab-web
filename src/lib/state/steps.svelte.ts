@@ -459,7 +459,7 @@ class Steps {
         rows: slots.map((item) => ({ key: item.key, item, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
       });
     }
-    const order = ['pipeline', 'processing', 'analysis'];
+    const order = ['pipeline', 'processing', 'analysis', 'annotation'];
     const groups = new Map<string, CatalogRow[]>();
     const join = (it: StepItem, row: CatalogRow) => {
       let c = (it.step.category || 'other').toLowerCase();

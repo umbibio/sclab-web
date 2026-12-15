@@ -20,12 +20,12 @@ dialog applies the confident ones (``plan``). adata.raw with X's genes is a row 
   never built on an AnnData whose X is None and isn't lazy (``check_x``);
 - the steps "Layer roles" (set_layer_roles) and "Transform layer" (transform_layer) after opening.
 
-sclab copies X into a missing counts layer when X looks like raw counts (dev64 to dev66, the pin; before dev64
-whatever X held; sclab's counts_layer=None, after dev66, is to replace this). With roles that name no Raw counts,
-``no_copy`` keeps it from doing so: X stands in as the counts layer while sclab builds the dataset, then that entry is
-removed (feature-detected, ``sclab_copies_x``, for a sclab that copies any X).
-The generated script calls sclab's ``ensure_x_and_counts`` after its load line: the roles' lines go before it, and it
-is dropped where it would differ from the app (no Raw counts; view only at open, the step Layer roles sets X).
+The Session's counts layer follows the roles (``session_counts``): the Raw counts layer, used as it is (sclab dev67
+trusts a layer it is given), or None when the roles name none (sclab dev67: no raw counts, nothing copied or found).
+Without roles, sclab's own rule (``ensure_x_and_counts``: the stored setting, else "counts" if it holds raw counts, or
+the one layer whose name and content say raw counts, e.g. "umi"): the Layer roles panel shows the layer it chose.
+The generated script calls sclab's ``ensure_x_and_counts`` after its load line, the roles' lines before it
+(``counts_layer = None`` with no Raw counts).
 """
 
 from __future__ import annotations
@@ -53,8 +53,15 @@ SET_ROLES_FIRST = "Set layer roles first"
 NEEDS_COUNTS = "Needs raw counts · see Layer roles"
 NEEDS_LOGNORM = "Needs log-normalized data · see Layer roles"
 NO_ANALYZE = "Choose which matrix to analyze first"  # Session guard (scLab Dev's placeholder); also Layer roles' reason
-SCLAB_NEEDS_COUNTS = "Needs a counts layer"  # sclab dev64's reason (a tail after ": " for some steps), mapped
-ENSURE_CALL = "sclab.dataset.ensure_x_and_counts(adata, counts_layer)"  # sclab dev64's script header, after the load
+SCLAB_NEEDS_COUNTS = "Needs a counts layer"  # sclab's reason (a tail after ": " for some steps), mapped
+ENSURE_CALL = "sclab.dataset.ensure_x_and_counts(adata, counts_layer)"  # sclab's script header, after the load
+# sclab dev67's ensure_x_and_counts: no X and no layer clearly log-normalized or raw counts (ValueError, mapped)
+SCLAB_CANT_TELL = "Can't tell which matrix to analyze"
+CANT_TELL = "Can't tell which layer to analyze · see Layer roles"
+# sclab dev67's warning: several matrices, none clearly raw counts (warned at open, shown in the Log)
+SCLAB_NO_RAW = "No layer is clearly raw counts"
+NO_RAW = "No layer is clearly raw counts · see Layer roles"
+DEFAULT = object()  # session_counts: no roles, sclab's own counts layer
 NAME_REQUIRED = "Name required"
 NAME_USED = "Name already used"
 NAME_CHARS = "Use letters, numbers, _ or -"
@@ -772,18 +779,6 @@ def _free(names, base: str) -> str:
     return f"{base}_{i}"
 
 
-def absent_name(adata) -> str:
-    """A counts layer name no layer has: the Session's counts layer when there are no counts."""
-    from sclab.utils import layer_keys
-
-    names = set(layer_keys(adata))
-    name, i = "counts", 1
-    while name in names:
-        name = "counts_none" if i == 1 else f"counts_none_{i}"
-        i += 1
-    return name
-
-
 def check_roles(roles, names: list[str], has_x: bool) -> dict:
     """``roles`` validated: {name: role} for X (when present) and existing layers; at most one Raw counts."""
     if roles is None:
@@ -982,95 +977,14 @@ def check_x(adata, lazy: bool) -> None:
 # ---------------------------------------------------------------- the Session's counts layer
 
 
-_COPIES = None
-
-
-def sclab_copies_x() -> bool:
-    """Whether sclab's DatasetCore copies a non-count X into a missing counts layer (dev62 did; dev64 to dev66, the
-    pin, copy raw counts only: False). Probed once on a 1 x 2 matrix."""
-    global _COPIES
-    if _COPIES is None:
-        import numpy as np
-        from anndata import AnnData
-        try:
-            from sclab.dataset import DatasetCore
-        except ImportError:
-            from sclab.dataset._dataset import DatasetCore
-
-        import warnings
-
-        a = AnnData(np.array([[0.5, 1.5]], dtype=np.float32))
-        try:
-            with warnings.catch_warnings():  # dev64 warns that there is no counts layer
-                warnings.simplefilter("ignore")
-                DatasetCore(a, counts_layer="counts", copy=False)
-            _COPIES = "counts" in a.layers
-        except Exception:  # noqa: BLE001
-            _COPIES = True
-    return _COPIES
-
-
-def session_counts(adata) -> str | None:
-    """The counts layer to build the Session with: the Raw counts layer of the recorded roles (none: a name no layer
-    has); None (sclab's: the stored one, else "counts") without roles."""
+def session_counts(adata):
+    """The counts layer to build the Session with: the Raw counts layer of the recorded roles, None when they name none
+    (no raw counts); :data:`DEFAULT` (sclab's: the stored one, else "counts" if it holds raw counts, else a layer it
+    finds) without roles."""
     n = note(adata)
     if n is None or n.get("legacy") or n["analyze"] is None:
-        return None
-    return n["counts_layer"] or absent_name(adata)
-
-
-def _sclab_default_counts(adata) -> str:
-    from sclab.utils import layer_keys
-
-    uns = adata.uns.get("sclab", {}) if hasattr(adata.uns, "get") else {}
-    stored = (uns.get("settings") or {}).get("counts_layer") if isinstance(uns, dict) else None
-    return stored if stored in layer_keys(adata) else "counts"
-
-
-def _x_raw(adata) -> bool:
-    """X looks like raw counts to sclab (it reads all values): dev64 copies such an X into a missing counts layer."""
-    from sclab.utils import looks_like_raw_counts
-
-    return bool(looks_like_raw_counts(adata.X))
-
-
-def _x_is_counts(adata) -> bool:
-    try:
-        return _classify(_MemReader(adata.X), adata.n_obs, False)["kind"] == "counts"
-    except Exception:  # noqa: BLE001
-        return True
-
-
-class no_copy:
-    """While sclab builds (or loads) the dataset: X stands in as a missing counts layer, so sclab doesn't copy X into it
-    when the roles name no Raw counts (dev64 still copies an X that looks like raw counts), or, with a sclab that copies
-    any X (sclab_copies_x), when there are no roles and X isn't integer-valued; removed after."""
-
-    def __init__(self, adata, layer: str | None):
-        n = note(adata)
-        layer = layer or _sclab_default_counts(adata)
-        if adata.X is None or layer in adata.layers:
-            self.on = False
-        elif n is not None and not n.get("legacy"):
-            self.on = n["counts_layer"] is None and (sclab_copies_x() or _x_raw(adata))
-        elif n is None:
-            self.on = not _x_is_counts(adata) and sclab_copies_x()
-        else:
-            self.on = False
-        self.adata, self.layer = adata, layer
-
-    def __enter__(self):
-        if self.on:
-            self.adata.layers[self.layer] = self.adata.X
-        return self
-
-    def __exit__(self, *exc):
-        if self.on and self.layer in self.adata.layers:
-            del self.adata.layers[self.layer]
-        return False
-
-
-# ---------------------------------------------------------------- the summary, warnings, the generated code
+        return DEFAULT
+    return n["counts_layer"]
 
 
 def roles_text(analyze, counts_layer, pending_: bool = False) -> str:
@@ -1134,9 +1048,9 @@ def roles_code(analyze, counts_layer, counts_from_x: bool, x_kept: str | None, r
 
 def code(script: str, adata) -> str:
     """The generated script with the roles chosen at open right after its load line (and sclab's header), before
-    sclab's ``ensure_x_and_counts`` call, which then finds X and the counts in place. That call goes where it would do
-    what the app didn't: no Raw counts at open (it would copy an X of raw counts), or view only at open (the step Layer
-    roles sets X and the counts; nothing runs before it)."""
+    sclab's ``ensure_x_and_counts`` call, which then finds X and the counts in place (``counts_layer = None``: it only
+    fills a missing X). View only at open: the call goes, the step Layer roles sets X and the counts (nothing runs
+    before it; without X sclab's call could not tell which layer to analyze)."""
     n = note(adata)
     if n is None:
         return script
@@ -1153,7 +1067,7 @@ def code(script: str, adata) -> str:
     at = i + 1  # past sclab's header: counts_layer = ..., batch_key = ...
     while at < len(lines) and lines[at].startswith(("counts_layer = ", "batch_key = ")):
         at += 1
-    if ensure is not None and ((applied and o.get("counts_layer") is None) or n.get("view_only_open")):
+    if ensure is not None and n.get("view_only_open"):
         del lines[ensure]
         ensure = None
     if applied:
@@ -1247,15 +1161,20 @@ def _info(step) -> dict:
 
 
 def current_roles(step) -> dict:
-    """The roles now: the recorded ones for the matrices there, the suggestions for the others."""
+    """The roles now: the recorded ones for the matrices there, the suggestions for the others. No roles recorded: the
+    counts layer sclab chose (its own rule: a layer it found, e.g. "umi") is the Raw counts one."""
     info = _info(step)
-    n = note(step.parent.dataset.adata) or {}
-    rec = n.get("roles") or {}
+    ds = step.parent.dataset
+    n = note(ds.adata)
+    rec = (n or {}).get("roles") or {}
     out = {}
     for e in info["layers"]:
         r = rec.get(e["name"], info["roles"].get(e["name"]))
         if r is not None:  # unset: "Choose a role" (ignored)
             out[e["name"]] = r
+    if n is None and ds.counts_layer is not None and any(e["name"] == ds.counts_layer for e in info["layers"]):
+        out = {k: v for k, v in out.items() if v != "counts"}
+        out[ds.counts_layer] = "counts"
     if sum(v == "counts" for v in out.values()) > 1:  # a suggestion next to a recorded Raw counts
         keep = next((k for k in rec if rec[k] == "counts"), None)
         out = {k: ("ignore" if v == "counts" and k != keep else v) for k, v in out.items()}
@@ -1495,9 +1414,7 @@ def _step_classes():
             prev_n = note(adata) or {}
             prev, prev_raw = prev_n.get("x_file"), prev_n.get("raw_layer")
             n = apply_roles(adata, roles or {}, analyze)
-            layer = n["counts_layer"] or absent_name(adata)
-            if n["counts_from_x"] and layer not in adata.layers:
-                adata.layers[layer] = adata.X.copy()
+            layer = n["counts_layer"]  # None: no raw counts (sclab dev67)
             rec = getattr(self, "_recorded", {})
             # "raw_counts", not "counts_layer": sclab's codegen would render that key as its header variable
             rec.update(analyze=n["analyze"], raw_counts=n["counts_layer"], counts_from_x=n["counts_from_x"],
@@ -1507,8 +1424,7 @@ def _step_classes():
             if layer != ds.counts_layer:
                 ds.set_counts_layer(layer)
             if lazy:
-                with no_copy(adata, layer):
-                    ds.load_adata(adata, copy=False)
+                ds.load_adata(adata, copy=False)
             self._info_key = None
 
         def to_code(self, params: dict) -> str | None:

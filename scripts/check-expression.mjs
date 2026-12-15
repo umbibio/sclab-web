@@ -119,9 +119,8 @@ assert(run.summary.expression.counts_layer === 'rebuilt', 'the new layer is Raw 
 // no Raw counts: QC says so
 run = await call('step.run', { step: 'set_layer_roles', params: { roles: { raw: 'ignore', logcounts: 'lognorm', partial: 'lognorm', scaled: 'ignore', rebuilt: 'ignore' }, analyze: 'logcounts' } });
 assert((await call('step.panel_state', { step: 'qc' })).reason === 'Needs raw counts · see Layer roles', 'QC: Needs raw counts');
-// sclab dev64 copies only raw counts into a missing counts layer: the workaround (expression.no_copy) is off for a log X
-assert(py.runPython('from sclab_web import expression as e; e.sclab_copies_x()') === false, 'probe: sclab copies raw counts only');
-assert(py.runPython('from sclab_web import expression as e, rpc as r; e.no_copy(r.S.adata, "counts").on') === false, 'no_copy off');
+// no Raw counts: the Session's counts layer is None (sclab dev67), not the integer "raw" layer the roles ignore
+assert(py.runPython('import sclab_web.rpc as r; r.S.session.dataset.counts_layer is None') === true, 'counts layer None');
 // sclab's "Needs a counts layer" with a tail (PCA's reference batch) maps to the same reason
 const pcaReason = (await call('step.panel_state', { step: 'pca', params: { reference_batch: 'a', mask_var: 'highly_variable' } })).reason;
 assert(pcaReason === 'Needs raw counts · see Layer roles', `PCA reference batch: Needs raw counts (${pcaReason})`);

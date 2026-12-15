@@ -77,7 +77,7 @@ await call('packages.offer', { optional: manifest.optional ?? {} });
 const env = await call('env.info');
 const byName = Object.fromEntries(env.plugins.map((p) => [p.name, p]));
 check(byName.wasmplug?.package === 'wasm-plug' && byName.wasmplug.version === '0.2.0' && byName.wasmplug.error === null, 'plugin found by its entry point');
-check(JSON.stringify(byName.wasmplug.steps) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'Annotation' }]), 'its step');
+check(JSON.stringify(byName.wasmplug.steps) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'annotation' }]), 'its step');
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
 check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
 
@@ -89,7 +89,7 @@ ad.AnnData(rng.poisson(1.0, (50, 20)).astype("float32"), obs=obs).write_h5ad("/t
 `);
 await call('dataset.open', { path: '/tmp/plug.h5ad' });
 const st = (await call('steps.list')).find((s) => s.name === 'upper_label');
-check(st?.available && st.category === 'Annotation' && st.params[0].type === 'Choice', 'listed with its schema');
+check(st?.available && st.category === 'annotation' && st.params[0].type === 'Choice', 'listed with its schema');
 check((await call('step.panel_state', { step: 'upper_label', params: {} })).reason === 'Choose a column', 'panel reason');
 const out = await call('step.run', { step: 'upper_label', params: { column: 'kind' } });
 check(out.entry.step === 'Upper Label' && out.summary.obs.some((o) => o.name === 'upper' && o.kind === 'categorical'), 'ran: a categorical column');

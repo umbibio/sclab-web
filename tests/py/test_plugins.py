@@ -197,7 +197,7 @@ def test_env_info_lists_plugins(site):
     assert set(got) >= {"fake", "broken", "dup", "bad", "need", "noname"}  # and any plugin installed here
     fake = got["fake"]
     assert fake["package"] == "fakeplug" and fake["version"] == "0.1.0" and fake["error"] is None
-    assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "Annotation"}]
+    assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "annotation"}]
     # packages.list (Settings) carries the same list
     assert by_name(call("packages.list")["plugins"]) == got
 
@@ -231,7 +231,7 @@ def test_missing_package_links_to_packages(data):
 
 def test_step_schema_and_panel(data):
     st = next(s for s in call("steps.list") if s["name"] == "fake_label")
-    assert st["category"] == "Annotation" and st["label"] == "Fake Label" and st["short_label"] == "Fake"
+    assert st["category"] == "annotation" and st["label"] == "Fake Label" and st["short_label"] == "Fake"
     assert [(p["type"], p["name"], p["default"]) for p in st["params"]] == [
         ("Choice", "column", None),
         ("Bool", "upper", True),

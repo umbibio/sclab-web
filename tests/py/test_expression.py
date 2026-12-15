@@ -446,20 +446,60 @@ def test_no_roles_x_not_counts(tmp_path):
     assert fail("step.run", step="qc")["message"] == expression.NEEDS_COUNTS
 
 
-def test_workaround_feature_detected(tmp_path, monkeypatch):
-    # the pinned sclab (dev66, as dev64) copies only raw counts into a missing counts layer: the probe sees it, so with
-    # a log X nothing stands in for the counts layer; a sclab that copies any X turns the workaround on
-    assert expression.sclab_copies_x() is False
+def test_no_raw_counts_is_none(tmp_path):
+    # roles without Raw counts: the Session's counts layer is None (sclab dev67), not a stand-in name; sclab neither
+    # copies an integer X nor takes the integer "raw" layer the user ignored
     c = _counts()
-    path = _write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c))
-    monkeypatch.setattr(expression, "_COPIES", False)
-    adata = ad.read_h5ad(path)
-    with expression.no_copy(adata, "counts") as nc:
-        assert nc.on is False and "counts" not in adata.layers
-    monkeypatch.setattr(expression, "_COPIES", True)
-    with expression.no_copy(adata, "counts") as nc:
-        assert nc.on is True and adata.layers["counts"] is adata.X
-    assert "counts" not in adata.layers
+    path = _write(tmp_path, {"raw": c, "logcounts": _lognorm(c)}, x=c)
+    call("dataset.open", path=path, name="f.h5ad", roles={"X": "lognorm", "raw": "ignore", "logcounts": "ignore"},
+         analyze="X")
+    assert rpc.S.session.dataset.counts_layer is None and "counts" not in rpc.S.adata.layers
+    assert expression.session_counts(rpc.S.adata) is None
+
+
+def test_sclab_finds_the_counts_layer(tmp_path):
+    # no roles (a file saved by sclab: no dialog, sclab's own rule): sclab dev67 takes the one layer whose name and
+    # content say raw counts ("umi"), not copied; the Layer roles panel shows it as Raw counts
+    c = _counts()
+    a = ad.AnnData(sp.csr_matrix(_lognorm(c)), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"g{i}" for i in range(G)]))
+    a.layers["umi"] = sp.csr_matrix(c)
+    a.uns["sclab"] = {"settings": {"batch_key": ""}}  # saved by sclab: no inferred roles at open
+    path = str(tmp_path / "umi.h5ad")
+    a.write_h5ad(path)
+    s = call("dataset.open", path=path, name="umi.h5ad")
+    assert rpc.S.session.dataset.counts_layer == "umi" and "counts" not in rpc.S.adata.layers
+    assert "open_warnings" not in s
+    ps = call("step.panel_state", step=expression.ROLES_STEP)
+    assert ps["params"]["roles"]["value"].get("umi") == "counts"
+    assert call("step.panel_state", step="qc")["reason"] is None
+
+
+def test_sclab_no_raw_warning_toast(tmp_path):
+    # several matrices, none clearly raw counts, no roles: sclab dev67 warns; the open's toast says so in the app's words
+    c = _counts()
+    a = ad.AnnData(sp.csr_matrix(_lognorm(c)), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"g{i}" for i in range(G)]))
+    a.layers["spliced"] = sp.csr_matrix(c)
+    a.uns["sclab"] = {"settings": {"batch_key": ""}}
+    path = str(tmp_path / "vel.h5ad")
+    a.write_h5ad(path)
+    s = call("dataset.open", path=path, name="vel.h5ad")
+    assert s["open_warnings"] == [expression.NO_RAW]
+    assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
+    call("step.run", step=expression.ROLES_STEP, params={"roles": {"spliced": "counts"}, "analyze": "X"})
+    assert "open_warnings" not in call("dataset.summary") and rpc.S.session.dataset.counts_layer == "spliced"
+
+
+def test_sclab_cant_tell_mapped():
+    a = ad.AnnData(obs=pd.DataFrame(index=list("abcd")), var=pd.DataFrame(index=list("wxyz")))
+    a.layers["one"] = np.ones((4, 4), dtype=np.float32)
+    a.layers["two"] = np.ones((4, 4), dtype=np.float32) * 2
+    with pytest.raises(ValueError, match="^" + expression.CANT_TELL.split(" · ")[0]):
+        with rpc._sclab_counts_warnings():
+            from sclab.dataset import ensure_x_and_counts
+
+            ensure_x_and_counts(a, "counts")
 
 
 def test_sclab_reason_mapped():
@@ -470,7 +510,7 @@ def test_sclab_reason_mapped():
 
 
 def test_sclab_reason_mapped_per_step(tmp_path, monkeypatch):
-    # sclab dev64's "Needs a counts layer" (with a tail for some steps) from each step that reads raw counts
+    # sclab's "Needs a counts layer" (with a tail for some steps) from each step that reads raw counts
     c = _counts()
     path = _write(tmp_path, {}, x=_lognorm(c))
     a = ad.read_h5ad(path)
@@ -495,19 +535,21 @@ def test_sclab_reason_mapped_per_step(tmp_path, monkeypatch):
 
 
 def test_no_raw_counts_with_integer_x(tmp_path):
-    # dev64 still copies an X of raw counts: roles without Raw counts keep it from doing so, here and in the script
+    # roles without Raw counts: no counts layer (sclab dev67's None), here and in the script
     c = _counts()
     path = _write(tmp_path, {"raw": c, "logcounts": _lognorm(c)}, x=c)
     s = call("dataset.open", path=path, name="f.h5ad", roles={"X": "lognorm", "raw": "ignore", "logcounts": "ignore"},
              analyze="X")
     assert s["expression"]["counts_layer"] is None and "counts" not in rpc.S.adata.layers
     assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
-    # Raw counts set later, then a step on them: the script's header has no ensure call (the open had no counts)
+    # Raw counts set later, then a step on them: the script keeps sclab's ensure call, after "counts_layer = None"
     call("step.run", step=expression.ROLES_STEP,
          params={"roles": {"X": "lognorm", "raw": "counts", "logcounts": "ignore"}, "analyze": "X"})
     call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
     code = call("session.code")["code"]
-    assert "counts_layer = " in code and expression.ENSURE_CALL not in code
+    lines = code.split("\n")
+    at = lines.index(expression.ENSURE_CALL)
+    assert lines[at - 1].startswith("counts_layer = None")
     assert "counts" not in rpc.S.adata.layers
     _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
 
@@ -742,7 +784,7 @@ def _same(saved, a):
         assert np.allclose(saved["L_" + k], sp.csr_matrix(a.layers[k]).toarray(), atol=1e-6), k
     for k in (k[2:] for k in saved.files if k.startswith("O_")):
         assert np.array_equal(saved["O_" + k], a.obs[k].to_numpy()), k
-    if rpc.S.session.dataset.counts_layer in a.layers:
+    if rpc.S.session.dataset.counts_layer is not None and rpc.S.session.dataset.counts_layer in a.layers:
         assert str(saved["counts_layer"]) == rpc.S.session.dataset.counts_layer
 
 

@@ -58,7 +58,7 @@ class CellTypist(ProcessorStepBase):
 |---|---|
 | `name`, `description` | unique among all steps (sclab's and other plugins'). `register_step` raises `ValueError` on a clash: the plugin is refused |
 | `title` | the name shown, when it differs from `description` |
-| `category` (via `register_step`) | the group in All steps. `"Processing"`, `"Analysis"`, or your own (`"Annotation"`): shown capitalized as given |
+| `category` (via `register_step`) | the group in All steps. `"Processing"`, `"Analysis"`, `"Annotation"` (sclab's scType is there too), or your own: shown capitalized as given |
 | `short_label` | ≤ 14 characters, for compact lists |
 | `order` | sort key within the category; sclab's pipeline uses 10, 20, ... 80 |
 | `pipeline` | leave False: the pipeline strip is sclab's core steps |
