@@ -3,7 +3,8 @@
      The workflow editor's defaults form (StepPanel mode "defaults") adds a reset to the step default, the validation
      error under the field and, for a text field, the dataset's values as suggestions.
      A switch can carry a muted `note` under it (replacing its inline help text, which moves to the `tip` tooltip) and be
-     held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). -->
+     held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). A select's option can be held off
+     with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
@@ -22,6 +23,7 @@
     note = null,
     tip = '',
     disabled = false,
+    offOptions = {},
   }: {
     step: string;
     p: ParamSchema;
@@ -35,6 +37,8 @@
     note?: string | null;
     tip?: string;
     disabled?: boolean;
+    /** Choice: option value → why it is off (the option is disabled, its label says why) */
+    offOptions?: Record<string, string>;
   } = $props();
 
   const uid = $derived(`p-${step}-${p.name}`.replace(/\s+/g, '_'));
@@ -195,8 +199,9 @@
         onchange={(e) => onchange(selOptions[Number(e.currentTarget.value)]?.[1])}
       >
         {#if selIndex < 0}<option value={-1} disabled></option>{/if}
-        {#each selOptions as [l], i (i)}
-          <option value={i}>{l}</option>
+        {#each selOptions as [l, v], i (i)}
+          {@const why = typeof v === 'string' ? offOptions[v] : undefined}
+          <option value={i} disabled={!!why}>{why ? `${l} · ${why}` : l}</option>
         {/each}
       </select>
     {:else if p.type === 'IntRange'}

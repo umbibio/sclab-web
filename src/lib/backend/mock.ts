@@ -5,7 +5,6 @@ import {
   BackendError,
   type BackendEvent,
   type ColumnKind,
-  type CountsChoice,
   type DatasetSummary,
   type ExpressionInfo,
   type ExpressionNote,
@@ -40,7 +39,23 @@ import { countMask, inBox, inPolygon } from '../plot/select';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
-import { countsFromKey, countsKey, EXPR_STEP, expressionText, NEEDS_COUNTS } from '../state/expression';
+import {
+  defaultAnalyze,
+  exactNote,
+  keepAnalyze,
+  NAME_CHARS,
+  NAME_REQUIRED,
+  NAME_USED,
+  NEEDS_COUNTS,
+  NEEDS_REVERSIBLE,
+  ROLE_LABELS,
+  ROLES_STEP,
+  rolesText,
+  SET_ROLES_FIRST,
+  SOURCE_NOT_COUNTS,
+  TRANSFORM_STEP,
+} from '../state/expression';
+import type { LayerKind, LayerRole, LayerRoles } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -303,27 +318,31 @@ const LOGCOUNTS_EXACT = { ...LOGCOUNTS_PARTIAL, reversible_fraction: 1, n_exact:
 const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other' } as const;
 /** dataset.inspect's expression facts of the mock's files, by name: "nox" (no X: logcounts 6,505 of 8,057 exact, scaled),
  *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled);
- *  any other file: none (it has X and counts). */
+ *  any other file: none (it has X and counts). Roles and Analyze with as rpc suggests them. */
 function mockExpression(name: string): ExpressionInfo | undefined {
+  const base = { from_sclab: false, show: true };
   if (/noxraw/i.test(name))
-    return { has_x: false, layers: [{ ...LOGCOUNTS_EXACT }, { name: 'raw', kind: 'counts', label: 'Integer counts' }], show: true,
-      headline: 'No X in the file', default_x: 'logcounts', default_counts: { layer: 'raw' } };
+    return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_EXACT }, { name: 'raw', kind: 'counts', label: 'Integer counts' }], roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' };
   if (/nox/i.test(name))
-    return { has_x: false, layers: [{ ...LOGCOUNTS_PARTIAL }, { ...SCALED }], show: true,
-      headline: 'No X and no counts layer in the file', default_x: 'logcounts', default_counts: { rebuild: 'logcounts' } };
+    return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_PARTIAL }, { ...SCALED }], roles: { logcounts: 'lognorm', scaled: 'ignore' }, analyze: 'logcounts' };
   if (/nocounts/i.test(name))
-    return { has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, { ...SCALED }], show: true,
-      headline: 'No counts layer found', default_x: null, default_counts: { none: true } };
+    return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, { ...SCALED }], roles: { X: 'lognorm', scaled: 'ignore' }, analyze: 'X' };
   return undefined;
 }
-/** The note the backend records for a choice on one of those files. */
-function mockNote(info: ExpressionInfo, x: string | null, counts: CountsChoice, auto: boolean, open?: ExpressionNote['open']): ExpressionNote {
-  const src = 'rebuild' in counts ? info.layers.find((l) => l.name === counts.rebuild) : undefined;
-  const n = src?.n_exact != null ? { n_exact: src.n_exact, n_cells: src.n_cells } : {};
-  const text = expressionText(x, counts, src?.n_exact, src?.n_cells);
-  const counts_layer = 'layer' in counts ? counts.layer : 'rebuild' in counts ? 'counts' : null;
-  return { x_layer: x, counts, counts_layer, ...n, auto, text, open: open ?? { x_layer: x, counts, text } };
+/** Any other mock file as the steps see it: X log-normalized, a counts layer. */
+const PLAIN: ExpressionInfo = { has_x: true, from_sclab: true, show: false, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized' }, { name: 'counts', kind: 'counts', label: 'Integer counts' }], roles: { X: 'lognorm', counts: 'counts' }, analyze: 'X' };
+const countsOf = (roles: LayerRoles) => Object.keys(roles).find((k) => roles[k] === 'counts') ?? null;
+/** The note the backend records for roles and Analyze with on one of those files. */
+function mockNote(roles: LayerRoles, analyze: string | null, open?: ExpressionNote['open']): ExpressionNote {
+  const counts_layer = countsOf(roles);
+  return { roles, analyze, counts_layer, pending: analyze === null, text: rolesText(analyze, counts_layer), ...(open ? { open } : {}) };
 }
+const LAYER_NAME = /^[A-Za-z0-9_-]+$/;
+const OP_KIND: Record<string, Pick<LayerKind, 'kind' | 'label'>> = {
+  rebuild: { kind: 'counts', label: 'Integer counts' },
+  normalize: { kind: 'lognorm_reversible', label: 'Log-normalized · reversible' },
+  scale: { kind: 'other', label: 'Scaled or other' },
+};
 /** The steps that need counts (a param defaulting to the counts layer): refused while Counts is None. */
 const NEEDS_COUNTS_STEPS = new Set(['qc', 'preprocess', 'doublet_detection']);
 
@@ -401,12 +420,24 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'groupby', label: 'Stratify by', options: { source: 'ObsColumns' } }),
       P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
     ] }),
-  // sclab-web's own step (rpc expression.py): which matrix is X and which holds the counts; options from `adaptMock`
-  STEP({ name: EXPR_STEP, description: EXPR_STEP, label: 'Expression data', short_label: 'Expression', category: 'processing', order: 4, run_label: 'Apply',
+  // sclab-web's own steps (rpc expression.py): the matrices' roles and Analyze with; a new layer from one; options from
+  // `adaptMock`
+  STEP({ name: ROLES_STEP, description: ROLES_STEP, label: 'Layer roles', short_label: 'Roles', category: 'processing', order: 4, run_label: 'Apply',
     params: [
-      P({ type: 'Choice', name: 'x_layer', label: 'Use as X', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
-      P({ type: 'Choice', name: 'counts', label: 'Counts', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Data', name: 'roles', label: 'Roles', default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'analyze', label: 'Analyze with', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+    ] }),
+  STEP({ name: TRANSFORM_STEP, description: TRANSFORM_STEP, label: 'Transform layer', short_label: 'Transform', category: 'processing', order: 4, run_label: 'Create layer',
+    params: [
+      P({ type: 'Choice', name: 'source', label: 'Source', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'operation', label: 'Operation', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
       P({ type: 'Bool', name: 'keep_exact', label: 'Keep only the exact cells', default: false }),
+      P({ type: 'Float', name: 'target_sum', label: 'Target sum', default: 10_000 }),
+      P({ type: 'Bool', name: 'zero_center', label: 'Zero center', default: true }),
+      P({ type: 'Float', name: 'clip', label: 'Clip at', default: 10 }),
+      P({ type: 'Text', name: 'new_name', label: 'New layer name', default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'role', label: 'Role of the new layer', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Bool', name: 'analyze', label: 'Analyze with this layer', default: false }),
     ] }),
   // sclab dev30: headless; their panels get app wording and options from rpc (see `adaptMock`)
   STEP({ name: 'attach_metadata', description: 'Attach Metadata', label: 'Attach metadata', short_label: 'Metadata', category: 'processing', order: 5, run_label: 'Attach metadata',
@@ -813,30 +844,43 @@ export class MockBackend implements Backend {
   private summary(): DatasetSummary {
     return { ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary() };
   }
-  /** The open file's expression facts (mockExpression) and the choice recorded for it (null: none). */
-  private expr: { info: ExpressionInfo; note: ExpressionNote | null } | null = null;
-  /** The summary's expression part: the note, and the old toast when the backend chose (no choice sent; nox only). */
+  /** The open file's expression facts (mockExpression; layers made by Transform layer join them) and the roles
+   *  recorded for it (null: none). `warn`: no X and nothing chosen (the toast). */
+  private expr: { info: ExpressionInfo; note: ExpressionNote | null; warn: boolean } | null = null;
+  /** The summary's expression part: the note, view only until the roles are set, and the toast. */
   private exprSummary(): Partial<DatasetSummary> {
     const note = this.expr?.note;
     if (!note) return {};
-    const warn = note.auto && /nox/i.test(this.name) && !/noxraw/i.test(this.name);
-    return { expression: note, ...(warn ? { open_warnings: ['No X in the file · using layer logcounts as X · steps that need counts may be off'] } : {}) };
+    return { expression: note, ...(note.pending ? { roles_pending: true } : {}), ...(this.expr?.warn ? { open_warnings: [SET_ROLES_FIRST] } : {}) };
   }
-  /** An open of `name` with the choice sent (`x_layer`, `counts`; absent: the defaults, auto). */
-  private openExpression(name: string, p: { x_layer?: string | null; counts?: CountsChoice }) {
+  /** An open of `name` with the roles sent (absent: none chosen; no X: view only with the toast). */
+  private openExpression(name: string, p: { roles?: LayerRoles; analyze?: string | null }) {
     const info = mockExpression(name);
     if (!info) {
       this.expr = null;
       return;
     }
-    const sent = p.x_layer !== undefined || p.counts !== undefined;
-    const x = p.x_layer !== undefined ? p.x_layer : info.default_x;
-    const counts = p.counts ?? info.default_counts;
-    this.expr = { info, note: mockNote(info, x, counts, !sent) };
+    const at = { info: { ...info, layers: [...info.layers] }, warn: false };
+    if (p.roles !== undefined || p.analyze !== undefined) {
+      const roles = { ...(p.roles ?? info.roles) };
+      const names = info.layers.map((l) => l.name);
+      const analyze = p.analyze !== undefined ? p.analyze : defaultAnalyze(names, roles, info.has_x);
+      const note = mockNote(roles, analyze);
+      this.expr = { ...at, note: { ...note, open: { roles, analyze, text: note.text } } };
+    } else if (info.has_x) this.expr = { ...at, note: null }; // sclab's way: X as it is
+    else this.expr = { ...at, note: mockNote({ ...info.roles }, null), warn: true };
   }
-  /** Counts are None: the steps that need them say so (rpc's reason, linked to the Expression data step). */
+  private rolesPending(): boolean {
+    return !!this.expr?.note?.pending;
+  }
+  /** No Raw counts layer: the steps that need counts say so (rpc's reason, linked to the steps). */
   private noCounts(): boolean {
-    return !!this.expr?.note && 'none' in this.expr.note.counts;
+    return !!this.expr?.note && !this.expr.note.pending && !this.expr.note.counts_layer;
+  }
+  /** The matrices and their roles now (any other mock file: X log-normalized, a counts layer). */
+  private matrices(): { info: ExpressionInfo; roles: LayerRoles } {
+    const info = this.expr?.info ?? PLAIN;
+    return { info, roles: { ...(this.expr?.note?.roles ?? info.roles) } };
   }
   /** What a test sets to see the CellTypist plugin's reasons: `missing` (celltypist not installed: its reason links to
    *  Settings → Packages, which lists the command), `reason` (a panel_state reason of its own). */
@@ -1015,14 +1059,17 @@ export class MockBackend implements Backend {
       const reason = ps.gene_input.value ? null : 'Choose a gene';
       return { ...panel, reason, tool: '' };
     }
-    if (step === EXPR_STEP) return this.exprPanel(panel, values);
+    if (step === ROLES_STEP) return this.rolesPanel(panel, values);
+    // view only until the layer roles are set (rpc's reason for every step but Layer roles)
+    if (this.rolesPending()) return { ...panel, reason: SET_ROLES_FIRST };
+    if (step === TRANSFORM_STEP) return this.transformPanel(panel, values);
     // the CellTypist plugin's reasons that depend on the environment or the data (set by a test: see pluginState)
     if (step === 'celltypist' && (this.pluginState.missing || this.pluginState.reason)) {
       return this.pluginState.missing
         ? { ...panel, unavailable: 'Needs celltypist · install it in Settings → Packages', needs: ['celltypist'] }
         : { ...panel, reason: this.pluginState.reason ?? null };
     }
-    // the steps that need counts while Counts is None (rpc's reason, after sclab's own)
+    // the steps that need counts while there is no Raw counts layer (rpc's reason, after sclab's own)
     if (NEEDS_COUNTS_STEPS.has(step) && this.noCounts()) return { ...panel, reason: NEEDS_COUNTS };
     if (step !== 'attach_metadata') return panel;
     const path = String(values.path ?? '');
@@ -1047,51 +1094,93 @@ export class MockBackend implements Backend {
     return { ...panel, reason, tool: 'Python · sclab.preprocess.add_metadata' };
   }
 
-  /** The Expression data panel as rpc gives it: Use as X (the layers; X when it isn't one), Counts (integer layers,
-   *  Rebuild from each reversible one, None) at the current choice, Keep only the exact cells for a partial rebuild,
-   *  and the note under Counts. A dataset without the facts (any other mock file): X and its counts layer. */
-  private exprPanel(panel: PanelState, values: Record<string, unknown>): PanelState {
+  /** The Layer roles panel as rpc gives it: the roles (the recorded ones, or the caller's), Analyze with (X and the
+   *  layers whose role qualifies; Decide later only while none does), the matrices with their kinds. */
+  private rolesPanel(panel: PanelState, values: Record<string, unknown>): PanelState {
     const ps = panel.params;
-    const info = this.expr?.info;
-    const note = this.expr?.note;
-    const layers = info?.layers ?? [{ name: 'X', kind: 'lognorm', label: 'Log-normalized' }, { name: 'counts', kind: 'counts', label: 'Integer counts' }];
-    const xs = layers.map((l): [string, unknown] => [`${l.name} · ${l.label}`, l.name]);
-    const cs: [string, unknown][] = [
-      ...layers.filter((l) => l.kind === 'counts').map((l): [string, unknown] => [`${l.name} · Integer counts`, `layer:${l.name}`]),
-      ...layers.filter((l) => l.kind === 'lognorm_reversible').map((l): [string, unknown] => [`Rebuild from ${l.name}`, `rebuild:${l.name}`]),
-      ['None', 'none'],
+    const { info, roles: cur } = this.matrices();
+    const names = info.layers.map((l) => l.name);
+    const roles = (values.roles && typeof values.roles === 'object' ? { ...(values.roles as LayerRoles) } : cur) as LayerRoles;
+    const opts: [string, unknown][] = [
+      ...(info.has_x ? [['X', 'X'] as [string, unknown]] : []),
+      ...names.filter((n) => n !== 'X' && (roles[n] === 'counts' || roles[n] === 'lognorm')).map((n): [string, unknown] => [n, n]),
     ];
-    const x = typeof values.x_layer === 'string' ? values.x_layer : (note?.x_layer ?? 'X');
-    const c = typeof values.counts === 'string' ? values.counts : note ? countsKey(note.counts) : (cs[0][1] as string);
-    ps.x_layer = { ...ps.x_layer, options: xs, value: x };
-    ps.counts = { ...ps.counts, options: cs, value: c };
-    delete ps.x_layer.reason;
-    delete ps.counts.reason;
-    const src = c.startsWith('rebuild:') ? layers.find((l) => l.name === c.slice(8)) : undefined;
-    const fmt = (n: number) => n.toLocaleString('en-US');
-    const partial = src?.n_exact != null && src.n_cells != null && src.n_exact < src.n_cells;
-    ps.keep_exact = { ...ps.keep_exact, visible: partial, ...(partial ? { label: `Keep only the ${fmt(src!.n_exact!)} exact cells` } : {}) };
-    const countsNote =
-      c === 'none'
-        ? 'Steps that need counts are off'
-        : src?.n_exact != null && src.n_cells != null
-          ? partial
-            ? `${fmt(src.n_exact)} of ${fmt(src.n_cells)} cells exact · the rest rounded`
-            : `All ${fmt(src.n_cells)} cells exact`
-          : null;
-    return { ...panel, reason: null, tool: 'Python · numpy', expression: { counts_note: countsNote } };
+    if (!opts.length) opts.push(['Decide later', null]);
+    const want = typeof values.analyze === 'string' ? values.analyze : (this.expr?.note?.analyze ?? null);
+    const analyze = keepAnalyze(names, roles, info.has_x, want);
+    ps.roles = { ...ps.roles, value: roles };
+    ps.analyze = { ...ps.analyze, options: opts, value: analyze };
+    delete ps.roles.reason;
+    delete ps.analyze.reason;
+    const counts = Object.keys(roles).filter((k) => roles[k] === 'counts');
+    const reason = counts.length > 1 ? 'Only one matrix can be Raw counts' : null;
+    return { ...panel, reason, tool: 'Python · anndata', layer_roles: { matrices: info.layers.map(({ name, kind, label }) => ({ name, kind, label })), pending: this.rolesPending() } };
   }
 
-  /** Expression data's run: the new choice, recorded as rpc records it (the counts as their key, the exact cells). */
-  private exprRun(params: Record<string, unknown>): Record<string, unknown> {
-    const info = this.expr?.info ?? { has_x: true, layers: [], show: false, headline: null, default_x: null, default_counts: { layer: 'counts' } };
-    const x = typeof params.x_layer === 'string' ? params.x_layer : 'X';
-    const key = typeof params.counts === 'string' ? params.counts : 'none';
-    const counts = countsFromKey(key, params.keep_exact === true);
-    const note = mockNote(info, x === 'X' ? null : x, counts, false, this.expr?.note?.open);
-    this.expr = { info, note };
-    const out: Record<string, unknown> = { x_layer: x, counts: key, keep_exact: params.keep_exact === true };
-    if (note.n_exact != null) Object.assign(out, { n_exact: note.n_exact, n_cells: note.n_cells });
+  /** The Transform layer panel as rpc gives it: Source (each matrix with its role), Operation (Rebuild counts off unless
+   *  the source is reversible), the options of the operation, the new name and role prefilled, the notes. */
+  private transformPanel(panel: PanelState, values: Record<string, unknown>): PanelState {
+    const ps = panel.params;
+    const { info, roles } = this.matrices();
+    const layers = info.layers;
+    const sources = layers.map((l): [string, unknown] => [`${l.name} · ${ROLE_LABELS[roles[l.name] ?? 'ignore']}`, l.name]);
+    const src = layers.find((l) => l.name === values.source) ?? layers.find((l) => l.kind === 'lognorm_reversible') ?? layers[0];
+    const reversible = src.kind === 'lognorm_reversible';
+    const ops: [string, unknown][] = [['Rebuild counts', 'rebuild'], ['Normalize + log1p', 'normalize'], ['Scale', 'scale'], ['Copy', 'copy']];
+    const want = typeof values.operation === 'string' ? values.operation : reversible ? 'rebuild' : roles[src.name] === 'counts' ? 'normalize' : 'copy';
+    const op = want === 'rebuild' && !reversible ? 'copy' : want;
+    const partial = op === 'rebuild' && src.n_exact != null && src.n_cells != null && src.n_exact < src.n_cells;
+    const nameDefault = op === 'rebuild' ? 'counts' : op === 'normalize' ? 'lognorm' : op === 'scale' ? 'scaled' : `${src.name}_copy`;
+    const name = typeof values.new_name === 'string' ? values.new_name : nameDefault;
+    const roleDefault: LayerRole = op === 'rebuild' ? 'counts' : op === 'normalize' ? 'lognorm' : op === 'scale' ? 'scaled' : (roles[src.name] ?? 'ignore');
+    const role = typeof values.role === 'string' ? (values.role as LayerRole) : roleDefault;
+    ps.source = { ...ps.source, options: sources, value: src.name };
+    ps.operation = { ...ps.operation, options: ops, value: op };
+    ps.keep_exact = { ...ps.keep_exact, visible: partial, ...(partial ? { label: `Keep only the ${src.n_exact!.toLocaleString('en-US')} exact cells` } : {}) };
+    ps.target_sum = { ...ps.target_sum, visible: op === 'normalize' };
+    ps.zero_center = { ...ps.zero_center, visible: op === 'scale' };
+    ps.clip = { ...ps.clip, visible: op === 'scale' };
+    ps.new_name = { ...ps.new_name, value: name };
+    ps.role = { ...ps.role, options: (Object.keys(ROLE_LABELS) as LayerRole[]).map((r): [string, unknown] => [ROLE_LABELS[r], r]), value: role };
+    for (const k of ['source', 'operation', 'role']) delete ps[k].reason;
+    const trimmed = name.trim();
+    const reason = !trimmed ? NAME_REQUIRED : !LAYER_NAME.test(trimmed) ? NAME_CHARS : trimmed === 'X' || layers.some((l) => l.name === trimmed) ? NAME_USED : null;
+    const transform = {
+      exact_note: op === 'rebuild' && src.n_exact != null && src.n_cells != null ? exactNote(src.n_exact, src.n_cells) : null,
+      source_note: op === 'normalize' && roles[src.name] !== 'counts' ? SOURCE_NOT_COUNTS : null,
+      adds: 'Adds about 320\u00a0MB',
+      rebuild_reason: reversible ? null : NEEDS_REVERSIBLE,
+    };
+    return { ...panel, reason, tool: 'Python · numpy', transform };
+  }
+
+  /** Layer roles' run: the new roles and Analyze with, recorded as rpc records them (the open choice kept). */
+  private rolesRun(params: Record<string, unknown>): Record<string, unknown> {
+    const { info } = this.matrices();
+    const roles = { ...(params.roles as LayerRoles) };
+    const analyze = typeof params.analyze === 'string' ? params.analyze : null;
+    const note = mockNote(roles, analyze, this.expr?.note?.open);
+    this.expr = { info, note, warn: false };
+    return { roles, analyze, raw_counts: note.counts_layer, counts_from_x: false, x_kept: null };
+  }
+
+  /** Transform layer's run: the new layer joins the matrices with its role (one Raw counts: the other goes to Ignore),
+   *  Analyze with this layer; recorded as rpc records it (a rebuild's exact cells). */
+  private transformRun(params: Record<string, unknown>): Record<string, unknown> {
+    const { info, roles } = this.matrices();
+    const src = info.layers.find((l) => l.name === params.source)!;
+    const op = String(params.operation);
+    const name = String(params.new_name).trim();
+    const kind = OP_KIND[op] ?? { kind: src.kind, label: src.label };
+    const role = params.role as LayerRole;
+    if (role === 'counts') for (const k of Object.keys(roles)) if (roles[k] === 'counts') roles[k] = 'ignore';
+    roles[name] = role;
+    const layers = [...info.layers, { name, ...kind }];
+    const analyze = params.analyze === true ? name : (this.expr?.note?.analyze ?? 'X');
+    const note = mockNote(roles, analyze, this.expr?.note?.open);
+    this.expr = { info: { ...info, layers }, note, warn: false };
+    const out: Record<string, unknown> = { ...params, new_name: name };
+    if (op === 'rebuild' && src.n_exact != null) out.n_exact = src.n_exact;
     return out;
   }
 
@@ -2288,10 +2377,11 @@ export class MockBackend implements Backend {
         }
         // sclab refuses the steps that read X while it is not loaded
         if (this.lazy && !LAZY_OK.has(p.step)) throw valueError(LOAD_FIRST);
-        // rpc refuses the steps that need counts while Counts is None
+        // rpc refuses every step but Layer roles until the roles are set, and the steps that need counts without them
+        if (this.rolesPending() && p.step !== ROLES_STEP) throw valueError(SET_ROLES_FIRST);
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
-        // Gene Expression (plot only) and Attach Metadata are quick; sclab records their resolved values
-        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === EXPR_STEP;
+        // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
+        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
         await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
         let params = p.params;
@@ -2301,9 +2391,10 @@ export class MockBackend implements Backend {
           if (panel.reason) throw valueError(panel.reason);
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') this.attach(params);
+          if (p.step === ROLES_STEP) params = this.rolesRun(params);
+          if (p.step === TRANSFORM_STEP) params = this.transformRun(params);
           // the plugin records its resolved params and whether it normalized the counts
           if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
-          if (p.step === EXPR_STEP) params = this.exprRun(params);
         }
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];

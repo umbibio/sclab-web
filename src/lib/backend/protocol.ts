@@ -114,14 +114,16 @@ export interface DatasetSummary {
   live_id?: string | null;
   /** an open with `activate: false`: the new slot's size in memory (what `dataset.live` lists) */
   bytes?: number;
-  /** notices about the file the backend opened (or loaded: a lazy one), shown as warnings: a file with no X opens with a
-   *  layer in its place ("No X in the file · using layer <name> as X", plus " · steps that need counts may be off" when
-   *  the layer is not integer-valued). Absent when there are none; the summary carries them for as long as the data does. */
+  /** notices about the file the backend opened (or loaded: a lazy one), shown as warnings: "Set layer roles first" when
+   *  a file with no X opened view only without a choice (no size check: a Zarr, a restore, a backend move). Absent when
+   *  there are none; the summary carries them for as long as the data does. */
   open_warnings?: string[];
-  /** The expression data chosen at open (the size check's Expression data section, or the backend's defaults), or
-   *  changed after by the Expression data step: absent when the file had X and a counts-like matrix and nothing was
-   *  chosen (as before). */
+  /** The layer roles recorded on the dataset (the size check's Layer roles, or the step Layer roles / Transform layer
+   *  after): absent when none were set (a file with X and nothing chosen, as before). */
   expression?: ExpressionNote;
+  /** View only until the layer roles name a matrix to analyze (Decide later; or no X and nothing chosen): every step but
+   *  Layer roles says "Set layer roles first"; plots, obs, embeddings and tables work. Not `lazy` (nothing to Load). */
+  roles_pending?: boolean;
 }
 
 /** What a matrix of a file holds, from a sample of its rows (`dataset.inspect`'s `expression`). `counts`: non-negative
@@ -129,6 +131,12 @@ export interface DatasetSummary {
  *  into whole numbers; `lognorm`: non-negative, non-integer, expm1 row sums near-constant, not reversible; `other`:
  *  negatives (scaled) or anything else. */
 export type MatrixKind = 'counts' | 'lognorm_reversible' | 'lognorm' | 'other';
+
+/** A matrix's role: Raw counts, Log-normalized, Scaled, Ignore. */
+export type LayerRole = 'counts' | 'lognorm' | 'scaled' | 'ignore';
+
+/** {matrix name ("X": the file's X): role} */
+export type LayerRoles = Record<string, LayerRole>;
 
 export interface LayerKind {
   /** the layer's name; "X" for the file's X (listed first when the file has one) */
@@ -147,44 +155,37 @@ export interface LayerKind {
   exact_estimated?: boolean;
 }
 
-/** The counts layer to use: an existing (integer) layer, counts rebuilt from a reversible log-normalized layer
- *  ("X": the file's X; `keep_exact`: drop the cells that don't invert exactly), or none (steps that need counts are
- *  off). */
-export type CountsChoice = { layer: string } | { rebuild: string; keep_exact?: boolean } | { none: true };
-
-/** `dataset.inspect`'s expression facts of an .h5ad or a local .zarr: X and each layer's kind, and the size check's
- *  Expression data section with its defaults. */
+/** `dataset.inspect`'s facts of an .h5ad or a local .zarr: X and each layer's kind, and the size check's Layer roles
+ *  with the suggested roles and Analyze with. */
 export interface ExpressionInfo {
   has_x: boolean;
+  /** saved by sclab or sclab-web (a step history or recorded roles): no section */
+  from_sclab: boolean;
   /** X first (when present), then the layers in the file's order */
   layers: LayerKind[];
-  /** the section shows: no X, or no counts-like matrix (X integer serves as counts: no section) */
+  /** the section shows: not saved by sclab, and X isn't integer counts (or there is no X) */
   show: boolean;
-  /** "No X in the file", "No counts layer found", "No X and no counts layer in the file"; null when not shown */
-  headline: string | null;
-  /** Use as X: a layer's name, null to keep X */
-  default_x: string | null;
-  default_counts: CountsChoice;
+  /** suggested from detection: one integer matrix Raw counts, log-normalized ones Log-normalized, the rest Ignore */
+  roles: LayerRoles;
+  /** suggested Analyze with: X if its role qualifies, else the first Log-normalized layer, else the Raw counts one;
+   *  null: Decide later */
+  analyze: string | null;
 }
 
-/** The expression choice the open dataset carries (uns["sclab"], it travels with a snapshot or an export). */
+/** The layer roles a dataset carries (uns["sclab"], it travels with a snapshot or an export). */
 export interface ExpressionNote {
-  /** the layer used as X; null: the file's X */
-  x_layer: string | null;
-  counts: CountsChoice;
-  /** the counts layer steps use; null with counts none */
+  /** by the data's names now (the file's X, kept when a layer is analyzed: "X_file") */
+  roles: LayerRoles;
+  /** the matrix X is ("X": the file's own); null: view only */
+  analyze: string | null;
+  /** the Raw counts layer steps use; null: none (steps that need counts say so) */
   counts_layer: string | null;
-  /** counts rebuilt: cells that inverted exactly, of `n_cells` (before any drop of the others) */
-  n_exact?: number;
-  n_cells?: number;
-  /** the backend chose (no choice was sent: a Zarr's load, a merge input, an older app) */
-  auto: boolean;
-  /** as the history shows it: "X ← logcounts · counts rebuilt (6,505 exact)" */
+  pending: boolean;
+  /** as History shows it: "analyze with logcounts · raw counts: counts" */
   text: string;
-  /** the choice made at open, kept when the Expression data step changes it later: the History load row shows its
-   *  `text`, and a reopen of the source (Stop, the switcher) sends it again. Absent when the open chose nothing (the
-   *  file had X and a counts-like matrix). */
-  open?: { x_layer: string | null; counts: CountsChoice; text: string };
+  /** the choice made at open, kept when the steps change the roles later: the History load row shows its `text`, a
+   *  reopen of the source (Stop, the switcher) sends it again. Absent when nothing was chosen at open. */
+  open?: { roles: LayerRoles; analyze: string | null; text: string };
 }
 
 /** One dataset in a Jupyter kernel's memory (`dataset.live`): its id, name, size in memory (a Zarr in view only: what
@@ -625,9 +626,12 @@ export interface PanelState {
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
   combined?: { rule: string; methods: string[] } | null;
-  /** Expression data (rpc, `set_expression`): the muted line under Counts ("All 8,057 cells exact", "6,505 of 8,057
-   *  cells exact · the rest rounded", "Steps that need counts are off"), null for a layer */
-  expression?: { counts_note: string | null };
+  /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind; the dataset is view only */
+  layer_roles?: { matrices: { name: string; kind: MatrixKind; label: string }[]; pending: boolean };
+  /** Transform layer (rpc, `transform_layer`): the note under Rebuild counts ("6,558 of 8,057 cells exact · the rest
+   *  rounded"), the amber "Source isn't raw counts", "Adds about 320 MB", and why Rebuild counts is off for the source
+   *  ("Needs a reversible log-normalized layer"; null: it isn't) */
+  transform?: { exact_note: string | null; source_note: string | null; adds: string | null; rebuild_reason: string | null };
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along
@@ -1224,15 +1228,15 @@ export interface DatasetInfo {
   missing?: string[];
   /** mtx folder: why it can't be read as one dataset (several prefixes) */
   problem?: string;
-  /** .h5ad, local .zarr: what X and the layers hold, for the size check's Expression data section */
+  /** .h5ad, local .zarr: what X and the layers hold, for the size check's Layer roles */
   expression?: ExpressionInfo;
 }
 
-/** The expression choice an open sends (`dataset.open`, `dataset.view` for its later load, `dataset.load`): omitted,
- *  the backend's defaults (those of `ExpressionInfo`). `x_layer` null keeps X. */
+/** The layer roles an open sends (`dataset.open`, `dataset.view` for its later load, `dataset.load`): omitted, the
+ *  recorded ones, else none (no X: view only). `analyze` null: Decide later (view only). */
 export interface ExpressionChoice {
-  x_layer?: string | null;
-  counts?: CountsChoice;
+  roles?: LayerRoles;
+  analyze?: string | null;
 }
 
 export interface Methods {
