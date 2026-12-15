@@ -1,0 +1,236 @@
+"""Plugins (sclab_web.plugins): third-party distributions with a ``sclab_web.plugins`` entry point add steps that sclab
+knows nothing about. The fake plugins here are real distributions on sys.path (a dist-info folder with
+entry_points.txt, which importlib.metadata reads as for an installed package): one that works, one that fails on
+import, one whose step takes a built-in's name, one whose step constructor raises. Synthetic data only."""
+
+from __future__ import annotations
+
+import json
+import sys
+import textwrap
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import pytest
+
+from sclab_web import plugins, rpc
+
+FAKE = '''
+import pandas as pd
+
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_sclab_method
+
+
+def label_columns(adata, column, prefix, upper):
+    """The plugin's own library function (what the generated code calls)."""
+    values = adata.obs[column].astype(str)
+    adata.obs[f"{prefix}_label"] = pd.Categorical(values.str.upper() if upper else values)
+    adata.obs[f"{prefix}_score"] = (values.str.len() / 10).astype(float).to_numpy()
+
+
+@register_sclab_method("Annotation", short_label="Fake")
+class FakeLabel(ProcessorStepBase):
+    name = "fake_label"
+    description = "Fake Label"
+    params = [
+        schema.Choice("column", "Column", schema.ObsColumns()),
+        schema.Bool("upper", "Upper case", True),
+        schema.Text("prefix", "Prefix", "fake"),
+    ]
+
+    def validate(self, params):
+        if not params.get("column"):
+            return "Choose a column"
+        return None
+
+    def tool(self, params):
+        return "Python · fakeplug.label_columns"
+
+    def to_code(self, params):
+        args = ", ".join(f"{k}={params[k]!r}" for k in ("column", "prefix", "upper"))
+        return f"import fakeplug\\nfakeplug.label_columns(adata, {args})"
+
+    @staticmethod
+    def outputs(params, adata):
+        p = params.get("prefix", "fake")
+        return [{"kind": "obs_columns", "location": {"obs": [f"{p}_label", f"{p}_score"]}, "title": "Fake labels"}]
+
+    def function(self, column=None, upper=True, prefix="fake"):
+        label_columns(self.parent.dataset.adata, column, prefix, upper)
+'''
+
+BROKEN = "raise ImportError('needs a package that is not there')\n"
+
+DUP = '''
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_sclab_method
+
+
+def register():
+    @register_sclab_method("Processing")
+    class MyQC(ProcessorStepBase):
+        name = "my_qc"
+        description = "QC"  # sclab's own QC's
+        params = [schema.Bool("x", "X")]
+'''
+
+BADINIT = '''
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_sclab_method
+
+
+@register_sclab_method("Annotation")
+class BadInit(ProcessorStepBase):
+    name = "bad_init"
+    description = "Bad Init"
+    params = [schema.Bool("x", "X")]
+
+    def __init__(self, parent):
+        raise ValueError("no model folder")
+'''
+
+PLUGINS = {  # distribution -> (module, its source, entry point value)
+    "fakeplug": ("fakeplug", FAKE, "fakeplug"),
+    "brokenplug": ("brokenplug", BROKEN, "brokenplug"),
+    "dupplug": ("dupplug", DUP, "dupplug:register"),
+    "badplug": ("badplug", BADINIT, "badplug"),
+}
+
+
+def call(method, **params):
+    r = json.loads(rpc.dispatch_sync(method, json.dumps(params)))
+    assert r["ok"], r["error"]
+    return r["result"]
+
+
+def fail(method, **params):
+    r = json.loads(rpc.dispatch_sync(method, json.dumps(params)))
+    assert not r["ok"], r
+    return r["error"]
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory):
+    """The fake plugins, installed as a pip install would leave them (a module and its dist-info), on sys.path."""
+    root = tmp_path_factory.mktemp("site")
+    for dist, (module, source, value) in PLUGINS.items():
+        (root / f"{module}.py").write_text(textwrap.dedent(source))
+        info = root / f"{dist}-0.1.0.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: 0.1.0\n")
+        (info / "entry_points.txt").write_text(f"[sclab_web.plugins]\n{dist.removesuffix('plug')} = {value}\n")
+    sys.path.insert(0, str(root))
+    call("dataset.close")
+    plugins.reset()
+    yield root
+    call("dataset.close")
+    plugins.reset()
+    sys.path.remove(str(root))
+    for _, (module, _, _) in PLUGINS.items():
+        sys.modules.pop(module, None)
+
+
+@pytest.fixture()
+def data(tmp_path, site):
+    rng = np.random.default_rng(0)
+    counts = rng.poisson(1.0, (40, 15)).astype(np.float32)
+    obs = pd.DataFrame({"group": pd.Categorical(rng.choice(["a", "bb", "ccc"], 40))}, index=[f"c{i}" for i in range(40)])
+    a = ad.AnnData(X=counts, obs=obs, var=pd.DataFrame(index=[f"g{i}" for i in range(15)]))
+    path = str(tmp_path / "plug.h5ad")
+    a.write_h5ad(path)
+    # the full path as the name: the generated code reads it back
+    call("dataset.open", path=path, name=path)
+    yield path
+    call("dataset.close")
+
+
+def by_name(listed):
+    return {p["name"]: p for p in listed}
+
+
+def test_env_info_lists_plugins(site):
+    got = by_name(call("env.info")["plugins"])
+    assert set(got) == {"fake", "broken", "dup", "bad"}
+    fake = got["fake"]
+    assert fake["package"] == "fakeplug" and fake["version"] == "0.1.0" and fake["error"] is None
+    assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "Annotation"}]
+    # packages.list (Settings) carries the same list
+    assert by_name(call("packages.list")["plugins"]) == got
+
+
+def test_broken_plugins_reported_not_fatal(site, data):
+    got = by_name(call("env.info")["plugins"])
+    assert got["broken"]["error"] == "ImportError: needs a package that is not there"
+    assert got["broken"]["steps"] == []
+    # a step named like sclab's own: refused, its class out of the registry (sclab would refuse to build any Session)
+    assert got["dup"]["error"] == "ValueError: step name taken · QC" and got["dup"]["steps"] == []
+    steps = {s["name"]: s for s in call("steps.list")}
+    assert "my_qc" not in steps and "qc" in steps
+    # a constructor that raises: listed, unavailable with the error; the others build
+    bad = steps["bad_init"]
+    assert bad["available"] is False and bad["unavailable"] == "badplug · ValueError: no model folder"
+    assert steps["fake_label"]["available"] is True
+
+
+def test_step_schema_and_panel(data):
+    st = next(s for s in call("steps.list") if s["name"] == "fake_label")
+    assert st["category"] == "Annotation" and st["label"] == "Fake Label" and st["short_label"] == "Fake"
+    assert [(p["type"], p["name"], p["default"]) for p in st["params"]] == [
+        ("Choice", "column", None),
+        ("Bool", "upper", True),
+        ("Text", "prefix", "fake"),
+    ]
+    panel = call("step.panel_state", step="fake_label", params={})
+    assert panel["reason"] == "Choose a column" and panel["unavailable"] is None
+    assert ["group", "group"] in panel["params"]["column"]["options"]
+    panel = call("step.panel_state", step="fake_label", params={"column": "group"})
+    assert panel["reason"] is None and panel["tool"] == "Python · fakeplug.label_columns"
+    # refused like a built-in step: nothing recorded
+    call("step.panel_state", step="fake_label", unset=["column"])
+    assert fail("step.run", step="fake_label", params={})["message"] == "Choose a column"
+    assert call("dataset.summary")["history"] == []
+
+
+def test_run_history_code_replay(data):
+    out = call("step.run", step="fake_label", params={"column": "group", "prefix": "fk"})
+    assert out["entry"]["step"] == "Fake Label" and out["entry"]["status"] == "success"
+    assert out["entry"]["params"] == {"column": "group", "upper": True, "prefix": "fk"}
+    obs = {o["name"]: o for o in out["summary"]["obs"]}
+    assert obs["fk_label"]["kind"] == "categorical" and obs["fk_score"]["kind"] == "numeric"
+    want = rpc.S.adata.obs[["fk_label", "fk_score"]].copy()
+    assert set(want["fk_label"].cat.categories) == {"A", "BB", "CCC"}
+    history = out["summary"]["history"]
+
+    # the generated code runs in a plain namespace: the plugin's own import and call
+    code = call("session.code")["code"]
+    assert "# Fake Label\nimport fakeplug\nfakeplug.label_columns(adata, column='group', prefix='fk', upper=True)" in code
+    ns: dict = {}
+    exec(compile(code, "generated", "exec"), ns)
+    pd.testing.assert_frame_equal(ns["adata"].obs[["fk_label", "fk_score"]], want)
+
+    # History replays on a fresh copy of the data with the same params
+    call("dataset.open", path=data, name=data)
+    assert "fk_label" not in rpc.S.adata.obs
+    call("session.replay", entries=history)
+    pd.testing.assert_frame_equal(rpc.S.adata.obs[["fk_label", "fk_score"]], want)
+    assert call("dataset.summary")["history"][0]["params"] == history[0]["params"]
+    # the results registry knows what it wrote
+    assert any(r.get("step") == "Fake Label" for r in rpc.S.session.results())
+
+
+def test_no_plugins_switch(site, monkeypatch):
+    monkeypatch.setenv("SCLAB_WEB_NO_PLUGINS", "1")
+    plugins.reset()
+    try:
+        assert call("env.info")["plugins"] == []
+    finally:
+        monkeypatch.delenv("SCLAB_WEB_NO_PLUGINS")
+        plugins.reset()
+        for _, (module, _, _) in PLUGINS.items():  # imported once: so that the next load registers them again
+            sys.modules.pop(module, None)
+    assert {p["name"] for p in call("env.info")["plugins"]} == {"fake", "broken", "dup", "bad"}
