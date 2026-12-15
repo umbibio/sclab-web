@@ -1,7 +1,7 @@
 {
   "name": "sclab-web",
   "private": true,
-  "version": "0.1.0-dev.30",
+  "version": "0.1.0-dev.31",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -33,6 +33,7 @@
     "test:datasets": "node scripts/test-datasets-state.mjs",
     "test:form-fields": "node scripts/check-form-fields.mjs",
     "test:open-close": "node scripts/test-open-close.mjs",
+    "test:expression": "node scripts/test-expression.mjs",
     "test:runtime-cache": "node scripts/test-runtime-cache.mjs",
     "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs && node scripts/test-s3-save-state.mjs",
     "test:plugins": "node scripts/test-plugins.mjs",

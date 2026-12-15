@@ -15,6 +15,7 @@
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import { count, verdict, type HvgOption } from './verdict';
+  import { countsNote, countsOptions, keepExactLabel, xOptions } from '../../state/expression';
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
@@ -129,6 +130,15 @@
     { st: p.phase === 'preparing' ? 'now' : 'todo', label: 'Preparing the workspace', detail: '' },
   ]);
 
+  /** Expression data (no X, or no counts-like matrix): Use as X, Counts and its note, Keep only the exact cells; the
+   *  form lives on the pending open (dataset.openPending sends it) */
+  const expr = $derived(info.expression?.show ? info.expression : null);
+  const form = $derived(p.expression ?? null);
+  const exprX = $derived(expr ? xOptions(expr) : []);
+  const exprCounts = $derived(expr ? countsOptions(expr) : []);
+  const exprNote = $derived(expr && form ? countsNote(expr, form.counts) : null);
+  const keepLabel = $derived(expr && form ? keepExactLabel(expr, form.counts) : null);
+
   const err = $derived(p.error);
   const oom = $derived(!!err && /MemoryError|out of memory/i.test(`${err.type} ${err.message}`));
 
@@ -197,6 +207,32 @@
           </label>
         {/if}
       </div>
+
+      {#if expr && form}
+        <section class="sec expr" aria-labelledby="sc-expr-title">
+          <h3 id="sc-expr-title">Expression data</h3>
+          {#if expr.headline}<p class="expr-head">{expr.headline}</p>{/if}
+          <label class="expr-field">
+            <span class="lbl">Use as X</span>
+            <select name="size-expr-x" class="field" data-sc="field" bind:value={form.x}>
+              {#each exprX as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+            </select>
+          </label>
+          <label class="expr-field">
+            <span class="lbl">Counts</span>
+            <select name="size-expr-counts" class="field" data-sc="field" bind:value={form.counts}>
+              {#each exprCounts as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
+            </select>
+          </label>
+          {#if exprNote}<p class="cap expr-note">{exprNote}</p>{/if}
+          {#if keepLabel}
+            <label class="expr-keep">
+              <input name="size-expr-keep-exact" type="checkbox" bind:checked={form.keepExact} />
+              <span>{keepLabel}</span>
+            </label>
+          {/if}
+        </section>
+      {/if}
 
       <div class="sec verdict-sec">
         <section aria-label="Verdict" class="verdict {v.level}">
@@ -399,6 +435,36 @@
   }
   .verdict-sec {
     gap: var(--sc-s-3);
+  }
+  .expr-head {
+    color: var(--sc-warn-ink);
+    font-size: var(--sc-fs-sm);
+  }
+  .expr-field {
+    display: grid;
+    grid-template-columns: 90px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .expr-field .lbl {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .expr-note {
+    margin-left: calc(90px + var(--sc-s-2));
+  }
+  .expr-keep {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    margin-left: calc(90px + var(--sc-s-2));
+    cursor: pointer;
+  }
+  .expr-keep input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--sc-ink);
   }
   h3 {
     font-size: var(--sc-fs-sm);

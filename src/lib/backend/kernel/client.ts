@@ -707,7 +707,13 @@ export class KernelBackend implements Backend {
   private wireParams(method: Method, p: Record<string, unknown>): Record<string, unknown> {
     if (method === 'dataset.open' || method === 'dataset.view') {
       const staged = p.staged as { path: string; name: string };
-      const replace = { ...(p.replace ? { replace: true } : {}), ...(p.activate === false ? { activate: false } : {}) };
+      const replace = {
+        ...(p.replace ? { replace: true } : {}),
+        ...(p.activate === false ? { activate: false } : {}),
+        // the expression choice (size check, reopen): only the keys sent; a null x_layer (keep X) passes
+        ...(p.x_layer !== undefined ? { x_layer: p.x_layer } : {}),
+        ...(p.counts !== undefined ? { counts: p.counts } : {}),
+      };
       return method === 'dataset.open'
         ? { path: staged.path, name: staged.name, max_barcodes: p.max_barcodes ?? null, workflow: p.workflow ?? null, ...(p.origin ? { origin: p.origin } : {}), ...replace }
         : { path: staged.path, name: staged.name, workflow: p.workflow ?? null, ...replace };

@@ -34,7 +34,7 @@ import { packages, type InstallChoice } from './packages.svelte';
 import { kernelRestart } from './kernelRestart.svelte';
 import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
-import { ranMarks, runKey } from './ranmarks';
+import { exprMarks, ranMarks, runKey } from './ranmarks';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { hostLock } from './kernelLock.svelte';
@@ -375,6 +375,22 @@ class Steps {
     }
     return out;
   });
+
+  /** Earlier steps after the Expression data step (state/ranmarks exprMarks), by item key. */
+  private exprByItem = $derived.by(() => {
+    const out = new Set<string>();
+    for (const k of exprMarks(dataset.summary?.history ?? [])) {
+      const [step, slot] = k.split('|');
+      const key = this.keyOf({ step, slot });
+      if (key) out.add(key);
+    }
+    return out;
+  });
+
+  /** An item's last successful run came before the Expression data step changed X or the counts (not in view only). */
+  exprMarked(key: string): boolean {
+    return !ui.viewOnly && this.status(key) === 'ok' && this.exprByItem.has(key);
+  }
 
   /** The last run (state/lastRun): the item of the latest successful History entry that ran a step. */
   private lastRunOf = $derived.by<LastRun | null>(() =>

@@ -7,6 +7,7 @@
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
   import { ranTip } from '../../state/ranmarks';
+  import { EXPR_TIP } from '../../state/expression';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
@@ -18,7 +19,9 @@
   const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
   /** cells its last run saw, when a Keep / Drop came after it (0: not marked) */
   const ran = $derived(steps.ranOn(item.key));
-  const ranText = $derived(ran ? ranTip(ran) : '');
+  /** ran before the Expression data step changed X or the counts: the same mark, its own tooltip */
+  const expr = $derived(steps.exprMarked(item.key));
+  const ranText = $derived([ran ? ranTip(ran) : '', expr ? EXPR_TIP : ''].filter(Boolean).join(' · '));
   /** "Last run · 14:03" when this chip is the last run's (the tooltip adds it before any "Ran on" text) */
   const lastTip = $derived(last ? steps.lastRunTip(item.key) : '');
   const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}${lastTip ? ` · ${lastTip}` : ''}${ranText ? ` · ${ranText}` : ''}`);
@@ -42,7 +45,7 @@
   <StatusIcon {st} size={14} chip={selected ? 'current' : 'other'} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
-  {#if ran}<Icon name="clock" size={12} class="mark" />{/if}
+  {#if ran || expr}<Icon name="clock" size={12} class="mark" />{/if}
   {#if lastTip}<span class="last" aria-hidden="true"></span>{/if}
 </button>
 
