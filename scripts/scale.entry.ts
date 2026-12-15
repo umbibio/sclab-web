@@ -11,6 +11,6 @@ export { binAt, slotAt } from '../src/lib/plot/dist1dDraw';
 export { scaleModel, yScale, geometry, tipOf } from '../src/lib/plot/genesDraw';
 export { OPTS_DEF } from '../src/lib/state/genes';
 export { controlsOf, specOf, stateKey, sameState, genesFigOf } from '../src/lib/state/views.svelte';
-export { freshControls, distOf, scaleOfDist, withScales, plots } from '../src/lib/state/plots.svelte';
+export { freshControls, distOf, scaleOfDist, distWithScale, withScales, plots } from '../src/lib/state/plots.svelte';
 export { coordsRequest, distRequest } from '../src/lib/state/plotData.svelte';
 export { dataset } from '../src/lib/state/dataset.svelte';

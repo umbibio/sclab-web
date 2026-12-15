@@ -37,6 +37,7 @@ import {
   logByDefault,
   plots,
   scaleOfDist,
+  distWithScale,
   varName,
   widthOf,
   type Colorscale,
@@ -176,14 +177,15 @@ const colormapOf = (v: unknown): Colorscale | null => (COLORSCALES.includes(v as
  *  variable, a categorical color groups it, histogram_nbins). */
 function distSpecOf(spec: ViewSpec): DistSpec | null {
   const w = spec.web?.dist;
-  if (w && typeof w === 'object') return w as DistSpec;
+  // a view saved before the scales keeps what it showed (distWithScale)
+  if (w && typeof w === 'object') return distWithScale(w as DistSpec);
   const c = spec.controls;
   if (c.n_dimensions !== '1D') return null;
   const ax = String(c.selected_axes_1 ?? '');
   const color = typeof c.color === 'string' ? c.color : '';
   const cat = (dataset.summary?.obs ?? []).some((o) => o.name === color && o.kind !== 'numeric');
   const nb = String(c.histogram_nbins ?? '');
-  return { v: `${c.data_key === 'metadata' ? 'obs' : 'comp'}:${ax}`, layer: null, hist: 'hist', bins: BIN_OPTS.includes(nb) ? nb : 'auto', group: cat ? color : null, gkind: 'violin' };
+  return distWithScale({ v: `${c.data_key === 'metadata' ? 'obs' : 'comp'}:${ax}`, layer: null, hist: 'hist', bins: BIN_OPTS.includes(nb) ? nb : 'auto', group: cat ? color : null, gkind: 'violin' });
 }
 
 const dimsIn = (v: unknown) => (v === '1D' || v === '3D' ? v : '2D');
@@ -225,7 +227,7 @@ export function specOf(p: PinState, base: { id: string; name: string; created: s
   const dims = dimsOf(c, s);
   const z = dims === '2D' ? p.zoom : null;
   const d1 = dims === '1D' ? distOf(c, s) : null;
-  // the scale as shown (a count column's default Log written out)
+  // the scale as shown (null written out as Linear)
   const dist = d1 && { ...d1, scale: scaleOfDist(d1) };
   return {
     v: 3,

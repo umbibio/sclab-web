@@ -324,8 +324,8 @@ function transform1(v) {
     layers: [],
     history: [],
   };
-  const c = { ...freshControls('metadata', ['total_counts', 'pct_counts_mt']), scale_2: 'log1p', scale_color: 'log', color: 'pct_counts_mt' };
-  eq([c.scale_1, c.scale_2], ['log', 'log1p'], 'a count column starts on Log');
+  eq(freshControls('metadata', ['total_counts', 'pct_counts_mt']).scale_1, 'linear', 'a count column starts Linear');
+  const c = { ...freshControls('metadata', ['total_counts', 'pct_counts_mt']), scale_1: 'log', scale_2: 'log1p', scale_color: 'log', color: 'pct_counts_mt' };
   const pin = { controls: c, zoom: null, camera: null, size: [800, 600], markerPx: 3, layer: null };
   const spec = specOf(pin, { id: 'v1', name: 'View 1', created: 'now' });
   eq(spec.web.scales, { x: 'log', y: 'log1p', color: 'log' }, 'pinned: the scales in web.scales');
@@ -342,13 +342,24 @@ function transform1(v) {
   eq(controlsOf(oldLog).scale_2, 'log', "older view with sclab's log_axes_2: Log, as it was drawn");
   const emb = { ...old, controls: { ...old.controls, data_key: 'X_umap', log_axes_1: true }, web: { scales: { x: 'log' } } };
   eq(controlsOf(emb).scale_1, 'linear', 'embeddings: always Linear');
-  // 1D: the scale written out (a count column's default Log), older 1D views keep the count default
-  const c1 = { ...c, n_dimensions: '1D', dist: { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' } };
+  // 1D: the scale written out; count columns start Linear like any other (designer 2026-12-15 #2)
+  const c1 = { ...c, n_dimensions: '1D', dist: { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin', scale: null } };
   const s1 = specOf({ ...pin, controls: c1 }, { id: 'v2', name: 'View 2', created: '' });
-  eq(s1.web.dist.scale, 'log', '1D pin: the scale as shown');
-  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(s1))).dist), 'log', '1D restored on Log');
-  const p1 = { ...c1, dist: { ...c1.dist, v: 'obs:pct_counts_mt' } };
-  eq(S.scaleOfDist(S.distOf(p1)), 'linear', '1D older view of a non-count column: Linear');
+  eq(s1.web.dist.scale, 'linear', '1D pin of a count column left alone: Linear written out');
+  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(s1))).dist), 'linear', '1D restored on Linear');
+  const s1l = specOf({ ...pin, controls: { ...c1, dist: { ...c1.dist, scale: 'log' } } }, { id: 'v3', name: 'View 3', created: '' });
+  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(s1l))).dist), 'log', '1D picked Log: restored on Log');
+  // a 1D view saved before the scales (no dist.scale) keeps what it showed: Log for a count column
+  const { scale: _s, ...noScale } = c1.dist;
+  const old1 = { ...s1, web: { ...s1.web, dist: noScale } };
+  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(old1))).dist), 'log', 'older 1D view of a count column: Log, as it was drawn');
+  const old1b = { ...s1, web: { ...s1.web, dist: { ...noScale, v: 'obs:pct_counts_mt' } } };
+  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(old1b))).dist), 'linear', 'older 1D view of a non-count column: Linear');
+  // fresh controls and a newly picked count column: Linear
+  const fc = freshControls('metadata', ['total_counts', 'n_genes_by_counts']);
+  eq([fc.scale_1, fc.scale_2], ['linear', 'linear'], 'count columns start Linear');
+  eq(S.scaleOfDist({ v: 'obs:total_counts', scale: null }), 'linear', '1D count column starts Linear');
+  eq(S.scaleOfDist(S.distOf({ ...c1, dist: { ...c1.dist, scale: undefined } })), 'linear', '1D scale unset: Linear');
   // Genes views: options without yscale are Linear
   const gv = { v: 3, id: 'g', name: 'G', created: '', source: 'genes', controls: {}, genes: { gene: 'CD3E', layer: null, x: 'leiden', split: '', o: { mark: 'violin' } } };
   eq(genesFigOf(gv).o.yscale, 'linear', 'older Genes view: Expression scale Linear');
@@ -358,6 +369,8 @@ function transform1(v) {
   const { scale_1: _a, scale_2: _b, scale_color: _c, ...pre } = freshControls('metadata', ['pct_counts_mt', 'total_counts']);
   const w = S.withScales({ ...pre, log_axes_1: false, log_axes_2: true });
   eq([w.scale_1, w.scale_2, w.scale_color], ['linear', 'log', 'linear'], 'stored controls without scales: Linear, Log where log_axes said so');
+  const w1 = S.withScales({ ...pre, n_dimensions: '1D', dist: { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' } });
+  eq(S.scaleOfDist(w1.dist), 'log', 'stored 1D record of a count column (before the scales): Log, as it was drawn');
   section('view persistence (old views → Linear)');
 }
 

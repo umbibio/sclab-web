@@ -55,8 +55,8 @@ export interface DistSpec {
   group: string | null;
   /** grouped: violins or strips */
   gkind: 'violin' | 'strip';
-  /** the value axis (an obs column or a gene; components stay linear); null or missing: Log for count columns, else
-   *  Linear (scaleOfDist) */
+  /** the value axis (an obs column or a gene; components stay linear); null: Linear. Missing (saved before the scales):
+   *  as drawn then, Log for a count column (distWithScale) */
   scale?: AxisScale | null;
 }
 
@@ -71,7 +71,7 @@ export interface PlotControls {
   selected_axes_2: string;
   /** 3D only ('' otherwise) */
   selected_axes_3: string;
-  /** metadata axes: Linear, Log (log10; values ≤ 0 left out) or Log (x+1); Log by default for count columns, Linear
+  /** metadata axes: Linear, Log (log10; values ≤ 0 left out) or Log (x+1); Linear to start (Log is the user's pick), Linear
    *  on embeddings (web only: sclab's log_axes_1 / log_axes_2 are written from these, true on Log) */
   scale_1: AxisScale;
   scale_2: AxisScale;
@@ -230,18 +230,23 @@ export function axisIndex(dataKey: string, key: string, width: number): number {
   return i >= 0 && i < width ? i : -1;
 }
 
-/** Count columns: drawn on a log axis by default (Plot.dc.html). */
+/** Count columns: the Genes trend's x on a log axis; the 1D plot drew them on Log before the scales (distWithScale). */
 const LOG_COLUMNS = new Set(['total_counts', 'n_genes_by_counts', 'n_genes', 'n_counts']);
 export const logByDefault = (column: string) => LOG_COLUMNS.has(column);
 
-/** The scale an axis takes when its column is picked: Log for count columns on metadata, else Linear. */
-export const axisScaleFor = (dataKey: string, column: string): AxisScale => (dataKey === 'metadata' && logByDefault(column) ? 'log' : 'linear');
-
-/** The 1D plot's value scale: as set, else Log for a count column; components are always Linear (embeddings). */
+/** The 1D plot's value scale: as set, else Linear (every axis starts Linear; Log is the user's pick); components are
+ *  always Linear (embeddings). */
 export function scaleOfDist(d: Pick<DistSpec, 'v' | 'scale'>): AxisScale {
   const p = varParts(d.v);
   if (!p || p.t === 'comp') return 'linear';
-  return d.scale ?? (p.t === 'obs' && logByDefault(p.name) ? 'log' : 'linear');
+  return d.scale ?? 'linear';
+}
+
+/** 1D settings saved before the scales (no `scale`) keep what they showed: Log for a count column, else Linear. */
+export function distWithScale<D extends Pick<DistSpec, 'v' | 'scale'>>(d: D): D {
+  if (d.scale !== undefined) return d;
+  const p = varParts(d.v);
+  return { ...d, scale: p?.t === 'obs' && logByDefault(p.name) ? 'log' : null };
 }
 
 /** Columns of an embedding (0 when the data key isn't one). */
@@ -417,8 +422,8 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     selected_axes_1: axes[0],
     selected_axes_2: axes[1],
     selected_axes_3: '',
-    scale_1: axisScaleFor(dataKey, axes[0]),
-    scale_2: axisScaleFor(dataKey, axes[1]),
+    scale_1: 'linear',
+    scale_2: 'linear',
     log_axes_3: false,
     dist: null,
     color: null,
@@ -434,12 +439,13 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
 }
 
 /** Controls kept from before the scales (a stored dataset record): log_axes_1 / log_axes_2 as Log, else Linear; the
- *  color Linear. */
+ *  color Linear; the 1D plot as it showed (distWithScale). */
 export function withScales(c: PlotControls): PlotControls {
   const o = c as PlotControls & { log_axes_1?: unknown; log_axes_2?: unknown };
   const meta = c.data_key === 'metadata';
   return {
     ...c,
+    dist: c.dist ? distWithScale(c.dist) : c.dist,
     scale_1: meta ? scaleOf(c.scale_1, o.log_axes_1 ? 'log' : 'linear') : 'linear',
     scale_2: meta ? scaleOf(c.scale_2, o.log_axes_2 ? 'log' : 'linear') : 'linear',
     scale_color: scaleOf(c.scale_color),
@@ -527,7 +533,7 @@ class Plots {
       const key = autoDataKey(s);
       if (key !== m.data_key || this.followData) {
         const axes = defaultAxes(s, key);
-        c = { ...m, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: axisScaleFor(key, axes[0]), scale_2: axisScaleFor(key, axes[1]) };
+        c = { ...m, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
       }
     }
     if (this.followColor && !c.gene) {
@@ -935,7 +941,7 @@ class Plots {
     const axes = defaultAxes(s, key);
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
-    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: axisScaleFor(key, axes[0]), scale_2: axisScaleFor(key, axes[1]) };
+    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
   }
 
   /** The main plot colored by obs column `col` (a gene color gives way), in view. */
@@ -949,7 +955,7 @@ class Plots {
   }
 
   /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis
-   *  takes its default log scale. */
+   *  starts Linear. */
   update(patch: Partial<PlotControls>) {
     const base = this.shownBase();
     if (!base) return;
@@ -962,9 +968,9 @@ class Plots {
       if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
     }
     if (next.data_key === 'metadata') {
-      // a new axis takes its default scale, unless the same patch sets one
-      if ((next.selected_axes_1 !== base.selected_axes_1 || next.data_key !== base.data_key) && patch.scale_1 === undefined) next.scale_1 = axisScaleFor('metadata', next.selected_axes_1);
-      if ((next.selected_axes_2 !== base.selected_axes_2 || next.data_key !== base.data_key) && patch.scale_2 === undefined) next.scale_2 = axisScaleFor('metadata', next.selected_axes_2);
+      // a new axis starts Linear, unless the same patch sets its scale
+      if ((next.selected_axes_1 !== base.selected_axes_1 || next.data_key !== base.data_key) && patch.scale_1 === undefined) next.scale_1 = 'linear';
+      if ((next.selected_axes_2 !== base.selected_axes_2 || next.data_key !== base.data_key) && patch.scale_2 === undefined) next.scale_2 = 'linear';
     } else {
       next.scale_1 = next.scale_2 = 'linear';
     }
