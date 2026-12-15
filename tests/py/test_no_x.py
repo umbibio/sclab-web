@@ -27,7 +27,8 @@ def fail(method, **params):
     return r["error"]
 
 
-def _no_x(path, layers, fmt="h5ad"):
+def _no_x(path, layers, fmt="h5ad", names=None):
+    """No X; the layers ``layers`` ("counts", "logcounts"), named by ``names`` (default: the same)."""
     rng = np.random.default_rng(0)
     counts = rng.poisson(1.0, (30, 12))
     counts[:, 0] += 1
@@ -35,7 +36,7 @@ def _no_x(path, layers, fmt="h5ad"):
     a.obsm["X_umap"] = rng.normal(size=(30, 2))
     mats = {"counts": sp.csr_matrix(counts.astype(np.float32)), "logcounts": sp.csr_matrix(np.log1p(counts).astype(np.float32))}
     for k in layers:
-        a.layers[k] = mats[k]
+        a.layers[(names or {}).get(k, k)] = mats[k]
     assert a.X is None
     out = str(path / f"nox.{fmt}")
     a.write_h5ad(out) if fmt == "h5ad" else a.write_zarr(out)
@@ -49,14 +50,17 @@ def clean():
     call("dataset.close")
 
 
+UNKNOWN = {"logcounts": "lc", "counts": "c"}  # names that hint no role: nothing inferred
+
+
 def test_opens_view_only_with_nothing_assigned(tmp_path):
-    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
+    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"], names=UNKNOWN), name="nox.h5ad")
     assert s["roles_pending"] is True and s["lazy"] is False  # not a Zarr to load: the roles first
     assert s["open_warnings"] == [expression.SET_ROLES_FIRST]  # nothing was chosen: the toast
     assert s["expression"]["pending"] is True and s["expression"]["analyze"] is None
     a = rpc.S.adata
     assert a.X is None and len([k for k in a.layers.keys() if k is not None]) == 0  # still in the file
-    assert set(s["layers"]) == {"logcounts", "counts"}
+    assert set(s["layers"]) == {"lc", "c"}
     # browsing works: obs, obsm, plots of stored columns
     assert call("plot.coords", data_key="X_umap", x=0, y=1)
     assert call("obs.table", offset=0, limit=10)
@@ -66,23 +70,33 @@ def test_opens_view_only_with_nothing_assigned(tmp_path):
         assert ps["reason"] == expression.SET_ROLES_FIRST and ps["needs_load"] is False, step
     assert fail("step.run", step="umap")["message"] == expression.SET_ROLES_FIRST
     ps = call("step.panel_state", step=expression.ROLES_STEP)
-    assert ps["reason"] is None
+    assert ps["reason"] == expression.NO_ANALYZE  # nothing chosen yet
     assert ps["layer_roles"]["pending"] is True
-    assert ps["params"]["roles"]["value"] == {"logcounts": "lognorm", "counts": "counts"}
-    assert ps["params"]["analyze"]["value"] == "logcounts"
+    assert ps["params"]["roles"]["value"] == {}  # nothing inferred: every row "Choose a role"
+    assert ps["params"]["analyze"]["value"] is None and ps["params"]["analyze"]["options"] == [["Decide later", None]]
     assert fail("snapshot.write", path=str(tmp_path / "s.h5ad"))["message"] == expression.SET_ROLES_FIRST
     assert call("dataset.live")["datasets"][0]["lazy"] is False
 
 
+def test_no_dialog_confident_roles(tmp_path):
+    # no dialog, nothing recorded: names and content agree, the roles are applied
+    s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
+    assert "roles_pending" not in s and "open_warnings" not in s
+    assert s["expression"]["text"] == "analyze with logcounts · raw counts: counts"
+    assert s["expression"]["open"]["roles"] == {"logcounts": "lognorm", "counts": "counts"}
+    a = rpc.S.adata
+    assert a.X is a.layers["logcounts"] and rpc.S.session.dataset.counts_layer == "counts"
+
+
 def test_layer_roles_apply_after_view_only(tmp_path):
-    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
-    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"logcounts": "lognorm", "counts": "counts"}, "analyze": "logcounts"})
+    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"], names=UNKNOWN), name="nox.h5ad")
+    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"lc": "lognorm", "c": "counts"}, "analyze": "lc"})
     s = r["summary"]
     assert "roles_pending" not in s and s["lazy"] is False and "open_warnings" not in s
-    assert s["expression"]["text"] == "analyze with logcounts · raw counts: counts"
+    assert s["expression"]["text"] == "analyze with lc · raw counts: c"
     a = rpc.S.adata
-    assert a.X is a.layers["logcounts"]  # a reference, no copy
-    assert rpc.S.session.dataset.counts_layer == "counts" and rpc.S.store is None
+    assert a.X is a.layers["lc"]  # a reference, no copy
+    assert rpc.S.session.dataset.counts_layer == "c" and rpc.S.store is None
     assert r["entry"]["step"] == expression.ROLES_STEP
     assert call("step.panel_state", step="qc")["reason"] is None
     call("step.run", step="qc")
@@ -132,15 +146,25 @@ def test_merge_input_without_x(tmp_path):
 
 
 def test_zarr_view_only_then_roles(tmp_path):
-    p = _no_x(tmp_path, ["logcounts"], fmt="zarr")
+    p = _no_x(tmp_path, ["logcounts"], fmt="zarr", names={"logcounts": "lc"})
     info = call("dataset.inspect", path=p)
     assert (info["n_obs"], info["n_vars"]) == (30, 12)
     v = call("dataset.view", path=p, name="nox.zarr")
     assert v["roles_pending"] is True and v["lazy"] is False and v["open_warnings"] == [expression.SET_ROLES_FIRST]
     s = call("dataset.load")  # no roles: nothing loaded, never a layer picked
     assert s["roles_pending"] is True and rpc.S.adata.X is None
-    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"logcounts": "lognorm"}, "analyze": "logcounts"})
+    r = call("step.run", step=expression.ROLES_STEP, params={"roles": {"lc": "lognorm"}, "analyze": "lc"})
     assert "roles_pending" not in r["summary"] and r["summary"]["lazy"] is False
+    assert rpc.S.adata.X is rpc.S.adata.layers["lc"]
+    assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
+
+
+def test_zarr_no_dialog_confident_roles(tmp_path):
+    # a Zarr opens with no dialog: Load applies the confident roles (a lone "logcounts" layer)
+    p = _no_x(tmp_path, ["logcounts"], fmt="zarr")
+    v = call("dataset.view", path=p, name="nox.zarr")
+    assert "roles_pending" not in v and "open_warnings" not in v
+    call("dataset.load")
     assert rpc.S.adata.X is rpc.S.adata.layers["logcounts"]
     assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
 

@@ -135,7 +135,8 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
     from sclab.io import read_adata
 
     has_x, recorded = expression.peek(path)
-    plan = expression.plan(has_x, recorded, roles, analyze)
+    # no dialog (nothing sent, nothing recorded): the confident roles
+    plan = expression.plan(has_x, recorded, roles, analyze, facts=lambda: expression.file_roles(path))
     if plan["analyze"] is None:
         adata, store = expression.read_lazy(path)
         if not _x_and_layers(store):
@@ -152,6 +153,8 @@ def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
         choice.update({k: n[k] for k in ("x_file", "counts_layer", "counts_from_x")})
+        if n.get("raw_layer"):
+            choice["raw_layer"] = n["raw_layer"]
         n["open"] = choice
         expression.write_note(adata, n)
     else:
@@ -955,7 +958,9 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.source, S.max_barcodes = S.name, None
         adata = read_adata(path, lazy=True)
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
-        plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze)
+        local = not str(path).startswith(("http://", "https://"))  # a URL: a request per sampled block
+        plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze,
+                               facts=(lambda: expression.file_info(S.store, full=False)) if local else None)
         if plan["analyze"] is None:
             choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
             expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
@@ -1016,6 +1021,8 @@ def _loaded(s, plan: dict) -> None:
         choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
         n = expression.apply_roles(s.adata, plan["roles"], plan["analyze"])
         choice.update({k: n[k] for k in ("x_file", "counts_layer", "counts_from_x")})
+        if n.get("raw_layer"):
+            choice["raw_layer"] = n["raw_layer"]
         n["open"] = choice
         expression.write_note(s.adata, n)
     else:

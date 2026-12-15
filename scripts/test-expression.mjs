@@ -58,6 +58,10 @@ eq(E.analyzeOptions(names, roles, true).map((o) => o.label), ['X', 'logcounts', 
 eq(E.analyzeOptions(names, roles, true, false).map((o) => o.label), ['X', 'logcounts', 'raw'], 'the step: no Decide later once something qualifies');
 eq(E.analyzeOptions(['scaled'], { scaled: 'ignore' }, false, false).map((o) => o.label), ['Decide later'], 'the step: Decide later while nothing qualifies');
 eq([E.defaultAnalyze(names, { ...roles, X: 'lognorm' }, true), E.defaultAnalyze(names, roles, true), E.defaultAnalyze(['raw'], { raw: 'counts' }, false), E.defaultAnalyze(['s'], { s: 'scaled' }, false)], ['X', 'logcounts', 'raw', null], 'default: X if it qualifies, a Log-normalized layer, the Raw counts one, Decide later');
+eq(E.defaultAnalyze(['X', 'lc'], { X: 'counts', lc: 'lognorm' }, true), 'lc', 'default: the Log-normalized matrix before a Raw counts X');
+eq([E.SUGGESTED, E.suggestedTip('name', 'lognorm'), E.suggestedTip('content', 'counts'), E.suggestedTip('content', 'lognorm')], ['Suggested', 'Name and content agree', 'Content looks like raw counts', 'Content looks log-normalized'], 'the Suggested tag and its tooltips');
+eq([E.CHOOSE_ROLE, E.UNSET_NOTE, E.anyUnset(['X', 'lc'], { lc: 'lognorm' }), E.anyUnset(['lc'], { lc: 'lognorm' })], ['Choose a role', 'Matrices without a role are ignored', true, false], 'unset rows: Choose a role, the note while any is unset');
+eq([E.rawOtherLabel(18000), E.RAW_NOT_USABLE, E.RAW_OTHER_TIP], ['18,000 genes · differs from X', 'Not usable', 'adata.raw has a different gene set'], 'adata.raw with other genes: the muted row');
 eq(E.analyzeNote('logcounts'), 'Steps read logcounts · nothing is copied', 'the note for a layer');
 eq([E.openLabel({ roles: {}, analyze: null }, 'Open'), E.openLabel({ roles: {}, analyze: 'X' }, 'Open'), E.openLabel(null, 'Open')], ['Open view-only', 'Open', 'Open'], 'Decide later: Open view-only');
 eq(E.setRole({ layers: [{ name: 'logcounts' }, { name: 'raw' }], has_x: false }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, 'logcounts', 'ignore'), { roles: { logcounts: 'ignore', raw: 'counts' }, analyze: 'raw' }, 'a role change: Analyze with back to its default when no longer offered');
@@ -89,8 +93,8 @@ eq(['roles' in sent[0], 'analyze' in sent[0], dataset.summary.expression ?? null
 datasets.add();
 await dataset.prepare({ kind: 'url', url: 'http://example.test/noxraw.h5ad' });
 const info = dataset.pending.info.expression;
-eq([info.show, info.layers.map((l) => [l.name, l.label])], [true, [['logcounts', 'Log-normalized · reversible'], ['raw', 'Integer counts']]], 'noxraw: the section with each matrix and what was detected');
-eq({ ...dataset.pending.expression }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, 'prefilled: the suggestions, Analyze with logcounts');
+eq([info.show, info.layers.map((l) => [l.name, l.label, l.hint])], [true, [['logcounts', 'Log-normalized · reversible', 'name'], ['raw', 'Integer counts', 'name']]], 'noxraw: the section with each matrix, what was detected, Suggested (name and content agree)');
+eq({ ...dataset.pending.expression }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, 'prefilled: the inferred roles, Analyze with logcounts');
 eq([E.INTRO, E.SECTION_TITLE], ['Not saved by sclab · check what each matrix holds', 'Layer roles'], 'the section title and intro');
 sent.length = 0;
 await openPending(null);
@@ -98,6 +102,19 @@ await until(() => !dataset.pending && !steps.busy, 'open noxraw');
 eq([sent[0].roles, sent[0].analyze], [{ logcounts: 'lognorm', raw: 'counts' }, 'logcounts'], 'Open sends the roles and Analyze with');
 eq([dataset.summary.expression.open.text, dataset.rolesPending, dataset.summary.open_warnings ?? null], ['analyze with logcounts · raw counts: raw', false, null], 'recorded, not view only, no toast');
 eq([dataset.reopenChoice(), datasets.current.expression], [{ roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }], 'a reopen of the source sends the same roles');
+
+// ---------- nothing inferred, conflicts, adata.raw with other genes ----------
+for (const [file, roles, analyze, label] of [
+  ['unnamed.h5ad', {}, null, 'Open view-only'],
+  ['nocounts.h5ad', { scaled: 'scaled' }, null, 'Open view-only'],
+  ['rawother.h5ad', {}, null, 'Open view-only'],
+]) {
+  datasets.add();
+  await dataset.prepare({ kind: 'url', url: `http://example.test/${file}` });
+  const ex = dataset.pending.info.expression;
+  eq([ex.show, { ...dataset.pending.expression.roles }, dataset.pending.expression.analyze, E.openLabel(dataset.pending.expression, 'Open'), E.anyUnset(ex.layers.map((l) => l.name), dataset.pending.expression.roles)], [true, roles, analyze, label, true], `${file}: unset rows (Choose a role), Decide later, Open view-only`);
+  if (file === 'rawother.h5ad') eq([ex.layers.map((l) => l.conflict ?? null), ex.raw_other], [[null, 'Named counts · not whole numbers'], { name: 'raw', n_vars: 18000 }], 'rawother: the amber conflict, adata.raw not usable');
+}
 
 // ---------- Decide later: view only, the step Layer roles makes it analyzable ----------
 datasets.add();
@@ -117,7 +134,7 @@ eq([steps.reasons(qc).blocked, steps.canRun(qc)], ['Set layer roles first', fals
 steps.pick(rolesItem.key);
 await until(() => !!steps.panels[rolesItem.key], 'Layer roles panel');
 let panel = steps.panels[rolesItem.key];
-eq([panel.layer_roles.pending, panel.layer_roles.matrices.map((m) => m.name), panel.params.roles.value, panel.params.analyze.value], [true, ['logcounts', 'scaled'], { logcounts: 'lognorm', scaled: 'ignore' }, 'logcounts'], 'the panel: the matrices, the roles, Analyze with');
+eq([panel.layer_roles.pending, panel.layer_roles.matrices.map((m) => m.name), panel.params.roles.value, panel.params.analyze.value], [true, ['logcounts', 'scaled'], { logcounts: 'lognorm', scaled: 'scaled' }, 'logcounts'], 'the panel: the matrices, the roles, Analyze with');
 eq(steps.canRun(rolesItem.key), true, 'Layer roles runs in view only');
 eq(await steps.run(rolesItem.key), true, 'Apply');
 await until(() => !steps.busy, 'Apply done');
@@ -134,7 +151,7 @@ await until(() => !!steps.panels[tfItem.key], 'Transform layer panel');
 panel = steps.panels[tfItem.key];
 eq([panel.params.source.value, panel.params.operation.value, panel.params.new_name.value, panel.params.role.value], ['logcounts', 'rebuild', 'counts', 'counts'], 'prefilled: logcounts, Rebuild counts, counts, Raw counts');
 eq([panel.transform.exact_note, panel.params.keep_exact.label, panel.params.keep_exact.visible, panel.transform.rebuild_reason], ['6,505 of 8,057 cells exact · the rest rounded', 'Keep only the 6,505 exact cells', true, null], 'the note and the checkbox');
-eq(panel.params.source.options.map((o) => o[0]), ['logcounts · Log-normalized', 'scaled · Ignore'], 'Source: each matrix with its role');
+eq(panel.params.source.options.map((o) => o[0]), ['logcounts · Log-normalized', 'scaled · Scaled'], 'Source: each matrix with its role');
 steps.setValue(tfItem.key, 'source', 'scaled');
 await until(() => steps.panels[tfItem.key]?.params.source.value === 'scaled', 'source scaled');
 eq([steps.panels[tfItem.key].transform.rebuild_reason, steps.panels[tfItem.key].params.operation.value], ['Needs a reversible log-normalized layer', 'copy'], 'not reversible: Rebuild counts held off');
@@ -162,13 +179,22 @@ eq(await steps.run(rolesItem.key), true, 'Apply again');
 await until(() => !steps.busy, 'Apply done');
 eq([steps.exprMarked(qc), steps.exprMarked(rolesItem.key)], [true, false], 'QC ran before the roles changed: marked; the step itself never');
 
-// ---------- no X, nothing chosen (no section: an app path without the dialog): view only, the toast ----------
+// ---------- no dialog (nothing sent): the confident roles applied, no toast ----------
 datasets.add();
 await dataset.prepare({ kind: 'url', url: 'http://example.test/nox2.h5ad' });
 dataset.pending.expression = null;
 sent.length = 0;
 await openPending(null);
-await until(() => !dataset.pending && !steps.busy, 'open nox2, nothing chosen');
+await until(() => !dataset.pending && !steps.busy, 'open nox2, nothing sent');
+eq(['roles' in sent[0], dataset.rolesPending, dataset.summary.open_warnings ?? null, dataset.summary.expression.open.text], [false, false, null, 'analyze with logcounts · no raw counts'], 'no dialog: the confident roles, not view only');
+
+// ---------- no X, nothing inferred, nothing chosen (no dialog): view only, the toast ----------
+datasets.add();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/unnamed2.h5ad' });
+dataset.pending.expression = null;
+sent.length = 0;
+await openPending(null);
+await until(() => !dataset.pending && !steps.busy, 'open unnamed2, nothing chosen');
 eq(['roles' in sent[0], dataset.rolesPending, dataset.summary.open_warnings], [false, true, ['Set layer roles first']], 'nothing chosen: view only, the toast');
 eq(toasts.msgs.filter((m) => m.kind === 'warning').map((m) => m.text), ['Set layer roles first'], 'one warning toast, only here');
 

@@ -315,18 +315,32 @@ const LAZY_OK = new Set(['neighbors', 'umap', 'cluster', 'transfer_metadata', 'g
 const EXPR_CELLS = 8_057;
 const LOGCOUNTS_PARTIAL = { name: 'logcounts', kind: 'lognorm_reversible', label: 'Log-normalized · reversible', reversible_fraction: 0.807, target_sum: 10_000, n_exact: 6_505, n_cells: EXPR_CELLS } as const;
 const LOGCOUNTS_EXACT = { ...LOGCOUNTS_PARTIAL, reversible_fraction: 1, n_exact: EXPR_CELLS } as const;
-const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other' } as const;
+const SCALED = { name: 'scaled', kind: 'other', label: 'Scaled or other', negative: true } as const;
 /** dataset.inspect's expression facts of the mock's files, by name: "nox" (no X: logcounts 6,505 of 8,057 exact, scaled),
- *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled);
- *  any other file: none (it has X and counts). Roles and Analyze with as rpc suggests them. */
+ *  "noxraw" (no X: logcounts all exact, raw integer counts), "nocounts" (X log-normalized, not reversible; scaled),
+ *  "unnamed" (no X: "lc" reversible, "c" integer counts: names that hint nothing), "rawother" (X log-normalized, a
+ *  "counts" layer that isn't whole numbers, adata.raw with 18,000 other genes); any other file: none (it has X and
+ *  counts). Roles and Analyze with as rpc infers them (infer_roles: names and content agree; X never, next to others). */
 function mockExpression(name: string): ExpressionInfo | undefined {
   const base = { from_sclab: false, show: true };
+  const named = <T extends object>(l: T) => ({ ...l, hint: 'name' as const });
   if (/noxraw/i.test(name))
-    return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_EXACT }, { name: 'raw', kind: 'counts', label: 'Integer counts' }], roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' };
+    return { ...base, has_x: false, layers: [named(LOGCOUNTS_EXACT), named({ name: 'raw', kind: 'counts', label: 'Integer counts' } as const)], roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' };
   if (/nox/i.test(name))
-    return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_PARTIAL }, { ...SCALED }], roles: { logcounts: 'lognorm', scaled: 'ignore' }, analyze: 'logcounts' };
+    return { ...base, has_x: false, layers: [named(LOGCOUNTS_PARTIAL), named(SCALED)], roles: { logcounts: 'lognorm', scaled: 'scaled' }, analyze: 'logcounts' };
   if (/nocounts/i.test(name))
-    return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, { ...SCALED }], roles: { X: 'lognorm', scaled: 'ignore' }, analyze: 'X' };
+    return { ...base, has_x: true, layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, named(SCALED)], roles: { scaled: 'scaled' }, analyze: null };
+  if (/unnamed/i.test(name))
+    return { ...base, has_x: false, layers: [{ ...LOGCOUNTS_EXACT, name: 'lc' }, { name: 'c', kind: 'counts', label: 'Integer counts' }], roles: {}, analyze: null };
+  if (/rawother/i.test(name))
+    return {
+      ...base,
+      has_x: true,
+      layers: [{ name: 'X', kind: 'lognorm', label: 'Log-normalized', target_sum: 10_000 }, { ...LOGCOUNTS_EXACT, name: 'counts', conflict: 'Named counts · not whole numbers' }],
+      roles: {},
+      analyze: null,
+      raw_other: { name: 'raw', n_vars: 18_000 },
+    };
   return undefined;
 }
 /** Any other mock file as the steps see it: X log-normalized, a counts layer. */
@@ -867,6 +881,12 @@ export class MockBackend implements Backend {
       const analyze = p.analyze !== undefined ? p.analyze : defaultAnalyze(names, roles, info.has_x);
       const note = mockNote(roles, analyze);
       this.expr = { ...at, note: { ...note, open: { roles, analyze, text: note.text } } };
+    } else if (Object.keys(info.roles).length && (info.analyze ?? (info.has_x ? 'X' : null)) !== null) {
+      // no dialog, nothing recorded: the confident roles (rpc plan)
+      const roles = { ...info.roles };
+      const analyze = info.analyze ?? 'X';
+      const note = mockNote(roles, analyze);
+      this.expr = { ...at, note: { ...note, open: { roles, analyze, text: note.text } } };
     } else if (info.has_x) this.expr = { ...at, note: null }; // sclab's way: X as it is
     else this.expr = { ...at, note: mockNote({ ...info.roles }, null), warn: true };
   }
@@ -1114,7 +1134,15 @@ export class MockBackend implements Backend {
     delete ps.analyze.reason;
     const counts = Object.keys(roles).filter((k) => roles[k] === 'counts');
     const reason = counts.length > 1 ? 'Only one matrix can be Raw counts' : null;
-    return { ...panel, reason, tool: 'Python · anndata', layer_roles: { matrices: info.layers.map(({ name, kind, label }) => ({ name, kind, label })), pending: this.rolesPending() } };
+    const rec = this.expr?.note?.roles ?? {};
+    const matrices = info.layers.map(({ name, kind, label, raw, hint, conflict }) => ({
+      name,
+      kind,
+      label,
+      ...(raw ? { raw } : {}),
+      ...(name in rec ? {} : { ...(hint ? { hint } : {}), ...(conflict ? { conflict } : {}) }),
+    }));
+    return { ...panel, reason, tool: 'Python · anndata', layer_roles: { matrices, pending: this.rolesPending(), ...(info.raw_other ? { raw_other: info.raw_other } : {}) } };
   }
 
   /** The Transform layer panel as rpc gives it: Source (each matrix with its role), Operation (Rebuild counts off unless
@@ -1123,7 +1151,7 @@ export class MockBackend implements Backend {
     const ps = panel.params;
     const { info, roles } = this.matrices();
     const layers = info.layers;
-    const sources = layers.map((l): [string, unknown] => [`${l.name} · ${ROLE_LABELS[roles[l.name] ?? 'ignore']}`, l.name]);
+    const sources = layers.filter((l) => !l.raw).map((l): [string, unknown] => [roles[l.name] ? `${l.name} · ${ROLE_LABELS[roles[l.name]]}` : l.name, l.name]);
     const src = layers.find((l) => l.name === values.source) ?? layers.find((l) => l.kind === 'lognorm_reversible') ?? layers[0];
     const reversible = src.kind === 'lognorm_reversible';
     const ops: [string, unknown][] = [['Rebuild counts', 'rebuild'], ['Normalize + log1p', 'normalize'], ['Scale', 'scale'], ['Copy', 'copy']];

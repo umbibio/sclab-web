@@ -144,6 +144,14 @@ export interface LayerKind {
   kind: MatrixKind;
   /** "Integer counts", "Log-normalized · reversible", "Log-normalized", "Scaled or other" */
   label: string;
+  /** other: negative values seen (the content of a Scaled matrix) */
+  negative?: boolean;
+  /** adata.raw (its genes are X's): the row "raw" (another name when a layer has it); a role makes it a layer */
+  raw?: boolean;
+  /** the role was inferred: "name" (its name and content agree), "content" (X alone); the "Suggested" tag */
+  hint?: 'name' | 'content';
+  /** its name hints a role its content doesn't fit: the amber Detected text ("Named counts · not whole numbers") */
+  conflict?: string;
   /** lognorm_reversible: the fraction of the sampled cells that invert exactly (0..1) */
   reversible_fraction?: number;
   /** lognorm kinds: the expm1 row sum the cells were scaled to (e.g. 10000); null when it varies */
@@ -163,14 +171,25 @@ export interface ExpressionInfo {
   from_sclab: boolean;
   /** X first (when present), then the layers in the file's order */
   layers: LayerKind[];
-  /** the section shows: not saved by sclab, and X isn't integer counts (or there is no X) */
+  /** the section shows: not saved by sclab, and more than one matrix, or X isn't integer counts (or there is no X) */
   show: boolean;
-  /** suggested from detection: one integer matrix Raw counts, log-normalized ones Log-normalized, the rest Ignore */
+  /** inferred cautiously, the confident ones only (rpc infer_roles): X alone from its content; otherwise a layer whose
+   *  name and content agree, alone in its role. The others are absent: unset ("Choose a role", ignored) */
   roles: LayerRoles;
-  /** suggested Analyze with: X if its role qualifies, else the first Log-normalized layer, else the Raw counts one;
-   *  null: Decide later */
+  /** Analyze with by default: the Log-normalized matrix (X first), else the Raw counts one; null: Decide later */
   analyze: string | null;
+  /** adata.raw with genes other than X's: shown muted, not usable */
+  raw_other?: RawOther;
 }
+
+/** adata.raw whose genes differ from X's. */
+export interface RawOther {
+  name: string;
+  n_vars: number;
+}
+
+/** A row of the roles table: a matrix, its detected kind, and (its role not recorded) the inference's tag or conflict. */
+export type RoleMatrix = Pick<LayerKind, 'name' | 'kind' | 'label' | 'raw' | 'hint' | 'conflict'>;
 
 /** The layer roles a dataset carries (uns["sclab"], it travels with a snapshot or an export). */
 export interface ExpressionNote {
@@ -627,7 +646,7 @@ export interface PanelState {
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
   combined?: { rule: string; methods: string[] } | null;
   /** Layer roles (rpc, `set_layer_roles`): each matrix with its detected kind; the dataset is view only */
-  layer_roles?: { matrices: { name: string; kind: MatrixKind; label: string }[]; pending: boolean };
+  layer_roles?: { matrices: RoleMatrix[]; pending: boolean; raw_other?: RawOther };
   /** Transform layer (rpc, `transform_layer`): the note under Rebuild counts ("6,558 of 8,057 cells exact · the rest
    *  rounded"), the amber "Source isn't raw counts", "Adds about 320 MB", and why Rebuild counts is off for the source
    *  ("Needs a reversible log-normalized layer"; null: it isn't) */
