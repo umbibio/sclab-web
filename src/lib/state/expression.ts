@@ -131,7 +131,7 @@ export function rolesText(analyze: string | null | undefined, counts: string | n
 
 const OP_FN: Record<string, string> = { rebuild: 'rebuild', normalize: 'normalize_log1p', scale: 'scale', copy: 'copy' };
 
-/** "counts ← rebuild(logcounts) · 6,558 exact" (History; rpc transform_text says the same). */
+/** "counts ← rebuild(logcounts) · 6,558 exact" (History). */
 export function transformText(p: Record<string, unknown>): string {
   let t = `${String(p.new_name)} ← ${OP_FN[String(p.operation)] ?? '?'}(${String(p.source)})`;
   if (p.operation === 'rebuild' && typeof p.n_exact === 'number') t += ` · ${fmt(p.n_exact)} exact`;
@@ -146,9 +146,6 @@ export function entryText(step: string, p: Record<string, unknown> | null | unde
   if (step === TRANSFORM_STEP) return transformText(p);
   return null;
 }
-
-/** A Transform layer run that changed what the steps read (a new Raw counts layer, or Analyze with this layer). */
-export const transformChangesRoles = (p: Record<string, unknown> | null | undefined): boolean => !!p && (p.role === 'counts' || p.analyze === true);
 
 /** The backend's words for Transform layer (rpc expression.py), for the mock. */
 export const NAME_REQUIRED = 'Name required';

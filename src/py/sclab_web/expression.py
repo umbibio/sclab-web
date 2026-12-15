@@ -1216,17 +1216,6 @@ def name_problem(adata, name) -> str | None:
     return None
 
 
-def transform_text(p: dict) -> str:
-    """"counts ← rebuild(logcounts) · 6,558 exact" (the History's words)."""
-    fn = {"rebuild": "rebuild", "normalize": "normalize_log1p", "scale": "scale", "copy": "copy"}.get(p.get("operation"), "?")
-    t = f"{p.get('new_name')} ← {fn}({p.get('source')})"
-    if p.get("operation") == "rebuild" and isinstance(p.get("n_exact"), int):
-        t += f" · {_fmt(p['n_exact'])} exact"
-    if p.get("analyze"):
-        t += " · analyze with this layer"
-    return t
-
-
 def _base_note(adata, ds) -> dict:
     from sclab.utils import layer_keys
 
