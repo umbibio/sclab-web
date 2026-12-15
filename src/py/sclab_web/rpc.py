@@ -2327,13 +2327,116 @@ def _find_results() -> list[dict]:
             "columns": [{"name": str(c), "kind": _DE_KINDS.get(str(c), "number" if t[c].dtype.kind in "fiu" else "text")}
                         for c in t.columns if c not in ("contrast", "cell_identity")],
         })
+    out.extend(_sctype_results(hist, {r["key"] for r in out}))
     return out
+
+
+# scType's results (sclab's registry: kind "obs_columns" of the step "Cell type (scType)"): a table of the labels
+SCTYPE_STEP_TITLE = "Cell type (scType)"
+SCTYPE_UNKNOWN = "Unknown"
+
+
+def _sctype_results(hist: list, taken: set) -> list[dict]:
+    """scType runs whose label column is still in the data, one per column (the latest run): kind "sctype", key the
+    column (its registry id "obs:<column>" when a DE result has that key), rows the cell types."""
+    import pandas as pd
+
+    try:
+        from sclab import read_results
+
+        recs = read_results(S.adata)
+    except Exception:  # noqa: BLE001 - before sclab's registry: none
+        return []
+    found: dict[str, dict] = {}
+    for r in recs:
+        obs = (r.get("location") or {}).get("obs") or []
+        if r.get("kind") != "obs_columns" or r.get("step") != SCTYPE_STEP_TITLE or not obs:
+            continue
+        col = str(obs[0])
+        if col in S.adata.obs and isinstance(S.adata.obs[col].dtype, pd.CategoricalDtype):
+            found[col] = r
+    out = []
+    for col, r in found.items():
+        hid = r.get("history")
+        if hid is not None and not (0 <= hid < len(hist)):
+            hid = None
+        p = dict((hist[hid].get("params") or {}) if hid is not None else {})
+        p.setdefault("key_added", col)
+        rows = _sctype_table(col)
+        out.append({
+            "key": col if col not in taken else str(r.get("id") or f"obs:{col}"),
+            "kind": "sctype",
+            "name": f"scType · {col}",
+            "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
+            "history_id": hid,
+            "time": (hist[hid].get("time") if hid is not None else None) or r.get("created"),
+            "groups": [],
+            "skipped": [],
+            "identities": [],
+            "n_rows": int(len(rows)),
+            "columns": [{"name": "cell_type", "kind": "category"}, {"name": "cells", "kind": "number"}]
+            + ([{"name": "median_score", "kind": "number"}] if "median_score" in rows.columns else []),
+        })
+    return out
+
+
+def _sctype_column(key: str) -> str | None:
+    """The label column of scType result ``key`` (the column, or its registry id "obs:<column>"), else None."""
+    import pandas as pd
+
+    if S.adata is None:
+        return None
+    entry = S.adata.uns.get(key)
+    if isinstance(entry, dict) and "table" in entry:  # a DE result's key
+        return None
+    col = key[4:] if key.startswith("obs:") else key
+    if col in S.adata.obs and isinstance(S.adata.obs[col].dtype, pd.CategoricalDtype):
+        return col
+    return None
+
+
+def _sctype_table(col: str):
+    """scType's table of label column ``col``: per cell type its cells and the median of ``<col>_score`` (saved
+    scores only), cells below the threshold (missing) as Unknown; by cells, Unknown last."""
+    import pandas as pd
+
+    obs = S.adata.obs
+    labels = obs[col].astype(object).where(obs[col].notna(), SCTYPE_UNKNOWN).astype(str)
+    table = pd.DataFrame({"cell_type": labels.value_counts().index})
+    table["cells"] = labels.value_counts().to_numpy().astype(int)
+    score = f"{col}_score"
+    if score in obs and pd.api.types.is_numeric_dtype(obs[score]):
+        table["median_score"] = table["cell_type"].map(obs[score].groupby(labels.to_numpy()).median())
+    return _unknown_last(table.sort_values(["cells", "cell_type"], ascending=[False, True], kind="stable"))
+
+
+def _unknown_last(table):
+    import pandas as pd
+
+    unknown = table["cell_type"] == SCTYPE_UNKNOWN
+    return pd.concat([table[~unknown], table[unknown]], ignore_index=True)
+
+
+def _sctype_page(col: str, offset: int, limit: int, sort: str | None, desc: bool, query: str | None) -> dict:
+    rows = _sctype_table(col)
+    if query:
+        rows = rows[rows["cell_type"].str.contains(query, case=False, regex=False)]
+    if sort and sort in rows.columns:
+        rows = _unknown_last(rows.sort_values(sort, ascending=not desc, na_position="last", kind="stable"))
+    page = rows.iloc[int(offset): int(offset) + int(limit)]
+    return {
+        "columns": [str(c) for c in rows.columns],
+        "rows": [[_plain(v) for v in r] for r in page.itertuples(index=False, name=None)],
+        "total": int(len(rows)),
+        "offset": int(offset),
+    }
 
 
 @method("results.list")
 def results_list():
-    """Results in the open dataset (kinds: "de"): DE tables from sclab's results registry (dev26+;
-    older sclab: a scan of uns), with the web's own fields (contrasts, columns, skipped)."""
+    """Results in the open dataset (kinds: "de", "sctype"): DE tables from sclab's results registry (dev26+;
+    older sclab: a scan of uns), with the web's own fields (contrasts, columns, skipped); scType's label columns
+    (_sctype_results)."""
     return _find_results()
 
 
@@ -2352,7 +2455,10 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
                  sort: str | None = None, desc: bool = False, query: str | None = None,
                  max_padj: float | None = None):
     """One group (contrast) of a result's table, filtered, sorted and paged.
-    Rows are lists in ``columns`` order (contrast/cell_identity dropped)."""
+    Rows are lists in ``columns`` order (contrast/cell_identity dropped). A scType result: its cell types
+    (_sctype_table; the group, identity and cut-off don't apply)."""
+    if (col := _sctype_column(key)) is not None:
+        return _sctype_page(col, offset, limit, sort, desc, query)
     rows = _de_rows(key, group, identity, max_padj)
     if query:
         rows = rows[rows["gene"].astype(str).str.contains(query, case=False, regex=False)]

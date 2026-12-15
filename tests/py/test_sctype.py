@@ -95,6 +95,14 @@ def test_panel_reasons(opened):
     assert panel(opened, "long.csv", layer="counts")["reason"] == "Needs log-normalized data · run Preprocess"
 
 
+def test_needs_lognorm_without_raw_counts(opened):
+    # no layer has the Raw counts role: Preprocess can't make log-normalized data, Layer roles can
+    h5ad = opened.parent / "syn.h5ad"
+    call("dataset.open", path=str(h5ad), name="syn.h5ad", roles={"X": "lognorm"}, analyze="X")
+    assert panel(opened, "long.csv", layer="counts")["reason"] == "Needs log-normalized data · see Layer roles"
+    assert panel(opened, "long.csv", layer="X")["reason"] is None
+
+
 def test_run_toast_history_outputs(opened):
     r = call("step.run", step="sctype", params={"markers_path": str(opened / "long.csv"), "markers_format": "auto",
                                                  "cluster_key": "leiden", "key_added": "sctype", "match_case": False})
@@ -107,3 +115,34 @@ def test_run_toast_history_outputs(opened):
     assert panel(opened, "long.csv")["sctype"]["overwrites"] == "Overwrites sctype"
     code = call("session.code")["code"]
     assert "read_markers" in code and "match_case=False" in code
+
+
+def test_results_table(opened):
+    call("step.run", step="sctype", params={"markers_path": str(opened / "long.csv"), "cluster_key": "leiden",
+                                             "key_added": "sctype", "save_scores": True, "match_case": False})
+    obs = rpc.S.adata.obs
+    labels = obs["sctype"].astype(object).copy()
+    labels.iloc[:7] = None  # 7 cells below the threshold: Unknown
+    obs["sctype"] = pd.Categorical(labels)
+    res = [r for r in call("results.list") if r["kind"] == "sctype"]
+    assert len(res) == 1
+    r = res[0]
+    assert (r["key"], r["name"], r["history_id"], r["n_rows"]) == ("sctype", "scType · sctype", 0, 4)
+    assert [c["name"] for c in r["columns"]] == ["cell_type", "cells", "median_score"]
+    assert r["columns"][0]["kind"] == "category" and r["params"]["cluster_key"] == "leiden"
+    t = call("result.table", key="sctype", group="")
+    assert t["columns"] == ["cell_type", "cells", "median_score"] and t["total"] == 4
+    names, cells = [x[0] for x in t["rows"]], [x[1] for x in t["rows"]]
+    assert names[-1] == "Unknown" and cells[-1] == 7 and sum(cells) == N
+    assert cells[:-1] == sorted(cells[:-1], reverse=True)  # by cells, Unknown last
+    want = obs["sctype_score"][obs["sctype"].astype(str) == names[0]].median()
+    assert t["rows"][0][2] == pytest.approx(want)
+    up = call("result.table", key="sctype", group="", sort="cells", desc=False)
+    assert [x[0] for x in up["rows"]][-1] == "Unknown"  # also when sorted
+    q = call("result.table", key="sctype", group="", query="t1")
+    assert [x[0] for x in q["rows"]] == ["T1"]
+    # without saved scores: no Median score
+    call("step.run", step="sctype", params={"markers_path": str(opened / "long.csv"), "cluster_key": "leiden",
+                                             "key_added": "sct2", "save_scores": False, "match_case": False})
+    r2 = next(r for r in call("results.list") if r["key"] == "sct2")
+    assert [c["name"] for c in r2["columns"]] == ["cell_type", "cells"] and r2["history_id"] == 1
