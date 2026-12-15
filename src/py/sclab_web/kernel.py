@@ -61,6 +61,7 @@ def hello() -> dict:
         "python": sys.version.split()[0],
         "package_manager": detect_package_manager(sys.prefix, os.environ),
         "root": os.path.abspath(_root()),
+        "cull": cull(),
     }
 
 
@@ -914,10 +915,25 @@ class _LogWriter:
         return False
 
 
+# Why the kernel closed the app's comm (the comm_close's data): another tab took the kernel over, or another tab shut it
+# down. The app shows its own words for each reason; ``message`` is for older apps.
+MOVED = {"reason": "moved", "message": "This kernel moved to another tab"}
+SHUTDOWN = {"reason": "shutdown", "message": "Kernel shut down from another tab"}
+REFUSED = "Another tab is using this kernel"
+
+
 class _Bridge:
+    """The app's comm: one at a time (one tab owns the kernel). A comm_open while another is open is refused unless it
+    asks to take over (``{"takeover": true}``): then the old one is closed with MOVED. The check and the change are one
+    step under ``lock`` (comm_opens arrive on the shell thread one at a time; the lock also covers ``release`` from a
+    silent execute), so of two tabs opening at once the first wins and the second is refused."""
+
     def __init__(self):
+        import threading
+
         self.comm = None  # the one active comm
         self.current: Any = None  # id of the running request
+        self.lock = threading.Lock()
 
     # -- sending
     def send(self, comm, data: dict, buffers: list | None = None) -> None:
@@ -951,29 +967,44 @@ class _Bridge:
     # -- comm callbacks
     def on_open(self, comm, msg) -> None:
         data = (msg.get("content") or {}).get("data") or {}
-        old = self.comm
-        if old is not None and not data.get("takeover"):
-            self.send(comm, {"id": None, "event": {"type": "refused", "message": "Another tab is using this kernel"}})
+        with self.lock:
+            old = self.comm
+            refused = old is not None and not data.get("takeover")
+            if not refused:
+                self.comm = comm
+        if refused:
+            self.send(comm, {"id": None, "event": {"type": "refused", "message": REFUSED}})
             with contextlib.suppress(Exception):
                 comm.close()
             return
-        if old is not None:
-            self.comm = None
+        if old is not None and old is not comm:
             with contextlib.suppress(Exception):
-                old.close()
-        self.comm = comm
+                old.close(data=MOVED)
         comm.on_msg(lambda m: self.on_msg(comm, m))
         comm.on_close(lambda m: self.on_close(comm))
         self.memory(comm)
 
     def on_close(self, comm) -> None:
-        if self.comm is comm:
-            self.comm = None
+        with self.lock:
+            if self.comm is comm:
+                self.comm = None
+
+    def release(self, data: dict) -> bool:
+        """Close the app's comm with ``data`` (SHUTDOWN: another tab is about to shut the kernel down). True if a tab
+        had it."""
+        with self.lock:
+            old, self.comm = self.comm, None
+        if old is None:
+            return False
+        with contextlib.suppress(Exception):
+            old.close(data=data)
+        return True
 
     def on_msg(self, comm, msg) -> None:
         data = (msg.get("content") or {}).get("data") or {}
         rid = data.get("id")
         self.current = rid
+        name = None
         out = None
         buffers: list = []
         try:
@@ -1006,6 +1037,8 @@ class _Bridge:
         finally:
             self.current = None
             live.app_called()
+            with contextlib.suppress(Exception):
+                _track(name if isinstance(name, str) else "")
         if out and not out.get("ok") and isinstance(out.get("error"), dict):
             out["error"] = scrub_error(out["error"])
         self.send(comm, {"id": rid, **out}, buffers or None)
@@ -1017,6 +1050,142 @@ class _Unsupported(Exception):
 
 
 _bridge = _Bridge()
+
+
+# ---------------------------------------------------------------- what this kernel holds (Running kernels)
+# Another tab lists the server's kernels and asks each idle one what it holds with a silent execute (no History, no
+# output): ``status_json()``, through PROBE in the app (src/lib/backend/kernel/running.ts). Nothing here changes state.
+# Unsaved = History steps since the last save (the app's "Modified"): the History length when the dataset came into
+# memory (-1 for a merge: unsaved until exported) and at the app's last export (dataset.mark_saved), per live slot.
+
+_MARKS: dict = {}  # live id -> [slot, base, saved]
+
+
+def _done(slot) -> int:
+    """History entries that changed the data (as the app counts them: cancelled and failed runs changed nothing)."""
+    adata = None if slot.session is None else slot.session.adata
+    if adata is None:
+        return 0
+    try:
+        from sclab import read_step_history
+
+        return sum(1 for e in read_step_history(adata) if not e.get("status") or e.get("status") == "success")
+    except Exception:  # noqa: BLE001 - a malformed history
+        return 0
+
+
+def _track(method: str) -> None:
+    """After each app call: a slot new in memory gets its base (a reopen replaces the slot: a new base)."""
+    S = rpc.S
+    for key in [k for k in _MARKS if k not in S.datasets]:
+        del _MARKS[key]
+    for key, slot in S.datasets.items():
+        m = _MARKS.get(key)
+        if m is None or m[0] is not slot:
+            _MARKS[key] = [slot, -1 if method == "merge.create" else _done(slot), None]
+
+
+@rpc.method("dataset.mark_saved")
+def mark_saved():
+    """The app exported the active dataset (its "Saved"): no unsaved History steps from here."""
+    S = rpc.S
+    if S.active in S.datasets:
+        _track("")
+        _MARKS[S.active][2] = _done(S.datasets[S.active])
+    return {}
+
+
+def _unsaved(key: str, slot) -> tuple[int, int | None, int]:
+    """(base, saved, done) of a live slot; base -1: unknown or a merge (unsaved until exported)."""
+    m = _MARKS.get(key)
+    done = _done(slot)
+    if m is None or m[0] is not slot:
+        return -1, None, done
+    return m[1], m[2], done
+
+
+def datasets_info() -> list:
+    """The live datasets: ``[{id, name, n_obs, n_vars, bytes, done, base_hist, saved_hist, unsaved}]``."""
+    out = []
+    for key, slot in list(rpc.S.datasets.items()):
+        if slot.session is None:
+            continue
+        adata = slot.session.adata
+        base, saved, done = _unsaved(key, slot)
+        out.append({
+            "id": key,
+            "name": slot.name or "dataset",
+            "n_obs": int(adata.n_obs) if adata is not None else 0,
+            "n_vars": int(adata.n_vars) if adata is not None else 0,
+            "bytes": rpc._slot_bytes(slot),
+            "done": done,
+            "base_hist": base,
+            "saved_hist": saved,
+            "unsaved": done != (saved if saved is not None else base),
+        })
+    return out
+
+
+def _dataset_live(fn):
+    """dataset.live with each dataset's shape and saved state (the app adopts the datasets a reattached kernel holds)."""
+
+    def handler(*a, **kw):
+        out = fn(*a, **kw)
+        info = {d["id"]: d for d in datasets_info()}
+        for d in out.get("datasets", []):
+            extra = info.get(d.get("id"))
+            if extra:
+                d.update({k: extra[k] for k in ("n_obs", "n_vars", "done", "base_hist", "saved_hist", "unsaved")})
+        return out
+
+    handler.__doc__ = fn.__doc__
+    return handler
+
+
+def cull() -> dict | None:
+    """The server's idle-kernel culling, as sclab_web.server put it in the environment kernels inherit:
+    ``{idle, interval}`` in seconds; None when off or unknown."""
+    try:
+        idle = int(os.environ.get("SCLAB_WEB_CULL_IDLE") or 0)
+        interval = int(os.environ.get("SCLAB_WEB_CULL_INTERVAL") or 0)
+    except ValueError:
+        return None
+    return {"idle": idle, "interval": interval} if idle > 0 else None
+
+
+def status() -> dict:
+    """What another tab's Running kernels shows: is a tab using this kernel (``owner``), the datasets, the active one
+    (the last one used), memory in use, culling."""
+    info = memory_info() or {}
+    return {
+        "protocol": PROTOCOL,
+        "sclab_web": NPM_VERSION,
+        "owner": _bridge.comm is not None,
+        "active": rpc.S.active,
+        "datasets": datasets_info(),
+        "memory": info.get("used"),
+        "cull": cull(),
+    }
+
+
+class _Json:
+    """A value whose text/plain (repr) is its JSON: a user expression's result the app parses as it is."""
+
+    def __init__(self, text: str):
+        self.text = text
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+def status_json() -> _Json:
+    return _Json(json.dumps(status()))
+
+
+def release_json(reason: str = "shutdown") -> _Json:
+    """Close the app's comm before another tab shuts this kernel down: that tab reads "Kernel shut down from another
+    tab"."""
+    return _Json(json.dumps({"released": _bridge.release(SHUTDOWN if reason == "shutdown" else MOVED)}))
 
 
 _atexit_set: list = []
@@ -1126,6 +1295,7 @@ def register(root: str | None = None) -> None:
     rpc.S.environment = "kernel"  # packages: the kernel's own environment
     _register_installs()
     rpc.HANDLERS["session.code"] = _session_code(rpc.session_code)
+    rpc.HANDLERS["dataset.live"] = _dataset_live(rpc.dataset_live)
     live._EVENT[0] = lambda ev: _bridge.event(ev, id=None)
     _REGISTERED[0] = time.monotonic()
     _cell_hooks()
