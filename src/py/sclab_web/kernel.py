@@ -384,11 +384,16 @@ def table_adopt(path: str, name: str):
     return _staged_table(os.path.abspath(target))
 
 
+# the steps that read a file, by their file param: Attach Metadata's table, scType's markers (a library file)
+_FILE_PARAMS = {"attach_metadata": "path", "sctype": "markers_path"}
+
+
 def _table_guard(fn, direct: bool = False):
     """A handler of a call that reads Attach Metadata's table: its path must be inside the root (_inside_root), and what
     is read is the absolute path that was checked (a contents path is made absolute: the step records that one).
     ``direct``: ``path`` is a parameter of the call (table.preview); else the call is a step's (panel, run, action),
-    and only attach_metadata's ``params["path"]`` counts: other steps' calls pass."""
+    and only the file param of a step in _FILE_PARAMS counts (attach_metadata's ``path``, sctype's ``markers_path``):
+    other steps' calls pass."""
 
     def handler(*a, **kw):
         # a library path (files.py; the browser's after a move) reads this kernel's copy of the same fingerprint
@@ -396,11 +401,11 @@ def _table_guard(fn, direct: bool = False):
             path = kw.get("path")
             if isinstance(path, str) and path:
                 kw["path"] = _inside_root(files.localize(path))
-        elif str(kw.get("step", "")).lower().replace(" ", "_") == "attach_metadata":
+        elif (key := _FILE_PARAMS.get(str(kw.get("step", "")).lower().replace(" ", "_"))) is not None:
             params = kw.get("params") or {}
-            path = params.get("path")
+            path = params.get(key)
             if isinstance(path, str) and path:
-                kw["params"] = {**params, "path": _inside_root(files.localize(path))}
+                kw["params"] = {**params, key: _inside_root(files.localize(path))}
         return fn(*a, **kw)
 
     handler.__doc__ = fn.__doc__

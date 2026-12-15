@@ -10,6 +10,7 @@ import {
   FILES_TEXT as T,
   freeName,
   KIND_LABEL,
+  kindFor,
   libRef,
   mapRefs,
   refsIn,
@@ -382,11 +383,22 @@ export class FileFieldState {
   private seq = 0;
   private path = '';
 
+  /** the kinds it lists (scType's Markers: Marker table and Gene sets); `kind`: the first */
+  readonly kinds: FileKind[];
+  readonly kind: FileKind;
+
   constructor(
-    readonly kind: FileKind,
+    kind: FileKind | FileKind[],
     /** a library file chosen (from the list, Upload…, Server file…, Use current) */
     private readonly pick: (f: LibraryFile) => void,
-  ) {}
+  ) {
+    this.kinds = Array.isArray(kind) ? kind : [kind];
+    this.kind = this.kinds[0];
+  }
+
+  private ofKinds(): LibraryFile[] {
+    return this.kinds.length === 1 ? files.ofKind(this.kind) : files.list.filter((f) => this.kinds.includes(f.kind));
+  }
 
   /** The value changed (or the library did): what it names here. */
   async resolve(path: string, b: Backend = runtime.backend) {
@@ -427,12 +439,12 @@ export class FileFieldState {
   }
 
   get searchable(): boolean {
-    return files.ofKind(this.kind).length > 8;
+    return this.ofKinds().length > 8;
   }
 
   get options(): LibraryFile[] {
     const q = this.searchable ? this.query.trim().toLowerCase() : '';
-    return files.ofKind(this.kind).filter((f) => !q || f.name.toLowerCase().includes(q));
+    return this.ofKinds().filter((f) => !q || f.name.toLowerCase().includes(q));
   }
 
   toggle() {
@@ -453,10 +465,11 @@ export class FileFieldState {
     if (this.file) this.pick(this.file);
   }
 
-  /** Upload… from the field: the Add file flow, its kind locked to the field's; the new file is chosen. */
+  /** Upload… from the field: the Add file flow, its kind locked to the field's (of several: the one its name says,
+   *  kindFor); the new file is chosen. */
   upload(file: Blob & { name?: string }) {
     this.open = false;
-    files.openAdd(file, this.kind, (f) => this.pick(f));
+    files.openAdd(file, kindFor(this.kinds, file.name ?? ''), (f) => this.pick(f));
   }
 
   async togglePreview(b: Backend = runtime.backend) {

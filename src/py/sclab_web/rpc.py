@@ -14,6 +14,8 @@ import asyncio
 import contextlib
 import gc
 import json
+import os
+import re
 import sys
 import time
 import traceback
@@ -1856,7 +1858,10 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     _loaded_by_step()
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
-    return {"summary": summary(), "entry": entry}
+    out = {"summary": summary(), "entry": entry}
+    if step == "sctype" and (done := sctype_done(entry)):
+        out["done"] = done
+    return out
 
 
 def _loaded_by_step() -> None:
@@ -3813,7 +3818,192 @@ def _adapt_panel(step: str, state: dict) -> dict:
         _adapt_gp_fit(state)
     elif step == "combine_doublets" and S.adata is not None:
         _adapt_combine(state)
+    elif step == "sctype" and S.adata is not None:
+        _adapt_sctype(state)
     return state
+
+
+# ---------------------------------------------------------------- scType (sclab dev67's step "sctype")
+# The designer's spec (2026-12-15): Markers (a library file, Marker table or Gene sets), Format, the file's summary and
+# gene match lines, Tissue, the column selects only when sclab can't tell them, Layer (log-normalized ones), Annotate
+# by Clusters | Cells (StepPanel), Score threshold, the two switches, Result column.
+
+SCTYPE_FORMATS = {"long": "Long table", "sheet": "Positive/negative", "sctype_db": "scType DB", "gmt": "Gene sets"}
+SCTYPE_COLUMNS = ("gene_col", "celltype_col", "weight_col")
+_SCTYPE_LABELS = {
+    "markers_path": "Markers",
+    "markers_format": "Format",
+    "tissue": "Tissue",
+    "cluster_key": "Cluster column",
+    "threshold": "Score threshold",
+    "penalize_non_specific": "Penalize markers shared across cell types",
+    "key_added": "Result column",
+}
+_SCTYPE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+SCTYPE_NEEDS_PREPROCESS = "Needs log-normalized data · run Preprocess"
+SCTYPE_NO_CLUSTERS = "Needs clusters · run Leiden or choose Cells"
+SCTYPE_NO_NEIGHBORS = "Needs neighbors · run Neighbors"
+
+
+def _n(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else (many or one + 's')}"
+
+
+def _sctype_info(values: dict) -> tuple[dict | None, int | None, str]:
+    """sclab's describe_markers of the panel's file (match_case as set), the distinct marker genes, and why it can't
+    be read ("" when it can or there is no file)."""
+    from sclab.tools.labeling import sctype
+
+    path = values.get("markers_path")
+    if not path:
+        return None, None, ""
+    kw = {k: values.get(k) for k in ("tissue", *SCTYPE_COLUMNS)}
+    fmt = values.get("markers_format") or "auto"
+    try:
+        info = sctype.describe_markers(path, fmt, var_names=S.adata.var_names,
+                                       match_case=bool(values.get("match_case")), **kw)
+    except ImportError:
+        return None, None, ""  # openpyxl: the panel's install offer
+    except (OSError, ValueError, TypeError) as e:
+        return None, None, str(e).split("\n")[0]
+    genes = None
+    try:  # the distinct marker genes (n_markers counts rows: a gene can mark two cell types)
+        _, markers = sctype._built(path, fmt, *(kw[k] for k in ("tissue", *SCTYPE_COLUMNS)))
+        genes = None if markers is None else int(markers["names"].nunique())
+    except Exception:  # noqa: BLE001 - sclab's private helper: the rows then
+        genes = info.get("n_markers")
+    return info, genes, ""
+
+
+def _adapt_sctype(state: dict) -> None:
+    """scType's panel in the app's words: labels, the Format options ("Detected · Long table"), the column selects
+    only when sclab can't tell them (or one is set), Layer without raw counts and scaled layers, and ``sctype``:
+    {``summary`` (the file: "Long table · 412 markers · 18 cell types"), ``match`` ("396 of 412 marker genes found"),
+    ``match_low`` (under half: amber), ``unreadable`` ("Can't read as long table · no gene column"), ``overwrites``
+    ("Overwrites sctype"), ``has_clusters``, ``has_neighbors``}; sclab's reasons mapped."""
+    import pandas as pd
+    from sclab.utils import layer_keys, layer_scaled
+
+    p = state.get("params") or {}
+    values = {k: v.get("value") for k, v in p.items()}
+    for k, label in _SCTYPE_LABELS.items():
+        if k in p:
+            p[k]["label"] = label
+    info, genes, error = _sctype_info(values)
+    fmt = (info or {}).get("format")
+    if "markers_format" in p:
+        p["markers_format"]["options"] = [
+            [f"Detected · {SCTYPE_FORMATS[fmt]}" if v == "auto" and fmt in SCTYPE_FORMATS else "Detected" if v == "auto"
+             else SCTYPE_FORMATS.get(v, lab), v]
+            for lab, v in p["markers_format"].get("options") or []
+        ]
+    out: dict = {}
+    if info is not None:
+        n_types = info.get("n_cell_types")
+        if fmt == "long" and info.get("n_markers") is not None:
+            out["summary"] = f"Long table · {_n(info['n_markers'], 'marker')} · {_n(n_types, 'cell type')}"
+        elif fmt == "sheet" and n_types is not None:
+            out["summary"] = f"Positive/negative · {_n(n_types, 'cell type')}"
+        elif fmt == "sctype_db":
+            out["summary"] = f"scType DB · {_n(len(info.get('tissues') or ()), 'tissue')}"
+        elif fmt == "gmt" and n_types is not None:
+            out["summary"] = f"Gene sets · {_n(n_types, 'set')}"
+        found = info.get("n_found")
+        if found is not None and genes:
+            low = found < genes / 2
+            out["match"] = (f"Only {found:,} of {genes:,} marker genes found · check symbols vs Ensembl IDs" if low
+                            else f"{found:,} of {genes:,} marker genes found")
+            out["match_low"] = low
+    elif error:
+        what = SCTYPE_FORMATS.get(values.get("markers_format") or "", "a marker file")
+        what = what if what.startswith("scType") else what.lower()
+        # sclab's "Not a ScTypeDB file: no column(s) tissueType, cellName": what is missing
+        detail = error.split(": ", 1)[1] if error.startswith("Not a ") and ": " in error else error
+        out["unreadable"] = f"Can't read as {what} · {detail[:1].lower() + detail[1:]}"
+    # the column selects: only when sclab can't tell them, or one is set
+    ambiguous = bool((info or {}).get("ambiguous_columns"))
+    for k in SCTYPE_COLUMNS:
+        if k in p:
+            if p[k].get("visible") and not ambiguous and values.get(k) is None:
+                p[k]["visible"] = False
+            p[k]["options"] = [["Detected" if v is None else lab, v] for lab, v in p[k].get("options") or []]
+    if "tissue" in p:
+        p["tissue"]["options"] = [["Choose a tissue" if v is None else lab, v] for lab, v in p["tissue"].get("options") or []]
+    # Layer: the log-normalized ones (not raw counts, not scaled, not set aside in Layer roles); the value stays
+    adata, ds = S.adata, _session().dataset
+    if "layer" in p and p["layer"].get("options"):
+        roles = (expression.note(adata) or {}).get("roles") or {}
+        keep = []
+        for lab, v in p["layer"]["options"]:
+            off = v == ds.counts_layer or roles.get(v) in ("counts", "scaled", "ignore")
+            if not off and v is not None:
+                try:
+                    off = bool(layer_scaled(adata, v))
+                except Exception:  # noqa: BLE001
+                    off = False
+            if not off or v == values.get("layer"):
+                keep.append([lab, v])
+        p["layer"]["options"] = keep
+    # Annotate by: Clusters (categorical columns) | Cells (pools the neighbors graph)
+    if "cluster_key" in p:
+        cats = [[lab, v] for lab, v in p["cluster_key"].get("options") or []
+                if v is not None and v in adata.obs and isinstance(adata.obs[v].dtype, pd.CategoricalDtype)]
+        p["cluster_key"]["options"] = cats
+        out["has_clusters"] = bool(cats)
+        out["default_cluster"] = next((v for _, v in cats if v == "leiden"), cats[0][1] if cats else None)
+    if "neighbors_key" in p:
+        graphs = [v for _, v in p["neighbors_key"].get("options") or [] if v is not None]
+        out["has_neighbors"] = bool(graphs)
+        p["neighbors_key"]["label"] = "Neighbors graph"
+        if len(graphs) <= 1:  # nothing to choose
+            p["neighbors_key"]["visible"] = False
+    key = values.get("key_added")
+    if isinstance(key, str) and key and key in adata.obs:
+        out["overwrites"] = f"Overwrites {key}"
+    state["sctype"] = out
+    # sclab's reasons in the app's words
+    reason = state.get("reason") or ""
+    name = os.path.basename(str(values.get("markers_path") or ""))
+    if reason == "Choose a markers file":
+        state["reason"] = "Choose a markers file"
+    elif reason.startswith("Markers file ") and reason.endswith(" not found"):
+        state["reason"] = f"Can't find {name} · choose another file"
+    elif reason.startswith("Cannot read markers file"):
+        state["reason"] = "Choose the format"
+    elif reason.startswith("Cannot tell the columns of"):
+        state["reason"] = "Choose the gene and cell type columns"
+    elif reason == "Choose a 'Tissue'":
+        state["reason"] = "Choose a tissue"
+    elif reason.startswith("No markers in "):
+        state["reason"] = f"No markers in {name}"
+    elif reason == "Needs log-normalized data (run Preprocess)":
+        state["reason"] = expression.NEEDS_LOGNORM if ds.counts_layer not in layer_keys(adata) else SCTYPE_NEEDS_PREPROCESS
+    elif reason.startswith("None of the marker genes of"):
+        state["reason"] = "No marker genes found · check symbols vs Ensembl IDs"
+    elif reason == "Choose a 'Key added'":
+        state["reason"] = "Column name required"
+    if not state.get("reason") and isinstance(key, str) and key and not _SCTYPE_NAME.match(key):
+        state["reason"] = "Use letters, numbers, _ or -"
+    if not state.get("reason") and values.get("cluster_key") is None and not out.get("has_neighbors"):
+        state["reason"] = SCTYPE_NO_NEIGHBORS  # Cells: each cell pools its neighbors
+
+
+def sctype_done(entry: dict | None) -> str | None:
+    """The toast after scType ran: "Labeled 8,057 cells · 14 cell types · 312 Unknown"."""
+    import pandas as pd
+
+    params = (entry or {}).get("params") or {}
+    key = params.get("key_added")
+    if S.adata is None or not key or key not in S.adata.obs:
+        return None
+    col = S.adata.obs[key]
+    labeled = col.dropna()
+    unknown = int(col.isna().sum())
+    if isinstance(col.dtype, pd.CategoricalDtype):  # sclab's NA below the threshold; an "Unknown" category too
+        unknown += int((labeled.astype(str) == "Unknown").sum())
+        labeled = labeled[labeled.astype(str) != "Unknown"]
+    n_types = int(labeled.astype(str).nunique())
+    return f"Labeled {_n(len(labeled), 'cell')} · {_n(n_types, 'cell type')} · {unknown:,} Unknown"
 
 
 def _adapt_combine(state: dict) -> None:

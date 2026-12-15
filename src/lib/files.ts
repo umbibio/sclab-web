@@ -30,7 +30,14 @@ export const KIND_FILES: Record<FileKind, RegExp> = {
 };
 /** Settings → Add server file…: any file */
 export const anyFile = (_name: string): boolean => true;
-export const kindAccepts = (kind: FileKind) => (name: string): boolean => KIND_FILES[kind].test(name);
+export const kindAccepts = (kind: FileKind | FileKind[]) => (name: string): boolean =>
+  (Array.isArray(kind) ? kind : [kind]).some((k) => KIND_FILES[k].test(name));
+/** The kind a file gets from a field that takes `kinds` (scType's Markers: Marker table or Gene sets): its detected kind
+ *  when the field takes it, else the field's first. */
+export function kindFor(kinds: FileKind[], name: string, head = ''): FileKind {
+  const k = detectKind(name, head);
+  return kinds.includes(k) ? k : kinds[0];
+}
 
 /** The Kind column and select ("other" shows only where a file has it). */
 export const KIND_LABEL: Record<FileKind, string> = {
