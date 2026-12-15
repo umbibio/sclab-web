@@ -58,7 +58,7 @@ export function toErrorInfo(e: unknown): ErrorInfo {
 
 /** The kernel connection as the app shows it (top bar, Settings → Backend, the locks). `lost` from the backend reads
  *  `disconnected`; `restarted`: the kernel restarted on its own and holds no data. Always `connected` in Pyodide. */
-export type ConnState = 'connected' | 'reconnecting' | 'disconnected' | 'restarted';
+export type ConnState = 'connected' | 'reconnecting' | 'disconnected' | 'restarted' | 'moved' | 'gone';
 
 export interface Connection {
   state: ConnState;
@@ -70,6 +70,15 @@ export interface Connection {
   cause?: LostCause;
   /** restarted: another client restarted the kernel (a notebook on it) */
   elsewhere?: boolean;
+  /** gone: shut down from another tab ('elsewhere'), culled, from this tab's Running kernels ('self'), or unknown */
+  reason?: 'elsewhere' | 'culled' | 'self' | 'unknown';
+}
+
+/** What the runtime needs of a kernel backend beyond Backend (client.ts KernelBackend). */
+export interface KernelControl {
+  kernelId: string | null;
+  attach(id: string, takeover: boolean, onEvent: (e: BackendEvent) => void): Promise<EnvInfo>;
+  newKernel(onEvent: (e: BackendEvent) => void): Promise<EnvInfo>;
 }
 
 /** Another client's code in the kernel (a notebook on it): it runs now (`busy`), an app call waits for it (`waiting`). */
@@ -131,6 +140,9 @@ class Runtime {
   onDataLost: (() => void) | null = null;
   /** A backend is ready to use (first boot, a switch, a reattach): the app checks which datasets it holds. */
   onBackend: (() => void) | null = null;
+  /** This tab changed kernels within the server (Attach, Take over, Start new kernel): the datasets of the kernel left
+   *  stay there (dropped from this tab's list), then those of the new one are adopted (state/datasets.svelte.ts). */
+  onKernelChanged: ((how: 'attach' | 'new') => Promise<void>) | null = null;
   private waiters: (() => void)[] = [];
   private unsubscribe: () => void = () => {};
   /** the credentialed S3 buckets last given to a backend: the next one gets them too */
@@ -169,8 +181,8 @@ class Runtime {
 
   private setConn(e: Extract<BackendEvent, { type: 'connection' }>) {
     const prev = this.conn;
-    if (e.state === 'restarted') {
-      this.noData = true;
+    if (e.state === 'restarted' || e.state === 'gone') {
+      this.noData = e.state === 'restarted';
       this.onDataLost?.();
     }
     let next: Connection =
@@ -180,7 +192,9 @@ class Runtime {
           ? { state: 'disconnected', message: e.message, ...(e.cause ? { cause: e.cause } : {}) }
           : e.state === 'restarted'
             ? { state: 'restarted', message: e.message, ...(e.elsewhere ? { elsewhere: true } : {}) }
-            : { state: 'connected' };
+            : e.state === 'moved' || e.state === 'gone'
+              ? { state: e.state, message: e.message, ...(e.reason ? { reason: e.reason } : {}) }
+              : { state: 'connected' };
     // connected again after a restart: still no data in the kernel
     if (next.state === 'connected' && this.noData) next = { state: 'restarted', message: 'The kernel was restarted and has no data' };
     this.conn = next;
@@ -425,6 +439,55 @@ class Runtime {
     } finally {
       this.switching = null;
     }
+  }
+
+  /** The kernel backend's own controls (null in Pyodide or the mock). */
+  get kernelControl(): KernelControl | null {
+    const b = this.backend as Backend & Partial<KernelControl>;
+    return b.kind === 'kernel' && typeof b.attach === 'function' ? (b as unknown as KernelControl) : null;
+  }
+
+  /**
+   * Make running kernel `id` this tab's (Running kernels: Attach, Take over, Take it back). The kernel in use keeps
+   * running. Rejects with the kernel's refusal (another tab attached first) or a failure: the tab keeps the kernel it
+   * had, if it can.
+   */
+  async attachKernel(id: string, takeover: boolean): Promise<EnvInfo> {
+    const k = this.kernelControl;
+    if (!k) throw new BackendError({ type: 'Unsupported', message: 'Not a kernel' });
+    if (this.switching) throw new BackendError({ type: 'Busy', message: 'A backend switch is under way' });
+    this.switching = 'kernel';
+    try {
+      const env = await k.attach(id, takeover, this.onEvent);
+      this.gen++;
+      this.conn = { state: 'connected' };
+      this.activity = { busy: false, waiting: false };
+      this.noData = false;
+      this.ready(env);
+      log.event(`Kernel · attached · ${id.slice(0, 8)}`);
+      await this.onKernelChanged?.('attach');
+      return env;
+    } finally {
+      this.switching = null;
+    }
+  }
+
+  /** "Start new kernel" (the kernel moved to another tab, or is gone): a new kernel for this tab. */
+  async newKernel(): Promise<EnvInfo> {
+    const k = this.kernelControl;
+    if (!k) throw new BackendError({ type: 'Unsupported', message: 'Not a kernel' });
+    const was = this.conn.state;
+    this.reset();
+    this.noData = false;
+    this.conn = { state: 'connected' };
+    this.activity = { busy: false, waiting: false };
+    const env = await this.settle(k.newKernel(this.onEvent));
+    this.gen++;
+    log.event('Kernel · new kernel');
+    // moved: the datasets stay in the other tab's kernel; gone: they were lost with it (Not loaded)
+    if (was === 'moved') await this.onKernelChanged?.('new');
+    else this.onBackend?.();
+    return env;
   }
 
   /** `next` (booted: `env`, its boot events `phases`) is the backend now. */

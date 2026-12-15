@@ -11,7 +11,7 @@
 // minus the live datasets), "Not enough kernel memory" offers to unload others first. Leaving the kernel for the browser
 // moves the current dataset only: the others stay in the kernel (detached, not shut down) and show "In kernel" until the
 // kernel is back; a kernel that restarted or is gone loses them (Not loaded).
-import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, MergeInput, MergePreview } from '../backend';
+import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
@@ -21,6 +21,7 @@ import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
 import { sizePair } from '../nb';
 import { KC_NA } from './kernelLock.svelte';
+import { KERNELS_TEXT } from './kernelsText';
 import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
@@ -231,6 +232,7 @@ class Datasets {
     setLiveOthers(() => this.liveRecs.filter((d) => d.id !== this.currentId));
     setCurrentName(() => this.current?.name);
     runtime.onBackend = () => void this.syncLive();
+    runtime.onKernelChanged = (how) => this.kernelChanged(how);
   }
 
   rec(id: string | null): DsRecord | undefined {
@@ -361,15 +363,16 @@ class Datasets {
   }
 
   /** The kernel in use (after boot, a switch, a reattach) against the records: those it no longer holds are lost (a new
-   *  kernel, or one that restarted while the browser was in use); datasets it holds that no record knows (a page reload)
-   *  are unloaded. Sizes are refreshed. */
-  async syncLive(): Promise<void> {
-    if (!this.noStore) return;
+   *  kernel, or one that restarted while the browser was in use); datasets it holds that no record knows (a reload, a
+   *  restored tab, a kernel attached from Running kernels) are adopted: listed as they are in the kernel, and with no
+   *  dataset open the one used last there becomes current. Sizes are refreshed. Resolves the names adopted. */
+  async syncLive(): Promise<string[]> {
+    if (!this.noStore) return [];
     let res;
     try {
       res = await runtime.backend.call('dataset.live', {});
     } catch {
-      return;
+      return [];
     }
     const sizes = new Map(res.datasets.map((d) => [d.id, d.bytes]));
     const known = new Set<string>();
@@ -385,8 +388,75 @@ class Datasets {
       }
     }
     // a dataset being restored in the background has no record id yet
-    const orphans = this.restoring.size ? [] : [...sizes.keys()].filter((id) => !known.has(id));
-    if (orphans.length) await runtime.backend.call('dataset.unload', { ids: orphans }).catch(() => {});
+    const orphans = this.restoring.size ? [] : res.datasets.filter((d) => !known.has(d.id));
+    const adopted = orphans.map((d) => this.adoptLive(d));
+    if (adopted.length && !this.current && !dataset.summary && !steps.busy) {
+      const last = adopted.find((r) => r.live === res.active) ?? adopted[adopted.length - 1];
+      try {
+        await this.enter(last, 'live');
+        ui.section = 'analyze';
+        ui.screen = 'workspace';
+      } catch (e) {
+        log.event(`Kernel · ${last.name} · ${firstLine(toErrorInfo(e).message)}`);
+      }
+    }
+    return adopted.map((r) => r.name);
+  }
+
+  /** A record for live dataset `d` of the kernel (no source: it lives in the kernel; its edit state as the kernel
+   *  counts it: History steps since its last export). */
+  private adoptLive(d: LiveDataset): DsRecord {
+    const done = d.done ?? 0;
+    const base = d.base_hist ?? (d.unsaved === false ? done : -1);
+    const r: DsRecord = {
+      id: `d${++this.seq}`,
+      name: this.uniqueName(baseName(d.name)),
+      source: null,
+      info: null,
+      maxBarcodes: null,
+      lazy: d.lazy,
+      shape: [d.n_obs ?? 0, d.n_vars ?? 0],
+      bytes: d.bytes,
+      openSecs: null,
+      openShape: null,
+      openHistLen: 0,
+      copy: null,
+      copyHist: 0,
+      baseHist: base,
+      savedHist: d.saved_hist ?? null,
+      edit: d.unsaved ? 'Modified' : d.saved_hist != null && d.saved_hist === done ? 'Saved' : '',
+      parents: null,
+      plot: null,
+      live: d.id,
+    };
+    this.list = [...this.list, r];
+    log.event(`Kernel · ${r.name} · in the kernel`);
+    return this.list[this.list.length - 1];
+  }
+
+  /**
+   * This tab changed kernels (runtime.attachKernel, newKernel after the kernel moved): the datasets live in the kernel
+   * left stay there and leave this tab's list (attaching it again brings them back); the workspace is reset without
+   * touching any kernel; then the new kernel's datasets are adopted (Attach: toast "Attached · a, b").
+   */
+  async kernelChanged(how: 'attach' | 'new'): Promise<void> {
+    this.closeMenu();
+    this.list = this.list.filter((d) => this.liveOf(d) == null);
+    this.currentId = null;
+    this.lastId = null;
+    this.loaderOpen = false;
+    dataset.close();
+    steps.reset(true);
+    code.reset();
+    results.reset();
+    tables.reset();
+    plots.reset();
+    plotData.reset();
+    views.reset();
+    ui.setViewOnly(false);
+    ui.section = ui.section === 'settings' ? 'settings' : 'analyze';
+    const names = await this.syncLive();
+    if (how === 'attach') toasts.push('success', KERNELS_TEXT.attached(names));
   }
 
   /**
@@ -1150,6 +1220,8 @@ class Datasets {
   private markSaved() {
     const r = this.current;
     if (r) r.savedHist = doneLen(dataset.summary?.history);
+    // the kernel keeps it too: another tab's Running kernels reads it as saved
+    if (r && this.noStore) void runtime.backend.call('dataset.mark_saved', {}).catch(() => {});
   }
 
   /** Why Unload is disabled for `r` ('' = enabled). A kernel: Unload frees its memory. */

@@ -15,6 +15,9 @@
   import RestartDialog from './lib/ui/settings/RestartDialog.svelte';
   import AddFileDialog from './lib/ui/files/AddFileDialog.svelte';
   import LabCancelDialog from './lib/ui/workspace/LabCancelDialog.svelte';
+  import KernelBanner from './lib/ui/workspace/KernelBanner.svelte';
+  import KernelConfirmDialog from './lib/ui/settings/KernelConfirmDialog.svelte';
+  import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
 
   onMount(() => {
     runtime
@@ -32,6 +35,8 @@
 {:else if ui.screen === 'boot'}
   <BootScreen />
 {:else}
+  <!-- this tab lost its kernel before opening a dataset: the same banner as the workspace's -->
+  <KernelBanner />
   <Picker />
 {/if}
 <S3ConnectDialog />
@@ -41,3 +46,6 @@
 <AddFileDialog />
 <!-- Cancel of a job while a notebook's code runs in the kernel -->
 <LabCancelDialog />
+<!-- Running kernels: Attach / Take over / Shut down confirms; "Attach to a running kernel?" on start -->
+<KernelConfirmDialog />
+<KernelOfferDialog />

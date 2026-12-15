@@ -54,8 +54,14 @@ import type { Rest } from './lab';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
 import { fetchSigned, signFor, uploadFromKernel, type KernelRpc } from './s3';
+import { cullText, kernelOffer, PROBE_USER, RunningKernels, type Cull, type RunningList } from './running';
 
 export const COMM_TARGET = 'sclab_web';
+
+/** The kernel's reasons for closing the app's comm (sclab_web.kernel MOVED, SHUTDOWN). */
+const MOVED_TEXT = 'This kernel moved to another tab';
+const SHUTDOWN_TEXT = 'Kernel shut down from another tab';
+
 
 export interface KernelBackendOptions {
   /** the app's version (npm semver, __APP_VERSION__): the installed sclab_web must match it */
@@ -239,6 +245,10 @@ export class KernelBackend implements Backend {
   private lastActivity = { busy: false, waiting: false };
   /** Cancel interrupted another client's code while our call was queued behind it: interrupt ours when it starts */
   private interruptOnStart = false;
+  /** this tab lost the kernel to another tab ('moved') or the kernel is gone ('gone'): nothing reconnects */
+  ended: 'moved' | 'gone' | null = null;
+  /** the server's kernels (Settings → Backend → Running kernels) */
+  readonly kernels: RunningKernels;
 
   constructor(
     private readonly profile: KernelProfile,
@@ -251,10 +261,35 @@ export class KernelBackend implements Backend {
     this.s3fetch = signingFetch(this.deps.fetch, () => this.s3Auth);
     this.conn.onMessage = (m) => this.onMessage(m);
     this.conn.onState = (s, info) => this.onConnState(s, info);
-    const w = globalThis as typeof globalThis & { addEventListener?: (t: string, f: () => void) => void };
-    // leaving the page: close the comm (the kernel frees it for a reload of this tab) and the socket; the kernel stays
-    if (typeof w.addEventListener === 'function' && typeof (globalThis as { document?: unknown }).document !== 'undefined')
+    this.kernels = new RunningKernels({ profile, deps: this.deps, rest: (m, p, b, ok) => this.conn.rest(m, p, b, ok) });
+    const w = globalThis as typeof globalThis & { addEventListener?: (t: string, f: (e: Event) => void) => void; location?: Location };
+    // leaving the page: close the comm (the kernel frees it for a reload of this tab) and the socket; the kernel stays.
+    // Back to it from the back/forward cache: the page is as it was but its connection closed, so it loads again (a
+    // reload: it reattaches)
+    if (typeof w.addEventListener === 'function' && typeof (globalThis as { document?: unknown }).document !== 'undefined') {
       w.addEventListener('pagehide', () => this.detach());
+      w.addEventListener('pageshow', (e) => {
+        if ((e as PageTransitionEvent).persisted && this.detached && !this.ended) w.location?.reload();
+      });
+    }
+  }
+
+  /** detach() ran (the page was hidden): the comm and socket are closed */
+  private detached = false;
+
+  /** The server culls idle kernels (the kernel's hello), null: off or unknown. */
+  get cull(): Cull | null {
+    return this.hello?.cull ?? null;
+  }
+
+  /** This tab holds the kernel's comm. */
+  get owns(): boolean {
+    return !!this.commId && !this.ended;
+  }
+
+  /** The server's kernels: this tab's, other tabs', free ones; sclab kernels listed, others counted. */
+  runningKernels(): Promise<RunningList> {
+    return this.kernels.list({ id: this.ended === 'gone' ? null : this.conn.kernelId, owns: this.owns });
   }
 
   /** The base URL of the Jupyter server (never the token). */
@@ -327,7 +362,84 @@ export class KernelBackend implements Backend {
   // ------------------------------------------------------------------ boot, stop
 
   async boot(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    // a tab without a kernel offers the free sclab kernels first (never in Test: no storage, its own kernel)
+    const pick = this.deps.storage && kernelOffer.choose ? () => this.offer() : undefined;
+    for (let tries = 0; ; tries++) {
+      try {
+        return await this.start(onEvent, () => this.conn.start(pick));
+      } catch (e) {
+        // the stored kernel (a duplicated tab) or the one picked is another tab's: forgotten (refused), so start again
+        // with no kernel: the offer, or a new one. Never taken silently.
+        if (!(e instanceof BackendError && e.type === 'KernelRefused') || tries >= 2) throw e;
+      }
+    }
+  }
+
+  /** "Attach to a running kernel?": the free sclab kernels, if any; the app's answer (an id, or null: a new one). */
+  private async offer(): Promise<string | null> {
+    let list: RunningList;
+    try {
+      list = await this.kernels.list();
+    } catch {
+      return null;
+    }
+    const free = list.rows.filter((r) => r.tag === 'free' && !r.busy);
+    if (!free.length || !kernelOffer.choose) return null;
+    return kernelOffer.choose(free);
+  }
+
+  /**
+   * Make running kernel `id` this tab's (Running kernels: Attach a free one, Take over another tab's, Take it back). The
+   * comm on the kernel in use closes (it keeps running); `takeover`: the other tab's comm is closed with "moved". A
+   * refusal (another tab attached first) or a failure: back to the kernel this tab had, then the error.
+   */
+  async attach(id: string, takeover: boolean, onEvent: (e: BackendEvent) => void = () => {}): Promise<EnvInfo> {
+    const prev = this.ended ? null : this.conn.kernelId;
+    this.failAll({ type: 'Stopped', message: 'Stopped' });
+    if (this.commId) this.conn.send(makeMessage('shell', 'comm_close', { comm_id: this.commId, data: {} }, this.conn.session));
+    this.commId = null;
+    this.lostComm = null;
+    this.ready = false;
+    this.ended = null;
+    this.kernels.forget(id);
+    try {
+      return await this.start(onEvent, () => this.conn.attach(id), takeover);
+    } catch (e) {
+      const err = this.toError(e);
+      if (prev && prev !== id) {
+        try {
+          await this.start(() => {}, () => this.conn.attach(prev));
+        } catch {
+          /* the kernel this tab had is gone too: no kernel */
+        }
+      }
+      throw err;
+    }
+  }
+
+  /** "Start new kernel" (the kernel moved to another tab, or is gone): this tab forgets it (it keeps running if it
+   *  still does) and starts a new one. */
+  async newKernel(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
+    this.failAll({ type: 'Stopped', message: 'Stopped' });
+    this.commId = null;
+    this.lostComm = null;
+    this.ready = false;
+    this.ended = null;
+    this.conn.forget();
     return this.start(onEvent, () => this.conn.start());
+  }
+
+  /** Shut down kernel `id` from Running kernels: this tab's own (its data gone: the connection reads gone, `self`), or
+   *  another one (its tab reads "Kernel shut down from another tab"). */
+  async shutdownKernel(id: string): Promise<void> {
+    if (id === this.conn.kernelId && !this.ended) {
+      await this.shutdown();
+      this.kernels.forget(id);
+      this.ended = 'gone';
+      this.emit({ type: 'connection', state: 'gone', message: 'Kernel shut down', reason: 'self' });
+      return;
+    }
+    await this.kernels.shutdown(id);
   }
 
   async stop(onEvent: (e: BackendEvent) => void): Promise<EnvInfo> {
@@ -336,7 +448,7 @@ export class KernelBackend implements Backend {
     return this.start(onEvent, () => (this.conn.kernelId ? this.conn.restart() : this.conn.start()));
   }
 
-  private async start(onEvent: (e: BackendEvent) => void, connect: () => Promise<void>): Promise<EnvInfo> {
+  private async start(onEvent: (e: BackendEvent) => void, connect: () => Promise<void>, takeover = false): Promise<EnvInfo> {
     this.booting = true;
     this.ready = false;
     this.commId = null;
@@ -345,7 +457,8 @@ export class KernelBackend implements Backend {
     onEvent({ type: 'boot', phase: 'start', status: 'running' });
     try {
       await connect();
-      const env = await this.handshake();
+      this.detached = false;
+      const env = await this.handshake(takeover);
       onEvent({ type: 'boot', phase: 'start', status: 'ok' });
       onEvent({ type: 'boot', phase: 'ready', status: 'ok' });
       return env;
@@ -362,8 +475,8 @@ export class KernelBackend implements Backend {
     return (this.sourcesCache ??= this.opts.sources());
   }
 
-  /** kernel_info, bootstrap, comm, env.info. */
-  private async handshake(): Promise<EnvInfo> {
+  /** kernel_info, bootstrap, comm, env.info. `takeover`: the comm takes the kernel from the tab that has it. */
+  private async handshake(takeover = false): Promise<EnvInfo> {
     await this.kernelInfo();
     const files = await this.sources();
     const priv = privateName(files);
@@ -388,10 +501,12 @@ export class KernelBackend implements Backend {
     this.hello = hello;
     this.lostComm = null;
     this.commId = uuid();
-    // a reload of this tab: its old comm (left open if the page died before pagehide) is taken over. A duplicated tab
-    // has the same kernel id (sessionStorage is copied) but isn't a reload: the kernel refuses it (KernelRefused) and
-    // it forgets the kernel, so Retry starts its own
-    const data = this.conn.reattached && this.deps.navigationType() === 'reload' ? { takeover: true } : {};
+    // a reload of this tab: its old comm (left open if the page died before pagehide) is taken over. So is a restored
+    // tab's (reopen closed tab, back/forward: the same kernel id) when no socket is open on the kernel: nobody has it.
+    // A duplicated tab has the same kernel id (sessionStorage is copied) while the first tab is still connected: the
+    // kernel refuses it (KernelRefused) and it forgets the kernel, so it starts its own (or attaches a free one)
+    const stale = this.conn.reattached && (this.deps.navigationType() === 'reload' || this.conn.unattended);
+    const data = takeover || stale ? { takeover: true } : {};
     this.conn.send(makeMessage('shell', 'comm_open', { comm_id: this.commId, target_name: COMM_TARGET, data }, this.conn.session));
     this.ready = true;
     const env = await withTimeout(this.request('env.info', {}), this.timeout, 'env.info');
@@ -844,6 +959,8 @@ export class KernelBackend implements Backend {
       return;
     }
     if (!ph.session || ph.session === this.conn.session || ph.msg_type !== 'execute_request') return;
+    // another tab's Running kernels asking what this kernel holds (running.ts): not a notebook's code
+    if ((ph as { username?: string }).username === PROBE_USER) return;
     if (state === 'busy') this.foreign.add(ph.msg_id);
     else if (state === 'idle') this.foreign.delete(ph.msg_id);
     else return;
@@ -948,6 +1065,7 @@ export class KernelBackend implements Backend {
 
   /** Close the comm and the socket; the kernel stays (this tab's reload reattaches to it). */
   detach() {
+    this.detached = true;
     if (this.commId) this.conn.send(makeMessage('shell', 'comm_close', { comm_id: this.commId, data: {} }, this.conn.session));
     this.commId = null;
     this.ready = false;
@@ -998,9 +1116,10 @@ export class KernelBackend implements Backend {
         return;
       case 'comm_close':
         if (c.comm_id === this.commId) {
-          const data = (c.data ?? {}) as { message?: unknown };
+          const data = (c.data ?? {}) as { message?: unknown; reason?: unknown };
           this.commId = null;
           this.ready = false;
+          if (data.reason === 'moved' || data.reason === 'shutdown') return this.ending(data.reason === 'moved' ? 'moved' : 'gone');
           this.failAll({ type: 'CommClosed', message: String(data.message || 'The kernel closed the app\'s connection') });
         }
         return;
@@ -1115,6 +1234,20 @@ export class KernelBackend implements Backend {
       this.lostComm = null;
       this.ready = true;
     }
+    if (this.ended) return;
+    if (s === 'lost' && info.gone) {
+      // the kernel no longer exists: shut down elsewhere, or culled (the server's timeout, and this tab heard nothing
+      // from it that long)
+      const c = this.cull;
+      const culled = !!c && Date.now() - this.conn.lastSeen >= c.idle * 1000 * 0.9;
+      this.ended = 'gone';
+      this.ready = false;
+      this.commId = null;
+      this.lostComm = null;
+      this.failAll({ type: 'KernelLost', message: info.message ?? 'The kernel no longer exists' });
+      this.emit({ type: 'connection', state: 'gone', message: culled ? `Kernel shut down after ${cullText(c!.idle)} idle` : 'Kernel shut down', reason: culled ? 'culled' : 'unknown' });
+      return;
+    }
     if (s === 'lost') {
       if (this.commId) this.lostComm = this.commId;
       this.ready = false;
@@ -1122,6 +1255,19 @@ export class KernelBackend implements Backend {
       this.failAll({ type: 'KernelLost', message: info.message ?? 'Lost the connection to the kernel' });
     }
     this.emit({ type: 'connection', state: s, ...info });
+  }
+
+  /** The kernel closed this tab's comm: another tab took it over ('moved': the kernel and its data stay there; a reload
+   *  of this tab must not take it back, so the stored id goes; "Take it back" uses the id kept here), or another tab is
+   *  shutting it down ('gone'). The socket closes: nothing reconnects. */
+  private ending(how: 'moved' | 'gone') {
+    this.ended = how;
+    this.lostComm = null;
+    this.failAll(how === 'moved' ? { type: 'KernelMoved', message: MOVED_TEXT } : { type: 'KernelLost', message: SHUTDOWN_TEXT });
+    if (how === 'moved') this.conn.unstore();
+    else this.conn.forget();
+    this.conn.closeSocket();
+    this.emit({ type: 'connection', state: how, message: how === 'moved' ? MOVED_TEXT : SHUTDOWN_TEXT, ...(how === 'gone' ? { reason: 'elsewhere' as const } : {}) });
   }
 
   /** The kernel restarted on its own (it died: out of memory, a crash): its data is gone. The calls waiting fail; the

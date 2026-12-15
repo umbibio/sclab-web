@@ -8,6 +8,7 @@
   import { steps } from '../../state/steps.svelte';
   import { WASM_LIMIT } from '../../sizing';
   import KernelConnect from './KernelConnect.svelte';
+  import RunningKernels from './RunningKernels.svelte';
 
   const local = kernelUi.local;
   const kernel = $derived(runtime.backend.kind === 'kernel');
@@ -61,6 +62,9 @@
   {/if}
   {#if local || kernel || shown === 'kernel'}
     <KernelConnect />
+  {/if}
+  {#if kernel && runtime.switching !== 'pyodide'}
+    <RunningKernels />
   {/if}
 </section>
 

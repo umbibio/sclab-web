@@ -84,6 +84,8 @@ export interface Hello {
   package_manager?: PackageManager;
   /** the Jupyter root as the kernel sees it (absolute): the folder contents paths are relative to */
   root?: string;
+  /** the server culls idle kernels after `idle` s (sclab_web.server puts it in the kernels' environment); null: off */
+  cull?: { idle: number; interval: number } | null;
 }
 
 /** Can the app use this kernel package as it is: the same protocol and the app's own version? */

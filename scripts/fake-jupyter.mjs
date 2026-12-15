@@ -25,6 +25,11 @@
 // status, the parent another session's execute_request; GET api/kernels/<id> says busy meanwhile), a restart by another
 // client (fake.restartElsewhere(id): its shutdown_reply with restart, then the new kernel's status "starting") and the
 // kernel's outside event on the app's comm (fake.outside(id, event)).
+// Running kernels (scripts/test-kernel-attach.mjs): GET api/kernels lists every kernel with last_activity (moved by every
+// message, as Jupyter does), execution_state and connections (sockets open now); a silent execute with a user expression
+// answers sclab_web.kernel's status_json() (owner, the kernel's `k.datasets`, `k.active`, fake.cull) or release_json()
+// (closes the owner's comm with reason "shutdown"), None on a kernel never registered (fake.plain(id): a notebook's
+// kernel). A take over closes the old comm with reason "moved", as kernel.py does.
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
@@ -80,7 +85,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
   };
 
   const newKernel = (name) => {
-    const k = { id: randomUUID(), name, registered: null, privateLoaded: new Set(), pushed: null, comm: null, running: null, sessions: new Map(), commOpens: [] };
+    const k = { id: randomUUID(), name, registered: null, privateLoaded: new Set(), pushed: null, comm: null, running: null, sessions: new Map(), commOpens: [], datasets: [], active: null, lastActivity: new Date().toISOString(), probes: [] };
     kernels.set(k.id, k);
     return k;
   };
@@ -235,6 +240,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       });
       return;
     }
+    if (url.pathname === '/api/kernels' && req.method === 'GET') return json(res, 200, [...kernels.values()].map(modelOf));
     const m = url.pathname.match(/^\/api\/kernels(?:\/([^/]+))?(?:\/(interrupt|restart))?$/);
     if (!m) return json(res, 404, { message: leaky ? `Not found · ${req.headers.authorization}` : 'Not found' });
     const [, id, action] = m;
@@ -247,7 +253,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       }
       const k = id ? kernels.get(id) : null;
       if (!k) return json(res, 404, { message: `Kernel does not exist: ${id}` });
-      if (!action && req.method === 'GET') return json(res, 200, { id: k.id, name: k.name, execution_state: k.execState ?? 'idle' });
+      if (!action && req.method === 'GET') return json(res, 200, modelOf(k));
       if (!action && req.method === 'DELETE') {
         kernels.delete(k.id);
         for (const s of k.sessions.values()) s.ws?.close();
@@ -269,6 +275,12 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
       return json(res, 405, { message: 'Method not allowed' });
     });
   });
+
+  /** A kernel as the REST API shows it: connections = sockets open now. */
+  function modelOf(k) {
+    const connections = [...k.sessions.values()].filter((s) => s.ws && s.ws.readyState === 1).length;
+    return { id: k.id, name: k.name, execution_state: k.execState ?? 'idle', last_activity: k.lastActivity, connections };
+  }
 
   const wss = new WebSocketServer({ noServer: true });
   http.on('upgrade', (req, socket, head) => {
@@ -296,7 +308,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
 
   // ---------------------------------------------------------------- the kernel
 
-  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' }, root: '/srv/root' });
+  const helloFor = (version) => ({ protocol: 1, sclab_web: version, sclab_web_pep440: version, sclab, python: '3.12.7', package_manager: { kind: packageManager, exe: null, prefix: '/env' }, root: '/srv/root', cull: fake.cull ?? null });
 
   function runCode(k, code) {
     const arg = (fn) => {
@@ -337,9 +349,32 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
     return { error: { ename: 'SyntaxError', evalue: 'unknown code' } };
   }
 
+  /** sclab_web.kernel.status_json() / release_json() of a silent execute's user expression; undefined: not one */
+  function expression(k, expr) {
+    if (!/status_json|release_json/.test(expr)) return undefined;
+    if (!k.registered) return 'None';
+    if (expr.includes('release_json')) {
+      const had = !!k.comm;
+      if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_close', { comm_id: k.comm.id, data: { reason: 'shutdown', message: 'Kernel shut down from another tab' } });
+      k.comm = null;
+      return JSON.stringify({ released: had });
+    }
+    return JSON.stringify({ protocol: 1, sclab_web: appVersion, owner: !!k.comm, active: k.active, datasets: k.datasets, memory: 3.1e9, cull: fake.cull ?? null });
+  }
+
   function onMessage(k, session, msg) {
     const send = (channel, type, content, buffers) => deliver(k, session, channel, type, content, msg, buffers);
     const type = msg.header.msg_type;
+    k.lastActivity = new Date().toISOString();
+    const ue = type === 'execute_request' ? msg.content.user_expressions?.s : undefined;
+    if (ue !== undefined && !msg.content.code) {
+      k.probes.push({ session, username: msg.header.username, silent: msg.content.silent, store_history: msg.content.store_history });
+      const text = expression(k, ue);
+      send('iopub', 'status', { execution_state: 'busy' });
+      send('shell', 'execute_reply', { status: 'ok', execution_count: null, user_expressions: { s: text === undefined ? { status: 'error', ename: 'NameError', evalue: 'x' } : { status: 'ok', data: { 'text/plain': text }, metadata: {} } } });
+      send('iopub', 'status', { execution_state: 'idle' });
+      return;
+    }
     if (type === 'kernel_info_request') {
       send('iopub', 'status', { execution_state: 'busy' });
       send('shell', 'kernel_info_reply', { status: 'ok', protocol_version: '5.3', implementation: 'fake' });
@@ -373,7 +408,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
         send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'refused', message: 'Another tab is using this kernel' } } });
         return send('iopub', 'comm_close', { comm_id, data: {} });
       }
-      if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_close', { comm_id: k.comm.id, data: {} });
+      if (k.comm) deliver(k, k.comm.session, 'iopub', 'comm_close', { comm_id: k.comm.id, data: { reason: 'moved', message: 'This kernel moved to another tab' } });
       k.comm = { id: comm_id, session };
       send('iopub', 'comm_msg', { comm_id, data: { id: null, event: { type: 'memory', used: 300 * 2 ** 20, limit: 16 * 2 ** 30, source: memSource } } });
       return;
