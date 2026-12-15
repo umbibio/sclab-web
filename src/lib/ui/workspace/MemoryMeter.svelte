@@ -1,6 +1,6 @@
 <!-- Memory meter (TopBar.dc.html): "1.2 / 4.3 GB", from the backend's `memory` events. Amber at 75 % of the limit,
      red at 90 %. Exact numbers in the tooltip. A Jupyter kernel: its memory against the cgroup limit, else against the
-     host's memory ("shared host"); the tooltip lists the datasets in its memory ("pbmc-12k 1.1 GB · Bladder 2.0 GB"). -->
+     host's memory ("shared machine"); the tooltip lists the datasets in its memory ("pbmc-12k 1.1 GB · Bladder 2.0 GB"). -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { MB } from '../../nb';
@@ -25,8 +25,8 @@
     !mem
       ? 'Not reported yet'
       : kernel
-        ? `Kernel memory · ${text} · ${host ? 'host memory, shared' : 'cgroup limit'}${live ? ` · ${live}` : ''}`
-        : `Browser memory · ${fmtInt(Math.round(mem.used / MB))} of ${fmtInt(Math.round(mem.limit / MB))}\u00a0MB · ${Math.round(pct)}% · WebAssembly limit`,
+        ? `Kernel memory · ${text} · ${host ? 'shared machine' : 'kernel limit'}${live ? ` · ${live}` : ''}`
+        : `Browser memory · ${fmtInt(Math.round(mem.used / MB))} of ${fmtInt(Math.round(mem.limit / MB))}\u00a0MB · ${Math.round(pct)}% · browser limit`,
   );
 </script>
 
@@ -36,7 +36,7 @@
     <span class="bar" style="width:{pct}%"></span>
   </span>
   <span class="text">{text}</span>
-  {#if host}<span class="host">shared host</span>{/if}
+  {#if host}<span class="host">shared machine</span>{/if}
 </span>
 
 <style>

@@ -41,13 +41,13 @@
   const busy = $derived(!!run || !!runtime.switching);
   const host = $derived(runtime.kernelHost);
 
-  /** "sclab 0.5.0 · Python 3.12 · memory limit 64 GB" (cgroup) or "… · host memory 32 GB" */
+  /** "sclab 0.5.0 · Python 3.12 · memory limit 64 GB" (cgroup) or "… · machine memory 32 GB, shared" */
   const verLine = $derived.by(() => {
     const env = runtime.env;
     if (!env) return '';
     const limit = runtime.memory?.limit ?? env.memory_limit ?? null;
     const source = runtime.memory?.source ?? env.memory_source ?? null;
-    const mem = limit ? (source === 'host' ? `host memory ${gbText(limit)}` : `memory limit ${gbText(limit)}`) : '';
+    const mem = limit ? (source === 'host' ? `machine memory ${gbText(limit)}, shared` : `memory limit ${gbText(limit)}`) : '';
     return [versionsLine(env), mem].filter(Boolean).join(' · ');
   });
 

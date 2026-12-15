@@ -181,7 +181,7 @@ eq([pv.columns, pv.rows.length, pv.rows[0], pv.n_rows, pv.n_cols], [['a', 'b', '
 eq(F.textPreview('m.csv', 'a,b\n1,2\n3,', false).n_rows, null, 'textPreview: a cut text has no row count');
 eq(F.textPreview('s.gmt', 'A\td\tG1\tG2\tG3\nB\td\tG1\nC\t\tG1\tG2\nD\t\tG1\n', true), { kind: 'gene_sets', n_sets: 4, median_genes: 2, names: ['A', 'B', 'C'] }, 'textPreview: gene sets');
 eq([F.FILES_TEXT.tableSize(1204, 8), F.FILES_TEXT.geneSets(48, 32)], [`1,204${NB}rows · 8${NB}columns`, `48${NB}gene sets · median 32${NB}genes`], 'preview lines');
-eq(F.FILES_TEXT.shaTip('3f2a' + '0'.repeat(56) + '9c1d'), 'sha256 3f2a…9c1d', 'row tooltip');
+eq(F.FILES_TEXT.shaTip('3f2a' + '0'.repeat(56) + '9c1d'), 'Fingerprint 3f2a…9c1d', 'row tooltip');
 eq(freeName('m.csv.gz', [{ name: 'm.csv.gz' }, { name: 'm (2).csv.gz' }]), 'm (3).csv.gz', 'freeName');
 eq(historyFileText(`/files/${sha}/old.csv`, new Map([[sha, { name: 'new.csv' }]])), `new.csv (${sha.slice(0, 8)})`, 'History: the current name and 8 characters');
 eq(

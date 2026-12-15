@@ -50,7 +50,7 @@ export function formatOf(path: string): Format | '' {
 
 function suffixMsg(path: string): string {
   if (/\.gz$/i.test(path)) return 'Gzip files not supported · use .h5ad, .h5, .zarr or a 10x mtx folder';
-  return 'Unsupported suffix · use .h5ad, .h5, .zarr or a 10x mtx folder';
+  return 'Unsupported file type · use .h5ad, .h5, .zarr or a 10x mtx folder';
 }
 
 /** A local folder: its files by path inside it (a .zarr store, or a 10x mtx folder and what is around it). */
@@ -175,7 +175,7 @@ function parseUrl(text: string): UrlParts {
             ? 'http:// blocked on an https page · use https://'
             : 'Not a URL · must start with https://',
     },
-    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt === 'mtx' ? 'Folder · probed for 10x mtx files by name' : fmt ? FMT_LONG[fmt] : suffixMsg(path) },
+    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt === 'mtx' ? 'Folder · checked for 10x mtx files by name' : fmt ? FMT_LONG[fmt] : suffixMsg(path) },
   ];
   const segs = path.split('/').filter(Boolean);
   return {

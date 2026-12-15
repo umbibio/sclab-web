@@ -139,7 +139,7 @@ type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 export interface MtxProbe extends MtxDetection {
   /** the folder URL with a trailing slash; file URLs are `base + encodeURIComponent(name)` */
   base: string;
-  /** set when no request got an answer, e.g. "Can't probe · server doesn't allow this site" */
+  /** set when no request got an answer, e.g. "Can't check · server doesn't allow this site" */
   error?: string;
   /** bytes of each found file by name, when the server says (a browser hides Content-Length unless exposed) */
   sizes: Record<string, number>;
@@ -238,7 +238,7 @@ export async function probeMtxUrl(folderUrl: string, opts: { fetch?: FetchLike; 
     base,
     sizes,
     tried,
-    ...(answered ? {} : { error: "Can't probe · server doesn't allow this site" }),
+    ...(answered ? {} : { error: "Can't check · server doesn't allow this site" }),
   };
 }
 

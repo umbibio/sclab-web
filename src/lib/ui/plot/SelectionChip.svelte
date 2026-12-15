@@ -15,7 +15,7 @@
   const count = $derived(sel ? `${fmtCount(sel.count, 'cell')} (${((sel.count / sel.total) * 100).toFixed(1)}%)` : '');
   const summary = $derived(sel ? summaryOf(sel) : '');
   const why = $derived(sel ? maskReason(sel) : '');
-  const maskTip = $derived(why ? `Not reproducible as code: History will record a cell mask (${why}). Open the Select tab for details` : '');
+  const maskTip = $derived(why ? `Recorded as a cell mask · ${why} · details in Select` : '');
   const aria = $derived(
     sel ? `Selection: ${count}, ${summary}${why ? ', not reproducible as code, recorded as a cell mask' : ''}` : 'No selection',
   );

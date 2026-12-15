@@ -2,7 +2,7 @@
      ".h5ad (gzip)". S3: Bucket (writable connections; the others disabled "Read only", a lost one "· Reconnect"; then
      "Connect with credentials…"; none writable: "No writable bucket" and Connect with credentials), the folder browser
      (folders only, breadcrumb, New folder with an inline name and Create), File name, Format ".h5ad (gzip) | .zarr"
-     (zarr: "Folder of chunks · opens lazily"; the open dataset only), the s3:// path, and the overwrite warning when the
+     (zarr: "Folder · opens view only"; the open dataset only), the s3:// path, and the overwrite warning when the
      name exists (Save turns into a danger Replace that asks first: "Replace <name>?"). The size isn't guessed: the job
      card shows it once the file is written. With a kernel: Destination "Server files | Download | S3", Server files first
      and the default: the same folder browser on the Jupyter server's folders (breadcrumb from "Server", New folder made
@@ -192,7 +192,7 @@
                 onclick={() => f.setFmt('zarr')}>.zarr</button
               >
             </div>
-            {#if f.fmt === 'zarr'}<span class="hint">Folder of chunks · opens lazily</span>{/if}
+            {#if f.fmt === 'zarr'}<span class="hint">Folder · opens view only</span>{/if}
           </div>
           {#if sv ? sv.preview : f.preview}
             <div class="preview">
