@@ -201,7 +201,7 @@ try {
 
   // ---- Test: connect, hello, env.info, then that kernel is shut down; nothing switches
   const t = await kernelUi.test(fake.baseUrl, TOKEN);
-  eq(t, { ok: true, id: 'ok', text: 'Can connect · sclab 0.5.0.dev67 · Python 3.12.7' }, 'Test: can connect, the versions');
+  eq(t, { ok: true, id: 'ok', text: 'Can connect · sclab 0.5.0.dev69 · Python 3.12.7' }, 'Test: can connect, the versions');
   eq([runtime.backend.kind, runtime.gen], ['mock', 0], 'Test switches nothing');
   await until(() => fake.kernels.size === 0, 'the test kernel is shut down');
   eq(tabStorage.size, 0, "Test keeps no kernel id for this tab");
@@ -235,7 +235,7 @@ try {
   eq(c, { ok: true, id: 'ok', text: `Connected · ${host}` }, 'Connect: connected');
   eq([runtime.backend.kind, runtime.backend.label, runtime.kernelHost, runtime.gen, runtime.status], ['kernel', `Kernel · ${host}`, host, 1, 'ready'], 'the kernel is the backend (gen 1, ready)');
   eq([asked, lastToast().text, mockDisposed], [0, 'Switched to Jupyter kernel', true], 'no dataset: no backendSwitch, the toast, the old backend disposed');
-  eq([runtime.env.sclab, runtime.memory?.source, runtime.memory?.limit], ['0.5.0.dev67', 'cgroup', 16 * 2 ** 30], "env and the kernel's first memory report (cgroup limit)");
+  eq([runtime.env.sclab, runtime.memory?.source, runtime.memory?.limit], ['0.5.0.dev69', 'cgroup', 16 * 2 ** 30], "env and the kernel's first memory report (cgroup limit)");
   eq([local.has(REMEMBER_KEY), kernelUi.result], [false, null], 'Remember off: nothing stored, no result line left');
   ok(runtime.secrets().includes(TOKEN), 'the token is redacted from bug reports');
   eq(runtime.backend.packageManager?.kind, 'conda', "hello: the kernel's package manager");
@@ -308,7 +308,7 @@ try {
     let planNow = plan;
     Object.assign(fake.handlers, {
       'packages.list': () => ({
-        sclab: '0.5.0.dev67', python: '3.12.7', pyodide: null, core: [],
+        sclab: '0.5.0.dev69', python: '3.12.7', pyodide: null, core: [],
         features: [{ feature: 'scrublet', packages: [{ name: 'scrublet', version: installed ? '0.2.3' : null }], bytes: 0, installed, used_by: [{ step: 'doublet_detection', title: 'Doublet Detection' }] }],
       }),
       'packages.plan': () => planNow,

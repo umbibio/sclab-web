@@ -3972,12 +3972,7 @@ def _sctype_info(values: dict) -> tuple[dict | None, int | None, str]:
         return None, None, ""  # openpyxl: the panel's install offer
     except (OSError, ValueError, TypeError) as e:
         return None, None, str(e).split("\n")[0]
-    genes = None
-    try:  # the distinct marker genes (n_markers counts rows: a gene can mark two cell types)
-        _, markers = sctype._built(path, fmt, *(kw[k] for k in ("tissue", *SCTYPE_COLUMNS)))
-        genes = None if markers is None else int(markers["names"].nunique())
-    except Exception:  # noqa: BLE001 - sclab's private helper: the rows then
-        genes = info.get("n_markers")
+    genes = info.get("n_genes")  # distinct marker symbols (n_markers counts rows); None until decided
     return info, genes, ""
 
 
