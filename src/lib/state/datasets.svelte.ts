@@ -24,7 +24,7 @@ import { KC_NA } from './kernelLock.svelte';
 import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
-import { plots, type PlotControls } from './plots.svelte';
+import { plots, withScales, type PlotControls } from './plots.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { bytesPair, LOAD_TITLE, steps, type H5adCopy } from './steps.svelte';
@@ -717,7 +717,7 @@ class Datasets {
     await steps.load();
     await views.load();
     if (r.plot) {
-      plots.main = r.plot.main;
+      plots.main = withScales(r.plot.main);
       plots.followData = r.plot.followData;
       plots.followColor = r.plot.followColor;
       plots.handEdited = r.plot.handEdited ?? false;

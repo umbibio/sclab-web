@@ -354,6 +354,10 @@ function transform1(v) {
   eq(genesFigOf(gv).o.yscale, 'linear', 'older Genes view: Expression scale Linear');
   const gv2 = { ...gv, genes: { ...gv.genes, o: { yscale: 'log1p' } } };
   eq(genesFigOf(gv2).o.yscale, 'log1p', 'Genes view keeps its Expression scale');
+  // a dataset record stored before the scales: its main plot's controls
+  const { scale_1: _a, scale_2: _b, scale_color: _c, ...pre } = freshControls('metadata', ['pct_counts_mt', 'total_counts']);
+  const w = S.withScales({ ...pre, log_axes_1: false, log_axes_2: true });
+  eq([w.scale_1, w.scale_2, w.scale_color], ['linear', 'log', 'linear'], 'stored controls without scales: Linear, Log where log_axes said so');
   section('view persistence (old views → Linear)');
 }
 

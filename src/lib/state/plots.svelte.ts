@@ -8,7 +8,7 @@
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
 import { fmtCount } from '../nb';
-import { SCALES, type AxisScale } from '../plot/scale';
+import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
@@ -430,6 +430,19 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     emphasize_values: true,
     colorscale: null,
     scale_color: 'linear',
+  };
+}
+
+/** Controls kept from before the scales (a stored dataset record): log_axes_1 / log_axes_2 as Log, else Linear; the
+ *  color Linear. */
+export function withScales(c: PlotControls): PlotControls {
+  const o = c as PlotControls & { log_axes_1?: unknown; log_axes_2?: unknown };
+  const meta = c.data_key === 'metadata';
+  return {
+    ...c,
+    scale_1: meta ? scaleOf(c.scale_1, o.log_axes_1 ? 'log' : 'linear') : 'linear',
+    scale_2: meta ? scaleOf(c.scale_2, o.log_axes_2 ? 'log' : 'linear') : 'linear',
+    scale_color: scaleOf(c.scale_color),
   };
 }
 
