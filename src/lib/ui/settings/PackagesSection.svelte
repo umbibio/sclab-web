@@ -4,8 +4,9 @@
      kernel's own environment; Install asks first (InstallDialog: the exact command, where it goes, or why it can't), then
      runs the environment's manager there; its card (KernelInstallCard) sits under the row: progress and output, Stop,
      the outcome; Retry after a failure; "Installed · restart the kernel to use it" + Restart kernel when the kernel had
-     an old version imported. -->
+     an old version imported. Plugins (sclab_web.plugins entry points): read-only, their steps, loaded or why not. -->
 <script lang="ts">
+  import type { PluginInfo } from '../../backend';
   import { fmtCount } from '../../nb';
   import { packages, type FeatureState } from '../../state/packages.svelte';
   import { kernelRestart } from '../../state/kernelRestart.svelte';
@@ -19,6 +20,8 @@
 
   const features = $derived(packages.features);
   const core = $derived(packages.info?.core ?? []);
+  const plugins = $derived(packages.info?.plugins ?? []);
+  const pluginSteps = (p: PluginInfo) => p.steps.map((s) => s.title).join(', ') || '—';
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
   /** kernel: the elapsed time of a running install, "0:42" */
@@ -268,6 +271,38 @@
         </div>
       </div>
     {/if}
+
+    <h4 id="set-plugins">Plugins</h4>
+    {#if !plugins.length}
+      <p class="muted">None installed</p>
+    {:else}
+      <div role="table" aria-labelledby="set-plugins" class="table">
+        <div role="rowgroup">
+          <div role="row" class="prow head">
+            <span role="columnheader">Name</span>
+            <span role="columnheader">Steps</span>
+            <span role="columnheader">Version</span>
+            <span role="columnheader">Status</span>
+          </div>
+        </div>
+        <div role="rowgroup">
+          {#each plugins as p (p.name + (p.package ?? ''))}
+            <div role="row" class="prow">
+              <span role="cell" class="name">{p.package ?? p.name}</span>
+              <span role="cell" class="used">{pluginSteps(p)}</span>
+              <span role="cell" class="mono">{p.version ?? '—'}</span>
+              <span role="cell" class="status">
+                {#if p.error}
+                  <span class="st failed" title={p.error}><Icon name="circle-x" size={16} />Failed · {p.error}</span>
+                {:else}
+                  <span class="st installed"><Icon name="circle-check" size={16} />Loaded</span>
+                {/if}
+              </span>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
   {/if}
 </section>
 
@@ -333,7 +368,17 @@
     padding: var(--sc-s-2) var(--sc-s-3) var(--sc-s-2) var(--sc-s-1);
     border-top: 1px solid var(--sc-line-soft);
   }
-  .row.head {
+  .prow {
+    display: grid;
+    grid-template-columns: 136px minmax(0, 1fr) 64px minmax(0, 1.4fr);
+    column-gap: var(--sc-s-3);
+    align-items: center;
+    min-height: 44px;
+    padding: var(--sc-s-2) var(--sc-s-3);
+    border-top: 1px solid var(--sc-line-soft);
+  }
+  .row.head,
+  .prow.head {
     min-height: var(--sc-h-md);
     padding-top: 0;
     padding-bottom: 0;

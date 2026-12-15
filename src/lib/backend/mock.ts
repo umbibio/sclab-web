@@ -10,6 +10,7 @@ import {
   type ExpressionInfo,
   type ExpressionNote,
   type EnvInfo,
+  type PluginInfo,
   type PackageList,
   type PackageVersion,
   type FrameQuery,
@@ -44,7 +45,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
 
 // genes_split: the mock's expression_by_group takes split_by, as sclab 0.5.0.dev62 (the Genes tab's Split by)
-const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true };
+/** Plugins (sclab_web.plugins entry points): the example CellTypist one, loaded, and one that failed on import. */
+const MOCK_PLUGINS: PluginInfo[] = [
+  { name: 'celltypist', package: 'sclab-celltypist', version: '0.1.0', steps: [{ name: 'celltypist', title: 'CellTypist', category: 'Annotation' }], error: null },
+  { name: 'scvi', package: 'sclab-scvi', version: '0.0.3', steps: [], error: "ModuleNotFoundError: No module named 'scvi'" },
+];
+const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true, plugins: MOCK_PLUGINS };
 
 /** The bundle's core packages and on-demand features (a real manifest's shape; versions as of dev37). */
 const pv = (name: string, version: string) => ({ name, version });
@@ -427,6 +433,27 @@ export const MOCK_STEPS: StepSchema[] = [
 ];
 // Guided Pseudotime (sclab dev30: headless; mockPseudotime.ts)
 MOCK_STEPS.push(GP_STEP);
+// A plugin's step (examples/plugins/sclab-celltypist), as rpc lists it: its own category, its own sources
+MOCK_STEPS.push(
+  STEP({ name: 'celltypist', label: 'CellTypist', short_label: 'CellTypist', category: 'Annotation', order: 1000, background: true,
+    params: [
+      P({ type: 'Choice', name: 'model', label: 'Model', options: { source: 'CellTypistModels' }, default: { source: 'CellTypistDefaultModel' },
+        help: "Downloaded on first use to celltypist's models folder" }),
+      P({ type: 'Choice', name: 'layer', label: 'Input', options: { source: 'CellTypistInputs' }, default: { source: 'CellTypistDefaultInput' },
+        help: 'Counts, normalized to 10,000 per cell and log1p here, or a log1p layer like that' }),
+      P({ type: 'Bool', name: 'majority_voting', label: 'Majority voting', default: false, help: 'Refine the labels by the most common one per cluster' }),
+      P({ type: 'Choice', name: 'over_clustering', label: 'Clusters', options: { source: 'CellTypistClusters' }, default: null, enabled: { source: 'dynamic' },
+        help: "Auto: CellTypist's own over-clustering" }),
+      P({ type: 'Text', name: 'key_added', label: 'Column prefix', default: 'celltypist' }),
+    ] }),
+);
+/** CellTypist's mock models: the downloaded one, others offered for download (the plugin's labels) */
+const CT_MODELS: [string, unknown][] = [
+  ['Immune_All_Low.pkl', 'Immune_All_Low.pkl'],
+  ['Immune_All_High.pkl · download', 'Immune_All_High.pkl'],
+  ['Adult_Human_Skin.pkl · download', 'Adult_Human_Skin.pkl'],
+];
+const CT_TYPES = ['B cells', 'CD4 T cells', 'CD8 T cells', 'NK cells', 'Classical monocytes', 'DC'];
 
 /** The mock dataset as sclab's schema Sources see it: layers, categorical obs columns (with `&batches=1` a "batch"
  *  column too), a column's values. `values`: the panel's values (ObsValues follows its column param). */
@@ -448,6 +475,13 @@ function mockSource(src: { source: string; param?: string }, values: Record<stri
       if (col === 'leiden') return pairs(Array.from({ length: 28 }, (_, k) => String(k)));
       return [];
     }
+    // the CellTypist plugin's sources
+    case 'CellTypistModels':
+      return CT_MODELS;
+    case 'CellTypistInputs':
+      return [['counts · normalized here', 'counts'], ...pairs(MOCK_SUMMARY.layers.filter((l) => l !== 'counts' && l.endsWith('log1p')))];
+    case 'CellTypistClusters':
+      return [['Auto', null], ...pairs(columns)];
     default:
       return [];
   }
@@ -456,6 +490,8 @@ function mockSource(src: { source: string; param?: string }, values: Record<stri
 function mockSourceDefault(src: { source: string }, batches = false): unknown {
   if (src.source === 'CountsLayer') return 'counts';
   if (src.source === 'BatchKey') return batches ? 'batch' : null;
+  if (src.source === 'CellTypistDefaultModel') return 'Immune_All_Low.pkl';
+  if (src.source === 'CellTypistDefaultInput') return 'counts';
   return null;
 }
 
@@ -496,8 +532,15 @@ function mockPanel(
   }
   const unavailable = step.name === 'doublet_detection' && values.flavor === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
   // blocked by inputs: Neighbors before PCA ran
-  const reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
-  return { params, unavailable, reason, warning: null, error: null, tool: null, running: false, actions: {} };
+  let reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
+  let tool: string | null = null;
+  if (step.name === 'celltypist') {
+    // the plugin: Clusters only with majority voting; its own reasons
+    params.over_clustering.enabled = params.majority_voting.value === true;
+    tool = 'Python · celltypist.annotate';
+    if (!String(params.key_added.value ?? '').trim()) reason = 'Name the columns';
+  }
+  return { params, unavailable, reason, warning: null, error: null, tool, running: false, actions: {} };
 }
 
 // ---------- workflows (sclab.workflows, mock): built-ins, a custom one with repeated steps, a small TOML subset ----------
@@ -1331,6 +1374,22 @@ export class MockBackend implements Backend {
   private dblCalls(method: string): Cell[] {
     const rnd = mockRandom(101 + DOUBLET_METHODS.indexOf(method as never));
     return this.dblFrame().index.map(() => (rnd() < 0.04 ? 'doublet' : 'singlet'));
+  }
+
+  /** A CellTypist run (the plugin): <prefix>_label (categorical), _conf (numeric), _majority with majority voting. */
+  private celltypist(params: Record<string, unknown>): Record<string, unknown> {
+    const key = String(params.key_added || 'celltypist');
+    const rnd = mockRandom(211);
+    const labels = this.dblFrame().index.map(() => CT_TYPES[Math.floor(rnd() * CT_TYPES.length)]);
+    const cat = (name: string, values: Cell[]) => {
+      this.dblColumn(name, { kind: 'categorical', dtype: 'category' }, values);
+      this.catsOf.set(name, CT_TYPES);
+      MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.map((o) => (o.name === name ? { ...o, n_categories: CT_TYPES.length } : o));
+    };
+    cat(`${key}_label`, labels);
+    this.dblColumn(`${key}_conf`, { kind: 'numeric', dtype: 'float64' }, labels.map(() => Math.round(rnd() * 1000) / 1000));
+    if (params.majority_voting) cat(`${key}_majority`, labels);
+    return params.majority_voting ? params : { ...params, over_clustering: null };
   }
 
   /** A detection run: its calls are in obs, and sclab combines after it (the current rule, every method run). */
@@ -2212,12 +2271,14 @@ export class MockBackend implements Backend {
         await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         const first = this.slotsOf(p.step)[0]?.id;
         let params = p.params;
-        if (quick) {
+        if (quick || p.step === 'celltypist') {
           const st = MOCK_STEPS.find((s) => s.name === p.step)!;
           const panel = this.adaptMock(st.name, mockPanel(st, p.params), p.params);
           if (panel.reason) throw valueError(panel.reason);
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') this.attach(params);
+          // the plugin records its resolved params and whether it normalized the counts
+          if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
           if (p.step === EXPR_STEP) params = this.exprRun(params);
         }
         // sclab records the step's description ("QC") in the history

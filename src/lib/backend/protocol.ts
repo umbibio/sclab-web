@@ -194,6 +194,22 @@ export interface EnvInfo {
   memory_source?: 'cgroup' | 'host' | null;
   /** sclab's expression_by_group takes `split_by` (sclab 0.5.0.dev62): the Genes tab's Split by; absent: no */
   genes_split?: boolean;
+  /** third-party plugins (`sclab_web.plugins` entry points, docs/contracts/plugins.md), loaded or not; absent: an older
+   *  sclab-web */
+  plugins?: PluginInfo[];
+}
+
+/** A plugin: a distribution whose `sclab_web.plugins` entry point registers steps with sclab (sclab_web.plugins). */
+export interface PluginInfo {
+  /** the entry point's name */
+  name: string;
+  /** its distribution and version (null when unknown) */
+  package: string | null;
+  version: string | null;
+  /** the steps it added; [] when it failed */
+  steps: { name: string; title: string; category: string }[];
+  /** why it was not loaded ("ImportError: ..."), else null */
+  error: string | null;
 }
 
 export interface PackageVersion {
