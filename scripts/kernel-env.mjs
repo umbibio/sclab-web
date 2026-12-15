@@ -60,7 +60,7 @@ try {
     wheel = join(out, readdirSync(out).find((f) => f.endsWith('.whl')));
   }
   // sclab's wheel first (this package asks for sclab>=...: the local wheel satisfies it), then the editable install
-  run(uv, ['pip', 'install', '--python', py, '--prerelease', 'allow', wheel, '-e', `${root}[test]`]);
+  run(uv, ['pip', 'install', '--python', py, '--prerelease', 'if-necessary', wheel, '-e', `${root}[test]`]);
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
