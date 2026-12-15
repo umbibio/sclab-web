@@ -808,10 +808,10 @@ async function respond(id: number, method: string, work: Promise<unknown>) {
   }
 }
 
-/** The expression choice of an open (the size check's Expression data section, a reopen's): only the keys sent, so an
- *  absent one leaves the backend's defaults and a null x_layer (keep X) still passes. */
-function exprParams(params: { x_layer?: string | null; counts?: unknown }): Record<string, unknown> {
-  return { ...(params.x_layer !== undefined ? { x_layer: params.x_layer } : {}), ...(params.counts !== undefined ? { counts: params.counts } : {}) };
+/** The layer roles of an open (the size check's Layer roles, a reopen's): only the keys sent, so an absent one leaves the
+ *  recorded roles and a null analyze (Decide later) still passes. */
+function exprParams(params: { roles?: unknown; analyze?: string | null }): Record<string, unknown> {
+  return { ...(params.roles !== undefined ? { roles: params.roles } : {}), ...(params.analyze !== undefined ? { analyze: params.analyze } : {}) };
 }
 
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {

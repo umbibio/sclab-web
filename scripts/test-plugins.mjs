@@ -141,7 +141,7 @@ const isLink = (h, words) => h.includes(`>${words}</button>`) && /<button[^>]*cl
 const linkIn = (msg) => render(NeedsLoad, { props: { message: msg } }).body;
 const roles = 'Needs raw counts or log-normalized data · see Layer roles';
 h = linkIn(roles);
-assert(isLink(h, 'see Layer roles'), 'see Layer roles is a link');
+assert(isLink(h, 'Layer roles') && isLink(h, 'Transform layer'), 'see Layer roles: Layer roles and Transform layer are links');
 has(text(h), roles, 'the reason reads whole');
 const why = 'Needs celltypist · install it in Settings → Packages';
 h = linkIn(why);
@@ -162,7 +162,7 @@ for (const [reason, link] of split) {
   await steps.refreshPanel('celltypist');
   const p = text(render(StepPanel, { props: {} }).body);
   has(p, reason, `the panel shows "${reason}"`);
-  eq(isLink(render(StepPanel, { props: {} }).body, 'see Layer roles'), link, `link on "${reason}"`);
+  eq(isLink(render(StepPanel, { props: {} }).body, 'Layer roles'), link, `link on "${reason}"`);
   eq(steps.canRun('celltypist'), false, `blocked by "${reason}"`);
 }
 runtime.backend.pluginState = { missing: true };
@@ -181,7 +181,9 @@ eq(steps.canRun('celltypist'), true, 'runnable again');
 // where the words go (clicking needs a DOM: the targets are checked)
 eq(reasonLink(why)?.target, { settings: 'packages' }, 'install it in Settings → Packages opens Settings at Packages');
 eq(reasonLink(roles)?.target, { step: LAYER_ROLES_STEP }, 'see Layer roles opens the Layer roles step');
-eq(reasonLink(roles)?.head, 'Needs raw counts or log-normalized data · ', 'the words before the link');
+eq(reasonLink(roles)?.head, 'Needs raw counts or log-normalized data · see ', 'the words before the link');
+eq(reasonLink(roles)?.also, [{ text: 'Transform layer', target: { step: 'transform_layer' } }], 'then Transform layer');
+eq(reasonLink('Set layer roles first')?.target, { step: LAYER_ROLES_STEP }, 'Set layer roles first opens Layer roles');
 eq(reasonLink('see Layer roles'), null, 'the link words alone are no reason');
 
 console.log(`test-plugins: ${n} checks ok`);
