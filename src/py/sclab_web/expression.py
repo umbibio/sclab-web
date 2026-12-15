@@ -251,7 +251,7 @@ def _classify(reader: _Reader, n_obs: int, full: bool) -> dict:
     if out["kind"] != "lognorm_reversible":
         return out
     out["n_cells"] = n_obs
-    if full and (reader.nnz is None or reader.nnz <= FULL_NNZ):
+    if full:  # the caller checked the size
         out["n_exact"] = int(_exact_mask(reader).sum())
     else:
         out["n_exact"] = int(round(out["reversible_fraction"] * n_obs))
@@ -329,6 +329,21 @@ def _defaults(entries: list[dict], has_x: bool) -> dict:
     return out
 
 
+def _entries(readers: list[tuple[str, _Reader]], full: bool) -> list[dict]:
+    """Each matrix described; reversible ones counted exactly while the values read whole stay within FULL_NNZ, all
+    matrices together (the size check, and an open with the defaults, wait for it); the others from the sample."""
+    out, budget = [], FULL_NNZ
+    for name, r in readers:
+        shape = getattr(r, "shape", None) or r.m.shape
+        cost = r.nnz if r.nnz is not None else int(shape[0]) * int(shape[1])  # a dense matrix: every value
+        whole = full and cost <= budget
+        kind = _classify(r, r.n_obs, whole)
+        if whole and "n_exact" in kind:
+            budget -= cost
+        out.append(describe(name, kind))
+    return out
+
+
 def file_info(group, *, full: bool = True) -> dict | None:
     """``dataset.inspect``'s ``expression`` for an h5ad's root (h5py) or a zarr's root group: X's and each layer's
     kind, the section's flags and defaults. None when there is no matrix (or it can't be told)."""
@@ -340,11 +355,7 @@ def file_info(group, *, full: bool = True) -> dict | None:
             elems += [(k, group["layers"][k]) for k in group["layers"]]
         if not elems:
             return None
-        entries = []
-        for name, elem in elems:
-            r = _StoreReader(elem)
-            entries.append(describe(name, _classify(r, r.n_obs, full)))
-        return _defaults(entries, "X" in group)
+        return _defaults(_entries([(k, _StoreReader(e)) for k, e in elems], full), "X" in group)
     except Exception as e:  # noqa: BLE001 - the size check goes on without it
         print(f"expression: {type(e).__name__}: {e}")
         return None
@@ -356,12 +367,8 @@ def adata_info(adata) -> dict:
 
     names = layer_keys(adata)
     has_x = adata.X is not None and not any(adata.layers[k] is adata.X for k in names)
-    entries = []
-    if has_x:
-        entries.append(describe("X", _classify(_MemReader(adata.X), adata.n_obs, True)))
-    for k in names:
-        entries.append(describe(k, _classify(_MemReader(adata.layers[k]), adata.n_obs, True)))
-    return _defaults(entries, has_x)
+    readers = ([("X", _MemReader(adata.X))] if has_x else []) + [(k, _MemReader(adata.layers[k])) for k in names]
+    return _defaults(_entries(readers, True), has_x)
 
 
 # ---------------------------------------------------------------- counts rebuilt from log-normalized data
