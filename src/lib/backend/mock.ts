@@ -2617,7 +2617,7 @@ export class MockBackend implements Backend {
           const entry = { step: 'merge', status: 'success', error: null, time: new Date().toISOString(), shape_before: null, shape_after: [n_obs, n_vars],
             params: { parents: ins.map((i, k) => ({ name: vals[k], history_hash: '0', source: null })), join: p.join, label: p.label, keys: vals, index_unique: '-', counts_layer: 'counts', equalize_depth: !!p.equalize_depth, random_state: 0 } };
           // the merged dataset's History is its merge entry (later steps add to it, citations.list reads it)
-          MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, entry as HistoryEntry);
+          MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, entry as unknown as HistoryEntry);
           result = { ...MOCK_SUMMARY, name: p.name, n_obs, n_vars, history: [entry], obsm: [], layers: ['counts'],
             obs: [{ name: p.label, kind: 'categorical', dtype: 'category', n_categories: ins.length }] };
           break;
