@@ -133,6 +133,7 @@ def site(tmp_path_factory):
     sys.path.remove(str(root))
     for _, (module, _, _) in PLUGINS.items():
         sys.modules.pop(module, None)
+    plugins.load()  # the plugins installed here registered again, as before these tests
 
 
 @pytest.fixture()
@@ -155,7 +156,7 @@ def by_name(listed):
 
 def test_env_info_lists_plugins(site):
     got = by_name(call("env.info")["plugins"])
-    assert set(got) == {"fake", "broken", "dup", "bad"}
+    assert set(got) >= {"fake", "broken", "dup", "bad"}  # and any plugin installed here
     fake = got["fake"]
     assert fake["package"] == "fakeplug" and fake["version"] == "0.1.0" and fake["error"] is None
     assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "Annotation"}]
@@ -233,7 +234,7 @@ def test_no_plugins_switch(site, monkeypatch):
         plugins.reset()
         for _, (module, _, _) in PLUGINS.items():  # imported once: so that the next load registers them again
             sys.modules.pop(module, None)
-    assert {p["name"] for p in call("env.info")["plugins"]} == {"fake", "broken", "dup", "bad"}
+    assert {p["name"] for p in call("env.info")["plugins"]} >= {"fake", "broken", "dup", "bad"}
 
 
 def test_imported_before_load(site):

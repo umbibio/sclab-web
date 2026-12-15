@@ -4,7 +4,7 @@ synthetic data, an empty model list), synthetic counts whose genes are the model
 import os
 import tempfile
 
-os.environ.setdefault("CELLTYPIST_FOLDER", tempfile.mkdtemp())  # before celltypist is imported
+os.environ.setdefault("CELLTYPIST_FOLDER", tempfile.mkdtemp())  # celltypist makes its folder on import
 
 import anndata as ad  # noqa: E402
 import numpy as np  # noqa: E402
@@ -19,9 +19,13 @@ MODEL = "tiny.pkl"
 
 
 @pytest.fixture(scope="module")
-def genes():
+def genes(tmp_path_factory):
+    """A models folder of its own (never the user's, nor one shared with other tests): a tiny model, no model list."""
     import celltypist
+    from celltypist import models
 
+    patch = pytest.MonkeyPatch()
+    patch.setattr(models, "models_path", str(tmp_path_factory.mktemp("models")))
     rng = np.random.default_rng(1)
     names = [f"G{i}" for i in range(100)]
     lam = rng.gamma(1.0, 1.0, (3, 100))
@@ -34,7 +38,8 @@ def genes():
         str(folder / MODEL)
     )
     (folder / "models.json").write_text('{"models": []}')  # the model list, empty: nothing to download
-    return names
+    yield names
+    patch.undo()
 
 
 @pytest.fixture()

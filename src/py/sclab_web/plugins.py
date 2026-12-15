@@ -188,11 +188,15 @@ def info() -> list[dict]:
 
 
 def reset() -> None:
-    """Unregister the plugins' steps and forget them, so that the next :func:`load` reads the entry points again
-    (tests). A module already imported is not imported again: drop it from ``sys.modules`` first for its steps to be
-    registered again. Sessions built before keep their steps."""
+    """Unregister the plugins' steps, forget them and drop their packages from ``sys.modules``, so that the next
+    :func:`load` imports them again and their steps are registered again (tests). Sessions built before keep their
+    steps."""
     global _plugins
+    roots = set()
     for steps in _classes.values():
+        roots |= {_module_of(step).partition(".")[0] for step in steps} - {"", "sclab"}
         _unregister(steps)
+    for name in [m for m in sys.modules if m.partition(".")[0] in roots]:
+        del sys.modules[name]
     _classes.clear()
     _plugins = None
