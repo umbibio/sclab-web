@@ -846,3 +846,37 @@ def test_code_view_only_then_roles(mixed, tmp_path):
     code = call("session.code")["code"]
     assert expression.ENSURE_CALL not in code
     _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
+
+
+@pytest.mark.parametrize(
+    "layers",
+    [
+        {"counts": "c", "logcounts": "l"},
+        {"umi": "c", "data": "l"},
+        {"raw_counts": "c", "log1p": "l", "spliced": "c"},
+        {"counts": "l", "logcounts": "l"},  # a conflict: "counts" holding log data
+        {"counts": "c", "umi": "c"},  # two candidates
+        {"spliced": "c", "unspliced": "c"},  # velocity: never Raw counts
+        {"mine": "c", "other": "l"},  # names that say nothing
+    ],
+)
+def test_inference_agrees_with_sclab(layers):
+    """The app's cautious inference (several matrices) agrees with sclab dev67's strict rule on sclab's names: the
+    layer sclab takes as raw counts is the one the app infers Raw counts, and none when sclab finds none. (The app's
+    names are a superset: raw.counts, count, rawdata, norm, ...; it passes its choice to sclab, which trusts it.)"""
+    import warnings
+
+    from sclab.dataset import ensure_x_and_counts
+
+    c = _counts()
+    mats = {"c": sp.csr_matrix(c), "l": sp.csr_matrix(_lognorm(c))}
+    a = ad.AnnData(sp.csr_matrix(_lognorm(c)), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"g{i}" for i in range(G)]))
+    for k, v in layers.items():
+        a.layers[k] = mats[v]
+    roles = expression.adata_info(a)["roles"]
+    app = next((k for k, r in roles.items() if r == "counts"), None)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        found = ensure_x_and_counts(a.copy(), "absent_name_for_the_test", trust=False)
+    assert app == (None if found == "absent_name_for_the_test" else found)
