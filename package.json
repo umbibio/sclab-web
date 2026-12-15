@@ -55,6 +55,7 @@
     "check:kernel-move": "node scripts/check-kernel-move.mjs",
     "check:kernel-s3": "node scripts/check-kernel-s3.mjs",
     "check:kernel-lab": "node scripts/check-kernel-lab.mjs",
+    "check:kernel-attach": "node scripts/check-kernel-attach.mjs",
     "hub:env": "node scripts/hub-env.mjs",
     "check:hub": "node scripts/check-hub.mjs",
     "test:citations": "node scripts/test-citations.mjs",

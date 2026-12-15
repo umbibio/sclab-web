@@ -212,7 +212,7 @@ export class RunningKernels {
     await Promise.all(
       models.map(async (m) => {
         const c = this.cache.get(m.id);
-        const busy = m.execution_state === 'busy' || m.execution_state === 'starting';
+        const busy = m.execution_state === 'busy';
         if (busy) return;
         if (c && c.after !== undefined && c.after === m.last_activity) return;
         const status = await this.status(m.id);
@@ -237,7 +237,7 @@ export class RunningKernels {
     let others = 0;
     let cull: Cull | null = null;
     for (const m of models) {
-      const busy = m.execution_state === 'busy' || m.execution_state === 'starting';
+      const busy = m.execution_state === 'busy';
       const c = this.cache.get(m.id);
       const s = c?.status ?? null;
       const mine = own.id === m.id && own.owns;
