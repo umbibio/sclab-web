@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sclab-celltypist"
+version = "0.1.0"
+description = "CellTypist cell type annotation as a sclab step (a sclab-web plugin)"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "sclab>=0.5.0.dev62",
+    "celltypist>=1.6",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+# sclab-web loads this module at startup; importing it registers the step with sclab
+[project.entry-points."sclab_web.plugins"]
+celltypist = "sclab_celltypist"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sclab_celltypist"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
