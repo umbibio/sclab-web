@@ -364,18 +364,19 @@ try {
   await reload.b.boot(() => {});
   eq([fake.kernels.size, k.commOpens.at(-1).data, k.comm.session !== undefined], [1, { takeover: true }, true], 'reload: the same kernel, comm taken over');
   ok(!fake.requests.filter((q) => q.method === 'POST' && q.path === '/api/kernels').slice(1).length, 'reload: no new kernel started');
-  eq((await rejects(oldCall, 'old page')).type, 'CommClosed', "the old page's comm is closed");
+  eq((await rejects(oldCall, 'old page')).type, 'KernelMoved', "the old page's comm is closed (moved to another tab)");
   eq((await reload.b.call('debug.sleep', { seconds: 0.01 })).slept, 0.01, 'the reloaded page works');
 
-  // a duplicated tab (same storage copied, not a reload): refused, forgets the kernel; Retry starts its own
+  // a duplicated tab (same storage copied, not a reload, the first tab still connected): refused, forgets the kernel
+  // and starts its own (never taken silently)
   const dupStorage = memStorage();
-  dupStorage.setItem([...storage.m.keys()][0], k.id);
+  // (the old page's "moved" cleared the storage this test shares between the two pages; a real old page is gone)
+  dupStorage.setItem(`sclab-web:kernel:${fake.baseUrl}`, k.id);
   const dup = backend(fake, { storage: dupStorage, nav: 'navigate' });
-  const refused = await rejects(dup.b.boot(() => {}), 'duplicated tab');
-  eq([refused.type, refused.message], ['KernelRefused', 'Another tab is using this kernel'], 'a second tab gets a clear refusal');
-  eq(dupStorage.m.size, 0, 'the refused tab forgets the kernel');
-  await dup.b.stop(() => {});
-  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev67', 0.01], 'Retry: a kernel of its own; the first tab is untouched');
+  await dup.b.boot(() => {});
+  eq(k.commOpens.at(-1).data, {}, 'the duplicate asked without taking over');
+  ok(dup.b.kernelId !== k.id && dupStorage.m.size === 1 && [...dupStorage.m.values()][0] === dup.b.kernelId, 'the refused tab forgets the kernel and keeps its own new one');
+  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev67', 0.01], 'a kernel of its own; the first tab is untouched');
   await dup.b.shutdown();
   eq(fake.kernels.size, 1, 'shutdown deletes the kernel');
 
@@ -387,7 +388,7 @@ try {
   fake.remove(k.id);
   const lost = await rejects(lostCall, 'lost');
   eq([lost.type, lost.message], ['KernelLost', 'The kernel no longer exists'], 'the kernel gone: KernelLost');
-  ok(lostEvents.some((e) => e.type === 'connection' && e.state === 'lost'), 'connection event: lost');
+  ok(lostEvents.some((e) => e.type === 'connection' && e.state === 'gone' && e.message === 'Kernel shut down' && e.reason === 'unknown'), 'connection event: gone (the kernel no longer exists)');
   eq((await rejects(reload.b.call('env.info', {}), 'after lost')).message, 'Python is not running', 'no calls after the connection is lost');
   eq(storage.m.size, 0, 'a gone kernel is forgotten');
   b.detach();
@@ -548,7 +549,7 @@ for (const lost of [1, 2]) {
   e = await bootFails({}, { scenario: 'old-sclab' }, 'old sclab');
   eq([e.type, e.message], ['SclabTooOld', `sclab 0.4.2 in the kernel · needs ${V.MIN_SCLAB} or later`], 'sclab too old');
   e = await bootFails({ files: { 'rpc.py': '# no kernel module' } }, { scenario: 'missing' }, 'no kernel.py');
-  eq([e.type, e.message], ['BootstrapFailed', 'This app build has no kernel module to send'], 'no kernel module in the build');
+  eq([e.type, e.message], ['BootstrapFailed', "This app build can't use a kernel · use the full build"], 'no kernel module in the build');
   e = await bootFails({ token: 'wrong-token-1234' }, { scenario: 'installed' }, 'wrong token');
   eq([e.type, e.message.includes('refused the token'), e.message.includes('wrong-token-1234')], ['KernelAuth', true, false], 'wrong token: KernelAuth, the token not in it');
   e = await bootFails({ token: '' }, { scenario: 'installed' }, 'no token');

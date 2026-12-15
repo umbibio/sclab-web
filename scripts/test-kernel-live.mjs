@@ -304,16 +304,20 @@ try {
   await sleep(50);
   eq(datasets.currentId, M.id, 'a row in the kernel: nothing happens');
 
-  // ---- back to the kernel: reattached, live again; a dataset no record knows is unloaded
+  // ---- back to the kernel: reattached, live again; a dataset no record knows is adopted (listed as it is there)
   await py.call('dataset.open', { staged: { path: 'x', name: 'orphan.h5ad', bytes: 1 } });
   kcalls.length = 0;
   eq((await live()).at(-1), 'orphan', 'a dataset the app has no record of (a reload)');
   await kernelUi.connect(fake.baseUrl, TOKEN, false);
   eq([runtime.backend.kind, fake.kernels.size], ['kernel', 1], 'the same kernel again');
-  await until(() => kcalls.includes('dataset.unload'), 'the sync after the reattach');
+  await until(() => datasets.list.some((d) => d.name === 'orphan'), 'the sync after the reattach');
   await sleep(50);
   ok(datasets.isLive(A) && datasets.isLive(B), 'the rows kept there are live again');
-  eq(await live(), ['pbmc', 'bladder', 'big'], 'the orphan was unloaded');
+  const orphan = datasets.list.find((d) => d.name === 'orphan');
+  ok(datasets.isLive(orphan) && orphan.id !== datasets.currentId && !kcalls.includes('dataset.unload'), 'the orphan is adopted: a live row, not current, nothing unloaded');
+  await py.call('dataset.unload', { ids: [orphan.live] });
+  datasets.list = datasets.list.filter((d) => d !== orphan);
+  eq(await live(), ['pbmc', 'bladder', 'big'], 'the kernel as before (orphan removed by the test)');
   backendSwitch.request = realRequest;
 
   // ---- Restart kernel's confirm names the other live datasets (they are lost too; replay covers the current one)

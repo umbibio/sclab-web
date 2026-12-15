@@ -32,6 +32,8 @@
   import Rail from './Rail.svelte';
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
+  import KernelBanner from './KernelBanner.svelte';
+  import { runtime } from '../../state/runtime.svelte';
   import TopBar from './TopBar.svelte';
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
@@ -46,6 +48,7 @@
   const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
   /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
    *  the inspector). */
+  const held = $derived((runtime.conn.state === 'moved' || runtime.conn.state === 'gone') && runtime.isKernel && section !== 'settings');
   const exportCard = $derived((!!steps.job.export || !!steps.job.load || !!s3save.failed) && !covered);
 </script>
 
@@ -56,6 +59,9 @@
   <div class="main">
     <Rail />
     <div class="content">
+      <KernelBanner />
+      <!-- this tab lost its kernel (moved to another tab, shut down): the work dims and takes no input; Settings stays -->
+      <div class="held" class:dim={held} inert={held}>
       {#if section === 'analyze' && datasets.loader}
         <div class="loader">
           <Picker embedded />
@@ -82,6 +88,7 @@
         <SettingsPage />
         <Toasts page />
       {/if}
+      </div>
     </div>
   </div>
 
@@ -121,6 +128,17 @@
     display: flex;
     flex-direction: column;
     background: var(--sc-surface);
+  }
+  .held {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .held.dim {
+    opacity: 0.45;
+    pointer-events: none;
   }
   /* behind the plot card and the inspector: white, or tinted in Indigo cards (work-bg) */
   .loader {

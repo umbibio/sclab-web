@@ -12,6 +12,8 @@
   import { HUB_SIGNED_OUT, HUB_STOPPED } from '../../backend/kernel/profile';
   import { gbText, kernelUi, readRemembered, versionsLine, type KcResult } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { kernels } from '../../state/kernels.svelte';
+  import { KERNELS_TEXT } from '../../state/kernelsText';
   import Icon from '../Icon.svelte';
 
   // the dev hint's address wins; a remembered token only goes with its own address
@@ -58,6 +60,10 @@
         return { tone: 'bad', title: `Disconnected · ${host}`, line: 'Kernel data kept', act: 'Retry' };
       case 'restarted':
         return { tone: 'bad', title: 'Kernel restarted · no data', line: verLine, act: 'Reopen' };
+      case 'moved':
+        return { tone: 'bad', title: KERNELS_TEXT.moved, line: host, act: KERNELS_TEXT.takeBack };
+      case 'gone':
+        return { tone: 'bad', title: kernels.banner?.title ?? KERNELS_TEXT.shutDone, line: host, act: KERNELS_TEXT.startNew };
       default:
         return { tone: 'ok', title: `Connected · ${host}`, line: verLine, act: 'Disconnect' };
     }
@@ -84,6 +90,8 @@
     const c = runtime.conn.state;
     if (c === 'disconnected') void kernelUi.retry();
     else if (c === 'restarted') kernelUi.reopen();
+    else if (c === 'moved') kernels.takeBack();
+    else if (c === 'gone') void kernels.startNew();
     else void kernelUi.disconnect();
   }
 

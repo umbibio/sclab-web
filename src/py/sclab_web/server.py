@@ -138,7 +138,27 @@ def _jupyter_server_extension_points() -> list[dict]:
     return [{"module": "sclab_web.server"}]
 
 
+def cull_env(kernel_manager, environ=None) -> dict | None:
+    """Put the server's idle-kernel culling (``MappingKernelManager.cull_idle_timeout``, ``cull_interval``) into the
+    environment the kernels it starts inherit: ``SCLAB_WEB_CULL_IDLE`` / ``SCLAB_WEB_CULL_INTERVAL`` (seconds). The app
+    reads it from the kernel (sclab_web.kernel.cull) for Running kernels. Off: both removed."""
+    env = os.environ if environ is None else environ
+    try:
+        idle = int(getattr(kernel_manager, "cull_idle_timeout", 0) or 0)
+        interval = int(getattr(kernel_manager, "cull_interval", 0) or 0)
+    except (TypeError, ValueError):
+        idle = interval = 0
+    if idle <= 0:
+        env.pop("SCLAB_WEB_CULL_IDLE", None)
+        env.pop("SCLAB_WEB_CULL_INTERVAL", None)
+        return None
+    env["SCLAB_WEB_CULL_IDLE"] = str(idle)
+    env["SCLAB_WEB_CULL_INTERVAL"] = str(interval)
+    return {"idle": idle, "interval": interval}
+
+
 def _load_jupyter_server_extension(serverapp) -> None:
+    cull_env(getattr(serverapp, "kernel_manager", None))
     base = serverapp.web_app.settings["base_url"]
     mount = url_path_join(base, MOUNT)
     serverapp.web_app.add_handlers(

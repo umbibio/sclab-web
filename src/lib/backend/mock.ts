@@ -2041,6 +2041,12 @@ export class MockBackend implements Backend {
   }
 
   private liveSize = (id: string) => this.liveBytes.get(id) ?? 1.1e9;
+  /** as sclab_web.kernel counts it: History that changed the data, unsaved since it came into memory (the mock keeps no
+   *  base: what it holds now counts as clean) */
+  private liveSaved(history: HistoryEntry[]) {
+    const done = history.filter((e) => !e.status || e.status === 'success').length;
+    return { done, base_hist: done, saved_hist: null, unsaved: false };
+  }
 
   async call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.liveMode) return this.callOne(method, params, opts);
@@ -2049,7 +2055,7 @@ export class MockBackend implements Backend {
     switch (method) {
       case 'dataset.live': {
         this.liveStash();
-        const datasets = [...this.liveKept.entries()].map(([id, k]) => ({ id, name: k.name, bytes: this.liveSize(id), lazy: k.lazy }));
+        const datasets = [...this.liveKept.entries()].map(([id, k]) => ({ id, name: k.name, bytes: this.liveSize(id), lazy: k.lazy, n_obs: k.n_obs, n_vars: k.n_vars, ...this.liveSaved(k.history) }));
         return { active: this.liveActive, datasets } as ResultOf<M>;
       }
       case 'dataset.activate': {
