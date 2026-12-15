@@ -103,25 +103,16 @@ def set_progress(fn) -> None:
     S.progress = fn
 
 
-def _ensure_x(adata) -> None:
-    """A file made outside sclab can have no X (the data only in layers): sclab needs one, so a layer stands in for it
-    (expression.apply_choice with its defaults; recorded in uns for the summary and the generated code). No X and no
-    layer: ValueError. Nothing to do when X is there (a merge input keeps its own counts as before)."""
-    if adata.X is None:
-        expression.apply_choice(adata)
-
-
-def _new_session(adata, workflow=None, lazy: bool = False, x_layer=expression.AUTO, counts=expression.AUTO):
+def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
-    chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read with
-    ``read_adata(lazy=True)``, X not loaded (nothing to check yet, see dataset_load). ``x_layer``, ``counts``: the
-    expression choice (expression.apply_choice, before the Session: a layer as X, the counts layer; their defaults
-    when not given). The Session's counts layer is the recorded one; with counts none sclab is kept from copying X
-    into it (expression.no_copy). The step "Expression data" is added to it."""
+    chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
+    not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). Never on an X of None
+    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles; sclab is kept
+    from copying an X that isn't raw counts into a missing one (expression.no_copy). The steps Layer roles and
+    Transform layer are added to it."""
     from sclab.session import Session
 
-    if not lazy:
-        expression.apply_choice(adata, x_layer, counts)
+    expression.check_x(adata, lazy)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
@@ -129,9 +120,41 @@ def _new_session(adata, workflow=None, lazy: bool = False, x_layer=expression.AU
     if counts_layer is not None:
         kw["counts_layer"] = counts_layer
     _release_table()
-    with expression.no_copy(adata, counts_layer):
+    with expression.no_copy(adata, None if lazy else counts_layer) if not lazy else contextlib.nullcontext():
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
-    expression.add_step(S.session)
+    expression.add_steps(S.session)
+
+
+def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap: int | None = None, read=None):
+    """Read ``path`` and build its Session with the layer roles (sclab_web.expression.plan): given ones applied before
+    the Session; none, the recorded ones (a file saved with them); no matrix to analyze: view only, read lazily
+    (S.store: the open file). ``read``: the reader (sclab's read_adata)."""
+    from sclab.io import read_adata
+
+    has_x, recorded = expression.peek(path)
+    plan = expression.plan(has_x, recorded, roles, analyze)
+    if plan["analyze"] is None:
+        adata, store = expression.read_lazy(path)
+        if not _x_and_layers(store):
+            if hasattr(store, "close"):
+                store.close()
+            raise ValueError("No expression matrix · the file has no X and no layers")
+        S.store = store
+        choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
+        expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
+        _new_session(adata, workflow, lazy=True)
+        return adata
+    adata = read(path) if read is not None else read_adata(path, **({"max_barcodes": cap} if cap else {}))
+    if plan["explicit"]:
+        choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
+        n = expression.apply_roles(adata, plan["roles"], plan["analyze"])
+        choice.update({k: n[k] for k in ("x_file", "counts_layer", "counts_from_x")})
+        n["open"] = choice
+        expression.write_note(adata, n)
+    else:
+        expression.relink(adata)
+    _new_session(adata, workflow)
+    return adata
 
 
 # ---------------------------------------------------------------- the datasets in memory (State's registry)
@@ -225,7 +248,7 @@ def dataset_live():
     for key, slot in S.datasets.items():
         if slot.session is None:
             continue
-        lazy = slot.store is not None and slot.session.bytes_to_load is not None
+        lazy = slot.store is not None and slot.session.bytes_to_load is not None and not expression.pending(slot.session.adata)
         out.append({"id": key, "name": slot.name, "bytes": _slot_bytes(slot), "lazy": lazy})
     return {"active": S.active, "datasets": out}
 
@@ -440,7 +463,13 @@ def summary(adata=None, name=None) -> dict:
     if S.multi and adata is S.adata:
         out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
-    if store is not None:
+    if expression.pending(adata):
+        # view only until the layer roles name a matrix to analyze (the step Layer roles loads it): not a lazy Zarr
+        # to load, for the app
+        out["roles_pending"] = True
+        if store is not None:
+            out["x_dtype"], out["x_sparse"] = _store_x(store)
+    elif store is not None:
         # X is not loaded: what the store holds (layer_keys lists the store's layers already)
         x_dtype, x_sparse = _store_x(store)
         out.update(x_dtype=x_dtype, x_sparse=x_sparse, lazy=True, load_bytes=_load_bytes())
@@ -508,13 +537,13 @@ def dataset_inspect(path: str):
                 m = _matrix_info(k, f["layers"][k])
                 if m:
                     info["matrices"].append(m)
-                    if info["n_obs"] is None:  # no X (see _ensure_x): the first layer gives the shape
+                    if info["n_obs"] is None:  # no X: the first layer gives the shape
                         node = f["layers"][k]
                         shape = node.attrs.get("shape") if isinstance(node, h5py.Group) else node.shape
                         if shape is not None:
                             info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
             info["obsm"] = list(f.get("obsm", {}).keys())
-            if expr := expression.file_info(f):  # what X and the layers hold: the size check's Expression data
+            if expr := expression.file_info(f):  # what X and the layers hold: the size check's Layer roles
                 info["expression"] = expr
             info["format"] = "h5ad"
             info["format_label"] = "AnnData .h5ad" + (f", {comp}" if comp else "")
@@ -576,7 +605,7 @@ def _mtx_inspect(path: str) -> dict:
 @method("dataset.open")
 def dataset_open(
     path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None,
-    replace: bool = False, activate: bool = True, x_layer=expression.AUTO, counts=expression.AUTO,
+    replace: bool = False, activate: bool = True, roles: dict | None = None, analyze=expression.AUTO,
 ):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
@@ -587,10 +616,9 @@ def dataset_open(
     dataset; in a kernel it is added to the datasets in memory and becomes the active one, unless ``replace`` (a
     reopen of the active dataset), see _reading. ``activate`` False (kernel): the new slot is added but the active
     dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``.
-    ``x_layer`` (a layer's name; None keeps X) and ``counts`` ({"layer"} | {"rebuild", "keep_exact"?} | {"none"}): the
-    size check's Expression data choice (sclab_web.expression); not given, the defaults."""
-    from sclab.io import read_adata
-
+    ``roles`` ({matrix: "counts" | "lognorm" | "scaled" | "ignore"}) and ``analyze`` ("X", a layer, or None: view
+    only): the size check's Layer roles (sclab_web.expression); not given, the recorded ones, else none (no X: view
+    only)."""
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     t0 = time.perf_counter()
     prev = S.active
@@ -600,8 +628,7 @@ def dataset_open(
         S.source, S.max_barcodes = S.name, cap
         if isinstance(origin, dict):
             S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
-        adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
-        _new_session(adata, workflow, x_layer=x_layer, counts=counts)
+        adata = _read_dataset(path, workflow, roles, analyze, cap)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -710,7 +737,8 @@ def snapshot_read(path: str, workflow: str | None = None, name: str | None = Non
             S.source = source
         if max_barcodes is not _KEEP:
             S.max_barcodes = max_barcodes
-        _new_session(read_h5ad(path), workflow)  # the history travels in uns["sclab"], so the session resumes it
+        # the history travels in uns["sclab"], so the session resumes it; the roles too (none and no X: view only)
+        _read_dataset(path, workflow, read=read_h5ad)
     return summary()
 
 
@@ -857,7 +885,7 @@ def _zarr_inspect(path: str) -> dict:
             continue
         sparse = len(arrs) == 3
         shape = tuple(elem.attrs["shape"]) if sparse else tuple(elem.shape)
-        if name == "X" or n_obs is None:  # no X (see _ensure_x): the first layer gives the shape
+        if name == "X" or n_obs is None:  # no X: the first layer gives the shape
             n_obs, n_vars = int(shape[0]), int(shape[1])
         nnz = int(arrs[0].shape[0]) if sparse else int(np.prod(shape))
         matrices.append({"name": name.split("/", 1)[-1], "nnz": nnz, "dtype": str(arrs[0].dtype), "sparse": sparse})
@@ -897,16 +925,19 @@ def _load_progress(label: str, load_bytes: int):
 def _need_loaded():
     if S.adata is None:
         raise RuntimeError("No dataset is open")
+    if expression.pending(S.adata):
+        raise RuntimeError(expression.SET_ROLES_FIRST)
     if _lazy_store() is not None:
         raise RuntimeError(_LOAD_FIRST)
 
 
 @method("dataset.view")
 def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True,
-                 x_layer=expression.AUTO, counts=expression.AUTO):
+                 roles: dict | None = None, analyze=expression.AUTO):
     """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
-    until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``x_layer``, ``counts``: as
-    dataset.open, applied by dataset.load (unless it gets its own)."""
+    until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``roles``, ``analyze``: as
+    dataset.open, applied by dataset.load (unless it gets its own). No matrix to analyze (no X, nothing chosen or
+    recorded): view only until the step Layer roles names one."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
@@ -915,39 +946,49 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.name = name or str(path).rstrip("/").rsplit("/", 1)[-1]
         S.source, S.max_barcodes = S.name, None
         adata = read_adata(path, lazy=True)
-        _new_session(adata, workflow, lazy=True)
-        S.session._web_expression = (x_layer, counts)  # for dataset.load
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
+        plan = expression.plan("X" in S.store, expression.note(adata), roles, analyze)
+        if plan["analyze"] is None:
+            choice = {"roles": plan["roles"], "analyze": None} if plan["explicit"] else None
+            expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
+        _new_session(adata, workflow, lazy=True)
+        S.session._web_roles = plan  # for dataset.load
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
 
 @method("dataset.load")
-def dataset_load(workflow: str | None = None, x_layer=expression.AUTO, counts=expression.AUTO):
+def dataset_load(workflow: str | None = None, roles: dict | None = None, analyze=expression.AUTO):
     """Load X and the layers of the lazily opened store in place (Session.load_x): progress "Loading
     dataset" in bytes (``load_bytes`` of the summary). Cancel (KeyboardInterrupt) leaves it view only, as
     it was, and Load can run again; a Cancel that lands after the read leaves it loaded. ``workflow``:
-    the one chosen in the app (set if it differs from the session's); None: the session's. ``x_layer``, ``counts``:
-    the expression choice (as dataset.open); not given, dataset.view's, else the defaults."""
+    the one chosen in the app (set if it differs from the session's); None: the session's. ``roles``, ``analyze``:
+    the layer roles (as dataset.open); not given, dataset.view's. No matrix to analyze: nothing is loaded, the
+    summary says "Set layer roles first" (the step Layer roles loads)."""
     if _lazy_store() is None:
         return summary()
     from sclab.io import load_x
 
     s = S.session
-    if x_layer is expression.AUTO and counts is expression.AUTO:
-        x_layer, counts = getattr(s, "_web_expression", (x_layer, counts))
+    if roles is not None or analyze is not expression.AUTO:
+        plan = expression.plan("X" in S.store, None, roles, analyze)
+    else:
+        plan = getattr(s, "_web_roles", None) or expression.plan("X" in S.store, expression.note(s.adata))
     if not _x_and_layers(S.store):
         raise ValueError("No expression matrix · the file has no X and no layers")
+    if plan["analyze"] is None:
+        if not expression.pending(s.adata):
+            expression.write_pending(s.adata, plan["roles"], warn=True)
+        return summary()
     t0 = time.perf_counter()
     total = _load_bytes()
     try:
-        # Session.load_x, with a layer in X's place between its two steps (a store with no X, see _ensure_x)
         load_x(s.adata, _load_progress("Loading dataset", total))
-        _loaded_counts(s, x_layer, counts)
+        _loaded(s, plan)
     except KeyboardInterrupt:
         if s.bytes_to_load is not None:
             raise
-        _loaded_counts(s, x_layer, counts)  # as load_x ends (idempotent)
+        _loaded(s, plan)  # as load_x ends (idempotent)
     S.store = None
     if workflow is not None:
         wf = _parse_workflow(workflow)
@@ -958,15 +999,26 @@ def dataset_load(workflow: str | None = None, x_layer=expression.AUTO, counts=ex
     return summary()
 
 
-def _loaded_counts(s, x_layer, counts) -> None:
-    """The end of Session.load_x on a store just read: the expression choice (expression.apply_choice: X if the
-    store has none, the counts layer), then sclab's counts layer (a copy of X if missing, unless counts none)."""
-    expression.apply_choice(s.adata, x_layer, counts)
+def _loaded(s, plan: dict) -> None:
+    """The end of Session.load_x on a store just read: the layer roles (given ones applied, else the recorded ones),
+    then sclab's counts layer (a copy of X if missing, unless X isn't raw counts: expression.no_copy)."""
+    if getattr(s, "_web_loaded", False):
+        return
+    if plan["explicit"]:
+        choice = {"roles": dict(plan["roles"]), "analyze": plan["analyze"]}
+        n = expression.apply_roles(s.adata, plan["roles"], plan["analyze"])
+        choice.update({k: n[k] for k in ("x_file", "counts_layer", "counts_from_x")})
+        n["open"] = choice
+        expression.write_note(s.adata, n)
+    else:
+        expression.relink(s.adata)
+    expression.check_x(s.adata, False)
     layer = expression.session_counts(s.adata)
     if layer is not None and layer != s.dataset.counts_layer:
         s.dataset.set_counts_layer(layer)
     with expression.no_copy(s.adata, layer):
         s.dataset.load_adata(s.adata, copy=False)
+    s._web_loaded = True
 
 
 def _gene_index(adata, gene: str) -> int:
@@ -989,6 +1041,8 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
     import numpy as np
     from sclab.io import gene_values
 
+    if expression.pending(adata):  # view only for want of layer roles: an .h5ad has no gene-major copies
+        raise LookupError(expression.SET_ROLES_FIRST)
     j = _gene_index(adata, gene)  # by position: var_names may be a promoted column, not the store's index
     lay = layer or _gene_layer(adata)
     for cand in (lay, "X") if layer is None and lay != "X" else (lay,):
@@ -1640,12 +1694,26 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     _label_options(state)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
-    if S.adata is not None and _lazy_store() is None and (needs := expression.counts_reason(_session(), step, state)):
-        state["reason"] = needs  # Expression data's Counts is None: "Needs counts · set them in Expression data"
+    if (roles := _roles_reason(step, state)) is not None:
+        state["reason"], reason = roles, None  # view only until the layer roles are set; missing roles
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
     return _adapt_panel(step, state)
+
+
+def _roles_reason(step: str, state: dict) -> str | None:
+    """sclab_web.expression's reason for a step: "Set layer roles first" for every step but Layer roles while there
+    is no matrix to analyze; "Needs raw counts · see Layer roles" (no counts layer), "Needs log-normalized data · see
+    Layer roles" (sclab's "looks like raw counts" with no counts to normalize). None: sclab's stands."""
+    if S.adata is None:
+        return None
+    if expression.pending(S.adata):
+        return None if step == expression.ROLES_STEP else expression.SET_ROLES_FIRST
+    if _lazy_store() is not None:
+        return None
+    session = _session()
+    return expression.counts_reason(session, step, state) or expression.lognorm_reason(session, state)
 
 
 # sclab's reasons that name the notebook's buttons, in the app's words
@@ -1670,6 +1738,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
+    if expression.pending(S.adata) and step != expression.ROLES_STEP:
+        raise ValueError(expression.SET_ROLES_FIRST)
     if S.adata is not None and _lazy_store() is None and expression.may_need_counts(session, step):
         state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
         if needs := expression.counts_reason(session, step, state):
@@ -1681,9 +1751,19 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     history = session.processor.step_history
     if len(history) > n + 1:
         entry = dict(history[n])
+    _loaded_by_step()
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     return {"summary": summary(), "entry": entry}
+
+
+def _loaded_by_step() -> None:
+    """The step Layer roles loaded a view-only dataset: its store is no longer needed (an .h5ad's file closed)."""
+    if S.store is not None and S.session is not None and S.session.bytes_to_load is None:
+        close = getattr(S.store, "close", None)
+        if callable(close) and type(S.store).__module__.startswith("h5py"):
+            close()
+        S.store = None
 
 
 # steps whose runs report progress (sclab dev48: Session.run(progress=cb), cb(i, n)), by the label of the job's sub-line.
@@ -1781,7 +1861,8 @@ def session_replay(entries: list):
     entries are skipped. Stops at the first failing step (RuntimeError)."""
     from sclab import read_step_history
 
-    _need_loaded()
+    if not expression.pending(S.adata):  # view only for want of roles: a replayed Layer roles loads the data
+        _need_loaded()
     session = _session()
     # sclab replays a whole history and checks that what already ran matches its start; the host
     # may send only the entries still to apply (one at a time, for "Replaying 2/3"), so prepend
@@ -1798,6 +1879,7 @@ def session_replay(entries: list):
         proc = session.processor
         proc._loaded_step_history = [_history.normalize_entry(e) for e in entries]
         proc.apply_step_history()
+    _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
 
@@ -3606,9 +3688,11 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = "Choose a key column"
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
-    elif step == expression.STEP and S.adata is not None:
+    elif step == expression.ROLES_STEP and S.adata is not None:
+        state["layer_roles"] = expression.roles_panel(_session()._step(step))
+    elif step == expression.TRANSFORM_STEP and S.adata is not None:
         values = {k: v.get("value") for k, v in p.items()}
-        state["expression"] = {"counts_note": expression.counts_note(_session()._step(step), values)}
+        state["transform"] = expression.transform_panel(_session()._step(step), values)
     elif step == "guided_pseudotime" and S.adata is not None:
         _adapt_gp_fit(state)
     elif step == "combine_doublets" and S.adata is not None:
@@ -3999,7 +4083,11 @@ def merge_add_input(key: str, path: str, max_barcodes: int | None = None):
     t0 = time.perf_counter()
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
     adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
-    _ensure_x(adata)
+    if adata.X is None:  # a file with no X: its recorded roles (a layer as X), never a choice made here
+        n = expression.note(adata)
+        if n is None or n["analyze"] not in adata.layers:
+            raise ValueError(expression.SET_ROLES_FIRST)
+        adata.X = adata.layers[n["analyze"]]
     _MERGE[key] = adata
     print(f"Read merge input {key}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return {"key": key, "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "bytes": _adata_bytes(adata)}
