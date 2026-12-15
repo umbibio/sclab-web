@@ -6,6 +6,7 @@
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
      mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead). -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
@@ -185,13 +186,58 @@
 
   // ---- the strip's + (New plot tab → Gene plot)
   let addOpen = $state(false);
-  function addGenePlot() {
+  let addBtn = $state<HTMLButtonElement>();
+  let addPlace = $state('');
+  const ADD_W = 200;
+  /** Fixed position from the + button, kept 8 px inside the viewport (the strip scrolls sideways and the frame is
+   *  overflow hidden, so a menu placed in the flow got cut off): right edge on the button's, below it, or above when
+   *  there's no room below. */
+  function measureAdd() {
+    if (!addBtn) return;
+    const r = addBtn.getBoundingClientRect();
+    const left = Math.max(8, Math.min(r.right - ADD_W, window.innerWidth - ADD_W - 8));
+    const down = window.innerHeight - r.bottom - 12 >= 60 || r.top < 60;
+    addPlace = `left:${left}px;` + (down ? `top:${r.bottom + 4}px;` : `bottom:${window.innerHeight - r.top + 4}px;`);
+  }
+  async function toggleAdd() {
+    addOpen = !addOpen;
+    if (!addOpen) return;
+    measureAdd();
+    await tick();
+    document.querySelector<HTMLButtonElement>('[data-ptab-menu] [role="menuitem"]')?.focus();
+  }
+  function closeAdd(refocus: boolean) {
     addOpen = false;
+    if (refocus) addBtn?.focus();
+  }
+  /** The open menu goes to the end of <body>: no overflow or stacking context of the plot frame can clip or cover it. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return { destroy: () => node.remove() };
+  }
+  function addGenePlot() {
+    closeAdd(false);
     plots.addGenePlot();
   }
   function docDown(e: PointerEvent) {
-    if (addOpen && !(e.target as Element | null)?.closest?.('[data-ptab-add]')) addOpen = false;
+    if (addOpen && !(e.target as Element | null)?.closest?.('[data-ptab-add],[data-ptab-menu]')) closeAdd(false);
   }
+  function winKey(e: KeyboardEvent) {
+    if (addOpen && e.key === 'Escape') {
+      e.stopPropagation();
+      closeAdd(true);
+    }
+  }
+  // a fixed menu would detach from its button when the strip or something behind it scrolls: close instead
+  $effect(() => {
+    if (!addOpen) return;
+    const onScroll = (e: Event) => {
+      const t = e.target as Element | null;
+      if (!(t instanceof Element && t.closest('[data-ptab-menu]'))) closeAdd(false);
+    };
+    document.addEventListener('scroll', onScroll, true);
+    return () => document.removeEventListener('scroll', onScroll, true);
+  });
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
@@ -218,7 +264,13 @@
 </script>
 
 <svelte:document onpointerdown={docDown} />
-<svelte:window bind:innerWidth={winW} />
+<svelte:window bind:innerWidth={winW} onkeydowncapture={winKey} onresize={() => addOpen && closeAdd(false)} />
+
+{#if addOpen}
+  <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style={addPlace} use:portal>
+    <button type="button" data-sc="row" role="menuitem" class="additem" onclick={addGenePlot}><Icon name="chart-column" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" />Gene plot</button>
+  </div>
+{/if}
 
 <div class="area">
   <div class="selrow" class:short={shortOn} bind:this={selRow}>
@@ -262,6 +314,7 @@
       </div>
       <span class="ptadd" data-ptab-add="1">
         <button
+          bind:this={addBtn}
           type="button"
           data-sc="btn-ghost"
           class="addbtn"
@@ -271,13 +324,8 @@
           aria-label="New plot tab"
           title="New plot tab"
           disabled={!!pseudotime.drawing}
-          onclick={() => (addOpen = !addOpen)}><Icon name="plus" size={16} /></button
+          onclick={toggleAdd}><Icon name="plus" size={16} /></button
         >
-        {#if addOpen}
-          <div class="addmenu" role="menu" aria-label="New plot tab">
-            <button type="button" data-sc="row" role="menuitem" class="additem" onclick={addGenePlot}><Icon name="chart-column" size={16} style="flex:0 0 auto;color:var(--sc-ink-2)" />Gene plot</button>
-          </div>
-        {/if}
       </span>
     </div>
 
@@ -487,8 +535,7 @@
   }
   .addmenu {
     position: fixed;
-    z-index: 30;
-    margin-top: calc(var(--sc-h-sm) + var(--sc-s-1));
+    z-index: 90;
     width: 200px;
     box-sizing: border-box;
     padding: var(--sc-s-1);
