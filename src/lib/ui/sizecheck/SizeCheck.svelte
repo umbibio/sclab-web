@@ -15,7 +15,8 @@
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import { count, verdict, type HvgOption } from './verdict';
-  import { countsNote, countsOptions, keepExactLabel, xOptions } from '../../state/expression';
+  import { INTRO, openLabel, SECTION_TITLE } from '../../state/expression';
+  import RolesTable from '../common/RolesTable.svelte';
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
@@ -130,14 +131,10 @@
     { st: p.phase === 'preparing' ? 'now' : 'todo', label: 'Preparing the workspace', detail: '' },
   ]);
 
-  /** Expression data (no X, or no counts-like matrix): Use as X, Counts and its note, Keep only the exact cells; the
-   *  form lives on the pending open (dataset.openPending sends it) */
+  /** Layer roles (a file not saved by sclab whose X isn't raw counts, or has none): each matrix's role and Analyze with;
+   *  the form lives on the pending open (dataset.openPending sends it). Decide later: Open reads "Open view-only". */
   const expr = $derived(info.expression?.show ? info.expression : null);
   const form = $derived(p.expression ?? null);
-  const exprX = $derived(expr ? xOptions(expr) : []);
-  const exprCounts = $derived(expr ? countsOptions(expr) : []);
-  const exprNote = $derived(expr && form ? countsNote(expr, form.counts) : null);
-  const keepLabel = $derived(expr && form ? keepExactLabel(expr, form.counts) : null);
 
   const err = $derived(p.error);
   const oom = $derived(!!err && /MemoryError|out of memory/i.test(`${err.type} ${err.message}`));
@@ -210,27 +207,9 @@
 
       {#if expr && form}
         <section class="sec expr" aria-labelledby="sc-expr-title">
-          <h3 id="sc-expr-title">Expression data</h3>
-          {#if expr.headline}<p class="expr-head">{expr.headline}</p>{/if}
-          <label class="expr-field">
-            <span class="lbl">Use as X</span>
-            <select name="size-expr-x" class="field" data-sc="field" bind:value={form.x}>
-              {#each exprX as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-            </select>
-          </label>
-          <label class="expr-field">
-            <span class="lbl">Counts</span>
-            <select name="size-expr-counts" class="field" data-sc="field" bind:value={form.counts}>
-              {#each exprCounts as o (o.value)}<option value={o.value}>{o.label}</option>{/each}
-            </select>
-          </label>
-          {#if exprNote}<p class="cap expr-note">{exprNote}</p>{/if}
-          {#if keepLabel}
-            <label class="expr-keep">
-              <input name="size-expr-keep-exact" type="checkbox" bind:checked={form.keepExact} />
-              <span>{keepLabel}</span>
-            </label>
-          {/if}
+          <h3 id="sc-expr-title">{SECTION_TITLE}</h3>
+          <p class="cap">{INTRO}</p>
+          <RolesTable matrices={expr.layers} hasX={expr.has_x} {form} prefix="size-roles" onchange={(f) => (p.expression = f)} />
         </section>
       {/if}
 
@@ -277,7 +256,7 @@
           data-sc="btn-primary"
           disabled={!v.openOk}
           title={(p.source.kind === 'server' ? v.openTip.replace('this browser', 'this kernel') : v.openTip) || undefined}
-          onclick={() => openPending(maxBarcodes, hvgOn)}>Open</button
+          onclick={() => openPending(maxBarcodes, hvgOn)}>{openLabel(form, 'Open')}</button
         >
       </div>
     {:else if p.phase === 'reading' || p.phase === 'preparing'}
@@ -435,36 +414,6 @@
   }
   .verdict-sec {
     gap: var(--sc-s-3);
-  }
-  .expr-head {
-    color: var(--sc-warn-ink);
-    font-size: var(--sc-fs-sm);
-  }
-  .expr-field {
-    display: grid;
-    grid-template-columns: 90px minmax(0, 1fr);
-    align-items: center;
-    gap: var(--sc-s-2);
-  }
-  .expr-field .lbl {
-    font-weight: var(--sc-fw-medium);
-    color: var(--sc-ink-2);
-  }
-  .expr-note {
-    margin-left: calc(90px + var(--sc-s-2));
-  }
-  .expr-keep {
-    display: flex;
-    align-items: center;
-    gap: var(--sc-s-2);
-    margin-left: calc(90px + var(--sc-s-2));
-    cursor: pointer;
-  }
-  .expr-keep input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    accent-color: var(--sc-ink);
   }
   h3 {
     font-size: var(--sc-fs-sm);
