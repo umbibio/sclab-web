@@ -35,6 +35,8 @@ import { kernelRestart } from './kernelRestart.svelte';
 import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { exprMarks, ranMarks, runKey } from './ranmarks';
+import { checkEntryFiles, files } from './files.svelte';
+import { FILES_TEXT } from '../files';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { hostLock } from './kernelLock.svelte';
@@ -1123,6 +1125,11 @@ class Steps {
         }
       }
       const secs = (Date.now() - started) / 1000;
+      // the library files it read record this step (Settings → Files, Used by)
+      if (!action) {
+        const tg = this.target(name);
+        void files.noteUse(first!.entry?.params ?? params, { dataset: dataset.summary?.name ?? '', step: tg.step, slot: tg.slot ?? null, label });
+      }
       if (!action) {
         const own = this.item(name);
         const slot = own?.step.slots?.find((x) => x.id === own.slot);
@@ -1697,9 +1704,17 @@ class Steps {
       if (entries.length) {
         r.stage = 'replay';
         for (let i = 0; i < entries.length; i++) {
-          r.replay = `${i + 1}/${entries.length} · ${this.historyLabel(entries[i].step, entries[i].slot, entries[i].slot_label)}`;
+          const label = this.historyLabel(entries[i].step, entries[i].slot, entries[i].slot_label);
+          r.replay = `${i + 1}/${entries.length} · ${label}`;
           try {
-            summary = await runtime.backend.call('session.replay', { entries: [entries[i]] });
+            // the library files it names: this library's copies, or the replay stops here ("changed", "missing")
+            const fc = await checkEntryFiles(runtime.backend, entries[i]);
+            if (fc.problem) {
+              toasts.push('warning', FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status));
+              lostFrom = i;
+              break;
+            }
+            summary = await runtime.backend.call('session.replay', { entries: [fc.entry] });
           } catch (e) {
             if (toErrorInfo(e).type === 'Stopped') throw e;
             lostFrom = i;

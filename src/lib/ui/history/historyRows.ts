@@ -8,6 +8,8 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
+import { historyFileText } from '../../state/files.svelte';
+import { libRef } from '../../files';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -74,7 +76,25 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
 /** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), the Expression data step's choice ("X ← logcounts · counts rebuilt (6,505 exact)"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
-  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, p, root));
+  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
+
+/** Library files (src/lib/files.ts) as History names them: "markers.csv (3f2a9c1d)", the file's current name. */
+export function libraryNames(p: Record<string, unknown> | null | undefined): Record<string, unknown> | null | undefined {
+  if (!p || !Object.values(p).some((v) => libRef(v))) return p;
+  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, historyFileText(v) ?? v]));
+}
+
+/** A row's params text in parts, the fingerprints of library files apart (muted monospace in History). */
+export function paramParts(text: string): { text: string; fp: boolean }[] {
+  const out: { text: string; fp: boolean }[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/ \(([0-9a-f]{8})\)/g)) {
+    out.push({ text: text.slice(at, m.index! + 2), fp: false }, { text: m[1], fp: true });
+    at = m.index! + m[0].length - 1;
+  }
+  out.push({ text: text.slice(at), fp: false });
+  return out.filter((x) => x.text);
+}
 
 /** Attach Metadata on a kernel records the table's absolute path (the code view replays it on that machine); the row
  *  shows it under the Jupyter root: "data/pbmc/metadata.csv", ".sclab/uploads/metadata.csv". Any other path stays. */

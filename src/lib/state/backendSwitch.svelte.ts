@@ -27,6 +27,8 @@ import { gb, memoryLimit, setMemoryLimit, WASM_LIMIT } from '../sizing';
 import { verdict, type Verdict } from '../ui/sizecheck/verdict';
 import { fmtSize } from './clock.svelte';
 import { dataset, plainSource } from './dataset.svelte';
+import { carryFiles, checkEntryFiles, usedFiles } from './files.svelte';
+import { FILES_TEXT } from '../files';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
 import { s3conn } from './s3conn.svelte';
@@ -91,6 +93,8 @@ interface ReplayStop {
   /** "data as of <prev>" */
   prev: string;
   error: string;
+  /** the toast's text when a library file stopped it ("Replay stopped at scType · markers.csv changed") */
+  toast?: string;
   /** the step ran and stays in History (sclab refused its replay after it ran: "replayed with other params than
    *  recorded"): no failed attempt is added, History shows it as it ran */
   landed: boolean;
@@ -458,6 +462,19 @@ class BackendSwitch {
     }
   }
 
+  /** The library files History names go along ("Moving 3 files · 12 MB"); one that can't is logged, the move goes on
+   *  (its steps then find it missing). */
+  private async carry(run: Run, t: number, from: Backend, to: Backend, history: HistoryEntry[]) {
+    try {
+      const list = await usedFiles(from, history);
+      if (run.canceled) throw cancelled();
+      await carryFiles(from, to, list, (l) => this.line(t, l));
+    } catch (e) {
+      if (run.canceled) throw cancelled();
+      log.error('backend switch · files', toErrorInfo(e));
+    }
+  }
+
   private startMove() {
     if (!this.ctx) return;
     this.dialog = null;
@@ -497,6 +514,7 @@ class BackendSwitch {
           signal: run.ac.signal,
           onProgress: (done, total) => this.line(t, `Uploading to the kernel · ${sizePair(done, total)}`, total ? done / total : null),
         });
+        await this.carry(run, t, from, to, summary.history);
         this.line(t, 'Opening in the kernel');
         res = await this.call(run, to, () =>
           to.call('dataset.open', { staged: { path, name: summary.name, bytes: blob.size }, max_barcodes: null, workflow: workflows.ref, origin: { source: origin.source, max_barcodes: origin.max_barcodes } }),
@@ -540,6 +558,7 @@ class BackendSwitch {
         });
         await k.call('dataset.drop_temp', { path: sv.path }).catch(() => {});
         temp = null;
+        await this.carry(run, t, from, to, summary.history);
         this.line(t, 'Opening in the browser');
         const file = new File([blob], `${summary.name.replace(/\.h5ad$/i, '')}.h5ad`, { type: 'application/x-hdf5' });
         const staged = await this.call(run, to, () => to.call('dataset.stage', { source: { kind: 'file', file } }));
@@ -632,6 +651,7 @@ class BackendSwitch {
           return;
         }
       }
+      await this.carry(run, t, from, to, history);
       this.line(t, `Reopening ${c.name}`);
       if (!staged) staged = await this.call(run, to, () => to.call('dataset.stage', { source: plainSource(src) }));
       const st = staged;
@@ -652,8 +672,17 @@ class BackendSwitch {
           if (ids[id] || !masks[id]) continue;
           ids[id] = (await this.call(run, to, () => to.call('selection.store', { indices: masks[id] }))).id;
         }
+        // the library files it names: the destination's copies, or the replay stops here ("changed", "missing")
+        const fc = await checkEntryFiles(to, e);
+        if (fc.problem) {
+          const last = summary.history.at(-1);
+          const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
+          const toast = FILES_TEXT.replayStopped(label, fc.problem.name, fc.problem.status);
+          stop = { entry: e, label, prev, error: toast, toast, landed: false };
+          break;
+        }
         try {
-          summary = await this.call(run, to, () => to.call('session.replay', { entries: [remapMasks(e, ids)] }));
+          summary = await this.call(run, to, () => to.call('session.replay', { entries: [remapMasks(fc.entry, ids)] }));
         } catch (err) {
           const info = toErrorInfo(err);
           if (run.canceled || isInterrupt(info.type)) throw err;
@@ -672,7 +701,7 @@ class BackendSwitch {
       this.landing = { kind: 'replayed', to, from, summary, stop };
       const toWhere = toK ? 'Jupyter kernel' : 'the browser';
       log.event(`Switched to ${toWhere} · ${c.name} reopened${stop ? ` · replay stopped at ${stop.label}` : ''}`);
-      if (stop) toasts.push('warning', `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      if (stop) toasts.push('warning', stop.toast ?? `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
       else toasts.push('success', `Switched to ${toWhere}`);
       this.finish('switch');
     } catch (e) {
