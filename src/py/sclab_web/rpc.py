@@ -112,6 +112,9 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     Transform layer are added to it."""
     from sclab.session import Session
 
+    from . import plugins
+
+    plugins.load()  # before sclab builds the steps (once per process)
     expression.check_x(adata, lazy)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
@@ -376,7 +379,11 @@ def _single_threaded_mmread() -> None:
 
 @method("env.info")
 def env_info():
+    """Versions, and the plugins loaded (``plugins``, see plugins.load: the host calls env.info once at boot, so a
+    broken plugin's traceback goes to that call's output)."""
     import sclab
+
+    from . import plugins
 
     _single_threaded_mmread()  # the host calls env.info once at boot
 
@@ -391,6 +398,7 @@ def env_info():
         "python": sys.version.split()[0],
         "pyodide": pyo,
         "genes_split": _genes_split_ok(),
+        "plugins": plugins.info(),
     }
 
 
@@ -1561,6 +1569,9 @@ def _step_titles() -> dict[str, str]:
     from sclab._methods_registry import get_sclab_methods
     from sclab.dataset.processor.schema import step_title
 
+    from . import plugins
+
+    plugins.load()
     out = {}
     for methods in get_sclab_methods(load=False).values():
         for m in methods:
