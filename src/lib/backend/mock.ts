@@ -578,7 +578,8 @@ function mockPanel(
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }), ...(unknown && { reason: unknown }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
-  const unavailable = step.name === 'doublet_detection' && values.flavor === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
+  // as rpc._label_options in the browser: a flavor the bundle can't install (scDblFinder runs in Python here)
+  const unavailable = step.name === 'doublet_detection' && values.flavor === 'doubletdetection' ? 'doubletdetection · needs a Jupyter kernel' : null;
   // blocked by inputs: Neighbors before PCA ran
   let reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
   let tool: string | null = null;

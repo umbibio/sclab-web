@@ -51,9 +51,9 @@
   const facts = $derived.by(() => {
     if (shownBackend !== 'kernel')
       return [
-        { label: 'Memory limit', value: `${gb(WASM_LIMIT)} WebAssembly cap; any single array stays under ${gb(2 ** 31)}.` },
-        { label: 'Steps available', value: 'All steps except R-based ones (Pseudobulk DE) and scanorama.' },
-        { label: 'Size verdicts', value: `Judged against the ${gb(WASM_LIMIT)} cap.` },
+        { label: 'Memory limit', value: `${gb(WASM_LIMIT)} · browser limit` },
+        { label: 'Steps available', value: 'All steps · except scanorama and doubletdetection' },
+        { label: 'Size verdicts', value: `Checked against ${gb(WASM_LIMIT)}` },
       ];
     const m = runtime.memory;
     const limit = m?.limit ?? runtime.env?.memory_limit ?? null;
@@ -61,13 +61,13 @@
     const limitText =
       kernel && limit
         ? (m?.source ?? runtime.env?.memory_source) === 'host'
-          ? `${used ?? '–'} of ${gbText(limit)} host memory (shared)`
-          : `${used ?? '–'} of ${gbText(limit)}, cgroup limit`
+          ? `${used ?? '–'} of ${gbText(limit)} · shared machine`
+          : `${used ?? '–'} of ${gbText(limit)} · kernel limit`
         : '';
     return [
-      { label: 'Memory limit', value: 'Process RSS against the cgroup limit, or against host RAM when there is none (marked shared host).' },
-      { label: 'Steps available', value: 'All steps. R-based steps need R on the kernel.' },
-      { label: 'Size verdicts', value: limitText ? `Judged against kernel memory: ${limitText}.` : 'Judged against kernel memory after connecting.' },
+      { label: 'Memory limit', value: "The kernel's limit · else the machine's memory, shared" },
+      { label: 'Steps available', value: 'All steps · some need a package installed' },
+      { label: 'Size verdicts', value: limitText ? `Checked against kernel memory · ${limitText}` : 'Checked against kernel memory · after connecting' },
     ];
   });
   function pickBackend(id: 'pyodide' | 'kernel') {
