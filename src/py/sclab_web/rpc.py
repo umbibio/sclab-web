@@ -20,6 +20,8 @@ import traceback
 import uuid
 from typing import Any, Callable
 
+from . import expression
+
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
 
@@ -101,95 +103,35 @@ def set_progress(fn) -> None:
     S.progress = fn
 
 
-_X_LAYER_UNS = "web_x_layer"  # in adata.uns["sclab"]: JSON {"layer", "counts_like"}, set when X was missing
-_X_SAMPLE = 100_000  # stored values looked at to tell integer-valued data
-
-
-def _integer_valued(m) -> bool:
-    """Whether the first stored values of a matrix (sparse or dense) are non-negative integers: counts. False when
-    it can't be told."""
-    import numpy as np
-    import scipy.sparse as sp
-
-    try:
-        if sp.issparse(m):
-            v = np.asarray(m.data[:_X_SAMPLE])
-        else:
-            rows = max(1, _X_SAMPLE // max(1, int(m.shape[1])))
-            v = np.asarray(m[:rows]).ravel()[:_X_SAMPLE]
-        if v.size == 0:
-            return True  # all zeros
-        return bool(np.all(np.isfinite(v)) and np.all(v >= 0) and np.all(v == np.floor(v)))
-    except Exception:
-        return False
-
-
 def _ensure_x(adata) -> None:
-    """A file made outside sclab can have no X (the data only in layers): sclab needs one, so a layer stands in for it, as
-    a reference (no copy): "counts", else the first integer-valued layer, else the first. Recorded in
-    ``adata.uns["sclab"]`` (it travels with a snapshot or an export), for the summary's warning and for the generated
-    code (``_x_layer_code``). No X and no layer: ValueError. Nothing to do when X is there."""
-    from sclab.utils import layer_keys
-
-    if adata.X is not None:
-        return
-    names = layer_keys(adata)
-    if not names:
-        raise ValueError("No expression matrix · the file has no X and no layers")
-    pick = "counts" if "counts" in names else next((k for k in names if _integer_valued(adata.layers[k])), names[0])
-    adata.X = adata.layers[pick]
-    if not isinstance(adata.uns.get("sclab"), dict):
-        adata.uns["sclab"] = {}
-    adata.uns["sclab"][_X_LAYER_UNS] = json.dumps({"layer": pick, "counts_like": _integer_valued(adata.layers[pick])})
+    """A file made outside sclab can have no X (the data only in layers): sclab needs one, so a layer stands in for it
+    (expression.apply_choice with its defaults; recorded in uns for the summary and the generated code). No X and no
+    layer: ValueError. Nothing to do when X is there (a merge input keeps its own counts as before)."""
+    if adata.X is None:
+        expression.apply_choice(adata)
 
 
-def _x_layer_note(adata) -> dict | None:
-    """What _ensure_x recorded in ``adata`` ({"layer", "counts_like"}), else None."""
-    uns = adata.uns.get("sclab") if hasattr(adata.uns, "get") else None
-    raw = uns.get(_X_LAYER_UNS) if isinstance(uns, dict) else None
-    try:
-        note = json.loads(raw) if isinstance(raw, str) else None
-    except ValueError:
-        return None
-    return note if isinstance(note, dict) and isinstance(note.get("layer"), str) else None
-
-
-def _open_warnings(adata) -> list[str]:
-    """Notices the app shows after an open (``summary``'s ``open_warnings``)."""
-    note = _x_layer_note(adata)
-    if note is None:
-        return []
-    text = f"No X in the file · using layer {note['layer']} as X"
-    return [text if note.get("counts_like") else text + " · steps that need counts may be off"]
-
-
-def _x_layer_code(code: str, adata) -> str:
-    """The generated script with the substitution of _ensure_x right after its load line, so it reproduces the data."""
-    note = _x_layer_note(adata)
-    if note is None:
-        return code
-    lines = code.split("\n")
-    i = next((k for k, ln in enumerate(lines) if ln.startswith("adata = ")), None)
-    if i is None:
-        return code
-    lines.insert(i + 1, f"adata.X = adata.layers[{json.dumps(note['layer'])}]  # the file has no X")
-    return "\n".join(lines)
-
-
-def _new_session(adata, workflow=None, lazy: bool = False):
+def _new_session(adata, workflow=None, lazy: bool = False, x_layer=expression.AUTO, counts=expression.AUTO):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read with
-    ``read_adata(lazy=True)``, X not loaded (nothing to check yet, see dataset_load). A file with no X
-    gets a layer in its place first (_ensure_x), which sclab's Session would fail on."""
+    ``read_adata(lazy=True)``, X not loaded (nothing to check yet, see dataset_load). ``x_layer``, ``counts``: the
+    expression choice (expression.apply_choice, before the Session: a layer as X, the counts layer; their defaults
+    when not given). The Session's counts layer is the recorded one; with counts none sclab is kept from copying X
+    into it (expression.no_copy). The step "Expression data" is added to it."""
     from sclab.session import Session
 
     if not lazy:
-        _ensure_x(adata)
+        expression.apply_choice(adata, x_layer, counts)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
+    counts_layer = None if lazy else expression.session_counts(adata)
+    if counts_layer is not None:
+        kw["counts_layer"] = counts_layer
     _release_table()
-    S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    with expression.no_copy(adata, counts_layer):
+        S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    expression.add_step(S.session)
 
 
 # ---------------------------------------------------------------- the datasets in memory (State's registry)
@@ -491,8 +433,10 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
-    if warns := _open_warnings(adata):
+    if warns := expression.open_warnings(adata):
         out["open_warnings"] = warns
+    if expr := expression.summary(adata):
+        out["expression"] = expr
     if S.multi and adata is S.adata:
         out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
@@ -570,6 +514,8 @@ def dataset_inspect(path: str):
                         if shape is not None:
                             info["n_obs"], info["n_vars"] = int(shape[0]), int(shape[1])
             info["obsm"] = list(f.get("obsm", {}).keys())
+            if expr := expression.file_info(f):  # what X and the layers hold: the size check's Expression data
+                info["expression"] = expr
             info["format"] = "h5ad"
             info["format_label"] = "AnnData .h5ad" + (f", {comp}" if comp else "")
             return info
@@ -630,7 +576,7 @@ def _mtx_inspect(path: str) -> dict:
 @method("dataset.open")
 def dataset_open(
     path: str, name: str | None = None, max_barcodes: int | None = None, workflow: str | None = None, origin: dict | None = None,
-    replace: bool = False, activate: bool = True,
+    replace: bool = False, activate: bool = True, x_layer=expression.AUTO, counts=expression.AUTO,
 ):
     """Read a file the host already staged at ``path`` (the host handles URLs and uploads).
     ``workflow``: a built-in's key or TOML text: the one chosen in the app. The host always sends
@@ -640,7 +586,9 @@ def dataset_open(
     and the cap it was read with stay the original's, not the temporary file's. In the browser it replaces the open
     dataset; in a kernel it is added to the datasets in memory and becomes the active one, unless ``replace`` (a
     reopen of the active dataset), see _reading. ``activate`` False (kernel): the new slot is added but the active
-    dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``."""
+    dataset stays active (Undo of a Remove restores a row in the background); the summary then has its ``bytes``.
+    ``x_layer`` (a layer's name; None keeps X) and ``counts`` ({"layer"} | {"rebuild", "keep_exact"?} | {"none"}): the
+    size check's Expression data choice (sclab_web.expression); not given, the defaults."""
     from sclab.io import read_adata
 
     cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
@@ -653,7 +601,7 @@ def dataset_open(
         if isinstance(origin, dict):
             S.source, S.max_barcodes = origin.get("source"), origin.get("max_barcodes")
         adata = read_adata(path, **({"max_barcodes": cap} if cap else {}))
-        _new_session(adata, workflow)
+        _new_session(adata, workflow, x_layer=x_layer, counts=counts)
     print(f"Read {S.name}: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -914,7 +862,10 @@ def _zarr_inspect(path: str) -> dict:
         nnz = int(arrs[0].shape[0]) if sparse else int(np.prod(shape))
         matrices.append({"name": name.split("/", 1)[-1], "nnz": nnz, "dtype": str(arrs[0].dtype), "sparse": sparse})
     fmt = getattr(getattr(group, "metadata", None), "zarr_format", None)
-    return {"format": "zarr", "format_label": f"Zarr store (v{fmt})" if fmt else "Zarr store", "bytes": size,
+    # what X and the layers hold (a local store: a URL would take a request per sampled block)
+    local = not str(path).startswith(("http://", "https://"))
+    expr = expression.file_info(group) if local else None
+    return {**({"expression": expr} if expr else {}), "format": "zarr", "format_label": f"Zarr store (v{fmt})" if fmt else "Zarr store", "bytes": size,
             "n_obs": n_obs, "n_vars": n_vars, "matrices": matrices,
             "obsm": sorted(group["obsm"].keys()) if "obsm" in group else [],
             "can_cap_barcodes": False, "load_bytes": _store_load_bytes(group), "gene_columns": "X/csc" in group}
@@ -951,9 +902,11 @@ def _need_loaded():
 
 
 @method("dataset.view")
-def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True):
+def dataset_view(path: str, name: str | None = None, workflow: str | None = None, replace: bool = False, activate: bool = True,
+                 x_layer=expression.AUTO, counts=expression.AUTO):
     """Open a .zarr lazily (see above) at ``path``: a local folder or an http(s) URL. View only
-    until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open."""
+    until dataset.load. ``workflow``, ``replace``, ``activate``: as dataset.open; ``x_layer``, ``counts``: as
+    dataset.open, applied by dataset.load (unless it gets its own)."""
     from sclab.io import open_zarr, read_adata
 
     t0 = time.perf_counter()
@@ -963,22 +916,26 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
         S.source, S.max_barcodes = S.name, None
         adata = read_adata(path, lazy=True)
         _new_session(adata, workflow, lazy=True)
+        S.session._web_expression = (x_layer, counts)  # for dataset.load
         S.store = open_zarr(path)  # for gene_values and the summary (read_adata keeps its own)
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
 
 @method("dataset.load")
-def dataset_load(workflow: str | None = None):
+def dataset_load(workflow: str | None = None, x_layer=expression.AUTO, counts=expression.AUTO):
     """Load X and the layers of the lazily opened store in place (Session.load_x): progress "Loading
     dataset" in bytes (``load_bytes`` of the summary). Cancel (KeyboardInterrupt) leaves it view only, as
     it was, and Load can run again; a Cancel that lands after the read leaves it loaded. ``workflow``:
-    the one chosen in the app (set if it differs from the session's); None: the session's."""
+    the one chosen in the app (set if it differs from the session's); None: the session's. ``x_layer``, ``counts``:
+    the expression choice (as dataset.open); not given, dataset.view's, else the defaults."""
     if _lazy_store() is None:
         return summary()
     from sclab.io import load_x
 
     s = S.session
+    if x_layer is expression.AUTO and counts is expression.AUTO:
+        x_layer, counts = getattr(s, "_web_expression", (x_layer, counts))
     if not _x_and_layers(S.store):
         raise ValueError("No expression matrix · the file has no X and no layers")
     t0 = time.perf_counter()
@@ -986,13 +943,11 @@ def dataset_load(workflow: str | None = None):
     try:
         # Session.load_x, with a layer in X's place between its two steps (a store with no X, see _ensure_x)
         load_x(s.adata, _load_progress("Loading dataset", total))
-        _ensure_x(s.adata)
-        s.dataset.load_adata(s.adata, copy=False)  # the counts layer
+        _loaded_counts(s, x_layer, counts)
     except KeyboardInterrupt:
         if s.bytes_to_load is not None:
             raise
-        _ensure_x(s.adata)
-        s.dataset.load_adata(s.adata, copy=False)  # the counts layer, as load_x ends (idempotent)
+        _loaded_counts(s, x_layer, counts)  # as load_x ends (idempotent)
     S.store = None
     if workflow is not None:
         wf = _parse_workflow(workflow)
@@ -1001,6 +956,17 @@ def dataset_load(workflow: str | None = None):
     a = s.adata
     print(f"Loaded {S.name}: {a.n_obs} x {a.n_vars}, {total / 1e6:.0f} MB in {time.perf_counter() - t0:.1f} s")
     return summary()
+
+
+def _loaded_counts(s, x_layer, counts) -> None:
+    """The end of Session.load_x on a store just read: the expression choice (expression.apply_choice: X if the
+    store has none, the counts layer), then sclab's counts layer (a copy of X if missing, unless counts none)."""
+    expression.apply_choice(s.adata, x_layer, counts)
+    layer = expression.session_counts(s.adata)
+    if layer is not None and layer != s.dataset.counts_layer:
+        s.dataset.set_counts_layer(layer)
+    with expression.no_copy(s.adata, layer):
+        s.dataset.load_adata(s.adata, copy=False)
 
 
 def _gene_index(adata, gene: str) -> int:
@@ -1674,6 +1640,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     _label_options(state)
     reason = state.get("reason")
     state["reason"] = _REASONS.get(reason, reason)
+    if S.adata is not None and (needs := expression.counts_reason(_session(), step, state)):
+        state["reason"] = needs  # Expression data's Counts is None: "Needs counts · set them in Expression data"
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
@@ -1702,6 +1670,10 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
+    if S.adata is not None and _lazy_store() is None and expression.may_need_counts(session, step):
+        state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
+        if needs := expression.counts_reason(session, step, state):
+            raise ValueError(needs)
     n = len(session.processor.step_history)
     entry = session.run(step, params, **kw)
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
@@ -1838,7 +1810,7 @@ def _starts_with(entries: list, done: list) -> bool:
 @method("session.code")
 def session_code():
     """The Python script that reproduces the analysis (same as the dashboard's)."""
-    return {"code": _x_layer_code(_session().to_code(), S.adata)}
+    return {"code": expression.code(_session().to_code(), S.adata)}
 
 
 # ---------------------------------------------------------------- size check after QC
@@ -3634,6 +3606,9 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = "Choose a key column"
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
+    elif step == expression.STEP and S.adata is not None:
+        values = {k: v.get("value") for k, v in p.items()}
+        state["expression"] = {"counts_note": expression.counts_note(_session()._step(step), values)}
     elif step == "guided_pseudotime" and S.adata is not None:
         _adapt_gp_fit(state)
     elif step == "combine_doublets" and S.adata is not None:
