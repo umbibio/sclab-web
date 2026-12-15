@@ -3,6 +3,7 @@
 // tab's settings and name, what changes the summaries, the shortcuts (the saved list, labels, editing, moving, which one
 // matches a tab) and the gene search's ranking.
 import type { DatasetSummary } from '../backend';
+import type { AxisScale } from '../plot/scale';
 
 // ---------------------------------------------------------------- the tab
 
@@ -42,6 +43,8 @@ export interface GenesOpts {
   /** x is cyclic with this period (spline only; null: not) */
   period: number | null;
   band: boolean;
+  /** the expression axis of violins, box plots and trends: Linear, Log or Log (x+1) (older views: Linear) */
+  yscale: AxisScale;
 }
 
 export type GenesFit = 'none' | 'loess' | 'spline';
@@ -57,7 +60,7 @@ export const smoothRough = (smooth: number) => Number((10 ** (1 - 2 * Math.min(1
 /** Why Cyclic is off under LOESS. */
 export const LOESS_CYCLIC = "LOESS can't wrap around · choose Spline";
 
-export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, roughness: 1, period: null, band: true };
+export const OPTS_DEF: GenesOpts = { mark: 'violin', box: true, whisk: 'tukey', points: false, width: 'pct', cellsAs: 'points', bins: 20, binMode: 'width', fit: 'none', smooth: 0.3, roughness: 1, period: null, band: true, yscale: 'linear' };
 
 /** What a Genes tab shows. `layer` null: the default layer; `x` '': X to choose; `split` '': none. */
 export interface GenesSpec {

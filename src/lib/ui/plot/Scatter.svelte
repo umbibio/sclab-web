@@ -1,7 +1,11 @@
 <!-- The cell scatter (Plot.dc.html canvas): points on a 2D canvas, device pixel ratio aware, colors from the design
      tokens. Drag pans, the wheel zooms around the pointer (both keep the color; a new data key or axes reset the view).
      While panning or zooming a large plot, the last full drawing is moved as a bitmap and redrawn once the gesture
-     settles. Hover rings the topmost point under the pointer and shows its value. Lines over the points (`overlays`, data
+     settles. Hover (HoverReadout): on obs scatters (`ticks`) a dashed crosshair to both axes with the values there as
+     pills (original values on scaled axes); the topmost point under the pointer, else the nearest within 8 px (a grid
+     index built once per positions: plot/render pick), gets a 2 px ink ring and a tooltip (barcode, the axes' values,
+     the color row); embeddings the tooltip only. While a lasso, box or path is drawn: the crosshair only. Touch: press
+     and hold 400 ms shows the same, release hides it. Lines over the points (`overlays`, data
      coordinates: a drawn path with its vertices, a fitted curve with an arrowhead) are drawn ink on a halo (Principal
      curve's: ink at 70%, no halo, a start tick and its direction). With `ondraw`,
      a drag draws a stroke (dashed) instead of panning and hands it over in data coordinates on release; a stroke ending
@@ -18,7 +22,10 @@
   import { factorsOf, slotColors, type Encoded } from '../../plot/encode';
   import { autoMarkerSize, buildAtlas, buildGrid, drawPoints, equalize, fitView, pick, sameView, type Atlas, type Rect, type View } from '../../plot/render';
   import { viewTicks } from '../../plot/ticks';
+  import { NO_LABELS, type AxisLabels } from '../../plot/labelBoxes';
   import type { Positions } from '../../state/plotData.svelte';
+  import { fmtAxis, fmtCell, inv, type AxisScale } from '../../plot/scale';
+  import HoverReadout, { type Pill, type ReadoutRow, type ReadoutTip } from './HoverReadout.svelte';
   import type { Overlay, Pt } from '../../state/pseudotime.svelte';
   import type { DrawnShape, SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf, type ModKeys } from '../../plot/selKeys';
@@ -35,7 +42,9 @@
     dim = false,
     ticks = null,
     label,
-    valueName,
+    axisNames = null,
+    colorRow = null,
+    barcode = null,
     memo,
     overlays = [],
     ondraw = null,
@@ -55,12 +64,16 @@
     /** px kept free on the right (the legend) */
     right?: number;
     dim?: boolean;
-    /** axis ticks and tick values (obs scatters); `log`: which axes hold log10 values. null: titles only */
-    ticks?: { log: [boolean, boolean] } | null;
+    /** axis ticks and tick values (obs scatters) and the axes' scales; null: titles only (embeddings: no crosshair) */
+    ticks?: { scales: [AxisScale, AxisScale] } | null;
     /** aria label */
     label: string;
-    /** what the tooltip names the value by (gene or column); '' = no tooltip */
-    valueName: string;
+    /** the tooltip's x and y rows (obs scatters: the columns); null: none (embeddings) */
+    axisNames?: [string, string] | null;
+    /** the tooltip's color row of cell i (null: none) */
+    colorRow?: ((i: number) => ReadoutRow | null) | null;
+    /** the barcode of cell i (fetched once per cell) */
+    barcode?: ((i: number) => Promise<string>) | null;
     /** where the pan and zoom outlive this component (a hidden tab) */
     memo?: { key: string; view: unknown };
     overlays?: Overlay[];
@@ -94,7 +107,10 @@
   /** the user's window (pan/zoom); null = fit the data */
   let zoom = $state.raw<View | null>(null);
   let hoverI = $state(-1);
-  let hoverAt = $state<{ x: number; y: number } | null>(null);
+  /** the pointer over the canvas (CSS px) while the readout shows; null: none */
+  let pointer = $state<{ x: number; y: number } | null>(null);
+  /** the hovered cell's barcode once known */
+  let code = $state<{ i: number; text: string } | null>(null);
 
   const padL = $derived(ticks ? TICK_MARGIN.l : PAD);
   const padB = $derived(ticks ? TICK_MARGIN.b : PAD);
@@ -117,6 +133,7 @@
       zoom = !lastKey && memo?.key === viewKey ? (memo.view as View | null) : null;
       lastKey = viewKey;
       hoverI = -1;
+      pointer = null;
     }
   });
 
@@ -249,22 +266,17 @@
     ctx.strokeStyle = theme.frame;
     ctx.lineWidth = 1;
     ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
-    if (ticks) drawTicks(ctx, viewTicks(v, rect, ticks.log), rect, theme, dpr, { l: 0, r: w });
+    tickLabels = ticks ? drawTicks(ctx, viewTicks(v, rect, ticks.scales), rect, theme, dpr, { l: 0, r: w }) : NO_LABELS;
     drawOverlays(ctx);
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
+      // the nearest cell: a 2 px ink ring
       const p = toScreen(i);
       if (p) {
-        const r = Math.max(3, diameter / 2 + 2);
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.strokeStyle = theme.halo;
-        ctx.lineWidth = 4;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-        ctx.strokeStyle = theme.overlay;
-        ctx.lineWidth = 1.5;
+        ctx.arc(p.x, p.y, Math.max(4, diameter / 2 + 2), 0, Math.PI * 2);
+        ctx.strokeStyle = theme.ink;
+        ctx.lineWidth = 2;
         ctx.stroke();
       }
     }
@@ -553,7 +565,10 @@
 
   onDestroy(() => {
     cancelAnimationFrame(frame);
+    cancelAnimationFrame(hoverFrame);
     clearTimeout(settleT);
+    clearTimeout(holdT);
+    clearTimeout(codeT);
   });
 
   // ---------------------------------------------------------------- interaction
@@ -571,14 +586,22 @@
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
 
+  /** touch: press and hold this long shows the readout (and the finger then moves it); moving this far first pans */
+  const HOLD_MS = 400;
+  const HOLD_SLOP_PX = 8;
+  let holdT: ReturnType<typeof setTimeout> | undefined;
+  /** a touch held: the readout follows the finger until it lifts */
+  let inspecting = false;
+
   function down(e: PointerEvent) {
     if (e.button !== 0) return;
     const p = local(e);
+    clearTimeout(holdT);
     if (ondraw) {
       live = [dataAt(p.x, p.y)];
       liveAt = { x: p.x, y: p.y, x0: p.x, y0: p.y };
       hoverI = -1;
-      hoverAt = null;
+      pointAt(p.x, p.y);
       canvas!.setPointerCapture(e.pointerId);
       return;
     }
@@ -586,16 +609,35 @@
       const d = dataAt(p.x, p.y);
       sel = { kind: select, op: 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
       hoverI = -1;
-      hoverAt = null;
+      pointAt(p.x, p.y);
       canvas!.setPointerCapture(e.pointerId);
       return;
     }
     drag = { x: p.x, y: p.y, v: view, moved: false };
     canvas!.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch') {
+      holdT = setTimeout(() => {
+        if (!drag || drag.moved) return;
+        // held still: no pan, the readout instead
+        drag = null;
+        inspecting = true;
+        hoverMove(p.x, p.y);
+      }, HOLD_MS);
+    }
+  }
+
+  /** The crosshair follows the pointer (drawing or dragging a shape: crosshair only, no cell). */
+  function pointAt(x: number, y: number) {
+    pointer = hoverOn && x >= rect.l && x <= rect.l + rect.w && y >= rect.t && y <= rect.t + rect.h ? { x, y } : null;
   }
 
   function move(e: PointerEvent) {
     const p = local(e);
+    if (live || sel) pointAt(p.x, p.y);
+    if (inspecting) {
+      hoverMove(p.x, p.y);
+      return;
+    }
     if (live) {
       if (Math.hypot(p.x - liveAt.x, p.y - liveAt.y) < DRAW_STEP_PX) return;
       live.push(dataAt(p.x, p.y));
@@ -622,12 +664,13 @@
     if (drag) {
       const dx = p.x - drag.x;
       const dy = p.y - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+      if (!drag.moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? HOLD_SLOP_PX : 3)) return;
+      clearTimeout(holdT);
       drag.moved = true;
       panning = true;
       interacting = true;
       hoverI = -1;
-      hoverAt = null;
+      pointer = null;
       const kx = (drag.v.x1 - drag.v.x0) / rect.w;
       const ky = (drag.v.y1 - drag.v.y0) / rect.h;
       zoom = { x0: drag.v.x0 - dx * kx, x1: drag.v.x1 - dx * kx, y0: drag.v.y0 + dy * ky, y1: drag.v.y1 + dy * ky };
@@ -639,21 +682,42 @@
 
   let hoverFrame = 0;
   let hoverWant: { x: number; y: number } | null = null;
+  /** the nearest cell counts within this many px of the pointer */
+  const NEAR_PX = 8;
+
   function hoverMove(x: number, y: number) {
-    if (!hoverOn || !grid) return;
+    if (!hoverOn) return;
     hoverWant = { x, y };
     if (hoverFrame) return;
     hoverFrame = requestAnimationFrame(() => {
       hoverFrame = 0;
       const q = hoverWant;
-      if (!q || !grid) return;
+      if (!q) return;
       const inside = q.x >= rect.l && q.x <= rect.l + rect.w && q.y >= rect.t && q.y <= rect.t + rect.h;
       const r = Math.max(3, diameter / 2) + 1;
-      const i = inside ? pick(grid, pos.x, pos.y, rank, view, rect, q.x, q.y, r, Math.max(8, r + 4)) : -1;
+      const i = inside && grid ? pick(grid, pos.x, pos.y, rank, view, rect, q.x, q.y, r, NEAR_PX) : -1;
       hoverI = i;
-      hoverAt = i >= 0 ? toScreen(i) : null;
+      pointer = inside ? q : null;
     });
   }
+
+  // the hovered cell's barcode: asked once the pointer rests on it
+  let codeT: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    const i = hoverI;
+    const get = barcode;
+    clearTimeout(codeT);
+    if (i < 0 || !get || code?.i === i) return;
+    code = null;
+    codeT = setTimeout(() => {
+      get(i).then(
+        (text) => {
+          if (hoverI === i) code = { i, text };
+        },
+        () => {},
+      );
+    }, 60);
+  });
 
   function up(e?: PointerEvent) {
     if (live) {
@@ -666,6 +730,7 @@
         if (pts.length >= 4 && Math.hypot(p.x - liveAt.x0, p.y - liveAt.y0) < CLOSE_PX) pts[pts.length - 1] = [...pts[0]];
         if (pts.length >= 2) ondraw?.(pts);
       }
+      pointer = null;
       schedule(false);
       return;
     }
@@ -684,8 +749,15 @@
           onselect?.({ type: 'lasso', polygon: d.pts }, d.op);
         }
       }
+      pointer = null;
       schedule(false);
       return;
+    }
+    clearTimeout(holdT);
+    if (inspecting) {
+      // a held touch lifted: the readout goes
+      inspecting = false;
+      leave();
     }
     if (drag?.moved) settle();
     drag = null;
@@ -693,8 +765,9 @@
   }
 
   function leave() {
+    if (live || sel || inspecting) return;
     hoverI = -1;
-    hoverAt = null;
+    pointer = null;
     hoverWant = null;
   }
 
@@ -709,7 +782,7 @@
     const cy = v.y0 + ((rect.t + rect.h - Math.min(Math.max(p.y, rect.t), rect.t + rect.h)) / rect.h) * (v.y1 - v.y0);
     interacting = true;
     hoverI = -1;
-    hoverAt = null;
+    pointer = null;
     zoom = { x0: cx - (cx - v.x0) * f, x1: cx + (v.x1 - cx) * f, y0: cy - (cy - v.y0) * f, y1: cy + (v.y1 - cy) * f };
     settle();
   }
@@ -754,13 +827,41 @@
     return { view, rect, diameter, opacity, w, h, theme: canvas ? readTheme(canvas) : null };
   }
 
-  const tip = $derived.by(() => {
-    if (hoverI < 0 || !hoverAt || !valueName || !hoverOn) return null;
-    const flip = hoverAt.x > w - 160;
-    return {
-      value: enc.valueText(hoverI),
-      style: `${flip ? `right:${Math.round(w - hoverAt.x + 12)}px` : `left:${Math.round(hoverAt.x + 12)}px`};top:${Math.max(2, Math.round(hoverAt.y - 12))}px`,
-    };
+  // ---------------------------------------------------------------- the readout
+
+  /** the tick labels as last drawn (the pills hide the ones they cover); read with the pointer, not tracked */
+  let tickLabels: AxisLabels = NO_LABELS;
+
+  /** crosshair, pills and the cell's tooltip (see the top) */
+  const readout = $derived.by(() => {
+    const p = pointer;
+    if (!p || !hoverOn) return null;
+    const drawing = !!live || !!sel;
+    const lines: { x1: number; y1: number; x2: number; y2: number }[] = [];
+    const pills: Pill[] = [];
+    const bottom = rect.t + rect.h;
+    if (ticks) {
+      const [dx, dy] = dataAt(p.x, p.y);
+      lines.push({ x1: p.x, y1: p.y, x2: rect.l, y2: p.y }, { x1: p.x, y1: p.y, x2: p.x, y2: bottom });
+      pills.push(
+        { axis: 'x', at: p.x, pos: bottom, text: fmtAxis(inv(ticks.scales[0], dx)), labels: tickLabels.x },
+        { axis: 'y', at: p.y, pos: rect.l, text: fmtAxis(inv(ticks.scales[1], dy)), labels: tickLabels.y },
+      );
+    }
+    const i = hoverI;
+    let tip: ReadoutTip | null = null;
+    if (!drawing && i >= 0 && i < pos.n) {
+      const rows: ReadoutRow[] = [];
+      if (axisNames) {
+        const rx = pos.raw?.x ?? pos.x;
+        const ry = pos.raw?.y ?? pos.y;
+        rows.push({ label: axisNames[0], value: fmtCell(rx[i]) }, { label: axisNames[1], value: fmtCell(ry[i]) });
+      }
+      const c = colorRow?.(i);
+      if (c) rows.push(c);
+      tip = { head: barcode ? (code?.i === i ? code.text : '…') : undefined, rows };
+    }
+    return { lines, pills, tip };
   });
 </script>
 
@@ -780,11 +881,8 @@
     onpointercancel={up}
     onpointerleave={leave}
   ></canvas>
-  {#if tip}
-    <div class="tip" role="tooltip" style={tip.style}>
-      <span class="name">{valueName}</span>
-      <strong>{tip.value}</strong>
-    </div>
+  {#if readout}
+    <HoverReadout {w} {h} {pointer} lines={readout.lines} pills={readout.pills} tip={readout.tip} />
   {/if}
 </div>
 
@@ -807,29 +905,5 @@
   }
   canvas.dim {
     opacity: 0.6;
-  }
-  .tip {
-    position: absolute;
-    z-index: 3;
-    pointer-events: none;
-    display: flex;
-    align-items: baseline;
-    gap: var(--sc-s-2);
-    padding: var(--sc-s-1) var(--sc-s-2);
-    background: var(--sc-surface);
-    border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-sm);
-    font-size: var(--sc-fs-sm);
-    line-height: 16px;
-    color: var(--sc-ink);
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums;
-  }
-  .name {
-    font-family: var(--sc-font-mono);
-    color: var(--sc-muted);
-  }
-  .tip strong {
-    font-weight: var(--sc-fw-semibold);
   }
 </style>

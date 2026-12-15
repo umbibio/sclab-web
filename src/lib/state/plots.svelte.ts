@@ -8,6 +8,7 @@
 // PlotterControls.dict), so views round-trip with the notebook. The main plot follows the data (UMAP when there is one,
 // else PCA, else metadata; colored by leiden once it exists) until the user picks data or a color there.
 import { fmtCount } from '../nb';
+import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
@@ -54,6 +55,9 @@ export interface DistSpec {
   group: string | null;
   /** grouped: violins or strips */
   gkind: 'violin' | 'strip';
+  /** the value axis (an obs column or a gene; components stay linear); null: Linear. Missing (saved before the scales):
+   *  as drawn then, Log for a count column (distWithScale) */
+  scale?: AxisScale | null;
 }
 
 /** A cell plot's controls, named as sclab's pinned views store them (`dist` is the app's own). */
@@ -67,9 +71,11 @@ export interface PlotControls {
   selected_axes_2: string;
   /** 3D only ('' otherwise) */
   selected_axes_3: string;
-  /** log10 axis (values ≤ 0 left out); on by default for count columns */
-  log_axes_1: boolean;
-  log_axes_2: boolean;
+  /** metadata axes: Linear, Log (log10; values ≤ 0 left out) or Log (x+1); Linear to start (Log is the user's pick), Linear
+   *  on embeddings (web only: sclab's log_axes_1 / log_axes_2 are written from these, true on Log) */
+  scale_1: AxisScale;
+  scale_2: AxisScale;
+  /** 3D: always false (sclab's control) */
   log_axes_3: boolean;
   /** the 1D settings; null until 1D is first opened */
   dist: DistSpec | null;
@@ -85,6 +91,8 @@ export interface PlotControls {
   emphasize_values: boolean;
   /** web only (the notebook takes it from its template): color scale of numeric obs columns; null = viridis */
   colorscale: Colorscale | null;
+  /** web only: how a numeric color (a column or a gene) maps onto the colormap: Linear, Log or Log (x+1) */
+  scale_color: AxisScale;
 }
 
 /** A scatter tab colored by a gene or an obs column ("UMAP · CD3E", "UMAP · leiden"). */
@@ -222,9 +230,24 @@ export function axisIndex(dataKey: string, key: string, width: number): number {
   return i >= 0 && i < width ? i : -1;
 }
 
-/** Count columns: drawn on a log axis by default (Plot.dc.html). */
+/** Count columns: the Genes trend's x on a log axis; the 1D plot drew them on Log before the scales (distWithScale). */
 const LOG_COLUMNS = new Set(['total_counts', 'n_genes_by_counts', 'n_genes', 'n_counts']);
 export const logByDefault = (column: string) => LOG_COLUMNS.has(column);
+
+/** The 1D plot's value scale: as set, else Linear (every axis starts Linear; Log is the user's pick); components are
+ *  always Linear (embeddings). */
+export function scaleOfDist(d: Pick<DistSpec, 'v' | 'scale'>): AxisScale {
+  const p = varParts(d.v);
+  if (!p || p.t === 'comp') return 'linear';
+  return d.scale ?? 'linear';
+}
+
+/** 1D settings saved before the scales (no `scale`) keep what they showed: Log for a count column, else Linear. */
+export function distWithScale<D extends Pick<DistSpec, 'v' | 'scale'>>(d: D): D {
+  if (d.scale !== undefined) return d;
+  const p = varParts(d.v);
+  return { ...d, scale: p?.t === 'obs' && logByDefault(p.name) ? 'log' : null };
+}
 
 /** Columns of an embedding (0 when the data key isn't one). */
 export const widthOf = (s: DatasetSummary | null, dataKey: string): number => embeddings(s).find((o) => o.key === dataKey)?.width ?? 0;
@@ -258,7 +281,7 @@ export function varName(dataKey: string, v: string, width = Infinity): string {
   return i >= 0 ? componentName(dataKey, i) : p.name;
 }
 
-const DIST_DEFAULT: Omit<DistSpec, 'v'> = { layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' };
+const DIST_DEFAULT: Omit<DistSpec, 'v'> = { layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin', scale: null };
 
 /** The 1D variable by default: the first component of an embedding, or metadata's X axis column. */
 function defaultVar(s: DatasetSummary | null, c: PlotControls): string {
@@ -283,6 +306,7 @@ export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summa
   if (!varOk(s, c, d.v)) d.v = defaultVar(s, c);
   if (d.group && !groupColumns(s).includes(d.group)) d.group = null;
   if (!BIN_OPTS.includes(d.bins)) d.bins = 'auto';
+  if (d.scale != null && !SCALES.includes(d.scale)) d.scale = null;
   return d;
 }
 
@@ -305,8 +329,8 @@ const first3 = (dataKey: string) => ({
   selected_axes_1: axisKey(dataKey, 0),
   selected_axes_2: axisKey(dataKey, 1),
   selected_axes_3: axisKey(dataKey, 2),
-  log_axes_1: false,
-  log_axes_2: false,
+  scale_1: 'linear' as AxisScale,
+  scale_2: 'linear' as AxisScale,
   log_axes_3: false,
 });
 
@@ -398,8 +422,8 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     selected_axes_1: axes[0],
     selected_axes_2: axes[1],
     selected_axes_3: '',
-    log_axes_1: dataKey === 'metadata' && logByDefault(axes[0]),
-    log_axes_2: dataKey === 'metadata' && logByDefault(axes[1]),
+    scale_1: 'linear',
+    scale_2: 'linear',
     log_axes_3: false,
     dist: null,
     color: null,
@@ -410,12 +434,27 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     enable_hover_info: true,
     emphasize_values: true,
     colorscale: null,
+    scale_color: 'linear',
+  };
+}
+
+/** Controls kept from before the scales (a stored dataset record): log_axes_1 / log_axes_2 as Log, else Linear; the
+ *  color Linear; the 1D plot as it showed (distWithScale). */
+export function withScales(c: PlotControls): PlotControls {
+  const o = c as PlotControls & { log_axes_1?: unknown; log_axes_2?: unknown };
+  const meta = c.data_key === 'metadata';
+  return {
+    ...c,
+    dist: c.dist ? distWithScale(c.dist) : c.dist,
+    scale_1: meta ? scaleOf(c.scale_1, o.log_axes_1 ? 'log' : 'linear') : 'linear',
+    scale_2: meta ? scaleOf(c.scale_2, o.log_axes_2 ? 'log' : 'linear') : 'linear',
+    scale_color: scaleOf(c.scale_color),
   };
 }
 
 /** The controls an expression tab draws with: metadata, x the column, y named after the gene, colored by it. */
 export function exprControls(e: ExprSpec): PlotControls {
-  return { ...freshControls('metadata', [e.x, e.gene]), log_axes_2: false, gene: { gene: e.gene, layer: e.layer, colorscale: e.colorscale } };
+  return { ...freshControls('metadata', [e.x, e.gene]), scale_2: 'linear', gene: { gene: e.gene, layer: e.layer, colorscale: e.colorscale } };
 }
 
 /** The color of a controls set. */
@@ -494,7 +533,7 @@ class Plots {
       const key = autoDataKey(s);
       if (key !== m.data_key || this.followData) {
         const axes = defaultAxes(s, key);
-        c = { ...m, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], log_axes_1: key === 'metadata' && logByDefault(axes[0]), log_axes_2: key === 'metadata' && logByDefault(axes[1]) };
+        c = { ...m, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
       }
     }
     if (this.followColor && !c.gene) {
@@ -902,7 +941,7 @@ class Plots {
     const axes = defaultAxes(s, key);
     // the dataset's own pick (UMAP over PCA): follow the data again, else hold the new embedding
     this.followData = key === autoDataKey(s);
-    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], log_axes_1: false, log_axes_2: false };
+    this.main = { ...cur, data_key: key, selected_axes_1: axes[0], selected_axes_2: axes[1], scale_1: 'linear', scale_2: 'linear' };
   }
 
   /** The main plot colored by obs column `col` (a gene color gives way), in view. */
@@ -916,7 +955,7 @@ class Plots {
   }
 
   /** Change the controls of the cell plot in view (the plot controls). Changing the data resets the axes; a new axis
-   *  takes its default log scale. */
+   *  starts Linear. */
   update(patch: Partial<PlotControls>) {
     const base = this.shownBase();
     if (!base) return;
@@ -929,10 +968,11 @@ class Plots {
       if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
     }
     if (next.data_key === 'metadata') {
-      if (next.selected_axes_1 !== base.selected_axes_1 || next.data_key !== base.data_key) next.log_axes_1 = logByDefault(next.selected_axes_1);
-      if (next.selected_axes_2 !== base.selected_axes_2 || next.data_key !== base.data_key) next.log_axes_2 = logByDefault(next.selected_axes_2);
+      // a new axis starts Linear, unless the same patch sets its scale
+      if ((next.selected_axes_1 !== base.selected_axes_1 || next.data_key !== base.data_key) && patch.scale_1 === undefined) next.scale_1 = 'linear';
+      if ((next.selected_axes_2 !== base.selected_axes_2 || next.data_key !== base.data_key) && patch.scale_2 === undefined) next.scale_2 = 'linear';
     } else {
-      next.log_axes_1 = next.log_axes_2 = false;
+      next.scale_1 = next.scale_2 = 'linear';
     }
     this.commit(next);
   }
@@ -971,7 +1011,11 @@ class Plots {
   /** Change the 1D settings of the cell plot in view. */
   setDist(patch: Partial<DistSpec>) {
     const base = this.shownBase();
-    if (base) this.commit({ ...base, dist: { ...distOf(base), ...patch } });
+    if (!base) return;
+    const cur = distOf(base);
+    // another variable takes its own default scale
+    const fresh = patch.v !== undefined && patch.v !== cur.v && patch.scale === undefined ? { scale: null } : {};
+    this.commit({ ...base, dist: { ...cur, ...patch, ...fresh } });
   }
 
   /** Categories highlighted on the cell plot in view. */

@@ -15,6 +15,10 @@
   import type { GenesByGroup, GenesMiss, GenesTrend } from '../../backend';
   import { saveBytes, saveText } from '../../download';
   import { readTheme } from '../../plot/colormaps';
+  import { fmtAxis, inv } from '../../plot/scale';
+  import { droppedNote } from '../../plot/scaleText';
+  import HoverReadout, { type ReadoutTip } from './HoverReadout.svelte';
+  import type { Box } from '../../plot/labelBoxes';
   import { genesModel, genesRequest, genesSvg, genesTheme, splitLegend } from '../../plot/genesFigure';
   import {
     AXIS_W,
@@ -29,6 +33,7 @@
     type GenesGeo,
     type GenesTheme,
     type NumModel,
+    type YScale,
   } from '../../plot/genesDraw';
   import { dataset } from '../../state/dataset.svelte';
   import { selSig } from '../../state/gpSelection';
@@ -243,6 +248,14 @@
     const out: string[] = [];
     if (okCat && !okCat.split_by && okCat.groups.length > SCROLL_GROUPS) out.push(`${okCat.groups.length} groups · scroll`);
     if (okNum && okNum.n_dropped) out.push(`${fmtCount(okNum.n_dropped, 'cell')} without ${tab.x}`);
+    // the expression scale's zeros (cells not expressing: n × (1 − fraction expressing))
+    if (tab.o.yscale === 'log') {
+      let z = 0;
+      if (okCat) for (const g of okCat.groups) z += Math.round(g.n * (1 - g.pct_expressing / 100));
+      if (okNum) okNum.bins.n.forEach((n, k) => (z += Math.round(n * (1 - okNum.bins.pct_expressing[k] / 100))));
+      const t = droppedNote(z, 'log');
+      if (t) out.push(t);
+    }
     if (okNum && tab.o.fit !== 'none' && !okNum.fit) out.push(okNum.fit_note || `Fit needs ${MIN_FIT}+ cells`);
     if (okCat && onSel) {
       const nG = new Set(okCat.groups.map((g) => g.cat)).size;
@@ -269,13 +282,18 @@
   let cv = $state<HTMLCanvasElement>();
   let axCv = $state<HTMLCanvasElement>();
   let hov = $state(-1);
-  let tip = $state<{ x: number; y: number; flip: boolean; title: string; lines: string[] } | null>(null);
+  /** the hovered group's or bin's tooltip (HoverReadout's layout); null: none */
+  let tip = $state<ReadoutTip | null>(null);
   let size = $state(0);
-  let drawn: { m: CatModel | NumModel; G: GenesGeo } | null = null;
+  let drawn: { m: CatModel | NumModel; G: GenesGeo; Ys: YScale } | null = null;
+  /** the expression ticks' labels as drawn (the y pill hides the ones it covers) */
+  let axisLabels = $state.raw<Box[]>([]);
+  /** the pointer over the chart (area px); `v`: the expression there for the y readout (null: off the value axis) */
+  let pointer = $state<{ x: number; y: number; v: number | null } | null>(null);
 
   const theme = (): GenesTheme => genesTheme(area ?? document.documentElement);
 
-  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (ok ? genesModel(ok, th, logByDefault(tab.x)) : null);
+  const modelOf = (th: GenesTheme): CatModel | NumModel | null => (ok ? genesModel(ok, th, logByDefault(tab.x), tab.o.yscale) : null);
   const drawOpts = $derived({ ...tab.o });
 
   function sizeCanvas(el: HTMLCanvasElement, w: number, h: number) {
@@ -310,10 +328,10 @@
     const actx = sizeCanvas(axCv, AXIS_W, H);
     if (!ctx || !actx) return;
     const Ys = yScale(m, G);
-    drawAxis(actx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
+    axisLabels = drawAxis(actx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
     if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, o, h);
     else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, o, tab.x, h);
-    drawn = { m, G };
+    drawn = { m, G, Ys };
   });
 
   $effect(() => {
@@ -333,18 +351,24 @@
     const tx = e.clientX - ar.left;
     const ty = e.clientY - ar.top;
     if (i !== hov) hov = i;
-    tip = t ? { x: tx, y: ty, flip: tx > ar.width - 220, ...t } : null;
+    tip = t;
+    // the y readout: a dashed line to the expression axis and its value there (original units on a scaled axis)
+    const cy = e.clientY - r.top;
+    const { G, Ys } = drawn;
+    pointer = { x: tx, y: ty, v: cy >= G.y0 && cy <= G.y1 ? inv(Ys.scale, Ys.V(cy)) : null };
   }
   function leave() {
     hov = -1;
     tip = null;
+    pointer = null;
   }
   // the pointer can rest on the canvas while its chart changes (another tab, a new request, violins to trend): the
   // tooltip described the old marks, so it goes with them
   $effect(() => {
-    void [ok, chartOn, kind, tab.id];
+    void [ok, chartOn, kind, tab.id, tab.o.yscale];
     hov = -1;
     tip = null;
+    pointer = null;
   });
 
   const ariaLabel = $derived.by(() => {
@@ -610,11 +634,16 @@
       <div class="scroll" bind:this={scroller} role="img" aria-label={ariaLabel}>
         <canvas bind:this={cv} onpointermove={move} onpointerleave={leave}></canvas>
       </div>
-      {#if tip && chartOn}
-        <div class="tip" role="tooltip" style={tip.flip ? `right:calc(100% - ${Math.round(tip.x - 12)}px);top:${Math.max(2, Math.round(tip.y - 12))}px` : `left:${Math.round(tip.x + 12)}px;top:${Math.max(2, Math.round(tip.y - 12))}px`}>
-          <strong class="mono">{tip.title}</strong>
-          {#each tip.lines as l (l)}<span>{l}</span>{/each}
-        </div>
+      {#if pointer}
+        <!-- the y readout (a dashed line to the expression axis, its value there) and the group's or bin's tooltip -->
+        <HoverReadout
+          w={area?.clientWidth ?? 0}
+          h={area?.clientHeight ?? 0}
+          {pointer}
+          lines={pointer.v != null ? [{ x1: pointer.x, y1: pointer.y, x2: AXIS_W, y2: pointer.y }] : []}
+          pills={pointer.v != null ? [{ axis: 'y', at: pointer.y, pos: AXIS_W, text: fmtAxis(pointer.v), labels: axisLabels }] : []}
+          {tip}
+        />
       {/if}
     {:else if blocked?.k === 'empty'}
       <div class="center">
@@ -977,25 +1006,6 @@
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
-  }
-  .tip {
-    position: absolute;
-    z-index: 3;
-    pointer-events: none;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: var(--sc-s-1) var(--sc-s-2);
-    background: var(--sc-surface);
-    border: 1px solid var(--sc-line);
-    border-radius: var(--sc-r-sm);
-    font-size: var(--sc-fs-sm);
-    line-height: 16px;
-    color: var(--sc-ink);
-    white-space: nowrap;
-  }
-  .tip strong {
-    font-weight: var(--sc-fw-semibold);
   }
   .center {
     flex: 1 1 auto;

@@ -9,6 +9,7 @@
 // filter_rows / apply_label entry.
 import { fmtCount } from '../nb.ts';
 import type { PlotColor } from '../backend/protocol';
+import { fwd, inv, type AxisScale } from './scale.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -264,7 +265,70 @@ export function cardText(card: FilterCard, data: PlotColor | null | undefined, d
  *  axes are obs columns and `dims` their names. */
 export type SclabShape =
   | { type: 'box'; basis?: string; dims: [number, number] | [string, string]; x: [number, number]; y: [number, number] }
-  | { type: 'lasso'; basis?: string; dims: [number, number] | [string, string]; polygon: Pt[] };
+  | {
+      type: 'lasso';
+      basis?: string;
+      dims: [number, number] | [string, string];
+      /** vertices in data units */
+      polygon: Pt[];
+      /** the axis scales it was drawn on (its edges are straight there); missing: linear. Not sclab's: a lasso on a
+       *  scaled axis is kept as a mask. */
+      scales?: [AxisScale, AxisScale];
+    };
+
+const LIN: [AxisScale, AxisScale] = ['linear', 'linear'];
+const isLin = (s: readonly AxisScale[] | undefined) => !s || (s[0] === 'linear' && s[1] === 'linear');
+
+/** A box or lasso drawn on axes with scales `sc` (its points in plotted units) in data units: a box's ends back to the
+ *  values (on any monotone scale a box stays a box: as exact as on linear axes), a lasso's vertices too, with the
+ *  scales its edges are straight on. */
+export function drawnToData(d: DrawnShape, sc: [AxisScale, AxisScale]): { x: [number, number]; y: [number, number] } | { polygon: Pt[]; scales?: [AxisScale, AxisScale] } {
+  if (d.type === 'box') return { x: [inv(sc[0], d.x[0]), inv(sc[0], d.x[1])], y: [inv(sc[1], d.y[0]), inv(sc[1], d.y[1])] };
+  const polygon = d.polygon.map(([a, b]): Pt => [inv(sc[0], a), inv(sc[1], b)]);
+  return isLin(sc) ? { polygon } : { polygon, scales: [sc[0], sc[1]] };
+}
+
+/** Lasso edges are cut into this many pieces when drawn on other scales than its own (they bend there). */
+const BEND_STEPS = 24;
+
+/** A shape's outline on axes with scales `sc`, in plotted units (a box: its 2 corners). A lasso drawn on other scales
+ *  bends: each edge is followed in the scales it was drawn on. Values the axes leave out sit far off the plot. */
+export function outlineOn(sh: SclabShape, sc: [AxisScale, AxisScale]): Pt[] {
+  const far = (v: number) => (Number.isFinite(v) ? v : -1e12);
+  const to = ([a, b]: Pt): Pt => [far(fwd(sc[0], a)), far(fwd(sc[1], b))];
+  if (sh.type === 'box') return [to([sh.x[0], sh.y[0]]), to([sh.x[1], sh.y[1]])];
+  const own = sh.scales ?? LIN;
+  if (own[0] === sc[0] && own[1] === sc[1]) return sh.polygon.map(to);
+  // through the drawn space: vertices there, edges cut, back to values, onto these axes
+  const P = sh.polygon.map(([a, b]): Pt => [fwd(own[0], a), fwd(own[1], b)]);
+  const out: Pt[] = [];
+  for (let k = 0; k < P.length; k++) {
+    const [a, b] = P[k];
+    const [c, d] = P[(k + 1) % P.length];
+    for (let j = 0; j < BEND_STEPS; j++) {
+      const t = j / BEND_STEPS;
+      out.push(to([inv(own[0], a + (c - a) * t), inv(own[1], b + (d - b) * t)]));
+    }
+  }
+  return out;
+}
+
+/** The cells inside a shape in data units (a box on the values, `raw` when the axes are scaled; a lasso in the space
+ *  it was drawn on, `plotted` when that is these axes' space). `sc`: the scales of `plotted`. */
+export function cellsInShape(sh: SclabShape, raw: { x: ArrayLike<number>; y: ArrayLike<number> }, plotted: { x: ArrayLike<number>; y: ArrayLike<number> }, sc: [AxisScale, AxisScale]): Uint8Array {
+  if (sh.type === 'box') return inBox(raw.x, raw.y, sh.x[0], sh.x[1], sh.y[0], sh.y[1]);
+  const own = sh.scales ?? LIN;
+  const poly = sh.polygon.map(([a, b]): Pt => [fwd(own[0], a), fwd(own[1], b)]);
+  if (own[0] === sc[0] && own[1] === sc[1]) return inPolygon(plotted.x, plotted.y, poly);
+  const n = raw.x.length;
+  const tx = new Float64Array(n);
+  const ty = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    tx[i] = fwd(own[0], raw.x[i]);
+    ty[i] = fwd(own[1], raw.y[i]);
+  }
+  return inPolygon(tx, ty, poly);
+}
 
 /** A 1D range on a variable: an obs column (`column`), an embedding component or a gene (no filter: a mask). lo and hi
  *  in the variable's own units (a log axis already back from log10). */

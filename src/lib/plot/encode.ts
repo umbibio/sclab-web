@@ -8,6 +8,7 @@
 import type { PlotColor } from '../backend';
 import type { Colorscale } from '../state/plots.svelte';
 import { lut, LUT_SIZE, PALETTE_SIZE, withAlpha, type PlotTheme } from './colormaps';
+import { fwd, inv, type AxisScale } from './scale';
 
 /** Size factors relative to the marker size: bucket 0 = 0 or missing (sclab's "Min. size" 0.3), then 0.6–1.5 by rank. */
 export const SIZE_FACTORS = [0.3, 0.6, 0.75, 0.9, 1.05, 1.2, 1.35, 1.5];
@@ -17,7 +18,16 @@ export type LegendItem = { k: number; label: string; count: number; slot: number
 export type Legend =
   | { kind: 'none' }
   | { kind: 'categorical'; items: LegendItem[]; na: number; highlighted: boolean }
-  | { kind: 'continuous'; scale: Colorscale; min: number; max: number; na: number };
+  | {
+      kind: 'continuous';
+      scale: Colorscale;
+      min: number;
+      max: number;
+      na: number;
+      tf?: AxisScale;
+      /** of `na`: the cells the color scale leaves out (≤ 0 on Log, ≤ −1 on Log (x+1)) */
+      scaled?: number;
+    };
 
 export interface Encoded {
   n: number;
@@ -126,6 +136,8 @@ export interface EncodeOptions {
   emphasize: boolean;
   /** a gene: cells at 0 are drawn in the NA grey (Plot.dc.html) */
   gene: boolean;
+  /** a numeric color on the colormap: Linear (default), Log or Log (x+1); values the scale leaves out are NA */
+  scale?: AxisScale;
 }
 
 export function encode(n: number, color: PlotColor | null, o: EncodeOptions): Encoded {
@@ -165,13 +177,30 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
     };
   }
   const { values } = color;
-  const [lo, hi] = color.range ?? [0, 1];
+  const tf = o.scale ?? 'linear';
+  let [lo, hi] = color.range ?? [0, 1];
+  let na = color.n_nan;
+  let scaled = 0;
+  if (tf !== 'linear') {
+    // the range of what the scale keeps, in plotted units
+    lo = Infinity;
+    hi = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const t = fwd(tf, values[i]);
+      if (t < lo) lo = t;
+      if (t > hi) hi = t;
+    }
+    if (!(lo <= hi)) [lo, hi] = [0, 1];
+  }
   const span = hi - lo || 1;
   const NA = LUT_SIZE;
   for (let i = 0; i < n; i++) {
     const v = values[i];
-    if (Number.isNaN(v) || (o.gene && v <= 0)) slot[i] = NA;
-    else slot[i] = Math.max(0, Math.min(LUT_SIZE - 1, Math.round(((v - lo) / span) * (LUT_SIZE - 1))));
+    const t = tf === 'linear' ? v : fwd(tf, v);
+    if (Number.isNaN(t) || (o.gene && v <= 0)) {
+      slot[i] = NA;
+      if (tf !== 'linear' && !Number.isNaN(v) && !(o.gene && v <= 0)) scaled++;
+    } else slot[i] = Math.max(0, Math.min(LUT_SIZE - 1, Math.round(((t - lo) / span) * (LUT_SIZE - 1))));
   }
   // NA (and a gene's zeros) first, then low to high: the NA slot sorts before step 0
   const key = new Uint16Array(n);
@@ -196,7 +225,8 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
     slot,
     size,
     order,
-    legend: { kind: 'continuous', scale: o.colorscale, min: lo, max: hi, na: color.n_nan },
+    // the ends in the column's own units
+    legend: { kind: 'continuous', scale: o.colorscale, min: tf === 'linear' ? lo : inv(tf, lo), max: tf === 'linear' ? hi : inv(tf, hi), na: na + scaled, tf, scaled },
     valueText: (i) => fmtValue(values[i]),
   };
 }

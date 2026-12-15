@@ -7,6 +7,8 @@ import { axisIndex, basisName, componentName, embeddings, type PlotControls } fr
 import type { PlotTheme } from './colormaps';
 import { encode, fmtValue, slotColors, type Encoded } from './encode';
 import type { FigureSpec } from './exportFigure';
+import type { AxisScale } from './scale';
+import { scaleSuffix } from './scaleText';
 import { autoMarkerSize, buildAtlas, drawPoints, equalize, fitView, type Rect, type View } from './render';
 
 export const THUMB_W = 288;
@@ -20,7 +22,7 @@ const PAD = 10;
 export function encodeView(c: PlotControls, pos: Positions, color: PlotColor | null): Encoded {
   const isGene = color?.kind === 'numeric' && !!color.gene;
   const colorscale = isGene ? (c.gene?.colorscale ?? 'Oryel') : (c.colorscale ?? 'viridis');
-  return encode(pos.n, color, { highlight: [], colorscale, emphasize: c.emphasize_values, gene: isGene });
+  return encode(pos.n, color, { highlight: [], colorscale, emphasize: c.emphasize_values, gene: isGene, scale: c.scale_color });
 }
 
 /** The data window shown: the saved zoom, else the whole data. */
@@ -80,8 +82,8 @@ export function viewFigure(
   const enc = encodeView(c, pos, color);
   const meta = c.data_key === 'metadata';
   const width = embeddings(summary).find((o) => o.key === c.data_key)?.width ?? 0;
-  const axisTitle = (key: string, log: boolean) => {
-    if (meta) return `${key}${log ? ' (log)' : ''}`;
+  const axisTitle = (key: string, sc: AxisScale) => {
+    if (meta) return `${key}${scaleSuffix(sc)}`;
     const i = axisIndex(c.data_key, key, width);
     return i >= 0 ? componentName(c.data_key, i) : key;
   };
@@ -110,9 +112,9 @@ export function viewFigure(
     title: meta ? `${c.selected_axes_1} × ${c.selected_axes_2}` : basisName(c.data_key),
     colorLabel,
     nCells: fmtInt(pos.n),
-    xLabel: axisTitle(c.selected_axes_1, c.log_axes_1),
-    yLabel: axisTitle(c.selected_axes_2, c.log_axes_2),
-    ticks: meta ? [c.log_axes_1, c.log_axes_2] : null,
+    xLabel: axisTitle(c.selected_axes_1, c.scale_1),
+    yLabel: axisTitle(c.selected_axes_2, c.scale_2),
+    ticks: meta ? [c.scale_1, c.scale_2] : null,
     legendTitle,
     vmin,
     vmax,

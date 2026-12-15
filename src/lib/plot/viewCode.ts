@@ -63,6 +63,9 @@ export function viewCode(spec: ViewSpec, summary: DatasetSummary | null): string
   }
   if (c.log_axes_1) kw.push(['log_x', true]);
   if (c.log_axes_2) kw.push(['log_y', true]);
+  // Log (x+1) (web.scales): plotly has no such axis, the column is plotted as log10(1 + x)
+  const sc = spec.web?.scales;
+  if (key === 'metadata') for (const [k, a] of [[sc?.x, axes[0]], [sc?.y, axes[1]]] as const) if (k === 'log1p' && a) lines.push(`df[${literal(a)}] = np.log10(1 + df[${literal(a)}])`);
   if (typeof c.marker_opacity === 'number' && c.marker_opacity < 1) kw.push(['opacity', c.marker_opacity]);
   kw.push(['render_mode', 'webgl'], ['title', key], ['template', 'simple_white']);
   const [w, h] = spec.web?.size ?? [c.plot_width || 0, c.plot_height || 600];

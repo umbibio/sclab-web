@@ -4,16 +4,21 @@
 // drop and the plot in view fetches again. Only the plot in view fetches (hidden tabs wait until shown).
 import type { PlotColor, PlotCoords } from '../backend';
 import { dataset } from './dataset.svelte';
-import { axisIndex, basisName, dimsOf, distOf, embeddings, logByDefault, varParts, widthOf, type PlotControls } from './plots.svelte';
+import { transform, droppedCells, finiteRange, type AxisScale } from '../plot/scale';
+import { axisIndex, basisName, dimsOf, distOf, embeddings, scaleOfDist, varParts, widthOf, type PlotControls } from './plots.svelte';
 import { runtime } from './runtime.svelte';
 
-/** Positions as plotted: log axes applied (values ≤ 0 become NaN), with their finite ranges. */
+/** Positions as plotted: axis scales applied (values a scale leaves out become NaN), with their finite ranges. */
 export interface Positions {
   n: number;
   x: Float32Array;
   y: Float32Array;
   x_range: [number, number] | null;
   y_range: [number, number] | null;
+  /** on a scaled axis: the values in their own units (tooltips, a box selection in data units) */
+  raw?: { x: Float32Array; y: Float32Array };
+  /** cells with a finite value that a scale left out (one count across both axes) */
+  dropped?: number;
   /** 3D: the third axis */
   z?: Float32Array;
   z_range?: [number, number] | null;
@@ -24,15 +29,16 @@ export interface CoordsRequest {
   data_key: string;
   x: number | string;
   y: number | string;
-  log: [boolean, boolean];
+  /** x and y scales (embeddings: always Linear) */
+  scale: [AxisScale, AxisScale];
   /** metadata: `y` is a gene, its values in `layer` (the Gene Expression step's plot) */
   gene_y?: { layer: string | null };
   /** 3D: a third component of the embedding */
   z?: number;
 }
 
-/** The 1D plot's values: a component of an embedding, a numeric obs column (`log`: as log10) or a gene in a layer. */
-export type ValuesRequest = { data_key: string; i: number } | { column: string; log: boolean } | { gene: string; layer: string | null };
+/** The 1D plot's values: a component of an embedding, a numeric obs column or a gene in a layer (on `scale`). */
+export type ValuesRequest = { data_key: string; i: number } | { column: string; scale: AxisScale } | { gene: string; layer: string | null; scale: AxisScale };
 
 /** What the 1D plot needs: its variable and, grouped, the categorical column. */
 export interface DistRequest {
@@ -40,11 +46,15 @@ export interface DistRequest {
   group: string | null;
 }
 
-/** The 1D plot's values as plotted (log10 applied) and the read's caption name ("CD3E · counts_log1p"). */
+/** The 1D plot's values as plotted (the scale applied) and the read's caption name ("CD3E · counts_log1p"). */
 export interface Values {
   values: Float32Array;
-  log: boolean;
-  /** the axis title: "PC1", "total_counts (log)", "CD3E · log1p" */
+  scale: AxisScale;
+  /** the values in their own units (the same array on Linear) */
+  raw: Float32Array;
+  /** finite values the scale left out */
+  dropped: number;
+  /** the axis title: "PC1", "total_counts", "CD3E · log1p" (the scale's suffix is added where shown) */
   label: string;
 }
 
@@ -58,7 +68,7 @@ export function coordsRequest(c: PlotControls): CoordsRequest | { missing: strin
     const num = new Set((s?.obs ?? []).filter((o) => o.kind === 'numeric').map((o) => o.name));
     if (!c.selected_axes_1 || !c.selected_axes_2) return { missing: num.size < 2 ? 'No numeric columns yet · run QC' : 'Choose X and Y' };
     for (const a of [c.selected_axes_1, c.selected_axes_2]) if (!num.has(a)) return { missing: `column '${a}' missing` };
-    return { data_key: 'metadata', x: c.selected_axes_1, y: c.selected_axes_2, log: [c.log_axes_1, c.log_axes_2] };
+    return { data_key: 'metadata', x: c.selected_axes_1, y: c.selected_axes_2, scale: [c.scale_1, c.scale_2] };
   }
   const e = embeddings(s).find((o) => o.key === c.data_key);
   if (!e) return { missing: `${basisName(c.data_key)} missing` };
@@ -68,9 +78,9 @@ export function coordsRequest(c: PlotControls): CoordsRequest | { missing: strin
   if (dimsOf(c, s) === '3D') {
     const k = axisIndex(c.data_key, c.selected_axes_3, e.width);
     if (k < 0) return { missing: `axis '${c.selected_axes_3}' missing` };
-    return { data_key: c.data_key, x: i, y: j, z: k, log: [false, false] };
+    return { data_key: c.data_key, x: i, y: j, z: k, scale: ['linear', 'linear'] };
   }
-  return { data_key: c.data_key, x: i, y: j, log: [false, false] };
+  return { data_key: c.data_key, x: i, y: j, scale: ['linear', 'linear'] };
 }
 
 /** The 1D request of `c`, or the reason there is nothing to plot. */
@@ -83,8 +93,8 @@ export function distRequest(c: PlotControls): DistRequest | { missing: string } 
     p.t === 'comp'
       ? { data_key: c.data_key, i: axisIndex(c.data_key, p.name, widthOf(s, c.data_key)) }
       : p.t === 'obs'
-        ? { column: p.name, log: logByDefault(p.name) }
-        : { gene: p.name, layer: d.layer };
+        ? { column: p.name, scale: scaleOfDist(d) }
+        : { gene: p.name, layer: d.layer, scale: scaleOfDist(d) };
   return { values, group: d.group };
 }
 
@@ -94,29 +104,12 @@ export function exprRequest(c: PlotControls): CoordsRequest | { missing: string 
   const col = (dataset.summary?.obs ?? []).find((o) => o.name === x);
   if (!col) return { missing: `column '${x}' missing` };
   if (col.kind !== 'numeric') return { missing: `column '${x}' not numeric` };
-  return { data_key: 'metadata', x, y: c.gene?.gene ?? '', log: [c.log_axes_1, false], gene_y: { layer: c.gene?.layer ?? null } };
+  return { data_key: 'metadata', x, y: c.gene?.gene ?? '', scale: [c.scale_1, 'linear'], gene_y: { layer: c.gene?.layer ?? null } };
 }
 
 export function colorRequest(c: PlotControls): ColorRequest | null {
   if (c.gene) return { gene: c.gene.gene, layer: c.gene.layer };
   return c.color ? { column: c.color } : null;
-}
-
-const range = (v: Float32Array): [number, number] | null => {
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (let i = 0; i < v.length; i++) {
-    const a = v[i];
-    if (a < lo) lo = a;
-    if (a > hi) hi = a;
-  }
-  return lo <= hi ? [lo, hi] : null;
-};
-
-function log10(v: Float32Array): Float32Array {
-  const out = new Float32Array(v.length);
-  for (let i = 0; i < v.length; i++) out[i] = v[i] > 0 ? Math.log10(v[i]) : NaN;
-  return out;
 }
 
 /** A memo key for a zoom set before the tab's data is known (a restored view): the plot adopts it when it draws. */
@@ -195,13 +188,22 @@ class PlotData {
     const key = `${r.data_key}|${r.x}|${r.y}${r.gene_y ? `|gene|${r.gene_y.layer ?? ''}` : ''}${r.z !== undefined ? `|z${r.z}` : ''}`;
     const params = { data_key: r.data_key, x: r.x, y: r.y, ...(r.gene_y && { gene_y: true, layer: r.gene_y.layer }), ...(r.z !== undefined && { z: r.z }) };
     const raw = () => this.remember(this.coords, key, MAX_COORDS, () => runtime.backend.call('plot.coords', params));
-    if (!r.log[0] && !r.log[1]) return raw();
-    // log axes: the same arrays each time (the scatter keeps its index while only the color changes)
-    return this.remember(this.logged, `${key}|${r.log}`, MAX_COORDS, async () => {
+    const [sx, sy] = r.scale;
+    if (sx === 'linear' && sy === 'linear') return raw();
+    // scaled axes: the same arrays each time (the scatter keeps its index while only the color changes)
+    return this.remember(this.logged, `${key}|${r.scale}`, MAX_COORDS, async () => {
       const c = await raw();
-      const x = r.log[0] ? log10(c.x) : c.x;
-      const y = r.log[1] ? log10(c.y) : c.y;
-      return { n: c.n, x, y, x_range: r.log[0] ? range(x) : c.x_range, y_range: r.log[1] ? range(y) : c.y_range };
+      const x = transform(c.x, sx).values;
+      const y = transform(c.y, sy).values;
+      return {
+        n: c.n,
+        x,
+        y,
+        x_range: sx === 'linear' ? c.x_range : finiteRange(x),
+        y_range: sy === 'linear' ? c.y_range : finiteRange(y),
+        raw: { x: c.x, y: c.y },
+        dropped: droppedCells([c.x, c.y], [x, y]),
+      };
     });
   }
 
@@ -210,18 +212,21 @@ class PlotData {
   values(id: number, r: ValuesRequest): Promise<Values> {
     this.fresh(id);
     if ('data_key' in r) {
-      return this.positions(id, { data_key: r.data_key, x: r.i, y: r.i, log: [false, false] }).then((p) => ({
+      return this.positions(id, { data_key: r.data_key, x: r.i, y: r.i, scale: ['linear', 'linear'] }).then((p) => ({
         values: p.x,
-        log: false,
+        scale: 'linear' as AxisScale,
+        raw: p.x,
+        dropped: 0,
         label: '',
       }));
     }
-    const key = 'gene' in r ? `v|g|${r.gene}|${r.layer ?? ''}` : `v|c|${r.column}|${r.log}`;
+    const key = 'gene' in r ? `v|g|${r.gene}|${r.layer ?? ''}|${r.scale}` : `v|c|${r.column}|${r.scale}`;
     return this.remember(this.vals, key, MAX_COLORS, async () => {
       const c = await this.color(id, 'gene' in r ? { gene: r.gene, layer: r.layer } : { column: r.column });
       if (c.kind !== 'numeric') throw new Error(`column '${'column' in r ? r.column : ''}' is not numeric`);
-      if ('gene' in r) return { values: c.values, log: false, label: `${r.gene} · ${c.layer_label ?? c.layer ?? 'X'}` };
-      return { values: r.log ? log10(c.values) : c.values, log: r.log, label: `${r.column}${r.log ? ' (log)' : ''}` };
+      const t = transform(c.values, r.scale);
+      const label = 'gene' in r ? `${r.gene} · ${c.layer_label ?? c.layer ?? 'X'}` : r.column;
+      return { values: t.values, scale: r.scale, raw: c.values, dropped: t.dropped, label };
     });
   }
 

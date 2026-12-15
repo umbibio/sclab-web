@@ -2,10 +2,17 @@
      as violins or strips; a canvas sized to its box (grouped rows below 150 px make the box scroll). Dragging along the
      value axis selects a range of cells: the band draws live and the range goes to `onrange` on release, with how it
      combines (selKeys: the keys held at release, once the pointer moved 4 px). Grouped, a click on a group's label
-     picks its category (`oncat`, with the keys held). `cells`: the selected cells, drawn ink (violins: a gray outline with the selected cells' violin inside). -->
+     picks its category (`oncat`, with the keys held). `cells`: the selected cells, drawn ink (violins: a gray outline with the selected cells' violin inside).
+     Hover readout (HoverReadout): a dashed line from the pointer to the value axis with the value there as a pill
+     (original values on a scaled axis); a histogram's bin as a tooltip ("1,000–1,250 · 312 cells"); grouped, the group
+     under the pointer ("leiden 3 · median 2.41 · n 1,180"). While a range is dragged: the line and pill only. Touch:
+     press and hold 400 ms shows the same, release hides it. -->
 <script lang="ts">
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
-  import { distHeight, distModel, drawDist, groupAt, selectedCounts, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import { binAt, distHeight, distModel, drawDist, groupAt, rowValueAt, selectedCounts, slotAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import { fmtAxis, inv } from '../../plot/scale';
+  import { binTip, groupReadout } from '../../plot/scaleText';
+  import HoverReadout, { type Pill, type ReadoutTip } from './HoverReadout.svelte';
   import type { SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf } from '../../plot/selKeys';
 
@@ -20,6 +27,8 @@
     right = 0,
     dim = false,
     label,
+    groupName = '',
+    hover: hoverOn = true,
     onrange,
     oncat,
     catTip,
@@ -38,6 +47,10 @@
     right?: number;
     dim?: boolean;
     label: string;
+    /** grouped: the group column (the readout names the group by it) */
+    groupName?: string;
+    /** the hover readout (the plot's Hover info) */
+    hover?: boolean;
     /** a range was dragged (plotted units), and how it combines */
     onrange?: (lo: number, hi: number, op: SelOp) => void;
     /** grouped: a group's label was clicked (its category code), and how it combines */
@@ -59,7 +72,14 @@
   let press: { code: number; x: number; y: number } | null = null;
   /** the pointer is over a group's label */
   let overCat = $state(false);
-  let geo: DistGeometry | null = null;
+  let geo = $state.raw<DistGeometry | null>(null);
+  /** the pointer over the canvas while the readout shows (CSS px); null: none */
+  let pointer = $state<{ x: number; y: number } | null>(null);
+  const HOLD_MS = 400;
+  const HOLD_SLOP_PX = 8;
+  let holdT: ReturnType<typeof setTimeout> | undefined;
+  /** a touch held: the readout follows the finger until it lifts */
+  let inspecting = $state(false);
 
   $effect(() => {
     if (!wrap) return;
@@ -122,12 +142,26 @@
     if (!at) return;
     cv!.setPointerCapture(e.pointerId);
     drag = { a: at.v, b: at.v, row: at.row, x: p.x, y: p.y, moved: false };
+    pointer = hoverOn ? p : null;
     e.preventDefault();
+    clearTimeout(holdT);
+    if (e.pointerType === 'touch') {
+      holdT = setTimeout(() => {
+        if (!drag || drag.moved) return;
+        // held still: no range, the readout instead
+        drag = null;
+        inspecting = true;
+      }, HOLD_MS);
+    }
   }
 
   function move(e: PointerEvent) {
     if (!geo) return;
     const p = local(e);
+    pointer = hoverOn ? p : null;
+    if (inspecting) return;
+    if (drag && e.pointerType === 'touch' && !drag.moved && Math.hypot(p.x - drag.x, p.y - drag.y) < HOLD_SLOP_PX) return;
+    if (drag) clearTimeout(holdT);
     if (!drag) {
       const g = oncat ? groupAt(geo, p.x, p.y) : null;
       overCat = g != null;
@@ -144,6 +178,13 @@
     const c = press;
     drag = null;
     press = null;
+    clearTimeout(holdT);
+    if (inspecting) {
+      inspecting = false;
+      pointer = null;
+      return;
+    }
+    if (e.pointerType === 'touch') pointer = null;
     if (e.type !== 'pointerup') return;
     if (c && geo) {
       const p = local(e);
@@ -152,6 +193,39 @@
     }
     if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b), opOf(e));
   }
+
+  // ---------------------------------------------------------------- the readout
+
+  const readout = $derived.by(() => {
+    const p = pointer;
+    const g = geo;
+    const m = model;
+    if (!p || !g || !m || !hoverOn) return null;
+    const s = input.scale;
+    const lines: { x1: number; y1: number; x2: number; y2: number }[] = [];
+    const pills: Pill[] = [];
+    let tipOut: ReadoutTip | null = null;
+    const dragging = !!drag;
+    if (g.kind === 'h') {
+      if (p.x < g.x0 || p.x > g.x1 || p.y < g.y0 || p.y > g.y1) return null;
+      const v = g.lo + ((p.x - g.x0) / (g.x1 - g.x0)) * (g.hi - g.lo);
+      lines.push({ x1: p.x, y1: p.y, x2: p.x, y2: g.y1 });
+      pills.push({ axis: 'x', at: p.x, pos: g.y1, text: fmtAxis(inv(s, v)), labels: g.labels.x });
+      const b = dragging ? null : binAt(g, p.x, p.y);
+      if (b) tipOut = { line: binTip(fmtAxis(inv(s, b.lo)), fmtAxis(inv(s, b.hi)), b.n) };
+    } else {
+      const r = rowValueAt(g, p.y);
+      if (!r || p.x < g.x0 || p.x > g.x1) return null;
+      lines.push({ x1: p.x, y1: p.y, x2: g.x0, y2: p.y });
+      pills.push({ axis: 'y', at: p.y, pos: g.x0, text: fmtAxis(inv(s, r.v)), labels: g.labels.y });
+      const code = dragging ? null : slotAt(g, p.x, p.y);
+      const st = code != null ? m.groups?.find((q) => q.code === code) : null;
+      if (st) tipOut = { line: groupReadout(groupName, input.group?.categories[st.code] ?? String(st.code), fmtAxis(inv(s, st.q50)), st.n) };
+    }
+    return { lines, pills, tip: tipOut };
+  });
+
+  $effect(() => () => clearTimeout(holdT));
 
   /** Draw the plot on a 2D context at `scale` (the PNG export), the area w × h CSS px. */
   export function paint(ctx: CanvasRenderingContext2D, pw: number, ph: number, scale: number, t: PlotTheme) {
@@ -169,11 +243,18 @@
     style="width:{w}px;height:{ch}px"
     onpointerdown={down}
     onpointermove={move}
-    onpointerleave={() => ((overCat = false), (tip = ''))}
+    onpointerleave={() => {
+      overCat = false;
+      tip = '';
+      if (!drag && !inspecting) pointer = null;
+    }}
     onpointerup={up}
     onpointercancel={up}
     onlostpointercapture={up}
   ></canvas>
+  {#if readout}
+    <HoverReadout w={Math.max(w, 1)} h={Math.max(ch, 1)} {pointer} lines={readout.lines} pills={readout.pills} tip={readout.tip} />
+  {/if}
 </div>
 
 <style>

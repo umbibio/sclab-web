@@ -6,6 +6,7 @@ import { stops, type PlotTheme } from './colormaps';
 import { factorsOf, slotColors, type Encoded } from './encode';
 import { buildAtlas, drawPoints, svgPoints, type Rect, type View } from './render';
 import { viewTicks } from './ticks';
+import type { AxisScale } from './scale';
 
 export interface FigureSpec {
   /** figure size, CSS px */
@@ -27,7 +28,8 @@ export interface FigureSpec {
   xLabel: string;
   yLabel: string;
   /** which axes hold log10 values: draws tick marks and values (obs scatters); null: axis titles only */
-  ticks: [boolean, boolean] | null;
+  /** obs scatters: the axis scales (ticks drawn); null: titles only */
+  ticks: [AxisScale, AxisScale] | null;
   /** legend title (the column or gene) */
   legendTitle: string;
   /** continuous legend labels */

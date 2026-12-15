@@ -1059,7 +1059,9 @@ export interface ViewSpec {
     /** color scale of numeric obs columns (null: viridis) */
     colorscale?: string | null;
     /** 1D: the plot's settings (variable, histogram or density, bins, group column, violin or strip) */
-    dist?: { v: string; layer: string | null; hist: 'hist' | 'density'; bins: string; group: string | null; gkind: 'violin' | 'strip' };
+    dist?: { v: string; layer: string | null; hist: 'hist' | 'density'; bins: string; group: string | null; gkind: 'violin' | 'strip'; scale?: string | null };
+    /** the scales of the metadata axes and of a numeric color ("linear", "log", "log1p"); missing on older views */
+    scales?: { x?: string; y?: string; color?: string };
     /** 3D: the camera (yaw, pitch, distance, target in the plot's normalized units) */
     camera?: { yaw: number; pitch: number; dist: number; target: [number, number, number] };
   };
