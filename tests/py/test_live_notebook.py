@@ -179,3 +179,22 @@ def test_note(kernel, opened):
     assert len(hist) == n + 1  # the note's row carries the change: no second row after the cell
     p = hist[-1]["params"]
     assert p["note"] == "scores by hand" and p["changes"] == "obs +1 column (hand) · X unchanged"
+
+
+def test_roles_pending(kernel, opened, tmp_path):
+    """A dataset waiting for its layer roles (view only, nothing to analyze yet): live.adata() says so."""
+    km, kc = kernel
+    comm = opened
+    a = _adata(40, 20, seed=3)
+    a.layers["lognorm"] = a.X.copy()
+    path = tmp_path / "later.h5ad"
+    a.write_h5ad(path)
+    r = comm.call("dataset.open", {"path": str(path), "name": "later", "roles": {"X": "ignore", "lognorm": "lognorm"}, "analyze": None}, timeout=120)
+    assert r["ok"] and r["result"]["roles_pending"] is True, r
+    msg_id = kc.execute("from sclab_web import live\nlive.adata()", store_history=False)
+    while True:
+        reply = kc.get_shell_msg(timeout=60)
+        if reply["parent_header"].get("msg_id") == msg_id:
+            break
+    assert reply["content"]["status"] == "error" and reply["content"]["evalue"] == "Set layer roles first"
+    assert _value(kc, "[d['name'] for d in __import__('sclab_web.live').live.datasets()]") == ["pbmc-12k", "later"]

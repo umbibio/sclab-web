@@ -100,8 +100,15 @@ def session(id: str | None = None):
 
 def adata(id: str | None = None):
     """The AnnData of the app's active dataset (or of dataset ``id``). The same object the app works on: changes show
-    in the app, and are recorded in its History as "Changed outside the app"."""
-    return session(id).adata
+    in the app, and are recorded in its History as "Changed outside the app". RuntimeError "Set layer roles first"
+    while the dataset waits for its layer roles in the app (view only: no matrix to analyze yet)."""
+    rpc, _ = _registered()
+    a = _slot(rpc, id)[1].session.adata
+    expr = sys.modules.get(rpc.__name__.rsplit(".", 1)[0] + ".expression")
+    pending = getattr(expr, "pending", None)
+    if pending is not None and pending(a):
+        raise RuntimeError(getattr(expr, "SET_ROLES_FIRST", "Set layer roles first"))
+    return a
 
 
 def note(text: str, id: str | None = None) -> dict:
