@@ -60,11 +60,12 @@ def _nonzero_csr(data, indptr):
 
     data = np.asarray(data, dtype=np.float64)
     indptr = np.asarray(indptr, dtype=np.int64)
+    indptr = (indptr - indptr[0]).astype(np.intp)
     keep = data != 0
     if keep.all():
-        return data, indptr - indptr[0]
-    csum = np.concatenate([[0], np.cumsum(keep)])
-    return data[keep], csum[indptr - indptr[0]]
+        return data, indptr
+    csum = np.concatenate([[0], np.cumsum(keep)]).astype(np.intp)  # intp: wasm32's is int32
+    return data[keep], csum[indptr]
 
 
 def invert_rows(data, indptr):
@@ -84,7 +85,7 @@ def invert_rows(data, indptr):
     starts = indptr[rows]
     lo = np.minimum.reduceat(e, starts)
     exact[rows] = False
-    owner = np.repeat(np.arange(n), counts)  # each value's row
+    owner = np.repeat(np.arange(n), counts.astype(np.intp))  # each value's row
     todo = np.zeros(n, dtype=bool)
     todo[rows] = True
     unit[rows] = lo
@@ -242,10 +243,10 @@ def _classify(reader: _Reader, n_obs: int, full: bool) -> dict:
     for a, b in _blocks(n_obs):
         d, p = reader.rows(a, b)
         datas.append(np.asarray(d))
-        ptrs.append(np.asarray(p[:-1], dtype=np.int64) + off)
+        ptrs.append(np.asarray(p[:-1], dtype=np.intp) + off)
         off += int(p[-1])
     data = np.concatenate(datas) if datas else np.zeros(0)
-    indptr = np.concatenate([*ptrs, [off]]) if ptrs else np.zeros(1, dtype=np.int64)
+    indptr = np.concatenate([*ptrs, np.array([off], dtype=np.intp)]) if ptrs else np.zeros(1, dtype=np.intp)
     out = _classify_csr(data, indptr)
     if out["kind"] != "lognorm_reversible":
         return out
@@ -380,7 +381,7 @@ def rebuild_counts(m):
         csr = block.tocsr() if sp.issparse(block) else sp.csr_matrix(np.asarray(block))
         csr.eliminate_zeros()
         data = np.asarray(csr.data, dtype=np.float64)
-        indptr = csr.indptr.astype(np.int64)
+        indptr = csr.indptr.astype(np.intp)
         unit, ok = invert_rows(data, indptr)
         owner = np.repeat(np.arange(len(indptr) - 1), np.diff(indptr))
         vals = np.rint(np.expm1(data) / unit[owner]).astype(np.int32)
@@ -402,7 +403,7 @@ _HELPER = '''def rebuild_counts(m, tol=1e-3, tol_rel=2e-6, max_k=5):
     csr.eliminate_zeros()
     e = np.expm1(csr.data.astype(np.float64))
     n = csr.shape[0]
-    per_row = np.diff(csr.indptr)
+    per_row = np.diff(csr.indptr).astype(np.intp)
     owner = np.repeat(np.arange(n), per_row)
     rows = np.flatnonzero(per_row)
     lo = np.ones(n)
