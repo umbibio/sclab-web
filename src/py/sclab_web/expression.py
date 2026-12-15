@@ -866,7 +866,7 @@ def counts_note(step, params: dict) -> str | None:
         return None
     about = "About " if e.get("exact_estimated") else ""
     if e["n_exact"] >= e["n_cells"]:
-        return f"{about}All {e['n_cells']:,} cells exact" if not about else f"About all {e['n_cells']:,} cells exact"
+        return f"All {e['n_cells']:,} cells exact"
     return f"{about}{e['n_exact']:,} of {e['n_cells']:,} cells exact · the rest rounded"
 
 
