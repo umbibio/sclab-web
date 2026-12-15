@@ -1,7 +1,8 @@
 // Node Pyodide check of scType (sclab's step "sctype") through the rpc, as the worker calls it (replies through MEMFS
 // files): synthetic marker files made here (a long CSV, a sheet-style .xlsx, a GMT) on a synthetic dataset; an .xlsx
 // before openpyxl is loaded offers its install (the needs path: rpc's `install`), then, loaded, reads as
-// Positive/negative; the panel's summary and gene match lines; a run's toast, History's fingerprint and the outputs.
+// Positive/negative; the panel's summary and gene match lines; a run's toast, History's fingerprint and the outputs;
+// the Results entry and its table.
 //   node scripts/check-sctype.mjs <sclab-web root>
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -85,4 +86,13 @@ assert(/^Labeled [\d,]+ cells · 3 cell types · [\d,]+ Unknown$/.test(run.done)
 assert(run.entry.params.markers_sha256?.length === 64 && run.entry.params.markers_format === 'sheet', 'History: the fingerprint, the format used');
 const cols = (await call('columns.list', { axis: 'obs' })).columns.map((c) => c.name);
 assert(cols.includes('sctype') && cols.includes('sctype_noNA'), 'outputs: sctype, sctype_noNA');
+
+// Results: "scType · sctype", its cell types by Cells (Unknown last), Median score with saved scores
+await call('step.run', { step: 'sctype', params: { ...base_, markers_path: '/data/long.csv', save_scores: true } });
+const res = (await call('results.list')).filter((r) => r.kind === 'sctype');
+assert(res.length === 1 && res[0].name === 'scType · sctype' && res[0].columns.map((c) => c.name).join() === 'cell_type,cells,median_score', `Results: ${JSON.stringify(res.map((r) => [r.name, r.columns]))}`);
+const tab = await call('result.table', { key: 'sctype', group: '' });
+const cells = tab.rows.map((r) => r[1]);
+assert(tab.total === res[0].n_rows && cells.reduce((a, b) => a + b, 0) === 300 && cells.every((c, i) => !i || c <= cells[i - 1] || tab.rows[i][0] === 'Unknown'), `Results table: ${JSON.stringify(tab.rows)}`);
+assert(tab.rows.every((r) => typeof r[2] === 'number'), 'Results table: median scores');
 console.log('check-sctype: all passed');

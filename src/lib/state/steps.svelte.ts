@@ -46,7 +46,7 @@ import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
-import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, type AnnotateBy } from './sctype';
+import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
@@ -658,6 +658,20 @@ class Steps {
     else if (cur == null) this.setValue(key, 'cluster_key', this.panels[key]?.sctype?.default_cluster ?? null);
   }
 
+  /** scType's Annotate by starts at Clusters with the panel's default column (leiden, else the first categorical one)
+   *  while the user chose neither: set as the user's value, so the run sends it and History records it; the panel asks
+   *  again for it (its reasons were for Cells). */
+  private sctypeDefault(name: string, st: PanelState) {
+    const chosen = !!this.sctypeBy[name] || !!this.touched.get(name)?.has('cluster_key');
+    const d = sctypeDefaultCluster(chosen, st.params.cluster_key?.value, st.sctype?.default_cluster);
+    if (d === null) return;
+    this.values[name].cluster_key = d;
+    if (!this.touched.has(name)) this.touched.set(name, new Set());
+    this.touched.get(name)!.add('cluster_key');
+    this.markFresh(name, 'cluster_key');
+    void this.refreshPanel(name);
+  }
+
   /** The step is UMAP (its panel has Dimensions instead of N components). */
   isUmap(key: string): boolean {
     return this.schema(key)?.name === UMAP_STEP;
@@ -896,6 +910,7 @@ class Steps {
       const vals: Record<string, unknown> = {};
       for (const [k, p] of Object.entries(st.params)) vals[k] = p.value;
       this.values[name] = vals;
+      if (schema?.name === SCTYPE_STEP) this.sctypeDefault(name, st);
     } catch (e) {
       if (this.seq[name] !== n) return;
       const info = toErrorInfo(e);

@@ -1,6 +1,9 @@
 // What a click in a result view does to the plot. From History & tables, a plain click also goes to Analyze (LayoutB).
+import { valsText, type CatsShape, type SelOp } from '../../plot/select';
 import { plotData } from '../../state/plotData.svelte';
 import { plots, type PlotTab } from '../../state/plots.svelte';
+import { SCTYPE_UNKNOWN } from '../../state/sctype';
+import { selection } from '../../state/selection.svelte';
 import { toasts } from '../../state/toasts.svelte';
 import { ui } from '../../state/ui.svelte';
 
@@ -45,6 +48,23 @@ export function pickGroup(column: string, group: string, newTab: boolean, from: 
     },
     () => {}, // the plot shows the error when it fetches the colors
   );
+}
+
+/** Click on a category of a result's label column (scType's cell types), as on a violin's label: its cells combined
+ *  with the selection by `op` (the keys held, opOf). "Unknown" also takes the cells without a label (below the
+ *  threshold): a mask then, not sclab's isin. From History & tables it goes to Analyze. Resolves to whether it applied. */
+export async function selectCategory(column: string, value: string, op: SelOp, from: Origin): Promise<boolean> {
+  const c = await plotData.color(plotData.dataId(), { column });
+  if (c.kind !== 'categorical') return false;
+  const k = c.categories.indexOf(value);
+  const na = value === SCTYPE_UNKNOWN && c.n_na > 0 ? c.na_code : -1;
+  if (k < 0 && na < 0) return false;
+  const cells = new Uint8Array(c.codes.length);
+  for (let i = 0; i < cells.length; i++) if (c.codes[i] === k || c.codes[i] === na) cells[i] = 1;
+  const shape: CatsShape = { type: 'cats', column, values: [value], text: valsText(column, [value]) };
+  const r = selection.apply({ op, shape, on: column, exact: na < 0 }, cells);
+  if (from === 'data') ui.section = 'analyze';
+  return !!r;
 }
 
 /** Expand a result's figure into a plot tab: the volcano of a group, or the dot plot of the result. */

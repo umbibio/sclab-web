@@ -394,11 +394,13 @@ export type StepCategory = 'pipeline' | 'processing' | 'analysis' | 'annotation'
 /** Entity type of a result column: "gene" cells are clickable (color the plot by that gene). */
 export type ColumnKind = 'gene' | 'number' | 'text';
 
-/** A result in the open dataset (web-side registry until sclab's lands; one kind: "de"). */
+/** A result in the open dataset (web-side registry until sclab's lands; kinds: "de", "sctype"). */
 export interface ResultInfo {
-  /** uns key */
+  /** uns key (scType: the label column, or "obs:<column>" when a DE result has that key) */
   key: string;
-  kind: 'de';
+  /** "sctype": the cell types of a scType label column (no contrasts, identities or cut-off; rows: cell_type, cells,
+   *  median_score with saved scores) */
+  kind: 'de' | 'sctype';
   /** "DE · leiden · wilcoxon" */
   name: string;
   /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
@@ -415,7 +417,8 @@ export interface ResultInfo {
   identities: string[];
   n_rows: number;
   /** table columns (contrast and cell_identity left out) */
-  columns: { name: string; kind: ColumnKind }[];
+  /** "category": a value of the result's label column (scType's cell types): a click selects its cells */
+  columns: { name: string; kind: ColumnKind | 'category' }[];
 }
 
 /** Dot plot numbers of a DE result (`result.dotplot`, sclab.tools.group_summary). */

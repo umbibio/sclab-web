@@ -147,7 +147,8 @@ class Results {
       const kind = kindOf(r);
       // a cut-off the user set stays, "All" (null) included
       const padj = kind.padj && kind.hasPValues(r) ? (old ? old.padj : kind.padj[0]) : null;
-      const fig = old && kind.figures.some((f) => f.id === old.fig) ? old.fig : kind.figures[0].id;
+      // a kind without figures (scType) keeps the first figure id unused
+      const fig = old && kind.figures.some((f) => f.id === old.fig) ? old.fig : (kind.figures[0]?.id ?? 'volcano');
       views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj, fig }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig };
     }
     this.brushes = {};

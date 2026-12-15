@@ -24,8 +24,8 @@
     info: ResultInfo;
     view: ResultViewState;
     size: 'compact' | 'full';
-    /** a click on an entity cell: its column's type and value, true with Cmd/Ctrl */
-    onentity: (type: string, value: string, newTab: boolean) => void;
+    /** a click on an entity cell: its column's type and value, true with Cmd/Ctrl, the click (its keys) */
+    onentity: (type: string, value: string, newTab: boolean, e: MouseEvent) => void;
   } = $props();
 
   const full = $derived(size === 'full');
@@ -154,6 +154,8 @@
   /** Column index in the response, per visible column. */
   const idx = $derived(cols.map((c) => (shown ? shown.columns.indexOf(c.name) : -1)));
   const entCol = $derived(cols.findIndex((c) => entity(c.name)));
+  /** rows stand for genes (DE): the plot's gene is marked, hover links the volcano */
+  const geneRows = $derived(entCol >= 0 && entity(cols[entCol].name) === 'gene');
 
   const rows = $derived(shown ? shown.rows : []);
   const total = $derived(shown?.total ?? 0);
@@ -194,20 +196,22 @@
 
 <div class="pane">
   <div class="bar" class:full>
-    <span class="search">
-      <input
-        name="result-search"
-        data-sc="field"
-        type="search"
-        class="field"
-        value={text}
-        oninput={onInput}
-        placeholder={kind.searchPlaceholder}
-        aria-label={kind.searchPlaceholder}
-        autocomplete="off"
-      />
-      <Icon name="search" size={14} />
-    </span>
+    {#if kind.searchPlaceholder}
+      <span class="search">
+        <input
+          name="result-search"
+          data-sc="field"
+          type="search"
+          class="field"
+          value={text}
+          oninput={onInput}
+          placeholder={kind.searchPlaceholder}
+          aria-label={kind.searchPlaceholder}
+          autocomplete="off"
+        />
+        <Icon name="search" size={14} />
+      </span>
+    {/if}
     <ColumnsMenu
       small
       columns={choosable}
@@ -231,10 +235,10 @@
     {full}
     dim={loading && !!shown}
     entity={entCol}
-    onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, e.ctrlKey || e.metaKey)}
-    selected={selectedGene}
-    hover={results.hoverGene}
-    onhover={(g) => (results.hoverGene = g)}
+    onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, e.ctrlKey || e.metaKey, e)}
+    selected={geneRows ? selectedGene : null}
+    hover={geneRows ? results.hoverGene : null}
+    onhover={(g) => geneRows && (results.hoverGene = g)}
     message={error || (shown && !rows.length ? emptyText : '')}
     danger={!!error}
   >

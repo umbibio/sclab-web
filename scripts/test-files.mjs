@@ -43,7 +43,7 @@ globalThis.document = {
   body: { appendChild() {} },
 };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui } = S;
+const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui, KINDS, fmtCell, sctypeDefaultCluster, results } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -350,6 +350,18 @@ files.adding.close();
 const sct = { markers_path: `/files/${sha}/markers.csv`, markers_file: 'markers.csv', markers_sha256: sha, tissue: 'Immune system', cluster_key: 'leiden', threshold: 0.25, key_added: 'sctype' };
 eq(rowParams('Cell type (scType)', sct), `sctype · markers.csv (${sha.slice(0, 8)}) · Immune system · clusters leiden · threshold 0.25`, 'History: a scType row');
 eq(rowParams('Cell type (scType)', { ...sct, markers_path: '/data/m.gmt', markers_file: 'm.gmt', tissue: undefined, cluster_key: null }), `sctype · m.gmt (${sha.slice(0, 8)}) · cells · threshold 0.25`, 'History: a scType row, a plain path, per cell');
+// scType's Annotate by: Clusters with the panel's default column until the user chose a mode or a column
+eq([sctypeDefaultCluster(false, null, 'leiden'), sctypeDefaultCluster(false, null, null), sctypeDefaultCluster(true, null, 'leiden'), sctypeDefaultCluster(false, 'louvain', 'leiden')], ['leiden', null, null, null], 'Annotate by: the default column, else Cells; never over a choice');
+// scType's Results entry: "scType · sctype", Cell type · Cells · Median score, History's line as its summary
+const sk = KINDS.sctype;
+const sInfo = { key: 'sctype', kind: 'sctype', name: 'scType · sctype', params: sct, history_id: 0, time: null, groups: [], skipped: [], identities: [], n_rows: 3, columns: [{ name: 'cell_type', kind: 'category' }, { name: 'cells', kind: 'number' }] };
+eq([sk.columns.map((c) => c.label({ cnd: '', ref: '' })), sk.defaultSort(sInfo), sk.layout, sk.exportable, sk.deletable], [['Cell type', 'Cells', 'Median score'], { column: 'cells', desc: true }, ['header', 'table'], false, false], 'scType result: its columns, by Cells, a table only');
+eq(sk.summary(sInfo), `sctype · markers.csv (${sha.slice(0, 8)}) · Immune system · clusters leiden · threshold 0.25`, 'scType result: History\'s line as its summary');
+eq([fmtCell(8057, 'int'), fmtCell(312, 'int'), sk.code(sInfo, '', null)], ['8,057', '312', 'adata.obs["sctype"].value_counts(dropna=False)\n'], 'scType result: whole cell counts, its code');
+results.reset();
+results['apply']([sInfo]);
+eq([results.current?.name, results.visibleColumns(sInfo, 'compact').map((c) => c.name), results.entityColumn(sInfo)], ['scType · sctype', ['cell_type', 'cells'], 'cell_type'], 'scType result in the list: no figure, no Median score without saved scores, cell types are the entity');
+results.reset();
 
 // Used by, then Delete: a used file asks; an unused one goes at once with Undo
 const cellsFile = files.list.find((f) => f.name === 'cells.csv');

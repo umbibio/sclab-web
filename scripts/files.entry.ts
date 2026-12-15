@@ -10,3 +10,6 @@ export { tableRows } from '../src/lib/storage/s3conn';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
+export { fmtCell, KINDS } from '../src/lib/state/resultKinds';
+export { sctypeDefaultCluster } from '../src/lib/state/sctype';
+export { results } from '../src/lib/state/results.svelte';

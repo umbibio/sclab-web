@@ -4,6 +4,8 @@ export const SCTYPE_STEP = 'sctype';
 /** its History entries' step (sclab records the description) */
 export const SCTYPE_TITLE = 'Cell type (scType)';
 export const isSctype = (step: string) => step === SCTYPE_STEP || step === SCTYPE_TITLE;
+/** the Results table's row of the cells below the threshold (missing labels) */
+export const SCTYPE_UNKNOWN = 'Unknown';
 /** Annotate by: Clusters picked with no categorical column to pick (rpc says the others) */
 export const SCTYPE_NO_CLUSTERS = 'Needs clusters · run Leiden or choose Cells';
 export type AnnotateBy = 'clusters' | 'cells';
@@ -11,6 +13,12 @@ export const ANNOTATE_BY: [string, AnnotateBy][] = [
   ['Clusters', 'clusters'],
   ['Cells', 'cells'],
 ];
+/** The cluster column Annotate by starts with (designer review 2026-12-15): while the user chose neither Annotate by
+ *  nor a column and none is set, the panel's default (rpc: leiden, else the first categorical column), so Clusters;
+ *  null: leave it (no categorical column: Cells). */
+export function sctypeDefaultCluster(chosen: boolean, value: unknown, def: string | null | undefined): string | null {
+  return !chosen && value == null && def ? def : null;
+}
 /** the muted lines under fields (spec) */
 export const SCTYPE_NOTES = {
   cells: 'Uses the neighbors graph',
