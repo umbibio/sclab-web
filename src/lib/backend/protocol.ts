@@ -1427,6 +1427,10 @@ export interface Methods {
   'dataset.export_h5ad': { params: Record<string, never>; result: { bytes: Uint8Array; blob?: undefined } | { blob: Blob; bytes?: undefined } };
   /** The script that reproduces the analysis (same as the notebook dashboard's). */
   'session.code': { params: Record<string, never>; result: { code: string } };
+  /** Kernel only (sclab_web.live): changes made outside the app not reported yet (History rows added). */
+  'live.check': { params: Record<string, never>; result: { found: { id: string; name: string | null; changes: string }[] } };
+  /** Kernel only: the notebook the app opened on this kernel (its file name, named in those History rows). */
+  'live.notebook': { params: { name: string | null }; result: Record<string, never> };
   /** Size check after QC: sclab's estimate of each slot still to run after `after` (default "qc"), without running
    *  them; `heap_bytes`: memory in use now (the worker's allocated heap), so the peak = heap + the largest extra. */
   'estimate.pipeline': { params: { after?: string; heap_bytes?: number | null }; result: PipelineEstimate };
@@ -1611,10 +1615,16 @@ export type BackendEvent =
   | { type: 'memory'; used: number; limit: number; live?: number; source?: 'cgroup' | 'host' }
   /** kernel backend: the socket to the Jupyter server. reconnecting: attempt `attempt` of `of`; lost: gave up (pending
    *  calls rejected with type 'KernelLost'); restarted: the kernel restarted on its own (died) and has no data (pending
-   *  calls rejected with type 'KernelRestarted'). cause (a JupyterHub server, lost): 'signedOut', the Hub no longer
+   *  calls rejected with type 'KernelRestarted'; `elsewhere`: another client restarted it, e.g. a notebook). cause (a JupyterHub server, lost): 'signedOut', the Hub no longer
    *  accepts this browser's login (sign in again; the kernel and its data are kept); 'stopped', the Hub stopped the
    *  server (culled, or stopped from the control panel): the kernel and its data are gone */
-  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string; cause?: LostCause };
+  | { type: 'connection'; state: 'connected' | 'reconnecting' | 'lost' | 'restarted'; attempt?: number; of?: number; message?: string; cause?: LostCause; elsewhere?: boolean }
+  /** kernel backend, another client of the kernel (a notebook on it): `busy`, it runs code now; `waiting`, an app call
+   *  waits for it (held until the kernel is free) */
+  | { type: 'activity'; busy: boolean; waiting: boolean }
+  /** kernel backend: code outside the app (a notebook's cell, `live.note`) changed live dataset `id`; its History has the
+   *  row "Changed outside the app" now (sclab_web.live) */
+  | { type: 'outside'; id: string; name: string | null; changes: string; note?: string };
 
 /** Why a JupyterHub server's connection was lost (the 'connection' event's cause). */
 export type LostCause = 'signedOut' | 'stopped';

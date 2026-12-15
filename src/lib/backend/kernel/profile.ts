@@ -17,6 +17,9 @@ export interface KernelProfile {
   kernelName?: string;
   /** the page is served by a JupyterHub single-user server (setup 4): the Hub's non-secret facts */
   hub?: HubInfo;
+  /** where the same server serves JupyterLab (an absolute path on the page's origin, '/lab'); none: it doesn't (not
+   *  installed), or the kernel is another origin's (its URLs would need the token) */
+  lab?: string;
 }
 
 /** A JupyterHub single-user server's facts, as the server extension injects them (never a token or a cookie). */
@@ -51,7 +54,7 @@ export function normalizeBase(url: string, against?: string): string {
 export function profileFromPage(doc: Pick<Document, 'getElementById'>, pageOrigin: string): KernelProfile | null {
   const el = doc.getElementById(PROFILE_SCRIPT_ID);
   if (!el) return null;
-  let raw: { baseUrl?: unknown; kernelName?: unknown; hub?: unknown };
+  let raw: { baseUrl?: unknown; kernelName?: unknown; hub?: unknown; lab?: unknown };
   try {
     raw = JSON.parse(el.textContent || '{}');
   } catch {
@@ -64,7 +67,14 @@ export function profileFromPage(doc: Pick<Document, 'getElementById'>, pageOrigi
     sameOrigin: new URL(baseUrl).origin === pageOrigin,
     ...(typeof raw.kernelName === 'string' && raw.kernelName ? { kernelName: raw.kernelName } : {}),
     ...hubFromJson(raw.hub, pageOrigin),
+    ...labFromJson(raw.lab),
   };
+}
+
+/** The profile's `lab`: a path on this origin ('/lab', '/user/al/lab'), nothing else (no scheme, no host, no query). */
+function labFromJson(raw: unknown): { lab?: string } {
+  if (typeof raw !== 'string' || !/^\/(?!\/)[^?#\\]*$/.test(raw)) return {};
+  return { lab: raw.replace(/\/+$/, '') };
 }
 
 /** The profile's `hub` (snake_case from the server); none unless every field is there. Its URLs must be http(s), on
