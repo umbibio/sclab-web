@@ -37,7 +37,7 @@ export const KERNELS_TEXT = {
   idle: (ms: number | null, bytes: number | null) => [ms != null ? `Idle ${agoText(ms)}` : 'Idle', bytes ? gb(bytes) : ''].filter(Boolean).join(' · '),
   busy: (label: string) => (label ? `Busy · ${label}` : 'Busy'),
   /** amber, within CULL_WARN_MS of the server's culling */
-  cullSoon: (ms: number) => `Shuts down in ${agoText(Math.max(60_000, ms))}`,
+  cullSoon: (ms: number) => `Shuts down in ${Math.max(1, Math.ceil(ms / 60_000))}${NB}min`,
   attach: 'Attach',
   takeOver: 'Take over',
   menu: 'Kernel actions',

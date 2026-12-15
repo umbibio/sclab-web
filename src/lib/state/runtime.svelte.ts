@@ -486,7 +486,11 @@ class Runtime {
     log.event('Kernel · new kernel');
     // moved: the datasets stay in the other tab's kernel; gone: they were lost with it (Not loaded)
     if (was === 'moved') await this.onKernelChanged?.('new');
-    else this.onBackend?.();
+    else {
+      // the kernel was shut down with a dataset open: its data is gone ("Kernel data lost · Reopen the dataset")
+      if (was === 'gone' && this.datasetOpen()) this.lostData();
+      this.onBackend?.();
+    }
     return env;
   }
 

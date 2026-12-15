@@ -472,7 +472,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
         default:
           break;
       }
-      const h = handlers[data.method] ?? (fake.fallback && !["env.info", "debug.sleep"].includes(data.method) ? (q) => fake.fallback(data.method, q) : null);
+      const h = handlers[data.method] ?? (fake.fallback && !["env.info", "debug.sleep"].includes(data.method) ? (q, ctx) => fake.fallback(data.method, q, ctx) : null);
       if (h) {
         // a test's own answer: a result, {error}, or a promise of one (slow calls); `interrupt` rejects a running one
         const run = Promise.resolve().then(() => h(p, { files, event, kernel: k }));
