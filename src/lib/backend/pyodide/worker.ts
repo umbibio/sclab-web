@@ -808,6 +808,12 @@ async function respond(id: number, method: string, work: Promise<unknown>) {
   }
 }
 
+/** The expression choice of an open (the size check's Expression data section, a reopen's): only the keys sent, so an
+ *  absent one leaves the backend's defaults and a null x_layer (keep X) still passes. */
+function exprParams(params: { x_layer?: string | null; counts?: unknown }): Record<string, unknown> {
+  return { ...(params.x_layer !== undefined ? { x_layer: params.x_layer } : {}), ...(params.counts !== undefined ? { counts: params.counts } : {}) };
+}
+
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
@@ -831,17 +837,17 @@ async function route(id: number, method: string, params: any): Promise<string | 
     // one-shot: stage, then open
     const staged = await stageDataset(id, params.source);
     emit({ type: 'progress', label: 'Reading dataset' }, id);
-    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null });
+    return call('dataset.open', { path: staged.path, name: staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...exprParams(params) });
   }
   if (method === 'dataset.open') {
     emit({ type: 'progress', label: 'Reading dataset' }, id);
     // origin: a dataset moved from the kernel (backend switch) keeps what the generated code reads
-    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}) });
+    return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}), ...exprParams(params) });
   }
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
     emit({ type: 'progress', label: 'Reading metadata' }, id);
-    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null });
+    return call('dataset.view', { path: staged.path, name: staged.name, workflow: params.workflow ?? null, ...exprParams(params) });
   }
   return call(method, params);
 }

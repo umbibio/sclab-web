@@ -4,6 +4,7 @@ import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { selectionEntryText } from '../../plot/select';
 import { columnEntryText } from '../../state/columns';
+import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
@@ -68,10 +69,10 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
   return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
 }
 
-/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), else fmtParams
+/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), the Expression data step's choice ("X ← logcounts · counts rebuilt (6,505 exact)"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
-  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, p, root));
+  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, p, root));
 
 /** Attach Metadata on a kernel records the table's absolute path (the code view replays it on that machine); the row
  *  shows it under the Jupyter root: "data/pbmc/metadata.csv", ".sclab/uploads/metadata.csv". Any other path stays. */

@@ -14,7 +14,7 @@ import scipy.sparse as sp
 from sclab_web import rpc
 
 TEXT = "No X in the file · using layer logcounts as X"
-CAVEAT = " · steps that need counts may be off"
+CAVEAT = " · counts rebuilt from logcounts"  # log1p(counts) inverts exactly: counts are rebuilt (sclab_web.expression)
 
 
 def call(method, **params):
@@ -55,22 +55,26 @@ def test_one_float_layer(tmp_path):
     assert s["n_obs"] == 30 and s["x_dtype"] == "float32"
     a = rpc.S.adata
     assert a.X is a.layers["logcounts"]  # a reference, no copy
-    assert "counts" in a.layers  # sclab's own copy of X, as for any file without a counts layer
+    assert a.layers["counts"].dtype == np.int32  # rebuilt from logcounts, not sclab's copy of X
+    assert np.array_equal(a.layers["counts"].toarray(), np.rint(np.expm1(a.layers["logcounts"].toarray())))
 
 
-def test_counts_layer_preferred(tmp_path):
+def test_log_layer_as_x_counts_layer_as_counts(tmp_path):
+    # the designer's defaults: a log-normalized layer as X, the integer layer as counts
     s = call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"]), name="nox.h5ad")
-    assert s["open_warnings"] == ["No X in the file · using layer counts as X"]
-    assert rpc.S.adata.X is rpc.S.adata.layers["counts"]
+    assert s["open_warnings"] == [TEXT]
+    assert rpc.S.adata.X is rpc.S.adata.layers["logcounts"]
+    assert rpc.S.session.dataset.counts_layer == "counts"
 
 
-def test_first_integer_layer_when_no_counts(tmp_path):
+def test_integer_layer_as_counts(tmp_path):
     a = ad.AnnData(obs=pd.DataFrame(index=list("abcd")), var=pd.DataFrame(index=list("wxyz")))
     a.layers["lognorm"] = sp.csr_matrix(np.full((4, 4), 0.5, dtype=np.float32))
     a.layers["raw"] = np.arange(16, dtype=np.int64).reshape(4, 4)  # dense integers
     a.write_h5ad(tmp_path / "f.h5ad")
     s = call("dataset.open", path=str(tmp_path / "f.h5ad"), name="f.h5ad")
-    assert s["open_warnings"] == ["No X in the file · using layer raw as X"]
+    assert s["open_warnings"] == ["No X in the file · using layer lognorm as X"]
+    assert rpc.S.session.dataset.counts_layer == "raw" and "counts" not in rpc.S.adata.layers
 
 
 def test_no_x_no_layers(tmp_path):
@@ -86,7 +90,9 @@ def test_generated_code_has_the_substitution(tmp_path):
     code = call("session.code")["code"]
     lines = code.splitlines()
     i = next(k for k, ln in enumerate(lines) if ln.startswith("adata = sclab.io.read_adata("))
-    assert lines[i + 1].startswith('adata.X = adata.layers["logcounts"]')
+    assert lines[i + 1].startswith("def rebuild_counts(")  # the counts first, then X
+    j = next(k for k, ln in enumerate(lines) if ln.startswith('adata.X = adata.layers["logcounts"]'))
+    assert lines[j - 1].startswith('adata.layers["counts"], adata.obs["counts_rebuilt_exact"] = rebuild_counts(')
     compile(code, "code", "exec")
 
 

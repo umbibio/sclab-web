@@ -11,8 +11,10 @@
 
   const loadParams = $derived.by(() => {
     const src = dataset.source;
-    if (!src) return dataset.summary?.name ?? '';
-    return src.kind !== 'url' ? sourceName(src) : src.url.replace(/^[a-z]+:\/\//i, '');
+    const name = !src ? (dataset.summary?.name ?? '') : src.kind !== 'url' ? sourceName(src) : src.url.replace(/^[a-z]+:\/\//i, '');
+    // the expression choice made at open (no X, or no counts layer): "pbmc.h5ad · X ← logcounts · counts rebuilt (6,505 exact)"
+    const open = dataset.summary?.expression?.open;
+    return open ? `${name} · ${open.text}` : name;
   });
 
   const rows = $derived(

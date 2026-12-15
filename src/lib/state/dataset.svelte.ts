@@ -1,6 +1,7 @@
 // The open dataset and the way there: stage (copy into Python's FS) -> inspect (headers only) ->
 // size check (SizeCheck.dc.html) -> open. Keeps the source and barcode cap so Stop can reopen it.
 import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
+import { choiceOf, choiceParams, defaultForm, reopenChoice, type ExprForm } from './expression';
 import { estimate } from '../sizing';
 import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mtxheader';
 import type { S3Location } from '../storage/s3';
@@ -40,6 +41,9 @@ export interface Pending {
   deferred: boolean;
   /** the download Open runs, while it runs (`total` unknown: no Content-Length for some file) */
   dl: { done: number; total?: number } | null;
+  /** the size check's Expression data section (`info.expression.show`): Use as X, Counts, Keep only the exact cells;
+   *  Open sends it (expression.choiceOf). Absent: the section doesn't show, Open sends nothing new. */
+  expression?: ExprForm | null;
 }
 
 export function sourceName(src: DatasetSource): string {
@@ -201,7 +205,8 @@ class Dataset {
       }
       // a Zarr skips the size check: it opens in view only, Load checks the size (session.openView)
       const zarr = info.format === 'zarr';
-      this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null, deferred: false, dl: null };
+      const expression = info.expression?.show ? defaultForm(info.expression) : null;
+      this.pending = { source, staged, info, stageSecs, phase: zarr ? 'reading' : 'check', startedAt: zarr ? Date.now() : 0, readSecs: 0, lastLine: '', stages: [], error: null, deferred: false, dl: null, expression };
     } catch (e) {
       this.error = toErrorInfo(e);
       throw e;
@@ -222,7 +227,8 @@ class Dataset {
       onPhase?.(null);
       const summary = await runtime.backend.call(
         'dataset.open',
-        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow },
+        // the Expression data section's choice, when it showed (a staged mtx folder never has one)
+        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow, ...choiceParams(choiceOf(p.info.expression, p.expression ?? null)) },
         {
           onEvent: (e) => {
             if (e.type === 'log' && e.text.trim()) p.lastLine = lastLine(e.text);
@@ -339,7 +345,7 @@ class Dataset {
 
   /** After Stop of a load: open the restaged Zarr lazily again (view only, as before the load). */
   async reopenView(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
-    const summary = await runtime.backend.call('dataset.view', { staged: plainStaged(staged), workflow, replace: true });
+    const summary = await runtime.backend.call('dataset.view', { staged: plainStaged(staged), workflow, replace: true, ...this.reopenChoice() });
     this.summary = summary;
     if (this.info && this.source) this.lazy = lazyOf(this.info, this.source, summary);
     return summary;
@@ -367,9 +373,15 @@ class Dataset {
   /** Open a restaged file with the same barcode cap, and the workflow chosen in the app (a built-in's key or TOML). */
   async reopen(staged: StagedFile, workflow: string): Promise<DatasetSummary> {
     // a kernel: in place of the open dataset (not added beside it)
-    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow, replace: true });
+    const summary = await runtime.backend.call('dataset.open', { staged: plainStaged(staged), max_barcodes: this.maxBarcodes, workflow, replace: true, ...this.reopenChoice() });
     this.summary = summary;
     return summary;
+  }
+
+  /** The expression choice the open dataset was opened with (`summary.expression.open`), for a reopen of its source
+   *  (Stop, Restore without a restore point): the same X and counts, whatever the defaults would pick. */
+  reopenChoice() {
+    return choiceParams(reopenChoice(this.summary?.expression));
   }
 
   /** What dataset.inspect said about the open dataset's source (kept by the switcher with the dataset). */
