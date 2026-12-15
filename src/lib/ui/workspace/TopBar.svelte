@@ -20,6 +20,8 @@
   import ViewOnlySwitch from './ViewOnlySwitch.svelte';
   import DatasetMenu from './DatasetMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
+  import { lab } from '../../state/lab.svelte';
+  import { LAB } from '../../state/labStrings';
 
   const sum = $derived(dataset.summary);
   const cur = $derived(datasets.current);
@@ -27,11 +29,25 @@
   const srcTip = $derived(dataset.source ? sourceTip(dataset.source) : datasets.mergedFrom(cur));
   const label = $derived(runtime.backend.label);
   const kernel = $derived(runtime.backend.kind === 'kernel');
-  const btn = $derived(backendButton(kernel, label, runtime.conn));
+  const btn = $derived(backendButton(kernel, label, runtime.conn, runtime.activity.busy));
+  // the kernel status menu (kernel mode, same origin: Backend settings and the JupyterLab items); else a plain button
+  const labItems = $derived(lab.items);
+  let kmenu = $state(false);
+  function onBackend() {
+    if (!labItems.length) ui.openSettings('backend');
+    else kmenu = !kmenu;
+  }
+  function pick(id: 'settings' | 'lab' | 'notebook') {
+    kmenu = false;
+    if (id === 'settings') ui.openSettings('backend');
+    else if (id === 'lab') lab.openLab();
+    else void lab.openNotebook();
+  }
 
   const job = $derived(steps.job);
   const jobText = $derived.by(() => {
     if (job.phase === 'idle') return '';
+    if (job.phase === 'running' && runtime.activity.waiting) return LAB.waiting;
     if (job.phase === 'restoring') return 'Restoring…';
     if (job.dataset) {
       const what = job.dataset.kind === 'load' ? LOAD_LABEL : 'Merge';
@@ -79,9 +95,15 @@
 
   // the switcher closes on a click outside it (and outside the dataset button) or Escape
   function onDown(e: PointerEvent) {
+    if (kmenu && !(e.target as HTMLElement | null)?.closest?.('[data-kmenu-wrap]')) kmenu = false;
     if (datasets.menu && !(e.target as HTMLElement | null)?.closest?.('[data-ds-wrap]')) datasets.closeMenu();
   }
   function onKey(e: KeyboardEvent) {
+    if (kmenu && e.key === 'Escape') {
+      e.preventDefault();
+      kmenu = false;
+      return;
+    }
     if (!datasets.menu || e.key !== 'Escape') return;
     e.preventDefault();
     if (datasets.rename) datasets.rename = null;
@@ -101,7 +123,13 @@
   onMount(() => {
     const sync = () => (ui.fullScreen = !!document.fullscreenElement);
     document.addEventListener('fullscreenchange', sync);
-    return () => document.removeEventListener('fullscreenchange', sync);
+    // which notebook shares the kernel (JupyterLab next to the app)
+    lab.start();
+    void lab.refreshAttached();
+    return () => {
+      document.removeEventListener('fullscreenchange', sync);
+      lab.stop();
+    };
   });
 </script>
 
@@ -149,7 +177,18 @@
     </span>
   {/if}
   <ViewOnlySwitch reason={viewReason} />
-  <button type="button" data-sc="top-btn" class="backend" data-conn={kernel ? runtime.conn.state : undefined} aria-label={btn.aria} title={btn.tip} onclick={() => ui.openSettings('backend')}>
+  <span class="kmenu-wrap" data-kmenu-wrap>
+  <button
+    type="button"
+    data-sc="top-btn"
+    class="backend"
+    data-conn={kernel ? runtime.conn.state : undefined}
+    aria-label={btn.aria}
+    title={btn.tip}
+    aria-haspopup={labItems.length ? 'menu' : undefined}
+    aria-expanded={labItems.length ? kmenu : undefined}
+    onclick={onBackend}
+  >
     {#if btn.icon === 'monitor'}
       <Icon name="monitor" size={16} />
     {:else if btn.icon === 'spinner'}
@@ -165,6 +204,28 @@
     {#if btn.extra}<span class={btn.tone === 'run' ? 'reconn' : 'connbad'}>{btn.extra}</span>{/if}
     <Icon name="chevron-down" size={16} />
   </button>
+  {#if kmenu && labItems.length}
+    <div class="kmenu" role="menu" aria-label="Kernel">
+      <button type="button" role="menuitem" class="kitem" onclick={() => pick('settings')}>{LAB.menuSettings}</button>
+      {#each labItems as it (it.id)}
+        <button
+          type="button"
+          role="menuitem"
+          class="kitem"
+          aria-disabled={!!it.disabled || (it.id === 'notebook' && lab.opening)}
+          title={it.disabled || undefined}
+          onclick={() => {
+            if (!it.disabled) pick(it.id);
+          }}
+          >{it.label}{#if it.disabled}<span class="kwhy">{it.disabled}</span>{/if}</button
+        >
+      {/each}
+    </div>
+  {/if}
+  </span>
+  {#if kernel && lab.attached}
+    <span class="nbtag" title={LAB.attachedTip(lab.attached)}>{LAB.attached}</span>
+  {/if}
 
   <div class="spacer"></div>
 
@@ -302,6 +363,62 @@
     font-size: var(--sc-fs-md);
     white-space: nowrap;
     cursor: pointer;
+  }
+  .kmenu-wrap {
+    position: relative;
+    flex: 0 1 auto;
+    min-width: 0;
+    display: flex;
+  }
+  .kmenu {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + var(--sc-s-2));
+    left: 0;
+    min-width: 260px;
+    padding: var(--sc-s-1);
+    display: flex;
+    flex-direction: column;
+    background: var(--sc-surface);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xl);
+    box-shadow: var(--sc-shadow-2);
+    color: var(--sc-ink);
+    font-size: var(--sc-fs-md);
+  }
+  .kitem {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: var(--sc-s-2);
+    border: 0;
+    border-radius: var(--sc-r-md);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .kitem:hover:not([aria-disabled='true']) {
+    background: var(--sc-surface-2);
+  }
+  .kitem[aria-disabled='true'] {
+    color: var(--sc-muted);
+    cursor: default;
+  }
+  .kwhy {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+  }
+  .nbtag {
+    flex: 0 0 auto;
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-top-line);
+    border-radius: var(--sc-r-sm);
+    color: var(--sc-top-muted);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
   }
   .backend :global(svg) {
     flex: 0 0 auto;

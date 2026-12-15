@@ -30,6 +30,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8", "jupyter_client>=8.6"]
+# JupyterLab next to the app (sclab-web serves it at /lab): browse the files, open a notebook on the app's kernel
+lab = ["jupyterlab>=4"]
 
 [project.scripts]
 sclab-web = "sclab_web.cli:main"

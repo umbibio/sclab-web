@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -107,7 +108,11 @@ def test_index_with_profile(server):
     assert status == 200 and headers["Content-Type"].startswith("text/html")
     m = re.search(r'<script id="sclab-kernel" type="application/json">(.*?)</script>', body)
     assert m, body[:500]
-    assert json.loads(m.group(1)) == {"baseUrl": base, "sameOrigin": True}  # no hub: not a JupyterHub server
+    # no hub: not a JupyterHub server; lab only where JupyterLab is installed (the lab extra), at {base_url}lab
+    want = {"baseUrl": base, "sameOrigin": True}
+    if importlib.util.find_spec("jupyterlab") is not None:
+        want["lab"] = base + "lab"
+    assert json.loads(m.group(1)) == want
     assert body.count('id="sclab-kernel"') == 1
     assert TOKEN not in body  # no token in the page
 

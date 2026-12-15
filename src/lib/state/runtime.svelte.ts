@@ -68,6 +68,14 @@ export interface Connection {
   message?: string;
   /** disconnected from a JupyterHub server: signed out of the Hub, or the Hub stopped the server */
   cause?: LostCause;
+  /** restarted: another client restarted the kernel (a notebook on it) */
+  elsewhere?: boolean;
+}
+
+/** Another client's code in the kernel (a notebook on it): it runs now (`busy`), an app call waits for it (`waiting`). */
+export interface Activity {
+  busy: boolean;
+  waiting: boolean;
 }
 
 /** The session log's line for a kernel connection change: "Kernel · reconnecting · 2 of 5" */
@@ -105,6 +113,13 @@ class Runtime {
   conn = $state<Connection>({ state: 'connected' });
   /** A switch under way: the backend being started ('kernel' while Connect runs, 'pyodide' for the browser). */
   switching = $state<BackendTarget['kind'] | null>(null);
+  /** A notebook's code in the kernel (state/lab.svelte.ts); always idle in Pyodide. */
+  activity = $state<Activity>({ busy: false, waiting: false });
+  /** A notebook changed a live dataset (the kernel's `outside` event; state/lab.svelte.ts). */
+  onOutside: ((e: Extract<BackendEvent, { type: 'outside' }>) => void) | null = null;
+  /** The notebook's code started (`onNotebookBusy`) or is done (`onNotebookIdle`): state/lab.svelte.ts. */
+  onNotebookBusy: (() => void) | null = null;
+  onNotebookIdle: (() => void) | null = null;
   /** Connection changes, for the app's toasts and locks (state/kernel.svelte.ts). */
   onConnection: ((c: Connection, prev: Connection) => void) | null = null;
   /** Is a dataset open (a switch hands it to backendSwitch first)? Set by state/kernel.svelte.ts. */
@@ -137,6 +152,13 @@ class Runtime {
       if (this.backend !== mine) return;
       if (e.type === 'memory') this.setMemory(e);
       else if (e.type === 'log') log.backendEvent(e);
+      else if (e.type === 'activity') {
+        const was = this.activity.busy;
+        this.activity = { busy: e.busy, waiting: e.waiting };
+        if (was && !e.busy) this.onNotebookIdle?.();
+        else if (!was && e.busy) this.onNotebookBusy?.();
+      }
+      else if (e.type === 'outside') this.onOutside?.(e);
       else if (e.type === 'connection') {
         log.event(connectionText(e));
         this.setConn(e);
@@ -157,7 +179,7 @@ class Runtime {
         : e.state === 'lost'
           ? { state: 'disconnected', message: e.message, ...(e.cause ? { cause: e.cause } : {}) }
           : e.state === 'restarted'
-            ? { state: 'restarted', message: e.message }
+            ? { state: 'restarted', message: e.message, ...(e.elsewhere ? { elsewhere: true } : {}) }
             : { state: 'connected' };
     // connected again after a restart: still no data in the kernel
     if (next.state === 'connected' && this.noData) next = { state: 'restarted', message: 'The kernel was restarted and has no data' };
@@ -412,6 +434,7 @@ class Runtime {
     this.gen++;
     this.reset();
     this.conn = { state: 'connected' };
+    this.activity = { busy: false, waiting: false };
     this.noData = false;
     this.memory = null;
     resetMemoryLimit();

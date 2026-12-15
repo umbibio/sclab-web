@@ -19,6 +19,14 @@
 // (kernel/s3.ts): the kernel downloads and uploads, the credentials stay here. Download (.h5ad) and Excel: the kernel
 // writes a temp file that this browser downloads over the comm (dataset.read_file); Export · Server files is the
 // kernel's own dataset.save_server.
+//
+// Other clients of the kernel (a notebook opened on it in JupyterLab, kernel/lab.ts): their code's iopub status (busy,
+// then idle, the parent an execute_request of another session) makes `activity` events. While their code runs, app
+// calls are held here (not sent: they would queue behind it) and go once the kernel is free (GET api/kernels/<id> every
+// 2 s while any is held, in case the idle message was missed); Cancel then rejects them and interrupts the notebook's
+// cell. A restart asked by another client (its shutdown_reply with restart, or the new kernel's first status
+// "starting") loses the data as a restart on its own does, the event saying `elsewhere`. The kernel's `outside` events
+// (sclab_web.live: a notebook changed a dataset) go to the subscribers.
 import type { Backend, CallOptions } from '../backend';
 import { objectUrl } from '../../storage/s3';
 import { authFor, redact, signingFetch, type S3Auth } from '../../storage/s3auth';
@@ -42,6 +50,7 @@ import { CHUNK_BYTES, JupyterFiles, TEMP_DIR, type TransferOptions } from './con
 import { browserReach, REACH_WORKER } from './diagnose';
 import { JupyterConnection, type ConnectionState, type KernelDeps, type StateInfo } from './jupyter';
 import { kernelLabel, profileSecrets, scrub, type KernelProfile } from './profile';
+import type { Rest } from './lab';
 import { compatible, MIN_SCLAB, sclabOk, type Hello, type PackageManager } from './version';
 import { makeMessage, uuid, type JupyterMessage } from './wire';
 import { fetchSigned, signFor, uploadFromKernel, type KernelRpc } from './s3';
@@ -105,6 +114,12 @@ interface Pending {
   msgId: string;
   method?: Method;
 }
+
+/** while app calls wait for another client's code: how often the kernel's execution state is asked (a missed idle) */
+const HELD_POLL_MS = 2000;
+/** our call queued behind another client's code when Cancel interrupted that: interrupt again this long after ours
+ *  starts (inside the comm handler, which answers Cancelled) */
+const REINTERRUPT_MS = 100;
 
 /** ms to wait for an execute's iopub output (stdout, idle) once its shell reply is in */
 const IOPUB_GRACE_MS = 1500;
@@ -215,6 +230,15 @@ export class KernelBackend implements Backend {
   private exportAbort: AbortController | null = null;
   private sourcesCache: Promise<Record<string, string>> | null = null;
   private filesCache: JupyterFiles | null = null;
+  /** other clients' execute_requests running now (their msg ids) */
+  private foreign = new Set<string>();
+  /** app calls held while another client's code runs: their frames, sent in order once the kernel is free */
+  private held: { id: number; send: () => void }[] = [];
+  private heldPoll: ReturnType<typeof setInterval> | null = null;
+  /** the last activity told (busy, waiting) */
+  private lastActivity = { busy: false, waiting: false };
+  /** Cancel interrupted another client's code while our call was queued behind it: interrupt ours when it starts */
+  private interruptOnStart = false;
 
   constructor(
     private readonly profile: KernelProfile,
@@ -241,6 +265,34 @@ export class KernelBackend implements Backend {
   /** The same origin as the page (the local app: its cookie login). */
   get sameOrigin(): boolean {
     return this.profile.sameOrigin;
+  }
+
+  /** Where the same server serves JupyterLab ('/lab'): same origin only (cross-origin, its pages would need the token);
+   *  null when it doesn't serve it. */
+  get labPath(): string | null {
+    return this.profile.sameOrigin ? (this.profile.lab ?? null) : null;
+  }
+
+  /** The app's kernel (null before boot). */
+  get kernelId(): string | null {
+    return this.conn.kernelId;
+  }
+
+  get kernelName(): string {
+    return this.profile.kernelName ?? 'python3';
+  }
+
+  /** REST calls of this connection (the contents and sessions APIs for kernel/lab.ts): its auth, its errors. */
+  readonly rest: Rest = (method, path, body, missingOk) => this.conn.rest(method, path, body, missingOk);
+
+  /** Another client's code runs in the kernel now (a notebook's cell). */
+  get notebookBusy(): boolean {
+    return this.foreign.size > 0;
+  }
+
+  /** An app call waits for another client's code. */
+  get waiting(): boolean {
+    return this.held.length > 0 || (this.foreign.size > 0 && this.pending.size > 0);
   }
 
   /** The kernel environment's package manager (hello), null before boot or from an older kernel package. */
@@ -770,14 +822,100 @@ export class KernelBackend implements Backend {
     return new Promise<ResultOf<M>>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject, opts, msgId: m.header.msg_id, method });
       this.byMsg.set(m.header.msg_id, id);
-      this.conn.send(m);
+      // another client's code runs: held until the kernel is free (in order)
+      if (this.foreign.size || this.held.length) {
+        this.held.push({ id, send: () => this.conn.send(m) });
+        this.holdPoll();
+        this.activityChanged();
+      } else this.conn.send(m);
     });
+  }
+
+  // ------------------------------------------------------------------ other clients (a notebook on this kernel)
+
+  /** iopub status of a request: another session's execute_request busy or idle. */
+  private trackForeign(m: JupyterMessage, state: unknown) {
+    const ph = m.parent_header as { msg_id?: string; session?: string; msg_type?: string } | undefined;
+    if (!ph?.msg_id) return;
+    // our own call starts after Cancel interrupted the code it waited for: interrupt it too
+    if (state === 'busy' && this.interruptOnStart && this.byMsg.has(ph.msg_id)) {
+      this.interruptOnStart = false;
+      setTimeout(() => void this.conn.interrupt().catch(() => {}), REINTERRUPT_MS);
+      return;
+    }
+    if (!ph.session || ph.session === this.conn.session || ph.msg_type !== 'execute_request') return;
+    if (state === 'busy') this.foreign.add(ph.msg_id);
+    else if (state === 'idle') this.foreign.delete(ph.msg_id);
+    else return;
+    if (!this.foreign.size) this.release();
+    this.activityChanged();
+  }
+
+  /** The kernel is free: the held calls go, in order. */
+  private release() {
+    this.foreign.clear();
+    const out = this.held;
+    this.held = [];
+    this.holdPoll();
+    for (const h of out) if (this.pending.has(h.id)) h.send();
+    this.activityChanged();
+  }
+
+  /** While calls are held: ask the server for the kernel's state now and then (an idle message missed). */
+  private holdPoll() {
+    if (!this.held.length) {
+      if (this.heldPoll) clearInterval(this.heldPoll);
+      this.heldPoll = null;
+      return;
+    }
+    if (this.heldPoll) return;
+    this.heldPoll = setInterval(() => {
+      const id = this.conn.kernelId;
+      if (!id || !this.held.length) return this.holdPoll();
+      void this.conn
+        .rest<{ execution_state?: string }>('GET', `api/kernels/${encodeURIComponent(id)}`, undefined, true)
+        .then((k) => {
+          if (k?.execution_state === 'idle' && this.held.length) this.release();
+        })
+        .catch(() => {});
+    }, HELD_POLL_MS);
+  }
+
+  private activityChanged() {
+    const now = { busy: this.foreign.size > 0, waiting: this.waiting };
+    if (now.busy === this.lastActivity.busy && now.waiting === this.lastActivity.waiting) return;
+    this.lastActivity = now;
+    this.emit({ type: 'activity', ...now });
+  }
+
+  /** Calls held for another client's code: rejected as canceled (never sent). */
+  private dropHeld(): number {
+    const n = this.held.length;
+    for (const h of this.held) {
+      const p = this.pending.get(h.id);
+      if (!p) continue;
+      this.pending.delete(h.id);
+      this.byMsg.delete(p.msgId);
+      p.reject(new BackendError({ type: 'Cancelled', message: 'Canceled' }));
+    }
+    this.held = [];
+    this.holdPoll();
+    return n;
   }
 
   cancel() {
     this.tableAbort?.abort();
     this.exportAbort?.abort();
+    // calls waiting for a notebook's cell: never sent, rejected; the cell is interrupted (the user said Cancel both)
+    if (this.dropHeld()) {
+      this.activityChanged();
+      void this.conn.interrupt().catch(() => {});
+      if (!this.pending.size) return;
+    }
     if (!this.pending.size) return;
+    // our call queued in the kernel behind another client's code: the interrupt stops that code, ours is interrupted
+    // once it starts
+    if (this.foreign.size) this.interruptOnStart = true;
     void this.conn.interrupt().catch(() => {
       /* the reply still comes, or the connection's state says why not */
     });
@@ -885,10 +1023,19 @@ export class KernelBackend implements Backend {
             x.idle = true;
             this.settleExec(x);
           }
+          if (!x) this.trackForeign(m, state);
           return;
         }
         // the server's own status (no parent): the kernel died and was restarted, or could not be
         if ((state === 'restarting' || state === 'dead') && !this.booting) this.onKernelRestarted(state);
+        // a new kernel's first status, not our boot: another client restarted it (the server says nothing then)
+        else if (state === 'starting' && !this.booting && this.commId) this.onKernelRestarted('restarting', true);
+        return;
+      }
+      case 'shutdown_reply': {
+        // another client's restart (a notebook, JupyterLab): the kernel is replaced, its data gone
+        const ps = (m.parent_header as { session?: string } | undefined)?.session;
+        if (c.restart === true && !this.booting && ps !== this.conn.session && this.commId) this.onKernelRestarted('restarting', true);
         return;
       }
     }
@@ -979,12 +1126,13 @@ export class KernelBackend implements Backend {
 
   /** The kernel restarted on its own (it died: out of memory, a crash): its data is gone. The calls waiting fail; the
    *  app's package is registered again, so later calls work (on an empty kernel). */
-  private onKernelRestarted(state: 'restarting' | 'dead') {
-    const message = state === 'dead' ? 'The kernel died and could not be restarted' : 'The kernel was restarted and has no data';
+  private onKernelRestarted(state: 'restarting' | 'dead', elsewhere = false) {
+    const message =
+      state === 'dead' ? 'The kernel died and could not be restarted' : elsewhere ? 'The kernel was restarted outside the app and has no data' : 'The kernel was restarted and has no data';
     this.ready = false;
     this.commId = null;
     this.failAll({ type: 'KernelRestarted', message });
-    this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message });
+    this.emit({ type: 'connection', state: state === 'dead' ? 'lost' : 'restarted', message, ...(elsewhere ? { elsewhere } : {}) });
     if (state === 'restarting') {
       this.booting = true;
       const h = (this.rehandshake = this.handshake().then(() => {})
@@ -1003,6 +1151,11 @@ export class KernelBackend implements Backend {
     this.byMsg.clear();
     for (const x of this.execs.values()) x.reject(err());
     this.execs.clear();
+    this.held = [];
+    this.holdPoll();
+    this.foreign.clear();
+    this.interruptOnStart = false;
+    this.activityChanged();
   }
 
   /** Any failure as a BackendError whose texts can't hold the token. */

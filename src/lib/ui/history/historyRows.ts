@@ -10,6 +10,7 @@ import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
 import { historyFileText } from '../../state/files.svelte';
 import { libRef } from '../../files';
+import { OUTSIDE_STEP } from '../../state/labStrings';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -31,6 +32,8 @@ export interface HistRow {
   /** end of the run, local time (tooltip of the Time cell) */
   at: string;
   error: string | null;
+  /** a change made outside the app (a notebook): amber icon, "Not reproducible" under it */
+  outside?: boolean;
 }
 
 export interface RowSource {
@@ -76,6 +79,7 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
 /** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), Layer roles and Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
+  outsideText(step, p) ??
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
 
 /** Library files (src/lib/files.ts) as History names them: "markers.csv (3f2a9c1d)", the file's current name. */
@@ -94,6 +98,15 @@ export function paramParts(text: string): { text: string; fp: boolean }[] {
   }
   out.push({ text: text.slice(at), fp: false });
   return out.filter((x) => x.text);
+}
+
+/** A change made outside the app (sclab_web.live): what changed ("obs +2 columns (cluster2, score) · obsm +X_new · X
+ *  unchanged"), after the notebook's note when it left one. */
+export function outsideText(step: string, p: Record<string, unknown> | null | undefined): string | null {
+  if (step !== OUTSIDE_STEP) return null;
+  const changes = typeof p?.changes === 'string' ? p.changes : '';
+  const note = typeof p?.note === 'string' && p.note ? p.note : '';
+  return [note, changes].filter(Boolean).join(' · ');
 }
 
 /** Attach Metadata on a kernel records the table's absolute path (the code view replays it on that machine); the row
@@ -185,6 +198,7 @@ export function historyRows(src: RowSource): HistRow[] {
         rp: i === rpIndex,
         at: fmtAt(e.time ?? a?.time),
         error: e.error ?? a?.error ?? null,
+        ...(e.step === OUTSIDE_STEP ? { outside: true } : {}),
       },
       e.shape_after ?? (st === 'success' ? src.shapeAfter(i) : undefined),
     );

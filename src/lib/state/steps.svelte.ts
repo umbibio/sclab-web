@@ -32,6 +32,7 @@ import { dataset } from './dataset.svelte';
 import { log } from './log.svelte';
 import { packages, type InstallChoice } from './packages.svelte';
 import { kernelRestart } from './kernelRestart.svelte';
+import { LAB, OUTSIDE_STEP } from './labStrings';
 import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { exprMarks, ranMarks, runKey } from './ranmarks';
@@ -1701,9 +1702,16 @@ class Steps {
       // replay forward to just before the step (from the restore point, or from the source)
       const entries = ctx.before.slice(from).filter(replayable);
       let lostFrom = -1;
+      let outside = false;
       if (entries.length) {
         r.stage = 'replay';
         for (let i = 0; i < entries.length; i++) {
+          // a change made outside the app (a notebook): its code isn't recorded, the replay stops there
+          if (entries[i].step === OUTSIDE_STEP) {
+            lostFrom = i;
+            outside = true;
+            break;
+          }
           const label = this.historyLabel(entries[i].step, entries[i].slot, entries[i].slot_label);
           r.replay = `${i + 1}/${entries.length} · ${label}`;
           try {
@@ -1739,6 +1747,7 @@ class Steps {
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
       else toasts.push('warning', `Restored to before ${to}${tail}`);
+      if (outside) toasts.push('warning', LAB.replayStops);
     } catch (e) {
       const info = toErrorInfo(e);
       this.stale = true;

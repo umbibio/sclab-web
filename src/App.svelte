@@ -14,6 +14,7 @@
   import InstallDialog from './lib/ui/settings/InstallDialog.svelte';
   import RestartDialog from './lib/ui/settings/RestartDialog.svelte';
   import AddFileDialog from './lib/ui/files/AddFileDialog.svelte';
+  import LabCancelDialog from './lib/ui/workspace/LabCancelDialog.svelte';
 
   onMount(() => {
     runtime
@@ -38,3 +39,5 @@
 <InstallDialog />
 <RestartDialog />
 <AddFileDialog />
+<!-- Cancel of a job while a notebook's code runs in the kernel -->
+<LabCancelDialog />

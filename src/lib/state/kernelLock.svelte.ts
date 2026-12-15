@@ -5,6 +5,7 @@
 import { HUB_SIGNED_OUT, HUB_STOPPED } from '../backend/kernel/profile';
 import { dataset } from './dataset.svelte';
 import { runtime, type Connection } from './runtime.svelte';
+import { LAB } from './labStrings';
 
 /** The reason on what a kernel can't do in v1 (browser storage, package installs, Resume session). */
 export const KC_NA = 'Not available with a Jupyter kernel yet';
@@ -30,7 +31,7 @@ export interface BackendButton {
   aria: string;
 }
 
-export function backendButton(kernel: boolean, label: string, c: Connection): BackendButton {
+export function backendButton(kernel: boolean, label: string, c: Connection, notebookBusy = false): BackendButton {
   if (!kernel) return { icon: 'monitor', extra: '', tone: '', tip: 'Backend settings', aria: `Backend: ${label}` };
   const tries = c.state === 'reconnecting' && c.attempt ? `${c.attempt} of ${c.of}` : '';
   switch (c.state) {
@@ -42,6 +43,8 @@ export function backendButton(kernel: boolean, label: string, c: Connection): Ba
     case 'restarted':
       return { icon: 'warning', extra: 'restarted · no data', tone: 'danger', tip: 'Kernel restarted · no data', aria: `Backend: ${label}, restarted, no data` };
     default:
+      // a notebook's code runs in the kernel (a notebook on this kernel)
+      if (notebookBusy) return { icon: 'spinner', extra: LAB.busy, tone: 'run', tip: LAB.busy, aria: `Backend: ${label}, ${LAB.busy}` };
       return { icon: 'check', extra: '', tone: '', tip: 'Backend settings', aria: `Backend: ${label}, connected` };
   }
 }

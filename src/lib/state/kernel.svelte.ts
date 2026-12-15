@@ -17,6 +17,9 @@ import { runtime, toErrorInfo, type Connection } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { DATA_LOST } from './kernelRestart.svelte';
+import { lab } from './lab.svelte';
+import { LAB } from './labStrings';
 
 export { KC_NA } from './kernelLock.svelte';
 export const DEFAULT_ADDRESS = 'http://localhost:8888/';
@@ -308,12 +311,15 @@ class KernelUi {
     } else if (c.state === 'connected' && (prev.state === 'reconnecting' || prev.state === 'disconnected')) {
       toasts.push('success', `Reconnected to ${host}`, null, CONN_KEY);
     } else if (c.state === 'restarted') {
+      // the notebook (another client) restarted it: says so, then the data-lost path (Reopen: reopen and replay)
+      if (c.elsewhere) toasts.push('info', lab.attached ? LAB.restarted : LAB.restartedElsewhere);
       if (!dataset.summary) {
         // nothing was lost: the kernel is usable as it is
         runtime.dataBack();
         return;
       }
-      toasts.push('error', 'Kernel restarted · no data', { label: 'Reopen', run: () => this.reopen() }, CONN_KEY);
+      if (c.elsewhere) toasts.push('warning', DATA_LOST, { label: 'Reopen', run: () => this.reopen() }, CONN_KEY);
+      else toasts.push('error', 'Kernel restarted · no data', { label: 'Reopen', run: () => this.reopen() }, CONN_KEY);
     }
   }
 }
