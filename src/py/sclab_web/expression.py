@@ -44,6 +44,7 @@ _BLOCKS = 5
 FULL_NNZ = 50_000_000  # a reversible matrix up to this many stored values is read whole to count the exact cells
 _CHUNK_NNZ = 4_000_000  # stored values per chunk of that pass
 _TOL, _TOL_REL = 1e-3, 2e-6  # |q - round(q)| allowed, q the value in counts (float32 log data: ~2.4e-7 relative)
+_TOL_MAX = 0.01  # never more: past it float32 can't tell whole counts from fractional ones (e.g. thirds in multi-mapped data)
 _MAX_K = 5  # a cell's smallest value may be up to 5 counts
 _REVERSIBLE_MIN = 0.5  # fraction of the sampled cells that must invert for "lognorm_reversible"
 _SUM_SPREAD = 0.01  # expm1 row sums within 1% of their median: near-constant
@@ -93,7 +94,7 @@ def invert_rows(data, indptr):
         u = np.ones(n)
         u[rows] = lo / k
         q = e / u[owner]
-        bad = np.abs(q - np.rint(q)) > _TOL + _TOL_REL * q
+        bad = np.abs(q - np.rint(q)) > np.minimum(_TOL + _TOL_REL * q, _TOL_MAX)
         nbad = np.bincount(owner, weights=bad, minlength=n)
         ok = todo & (nbad == 0)
         unit[ok] = u[ok]
@@ -400,7 +401,7 @@ def rebuild_counts(m):
 
 
 # the generated code's copy of rebuild_counts and invert_rows (plain numpy and scipy); kept equal by the tests
-_HELPER = '''def rebuild_counts(m, tol=1e-3, tol_rel=2e-6, max_k=5):
+_HELPER = '''def rebuild_counts(m, tol=1e-3, tol_rel=2e-6, tol_max=0.01, max_k=5):
     """Counts from log1p(counts scaled per cell): per cell, expm1 divided by its smallest value (or that over
     k = 2..5, the first k giving whole numbers), rounded. Returns (CSR int32 counts, per-cell bool: exact)."""
     import numpy as np
@@ -419,7 +420,7 @@ _HELPER = '''def rebuild_counts(m, tol=1e-3, tol_rel=2e-6, max_k=5):
     unit, exact, todo = lo.copy(), per_row == 0, per_row > 0
     for k in range(1, max_k + 1):
         q = e / (lo / k)[owner]
-        bad = np.bincount(owner, np.abs(q - np.rint(q)) > tol + tol_rel * q, minlength=n)
+        bad = np.bincount(owner, np.abs(q - np.rint(q)) > np.minimum(tol + tol_rel * q, tol_max), minlength=n)
         ok = todo & (bad == 0)
         unit[ok], exact[ok], todo = lo[ok] / k, True, todo & ~ok
     counts = sp.csr_matrix((np.rint(e / unit[owner]).astype(np.int32), csr.indices, csr.indptr), shape=csr.shape)

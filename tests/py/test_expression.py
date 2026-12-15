@@ -132,6 +132,23 @@ def test_k_counts_smallest_value(tmp_path):
     assert exact.all() and np.array_equal(m.toarray(), c)
 
 
+def test_fractional_counts_not_exact():
+    # multi-mapped style: counts in thirds (the smallest a whole count) over a ~4M library; float32 log data can't
+    # resolve a third there, so the relative tolerance (2e-6 * q, ~0.04 at the top) must not pass them as exact
+    rng = np.random.default_rng(7)
+    thirds = (np.exp(rng.normal(6.5, 2.0, (20, 3000))).astype(int) + 4) * (rng.random((20, 3000)) < 0.9)
+    thirds[:, 0] = 3
+    frac = sp.csr_matrix(_lognorm(thirds / 3.0).astype(np.float32))
+    assert (thirds / 3.0).sum(1).min() > 1e6
+    ns = {}
+    exec(expression._HELPER, ns)
+    assert not expression.rebuild_counts(frac)[1].any()
+    assert not ns["rebuild_counts"](frac)[1].any()
+    # ordinary integer counts still are exact
+    whole = sp.csr_matrix(_lognorm(_counts()).astype(np.float32))
+    assert expression.rebuild_counts(whole)[1].all() and ns["rebuild_counts"](whole)[1].all()
+
+
 def test_section_defaults(mixed):
     path, _, _ = mixed
     e = call("dataset.inspect", path=path)["expression"]
