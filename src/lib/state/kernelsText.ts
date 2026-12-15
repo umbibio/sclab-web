@@ -68,7 +68,7 @@ export const KERNELS_TEXT = {
 
   /** on start, a tab without a kernel while free sclab kernels run */
   offerTitle: 'Attach to a running kernel?',
-  offerCount: (n: number) => `${n} running kernel${n === 1 ? '' : 's'} · Attach or start new`,
+  offerCount: (n: number) => `${n} running`,
   startNew: 'Start new kernel',
 
   /** this tab lost its kernel */

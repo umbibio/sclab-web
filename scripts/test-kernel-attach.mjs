@@ -307,7 +307,7 @@ try {
   eq([E.b.kernelId, fake.kernels.size], [KC, [...fake.kernels.keys()].length], 'E attached it, no new kernel');
   // the app's own offer: kernels.offer, answered by a pick
   const p = kernelOffer.choose([{ id: 'x', tag: 'free', busy: false, datasets: [{ id: 'd', name: 'pbmc-12k' }], active: null, memory: 3.1e9, lastActivity: Date.now() - 12 * 60_000, connections: 0 }]);
-  eq([T.offerTitle, T.offerCount(1), kernels.offerRows()[0].names, kernels.offerRows()[0].line], ['Attach to a running kernel?', '1 running kernel · Attach or start new', 'pbmc-12k', `Idle 12${NB}min · 3.1${NB}GB`], 'the offer: compact rows');
+  eq([T.offerTitle, T.offerCount(1), kernels.offerRows()[0].names, kernels.offerRows()[0].line], ['Attach to a running kernel?', '1 running', 'pbmc-12k', `Idle 12${NB}min · 3.1${NB}GB`], 'the offer: compact rows');
   kernels.pick(null);
   eq(await p, null, 'Start new kernel: null');
 
