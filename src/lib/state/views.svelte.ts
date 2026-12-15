@@ -218,7 +218,8 @@ export function controlsOf(spec: ViewSpec): PlotControls {
   };
 }
 
-function specOf(p: PinState, base: { id: string; name: string; created: string }): ViewSpec {
+/** A pin as a view spec (exported for scripts/test-scale.mjs). */
+export function specOf(p: PinState, base: { id: string; name: string; created: string }): ViewSpec {
   const c = p.controls;
   const s = dataset.summary;
   const dims = dimsOf(c, s);

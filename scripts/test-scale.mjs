@@ -1,0 +1,361 @@
+// Axis scales and the hover readout's math, in node (Vite bundles the modules with the Svelte plugin; no DOM, no
+// Python). Synthetic data only. Checks:
+//   - the scale math: forward / inverse round trips, what Log and Log (x+1) leave out, the one combined count across
+//     two axes, the readout formats, the caption note;
+//   - ticks: labeled decades (1, 10, 100, 1k, …) with unlabeled minors at 2–9, 0 on Log (x+1), 1·2·5 and nice steps in
+//     narrow windows, linear unchanged;
+//   - the hover index (plot/render buildGrid + pick): the nearest cell within 8 px against brute force on 200k
+//     clustered points at several zooms, and the lookup time;
+//   - selections on scaled axes: a box back in data units takes the same cells as on the plotted values (and is sclab
+//     code), a lasso keeps its vertices in data units with the scales it was drawn on, its cells and its outline on the
+//     same and on other scales;
+//   - colors on Log, the 1D bins and range texts, the Genes expression scale (dropped zeros, density per plotted unit);
+//   - view persistence: scales saved in web.scales, sclab's log_axes from Log only, older views Linear (or Log where
+//     sclab's log flag says so), Genes views without yscale Linear.
+//
+//   node scripts/test-scale.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'scale-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  plugins: [svelte()],
+  resolve: { conditions: ['browser'] },
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/scale.entry.ts'), formats: ['es'], fileName: 'scale' } },
+});
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+const S = await import(pathToFileURL(join(out, 'scale.js')).href);
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (cond, what) => eq(!!cond, true, what);
+const near = (a, b, tol, what) => ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${what} (${a} ~ ${b})`);
+const section = (name) => console.log(`ok ${name}`);
+
+// a small LCG and normals (deterministic)
+function rng(seed = 7) {
+  let s = seed >>> 0;
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) + 0.5) / 4294967296;
+}
+const R = rng(11);
+const gauss = () => Math.sqrt(-2 * Math.log(R())) * Math.cos(2 * Math.PI * R());
+
+// ---------------------------------------------------------------- scale math
+{
+  const { fwd, inv, transform, droppedCells, fmtAxis, fmtCell, scaleOf } = S;
+  for (const s of ['linear', 'log', 'log1p'])
+    for (const v of [0.001, 0.5, 1, 7, 42, 999, 1234.5, 1e6]) near(inv(s, fwd(s, v)), v, 1e-12, `${s} round trip ${v}`);
+  eq(fwd('log', 1000), 3, 'log10(1000) = 3');
+  near(fwd('log1p', 9), 1, 1e-15, 'log10(1 + 9) = 1');
+  eq(fwd('log1p', 0), 0, 'Log (x+1) keeps 0 at 0');
+  ok(Number.isNaN(fwd('log', 0)) && Number.isNaN(fwd('log', -2)), 'Log leaves out 0 and negatives');
+  ok(Number.isNaN(fwd('log1p', -1)) && Number.isFinite(fwd('log1p', -0.5)), 'Log (x+1) leaves out ≤ −1 only');
+  const v = Float32Array.from([0, 1, 10, -3, NaN, 100, 0]);
+  const t = transform(v, 'log');
+  eq(t.dropped, 3, 'Log: 3 finite values ≤ 0 left out (NaN not counted)');
+  eq(Array.from(t.values).map((a) => (Number.isNaN(a) ? null : a)), [null, 0, 1, null, null, 2, null], 'Log values');
+  eq(transform(v, 'log1p').dropped, 1, 'Log (x+1): only −3 left out');
+  ok(transform(v, 'linear').values === v, 'Linear: the same array');
+  const x = Float32Array.from([0, 1, 0, 5, NaN]);
+  const y = Float32Array.from([0, 0, 2, 3, 4]);
+  eq(droppedCells([x, y], [transform(x, 'log').values, transform(y, 'log').values]), 3, 'both axes on Log: one combined count (a cell at 0 on both counts once)');
+  eq(fmtAxis(4213), '4,210', 'pill: thousands separator, 3 significant digits');
+  eq(fmtAxis(2.4137), '2.41', 'pill 2.41');
+  eq(fmtAxis(0.012345), '0.0123', 'pill 0.0123');
+  eq(fmtAxis(-1250.4), '−1,250', 'pill minus');
+  eq(fmtCell(1532), '1,532', 'tooltip integers in full');
+  eq(fmtCell(3.14159), '3.14', 'tooltip decimals as the axis');
+  eq(scaleOf('bogus'), 'linear', 'unknown scale: Linear');
+  eq(S.droppedNote(120, 'log'), '120 cells ≤ 0 not shown · use Log (x+1)', 'caption note (spec)');
+  eq(S.droppedNote(1, 'log'), '1 cell ≤ 0 not shown · use Log (x+1)', 'caption note, one cell');
+  eq(S.droppedNote(0, 'log'), '', 'no note without dropped cells');
+  eq(S.scaleSuffix('log') + S.scaleSuffix('log1p') + S.scaleSuffix('linear'), ' (log) (log x+1)', 'axis title suffixes');
+  eq(S.binTip('1,000', '1,250', 312), '1,000–1,250 · 312 cells', 'histogram bin readout');
+  eq(S.groupReadout('leiden', '3', '2.41', 1180), 'leiden 3 · median 2.41 · n 1,180', 'group readout');
+  section('scale math');
+}
+
+// ---------------------------------------------------------------- ticks
+{
+  const { axisTicks } = S;
+  const lab = (ts) => ts.filter((t) => !t.minor).map((t) => t.label);
+  const L = Math.log10;
+  let ts = axisTicks(L(0.8), L(2e6), 600, 'log', false);
+  eq(lab(ts), ['1', '10', '100', '1k', '10k', '100k', '1M'], 'decades 1 … 1M labeled');
+  ok(ts.filter((t) => t.minor).length > 0 && ts.filter((t) => t.minor).every((t) => t.label === ''), 'unlabeled minors on wide decades');
+  const minors = ts.filter((t) => t.minor && t.at > 2 && t.at < 3).map((t) => Math.round(10 ** t.at));
+  eq(minors, [200, 300, 400, 500, 600, 700, 800, 900], 'minors at 2–9 × 10^k');
+  ts.filter((t) => !t.minor).forEach((t) => near(10 ** t.at, Number(t.label.replace('k', 'e3').replace('M', 'e6')), 1e-9, `decade at its log ${t.label}`));
+  ts = axisTicks(-12, 12, 300, 'log', false);
+  ok(lab(ts).length <= 7 && ts.every((t) => !t.minor), 'many decades: every n-th, no minors');
+  ts = axisTicks(-0.02, L(1 + 5000), 600, 'log1p', false);
+  eq(lab(ts), ['0', '1', '10', '100', '1k'], 'Log (x+1): 0, 1, 10, 100, 1k (original values)');
+  near(ts.find((t) => t.label === '10').at, L(11), 1e-12, 'Log (x+1): 10 sits at log10(11)');
+  ts = axisTicks(L(500), L(5000), 600, 'log', false);
+  eq(lab(ts), ['500', '1k', '2k', '5k'], 'one decade: 1·2·5');
+  ts = axisTicks(L(1500), L(2500), 600, 'log', false);
+  ok(lab(ts).length >= 3 && ts.every((t) => Number.isFinite(t.at)), 'inside a decade: nice steps placed at their logs');
+  eq(lab(axisTicks(0, 100, 600, 'linear', false)), ['0', '20', '40', '60', '80', '100'], 'linear unchanged');
+  section('ticks');
+}
+
+// ---------------------------------------------------------------- the hover index
+{
+  const { buildGrid, pick } = S;
+  const N = 200_000;
+  const x = new Float32Array(N);
+  const y = new Float32Array(N);
+  // clustered, like an embedding: 12 blobs of different sizes and spreads
+  const centers = Array.from({ length: 12 }, () => [R() * 40 - 20, R() * 40 - 20, 0.3 + R() * 2.5]);
+  for (let i = 0; i < N; i++) {
+    const c = centers[Math.floor(R() ** 1.6 * centers.length)];
+    x[i] = c[0] + gauss() * c[2];
+    y[i] = c[1] + gauss() * c[2];
+  }
+  let lo = [Infinity, Infinity];
+  let hi = [-Infinity, -Infinity];
+  for (let i = 0; i < N; i++) {
+    lo = [Math.min(lo[0], x[i]), Math.min(lo[1], y[i])];
+    hi = [Math.max(hi[0], x[i]), Math.max(hi[1], y[i])];
+  }
+  const tb = performance.now();
+  const grid = buildGrid(x, y, [lo[0], hi[0]], [lo[1], hi[1]]);
+  const buildMs = performance.now() - tb;
+  const rank = new Uint32Array(N);
+  for (let i = 0; i < N; i++) rank[i] = i;
+  const rect = { l: 48, t: 10, w: 900, h: 640 };
+  const NEAR = 8;
+  const views = [
+    ['fit', { x0: lo[0], x1: hi[0], y0: lo[1], y1: hi[1] }],
+    // around the densest blob
+    ['zoom 10×', { x0: centers[0][0] - 2.4, x1: centers[0][0] + 2.4, y0: centers[0][1] - 1.7, y1: centers[0][1] + 1.7 }],
+    ['zoom 200×', { x0: centers[0][0] - 0.11, x1: centers[0][0] + 0.11, y0: centers[0][1] - 0.08, y1: centers[0][1] + 0.08 }],
+  ];
+  const brute = (v, px, py) => {
+    const kx = rect.w / (v.x1 - v.x0);
+    const ky = rect.h / (v.y1 - v.y0);
+    let best = -1;
+    let bd = NEAR * NEAR;
+    for (let i = 0; i < N; i++) {
+      const ex = (x[i] - v.x0) * kx + rect.l - px;
+      const ey = rect.t + rect.h - (y[i] - v.y0) * ky - py;
+      const d = ex * ex + ey * ey;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    return { best, d: best >= 0 ? Math.sqrt(bd) : Infinity };
+  };
+  const dist = (v, i, px, py) => Math.hypot((x[i] - v.x0) * (rect.w / (v.x1 - v.x0)) + rect.l - px, rect.t + rect.h - (y[i] - v.y0) * (rect.h / (v.y1 - v.y0)) - py);
+  for (const [name, v] of views) {
+    let hits = 0;
+    for (let q = 0; q < 300; q++) {
+      const px = rect.l + R() * rect.w;
+      const py = rect.t + R() * rect.h;
+      const b = brute(v, px, py);
+      const g = pick(grid, x, y, rank, v, rect, px, py, 0, NEAR);
+      if (b.best < 0) eq(g, -1, `${name}: nothing within 8 px (brute force agrees)`);
+      else {
+        hits++;
+        near(dist(v, g, px, py), b.d, 1e-3, `${name}: nearest within 8 px as brute force`);
+      }
+    }
+    ok(hits > 0, `${name}: some queries hit a cell`);
+  }
+  // time per lookup, 200k points, the radius the scatter uses (topmost within the marker, else nearest within 8 px)
+  const timeIt = (v) => {
+    const Q = 20_000;
+    const qs = Float64Array.from({ length: 2 * Q }, () => R());
+    const t0 = performance.now();
+    let s = 0;
+    for (let q = 0; q < Q; q++) s += pick(grid, x, y, rank, v, rect, rect.l + qs[2 * q] * rect.w, rect.t + qs[2 * q + 1] * rect.h, 3, NEAR);
+    return { us: ((performance.now() - t0) * 1000) / Q, s };
+  };
+  const tf = timeIt(views[0][1]);
+  const tz = timeIt(views[1][1]);
+  console.log(`  hover index, 200,000 clustered points: build ${buildMs.toFixed(1)} ms; lookup ${tf.us.toFixed(1)} µs (fit), ${tz.us.toFixed(1)} µs (zoom 10×), mean of 20,000`);
+  ok(tf.us < 1000 && tz.us < 1000, 'lookup well under a frame');
+  section('hover index (nearest within 8 px vs brute force, 200k points)');
+}
+
+// ---------------------------------------------------------------- selections on scaled axes
+{
+  const { drawnToData, outlineOn, cellsInShape, inBox, inPolygon, transform, fwd } = S;
+  const N = 20_000;
+  const rx = new Float32Array(N);
+  const ry = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    rx[i] = R() < 0.05 ? 0 : Math.round(10 ** (2 + 2 * R())); // counts, some zeros
+    ry[i] = R() < 0.05 ? 0 : 10 ** (1 + 2.5 * R());
+  }
+  const sc = ['log', 'log'];
+  const px = transform(rx, 'log').values;
+  const py = transform(ry, 'log').values;
+  // a box drawn on the log axes (plotted units)
+  const box = { type: 'box', x: [2.5, 3.4], y: [1.5, 3] };
+  const d = drawnToData(box, sc);
+  near(d.x[0], 10 ** 2.5, 1e-12, 'box x back to counts');
+  near(d.y[1], 1000, 1e-12, 'box y back to values');
+  const onPlotted = inBox(px, py, 2.5, 3.4, 1.5, 3);
+  const onData = cellsInShape({ type: 'box', dims: ['a', 'b'], ...d }, { x: rx, y: ry }, { x: px, y: py }, sc);
+  let diff = 0;
+  let cnt = 0;
+  for (let i = 0; i < N; i++) {
+    diff += onPlotted[i] !== onData[i] ? 1 : 0;
+    cnt += onData[i];
+  }
+  ok(cnt > 100, `the box takes cells (${cnt})`);
+  ok(diff <= 2, `box in data units takes the cells the plotted box does (${diff} differ at float32 edges)`);
+  ok(!('scales' in d), 'a box needs no scales: it is sclab code (between on the values)');
+  // the record: a box on log axes is exact (filter_rows shape in data units), a lasso a mask
+  const sel = (shape, exact, why) => ({ key: 'k', total: N, mask: onData, count: cnt, shapes: [{ op: 'set', shape, on: 'a × b', exact, why }], filters: [] });
+  const boxShape = { type: 'box', dims: ['a', 'b'], ...d };
+  const fp = S.toFilterParams(sel(boxShape, true));
+  ok('shape' in fp && fp.shape.x[0] === d.x[0], 'box on log axes recorded as sclab code in data units');
+  // a lasso drawn on the log axes
+  const poly = [
+    [2.2, 1.2],
+    [3.8, 1.6],
+    [3.6, 3.2],
+    [2.6, 3.4],
+  ];
+  const l = drawnToData({ type: 'lasso', polygon: poly }, sc);
+  eq(l.scales, ['log', 'log'], 'lasso keeps the scales it was drawn on');
+  near(l.polygon[1][0], 10 ** 3.8, 1e-12, 'lasso vertices in data units');
+  const lassoShape = { type: 'lasso', dims: ['a', 'b'], ...l };
+  const lp = inPolygon(px, py, poly);
+  const ld = cellsInShape(lassoShape, { x: rx, y: ry }, { x: px, y: py }, sc);
+  eq(Array.from(ld).reduce((a, b) => a + b, 0), Array.from(lp).reduce((a, b) => a + b, 0), 'lasso cells as drawn on the plotted values');
+  // the same lasso evaluated from a linear plot (other scales): its edges stay straight in log space
+  const lin = cellsInShape(lassoShape, { x: rx, y: ry }, { x: rx, y: ry }, ['linear', 'linear']);
+  let ldiff = 0;
+  for (let i = 0; i < N; i++) ldiff += lin[i] !== lp[i] ? 1 : 0;
+  eq(ldiff, 0, 'lasso cells the same when shown on linear axes');
+  ok('mask' in S.toFilterParams(sel(lassoShape, false, 'log axes')), 'lasso on log axes recorded as a mask');
+  // outlines: same scales give the drawn polygon back; linear axes bend its edges (more points, at the values)
+  const same = outlineOn(lassoShape, sc);
+  same.forEach((p, k) => near(p[0], poly[k][0], 1e-9, `outline vertex ${k} back where drawn`));
+  const bent = outlineOn(lassoShape, ['linear', 'linear']);
+  ok(bent.length === 4 * 24, 'outline on linear axes: each edge followed in 24 steps');
+  near(bent[0][0], 10 ** 2.2, 1e-9, 'bent outline starts at the vertex value');
+  near(bent[12][0], 10 ** ((2.2 + 3.8) / 2), 1e-6, 'bent outline mid-edge at the log-space midpoint');
+  const bo = outlineOn(boxShape, ['log', 'linear']);
+  near(bo[0][0], 2.5, 1e-9, 'box outline on a log x');
+  near(bo[1][1], 1000, 1e-9, 'box outline on a linear y');
+  const neg = outlineOn({ type: 'box', dims: ['a', 'b'], x: [-5, 10], y: [1, 2] }, ['log', 'linear']);
+  ok(neg[0][0] < -1e6, 'a corner the log axis leaves out sits far off the plot');
+  ok(Number.isFinite(fwd('log', d.x[0])), 'box ends are drawable on log');
+  section('selection under a log axis');
+}
+
+// ---------------------------------------------------------------- colors, 1D, Genes
+{
+  const values = Float32Array.from([0, 1, 10, 100, 1000, NaN]);
+  const color = { kind: 'numeric', column: 'total_counts', values, range: [0, 1000], n_nan: 1 };
+  const lin = S.encode(6, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false });
+  const lg = S.encode(6, color, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false, scale: 'log' });
+  eq([lg.legend.min, lg.legend.max, lg.legend.na], [1, 1000, 2], 'Log color: ends in own units, the 0 joins NA');
+  ok(lg.slot[2] - lg.slot[1] === lg.slot[3] - lg.slot[2], 'Log color: decades evenly spaced on the colormap');
+  ok(lin.slot[2] - lin.slot[1] < lin.slot[4] - lin.slot[3], 'Linear color: not');
+  eq(lg.valueText(3), '100', 'tooltip value stays in own units');
+  // 1D: log-spaced bins, range texts
+  const v = transform1(Float32Array.from([1, 10, 100, 1000, 10, 100]));
+  const h = S.histogram(v, 0, 3, 3);
+  eq(Array.from(h.counts), [1, 2, 3], 'equal bins in log10 = log-spaced bins of the values');
+  const geo = { kind: 'h', x0: 0, x1: 300, y0: 0, y1: 100, lo: 0, hi: 3, bins: h.counts };
+  eq(S.binAt(geo, 150, 50), { lo: 1, hi: 2, n: 2 }, 'the bin under the pointer (plotted units)');
+  eq(S.rangeLabel('total_counts', Math.log10(1671), Math.log10(4649), 'log'), 'total_counts 1,671–4,649', 'range on Log in counts');
+  eq(S.rangeText(Math.log10(1 + 41), 'log1p'), '41', 'range end on Log (x+1) back to the value');
+  // Genes: the expression scale on a violin model
+  const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5); // 0 … 5
+  const dens = Float32Array.from(grid, (g) => (g > 0 ? 0.2 : 0));
+  const unit = { label: 'a', slab: '', gi: 0, si: 0, color: '#000', n: 100, pct: 0.6, q1: 0, med: 1.5, q3: 3, tlo: 0, thi: 5, p5: 0, p95: 4.5, dens, peak: 0.2, pts: [0, 1, 2, 0] };
+  const m = { kind: 'cat', units: [unit], grid, wmax: 0.2, nG: 1, nS: 1, nAll: 1, split: '', splitLabels: [], splitColors: [], ylo: 0, yhi: 5, n: 100 };
+  const ml = S.scaleModel(m, 'log');
+  eq(ml.dropped, 40, 'Genes on Log: cells not expressing left out (n × (1 − pct))');
+  eq(ml.grid.length, 10, 'violin grid: the 0 left out');
+  near(ml.units[0].dens[0], 0.2 * Math.LN10 * 0.5, 1e-6, 'density per plotted unit (× dv/du = ln10 · v)');
+  eq(ml.units[0].q1, -Infinity, 'a quartile at 0 sits at the axis floor');
+  eq(ml.units[0].pts.filter(Number.isFinite).length, 2, 'strip points at 0 not drawn');
+  ok(ml.raw === m, 'tooltips read the values in own units');
+  const G = S.geometry(ml, 600, 400);
+  const Ys = S.yScale(ml, G);
+  eq(Ys.Y(-Infinity), Ys.Y(Ys.lo), 'Y(-Infinity) at the floor');
+  near(Ys.V(Ys.Y(0.3)), 0.3, 1e-9, 'V inverts Y (crosshair)');
+  ok(Ys.T.labels && Ys.T.labels.length >= 2, `Genes log ticks labeled (${Ys.T.labels})`);
+  eq(S.tipOf(ml, 0, 'leiden', '', false).lines[1].startsWith('Median 1.50'), true, 'Genes tooltip median in own units');
+  eq(S.scaleModel(m, 'log1p').dropped, 0, 'Log (x+1) keeps zeros');
+  eq(S.scaleModel(m, 'linear'), m, 'Linear: the model itself');
+  section('colors, 1D bins and ranges, Genes expression scale');
+}
+
+function transform1(v) {
+  return S.transform(v, 'log').values;
+}
+
+// ---------------------------------------------------------------- view persistence
+{
+  const { controlsOf, specOf, stateKey, freshControls, dataset, genesFigOf } = S;
+  dataset.summary = {
+    n_obs: 100,
+    obs: [
+      { name: 'total_counts', kind: 'numeric' },
+      { name: 'n_genes_by_counts', kind: 'numeric' },
+      { name: 'pct_counts_mt', kind: 'numeric' },
+      { name: 'leiden', kind: 'categorical' },
+    ],
+    obsm: [{ key: 'X_umap', width: 2 }],
+    layers: [],
+    history: [],
+  };
+  const c = { ...freshControls('metadata', ['total_counts', 'pct_counts_mt']), scale_2: 'log1p', scale_color: 'log', color: 'pct_counts_mt' };
+  eq([c.scale_1, c.scale_2], ['log', 'log1p'], 'a count column starts on Log');
+  const pin = { controls: c, zoom: null, camera: null, size: [800, 600], markerPx: 3, layer: null };
+  const spec = specOf(pin, { id: 'v1', name: 'View 1', created: 'now' });
+  eq(spec.web.scales, { x: 'log', y: 'log1p', color: 'log' }, 'pinned: the scales in web.scales');
+  eq([spec.controls.log_axes_1, spec.controls.log_axes_2], [true, false], "sclab's log_axes: Log only (Log (x+1) is not sclab's)");
+  const back = controlsOf(JSON.parse(JSON.stringify(spec)));
+  eq([back.scale_1, back.scale_2, back.scale_color], ['log', 'log1p', 'log'], 'restored: the same scales');
+  eq(stateKey(back, null), stateKey(c, null), 'restored state key matches the pinned one');
+  ok(stateKey({ ...c, scale_2: 'linear' }, null) !== stateKey(c, null), 'a scale change is a change since pin');
+  // older views: no web.scales
+  const old = { v: 3, id: 'o', name: 'Old', created: '', source: 'controls', controls: { data_key: 'metadata', n_dimensions: '2D', selected_axes_1: 'pct_counts_mt', selected_axes_2: 'n_genes_by_counts' }, web: {} };
+  const oc = controlsOf(old);
+  eq([oc.scale_1, oc.scale_2, oc.scale_color], ['linear', 'linear', 'linear'], 'older view without scales: Linear');
+  const oldLog = { ...old, controls: { ...old.controls, log_axes_2: true } };
+  eq(controlsOf(oldLog).scale_2, 'log', "older view with sclab's log_axes_2: Log, as it was drawn");
+  const emb = { ...old, controls: { ...old.controls, data_key: 'X_umap', log_axes_1: true }, web: { scales: { x: 'log' } } };
+  eq(controlsOf(emb).scale_1, 'linear', 'embeddings: always Linear');
+  // 1D: the scale written out (a count column's default Log), older 1D views keep the count default
+  const c1 = { ...c, n_dimensions: '1D', dist: { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin' } };
+  const s1 = specOf({ ...pin, controls: c1 }, { id: 'v2', name: 'View 2', created: '' });
+  eq(s1.web.dist.scale, 'log', '1D pin: the scale as shown');
+  eq(S.scaleOfDist(controlsOf(JSON.parse(JSON.stringify(s1))).dist), 'log', '1D restored on Log');
+  const p1 = { ...c1, dist: { ...c1.dist, v: 'obs:pct_counts_mt' } };
+  eq(S.scaleOfDist(S.distOf(p1)), 'linear', '1D older view of a non-count column: Linear');
+  // Genes views: options without yscale are Linear
+  const gv = { v: 3, id: 'g', name: 'G', created: '', source: 'genes', controls: {}, genes: { gene: 'CD3E', layer: null, x: 'leiden', split: '', o: { mark: 'violin' } } };
+  eq(genesFigOf(gv).o.yscale, 'linear', 'older Genes view: Expression scale Linear');
+  const gv2 = { ...gv, genes: { ...gv.genes, o: { yscale: 'log1p' } } };
+  eq(genesFigOf(gv2).o.yscale, 'log1p', 'Genes view keeps its Expression scale');
+  section('view persistence (old views → Linear)');
+}
+
+console.log(`ok · ${n} checks on axis scales and the hover readout`);
+process.exit(0);
