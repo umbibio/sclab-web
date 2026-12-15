@@ -211,6 +211,9 @@ export interface PluginInfo {
   steps: { name: string; title: string; category: string }[];
   /** why it was not loaded ("ImportError: ..."), else null */
   error: string | null;
+  /** the pip names its steps miss (a step unavailable for a missing package; packages.list checks on every call, env.info
+   *  at boot): Settings → Packages lists them with the command to install. Absent: none, or an older sclab-web */
+  needs?: string[];
 }
 
 export interface PackageVersion {

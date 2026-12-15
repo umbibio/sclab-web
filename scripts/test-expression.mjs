@@ -69,7 +69,6 @@ eq([...exprMarks([ok('QC'), ok('PCA'), ok('set_layer_roles'), ok('UMAP')])], ['Q
 eq([...exprMarks([ok('QC'), ok('set_layer_roles'), ok('QC')])], [], 'marks: a rerun clears');
 eq([...exprMarks([ok('QC'), ok('transform_layer', { params: { role: 'scaled', analyze: false } })])], [], 'marks: a Transform layer that changed no role');
 eq([...exprMarks([ok('QC'), ok('transform_layer', { params: { role: 'counts', analyze: false } })])], ['QC'], 'marks: a new Raw counts layer');
-eq([E.reasonLinks('Set layer roles first'), E.reasonLinks('Needs raw counts · see Layer roles'), E.reasonLinks('Needs log-normalized data · see Layer roles'), E.reasonLinks('Needs PCA')], [{ head: '', kind: 'roles' }, { head: 'Needs raw counts · see ', kind: 'both' }, { head: 'Needs log-normalized data · see ', kind: 'both' }, null], 'the reasons that link to the steps');
 eq(E.ROLES_TIP, 'Ran before layer roles changed · rerun to update', 'the mark tooltip');
 
 // ---------- the size check: a file with X and counts shows nothing new ----------

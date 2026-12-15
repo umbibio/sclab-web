@@ -3,7 +3,10 @@
 // run through the stores, and the step panel and Settings · Packages render to HTML with the same stores. No DOM, no
 // Python. Checks: the step is in All steps under its own category (Annotation), its generic panel renders its params
 // (Choice, Bool, Text; Clusters disabled until Majority voting), Run records it in History with its resolved params
-// and adds colorable obs columns; Settings lists the plugins (Loaded, Failed · error).
+// and adds colorable obs columns; Settings lists the plugins (Loaded, Failed · error, No plugins installed). The plugin
+// marker (a puzzle piece with the tooltip "Plugin · <package> <version>") sits on the step's chip and its All steps row,
+// and the panel has the muted line; a sclab step has neither. The reasons that end in link words (see Layer roles,
+// install it in Settings → Packages) render as buttons; a missing package lists its command under the plugin.
 //
 //   node scripts/test-plugins.mjs
 import { mkdtempSync } from 'node:fs';
@@ -28,7 +31,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { render, dataset, packages, runtime, steps, ui, openPending, StepPanel, PackagesSection } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { render, dataset, packages, runtime, steps, ui, openPending, StepPanel, StepChip, StepCatalog, NeedsLoad, PackagesSection, reasonLink, LAYER_ROLES_STEP } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -36,6 +39,10 @@ const eq = (got, want, what) => {
   const a = JSON.stringify(got);
   const b = JSON.stringify(want);
   if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const assert = (cond, what) => {
+  n++;
+  if (!cond) throw new Error(`FAILED: ${what}`);
 };
 const has = (html, text, what) => {
   n++;
@@ -62,6 +69,21 @@ const group = steps.catalog.find((g) => g.id === 'annotation');
 eq([group?.label, group?.rows.map((r) => r.item.step.name)], ['Annotation', ['celltypist']], 'All steps: the plugin step under its own category');
 eq(steps.catalog.at(-1).id, 'annotation', 'after sclab’s categories');
 
+// ---------- the plugin marker: the chip, All steps, the panel ----------
+const TIP = 'Plugin · sclab-celltypist 0.1.0';
+const mark = (h) => (h.match(/class="[^"]*plug[^"]*"[^>]*title="([^"]*)"/g) ?? []).length;
+const ct = steps.items.find((i) => i.step.name === 'celltypist');
+const qc = steps.items.find((i) => i.step.name === 'qc');
+let h = render(StepChip, { props: { item: ct } }).body;
+has(h, `title="${TIP}"`, 'the chip: the marker tooltip');
+has(h, 'width:12px;height:12px', 'the chip: the marker is 12 px');
+eq(mark(h), 1, 'the chip: one marker');
+h = render(StepChip, { props: { item: qc } }).body;
+eq([mark(h), h.includes('Plugin ·')], [0, false], 'a sclab step: no marker');
+h = render(StepCatalog, { props: { focusOnMount: false, onenter() {}, onleave() {}, onpin() {} } }).body;
+eq(mark(h), 1, 'All steps: the marker on the plugin step only');
+has(h, `title="${TIP}"`, 'All steps: the marker tooltip');
+
 // ---------- the generic panel ----------
 steps.pick('celltypist');
 await steps.refreshPanel('celltypist');
@@ -71,9 +93,11 @@ eq([panel.params.model.value, panel.params.layer.value, panel.params.over_cluste
   ['Immune_All_Low.pkl', 'counts', false, null, 'Python · celltypist.annotate'], 'panel state');
 let html = render(StepPanel, { props: {} }).body;
 let t = text(html);
-for (const label of ['CellTypist', 'Model', 'Input', 'Majority voting', 'Clusters', 'Column prefix', 'Python · celltypist.annotate']) has(t, label, `panel shows ${label}`);
-has(t, 'Immune_All_High.pkl · download', 'a model not downloaded says so');
-has(t, 'counts · normalized here', 'the input option');
+for (const label of ['CellTypist', 'Model', 'Layer', 'Majority voting', 'Clusters', 'Column prefix', 'Python · celltypist.annotate']) has(t, label, `panel shows ${label}`);
+has(t, 'Immune_All_High.pkl · downloads on first run', 'a model not downloaded says so');
+has(t, 'counts · normalized for this step', 'the layer option');
+has(t, 'Plugin · sclab-celltypist 0.1.0', 'the panel: the plugin line under the title');
+assert(!text(html).includes('Input'), 'no Input param');
 has(html, 'value="celltypist"', 'the prefix field');
 eq((html.match(/<select[^>]*disabled/g) ?? []).length, 1, 'Clusters disabled without majority voting');
 
@@ -102,6 +126,65 @@ t = text(render(PackagesSection, { props: {} }).body);
 has(t, 'Plugins', 'the section');
 has(t, 'sclab-celltypist CellTypist 0.1.0 Loaded', 'a loaded plugin: name, steps, version, status');
 has(t, "sclab-scvi — 0.0.3 Failed · ModuleNotFoundError: No module named 'scvi'", 'a failed plugin and why');
+assert(!t.includes('Needs celltypist'), 'nothing to install while celltypist is there');
+const none = runtime.env.plugins;
+runtime.env.plugins = [];
+packages.info = { ...packages.info, plugins: [] };
+has(text(render(PackagesSection, { props: {} }).body), 'No plugins installed', 'Settings: no plugins');
+assert(!text(render(PackagesSection, { props: {} }).body).includes('None installed'), 'the old text is gone');
+runtime.env.plugins = none;
+await packages.refresh();
+
+// ---------- reasons with link words ----------
+/** `words` rendered as the link button */
+const isLink = (h, words) => h.includes(`>${words}</button>`) && /<button[^>]*class="load[^"]*"[^>]*>[^<]*<\/button>/.test(h);
+const linkIn = (msg) => render(NeedsLoad, { props: { message: msg } }).body;
+const roles = 'Needs raw counts or log-normalized data · see Layer roles';
+h = linkIn(roles);
+assert(isLink(h, 'Layer roles') && isLink(h, 'Transform layer'), 'see Layer roles: Layer roles and Transform layer are links');
+has(text(h), roles, 'the reason reads whole');
+const why = 'Needs celltypist · install it in Settings → Packages';
+h = linkIn(why);
+assert(isLink(h, 'install it in Settings → Packages'), 'install it in Settings → Packages is a link');
+has(text(h), why, 'the missing-package reason reads whole');
+eq(linkIn('Needs PCA').includes('<button'), false, 'another reason: plain text');
+
+// the panel under Run (a reason of the step) and the missing package, through the mock
+const split = [
+  ["raw_log1p isn't log1p of 10,000 counts per cell · choose raw counts instead", false],
+  ['hvg_log1p has only some genes · CellTypist needs all genes', false],
+  ['Column prefix required', false],
+  ['No model downloaded · connect to the internet to get one', false],
+  [roles, true],
+];
+for (const [reason, link] of split) {
+  runtime.backend.pluginState = { reason };
+  await steps.refreshPanel('celltypist');
+  const p = text(render(StepPanel, { props: {} }).body);
+  has(p, reason, `the panel shows "${reason}"`);
+  eq(isLink(render(StepPanel, { props: {} }).body, 'Layer roles'), link, `link on "${reason}"`);
+  eq(steps.canRun('celltypist'), false, `blocked by "${reason}"`);
+}
+runtime.backend.pluginState = { missing: true };
+await steps.refreshPanel('celltypist');
+html = render(StepPanel, { props: {} }).body;
+assert(isLink(html, 'install it in Settings → Packages'), 'the panel: the missing package links to Settings');
+has(text(html), 'Needs celltypist · install it in Settings → Packages', 'the panel: the missing package');
+eq(steps.canRun('celltypist'), false, 'a missing package blocks Run');
+await packages.refresh();
+t = text(render(PackagesSection, { props: {} }).body);
+has(t, 'Needs celltypist', 'Settings: what the plugin misses');
+runtime.backend.pluginState = {};
+await steps.refreshPanel('celltypist');
+await packages.refresh();
+eq(steps.canRun('celltypist'), true, 'runnable again');
+// where the words go (clicking needs a DOM: the targets are checked)
+eq(reasonLink(why)?.target, { settings: 'packages' }, 'install it in Settings → Packages opens Settings at Packages');
+eq(reasonLink(roles)?.target, { step: LAYER_ROLES_STEP }, 'see Layer roles opens the Layer roles step');
+eq(reasonLink(roles)?.head, 'Needs raw counts or log-normalized data · see ', 'the words before the link');
+eq(reasonLink(roles)?.also, [{ text: 'Transform layer', target: { step: 'transform_layer' } }], 'then Transform layer');
+eq(reasonLink('Set layer roles first')?.target, { step: LAYER_ROLES_STEP }, 'Set layer roles first opens Layer roles');
+eq(reasonLink('see Layer roles'), null, 'the link words alone are no reason');
 
 console.log(`test-plugins: ${n} checks ok`);
 process.exit(0);

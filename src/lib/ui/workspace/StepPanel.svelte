@@ -32,6 +32,7 @@
   import GeneField from './GeneField.svelte';
   import GeneXField from './GeneXField.svelte';
   import NeedsLoad from './NeedsLoad.svelte';
+  import { pluginOf, pluginText } from '../../state/plugins';
   import ParamField from './ParamField.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
   import PseudotimeSections from './PseudotimeSections.svelte';
@@ -56,6 +57,8 @@
   const busy = $derived(steps.busy);
   const mine = $derived(busy && job.step === name && job.phase !== 'restoring');
   const reasons = $derived(steps.reasons(name));
+  /** "sclab-celltypist 0.1.0" for a plugin's step: the muted line under the title */
+  const plugin = $derived(pluginOf(runtime.env?.plugins, schema?.name ?? ''));
   /** cells the step's last run saw, after a Keep / Drop (0: not marked) */
   const ranOn = $derived(steps.ranOn(name));
   /** ran before the layer roles changed */
@@ -193,10 +196,11 @@
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
         <h3>{steps.label(name)}</h3>
+        {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}
         {#if reasons.unavailable}
-          <p class="cap">{reasons.unavailable}</p>
+          <p class="cap"><NeedsLoad message={reasons.unavailable} /></p>
         {:else if offer}
           <p class="cap">
             {offerLine} ·

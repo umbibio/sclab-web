@@ -24,7 +24,6 @@ export const OPEN_VIEW_ONLY = 'Open view-only';
 export const VIEW_ONLY_TAG = 'View only';
 export const BANNER = 'View only · layer roles not set';
 export const BANNER_BUTTON = 'Set layer roles';
-export const ROLES_LINK = 'Layer roles';
 export const TRANSFORM_LINK = 'Transform layer';
 /** "Raw counts · counts has it": the Raw counts option of the other rows, disabled */
 export const rawTaken = (name: string) => `${ROLE_LABELS.counts} · ${name} has it`;
@@ -37,14 +36,6 @@ export const NEEDS_COUNTS = 'Needs raw counts · see Layer roles';
 export const NEEDS_LOGNORM = 'Needs log-normalized data · see Layer roles';
 /** The earlier-step mark's tooltip after the Layer roles step (or a Transform layer that changed them) ran. */
 export const ROLES_TIP = 'Ran before layer roles changed · rerun to update';
-
-/** How a reason links to the steps: "roles" (all of it: Set layer roles first), "both" (Needs … · see Layer roles, then
- *  links to Layer roles and Transform layer), null (no link). */
-export function reasonLinks(msg: string | null | undefined): { head: string; kind: 'roles' | 'both' } | null {
-  if (msg === SET_ROLES_FIRST) return { head: '', kind: 'roles' };
-  if (msg === NEEDS_COUNTS || msg === NEEDS_LOGNORM) return { head: msg.slice(0, msg.indexOf(' · ') + 3) + 'see ', kind: 'both' };
-  return null;
-}
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 

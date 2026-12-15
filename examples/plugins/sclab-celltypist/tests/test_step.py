@@ -56,7 +56,7 @@ def test_panel(session):
     assert state["params"]["model"]["value"] == MODEL
     assert state["params"]["layer"]["value"] == "counts"
     state = session.panel_state("celltypist", {"key_added": " "})
-    assert state["reason"] == "Name the columns"
+    assert state["reason"] == "Column prefix required"
 
 
 def test_run_history_code(session):

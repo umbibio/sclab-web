@@ -36,6 +36,10 @@ GROUP = "sclab_web.plugins"
 # the steps every ProcessorCore adds itself (the history's and the codegen's names): a plugin step can't take them
 _RESERVED = {"filter_rows", "apply_label", "drop_columns", "add_column", "set_categories", "load", "merge"}
 
+# appended to the reason of a plugin step that is unavailable for a missing package (a sclab Missing, which carries the
+# pip names it needs): the app links the words to Settings → Packages (state/reasonLinks.ts), which lists the command
+INSTALL_HINT = "install it in Settings → Packages"
+
 _plugins: list[dict] | None = None  # the plugins loaded, once per process (see load)
 _classes: dict[str, list] = {}  # "<package>:<entry point>" -> the step classes it registered
 
@@ -79,19 +83,33 @@ def _problem(step, taken: set) -> str | None:
 
     name, description = getattr(step, "name", None), getattr(step, "description", None)
     if not isinstance(name, str) or not name or not isinstance(description, str) or not description:
-        return "step without name or description"
+        return "Step has no name or description"
     for key in (name, description):
         if key in taken:
-            return f"step name taken · {key}"
+            return f"Step name already used · {key}"
     if getattr(step, "params", None) is not None:  # notebook-only steps (no params) are listed as unavailable
         json.dumps(step_schema(step))
     return None
 
 
 def _guard(step, plugin: str) -> None:
-    """Make the step's constructor raise PluginError for anything but an ImportError (see the module doc)."""
+    """Make the step's constructor raise PluginError for anything but an ImportError (see the module doc), and its
+    ``unavailable`` reason for a missing package end with :data:`INSTALL_HINT`."""
     if not isinstance(step, type) or "_sclab_web_guarded" in vars(step):  # a LazyStep: built in a notebook only
         return
+    unavailable = step.unavailable
+
+    @functools.wraps(unavailable)
+    def with_hint(self, params):
+        reason = unavailable(self, params)
+        needs = getattr(reason, "needs", None)
+        if reason and needs and INSTALL_HINT not in reason:
+            from sclab._compat import Missing
+
+            return Missing(f"{reason} · {INSTALL_HINT}", needs)
+        return reason
+
+    step.unavailable = with_hint
     init = step.__init__
 
     @functools.wraps(init)
@@ -163,7 +181,7 @@ def _load_one(ep) -> dict:
 def load() -> list[dict]:
     """Load every ``sclab_web.plugins`` entry point (once per process; later calls return the same list). Per plugin:
     ``name`` (the entry point's), ``package`` and ``version`` (its distribution's), ``steps`` (``name``, ``title``,
-    ``category`` of each step it registered) and ``error`` (None, or why it was not loaded)."""
+    ``category`` of each step it registered) and ``error`` (None, or why it was not loaded). :func:`info` adds ``needs``."""
     global _plugins
     if _plugins is not None:
         return _plugins
@@ -182,9 +200,28 @@ def load() -> list[dict]:
     return _plugins
 
 
+def _needs(plugin: dict, label: str) -> list[str]:
+    """The pip names the plugin's steps miss (the ``needs`` of a sclab ``Missing`` as their ``unavailable`` returns it
+    for default params, which must not depend on the data), in order, once: what Settings → Packages offers to copy."""
+    out: list[str] = []
+    for step in _classes.get(f"{label}:{plugin['name']}", []):
+        if not isinstance(step, type):
+            continue
+        try:
+            reason = step.unavailable(object.__new__(step), {})
+        except Exception:  # noqa: BLE001 - a step that needs its constructor's state: nothing to say
+            continue
+        out += [n for n in getattr(reason, "needs", None) or [] if n not in out]
+    return out
+
+
 def info() -> list[dict]:
-    """:func:`load`'s list, as plain data (copies)."""
-    return [{**p, "steps": [dict(s) for s in p["steps"]]} for p in load()]
+    """:func:`load`'s list, as plain data (copies), with ``needs``: the packages its steps miss (see :func:`_needs`;
+    checked on every call, installing one shows up at once)."""
+    return [
+        {**p, "steps": [dict(s) for s in p["steps"]], "needs": _needs(p, p["package"] or p["name"])}
+        for p in load()
+    ]
 
 
 def reset() -> None:

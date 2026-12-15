@@ -470,7 +470,7 @@ MOCK_STEPS.push(
     params: [
       P({ type: 'Choice', name: 'model', label: 'Model', options: { source: 'CellTypistModels' }, default: { source: 'CellTypistDefaultModel' },
         help: "Downloaded on first use to celltypist's models folder" }),
-      P({ type: 'Choice', name: 'layer', label: 'Input', options: { source: 'CellTypistInputs' }, default: { source: 'CellTypistDefaultInput' },
+      P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'CellTypistInputs' }, default: { source: 'CellTypistDefaultInput' },
         help: 'Counts, normalized to 10,000 per cell and log1p here, or a log1p layer like that' }),
       P({ type: 'Bool', name: 'majority_voting', label: 'Majority voting', default: false, help: 'Refine the labels by the most common one per cluster' }),
       P({ type: 'Choice', name: 'over_clustering', label: 'Clusters', options: { source: 'CellTypistClusters' }, default: null, enabled: { source: 'dynamic' },
@@ -481,8 +481,8 @@ MOCK_STEPS.push(
 /** CellTypist's mock models: the downloaded one, others offered for download (the plugin's labels) */
 const CT_MODELS: [string, unknown][] = [
   ['Immune_All_Low.pkl', 'Immune_All_Low.pkl'],
-  ['Immune_All_High.pkl · download', 'Immune_All_High.pkl'],
-  ['Adult_Human_Skin.pkl · download', 'Adult_Human_Skin.pkl'],
+  ['Immune_All_High.pkl · downloads on first run', 'Immune_All_High.pkl'],
+  ['Adult_Human_Skin.pkl · downloads on first run', 'Adult_Human_Skin.pkl'],
 ];
 const CT_TYPES = ['B cells', 'CD4 T cells', 'CD8 T cells', 'NK cells', 'Classical monocytes', 'DC'];
 
@@ -510,7 +510,7 @@ function mockSource(src: { source: string; param?: string }, values: Record<stri
     case 'CellTypistModels':
       return CT_MODELS;
     case 'CellTypistInputs':
-      return [['counts · normalized here', 'counts'], ...pairs(MOCK_SUMMARY.layers.filter((l) => l !== 'counts' && l.endsWith('log1p')))];
+      return [['counts · normalized for this step', 'counts'], ...pairs(MOCK_SUMMARY.layers.filter((l) => l !== 'counts' && l.endsWith('log1p')))];
     case 'CellTypistClusters':
       return [['Auto', null], ...pairs(columns)];
     default:
@@ -569,7 +569,7 @@ function mockPanel(
     // the plugin: Clusters only with majority voting; its own reasons
     params.over_clustering.enabled = params.majority_voting.value === true;
     tool = 'Python · celltypist.annotate';
-    if (!String(params.key_added.value ?? '').trim()) reason = 'Name the columns';
+    if (!String(params.key_added.value ?? '').trim()) reason = 'Column prefix required';
   }
   return { params, unavailable, reason, warning: null, error: null, tool, running: false, actions: {} };
 }
@@ -877,6 +877,9 @@ export class MockBackend implements Backend {
     const info = this.expr?.info ?? PLAIN;
     return { info, roles: { ...(this.expr?.note?.roles ?? info.roles) } };
   }
+  /** What a test sets to see the CellTypist plugin's reasons: `missing` (celltypist not installed: its reason links to
+   *  Settings → Packages, which lists the command), `reason` (a panel_state reason of its own). */
+  pluginState: { missing?: boolean; reason?: string } = {};
   /** `?backend=mock&batches=1`: the data has a batch column (workflow slots with when = "has_batches" join the row) */
   private batches = typeof location !== 'undefined' && new URLSearchParams(location.search).get('batches') === '1';
   /** `?backend=mock&afterqc=near`: size check after QC (HANDOFF mock switch "After QC: fits | near limit"). fits
@@ -1055,6 +1058,12 @@ export class MockBackend implements Backend {
     // view only until the layer roles are set (rpc's reason for every step but Layer roles)
     if (this.rolesPending()) return { ...panel, reason: SET_ROLES_FIRST };
     if (step === TRANSFORM_STEP) return this.transformPanel(panel, values);
+    // the CellTypist plugin's reasons that depend on the environment or the data (set by a test: see pluginState)
+    if (step === 'celltypist' && (this.pluginState.missing || this.pluginState.reason)) {
+      return this.pluginState.missing
+        ? { ...panel, unavailable: 'Needs celltypist · install it in Settings → Packages', needs: ['celltypist'] }
+        : { ...panel, reason: this.pluginState.reason ?? null };
+    }
     // the steps that need counts while there is no Raw counts layer (rpc's reason, after sclab's own)
     if (NEEDS_COUNTS_STEPS.has(step) && this.noCounts()) return { ...panel, reason: NEEDS_COUNTS };
     if (step !== 'attach_metadata') return panel;
@@ -2298,6 +2307,7 @@ export class MockBackend implements Backend {
       case 'packages.list':
         result = {
           ...ENV,
+          plugins: MOCK_PLUGINS.map((p) => (p.name === 'celltypist' && this.pluginState.missing ? { ...p, needs: ['celltypist'] } : p)),
           core: MOCK_CORE,
           features: MOCK_FEATURES.map((f) => ({ ...f, installed: this.installed.has(f.feature) })),
         } satisfies PackageList;

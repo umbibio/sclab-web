@@ -94,11 +94,42 @@ class BadInit(ProcessorStepBase):
         raise ValueError("no model folder")
 '''
 
+NEEDPKG = '''
+from sclab._compat import Missing
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_sclab_method
+
+
+@register_sclab_method("Annotation")
+class NeedPkg(ProcessorStepBase):
+    name = "need_pkg"
+    description = "Need Pkg"
+    params = [schema.Bool("x", "X")]
+
+    def unavailable(self, params):
+        return Missing("Needs notinstalledpkg", ["notinstalledpkg"])
+'''
+
+NONAME = '''
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_sclab_method
+
+
+@register_sclab_method("Annotation")
+class NoName(ProcessorStepBase):
+    description = ""
+    params = [schema.Bool("x", "X")]
+'''
+
 PLUGINS = {  # distribution -> (module, its source, entry point value)
     "fakeplug": ("fakeplug", FAKE, "fakeplug"),
     "brokenplug": ("brokenplug", BROKEN, "brokenplug"),
     "dupplug": ("dupplug", DUP, "dupplug:register"),
     "badplug": ("badplug", BADINIT, "badplug"),
+    "needplug": ("needplug", NEEDPKG, "needplug"),
+    "nonameplug": ("nonameplug", NONAME, "nonameplug"),
 }
 
 
@@ -156,7 +187,7 @@ def by_name(listed):
 
 def test_env_info_lists_plugins(site):
     got = by_name(call("env.info")["plugins"])
-    assert set(got) >= {"fake", "broken", "dup", "bad"}  # and any plugin installed here
+    assert set(got) >= {"fake", "broken", "dup", "bad", "need", "noname"}  # and any plugin installed here
     fake = got["fake"]
     assert fake["package"] == "fakeplug" and fake["version"] == "0.1.0" and fake["error"] is None
     assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "Annotation"}]
@@ -169,13 +200,26 @@ def test_broken_plugins_reported_not_fatal(site, data):
     assert got["broken"]["error"] == "ImportError: needs a package that is not there"
     assert got["broken"]["steps"] == []
     # a step named like sclab's own: refused, its class out of the registry (sclab would refuse to build any Session)
-    assert got["dup"]["error"] == "ValueError: step name taken · QC" and got["dup"]["steps"] == []
+    assert got["dup"]["error"] == "ValueError: Step name already used · QC" and got["dup"]["steps"] == []
+    assert got["noname"]["error"] == "ValueError: Step has no name or description" and got["noname"]["steps"] == []
     steps = {s["name"]: s for s in call("steps.list")}
     assert "my_qc" not in steps and "qc" in steps
     # a constructor that raises: listed, unavailable with the error; the others build
     bad = steps["bad_init"]
     assert bad["available"] is False and bad["unavailable"] == "badplug · ValueError: no model folder"
     assert steps["fake_label"]["available"] is True
+
+
+def test_missing_package_links_to_packages(data):
+    """A plugin step unavailable for a missing package (a sclab Missing): its reason ends with the words the app links
+    to Settings → Packages, and keeps the pip names to install."""
+    why = "Needs notinstalledpkg · install it in Settings → Packages"
+    panel = call("step.panel_state", step="need_pkg", params={})
+    assert panel["unavailable"] == why and panel["needs"] == ["notinstalledpkg"]
+    assert panel["install"] is None  # not a feature the app bundles: no Install and run, the words link to Packages
+    assert plugins.INSTALL_HINT in why
+    got = by_name(call("env.info")["plugins"])  # and Settings → Packages lists what to install
+    assert got["need"]["needs"] == ["notinstalledpkg"] and got["fake"]["needs"] == [] and got["bad"]["needs"] == []
 
 
 def test_step_schema_and_panel(data):
