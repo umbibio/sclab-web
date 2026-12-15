@@ -32,6 +32,9 @@ export const CIT = {
   blocked: "Can't copy · clipboard blocked",
   refs: 'References:',
   /** a chip: "Preprocess · HVG seurat_v3", a merged dataset's parent's run "pbmc-12k · Preprocess" */
+  /** a parent's run: not a row in this History */
+  parentTip: (parent: string) => `Ran in ${parent} · not in this History`,
+  cantDownload: (error: string) => `Can't download · ${error}`,
   chip: (label: string, option: string | null, parent: string | null) => [parent, label, option].filter(Boolean).join(' · '),
   /** a History row's reference: first author's family name and year */
   short: (e: Pick<CitationEntry, 'authors_short' | 'year'>) => `${e.authors_short} ${e.year}`,
@@ -151,7 +154,7 @@ class Citations {
       return name;
     } catch (e) {
       const info = toErrorInfo(e);
-      toasts.push('error', `${CIT.download} failed · ${info.message.split('\n')[0]}`);
+      toasts.push('error', CIT.cantDownload(info.message.split('\n')[0]));
       return null;
     }
   }

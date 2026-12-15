@@ -86,7 +86,7 @@
             {#if u.index !== null && !u.parent}
               <button type="button" class="chip" data-sc="chip" onclick={() => citations.openRow(u.index!)}>{citations.chipLabel(u)}</button>
             {:else}
-              <span class="chip plain">{citations.chipLabel(u)}</span>
+              <span class="chip plain" title={u.parent ? CIT.parentTip(u.parent) : undefined}>{citations.chipLabel(u)}</span>
             {/if}
           {/each}
         </div>

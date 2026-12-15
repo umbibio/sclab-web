@@ -205,6 +205,7 @@ if (merged) {
   eq(s.used_by.map((u) => citations.chipLabel(u)), ['pbmc-12k · Preprocess'], "a parent's run: '<parent> · <step>'");
   html = render(CitationsTab, { props: {} }).body;
   has(html, '<span class="chip plain', "a parent's run is a plain chip (no row here)");
+  has(html, 'title="Ran in pbmc-12k · not in this History"', "a parent's chip: tooltip");
   eq(citations.byRow.size, 0, 'no References lines on the merged History');
 }
 
