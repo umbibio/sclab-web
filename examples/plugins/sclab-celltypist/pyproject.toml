@@ -9,7 +9,7 @@ description = "CellTypist cell type annotation as a sclab step (a sclab-web plug
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "sclab>=0.5.0.dev62",
+    "sclab>=0.5.0.dev65",
     "celltypist>=1.6",
 ]
 

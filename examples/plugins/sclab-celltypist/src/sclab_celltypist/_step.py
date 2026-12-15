@@ -1,4 +1,4 @@
-"""The CellTypist step: a sclab ProcessorStepBase subclass, registered with register_sclab_method.
+"""The CellTypist step: a sclab ProcessorStepBase subclass, registered with register_step.
 
 The panel is built from ``params`` (sclab's schema); celltypist (which imports scanpy) is imported only when the step
 runs, so that listing the step and refreshing its panel stay cheap.
@@ -14,11 +14,11 @@ import time
 from pathlib import Path
 
 import numpy as np
-from sclab._compat import Missing
+from sclab import Missing
 from sclab.dataset.processor import schema
-from sclab.dataset.processor._codegen import Name, call, literal
+from sclab.dataset.processor.codegen import Name, call, literal
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 from sclab.utils import layer_keys, text_or_category_columns
 
 DEFAULT_MODEL = "Immune_All_Low.pkl"
@@ -158,12 +158,13 @@ def annotate(adata, *, model, layer, normalize, majority_voting=False, over_clus
 # ---------------------------------------------------------------- the step
 
 
-@register_sclab_method("Annotation", short_label="CellTypist")
+@register_step("Annotation", short_label="CellTypist")
 class CellTypist(ProcessorStepBase):
     """CellTypist: cell types from a pre-trained logistic regression model (celltypist.annotate)."""
 
     name = "celltypist"
     description = "CellTypist"  # the step's key in the history: keep it stable
+    packages = ("celltypist",)  # its version goes into History (with this package's) and the script's header
     background = True
     params = [
         schema.Choice("model", "Model", schema.Source(model_options, "CellTypistModels"),
@@ -232,9 +233,8 @@ class CellTypist(ProcessorStepBase):
         voting = bool(params.get("majority_voting"))
         clusters = params.get("over_clustering") if voting else None
         obs = f"adata.obs[[{literal(clusters)}]]" if clusters else "adata.obs[[]]"
-        lines = [
+        lines = [  # imports first, one per line: sclab moves them to the top of the script
             "import os",
-            "",
             "import anndata",
             "import celltypist",
             "import scanpy as sc",

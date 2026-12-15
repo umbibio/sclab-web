@@ -21,7 +21,7 @@ import pandas as pd
 
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
 def label_columns(adata, column, prefix, upper):
@@ -31,7 +31,7 @@ def label_columns(adata, column, prefix, upper):
     adata.obs[f"{prefix}_score"] = (values.str.len() / 10).astype(float).to_numpy()
 
 
-@register_sclab_method("Annotation", short_label="Fake")
+@register_step("Annotation", short_label="Fake")
 class FakeLabel(ProcessorStepBase):
     name = "fake_label"
     description = "Fake Label"
@@ -67,11 +67,17 @@ BROKEN = "raise ImportError('needs a package that is not there')\n"
 DUP = '''
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
 def register():
-    @register_sclab_method("Processing")
+    @register_step("Processing")
+    class MyOk(ProcessorStepBase):  # fine on its own: taken out again with the plugin
+        name = "my_ok"
+        description = "My Ok"
+        params = [schema.Bool("x", "X")]
+
+    @register_step("Processing")
     class MyQC(ProcessorStepBase):
         name = "my_qc"
         description = "QC"  # sclab's own QC's
@@ -81,10 +87,10 @@ def register():
 BADINIT = '''
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation")
+@register_step("Annotation")
 class BadInit(ProcessorStepBase):
     name = "bad_init"
     description = "Bad Init"
@@ -95,13 +101,13 @@ class BadInit(ProcessorStepBase):
 '''
 
 NEEDPKG = '''
-from sclab._compat import Missing
+from sclab import Missing
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation")
+@register_step("Annotation")
 class NeedPkg(ProcessorStepBase):
     name = "need_pkg"
     description = "Need Pkg"
@@ -114,10 +120,10 @@ class NeedPkg(ProcessorStepBase):
 NONAME = '''
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation")
+@register_step("Annotation")
 class NoName(ProcessorStepBase):
     description = ""
     params = [schema.Bool("x", "X")]
@@ -154,6 +160,7 @@ def site(tmp_path_factory):
         info = root / f"{dist}-0.1.0.dist-info"
         info.mkdir()
         (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: 0.1.0\n")
+        (info / "RECORD").write_text(f"{module}.py,,\n")  # what maps the module to its distribution
         (info / "entry_points.txt").write_text(f"[sclab_web.plugins]\n{dist.removesuffix('plug')} = {value}\n")
     sys.path.insert(0, str(root))
     call("dataset.close")
@@ -203,10 +210,10 @@ def test_broken_plugins_reported_not_fatal(site, data):
     assert got["dup"]["error"] == "ValueError: Step name already used · QC" and got["dup"]["steps"] == []
     assert got["noname"]["error"] == "ValueError: Step has no name or description" and got["noname"]["steps"] == []
     steps = {s["name"]: s for s in call("steps.list")}
-    assert "my_qc" not in steps and "qc" in steps
-    # a constructor that raises: listed, unavailable with the error; the others build
+    assert "my_qc" not in steps and "my_ok" not in steps and "qc" in steps
+    # a constructor that raises: listed, unavailable with the error (sclab's "Type: message"); the others build
     bad = steps["bad_init"]
-    assert bad["available"] is False and bad["unavailable"] == "badplug · ValueError: no model folder"
+    assert bad["available"] is False and bad["unavailable"] == "ValueError: no model folder"
     assert steps["fake_label"]["available"] is True
 
 
@@ -245,6 +252,7 @@ def test_run_history_code_replay(data):
     out = call("step.run", step="fake_label", params={"column": "group", "prefix": "fk"})
     assert out["entry"]["step"] == "Fake Label" and out["entry"]["status"] == "success"
     assert out["entry"]["params"] == {"column": "group", "upper": True, "prefix": "fk"}
+    assert out["entry"]["step_versions"] == {"fakeplug": "0.1.0"}  # the plugin's distribution, recorded by sclab
     obs = {o["name"]: o for o in out["summary"]["obs"]}
     assert obs["fk_label"]["kind"] == "categorical" and obs["fk_score"]["kind"] == "numeric"
     want = rpc.S.adata.obs[["fk_label", "fk_score"]].copy()
@@ -253,7 +261,9 @@ def test_run_history_code_replay(data):
 
     # the generated code runs in a plain namespace: the plugin's own import and call
     code = call("session.code")["code"]
-    assert "# Fake Label\nimport fakeplug\nfakeplug.label_columns(adata, column='group', prefix='fk', upper=True)" in code
+    assert "# Fake Label\nfakeplug.label_columns(adata, column='group', prefix='fk', upper=True)" in code
+    head = code.split("\n# Fake Label\n")[0]
+    assert "fakeplug 0.1.0" in head.splitlines()[1] and "\nimport fakeplug\n" in head  # header versions, hoisted import
     ns: dict = {}
     exec(compile(code, "generated", "exec"), ns)
     pd.testing.assert_frame_equal(ns["adata"].obs[["fk_label", "fk_score"]], want)

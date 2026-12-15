@@ -29,7 +29,7 @@ What makes it a plugin, all in this folder:
   ```
   sclab-web imports the module at startup; importing it registers the step.
 - `src/sclab_celltypist/_step.py`: a `ProcessorStepBase` subclass registered with
-  `sclab.methods.register_sclab_method("Annotation")`: `params` (the panel), `validate` (why Run is disabled),
+  `sclab.methods.register_step("Annotation")`: `params` (the panel), `validate` (why Run is disabled),
   `unavailable` (a missing package), `function` (the run), `resolved_params` (what History records), `to_code` (the
   generated code), `outputs` (the results).
 - `tests/test_step.py`: the step on synthetic data through sclab's headless `Session`, with a small model trained

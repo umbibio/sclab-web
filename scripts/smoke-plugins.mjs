@@ -30,9 +30,11 @@ for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.write
 const site = py.runPython('import site; site.getsitepackages()[0]');
 const plugin = (dist, module, source, value) => {
   py.FS.writeFile(`${site}/${module}.py`, source);
-  py.FS.mkdirTree(`${site}/${dist}-0.2.0.dist-info`);
-  py.FS.writeFile(`${site}/${dist}-0.2.0.dist-info/METADATA`, `Metadata-Version: 2.1\nName: ${dist}\nVersion: 0.2.0\n`);
-  py.FS.writeFile(`${site}/${dist}-0.2.0.dist-info/entry_points.txt`, `[sclab_web.plugins]\n${module} = ${value}\n`);
+  const info = `${site}/${dist.replaceAll('-', '_')}-0.2.0.dist-info`; // a wheel's escaped name, as micropip leaves it
+  py.FS.mkdirTree(info);
+  py.FS.writeFile(`${info}/METADATA`, `Metadata-Version: 2.1\nName: ${dist}\nVersion: 0.2.0\n`);
+  py.FS.writeFile(`${info}/entry_points.txt`, `[sclab_web.plugins]\n${module} = ${value}\n`);
+  py.FS.writeFile(`${info}/RECORD`, `${module}.py,,\n`);
 };
 plugin(
   'wasm-plug',
@@ -41,10 +43,10 @@ plugin(
 import pandas as pd
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation")
+@register_step("Annotation")
 class Upper(ProcessorStepBase):
     name = "upper_label"
     description = "Upper Label"
@@ -91,5 +93,8 @@ check(st?.available && st.category === 'Annotation' && st.params[0].type === 'Ch
 check((await call('step.panel_state', { step: 'upper_label', params: {} })).reason === 'Choose a column', 'panel reason');
 const out = await call('step.run', { step: 'upper_label', params: { column: 'kind' } });
 check(out.entry.step === 'Upper Label' && out.summary.obs.some((o) => o.name === 'upper' && o.kind === 'categorical'), 'ran: a categorical column');
-check((await call('session.code')).code.includes('# Upper Label\nadata.obs["upper"]'), 'its code in the script');
+check(JSON.stringify(out.entry.step_versions) === JSON.stringify({ 'wasm-plug': '0.2.0' }), "History: the plugin's version (step_versions)");
+const code = (await call('session.code')).code;
+check(code.includes('# Upper Label\nadata.obs["upper"]'), 'its code in the script');
+check(code.split('\n')[1].includes('wasm-plug 0.2.0'), "the script header: the plugin's version");
 console.log('smoke-plugins: all ok');
