@@ -1,7 +1,7 @@
 // Node Pyodide check of Layer roles (sclab_web.expression) through the rpc, as the worker calls it (replies through
 // MEMFS files): dataset.inspect's kinds and inferred roles of a file with no X; dataset.open with no dialog (the
 // confident roles), nothing inferred (view only, the toast), adata.raw as a layer, Decide later (view only: the .h5ad
-// read lazily through h5py, plots' data, "Set layer roles first"); the step Layer roles
+// read lazily by sclab, plots' data, "Set layer roles first"); the step Layer roles
 // (loads, applies); Transform layer (a counts rebuild, int32, the exact cells); no Raw counts (the reason); an open
 // with roles; the generated code. The data is synthetic, made here.
 //   node scripts/check-expression.mjs <sclab-web root>
