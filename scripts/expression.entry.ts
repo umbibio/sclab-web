@@ -1,5 +1,5 @@
-// Entry for scripts/test-expression.mjs: the size check's Expression data section, the Expression data step, its
-// earlier-step mark and History text, bundled for node.
+// Entry for scripts/test-expression.mjs: the size check's Layer roles section, the steps Layer roles and Transform layer,
+// their earlier-step mark and History text, bundled for node.
 export * as E from '../src/lib/state/expression';
 export { exprMarks } from '../src/lib/state/ranmarks';
 export { rowParams } from '../src/lib/ui/history/historyRows';

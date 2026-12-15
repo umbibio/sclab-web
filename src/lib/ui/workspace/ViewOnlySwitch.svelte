@@ -1,19 +1,25 @@
 <!-- View only switch (TopBar.dc.html): eye icon, label, 26 × 16 track. Disabled with the reason as its tooltip. A Zarr in
-     view only (opened lazily, not loaded): turning it off asks to load the dataset into memory first (LoadDialog). -->
+     view only (opened lazily, not loaded): turning it off asks to load the dataset into memory first (LoadDialog). Layer
+     roles not set: shown on, turning it off picks the step Layer roles (the steps but that one are blocked, not locked). -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
+  import { ROLES_STEP } from '../../state/expression';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
 
   let { reason = '' }: { reason?: string } = $props();
 
-  const on = $derived(ui.viewOnly);
+  const pendingRoles = $derived(dataset.rolesPending && !ui.viewOnly);
+  const on = $derived(ui.viewOnly || pendingRoles);
   const dis = $derived(!!reason);
 
   function toggle() {
     if (dis) return;
-    if (on && dataset.lazy) steps.askLoad();
+    if (pendingRoles) {
+      const key = steps.items.find((i) => i.step.name === ROLES_STEP)?.key;
+      if (key) steps.pick(key);
+    } else if (on && dataset.lazy) steps.askLoad();
     else ui.setViewOnly(!on);
   }
 </script>

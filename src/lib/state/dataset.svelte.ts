@@ -1,7 +1,7 @@
 // The open dataset and the way there: stage (copy into Python's FS) -> inspect (headers only) ->
 // size check (SizeCheck.dc.html) -> open. Keeps the source and barcode cap so Stop can reopen it.
 import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
-import { choiceOf, choiceParams, defaultForm, reopenChoice, type ExprForm } from './expression';
+import { choiceOf, choiceParams, defaultForm, reopenChoice, type RolesForm } from './expression';
 import { estimate } from '../sizing';
 import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mtxheader';
 import type { S3Location } from '../storage/s3';
@@ -41,9 +41,9 @@ export interface Pending {
   deferred: boolean;
   /** the download Open runs, while it runs (`total` unknown: no Content-Length for some file) */
   dl: { done: number; total?: number } | null;
-  /** the size check's Expression data section (`info.expression.show`): Use as X, Counts, Keep only the exact cells;
-   *  Open sends it (expression.choiceOf). Absent: the section doesn't show, Open sends nothing new. */
-  expression?: ExprForm | null;
+  /** the size check's Layer roles section (`info.expression.show`): each matrix's role and Analyze with; Open sends it
+   *  (expression.choiceOf). Absent: the section doesn't show, Open sends nothing new. */
+  expression?: RolesForm | null;
 }
 
 export function sourceName(src: DatasetSource): string {
@@ -227,7 +227,7 @@ class Dataset {
       onPhase?.(null);
       const summary = await runtime.backend.call(
         'dataset.open',
-        // the Expression data section's choice, when it showed (a staged mtx folder never has one)
+        // the Layer roles section's choice, when it showed (a staged mtx folder never has one)
         { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow, ...choiceParams(choiceOf(p.info.expression, p.expression ?? null)) },
         {
           onEvent: (e) => {
@@ -378,10 +378,16 @@ class Dataset {
     return summary;
   }
 
-  /** The expression choice the open dataset was opened with (`summary.expression.open`), for a reopen of its source
-   *  (Stop, Restore without a restore point): the same X and counts, whatever the defaults would pick. */
+  /** The layer roles the open dataset was opened with (`summary.expression.open`), for a reopen of its source (Stop,
+   *  Restore without a restore point): the same roles and Analyze with. */
   reopenChoice() {
     return choiceParams(reopenChoice(this.summary?.expression));
+  }
+
+  /** View only until the layer roles name a matrix to analyze (no X, or Decide later): steps but Layer roles say "Set
+   *  layer roles first", the Steps panel shows the banner. */
+  get rolesPending(): boolean {
+    return !!this.summary?.roles_pending;
   }
 
   /** What dataset.inspect said about the open dataset's source (kept by the switcher with the dataset). */

@@ -7,7 +7,7 @@
   import { clock } from '../../state/clock.svelte';
   import { steps, type StepItem } from '../../state/steps.svelte';
   import { ranTip } from '../../state/ranmarks';
-  import { EXPR_TIP } from '../../state/expression';
+  import { ROLES_TIP } from '../../state/expression';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
@@ -19,9 +19,9 @@
   const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
   /** cells its last run saw, when a Keep / Drop came after it (0: not marked) */
   const ran = $derived(steps.ranOn(item.key));
-  /** ran before the Expression data step changed X or the counts: the same mark, its own tooltip */
+  /** ran before the layer roles changed: the same mark, its own tooltip */
   const expr = $derived(steps.exprMarked(item.key));
-  const ranText = $derived([ran ? ranTip(ran) : '', expr ? EXPR_TIP : ''].filter(Boolean).join(' · '));
+  const ranText = $derived([ran ? ranTip(ran) : '', expr ? ROLES_TIP : ''].filter(Boolean).join(' · '));
   /** "Last run · 14:03" when this chip is the last run's (the tooltip adds it before any "Ran on" text) */
   const lastTip = $derived(last ? steps.lastRunTip(item.key) : '');
   const tip = $derived(`${item.label}${text ? ` · ${text}` : ''}${lastTip ? ` · ${lastTip}` : ''}${ranText ? ` · ${ranText}` : ''}`);

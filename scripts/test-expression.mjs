@@ -1,9 +1,10 @@
-// Expression data (designer's spec 2026-12-15) in node against the mock backend: the size check's section for files with
-// no X or no counts layer (options with their kinds, defaults, the note under Counts, Keep only the exact cells, the
-// choice Open sends; nothing new for a file with X and counts), the choice recorded on the dataset (History load row,
-// what a reopen sends), the Expression data step (its panel, Apply, the History text), the earlier-step mark after it,
-// and "Needs counts · set them in Expression data" while Counts is None. Vite bundles the stores (runes); no DOM, no
-// Python (tests/py covers the backend).
+// Layer roles (designer's spec 2026-12-15) in node against the mock backend: the size check's Layer roles section
+// (suggested roles, one Raw counts, Not whole numbers, Analyze with and its options and defaults, Decide later and
+// "Open view-only", what Open sends; nothing for a file with X and counts), view only with no choice (the toast,
+// "Set layer roles first" on every step but Layer roles), the step Layer roles (Apply, History text, the earlier-step
+// mark), Transform layer (Rebuild counts held off, its notes, the new layer, History text), "Needs raw counts · see Layer
+// roles", the choice recorded on the dataset (History load row, what a reopen sends). Vite bundles the stores (runes);
+// no DOM, no Python (tests/py and scripts/check-expression.mjs cover the backend).
 //
 //   node scripts/test-expression.mjs
 import { mkdtempSync } from 'node:fs';
@@ -46,21 +47,30 @@ const until = async (cond, what, ms = 60000) => {
   throw new Error(`timed out: ${what}`);
 };
 
-// ---------- pure: text, keys, marks ----------
-eq(E.expressionText('logcounts', { rebuild: 'logcounts' }, 6505, 8057), 'X ← logcounts · counts rebuilt (6,505 exact)', 'text: rebuild');
-eq(E.expressionText('logcounts', { rebuild: 'logcounts', keep_exact: true }, 6505, 8057), 'X ← logcounts · counts rebuilt (6,505 exact, rest dropped)', 'text: rebuild, the rest dropped');
-eq(E.expressionText(null, { layer: 'raw' }), 'X kept · counts ← raw', 'text: X kept, a layer');
-eq(E.expressionText('X', { none: true }), 'X kept · no counts', 'text: "X" is X kept; no counts');
-eq([E.countsKey({ layer: 'raw' }), E.countsKey({ rebuild: 'lc', keep_exact: true }), E.countsKey({ none: true })], ['layer:raw', 'rebuild:lc', 'none'], 'counts keys');
-eq([E.countsFromKey('layer:raw'), E.countsFromKey('rebuild:lc', true), E.countsFromKey('rebuild:lc'), E.countsFromKey('none', true)], [{ layer: 'raw' }, { rebuild: 'lc', keep_exact: true }, { rebuild: 'lc' }, { none: true }], 'keys back to choices');
-eq(rowParams('set_expression', { x_layer: 'logcounts', counts: 'rebuild:logcounts', keep_exact: false, n_exact: 6505, n_cells: 8057 }), 'X ← logcounts · counts rebuilt (6,505 exact)', 'History row of the step');
+// ---------- pure: words, options, defaults, text, marks ----------
+const R = { counts: 'Raw counts', lognorm: 'Log-normalized', scaled: 'Scaled', ignore: 'Ignore' };
+eq(E.roleOptions({ raw: 'counts', logcounts: 'lognorm' }, 'logcounts'), [{ value: 'counts', label: 'Raw counts · raw has it', disabled: true }, { value: 'lognorm', label: R.lognorm }, { value: 'scaled', label: R.scaled }, { value: 'ignore', label: R.ignore }], 'one Raw counts: disabled in the other rows, with who has it');
+eq(E.roleOptions({ raw: 'counts', logcounts: 'lognorm' }, 'raw').map((o) => o.label), Object.values(R), 'the row that has it: all four');
+eq([E.notWhole('lognorm_reversible', 'counts'), E.notWhole('counts', 'counts'), E.notWhole('other', 'ignore')], [true, false, false], 'Not whole numbers: Raw counts on a non-integer matrix');
+const names = ['X', 'logcounts', 'raw', 'scaled'];
+const roles = { X: 'scaled', logcounts: 'lognorm', raw: 'counts', scaled: 'ignore' };
+eq(E.analyzeOptions(names, roles, true).map((o) => o.label), ['X', 'logcounts', 'raw', 'Decide later'], 'Analyze with: X, the Raw counts and Log-normalized layers, Decide later');
+eq(E.analyzeOptions(names, roles, true, false).map((o) => o.label), ['X', 'logcounts', 'raw'], 'the step: no Decide later once something qualifies');
+eq(E.analyzeOptions(['scaled'], { scaled: 'ignore' }, false, false).map((o) => o.label), ['Decide later'], 'the step: Decide later while nothing qualifies');
+eq([E.defaultAnalyze(names, { ...roles, X: 'lognorm' }, true), E.defaultAnalyze(names, roles, true), E.defaultAnalyze(['raw'], { raw: 'counts' }, false), E.defaultAnalyze(['s'], { s: 'scaled' }, false)], ['X', 'logcounts', 'raw', null], 'default: X if it qualifies, a Log-normalized layer, the Raw counts one, Decide later');
+eq(E.analyzeNote('logcounts'), 'Steps read logcounts · nothing is copied', 'the note for a layer');
+eq([E.openLabel({ roles: {}, analyze: null }, 'Open'), E.openLabel({ roles: {}, analyze: 'X' }, 'Open'), E.openLabel(null, 'Open')], ['Open view-only', 'Open', 'Open'], 'Decide later: Open view-only');
+eq(E.setRole({ layers: [{ name: 'logcounts' }, { name: 'raw' }], has_x: false }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, 'logcounts', 'ignore'), { roles: { logcounts: 'ignore', raw: 'counts' }, analyze: 'raw' }, 'a role change: Analyze with back to its default when no longer offered');
+eq(rowParams('set_layer_roles', { roles: {}, analyze: 'logcounts', raw_counts: 'counts' }), 'analyze with logcounts · raw counts: counts', 'History: set_layer_roles');
+eq(rowParams('transform_layer', { source: 'logcounts', operation: 'rebuild', new_name: 'counts', n_exact: 6558 }), 'counts ← rebuild(logcounts) · 6,558 exact', 'History: transform_layer');
 eq(rowParams('QC', { min_counts: 50 }), 'min_counts=50', 'other steps unchanged');
 const ok = (step, extra = {}) => ({ step, params: {}, status: 'success', ...extra });
-eq([...exprMarks([ok('QC'), ok('PCA'), ok('set_expression'), ok('UMAP')])], ['QC', 'PCA'], 'marks: the steps that ran before set_expression');
-eq([...exprMarks([ok('QC'), ok('set_expression'), ok('QC')])], [], 'marks: a rerun clears');
-eq([...exprMarks([ok('QC'), ok('filter_rows'), ok('set_expression', { status: 'failed' })])], [], 'marks: a failed set_expression, selection steps: none');
-eq([...exprMarks([ok('PCA'), ok('PCA', { slot: 'pca_2' }), ok('set_expression')])], ['PCA', 'PCA|pca_2'], 'marks: slots have their own key');
-eq([E.isNeedsCounts('Needs counts · set them in Expression data'), E.isNeedsCounts('Needs PCA'), E.NEEDS_COUNTS_HEAD + E.NEEDS_COUNTS_LINK], [true, false, E.NEEDS_COUNTS], 'the reason that links to the step');
+eq([...exprMarks([ok('QC'), ok('PCA'), ok('set_layer_roles'), ok('UMAP')])], ['QC', 'PCA'], 'marks: the steps that ran before Layer roles');
+eq([...exprMarks([ok('QC'), ok('set_layer_roles'), ok('QC')])], [], 'marks: a rerun clears');
+eq([...exprMarks([ok('QC'), ok('transform_layer', { params: { role: 'scaled', analyze: false } })])], [], 'marks: a Transform layer that changed no role');
+eq([...exprMarks([ok('QC'), ok('transform_layer', { params: { role: 'counts', analyze: false } })])], ['QC'], 'marks: a new Raw counts layer');
+eq([E.reasonLinks('Set layer roles first'), E.reasonLinks('Needs raw counts · see Layer roles'), E.reasonLinks('Needs log-normalized data · see Layer roles'), E.reasonLinks('Needs PCA')], [{ head: '', kind: 'roles' }, { head: 'Needs raw counts · see ', kind: 'both' }, { head: 'Needs log-normalized data · see ', kind: 'both' }, null], 'the reasons that link to the steps');
+eq(E.ROLES_TIP, 'Ran before layer roles changed · rerun to update', 'the mark tooltip');
 
 // ---------- the size check: a file with X and counts shows nothing new ----------
 await runtime.boot();
@@ -74,79 +84,94 @@ await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
 eq([dataset.pending.info.expression ?? null, dataset.pending.expression], [null, null], 'a file with X and counts: no section');
 await openPending(null);
 await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open pbmc');
-eq(['x_layer' in sent[0], 'counts' in sent[0], dataset.summary.expression ?? null, dataset.reopenChoice()], [false, false, null, {}], 'nothing new sent, nothing recorded');
+eq(['roles' in sent[0], 'analyze' in sent[0], dataset.summary.expression ?? null, dataset.reopenChoice(), dataset.rolesPending], [false, false, null, {}, false], 'nothing new sent, nothing recorded');
 
-// ---------- no X, logcounts reversible for 6,505 of 8,057 cells ----------
+// ---------- no X: the section, its suggestions, Open sends them ----------
 datasets.add();
-await dataset.prepare({ kind: 'url', url: 'http://example.test/nox.h5ad' });
+await dataset.prepare({ kind: 'url', url: 'http://example.test/noxraw.h5ad' });
 const info = dataset.pending.info.expression;
-eq([info.show, info.headline], [true, 'No X and no counts layer in the file'], 'nox: the section shows with its headline');
-eq(E.xOptions(info), [{ value: 'logcounts', label: 'logcounts · Log-normalized · reversible' }, { value: 'scaled', label: 'scaled · Scaled or other' }], 'Use as X: every layer with its kind (no X)');
-eq(E.countsOptions(info).map((o) => o.label), ['Rebuild from logcounts', 'None'], 'Counts: Rebuild from the reversible layer, None');
-eq({ ...dataset.pending.expression }, { x: 'logcounts', counts: 'rebuild:logcounts', keepExact: false }, 'defaults: logcounts as X, rebuild');
-eq([E.countsNote(info, 'rebuild:logcounts'), E.keepExactLabel(info, 'rebuild:logcounts')], ['6,505 of 8,057 cells exact · the rest rounded', 'Keep only the 6,505 exact cells'], 'partial rebuild: the note and the checkbox');
-eq([E.countsNote(info, 'none'), E.keepExactLabel(info, 'none')], ['Steps that need counts are off', null], 'None: its note, no checkbox');
-eq(E.choiceOf(info, { x: 'logcounts', counts: 'none', keepExact: true }), { x_layer: 'logcounts', counts: { none: true } }, 'keep exact only goes with a rebuild');
-dataset.pending.expression.keepExact = true;
+eq([info.show, info.layers.map((l) => [l.name, l.label])], [true, [['logcounts', 'Log-normalized · reversible'], ['raw', 'Integer counts']]], 'noxraw: the section with each matrix and what was detected');
+eq({ ...dataset.pending.expression }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, 'prefilled: the suggestions, Analyze with logcounts');
+eq([E.INTRO, E.SECTION_TITLE], ['Not saved by sclab · check what each matrix holds', 'Layer roles'], 'the section title and intro');
 sent.length = 0;
 await openPending(null);
-await until(() => !dataset.pending && !steps.busy, 'open nox');
-eq([sent[0].x_layer, sent[0].counts], ['logcounts', { rebuild: 'logcounts', keep_exact: true }], 'Open sends the choice');
-const note = dataset.summary.expression;
-eq([note.auto, note.open.text, dataset.summary.open_warnings ?? null], [false, 'X ← logcounts · counts rebuilt (6,505 exact, rest dropped)', null], 'recorded, no toast: the choice replaces it');
-eq([dataset.reopenChoice(), datasets.current.expression], [{ x_layer: 'logcounts', counts: { rebuild: 'logcounts', keep_exact: true } }, { x_layer: 'logcounts', counts: { rebuild: 'logcounts', keep_exact: true } }], 'a reopen of the source sends the same choice');
+await until(() => !dataset.pending && !steps.busy, 'open noxraw');
+eq([sent[0].roles, sent[0].analyze], [{ logcounts: 'lognorm', raw: 'counts' }, 'logcounts'], 'Open sends the roles and Analyze with');
+eq([dataset.summary.expression.open.text, dataset.rolesPending, dataset.summary.open_warnings ?? null], ['analyze with logcounts · raw counts: raw', false, null], 'recorded, not view only, no toast');
+eq([dataset.reopenChoice(), datasets.current.expression], [{ roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }, { roles: { logcounts: 'lognorm', raw: 'counts' }, analyze: 'logcounts' }], 'a reopen of the source sends the same roles');
 
-// ---------- the Expression data step ----------
-const ex = steps.items.find((i) => i.step.name === 'set_expression');
-eq([ex.label, ex.step.run_label, ex.step.category, steps.catalog.some((g) => g.rows.some((r) => r.key === ex.key))], ['Expression data', 'Apply', 'processing', true], 'the step: Expression data, Apply, in the catalog');
-steps.pick(ex.key);
-await until(() => !!steps.panels[ex.key], 'Expression data panel');
-let panel = steps.panels[ex.key];
-eq([panel.params.x_layer.value, panel.params.counts.value, panel.expression.counts_note], ['logcounts', 'rebuild:logcounts', '6,505 of 8,057 cells exact · the rest rounded'], 'the panel shows the current choice and its note');
-eq([panel.params.keep_exact.visible, panel.params.keep_exact.label], [true, 'Keep only the 6,505 exact cells'], 'partial rebuild: the checkbox');
-
-// QC runs while there are counts, then Counts None: QC needs counts, its reason links to the step
+// ---------- Decide later: view only, the step Layer roles makes it analyzable ----------
+datasets.add();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/nox.h5ad' });
+dataset.pending.expression = { ...dataset.pending.expression, analyze: null };
+sent.length = 0;
+await openPending(null);
+await until(() => !dataset.pending && !steps.busy, 'open nox, Decide later');
+eq([sent[0].analyze, dataset.rolesPending, dataset.summary.open_warnings ?? null], [null, true, null], 'Decide later: view only, no toast (it was chosen)');
+const rolesItem = steps.items.find((i) => i.step.name === 'set_layer_roles');
+const tfItem = steps.items.find((i) => i.step.name === 'transform_layer');
+eq([rolesItem.label, rolesItem.step.run_label, tfItem.label, tfItem.step.run_label], ['Layer roles', 'Apply', 'Transform layer', 'Create layer'], 'the steps: Layer roles · Apply, Transform layer · Create layer');
 const qc = steps.items.find((i) => i.step.name === 'qc').key;
 steps.pick(qc);
 await until(() => !!steps.panels[qc], 'QC panel');
-eq(await steps.run(qc), true, 'QC runs with counts rebuilt');
-await until(() => !steps.busy, 'QC done');
-eq(steps.exprMarked(qc), false, 'no mark before Expression data changed');
-steps.pick(ex.key);
-steps.setValue(ex.key, 'counts', 'none');
-await until(() => steps.panels[ex.key]?.params.counts.value === 'none', 'Counts None in the panel');
-eq(steps.panels[ex.key].expression.counts_note, 'Steps that need counts are off', 'None: its note');
-eq(await steps.run(ex.key), true, 'Apply');
+eq([steps.reasons(qc).blocked, steps.canRun(qc)], ['Set layer roles first', false], 'view only: QC says Set layer roles first');
+steps.pick(rolesItem.key);
+await until(() => !!steps.panels[rolesItem.key], 'Layer roles panel');
+let panel = steps.panels[rolesItem.key];
+eq([panel.layer_roles.pending, panel.layer_roles.matrices.map((m) => m.name), panel.params.roles.value, panel.params.analyze.value], [true, ['logcounts', 'scaled'], { logcounts: 'lognorm', scaled: 'ignore' }, 'logcounts'], 'the panel: the matrices, the roles, Analyze with');
+eq(steps.canRun(rolesItem.key), true, 'Layer roles runs in view only');
+eq(await steps.run(rolesItem.key), true, 'Apply');
 await until(() => !steps.busy, 'Apply done');
-const entry = dataset.summary.history[dataset.summary.history.length - 1];
-eq([entry.step, entry.params.counts, rowParams(entry.step, entry.params)], ['set_expression', 'none', 'X ← logcounts · no counts'], 'History: set_expression with its text');
-eq([dataset.summary.expression.counts.none, dataset.summary.expression.open.text], [true, 'X ← logcounts · counts rebuilt (6,505 exact, rest dropped)'], 'the load row keeps the open choice');
-eq(steps.exprMarked(qc), true, 'QC ran before Expression data changed: marked');
-eq(E.EXPR_TIP, 'Ran before Expression data changed · rerun to update', 'the mark tooltip');
-eq(steps.exprMarked(ex.key), false, 'the step itself is never marked');
+let entry = dataset.summary.history[dataset.summary.history.length - 1];
+eq([entry.step, rowParams(entry.step, entry.params), dataset.rolesPending], ['set_layer_roles', 'analyze with logcounts · no raw counts', false], 'History, no longer view only');
 steps.pick(qc);
 steps.setValue(qc, 'min_counts', 400);
 await until(() => steps.panels[qc]?.reason === E.NEEDS_COUNTS, 'QC reason');
-eq([steps.reasons(qc).blocked, steps.canRun(qc)], [E.NEEDS_COUNTS, false], 'Counts None: QC is blocked with the linked reason');
+eq(steps.reasons(qc).blocked, 'Needs raw counts · see Layer roles', 'no Raw counts: QC says so, linked');
 
-// ---------- X log-normalized, no counts layer: X kept, None ----------
+// ---------- Transform layer: rebuild counts from logcounts ----------
+steps.pick(tfItem.key);
+await until(() => !!steps.panels[tfItem.key], 'Transform layer panel');
+panel = steps.panels[tfItem.key];
+eq([panel.params.source.value, panel.params.operation.value, panel.params.new_name.value, panel.params.role.value], ['logcounts', 'rebuild', 'counts', 'counts'], 'prefilled: logcounts, Rebuild counts, counts, Raw counts');
+eq([panel.transform.exact_note, panel.params.keep_exact.label, panel.params.keep_exact.visible, panel.transform.rebuild_reason], ['6,505 of 8,057 cells exact · the rest rounded', 'Keep only the 6,505 exact cells', true, null], 'the note and the checkbox');
+eq(panel.params.source.options.map((o) => o[0]), ['logcounts · Log-normalized', 'scaled · Ignore'], 'Source: each matrix with its role');
+steps.setValue(tfItem.key, 'source', 'scaled');
+await until(() => steps.panels[tfItem.key]?.params.source.value === 'scaled', 'source scaled');
+eq([steps.panels[tfItem.key].transform.rebuild_reason, steps.panels[tfItem.key].params.operation.value], ['Needs a reversible log-normalized layer', 'copy'], 'not reversible: Rebuild counts held off');
+steps.setValue(tfItem.key, 'source', 'logcounts');
+steps.setValue(tfItem.key, 'operation', 'rebuild');
+steps.setValue(tfItem.key, 'new_name', 'logcounts');
+await until(() => steps.panels[tfItem.key]?.reason === 'Name already used', 'name used');
+steps.setValue(tfItem.key, 'new_name', 'counts');
+await until(() => steps.panels[tfItem.key]?.reason == null && steps.panels[tfItem.key]?.params.source.value === 'logcounts', 'name ok');
+eq(await steps.run(tfItem.key), true, 'Create layer');
+await until(() => !steps.busy, 'Create layer done');
+entry = dataset.summary.history[dataset.summary.history.length - 1];
+eq([rowParams(entry.step, entry.params), dataset.summary.expression.counts_layer], ['counts ← rebuild(logcounts) · 6,505 exact', 'counts'], 'History; counts is Raw counts');
+steps.pick(qc);
+steps.setValue(qc, 'min_counts', 300);
+await until(() => steps.panels[qc]?.reason !== E.NEEDS_COUNTS, 'QC unblocked');
+eq(await steps.run(qc), true, 'QC runs with the rebuilt counts');
+await until(() => !steps.busy, 'QC done');
+eq(steps.exprMarked(qc), false, 'no mark before the roles change');
+steps.pick(rolesItem.key);
+await until(() => !!steps.panels[rolesItem.key], 'Layer roles panel again');
+steps.setValue(rolesItem.key, 'roles', { logcounts: 'lognorm', scaled: 'ignore', counts: 'ignore' });
+await until(() => steps.panels[rolesItem.key]?.params.roles.value?.counts === 'ignore', 'roles changed');
+eq(await steps.run(rolesItem.key), true, 'Apply again');
+await until(() => !steps.busy, 'Apply done');
+eq([steps.exprMarked(qc), steps.exprMarked(rolesItem.key)], [true, false], 'QC ran before the roles changed: marked; the step itself never');
+
+// ---------- no X, nothing chosen (no section: an app path without the dialog): view only, the toast ----------
 datasets.add();
-await dataset.prepare({ kind: 'url', url: 'http://example.test/nocounts.h5ad' });
-const i2 = dataset.pending.info.expression;
-eq([i2.headline, E.xOptions(i2)[0], { ...dataset.pending.expression }], ['No counts layer found', { value: '', label: 'X · Log-normalized' }, { x: '', counts: 'none', keepExact: false }], 'nocounts: X first, defaults X kept and None');
-eq(E.countsNote(i2, 'none'), 'Steps that need counts are off', 'the None note');
+await dataset.prepare({ kind: 'url', url: 'http://example.test/nox2.h5ad' });
+dataset.pending.expression = null;
 sent.length = 0;
 await openPending(null);
-await until(() => !dataset.pending && !steps.busy, 'open nocounts');
-eq([sent[0].x_layer, sent[0].counts, dataset.summary.expression.text], [null, { none: true }, 'X kept · no counts'], 'X kept sends null');
+await until(() => !dataset.pending && !steps.busy, 'open nox2, nothing chosen');
+eq(['roles' in sent[0], dataset.rolesPending, dataset.summary.open_warnings], [false, true, ['Set layer roles first']], 'nothing chosen: view only, the toast');
+eq(toasts.msgs.filter((m) => m.kind === 'warning').map((m) => m.text), ['Set layer roles first'], 'one warning toast, only here');
 
-// ---------- no X, all cells exact, an integer layer ----------
-datasets.add();
-await dataset.prepare({ kind: 'url', url: 'http://example.test/noxraw.h5ad' });
-const i3 = dataset.pending.info.expression;
-eq([i3.headline, E.countsOptions(i3).map((o) => o.label), { ...dataset.pending.expression }], ['No X in the file', ['raw · Integer counts', 'Rebuild from logcounts', 'None'], { x: 'logcounts', counts: 'layer:raw', keepExact: false }], 'noxraw: integer layer first and default');
-eq([E.countsNote(i3, 'rebuild:logcounts'), E.keepExactLabel(i3, 'rebuild:logcounts'), E.countsNote(i3, 'layer:raw')], ['All 8,057 cells exact', null, null], 'all exact: no checkbox; a layer: no note');
-
-eq(toasts.msgs.filter((m) => m.kind === 'warning').length, 0, 'no open warning toast after any of these opens');
-console.log(`ok · ${n} checks on Expression data (mock backend)`);
+console.log(`ok · ${n} checks on Layer roles (mock backend)`);
 process.exit(0);

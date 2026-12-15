@@ -32,19 +32,25 @@ export function ranMarks(history: readonly HistoryEntry[], nObs: number): Map<st
   return marks;
 }
 
-/** The Expression data step (state/expression EXPR_STEP; not imported: this module stays free of others). */
-const EXPR = 'set_expression';
+/** The Layer roles and Transform layer steps (state/expression ROLES_STEP, TRANSFORM_STEP; not imported: this module
+ *  stays free of others). */
+const ROLES = 'set_layer_roles';
+const TRANSFORM = 'transform_layer';
 
-/** Steps marked after the Expression data step changed X or the counts: run keys whose last successful run came
- *  before the last successful set_expression (that step itself, selection and column steps and hidden steps never;
- *  a rerun clears). */
+/** A run that changed what the steps read: Layer roles, or a Transform layer that made a Raw counts layer or the matrix
+ *  to analyze. */
+const changesRoles = (e: HistoryEntry) =>
+  e.step === ROLES || (e.step === TRANSFORM && !!e.params && (e.params.role === 'counts' || e.params.analyze === true));
+
+/** Steps marked after the layer roles changed: run keys whose last successful run came before the last successful run
+ *  that changed them (those steps themselves, selection and column steps and hidden steps never; a rerun clears). */
 export function exprMarks(history: readonly HistoryEntry[]): Set<string> {
   const last = new Map<string, number>();
   let lastExpr = -1;
   history.forEach((e, i) => {
     if ((e.status ?? 'success') !== 'success') return;
-    if (e.step === EXPR) lastExpr = i;
-    if (e.step === EXPR || SELECTION_STEPS.has(e.step) || HIDDEN_STEPS.has(e.step)) return;
+    if (changesRoles(e)) lastExpr = i;
+    if (e.step === ROLES || e.step === TRANSFORM || SELECTION_STEPS.has(e.step) || HIDDEN_STEPS.has(e.step)) return;
     last.set(runKey(e), i);
   });
   return new Set([...last].filter(([, i]) => i < lastExpr).map(([k]) => k));

@@ -1,142 +1,172 @@
-// Expression data (designer's spec 2026-12-15): which matrix is X and which holds the counts, for files with no X or no
-// counts layer. The size check's "Expression data" section (options, defaults, the note under Counts, the choice Open
-// sends), the Expression data step's history text and the "Needs counts" reason. Pure: no stores, testable in node.
-import type { CountsChoice, ExpressionChoice, ExpressionInfo, ExpressionNote, LayerKind } from '../backend/protocol';
+// Layer roles (designer's spec 2026-12-15): the role of each matrix of a file not saved by sclab (Raw counts,
+// Log-normalized, Scaled, Ignore) and the matrix to analyze, set by the user (detection only suggests). The size check's
+// "Layer roles" section and the step of the same name (the table, Analyze with, what Open sends), the steps' History
+// text, the reasons that link to the steps, view only until the roles are set. Every string in one place. Pure: no
+// stores, testable in node.
+import type { ExpressionChoice, ExpressionInfo, ExpressionNote, LayerRole, LayerRoles, MatrixKind } from '../backend/protocol';
 
-/** The Expression data step (rpc expression.py): its name and history key. */
-export const EXPR_STEP = 'set_expression';
-/** The reason the backend gives the steps that need counts while Counts is None. */
-export const NEEDS_COUNTS = 'Needs counts · set them in Expression data';
-export const NEEDS_COUNTS_HEAD = 'Needs counts · ';
-export const NEEDS_COUNTS_LINK = 'set them in Expression data';
-/** The earlier-step mark's tooltip after the Expression data step ran. */
-export const EXPR_TIP = 'Ran before Expression data changed · rerun to update';
+/** The steps (rpc expression.py): their names and History keys. */
+export const ROLES_STEP = 'set_layer_roles';
+export const TRANSFORM_STEP = 'transform_layer';
 
-/** The reason links to the Expression data step. */
-export const isNeedsCounts = (msg: string | null | undefined): boolean => msg === NEEDS_COUNTS;
+// ---------- the words ----------
+export const ROLE_LABELS: Record<LayerRole, string> = { counts: 'Raw counts', lognorm: 'Log-normalized', scaled: 'Scaled', ignore: 'Ignore' };
+export const ROLES: LayerRole[] = ['counts', 'lognorm', 'scaled', 'ignore'];
+export const SECTION_TITLE = 'Layer roles';
+export const INTRO = 'Not saved by sclab · check what each matrix holds';
+export const COL_MATRIX = 'Matrix';
+export const COL_DETECTED = 'Detected';
+export const COL_ROLE = 'Role';
+export const ANALYZE_LABEL = 'Analyze with';
+export const DECIDE_LATER = 'Decide later';
+export const NOT_WHOLE = 'Not whole numbers';
+export const OPEN_VIEW_ONLY = 'Open view-only';
+export const VIEW_ONLY_TAG = 'View only';
+export const BANNER = 'View only · layer roles not set';
+export const BANNER_BUTTON = 'Set layer roles';
+export const ROLES_LINK = 'Layer roles';
+export const TRANSFORM_LINK = 'Transform layer';
+/** "Raw counts · counts has it": the Raw counts option of the other rows, disabled */
+export const rawTaken = (name: string) => `${ROLE_LABELS.counts} · ${name} has it`;
+/** the muted note under Analyze with, for a layer other than X */
+export const analyzeNote = (name: string) => `Steps read ${name} · nothing is copied`;
+
+/** The reasons the backend gives (rpc expression.py) and their links. */
+export const SET_ROLES_FIRST = 'Set layer roles first';
+export const NEEDS_COUNTS = 'Needs raw counts · see Layer roles';
+export const NEEDS_LOGNORM = 'Needs log-normalized data · see Layer roles';
+/** The earlier-step mark's tooltip after the Layer roles step (or a Transform layer that changed them) ran. */
+export const ROLES_TIP = 'Ran before layer roles changed · rerun to update';
+
+/** How a reason links to the steps: "roles" (all of it: Set layer roles first), "both" (Needs … · see Layer roles, then
+ *  links to Layer roles and Transform layer), null (no link). */
+export function reasonLinks(msg: string | null | undefined): { head: string; kind: 'roles' | 'both' } | null {
+  if (msg === SET_ROLES_FIRST) return { head: '', kind: 'roles' };
+  if (msg === NEEDS_COUNTS || msg === NEEDS_LOGNORM) return { head: msg.slice(0, msg.indexOf(' · ') + 3) + 'see ', kind: 'both' };
+  return null;
+}
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-/** A select's option: `value` is a string key ("" for X; counts: "layer:<name>", "rebuild:<name>", "none"). */
+/** A select's option; `disabled` with its label saying why. */
 export interface Option {
   value: string;
   label: string;
+  disabled?: boolean;
 }
 
-/** "logcounts · Log-normalized · reversible" */
-export const layerLabel = (l: LayerKind) => `${l.name} · ${l.label}`;
-
-/** Use as X: X (when the file has one, key ""), then every layer. */
-export function xOptions(info: ExpressionInfo): Option[] {
-  return info.layers.map((l) => ({ value: l.name === 'X' && info.has_x ? '' : l.name, label: layerLabel(l) }));
+/** One row's Role options: Raw counts disabled ("Raw counts · <name> has it") when another row has it. */
+export function roleOptions(roles: LayerRoles, name: string): Option[] {
+  const holder = Object.keys(roles).find((k) => k !== name && roles[k] === 'counts');
+  return ROLES.map((r) => (r === 'counts' && holder ? { value: r, label: rawTaken(holder), disabled: true } : { value: r, label: ROLE_LABELS[r] }));
 }
 
-/** Counts: the integer layers, Rebuild from each reversible matrix (X included), None. */
-export function countsOptions(info: ExpressionInfo): Option[] {
-  const ints = info.layers.filter((l) => l.kind === 'counts' && !(l.name === 'X' && info.has_x));
-  const rev = info.layers.filter((l) => l.kind === 'lognorm_reversible');
-  return [
-    ...ints.map((l) => ({ value: `layer:${l.name}`, label: `${l.name} · Integer counts` })),
-    ...rev.map((l) => ({ value: `rebuild:${l.name}`, label: `Rebuild from ${l.name}` })),
-    { value: 'none', label: 'None' },
-  ];
+/** A row set to Raw counts whose values aren't whole numbers: the amber note (the choice stands). */
+export const notWhole = (kind: MatrixKind | undefined, role: LayerRole | undefined): boolean => role === 'counts' && kind !== undefined && kind !== 'counts';
+
+const ANALYZABLE: LayerRole[] = ['counts', 'lognorm'];
+/** The Analyze with select's key for Decide later (null). */
+export const LATER = '';
+
+/** Analyze with: X (when there is one), the layers whose role is Raw counts or Log-normalized, then Decide later (the step
+ *  offers it only while nothing qualifies). */
+export function analyzeOptions(names: string[], roles: LayerRoles, hasX: boolean, later = true): Option[] {
+  const out: Option[] = hasX ? [{ value: 'X', label: 'X' }] : [];
+  for (const n of names) if (n !== 'X' && ANALYZABLE.includes(roles[n])) out.push({ value: n, label: n });
+  if (later || !out.length) out.push({ value: LATER, label: DECIDE_LATER });
+  return out;
 }
 
-/** A counts choice as its key ("layer:raw", "rebuild:logcounts", "none"), as the step's Counts values. */
-export function countsKey(c: CountsChoice): string {
-  if ('layer' in c) return `layer:${c.layer}`;
-  if ('rebuild' in c) return `rebuild:${c.rebuild}`;
-  return 'none';
+/** Analyze with by default: X if its role qualifies, else the first Log-normalized layer, else the Raw counts one, else
+ *  Decide later (null). */
+export function defaultAnalyze(names: string[], roles: LayerRoles, hasX: boolean): string | null {
+  if (hasX && ANALYZABLE.includes(roles.X)) return 'X';
+  const layers = names.filter((n) => n !== 'X');
+  return layers.find((n) => roles[n] === 'lognorm') ?? layers.find((n) => roles[n] === 'counts') ?? null;
 }
 
-/** The key back to a choice; `keepExact` only for a rebuild. */
-export function countsFromKey(key: string, keepExact = false): CountsChoice {
-  if (key.startsWith('layer:')) return { layer: key.slice(6) };
-  if (key.startsWith('rebuild:')) return keepExact ? { rebuild: key.slice(8), keep_exact: true } : { rebuild: key.slice(8) };
-  return { none: true };
+/** Analyze with kept when its option is still offered after a role change, else the default. */
+export function keepAnalyze(names: string[], roles: LayerRoles, hasX: boolean, analyze: string | null): string | null {
+  if (analyze !== null && analyzeOptions(names, roles, hasX, false).some((o) => o.value === analyze)) return analyze;
+  return defaultAnalyze(names, roles, hasX);
 }
 
-/** The section's state: the two keys and the checkbox. */
-export interface ExprForm {
-  x: string;
-  counts: string;
-  keepExact: boolean;
+/** The section's state: each matrix's role and Analyze with (null: Decide later). */
+export interface RolesForm {
+  roles: LayerRoles;
+  analyze: string | null;
 }
 
-/** The defaults the backend chose (its rules: the designer's), as form keys. */
-export function defaultForm(info: ExpressionInfo): ExprForm {
-  return { x: info.default_x ?? '', counts: countsKey(info.default_counts), keepExact: false };
+/** The suggestions (the backend's, from detection), as the form. */
+export function defaultForm(info: ExpressionInfo): RolesForm {
+  return { roles: { ...info.roles }, analyze: info.analyze };
 }
 
-/** The reversible matrix a rebuild key names, if any. */
-export function rebuildSource(info: ExpressionInfo, key: string): LayerKind | null {
-  if (!key.startsWith('rebuild:')) return null;
-  const name = key.slice(8);
-  return info.layers.find((l) => l.name === name) ?? null;
+/** A row's role changed: the roles, and Analyze with kept or back to its default. */
+export function setRole(info: { layers: { name: string }[]; has_x: boolean }, form: RolesForm, name: string, role: LayerRole): RolesForm {
+  const roles = { ...form.roles, [name]: role };
+  const names = info.layers.map((l) => l.name);
+  return { roles, analyze: keepAnalyze(names, roles, info.has_x, form.analyze) };
 }
 
-/** Cells that invert exactly, of all, for a rebuild key: null when unknown. */
-export function exactOf(info: ExpressionInfo, key: string): { exact: number; cells: number; estimated: boolean } | null {
-  const l = rebuildSource(info, key);
-  if (!l || l.n_exact == null || l.n_cells == null) return null;
-  return { exact: l.n_exact, cells: l.n_cells, estimated: !!l.exact_estimated };
-}
-
-/** The muted line under Counts: "All 8,057 cells exact", "6,505 of 8,057 cells exact · the rest rounded" (estimated
- *  from a sample: "About 6,505 of …"), "Steps that need counts are off"; null for a layer. */
-export function countsNote(info: ExpressionInfo, key: string): string | null {
-  if (key === 'none') return 'Steps that need counts are off';
-  const e = exactOf(info, key);
-  if (!e) return null;
-  if (e.exact >= e.cells) return `All ${fmt(e.cells)} cells exact`;
-  return `${e.estimated ? 'About ' : ''}${fmt(e.exact)} of ${fmt(e.cells)} cells exact · the rest rounded`;
-}
-
-/** "Keep only the 6,505 exact cells" for a partial rebuild, else null (no checkbox). */
-export function keepExactLabel(info: ExpressionInfo, key: string): string | null {
-  const e = exactOf(info, key);
-  return e && e.exact < e.cells && e.exact > 0 ? `Keep only the ${fmt(e.exact)} exact cells` : null;
-}
-
-/** What Open sends: the section's choice (shown), else nothing (the backend's defaults, as before). */
-export function choiceOf(info: ExpressionInfo | undefined, form: ExprForm | null): ExpressionChoice {
+/** What Open sends: the section's choice (shown), else nothing (the backend: the recorded roles, else none). */
+export function choiceOf(info: ExpressionInfo | undefined, form: RolesForm | null): ExpressionChoice {
   if (!info?.show || !form) return {};
-  const keep = form.keepExact && keepExactLabel(info, form.counts) !== null;
-  return { x_layer: form.x === '' ? null : form.x, counts: countsFromKey(form.counts, keep) };
+  return { roles: { ...form.roles }, analyze: form.analyze };
 }
+
+/** The dialog's primary button: "Open view-only" when Decide later is chosen, else its usual label. */
+export const openLabel = (form: RolesForm | null | undefined, usual: string): string => (form && form.analyze === null ? OPEN_VIEW_ONLY : usual);
 
 /** What a reopen of the source sends: the choice made at open (`summary.expression.open`), else nothing. */
 export function reopenChoice(note: ExpressionNote | null | undefined): ExpressionChoice {
   const o = note?.open;
-  return o ? { x_layer: o.x_layer, counts: o.counts } : {};
+  return o ? { roles: { ...o.roles }, analyze: o.analyze } : {};
 }
 
 /** Only the keys a choice sets (none undefined), for a backend call's params. */
 export function choiceParams(c: ExpressionChoice): ExpressionChoice {
   const out: ExpressionChoice = {};
-  if (c.x_layer !== undefined) out.x_layer = c.x_layer;
-  if (c.counts !== undefined) out.counts = c.counts;
+  if (c.roles !== undefined) out.roles = c.roles;
+  if (c.analyze !== undefined) out.analyze = c.analyze;
   return out;
 }
 
-/** "X ← logcounts · counts rebuilt (6,505 exact)": the History text of a choice (the Expression data step's row, the
- *  load row's). `x` null or "X": X kept. */
-export function expressionText(x: string | null, counts: CountsChoice, nExact?: number | null, nCells?: number | null): string {
-  const xPart = x == null || x === 'X' ? 'X kept' : `X ← ${x}`;
-  let c: string;
-  if ('layer' in counts) c = `counts ← ${counts.layer}`;
-  else if ('rebuild' in counts) {
-    const dropped = counts.keep_exact && nExact != null && nCells != null && nExact < nCells ? ', rest dropped' : '';
-    c = nExact != null ? `counts rebuilt (${fmt(nExact)} exact${dropped})` : 'counts rebuilt';
-  } else c = 'no counts';
-  return `${xPart} · ${c}`;
+/** "analyze with logcounts · raw counts: counts" (History; rpc roles_text says the same). */
+export function rolesText(analyze: string | null | undefined, counts: string | null | undefined): string {
+  if (analyze == null) return 'layer roles not set';
+  return `analyze with ${analyze} · ${counts ? `raw counts: ${counts}` : 'no raw counts'}`;
 }
 
-/** A set_expression History entry's params as text, else null (another step). */
+const OP_FN: Record<string, string> = { rebuild: 'rebuild', normalize: 'normalize_log1p', scale: 'scale', copy: 'copy' };
+
+/** "counts ← rebuild(logcounts) · 6,558 exact" (History; rpc transform_text says the same). */
+export function transformText(p: Record<string, unknown>): string {
+  let t = `${String(p.new_name)} ← ${OP_FN[String(p.operation)] ?? '?'}(${String(p.source)})`;
+  if (p.operation === 'rebuild' && typeof p.n_exact === 'number') t += ` · ${fmt(p.n_exact)} exact`;
+  if (p.analyze === true) t += ' · analyze with this layer';
+  return t;
+}
+
+/** A Layer roles or Transform layer History entry's params as text, else null (another step). */
 export function entryText(step: string, p: Record<string, unknown> | null | undefined): string | null {
-  if (step !== EXPR_STEP || !p) return null;
-  const x = typeof p.x_layer === 'string' ? p.x_layer : null;
-  const key = typeof p.counts === 'string' ? p.counts : 'none';
-  const num = (v: unknown) => (typeof v === 'number' ? v : null);
-  return expressionText(x, countsFromKey(key, p.keep_exact === true), num(p.n_exact), num(p.n_cells));
+  if (!p) return null;
+  if (step === ROLES_STEP) return rolesText(typeof p.analyze === 'string' ? p.analyze : null, typeof p.raw_counts === 'string' ? p.raw_counts : null);
+  if (step === TRANSFORM_STEP) return transformText(p);
+  return null;
+}
+
+/** A Transform layer run that changed what the steps read (a new Raw counts layer, or Analyze with this layer). */
+export const transformChangesRoles = (p: Record<string, unknown> | null | undefined): boolean => !!p && (p.role === 'counts' || p.analyze === true);
+
+/** The backend's words for Transform layer (rpc expression.py), for the mock. */
+export const NAME_REQUIRED = 'Name required';
+export const NAME_USED = 'Name already used';
+export const NAME_CHARS = 'Use letters, numbers, _ or -';
+export const NEEDS_REVERSIBLE = 'Needs a reversible log-normalized layer';
+export const SOURCE_NOT_COUNTS = "Source isn't raw counts";
+
+/** "6,558 of 8,057 cells exact · the rest rounded", "All 8,057 cells exact" (rpc exact_note says the same). */
+export function exactNote(nExact: number, nCells: number): string {
+  return nExact < nCells ? `${fmt(nExact)} of ${fmt(nCells)} cells exact · the rest rounded` : `All ${fmt(nCells)} cells exact`;
 }

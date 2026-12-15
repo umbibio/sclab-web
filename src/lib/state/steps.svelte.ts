@@ -376,7 +376,7 @@ class Steps {
     return out;
   });
 
-  /** Earlier steps after the Expression data step (state/ranmarks exprMarks), by item key. */
+  /** Earlier steps after the layer roles changed (state/ranmarks exprMarks), by item key. */
   private exprByItem = $derived.by(() => {
     const out = new Set<string>();
     for (const k of exprMarks(dataset.summary?.history ?? [])) {
@@ -387,7 +387,7 @@ class Steps {
     return out;
   });
 
-  /** An item's last successful run came before the Expression data step changed X or the counts (not in view only). */
+  /** An item's last successful run came before the layer roles changed (not in view only). */
   exprMarked(key: string): boolean {
     return !ui.viewOnly && this.status(key) === 'ok' && this.exprByItem.has(key);
   }

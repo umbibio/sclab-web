@@ -16,7 +16,8 @@
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
-  import { EXPR_STEP, EXPR_TIP } from '../../state/expression';
+  import { BANNER, BANNER_BUTTON, ROLES_STEP, ROLES_TIP, TRANSFORM_STEP } from '../../state/expression';
+  import RolesTable from '../common/RolesTable.svelte';
   import { sizeCheck, SUBSAMPLE_STEP } from '../../state/sizecheck.svelte';
   import { gbNum, memoryLimit } from '../../sizing';
   import { toasts } from '../../state/toasts.svelte';
@@ -57,10 +58,20 @@
   const reasons = $derived(steps.reasons(name));
   /** cells the step's last run saw, after a Keep / Drop (0: not marked) */
   const ranOn = $derived(steps.ranOn(name));
-  /** ran before the Expression data step changed X or the counts */
+  /** ran before the layer roles changed */
   const exprMarked = $derived(steps.exprMarked(name));
-  /** Expression data: the muted line under Counts ("6,505 of 8,057 cells exact · the rest rounded") */
-  const countsNote = $derived(schema?.name === EXPR_STEP ? (panel?.expression?.counts_note ?? null) : null);
+  /** Layer roles: the table and Analyze with stand for its params (roles, analyze) */
+  const rolesStep = $derived(schema?.name === ROLES_STEP);
+  const rolesKey = $derived(steps.items.find((i) => i.step.name === ROLES_STEP)?.key);
+  const roleMatrices = $derived(rolesStep ? (panel?.layer_roles?.matrices ?? []) : []);
+  const rolesForm = $derived({
+    roles: (vals.roles && typeof vals.roles === 'object' ? vals.roles : {}) as Record<string, 'counts' | 'lognorm' | 'scaled' | 'ignore'>,
+    analyze: typeof vals.analyze === 'string' ? vals.analyze : null,
+  });
+  /** Transform layer: the note under Operation (Rebuild counts), the amber one under Target sum, the size line, and
+   *  Rebuild counts held off for a source that isn't reversible */
+  const tf = $derived(schema?.name === TRANSFORM_STEP ? (panel?.transform ?? null) : null);
+  const tfOff = $derived<Record<string, string>>(tf?.rebuild_reason ? { rebuild: tf.rebuild_reason } : {});
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
@@ -172,11 +183,18 @@
   <p class="pad muted">No step selected</p>
 {:else}
   <div class="pad">
+    {#if dataset.rolesPending}
+      <div class="banner" role="status">
+        <Icon name="info" size={14} />
+        <span class="grow">{BANNER}</span>
+        {#if rolesKey && !rolesStep}<button type="button" class="link" data-sc="link" onclick={() => rolesKey && steps.pick(rolesKey)}>{BANNER_BUTTON}</button>{/if}
+      </div>
+    {/if}
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
         <h3>{steps.label(name)}</h3>
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
-        {#if exprMarked}<p class="cap">{EXPR_TIP}</p>{/if}
+        {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}
         {#if reasons.unavailable}
           <p class="cap">{reasons.unavailable}</p>
         {:else if offer}
@@ -225,6 +243,21 @@
               <TableField step={name} label={p.label} values={vals} locked={ctlOff} set={(k, v) => steps.setValue(name, k, v)} />
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
               <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+            {:else if rolesStep && p.name === 'roles'}
+              <RolesTable
+                matrices={roleMatrices}
+                hasX={roleMatrices.some((m) => m.name === 'X')}
+                form={rolesForm}
+                later={false}
+                locked={ctlOff}
+                prefix="step-roles"
+                onchange={(f) => {
+                  steps.setValue(name, 'roles', f.roles);
+                  steps.setValue(name, 'analyze', f.analyze);
+                }}
+              />
+            {:else if rolesStep && p.name === 'analyze'}
+              <!-- in the table's Analyze with -->
             {:else if genesStep && p.name === 'time_key'}
               <GeneXField step={name} value={vals[p.name]} locked={false} onchange={(v) => steps.setValue(name, p.name, v)} />
             {:else}
@@ -238,10 +271,13 @@
               note={hvg?.note ?? null}
               tip={hvg?.tip ?? ''}
               disabled={hvg?.disabled ?? false}
+              offOptions={tf && p.name === 'operation' ? tfOff : {}}
             />
             {/if}
-            {#if p.name === 'counts' && countsNote && panel.params.counts?.visible}
-              <p class="cap">{countsNote}</p>
+            {#if tf && p.name === 'operation' && tf.exact_note}
+              <p class="cap">{tf.exact_note}</p>
+            {:else if tf && p.name === 'target_sum' && tf.source_note && panel.params.target_sum?.visible}
+              <p class="amber">{tf.source_note}</p>
             {/if}
             {#if p.name === 'flavor' && flavorHint}
               <div class="size warn flavor-hint">
@@ -263,6 +299,7 @@
         {/if}
 
         <div class="runarea">
+          {#if tf?.adds && !mine}<p class="cap">{tf.adds}</p>{/if}
           {#if sizeLine && !mine}
             <div class="size" class:warn={est?.level === 'warn'} class:over={est?.level === 'over'}>
               {#if est?.level === 'warn' || est?.level === 'over'}
@@ -429,6 +466,25 @@
   }
   .size.over {
     color: var(--sc-danger-ink);
+  }
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    margin-bottom: var(--sc-s-3);
+    padding: var(--sc-s-2) var(--sc-s-3);
+    background: var(--sc-accent-soft);
+    border-radius: var(--sc-r-md);
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-ink-2);
+  }
+  .banner .grow {
+    flex: 1;
+  }
+  .amber {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-warn-ink);
   }
   .mark {
     display: flex;
