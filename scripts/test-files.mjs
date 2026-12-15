@@ -336,6 +336,20 @@ for (let i = 0; i < 8; i++) await mock.call('files.add', { file: new Blob([`gene
 await files.load();
 fld.query = 'm3';
 eq([fld.searchable, fld.options.map((f) => f.name)], [true, ['m3.csv']], 'field: a search above 8 files');
+// a field of two kinds (scType's Markers: Marker table and Gene sets): lists both; Upload… takes the kind the name says
+await mock.call('files.add', { file: new Blob(['T1\tsynthetic\tG1\tG2\n']), name: 'sets.gmt', kind: 'gene_sets' });
+await files.load();
+const two = new FileFieldState(['markers', 'gene_sets'], () => {});
+eq([two.kind, two.options.some((f) => f.name === 'sets.gmt'), two.options.some((f) => f.name === 'm3.csv')], ['markers', true, true], 'field of two kinds: lists both');
+eq([F.kindFor(['markers', 'gene_sets'], 'x.gmt'), F.kindFor(['markers', 'gene_sets'], 'x.csv'), F.kindFor(['markers', 'gene_sets'], 'cell_markers.csv')], ['gene_sets', 'markers', 'markers'], 'kindFor: the detected kind when the field takes it, else its first');
+eq([F.kindAccepts(['markers', 'gene_sets'])('s.gmt'), F.kindAccepts(['markers', 'gene_sets'])('m.xlsx'), F.kindAccepts(['markers', 'gene_sets'])('r.h5ad')], [true, true, false], 'kindAccepts: any of the kinds');
+two.upload(new File(['T2\tsynthetic\tG3\n'], 'more.gmt'));
+eq(files.adding.locked, 'gene_sets', 'field of two kinds, Upload…: the kind its name says');
+files.adding.close();
+// scType's History row: result column, the file with its fingerprint, tissue, clusters or cells, threshold
+const sct = { markers_path: `/files/${sha}/markers.csv`, markers_file: 'markers.csv', markers_sha256: sha, tissue: 'Immune system', cluster_key: 'leiden', threshold: 0.25, key_added: 'sctype' };
+eq(rowParams('Cell type (scType)', sct), `sctype · markers.csv (${sha.slice(0, 8)}) · Immune system · clusters leiden · threshold 0.25`, 'History: a scType row');
+eq(rowParams('Cell type (scType)', { ...sct, markers_path: '/data/m.gmt', markers_file: 'm.gmt', tissue: undefined, cluster_key: null }), `sctype · m.gmt (${sha.slice(0, 8)}) · cells · threshold 0.25`, 'History: a scType row, a plain path, per cell');
 
 // Used by, then Delete: a used file asks; an unused one goes at once with Undo
 const cellsFile = files.list.find((f) => f.name === 'cells.csv');

@@ -62,6 +62,8 @@ def test_panel(session):
 def test_run_history_code(session):
     entry = session.run("celltypist", {"majority_voting": True, "over_clustering": "group"})
     assert entry["status"] == "success", entry.get("error")
+    # History records celltypist's version (Step.packages); this package's too when installed (not with pip -e)
+    assert set(entry["step_versions"]) - {"sclab-celltypist"} == {"celltypist"}
     obs = session.adata.obs
     assert isinstance(obs["celltypist_label"].dtype, pd.CategoricalDtype)
     assert obs["celltypist_conf"].between(0, 1).all()
@@ -70,6 +72,10 @@ def test_run_history_code(session):
     code = session.to_code()
     counts = session.adata.layers["counts"].copy()
     adata = ad.AnnData(counts, obs=obs[["group"]].copy(), var=session.adata.var[[]], layers={"counts": counts})
+    # the block's imports moved to the script's top, the versions into its header
+    header, block = code[: code.index("# CellTypist")], code[code.index("# CellTypist") :]
+    assert "\nimport celltypist\n" in header and "import " not in block and "celltypist " in header.splitlines()[1]
+    imports = "\n".join(line for line in header.splitlines() if line.startswith(("import ", "from ")))
     ns = {"adata": adata, "counts_layer": "counts"}  # the script header defines counts_layer
-    exec(code[code.index("# CellTypist"):], ns)
+    exec(imports + "\n" + block, ns)
     assert (ns["adata"].obs["celltypist_majority"] == obs["celltypist_majority"]).all()

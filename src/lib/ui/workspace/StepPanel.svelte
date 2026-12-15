@@ -39,6 +39,8 @@
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
   import TableField from './TableField.svelte';
+  import FileField from '../files/FileField.svelte';
+  import { ANNOTATE_BY, SCTYPE_ACCEPT, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
 
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
@@ -75,6 +77,9 @@
    *  Rebuild counts held off for a source that isn't reversible */
   const tf = $derived(schema?.name === TRANSFORM_STEP ? (panel?.transform ?? null) : null);
   const tfOff = $derived<Record<string, string>>(tf?.rebuild_reason ? { rebuild: tf.rebuild_reason } : {});
+  /** scType: the markers file's lines (rpc _adapt_sctype) and Annotate by (Clusters | Cells) before the cluster column */
+  const sct = $derived(schema?.name === SCTYPE_STEP ? (panel?.sctype ?? {}) : null);
+  const sctBy = $derived(sct ? steps.annotateBy(name) : 'cells');
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
@@ -245,6 +250,23 @@
               <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
             {:else if schema.name === 'attach_metadata' && p.name === 'path'}
               <TableField step={name} label={p.label} values={vals} locked={ctlOff} set={(k, v) => steps.setValue(name, k, v)} />
+            {:else if sct && p.name === 'markers_path'}
+              <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? 'Markers'} kind={['markers', 'gene_sets']} accept={SCTYPE_ACCEPT} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+            {:else if sct && p.name === 'cluster_key'}
+              <div class="param">
+                <span class="lbl" id="p-{name}-annotate-by">Annotate by</span>
+                <div class="seg" role="radiogroup" aria-labelledby="p-{name}-annotate-by">
+                  {#each ANNOTATE_BY as [l, m] (m)}
+                    <button type="button" role="radio" data-sc="seg" class:on={sctBy === m} aria-checked={sctBy === m} disabled={ctlOff} onclick={() => steps.setAnnotateBy(name, m)}>{l}</button>
+                  {/each}
+                </div>
+                {#if sctBy === 'cells'}<span class="cap">{SCTYPE_NOTES.cells}</span>{/if}
+              </div>
+              {#if sctBy === 'clusters' && sct.has_clusters}
+                <ParamField step={name} {p} ps={panel.params[p.name]} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+              {/if}
+            {:else if sct && p.name === 'neighbors_key' && sctBy === 'clusters'}
+              <!-- Cells only -->
             {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
               <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
             {:else if rolesStep && p.name === 'roles'}
@@ -273,11 +295,21 @@
               value={hvg ? hvg.value : vals[p.name]}
               locked={ctlOff}
               onchange={(v) => steps.setValue(name, p.name, v)}
-              note={hvg?.note ?? null}
-              tip={hvg?.tip ?? ''}
+              tip={sct && p.name === 'match_case' && typeof p.help === 'string' ? p.help : (hvg?.tip ?? '')}
               disabled={hvg?.disabled ?? false}
               offOptions={tf && p.name === 'operation' ? tfOff : {}}
+              note={sct && p.name === 'save_scores' ? SCTYPE_NOTES.saveScores : sct && p.name === 'match_case' ? '' : (hvg?.note ?? null)}
             />
+            {/if}
+            {#if sct && p.name === 'markers_format' && panel.params[p.name]?.visible}
+              {#if sct.unreadable}<p class="amber">{sct.unreadable}</p>{:else if sct.summary}<p class="cap">{sct.summary}</p>{/if}
+            {:else if sct && p.name === 'threshold'}
+              <p class="cap">{SCTYPE_NOTES.threshold}</p>
+            {:else if sct && p.name === 'key_added' && sct.overwrites}
+              <p class="amber">{sct.overwrites}</p>
+            {/if}
+            {#if sct && sct.match && p.name === (panel.params.weight_col?.visible ? 'weight_col' : panel.params.tissue?.visible ? 'tissue' : 'markers_format')}
+              <p class:cap={!sct.match_low} class:amber={sct.match_low}>{sct.match}</p>
             {/if}
             {#if tf && p.name === 'operation' && tf.exact_note}
               <p class="cap">{tf.exact_note}</p>
@@ -486,6 +518,54 @@
   }
   .banner .grow {
     flex: 1;
+  }
+  /* scType's Annotate by (as PseudotimeSections' segmented controls) */
+  .param {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .lbl {
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-ink-2);
+  }
+  .seg {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(64px, auto));
+    justify-self: start;
+    width: max-content;
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: 1;
+    cursor: pointer;
+    background: var(--sc-surface);
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line-strong);
+  }
+  .seg button.on {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .seg button:disabled {
+    cursor: not-allowed;
+    color: var(--sc-faint);
+  }
+  .seg button.on:disabled {
+    background: var(--sc-surface-sunk);
+    color: var(--sc-muted);
   }
   .amber {
     font-size: var(--sc-fs-sm);

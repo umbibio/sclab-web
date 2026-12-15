@@ -123,3 +123,16 @@ def test_adopt_keeps_a_table_under_uploads(root, comm):
     n = ok(comm.call("table.adopt", {"path": "sclab-web-tmp/b.csv", "name": "../../evil.csv"}))
     assert n["rel"] == ".sclab/uploads/evil.csv"
     # the uploaded table reads
+
+
+def test_sctype_markers_path_inside_the_root(root, comm):
+    # scType's markers file goes through the same guard (kernel._FILE_PARAMS): a path outside the root is refused, a
+    # contents path is read as the absolute one (synthetic markers on the synthetic genes g0..g39)
+    (root / "data" / "markers.csv").write_text("gene,cell_type\n" + "\n".join(f"g{i},T{i % 2}" for i in range(8)) + "\n")
+    ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad"}, timeout=120))
+    bad = str(root.parent / "outside" / "secret.csv")
+    r = comm.call("step.panel_state", {"step": "sctype", "params": {"markers_path": bad}})
+    assert r["ok"] is False and r["error"]["type"] == "ValueError" and "Outside" in r["error"]["message"], r
+    st = ok(comm.call("step.panel_state", {"step": "sctype", "params": {"markers_path": "data/markers.csv"}}))
+    assert st["params"]["markers_path"]["value"] == str(root / "data/markers.csv")
+    assert st["sctype"]["summary"] == "Long table · 8 markers · 2 cell types"

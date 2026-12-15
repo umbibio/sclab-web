@@ -1,0 +1,88 @@
+// Node Pyodide check of scType (sclab's step "sctype") through the rpc, as the worker calls it (replies through MEMFS
+// files): synthetic marker files made here (a long CSV, a sheet-style .xlsx, a GMT) on a synthetic dataset; an .xlsx
+// before openpyxl is loaded offers its install (the needs path: rpc's `install`), then, loaded, reads as
+// Positive/negative; the panel's summary and gene match lines; a run's toast, History's fingerprint and the outputs.
+//   node scripts/check-sctype.mjs <sclab-web root>
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { rpcReply } from './pyfiles.mjs';
+
+const [root] = process.argv.slice(2);
+if (!root) {
+  console.error('usage: node scripts/check-sctype.mjs <sclab-web root>');
+  process.exit(2);
+}
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const assert = (ok, w) => {
+  if (!ok) throw new Error(`FAILED: ${w}`);
+  console.log(`ok · ${w}`);
+};
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const py = await loadPyodide({ indexURL: base, lockFileURL: base + 'sclab-lock.json', packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+for (const f of readdirSync(join(root, 'src/py/sclab_web')).filter((f) => f.endsWith('.py')))
+  py.FS.writeFile(`${dir}/${f}`, readFileSync(join(root, 'src/py/sclab_web', f), 'utf8'));
+await py.runPythonAsync('import sclab, sclab_web');
+console.log('sclab ' + py.runPython('sclab.__version__'));
+
+const call = async (method, params = {}) => {
+  const res = JSON.parse(await rpcReply(py, method, params));
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}`);
+  return res.result;
+};
+
+// log-normalized X, raw counts, three groups each expressing its 6 markers, leiden
+await py.runPythonAsync(`
+import numpy as np, scipy.sparse as sp, anndata as ad, pandas as pd, os
+rng = np.random.default_rng(0)
+n, g = 300, 60
+group = np.repeat(np.arange(3), n // 3)
+TYPES = {f"T{t}": [f"Gene{t * 10 + i:03d}" for i in range(6)] for t in range(3)}
+c = rng.poisson(0.5, (n, g)).astype(np.float32)
+for t, genes in enumerate(TYPES.values()):
+    c[np.ix_(group == t, [int(x[4:]) for x in genes])] += rng.poisson(6, ((group == t).sum(), len(genes)))
+a = ad.AnnData(sp.csr_matrix(np.log1p(c / c.sum(1, keepdims=True) * 1e4).astype(np.float32)),
+               obs=pd.DataFrame(index=[f"c{i}" for i in range(n)]), var=pd.DataFrame(index=[f"Gene{i:03d}" for i in range(g)]))
+a.layers["counts"] = sp.csr_matrix(c)
+a.obs["leiden"] = pd.Categorical([str(x) for x in group])
+os.makedirs("/data", exist_ok=True)
+a.write_h5ad("/data/syn.h5ad")
+rows = [f"{x},{t},1.0" for t, gs in TYPES.items() for x in gs]
+open("/data/long.csv", "w").write("gene,cell_type,weight\\n" + "\\n".join(rows) + "\\nNotAGene,T0,0.5\\n")
+open("/data/sets.gmt", "w").write("".join(f"{t}\\tsynthetic\\t" + "\\t".join(gs) + "\\n" for t, gs in TYPES.items()))
+open("/data/sheet.xlsx", "wb").write(b"PK")  # not read before openpyxl: only its name counts
+`);
+await call('packages.offer', { optional: manifest.optional, core: manifest.packages }); // as the worker, at boot
+await call('dataset.open', { path: '/data/syn.h5ad', name: 'syn.h5ad', roles: { X: 'lognorm', counts: 'counts' }, analyze: 'X' });
+const base_ = { markers_format: 'auto', cluster_key: 'leiden', key_added: 'sctype', match_case: false, tissue: null, gene_col: null, celltype_col: null, weight_col: null };
+const panel = (file, more = {}) => call('step.panel_state', { step: 'sctype', params: { ...base_, markers_path: `/data/${file}`, ...more } });
+
+let st = await panel('long.csv');
+assert(st.reason === null && st.sctype.summary === 'Long table · 19 markers · 3 cell types', `long CSV: ${st.sctype.summary}`);
+assert(st.sctype.match === '18 of 19 marker genes found', `long CSV: ${st.sctype.match}`);
+st = await panel('sets.gmt');
+assert(st.reason === null && st.sctype.summary === 'Gene sets · 3 sets', `GMT: ${st.sctype.summary}`);
+
+// .xlsx without openpyxl: sclab's needs, the bundle's install offer
+st = await panel('sheet.xlsx');
+assert(st.install?.feature === 'openpyxl', `xlsx: openpyxl offered (${JSON.stringify(st.install)} · ${st.unavailable})`);
+await py.loadPackage(manifest.optional.openpyxl.packages, { messageCallback: () => {} });
+await py.runPythonAsync(`
+sheet = pd.DataFrame({"cell type": list(TYPES), "positive genes": [",".join(gs) for gs in TYPES.values()],
+                      "negative genes": [",".join(TYPES[f"T{(t + 1) % 3}"][:2]) for t in range(3)]})
+sheet.to_excel("/data/sheet.xlsx", index=False)
+`);
+st = await panel('sheet.xlsx');
+assert(!st.install && st.sctype.summary === 'Positive/negative · 3 cell types', `sheet xlsx: ${st.sctype.summary} · ${st.reason}`);
+assert(st.params.markers_format.options[0][0] === 'Detected · Positive/negative', 'sheet xlsx: Detected · Positive/negative');
+
+const run = await call('step.run', { step: 'sctype', params: { ...base_, markers_path: '/data/sheet.xlsx' } });
+assert(/^Labeled [\d,]+ cells · 3 cell types · [\d,]+ Unknown$/.test(run.done), `run: ${run.done}`);
+assert(run.entry.params.markers_sha256?.length === 64 && run.entry.params.markers_format === 'sheet', 'History: the fingerprint, the format used');
+const cols = (await call('columns.list', { axis: 'obs' })).columns.map((c) => c.name);
+assert(cols.includes('sctype') && cols.includes('sctype_noNA'), 'outputs: sctype, sctype_noNA');
+console.log('check-sctype: all passed');

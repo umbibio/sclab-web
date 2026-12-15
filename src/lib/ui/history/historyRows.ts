@@ -11,6 +11,7 @@ import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
 import { historyFileText } from '../../state/files.svelte';
 import { libRef } from '../../files';
 import { OUTSIDE_STEP } from '../../state/labStrings';
+import { isSctype, sctypeText } from '../../state/sctype';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -80,7 +81,8 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
   outsideText(step, p) ??
-  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
+  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
+  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
 
 /** Library files (src/lib/files.ts) as History names them: "markers.csv (3f2a9c1d)", the file's current name. */
 export function libraryNames(p: Record<string, unknown> | null | undefined): Record<string, unknown> | null | undefined {

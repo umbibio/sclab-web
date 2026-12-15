@@ -5,7 +5,7 @@
      of the field's kind selectable and the rest greyed out (KIND_FILES), copied into Files as that kind, then chosen.
      Attach Metadata uses TableField instead (its match line, no rows). -->
 <script lang="ts">
-  import { FILES_TEXT as T, kindAccepts, type FileKind } from '../../files';
+  import { FILES_TEXT as T, kindAccepts, kindFor, type FileKind } from '../../files';
   import { dataset } from '../../state/dataset.svelte';
   import { files, FileFieldState } from '../../state/files.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
@@ -25,7 +25,7 @@
     locked = false,
     accept = '',
     onchange,
-  }: { step: string; param: string; label: string; kind: FileKind; value: unknown; locked?: boolean; accept?: string; onchange: (path: string) => void } = $props();
+  }: { step: string; param: string; label: string; kind: FileKind | FileKind[]; value: unknown; locked?: boolean; accept?: string; onchange: (path: string) => void } = $props();
 
   const uid = $derived(`p-${step}-${param}`.replace(/\s+/g, '_'));
   const path = $derived(typeof value === 'string' ? value : '');
@@ -44,7 +44,9 @@
     browsing = false;
     busy = true;
     try {
-      const f = c.kind === 'server' ? await files.addServer(c.path, c.name, kind) : (await runtime.backend.call('files.add', { url: c.url, ...(c.name ? { name: c.name } : {}), kind })).file;
+      // of several kinds (scType's Markers): the one the file's name says
+      const k = Array.isArray(kind) ? kindFor(kind, c.name || (c.kind === 'url' ? c.url : c.path)) : kind;
+      const f = c.kind === 'server' ? await files.addServer(c.path, c.name, k) : (await runtime.backend.call('files.add', { url: c.url, ...(c.name ? { name: c.name } : {}), kind: k })).file;
       if (f) {
         void files.load();
         onchange(f.path);

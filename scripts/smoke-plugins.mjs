@@ -30,9 +30,11 @@ for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.write
 const site = py.runPython('import site; site.getsitepackages()[0]');
 const plugin = (dist, module, source, value) => {
   py.FS.writeFile(`${site}/${module}.py`, source);
-  py.FS.mkdirTree(`${site}/${dist}-0.2.0.dist-info`);
-  py.FS.writeFile(`${site}/${dist}-0.2.0.dist-info/METADATA`, `Metadata-Version: 2.1\nName: ${dist}\nVersion: 0.2.0\n`);
-  py.FS.writeFile(`${site}/${dist}-0.2.0.dist-info/entry_points.txt`, `[sclab_web.plugins]\n${module} = ${value}\n`);
+  const info = `${site}/${dist.replaceAll('-', '_')}-0.2.0.dist-info`; // a wheel's escaped name, as micropip leaves it
+  py.FS.mkdirTree(info);
+  py.FS.writeFile(`${info}/METADATA`, `Metadata-Version: 2.1\nName: ${dist}\nVersion: 0.2.0\n`);
+  py.FS.writeFile(`${info}/entry_points.txt`, `[sclab_web.plugins]\n${module} = ${value}\n`);
+  py.FS.writeFile(`${info}/RECORD`, `${module}.py,,\n`);
 };
 plugin(
   'wasm-plug',
@@ -41,10 +43,10 @@ plugin(
 import pandas as pd
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation")
+@register_step("Annotation")
 class Upper(ProcessorStepBase):
     name = "upper_label"
     description = "Upper Label"
@@ -75,7 +77,7 @@ await call('packages.offer', { optional: manifest.optional ?? {} });
 const env = await call('env.info');
 const byName = Object.fromEntries(env.plugins.map((p) => [p.name, p]));
 check(byName.wasmplug?.package === 'wasm-plug' && byName.wasmplug.version === '0.2.0' && byName.wasmplug.error === null, 'plugin found by its entry point');
-check(JSON.stringify(byName.wasmplug.steps) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'Annotation' }]), 'its step');
+check(JSON.stringify(byName.wasmplug.steps) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'annotation' }]), 'its step');
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
 check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
 
@@ -87,9 +89,12 @@ ad.AnnData(rng.poisson(1.0, (50, 20)).astype("float32"), obs=obs).write_h5ad("/t
 `);
 await call('dataset.open', { path: '/tmp/plug.h5ad' });
 const st = (await call('steps.list')).find((s) => s.name === 'upper_label');
-check(st?.available && st.category === 'Annotation' && st.params[0].type === 'Choice', 'listed with its schema');
+check(st?.available && st.category === 'annotation' && st.params[0].type === 'Choice', 'listed with its schema');
 check((await call('step.panel_state', { step: 'upper_label', params: {} })).reason === 'Choose a column', 'panel reason');
 const out = await call('step.run', { step: 'upper_label', params: { column: 'kind' } });
 check(out.entry.step === 'Upper Label' && out.summary.obs.some((o) => o.name === 'upper' && o.kind === 'categorical'), 'ran: a categorical column');
-check((await call('session.code')).code.includes('# Upper Label\nadata.obs["upper"]'), 'its code in the script');
+check(JSON.stringify(out.entry.step_versions) === JSON.stringify({ 'wasm-plug': '0.2.0' }), "History: the plugin's version (step_versions)");
+const code = (await call('session.code')).code;
+check(code.includes('# Upper Label\nadata.obs["upper"]'), 'its code in the script');
+check(code.split('\n')[1].includes('wasm-plug 0.2.0'), "the script header: the plugin's version");
 console.log('smoke-plugins: all ok');

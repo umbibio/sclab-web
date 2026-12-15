@@ -6,16 +6,16 @@ A plugin is a Python distribution with an entry point in the group ``sclab_web.p
     celltypist = "sclab_celltypist"             # a module: importing it registers its steps
     # celltypist = "sclab_celltypist:register"  # or a function, called with no arguments
 
-Loading it registers its steps with sclab's public API (``sclab.methods.register_sclab_method`` on a subclass of
+Loading it registers its steps with sclab's public API (``sclab.methods.register_step`` on a subclass of
 ``sclab.dataset.processor.step.ProcessorStepBase``): sclab knows nothing about the plugin, and its steps are listed,
 run, recorded and turned into code as sclab's own. :func:`load` loads every entry point once per process, before the
 first Session builds its steps (rpc calls it from env.info, which both hosts call at boot, and before each Session).
 
-A broken plugin does not break the app: an entry point that raises, a step whose name or description another step has,
-or a step whose schema is not plain data is reported (:func:`info`: ``error``; the traceback on stderr, which the app's
-Log shows) and what it registered is taken out of sclab's registry. A step constructor that raises something other
-than ImportError (sclab lists only those as unavailable; any other would stop every Session from building) is made to
-raise :class:`PluginError`, an ImportError: the step is listed as unavailable with the error as its reason.
+A broken plugin does not break the app: an entry point that raises, a step whose name or description another step has
+(sclab's ``register_step`` refuses it; sclab-web also refuses the names of the built-in column edits), or a step whose
+schema is not plain data is reported (:func:`info`: ``error``; the traceback on stderr, which the app's Log shows) and
+what it registered is taken out of sclab's registry (``sclab.methods.unregister_step``). A step whose constructor
+raises is listed by sclab as unavailable with the reason "Type: message".
 
 ``SCLAB_WEB_NO_PLUGINS=1`` skips loading them (a plugin that hangs or crashes Python on import).
 
@@ -28,6 +28,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import sys
 import traceback
 
@@ -44,11 +45,6 @@ _plugins: list[dict] | None = None  # the plugins loaded, once per process (see 
 _classes: dict[str, list] = {}  # "<package>:<entry point>" -> the step classes it registered
 
 
-class PluginError(ImportError):
-    """A plugin step that failed to build. An ImportError, so that sclab lists the step as unavailable (with this as
-    its reason) instead of failing the whole Session."""
-
-
 def _registered() -> list:
     """Every step class sclab has registered (LazyStep entries unloaded)."""
     from sclab._methods_registry import get_sclab_methods
@@ -57,15 +53,14 @@ def _registered() -> list:
 
 
 def _unregister(steps: list) -> None:
-    """Take ``steps`` out of sclab's registry (a plugin that failed half way, or a step that can't be listed).
-    sclab has no public way to: its registry dict is changed in place."""
-    from sclab._methods_registry import methods_registry
+    """Take ``steps`` out of sclab's registry (a plugin that failed half way, or a step that can't be listed)."""
+    from sclab.methods import unregister_step
 
-    ids = {id(s) for s in steps}
-    for category, methods in list(methods_registry.items()):
-        methods[:] = [m for m in methods if id(m) not in ids]
-        if not methods:
-            del methods_registry[category]
+    for step in steps:
+        try:  # a class by its path; a LazyStep (not imported) by its name, unique in the registry
+            unregister_step(step if isinstance(step, type) else step.name)
+        except KeyError:  # not (or no longer) registered
+            pass
 
 
 def _reserved() -> set:
@@ -92,9 +87,8 @@ def _problem(step, taken: set) -> str | None:
     return None
 
 
-def _guard(step, plugin: str) -> None:
-    """Make the step's constructor raise PluginError for anything but an ImportError (see the module doc), and its
-    ``unavailable`` reason for a missing package end with :data:`INSTALL_HINT`."""
+def _guard(step) -> None:
+    """Make the step's ``unavailable`` reason for a missing package end with :data:`INSTALL_HINT`."""
     if not isinstance(step, type) or "_sclab_web_guarded" in vars(step):  # a LazyStep: built in a notebook only
         return
     unavailable = step.unavailable
@@ -104,24 +98,12 @@ def _guard(step, plugin: str) -> None:
         reason = unavailable(self, params)
         needs = getattr(reason, "needs", None)
         if reason and needs and INSTALL_HINT not in reason:
-            from sclab._compat import Missing
+            from sclab import Missing
 
             return Missing(f"{reason} · {INSTALL_HINT}", needs)
         return reason
 
     step.unavailable = with_hint
-    init = step.__init__
-
-    @functools.wraps(init)
-    def __init__(self, *args, **kwargs):
-        try:
-            init(self, *args, **kwargs)
-        except ImportError:
-            raise
-        except Exception as e:
-            raise PluginError(f"{plugin} · {type(e).__name__}: {e}") from e
-
-    step.__init__ = __init__
     step._sclab_web_guarded = True
 
 
@@ -131,7 +113,13 @@ def _step_info(step) -> dict:
     return {"name": step.name, "title": step_title(step), "category": step_category(step)}
 
 
+# sclab's register_step refusing a step whose name or description another class has
+_TAKEN = re.compile(r"the (?:name|description) '(.+?)' is already registered by")
+
+
 def _first_line(e: BaseException) -> str:
+    if isinstance(e, ValueError) and (m := _TAKEN.search(str(e))):
+        return f"ValueError: Step name already used · {m.group(1)}"
     return f"{type(e).__name__}: {e}".strip().split("\n")[0][:200]
 
 
@@ -167,7 +155,7 @@ def _load_one(ep) -> dict:
                 raise ValueError(reason)
             taken.update({step.name, step.description})
         for step in new:
-            _guard(step, label)
+            _guard(step)
         out["steps"] = [_step_info(s) for s in new]
         _classes[f"{label}:{ep.name}"] = new
     except (Exception, SystemExit) as e:  # noqa: BLE001 - any failure of a third-party package is reported, not raised

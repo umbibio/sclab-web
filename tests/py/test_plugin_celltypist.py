@@ -87,13 +87,13 @@ def test_discovered(model):
     got = {p["name"]: p for p in call("env.info")["plugins"]}
     ct = got["celltypist"]
     assert ct["package"] == "sclab-celltypist" and ct["version"] == "0.1.0" and ct["error"] is None
-    assert ct["steps"] == [{"name": "celltypist", "title": "CellTypist", "category": "Annotation"}]
+    assert ct["steps"] == [{"name": "celltypist", "title": "CellTypist", "category": "annotation"}]
 
 
 def test_panel(data, model):
     name, _ = model
     st = next(s for s in call("steps.list") if s["name"] == "celltypist")
-    assert st["available"] and st["category"] == "Annotation" and st["short_label"] == "CellTypist"
+    assert st["available"] and st["category"] == "annotation" and st["short_label"] == "CellTypist"
     assert [p["name"] for p in st["params"]] == ["model", "layer", "majority_voting", "over_clustering", "key_added"]
     panel = call("step.panel_state", step="celltypist", params={})
     ps = panel["params"]

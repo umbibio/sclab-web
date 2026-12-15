@@ -46,6 +46,7 @@ import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
+import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
@@ -358,6 +359,8 @@ class Steps {
   attempts = $state<RunAttempt[]>([]);
   /** UMAP Dimensions the user checked, by item key (without one: the panel's n_components, see `dims`). */
   private umapDims = $state<Record<string, UmapDim[]>>({});
+  /** scType's Annotate by the user chose, by item key (without one: Clusters when a cluster column is set) */
+  private sctypeBy = $state<Record<string, AnnotateBy>>({});
   /** History indices of the second run of a UMAP job (2D, then 3D): History & tables draws it as a pair (`paired`). */
   private pairs = $state<Record<number, true>>({});
 
@@ -459,7 +462,7 @@ class Steps {
         rows: slots.map((item) => ({ key: item.key, item, num: nums.get(item.key) ?? '', why: item.active ? '' : whenReason(item.when) })),
       });
     }
-    const order = ['pipeline', 'processing', 'analysis'];
+    const order = ['pipeline', 'processing', 'analysis', 'annotation'];
     const groups = new Map<string, CatalogRow[]>();
     const join = (it: StepItem, row: CatalogRow) => {
       let c = (it.step.category || 'other').toLowerCase();
@@ -630,7 +633,29 @@ class Steps {
     // doesn't block, Install and run does; other reasons still do
     if (p?.install) return { unavailable, blocked: p.reason ?? null };
     const none = this.isUmap(key) && !this.dims(key).length ? UMAP_NONE : null; // Dimensions: none checked
-    return { unavailable, blocked: p?.unavailable ?? p?.reason ?? none };
+    // scType's Clusters with no column to pick: sclab's reason would be the Cells one
+    const noClusters = s?.name === SCTYPE_STEP && this.annotateBy(key) === 'clusters' && this.clusterKey(key) == null ? SCTYPE_NO_CLUSTERS : null;
+    return { unavailable, blocked: p?.unavailable ?? noClusters ?? p?.reason ?? none };
+  }
+
+  /** scType's cluster column now: the value set, else the panel's */
+  private clusterKey(key: string): unknown {
+    const v = this.values[key];
+    return v && 'cluster_key' in v ? v.cluster_key : this.panels[key]?.params.cluster_key?.value;
+  }
+
+  /** scType's Annotate by: the user's, else Clusters when a cluster column is set */
+  annotateBy(key: string): AnnotateBy {
+    return this.sctypeBy[key] ?? (this.clusterKey(key) != null ? 'clusters' : 'cells');
+  }
+
+  /** Clusters picks the panel's default column (leiden, else the first categorical one; none: the reason); Cells sets
+   *  none (sclab: each cell, pooling its neighbors) */
+  setAnnotateBy(key: string, by: AnnotateBy) {
+    this.sctypeBy[key] = by;
+    const cur = this.clusterKey(key);
+    if (by === 'cells') this.setValue(key, 'cluster_key', null);
+    else if (cur == null) this.setValue(key, 'cluster_key', this.panels[key]?.sctype?.default_cluster ?? null);
   }
 
   /** The step is UMAP (its panel has Dimensions instead of N components). */
@@ -1142,7 +1167,7 @@ class Steps {
       if (!preview || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
-      if (!preview) toasts.push('success', `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
+      if (!preview) toasts.push('success', (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -1953,6 +1978,7 @@ class Steps {
     this.runInfo = {};
     this.pairs = {};
     this.umapDims = {};
+    this.sctypeBy = {};
     this.attempts = [];
     this.changed = false;
     this.stale = false;

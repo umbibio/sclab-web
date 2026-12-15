@@ -14,10 +14,13 @@ import asyncio
 import contextlib
 import gc
 import json
+import os
+import re
 import sys
 import time
 import traceback
 import uuid
+import warnings
 from typing import Any, Callable
 
 from . import citations, expression
@@ -34,7 +37,8 @@ class Live:
     def __init__(self):
         self.session = None  # sclab.session.Session
         # a Zarr opened lazily (dataset.view): its root group (sclab.io.open_zarr), for gene values and what the
-        # store holds; None once loaded (dataset.load) or for a dataset read whole
+        # store holds; an .h5ad read lazily (view only until its layer roles): the open h5py File (_close_store);
+        # None once loaded (dataset.load, the step Layer roles) or for a dataset read whole
         self.store = None
         self.name: str | None = None
         self.source: str | None = None
@@ -107,9 +111,9 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     """A Session on ``adata``. ``workflow``: a built-in's key, TOML text or a Workflow — the one
     chosen in the app, which the host always sends; None: sclab's default. ``lazy``: read lazily, X and the layers
     not loaded (a Zarr in view only, or no matrix to analyze yet: see sclab_web.expression). Never on an X of None
-    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles; sclab is kept
-    from copying an X that isn't raw counts into a missing one (expression.no_copy). The steps Layer roles and
-    Transform layer are added to it."""
+    otherwise (expression.check_x). The counts layer is the Raw counts one of the recorded layer roles, None when they
+    name none (sclab dev67: no raw counts); without roles, sclab's. The steps Layer roles and Transform layer are
+    added to it."""
     from sclab.session import Session
 
     from . import plugins
@@ -119,13 +123,34 @@ def _new_session(adata, workflow=None, lazy: bool = False):
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
-    counts_layer = None if lazy else expression.session_counts(adata)
-    if counts_layer is not None:
+    counts_layer = expression.DEFAULT if lazy else expression.session_counts(adata)
+    if counts_layer is not expression.DEFAULT:
         kw["counts_layer"] = counts_layer
     _release_table()
-    with expression.no_copy(adata, None if lazy else counts_layer) if not lazy else contextlib.nullcontext():
+    with _sclab_counts_warnings() as no_raw:
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
+    S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
+
+
+@contextlib.contextmanager
+def _sclab_counts_warnings():
+    """sclab's dataset set-up (Session, load_adata): its warnings shown as they are (the Log); yields a list that
+    holds True after sclab dev67 warned "No layer is clearly raw counts" (the open's toast, expression.NO_RAW), and
+    its "Can't tell which matrix to analyze" raised as the app's reason (expression.CANT_TELL)."""
+    found: list = []
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            yield found
+        except ValueError as e:
+            if str(e).startswith(expression.SCLAB_CANT_TELL):
+                raise ValueError(expression.CANT_TELL) from e
+            raise
+    for w in caught:
+        warnings.showwarning(w.message, w.category, w.filename, w.lineno)
+        if str(w.message).startswith(expression.SCLAB_NO_RAW):
+            found.append(True)
 
 
 def _read_dataset(path: str, workflow, roles=None, analyze=expression.AUTO, cap: int | None = None, read=None):
@@ -173,6 +198,17 @@ def _clear_caches() -> None:
     _BUFFERS.clear()
 
 
+def _close_store(slot: Live) -> None:
+    """Forget a slot's store; an .h5ad's (an h5py File, read lazily: view only for want of layer roles) is closed
+    (sclab's load_x closes it once loaded; a cancelled load leaves it open). A Zarr's root group holds no file."""
+    store, slot.store = slot.store, None
+    if store is not None and type(store).__module__.startswith("h5py"):
+        try:
+            store.close()
+        except Exception:  # noqa: BLE001 - closed already
+            pass
+
+
 def _set_active(key: str | None) -> None:
     S.live = S.datasets[key] if key is not None else Live()
     S.active = key
@@ -194,9 +230,11 @@ def _reading(replace: bool = False, activate: bool = True):
         _release_table()
     key = None
     if not add and prev is not None:
-        del S.datasets[prev]
+        _close_store(S.datasets.pop(prev))
         key, prev = (prev if S.multi else None), None
     if not S.multi:
+        for slot in S.datasets.values():
+            _close_store(slot)
         S.datasets.clear()
     S.live, S.active = Live(), None
     _clear_caches()
@@ -205,6 +243,7 @@ def _reading(replace: bool = False, activate: bool = True):
     try:
         yield
     except BaseException:
+        _close_store(S.live)  # the new slot, never registered
         _set_active(prev if prev in S.datasets else None)
         raise
     if key is None:
@@ -243,7 +282,8 @@ def _drop(key: str) -> int:
     if key == S.active:
         _release_table()
         _set_active(None)
-    slot.session = slot.store = None
+    _close_store(slot)
+    slot.session = None
     return n
 
 
@@ -467,7 +507,11 @@ def summary(adata=None, name=None) -> dict:
         "history": hist,
         "lazy": False,
     }
-    if warns := expression.open_warnings(adata):
+    warns = expression.open_warnings(adata)
+    if adata is S.adata and getattr(S.session, "_web_no_raw", False) and expression.note(adata) is None:
+        if S.session.dataset.counts_layer not in layer_keys(adata):  # no roles set since, no counts layer chosen
+            warns.append(expression.NO_RAW)
+    if warns:
         out["open_warnings"] = warns
     if expr := expression.summary(adata):
         out["expression"] = expr
@@ -762,6 +806,8 @@ def dataset_close():
         _drop(S.active)
     _set_active(None)
     if not S.multi:
+        for slot in S.datasets.values():
+            _close_store(slot)
         S.datasets.clear()
     _MERGE.clear()
     gc.collect()
@@ -1014,7 +1060,7 @@ def dataset_load(workflow: str | None = None, roles: dict | None = None, analyze
 
 def _loaded(s, plan: dict) -> None:
     """The end of Session.load_x on a store just read: the layer roles (given ones applied, else the recorded ones),
-    then sclab's counts layer (a copy of X if missing, unless X isn't raw counts: expression.no_copy)."""
+    then the counts layer: the roles' (None: no raw counts), else sclab's."""
     if getattr(s, "_web_loaded", False):
         return
     if plan["explicit"]:
@@ -1029,10 +1075,11 @@ def _loaded(s, plan: dict) -> None:
         expression.relink(s.adata)
     expression.check_x(s.adata, False)
     layer = expression.session_counts(s.adata)
-    if layer is not None and layer != s.dataset.counts_layer:
+    if layer is not expression.DEFAULT and layer != s.dataset.counts_layer:
         s.dataset.set_counts_layer(layer)
-    with expression.no_copy(s.adata, layer):
+    with _sclab_counts_warnings() as no_raw:
         s.dataset.load_adata(s.adata, copy=False)
+    s._web_no_raw = bool(no_raw)
     s._web_loaded = True
 
 
@@ -1811,16 +1858,17 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     _loaded_by_step()
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
-    return {"summary": summary(), "entry": entry}
+    out = {"summary": summary(), "entry": entry}
+    if step == "sctype" and (done := sctype_done(entry)):
+        out["done"] = done
+    return out
 
 
 def _loaded_by_step() -> None:
-    """The step Layer roles loaded a view-only dataset: its store is no longer needed (an .h5ad's file closed)."""
+    """The step Layer roles loaded a view-only dataset: its store is no longer needed (an .h5ad's file: sclab's load_x
+    closed it)."""
     if S.store is not None and S.session is not None and S.session.bytes_to_load is None:
-        close = getattr(S.store, "close", None)
-        if callable(close) and type(S.store).__module__.startswith("h5py"):
-            close()
-        S.store = None
+        _close_store(S.live)
 
 
 # steps whose runs report progress (sclab dev48: Session.run(progress=cb), cb(i, n)), by the label of the job's sub-line.
@@ -3770,7 +3818,192 @@ def _adapt_panel(step: str, state: dict) -> dict:
         _adapt_gp_fit(state)
     elif step == "combine_doublets" and S.adata is not None:
         _adapt_combine(state)
+    elif step == "sctype" and S.adata is not None:
+        _adapt_sctype(state)
     return state
+
+
+# ---------------------------------------------------------------- scType (sclab dev67's step "sctype")
+# The designer's spec (2026-12-15): Markers (a library file, Marker table or Gene sets), Format, the file's summary and
+# gene match lines, Tissue, the column selects only when sclab can't tell them, Layer (log-normalized ones), Annotate
+# by Clusters | Cells (StepPanel), Score threshold, the two switches, Result column.
+
+SCTYPE_FORMATS = {"long": "Long table", "sheet": "Positive/negative", "sctype_db": "scType DB", "gmt": "Gene sets"}
+SCTYPE_COLUMNS = ("gene_col", "celltype_col", "weight_col")
+_SCTYPE_LABELS = {
+    "markers_path": "Markers",
+    "markers_format": "Format",
+    "tissue": "Tissue",
+    "cluster_key": "Cluster column",
+    "threshold": "Score threshold",
+    "penalize_non_specific": "Penalize markers shared across cell types",
+    "key_added": "Result column",
+}
+_SCTYPE_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+SCTYPE_NEEDS_PREPROCESS = "Needs log-normalized data · run Preprocess"
+SCTYPE_NO_CLUSTERS = "Needs clusters · run Leiden or choose Cells"
+SCTYPE_NO_NEIGHBORS = "Needs neighbors · run Neighbors"
+
+
+def _n(n: int, one: str, many: str | None = None) -> str:
+    return f"{n:,} {one if n == 1 else (many or one + 's')}"
+
+
+def _sctype_info(values: dict) -> tuple[dict | None, int | None, str]:
+    """sclab's describe_markers of the panel's file (match_case as set), the distinct marker genes, and why it can't
+    be read ("" when it can or there is no file)."""
+    from sclab.tools.labeling import sctype
+
+    path = values.get("markers_path")
+    if not path:
+        return None, None, ""
+    kw = {k: values.get(k) for k in ("tissue", *SCTYPE_COLUMNS)}
+    fmt = values.get("markers_format") or "auto"
+    try:
+        info = sctype.describe_markers(path, fmt, var_names=S.adata.var_names,
+                                       match_case=bool(values.get("match_case")), **kw)
+    except ImportError:
+        return None, None, ""  # openpyxl: the panel's install offer
+    except (OSError, ValueError, TypeError) as e:
+        return None, None, str(e).split("\n")[0]
+    genes = None
+    try:  # the distinct marker genes (n_markers counts rows: a gene can mark two cell types)
+        _, markers = sctype._built(path, fmt, *(kw[k] for k in ("tissue", *SCTYPE_COLUMNS)))
+        genes = None if markers is None else int(markers["names"].nunique())
+    except Exception:  # noqa: BLE001 - sclab's private helper: the rows then
+        genes = info.get("n_markers")
+    return info, genes, ""
+
+
+def _adapt_sctype(state: dict) -> None:
+    """scType's panel in the app's words: labels, the Format options ("Detected · Long table"), the column selects
+    only when sclab can't tell them (or one is set), Layer without raw counts and scaled layers, and ``sctype``:
+    {``summary`` (the file: "Long table · 412 markers · 18 cell types"), ``match`` ("396 of 412 marker genes found"),
+    ``match_low`` (under half: amber), ``unreadable`` ("Can't read as long table · no gene column"), ``overwrites``
+    ("Overwrites sctype"), ``has_clusters``, ``has_neighbors``}; sclab's reasons mapped."""
+    import pandas as pd
+    from sclab.utils import layer_keys, layer_scaled
+
+    p = state.get("params") or {}
+    values = {k: v.get("value") for k, v in p.items()}
+    for k, label in _SCTYPE_LABELS.items():
+        if k in p:
+            p[k]["label"] = label
+    info, genes, error = _sctype_info(values)
+    fmt = (info or {}).get("format")
+    if "markers_format" in p:
+        p["markers_format"]["options"] = [
+            [f"Detected · {SCTYPE_FORMATS[fmt]}" if v == "auto" and fmt in SCTYPE_FORMATS else "Detected" if v == "auto"
+             else SCTYPE_FORMATS.get(v, lab), v]
+            for lab, v in p["markers_format"].get("options") or []
+        ]
+    out: dict = {}
+    if info is not None:
+        n_types = info.get("n_cell_types")
+        if fmt == "long" and info.get("n_markers") is not None:
+            out["summary"] = f"Long table · {_n(info['n_markers'], 'marker')} · {_n(n_types, 'cell type')}"
+        elif fmt == "sheet" and n_types is not None:
+            out["summary"] = f"Positive/negative · {_n(n_types, 'cell type')}"
+        elif fmt == "sctype_db":
+            out["summary"] = f"scType DB · {_n(len(info.get('tissues') or ()), 'tissue')}"
+        elif fmt == "gmt" and n_types is not None:
+            out["summary"] = f"Gene sets · {_n(n_types, 'set')}"
+        found = info.get("n_found")
+        if found is not None and genes:
+            low = found < genes / 2
+            out["match"] = (f"Only {found:,} of {genes:,} marker genes found · check symbols vs Ensembl IDs" if low
+                            else f"{found:,} of {genes:,} marker genes found")
+            out["match_low"] = low
+    elif error:
+        what = SCTYPE_FORMATS.get(values.get("markers_format") or "", "a marker file")
+        what = what if what.startswith("scType") else what.lower()
+        # sclab's "Not a ScTypeDB file: no column(s) tissueType, cellName": what is missing
+        detail = error.split(": ", 1)[1] if error.startswith("Not a ") and ": " in error else error
+        out["unreadable"] = f"Can't read as {what} · {detail[:1].lower() + detail[1:]}"
+    # the column selects: only when sclab can't tell them, or one is set
+    ambiguous = bool((info or {}).get("ambiguous_columns"))
+    for k in SCTYPE_COLUMNS:
+        if k in p:
+            if p[k].get("visible") and not ambiguous and values.get(k) is None:
+                p[k]["visible"] = False
+            p[k]["options"] = [["Detected" if v is None else lab, v] for lab, v in p[k].get("options") or []]
+    if "tissue" in p:
+        p["tissue"]["options"] = [["Choose a tissue" if v is None else lab, v] for lab, v in p["tissue"].get("options") or []]
+    # Layer: the log-normalized ones (not raw counts, not scaled, not set aside in Layer roles); the value stays
+    adata, ds = S.adata, _session().dataset
+    if "layer" in p and p["layer"].get("options"):
+        roles = (expression.note(adata) or {}).get("roles") or {}
+        keep = []
+        for lab, v in p["layer"]["options"]:
+            off = v == ds.counts_layer or roles.get(v) in ("counts", "scaled", "ignore")
+            if not off and v is not None:
+                try:
+                    off = bool(layer_scaled(adata, v))
+                except Exception:  # noqa: BLE001
+                    off = False
+            if not off or v == values.get("layer"):
+                keep.append([lab, v])
+        p["layer"]["options"] = keep
+    # Annotate by: Clusters (categorical columns) | Cells (pools the neighbors graph)
+    if "cluster_key" in p:
+        cats = [[lab, v] for lab, v in p["cluster_key"].get("options") or []
+                if v is not None and v in adata.obs and isinstance(adata.obs[v].dtype, pd.CategoricalDtype)]
+        p["cluster_key"]["options"] = cats
+        out["has_clusters"] = bool(cats)
+        out["default_cluster"] = next((v for _, v in cats if v == "leiden"), cats[0][1] if cats else None)
+    if "neighbors_key" in p:
+        graphs = [v for _, v in p["neighbors_key"].get("options") or [] if v is not None]
+        out["has_neighbors"] = bool(graphs)
+        p["neighbors_key"]["label"] = "Neighbors graph"
+        if len(graphs) <= 1:  # nothing to choose
+            p["neighbors_key"]["visible"] = False
+    key = values.get("key_added")
+    if isinstance(key, str) and key and key in adata.obs:
+        out["overwrites"] = f"Overwrites {key}"
+    state["sctype"] = out
+    # sclab's reasons in the app's words
+    reason = state.get("reason") or ""
+    name = os.path.basename(str(values.get("markers_path") or ""))
+    if reason == "Choose a markers file":
+        state["reason"] = "Choose a markers file"
+    elif reason.startswith("Markers file ") and reason.endswith(" not found"):
+        state["reason"] = f"Can't find {name} · choose another file"
+    elif reason.startswith("Cannot read markers file"):
+        state["reason"] = "Choose the format"
+    elif reason.startswith("Cannot tell the columns of"):
+        state["reason"] = "Choose the gene and cell type columns"
+    elif reason == "Choose a 'Tissue'":
+        state["reason"] = "Choose a tissue"
+    elif reason.startswith("No markers in "):
+        state["reason"] = f"No markers in {name}"
+    elif reason == "Needs log-normalized data (run Preprocess)":
+        state["reason"] = expression.NEEDS_LOGNORM if ds.counts_layer not in layer_keys(adata) else SCTYPE_NEEDS_PREPROCESS
+    elif reason.startswith("None of the marker genes of"):
+        state["reason"] = "No marker genes found · check symbols vs Ensembl IDs"
+    elif reason == "Choose a 'Key added'":
+        state["reason"] = "Column name required"
+    if not state.get("reason") and isinstance(key, str) and key and not _SCTYPE_NAME.match(key):
+        state["reason"] = "Use letters, numbers, _ or -"
+    if not state.get("reason") and values.get("cluster_key") is None and not out.get("has_neighbors"):
+        state["reason"] = SCTYPE_NO_NEIGHBORS  # Cells: each cell pools its neighbors
+
+
+def sctype_done(entry: dict | None) -> str | None:
+    """The toast after scType ran: "Labeled 8,057 cells · 14 cell types · 312 Unknown"."""
+    import pandas as pd
+
+    params = (entry or {}).get("params") or {}
+    key = params.get("key_added")
+    if S.adata is None or not key or key not in S.adata.obs:
+        return None
+    col = S.adata.obs[key]
+    labeled = col.dropna()
+    unknown = int(col.isna().sum())
+    if isinstance(col.dtype, pd.CategoricalDtype):  # sclab's NA below the threshold; an "Unknown" category too
+        unknown += int((labeled.astype(str) == "Unknown").sum())
+        labeled = labeled[labeled.astype(str) != "Unknown"]
+    n_types = int(labeled.astype(str).nunique())
+    return f"Labeled {_n(len(labeled), 'cell')} · {_n(n_types, 'cell type')} · {unknown:,} Unknown"
 
 
 def _adapt_combine(state: dict) -> None:

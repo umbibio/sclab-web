@@ -102,6 +102,50 @@ def test_layer_roles_apply_after_view_only(tmp_path):
     call("step.run", step="qc")
 
 
+def test_h5ad_view_only_is_sclabs_lazy_read(tmp_path):
+    """sclab's read_adata(lazy=True) of a local .h5ad (dev66): the store is the h5py File sclab reads X and the layers
+    from. Gene Expression and gene values say "Set layer roles first" (not sclab's "Load the data into memory first":
+    the roles come first, the step Layer roles loads), without failing. Freeing the dataset closes the file."""
+    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"], names=UNKNOWN), name="nox.h5ad")
+    f = rpc.S.store
+    assert type(f).__module__.startswith("h5py") and f is expression._lazy_group(rpc.S.adata) and f.id.valid
+    ps = call("step.panel_state", step="gene_expression")
+    assert ps["reason"] == expression.SET_ROLES_FIRST and ps["needs_load"] is False
+    err = fail("plot.color", gene="g1")
+    assert (err["type"], err["message"]) == ("LookupError", expression.SET_ROLES_FIRST)
+    call("dataset.close")
+    assert not f.id.valid  # closed with the dataset
+    # an open that replaces a view-only .h5ad closes its file too
+    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"], names=UNKNOWN), name="nox.h5ad")
+    f = rpc.S.store
+    (tmp_path / "b").mkdir()
+    call("dataset.open", path=_no_x(tmp_path / "b", ["logcounts", "counts"]), name="nox.h5ad")
+    assert not f.id.valid and rpc.S.store is None
+
+
+def test_h5ad_load_cancel_then_retry(tmp_path, monkeypatch):
+    """A Layer roles run cancelled while it loads X and the layers (Cancel's KeyboardInterrupt): nothing changes, the
+    file stays open (sclab's load_x), Apply again loads it and sclab closes the file."""
+    import sclab._io as sio
+
+    call("dataset.open", path=_no_x(tmp_path, ["logcounts", "counts"], names=UNKNOWN), name="nox.h5ad")
+    f = rpc.S.store
+    read = sio._read_x_and_layers
+
+    def cancel(group, progress):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sio, "_read_x_and_layers", cancel)
+    params = {"roles": {"lc": "lognorm", "c": "counts"}, "analyze": "lc"}
+    assert fail("step.run", step=expression.ROLES_STEP, params=params)["type"] == "Cancelled"
+    assert f.id.valid and rpc.S.store is f and rpc.S.adata.X is None
+    assert call("dataset.summary")["roles_pending"] is True
+    monkeypatch.setattr(sio, "_read_x_and_layers", read)
+    r = call("step.run", step=expression.ROLES_STEP, params=params)
+    assert r["entry"]["status"] == "success" and rpc.S.adata.X is rpc.S.adata.layers["lc"]
+    assert not f.id.valid and rpc.S.store is None
+
+
 def test_session_guard():
     a = ad.AnnData(obs=pd.DataFrame(index=list("abcd")), var=pd.DataFrame(index=list("wxyz")))
     a.layers["l"] = np.ones((4, 4), dtype=np.float32)

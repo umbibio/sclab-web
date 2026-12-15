@@ -11,11 +11,11 @@ step, ~250 lines including the generated code).
 
 | | |
 |---|---|
-| sclab | `>=0.5.0.dev62` (headless `Session`, `panel_state`, `register_sclab_method(..., short_label=)`) |
+| sclab | `>=0.5.0.dev65` (headless `Session`, `panel_state`, `register_step`, public `codegen` helpers and `Missing`) |
 | sclab-web | after `0.1.0-dev.30` (`env.info` lists `plugins`) |
 | Python | `>=3.12` |
 
-Declare `sclab>=0.5.0.dev62` in your package's dependencies. Don't depend on sclab-web: the same step runs in sclab's
+Declare `sclab>=0.5.0.dev65` in your package's dependencies. Don't depend on sclab-web: the same step runs in sclab's
 notebook dashboard and in a plain `sclab.session.Session`.
 
 ## 1. The entry point
@@ -37,33 +37,36 @@ metadata.
 ## 2. Registering a step
 
 Subclass `sclab.dataset.processor.step.ProcessorStepBase` and register it with
-`sclab.methods.register_sclab_method(category, ...)`:
+`sclab.methods.register_step(category, ...)` (`register_sclab_method` is its deprecated old name):
 
 ```python
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_sclab_method
+from sclab.methods import register_step
 
 
-@register_sclab_method("Annotation", short_label="CellTypist")
+@register_step("Annotation", short_label="CellTypist")
 class CellTypist(ProcessorStepBase):
     name = "celltypist"          # the protocol key (step.run, panel_state)
     description = "CellTypist"   # the key in History and the code: keep it stable across versions
+    packages = ("celltypist",)   # their versions go into History and the script header
     background = True            # the notebook runs it as a job (function is a generator using self.compute)
     params = [...]
 ```
 
 | Attribute | |
 |---|---|
-| `name`, `description` | unique among all steps (sclab's and other plugins'). A clash refuses the plugin |
+| `name`, `description` | unique among all steps (sclab's and other plugins'). `register_step` raises `ValueError` on a clash: the plugin is refused |
 | `title` | the name shown, when it differs from `description` |
-| `category` (via `register_sclab_method`) | the group in All steps. `"Processing"`, `"Analysis"`, or your own (`"Annotation"`): shown capitalized as given |
+| `category` (via `register_step`) | the group in All steps. `"Processing"`, `"Analysis"`, `"Annotation"` (sclab's scType is there too), or your own: shown capitalized as given |
 | `short_label` | ≤ 14 characters, for compact lists |
 | `order` | sort key within the category; sclab's pipeline uses 10, 20, ... 80 |
 | `pipeline` | leave False: the pipeline strip is sclab's core steps |
 | `params` | the panel (section 3). A step without `params` is notebook-only: listed as unavailable |
 | `actions` | buttons next to Run (`schema.Action`), each calling the method of its name |
 | `lazy_ok` | True if it runs before X is loaded (reads obs/obsm only) |
+| `packages` | distributions whose versions History records with each run (`step_versions`) and the script header lists; your own package's is recorded without listing it |
+| `estimate(params, n_obs, n_vars)` | optional classmethod: rough `{"memory_bytes", "seconds_hint", "basis"}` for the panel's estimate; None for no model. Must be cheap |
 
 ## 3. Params: the panel
 
@@ -109,7 +112,7 @@ internet to get one"`, `"Needs raw counts or log-normalized data · see Layer ro
 | `see Layer roles` | the Layer roles step |
 | `install it in Settings → Packages` | Settings, Packages |
 
-**A missing package.** Return sclab's `Missing(text, needs)` (`sclab._compat`) from `unavailable`, with the pip names
+**A missing package.** Return sclab's `Missing(text, needs)` (`from sclab import Missing`) from `unavailable`, with the pip names
 in `needs`: `Missing("Needs celltypist", ["celltypist"])`. sclab-web appends ` · install it in Settings → Packages` to
 the reason of any plugin step that does this (so in a notebook the text stays plain), and Settings → Packages →
 Plugins lists the missing names under the plugin, with the install command to copy when the backend is a kernel. A
@@ -139,7 +142,8 @@ categorical (`astype("category")`) for labels, float for scores.
 ## 6. History
 
 Every run is recorded as `{"step": description, "params": resolved_params(params), ...}` in
-`adata.uns["sclab"]["history"]`. `resolved_params` defaults to the params plus `function`'s defaults; override it
+`adata.uns["sclab"]["history"]`, with `"step_versions"`: the versions of the step's `packages` and of your
+distribution (when installed; not with `pip install -e`). `resolved_params` defaults to the params plus `function`'s defaults; override it
 (calling `super()`) to record implicit inputs resolved at run time (CellTypist records `normalize`: whether its input was
 the counts layer). Replaying History calls `function` with the recorded params, and fails if the run records other
 params than the replayed ones: record what the run actually used. A data-independent `replay_problem(params)` refuses a
@@ -148,11 +152,11 @@ replay up front when the params would be substituted here.
 ## 7. Generated code
 
 `to_code(params) -> str | None` returns the code for one History entry; sclab puts it under a `# <description>` line
-after the load line. It must run in a plain notebook with only your method's own packages: import them in the block
-itself (sclab hoists only `numpy`, `pandas`, `scanpy as sc` and `sclab.*` imports), and don't import your plugin unless
-users are meant to depend on it. A `layer` param equal to the counts layer arrives as the variable name
-`counts_layer`, which the script defines: render values with `literal()` / `call()` from
-`sclab.dataset.processor._codegen` so it stays unquoted. Return None for a step that does not change the data.
+after the load line. It must run in a plain notebook with only your method's own packages: start the block with plain
+`import x` / `from x import y` lines, one per line with no blank line between them (sclab moves them to the script's
+top, once each), and don't import your plugin unless users are meant to depend on it. A `layer` param equal to the
+counts layer arrives as the variable name `counts_layer`, which the script defines: render values with `literal()` /
+`call()` from `sclab.dataset.processor.codegen` (also `Name`, `ADATA`) so it stays unquoted. Return None for a step that does not change the data.
 
 ## 8. Availability
 
@@ -175,10 +179,11 @@ steps belong to which plugin from `env.info` `plugins[].steps`; History rows hav
 A plugin never stops the app:
 
 - An entry point that raises (an import error, any exception): Failed · `<error>` in Settings, the traceback in the Log
-  (the output of the boot's `env.info` call). Steps it registered before failing are taken out.
-- A step whose `name` or `description` another step has (sclab's, or a plugin loaded before), or whose schema is not
-  plain JSON: the plugin is refused, with the reason (`Step name already used · QC`).
-- A step constructor that raises: the step is listed as unavailable, the error as its reason.
+  (the output of the boot's `env.info` call). Steps it registered before failing are taken out
+  (`sclab.methods.unregister_step`).
+- A step whose `name` or `description` another step has (sclab's, or a plugin loaded before; `register_step` raises),
+  or whose schema is not plain JSON: the plugin is refused, with the reason (`Step name already used · QC`).
+- A step constructor that raises: sclab lists the step as unavailable with the reason `Type: message`.
 - A source, `validate` or `function` that raises: that step's panel or run shows the error; the others are untouched.
 - `SCLAB_WEB_NO_PLUGINS=1` in the kernel's environment skips loading plugins (one that hangs or crashes Python).
 
@@ -215,25 +220,13 @@ discovery in Pyodide.
 
 ## Requests for sclab
 
-What a plugin needs from sclab that is private today or missing. sclab-web works around each one; none blocks the
-CellTypist plugin.
+All done in sclab 0.5.0.dev65 (the pin is dev66); sclab-web dropped its workarounds.
 
-1. **Public codegen helpers.** `call`, `literal`, `Name` and `ADATA` live in `sclab.dataset.processor._codegen`. A
-   plugin needs them to render `counts_layer` unquoted (the CellTypist plugin imports the private module). Ask: export
-   them, e.g. `sclab.dataset.processor.codegen`.
-2. **Reject duplicate step names at registration.** `register_sclab_method` appends; a second step with a taken
-   `description` makes every `ProcessorCore` fail (`AssertionError: Step X already exists`), i.e. no dataset opens.
-   sclab-web checks after loading and takes the step out of `methods_registry` (private). Ask: raise `ValueError` in
-   `register_sclab_method`, and an `unregister` (or idempotent re-registration of the same class).
-3. **Any constructor error as unavailable.** `ProcessorCore._instantiate` catches only `ImportError`; any other
-   exception in a step's `__init__` stops the Session. sclab-web wraps plugin step constructors to raise an
-   `ImportError` subclass. Ask: catch `Exception` there for registered steps.
-4. **Plugin versions in History.** Entries record `sclab`, `scanpy`, `anndata` versions only, and the script header
-   prints those. Ask: a step attribute (e.g. `packages = ("celltypist",)`) whose versions are recorded with each entry,
-   plus the plugin's own distribution.
-5. **Estimate hook.** `Session.estimate` and `panel_state()["estimate"]` use models keyed by sclab's step names; a
-   plugin step gets "no model". Ask: an optional `estimate(params, adata) -> dict` on the step class.
-6. **`Missing` public.** A step's `unavailable` can return `sclab._compat.Missing(text, needs)` so `panel_state` lists
-   the pip packages to install (`needs`); it is private (the CellTypist plugin imports it). Ask: export it.
-7. **Import hoisting.** The script hoists only numpy, pandas, scanpy and `sclab.*` imports; a plugin repeats its imports
-   in each block. Ask (minor): hoist the `import` lines a block starts with.
+1. ~~Public codegen helpers~~: `sclab.dataset.processor.codegen` (`call`, `literal`, `Name`, `ADATA`).
+2. ~~Reject duplicate step names at registration~~: `register_step` raises `ValueError`, re-registering the same class
+   replaces it; `sclab.methods.unregister_step`.
+3. ~~Any constructor error as unavailable~~: "Type: message".
+4. ~~Plugin versions in History~~: `Step.packages`, History's `step_versions`, the script header.
+5. ~~Estimate hook~~: `Step.estimate(params, n_obs, n_vars)`.
+6. ~~`Missing` public~~: `sclab.Missing`.
+7. ~~Import hoisting~~: the `import` lines a block starts with move to the script's top.

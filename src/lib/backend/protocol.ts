@@ -389,7 +389,7 @@ export interface ActionSchema {
   style: 'danger' | 'info' | '';
 }
 
-export type StepCategory = 'pipeline' | 'processing' | 'analysis' | (string & {});
+export type StepCategory = 'pipeline' | 'processing' | 'analysis' | 'annotation' | (string & {});
 
 /** Entity type of a result column: "gene" cells are clickable (color the plot by that gene). */
 export type ColumnKind = 'gene' | 'number' | 'text';
@@ -663,6 +663,19 @@ export interface PanelState {
    *  rounded"), the amber "Source isn't raw counts", "Adds about 320 MB", and why Rebuild counts is off for the source
    *  ("Needs a reversible log-normalized layer"; null: it isn't) */
   transform?: { exact_note: string | null; source_note: string | null; adds: string | null; rebuild_reason: string | null };
+  /** scType (rpc _adapt_sctype): the markers file's summary ("Long table · 412 markers · 18 cell types"), its gene match
+   *  ("396 of 412 marker genes found"; `match_low` under half: amber), why it can't be read, "Overwrites sctype", and
+   *  what Annotate by can use (categorical columns, the first or leiden; a neighbors graph) */
+  sctype?: {
+    summary?: string;
+    match?: string;
+    match_low?: boolean;
+    unreadable?: string;
+    overwrites?: string;
+    has_clusters?: boolean;
+    default_cluster?: string | null;
+    has_neighbors?: boolean;
+  };
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along
@@ -856,6 +869,9 @@ export interface MergePreview {
 
 export interface StepResult {
   summary: DatasetSummary;
+  /** the toast after the run, for a step that says more than "<label> done" (scType: "Labeled 8,057 cells · 14 cell
+   *  types · 312 Unknown") */
+  done?: string;
   /** null for a preview action (Guided Pseudotime's preview_order, preview_fits): no history entry */
   entry: (HistoryEntry & { versions?: Record<string, string | null> }) | null;
 }
