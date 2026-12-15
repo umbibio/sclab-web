@@ -242,7 +242,7 @@ eq(pr.status, 'mtx', 'probe: S3-style 403 for missing keys does not break found 
 pr = await mtx.probeMtxUrl('https://h.example.org/d', { fetch: site([], { html: true }) });
 eq(pr.status, 'no', 'probe: catch-all 200 HTML page is not a file');
 pr = await mtx.probeMtxUrl('https://h.example.org/d', { fetch: async () => { throw new TypeError('x'); } });
-eq([pr.status, pr.error], ['no', "Can't probe · server doesn't allow this site"], 'probe: no answer at all');
+eq([pr.status, pr.error], ['no', "Can't check · server doesn't allow this site"], 'probe: no answer at all');
 pr = await mtx.probeMtxUrl('not a url', { fetch: site([]) });
 eq([pr.status, pr.error], ['no', 'Not a URL'], 'probe: bad URL');
 console.log(`ok · ${n} checks (fake fetch)`);

@@ -6,8 +6,8 @@ export type BrowserId = 'chrome' | 'safari' | 'firefox';
 /** `range`: expected boot time, null when not measured with the current bundle (live progress only;
  *  mockups 2026-12-02: the old Safari/Firefox ranges were for the pre-slim bundle). */
 export const BROWSERS: Record<BrowserId, { name: string; range: string | null; note: string }> = {
-  chrome: { name: 'Chrome', range: aboutTime(BOOT_SECONDS), note: 'Fastest. Best for large data.' },
-  safari: { name: 'Safari', range: null, note: 'Cannot keep sessions.' },
+  chrome: { name: 'Chrome', range: aboutTime(BOOT_SECONDS), note: 'Fastest · best for large data' },
+  safari: { name: 'Safari', range: null, note: "Can't keep sessions" },
   firefox: { name: 'Firefox', range: null, note: '' },
 };
 
@@ -33,14 +33,14 @@ export function browserFeatures(canInterrupt: boolean): Feature[] {
       name: 'Cross-origin isolation',
       on: canInterrupt,
       meaning: canInterrupt
-        ? 'Cancel stops a running step at once.'
-        : 'No Cancel. Stop restarts Python and restores the data to before the step.',
+        ? 'Cancel stops a running step at once'
+        : 'No Cancel · Stop restarts Python and restores the data',
     },
     {
       name: 'OPFS storage',
       on: opfs,
-      meaning: opfs ? 'Sessions persist in this browser.' : 'Sessions are not saved. Export as .h5ad to keep your work.',
+      meaning: opfs ? 'Sessions kept in this browser' : 'Sessions not kept · export as .h5ad to keep your work',
     },
-    { name: 'JSPI', on: jspi, meaning: jspi ? 'Large Zarr datasets open as views.' : '' },
+    { name: 'JSPI', on: jspi, meaning: jspi ? 'Large Zarr datasets open view only' : '' },
   ];
 }

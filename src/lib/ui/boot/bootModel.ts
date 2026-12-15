@@ -152,10 +152,10 @@ function detailOf(p: BootPhase, st: PhaseStatus): string {
     return '';
   }
   if (p === 'start') {
-    if (st === 'running') return `Running import sclab · no percentage${B.range ? ` · expected ${B.range} in ${B.name}` : ''}`;
-    if (st === 'failed') return 'import sclab failed';
+    if (st === 'running') return `Loading sclab · no percentage${B.range ? ` · expected ${B.range} in ${B.name}` : ''}`;
+    if (st === 'failed') return 'Loading sclab failed';
     if (st === 'ok') return 'Python and sclab loaded';
-    return 'Runs import sclab · elapsed time, no percentage';
+    return 'Loads sclab · elapsed time, no percentage';
   }
   return '';
 }
@@ -193,7 +193,7 @@ export function headline(): { title: string; subtitle: string; overall: string; 
     if (runtime.status === 'ready') return { title: 'Using a Jupyter kernel', subtitle: 'Data picker ready', overall: 'Ready', kind: 'ok' };
     if (runtime.status === 'failed') {
       const i = Math.max(0, runtime.failedIndex);
-      return { title: 'Could not reach the kernel', subtitle: '', overall: `Phase ${i + 1} of 4 failed`, kind: 'failed' };
+      return { title: "Can't reach the kernel", subtitle: '', overall: `Phase ${i + 1} of 4 failed`, kind: 'failed' };
     }
     return { title: 'Starting sclab', subtitle: `Connecting to ${runtime.kernelHost}`, overall: `Phase ${runtime.currentIndex + 1} of 4`, kind: 'running' };
   }
@@ -201,7 +201,7 @@ export function headline(): { title: string; subtitle: string; overall: string; 
   if (runtime.status === 'failed') {
     const i = Math.max(0, runtime.failedIndex);
     return {
-      title: 'sclab could not start',
+      title: "sclab can't start",
       subtitle: `Phase ${i + 1} of 4 failed · ${phaseTitle(PHASES[i])}`,
       overall: `Phase ${i + 1} of 4 failed`,
       kind: 'failed',

@@ -11,7 +11,7 @@
 //
 // 1 open from S3: the kernel downloads through a presigned URL (progress "Downloading"), the app opens it; 2 an expired
 //   link: signed again once, silently; twice: "Download link expired" (Retry), nothing left on the kernel; 3 the kernel
-//   can't reach the endpoint: "The kernel can't reach 127.0.0.1:N" · "Check the kernel machine's network or proxy";
+//   can't reach the endpoint: "The kernel can't reach 127.0.0.1:N" · "Check the server's network or proxy";
 //   4 a 10x mtx folder in the bucket: one presigned URL per file; 5 save, single PUT: once, re-signed once, expired twice
 //   ("Upload link expired · Retry to continue"); 6 save, multipart through the app: "Writing on the kernel", "Uploading
 //   from the kernel · x of y MB", the Keep this tab open line and the leave-page prompt while it uploads; batches of
@@ -291,7 +291,7 @@ try {
     await rejects(dataset.prepare({ kind: 'url', url: objUrl('data/synth.h5ad', LOST), name: 'synth.h5ad', s3: LOST }), 'unreachable');
     same(
       kernelOpenError(dataset.error),
-      { what: `The kernel can't reach 127.0.0.1:${closed}`, todo: "Check the kernel machine's network or proxy", cancel: true },
+      { what: `The kernel can't reach 127.0.0.1:${closed}`, todo: "Check the server's network or proxy", cancel: true },
       "3. the kernel can't reach the endpoint: what happened · what to do, Retry and Cancel",
     );
     dataset.error = null;

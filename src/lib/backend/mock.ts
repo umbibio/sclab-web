@@ -578,7 +578,8 @@ function mockPanel(
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }), ...(unknown && { reason: unknown }),
       ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
   }
-  const unavailable = step.name === 'doublet_detection' && values.flavor === 'scDblFinder' ? 'Needs R (not available in the browser)' : null;
+  // as rpc._label_options in the browser: a flavor the bundle can't install (scDblFinder runs in Python here)
+  const unavailable = step.name === 'doublet_detection' && values.flavor === 'doubletdetection' ? 'doubletdetection · needs a Jupyter kernel' : null;
   // blocked by inputs: Neighbors before PCA ran
   let reason = step.name === 'neighbors' && !MOCK_SUMMARY.history.some((h) => h.step === 'PCA') ? 'Needs PCA' : null;
   let tool: string | null = null;
@@ -1655,7 +1656,7 @@ export class MockBackend implements Backend {
     const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
     if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
     if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) return miss('layer', `layer '${layer}' missing`, null, { gene: p.gene, layer, layer_label: label, ...key });
-    if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
+    if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
     let v = mockGene(pl, p.gene);
     if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
     else if (layer === 'X') {
@@ -2637,7 +2638,7 @@ export class MockBackend implements Backend {
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
           // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend
-          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · no gene-major copy of counts in the store` });
+          if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
           let v = mockGene(pl, p.gene);
           if (layer === 'counts') v = v.map((a) => Math.round(Math.expm1(a)));
           else if (layer === 'X') {

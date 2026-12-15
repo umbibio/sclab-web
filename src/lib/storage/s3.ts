@@ -313,7 +313,7 @@ function classify(status: number, err: S3ErrorXml | null): S3Error {
   const detail = err?.message;
   const base = { code, detail, status };
   if (code === 'NoSuchBucket' || (status === 404 && code !== 'NoSuchKey')) {
-    return { kind: 'not-found', message: code ? 'Bucket not found' : 'Not found · not an S3 endpoint?', ...base };
+    return { kind: 'not-found', message: code ? 'Bucket not found' : 'Not found · check the endpoint', ...base };
   }
   if (status === 401 || status === 403) return { kind: 'denied', message: "Can't list · listing not allowed", ...base };
   return { kind: 'other', message: code ? `S3 error · ${code}${detail ? ': ' + detail : ''}` : `HTTP ${status}`, ...base };
@@ -325,7 +325,7 @@ export function classifyThrown(e: unknown): S3Error {
   const cause = (e as { cause?: { code?: string } } | null)?.cause?.code;
   const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (offline || (cause && /^(ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)$/.test(cause))) {
-    return { kind: 'network', message: "Can't reach the server" };
+    return { kind: 'network', message: "Can't reach the server · check the endpoint" };
   }
   if (e instanceof TypeError) return { kind: 'cors', message: "Can't list · bucket doesn't allow this site" };
   return { kind: 'other', message: `Request failed · ${e instanceof Error ? e.message : String(e)}` };

@@ -78,7 +78,7 @@
       case 'cancelling':
         return `Canceling ${label}`;
       case 'native':
-        return `${label} cannot be interrupted`;
+        return `${label} can't be interrupted`;
       default:
         if (fail) return 'Saving to S3';
         if (load || dsLoad) return 'Restoring session';
@@ -208,7 +208,7 @@
             type="button"
             class="btn warn"
             aria-disabled={!!stopBlock}
-            title={stopBlock || 'Cancel unavailable · page not isolated'}
+            title={stopBlock || 'No Cancel in this window · Stop restarts Python'}
             onclick={() => {
               if (!stopBlock) void steps.stop();
             }}>Stop</button
@@ -221,7 +221,7 @@
     <div class="body ink2">{s3job ? 'Aborting the upload' : dsJob?.onCancel ? 'Stopping the switch' : 'Waiting for the next Python instruction'}</div>
   {:else if native}
     <div class="body">
-      <p>In native code · Cancel may not respond</p>
+      <p>Busy outside Python · Cancel may not respond</p>
       <p class="ink2">{stopBlock || stopLine}</p>
       <div class="act wrap">
         <button

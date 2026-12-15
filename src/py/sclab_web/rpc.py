@@ -1066,7 +1066,7 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
         except KeyError:  # no gene-major copy of it in the store
             continue
         return cand, np.ascontiguousarray(v, dtype=np.float32)
-    raise LookupError(f"{_LOAD_FIRST} · no gene-major copy of {lay} in the store")
+    raise LookupError(f"{_LOAD_FIRST} · {lay} can't be read in view only")
 
 
 # ---------------------------------------------------------------- steps
@@ -1123,27 +1123,63 @@ def _in_kernel() -> bool:
     return S.environment == "kernel"
 
 
+# the Python packages that bridge to R (sclab's FEATURES "R" and "scDblFinder"; pkginstall.NOT_FROM_APP): an option or
+# a feature that needs them runs in R
+_R_BRIDGE = frozenset({"rpy2", "anndata2ri"})
+_R_PRESENT: bool | None = None
+
+
+def _needs_r(needs) -> bool:
+    return bool(_R_BRIDGE.intersection(needs or ()))
+
+
+def _r_present() -> bool:
+    """Whether R options are worth showing: the user can act on them only in a Jupyter kernel whose machine has R
+    (``R_HOME`` set, or ``R`` on the PATH) or whose Python has rpy2 already. Never in the browser (Pyodide has no R).
+    Checked once per process (no R is started)."""
+    global _R_PRESENT
+    if not _in_kernel():
+        return False
+    if _R_PRESENT is None:
+        import importlib.util
+        import os
+        import shutil
+
+        _R_PRESENT = bool(os.environ.get("R_HOME") or shutil.which("R") or importlib.util.find_spec("rpy2"))
+    return _R_PRESENT
+
+
 def _label_options(state: dict) -> None:
     """Choices whose options need packages (sclab's ``option_needs``, dev40: every option listed, [] = nothing to
     install): "scrublet · not installed" when the bundle can install it, "doubletdetection · needs a Jupyter kernel"
     when it can't; in a kernel "scrublet · not installed in the kernel". A selected option the app can't install is why
     Run is disabled ("<option> · needs a Jupyter kernel"); a selected installable one (the bundle's, or in a kernel
-    one the app installs with the environment's manager: pkginstall.offerable) is Install and run (``install``)."""
+    one the app installs with the environment's manager: pkginstall.offerable) is Install and run (``install``).
+    Options that run in R (their needs name rpy2) are left out where R can't be had (_r_present: the browser, a
+    kernel without R), unless selected; a choice left with one option that way (scDblFinder's Backend: Python) is
+    hidden, as there is nothing to choose."""
     kernel_only = False
+    r_ok = _r_present()
     for p in (state.get("params") or {}).values():
         needs_by = p.get("option_needs")
         if not isinstance(needs_by, dict) or not p.get("options"):
             continue
         labels = {}
         opts = []
+        dropped = False
         for o in p["options"]:
             label, value = (o[0], o[1]) if isinstance(o, (list, tuple)) else (str(o), o)
             needs = needs_by.get(value) if isinstance(value, str) else None
+            if needs and not r_ok and _needs_r(needs) and value != p.get("value"):
+                dropped = True
+                continue
             if needs:
                 label = f"{label} · {_NOT_IN_KERNEL if _in_kernel() else _NOT_INSTALLED if _bundled_feature(needs) else _KERNEL}"
             labels[value if isinstance(value, str) else None] = label
             opts.append([label, value])
         p["options"] = opts
+        if dropped and len(opts) == 1:
+            p["visible"] = False
         value = p.get("value")
         shown = p.get("visible", True) is not False  # a hidden param (scDblFinder's backend) blocks nothing
         # the first such param says why (the flavor, not scDblFinder's backend after it)
@@ -1635,13 +1671,15 @@ _KERNEL_CORE = ("sclab", "anndata", "numpy", "scipy", "pandas", "scikit-learn", 
 
 def _kernel_packages(titles: dict[str, str]) -> dict:
     """packages.list in a Jupyter kernel: sclab's optional features that steps use (its pip names with the kernel's
-    versions, None when missing; nothing to download), and the main packages."""
+    versions, None when missing; nothing to download), and the main packages. The features that run in R (rpy2) only
+    where R is there (_r_present): elsewhere their install command can't make them work."""
     from sclab._compat import FEATURES
 
     features = []
+    r_ok = _r_present()
     for feature, f in FEATURES.items():
         used = _used_by(feature, titles)
-        if not used:
+        if not used or (not r_ok and _needs_r(f.pip)):
             continue
         features.append(
             {
@@ -2351,7 +2389,7 @@ def _lazy_columns(adata, genes: list, layer: str):
         try:
             cols.append(gene_values(S.store, _gene_index(adata, g), None if layer == "X" else layer))
         except KeyError as e:
-            raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
+            raise RuntimeError(f"{_LOAD_FIRST} · {layer} can't be read in view only") from e
     return sp.csr_matrix(np.column_stack(cols)) if cols else sp.csr_matrix((adata.n_obs, 0))
 
 
@@ -2437,7 +2475,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
             except KeyError as e:
                 if not lazy:
                     raise
-                raise RuntimeError(f"{_LOAD_FIRST} · no gene-major copy of {layer} in the store") from e
+                raise RuntimeError(f"{_LOAD_FIRST} · {layer} can't be read in view only") from e
         else:
             # a small AnnData of the genes: log2-CPM values and/or the other identities' cells left out
             import anndata as ad

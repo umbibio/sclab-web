@@ -173,7 +173,7 @@
       {#if confirming}
         <div class="confirm" role="alertdialog" aria-label="Delete {info.name}">
           <strong>Delete {info.name}?</strong>
-          <span class="cap">Removes adata.uns["{info.key}"]</span>
+          <span class="cap">Removes {info.key} from the dataset</span>
           <div class="act">
             <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (confirming = false)}>Cancel</button>
             <button type="button" class="btn" data-sc="btn-danger" onclick={del}>Delete</button>
