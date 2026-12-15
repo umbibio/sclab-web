@@ -53,7 +53,8 @@
     "check:kernel-s3": "node scripts/check-kernel-s3.mjs",
     "hub:env": "node scripts/hub-env.mjs",
     "check:hub": "node scripts/check-hub.mjs",
-    "test:citations": "node scripts/test-citations.mjs"
+    "test:citations": "node scripts/test-citations.mjs",
+    "test:files": "node scripts/test-files.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

@@ -1,0 +1,349 @@
+// The Files library in node, no DOM, no Python (synthetic data only):
+//   1. storage/library.ts over a fake OPFS (FileSystemDirectoryHandle-like, through opfsDir): the index (add, the same
+//      fingerprint, a name replaced, rename, resolve ok/changed/missing, used files refused unless forced, the trash
+//      and Undo, Used by), kept across a new library on the same folder;
+//   2. the pure helpers (files.ts): library paths, kinds, previews, History text;
+//   3. the state against the mock backend: Settings → Files (intro, usage, filters, inline rename and its errors,
+//      Delete at once with Undo, a used file's confirm, Download), the Add file dialog (detected kind, preview,
+//      "Already in Files as …", the field's locked kind), the file field (label, kinds, search above 8, missing and
+//      changed, Use current, preview), a replay's check, and a backend move's carrying ("Moving 1 file · …").
+//
+//   node scripts/test-files.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'files-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  plugins: [svelte()],
+  resolve: { conditions: ['browser'] },
+  build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'scripts/files.entry.ts'), formats: ['es'], fileName: 'state' } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+const saved = [];
+globalThis.document = {
+  createElement: () => ({
+    click() {},
+    remove() {},
+    set download(v) {
+      saved.push(v);
+    },
+    set href(v) {},
+  }),
+  body: { appendChild() {} },
+};
+const S = await import(pathToFileURL(join(out, 'state.js')).href);
+const { F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui } = S;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const rejects = async (p, what) => {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  throw new Error(`FAILED: ${what} should reject`);
+};
+const until = async (cond, what, ms = 5000) => {
+  for (let t = 0; t < ms; t += 10) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out: ${what}`);
+};
+const lastToast = () => toasts.msgs.at(-1);
+const NB = ' ';
+
+// ---------------------------------------------------------------- 1. the library over a fake OPFS
+
+/** A FileSystemDirectoryHandle as much as opfsDir uses: getDirectoryHandle, getFileHandle (getFile, createWritable),
+ *  removeEntry (recursive), keys. */
+class FakeDir {
+  kind = 'directory';
+  entries = new Map();
+  async getDirectoryHandle(name, o = {}) {
+    let d = this.entries.get(name);
+    if (!d) {
+      if (!o.create) throw Object.assign(new Error('not found'), { name: 'NotFoundError' });
+      this.entries.set(name, (d = new FakeDir()));
+    }
+    if (d.kind !== 'directory') throw Object.assign(new Error('type'), { name: 'TypeMismatchError' });
+    return d;
+  }
+  async getFileHandle(name, o = {}) {
+    let f = this.entries.get(name);
+    if (!f) {
+      if (!o.create) throw Object.assign(new Error('not found'), { name: 'NotFoundError' });
+      this.entries.set(name, (f = new FakeFile(name)));
+    }
+    return f;
+  }
+  async removeEntry(name, o = {}) {
+    const e = this.entries.get(name);
+    if (!e) throw Object.assign(new Error('not found'), { name: 'NotFoundError' });
+    if (e.kind === 'directory' && e.entries.size && !o.recursive) throw new Error('not empty');
+    this.entries.delete(name);
+  }
+  async *keys() {
+    yield* this.entries.keys();
+  }
+}
+class FakeFile {
+  kind = 'file';
+  data = new Uint8Array();
+  constructor(name) {
+    this.name = name;
+  }
+  async getFile() {
+    return new File([this.data], this.name);
+  }
+  async createWritable() {
+    const parts = [];
+    return { write: async (b) => parts.push(new Uint8Array(b)), close: async () => (this.data = new Uint8Array(Buffer.concat(parts))) };
+  }
+}
+
+const opfs = new FakeDir();
+const pathOf = (sha, name) => `/files/${sha}/${name}`;
+let clock = 0;
+const now = () => new Date(Date.UTC(2026, 11, 15, 12, 0, clock++)).toISOString();
+const L = new FileLibrary(opfsDir(await opfs.getDirectoryHandle('sclab-files', { create: true })), pathOf, now);
+const csv = 'gene,cell_type\nCD3E,T\nMS4A1,B\n';
+const sha = await sha256Hex(new TextEncoder().encode(csv));
+eq(sha.length, 64, 'sha256 hex');
+const a = await L.add({ data: new Blob([csv]), name: 'markers.csv', kind: 'markers' });
+eq([a.existing, a.replaced, a.file.name, a.file.kind, a.file.size, a.file.sha256, a.file.path, a.file.used_by], [false, false, 'markers.csv', 'markers', csv.length, sha, `/files/${sha}/markers.csv`, []], 'add: the entry and its library path');
+const lib = opfs.entries.get('sclab-files');
+eq([[...lib.entries.keys()].sort(), [...lib.entries.get(sha).entries.keys()]], [[sha, 'index.json'].sort(), ['markers.csv']], 'OPFS: sclab-files/<sha256>/<name> and index.json');
+eq(new TextDecoder().decode(lib.entries.get(sha).entries.get('markers.csv').data), csv, 'OPFS: the bytes');
+const same = await L.add({ data: new Blob([csv]), name: 'copy.csv', kind: 'table' });
+eq([same.existing, same.file.name, (await L.list()).length], [true, 'markers.csv', 1], 'the same fingerprint again: nothing added, the existing file named');
+const t1 = await L.add({ data: new Blob(['barcode,x\nc1,1\n']), name: 'cells.csv', kind: 'table' });
+eq((await L.list()).map((f) => f.name), ['cells.csv', 'markers.csv'], 'list: the newest first');
+eq((await rejects(L.rename(sha, ' '), 'empty name')).message, 'Name required', 'rename: Name required');
+eq((await rejects(L.rename(sha, 'cells.csv'), 'taken name')).message, 'Name already used', 'rename: Name already used');
+eq((await L.rename(sha, 'pbmc_markers.csv')).file.path, `/files/${sha}/pbmc_markers.csv`, 'rename: the index only');
+eq([...lib.entries.get(sha).entries.keys()], ['markers.csv'], 'rename: stored under its first name');
+eq((await L.blob(sha)).file.name, 'pbmc_markers.csv', 'blob: the current name');
+const r1 = await L.resolve('markers.csv', sha);
+eq([r1.status, r1.file.name], ['ok', 'pbmc_markers.csv'], 'resolve: by fingerprint first, whatever the name');
+const t2 = await L.add({ data: new Blob(['barcode,x\nc1,2\n']), name: 'cells.csv', kind: 'table' });
+eq([t2.replaced, lib.entries.has(t1.file.sha256)], [true, false], 'add: a name in use with other contents replaces it');
+const r2 = await L.resolve('cells.csv', t1.file.sha256);
+eq([r2.status, r2.file.sha256, r2.path], ['changed', t2.file.sha256, t2.file.path], 'resolve: same name, another fingerprint → changed');
+eq(await L.resolve('nope.csv', t1.file.sha256), { status: 'missing', path: null, file: null }, 'resolve: missing');
+const use = { dataset: 'pbmc', step: 'attach_metadata', slot: null, label: 'Attach metadata' };
+await L.use(sha, use);
+await L.use(sha, use);
+eq((await L.get(sha)).used_by, [use], 'use: once per dataset, step and slot');
+const inUse = await rejects(L.remove(sha), 'remove a used file');
+eq([inUse.type, inUse.message], ['FileInUse', 'Used by 1 step in History'], 'remove: refused while used');
+await L.remove(sha, true);
+eq([(await L.resolve('pbmc_markers.csv', sha)).status, lib.entries.has(sha)], ['missing', true], 'remove (forced): gone from the index, kept for Undo');
+eq((await L.restore(sha)).file.name, 'pbmc_markers.csv', 'restore: Undo');
+await L.remove(t2.file.sha256);
+await L.remove(sha, true);
+eq([lib.entries.has(t2.file.sha256), lib.entries.has(sha)], [false, true], 'remove: the previous one in the trash is freed');
+// a new library on the same folder reads the index
+const L2 = new FileLibrary(opfsDir(await opfs.getDirectoryHandle('sclab-files')), pathOf, now);
+eq([(await L2.list()).length, (await L2.restore(sha)).file.used_by], [0, [use]], 'the index persists (trash included)');
+eq(await L2.bytes(), csv.length, 'bytes');
+
+// ---------------------------------------------------------------- 2. pure helpers
+
+eq(F.libRef(`/srv/root/.sclab/files/${sha}/m.csv`), { sha256: sha, name: 'm.csv' }, 'libRef: a kernel path');
+eq([F.libRef('uploads/m.csv'), F.libRef(42)], [null, null], 'libRef: other values');
+eq(F.refsIn({ path: `/files/${sha}/a.csv`, list: [`/files/${sha}/b.csv`, 'x'] }), [{ sha256: sha, name: 'a.csv' }], 'refsIn: each fingerprint once');
+eq(F.mapRefs({ path: `/k/files/${sha}/a.csv`, on: 'x' }, (r) => F.pyodidePath(r.sha256, 'b.csv')), { path: `/files/${sha}/b.csv`, on: 'x' }, 'mapRefs');
+eq(['m.gmt', 'ref.h5ad', 'model.pkl', 'cell_markers.csv', 'x.tsv', 'notes.pdf'].map((x) => F.detectKind(x)), ['gene_sets', 'reference', 'model', 'markers', 'table', 'other'], 'detectKind by name');
+eq(F.detectKind('table.csv', 'gene,cell_type\n'), 'markers', 'detectKind: a gene column beside a cell type column');
+const pv = F.textPreview('m.csv', 'a,b,c,d,e,f,g\n' + Array.from({ length: 7 }, (_, i) => `${i},1,2,3,4,5,6`).join('\n'), true);
+eq([pv.columns, pv.rows.length, pv.rows[0], pv.n_rows, pv.n_cols], [['a', 'b', 'c', 'd', 'e', 'f'], 5, ['0', '1', '2', '3', '4', '5'], 7, 7], 'textPreview: 5 rows × 6 columns, the size');
+eq(F.textPreview('m.csv', 'a,b\n1,2\n3,', false).n_rows, null, 'textPreview: a cut text has no row count');
+eq(F.textPreview('s.gmt', 'A\td\tG1\tG2\tG3\nB\td\tG1\nC\t\tG1\tG2\nD\t\tG1\n', true), { kind: 'gene_sets', n_sets: 4, median_genes: 2, names: ['A', 'B', 'C'] }, 'textPreview: gene sets');
+eq([F.FILES_TEXT.tableSize(1204, 8), F.FILES_TEXT.geneSets(48, 32)], [`1,204${NB}rows · 8${NB}columns`, `48${NB}gene sets · median 32${NB}genes`], 'preview lines');
+eq(F.FILES_TEXT.shaTip('3f2a' + '0'.repeat(56) + '9c1d'), 'sha256 3f2a…9c1d', 'row tooltip');
+eq(freeName('m.csv.gz', [{ name: 'm.csv.gz' }, { name: 'm (2).csv.gz' }]), 'm (3).csv.gz', 'freeName');
+eq(historyFileText(`/files/${sha}/old.csv`, new Map([[sha, { name: 'new.csv' }]])), `new.csv (${sha.slice(0, 8)})`, 'History: the current name and 8 characters');
+eq(
+  paramParts(`path=new.csv (${sha.slice(0, 8)}), on=barcode`),
+  [
+    { text: 'path=new.csv (', fp: false },
+    { text: sha.slice(0, 8), fp: true },
+    { text: '), on=barcode', fp: false },
+  ],
+  'History: the fingerprint apart',
+);
+
+// ---------------------------------------------------------------- 3. state against the mock backend
+
+await runtime.boot();
+const mock = runtime.backend;
+await files.load();
+eq([files.list, files.loaded, files.intro, files.usage], [[], true, 'Files steps can use · kept in this browser', `0${NB}files · 0${NB}B`], 'Settings → Files: empty');
+eq(F.FILES_TEXT.empty, 'No files yet · upload one here or from a step', 'empty text');
+eq(F.FILES_TEXT.introKernel('data/.sclab/files'), 'Files steps can use · kept in data/.sclab/files on the server', 'intro with a kernel');
+ui.openSettings('files');
+eq([ui.section, ui.setSec], ['settings', 'files'], 'Settings → Files');
+
+// Add file: detected kind and preview, then Add
+const markersCsv = 'gene,cell_type\nCD3E,T cell\nMS4A1,B cell\nLYZ,Monocyte\n';
+let added = null;
+const dlg = files.openAdd(new File([markersCsv], 'pbmc.csv'), null, (f) => (added = f));
+await until(() => dlg.preview, 'Add file preview');
+eq([files.adding === dlg, dlg.name, dlg.kind, dlg.preview.columns, dlg.preview.n_rows], [true, 'pbmc.csv', 'markers', ['gene', 'cell_type'], 3], 'Add file: name prefilled, kind detected, preview');
+dlg.name = '  ';
+await dlg.add();
+eq(dlg.error, 'Name required', 'Add file: Name required');
+dlg.name = 'markers.csv';
+await dlg.add();
+eq([files.adding, added?.name, files.list.map((f) => f.name), files.selected === added.sha256], [null, 'markers.csv', ['markers.csv'], true], 'Add: added, the dialog closes, the file selected');
+eq(files.usage, `1${NB}file · ${markersCsv.length}${NB}B`, 'usage line');
+// the same fingerprint: nothing added
+const dup = files.openAdd(new File([markersCsv], 'again.csv'), null, () => {});
+await dup.add();
+eq([files.list.length, lastToast().text], [1, 'Already in Files as markers.csv'], 'Add: Already in Files as …');
+// a cell table, and a .gmt
+const cellsCsv = 'barcode,cell_type,donor\nAAAC-1,T,D1\nAAAG-1,B,D2\n';
+const cells = files.openAdd(new File([cellsCsv], 'cells.csv'), null, () => {});
+await until(() => cells.preview, 'preview');
+eq(cells.kind, 'table', 'a cell table detected');
+await cells.add();
+const gmt = files.openAdd(new File(['SET_A\t\tCD3E\tCD3D\nSET_B\t\tMS4A1\n'], 'sets.gmt'), null, () => {});
+await until(() => gmt.preview, 'gmt preview');
+eq([gmt.kind, gmt.preview.n_sets], ['gene_sets', 2], 'a .gmt detected');
+await gmt.add();
+eq(
+  files.list.map((f) => [f.name, F.KIND_LABEL[f.kind]]),
+  [
+    ['sets.gmt', 'Gene sets'],
+    ['cells.csv', 'Cell table'],
+    ['markers.csv', 'Marker table'],
+  ],
+  'Kind column labels, newest first',
+);
+const replacing = files.openAdd(new File(['x'], 'cells.csv'), null, () => {});
+eq(replacing.replaces, 'Replaces cells.csv', 'Add file: a name in use says so');
+replacing.close();
+eq(files.adding, null, 'Add file: Cancel');
+// filters
+files.query = 'cell';
+eq(files.shown.map((f) => f.name), ['cells.csv'], 'Filter files');
+files.query = '';
+files.kind = 'gene_sets';
+eq(files.shown.map((f) => f.name), ['sets.gmt'], 'kind select');
+files.kind = '';
+eq(files.kinds, ['markers', 'gene_sets', 'table', 'model', 'reference'], 'kinds: other hidden while no file has it');
+
+// inline rename
+const mk = files.list.find((f) => f.name === 'markers.csv');
+files.startRename(mk);
+files.renameText = '';
+eq([await files.commitRename(), files.renameError], [false, 'Name required'], 'rename: Name required');
+files.renameText = 'cells.csv';
+eq([await files.commitRename(), files.renameError], [false, 'Name already used'], 'rename: Name already used');
+files.renameText = 'pbmc_markers.csv';
+eq([await files.commitRename(), files.renaming, files.bySha.get(mk.sha256).name], [true, null, 'pbmc_markers.csv'], 'rename: done');
+
+// the file field
+const picked = [];
+const fld = new FileFieldState('markers', (f) => picked.push(f.name));
+await fld.resolve('');
+eq([fld.status, fld.label], ['empty', 'Choose a file'], 'field: empty');
+eq(fld.options.map((f) => f.name), ['pbmc_markers.csv'], 'field: the files of its kind');
+await fld.resolve(mk.path);
+eq([fld.status, fld.label], ['ok', `pbmc_markers.csv · ${markersCsv.length}${NB}B`], 'field: the old path, renamed since: used silently');
+await fld.togglePreview();
+eq([fld.previewOpen, fld.preview.kind, fld.preview.n_rows], [true, 'table', 3], 'field: the preview disclosure');
+fld.toggle();
+eq(fld.open, true, 'field: popover');
+fld.choose(fld.options[0]);
+eq([fld.open, picked], [false, ['pbmc_markers.csv']], 'field: choose');
+// Upload… from the field: the kind is locked to the field's
+fld.upload(new File(['gene,cell_type\nX,Y\n'], 'more.csv'));
+const locked = files.adding;
+eq([locked.locked, locked.kind], ['markers', 'markers'], 'field Upload…: Add file with the kind locked');
+await locked.add();
+eq(picked.at(-1), 'more.csv', 'field Upload…: the new file is chosen');
+// missing and changed
+const gone = `/files/${'0'.repeat(64)}/old_markers.csv`;
+await fld.resolve(gone);
+eq([fld.status, fld.label, F.FILES_TEXT.missingNext], ['missing', 'old_markers.csv · missing', 'Upload it again or choose another'], 'field: missing');
+const stale = `/files/${'1'.repeat(64)}/cells.csv`;
+await fld.resolve(stale);
+eq([fld.status, fld.label], ['changed', 'cells.csv · changed since this step ran'], 'field: changed');
+fld.useCurrent();
+eq(picked.at(-1), 'cells.csv', 'field: Use current');
+// search above 8
+for (let i = 0; i < 8; i++) await mock.call('files.add', { file: new Blob([`gene,cell_type\nG${i},T\n`]), name: `m${i}.csv`, kind: 'markers' });
+await files.load();
+fld.query = 'm3';
+eq([fld.searchable, fld.options.map((f) => f.name)], [true, ['m3.csv']], 'field: a search above 8 files');
+
+// Used by, then Delete: a used file asks; an unused one goes at once with Undo
+const cellsFile = files.list.find((f) => f.name === 'cells.csv');
+await files.noteUse({ path: cellsFile.path, on: 'barcode' }, { dataset: 'pbmc', step: 'attach_metadata', slot: null, label: 'Attach metadata' });
+eq(files.bySha.get(cellsFile.sha256).used_by.map((u) => u.label), ['Attach metadata'], 'a run records Used by');
+await files.remove(files.bySha.get(cellsFile.sha256));
+eq(
+  [files.confirm?.name, F.FILES_TEXT.confirmTitle('cells.csv'), F.FILES_TEXT.confirmLine(2)],
+  ['cells.csv', 'Delete cells.csv?', `Used by 2${NB}steps in History · replay will report it missing`],
+  'Delete of a used file: the confirm',
+);
+await files.doRemove(files.confirm, true);
+eq([files.confirm, files.bySha.has(cellsFile.sha256), lastToast().text, lastToast().act.label], [null, false, 'Deleted cells.csv', 'Undo'], 'Delete (confirmed): toast with Undo');
+lastToast().act.run();
+await until(() => files.bySha.has(cellsFile.sha256), 'Undo');
+const gmtFile = files.list.find((f) => f.name === 'sets.gmt');
+await files.remove(gmtFile);
+eq([files.confirm, files.bySha.has(gmtFile.sha256), lastToast().text], [null, false, 'Deleted sets.gmt'], 'Delete of an unused file: at once');
+// Download
+globalThis.URL.createObjectURL = () => 'blob:x';
+globalThis.URL.revokeObjectURL = () => {};
+await files.download(files.bySha.get(mk.sha256));
+eq(saved.at(-1), 'pbmc_markers.csv', 'Download');
+
+// a replay's check: ok (rewritten to this library's path), changed, missing
+const entry = (path) => ({ step: 'attach_metadata', params: { path, on: 'barcode' }, status: 'success' });
+const okE = await checkEntryFiles(mock, entry(`/srv/root/.sclab/files/${mk.sha256}/markers.csv`));
+eq([okE.problem, okE.entry.params.path], [null, `/files/${mk.sha256}/pbmc_markers.csv`], 'replay: a moved and renamed file resolves by fingerprint');
+eq((await checkEntryFiles(mock, entry(stale))).problem, { name: 'cells.csv', status: 'changed' }, 'replay: changed');
+eq((await checkEntryFiles(mock, entry(gone))).problem, { name: 'old_markers.csv', status: 'missing' }, 'replay: missing');
+eq(F.FILES_TEXT.replayStopped('scType', 'markers.csv', 'changed'), 'Replay stopped at scType · markers.csv changed', 'replay stop text');
+eq(rowParams('Attach Metadata', { path: mk.path, on: 'barcode' }), `path=pbmc_markers.csv (${mk.sha256.slice(0, 8)}), on=barcode`, 'History params');
+
+// a backend move: the files History names go along
+const other = new MockBackend();
+const history = [entry(mk.path), entry(gone), { step: 'qc', params: {} }];
+const list = await usedFiles(mock, history);
+eq(list.map((f) => f.name), ['pbmc_markers.csv'], 'move: the files History names that are here');
+const lines = [];
+await carryFiles(mock, other, list, (l) => lines.push(l));
+eq(lines, [`Moving 1${NB}file · ${markersCsv.length}${NB}B`], 'move: the job line');
+const there = await other.call('files.resolve', { name: 'markers.csv', sha256: mk.sha256 });
+eq([there.status, there.file.name, there.file.kind, there.file.used_by.length], ['ok', 'pbmc_markers.csv', 'markers', 0], 'move: same fingerprint, name, kind');
+await carryFiles(mock, other, list, () => {});
+eq((await other.call('files.list', {})).files.length, 1, 'move again: nothing doubled');
+
+// the mock reads a library table for Attach Metadata (table.preview, as the worker mounts it)
+const pvm = await mock.call('table.preview', { path: cellsFile.path });
+eq([pvm.name, pvm.columns, pvm.n_rows], ['cells.csv', ['barcode', 'cell_type', 'donor'], 2], 'table.preview of a library file');
+
+console.log(`test-files: ${n} checks passed`);
+process.exit(0);
