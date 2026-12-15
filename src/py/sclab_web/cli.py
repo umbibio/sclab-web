@@ -1,6 +1,9 @@
 """The ``sclab-web`` command: a Jupyter Server with the sclab-web extension, opened at ``/sclab/``.
 
     sclab-web [--port N] [--ip ADDR] [--no-browser] [--notebook-dir DIR | --root-dir DIR] [any other jupyter server option]
+
+With JupyterLab installed (pip install "sclab-web[lab]") the same server also serves it at /lab: browse the files, open
+a notebook on the app's kernel (the app's kernel menu: Open in JupyterLab, Open a notebook on this kernel).
 """
 
 from __future__ import annotations
