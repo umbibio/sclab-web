@@ -268,7 +268,9 @@ def test_no_roles_x_not_counts(tmp_path):
 
 
 def test_workaround_feature_detected(tmp_path, monkeypatch):
-    # a sclab that copies only raw counts (dev64): nothing stands in for the counts layer
+    # the pinned sclab (dev64) copies only raw counts into a missing counts layer: the probe sees it, so with a log X
+    # nothing stands in for the counts layer; a sclab that copies any X turns the workaround on
+    assert expression.sclab_copies_x() is False
     c = _counts()
     path = _write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c))
     monkeypatch.setattr(expression, "_COPIES", False)
@@ -282,8 +284,60 @@ def test_workaround_feature_detected(tmp_path, monkeypatch):
 
 
 def test_sclab_reason_mapped():
-    st = {"reason": expression.SCLAB_NEEDS_COUNTS, "params": {}}
-    assert expression.counts_reason(None, "qc", st) == expression.NEEDS_COUNTS
+    for reason in ("Needs a counts layer", "Needs a counts layer: tick 'Override layer' to choose one",
+                   "Needs a counts layer: reference batch HVGs are recomputed from it"):
+        st = {"reason": reason, "params": {}}
+        assert expression.counts_reason(None, "qc", st) == expression.NEEDS_COUNTS, reason
+
+
+def test_sclab_reason_mapped_per_step(tmp_path, monkeypatch):
+    # sclab dev64's "Needs a counts layer" (with a tail for some steps) from each step that reads raw counts
+    c = _counts()
+    path = _write(tmp_path, {}, x=_lognorm(c))
+    a = ad.read_h5ad(path)
+    a.obs["batch"] = pd.Categorical(["a", "b"] * (N // 2))
+    a.obs["grp"] = pd.Categorical(["x", "y", "z", "w"] * (N // 4))
+    a.var["highly_variable"] = np.arange(G) < G // 2
+    a.write_h5ad(path)
+    call("dataset.open", path=path, name="f.h5ad", roles={"X": "lognorm"}, analyze="X")
+    steps = rpc.S.session.processor.steps
+    for name in ("Doublet Detection", "Differential Expression"):  # their optional packages: not in the test env
+        monkeypatch.setattr(type(steps[name]), "unavailable", lambda self, params: None)
+    cases = [
+        ("qc", {}),
+        ("preprocess", {}),
+        ("doublet_detection", {}),
+        ("differential_expression", {"groupby": "grp", "sample_key": "batch", "method": "pseudobulk_limma"}),
+        ("pca", {"reference_batch": "a", "mask_var": "highly_variable"}),
+    ]
+    for step, params in cases:
+        assert call("step.panel_state", step=step, params=params)["reason"] == expression.NEEDS_COUNTS, step
+    assert call("step.panel_state", step="pca", params={"reference_batch": None})["reason"] is None
+
+
+def test_no_raw_counts_with_integer_x(tmp_path):
+    # dev64 still copies an X of raw counts: roles without Raw counts keep it from doing so, here and in the script
+    c = _counts()
+    path = _write(tmp_path, {"raw": c, "logcounts": _lognorm(c)}, x=c)
+    s = call("dataset.open", path=path, name="f.h5ad", roles={"X": "lognorm", "raw": "ignore", "logcounts": "ignore"},
+             analyze="X")
+    assert s["expression"]["counts_layer"] is None and "counts" not in rpc.S.adata.layers
+    assert call("step.panel_state", step="qc")["reason"] == expression.NEEDS_COUNTS
+    # Raw counts set later, then a step on them: the script's header has no ensure call (the open had no counts)
+    call("step.run", step=expression.ROLES_STEP,
+         params={"roles": {"X": "lognorm", "raw": "counts", "logcounts": "ignore"}, "analyze": "X"})
+    call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
+    code = call("session.code")["code"]
+    assert "counts_layer = " in code and expression.ENSURE_CALL not in code
+    assert "counts" not in rpc.S.adata.layers
+    _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
+
+
+def test_check_x():
+    a = ad.AnnData(obs=pd.DataFrame(index=["c0", "c1"]), var=pd.DataFrame(index=["g0"]))
+    with pytest.raises(ValueError, match=expression.NO_ANALYZE):
+        expression.check_x(a, False)
+    expression.check_x(a, True)  # lazy: X is in its store
 
 
 def test_needs_lognorm(mixed):
@@ -537,3 +591,37 @@ def test_code_file_x_kept(tmp_path):
     assert rpc.S.session.dataset.counts_layer == expression.X_FILE and a.X is a.layers["lognorm"]
     _same(_run_code(call("session.code")["code"], tmp_path, str(tmp_path / "out.npz")), a)
 
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"roles": ROLES, "analyze": "logcounts"},
+        {"roles": {**ROLES, "raw": "ignore", "partial": "counts"}, "analyze": "logcounts"},
+    ],
+)
+def test_code_roles_before_sclab_ensure(mixed, tmp_path, choice):
+    # a step that uses the counts layer: sclab's script calls ensure_x_and_counts after its load line; X and the
+    # counts are in place before it, so it does nothing
+    path, _, _ = mixed
+    call("dataset.open", path=path, name="f.h5ad", **choice)
+    call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
+    code = call("session.code")["code"]
+    lines = code.split("\n")
+    at = lines.index(expression.ENSURE_CALL)
+    assert max(k for k, ln in enumerate(lines) if ln.startswith("adata.X = ") or ln.startswith("counts_layer = ")) < at
+    assert next(k for k, ln in enumerate(lines) if ln.startswith("adata = ")) < at
+    strict = code.replace(expression.ENSURE_CALL, "import warnings\nwith warnings.catch_warnings():\n"
+                          "    warnings.simplefilter('error')\n    " + expression.ENSURE_CALL)
+    _same(_run_code(strict, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
+
+
+def test_code_view_only_then_roles(mixed, tmp_path):
+    # view only at open: the header's ensure call would pick a layer as X before the step Layer roles; it goes
+    path, _, _ = mixed
+    call("dataset.open", path=path, name="f.h5ad")
+    call("step.run", step=expression.ROLES_STEP, params={"roles": ROLES, "analyze": "logcounts"})
+    call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
+    code = call("session.code")["code"]
+    assert expression.ENSURE_CALL not in code
+    _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
