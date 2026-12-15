@@ -337,7 +337,7 @@ try {
   picker.urlText = `${fake.origin}/demo/pbmc-10k-mtx/`;
   eq([picker.parts.fmt, picker.parts.name, picker.parts.ok], ['mtx', 'pbmc-10k-mtx', true], 'url: a trailing slash is a folder');
   eq(picker.checks.map((c) => [c.name, c.st]), [['Scheme', 'ok'], ['Suffix', 'ok'], ['CORS', 'todo'], ['Matrix', 'todo'], ['Features', 'todo'], ['Barcodes', 'todo']], 'url: folder checks before probing');
-  eq(picker.checks[1].msg, 'Folder · probed for 10x mtx files by name', 'url: folder suffix text');
+  eq(picker.checks[1].msg, 'Folder · checked for 10x mtx files by name', 'url: folder suffix text');
   eq([picker.mtxView, picker.source], [null, null], 'url: nothing selected before probing');
   await picker.checkUrl();
   eq(picker.checks.map((c) => [c.name, c.st, c.msg]).slice(2), [['CORS', 'ok', 'Origin allowed'], ['Matrix', 'ok', 'matrix.mtx.gz · found'], ['Features', 'ok', 'features.tsv.gz · found'], ['Barcodes', 'ok', 'barcodes.tsv.gz · found']], 'url: probed checks');
@@ -380,7 +380,7 @@ try {
   await picker.checkUrl();
   eq([picker.urlBytes, earlyWarning(picker.urlBytes)], [20, null], 'early: a small .h5 shows no line');
   picker.urlText = 'http://127.0.0.1:1/data/x.csv';
-  eq([picker.parts.ok, picker.checks[1].msg], [false, 'Unsupported suffix · use .h5ad, .h5, .zarr or a 10x mtx folder'], 'url: a file with another suffix is not a folder');
+  eq([picker.parts.ok, picker.checks[1].msg], [false, 'Unsupported file type · use .h5ad, .h5, .zarr or a 10x mtx folder'], 'url: a file with another suffix is not a folder');
   picker.urlText = 'http://127.0.0.1:1';
   eq(picker.parts.fmt, '', 'url: a bare host is not a folder');
   picker.urlText = 'http://127.0.0.1:1/atlas.zarr/';

@@ -451,7 +451,7 @@ const LOCALIZE = new Set(['step.panel_state', 'step.run', 'step.action', 'table.
 
 async function lib(): Promise<FileLibrary> {
   if (library) return library;
-  if (!navigator.storage?.getDirectory) throw { type: 'Unsupported', message: 'No browser storage (OPFS) here' } satisfies BackendErrorInfo;
+  if (!navigator.storage?.getDirectory) throw { type: 'Unsupported', message: 'No browser storage here · use another browser' } satisfies BackendErrorInfo;
   const root = await navigator.storage.getDirectory();
   return (library = new FileLibrary(opfsDir(await root.getDirectoryHandle(FILES_OPFS, { create: true })), pyodidePath));
 }
@@ -532,7 +532,7 @@ async function snapDir(which: SnapDir = 'restore'): Promise<FileSystemDirectoryH
 async function snapshotStatus(): Promise<SnapshotStatus> {
   const sync = typeof (self as any).FileSystemSyncAccessHandle !== 'undefined';
   if (!navigator.storage?.getDirectory || !sync)
-    return { available: false, quota_bytes: null, usage_bytes: null, reason: 'No OPFS sync access in this browser' };
+    return { available: false, quota_bytes: null, usage_bytes: null, reason: 'Not supported by this browser' };
   try {
     const dir = await snapDir();
     const fh = await dir.getFileHandle('.probe', { create: true });

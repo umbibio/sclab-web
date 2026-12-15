@@ -51,7 +51,7 @@ const UNSIGNABLE = new Set(['authorization', 'user-agent', 'accept-encoding', 'c
 const utf8 = new TextEncoder();
 const subtle = (): SubtleCrypto => {
   const s = globalThis.crypto?.subtle;
-  if (!s) throw new Error('SigV4 needs Web Crypto (crypto.subtle), which needs a secure context (https or localhost)');
+  if (!s) throw new Error('Credentials need a secure page · open the app over https or localhost');
   return s;
 };
 const hex = (b: ArrayBuffer): string => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');

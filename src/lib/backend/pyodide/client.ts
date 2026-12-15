@@ -59,7 +59,7 @@ export class PyodideBackend implements Backend {
     this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     this.worker.onmessage = (ev: MessageEvent<WireFromWorker>) => this.onMessage(ev.data);
     this.worker.onerror = (ev) => {
-      const err = new BackendError({ type: 'WorkerError', message: ev.message || 'The worker failed to start' });
+      const err = new BackendError({ type: 'WorkerError', message: ev.message || 'Python failed to start · reload the page' });
       this.bootWait?.reject(err);
       this.bootWait = null;
     };

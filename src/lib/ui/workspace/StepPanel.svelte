@@ -169,12 +169,12 @@
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : schema?.run_label || 'Run');
-  /** "Needs scrublet + 7 deps · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
+  /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
     if (!offer) return '';
     const n = (packages.feature(offer.feature)?.packages.length ?? 1) - 1;
     // a kernel: its own manager installs it (nothing downloaded by the app)
-    return `Needs ${offer.label}${n > 0 ? ` + ${fmtCount(n, 'dep')}` : ''}${runtime.backend.kind === 'kernel' ? '' : ` · ${mb(offer.bytes)}`}`;
+    return `Needs ${offer.label}${n > 0 ? ` + ${fmtCount(n, 'package')}` : ''}${runtime.backend.kind === 'kernel' ? '' : ` · ${mb(offer.bytes)}`}`;
   });
   /** a kernel install of this step's package that failed: its card (the last error line, the output, the command) */
   const failedInstall = $derived(

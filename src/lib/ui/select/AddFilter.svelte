@@ -97,7 +97,7 @@
       aria-controls="sx-cols"
       aria-autocomplete="list"
       type="search"
-      placeholder="Search {all.length} obs columns"
+      placeholder="Search {all.length} columns"
       aria-label="Add filter"
       autocomplete="off"
       bind:value={q}

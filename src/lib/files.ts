@@ -170,7 +170,7 @@ export const FILES_TEXT = {
   download: 'Download',
   delete: 'Delete',
   rowMenu: 'File actions', // the ⋯ button's accessible name
-  shaTip: (sha: string) => `sha256 ${shortSha(sha)}`,
+  shaTip: (sha: string) => `Fingerprint ${shortSha(sha)}`,
   nameRequired: 'Name required',
   nameUsed: 'Name already used',
   deleted: (name: string) => `Deleted ${name}`,

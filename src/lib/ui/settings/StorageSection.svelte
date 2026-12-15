@@ -99,10 +99,10 @@
     >
   </div>
   <h4 id="set-s3">S3 connections</h4>
-  <p class="muted">Buckets you open are added here. Public buckets need no credentials.</p>
+  <p class="muted">Buckets you open appear here · public buckets need no credentials</p>
   {#if runtime.backend.kind === 'kernel'}
     <!-- a Jupyter kernel: the kernel moves the files, this browser signs (backend/kernel/s3.ts) -->
-    <p class="muted">With a kernel, files move between the bucket and the kernel machine. Credentials stay in this browser.</p>
+    <p class="muted">With a kernel, files go between the bucket and the server · credentials stay in this browser</p>
   {/if}
   {#if rows.length}
     <ul aria-labelledby="set-s3" class="list">

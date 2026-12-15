@@ -30,7 +30,7 @@
   }
 
   const VIEW_NOTE = 'Read in place · opens in view only · load to compute';
-  const SERVER_NOTE = 'Read on the kernel machine · size check first, against kernel memory';
+  const SERVER_NOTE = 'Read on the server · size check first, against kernel memory';
   /** an S3 object with a Jupyter kernel: the kernel downloads it (this browser signs the link) */
   const S3_KERNEL_NOTE = 'Downloaded by the kernel · size check first, against kernel memory';
   const kernel = $derived(runtime.backend.kind === 'kernel');
@@ -159,7 +159,7 @@
   });
 
   const continueNote = $derived(
-    !sel ? '' : blocked ? blocked : runtime.status === 'failed' ? 'Retry under Browser runtime, then continue' : runtime.status === 'booting' ? 'Opens when Python is ready' : '',
+    !sel ? '' : blocked ? blocked : runtime.status === 'failed' ? 'Retry under Browser runtime · then continue' : runtime.status === 'booting' ? 'Opens when Python is ready' : '',
   );
 
   const strip = $derived.by((): StripModel | null => {
@@ -292,7 +292,7 @@
   {:else if err}
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
-      <span><strong>Could not open</strong> · {err.type}: {err.message}</span>
+      <span><strong>Can't open</strong> · {err.type}: {err.message}</span>
     </div>
   {/if}
 
