@@ -291,7 +291,7 @@ def save_server(path: str, fmt: str = "h5ad", replace: bool = False):
                 os.replace(old, p)
             old = None
         if isinstance(e, OSError) and not isinstance(e, (PermissionError, FileExistsError)) and (e.errno in _NOSPACE_ERRNO or _NOSPACE.search(str(e))):
-            raise DiskFull("Disk full on the server") from None
+            raise DiskFull("Disk full on the server · free space, then retry") from None
         raise
     finally:
         _TEMP.discard(os.path.realpath(tmp))
@@ -942,7 +942,7 @@ class _Bridge:
         except Exception as e:  # noqa: BLE001 - not JSON-able (NaN), closed, ...
             if "ok" not in data:
                 return
-            err = {"type": type(e).__name__, "message": f"The reply could not be sent: {e}"}
+            err = {"type": type(e).__name__, "message": f"Can't send the reply · {e}"}
             with contextlib.suppress(Exception):
                 comm.send({"id": data.get("id"), "ok": False, "error": err})
 

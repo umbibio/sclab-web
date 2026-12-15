@@ -549,7 +549,7 @@ for (const lost of [1, 2]) {
   e = await bootFails({}, { scenario: 'old-sclab' }, 'old sclab');
   eq([e.type, e.message], ['SclabTooOld', `sclab 0.4.2 in the kernel · needs ${V.MIN_SCLAB} or later`], 'sclab too old');
   e = await bootFails({ files: { 'rpc.py': '# no kernel module' } }, { scenario: 'missing' }, 'no kernel.py');
-  eq([e.type, e.message], ['BootstrapFailed', 'This app build has no kernel module to send'], 'no kernel module in the build');
+  eq([e.type, e.message], ['BootstrapFailed', "This app build can't use a kernel · use the full build"], 'no kernel module in the build');
   e = await bootFails({ token: 'wrong-token-1234' }, { scenario: 'installed' }, 'wrong token');
   eq([e.type, e.message.includes('refused the token'), e.message.includes('wrong-token-1234')], ['KernelAuth', true, false], 'wrong token: KernelAuth, the token not in it');
   e = await bootFails({ token: '' }, { scenario: 'installed' }, 'no token');

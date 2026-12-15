@@ -105,7 +105,7 @@ const urlName = (url: string) => {
 
 const unsupported = (what: string) => new BackendError({ type: 'Unsupported', message: `Not available with a kernel yet: ${what}` });
 
-const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'Kernel backend · no browser storage' };
+const NO_STORAGE: SnapshotStatus = { available: false, quota_bytes: null, usage_bytes: null, reason: 'No browser storage with a kernel' };
 
 /** numpy dtype str -> typed array */
 const TYPED: Record<string, new (b: ArrayBuffer, o: number, n: number) => ArrayBufferView> = {
@@ -490,7 +490,7 @@ export class KernelBackend implements Backend {
     if (probe.module === priv) module = priv;
     else if (probe.module === 'sclab_web' && compatible(probe.hello, this.opts.appVersion)) module = 'sclab_web';
     else {
-      if (!('kernel.py' in files)) throw new BackendError({ type: 'BootstrapFailed', message: 'This app build has no kernel module to send' });
+      if (!('kernel.py' in files)) throw new BackendError({ type: 'BootstrapFailed', message: "This app build can't use a kernel · use the full build" });
       const pushed = await this.runMarked<{ hello: Hello | null; error?: string; traceback?: string }>(pushCode(priv, files), 'Sending the app\'s Python');
       if (!pushed.hello) throw new BackendError({ type: 'BootstrapFailed', message: `The app's Python failed in the kernel · ${pushed.error ?? 'no answer'}`, traceback: pushed.traceback });
       module = priv;
