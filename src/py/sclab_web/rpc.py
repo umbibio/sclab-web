@@ -20,7 +20,7 @@ import traceback
 import uuid
 from typing import Any, Callable
 
-from . import expression
+from . import citations, expression
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -1686,7 +1686,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         if needs := expression.counts_reason(session, step, state):
             raise ValueError(needs)
     n = len(session.processor.step_history)
-    entry = session.run(step, params, **kw)
+    with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
+        entry = session.run(step, params, **kw)
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
     # calls) returns that one: answer with this step's own entry, the first new one
     history = session.processor.step_history
@@ -1739,7 +1740,9 @@ def step_action(step: str, action: str, params: dict | None = None):
     label = _ACTION_PROGRESS.get((step, action))
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
-    entry = _session().run_action(step, action, params, **kw)
+    session = _session()
+    with citations.tracking(session):
+        entry = session.run_action(step, action, params, **kw)
     _raise_if_failed(entry)
     return {"summary": summary(), "entry": entry}
 
@@ -1802,7 +1805,8 @@ def session_replay(entries: list):
         entries = list(done) + list(entries)
     t0 = time.perf_counter()
     if hasattr(session, "replay"):  # sclab after dev23
-        session.replay(entries)
+        with citations.replaying(session) as on_step:
+            session.replay(entries, on_step=on_step)
     else:
         from sclab.dataset.processor import _history
 
@@ -1816,6 +1820,18 @@ def session_replay(entries: list):
 def _starts_with(entries: list, done: list) -> bool:
     key = lambda e: (e.get("step"), json.dumps(e.get("params"), sort_keys=True, default=str))  # noqa: E731
     return len(entries) >= len(done) and all(key(a) == key(b) for a, b in zip(entries, done))
+
+
+@method("citations.list")
+def citations_list():
+    """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``."""
+    return citations.listing(_adata())
+
+
+@method("citations.export")
+def citations_export(format: str = "bibtex"):
+    """All of them as one ``bibtex``, ``ris`` or ``text`` string, in the tab's order."""
+    return citations.export(_adata(), format)
 
 
 @method("session.code")
@@ -4172,6 +4188,7 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     merged = merge_datasets(adatas, join=join, label=label, counts_layer=_MERGE_COUNTS, equalize_depth=bool(equalize_depth), random_state=int(random_state))
     # the label column is the batch key (Session reads it from the stored settings, as the dashboard writes them)
     merged.uns.setdefault("sclab", {})["settings"] = {"batch_key": label, "counts_layer": _MERGE_COUNTS}
+    citations.set_parents(merged, [citations.parent_record(v, orig) for v, (_, _, orig) in zip(values, parts)])
     del adatas, parts
     _MERGE.clear()
     # browser: the open dataset was an input, freed; kernel: the inputs stay live, the merged dataset is added
