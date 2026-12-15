@@ -125,6 +125,7 @@ def _new_session(adata, workflow=None, lazy: bool = False, x_layer=expression.AU
     plugins.load()  # before sclab builds the steps (once per process)
     if not lazy:
         expression.apply_choice(adata, x_layer, counts)
+    expression.check_x(adata, lazy)
     if isinstance(workflow, str):
         workflow = _parse_workflow(workflow)
     kw = {} if workflow is None else {"workflow": workflow}
@@ -970,6 +971,7 @@ def _loaded_counts(s, x_layer, counts) -> None:
     """The end of Session.load_x on a store just read: the expression choice (expression.apply_choice: X if the
     store has none, the counts layer), then sclab's counts layer (a copy of X if missing, unless counts none)."""
     expression.apply_choice(s.adata, x_layer, counts)
+    expression.check_x(s.adata, False)
     layer = expression.session_counts(s.adata)
     if layer is not None and layer != s.dataset.counts_layer:
         s.dataset.set_counts_layer(layer)

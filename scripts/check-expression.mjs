@@ -53,6 +53,8 @@ x = ln(c)
 a = ad.AnnData(obs=pd.DataFrame(index=[f"c{i}" for i in range(n)]), var=pd.DataFrame(index=[f"g{i}" for i in range(g)]))
 for k, m in {"raw": c, "logcounts": x, "partial": ln(f), "scaled": (x - x.mean(0)) / (x.std(0) + 1e-9)}.items():
     a.layers[k] = sp.csr_matrix(m.astype(np.float32))
+a.obs["batch"] = pd.Categorical(["a", "b"] * (n // 2))  # for PCA's reference batch
+a.var["highly_variable"] = np.arange(g) < g // 2
 os.makedirs("/data", exist_ok=True)
 a.write_h5ad("/data/nox.h5ad")
 N_EXACT = int((~rows).sum())
@@ -73,6 +75,13 @@ assert(py.runPython('import sclab_web.rpc as r; str(r.S.adata.layers["counts"].d
 
 s = await call('dataset.open', { path: '/data/nox.h5ad', name: 'nox.h5ad', x_layer: 'scaled', counts: { none: true } });
 assert(py.runPython('import sclab_web.rpc as r; "counts" in r.S.adata.layers') === false, 'none: no counts layer');
+// sclab dev64 copies only raw counts into a missing counts layer: the workaround (expression.no_copy) is off for a log X
+assert(py.runPython('from sclab_web import expression as e; e.sclab_copies_x()') === false, 'probe: sclab copies raw counts only');
+assert(py.runPython('from sclab_web import expression as e, rpc as r; e.no_copy(r.S.adata, "counts").on') === false, 'no_copy off');
+// sclab's "Needs a counts layer" with a tail (PCA's reference batch) maps to the same reason
+const pcaReason = (await call('step.panel_state', { step: 'pca', params: { reference_batch: 'a', mask_var: 'highly_variable' } })).reason;
+assert(pcaReason === 'Needs counts · set them in Expression data', `PCA reference batch: Needs counts (${pcaReason})`);
+assert((await call('step.panel_state', { step: 'pca', params: { reference_batch: null } })).reason === null, 'PCA without: runs');
 assert((await call('step.panel_state', { step: 'qc' })).reason === 'Needs counts · set them in Expression data', 'QC: Needs counts');
 assert((await fails('step.run', { step: 'qc' }))?.message === 'Needs counts · set them in Expression data', 'QC run refused');
 

@@ -14,11 +14,11 @@ data only). Here:
   counts layer and the generated code (``code``);
 - the step "Expression data" (``ExpressionData``, set_expression), which changes the choice after opening.
 
-sclab (dev62) copies X into the counts layer whenever that layer is missing, also when X is log data. "None" keeps
-it from doing so: the Session is built with X standing in as the counts layer for the time of the construction, then
-that entry is removed (``session_counts``). Feature-detected (``sclab_copies_x``): with a sclab that copies only raw
-counts (announced for dev64) the workaround does nothing. Steps that need counts get the reason "Needs counts · set
-them in Expression data" (``counts_reason``; sclab dev64 says "Needs a counts layer", mapped to the same).
+sclab before dev64 copied X into the counts layer whenever that layer was missing, also when X is log data. "None"
+kept it from doing so: the Session is built with X standing in as the counts layer for the time of the construction,
+then that entry is removed (``no_copy``). Feature-detected (``sclab_copies_x``): sclab dev64 (the pin) copies only raw
+counts, so the workaround does nothing. Steps that need counts get the reason "Needs counts · set them in Expression
+data" (``counts_reason``; sclab dev64 says "Needs a counts layer", with a tail for some steps, mapped to the same).
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ EXACT_COLUMN = "counts_rebuilt_exact"
 STEP = "set_expression"
 NEEDS_COUNTS = "Needs counts · set them in Expression data"
 SCLAB_NEEDS_COUNTS = "Needs a counts layer"  # sclab dev64's reason
+ENSURE_CALL = "sclab.dataset.ensure_x_and_counts(adata, counts_layer)"  # sclab dev64's script header, after the load
 
 LABELS = {
     "counts": "Integer counts",
@@ -593,8 +594,8 @@ _COPIES = None
 
 
 def sclab_copies_x() -> bool:
-    """Whether sclab's DatasetCore copies a non-count X into a missing counts layer (dev62 does; dev64 copies raw
-    counts only). Probed once on a 1 x 2 matrix."""
+    """Whether sclab's DatasetCore copies a non-count X into a missing counts layer (dev62 did; dev64, the pin, copies
+    raw counts only: False). Probed once on a 1 x 2 matrix."""
     global _COPIES
     if _COPIES is None:
         import numpy as np
@@ -604,13 +605,31 @@ def sclab_copies_x() -> bool:
         except ImportError:
             from sclab.dataset._dataset import DatasetCore
 
+        import warnings
+
         a = AnnData(np.array([[0.5, 1.5]], dtype=np.float32))
         try:
-            DatasetCore(a, counts_layer="counts", copy=False)
+            with warnings.catch_warnings():  # dev64 warns that there is no counts layer
+                warnings.simplefilter("ignore")
+                DatasetCore(a, counts_layer="counts", copy=False)
             _COPIES = "counts" in a.layers
         except Exception:  # noqa: BLE001
             _COPIES = True
     return _COPIES
+
+
+def _x_raw(adata) -> bool:
+    """X looks like raw counts to sclab (it reads all values)."""
+    from sclab.utils import looks_like_raw_counts
+
+    return bool(looks_like_raw_counts(adata.X))
+
+
+def check_x(adata, lazy: bool) -> None:
+    """The guard before every Session (and Session.load_x's end): sclab must never fill an X of None itself (dev64's
+    ensure_x_and_counts would); apply_choice sets one first. A lazy read is the exception: X is in its store."""
+    if adata.X is None and not lazy:
+        raise ValueError("No X in the file · choose a layer as X")
 
 
 def session_counts(adata) -> str | None:
@@ -626,12 +645,13 @@ def session_counts(adata) -> str | None:
 
 class no_copy:
     """With counts "none": X stands in as the counts layer while sclab builds (or loads) the dataset, so it doesn't copy
-    X into it; removed after. Nothing to do with a sclab that doesn't copy a non-count X (sclab_copies_x)."""
+    X into it; removed after. Nothing to do with a sclab that doesn't copy a non-count X (sclab_copies_x: dev64) unless
+    X looks like raw counts (dev64 still copies those)."""
 
     def __init__(self, adata, layer: str | None):
         n = note(adata)
         self.on = (n is not None and not n.get("legacy") and n["counts_layer"] is None and layer is not None
-                   and adata.X is not None and layer not in adata.layers and sclab_copies_x())
+                   and adata.X is not None and layer not in adata.layers and (sclab_copies_x() or _x_raw(adata)))
         self.adata, self.layer = adata, layer
 
     def __enter__(self):
@@ -714,9 +734,10 @@ def choice_code(x_layer, counts: dict, file_x: bool, target: str | None, absent:
 
 
 def code(script: str, adata) -> str:
-    """The generated script with the open-time choice right after its load line, so it reproduces the data; with
-    counts none, without the header's copy of X into the counts layer (sclab's codegen adds it when a step uses the
-    counts layer)."""
+    """The generated script with the open-time choice right after its load line, so it reproduces the data: before
+    the header's ``sclab.dataset.ensure_x_and_counts(adata, counts_layer)`` (sclab dev64's codegen adds it when a step
+    uses the counts layer), which then finds X and the counts in place; with counts none, without that call (it
+    would copy an integer X into the counts layer)."""
     n = note(adata)
     if n is None:
         return script
@@ -732,8 +753,8 @@ def code(script: str, adata) -> str:
         lines[i + 1 : i + 1] = choice_code(o["layer"], o["counts"], bool(o.get("file_x")), o.get("target"))
     if n["counts"].get("none") or (o is not None and o["counts"].get("none")):
         for k, ln in enumerate(lines):
-            if ln.startswith("if counts_layer not in adata.layers:") and k + 1 < len(lines):
-                del lines[k : k + 2]
+            if ln.startswith(ENSURE_CALL):
+                del lines[k]
                 break
     return "\n".join(lines)
 
@@ -763,12 +784,13 @@ def may_need_counts(session, step_name: str) -> bool:
 
 
 def counts_reason(session, step_name: str, state: dict) -> str | None:
-    """The app's reason for a step that needs counts while there are none: sclab dev64's "Needs a counts layer", or
-    (dev62) a step whose counts-layer param is unset or names no layer. None otherwise."""
+    """The app's reason for a step that needs counts while there are none: sclab's "Needs a counts layer" (dev64: QC,
+    Preprocess; with a tail after ": " for Doublet Detection, Differential Expression and PCA's reference batch), or a
+    step whose counts-layer param is unset or names no layer. None otherwise."""
     from sclab.utils import layer_keys
 
     reason = state.get("reason")
-    if reason == SCLAB_NEEDS_COUNTS:
+    if isinstance(reason, str) and reason.startswith(SCLAB_NEEDS_COUNTS):
         return NEEDS_COUNTS
     ds = session.dataset
     if ds.counts_layer in layer_keys(ds.adata):

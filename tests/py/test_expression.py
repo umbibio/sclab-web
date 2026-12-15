@@ -244,20 +244,71 @@ def test_default_open_rebuilds_or_none(tmp_path):
 
 
 def test_workaround_feature_detected(tmp_path, monkeypatch):
-    # the pinned sclab copies a log X into the counts layer: the probe sees it; a sclab that copies only raw counts
-    # (announced for dev64) turns the workaround off
-    assert expression.sclab_copies_x() is True
+    # the pinned sclab (dev64) copies only raw counts into a missing counts layer: the probe sees it, so with a log X
+    # the workaround does nothing; an older sclab that copies any X turns it on
+    assert expression.sclab_copies_x() is False
     c = _counts()
     call("dataset.open", path=_write(tmp_path, {}, x=_scaled(c)), name="f.h5ad", counts={"none": True})
     a = rpc.S.adata
-    assert expression.no_copy(a, "counts").on is True
-    monkeypatch.setattr(expression, "_COPIES", False)
+    assert "counts" not in a.layers  # sclab did not copy X, no workaround needed
     assert expression.no_copy(a, "counts").on is False
+    monkeypatch.setattr(expression, "_COPIES", True)
+    assert expression.no_copy(a, "counts").on is True
+
+
+def test_counts_none_with_integer_x(tmp_path):
+    # dev64 still copies an X of raw counts: counts none keeps it from doing so, here and in the generated script
+    c = _counts()
+    path = _write(tmp_path, {"raw": c, "logcounts": _lognorm(c)}, x=c)
+    s = call("dataset.open", path=path, name="f.h5ad", x_layer=None, counts={"none": True})
+    assert s["expression"]["counts_layer"] is None and "counts" not in rpc.S.adata.layers
+    assert call("step.panel_state", step="qc")["reason"] == "Needs counts · set them in Expression data"
+    # counts set later, then a step on them: the script's header has no ensure call (the open had none)
+    call("step.run", step="set_expression", params={"x_layer": "X", "counts": "layer:raw"})
+    call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
+    code = call("session.code")["code"]
+    assert "counts_layer = " in code and expression.ENSURE_CALL not in code
+    assert "counts" not in rpc.S.adata.layers
+    _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
 
 
 def test_sclab_reason_mapped():
-    st = {"reason": "Needs a counts layer", "params": {}}
-    assert expression.counts_reason(None, "qc", st) == "Needs counts · set them in Expression data"
+    for reason in ("Needs a counts layer", "Needs a counts layer: tick 'Override layer' to choose one",
+                   "Needs a counts layer: reference batch HVGs are recomputed from it"):
+        st = {"reason": reason, "params": {}}
+        assert expression.counts_reason(None, "qc", st) == "Needs counts · set them in Expression data", reason
+
+
+def test_sclab_reason_mapped_per_step(tmp_path, monkeypatch):
+    # sclab dev64's "Needs a counts layer" (with a tail for some steps) from each step that reads raw counts
+    c = _counts()
+    path = _write(tmp_path, {}, x=_lognorm(c))
+    a = ad.read_h5ad(path)
+    a.obs["batch"] = pd.Categorical(["a", "b"] * (N // 2))
+    a.obs["grp"] = pd.Categorical(["x", "y", "z", "w"] * (N // 4))
+    a.var["highly_variable"] = np.arange(G) < G // 2
+    a.write_h5ad(path)
+    call("dataset.open", path=path, name="f.h5ad", x_layer=None, counts={"none": True})
+    steps = rpc.S.session.processor.steps
+    for name in ("Doublet Detection", "Differential Expression"):  # their optional packages: not in the test env
+        monkeypatch.setattr(type(steps[name]), "unavailable", lambda self, params: None)
+    cases = [
+        ("qc", {}),
+        ("preprocess", {}),
+        ("doublet_detection", {}),
+        ("differential_expression", {"groupby": "grp", "sample_key": "batch", "method": "pseudobulk_limma"}),
+        ("pca", {"reference_batch": "a", "mask_var": "highly_variable"}),
+    ]
+    for step, params in cases:
+        assert call("step.panel_state", step=step, params=params)["reason"] == "Needs counts · set them in Expression data", step
+    assert call("step.panel_state", step="pca", params={"reference_batch": None})["reason"] is None
+
+
+def test_check_x():
+    a = ad.AnnData(obs=pd.DataFrame(index=["c0", "c1"]), var=pd.DataFrame(index=["g0"]))
+    with pytest.raises(ValueError, match="No X in the file"):
+        expression.check_x(a, False)
+    expression.check_x(a, True)  # lazy: X is in its store
 
 
 def test_bad_choice(mixed):
@@ -347,6 +398,31 @@ def test_code_reproduces_the_open(mixed, tmp_path, choice):
     call("dataset.open", path=path, name="f.h5ad", **choice)
     code = call("session.code")["code"]
     _same(_run_code(code, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
+
+
+@pytest.mark.parametrize(
+    "choice",
+    [
+        {"x_layer": "logcounts", "counts": {"layer": "raw"}},
+        {"x_layer": "partial", "counts": {"rebuild": "partial"}},
+        {"x_layer": "logcounts", "counts": {"rebuild": "partial", "keep_exact": True}},
+    ],
+)
+def test_code_choice_before_sclab_ensure(mixed, tmp_path, choice):
+    # a step that uses the counts layer: sclab's script calls ensure_x_and_counts after its load line; X and the
+    # counts are in place before it, so it does nothing
+    path, _, _ = mixed
+    call("dataset.open", path=path, name="f.h5ad", **choice)
+    call("step.run", step="qc", params={"min_counts": 1, "min_genes": 1})
+    code = call("session.code")["code"]
+    lines = code.split("\n")
+    at = lines.index(expression.ENSURE_CALL)
+    assert max(k for k, ln in enumerate(lines) if ln.startswith("adata.X = ") or ln.startswith("adata.layers[")) < at
+    assert next(k for k, ln in enumerate(lines) if ln.startswith("adata = ")) < at
+    assert "warnings.simplefilter" not in code
+    strict = code.replace(expression.ENSURE_CALL, "import warnings\nwith warnings.catch_warnings():\n"
+                          "    warnings.simplefilter('error')\n    " + expression.ENSURE_CALL)
+    _same(_run_code(strict, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
 
 
 def test_helper_matches_rebuild_counts(mixed):
