@@ -301,7 +301,10 @@
               {#if schema.name === 'attach_metadata' && p.name === 'path'}
                 <TableField step={name} label={p.label} values={vals} locked={ctlOff} accept={ff.accept} takes={ff.takes} set={(k, v) => steps.setValue(name, k, v)} />
               {:else}
-                <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? p.label} kind={ff.kinds} accept={ff.accept} takes={ff.takes} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+                <!-- keyed by the step: its kinds and suffixes are taken once; another step's param of the same name differs -->
+                {#key name}
+                  <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? p.label} kind={ff.kinds} accept={ff.accept} takes={ff.takes} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+                {/key}
               {/if}
             {:else if sct && p.name === 'cluster_key'}
               <div class="param">

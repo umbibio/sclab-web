@@ -418,7 +418,9 @@ def _replay_guard(fn):
 
     def handler(*a, **kw):
         for e in kw.get("entries") or []:
-            params = (e.get("params") if isinstance(e, dict) else None) or {}
+            params = e.get("params") if isinstance(e, dict) else None
+            if not isinstance(params, dict):
+                continue
             for p in rpc.file_params(e.get("step")):
                 if isinstance(params.get(p.name), str) and params[p.name]:
                     _inside_root(files.localize(params[p.name]))

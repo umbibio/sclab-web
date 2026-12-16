@@ -80,18 +80,13 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
 /** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"; a Keep / Drop
  *  slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and Transform layer
  *  ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
- *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
+ *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's files,
+ *  a library file or a run's sclab dev74 file record, as "path=meta.csv (3f2a9c1d)": historyFiles). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
   (step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   outsideText(step, p) ??
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
-  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
-
-/** Files as History names them (historyFiles): a library file by its current name, a run's file record (sclab dev74
- *  schema.File, any step's) by its recorded name, each with its fingerprint: "path=meta.csv (3f2a9c1d)". */
-export function libraryNames(p: Record<string, unknown> | null | undefined): Record<string, unknown> | null | undefined {
-  return historyFiles(p);
-}
+  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
 
 /** A row's params text in parts, the fingerprints of library files apart (muted monospace in History). */
 export function paramParts(text: string): { text: string; fp: boolean }[] {
