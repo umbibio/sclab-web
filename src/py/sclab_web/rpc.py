@@ -3223,9 +3223,17 @@ _GENES_MIN_FIT = 50  # a fit (LOESS or spline) needs this many cells (the design
 
 
 def _genes_split_ok() -> bool:
-    """Whether sclab's expression_by_group takes ``split_by`` (sclab 0.5.0.dev62): the Genes tab's Split by."""
+    """Whether sclab's expression_by_group takes ``split_by`` (sclab 0.5.0.dev62): the Genes tab's Split by. env.info
+    asks at boot: a release version says so without importing sclab.tools (seconds in the browser: DE, labeling, ...);
+    a version that doesn't parse (a local build) is asked by importing it."""
     import inspect
 
+    import sclab
+
+    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:\.dev(\d+))?", str(getattr(sclab, "__version__", "")))
+    if m:
+        major, minor, patch, dev = (int(x) if x is not None else None for x in m.groups())
+        return (major, minor, patch) > (0, 5, 0) or ((major, minor, patch) == (0, 5, 0) and (dev is None or dev >= 62))
     try:
         from sclab.tools import expression_by_group
     except ImportError:
