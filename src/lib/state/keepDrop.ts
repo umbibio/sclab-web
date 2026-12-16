@@ -1,8 +1,9 @@
 // Keep / Drop as a workflow slot (sclab dev70: the built-in filter_rows listed as a step while the workflow has such a
-// slot; each slot its own panel). The panel has no editable params: the slot's filters as muted lines, the count, Show
-// on plot (the preview), the button with sclab's run_label (Drop: danger) and the reason. Every string of it is here
-// (designer's spec 2026-12-15). Pure: the panel state and History entries in, text out.
-import type { HistoryEntry, PanelState } from '../backend/protocol';
+// slot; each slot its own panel): a block per filtered column to edit its values (sclab dev75 panel_state `columns`;
+// designer's spec 2026-12-16: the column in monospace, the test muted, the Select tab's controls), the count, Show on
+// plot (the preview), the button with sclab's run_label (Drop: danger) and the reason. Every string of it is here
+// (designer's specs 2026-12-15 and 2026-12-16). Pure: the panel state and History entries in, text out.
+import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protocol';
 import { fmtCount } from '../nb.ts';
 
 /** sclab's step name (History records it as is) */
@@ -16,6 +17,15 @@ export const KD = {
   /** the reasons the app adds (they block the button) */
   nothingToKeep: (n: number) => `Nothing to keep · all ${fmtCount(n, 'cell')} match`,
   nothingToDrop: 'Nothing to drop · no cells match',
+  /** the test after a column's name */
+  ops: { isin: 'is one of', not_in: 'is not', between: 'between', ge: 'at least', le: 'at most' },
+  /** under a value shown read-only (a column of more than 100 values) */
+  tooMany: 'Too many values to edit here',
+  /** back to the workflow's values, and its tooltip */
+  reset: 'Reset',
+  resetTip: "Back to the workflow's values",
+  /** the bool control's two sides */
+  bools: ['True', 'False'],
 } as const;
 
 type Filter = Record<string, unknown>;
@@ -25,10 +35,10 @@ const num = (v: unknown) => Number(v).toLocaleString('en-US', { maximumFractionD
 const lit = (v: unknown) => (typeof v === 'boolean' ? String(v) : typeof v === 'number' ? num(v) : String(v));
 const isBool1 = (a: unknown[]) => a.length === 1 && typeof a[0] === 'boolean';
 
-/** One filter as the panel and History write it: "leiden = 0, 3", "in_bam_qc is true", "sample is not s1, s2",
+/** One filter as the panel and History write it: "leiden is one of 0, 3", "in_bam_qc is true", "sample is not s1, s2",
  *  "total_counts 500–900", "total_counts ≥ 500", "pct_mt ≤ 20". The column's full name. */
 export function filterLine(column: string, f: Filter): string {
-  if (Array.isArray(f.isin)) return isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} = ${f.isin.map(lit).join(', ')}`;
+  if (Array.isArray(f.isin)) return isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map(lit).join(', ')}`;
   if (Array.isArray(f.not_in)) return `${column} is not ${f.not_in.map(lit).join(', ')}`;
   if (Array.isArray(f.between) && f.between.length === 2) {
     const [a, b] = f.between.map(Number);
@@ -100,3 +110,62 @@ export function keepDropEntryText(params: Record<string, unknown> | null | undef
   if (typeof p.n === 'number') parts.push(before != null ? `${p.n.toLocaleString('en-US')} of ${fmtCount(before, 'cell')}` : fmtCount(p.n, 'cell'));
   return parts.join(' · ');
 }
+
+// ---------------------------------------------------------------- editing the slot's values (sclab dev75)
+
+type Op = KeepDropColumn['op'];
+
+/** A column's current value: the local edit (`filters`, what the panel sends) over the panel's. */
+export function columnValue(c: KeepDropColumn, filters: unknown): unknown {
+  const f = filters && typeof filters === 'object' ? (filters as Record<string, Filter | undefined>)[c.column] : undefined;
+  return f && c.op in f ? f[c.op] : c.value;
+}
+
+/** The whole `filters` to send after an edit of one column (sclab keeps what it is sent: every column, as it is now). */
+export function editedFilters(columns: KeepDropColumn[], filters: unknown, column: string, value: unknown): Record<string, Filter> {
+  const out: Record<string, Filter> = {};
+  for (const c of columns) out[c.column] = { [c.op]: c.column === column ? value : columnValue(c, filters) };
+  return out;
+}
+
+const sameSet = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x) => b.some((y) => same(x, y)));
+const same = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((x, i) => same(x, b[i])) : typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) < 1e-9 : a === b;
+const isList = (op: Op) => op === 'isin' || op === 'not_in';
+
+/** Whether a column's value differs from the workflow's (`default`; a column the workflow has none for: `first`, its value
+ *  when the panel first loaded). The values of a list in any order. */
+export function columnEdited(c: KeepDropColumn, value: unknown, first?: unknown): boolean {
+  const base = c.default ?? first;
+  if (base === undefined || base === null) return false;
+  if (isList(c.op) && Array.isArray(value) && Array.isArray(base)) return !sameSet(value, base);
+  return !same(value, base);
+}
+
+/** Reset shows: some column's value differs from the workflow's. */
+export function kdEdited(columns: KeepDropColumn[], filters: unknown, first: Record<string, unknown> = {}): boolean {
+  return columns.some((c) => columnEdited(c, columnValue(c, filters), first[c.column]));
+}
+
+/** A value shown read-only: "s1, s2, s3" and "+12" for the rest (`more`), with the full list (`full`, the tooltip). */
+export function readOnlyValue(value: unknown, shown = 3): { text: string; more: string; full: string } {
+  const all = (Array.isArray(value) ? value : value == null ? [] : [value]).map(lit);
+  const rest = all.length - shown;
+  return { text: all.slice(0, shown).join(', '), more: rest > 0 ? `+${rest}` : '', full: all.join(', ') };
+}
+
+/** The control a column gets: chips (isin / not_in), a True | False switch (a bool column's), a two-handle range
+ *  (between), one handle (ge, le), else its value read-only (no options: too many values or the column not there yet;
+ *  no range: not numeric). */
+export function controlOf(c: KeepDropColumn): 'chips' | 'bool' | 'range' | 'bound' | 'readonly' {
+  if (isList(c.op)) {
+    if (!Array.isArray(c.options)) return 'readonly';
+    const o = c.options;
+    return o.length === 2 && o.includes(true) && o.includes(false) && c.op === 'isin' ? 'bool' : 'chips';
+  }
+  if (typeof c.min !== 'number' || typeof c.max !== 'number') return 'readonly';
+  return c.op === 'between' ? 'range' : 'bound';
+}
+
+/** A value of a column's options as its chip shows it ("true" for a bool). */
+export const optionText = (v: unknown) => lit(v);

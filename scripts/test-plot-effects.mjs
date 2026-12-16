@@ -78,7 +78,7 @@ eq(P.stepColor('umap', {}, ['leiden']), null, 'UMAP: no color');
 // value usable (the embedding or column exists now, not before the run); the specs stop after a hand edit
 const X2 = ['X_pca', 'X_2Dumap'];
 const COLS = ['leiden', 'stage', 'total_counts'];
-const wp = (over) => W.stepPlot({ step: 'neighbors', params: {}, before: X2, now: X2, columnsBefore: COLS, columns: COLS, workflow: null, slot: null, handEdited: false, ...over });
+const wp = (over) => W.stepPlot({ step: 'neighbors', params: {}, before: X2, now: X2, columnsBefore: COLS, columns: COLS, workflow: null, requested: null, handEdited: false, ...over });
 const flat = (r) => [r.data && [r.data.value, r.data.from], r.color && [r.color.value, r.color.from]];
 eq(flat(wp({})), [null, null], 'no spec, no rule: nothing');
 eq(flat(wp({ workflow: { data_key: 'X_pca', color: 'stage' } })), [null, null], 'workflow [plot] whose values already existed: a step that made nothing new leaves the plot (no flip back)');
@@ -88,17 +88,17 @@ eq(flat(wp({ workflow: { data_key: 'X_2Dumap' }, before: ['X_pca'] })), [['X_2Du
 eq(flat(wp({ step: 'qc', workflow: { color: 'leiden', data_key: 'my_embedding' }, columnsBefore: ['stage'], before: ['X_pca'], now: ['X_pca', 'my_embedding'] })), [['my_embedding', 'workflow'], ['leiden', 'workflow']], 'both controls separately, a step with no rule');
 eq(flat(wp({ workflow: { color: 'leiden', data_key: 'X_pca' }, columnsBefore: ['stage'] })), [null, ['leiden', 'workflow']], 'each control by itself: the data existed, the column is new');
 eq(flat(wp({ workflow: { data_key: 'metadata' }, before: [], now: [] })), [null, null], 'metadata always exists: never newly usable');
-eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { data_key: 'X_pca' } })), [['X_pca', 'step'], null], 'a step plot overrides the built-in embedding switch');
-eq(flat(wp({ step: 'cluster', slot: { color: 'stage' } })), [null, ['stage', 'step']], 'a step plot overrides the built-in recolor');
-eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { color: 'stage' } })), [['X_2Dumap', 'builtin'], ['stage', 'step']], 'a step plot names one control: the built-in rule keeps the other');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, requested: { data_key: 'X_pca' } })), [['X_pca', 'step'], null], 'a step plot overrides the built-in embedding switch');
+eq(flat(wp({ step: 'cluster', requested: { color: 'stage' } })), [null, ['stage', 'step']], 'a step plot overrides the built-in recolor');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, requested: { color: 'stage' } })), [['X_2Dumap', 'builtin'], ['stage', 'step']], 'a step plot names one control: the built-in rule keeps the other');
 eq(flat(wp({ step: 'cluster', workflow: { color: 'stage' }, columnsBefore: [] })), [null, ['leiden', 'builtin']], 'the built-in rule beats the workflow default, even a newly usable one');
-eq(flat(wp({ step: 'cluster', slot: { color: 'nope' }, workflow: { color: 'stage' }, columnsBefore: [] })), [null, ['leiden', 'builtin']], 'a step plot naming a column the data lacks is ignored');
+eq(flat(wp({ step: 'cluster', requested: { color: 'nope' }, workflow: { color: 'stage' }, columnsBefore: [] })), [null, ['leiden', 'builtin']], 'a step plot naming a column the data lacks is ignored');
 eq(flat(wp({ workflow: { data_key: 'X_nope', color: 'nope' }, before: X2, columnsBefore: [] })), [null, null], 'a workflow default naming data the data lacks is ignored');
 eq(flat(wp({ workflow: { color: 3, data_key: '' }, before: X2, columnsBefore: [] })), [null, null], 'non-text plot values are ignored');
-eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'stage', 'doublet_label'], slot: { color: 'stage' } })), [null, ['stage', 'step']], 'Combine calls: a slot plot overrides the doublet_label recolor');
+eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'stage', 'doublet_label'], requested: { color: 'stage' } })), [null, ['stage', 'step']], 'Combine calls: a slot plot overrides the doublet_label recolor');
 eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'stage', 'doublet_label'], columnsBefore: ['leiden'], workflow: { color: 'stage' } })), [null, ['doublet_label', 'builtin']], 'Combine calls: the doublet_label rule beats the workflow default');
-eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'doublet_label'], slot: { color: 'stage' }, handEdited: true })), [null, ['doublet_label', 'builtin']], 'Combine calls after a hand edit: doublet_label still');
-eq(flat(wp({ step: 'umap', params: { n_components: 2 }, slot: { data_key: 'X_pca', color: 'stage' }, workflow: { color: 'leiden' }, columnsBefore: [], handEdited: true })), [['X_2Dumap', 'builtin'], null], 'after a hand edit: the specs stop, the built-in rule stays');
+eq(flat(wp({ step: 'combine_doublets', params: {}, columns: ['leiden', 'doublet_label'], requested: { color: 'stage' }, handEdited: true })), [null, ['doublet_label', 'builtin']], 'Combine calls after a hand edit: doublet_label still');
+eq(flat(wp({ step: 'umap', params: { n_components: 2 }, requested: { data_key: 'X_pca', color: 'stage' }, workflow: { color: 'leiden' }, columnsBefore: [], handEdited: true })), [['X_2Dumap', 'builtin'], null], 'after a hand edit: the specs stop, the built-in rule stays');
 eq(flat(wp({ step: 'cluster', workflow: { color: 'stage' }, columnsBefore: [], handEdited: true })), [null, ['leiden', 'builtin']], 'after a hand edit: Cluster still colors by leiden');
 // at dataset open and on a workflow switch: [plot] as far as the data has it
 eq(W.openPlot({ data_key: 'X_pca', color: 'stage' }, X2, COLS), { data: 'X_pca', color: 'stage' }, 'open: [plot] data_key and color the data has');
@@ -226,7 +226,7 @@ plots.pickColumn('leiden');
 eq([shown()[1], plots.handEdited], ['leiden', true], 'a click on a column is a hand edit');
 plots.showStepPlot(['X_pca', 'X_2Dumap'], 'neighbors', {}, { workflow: WF, columnsBefore: ['leiden'] });
 eq(shown()[1], 'leiden', 'after it the workflow default no longer applies');
-plots.showStepPlot(['X_pca'], 'pca', {}, { workflow: WF, slot: { color: 'stage' }, columnsBefore: [] });
+plots.showStepPlot(['X_pca'], 'pca', {}, { workflow: WF, requested: { color: 'stage' }, columnsBefore: [] });
 eq([shown()[0], shown()[1]], ['X_pca', 'leiden'], 'nor does a step plot; the built-in embedding switch still does');
 reset();
 eq(plots.handEdited, false, 'a new dataset (reset): the defaults apply again');
@@ -400,12 +400,61 @@ const sub = steps.list.find((x) => x.name === 'doublet_detection').sub.find((x) 
 eq(sub.slots.map((x) => x.plot), [{ color: 'stage' }], 'the hidden combine_doublets step carries its slot\'s plot to the app');
 reset();
 withData(PCA_UMAP, ['leiden', 'stage', 'doublet_label']);
-plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, { slot: sub.slots[0].plot, columnsBefore: ['leiden', 'stage'] });
+plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, { requested: sub.slots[0].plot, columnsBefore: ['leiden', 'stage'] });
 eq(shown()[1], 'stage', 'Combine calls with a slot plot: colored by it, not doublet_label');
 reset();
 withData(PCA_UMAP, ['leiden', 'stage', 'doublet_label']);
 plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, {});
 eq(shown()[1], 'doublet_label', 'Combine calls without one: doublet_label');
+
+// ================================================================ run results (sclab dev75): the plot a run or an action asked for
+// pure: the controls beyond data and color, on the data the plot shows
+const RI = { dataKey: 'metadata', numeric: ['total_counts', 'n_genes', 'mean_clip_frac'], groups: ['stage', 'rank_bin'], axisOk: () => false };
+eq(W.requestedControls({ data_key: 'metadata', selected_axes_1: 'rank_bin', selected_axes_2: 'mean_clip_frac' }, RI), { violin: { v: 'obs:mean_clip_frac', group: 'rank_bin' } }, 'metadata, a categorical and a numeric column: violins (scBAMqc)');
+eq(W.requestedControls({ data_key: 'metadata', selected_axes_1: 'barcode_rank', selected_axes_2: 'total_counts', log_axes_2: true }, { ...RI, numeric: [...RI.numeric, 'barcode_rank'] }), { axes: ['barcode_rank', 'total_counts'], scales: ['linear', 'log'] }, 'metadata, two numeric columns: the axes, log_axes as Log');
+eq(W.requestedControls({ data_key: 'X_pca', selected_axes_1: 'rank_bin' }, RI), null, 'data the plot does not show: no axes');
+eq(W.requestedControls({ selected_axes_1: 'X_PCA 2', selected_axes_2: 'X_PCA 3' }, { ...RI, dataKey: 'X_pca', axisOk: (a) => /^X_PCA \d+$/.test(a) }), { axes: ['X_PCA 2', 'X_PCA 3'] }, 'an embedding: its components');
+eq(W.requestedControls({ marker_size: 2, emphasize_values: false, marker_opacity: 9, plot_width: 300 }, RI), { marker_size: 2, emphasize_values: false }, 'marker settings in range; the others ignored');
+eq(W.requestedControls(null, RI), null, 'no plot');
+
+// through steps.run: an action that recorded nothing (only {"plot"}), and a run's plot
+const realCall2 = runtime.backend.call;
+let actionReply = null;
+runtime.backend.call = async (method, params, opts) => (method === 'step.action' && actionReply ? actionReply(params) : realCall2(method, params, opts));
+reply = null;
+reset();
+await reopen();
+const qcKey = keyOf('qc');
+steps.pick(qcKey);
+await until(() => !!steps.panels[qcKey], 'qc panel');
+steps.panels[qcKey] = { ...steps.panels[qcKey], actions: { show_bins: { enabled: true, tooltip: '' } } };
+plots.update({ data_key: 'X_pca' });
+eq(plots.handEdited, true, 'start: edited by hand');
+const hist0 = dataset.summary.history.length;
+const status0 = steps.status(qcKey);
+const last0 = JSON.stringify(steps.lastEntry(qcKey));
+actionReply = async () => ({ summary: dataset.summary, entry: null, plot: { data_key: 'metadata', selected_axes_1: 'stage', selected_axes_2: 'total_counts' } });
+eq(await steps.run(qcKey, 'show_bins'), true, 'a plot-only action ran');
+const c1 = plots.mainControls;
+eq([c1.data_key, c1.n_dimensions, c1.dist?.v, c1.dist?.group, c1.dist?.gkind], ['metadata', '1D', 'obs:total_counts', 'stage', 'violin'], 'its plot applies after a hand edit: violins of total_counts by stage');
+eq([dataset.summary.history.length, steps.status(qcKey), JSON.stringify(steps.lastEntry(qcKey))], [hist0, status0, last0], 'no History entry, the run status as it was');
+actionReply = async () => ({ summary: dataset.summary, entry: null, plot: null });
+plots.update({ data_key: 'X_pca' });
+steps.panels[qcKey] = { ...steps.panels[qcKey], actions: { show_bins: { enabled: true, tooltip: '' } } }; // refreshed after the run
+eq(await steps.run(qcKey, 'show_bins'), true, 'an action asking for no plot');
+eq(plots.mainControls.data_key, 'X_pca', 'the plot stays');
+actionReply = null;
+// a run's plot (the step's request and its slot's, merged by sclab): applies, unless the user edited the plot by hand
+reply = (params, res) => (params.step === 'qc' ? { ...res, plot: { data_key: 'metadata', selected_axes_1: 'total_counts', selected_axes_2: 'n_genes', log_axes_2: true } } : res);
+await run('qc');
+eq(plots.mainControls.data_key, 'X_pca', 'after a hand edit: a run\'s plot does not apply');
+reset();
+await reopen();
+await run('qc');
+const c2 = plots.mainControls;
+eq([c2.data_key, c2.n_dimensions, c2.selected_axes_1, c2.selected_axes_2, c2.scale_1, c2.scale_2, plots.handEdited], ['metadata', '2D', 'total_counts', 'n_genes', 'linear', 'log', false], 'QC\'s plot: metadata, its axes and Log; not a hand edit');
+eq(dataset.summary.history.at(-1).step, 'QC', 'the run\'s History entry as usual');
+reply = null;
 
 console.log(`\n${n} checks passed`);
 process.exit(0);

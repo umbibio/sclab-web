@@ -12,7 +12,7 @@ import { SCALES, scaleOf, type AxisScale } from '../plot/scale';
 import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
-import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
+import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
 import { catColumns, dataSig, genesKey, genesName, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
@@ -960,18 +960,52 @@ class Plots {
    *  re-run in place (PCA, UMAP, integration), is shown, as the notebook dashboard does, even if the user had picked
    *  other data; Cluster and Doublet Detection color the plot by their output. `before`: the plottable embedding keys
    *  before the run; `step`: the step's name; `params`: the run's recorded params (UMAP's n_components, the flavor).
-   *  `spec`: the workflow's `[plot]` and the step slot's `plot` (workflowPlot.ts): the slot's overrides the rule above;
-   *  the workflow's applies only where the step made its value usable (the embedding or column is new: `columnsBefore`
-   *  are the obs columns before the run); both stop once the user changed the main plot's data or color by hand
-   *  (`handEdited`), the rule never does. A step with none of these leaves the plot as it is. */
-  showStepPlot(before: string[], step: string, params: Record<string, unknown> | null | undefined, spec: { workflow?: PlotSpec; slot?: PlotSpec; columnsBefore?: string[] } = {}) {
+   *  `spec`: the workflow's `[plot]` and the plot the run asked for (`requested`: StepResult.plot, sclab dev75: the
+   *  step's own requests, then its slot's `plot`; workflowPlot.ts): the requested one overrides the rule above, and
+   *  its other controls apply too (axes, violins, markers: requestedControls); the workflow's applies only where the
+   *  step made its value usable (the embedding or column is new: `columnsBefore` are the obs columns before the run);
+   *  both stop once the user changed the main plot's data or color by hand (`handEdited`), the rule never does, nor
+   *  does the plot an action asked for (`action`: a button pressed for that plot, e.g. a plugin's violins). A step
+   *  with none of these leaves the plot as it is. */
+  showStepPlot(
+    before: string[],
+    step: string,
+    params: Record<string, unknown> | null | undefined,
+    spec: { workflow?: PlotSpec; requested?: PlotSpec; columnsBefore?: string[]; action?: boolean } = {},
+  ) {
     const s = dataset.summary;
     const now = embeddings(s).map((o) => o.key);
     const columns = colorColumns(s);
-    const { data, color } = stepPlot({ step, params, before, now, columnsBefore: spec.columnsBefore ?? columns, columns, workflow: spec.workflow, slot: spec.slot, handEdited: this.handEdited });
+    const handEdited = this.handEdited && !spec.action;
+    const workflow = spec.action ? null : spec.workflow;
+    const { data, color } = stepPlot({ step, params, before, now, columnsBefore: spec.columnsBefore ?? columns, columns, workflow, requested: spec.requested, handEdited });
     if (data && (data.from !== 'workflow' || this.mainControls.data_key !== data.value)) this.showEmbedding(data.value);
+    if (!handEdited) this.showRequested(spec.requested);
     const cur = this.mainControls;
     if (color && (color.from !== 'workflow' || cur.color !== color.value || cur.gene)) this.showColumn(color.value);
+  }
+
+  /** The controls a run asked for beyond data and color (requestedControls), on the main plot, in view. */
+  private showRequested(spec: PlotSpec) {
+    const s = dataset.summary;
+    const cur = this.mainControls;
+    const width = widthOf(s, cur.data_key);
+    const r = requestedControls(spec, { dataKey: cur.data_key, numeric: numericColumns(s), groups: groupColumns(s), axisOk: (a) => axisIndex(cur.data_key, a, width) >= 0 });
+    if (!r) return;
+    let next: PlotControls = { ...cur };
+    for (const k of ['marker_size', 'marker_opacity', 'emphasize_values', 'aspect_equal', 'enable_hover_info'] as const) if (r[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = r[k];
+    if (r.axes) {
+      const [a1, a2, a3] = r.axes;
+      next = { ...next, n_dimensions: a3 ? '3D' : '2D', selected_axes_1: a1, selected_axes_2: a2, selected_axes_3: a3 ?? '', scale_1: r.scales?.[0] ?? 'linear', scale_2: r.scales?.[1] ?? 'linear' };
+      next = fix3D(next, s);
+    } else if (r.violin) {
+      const d = distOf(next, s);
+      next = { ...next, n_dimensions: '1D', dist: { ...d, v: r.violin.v, group: r.violin.group, gkind: 'violin', scale: d.v === r.violin.v ? d.scale : null } };
+    } else if (r.dims) next = withDims(next, r.dims, s);
+    this.focus(MAIN);
+    if (r.axes || r.violin) this.followData = false; // hold what the run asked for
+    if (legendKey(next) !== legendKey(cur)) this.mainHighlight = [];
+    this.main = next;
   }
 
   /** The workflow's `[plot]` as far as the open data has its values: at dataset open, and on a workflow switch

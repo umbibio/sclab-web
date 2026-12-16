@@ -571,6 +571,9 @@ export interface FormParam {
 export interface WorkflowInfo {
   /** built-in key ("standard"), null for an imported one */
   key: string | null;
+  /** a plugin's workflow (sclab dev75 `sclab.workflows.register`): the plugin's package ("scbamqc"); null or absent:
+   *  sclab's own, or an imported one */
+  plugin?: string | null;
   name: string;
   description: string;
   /** slots whose condition holds on the open data (picker "N steps") */
@@ -579,6 +582,23 @@ export interface WorkflowInfo {
   toml: string;
   /** its `[plot]` table (the default plot state, workflowPlot.ts); absent: none */
   plot?: Record<string, unknown>;
+}
+
+/** A Keep / Drop slot's filtered column as its panel edits it (sclab dev75 `filter_slot_state`'s `columns`). The edit
+ *  goes back as step.panel_state `{filters: {<every column>: {op: value}}}` with the slot; `unset: ["filters"]` resets. */
+export interface KeepDropColumn {
+  column: string;
+  op: 'isin' | 'not_in' | 'between' | 'ge' | 'le';
+  /** the current value: the values (isin, not_in), [lo, hi] (between) or the bound (ge, le) */
+  value: unknown;
+  /** the slot's (the workflow's), null if it has none */
+  default: unknown;
+  /** isin / not_in: the column's values to pick from ([true, false] for a bool column); null: more than 100 (no
+   *  control: the value read-only) or the column not there yet */
+  options?: unknown[] | null;
+  /** between / ge / le: the column's range; null when not numeric or not there yet */
+  min?: number | null;
+  max?: number | null;
 }
 
 export interface StepSchema {
@@ -667,6 +687,8 @@ export interface PanelState {
   kept?: number;
   n_obs?: number;
   count?: string;
+  /** A Keep / Drop slot (sclab dev75): a control per filtered column, to edit its values (KeepDropColumn) */
+  columns?: KeepDropColumn[];
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
@@ -886,8 +908,12 @@ export interface StepResult {
   /** the toast after the run, for a step that says more than "<label> done" (scType: "Labeled 8,057 cells · 14 cell
    *  types · 312 Unknown") */
   done?: string;
-  /** null for a preview action (Guided Pseudotime's preview_order, preview_fits): no history entry */
+  /** null when the run recorded none (a preview action: Guided Pseudotime's preview_order, preview_fits; a plot-only
+   *  action) */
   entry: (HistoryEntry & { versions?: Record<string, string | null> }) | null;
+  /** the plot the run asked for (sclab dev75: the step's requests, then its slot's `plot`; sclab's PLOT_KEYS, as a
+   *  slot's `plot`); null or absent: none */
+  plot?: Record<string, unknown> | null;
 }
 
 /** Point positions of a scatter (`plot.coords`): one per cell, float32, NaN for missing. */

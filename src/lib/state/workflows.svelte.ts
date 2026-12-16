@@ -21,6 +21,26 @@ function problems(message: string): string {
 
 const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 
+/** The workflow lists' words (designer's spec 2026-12-16: plugin workflows in the picker). */
+export const WF_TEXT = { builtin: 'Built-in', plugins: 'From plugins', custom: 'Custom' } as const;
+
+/** The picker's groups: sclab's built-ins, then the plugins' workflows (sclab dev75: `plugin` set), then the custom
+ *  ones; empty groups left out. */
+export function workflowGroups(builtin: WorkflowInfo[], custom: WorkflowInfo[]): { label: string; items: WorkflowInfo[] }[] {
+  return [
+    { label: WF_TEXT.builtin, items: builtin.filter((w) => !w.plugin) },
+    { label: WF_TEXT.plugins, items: builtin.filter((w) => !!w.plugin) },
+    { label: WF_TEXT.custom, items: custom },
+  ].filter((g) => g.items.length);
+}
+
+/** A workflow's title in the header: its name, and a plugin's name after " · " (muted); "Droplet QC · scbamqc". */
+export function workflowTitle(w: WorkflowInfo | null | undefined): { name: string; plugin: string; text: string } {
+  const name = w?.name ?? '';
+  const plugin = w?.plugin ?? '';
+  return { name, plugin, text: plugin ? `${name} · ${plugin}` : name };
+}
+
 /** "My workflow" -> "my_workflow.toml" */
 export const tomlFileName = (name: string) => `${name.trim().replace(/[^\w.-]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase() || 'workflow'}.toml`;
 

@@ -1360,11 +1360,13 @@ def _builtin_key(wf) -> str | None:
     return next((k for k, b in builtin().items() if b.to_toml() == toml), None)
 
 
-def _wf_info(wf, key: str | None = None) -> dict:
-    """What the picker shows: name, description and the slots whose condition holds here."""
+def _wf_info(wf, key: str | None = None, plugin: str | None = None) -> dict:
+    """What the picker shows: name, description, the slots whose condition holds here and, for a workflow a plugin
+    registered (sclab dev75 ``sclab.workflows.register``), the plugin's name (None: sclab's own, or a custom one)."""
     cond = S.session.processor.condition if S.session is not None else (lambda when: when is None)
     return {
         "key": key,
+        "plugin": plugin,
         "name": wf.name,
         "description": wf.description,
         "n_steps": sum(1 for s in wf.steps if cond(s.when)),
@@ -1373,20 +1375,35 @@ def _wf_info(wf, key: str | None = None) -> dict:
     }
 
 
+def _listed() -> list[dict]:
+    """The workflows a picker lists (sclab dev75 ``Session.workflows()``: sclab's, then those plugins registered), each
+    ``Workflow.to_dict()`` plus ``key`` and ``plugin`` (None for sclab's own)."""
+    return _session().workflows()
+
+
+def _listed_info(d: dict) -> dict:
+    from sclab.workflows import Workflow
+
+    wf = Workflow.from_dict({k: v for k, v in d.items() if k not in ("key", "plugin")})
+    return _wf_info(wf, d["key"], d.get("plugin"))
+
+
 def _active_info() -> dict | None:
     wf = _session().workflow
-    return None if wf is None else _wf_info(wf, _builtin_key(wf))
+    if wf is None:
+        return None
+    key = _builtin_key(wf)
+    plugin = next((d.get("plugin") for d in _listed() if d["key"] == key), None) if key else None
+    return _wf_info(wf, key, plugin)
 
 
 @method("workflow.list")
 def workflow_list():
-    """The built-in workflows, the custom ones the app sent this session, and the active one (None:
-    none). Workflows live in the app, never in the dataset."""
-    from sclab.workflows import builtin
-
+    """The built-in workflows (sclab's, then those plugins registered: ``plugin`` names the plugin), the custom ones
+    the app sent this session, and the active one (None: none). Workflows live in the app, never in the dataset."""
     return {
         "active": _active_info(),
-        "builtin": [_wf_info(wf, key) for key, wf in builtin().items()],
+        "builtin": [_listed_info(d) for d in _listed()],
         "custom": [_wf_info(_parse_workflow(t)) for t in S.custom.values()],
     }
 
@@ -1861,9 +1878,12 @@ _REASONS = {
 
 @method("step.run")
 def step_run(step: str, params: dict | None = None, slot: str | None = None):
-    """Run a step (from a workflow slot, if given). Returns the new dataset summary and the
-    history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always). sclab's
-    filter_rows with a slot runs that Keep / Drop slot (its defaults; ValueError with the panel's reason first), without
+    """Run a step (from a workflow slot, if given). Returns the new dataset summary, the
+    history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always; None if the
+    step recorded none) and ``plot``, the plot controls the run asked for (sclab dev75: the step's requests, then its
+    slot's ``plot``; None if none; see _ran). sclab's
+    filter_rows with a slot runs that Keep / Drop slot (its values as panel_state kept them, over its defaults;
+    ValueError with the panel's reason first), without
     one the selection controls' Keep / Drop (``params`` the selection). While view only, sclab
     refuses the steps that need X loaded (ValueError "Load the data into memory first"). Session.run raises ValueError
     before changing or recording anything for a refused filter_rows and for the column edits (drop_columns, add_column,
@@ -1883,7 +1903,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
             raise ValueError(needs)
     n = len(session.processor.step_history)
     with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
-        entry = session.run(step, params, **kw)
+        entry, plot = _ran(session.run(step, params, **kw))
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
     # calls) returns that one: answer with this step's own entry, the first new one
     history = session.processor.step_history
@@ -1892,7 +1912,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     _loaded_by_step()
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
-    out = {"summary": summary(), "entry": entry}
+    out = {"summary": summary(), "entry": entry, "plot": plot}
     if step == "sctype" and (done := sctype_done(entry)):
         out["done"] = done
     return out
@@ -1926,6 +1946,15 @@ def _step_progress(label: str):
     return progress
 
 
+def _ran(result: dict | None) -> tuple[dict | None, dict | None]:
+    """Session.run / run_action's result (sclab dev75: always a dict, the new History entry plus ``"plot"``; only
+    ``{"plot": ...}`` when nothing was recorded) as (the entry, None without a ``step``: no History entry; the plot the
+    run asked for, PLOT_KEYS as a slot's ``plot``, the slot's merged in, None if none)."""
+    result = dict(result or {})
+    plot = result.pop("plot", None) or None
+    return (result if "step" in result else None), plot
+
+
 class StepFailed(RuntimeError):
     """A step recorded a failed run (Session.run returns it instead of raising)."""
 
@@ -1942,16 +1971,17 @@ _ACTION_PROGRESS = {("guided_pseudotime", "preview_order"): "Fitting path"}  # P
 @method("step.action")
 def step_action(step: str, action: str, params: dict | None = None):
     """A step's action button. While view only, sclab refuses dropping cells (ValueError). A preview (Guided
-    Pseudotime's preview_order, preview_fits) records no history: ``entry`` is None."""
+    Pseudotime's preview_order, preview_fits) or a plot-only action records no history: ``entry`` is None. ``plot``:
+    the plot controls the action asked for (as step.run's), None if none."""
     kw = {}
     label = _ACTION_PROGRESS.get((step, action))
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
     with citations.tracking(session):
-        entry = session.run_action(step, action, params, **kw)
+        entry, plot = _ran(session.run_action(step, action, params, **kw))
     _raise_if_failed(entry)
-    return {"summary": summary(), "entry": entry}
+    return {"summary": summary(), "entry": entry, "plot": plot}
 
 
 @method("selection.store")

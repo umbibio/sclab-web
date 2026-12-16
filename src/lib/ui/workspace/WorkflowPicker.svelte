@@ -1,12 +1,14 @@
-<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name; the menu lists the
-     built-in and custom workflows ("N steps": slots whose condition holds), Import… (a .toml file), Save current as
+<!-- Workflow picker (LayoutB.dc.html, left end of the step row): the active workflow's name (a plugin's: "Droplet QC
+     · scbamqc", the plugin muted); the menu lists the built-in workflows, those plugins registered ("From plugins",
+     each with its plugin's name muted on the right) and the custom ones ("N steps": slots whose condition holds),
+     Import… (a .toml file), Save current as
      workflow… (SaveWorkflowDialog) and Edit workflows… (the Workflows page). Switching keeps the values the user
      changed. Hidden in view-only mode (the row hides it). -->
 <script lang="ts">
   import type { WorkflowInfo } from '../../backend';
   import { editor } from '../../state/editor.svelte';
   import { steps } from '../../state/steps.svelte';
-  import { workflows } from '../../state/workflows.svelte';
+  import { workflowGroups, workflows, workflowTitle } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import SaveWorkflowDialog from './SaveWorkflowDialog.svelte';
 
@@ -14,14 +16,10 @@
   let file: HTMLInputElement;
   let trigger: HTMLButtonElement;
 
-  const name = $derived(workflows.active?.name ?? '');
+  const title = $derived(workflowTitle(workflows.active));
+  const name = $derived(title.name);
   const locked = $derived(steps.busy || workflows.switching);
-  const groups = $derived(
-    [
-      { label: 'Built-in', items: workflows.builtin },
-      { label: 'Custom', items: workflows.custom },
-    ].filter((g) => g.items.length),
-  );
+  const groups = $derived(workflowGroups(workflows.builtin, workflows.custom));
 
   function choose(w: WorkflowInfo) {
     open = false;
@@ -79,11 +77,11 @@
     data-sc="btn-ghost"
     aria-haspopup="menu"
     aria-expanded={open}
-    aria-label="Workflow: {name}"
-    title={workflows.active?.description || name}
+    aria-label="Workflow: {title.text}"
+    title={workflows.active?.description || title.text}
     onclick={() => (open = !open)}
   >
-    <span class="name">{name}</span>
+    <span class="name">{name}{#if title.plugin}<span class="plug"> · {title.plugin}</span>{/if}</span>
     <Icon name="chevron-down" size={14} />
   </button>
   {#if open}
@@ -104,7 +102,7 @@
             onclick={() => choose(w)}
           >
             <span class="iname">{w.name}</span>
-            <span class="meta">{w.n_steps} {w.n_steps === 1 ? 'step' : 'steps'}</span>
+            <span class="meta">{w.plugin ? w.plugin : `${w.n_steps} ${w.n_steps === 1 ? 'step' : 'steps'}`}</span>
           </button>
         {/each}
       {/each}
@@ -143,6 +141,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: var(--sc-fw-semibold);
+  }
+  .plug {
+    font-weight: var(--sc-fw-regular);
+    color: var(--sc-muted);
   }
   .menu {
     position: absolute;

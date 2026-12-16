@@ -248,6 +248,9 @@ const LAZY_STEPS_RUN = false;
  *  and no "done" toast; true: it writes to the data (obs["drawn_path"]). */
 export const PREVIEWS: Record<string, boolean> = { preview_order: true, preview_fits: false };
 
+/** Whether a run recorded a History entry (sclab dev75: a result without `step` is none, e.g. only {"plot": ...}). */
+export const recorded = (r: Pick<StepResult, 'entry'>): boolean => !!r.entry && typeof r.entry.step === 'string' && !!r.entry.step;
+
 /** Step actions that drop cells: hidden while a Zarr is in view only (sclab can't keep or drop cells before loading). */
 const DROPS_CELLS = new Set(['drop_doublets']);
 
@@ -327,12 +330,17 @@ class Steps {
   job = $state<Job>(idleJob());
   /** A step changed the data since the dataset was opened (leaving loses it). */
   private changed = $state(false);
+  /** The plot the last runBasic asked for (StepResult.plot: sclab dev75, a hidden step's slot `plot` merged in), null:
+   *  none */
+  basicPlot: StepResult['plot'] = null;
   /** A restore failed or the source is gone: the data in Python is not trustworthy until reopened. */
   stale = $state(false);
   /** The "Load into memory" dialog is open (a Zarr in view only), with what follows the load. */
   loadAsk = $state<AfterLoad | null>(null);
   /** Called after a step run (not an action) succeeds, with its item key (Guided Pseudotime shows its fit). */
   ranHooks: ((key: string) => void)[] = [];
+  /** Called with an item's key when its panel state arrived (Show on plot fetches its mask again for edited filters). */
+  panelHooks: ((key: string) => void)[] = [];
   /** Called after the open dataset was exported as .h5ad (the switcher marks it Saved). */
   exportedHooks: (() => void)[] = [];
 
@@ -816,7 +824,14 @@ class Steps {
   /** Apply a workflow change from the backend: new step list, statuses, selection, panels. */
   private async changeWorkflow<R extends { workflow: WorkflowInfo | null; steps: StepSchema[] }>(call: () => Promise<R>): Promise<R & { warnings: string[]; kept: number }> {
     const before = this.item(this.sel);
+    // Keep / Drop slots' edited filters: sclab's set_workflow forgets them, so does the app (not sent again)
+    const kd = this.items.filter((i) => i.step.name === KEEP_DROP_STEP).map((i) => i.key);
     const res = await call();
+    for (const k of kd) {
+      this.touched.get(k)?.delete('filters');
+      this.fresh.get(k)?.delete('filters');
+      this.unsets.get(k)?.delete('filters');
+    }
     this.setList(res.steps);
     // the runs made here keep their times; slots new to this workflow get their status from the history
     this.runs = { ...this.historyRuns(), ...this.runs };
@@ -929,6 +944,7 @@ class Steps {
       const vals: Record<string, unknown> = {};
       for (const [k, p] of Object.entries(st.params)) vals[k] = p.value;
       this.values[name] = vals;
+      for (const f of this.panelHooks) f(name);
       if (schema?.name === SCTYPE_STEP) this.sctypeDefault(name, st);
     } catch (e) {
       if (this.seq[name] !== n) return;
@@ -1129,6 +1145,7 @@ class Steps {
     let part: UmapDim | null = null; // the dimension running
     let embeddingsBefore: string[] = []; // the plot's choices before the run (showStepPlot)
     let columnsBefore: string[] = [];
+    let firstPlot: StepResult['plot'] = null; // the plot the job's first run asked for (sclab dev75 StepResult.plot)
     log.event(`${label} · started`);
     const onEvent = (e: BackendEvent) => {
       if (this.ctx !== ctx) return;
@@ -1169,16 +1186,20 @@ class Steps {
       columnsBefore = colorColumns(dataset.summary);
       let res!: StepResult;
       let first: StepResult | null = null; // the first run of a job of several
+      // a run or an action that recorded no History entry (a preview, a plot-only action): no run status, no "done"
+      let quiet = preview;
       if (action) {
         res = await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent });
         dataset.summary = res.summary;
-        if (!preview) this.land(res, (Date.now() - started) / 1000);
+        quiet ||= !recorded(res);
+        if (!quiet) this.land(res, (Date.now() - started) / 1000);
       } else {
         for (const [i, d] of (dims.length ? dims : [null]).entries()) {
           part = d;
           if (d && dims.length > 1) Object.assign(this.job, { part: umapPart(label, d, i, dims.length), lastLine: '', progress: null });
           const t0 = i ? Date.now() : started; // the first run counts from the job's start, as any step
           res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...params, n_components: dimN(d) } : params }, { onEvent });
+          if (!first) firstPlot = res.plot ?? null;
           first ??= res;
           this.land(res, (Date.now() - t0) / 1000, i > 0);
           landed++;
@@ -1191,19 +1212,21 @@ class Steps {
         void files.noteUse(first!.entry?.params ?? params, { dataset: dataset.summary?.name ?? '', step: tg.step, slot: tg.slot ?? null, label });
       }
       if (!action) {
-        const own = this.item(name);
-        const slot = own?.step.slots?.find((x) => x.id === own.slot);
-        // the main plot follows the first run: 2D when 2D ran (3D alone: 3D)
+        // the main plot follows the first run: 2D when 2D ran (3D alone: 3D); the plot it asked for (its slot's merged
+        // in by sclab) overrides the built-in rule
         const wrote = first!.entry?.params ?? this.params(name, true);
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, dims.length ? { ...wrote, n_components: dimN(dims[0]) } : wrote, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, dims.length ? { ...wrote, n_components: dimN(dims[0]) } : wrote, { workflow: workflows.active?.plot, requested: firstPlot, columnsBefore });
+      } else if (res.plot) {
+        // an action that asked for a plot (a plugin's violins): shown, whatever the user did to the plot before
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, null, { requested: res.plot, columnsBefore, action: true });
       }
-      if (!preview) this.runs[name] = { st: 'ok', time: secs };
-      if (!preview || PREVIEWS[action]) this.changed = true;
+      if (!quiet) this.runs[name] = { st: 'ok', time: secs };
+      if (!quiet || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
       // a Keep / Drop slot: "Kept 71 of 300 cells"
       const kept = !action && schema?.name === KEEP_DROP_STEP && res.entry ? keepDropDone(res.entry) : '';
-      if (!preview) toasts.push('success', kept || (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
+      if (!quiet) toasts.push('success', kept || (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -1255,9 +1278,7 @@ class Steps {
       if (landed && landed < dims.length && !this.restoresAfter(name)) {
         // UMAP 3D failed or canceled after 2D landed: 2D stays (sclab wrote its entry), the plot follows it
         this.runs[name] = record;
-        const own = this.item(name);
-        const slot = own?.step.slots?.find((x) => x.id === own.slot);
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, { n_components: dimN(dims[0]) }, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, { n_components: dimN(dims[0]) }, { workflow: workflows.active?.plot, requested: firstPlot, columnsBefore });
         const at = `${label} ${part}`;
         try {
           await this.refreshAll();
@@ -1297,6 +1318,7 @@ class Steps {
    */
   async runBasic(step: string, params: Record<string, unknown>, label: string): Promise<boolean> {
     if (!this.canRunBasic) return false;
+    this.basicPlot = null;
     const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
     const ctx: RunCtx = { name: label, label, before, snapId: this.snapId, started: true };
     this.ctx = ctx;
@@ -1307,9 +1329,12 @@ class Steps {
       const res = await runtime.backend.call('step.run', { step, params });
       const secs = (Date.now() - started) / 1000;
       dataset.summary = res.summary;
-      const at = res.summary.history.length - 1;
-      this.durations.set(at, secs);
-      this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
+      this.basicPlot = res.plot ?? null;
+      if (recorded(res)) {
+        const at = res.summary.history.length - 1;
+        this.durations.set(at, secs);
+        this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
+      }
       this.changed = true;
       log.event(`${label} · done · ${fmtSec(secs)}`);
       // the job card stays (and the Select tab stays locked) while the panels and results catch up with the new data:

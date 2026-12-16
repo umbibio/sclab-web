@@ -8,7 +8,7 @@
   import { fmtCount } from '../../nb';
   import { untrack } from 'svelte';
   import { editor } from '../../state/editor.svelte';
-  import { tomlFileName } from '../../state/workflows.svelte';
+  import { tomlFileName, WF_TEXT } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import SlotStrip from './SlotStrip.svelte';
@@ -25,8 +25,9 @@
 
   const groups = $derived(
     [
-      { label: 'Built-in', rows: editor.rows.filter((r) => r.builtin) },
-      { label: 'Custom', rows: editor.rows.filter((r) => !r.builtin) },
+      { label: WF_TEXT.builtin, rows: editor.rows.filter((r) => r.builtin && !r.info.plugin) },
+      { label: WF_TEXT.plugins, rows: editor.rows.filter((r) => r.builtin && !!r.info.plugin) },
+      { label: WF_TEXT.custom, rows: editor.rows.filter((r) => !r.builtin) },
     ].filter((g) => g.rows.length),
   );
 
@@ -140,6 +141,7 @@
                 {#if w.name.trim()}<span class="wname">{w.name}</span>{:else}<span class="wname untitled">Untitled</span>{/if}
                 {#if w.dirty}<span class="dot" role="img" aria-label="Unsaved changes"></span>{/if}
                 {#if w.isDefault}<span class="tag">Default</span>{/if}
+                {#if w.info.plugin}<span class="wplug">{w.info.plugin}</span>{/if}
               </span>
               <span class="wmeta">{plural(w.nSteps, 'step')}{w.inUse ? ' · in use' : ''}</span>
             </button>
@@ -376,6 +378,12 @@
     height: 8px;
     border-radius: 50%;
     background: var(--sc-ink-2);
+  }
+  .wplug {
+    flex: 0 0 auto;
+    margin-left: auto;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
   }
   .tag {
     flex: 0 0 auto;

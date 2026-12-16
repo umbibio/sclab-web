@@ -33,6 +33,10 @@ class KeepDropPreview {
     steps.ranHooks.push((key) => {
       if (this.cur?.key === key) this.off();
     });
+    // the slot's panel answered (an edit of its filters: sclab dev75 keeps it): the mask follows the values
+    steps.panelHooks.push((key) => {
+      if (this.cur?.key === key) void this.fetch(key);
+    });
   }
 
   /** The toggle of `key`'s panel is on. */
@@ -56,10 +60,15 @@ class KeepDropPreview {
   /** Show on plot: on (fetch the mask) or off. */
   async toggle(key: string) {
     if (this.isOn(key)) return this.off();
+    this.cur = null;
+    return this.fetch(key);
+  }
+
+  /** The mask of `key`'s slot for its current values (kept on screen until the new one arrives). */
+  private async fetch(key: string) {
     const it = steps.item(key);
     if (!it?.slot) return;
     const n = ++this.seq;
-    this.cur = null;
     this.pending = key;
     const dataId = plotData.dataId();
     try {

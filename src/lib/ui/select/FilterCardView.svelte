@@ -6,9 +6,10 @@
      look, not counted). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
-  import { cardActive, cardBounds, fmtNum, spanText, tickedOf, type FilterCard } from '../../plot/select';
+  import { cardActive, cardBounds, spanText, tickedOf, type FilterCard } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { selection } from '../../state/selection.svelte';
+  import RangeTrack from '../common/RangeTrack.svelte';
   import Icon from '../Icon.svelte';
 
   let { card, disabled = false }: { card: FilterCard; disabled?: boolean } = $props();
@@ -43,37 +44,9 @@
     return ticked.length <= 3 ? ticked.join(', ') : fmtCount(ticked.length, 'value');
   });
   const icon = $derived(card.t === 'num' ? 'hash' : card.t === 'bool' ? 'toggle-left' : 'tags');
-  const pct = (x: number) => (range ? ((x - range[0]) / (range[1] - range[0] || 1)) * 100 : 0);
   const step = $derived(10 ** -dp);
   const fieldText = (x: number) => String(+x.toFixed(dp));
 
-  let track = $state<HTMLDivElement>();
-
-  function thumbDown(e: PointerEvent, which: 'lo' | 'hi') {
-    if (disabled || e.button !== 0 || !range || !track) return;
-    e.preventDefault();
-    const r = track.getBoundingClientRect();
-    const [a, z] = range;
-    const move = (ev: PointerEvent) => selection.setBound(name, which, a + Math.min(1, Math.max(0, (ev.clientX - r.left) / (r.width || 1))) * (z - a));
-    const up = () => {
-      document.removeEventListener('pointermove', move);
-      document.removeEventListener('pointerup', up);
-      document.removeEventListener('pointercancel', up);
-    };
-    document.addEventListener('pointermove', move);
-    document.addEventListener('pointerup', up);
-    document.addEventListener('pointercancel', up);
-  }
-  function thumbKey(e: KeyboardEvent, which: 'lo' | 'hi') {
-    if (disabled || !range || !b) return;
-    const dir = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
-    if (!dir) return;
-    e.preventDefault();
-    const span = range[1] - range[0];
-    // at least one step of the shown decimals, so a key always moves it
-    const d = Math.max(span / 100, step);
-    selection.setBound(name, which, (which === 'lo' ? b.lo : b.hi) + dir * d);
-  }
   function field(e: Event, which: 'lo' | 'hi') {
     selection.setBound(name, which, Number((e.currentTarget as HTMLInputElement).value));
   }
@@ -117,38 +90,7 @@
       </div>
     {:else if range && b}
       <div class="num">
-        <div class="track" bind:this={track}>
-          <span class="rail" aria-hidden="true"></span>
-          <span class="fill" aria-hidden="true" style="left:{pct(b.lo).toFixed(2)}%;width:{Math.max(0, pct(b.hi) - pct(b.lo)).toFixed(2)}%"></span>
-          <span
-            class="thumb"
-            role="slider"
-            tabindex={disabled ? -1 : 0}
-            aria-label="Minimum {name}"
-            aria-valuemin={range[0]}
-            aria-valuemax={range[1]}
-            aria-valuenow={b.lo}
-            aria-valuetext={fmtNum(b.lo, dp)}
-            aria-disabled={disabled}
-            style="left:{pct(b.lo).toFixed(2)}%"
-            onpointerdown={(e) => thumbDown(e, 'lo')}
-            onkeydown={(e) => thumbKey(e, 'lo')}
-          ></span>
-          <span
-            class="thumb"
-            role="slider"
-            tabindex={disabled ? -1 : 0}
-            aria-label="Maximum {name}"
-            aria-valuemin={range[0]}
-            aria-valuemax={range[1]}
-            aria-valuenow={b.hi}
-            aria-valuetext={fmtNum(b.hi, dp)}
-            aria-disabled={disabled}
-            style="left:{pct(b.hi).toFixed(2)}%"
-            onpointerdown={(e) => thumbDown(e, 'hi')}
-            onkeydown={(e) => thumbKey(e, 'hi')}
-          ></span>
-        </div>
+        <RangeTrack {range} lo={b.lo} hi={b.hi} {dp} {name} {disabled} onset={(which, v) => selection.setBound(name, which, v)} />
         <div class="fields">
           <input name="select-min-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.lo)} aria-label="Minimum {name}" onchange={(e) => field(e, 'lo')} {disabled} />
           <span class="to">to</span>
@@ -320,44 +262,6 @@
     gap: var(--sc-s-2);
     padding: var(--sc-s-3);
     border-top: 1px solid var(--sc-line-soft);
-  }
-  .track {
-    position: relative;
-    height: 20px;
-    margin: 0 var(--sc-s-2);
-    touch-action: none;
-  }
-  .rail,
-  .fill {
-    position: absolute;
-    top: 8px;
-    height: 4px;
-    border-radius: 2px;
-  }
-  .rail {
-    left: 0;
-    right: 0;
-    background: var(--sc-gray-5);
-  }
-  .fill {
-    background: var(--sc-ink);
-  }
-  .thumb {
-    position: absolute;
-    top: 2px;
-    width: 16px;
-    height: 16px;
-    margin-left: -8px;
-    box-sizing: border-box;
-    border-radius: 50%;
-    background: var(--sc-surface);
-    border: 2px solid var(--sc-ink);
-    cursor: grab;
-    touch-action: none;
-  }
-  .thumb[aria-disabled='true'] {
-    cursor: default;
-    border-color: var(--sc-faint);
   }
   .fields {
     display: flex;
