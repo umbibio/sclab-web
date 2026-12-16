@@ -17,13 +17,14 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { SCLAB_REF } from './pins.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: resolve(root, '../sclab') },
-    // pinned sclab commit: 0.5.0.dev75 (develop ad2fe3b; the tag is local to scLab Dev's checkout)
-    ref: { type: 'string', default: 'ad2fe3b' },
+    // the pinned sclab commit (scripts/pins.mjs)
+    ref: { type: 'string', default: SCLAB_REF },
     wheel: { type: 'string' },
     out: { type: 'string', default: join(root, 'public/pyodide') },
   },
