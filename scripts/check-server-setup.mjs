@@ -231,7 +231,12 @@ async function combination(n, { extras, lab, uvOnPath, ownToken }) {
       await sleep(100);
     }
     const printed = rawLog().match(ADDRESS);
-    if (!ownToken) TOKEN = printed[3];
+    if (!ownToken) {
+      // what a user pastes into Connect: the whole start-up output
+      const pasted = S.parseServerLine(rawLog());
+      assert(pasted.ok && pasted.baseUrl === `http://127.0.0.1:${port}/` && pasted.token === printed[3], 'the start-up output pasted into Connect gives the address and the token');
+      TOKEN = pasted.token;
+    } else assert(S.parseServerLine(rawLog()).ok === false, 'a masked token ("...") is no token for Connect');
     assert(Number(printed[1]) === port && (lab ? printed[2] === 'lab' : !printed[2]) && (ownToken ? printed[3] === '...' : /^[0-9a-f]{48}$/.test(printed[3])), `the server prints its address (${serverLog().match(ADDRESS)[0]})`);
     assert((await fetch(`${base}api/status`, { headers: { Authorization: `token ${TOKEN}` } })).ok, `server up on 127.0.0.1:${port}, the ${ownToken ? 'throwaway' : 'printed'} token works`);
     const dataDir = join(home, "sclab data ü's $x");

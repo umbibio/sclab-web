@@ -17,6 +17,7 @@
   import LabCancelDialog from './lib/ui/workspace/LabCancelDialog.svelte';
   import KernelBanner from './lib/ui/workspace/KernelBanner.svelte';
   import KernelConfirmDialog from './lib/ui/settings/KernelConfirmDialog.svelte';
+  import ServerSetupDialog from './lib/ui/settings/ServerSetupDialog.svelte';
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
 
   onMount(() => {
@@ -46,6 +47,8 @@
 <AddFileDialog />
 <!-- Cancel of a job while a notebook's code runs in the kernel -->
 <LabCancelDialog />
+<!-- Kernel connect form's "Set up a local server": the commands, then Connect (a switch's confirm goes above it) -->
+<ServerSetupDialog />
 <!-- Running kernels: Attach / Take over / Shut down confirms; "Attach to a running kernel?" on start -->
 <KernelConfirmDialog />
 <KernelOfferDialog />

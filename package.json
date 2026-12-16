@@ -59,7 +59,7 @@
     "check:kernel-attach": "node scripts/check-kernel-attach.mjs",
     "check:server-setup": "node scripts/check-server-setup.mjs",
     "server:pins": "node scripts/server-pins.mjs",
-    "test:server-setup": "node scripts/server-pins.mjs --check && node scripts/test-server-setup.mjs",
+    "test:server-setup": "node scripts/server-pins.mjs --check && node scripts/test-server-setup.mjs && node scripts/test-server-setup-ui.mjs",
     "hub:env": "node scripts/hub-env.mjs",
     "check:hub": "node scripts/check-hub.mjs",
     "test:citations": "node scripts/test-citations.mjs",

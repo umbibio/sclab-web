@@ -32,6 +32,17 @@ Quoting: bash/zsh values go in single quotes (`~/…` becomes `"$HOME"…`); Pow
 single-quote character doubled (typographic ones too), the home folder through `Join-Path $env:USERPROFILE`, and every
 `--Class.trait=value` option quoted (PowerShell splits an unquoted `-a.b=c`).
 
+## The dialog
+
+Kernel connect form → "Set up a local server" (`ui/settings/ServerSetupDialog.svelte`, `state/serverSetup.svelte.ts`):
+options left (System, defaulting to the detected one; Features: the offered extras and JupyterLab, all off; Plugins;
+Data folder, one per system; Port), remembered in browser storage (`sclab-web:server-setup`); Install and Start on the
+right, live, changed lines tinted, Copy; an option with an error grays them out and hides Copy. No "Needs uv" line: the
+install installs uv. Connect: the pasted start-up output is parsed (`serverSetup/paste.ts`: the first address on this
+machine with a token; `lab`/`tree` dropped; a masked `?token=...` is none) and handed to `kernelUi.connect` (not
+remembered on this device); its run line and result show in the dialog; success closes it. The pasted line stays in its
+field; the store keeps only the host.
+
 ## Where the pins come from
 
 - `scripts/pins.mjs`: the sclab commit (`SCLAB_REF`, also used by `build-pyodide.mjs` and `kernel-env.mjs`), the Python
@@ -50,7 +61,8 @@ single-quote character doubled (typographic ones too), the home folder through `
 
 - `npm run test:server-setup`: `server-pins.mjs --check` (fails when `pins.ts` or the constraints file is stale vs
   `scripts/pins.mjs`, sclab's pyproject or this repo's), then unit tests (quoting run in bash against stub `uv` and
-  `jupyter`, PowerShell text, plugins, origin/port plumbing).
+  `jupyter`, PowerShell text, plugins, origin/port plumbing) and the dialog's (SSR render and store: options →
+  commands, errors, storage, paste parsing, Connect).
 - `npm run check:server-setup -- <synthetic.h5ad>` (network, outside the sandbox): runs the unix install and start in a
   fresh temp home for no extras (uv installed by the command) and `doublets` + JupyterLab (the install run twice), the
   constraints from a local static server; checks the installed versions against the pins, connects the app's

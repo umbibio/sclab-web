@@ -13,6 +13,7 @@
   import { gbText, kernelUi, readRemembered, versionsLine, type KcResult } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { kernels } from '../../state/kernels.svelte';
+  import { serverSetup, SETUP_TEXT } from '../../state/serverSetup.svelte';
   import { KERNELS_TEXT } from '../../state/kernelsText';
   import Icon from '../Icon.svelte';
 
@@ -231,6 +232,8 @@
       </label>
     </div>
 
+    <button type="button" class="btn setup" data-sc="btn-ghost" data-server-setup-open onclick={() => serverSetup.show()}>{SETUP_TEXT.open}</button>
+
     <div class="remember">
       <label class="cb"><input name="kernel-remember" type="checkbox" bind:checked={keep} />Remember on this device</label>
       {#if keep}
@@ -367,6 +370,10 @@
     right: 0;
     top: 0;
     color: var(--sc-ink-2);
+  }
+  .setup {
+    align-self: flex-start;
+    margin-top: calc(-1 * var(--sc-s-2));
   }
   .remember {
     display: flex;
