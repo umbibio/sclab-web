@@ -476,8 +476,9 @@ def summary(adata=None, name=None) -> dict:
         from sclab import read_step_history
 
         keys = ("step", "params", "status", "error", "time", "shape_before", "shape_after")
-        # "slot": the workflow slot it ran from, present only when not the step's first slot;
-        # "slot_label": that slot's label when it ran (newer sclab)
+        # "slot": the workflow slot it ran from, present only when not the step's first slot (a Keep / Drop slot's
+        # filter_rows always: the selection controls' Keep / Drop has none); "slot_label": that slot's label when it ran
+        # (newer sclab)
         hist = [
             {
                 **{k: e.get(k) for k in keys},
@@ -1473,8 +1474,22 @@ def _problem_text(wf, p: dict, labels: dict) -> str:
 # Built-ins are never changed: the host edits copies. Nothing here touches the active workflow.
 
 
+def _editor_steps() -> list:
+    """The steps a draft is checked against: the session's, and Keep / Drop (sclab dev70's built-in filter_rows, which
+    Session.steps() lists only while the active workflow has a slot of it) so a draft's Keep / Drop slot is no
+    "not installed" step."""
+    schemas = _session().steps()
+    if not any(st["name"] == "filter_rows" for st in schemas):
+        try:
+            from sclab.dataset.processor.schema import FilterRows, step_schema
+        except ImportError:  # an older sclab: no Keep / Drop slots
+            return schemas
+        schemas = [*schemas, step_schema(FilterRows)]
+    return schemas
+
+
 def _checked(wf, schemas: list | None = None) -> dict:
-    schemas = _session().steps() if schemas is None else schemas
+    schemas = _editor_steps() if schemas is None else schemas
     issues = [
         {"slot": p["slot"], "field": p["field"], "level": p["level"],
          "message": p["message"].replace(": ignored", " · ignored")}
@@ -1515,7 +1530,7 @@ def workflow_edit(draft: dict, ops: list | None = None):
 
     from sclab.workflows import Workflow
 
-    schemas = _session().steps()
+    schemas = _editor_steps()
     labels = {st["name"]: st["label"] for st in schemas}
     wf = Workflow.from_dict(draft)
     for op in ops or []:
@@ -1830,7 +1845,9 @@ _REASONS = {
 @method("step.run")
 def step_run(step: str, params: dict | None = None, slot: str | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary and the
-    history entry (its "slot" names the slot unless it is the step's first). While view only, sclab
+    history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always). sclab's
+    filter_rows with a slot runs that Keep / Drop slot (its defaults; ValueError with the panel's reason first), without
+    one the selection controls' Keep / Drop (``params`` the selection). While view only, sclab
     refuses the steps that need X loaded (ValueError "Load the data into memory first"). Session.run raises ValueError
     before changing or recording anything for a refused filter_rows and for the column edits (drop_columns, add_column,
     set_categories: "'batch' is the batch key: ...", "unknown columns: [...]", ...): it propagates as it is (dispatch
@@ -3209,6 +3226,25 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
     _BUFFERS.update(codes=np.ascontiguousarray(out))
     return {"kind": "categorical", "column": column, "categories": cats, "counts": counts.tolist(),
             "na_code": na_code, "n_na": int((codes < 0).sum()), "seconds": round(time.perf_counter() - t0, 3)}
+
+
+@method("plot.keep_mask")
+def plot_keep_mask(slot: str | None = None):
+    """The cells a workflow's Keep / Drop slot (sclab's filter_rows slot ``slot``; None: the first) leaves, for its
+    "Show on plot" preview: buffer ``mask`` (uint8 per cell in obs order, 1: stays), with ``kept`` and ``n_obs``. The
+    slot's filters and shape (its defaults, as sclab's panel_state resolves them) through sclab's selection_mask, the
+    same mask its count and its run use; Drop inverts it. A column not there yet raises sclab's KeyError."""
+    import numpy as np
+    from sclab.dataset.processor._selection_code import selection_mask
+
+    _BUFFERS.clear()  # nothing left over from a call that failed
+    session = _session()
+    state = session.processor.filter_slot_state(slot)
+    values = {k: p.get("value") for k, p in state["params"].items()}
+    sel = np.asarray(selection_mask(session.adata, values.get("filters"), values.get("shape")), dtype=bool)
+    keep = ~sel if values.get("drop") else sel
+    _BUFFERS.update(mask=np.ascontiguousarray(keep.astype(np.uint8)))
+    return {"kept": int(keep.sum()), "n_obs": int(keep.size), "id": state["id"]}
 
 
 # ---------------------------------------------------------------- genes plot tab

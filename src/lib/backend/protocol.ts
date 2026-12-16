@@ -656,6 +656,13 @@ export interface PanelState {
    *  order, and cells without one ("too far from the curve"), and `fit`: selected cells in Principal curve's category
    *  fit subset (absent without one); absent without obs["drawn_path"] */
   order_counts?: { ordered: number; too_far: number; fit?: number };
+  /** A Keep / Drop slot (sclab dev70, `filter_rows` with `slot`): the button's label ("Keep", "Drop" with drop), the
+   *  cells its filters select in the current data, the cells a run leaves, the cells now and sclab's "71 of 300 cells" */
+  run_label?: string;
+  selected?: number;
+  kept?: number;
+  n_obs?: number;
+  count?: string;
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
@@ -1500,6 +1507,9 @@ export interface Methods {
    *  "gene 'XIST' missing", "column 'x' missing", "layer 'x' missing"; in view only, a layer without a gene-major copy
    *  in the store: "Load the data into memory first · ...". */
   'plot.color': { params: { column?: string | null; gene?: string | null; layer?: string | null }; result: PlotColor };
+  /** A Keep / Drop slot's preview (Show on plot): the cells its run would leave, 1 per cell in obs order (uint8,
+   *  transferred), with their count; `slot` its id (none: the first). A column not there yet: sclab's KeyError. */
+  'plot.keep_mask': { params: { slot?: string | null }; result: { mask: Uint8Array; kept: number; n_obs: number; id: string } };
   /** One gene by a categorical obs column, the numbers of the Genes tab's violins (sclab expression_by_group; whiskers both
    *  Tukey's and 5-95%). `layer` null: the log-normalized unscaled data (as plot.color), "X": X. `n_points` > 0: that many
    *  sampled cells in all, shared by the groups. A gene, layer or column that is not there is a `state: 'miss'` result,

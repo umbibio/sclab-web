@@ -386,6 +386,17 @@ const COMBINE_STEP: StepSchema = {
   actions: [{ type: 'Action', name: 'drop_doublets', label: 'Drop doublets', style: 'danger', help: '', enabled: true, tooltip: '' }],
 };
 
+/** sclab's built-in filter_rows (Keep / Drop), listed by steps.list only while the workflow has a slot of it (sclab dev70):
+ *  each slot is its own panel, its defaults the selection */
+const KEEP_DROP_STEP: StepSchema = STEP({
+  name: 'filter_rows', description: 'filter_rows', label: 'Keep / Drop', short_label: 'Keep / Drop', order: 1000, category: 'processing', run_label: 'Keep',
+  params: [
+    P({ type: 'Data', name: 'filters', label: 'Filters' }),
+    P({ type: 'Data', name: 'shape', label: 'Shape' }),
+    P({ type: 'Bool', name: 'drop', label: 'Drop the selected cells instead of keeping them', default: false }),
+  ],
+});
+
 export const MOCK_STEPS: StepSchema[] = [
   STEP({ name: 'qc', description: 'QC', label: 'QC', short_label: 'QC', pipeline: true, order: 10, background: false, run_label: 'Run', actions: [],
     params: [
@@ -679,7 +690,23 @@ function parseToml(text: string): MockWorkflow {
     const v = raw.trim();
     if (v.startsWith('{')) {
       const inner = v.replace(/^\{|\}$/g, '').trim();
-      return Object.fromEntries(inner ? inner.split(',').map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }) : []);
+      // the top-level commas only: nested tables and lists keep theirs
+      const parts: string[] = [];
+      let depth = 0;
+      let str = false;
+      let at = 0;
+      for (let i = 0; i < inner.length; i++) {
+        const ch = inner[i];
+        if (ch === '"' && inner[i - 1] !== '\\') str = !str;
+        else if (!str && (ch === '{' || ch === '[')) depth++;
+        else if (!str && (ch === '}' || ch === ']')) depth--;
+        else if (!str && !depth && ch === ',') {
+          parts.push(inner.slice(at, i));
+          at = i + 1;
+        }
+      }
+      if (inner.slice(at).trim()) parts.push(inner.slice(at));
+      return Object.fromEntries(parts.map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }));
     }
     if (v === 'true' || v === 'false') return v === 'true';
     if (v.startsWith('[')) return JSON.parse(v);
@@ -717,7 +744,7 @@ const draftOf = (w: MockWorkflow): WorkflowDraft => ({
   steps: w.steps.map((s) => JSON.parse(JSON.stringify(s)) as DraftSlot),
 });
 const asMock = (d: WorkflowDraft): MockWorkflow => ({ key: null, name: d.name, description: d.description ?? '', ...(d.plot ? { plot: d.plot } : {}), steps: d.steps as MockSlot[] });
-const stepLabel = (step: string) => MOCK_STEPS.find((x) => x.name === step)?.label ?? step;
+const stepLabel = (step: string) => MOCK_STEPS.find((x) => x.name === step)?.label ?? (step === KEEP_DROP_STEP.name ? KEEP_DROP_STEP.label : step);
 
 /** sclab's validate(), roughly: name, conditions, ids, params (type, range), unknown params and missing steps. */
 function mockIssues(d: WorkflowDraft): WorkflowIssue[] {
@@ -729,7 +756,7 @@ function mockIssues(d: WorkflowDraft): WorkflowIssue[] {
     if (ids.filter((x) => x === ids[i]).length > 1) err('id', `Duplicate slot id '${ids[i]}'`);
     if (s.when && !['has_batches', 'has_counts'].includes(s.when)) err('when', `Unknown condition '${s.when}' (one of has_batches, has_counts)`);
     for (const k of Object.keys(s.plot ?? {})) if (!['data_key', 'color'].includes(k)) err(`plot.${k}`, `Unknown plot control '${k}' · ignored`, 'warning');
-    const st = MOCK_STEPS.find((x) => x.name === s.step);
+    const st = MOCK_STEPS.find((x) => x.name === s.step) ?? (s.step === KEEP_DROP_STEP.name ? KEEP_DROP_STEP : undefined);
     if (!st) return err('step', `Step '${s.step}' not installed`, 'warning');
     for (const [k, v] of Object.entries(s.defaults ?? {})) {
       const q = st.params.find((x) => x.name === k);
@@ -954,10 +981,11 @@ export class MockBackend implements Backend {
           ? { ...st, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] }
           : st,
     );
+    const keepDrop = this.slotsOf(KEEP_DROP_STEP.name).length ? [KEEP_DROP_STEP] : [];
     const missing = [...new Set(this.wf.steps.map((s) => s.step))]
-      .filter((n) => !MOCK_STEPS.some((st) => st.name === n))
+      .filter((n) => !MOCK_STEPS.some((st) => st.name === n) && n !== KEEP_DROP_STEP.name)
       .map((n) => STEP({ name: n, label: n, short_label: n, order: 999, category: 'processing', available: false, unavailable: 'Not installed' }));
-    const out = [...known, ...missing].map((st) => ({
+    const out = [...known, ...keepDrop, ...missing].map((st) => ({
       ...st,
       slots: this.slotInfos(st),
     }));
@@ -984,7 +1012,7 @@ export class MockBackend implements Backend {
     }
     const warnings: string[] = [];
     for (const s of w.steps) {
-      const st = MOCK_STEPS.find((x) => x.name === s.step);
+      const st = MOCK_STEPS.find((x) => x.name === s.step) ?? (s.step === KEEP_DROP_STEP.name ? KEEP_DROP_STEP : undefined);
       if (!st) {
         warnings.push(`Step '${s.step}' not installed`);
         continue;
@@ -1773,6 +1801,68 @@ export class MockBackend implements Backend {
     return { selected, kept, reason: this.lazy ? LOAD_FIRST : kept === 0 ? 'No cells left' : null };
   }
 
+  /** A workflow's Keep / Drop slot (`id`; none: the first), as sclab's filter_slot_state: KeyError for an id the workflow
+   *  doesn't have, ValueError for another step's slot. */
+  private keepDropSlot(id?: string | null) {
+    const slots = this.slotsOf(KEEP_DROP_STEP.name);
+    if (!slots.length) throw valueError("No workflow slot of 'filter_rows' (Keep / Drop)");
+    const sid = id ?? slots[0].id;
+    const found = slots.find((x) => x.id === sid);
+    if (found) return found;
+    if (!slotIds(this.wf).includes(sid)) throw new BackendError({ type: 'KeyError', message: `No slot '${sid}'` });
+    throw valueError(`Slot '${sid}' is not a slot of 'filter_rows'`);
+  }
+
+  /** A Keep / Drop slot's panel (sclab's filter_slot_state): its defaults as values, the count on the current data, a
+   *  column not there yet as the reason. */
+  private keepDropPanel(id?: string | null): PanelState & { id: string; label: string } {
+    const { s, id: sid } = this.keepDropSlot(id);
+    const d = s.defaults ?? {};
+    const filters = (d.filters ?? null) as Record<string, Record<string, unknown>> | null;
+    const shape = (d.shape ?? null) as Record<string, unknown> | null;
+    const drop = d.drop === true;
+    const c = this.selCount({ filters, shape, drop } as never);
+    const obs = (this.obsFrame ??= mockObs());
+    const missing = Object.keys(filters ?? {}).find((k) => !obs.cols.some((col) => col.name === k));
+    const n = obs.index.length;
+    const ps = (value: unknown) => ({ value, visible: true, enabled: true });
+    return {
+      params: { filters: ps(filters), shape: ps(shape), drop: ps(drop) },
+      unavailable: null,
+      reason: missing ? `Column '${missing}' not found: run the earlier steps first` : c.reason,
+      warning: null,
+      error: null,
+      tool: null,
+      running: false,
+      actions: {},
+      estimate: null,
+      needs: [],
+      install: null,
+      id: sid,
+      label: s.label ?? KEEP_DROP_STEP.label,
+      run_label: drop ? 'Drop' : 'Keep',
+      selected: c.selected,
+      kept: c.kept,
+      n_obs: n,
+      count: `${c.selected.toLocaleString('en-US')} of ${n.toLocaleString('en-US')} cells`,
+    };
+  }
+
+  /** Keep (or Drop) from a workflow's Keep / Drop slot: the selection controls' run, its entry with the slot and label. */
+  private async keepDropRun(id: string, opts?: CallOptions) {
+    const st = this.keepDropPanel(id);
+    if (st.reason) throw valueError(st.reason);
+    const v = (k: string) => st.params[k]?.value;
+    const params: Record<string, unknown> = {};
+    if (v('filters')) params.filters = v('filters');
+    if (v('shape')) params.shape = v('shape');
+    params.n = st.selected;
+    if (v('drop')) params.drop = true;
+    const res = await this.selectionStep({ step: KEEP_DROP_STEP.name, params }, opts);
+    Object.assign(res.entry, { slot: st.id, slot_label: st.label });
+    return { ...res, summary: { ...res.summary, history: MOCK_SUMMARY.history } };
+  }
+
   /** filter_rows (Keep / Drop: the frames keep only the cells left) and apply_label (a categorical or boolean column, or
    *  a new one), as sclab records them (shape_before / shape_after). */
   private async selectionStep(p: { step: string; params: Record<string, any> }, opts?: CallOptions) {
@@ -2431,6 +2521,10 @@ export class MockBackend implements Backend {
         } satisfies PackageList;
         break;
       case 'step.panel_state': {
+        if (p.step === KEEP_DROP_STEP.name) {
+          result = this.keepDropPanel(p.slot);
+          break;
+        }
         if (p.step === COMBINE_STEP.name) {
           result = this.combinePanel(p.params ?? {});
           break;
@@ -2467,6 +2561,11 @@ export class MockBackend implements Backend {
         // the Columns panel's basic steps
         if ((COLUMN_STEPS as readonly string[]).includes(p.step)) {
           result = await this.columnStep(p as never, opts);
+          break;
+        }
+        // a workflow's Keep / Drop slot (sclab dev70): its defaults, refused up front with the panel's reason
+        if (p.step === KEEP_DROP_STEP.name && p.slot) {
+          result = await this.keepDropRun(p.slot, opts);
           break;
         }
         // Keep / Drop and Label: sclab's basic steps (not in the step list)
@@ -2564,6 +2663,15 @@ export class MockBackend implements Backend {
         await sleep(30);
         result = this.describeObs();
         break;
+      case 'plot.keep_mask': {
+        await sleep(30);
+        const st = this.keepDropPanel(p.slot);
+        const v = (k: string) => st.params[k]?.value as never;
+        const sel = this.selMask({ filters: v('filters'), shape: v('shape') });
+        const mask = v('drop') ? sel.map((b) => b ^ 1) : sel;
+        result = { mask, kept: countMask(mask), n_obs: mask.length, id: st.id };
+        break;
+      }
       case 'selection.count':
         await sleep(30);
         result = this.selCount(p as ParamsOf<'selection.count'>);

@@ -20,6 +20,7 @@
   import { runtime } from '../../state/runtime.svelte';
   import { s3save } from '../../state/s3save.svelte';
   import { exportLabel, exportWhat, LOAD_LABEL, LOAD_TITLE, steps, type RestoreStage } from '../../state/steps.svelte';
+  import { KEEP_DROP_STEP } from '../../state/keepDrop';
   import { aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
   import KernelInstallCard from '../settings/KernelInstallCard.svelte';
@@ -56,8 +57,10 @@
         ? LOAD_LABEL
         : job.action
           ? (steps.schema(job.step)?.actions.find((a) => a.name === job.action)?.label ?? job.action)
-          : steps.label(job.step),
+          : steps.jobLabel(job.step),
   );
+  /** a Keep / Drop slot's run: the title is its run_label ("Keep", "Drop") */
+  const keepDrop = $derived(steps.schema(job.step)?.name === KEEP_DROP_STEP);
   const native = $derived(job.phase === 'native');
   /** QC and Preprocess: a Cancel restores the data instead of leaving it unchanged */
   const restores = $derived(steps.restoresAfter(job.step));
@@ -71,7 +74,7 @@
       case 'running':
         if (dsJob) return dsJob.title;
         if (load) return LOAD_TITLE;
-        if (!exp) return steps.item(job.step) ? `${label} running` : label; // Keep selected, Label: the title is the label
+        if (!exp) return steps.item(job.step) && !keepDrop ? `${label} running` : label; // Keep selected, Label, a Keep / Drop slot: the title is the label
         if (exp.kind === 's3') return 'Saving to S3';
         if (exp.kind === 'server') return 'Saving to the server';
         return exp.kind === 'h5ad' ? `Exporting ${exportWhat(exp)}` : `Exporting Excel · ${exp.contrasts} ${exp.contrasts === 1 ? 'contrast' : 'contrasts'}`;

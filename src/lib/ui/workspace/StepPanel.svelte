@@ -5,7 +5,9 @@
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
      Guided Pseudotime: its three sections, Cells · Order · Fit with Start at its end (PseudotimeSections), instead of the
      generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
-     (CombineCalls). -->
+     (CombineCalls). A Keep / Drop slot (sclab's filter_rows in a workflow): no fields; its filters as muted lines, the
+     count ("Keeps 71 of 300 cells"; once it ran "Kept 71 of 300 cells"), Show on plot (keepDropPreview) and the button
+     with sclab's run_label (Drop: danger). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
@@ -41,6 +43,9 @@
   import TableField from './TableField.svelte';
   import FileField from '../files/FileField.svelte';
   import { ANNOTATE_BY, SCTYPE_ACCEPT, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
+  import { KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
+  import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
+  import { basisName } from '../../state/plots.svelte';
 
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
@@ -80,6 +85,26 @@
   /** scType: the markers file's lines (rpc _adapt_sctype) and Annotate by (Clusters | Cells) before the cluster column */
   const sct = $derived(schema?.name === SCTYPE_STEP ? (panel?.sctype ?? {}) : null);
   const sctBy = $derived(sct ? steps.annotateBy(name) : 'cells');
+  /** A Keep / Drop slot: its lines from the panel; once it ran, the main line is its last run's */
+  const kd = $derived(schema?.name === KEEP_DROP_STEP && !!steps.item(name)?.slot);
+  const kdView = $derived(kd && panel ? keepDropView(panel, basisName) : null);
+  const kdDone = $derived(kd && st === 'ok' ? steps.lastEntry(name) : null);
+  const kdLine = $derived(kdDone ? keepDropDone(kdDone) : (kdView?.count ?? ''));
+  const kdOn = $derived(kd && keepDropPreview.isOn(name));
+  // Show on plot ends when the panel closes (another step, another tab, the inspector collapsed) or goes away
+  $effect(() => {
+    if (kdOn && !panelOpen(name)) keepDropPreview.off();
+  });
+  $effect(() => {
+    const key = name;
+    return () => {
+      if (keepDropPreview.isOn(key)) keepDropPreview.off();
+    };
+  });
+  function runStep() {
+    if (kd) keepDropPreview.off();
+    void steps.run(name);
+  }
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
   const gp = $derived(schema?.name === GP);
@@ -173,7 +198,7 @@
   const kernel = () => kernelUi.useKernel();
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
-  const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : schema?.run_label || 'Run');
+  const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
   /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
     if (!offer) return '';
@@ -240,6 +265,26 @@
       {:else}
         {#if gp}
           <PseudotimeSections key={name} />
+        {:else if kdView}
+          <div class="kd" role="group" aria-label="Filters">
+            {#if kdView.head}<p class="cap">{kdView.head}</p>{/if}
+            {#each kdView.lines as l, i (i)}<p class="cap kdline">{l}</p>{/each}
+            <p class="kdcount">{kdLine}</p>
+            <div>
+              <button
+                type="button"
+                class="btn kdshow"
+                class:on={kdOn}
+                data-sc="btn-secondary"
+                aria-pressed={kdOn}
+                disabled={busy || !!panel.reason}
+                onclick={() => void keepDropPreview.toggle(name)}
+              >
+                <Icon name="eye" size={16} />
+                {KD.showOnPlot}
+              </button>
+            </div>
+          </div>
         {:else}
         <div class="fields">
           {#each shown as p (p.name)}
@@ -361,12 +406,12 @@
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
               </button>
             {:else if run?.st === 'failed' && !run.restored}
-              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={runStep}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc="btn-primary" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={() => steps.run(name)}>
+              <button type="button" class="btn" data-sc={kdView?.drop ? 'btn-danger' : 'btn-primary'} disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={runStep}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
                 {runLabel}
               </button>
@@ -377,7 +422,7 @@
             {#if !mine && st === 'failed' && run?.restored}
               <span class="result">Failed · restored to before {run.restored}</span>
             {/if}
-            {#if !mine && st === 'ok'}
+            {#if !mine && st === 'ok' && !kd}
               <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
             {:else if !mine && st === 'cancelled'}
               <span class="result">{run?.restored ? `Canceled · restored to before ${run.restored}` : 'Canceled · data unchanged'}</span>
@@ -459,6 +504,32 @@
 {/if}
 
 <style>
+  .kd {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-1);
+  }
+  .kd .cap {
+    margin: 0;
+  }
+  .kdline {
+    overflow-wrap: anywhere;
+  }
+  .kdcount {
+    margin: var(--sc-s-1) 0 0;
+    color: var(--sc-ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .kdshow {
+    margin-top: var(--sc-s-1);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+  }
+  .kdshow.on {
+    border-color: var(--sc-accent);
+    color: var(--sc-accent-ink);
+  }
   .err-muted {
     margin: 6px 0 0;
     color: var(--sc-muted);

@@ -48,6 +48,7 @@ import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
+import { KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
@@ -561,6 +562,20 @@ class Steps {
     return this.item(key)?.label ?? key;
   }
 
+  /** The job card's name of an item's run: a Keep / Drop slot's run_label ("Keep", "Drop"), else its label. */
+  jobLabel(key: string): string {
+    const it = this.item(key);
+    if (it?.step.name === KEEP_DROP_STEP) return this.panels[key]?.run_label || it.step.run_label || 'Keep';
+    return this.label(key);
+  }
+
+  /** An item's latest successful History entry (a Keep / Drop slot's "Kept 71 of 300 cells"), null without one. */
+  lastEntry(key: string): HistoryEntry | null {
+    const hist = dataset.summary?.history ?? [];
+    for (let i = hist.length - 1; i >= 0; i--) if (replayable(hist[i]) && this.keyOf(hist[i]) === key) return hist[i];
+    return null;
+  }
+
   /** Slot labels seen in this session, by slot id (History rows of slots from a workflow switched away from). */
   private slotLabels = new Map<string, string>();
 
@@ -570,6 +585,7 @@ class Steps {
     if (slotLabel) return slotLabel;
     const s = this.list.find((x) => x.description === step || x.name === step);
     if (!s) return step;
+    if (!slot && s.name === KEEP_DROP_STEP) return step; // the selection controls' Keep / Drop: not a slot's
     if (!slot) return this.item(s.name)?.label ?? s.label;
     const own = this.items.find((i) => i.step === s && i.slot === slot);
     return own?.label ?? this.slotLabels.get(slot) ?? `${s.label} · ${slot}`;
@@ -609,6 +625,7 @@ class Steps {
   private keyOf(h: { step: string; slot?: string | null }): string | undefined {
     const s = this.list.find((x) => x.name === h.step || x.description === h.step);
     if (!s) return undefined;
+    if (!h.slot && s.name === KEEP_DROP_STEP) return undefined; // the selection controls' Keep / Drop: no slot's run
     if (!h.slot) return s.name;
     return this.items.find((i) => i.step === s && i.slot === h.slot)?.key;
   }
@@ -635,7 +652,9 @@ class Steps {
     const none = this.isUmap(key) && !this.dims(key).length ? UMAP_NONE : null; // Dimensions: none checked
     // scType's Clusters with no column to pick: sclab's reason would be the Cells one
     const noClusters = s?.name === SCTYPE_STEP && this.annotateBy(key) === 'clusters' && this.clusterKey(key) == null ? SCTYPE_NO_CLUSTERS : null;
-    return { unavailable, blocked: p?.unavailable ?? noClusters ?? p?.reason ?? none };
+    // a Keep / Drop slot that would change nothing ("Nothing to keep · all 71 cells match")
+    const nothing = s?.name === KEEP_DROP_STEP ? keepDropBlock(p) : null;
+    return { unavailable, blocked: p?.unavailable ?? noClusters ?? p?.reason ?? nothing ?? none };
   }
 
   /** scType's cluster column now: the value set, else the panel's */
@@ -1182,7 +1201,9 @@ class Steps {
       if (!preview || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
-      if (!preview) toasts.push('success', (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
+      // a Keep / Drop slot: "Kept 71 of 300 cells"
+      const kept = !action && schema?.name === KEEP_DROP_STEP && res.entry ? keepDropDone(res.entry) : '';
+      if (!preview) toasts.push('success', kept || (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -1630,7 +1651,8 @@ class Steps {
   /** An item's slot as the history records it: only a further slot (its key is not the step's name). */
   private historySlot(key: string): { slot?: string } {
     const it = this.item(key);
-    return it?.slot && it.key !== it.step.name ? { slot: it.slot } : {};
+    // a Keep / Drop slot's: always (sclab: the selection controls' Keep / Drop records none)
+    return it?.slot && (it.key !== it.step.name || it.step.name === KEEP_DROP_STEP) ? { slot: it.slot } : {};
   }
 
   /** QC and Preprocess are not transactional: after a Cancel or failure the app restores the data. */

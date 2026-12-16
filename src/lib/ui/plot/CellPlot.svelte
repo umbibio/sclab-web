@@ -31,7 +31,10 @@
      cells outside the Cells selection (a category, or a selection snapshot) small and grey behind the others, selected
      cells outside Principal curve's fit subset (a category or a snapshot) at 35%, the cells colored by the initial
      order ("colored by initial order (preview)", a 0 to 1 bar: cyclic for a closed order, viridis for an open one;
-     cells without an order grey and small), and the corner legend "Fit · Ordered · Not used". -->
+     cells without an order grey and small), and the corner legend "Fit · Ordered · Not used".
+     A Keep / Drop slot's Show on plot (keepDropPreview, while its panel is open): on the main plot in 2D the cells its
+     run leaves as usual, the others grey and small as the selection draws them (it wins over the selection, not over
+     Guided Pseudotime's cell use), and the hint "Preview · 71 cells stay". -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import type { PlotColor } from '../../backend';
@@ -65,6 +68,8 @@
   import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, varParts, type PlotControls } from '../../state/plots.svelte';
   import { selection, summaryOf, type Applied, type CatsShape, type RangeShape, type SclabShape } from '../../state/selection.svelte';
   import { ORDER_COLUMN, pseudotime, type CellUse, type UseSpec } from '../../state/pseudotime.svelte';
+  import { previewHint } from '../../state/keepDrop';
+  import { keepDropPreview } from '../../state/keepDropPreview.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
@@ -286,9 +291,14 @@
   /** the shared selection (2D): cells outside it grey and small as GP's "not used" (withUse); GP's cell use wins */
   const selCur = $derived(selection.current);
   const unselected = $derived(selCur ? invertMask(selCur.mask) : null);
+  /** a Keep / Drop slot's preview on the main 2D plot: the cells that would go (null: none) */
+  const kdPrev = $derived(isMain && dims === '2D' && !geneY && !drawing ? keepDropPreview.active : null);
+  const kdGone = $derived(kdPrev && shown && kdPrev.mask.length === shown.pos.n ? invertMask(kdPrev.mask) : null);
+  const kdHint = $derived(kdGone && kdPrev ? previewHint(kdPrev.kept) : '');
   const enc = $derived.by(() => {
     if (encUse) return encUse;
     const e = encBase;
+    if (e && kdGone && kdGone.length === e.n) return { ...withUse(e, kdGone, null), sel: true };
     if (!e || !unselected || dims !== '2D' || unselected.length !== e.n) return e;
     return { ...withUse(e, unselected, null), sel: true };
   });
@@ -942,7 +952,12 @@
          groups; 3D rotate; 2D with Lasso or Box on: the modifiers, the modifier line reads what is held in ink, medium)
          on the left, muted, truncating first; the notes on the right -->
     <div class="foot" style="height:{FOOT}px">
-      {#if is1 || is3 || accepts}
+      {#if kdHint && !use}
+        <div class="hint" role="status">
+          <Icon name="eye" size={14} />
+          <span class="phead">{kdHint}</span>
+        </div>
+      {:else if is1 || is3 || accepts}
         <div class="hint" role="status">
           <Icon name={is3 ? 'rotate-3d' : is1 ? (grouped ? 'move-vertical' : 'move-horizontal') : selTool === 'box' ? 'square-dashed' : 'lasso'} size={14} />
           {#if is3}

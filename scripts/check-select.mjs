@@ -4,7 +4,9 @@
 // filter_rows Keep and Drop with filters, a shape and a mask (n_obs, history entry, "No cells left" changes nothing);
 // the mask embedded in its entry (dev51); a stale mask's reason;
 // apply_label into a new column and a boolean column (reason text); replay of the history on the reopened file;
-// the generated code.
+// the generated code. A workflow's Keep / Drop slots (sclab dev70 filter_rows slots): steps.list, their panels (a
+// column QC adds is a reason until QC ran), Show on plot's mask (plot.keep_mask, buffers), the runs (History's slot and
+// slot_label, refused up front) and the replay of that history on the reopened file.
 //   node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -149,4 +151,54 @@ assert(c.reason && /mask was made on/.test(c.reason), `stale mask reason: ${c.re
 const code = await call('session.code');
 const text = typeof code === 'string' ? code : JSON.stringify(code);
 assert(/filter_rows|select|apply_label|picked/.test(text), 'generated code mentions the selection steps');
+
+// ---------- a workflow's Keep / Drop slots ----------
+const TOML = `sclab_workflow = 1
+name = "Keep / Drop check"
+
+[[steps]]
+step = "filter_rows"
+label = "Keep sample S1"
+defaults = { filters = { sample = { not_in = ["S2"] } } }
+
+[[steps]]
+step = "qc"
+
+[[steps]]
+step = "filter_rows"
+id = "drop_low"
+label = "Drop low counts"
+defaults = { filters = { total_counts = { le = 3000 } }, drop = true }
+`;
+await call('dataset.open', { path, name: basename(data) });
+const sample = { ...(await call('plot.color', { column: 'sample' })), ...takeBuffers(py) };
+const wf = await call('workflow.set', { toml: TOML });
+const fr = wf.steps.find((st) => st.name === 'filter_rows');
+assert(fr && fr.run_label === 'Keep' && fr.slots.map((sl) => sl.id).join() === 'filter_rows,drop_low', `steps.list: filter_rows with its slots (${fr?.slots.map((sl) => sl.label)})`);
+const N0 = (await call('dataset.summary')).n_obs;
+let kp = await call('step.panel_state', { step: 'filter_rows', slot: 'filter_rows' });
+const notC = Array.from(sample.codes).filter((k) => sample.categories[k] !== 'S2').length;
+assert(kp.reason === null && kp.selected === notC && kp.n_obs === N0 && kp.run_label === 'Keep', `Keep slot panel: ${kp.count}`);
+const dp = await call('step.panel_state', { step: 'filter_rows', slot: 'drop_low' });
+assert(dp.reason === "Column 'total_counts' not found: run the earlier steps first" && dp.run_label === 'Drop', `Drop slot before QC: ${dp.reason}`);
+const refused = await fails('step.run', { step: 'filter_rows', params: {}, slot: 'drop_low' });
+assert(refused?.type === 'ValueError' && (await call('dataset.summary')).history.length === 0, 'refused up front, nothing recorded');
+const km = await call('plot.keep_mask', { slot: 'filter_rows' });
+const { mask } = takeBuffers(py);
+assert(mask instanceof Uint8Array && mask.length === N0 && countMask(mask) === notC && km.kept === notC, `Show on plot mask: ${km.kept} of ${mask.length} stay`);
+r = await call('step.run', { step: 'filter_rows', params: {}, slot: 'filter_rows' });
+assert(r.entry.slot === 'filter_rows' && r.entry.slot_label === 'Keep sample S1' && r.summary.n_obs === notC && r.entry.params.n === notC, `Keep slot ran → ${r.summary.n_obs} cells`);
+await call('step.run', { step: 'qc', params: {} });
+const n1 = (await call('dataset.summary')).n_obs;
+const dp2 = await call('step.panel_state', { step: 'filter_rows', slot: 'drop_low' });
+assert(dp2.reason === null && dp2.n_obs === n1 && dp2.kept === n1 - dp2.selected, `Drop slot after QC: ${dp2.count}`);
+r = await call('step.run', { step: 'filter_rows', params: {}, slot: 'drop_low' });
+assert(r.entry.slot === 'drop_low' && r.entry.params.drop === true && r.summary.n_obs === dp2.kept, `Drop slot ran → ${r.summary.n_obs} cells`);
+const kdHist = r.summary.history;
+assert(kdHist.map((h) => h.slot ?? '-').join() === 'filter_rows,-,drop_low' && kdHist[2].slot_label === 'Drop low counts', 'History: the slots and their labels');
+const names = JSON.parse(await py.runPythonAsync('import json; json.dumps(list(map(str, sclab_web.rpc.S.adata.obs_names)))'));
+await call('dataset.open', { path, name: basename(data), workflow: TOML });
+const rk = await call('session.replay', { entries: kdHist });
+const names2 = JSON.parse(await py.runPythonAsync('import json; json.dumps(list(map(str, sclab_web.rpc.S.adata.obs_names)))'));
+assert(rk.n_obs === dp2.kept && names2.join() === names.join(), `replay on the reopened file → the same ${rk.n_obs} cells`);
 lap('SELECT OK');
