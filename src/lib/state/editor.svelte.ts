@@ -48,6 +48,8 @@ class Editor {
   private drafts = $state.raw<Record<string, CheckedDraft>>({});
   /** defaults form extras per step (rpc workflow.form) */
   forms = $state.raw<Record<string, FormParam[]>>({});
+  /** steps the page offers that steps.list leaves out (Keep / Drop outside a workflow with such a slot; rpc workflow.extra) */
+  extra = $state.raw<StepSchema[]>([]);
   /** reading the open workflow failed */
   failed = $state('');
   private chain: Promise<unknown> = Promise.resolve();
@@ -104,7 +106,24 @@ class Editor {
   /** A step's schema (null: not installed here). */
   stepOf(name: string): StepSchema | null {
     const st = steps.list.find((s) => s.name === name);
-    return installed(st) ? st : null;
+    if (installed(st)) return st;
+    return this.extra.find((s) => s.name === name) ?? null;
+  }
+
+  /** Every step Add step offers: steps.list's, then the extras it leaves out. */
+  get catalog(): StepSchema[] {
+    const have = new Set(steps.list.map((s) => s.name));
+    return [...steps.list, ...this.extra.filter((s) => !have.has(s.name))];
+  }
+
+  /** Read the extras once (again after a failure). */
+  async loadExtra() {
+    if (this.extra.length) return;
+    try {
+      this.extra = await runtime.backend.call('workflow.extra', {});
+    } catch {
+      // the page offers steps.list's
+    }
   }
 
   stepLabel(name: string): string {
@@ -167,6 +186,7 @@ class Editor {
 
   /** Read a workflow into an editor draft, again if its TOML changed since (e.g. imported again from the picker). */
   private async load(id: string) {
+    void this.loadExtra();
     const r = this.rows.find((x) => x.id === id);
     if (!r || (this.base[id] && this.src[id] === r.info.toml)) return;
     try {
