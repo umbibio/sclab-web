@@ -3,7 +3,7 @@
 //
 //   node scripts/test-plot-math.mjs
 import assert from 'node:assert/strict';
-import { autoBins, countIn, extent, groupSelection, groupStats, groupTip, histogram, jitter, kde, padRange, quantile, rangeLabel, rangeText, silverman, stride, finiteSorted } from '../src/lib/plot/dist1d.ts';
+import { autoBins, countIn, drawRank, stripOrder, extent, groupSelection, groupStats, groupTip, histogram, jitter, kde, padRange, quantile, rangeLabel, rangeText, silverman, stride, finiteSorted } from '../src/lib/plot/dist1d.ts';
 import { cameraFromJSON, cameraToJSON, DIST_MAX, homeCamera, orbit, sameCamera } from '../src/lib/plot/camera3d.ts';
 
 let checks = 0;
@@ -195,6 +195,25 @@ ok('range text and label', () => {
   assert.equal(rangeText(1234.4, false), '1,234');
   assert.equal(rangeLabel('total_counts', Math.log10(1671), Math.log10(4649), true), 'total_counts 1,671–4,649');
   assert.equal(rangeLabel('PC1', -3.294, 7.41, false), 'PC1 −3.29 to 7.41');
+});
+
+ok('strip draw order: the rank of a draw order, points sorted by it (deterministic), strided to the cap', () => {
+  const order = Uint32Array.from([3, 0, 4, 1, 2]);
+  assert.deepEqual(Array.from(drawRank(order)), [1, 3, 4, 0, 2]);
+  const idx = Uint32Array.from([0, 1, 2, 3, 4]);
+  assert.deepEqual(Array.from(stripOrder(idx, 10, drawRank(order))), [3, 0, 4, 1, 2]);
+  // no rank: index order; the group's indices are not changed
+  assert.deepEqual(Array.from(stripOrder(idx, 10, null)), [0, 1, 2, 3, 4]);
+  assert.deepEqual(Array.from(idx), [0, 1, 2, 3, 4]);
+  // capped: the strided subset (as stride), then ordered
+  const big = Uint32Array.from({ length: 5000 }, (_, i) => i * 2);
+  const rank = drawRank(Uint32Array.from({ length: 10000 }, (_, i) => 9999 - i));
+  const a = stripOrder(big, 700, rank);
+  const b = stripOrder(big, 700, rank);
+  assert.equal(a.length, 700);
+  assert.deepEqual(Array.from(a), Array.from(b));
+  assert.deepEqual(new Set(a), new Set(stride(big, 700)));
+  for (let j = 1; j < a.length; j++) assert.ok(rank[a[j - 1]] < rank[a[j]]);
 });
 
 ok('camera JSON round trip', () => {

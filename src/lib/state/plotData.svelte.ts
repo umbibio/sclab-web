@@ -5,7 +5,7 @@
 import type { PlotColor, PlotCoords } from '../backend';
 import { dataset } from './dataset.svelte';
 import { transform, droppedCells, finiteRange, type AxisScale } from '../plot/scale';
-import { axisIndex, basisName, dimsOf, distOf, embeddings, scaleOfDist, varParts, widthOf, type PlotControls } from './plots.svelte';
+import { axisIndex, basisName, dimsOf, distOf, embeddings, scaleOfDist, stripColorOf, varParts, widthOf, type DistSpec, type PlotControls } from './plots.svelte';
 import { runtime } from './runtime.svelte';
 
 /** Positions as plotted: axis scales applied (values a scale leaves out become NaN), with their finite ranges. */
@@ -44,6 +44,8 @@ export type ValuesRequest = { data_key: string; i: number } | { column: string; 
 export interface DistRequest {
   values: ValuesRequest;
   group: string | null;
+  /** strips colored by a column or a gene (stripColorRequest); null: by the group, or none */
+  color: ColorRequest | null;
 }
 
 /** The 1D plot's values as plotted (the scale applied) and the read's caption name ("CD3E · counts_log1p"). */
@@ -95,7 +97,15 @@ export function distRequest(c: PlotControls): DistRequest | { missing: string } 
       : p.t === 'obs'
         ? { column: p.name, scale: scaleOfDist(d) }
         : { gene: p.name, layer: d.layer, scale: scaleOfDist(d) };
-  return { values, group: d.group };
+  return { values, group: d.group, color: d.group && d.gkind === 'strip' ? stripColorRequest(d) : null };
+}
+
+/** The strips' color read: an obs column or a gene in its layer; null for Group and None (no read). */
+export function stripColorRequest(d: DistSpec): ColorRequest | null {
+  const c = stripColorOf(d);
+  if (c.startsWith('obs:')) return { column: c.slice(4) };
+  if (c.startsWith('gene:')) return { gene: c.slice(5), layer: d.color_layer ?? null };
+  return null;
 }
 
 /** The Gene Expression step's plot (see `exprControls`): the gene's values (y) against a numeric obs column (x). */

@@ -16,6 +16,8 @@
 //   - designer 2026-12-15: the color scale's NA note, the Genes tooltip as head and rows, the tick labels a value pill
 //     covers (label boxes from drawTicks, the 1D plot and the Genes axis), the caption line under the axes (hint left
 //     and truncating first, notes right).
+//   - the 1D strips' Color by: options and default, what is read, legend vs color bar vs none, the 2D plot's category
+//     colors and draw order (deterministic), gray 9 for unselected points, the hover rows, persistence in the view.
 //
 //   node scripts/test-scale.mjs
 import { mkdtempSync } from 'node:fs';
@@ -454,6 +456,152 @@ function transform1(v) {
   ok(/color: var\(--sc-muted\)/.test(css('.foot')), 'the caption line is muted');
   ok(/b: \(is1 \? 40 : 28\) \+ FOOT/.test(src), 'the plot box ends above the caption line');
   section('the caption line under the axes');
+}
+
+// ---------------------------------------------------------------- 1D strips: Color by
+{
+  const { dataset, freshControls, distOf, specOf, controlsOf, stateKey, plots } = S;
+  dataset.summary = {
+    n_obs: 6,
+    obs: [
+      { name: 'total_counts', kind: 'numeric' },
+      { name: 'leiden', kind: 'categorical' },
+      { name: 'sample', kind: 'categorical' },
+      { name: 'pct_counts_mt', kind: 'numeric' },
+    ],
+    obsm: [{ key: 'X_umap', width: 2 }],
+    layers: ['counts'],
+    history: [],
+  };
+  const d0 = { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: 'leiden', gkind: 'strip', scale: null };
+  const c0 = { ...freshControls('metadata', ['total_counts', 'pct_counts_mt']), n_dimensions: '1D', dist: d0 };
+  // options and default
+  eq(distOf(c0).color, 'group', 'Color by defaults to the group');
+  eq(
+    S.stripColorOptions(dataset.summary, distOf(c0)).map((o) => o.label),
+    ['Group (leiden)', 'None', 'total_counts', 'leiden', 'sample', 'pct_counts_mt'],
+    'options: Group (column), None, then the 2D color list',
+  );
+  eq(S.stripColorOptions(dataset.summary, { group: 'leiden', color: 'gene:CD3E' }).slice(0, 3).map((o) => [o.v, o.label]), [['group', 'Group (leiden)'], ['none', 'None'], ['gene:CD3E', 'gene']], 'a gene color listed as "gene"');
+  eq(distOf({ ...c0, dist: { ...d0, color: 'obs:gone' } }).color, 'group', 'a missing column falls back to Group');
+  eq(distOf({ ...c0, dist: { ...d0, color: 'junk' } }).color, 'group', 'an unknown value falls back to Group');
+  eq([S.stripColorNumeric(dataset.summary, { color: 'obs:sample' }), S.stripColorNumeric(dataset.summary, { color: 'obs:pct_counts_mt' }), S.stripColorNumeric(dataset.summary, { color: 'gene:CD3E' }), S.stripColorNumeric(dataset.summary, { color: 'group' })], [false, true, true, false], 'Color scale and Colormap for numbers and genes only');
+  // what is read: as the 2D plot's color request
+  eq(S.distRequest({ ...c0, dist: { ...d0, color: 'obs:sample' } }).color, { column: 'sample' }, 'a column: read as the 2D color');
+  eq(S.distRequest({ ...c0, dist: { ...d0, color: 'gene:CD3E', color_layer: 'counts' } }).color, { gene: 'CD3E', layer: 'counts' }, 'a gene: read in its layer');
+  eq([S.distRequest(c0).color, S.distRequest({ ...c0, dist: { ...d0, color: 'none' } }).color], [null, null], 'Group and None: nothing more read');
+  eq(S.distRequest({ ...c0, dist: { ...d0, gkind: 'violin', color: 'obs:sample' } }).color, null, 'violins: no color read');
+
+  // encoding, legend kinds, category colors as on the 2D plot
+  const n = 6;
+  const group = { kind: 'categorical', codes: Uint8Array.from([0, 0, 0, 1, 1, 1]), categories: ['0', '1'], counts: [3, 3], na_code: 255, n_na: 0, column: 'leiden' };
+  const sample = { kind: 'categorical', codes: Uint8Array.from([1, 0, 1, 0, 1, 255]), categories: ['s1', 's2'], counts: [2, 3], na_code: 255, n_na: 1, column: 'sample' };
+  const mt = { kind: 'numeric', values: Float32Array.from([1, 5, 2, NaN, 4, 3]), range: [1, 5], n_nan: 1, column: 'pct_counts_mt' };
+  const cd3e = { kind: 'numeric', values: Float32Array.from([0, 2, 1, 0, 3, 1]), range: [0, 3], n_nan: 0, gene: 'CD3E', layer: 'X' };
+  const o = { highlight: [], colormap: null, scale: null };
+  const g = S.stripColor(n, 'group', group, null, o);
+  eq([g.legend, g.enc.palette.kind, Array.from(g.enc.slot)], [null, 'cat', [0, 0, 0, 1, 1, 1]], 'Group: the group colors, no legend');
+  const nn = S.stripColor(n, 'none', group, null, o);
+  eq([nn.legend, nn.enc.palette.kind], [null, 'point'], 'None: plain points, no legend');
+  const sc = S.stripColor(n, 'obs:sample', group, sample, o);
+  const enc2d = S.encode(n, sample, { highlight: [], colorscale: 'viridis', emphasize: true, gene: false });
+  eq([sc.legend?.legend.kind, Array.from(sc.enc.slot)], ['categorical', Array.from(enc2d.slot)], 'a category: a legend, the same slot per value as the 2D plot');
+  eq(Array.from(sc.enc.order), Array.from(enc2d.order), 'a category: the 2D plot draw order');
+  const num = S.stripColor(n, 'obs:pct_counts_mt', group, mt, { ...o, scale: 'log' });
+  eq([num.legend?.legend.kind, num.legend?.legend.scale, num.legend?.legend.tf], ['continuous', 'viridis', 'log'], 'a number: a color bar, viridis, its color scale');
+  const gn = S.stripColor(n, 'gene:CD3E', group, cd3e, o);
+  eq([gn.legend?.legend.kind, gn.legend?.legend.scale, gn.enc.size], ['continuous', 'Oryel', null], 'a gene: a color bar, Oryel, no sizes');
+  eq(S.stripColor(n, 'gene:CD3E', group, cd3e, { ...o, colormap: 'viridis' }).legend.legend.scale, 'viridis', 'a gene: its colormap as picked');
+  eq(S.stripColor(n, 'obs:sample', group, null, o).legend, null, 'a color not read (yet, or an error): plain points, no legend');
+  const hl = S.stripColor(n, 'obs:sample', group, sample, { ...o, highlight: [1] });
+  eq(Array.from(hl.enc.slot), Array.from(S.encode(n, sample, { highlight: [1], colorscale: 'viridis', emphasize: false, gene: false }).slot), 'legend highlight as on the 2D plot');
+
+  // hover rows
+  eq(S.stripRows(1, { name: 'leiden', color: group }, { name: 'total_counts', raw: Float32Array.from([10, 1234, 3, 4, 5, 6]) }, sample), [
+    { label: 'leiden', value: '0' },
+    { label: 'total_counts', value: '1,234' },
+    { label: 'sample', value: 's1', swatch: 'var(--sc-cat-1)' },
+  ], 'hover: group, value, then the color row with its swatch');
+  eq(S.stripRows(5, { name: 'leiden', color: group }, { name: 'total_counts', raw: new Float32Array(6) }, sample)[2], { label: 'sample', value: 'NA', swatch: 'var(--sc-plot-na)' }, 'hover: an NA category');
+  eq(S.stripRows(4, { name: 'leiden', color: group }, { name: 'v', raw: new Float32Array(6) }, cd3e)[2], { label: 'CD3E', value: '3' }, 'hover: a gene value, no swatch');
+  eq(S.stripRows(0, { name: 'leiden', color: group }, { name: 'v', raw: new Float32Array(6) }, null).length, 2, 'hover with Color by Group (or None): no color row');
+
+  // drawing: the points in the 2D draw order, deterministic; gray 9 for unselected points whatever the color
+  const fills = [];
+  const rec = () => {
+    const t = { measureText: (x) => ({ width: String(x).length * 6 }), font: '', fillStyle: '', globalAlpha: 1 };
+    return new Proxy(t, { get: (o2, k) => (k === 'arc' ? (x, y) => fills.push({ x, y, fill: null }) : k === 'fill' ? () => fills.length && fills[fills.length - 1].fill === null && (fills[fills.length - 1].fill = o2.fillStyle) : k in o2 ? o2[k] : () => ({ addColorStop() {} })), set: (o2, k, v) => ((o2[k] = v), true) });
+  };
+  const th = { fsSm: 12, font: 'sans', axis: '#000', frame: '#ccc', ink: '#000', ink2: '#333', muted: '#777', line: '#ddd', surface: '#fff', bg: '#fff', point: '#888', pointSel: '#000', na: '#bbb', overlay: '#000', halo: '#fff', accent: '#00f', cat: ['#c0', '#c1', '#c2'], mono: 'mono', unused: '#999' };
+  const N = 4000;
+  const vals = Float32Array.from({ length: N }, (_, i) => (i * 7919) % 101);
+  const gcodes = Uint8Array.from({ length: N }, (_, i) => i % 2);
+  const scodes = Uint8Array.from({ length: N }, (_, i) => (i >> 1) % 3);
+  const sm = { kind: 'categorical', codes: scodes, categories: ['s1', 's2', 's3'], counts: [0, 0, 0], na_code: 255, n_na: 0, column: 'sample' };
+  const gm = { kind: 'categorical', codes: gcodes, categories: ['a', 'b'], counts: [N / 2, N / 2], na_code: 255, n_na: 0, column: 'leiden' };
+  const opt = { hist: 'hist', bins: 'auto', gkind: 'strip', highlight: [], band: null, cells: null, theme: th, right: 0 };
+  const draw = (color, cells = null) => {
+    fills.length = 0;
+    const m = S.distModel({ values: vals, scale: 'linear', group: { codes: gcodes, categories: ['a', 'b'] } });
+    const geo = S.drawDist(rec(), m, 600, 400, 1, { ...opt, color, cells });
+    return { geo, dots: fills.filter((f) => f.fill !== null).slice() };
+  };
+  const e1 = S.stripColor(N, 'obs:sample', gm, sm, o).enc;
+  const a = draw(e1);
+  const b = draw(S.stripColor(N, 'obs:sample', gm, sm, o).enc);
+  eq(a.geo.points.n, 1400, 'strips: 700 points per group (the cap)');
+  eq(Array.from(a.geo.points.i.subarray(0, a.geo.points.n)), Array.from(b.geo.points.i.subarray(0, b.geo.points.n)), 'the same data draws in the same order');
+  const rank = new Map(Array.from(e1.order, (c, j) => [c, j]));
+  const first = Array.from(a.geo.points.i.subarray(0, 700));
+  ok(first.every((c, j) => !j || rank.get(first[j - 1]) < rank.get(c)), 'points drawn in the 2D draw order');
+  const pal = ['#c0', '#c1', '#c2'];
+  ok(a.dots.length >= a.geo.points.n, 'every point drawn');
+  const pointFill = (k) => a.dots[k].fill;
+  ok(Array.from(a.geo.points.i.subarray(0, 50)).every((c, k) => pointFill(k) === pal[scodes[c] % 3]), 'a category: each point in its value color (as on the 2D plot)');
+  // selection: unselected gray 9 (behind), selected keep their color
+  const cells = Uint8Array.from({ length: N }, (_, i) => (i % 4 === 0 ? 1 : 0));
+  const s = draw(e1, cells);
+  const ids = Array.from(s.geo.points.i.subarray(0, s.geo.points.n));
+  const unsel = ids.map((c, k) => [c, s.dots[k].fill]).filter(([c]) => !cells[c]);
+  const sel = ids.map((c, k) => [c, s.dots[k].fill]).filter(([c]) => cells[c]);
+  ok(unsel.length > 0 && unsel.every(([, f]) => f === '#999'), 'a selection: unselected points gray 9');
+  ok(sel.length > 0 && sel.every(([c, f]) => f === pal[scodes[c] % 3]), 'a selection: selected points keep their color');
+  const sn = draw(S.stripColor(N, 'none', gm, null, o).enc, cells);
+  const nsel = Array.from(sn.geo.points.i.subarray(0, sn.geo.points.n)).map((c, k) => [c, sn.dots[k].fill]);
+  ok(nsel.every(([c, f]) => (cells[c] ? f === '#000' : f === '#999')), 'None with a selection: selected in the selection color, the rest gray 9');
+  ok(draw(S.stripColor(N, 'none', gm, null, o).enc).dots.slice(0, 1400).every((d) => d.fill === '#888'), 'None: the neutral point color');
+  // hover: the point under the pointer
+  const k = 1399;
+  const hit = S.pointAt(a.geo, a.geo.points.x[k], a.geo.points.y[k]);
+  eq(hit, a.geo.points.i[k], 'hover: the point under the pointer (the topmost)');
+  eq(S.pointAt(a.geo, -100, -100), -1, 'hover: nothing far from the points');
+  eq(S.pointXY(a.geo, hit), { x: a.geo.points.x[k], y: a.geo.points.y[k] }, 'hover: the ring where the point was drawn');
+  const v1 = draw(null);
+  eq(v1.geo.points.n, 1400, 'no Color by encoding: the group colors (older callers)');
+  const vg = S.distModel({ values: vals, scale: 'linear', group: { codes: gcodes, categories: ['a', 'b'] } });
+  eq(S.drawDist(rec(), vg, 600, 400, 1, { ...opt, gkind: 'violin' }).points, undefined, 'violins: no point overlay');
+
+  // persistence: saved with the view, restored, a change is a change since pin
+  const cs = { ...c0, dist: { ...d0, color: 'gene:CD3E', color_layer: 'counts', colormap: 'viridis', color_scale: 'log1p' } };
+  const pin = { controls: cs, zoom: null, camera: null, size: [800, 600], markerPx: 3, layer: null };
+  const spec = specOf(pin, { id: 'v9', name: 'View 9', created: '' });
+  eq([spec.web.dist.color, spec.web.dist.color_layer, spec.web.dist.colormap, spec.web.dist.color_scale], ['gene:CD3E', 'counts', 'viridis', 'log1p'], 'Color by saved in the view (web.dist)');
+  const back = controlsOf(JSON.parse(JSON.stringify(spec)));
+  eq(distOf(back).color, 'gene:CD3E', 'restored: the same Color by');
+  eq(stateKey(back, null), stateKey(cs, null), 'restored: unchanged since pin');
+  ok(stateKey({ ...cs, dist: { ...cs.dist, color: 'none' } }, null) !== stateKey(cs, null), 'a Color by change is a change since pin');
+  const oldv = { ...spec, web: { ...spec.web, dist: { ...d0, scale: 'linear' } } };
+  eq(distOf(controlsOf(oldv)).color, 'group', 'a view saved before Color by: Group');
+  // the legend highlight belongs to the Color by: another one clears it
+  plots.main = c0;
+  plots.current = S.MAIN;
+  plots.setDist({ color: 'obs:sample' });
+  plots.mainHighlight = [1];
+  plots.setDist({ color: 'obs:sample', color_scale: 'log' });
+  eq(plots.mainHighlight, [1], 'the same Color by keeps the highlight');
+  plots.setDist({ color: 'obs:leiden' });
+  eq(plots.mainHighlight, [], 'another Color by clears the highlight');
+  section('1D strips: Color by');
 }
 
 function G2() {

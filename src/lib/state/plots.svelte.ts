@@ -58,6 +58,14 @@ export interface DistSpec {
   /** the value axis (an obs column or a gene; components stay linear); null: Linear. Missing (saved before the scales):
    *  as drawn then, Log for a count column (distWithScale) */
   scale?: AxisScale | null;
+  /** strips: what colors the points: 'group' (the Group by column; default), 'none', 'obs:<column>' or 'gene:<gene>' */
+  color?: string;
+  /** a gene color's layer (null: the default) */
+  color_layer?: string | null;
+  /** a numeric color's colormap (null: viridis for a column, Oryel for a gene) */
+  colormap?: Colorscale | null;
+  /** a numeric color on the colormap: Linear (null), Log or Log (x+1) */
+  color_scale?: AxisScale | null;
 }
 
 /** A cell plot's controls, named as sclab's pinned views store them (`dist` is the app's own). */
@@ -283,6 +291,34 @@ export function varName(dataKey: string, v: string, width = Infinity): string {
 
 const DIST_DEFAULT: Omit<DistSpec, 'v'> = { layer: null, hist: 'hist', bins: 'auto', group: null, gkind: 'violin', scale: null };
 
+/** The strips' Color by as set ('group' when unset or unknown). */
+export function stripColorOf(d: Pick<DistSpec, 'color'>): string {
+  const c = d.color;
+  return c === 'none' || (typeof c === 'string' && /^(obs|gene):./.test(c)) ? c : 'group';
+}
+
+/** The strips' Color by options: "Group (leiden)", "None", then the 2D color picker's columns (a gene, once one is
+ *  the color, as "gene"). */
+export function stripColorOptions(s: DatasetSummary | null, d: Pick<DistSpec, 'group' | 'color'>): { v: string; label: string }[] {
+  const cur = stripColorOf(d);
+  const cols = colorColumns(s);
+  const out = [
+    { v: 'group', label: `Group (${d.group ?? 'none'})` },
+    { v: 'none', label: 'None' },
+  ];
+  if (cur.startsWith('gene:')) out.push({ v: cur, label: 'gene' });
+  for (const col of cols) out.push({ v: `obs:${col}`, label: col });
+  if (cur.startsWith('obs:') && !cols.includes(cur.slice(4))) out.push({ v: cur, label: cur.slice(4) });
+  return out;
+}
+
+/** Whether the strips' Color by is numeric (a numeric column or a gene): the color scale and colormap show. */
+export function stripColorNumeric(s: DatasetSummary | null, d: Pick<DistSpec, 'color'>): boolean {
+  const c = stripColorOf(d);
+  if (c.startsWith('gene:')) return true;
+  return c.startsWith('obs:') && s?.obs.find((o) => o.name === c.slice(4))?.kind === 'numeric';
+}
+
 /** The 1D variable by default: the first component of an embedding, or metadata's X axis column. */
 function defaultVar(s: DatasetSummary | null, c: PlotControls): string {
   if (c.data_key !== 'metadata') return widthOf(s, c.data_key) ? `comp:${axisKey(c.data_key, 0)}` : '';
@@ -307,6 +343,10 @@ export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summa
   if (d.group && !groupColumns(s).includes(d.group)) d.group = null;
   if (!BIN_OPTS.includes(d.bins)) d.bins = 'auto';
   if (d.scale != null && !SCALES.includes(d.scale)) d.scale = null;
+  const col = stripColorOf(d);
+  d.color = col.startsWith('obs:') && !colorColumns(s).includes(col.slice(4)) ? 'group' : col;
+  if (d.color_scale != null && !SCALES.includes(d.color_scale)) d.color_scale = null;
+  if (d.colormap != null && !COLORSCALES.includes(d.colormap)) d.colormap = null;
   return d;
 }
 
@@ -376,7 +416,12 @@ export function withDims(c: PlotControls, d: Dims, s: DatasetSummary | null = da
 }
 
 /** What the legend highlight belongs to (1D: the group column; else the color): a change clears it. */
-const legendKey = (c: PlotControls) => (c.n_dimensions === '1D' ? `g|${c.dist?.group ?? ''}` : c.gene ? `gene|${c.gene.gene}` : `c|${c.color ?? ''}`);
+const legendKey = (c: PlotControls) =>
+  c.n_dimensions === '1D'
+    ? `g|${c.dist?.group ?? ''}|${c.dist?.gkind === 'strip' ? stripColorOf(c.dist) : ''}`
+    : c.gene
+      ? `gene|${c.gene.gene}`
+      : `c|${c.color ?? ''}`;
 
 /** Embeddings that can be plotted in 2D. */
 export function embeddings(s: DatasetSummary | null): { key: string; width: number }[] {
