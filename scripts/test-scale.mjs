@@ -20,7 +20,8 @@
 //     colors and draw order (deterministic), gray 9 for unselected points, the hover rows, persistence in the view;
 //   - the 1D violins' Split by: options and the 8-value cap, the 60-group message, split halves and dodged violins in
 //     the level colors, gaps, small sub-groups, selection display, the hover's sub-group, a legend row's selection with
-//     the modifiers, persistence and the view code; the Genes tab's 2-value split violins.
+//     the modifiers, persistence and the view code (numeric strip colors: jittered as the app); the Genes tab's 2-value
+//     split violins.
 //
 //   node scripts/test-scale.mjs
 import { mkdtempSync } from 'node:fs';
@@ -732,8 +733,23 @@ function transform1(v) {
   ok(/px\.strip\(/.test(codeS) && codeS.includes('color="sample"'), 'view code: strips with their Color by');
   const codeN = S.viewCode(specOf({ ...pin, controls: withD({ gkind: 'strip', color: 'gene:CD3E', color_layer: 'X' }) }, { id: 'v10', name: 'V10', created: '' }), dataset.summary);
   ok(/px\.scatter\(/.test(codeN) && codeN.includes('color_continuous_scale="Oryel"') && codeN.includes('adata[:, "CD3E"].X'), 'view code: strips colored by a gene');
+  // a number or a gene: a scatter jittered as the app's strips (the group's code + a uniform offset, fixed seed), the
+  // groups named on the x axis, so the export matches the screen
+  ok(
+    codeN.includes('groups = pd.Categorical(df["leiden"]).remove_unused_categories()') &&
+      codeN.includes('rng = np.random.default_rng(0)') &&
+      codeN.includes('df["x"] = groups.codes + rng.uniform(-0.31, 0.31, len(df))') &&
+      /px\.scatter\([\s\S]*x="x"/.test(codeN) &&
+      codeN.includes('ticktext=list(groups.categories)'),
+    'view code: numeric strip colors jittered (fixed seed), groups on the x axis',
+  );
+  const codeNum = S.viewCode(specOf({ ...pin, controls: withD({ gkind: 'strip', color: 'obs:total_counts' }) }, { id: 'v12', name: 'V12', created: '' }), dataset.summary);
+  ok(/px\.scatter\(/.test(codeNum) && codeNum.includes('rng.uniform(-0.31, 0.31, len(df))') && codeNum.includes('color="total_counts"'), 'view code: a numeric column color jittered too');
+  ok(!codeS.includes('rng.uniform') && !codeS.includes('update_xaxes'), 'view code: categorical strip colors stay px.strip');
   const codeH = S.viewCode(specOf({ ...pin, controls: withD({ group: null }) }, { id: 'v11', name: 'V11', created: '' }), dataset.summary);
   ok(/px\.histogram\(/.test(codeH) && codeH.includes('x="total_counts"'), 'view code: a histogram');
+  // VIEW_CODE_OUT=<file>: the generated code as JSON, to run in Python (plotly) by hand
+  if (process.env.VIEW_CODE_OUT) (await import('node:fs')).writeFileSync(process.env.VIEW_CODE_OUT, JSON.stringify({ gene: codeN, number: codeNum, cat: codeS, split: code2, hist: codeH }));
 
   // the Genes tab: two Split by values draw split violins too (left half the first value), more stay dodged
   const grid = Float32Array.from({ length: 11 }, (_, j) => j * 0.5);
