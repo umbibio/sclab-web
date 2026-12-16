@@ -25,8 +25,6 @@ export const SCTYPE_NOTES = {
   threshold: 'Below it: Unknown',
   saveScores: 'Adds one score column per cell type',
 };
-/** The Markers field's file types: marker tables and .gmt gene sets */
-export const SCTYPE_ACCEPT = '.csv,.tsv,.txt,.gz,.xlsx,.gmt';
 
 /** History's params of a scType run: "sctype · markers.csv (3f2a9c1d) · Immune system · clusters leiden · threshold
  *  0.25". `file`: the markers file as History names a library file (historyFileText), else null; then the recorded

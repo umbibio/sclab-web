@@ -311,12 +311,48 @@ class Files {
 
 export const files = new Files();
 
-/** History params of a library file: "markers.csv (3f2a9c1d)" (the current name, from the library when it has the
- *  fingerprint). */
-export function historyFileText(path: unknown, names: Map<string, LibraryFile> = files.bySha): string | null {
+/** History params of a file: "markers.csv (3f2a9c1d)". A library path: the file's current name (from the library when it
+ *  has the fingerprint) and its fingerprint; else the run's record of it (`rec`: sclab dev74 schema.File's
+ *  `<prefix>_file` and `<prefix>_sha256`); else null. */
+export function historyFileText(path: unknown, names: Map<string, LibraryFile> = files.bySha, rec?: { file: unknown; sha256: unknown } | null): string | null {
   const r = libRef(path);
-  if (!r) return null;
-  return `${names.get(r.sha256)?.name ?? r.name} (${r.sha256.slice(0, 8)})`;
+  if (r) return `${names.get(r.sha256)?.name ?? r.name} (${r.sha256.slice(0, 8)})`;
+  if (rec && typeof rec.file === 'string' && rec.file && typeof rec.sha256 === 'string' && rec.sha256) return `${rec.file} (${rec.sha256.slice(0, 8)})`;
+  return null;
+}
+
+/** The file records of a run (sclab dev74 schema.File: `<prefix>_file`, `<prefix>_sha256`, `<prefix>_size`), by
+ *  prefix, with the param that named the file: `<prefix>_path`, else `<prefix>`, else the one whose path ends in the
+ *  recorded name (a `record_as` prefix, e.g. scBAMqc's bam_qc for `path`), else none. */
+export function fileRecords(p: Record<string, unknown> | null | undefined): { prefix: string; param: string | null; file: string; sha256: string }[] {
+  if (!p) return [];
+  const out: { prefix: string; param: string | null; file: string; sha256: string }[] = [];
+  for (const [k, file] of Object.entries(p)) {
+    const prefix = k.endsWith('_file') ? k.slice(0, -5) : '';
+    const sha256 = p[`${prefix}_sha256`];
+    if (!prefix || typeof file !== 'string' || typeof sha256 !== 'string') continue;
+    const base = (v: unknown) => (typeof v === 'string' ? v.split('/').pop() : undefined);
+    const named = [`${prefix}_path`, prefix].find((n) => n in p && n !== k);
+    const param = named ?? Object.keys(p).find((n) => n !== k && base(p[n]) === file) ?? null;
+    out.push({ prefix, param, file, sha256 });
+  }
+  return out;
+}
+
+/** History's params with every file as History names it (historyFileText): a run's file record under the param that
+ *  named the file ("path=meta.csv (3f2a9c1d)"), its `_file`, `_sha256` and `_size` dropped; a library path elsewhere
+ *  by its current name. */
+export function historyFiles(p: Record<string, unknown> | null | undefined, names: Map<string, LibraryFile> = files.bySha): Record<string, unknown> | null | undefined {
+  const recs = fileRecords(p);
+  if (!p || (!recs.length && !Object.values(p).some((v) => libRef(v)))) return p;
+  const out: Record<string, unknown> = {};
+  const drop = new Set(recs.flatMap((r) => [`${r.prefix}_sha256`, `${r.prefix}_size`, ...(r.param ? [`${r.prefix}_file`] : [])]));
+  for (const [k, v] of Object.entries(p)) {
+    if (drop.has(k)) continue;
+    const r = recs.find((x) => x.param === k || (!x.param && `${x.prefix}_file` === k));
+    out[k] = r ? (historyFileText(r.param ? v : null, names, r) ?? v) : (historyFileText(v, names) ?? v);
+  }
+  return out;
 }
 
 /** A replay's check of an entry's files on backend `b`: the entry with each library path as `b`'s copy (by fingerprint),
@@ -391,13 +427,15 @@ export class FileFieldState {
     kind: FileKind | FileKind[],
     /** a library file chosen (from the list, Upload…, Server file…, Use current) */
     private readonly pick: (f: LibraryFile) => void,
+    /** the files it takes (a File param's `accept`: fileParamField); default: any of its kinds */
+    private readonly takes: (name: string) => boolean = () => true,
   ) {
     this.kinds = Array.isArray(kind) ? kind : [kind];
     this.kind = this.kinds[0];
   }
 
   private ofKinds(): LibraryFile[] {
-    return this.kinds.length === 1 ? files.ofKind(this.kind) : files.list.filter((f) => this.kinds.includes(f.kind));
+    return (this.kinds.length === 1 ? files.ofKind(this.kind) : files.list.filter((f) => this.kinds.includes(f.kind))).filter((f) => this.takes(f.name));
   }
 
   /** The value changed (or the library did): what it names here. */

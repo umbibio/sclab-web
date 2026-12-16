@@ -31,13 +31,24 @@
     values,
     locked,
     set,
-  }: { step: string; label: string; values: Record<string, unknown>; locked: boolean; set: (param: string, v: unknown) => void } = $props();
+    accept = '.csv,.tsv,.txt,.gz,.xlsx',
+    takes = undefined,
+  }: {
+    step: string;
+    label: string;
+    values: Record<string, unknown>;
+    locked: boolean;
+    set: (param: string, v: unknown) => void;
+    /** the File param's suffixes (fileParamField): the upload's accept attribute, the files the picker and dialog take */
+    accept?: string;
+    takes?: (name: string) => boolean;
+  } = $props();
 
-  const ACCEPT = '.csv,.tsv,.txt,.gz,.xlsx';
   const uid = $derived(`p-${step}-path`.replace(/\s+/g, '_'));
   const path = $derived(typeof values.path === 'string' ? values.path : '');
   /** the picker: the library's cell tables; a file chosen there is previewed, then set */
-  const field = new FileFieldState('table', (f) => void take(f));
+  // svelte-ignore state_referenced_locally
+  const field = new FileFieldState('table', (f) => void take(f), takes);
   $effect(() => {
     void files.list;
     void field.resolve(path);
@@ -233,7 +244,7 @@
 
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
-  <FilePicker st={field} id={uid} {locked} {busy} accept={ACCEPT} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
+  <FilePicker st={field} id={uid} {locked} {busy} {accept} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
   {#if fetching}
     <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching.name}</span></span>
   {/if}
@@ -261,7 +272,7 @@
     </div>
   {/if}
 </div>
-{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} {tableUrl} onuse={useTable} onclose={() => (browsing = false)} />{/if}
+{#if browsing}<TableDialog origin={dataset.s3Dir} serverDir={dataset.serverDir} {tableUrl} accept={takes} onuse={useTable} onclose={() => (browsing = false)} />{/if}
 
 <style>
   .param {

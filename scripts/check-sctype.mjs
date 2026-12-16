@@ -104,4 +104,33 @@ assert(st.reason === null && st.params.weight_col.value === false && st.params.w
 const off = await call('step.run', { step: 'sctype', params: { ...base_, markers_path: '/data/long.csv', key_added: 'noweight', weight_col: false } });
 assert(off.entry.params.weight_col === false, `History records weight_col false (${JSON.stringify(off.entry.params.weight_col)})`);
 assert((await call('session.code')).code.includes('weight_col=False'), 'the code passes weight_col=False');
+// sclab dev74: Markers is a File param (the app's Files picker, from its kind and suffixes: no .gmt.gz), empty null
+const fileParam = (await call('steps.list')).find((s) => s.name === 'sctype').params.find((p) => p.name === 'markers_path');
+assert(fileParam.type === 'File' && fileParam.kind === 'markers' && fileParam.what === 'Markers file' && fileParam.default === null, `Markers: a File param (${JSON.stringify(fileParam)})`);
+assert(fileParam.accept.includes('.gmt') && fileParam.accept.includes('.csv.gz') && !fileParam.accept.includes('.gmt.gz'), `Markers: its suffixes ${fileParam.accept}`);
+assert((await call('step.panel_state', { step: 'sctype', unset: ['markers_path'] })).params.markers_path.value === null, 'Markers: empty (unset) is null');
+
+// a library file (the worker's /files/<sha256>/<name>, mounted for the call): recorded, renamed in Files, replayed under
+// its new name (rpc's _file_renamed: the record follows); changed under the same path: refused up front, nothing applied
+const sha = py.runPython(`
+import hashlib, shutil
+sha = hashlib.sha256(open("/data/long.csv", "rb").read()).hexdigest()
+os.makedirs(f"/files/{sha}", exist_ok=True)
+shutil.copy("/data/long.csv", f"/files/{sha}/markers.csv")
+sha`);
+const libRun = await call('step.run', { step: 'sctype', params: { ...base_, markers_path: `/files/${sha}/markers.csv`, key_added: 'libtype' } });
+const rec = libRun.entry.params;
+assert(rec.markers_file === 'markers.csv' && rec.markers_sha256 === sha && rec.markers_size > 0, `History: the record (${rec.markers_file}, ${rec.markers_sha256?.slice(0, 8)}, ${rec.markers_size})`);
+const libEntry = libRun.entry;
+py.runPython(`os.rename(f"/files/${sha}/markers.csv", f"/files/${sha}/renamed.csv")`);
+await call('dataset.open', { path: '/data/syn.h5ad', name: 'syn.h5ad', roles: { X: 'lognorm', counts: 'counts' }, analyze: 'X' });
+const renamed = { ...libEntry, params: { ...libEntry.params, markers_path: `/files/${sha}/renamed.csv` } };
+const rep = await call('session.replay', { entries: [renamed] });
+assert(rep.history.at(-1).params.markers_file === 'renamed.csv', `replay after a rename in Files: the record follows (${rep.history.at(-1).params.markers_file})`);
+py.runPython(`open(f"/files/${sha}/renamed.csv", "a").write("Gene000,T9,1.0\\n")`);
+await call('dataset.open', { path: '/data/syn.h5ad', name: 'syn.h5ad', roles: { X: 'lognorm', counts: 'counts' }, analyze: 'X' });
+const refused = JSON.parse(await rpcReply(py, 'session.replay', { entries: [renamed] }));
+assert(!refused.ok && refused.error.message.includes("Markers file 'renamed.csv' is missing or changed (sha256 differs)"), `replay of a changed markers file: refused (${refused.error?.message.split('\n').at(-1)})`);
+const left = (await call('dataset.summary')).history.filter((h) => h.status === 'success' && h.step === 'Cell type (scType)').length;
+assert(left === 0, 'replay refused: nothing applied');
 console.log('check-sctype: all passed');
