@@ -4,9 +4,9 @@
      numeric obs columns), in 3D X, Y and Z (picking another axis's component swaps the two), in 1D the Variable (a
      component, a numeric obs column or a gene: search, then a removable chip with its layer). Color: the obs column, or
      a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
-     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips: Color by under Group by,
+     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips: Color by under the switch,
      "Group (leiden)", "None", then the 2D color list with a gene search, a numeric one with its Color scale and
-     Colormap; violins: Split by under Group by, None then the other categorical columns, over 8 values off). Size:
+     Colormap; violins: Split by under the switch, None then the other categorical columns, over 8 values off). Size:
      marker size, emphasize.
      Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
      Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
@@ -366,6 +366,11 @@
           {#each groupOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
+      <div class="seg two-seg" role="radiogroup" aria-label={grouped ? 'Group shape' : 'Distribution shape'}>
+        {#each shapes as [v, label] (v)}
+          <button type="button" role="radio" data-sc="seg" aria-checked={shapeNow === v} class:on={shapeNow === v} onclick={() => pickShape(v)}>{label}</button>
+        {/each}
+      </div>
       {#if violins}
         <label class="lab"
           >Split by
@@ -419,11 +424,6 @@
           </label>
         {/if}
       {/if}
-      <div class="seg two-seg" role="radiogroup" aria-label={grouped ? 'Group shape' : 'Distribution shape'}>
-        {#each shapes as [v, label] (v)}
-          <button type="button" role="radio" data-sc="seg" aria-checked={shapeNow === v} class:on={shapeNow === v} onclick={() => pickShape(v)}>{label}</button>
-        {/each}
-      </div>
       {#if distScale}
         {@render scaleSeg(SCALE_FIELD.dist, 'scale-dist', distScale, (v) => plots.setDist({ scale: v }))}
       {/if}

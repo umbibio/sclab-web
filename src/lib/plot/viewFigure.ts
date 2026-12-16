@@ -1,12 +1,16 @@
 // A pinned view drawn away from the screen: its thumbnail (the points and the frame, Views tab cards) and its figure
 // for the PNG (the same figure as the plot toolbar's Save, at the size the view was pinned at). Labels follow CellPlot.
+// 1D views: the 1D plot (dist1dDraw: histogram, density, violins with their Split by, strips with their Color by) in the
+// figure with its caption, axis titles and legend; their thumbnail is that figure scaled into the card.
 import type { DatasetSummary, PlotColor } from '../backend';
 import { fmtInt } from '../state/clock.svelte';
-import type { Positions } from '../state/plotData.svelte';
-import { axisIndex, basisName, componentName, embeddings, type PlotControls } from '../state/plots.svelte';
+import type { Positions, Values } from '../state/plotData.svelte';
+import { axisIndex, basisName, componentName, distOf, embeddings, stripColorOf, varName, type PlotControls } from '../state/plots.svelte';
 import type { PlotTheme } from './colormaps';
+import { distModel, drawDist } from './dist1dDraw';
 import { encode, fmtValue, slotColors, type Encoded } from './encode';
-import type { FigureSpec } from './exportFigure';
+import { figureCanvas, type FigureSpec } from './exportFigure';
+import { stripColor } from './stripColor';
 import type { AxisScale } from './scale';
 import { scaleSuffix } from './scaleText';
 import { autoMarkerSize, buildAtlas, drawPoints, equalize, fitView, type Rect, type View } from './render';
@@ -15,6 +19,8 @@ export const THUMB_W = 288;
 export const THUMB_H = 176;
 /** the scatter's box inside a figure, as CellPlot (Plot.dc.html inset 52px 8px 28px 28px) */
 const BOX = { l: 28, t: 52, r: 8, b: 28 };
+/** the 1D plot's box inside a figure, as CellPlot (40px at the bottom, then the 20px caption line) */
+const BOX1 = { l: 28, t: 52, r: 8, b: 40 + 20 };
 /** Scatter's padding around the plot rect */
 const PAD = 10;
 
@@ -119,4 +125,110 @@ export function viewFigure(
     vmin,
     vmax,
   };
+}
+
+type Categorical = Extract<PlotColor, { kind: 'categorical' }>;
+
+/** A 1D view's data, as the cell plot reads it (distRequest): the values, the group, the strips' color, the Split by. */
+export interface DistData {
+  values: Values;
+  group: Categorical | null;
+  color: PlotColor | null;
+  split: Categorical | null;
+}
+
+/** The figure of a 1D view at `size` (CSS px), its plot drawn at `scale` device px per CSS px (as the plot toolbar's
+ *  Save: the 1D plot as a raster in the box, the caption, axis titles and legend around it). No highlight, no selection. */
+export function distFigure(
+  c: PlotControls,
+  data: DistData,
+  size: [number, number],
+  theme: PlotTheme,
+  summary: DatasetSummary | null,
+  scale: number,
+): FigureSpec | null {
+  const [w, h] = size;
+  const d = distOf(c, summary);
+  const vals = data.values;
+  const n = vals.values.length;
+  const group = data.group;
+  const grouped = !!group;
+  const splitC = grouped && d.gkind === 'violin' && d.split ? data.split : null;
+  const model = distModel({
+    values: vals.values,
+    scale: vals.scale,
+    group: group ? { codes: group.codes, categories: group.categories } : null,
+    split: splitC ? { codes: splitC.codes, categories: splitC.categories } : null,
+  });
+  if (!model) return null;
+  const plain = { highlight: [], colorscale: 'viridis' as const, emphasize: false, gene: false };
+  const strip = grouped && d.gkind === 'strip';
+  const by = stripColorOf(d);
+  const colored = strip && by !== 'group' && by !== 'none';
+  const sc = strip && group ? stripColor(n, by, group, colored ? data.color : null, { highlight: [], colormap: d.colormap ?? null, scale: d.color_scale ?? null }) : null;
+  const legendEnc = strip ? (sc?.legend ?? null) : splitC ? encode(splitC.codes.length, splitC, plain) : group ? encode(group.codes.length, group, plain) : null;
+  const enc = legendEnc ?? encode(0, null, plain);
+  const width = embeddings(summary).find((o) => o.key === c.data_key)?.width ?? 0;
+  const short = varName(c.data_key, d.v, width);
+  const valueLabel = (vals.label || short) + scaleSuffix(vals.scale);
+  const legendTitle = colored ? by.slice(by.indexOf(':') + 1) : splitC ? (d.split ?? '') : (d.group ?? '');
+  const lg = enc.legend;
+  const vmin = lg.kind === 'continuous' ? fmtValue(lg.min) : '';
+  const vmax = lg.kind === 'continuous' ? fmtValue(lg.max) : '';
+  const lw = legendWidth(enc, legendTitle, vmin, vmax, theme);
+  const bw = Math.max(10, w - BOX1.l - BOX1.r);
+  const bh = Math.max(10, h - BOX1.t - BOX1.b);
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(bw * scale));
+  cv.height = Math.max(1, Math.round(bh * scale));
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  // the legend sits at the figure's right edge (12px in): the plot keeps clear of it
+  drawDist(ctx, model, bw, bh, scale, { hist: d.hist, bins: d.bins, gkind: d.gkind, highlight: [], band: null, cells: null, theme, right: lw ? lw + 12 : 0, color: strip ? (sc?.enc ?? null) : null });
+  return {
+    w,
+    h,
+    box: { l: BOX1.l, t: BOX1.t },
+    rect: { l: 0, t: 0, w: bw, h: bh },
+    view: { x0: 0, x1: 1, y0: 0, y1: 1 },
+    diameter: 0,
+    opacity: 1,
+    theme,
+    x: new Float32Array(0),
+    y: new Float32Array(0),
+    enc,
+    title: short || 'none',
+    colorLabel: d.group ?? '',
+    capMid: grouped ? 'grouped by' : '',
+    nCells: fmtInt(n),
+    xLabel: grouped ? (d.group ?? '') : valueLabel,
+    yLabel: grouped ? valueLabel : d.hist === 'density' ? 'Density' : 'Cells',
+    ticks: null,
+    legendTitle,
+    vmin,
+    vmax,
+    raster: { canvas: cv, w: bw, h: bh },
+  };
+}
+
+/** A 1D view's thumbnail as a PNG data URL: its figure at the pinned `size`, scaled into the card (centered on the
+ *  background, framed). '' when it can't be drawn. */
+export function distThumb(c: PlotControls, data: DistData, size: [number, number], theme: PlotTheme, summary: DatasetSummary | null): string {
+  const [w, h] = size;
+  const k = Math.min((THUMB_W - 8) / w, (THUMB_H - 8) / h);
+  const fig = distFigure(c, data, size, theme, summary, k);
+  if (!fig) return '';
+  const cv = document.createElement('canvas');
+  cv.width = THUMB_W;
+  cv.height = THUMB_H;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return '';
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, THUMB_W, THUMB_H);
+  // the figure drawn at the card's scale (sharp text), then placed
+  ctx.drawImage(figureCanvas(fig, k), (THUMB_W - w * k) / 2, (THUMB_H - h * k) / 2);
+  ctx.strokeStyle = theme.frame;
+  ctx.lineWidth = 1;
+  ctx.strokeRect(0.5, 0.5, THUMB_W - 1, THUMB_H - 1);
+  return cv.toDataURL('image/png');
 }

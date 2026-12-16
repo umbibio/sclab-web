@@ -2,7 +2,7 @@
 // the notebook), written here for 2D scatters because that module needs ipywidgets and plotly, which Pyodide lacks.
 // It draws the view with plotly express from `adata`; as sclab's, no "Emphasize values" sizes and no selection.
 // 1D views (the app's own, web.dist): a histogram, violins (Split by: split violins for 2 values, else dodged) or
-// strips (with their Color by).
+// strips (with their Color by; a number or a gene: a scatter jittered as the app jitters the strips).
 import type { DatasetSummary, ViewSpec } from '../backend';
 import { defaultLayer, nValues } from '../state/genes';
 import { axisIndex, embeddings, stripColorOf, varName, varParts, type DistSpec } from '../state/plots.svelte';
@@ -88,12 +88,28 @@ function distParts(spec: ViewSpec, d: DistSpec, summary: DatasetSummary | null):
         if (gene) lines.push(`df[${literal(gene)}] = ${geneExpr(gene, d.color_layer ?? null, summary).text}`);
         else if (c !== d.group && c !== name) col(c);
         const numeric = !!gene || summary?.obs.find((o) => o.name === c)?.kind === 'numeric';
-        kw.push(['color', c]);
-        // plotly's strip takes categories only: a number colors a scatter (no jitter)
+        // plotly's strip takes categories only: a number colors a scatter, its x the group's code plus a uniform jitter
+        // (fixed seed) over the app's strip width (±0.31 of a group), the groups named on the axis
         if (numeric) {
           func = 'px.scatter';
-          kw.push(['color_continuous_scale', d.colormap ?? (gene ? 'Oryel' : 'viridis')]);
-        }
+          const xj = [name, c, d.group].includes('x') ? 'x_jitter' : 'x';
+          // the groups with cells, in category order (as the app places them)
+          lines.push(
+            `df = df.dropna(subset=${literal([name, d.group])})`,
+            `groups = pd.Categorical(df[${literal(d.group)}]).remove_unused_categories()`,
+            'rng = np.random.default_rng(0)',
+            `df[${literal(xj)}] = groups.codes + rng.uniform(-0.31, 0.31, len(df))`,
+          );
+          kw[0] = ['x', xj];
+          kw.push(['color', c], ['color_continuous_scale', d.colormap ?? (gene ? 'Oryel' : 'viridis')], ['hover_data', [d.group]]);
+          after.push(
+            call('fig.update_xaxes', [], [
+              ['tickvals', new Name('list(range(len(groups.categories)))')],
+              ['ticktext', new Name('list(groups.categories)')],
+              ['title_text', d.group],
+            ]),
+          );
+        } else kw.push(['color', c]);
       }
     }
     if (scale === 'log') kw.push(['log_y', true]);
