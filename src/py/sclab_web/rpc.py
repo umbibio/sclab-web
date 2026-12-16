@@ -2009,6 +2009,7 @@ def session_replay(entries: list):
     # may send only the entries still to apply (one at a time, for "Replaying 2/3"), so prepend
     # the history the dataset already has unless the entries already include it.
     done = read_step_history(session.adata)
+    entries = [_file_renamed(e) for e in entries]
     if not _starts_with(entries, done):
         entries = list(done) + list(entries)
     t0 = time.perf_counter()
@@ -2024,6 +2025,40 @@ def session_replay(entries: list):
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
+
+
+def file_params(step: Any) -> list:
+    """The File params (sclab dev74 ``schema.File``) of the open session's step ``step`` (its name or its History
+    description), from its schema; [] without a session, for an unknown step, or an sclab without File."""
+    try:
+        from sclab.dataset.processor import schema
+    except ImportError:  # pragma: no cover
+        return []
+    kind = getattr(schema, "File", None)
+    if kind is None or S.session is None or not isinstance(step, str) or not step:
+        return []
+    try:
+        st = S.session._step(step, available=False)
+    except Exception:  # noqa: BLE001 - not a step here: the call itself says so
+        return []
+    params = getattr(st, "params", None) or getattr(getattr(st, "step", None), "params", None) or ()
+    return [p for p in params if isinstance(p, kind)]
+
+
+def _file_renamed(entry: Any) -> Any:
+    """A History entry whose File param names a library file renamed since the run (files.py: the path carries the
+    current name and the same fingerprint): its ``<prefix>_file`` record follows the path, so sclab's replay compares
+    what it records now with what it recorded then (the same contents: the fingerprint and sha256 agree)."""
+    params = entry.get("params") if isinstance(entry, dict) else None
+    if not isinstance(params, dict):
+        return entry
+    out = params
+    for p in file_params(entry.get("step")):
+        r = files.ref(params.get(p.name))
+        name, sha = params.get(f"{p.prefix}_file"), params.get(f"{p.prefix}_sha256")
+        if r is not None and isinstance(name, str) and name != r[1] and sha == r[0]:
+            out = {**out, f"{p.prefix}_file": r[1]}
+    return entry if out is params else {**entry, "params": out}
 
 
 def _starts_with(entries: list, done: list) -> bool:

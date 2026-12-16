@@ -37,7 +37,7 @@ import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { exprMarks, ranMarks, runKey } from './ranmarks';
 import { checkEntryFiles, files } from './files.svelte';
-import { FILES_TEXT } from '../files';
+import { FILES_TEXT, fileRefusal } from '../files';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 import { hostLock } from './kernelLock.svelte';
@@ -1787,6 +1787,9 @@ class Steps {
             summary = await runtime.backend.call('session.replay', { entries: [fc.entry] });
           } catch (e) {
             if (toErrorInfo(e).type === 'Stopped') throw e;
+            // sclab refused a file it read that is missing or changed (a File param's record): say which
+            const why = fileRefusal(toErrorInfo(e).message);
+            if (why) toasts.push('warning', FILES_TEXT.replayRefused(label, why));
             lostFrom = i;
             break;
           }

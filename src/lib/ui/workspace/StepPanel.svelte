@@ -42,7 +42,8 @@
   import SizeNotice from './SizeNotice.svelte';
   import TableField from './TableField.svelte';
   import FileField from '../files/FileField.svelte';
-  import { ANNOTATE_BY, SCTYPE_ACCEPT, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
+  import { ANNOTATE_BY, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
+  import { fileParamField } from '../../files';
   import { KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
   import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
   import { basisName } from '../../state/plots.svelte';
@@ -293,10 +294,15 @@
               <!-- the Genes tab has no color scale (HANDOFF "Genes plot tab": Color scale is gone) -->
             {:else if umap && p.name === 'n_components'}
               <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
-            {:else if schema.name === 'attach_metadata' && p.name === 'path'}
-              <TableField step={name} label={p.label} values={vals} locked={ctlOff} set={(k, v) => steps.setValue(name, k, v)} />
-            {:else if sct && p.name === 'markers_path'}
-              <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? 'Markers'} kind={['markers', 'gene_sets']} accept={SCTYPE_ACCEPT} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+            {:else if p.type === 'File'}
+              <!-- any File param (sclab dev74 schema.File; scType's Markers, a plugin's table): the Files picker, its kinds
+                   and suffixes from the param; Attach Metadata's Table with its match line (TableField) -->
+              {@const ff = fileParamField(p)}
+              {#if schema.name === 'attach_metadata' && p.name === 'path'}
+                <TableField step={name} label={p.label} values={vals} locked={ctlOff} accept={ff.accept} takes={ff.takes} set={(k, v) => steps.setValue(name, k, v)} />
+              {:else}
+                <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? p.label} kind={ff.kinds} accept={ff.accept} takes={ff.takes} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+              {/if}
             {:else if sct && p.name === 'cluster_key'}
               <div class="param">
                 <span class="lbl" id="p-{name}-annotate-by">Annotate by</span>

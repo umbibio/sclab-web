@@ -320,7 +320,7 @@ def xlsx_temp(key: str):
 # machine; the History row shows it relative to the root). A table is picked from the server's files
 # (table.server_file) or comes from this browser or a URL (table.adopt: a temp file moved to UPLOAD_DIR). Whatever path
 # a table call carries must resolve inside the server's root (symlinks followed): _inside_root, applied to
-# table.preview and to the Attach Metadata step's calls (_table_guard).
+# table.preview and to the calls of every step with a File param (_table_guard; session.replay: _replay_guard).
 
 UPLOAD_DIR = ".sclab/uploads"
 _COMPOUND = (".csv.gz", ".tsv.gz", ".txt.gz")
@@ -384,16 +384,12 @@ def table_adopt(path: str, name: str):
     return _staged_table(os.path.abspath(target))
 
 
-# the steps that read a file, by their file param: Attach Metadata's table, scType's markers (a library file)
-_FILE_PARAMS = {"attach_metadata": "path", "sctype": "markers_path"}
-
-
 def _table_guard(fn, direct: bool = False):
-    """A handler of a call that reads Attach Metadata's table: its path must be inside the root (_inside_root), and what
-    is read is the absolute path that was checked (a contents path is made absolute: the step records that one).
-    ``direct``: ``path`` is a parameter of the call (table.preview); else the call is a step's (panel, run, action),
-    and only the file param of a step in _FILE_PARAMS counts (attach_metadata's ``path``, sctype's ``markers_path``):
-    other steps' calls pass."""
+    """A handler of a call that reads a step's file: its path must be inside the root (_inside_root), and what is read
+    is the absolute path that was checked (a contents path is made absolute: the step records that one). ``direct``:
+    ``path`` is a parameter of the call (table.preview); else the call is a step's (panel, run, action), and every File
+    param of the step (sclab's schema.File: Attach Metadata's ``path``, scType's ``markers_path``, a plugin's;
+    rpc.file_params) counts: a step without one passes."""
 
     def handler(*a, **kw):
         # a library path (files.py; the browser's after a move) reads this kernel's copy of the same fingerprint
@@ -401,11 +397,31 @@ def _table_guard(fn, direct: bool = False):
             path = kw.get("path")
             if isinstance(path, str) and path:
                 kw["path"] = _inside_root(files.localize(path))
-        elif (key := _FILE_PARAMS.get(str(kw.get("step", "")).lower().replace(" ", "_"))) is not None:
+        else:
             params = kw.get("params") or {}
-            path = params.get(key)
-            if isinstance(path, str) and path:
-                kw["params"] = {**params, key: _inside_root(files.localize(path))}
+            checked = {
+                p.name: _inside_root(files.localize(params[p.name]))
+                for p in rpc.file_params(kw.get("step"))
+                if isinstance(params.get(p.name), str) and params[p.name]
+            }
+            if checked:
+                kw["params"] = {**params, **checked}
+        return fn(*a, **kw)
+
+    handler.__doc__ = fn.__doc__
+    return handler
+
+
+def _replay_guard(fn):
+    """session.replay: every File param of the entries to replay (rpc.file_params) inside the root, else ValueError
+    before anything runs. The recorded paths stay as they are (sclab compares them with what the replay records)."""
+
+    def handler(*a, **kw):
+        for e in kw.get("entries") or []:
+            params = (e.get("params") if isinstance(e, dict) else None) or {}
+            for p in rpc.file_params(e.get("step")):
+                if isinstance(params.get(p.name), str) and params[p.name]:
+                    _inside_root(files.localize(params[p.name]))
         return fn(*a, **kw)
 
     handler.__doc__ = fn.__doc__
@@ -1295,6 +1311,7 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["table.preview"] = _table_guard(rpc.table_preview, direct=True)
     for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
         rpc.HANDLERS[name] = _table_guard(fn)
+    rpc.HANDLERS["session.replay"] = _replay_guard(rpc.session_replay)
     files.install_kernel(_root, _temp_abs, _inside_root)  # the Files library under <root>/.sclab/files
     if not _atexit_set:
         atexit.register(_cleanup)

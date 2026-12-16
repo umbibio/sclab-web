@@ -195,6 +195,9 @@ def test_attach_metadata_from_a_library_file_and_its_replay(root, comm):
     assert pv["matched"] == 60 and pv["on"] == "barcode"
     run = ok(comm.call("step.run", {"step": "attach_metadata", "params": {"path": f["path"], "on": "barcode"}}, timeout=120))
     assert run["entry"]["params"]["path"] == f["path"]  # History records {name, sha256} in the path
+    # and sclab (dev74, schema.File) its record: name, sha256 (the library's fingerprint) and size
+    rec = run["entry"]["params"]
+    assert (rec["path_file"], rec["path_sha256"], rec["path_size"]) == ("meta.csv", f["sha256"], f["size"])
     ok(comm.call("files.use", {"sha256": f["sha256"], "use": {"dataset": "syn.h5ad", "step": "attach_metadata", "label": "Attach metadata"}}))
     # the code reads the plain name, with the fingerprint; a rename shows in it
     ok(comm.call("files.rename", {"sha256": f["sha256"], "name": "cells.csv"}))
@@ -208,6 +211,7 @@ def test_attach_metadata_from_a_library_file_and_its_replay(root, comm):
     ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad", "replace": True}, timeout=120))
     replayed = ok(comm.call("session.replay", {"entries": [{**entry, "params": {**entry["params"], "path": res["path"]}}]}, timeout=120))
     assert any(c["name"] == "cell_type" for c in replayed["obs"])
+    assert replayed["history"][-1]["params"]["path_file"] == "cells.csv"  # the record follows the rename (rpc._file_renamed)
     # used: removal refused, then forced; the History's file is missing
     r = comm.call("files.remove", {"sha256": f["sha256"]})
     assert r["ok"] is False and r["error"]["type"] == "FileInUse"

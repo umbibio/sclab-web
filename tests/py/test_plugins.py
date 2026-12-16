@@ -129,6 +129,34 @@ class NoName(ProcessorStepBase):
     params = [schema.Bool("x", "X")]
 '''
 
+FILEPLUG = '''
+import pandas as pd
+
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_step
+
+
+@register_step("Annotation", short_label="Fake table")
+class FakeTable(ProcessorStepBase):
+    """A plugin step with a File param (sclab dev74 schema.File): a table of barcodes and a label, joined into obs."""
+
+    name = "fake_table"
+    description = "Fake Table"
+    params = [schema.File("table_path", "Table", (".csv", ".csv.gz"), kind="table", what="Fake table")]
+
+    def validate(self, params):
+        return None if params.get("table_path") else "Choose a table"
+
+    def to_code(self, params):
+        return f"import pandas as pd\\nadata.obs['fake_tab'] = pd.read_csv({params['table_path']!r}, index_col=0)['label']"
+
+    def function(self, table_path=None):
+        t = pd.read_csv(table_path, index_col=0)
+        adata = self.parent.dataset.adata
+        adata.obs["fake_tab"] = t["label"].reindex(adata.obs_names).astype("category")
+'''
+
 PLUGINS = {  # distribution -> (module, its source, entry point value)
     "fakeplug": ("fakeplug", FAKE, "fakeplug"),
     "brokenplug": ("brokenplug", BROKEN, "brokenplug"),
@@ -136,6 +164,7 @@ PLUGINS = {  # distribution -> (module, its source, entry point value)
     "badplug": ("badplug", BADINIT, "badplug"),
     "needplug": ("needplug", NEEDPKG, "needplug"),
     "nonameplug": ("nonameplug", NONAME, "nonameplug"),
+    "fileplug": ("fileplug", FILEPLUG, "fileplug"),
 }
 
 
@@ -302,3 +331,57 @@ def test_imported_before_load(site):
     got = by_name(call("env.info")["plugins"])
     assert got["fake"]["error"] is None
     assert [s["name"] for s in got["fake"]["steps"]] == ["fake_label"]
+
+
+def test_file_param_from_the_schema(data, tmp_path):
+    """A plugin step with a File param (sclab dev74 schema.File): steps.list gives its type, suffixes and kind (the app
+    renders the Files picker for it), rpc.file_params finds it (the kernel's root guard), a run records the file's
+    name, sha256 and size, and a replay refuses a changed file with sclab's words."""
+    st = next(s for s in call("steps.list") if s["name"] == "fake_table")
+    (p,) = st["params"]
+    assert (p["type"], p["name"], p["accept"], p["kind"], p["default"], p["what"]) == (
+        "File", "table_path", [".csv", ".csv.gz"], "table", None, "Fake table")
+    assert [f.name for f in rpc.file_params("fake_table")] == ["table_path"]
+    assert [f.name for f in rpc.file_params("Fake Table")] == ["table_path"]  # by its History description too
+    assert [f.name for f in rpc.file_params("attach_metadata")] == ["path"]
+    assert rpc.file_params("fake_label") == [] and rpc.file_params("no_such_step") == [] and rpc.file_params(None) == []
+    assert call("step.panel_state", step="fake_table", params={})["params"]["table_path"]["value"] is None  # empty: null
+    table = tmp_path / "labels.csv"
+    table.write_text("barcode,label\n" + "\n".join(f"c{i},L{i % 2}" for i in range(40)) + "\n")
+    out = call("step.run", step="fake_table", params={"table_path": str(table)})
+    rec = out["entry"]["params"]
+    assert rec["table_path"] == str(table) and rec["table_file"] == "labels.csv" and rec["table_size"] == table.stat().st_size
+    assert len(rec["table_sha256"]) == 64
+    history = out["summary"]["history"]
+    # the same table: replays; a changed one: refused, nothing applied, sclab's words (the app maps them: fileRefusal)
+    call("dataset.open", path=data, name=data)
+    call("session.replay", entries=history)
+    assert "fake_tab" in rpc.S.adata.obs
+    call("dataset.open", path=data, name=data)
+    table.write_text("barcode,label\nc0,X\n")
+    err = fail("session.replay", entries=history)
+    assert err["type"] == "ValueError" and "Fake table 'labels.csv' is missing or changed (sha256 differs)" in err["message"], err
+    assert "fake_tab" not in rpc.S.adata.obs
+
+
+def test_file_record_follows_a_renamed_library_file(data, tmp_path):
+    """A library file renamed after the run (files.py: the path carries the new name, the same fingerprint): the replay
+    sends the new path; rpc's _file_renamed makes the record follow it, so sclab sees the params it records."""
+    import hashlib
+
+    body = "barcode,label\n" + "\n".join(f"c{i},L{i % 3}" for i in range(40)) + "\n"
+    sha = hashlib.sha256(body.encode()).hexdigest()
+    folder = tmp_path / "files" / sha
+    folder.mkdir(parents=True)
+    (folder / "labels.csv").write_text(body)
+    entry = call("step.run", step="fake_table", params={"table_path": str(folder / "labels.csv")})["entry"]
+    assert entry["params"]["table_sha256"] == sha
+    (folder / "labels.csv").rename(folder / "renamed.csv")
+    call("dataset.open", path=data, name=data)
+    moved = {**entry, "params": {**entry["params"], "table_path": str(folder / "renamed.csv")}}
+    call("session.replay", entries=[moved])
+    got = call("dataset.summary")["history"][0]["params"]
+    assert got["table_file"] == "renamed.csv" and got["table_sha256"] == sha
+    # another fingerprint in the path than recorded: not a rename, left to sclab
+    other = {**entry, "params": {**entry["params"], "table_path": str(tmp_path / "files" / ("0" * 64) / "renamed.csv")}}
+    assert rpc._file_renamed(other) is other

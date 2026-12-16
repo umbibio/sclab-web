@@ -126,7 +126,7 @@ def test_adopt_keeps_a_table_under_uploads(root, comm):
 
 
 def test_sctype_markers_path_inside_the_root(root, comm):
-    # scType's markers file goes through the same guard (kernel._FILE_PARAMS): a path outside the root is refused, a
+    # scType's markers file goes through the same guard (kernel._table_guard: its File params from the schema): a path outside the root is refused, a
     # contents path is read as the absolute one (synthetic markers on the synthetic genes g0..g39)
     (root / "data" / "markers.csv").write_text("gene,cell_type\n" + "\n".join(f"g{i},T{i % 2}" for i in range(8)) + "\n")
     ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad"}, timeout=120))
@@ -139,3 +139,53 @@ def test_sctype_markers_path_inside_the_root(root, comm):
     # the other params pass the guard as they are: weight_col False (no weights) is not coerced to null or ""
     off = ok(comm.call("step.panel_state", {"step": "sctype", "params": {"markers_path": "data/markers.csv", "weight_col": False}}))
     assert off["params"]["weight_col"]["value"] is False and off["params"]["weight_col"]["visible"]
+
+
+KFILE_STEP = '''
+from sclab.dataset.processor import schema
+from sclab.dataset.processor.step import ProcessorStepBase
+from sclab.methods import register_step
+
+
+@register_step("Annotation")
+class KFile(ProcessorStepBase):
+    name = "kfile"
+    description = "K File"
+    params = [schema.File("table_path", "Table", (".csv",), kind="table"), schema.Text("note", "Note", "")]
+
+    def function(self, table_path=None, note=""):
+        self.parent.dataset.adata.uns["kfile_read"] = open(table_path).read()[:20]
+'''
+
+
+def test_any_file_param_inside_the_root(root, comm, kernel):
+    """The guard takes a step's File params from its schema (rpc.file_params), not from a list: a step registered here
+    (as a plugin's) gets it too: a path outside the root refused for its panel, run, action and replay, a contents path
+    read as the absolute one; its other params pass as they are."""
+    _, kc = kernel
+    r = run_code(kc, KFILE_STEP)
+    assert r["status"] == "ok", r
+    try:
+        ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad"}, timeout=120))
+        bad = str(root.parent / "outside" / "secret.csv")
+        for p in (bad, "data/link.csv", "../outside/secret.csv"):
+            for method, params in (
+                ("step.panel_state", {"step": "kfile", "params": {"table_path": p}}),
+                ("step.run", {"step": "kfile", "params": {"table_path": p}}),
+                ("step.action", {"step": "kfile", "action": "none", "params": {"table_path": p}}),
+                ("session.replay", {"entries": [{"step": "K File", "params": {"table_path": p}, "status": "success"}]}),
+            ):
+                r = comm.call(method, params, timeout=120)
+                assert r["ok"] is False and r["error"]["type"] == "ValueError", (method, p, r)
+        assert ok(comm.call("dataset.summary"))["history"] == []  # nothing ran
+        st = ok(comm.call("step.panel_state", {"step": "kfile", "params": {"table_path": "data/meta.csv", "note": "../x"}}))
+        assert st["params"]["table_path"]["value"] == str(root / "data/meta.csv") and st["params"]["note"]["value"] == "../x"
+        run = ok(comm.call("step.run", {"step": "kfile", "params": {"table_path": "data/meta.csv"}}, timeout=120))
+        rec = run["entry"]["params"]
+        assert rec["table_path"] == str(root / "data/meta.csv") and rec["table_file"] == "meta.csv" and len(rec["table_sha256"]) == 64
+        # the recorded entry replays (its path inside the root, as recorded)
+        ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad", "replace": True}, timeout=120))
+        ok(comm.call("session.replay", {"entries": [run["entry"]]}, timeout=120))
+    finally:
+        r = run_code(kc, "from sclab.methods import unregister_step; unregister_step('kfile')")
+        assert r["status"] == "ok", r

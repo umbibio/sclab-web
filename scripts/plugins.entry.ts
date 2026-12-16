@@ -13,3 +13,4 @@ export { default as StepCatalog } from '../src/lib/ui/workspace/StepCatalog.svel
 export { default as NeedsLoad } from '../src/lib/ui/workspace/NeedsLoad.svelte';
 export { default as PackagesSection } from '../src/lib/ui/settings/PackagesSection.svelte';
 export { reasonLink, LAYER_ROLES_STEP } from '../src/lib/state/reasonLinks';
+export { MOCK_STEPS } from '../src/lib/backend/mock';

@@ -367,8 +367,12 @@ export interface PackageList extends EnvInfo {
 export type SourceRef = { source: string };
 
 export interface ParamSchema {
-  /** 'Data': a value the UI builds itself, not a form field (Guided Pseudotime's `guide`, the path drawn on the plot) */
-  type: 'Int' | 'Float' | 'Bool' | 'Text' | 'Choice' | 'IntRange' | 'Data';
+  /** 'Data': a value the UI builds itself, not a form field (Guided Pseudotime's `guide`, the path drawn on the plot).
+   *  'File' (sclab dev74 schema.File): a file's path, or null; `accept` (suffixes, e.g. [".csv", ".csv.gz"]), `kind` (a
+   *  free hint: "table", "markers", ...), `record_as`, `what` (the replay refusal's word for it): the Files picker
+   *  (StepPanel, fileParamField). A run records `<prefix>_file`, `_sha256`, `_size` (prefix: record_as, else the name
+   *  minus "_path"). */
+  type: 'Int' | 'Float' | 'Bool' | 'Text' | 'Choice' | 'IntRange' | 'Data' | 'File';
   name: string;
   label: string;
   help: string;

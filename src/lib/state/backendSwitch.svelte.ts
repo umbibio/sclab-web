@@ -28,7 +28,7 @@ import { verdict, type Verdict } from '../ui/sizecheck/verdict';
 import { fmtSize } from './clock.svelte';
 import { dataset, plainSource } from './dataset.svelte';
 import { carryFiles, checkEntryFiles, usedFiles } from './files.svelte';
-import { FILES_TEXT } from '../files';
+import { FILES_TEXT, fileRefusal } from '../files';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
 import { s3conn } from './s3conn.svelte';
@@ -692,7 +692,16 @@ class BackendSwitch {
           summary = (await to.call('dataset.summary', {}).catch(() => null)) ?? summary;
           const last = summary.history.at(-1);
           const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
-          stop = { entry: e, label, prev, error: `${info.type}: ${firstLine(info.message)}`, landed: summary.history.length > before };
+          // sclab refused a file it read that is missing or changed (a File param's record): that is the reason
+          const why = fileRefusal(info.message);
+          stop = {
+            entry: e,
+            label,
+            prev,
+            error: why ?? `${info.type}: ${firstLine(info.message)}`,
+            ...(why ? { toast: FILES_TEXT.replayRefused(label, why) } : {}),
+            landed: summary.history.length > before,
+          };
           break;
         }
       }

@@ -8,8 +8,7 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
-import { historyFileText } from '../../state/files.svelte';
-import { libRef } from '../../files';
+import { historyFiles, historyFileText } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeText } from '../../state/sctype';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
@@ -88,10 +87,10 @@ export const rowParams = (step: string, p: Record<string, unknown> | null | unde
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
   (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
 
-/** Library files (src/lib/files.ts) as History names them: "markers.csv (3f2a9c1d)", the file's current name. */
+/** Files as History names them (historyFiles): a library file by its current name, a run's file record (sclab dev74
+ *  schema.File, any step's) by its recorded name, each with its fingerprint: "path=meta.csv (3f2a9c1d)". */
 export function libraryNames(p: Record<string, unknown> | null | undefined): Record<string, unknown> | null | undefined {
-  if (!p || !Object.values(p).some((v) => libRef(v))) return p;
-  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, historyFileText(v) ?? v]));
+  return historyFiles(p);
 }
 
 /** A row's params text in parts, the fingerprints of library files apart (muted monospace in History). */

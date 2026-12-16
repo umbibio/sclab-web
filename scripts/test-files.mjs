@@ -43,7 +43,7 @@ globalThis.document = {
   body: { appendChild() {} },
 };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, paramParts, rowParams, MockBackend, runtime, toasts, ui, KINDS, fmtCell, sctypeDefaultCluster, results } = S;
+const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, historyFiles, fileRecords, paramParts, rowParams, MockBackend, runtime, toasts, ui, KINDS, fmtCell, sctypeDefaultCluster, results } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -411,6 +411,56 @@ eq((await other.call('files.list', {})).files.length, 1, 'move again: nothing do
 // the mock reads a library table for Attach Metadata (table.preview, as the worker mounts it)
 const pvm = await mock.call('table.preview', { path: cellsFile.path });
 eq([pvm.name, pvm.columns, pvm.n_rows], ['cells.csv', ['barcode', 'cell_type', 'donor'], 2], 'table.preview of a library file');
+
+// ---------------------------------------------------------------- 4. File params (sclab dev74 schema.File), any step's
+// the field from the param: its kinds (the hint's; Gene sets for .gmt; the suffixes' without a known hint), the upload's
+// accept attribute, the files it takes
+const ffAttach = F.fileParamField({ type: 'File', kind: 'table', accept: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz'] });
+eq([ffAttach.kinds, ffAttach.accept], [['table'], '.csv,.tsv,.txt,.xlsx,.csv.gz,.gz,.tsv.gz,.txt.gz'], 'File param: Attach Metadata\'s Table');
+const ffMarkers = F.fileParamField({ kind: 'markers', accept: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz', '.gmt'] });
+eq([ffMarkers.kinds, ffMarkers.takes('sets.gmt'), ffMarkers.takes('sets.gmt.gz'), ffMarkers.takes('m.CSV')], [['markers', 'gene_sets'], true, false, true], 'File param: scType\'s Markers (no .gmt.gz)');
+const ffBam = F.fileParamField({ kind: 'table', accept: ['.csv', '.csv.gz'], record_as: 'bam_qc', what: 'BAM QC table' });
+eq([ffBam.kinds, ffBam.accept, ffBam.takes('s.bam_qc.csv.gz'), ffBam.takes('s.tsv'), ffBam.takes('s.xlsx')], [['table'], '.csv,.csv.gz,.gz', true, false, false], 'File param: a plugin\'s table (scBAMqc), only its suffixes');
+eq([F.fileParamField({ kind: 'h5ad', accept: ['.h5ad'] }).kinds, F.fileParamField({ accept: ['.gmt'] }).kinds, F.fileParamField({ kind: 'weird', accept: ['.bam'] }).kinds, F.fileParamField({}).kinds],
+  [['reference'], ['gene_sets'], ['other'], ['other']], 'File param: other hints and suffixes');
+// the field lists only the library files it takes; null and a path
+await mock.call('files.add', { file: new Blob(['barcode,x\nc1,1\n']), name: 'cells.tsv', kind: 'table' });
+await files.load();
+const bamPicked = [];
+const bamField = new FileFieldState(ffBam.kinds, (f) => bamPicked.push(f.path), ffBam.takes);
+eq([bamField.options.some((f) => f.name === 'cells.tsv'), bamField.options.every((f) => ffBam.takes(f.name)), new FileFieldState('table', () => {}).options.some((f) => f.name === 'cells.tsv')], [false, true, true], 'File param field: its suffixes only (a .tsv table left out)');
+const valuePath = (v) => (typeof v === 'string' ? v : ''); // FileField: the value, null before a file is chosen
+await bamField.resolve(valuePath(null));
+eq([bamField.status, bamField.label], ['empty', 'Choose a file'], 'File param field: null is empty');
+const cellsLib = files.list.find((f) => f.name === 'cells.csv');
+bamField.choose(cellsLib);
+eq(bamPicked, [cellsLib.path], 'File param field: the value is the library path');
+await bamField.resolve(valuePath(cellsLib.path));
+eq(bamField.status, 'ok', 'File param field: the path resolves');
+// the mock lists Attach Metadata's Table as sclab dev74 does: a File param, empty null
+const amSchema = (await mock.call('steps.list', {})).find((st) => st.name === 'attach_metadata').params.find((p) => p.name === 'path');
+eq([amSchema.type, amSchema.default, amSchema.kind], ['File', null, 'table'], 'mock: Attach Metadata\'s path is a File param');
+
+// History: a run's file record (<prefix>_file, _sha256, _size) under the param that named the file, any step's
+const fp = 'ab12cd34'.repeat(8);
+const am = { path: '/srv/root/data/meta.csv', on: 'barcode', path_file: 'meta.csv', path_sha256: fp, path_size: 120 };
+eq(fileRecords(am), [{ prefix: 'path', param: 'path', file: 'meta.csv', sha256: fp }], 'records: Attach Metadata (prefix path)');
+eq(rowParams('Attach Metadata', am, '/srv/root'), 'path=meta.csv (ab12cd34), on=barcode', 'History: Attach Metadata\'s table by its record');
+const bam = { path: 'data/s1.bam_qc.csv.gz', bam_qc_file: 's1.bam_qc.csv.gz', bam_qc_sha256: fp, bam_qc_size: 9 };
+eq(rowParams('Attach BAM QC', bam), 'path=s1.bam_qc.csv.gz (ab12cd34)', 'History: a plugin\'s record_as prefix, by the path it names');
+eq(rowParams('Fake', { table_path: 'x/t.csv', table_file: 't.csv', table_sha256: fp, table_size: 3, n: 2 }), 'table_path=t.csv (ab12cd34), n=2', 'History: <name>_path gives <name>_file');
+eq(rowParams('Fake', { src: 'elsewhere.csv', other_file: 'gone.csv', other_sha256: fp, other_size: 3 }), 'src=elsewhere.csv, other_file=gone.csv (ab12cd34)', 'History: a record with no param naming it stays as the file');
+eq(rowParams('Attach Metadata', { ...am, path: cellsLib.path, path_file: 'cells_old.csv', path_sha256: cellsLib.sha256 }), `path=cells.csv (${cellsLib.sha256.slice(0, 8)}), on=barcode`, 'History: a library file by its current name');
+eq(paramParts('path=meta.csv (ab12cd34), on=barcode').filter((p) => p.fp).map((p) => p.text), ['ab12cd34'], 'History: the fingerprint apart');
+eq(historyFiles({ on: 'barcode' }), { on: 'barcode' }, 'History: no file, as it is');
+eq([historyFileText('a/b.csv', files.bySha, { file: 'b.csv', sha256: fp }), historyFileText('a/b.csv'), historyFileText(null, files.bySha, { file: 'b.csv', sha256: null })], ['b.csv (ab12cd34)', null, null], 'historyFileText: a record');
+
+// sclab's replay refusal of a missing or changed file, in the app's words (the replay's toast and the failed row)
+const refusal = "Cannot replay the loaded history here, nothing was applied:\nstep 1 (Cell type (scType)): Markers file 'x.csv' is missing or changed (sha256 differs)";
+eq(F.fileRefusal(refusal), "Markers file 'x.csv' missing or changed · choose it again", 'replay refusal: scType');
+eq(F.fileRefusal("step 2 (Attach Metadata): File 'meta (2).csv' is missing or changed (sha256 differs)"), "File 'meta (2).csv' missing or changed · choose it again", 'replay refusal: Attach Metadata');
+eq([F.fileRefusal('ValueError: something else'), F.fileRefusal(undefined)], [null, null], 'replay refusal: other errors');
+eq(F.FILES_TEXT.replayRefused('scType', F.fileRefusal(refusal)), "Replay stopped at scType · Markers file 'x.csv' missing or changed · choose it again", 'replay refusal: the toast');
 
 console.log(`test-files: ${n} checks passed`);
 process.exit(0);
