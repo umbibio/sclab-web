@@ -1,5 +1,5 @@
 """The boot (import sclab, sclab_web; env.info) imports none of sclab.tools, matplotlib, sklearn, scipy.stats,
-scipy.signal, scipy.integrate (sclab dev71: sclab.methods, sclab.workflows and sclab.session load them lazily; env.info's
+scipy.signal, scipy.integrate (sclab dev71+: sclab.methods, sclab.workflows and sclab.session load them lazily; env.info's
 genes_split reads the version)."""
 
 from __future__ import annotations
