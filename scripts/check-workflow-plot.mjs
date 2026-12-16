@@ -1,7 +1,7 @@
 // Node Pyodide check that a workflow's plot defaults reach the app through the real rpc (src/py/sclab_web/rpc.py): `[plot]`
 // as WorkflowInfo.plot (workflow.list / workflow.set), each slot's `plot` in steps.list (WorkflowSlot.plot), and the hidden
-// combine_doublets step's slot (with its plot) in Doublet Detection's `sub`; then what the app's rules (workflowPlot.ts) make
-// of them on this dataset.
+// combine_doublets step's slot (with its plot) in Doublet Detection's `sub`; step.run's `plot` (sclab dev75: the step's
+// requests and its slot's plot); then what the app's rules (workflowPlot.ts) make of them on this dataset.
 //   node scripts/check-workflow-plot.mjs <sclab-web root> <synthetic.h5ad>
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -118,10 +118,15 @@ expect('open: [plot] as far as the data has it', openPlot(set.workflow.plot, emb
 let prev = summary;
 for (const step of ['qc', 'preprocess', 'pca', 'neighbors', 'umap', 'cluster']) {
   const r = await call('step.run', { step, params: {} });
+  // sclab dev75: the run's plot, the step's own requests (QC, Preprocess: their metadata views) and its slot's plot
+  // merged in (the slot's wins); the app takes it as it is (StepResult.plot)
   const slot = steps.find((s) => s.name === step).slots[0].plot;
+  for (const [k, v] of Object.entries(slot)) expect(`${step}: the run's plot has its slot's ${k}`, r.plot?.[k], v);
+  if (step === 'qc') expect("qc: the run's plot is QC's metadata view", [r.plot?.data_key, r.plot?.selected_axes_1], ['metadata', 'barcode_rank']);
+  if (step === 'neighbors') expect('neighbors: no plot', r.plot, null);
   const c = stepPlot({
     step, params: r.entry.params, before: embs(prev), now: embs(r.summary), columnsBefore: cols(prev), columns: cols(r.summary),
-    workflow: set.workflow.plot, slot, handEdited: false,
+    workflow: set.workflow.plot, requested: r.plot, handEdited: false,
   });
   console.log(`${step} · data ${JSON.stringify(c.data)} · color ${JSON.stringify(c.color)}`);
   if (step === 'pca') expect('pca: the slot plot (X_pca, total_counts) wins', [c.data?.value, c.data?.from, c.color?.value, c.color?.from], ['X_pca', 'step', 'total_counts', 'step']);

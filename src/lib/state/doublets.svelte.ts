@@ -105,12 +105,9 @@ class Doublets {
     const columnsBefore = colorColumns(dataset.summary);
     const ok = await steps.runBasic(COMBINE_STEP, params, 'Combine calls');
     // as after a step run (stepPlot): the main plot colored by doublet_label
-    if (ok) {
-      // a workflow slot of combine_doublets (hidden: not in the row) carries its own plot, as any step's slot does
-      const slots = this.schema?.slots ?? [];
-      const slot = slots.find((x) => x.active) ?? slots[0];
-      plots.showStepPlot(before, COMBINE_STEP, params, { workflow: workflows.active?.plot, slot: slot?.plot, columnsBefore });
-    }
+    // the plot the run asked for: a workflow slot of combine_doublets (hidden: not in the row) carries its own, as any
+    // step's slot does (sclab dev75 merges it into the run's plot)
+    if (ok) plots.showStepPlot(before, COMBINE_STEP, params, { workflow: workflows.active?.plot, requested: steps.basicPlot, columnsBefore });
     return ok;
   }
 

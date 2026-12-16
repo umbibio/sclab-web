@@ -15,6 +15,7 @@ import {
   type FrameQuery,
   type FrameTable,
   type HistoryEntry,
+  type KeepDropColumn,
   type Method,
   type PanelState,
   type ParamsOf,
@@ -616,6 +617,8 @@ interface MockSlot {
 }
 interface MockWorkflow {
   key: string | null;
+  /** a plugin's workflow (sclab dev75 Session.workflows()): the plugin's package */
+  plugin?: string | null;
   name: string;
   description: string;
   /** the `[plot]` table */
@@ -631,6 +634,9 @@ const MOCK_BUILTIN: MockWorkflow[] = [
   { key: 'transfer_metadata', name: 'Transfer metadata', description: 'Map labels from a reference sample onto the other samples',
     steps: [...PIPE('qc', 'preprocess', 'pca'), { step: 'integration', when: 'has_batches', defaults: { flavor: 'cca' } },
       { step: 'neighbors', defaults: { group_by_batch: true } }, { step: 'transfer_metadata', when: 'has_batches' }] },
+  // a plugin's (sclab dev75 sclab.workflows.register), listed after sclab's
+  { key: 'droplet_qc', plugin: 'scbamqc', name: 'Droplet QC', description: 'QC, then keep the cells with enough counts',
+    steps: [{ step: 'qc' }, { step: 'filter_rows', id: 'keep_counts', label: 'Keep cells with counts', defaults: { filters: { total_counts: { ge: 1000 } } } }] },
 ];
 /** As if imported earlier: Neighbors and UMAP before and after integration (the second ones need batches: `&batches=1`). */
 const MOCK_LAB: MockWorkflow = {
@@ -947,6 +953,8 @@ export class MockBackend implements Backend {
     return v === 'near' || v === 'stillnear' ? v : 'fits';
   })();
   private wf: MockWorkflow = MOCK_BUILTIN[0];
+  /** Keep / Drop slots' edited values (sclab dev75: panel_state params kept per slot), by slot id */
+  private kdEdits = new Map<string, Record<string, unknown>>();
   /** imported workflows (kept for the session), seeded with one that repeats steps */
   private custom: MockWorkflow[] = [MOCK_LAB];
   /** the last defaults per state key (a step's own values, or a further slot's) and param, see mockPanel */
@@ -957,7 +965,17 @@ export class MockBackend implements Backend {
   }
 
   private wfInfo(w: MockWorkflow) {
-    return { key: w.key, name: w.name, description: w.description, n_steps: w.steps.filter((s) => this.holds(s.when)).length, toml: toToml(w), plot: { ...(w.plot ?? {}) } };
+    return { key: w.key, plugin: w.plugin ?? null, name: w.name, description: w.description, n_steps: w.steps.filter((s) => this.holds(s.when)).length, toml: toToml(w), plot: { ...(w.plot ?? {}) } };
+  }
+
+  /** The plot a run of `step` asked for (sclab dev75 StepResult.plot): its slot's `plot` (`slot`, else its first slot
+   *  whose condition holds; Keep / Drop without a slot: none), null if empty. sclab also merges in what the step itself
+   *  requests (QC's metadata view): the mock's steps request nothing. */
+  private runPlot(step: string, slot?: string | null): Record<string, unknown> | null {
+    const slots = this.slotsOf(step);
+    const found = slot ? slots.find((x) => x.id === slot) : step === KEEP_DROP_STEP.name ? undefined : slots.find((x) => this.holds(x.s.when));
+    const plot = found?.s.plot;
+    return plot && Object.keys(plot).length ? { ...plot } : null;
   }
 
   /** The workflow's slots of a step (in order) with their ids. */
@@ -996,7 +1014,10 @@ export class MockBackend implements Backend {
   /** The workflow the host sends on open and restore (a built-in's key or TOML; not added to the custom list). */
   private useWorkflow(ref: string | null | undefined) {
     if (ref) this.setWorkflow(/[\n=]/.test(ref) ? { toml: ref, keep: false } : { key: ref });
-    else this.wf = MOCK_BUILTIN[0];
+    else {
+      this.wf = MOCK_BUILTIN[0];
+      this.kdEdits.clear();
+    }
   }
 
   /** `keep`: a TOML joins the custom workflows (not an edited built-in, nor when re-applied after a restore). */
@@ -1022,6 +1043,7 @@ export class MockBackend implements Backend {
         if (!st.params.some((q) => q.name === k)) warnings.push(`${s.label ?? st.label} · unknown param '${k}' of '${st.name}' · ignored`);
     }
     this.wf = w;
+    this.kdEdits.clear(); // sclab's set_workflow forgets the Keep / Drop slots' edits
     return warnings;
   }
   /** features installed with packages.install (lost on Stop, like the Python process) */
@@ -1818,7 +1840,7 @@ export class MockBackend implements Backend {
    *  column not there yet as the reason. */
   private keepDropPanel(id?: string | null): PanelState & { id: string; label: string } {
     const { s, id: sid } = this.keepDropSlot(id);
-    const d = s.defaults ?? {};
+    const d = { ...(s.defaults ?? {}), ...(this.kdEdits.get(sid) ?? {}) };
     const filters = (d.filters ?? null) as Record<string, Record<string, unknown>> | null;
     const shape = (d.shape ?? null) as Record<string, unknown> | null;
     const drop = d.drop === true;
@@ -1846,7 +1868,36 @@ export class MockBackend implements Backend {
       kept: c.kept,
       n_obs: n,
       count: `${c.selected.toLocaleString('en-US')} of ${n.toLocaleString('en-US')} cells`,
+      columns: this.keepDropColumns(filters, ((s.defaults ?? {}).filters ?? {}) as Record<string, Record<string, unknown>>),
     };
+  }
+
+  /** sclab dev75 `_filter_controls`: a control per filtered column (isin / not_in: its values to pick, null above 100;
+   *  between / ge / le: its range). */
+  private keepDropColumns(filters: Record<string, Record<string, unknown>> | null, defaults: Record<string, Record<string, unknown>>): KeepDropColumn[] {
+    const obs = (this.obsFrame ??= mockObs());
+    const out: KeepDropColumn[] = [];
+    for (const [column, f] of Object.entries(filters ?? {})) {
+      const op = (['between', 'isin', 'not_in', 'ge', 'le'] as const).find((o) => o in (f ?? {}));
+      if (!op) continue;
+      const c: KeepDropColumn = { column, op, value: f[op], default: defaults[column]?.[op] ?? null };
+      const col = obs.cols.find((x) => x.name === column);
+      if (op === 'isin' || op === 'not_in') {
+        if (!col) c.options = null;
+        else if (col.dtype === 'bool') c.options = [true, false];
+        else if (col.rank) c.options = [...new Set(col.rank)].sort((a, b) => a - b).map((k) => col.values[col.rank!.indexOf(k)]);
+        else {
+          const u = [...new Set(col.values.filter((v) => v != null))];
+          c.options = u.length <= 100 ? u.sort((a, b) => (a! < b! ? -1 : a! > b! ? 1 : 0)) : null;
+        }
+      } else {
+        const nums = col && col.kind === 'number' ? (col.values.filter((v) => typeof v === 'number') as number[]) : [];
+        c.min = nums.length ? Math.min(...nums) : null;
+        c.max = nums.length ? Math.max(...nums) : null;
+      }
+      out.push(c);
+    }
+    return out;
   }
 
   /** Keep (or Drop) from a workflow's Keep / Drop slot: the selection controls' run, its entry with the slot and label. */
@@ -2526,6 +2577,12 @@ export class MockBackend implements Backend {
         break;
       case 'step.panel_state': {
         if (p.step === KEEP_DROP_STEP.name) {
+          // sclab dev75: the slot keeps its params (its edits); unset goes back to the slot's defaults
+          const sid = this.keepDropSlot(p.slot).id;
+          const held = { ...(this.kdEdits.get(sid) ?? {}) };
+          for (const k of (p.unset as string[] | undefined) ?? []) delete held[k];
+          Object.assign(held, p.params ?? {});
+          this.kdEdits.set(sid, held);
           result = this.keepDropPanel(p.slot);
           break;
         }
@@ -2569,7 +2626,7 @@ export class MockBackend implements Backend {
         }
         // a workflow's Keep / Drop slot (sclab dev70): its defaults, refused up front with the panel's reason
         if (p.step === KEEP_DROP_STEP.name && p.slot) {
-          result = await this.keepDropRun(p.slot, opts);
+          result = { ...(await this.keepDropRun(p.slot, opts)), plot: this.runPlot(p.step, p.slot) };
           break;
         }
         // Keep / Drop and Label: sclab's basic steps (not in the step list)
@@ -2579,7 +2636,7 @@ export class MockBackend implements Backend {
         }
         // Combine calls: sclab's hidden step (it combines obs columns, so it runs on a Zarr not loaded)
         if (p.step === COMBINE_STEP.name) {
-          result = await this.combineRun(p.params ?? {}, opts);
+          result = { ...(await this.combineRun(p.params ?? {}, opts)), plot: this.runPlot(p.step, p.slot) };
           break;
         }
         // sclab refuses the steps that read X while it is not loaded
@@ -2630,7 +2687,7 @@ export class MockBackend implements Backend {
         if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
-        result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry };
+        result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry, plot: this.runPlot(p.step, p.slot) };
         break;
       case 'results.list':
         result = [...this.results.values()].map((r) => r.info);
@@ -2978,7 +3035,7 @@ export class MockBackend implements Backend {
       }
       case 'step.action':
         await this.work(1000, `${p.action}`, opts);
-        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params ?? {}, status: 'success' } };
+        result = { summary: { ...MOCK_SUMMARY, name: this.name }, entry: { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params: p.params ?? {}, status: 'success' }, plot: null };
         break;
       case 'session.replay': {
         // sclab refuses, before applying anything, an entry whose lists a saved h5ad summarized (more than 50 items:
