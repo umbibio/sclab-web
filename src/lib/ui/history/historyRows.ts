@@ -12,6 +12,7 @@ import { historyFileText } from '../../state/files.svelte';
 import { libRef } from '../../files';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeText } from '../../state/sctype';
+import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -77,9 +78,12 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
   return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
 }
 
-/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"), Layer roles and Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
+/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"; a Keep / Drop
+ *  slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and Transform layer
+ *  ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
  *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
-export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null): string =>
+export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
+  (step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   outsideText(step, p) ??
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
   (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
@@ -178,7 +182,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -193,7 +197,7 @@ export function historyRows(src: RowSource): HistRow[] {
         id: `e${i}`,
         index: i,
         step: src.label(e.step, e.slot, e.slot_label),
-        params: rowParams(e.step, e.params, src.root),
+        params: rowParams(e.step, e.params, src.root, e),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
         pair: !!src.paired?.(i) && st === 'success',

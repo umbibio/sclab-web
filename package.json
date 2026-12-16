@@ -59,7 +59,8 @@
     "hub:env": "node scripts/hub-env.mjs",
     "check:hub": "node scripts/check-hub.mjs",
     "test:citations": "node scripts/test-citations.mjs",
-    "test:files": "node scripts/test-files.mjs"
+    "test:files": "node scripts/test-files.mjs",
+    "test:keep-drop": "node scripts/test-keep-drop.mjs"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

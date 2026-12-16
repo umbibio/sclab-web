@@ -1,0 +1,179 @@
+"""Keep / Drop as a workflow slot (sclab dev70's filter_rows slots) through the rpc: steps.list, the slot panels
+(step.panel_state with ``slot``), the run (step.run with ``slot``), History (slot, slot_label), the preview mask
+(plot.keep_mask) and replay. Synthetic data and a synthetic workflow only: a boolean column present in the data
+(in_bam_qc) and one a step adds (QC's total_counts)."""
+
+from __future__ import annotations
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+from sclab_web import rpc
+
+N, G = 300, 40
+
+TOML = """sclab_workflow = 1
+name = "Keep / Drop test"
+
+[[steps]]
+step = "filter_rows"
+label = "Keep barcodes in the BAM QC table"
+defaults = { filters = { in_bam_qc = { isin = [true] } } }
+
+[[steps]]
+step = "qc"
+
+[[steps]]
+step = "filter_rows"
+id = "keep_counts"
+label = "Keep cells with counts"
+defaults = { filters = { total_counts = { ge = 1 } } }
+
+[[steps]]
+step = "filter_rows"
+id = "drop_c"
+label = "Drop sample C"
+defaults = { filters = { sample = { isin = ["C"] } }, drop = true }
+"""
+
+
+def call(method, **kw):
+    return rpc.HANDLERS[method](**kw)
+
+
+@pytest.fixture()
+def opened(tmp_path):
+    rng = np.random.default_rng(0)
+    c = rng.poisson(1.0, (N, G)).astype(np.float32)
+    log = np.log1p(c / np.maximum(c.sum(1, keepdims=True), 1) * 1e4).astype(np.float32)
+    a = ad.AnnData(sp.csr_matrix(log), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"Gene{i:03d}" for i in range(G)]))
+    a.layers["counts"] = sp.csr_matrix(c)
+    a.obs["in_bam_qc"] = np.arange(N) % 4 != 0  # 225 of 300
+    a.obs["sample"] = pd.Categorical(np.array(["A", "B", "C"])[np.arange(N) % 3])  # 100 each
+    path = tmp_path / "syn.h5ad"
+    a.write_h5ad(path)
+    call("dataset.open", path=str(path), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"}, analyze="X")
+    yield path
+    rpc.S.__init__()
+
+
+def slots(steps):
+    return next(st for st in steps if st["name"] == "filter_rows")["slots"]
+
+
+def panel(sid):
+    return call("step.panel_state", step="filter_rows", slot=sid)
+
+
+def test_listed_only_with_a_slot(opened):
+    assert "filter_rows" not in [st["name"] for st in call("steps.list")]
+    out = call("workflow.set", toml=TOML)
+    fr = next(st for st in out["steps"] if st["name"] == "filter_rows")
+    assert (fr["label"], fr["run_label"], fr["background"], fr["category"]) == ("Keep / Drop", "Keep", False, "processing")
+    assert [(s["id"], s["index"], s["label"], s["active"]) for s in fr["slots"]] == [
+        ("filter_rows", 0, "Keep barcodes in the BAM QC table", True),
+        ("keep_counts", 2, "Keep cells with counts", True),
+        ("drop_c", 3, "Drop sample C", True),
+    ]
+    # the workflow's order: the first Keep / Drop slot leads
+    assert [st["name"] for st in out["steps"]][:2] == ["filter_rows", "qc"]
+
+
+def test_panels(opened):
+    call("workflow.set", toml=TOML)
+    p = panel("filter_rows")
+    assert {k: p[k] for k in ("id", "label", "run_label", "selected", "kept", "n_obs", "count", "reason")} == {
+        "id": "filter_rows", "label": "Keep barcodes in the BAM QC table", "run_label": "Keep", "selected": 225,
+        "kept": 225, "n_obs": N, "count": "225 of 300 cells", "reason": None,
+    }
+    assert p["params"]["filters"]["value"] == {"in_bam_qc": {"isin": [True]}}
+    # a column an earlier step adds: a reason until it ran
+    assert panel("keep_counts")["reason"] == "Column 'total_counts' not found: run the earlier steps first"
+    d = panel("drop_c")
+    assert (d["run_label"], d["selected"], d["kept"], d["reason"]) == ("Drop", 100, 200, None)
+    with pytest.raises(ValueError):
+        call("step.panel_state", step="filter_rows", slot="qc")
+
+
+def test_run_slots_history_and_replay(opened):
+    call("workflow.set", toml=TOML)
+    # refused up front: nothing changes, nothing recorded
+    with pytest.raises(ValueError, match="Column 'total_counts' not found"):
+        call("step.run", step="filter_rows", params={}, slot="keep_counts")
+    assert rpc.S.adata.n_obs == N and call("dataset.summary")["history"] == []
+
+    out = call("step.run", step="filter_rows", params={}, slot="filter_rows")
+    e = out["entry"]
+    assert e["params"] == {"filters": {"in_bam_qc": {"isin": [True]}}, "n": 225}
+    assert (e["slot"], e["slot_label"], list(e["shape_before"]), list(e["shape_after"])) == (
+        "filter_rows", "Keep barcodes in the BAM QC table", [N, G], [225, G])
+    h = out["summary"]["history"][-1]
+    assert (h["step"], h["slot"], h["slot_label"]) == ("filter_rows", "filter_rows", "Keep barcodes in the BAM QC table")
+    # refreshed after the step: all left match now
+    p = panel("filter_rows")
+    assert (p["selected"], p["kept"], p["n_obs"], p["count"]) == (225, 225, 225, "225 of 225 cells")
+
+    call("step.run", step="qc", params={})
+    assert panel("keep_counts")["reason"] is None
+
+    obs = rpc.S.adata.obs  # QC may have dropped cells
+    n, c = len(obs), int((obs["sample"] == "C").sum())
+    d = call("step.run", step="filter_rows", params={}, slot="drop_c")["entry"]
+    assert d["params"]["drop"] is True and d["params"]["n"] == c and d["slot"] == "drop_c"
+    assert d["slot_label"] == "Drop sample C" and list(d["shape_after"]) == [n - c, rpc.S.adata.n_vars]
+
+    # the selection controls' Keep / Drop: no slot, as before
+    a = int((rpc.S.adata.obs["sample"] == "A").sum())
+    s = call("step.run", step="filter_rows", params={"filters": {"sample": {"isin": ["A"]}}, "n": a})["entry"]
+    assert "slot" not in s and "slot_label" not in s and rpc.S.adata.n_obs == a
+
+    # replay on the reopened file: the same cells
+    history = call("dataset.summary")["history"]
+    names = list(rpc.S.adata.obs_names)
+    call("dataset.open", path=str(opened), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"}, analyze="X",
+         workflow=TOML)
+    out = call("session.replay", entries=history)
+    assert out["n_obs"] == a and list(rpc.S.adata.obs_names) == names
+    assert [h.get("slot") for h in out["history"]] == ["filter_rows", None, "drop_c", None]
+    # and with another workflow active (the slots' entries replay from their params)
+    call("dataset.open", path=str(opened), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"}, analyze="X")
+    assert call("session.replay", entries=history)["n_obs"] == a and list(rpc.S.adata.obs_names) == names
+
+
+def test_keep_mask(opened):
+    call("workflow.set", toml=TOML)
+    out = call("plot.keep_mask", slot="filter_rows")
+    (name, mask), = rpc.take_buffers()
+    assert name == "mask" and mask.dtype == np.uint8 and mask.size == N
+    assert out == {"kept": 225, "n_obs": N, "id": "filter_rows"} and int(mask.sum()) == 225
+    assert mask.tolist() == (np.arange(N) % 4 != 0).astype(int).tolist()
+    out = call("plot.keep_mask", slot="drop_c")  # Drop: the cells left
+    (_, mask), = rpc.take_buffers()
+    assert out["kept"] == 200 and mask.tolist() == (np.arange(N) % 3 != 2).astype(int).tolist()
+    with pytest.raises(KeyError):
+        call("plot.keep_mask", slot="keep_counts")
+    assert rpc.take_buffers() == []
+
+
+def test_editor_drafts(opened):
+    # the Workflows page checks a draft against the session's steps: a Keep / Drop slot is known even while the active
+    # workflow has none
+    c = call("workflow.draft", toml=TOML)
+    assert [q for q in c["issues"] if q["slot"] in (0, 2, 3)] == []
+    bad = TOML.replace("{ ge = 1 }", '{ ge = "x" }')
+    c = call("workflow.draft", toml=bad)
+    assert [(q["slot"], q["level"]) for q in c["issues"]] == [(2, "error")]
+    e = call("workflow.edit", draft=c["draft"], ops=[{"op": "add", "step": "filter_rows"}])
+    assert e["draft"]["steps"][-1]["label"] == "Keep / Drop · 2"
+
+
+def test_size_check_with_slots(opened):
+    # the size check after QC estimates the slots still to run: Keep / Drop has no model, nothing fails
+    call("workflow.set", toml=TOML)
+    call("step.run", step="qc", params={})
+    est = call("estimate.pipeline", after="qc")
+    assert [s["slot"] for s in est["steps"]] == ["keep_counts", "drop_c"]
