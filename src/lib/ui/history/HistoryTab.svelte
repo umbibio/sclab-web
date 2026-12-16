@@ -9,7 +9,7 @@
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
-  import { historyRows, paramParts } from './historyRows';
+  import { historyRows } from './historyRows';
   import { LAB } from '../../state/labStrings';
   import { files } from '../../state/files.svelte';
 
@@ -79,7 +79,7 @@
           {/if}
         </td>
         <td class="params">
-          {#each paramParts(r.params) as part, j (j)}{#if part.fp}<span class="fp">{part.text}</span>{:else}{part.text}{/if}{/each}
+          {#each r.parts as part, j (j)}{#if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
           {#if r.outside}<span class="nrepro">{LAB.notReproducible}</span>{/if}
           {#if refs.length}
             <span class="refs"
@@ -169,8 +169,10 @@
     margin-left: var(--sc-s-1);
     color: var(--sc-muted);
   }
-  .fp {
+  .mono {
     font-family: var(--sc-font-mono);
+  }
+  .params .muted {
     color: var(--sc-muted);
   }
   .params {

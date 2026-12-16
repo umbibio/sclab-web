@@ -43,7 +43,7 @@ globalThis.document = {
   body: { appendChild() {} },
 };
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
-const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, historyFiles, fileRecords, paramParts, rowParams, MockBackend, runtime, toasts, ui, KINDS, fmtCell, sctypeDefaultCluster, results } = S;
+const { tableRows, F, FileLibrary, opfsDir, sha256Hex, files, FileFieldState, checkEntryFiles, carryFiles, usedFiles, freeName, historyFileText, historyFiles, fileRecords, rowParams, rowParamSegments, historyRows, MockBackend, runtime, toasts, ui, KINDS, fmtCell, sctypeDefaultCluster, results } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -183,17 +183,7 @@ eq(F.textPreview('s.gmt', 'A\td\tG1\tG2\tG3\nB\td\tG1\nC\t\tG1\tG2\nD\t\tG1\n', 
 eq([F.FILES_TEXT.tableSize(1204, 8), F.FILES_TEXT.geneSets(48, 32)], [`1,204${NB}rows · 8${NB}columns`, `48${NB}gene sets · median 32${NB}genes`], 'preview lines');
 eq(F.FILES_TEXT.shaTip('3f2a' + '0'.repeat(56) + '9c1d'), 'Fingerprint 3f2a…9c1d', 'row tooltip');
 eq(freeName('m.csv.gz', [{ name: 'm.csv.gz' }, { name: 'm (2).csv.gz' }]), 'm (3).csv.gz', 'freeName');
-eq(historyFileText(`/files/${sha}/old.csv`, new Map([[sha, { name: 'new.csv' }]])), `new.csv (${sha.slice(0, 8)})`, 'History: the current name and 8 characters');
-eq(
-  paramParts(`path=new.csv (${sha.slice(0, 8)}), on=barcode`),
-  [
-    { text: 'path=new.csv (', fp: false },
-    { text: sha.slice(0, 8), fp: true },
-    { text: '), on=barcode', fp: false },
-  ],
-  'History: the fingerprint apart',
-);
-
+eq(historyFileText(`/files/${sha}/old.csv`, new Map([[sha, { name: 'new.csv' }]])), `new.csv · ${sha.slice(0, 8)}`, 'History: the current name and 8 characters');
 // ---------------------------------------------------------------- 3. state against the mock backend
 
 await runtime.boot();
@@ -348,15 +338,15 @@ eq(files.adding.locked, 'gene_sets', 'field of two kinds, Upload…: the kind it
 files.adding.close();
 // scType's History row: result column, the file with its fingerprint, tissue, clusters or cells, threshold
 const sct = { markers_path: `/files/${sha}/markers.csv`, markers_file: 'markers.csv', markers_sha256: sha, tissue: 'Immune system', cluster_key: 'leiden', threshold: 0.25, key_added: 'sctype' };
-eq(rowParams('Cell type (scType)', sct), `sctype · markers.csv (${sha.slice(0, 8)}) · Immune system · clusters leiden · threshold 0.25`, 'History: a scType row');
-eq(rowParams('Cell type (scType)', { ...sct, markers_path: '/data/m.gmt', markers_file: 'm.gmt', tissue: undefined, cluster_key: null }), `sctype · m.gmt (${sha.slice(0, 8)}) · cells · threshold 0.25`, 'History: a scType row, a plain path, per cell');
+eq(rowParams('Cell type (scType)', sct), `sctype · markers.csv · ${sha.slice(0, 8)} · Immune system · clusters leiden · threshold 0.25`, 'History: a scType row');
+eq(rowParams('Cell type (scType)', { ...sct, markers_path: '/data/m.gmt', markers_file: 'm.gmt', tissue: undefined, cluster_key: null }), `sctype · m.gmt · ${sha.slice(0, 8)} · cells · threshold 0.25`, 'History: a scType row, a plain path, per cell');
 // scType's Annotate by: Clusters with the panel's default column until the user chose a mode or a column
 eq([sctypeDefaultCluster(false, null, 'leiden'), sctypeDefaultCluster(false, null, null), sctypeDefaultCluster(true, null, 'leiden'), sctypeDefaultCluster(false, 'louvain', 'leiden')], ['leiden', null, null, null], 'Annotate by: the default column, else Cells; never over a choice');
 // scType's Results entry: "scType · sctype", Cell type · Cells · Median score, History's line as its summary
 const sk = KINDS.sctype;
 const sInfo = { key: 'sctype', kind: 'sctype', name: 'scType · sctype', params: sct, history_id: 0, time: null, groups: [], skipped: [], identities: [], n_rows: 3, columns: [{ name: 'cell_type', kind: 'category' }, { name: 'cells', kind: 'number' }] };
 eq([sk.columns.map((c) => c.label({ cnd: '', ref: '' })), sk.defaultSort(sInfo), sk.layout, sk.exportable, sk.deletable], [['Cell type', 'Cells', 'Median score'], { column: 'cells', desc: true }, ['header', 'table'], false, false], 'scType result: its columns, by Cells, a table only');
-eq(sk.summary(sInfo), `sctype · markers.csv (${sha.slice(0, 8)}) · Immune system · clusters leiden · threshold 0.25`, 'scType result: History\'s line as its summary');
+eq(sk.summary(sInfo), `sctype · markers.csv · ${sha.slice(0, 8)} · Immune system · clusters leiden · threshold 0.25`, 'scType result: History\'s line as its summary');
 eq([fmtCell(8057, 'int'), fmtCell(312, 'int'), sk.code(sInfo, '', null)], ['8,057', '312', 'adata.obs["sctype"].value_counts(dropna=False)\n'], 'scType result: whole cell counts, its code');
 results.reset();
 results['apply']([sInfo]);
@@ -393,7 +383,7 @@ eq([okE.problem, okE.entry.params.path], [null, `/files/${mk.sha256}/pbmc_marker
 eq((await checkEntryFiles(mock, entry(stale))).problem, { name: 'cells.csv', status: 'changed' }, 'replay: changed');
 eq((await checkEntryFiles(mock, entry(gone))).problem, { name: 'old_markers.csv', status: 'missing' }, 'replay: missing');
 eq(F.FILES_TEXT.replayStopped('scType', 'markers.csv', 'changed'), 'Replay stopped at scType · markers.csv changed', 'replay stop text');
-eq(rowParams('Attach Metadata', { path: mk.path, on: 'barcode' }), `path=pbmc_markers.csv (${mk.sha256.slice(0, 8)}), on=barcode`, 'History params');
+eq(rowParams('Attach Metadata', { path: mk.path, on: 'barcode' }), `pbmc_markers.csv · ${mk.sha256.slice(0, 8)}, on=barcode`, 'History params');
 
 // a backend move: the files History names go along
 const other = new MockBackend();
@@ -445,22 +435,41 @@ eq([amSchema.type, amSchema.default, amSchema.kind], ['File', null, 'table'], 'm
 const fp = 'ab12cd34'.repeat(8);
 const am = { path: '/srv/root/data/meta.csv', on: 'barcode', path_file: 'meta.csv', path_sha256: fp, path_size: 120 };
 eq(fileRecords(am), [{ prefix: 'path', param: 'path', file: 'meta.csv', sha256: fp }], 'records: Attach Metadata (prefix path)');
-eq(rowParams('Attach Metadata', am, '/srv/root'), 'path=meta.csv (ab12cd34), on=barcode', 'History: Attach Metadata\'s table by its record');
+eq(rowParams('Attach Metadata', am, '/srv/root'), 'meta.csv · ab12cd34, on=barcode', 'History: Attach Metadata\'s table by its record');
 const bam = { path: 'data/s1.bam_qc.csv.gz', bam_qc_file: 's1.bam_qc.csv.gz', bam_qc_sha256: fp, bam_qc_size: 9 };
-eq(rowParams('Attach BAM QC', bam), 'path=s1.bam_qc.csv.gz (ab12cd34)', 'History: a plugin\'s record_as prefix, by the path it names');
-eq(rowParams('Fake', { table_path: 'x/t.csv', table_file: 't.csv', table_sha256: fp, table_size: 3, n: 2 }), 'table_path=t.csv (ab12cd34), n=2', 'History: <name>_path gives <name>_file');
-eq(rowParams('Fake', { src: 'elsewhere.csv', other_file: 'gone.csv', other_sha256: fp, other_size: 3 }), 'src=elsewhere.csv, other_file=gone.csv (ab12cd34)', 'History: a record with no param naming it stays as the file');
-eq(rowParams('Attach Metadata', { ...am, path: cellsLib.path, path_file: 'cells_old.csv', path_sha256: cellsLib.sha256 }), `path=cells.csv (${cellsLib.sha256.slice(0, 8)}), on=barcode`, 'History: a library file by its current name');
-eq(paramParts('path=meta.csv (ab12cd34), on=barcode').filter((p) => p.fp).map((p) => p.text), ['ab12cd34'], 'History: the fingerprint apart');
+eq(rowParams('Attach BAM QC', bam), 's1.bam_qc.csv.gz · ab12cd34', 'History: a plugin\'s record_as prefix, by the path it names');
+eq(rowParams('Fake', { table_path: 'x/t.csv', table_file: 't.csv', table_sha256: fp, table_size: 3, n: 2 }), 't.csv · ab12cd34, n=2', 'History: <name>_path gives <name>_file');
+eq(rowParams('Fake', { src: 'elsewhere.csv', other_file: 'gone.csv', other_sha256: fp, other_size: 3 }), 'src=elsewhere.csv, gone.csv · ab12cd34', 'History: a record with no param naming it stays as the file');
+eq(rowParams('Attach Metadata', { ...am, path: cellsLib.path, path_file: 'cells_old.csv', path_sha256: cellsLib.sha256 }), `cells.csv · ${cellsLib.sha256.slice(0, 8)}, on=barcode`, 'History: a library file by its current name');
+// the row in parts: the name monospace, " · ", the fingerprint muted with the full sha256 in its tooltip; the rest plain
+eq(
+  rowParamSegments('Attach Metadata', am, '/srv/root'),
+  [
+    { text: 'meta.csv', mono: true },
+    { text: ' · ' },
+    { text: 'ab12cd34', mono: true, muted: true, title: `Fingerprint ${fp}` },
+    { text: ', ' },
+    { text: 'on=barcode' },
+  ],
+  'History: a file in parts',
+);
+eq(F.FILES_TEXT.historyShaTip(fp), `Fingerprint ${fp}`, 'History: the fingerprint tooltip is the full sha256');
+const sctSeg = rowParamSegments('Cell type (scType)', sct);
+eq(sctSeg.filter((x) => x.muted).map((x) => [x.text, x.title]), [[sha.slice(0, 8), `Fingerprint ${sha}`]], 'History: scType\'s markers fingerprint apart');
+eq(sctSeg.filter((x) => x.mono).map((x) => x.text), ['markers.csv', sha.slice(0, 8)], 'History: scType\'s markers file in monospace');
+eq(rowParamSegments('Fake', { n: 2 }), [{ text: 'n=2' }], 'History: no file, plain');
+// a History row carries both: params as plain text for copies and exports, parts for the row
+const hr = historyRows({ entries: [{ step: 'Attach Metadata', params: am, status: 'success' }], attempts: [], load: null, label: (st) => st, duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null })[0];
+eq([hr.params, hr.parts.map((x) => x.text).join(''), hr.parts.some((x) => x.title === `Fingerprint ${fp}`)], ['meta.csv · ab12cd34, on=barcode', 'meta.csv · ab12cd34, on=barcode', true], 'History row: params text and parts agree');
 eq(historyFiles({ on: 'barcode' }), { on: 'barcode' }, 'History: no file, as it is');
-eq([historyFileText('a/b.csv', files.bySha, { file: 'b.csv', sha256: fp }), historyFileText('a/b.csv'), historyFileText(null, files.bySha, { file: 'b.csv', sha256: null })], ['b.csv (ab12cd34)', null, null], 'historyFileText: a record');
+eq([historyFileText('a/b.csv', files.bySha, { file: 'b.csv', sha256: fp }), historyFileText('a/b.csv'), historyFileText(null, files.bySha, { file: 'b.csv', sha256: null })], ['b.csv · ab12cd34', null, null], 'historyFileText: a record');
 
 // sclab's replay refusal of a missing or changed file, in the app's words (the replay's toast and the failed row)
 const refusal = "Cannot replay the loaded history here, nothing was applied:\nstep 1 (Cell type (scType)): Markers file 'x.csv' is missing or changed (sha256 differs)";
-eq(F.fileRefusal(refusal), "Markers file 'x.csv' missing or changed · choose it again", 'replay refusal: scType');
-eq(F.fileRefusal("step 2 (Attach Metadata): File 'meta (2).csv' is missing or changed (sha256 differs)"), "File 'meta (2).csv' missing or changed · choose it again", 'replay refusal: Attach Metadata');
+eq(F.fileRefusal(refusal), "Markers file x.csv is missing or changed · choose it again", 'replay refusal: scType');
+eq(F.fileRefusal("step 2 (Attach Metadata): File 'meta (2).csv' is missing or changed (sha256 differs)"), "File meta (2).csv is missing or changed · choose it again", 'replay refusal: Attach Metadata');
 eq([F.fileRefusal('ValueError: something else'), F.fileRefusal(undefined)], [null, null], 'replay refusal: other errors');
-eq(F.FILES_TEXT.replayRefused('scType', F.fileRefusal(refusal)), "Replay stopped at scType · Markers file 'x.csv' missing or changed · choose it again", 'replay refusal: the toast');
+eq(F.FILES_TEXT.replayRefused('scType', F.fileRefusal(refusal)), "Replay stopped at scType · Markers file x.csv is missing or changed · choose it again", 'replay refusal: the toast');
 
 console.log(`test-files: ${n} checks passed`);
 process.exit(0);

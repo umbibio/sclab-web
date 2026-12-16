@@ -1,5 +1,6 @@
 // scType (sclab's step "sctype", designer spec 2026-12-15): the panel's extra state (rpc _adapt_sctype), Annotate by
 // (Clusters | Cells: sclab's cluster_key set, or None), and the History row's text.
+import { fileSegments, HistoryFile, segmentsText, type Segment } from '../files';
 export const SCTYPE_STEP = 'sctype';
 /** its History entries' step (sclab records the description) */
 export const SCTYPE_TITLE = 'Cell type (scType)';
@@ -26,15 +27,21 @@ export const SCTYPE_NOTES = {
   saveScores: 'Adds one score column per cell type',
 };
 
-/** History's params of a scType run: "sctype · markers.csv (3f2a9c1d) · Immune system · clusters leiden · threshold
- *  0.25". `file`: the markers file as History names a library file (historyFileText), else null; then the recorded
- *  name with the first 8 characters of its fingerprint. */
-export function sctypeText(p: Record<string, unknown>, file: string | null): string {
-  const sha = typeof p.markers_sha256 === 'string' ? p.markers_sha256.slice(0, 8) : '';
+/** History's params of a scType run: "sctype · markers.csv · 3f2a9c1d · Immune system · clusters leiden · threshold
+ *  0.25", in parts (the file name monospace, the fingerprint muted). `file`: the markers file as History names a library
+ *  file (historyFile), else null; then the recorded name with the first 8 characters of its fingerprint. */
+export function sctypeSegments(p: Record<string, unknown>, file: HistoryFile | null): Segment[] {
+  const sha = typeof p.markers_sha256 === 'string' ? p.markers_sha256 : '';
   const name = typeof p.markers_file === 'string' ? p.markers_file : String(p.markers_path ?? '').split('/').pop();
-  const parts = [String(p.key_added ?? 'sctype'), file ?? (sha ? `${name} (${sha})` : String(name ?? ''))];
-  if (typeof p.tissue === 'string' && p.tissue) parts.push(p.tissue);
-  parts.push(typeof p.cluster_key === 'string' && p.cluster_key ? `clusters ${p.cluster_key}` : 'cells');
-  if (typeof p.threshold === 'number') parts.push(`threshold ${p.threshold}`);
-  return parts.join(' · ');
+  const markers = file ?? (sha ? new HistoryFile(String(name), sha) : null);
+  const rest = [];
+  if (typeof p.tissue === 'string' && p.tissue) rest.push(p.tissue);
+  rest.push(typeof p.cluster_key === 'string' && p.cluster_key ? `clusters ${p.cluster_key}` : 'cells');
+  if (typeof p.threshold === 'number') rest.push(`threshold ${p.threshold}`);
+  return [
+    { text: `${String(p.key_added ?? 'sctype')} · ` },
+    ...(markers ? fileSegments(markers) : [{ text: String(name ?? ''), mono: true }]),
+    { text: ` · ${rest.join(' · ')}` },
+  ];
 }
+export const sctypeText = (p: Record<string, unknown>, file: HistoryFile | null): string => segmentsText(sctypeSegments(p, file));

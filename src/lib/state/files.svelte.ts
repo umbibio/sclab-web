@@ -8,12 +8,15 @@ import {
   detectKind,
   FILE_KINDS,
   FILES_TEXT as T,
+  fileSegments,
   freeName,
+  HistoryFile,
   KIND_LABEL,
   kindFor,
   libRef,
   mapRefs,
   refsIn,
+  segmentsText,
   textPreview,
   type FileKind,
   type FilePreview,
@@ -311,14 +314,20 @@ class Files {
 
 export const files = new Files();
 
-/** History params of a file: "markers.csv (3f2a9c1d)". A library path: the file's current name (from the library when it
- *  has the fingerprint) and its fingerprint; else the run's record of it (`rec`: sclab dev74 schema.File's
+/** History params of a file: "markers.csv" and its fingerprint. A library path: the file's current name (from the library
+ *  when it has the fingerprint) and its fingerprint; else the run's record of it (`rec`: sclab dev74 schema.File's
  *  `<prefix>_file` and `<prefix>_sha256`); else null. */
-export function historyFileText(path: unknown, names: Map<string, LibraryFile> = files.bySha, rec?: { file: unknown; sha256: unknown } | null): string | null {
+export function historyFile(path: unknown, names: Map<string, LibraryFile> = files.bySha, rec?: { file: unknown; sha256: unknown } | null): HistoryFile | null {
   const r = libRef(path);
-  if (r) return `${names.get(r.sha256)?.name ?? r.name} (${r.sha256.slice(0, 8)})`;
-  if (rec && typeof rec.file === 'string' && rec.file && typeof rec.sha256 === 'string' && rec.sha256) return `${rec.file} (${rec.sha256.slice(0, 8)})`;
+  if (r) return new HistoryFile(names.get(r.sha256)?.name ?? r.name, r.sha256);
+  if (rec && typeof rec.file === 'string' && rec.file && typeof rec.sha256 === 'string' && rec.sha256) return new HistoryFile(rec.file, rec.sha256);
   return null;
+}
+
+/** historyFile as plain text: "markers.csv · 3f2a9c1d". */
+export function historyFileText(path: unknown, names: Map<string, LibraryFile> = files.bySha, rec?: { file: unknown; sha256: unknown } | null): string | null {
+  const f = historyFile(path, names, rec);
+  return f && segmentsText(fileSegments(f));
 }
 
 /** The file records of a run (sclab dev74 schema.File: `<prefix>_file`, `<prefix>_sha256`, `<prefix>_size`), by
@@ -339,9 +348,8 @@ export function fileRecords(p: Record<string, unknown> | null | undefined): { pr
   return out;
 }
 
-/** History's params with every file as History names it (historyFileText): a run's file record under the param that
- *  named the file ("path=meta.csv (3f2a9c1d)"), its `_file`, `_sha256` and `_size` dropped; a library path elsewhere
- *  by its current name. */
+/** History's params with every file as a HistoryFile: a run's file record under the param that named the file, its
+ *  `_file`, `_sha256` and `_size` dropped; a library path elsewhere by its current name. */
 export function historyFiles(p: Record<string, unknown> | null | undefined, names: Map<string, LibraryFile> = files.bySha): Record<string, unknown> | null | undefined {
   const recs = fileRecords(p);
   if (!p || (!recs.length && !Object.values(p).some((v) => libRef(v)))) return p;
@@ -350,7 +358,7 @@ export function historyFiles(p: Record<string, unknown> | null | undefined, name
   for (const [k, v] of Object.entries(p)) {
     if (drop.has(k)) continue;
     const r = recs.find((x) => x.param === k || (!x.param && `${x.prefix}_file` === k));
-    out[k] = r ? (historyFileText(r.param ? v : null, names, r) ?? v) : (historyFileText(v, names) ?? v);
+    out[k] = r ? (historyFile(r.param ? v : null, names, r) ?? v) : (historyFile(v, names) ?? v);
   }
   return out;
 }

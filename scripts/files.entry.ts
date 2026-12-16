@@ -4,7 +4,7 @@
 export * as F from '../src/lib/files';
 export { FileLibrary, LibraryError, memoryDir, opfsDir, sha256Hex } from '../src/lib/storage/library';
 export { AddFile, carryFiles, checkEntryFiles, FileFieldState, fileRecords, files, freeName, historyFileText, historyFiles, usedFiles } from '../src/lib/state/files.svelte';
-export { paramParts, rowParams } from '../src/lib/ui/history/historyRows';
+export { historyRows, rowParamSegments, rowParams } from '../src/lib/ui/history/historyRows';
 export { MockBackend } from '../src/lib/backend/mock';
 export { tableRows } from '../src/lib/storage/s3conn';
 export { runtime } from '../src/lib/state/runtime.svelte';
