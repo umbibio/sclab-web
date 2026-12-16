@@ -1,7 +1,8 @@
 // The Genes plot tab's chart (GenePlot.dc.html draw / drawAxis / drawCat / drawNum / hover), drawn on canvas from the
 // summaries Python sends (genes.by_group, genes.trend). By a category: one violin (expressing cells; its area the
 // fraction expressing) or a strip (the sampled cells) per group with a box over all cells, a "% expressing" track under
-// it; with Split by, dodged sub-groups colored by the Split by value. Along a number: the sampled cells (points) or the
+// it; with Split by, sub-groups colored by the Split by value: violins split in halves for 2 values (split.ts, as the
+// 1D plot), else dodged. Along a number: the sampled cells (points) or the
 // 2D histogram (density), the bins' mean and IQR, the LOESS with its band (breaking at sclab's gaps), a "% expressing"
 // track on the same x. The y axis is a column of its own so many groups scroll sideways under it. Pure functions: the
 // component sizes the canvases, the export draws the same at another scale.
@@ -10,6 +11,7 @@ import { fwd, type AxisScale } from './scale';
 import { scaleSuffix } from './scaleText';
 import { axisTicks } from './ticks';
 import { textBox, type Box } from './labelBoxes';
+import { splitPlace, violinPath } from './split';
 
 export const AXIS_W = 88;
 const MIN_SLOT = 34;
@@ -492,6 +494,8 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
   const strip = o.mark === 'strip';
   const hw = G.split ? Math.min(slot * 0.46, 26) : Math.min(slot * 0.42, 40);
   const hovG = hov >= 0 && m.units[hov] ? m.units[hov].gi : -1;
+  /** violins with two Split by values: split violins (split.ts) */
+  const halves = !strip && G.split && m.nS === 2;
   ctx.lineWidth = 1;
   ctx.strokeStyle = th.frame;
   for (const t of Ys.T.ticks) {
@@ -543,19 +547,16 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       ctx.stroke();
       ctx.lineCap = 'butt';
     } else {
+      // two Split by values: split violins on the group's center line (the first value left), each half with its
+      // own marks on its side; else one violin per slot
+      const half = halves ? splitPlace(u.si, 2, 2 * slot) : null;
+      const side = half ? half.side : 0;
+      const vx = half ? Math.round(G.x0 + u.gi * G.gslot + G.gslot / 2) : cx;
+      const vhw = half ? Math.min(half.hw, 52) : hw;
       // violin: expressing cells; width = density (it integrates to the fraction expressing), or each to its own peak
       if (u.peak > 0 && m.grid.length > 1) {
-        const wOf = (d: number) => (o.width === 'equal' ? d / u.peak : d / m.wmax) * hw;
-        const ng = m.grid.length;
-        ctx.beginPath();
-        for (let j = 0; j < ng; j++) {
-          const x = cx - wOf(u.dens[j]);
-          const y = Y(m.grid[j]);
-          if (j) ctx.lineTo(x, y);
-          else ctx.moveTo(x, y);
-        }
-        for (let j = ng - 1; j >= 0; j--) ctx.lineTo(cx + wOf(u.dens[j]), Y(m.grid[j]));
-        ctx.closePath();
+        const wOf = (d: number) => (o.width === 'equal' ? d / u.peak : d / m.wmax) * vhw;
+        violinPath(ctx, vx, 1, m.grid.length, (j) => wOf(u.dens[j]), (j) => Y(m.grid[j]), side);
         ctx.fillStyle = col;
         ctx.globalAlpha = o.points ? 0.3 : 0.88;
         ctx.fill();
@@ -569,11 +570,11 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
       if (o.points) {
         ctx.fillStyle = col;
         ctx.globalAlpha = 0.6;
-        const jw = Math.min(slot * 0.56, 48);
+        const jw = half ? vhw * 0.9 : Math.min(slot * 0.56, 48);
         u.pts.forEach((v, i) => {
           if (!Number.isFinite(v)) return;
           ctx.beginPath();
-          ctx.arc(cx + (h01(i, seed) - 0.5) * jw, Y(v), 1.4, 0, 6.2832);
+          ctx.arc(half ? vx + side * h01(i, seed) * jw : cx + (h01(i, seed) - 0.5) * jw, Y(v), 1.4, 0, 6.2832);
           ctx.fill();
         });
         ctx.globalAlpha = 1;
@@ -582,21 +583,22 @@ export function drawCat(ctx: CanvasRenderingContext2D, th: GenesTheme, m: CatMod
         // all cells, zeros included: whiskers, IQR bar, median dot
         const wlo = o.whisk === 'pct' ? u.p5 : u.tlo;
         const whi = o.whisk === 'pct' ? u.p95 : u.thi;
-        const bw0 = G.split ? 4 : 5;
+        const bw0 = half ? 3 : G.split ? 4 : 5;
+        const mx = vx + side * Math.min(5, vhw * 0.25);
         ctx.strokeStyle = th.ink;
         ctx.globalAlpha = 0.55;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(cx + 0.5, Y(wlo));
-        ctx.lineTo(cx + 0.5, Y(whi));
+        ctx.moveTo(mx + 0.5, Y(wlo));
+        ctx.lineTo(mx + 0.5, Y(whi));
         ctx.stroke();
         ctx.globalAlpha = 0.85;
         ctx.fillStyle = th.ink;
-        ctx.fillRect(cx - bw0 / 2, Y(u.q3), bw0, Math.max(1.5, Y(u.q1) - Y(u.q3)));
+        ctx.fillRect(mx - bw0 / 2, Y(u.q3), bw0, Math.max(1.5, Y(u.q1) - Y(u.q3)));
         ctx.globalAlpha = 1;
         ctx.fillStyle = th.halo;
         ctx.beginPath();
-        ctx.arc(cx, Y(u.med), G.split ? 1.8 : 2.2, 0, 6.2832);
+        ctx.arc(mx, Y(u.med), G.split ? 1.8 : 2.2, 0, 6.2832);
         ctx.fill();
         ctx.strokeStyle = th.ink;
         ctx.lineWidth = 1;

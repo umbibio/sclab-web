@@ -3,12 +3,18 @@
 // in legend order and the value vertical (many groups wrap into rows sharing the value scale). A range selection shows
 // as a light ink band with its end values; the selected cells (`cells`, any selection; else the band's) are drawn ink,
 // and on violins each violin becomes a gray outline with the selected cells' violin inside (same density scale).
+// Strips take the Color by encoded as the 2D plot encodes its color (`color`: encode.ts slots and draw order); with a
+// selection the other points are gray 9 behind, the selected ones keep their colors (plain points: the selection color).
+// Violins take a Split by (split.ts): each group's sub-groups in their level's category color, split halves for 2 levels,
+// dodged for more, a median tick under 3 cells, a gap for an empty combination.
 // The same routine draws the screen and the PNG export (`scale` device px per CSS px).
 import type { PlotTheme } from './colormaps';
-import { autoBins, extent, groupSelection, groupStats, histogram, jitter, kde, padRange, stride, VIOLIN_GRID, rangeText, type GroupSelection, type GroupStats } from './dist1d';
+import { slotColors, UNUSED_ALPHA, type Encoded } from './encode';
+import { autoBins, drawRank, extent, groupSelection, groupStats, histogram, jitter, kde, padRange, stripOrder, VIOLIN_GRID, rangeText, type GroupSelection, type GroupStats } from './dist1d';
 import { axisTicks } from './ticks';
 import type { AxisScale } from './scale';
 import { textBox, type AxisLabels } from './labelBoxes';
+import { splitCodes, splitLevelAt, splitPlace, SPLIT_SMALL_N, violinPath } from './split';
 
 export interface DistInput {
   /** values as plotted (the scale applied: log10 on Log), NaN missing or left out by the scale */
@@ -16,6 +22,17 @@ export interface DistInput {
   scale: AxisScale;
   /** grouped: category code per cell (codes ≥ categories.length: left out) */
   group: { codes: ArrayLike<number>; categories: string[] } | null;
+  /** grouped violins: Split by, the second category (split violins for 2 values, dodged for more) */
+  split?: { codes: ArrayLike<number>; categories: string[] } | null;
+}
+
+/** Split by: the sub-groups (group × level, `code` = group code × nS + level), which ones each group has (indices
+ *  into `units`, by group code), and their selected shares for the selection `cells` they were computed from. */
+export interface DistSplit {
+  nS: number;
+  units: GroupStats[];
+  byGroup: Map<number, number[]>;
+  selected?: { cells: Uint8Array; units: GroupSelection[] };
 }
 
 /** What is computed once per data (not per frame): the value range and the groups. */
@@ -28,6 +45,21 @@ export interface DistModel {
   density?: ReturnType<typeof kde>;
   /** the selected cells' violins per group (index as `groups`), for the selection `cells` they were computed from */
   selected?: { cells: Uint8Array; groups: GroupSelection[] };
+  /** violins split by a second category */
+  split?: DistSplit | null;
+  /** strips: each group's points (strided) in the draw order of the encoding `enc` (cached per encoding) */
+  strip?: { enc: Encoded | null; pts: Uint32Array[] };
+}
+
+/** Each group's strip points (at most STRIP_MAX, strided), in the draw order of `enc` (the 2D plot's: categories in a
+ *  fixed shuffle with highlighted ones last, numbers low to high; no encoding: index order). Cached on the model. */
+export function stripPoints(m: DistModel, enc: Encoded | null): Uint32Array[] {
+  if (!m.groups) return [];
+  if (m.strip && m.strip.enc === enc) return m.strip.pts;
+  const rank = enc && enc.order.length === m.input.values.length ? drawRank(enc.order) : null;
+  const pts = m.groups.map((g) => stripOrder(g.idx, STRIP_MAX, rank));
+  m.strip = { enc, pts };
+  return pts;
 }
 
 /** The groups' selected shares for the selection `cells` (cached on the model while the selection is the same array). */
@@ -49,7 +81,27 @@ export function distModel(input: DistInput): DistModel | null {
   if (!r) return null;
   const [lo, hi] = padRange(r);
   const groups = input.group ? groupStats(input.values, input.group.codes, input.group.categories.length) : null;
-  return { input, lo, hi, groups };
+  let split: DistSplit | null = null;
+  if (input.group && input.split) {
+    const nG = input.group.categories.length;
+    const nS = input.split.categories.length;
+    const units = groupStats(input.values, splitCodes(input.group.codes, nG, input.split.codes, nS), nG * nS);
+    const byGroup = new Map<number, number[]>();
+    units.forEach((u, k) => {
+      const g = Math.floor(u.code / nS);
+      const list = byGroup.get(g);
+      if (list) list.push(k);
+      else byGroup.set(g, [k]);
+    });
+    split = { nS, units, byGroup };
+  }
+  return { input, lo, hi, groups, split };
+}
+
+/** Split by: the sub-groups' selected shares for the selection `cells` (cached while the selection is the same array). */
+export function unitSelections(sp: DistSplit, values: Float32Array, cells: Uint8Array): GroupSelection[] {
+  if (sp.selected?.cells !== cells) sp.selected = { cells, units: sp.units.map((u) => groupSelection(values, u, cells)) };
+  return sp.selected.units;
 }
 
 export interface DistOptions {
@@ -65,6 +117,18 @@ export interface DistOptions {
   theme: PlotTheme;
   /** px kept free on the right (the legend) */
   right: number;
+  /** strips: the points' colors and draw order (the 2D plot's encoding of the Color by: the group column, a column, a
+   *  gene, or none); null: the group colors */
+  color?: Encoded | null;
+}
+
+/** Strip points as drawn (CSS px), in draw order (the last on top): for the hover. */
+export interface StripHits {
+  x: Float32Array;
+  y: Float32Array;
+  /** the cell of each point */
+  i: Uint32Array;
+  n: number;
 }
 
 /** Where the value axis is (for turning a pointer into a value): horizontal, or one row of groups per band. */
@@ -95,13 +159,17 @@ export type DistGeometry =
       codes: number[];
       /** the tick labels as drawn (the hover pills hide the ones they cover) */
       labels: AxisLabels;
+      /** strips: the points as drawn */
+      points?: StripHits;
+      /** Split by: levels per group (0: none) */
+      nSplit?: number;
     };
 
 const MARGIN = { l: 52, r: 16, t: 10, b: 24 };
 const GROUP_W = 52;
 const ROW_MIN = 150;
 const LABEL_H = 24;
-const STRIP_MAX = 700;
+export const STRIP_MAX = 700;
 
 /** Height the grouped plot needs in a w × h box (rows of at most 150 px make the box scroll). */
 export function distHeight(m: DistModel, w: number, h: number, right: number): number {
@@ -335,7 +403,68 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     }
   }
   const cats = group?.categories ?? [];
-  const gsel = cells ? groupSelections(m, cells) : null;
+  const sp = o.gkind === 'violin' ? (m.split ?? null) : null;
+  const gsel = cells && !sp ? groupSelections(m, cells) : null;
+  /** a violin of `g` at `cx` (half width `hw`; `side` -1 / 1: that half only, its marks on its side), or with a
+   *  selection (`sel`) a gray outline with the selected cells' violin inside (same scale), no box; under
+   *  SPLIT_SMALL_N cells a tick at the median */
+  const violin = (g: GroupStats, sel: GroupSelection | null, cx: number, hw: number, side: -1 | 0 | 1, col: string, dim: boolean, Y: (v: number) => number) => {
+    const at = (k: number) => Y(g.min + ((g.max - g.min) * k) / (VIOLIN_GRID - 1));
+    if (g.n < SPLIT_SMALL_N && sp) {
+      const a = side > 0 ? cx : cx - hw * 0.7;
+      const b = side < 0 ? cx : cx + hw * 0.7;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = t.halo;
+      ctx.lineWidth = 4;
+      line(ctx, a, Y(g.q50), b, Y(g.q50));
+      ctx.strokeStyle = sel ? (sel.n ? t.pointSel : t.unused) : col;
+      ctx.lineWidth = 2;
+      line(ctx, a, Y(g.q50), b, Y(g.q50));
+      ctx.lineCap = 'butt';
+      return;
+    }
+    const shape = (sh: Float64Array) => violinPath(ctx, cx, hw, VIOLIN_GRID, (k) => sh[k], at, side);
+    shape(g.shape);
+    if (sel) {
+      ctx.strokeStyle = t.unused;
+      ctx.lineWidth = 1;
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      if (sel.n) {
+        shape(sel.shape);
+        ctx.fillStyle = t.pointSel;
+        ctx.globalAlpha = 0.6;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      return;
+    }
+    ctx.fillStyle = col;
+    ctx.globalAlpha = dim ? 0.7 : 0.9;
+    ctx.fill();
+    // the marks: on the center line, or on a half's own side
+    const mx = cx + side * Math.min(5, hw * 0.25);
+    const bw = side ? 3 : 4;
+    ctx.strokeStyle = t.ink;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1;
+    line(ctx, mx + 0.5, Y(g.q05), mx + 0.5, Y(g.q95));
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = t.ink;
+    ctx.fillRect(mx - bw / 2, Y(g.q75), bw, Math.max(1, Y(g.q25) - Y(g.q75)));
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = t.halo;
+    ctx.beginPath();
+    ctx.arc(mx, Y(g.q50), side ? 1.8 : 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const strip = o.gkind === 'strip';
+  const enc = strip && o.color && o.color.n === values.length ? o.color : null;
+  const colors = enc ? slotColors(marked && enc.palette.kind === 'point' ? { ...enc, sel: true } : enc, t) : null;
+  const stripPts = strip ? stripPoints(m, enc) : [];
+  let total = 0;
+  for (const p of stripPts) total += p.length;
+  const hits: StripHits = { x: new Float32Array(total), y: new Float32Array(total), i: new Uint32Array(total), n: 0 };
   groups.forEach((g, q) => {
     const row = rows[Math.floor(q / per)];
     const cx = gx0 + ((q % per) + 0.5) * slot;
@@ -343,19 +472,27 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
     const col = dim ? t.na : t.cat[g.code % t.cat.length];
     const Y = (v: number) => YR(row, v);
     if (o.gkind === 'strip') {
-      const pts = stride(g.idx, STRIP_MAX);
+      const pts = stripPts[q];
       const jw = slot * 0.62;
       const dot = (i: number, fill: string, alpha: number, r: number) => {
+        const x = cx + jitter(i) * jw;
+        const y = Y(values[i]);
         ctx.globalAlpha = alpha;
         ctx.fillStyle = fill;
         ctx.beginPath();
-        ctx.arc(cx + jitter(i) * jw, Y(values[i]), r, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
+        hits.x[hits.n] = x;
+        hits.y[hits.n] = y;
+        hits.i[hits.n++] = i;
       };
       const inBand = (i: number) => (cells ? !!cells[i] : !!band && values[i] >= band[0] && values[i] <= band[1]);
-      // a selection: the rest gray 9, the selected cells in the selection color at full size (as the cell plot)
-      for (const i of pts) if (!inBand(i)) dot(i, marked ? t.unused : col, marked ? 0.7 : dim ? 0.55 : 0.7, 1.6);
-      if (marked) for (const i of pts) if (inBand(i)) dot(i, t.pointSel, 1, 1.8);
+      /** a point's color: its slot of the encoding, else the group's */
+      const fill = (i: number) => (enc && colors ? colors[enc.slot[i]] : col);
+      // a selection: the rest gray 9, behind; the selected cells in their colors at full size (as the cell plot);
+      // plain points (Color by None) in the selection color
+      for (const i of pts) if (!inBand(i)) dot(i, marked ? t.unused : fill(i), marked ? UNUSED_ALPHA : dim ? 0.55 : 0.7, 1.6);
+      if (marked) for (const i of pts) if (inBand(i)) dot(i, fill(i), 1, 1.8);
       ctx.globalAlpha = 1;
       ctx.strokeStyle = t.halo;
       ctx.lineWidth = 4;
@@ -363,53 +500,17 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       ctx.strokeStyle = t.ink;
       ctx.lineWidth = 2;
       line(ctx, cx - slot * 0.3, Y(g.q50), cx + slot * 0.3, Y(g.q50));
-    } else {
-      const hw = slot * 0.42;
-      const at = (k: number) => g.min + ((g.max - g.min) * k) / (VIOLIN_GRID - 1);
-      /** a violin of `shape` (half widths, 1 = hw) along the group's grid */
-      const outline = (shape: Float64Array) => {
-        ctx.beginPath();
-        for (let k = 0; k < VIOLIN_GRID; k++) {
-          const x = cx - shape[k] * hw;
-          if (k) ctx.lineTo(x, Y(at(k)));
-          else ctx.moveTo(x, Y(at(k)));
-        }
-        for (let k = VIOLIN_GRID - 1; k >= 0; k--) ctx.lineTo(cx + shape[k] * hw, Y(at(k)));
-        ctx.closePath();
-      };
-      outline(g.shape);
-      if (gsel) {
-        // a selection: the violin is a gray outline, the selected cells' violin inside it (same scale), no box
-        ctx.strokeStyle = t.unused;
-        ctx.lineWidth = 1;
-        ctx.lineJoin = 'round';
-        ctx.stroke();
-        const s = gsel[q];
-        if (s.n) {
-          outline(s.shape);
-          ctx.fillStyle = t.pointSel;
-          ctx.globalAlpha = 0.6;
-          ctx.fill();
-          ctx.globalAlpha = 1;
-        }
-      } else {
-        ctx.fillStyle = col;
-        ctx.globalAlpha = dim ? 0.7 : 0.9;
-        ctx.fill();
-        ctx.strokeStyle = t.ink;
-        ctx.globalAlpha = 0.55;
-        ctx.lineWidth = 1;
-        line(ctx, cx + 0.5, Y(g.q05), cx + 0.5, Y(g.q95));
-        ctx.globalAlpha = 0.8;
-        ctx.fillStyle = t.ink;
-        ctx.fillRect(cx - 2, Y(g.q75), 4, Math.max(1, Y(g.q25) - Y(g.q75)));
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = t.halo;
-        ctx.beginPath();
-        ctx.arc(cx, Y(g.q50), 2.2, 0, Math.PI * 2);
-        ctx.fill();
+    } else if (sp) {
+      // Split by: each sub-group in its level's color (the category palette, as on the 2D plot); 2 levels split
+      // violins, more dodged; under SPLIT_SMALL_N cells a tick at the median; empty combinations leave a gap
+      const usel = cells ? unitSelections(sp, values, cells) : null;
+      for (const k of sp.byGroup.get(g.code) ?? []) {
+        const u = sp.units[k];
+        const l = u.code % sp.nS;
+        const p = splitPlace(l, sp.nS, slot);
+        violin(u, usel ? usel[k] : null, cx + p.dx, p.hw, p.side, t.cat[l % t.cat.length], false, Y);
       }
-    }
+    } else violin(g, gsel ? gsel[q] : null, cx, slot * 0.42, 0, col, dim, Y);
     // the group's label under its slot, bold while highlighted
     ctx.font = font(t, hl.has(g.code));
     ctx.fillStyle = dim ? t.axis : t.ink;
@@ -429,7 +530,7 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
       tag(ctx, t, rangeText(band[0], scale), gx1 - 4, b + 9, 'right');
     }
   }
-  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code), labels };
+  return { kind: 'g', x0: gx0, x1: gx1, rows, lo, hi, slot, per, codes: groups.map((g) => g.code), labels, ...(strip && { points: hits }), nSplit: sp ? sp.nS : 0 };
 }
 
 /** The category code of the group whose label is under (x, y) (grouped plots; null: none). */
@@ -485,4 +586,43 @@ export function rowValueAt(g: DistGeometry, y: number): { row: number; v: number
   if (r < 0) return null;
   const b = g.rows[r];
   return { row: r, v: g.lo + ((b.y1 - y) / (b.y1 - b.y0)) * (g.hi - g.lo), y };
+}
+
+/** The strip point under (x, y): the topmost within 3 px, else the nearest within 8 px; its cell, or -1. */
+export function pointAt(g: DistGeometry, x: number, y: number): number {
+  const p = g.kind === 'g' ? g.points : undefined;
+  if (!p) return -1;
+  let best = -1;
+  let bd = 64;
+  for (let k = p.n - 1; k >= 0; k--) {
+    const d = (p.x[k] - x) ** 2 + (p.y[k] - y) ** 2;
+    if (d <= 9) return p.i[k];
+    if (d < bd) {
+      bd = d;
+      best = p.i[k];
+    }
+  }
+  return best;
+}
+
+/** Where cell `i` was drawn as a strip point (the last time it was), or null. */
+export function pointXY(g: DistGeometry, i: number): { x: number; y: number } | null {
+  const p = g.kind === 'g' ? g.points : undefined;
+  if (!p) return null;
+  for (let k = p.n - 1; k >= 0; k--) if (p.i[k] === i) return { x: p.x[k], y: p.y[k] };
+  return null;
+}
+
+/** Split by: the sub-group under (x, y): its stats, group code and level (a gap or outside: null). */
+export function unitAt(g: DistGeometry, m: DistModel, x: number, y: number): { unit: GroupStats; group: number; level: number } | null {
+  const sp = m.split;
+  if (g.kind !== 'g' || !sp || !g.nSplit) return null;
+  const code = slotAt(g, x, y);
+  if (code == null) return null;
+  const q = g.codes.indexOf(code);
+  const cx = g.x0 + ((q % g.per) + 0.5) * g.slot;
+  const level = splitLevelAt(x - cx, sp.nS, g.slot);
+  if (level < 0) return null;
+  const k = (sp.byGroup.get(code) ?? []).find((j) => sp.units[j].code === code * sp.nS + level);
+  return k == null ? null : { unit: sp.units[k], group: code, level };
 }

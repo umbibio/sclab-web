@@ -280,6 +280,21 @@ export function stride(idx: Uint32Array, max: number): Uint32Array {
   return out;
 }
 
+/** Each cell's place in a draw order (`order`: cells, first drawn first). */
+export function drawRank(order: ArrayLike<number>): Uint32Array {
+  const rank = new Uint32Array(order.length);
+  for (let j = 0; j < order.length; j++) rank[order[j]] = j;
+  return rank;
+}
+
+/** A group's strip points: at most `max` of `idx` (strided, as `stride`), sorted by `rank` (the 2D plot's draw order;
+ *  null: index order). */
+export function stripOrder(idx: Uint32Array, max: number, rank: ArrayLike<number> | null): Uint32Array {
+  const p = stride(idx, max).slice();
+  if (rank) p.sort((a, b) => rank[a] - rank[b]);
+  return p;
+}
+
 /** A fixed jitter in [-0.5, 0.5) for cell `i` (the same on every redraw). */
 export function jitter(i: number): number {
   let t = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b);

@@ -356,6 +356,18 @@ export interface CatsShape {
   text: string;
 }
 
+/** A category of `column` picked on a grouped 1D plot (a group's label, a Split by legend row): its shape and cells. */
+export function catPick(column: string, c: Extract<PlotColor, { kind: 'categorical' }>, code: number, bool = false): { shape: CatsShape; cells: Uint8Array } | null {
+  if (code < 0 || code >= c.categories.length) return null;
+  const value = c.categories[code];
+  const cells = new Uint8Array(c.codes.length);
+  for (let i = 0; i < cells.length; i++) if (c.codes[i] === code) cells[i] = 1;
+  return { shape: { type: 'cats', column, values: [value], bool, text: valsText(column, [value]) }, cells };
+}
+
+/** The tooltip of a category that selects on click: "Select condition = treated". */
+export const pickTip = (column: string, value: string) => `Select ${valsText(column, [value])}`;
+
 export interface SelShape {
   op: SelOp;
   shape: SclabShape | RangeShape | CatsShape;
