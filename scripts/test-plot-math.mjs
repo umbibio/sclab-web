@@ -1,9 +1,11 @@
-// Unit checks of the plot math that runs without a DOM: the 1D distributions (src/lib/plot/dist1d.ts) and the 3D
-// camera's serialization (src/lib/plot/camera3d.ts). Node strips the TypeScript types itself.
+// Unit checks of the plot math that runs without a DOM: the 1D distributions (src/lib/plot/dist1d.ts), Split by's
+// layout (src/lib/plot/split.ts: split halves, dodge positions, small sub-groups) and the 3D camera's serialization
+// (src/lib/plot/camera3d.ts). Node strips the TypeScript types itself.
 //
 //   node scripts/test-plot-math.mjs
 import assert from 'node:assert/strict';
 import { autoBins, countIn, drawRank, stripOrder, extent, groupSelection, groupStats, groupTip, histogram, jitter, kde, padRange, quantile, rangeLabel, rangeText, silverman, stride, finiteSorted } from '../src/lib/plot/dist1d.ts';
+import { splitCodes, splitLevelAt, splitPlace, splitRows, SPLIT_SMALL_N } from '../src/lib/plot/split.ts';
 import { cameraFromJSON, cameraToJSON, DIST_MAX, homeCamera, orbit, sameCamera } from '../src/lib/plot/camera3d.ts';
 
 let checks = 0;
@@ -214,6 +216,52 @@ ok('strip draw order: the rank of a draw order, points sorted by it (determinist
   assert.deepEqual(Array.from(a), Array.from(b));
   assert.deepEqual(new Set(a), new Set(stride(big, 700)));
   for (let j = 1; j < a.length; j++) assert.ok(rank[a[j - 1]] < rank[a[j]]);
+});
+
+ok('Split by: two levels split halves on one center line, the first left', () => {
+  const a = splitPlace(0, 2, 100);
+  const b = splitPlace(1, 2, 100);
+  assert.deepEqual([a.dx, a.side, b.dx, b.side], [0, -1, 0, 1]);
+  assert.equal(a.hw, b.hw);
+  assert.deepEqual([splitLevelAt(-10, 2, 100), splitLevelAt(10, 2, 100), splitLevelAt(60, 2, 100)], [0, 1, -1]);
+  // one level (no split): the whole violin
+  assert.deepEqual(splitPlace(0, 1, 100), { dx: 0, side: 0, hw: 42 });
+});
+
+ok('Split by: 3–8 levels dodged in category order inside the slot', () => {
+  for (const n of [3, 5, 8]) {
+    const p = Array.from({ length: n }, (_, l) => splitPlace(l, n, 120));
+    assert.ok(p.every((q) => q.side === 0));
+    for (let l = 1; l < n; l++) near(p[l].dx - p[l - 1].dx, (120 * 0.9) / n, 1e-9, 'even steps');
+    near(p[0].dx + p[n - 1].dx, 0, 1e-9, 'centered');
+    assert.ok(p.every((q) => Math.abs(q.dx) + q.hw <= 60), 'inside the slot');
+    // the level under each center is that level
+    p.forEach((q, l) => assert.equal(splitLevelAt(q.dx, n, 120), l));
+  }
+  assert.equal(splitLevelAt(59, 4, 120), -1, 'outside the levels');
+});
+
+ok('Split by: combined codes, gaps, small sub-groups', () => {
+  const g = Uint8Array.from([0, 0, 0, 1, 1, 255, 1]);
+  const s = Uint8Array.from([0, 1, 1, 1, 1, 0, 255]);
+  const c = splitCodes(g, 2, s, 2);
+  assert.deepEqual(Array.from(c), [0, 1, 1, 3, 3, 4, 4]);
+  const v = Float32Array.from([1, 2, 3, 4, 5, 6, 7]);
+  const units = groupStats(v, c, 4);
+  // group 1 × level 0 has no cells: a gap (no unit)
+  assert.deepEqual(units.map((u) => [u.code, u.n]), [[0, 1], [1, 2], [3, 2]]);
+  assert.ok(units.every((u) => u.n < SPLIT_SMALL_N), 'under 3 cells: drawn as a median tick');
+  assert.equal(units[1].q50, 2.5);
+});
+
+ok('Split by: the hover rows', () => {
+  assert.deepEqual(splitRows({ name: 'leiden', value: '3' }, { name: 'condition', value: 'treated', code: 1 }, 1180, '2.41'), [
+    { label: 'leiden', value: '3' },
+    { label: 'condition', value: 'treated', swatch: 'var(--sc-cat-2)' },
+    { label: 'n', value: '1,180' },
+    { label: 'median', value: '2.41' },
+  ]);
+  assert.equal(splitRows({ name: 'g', value: 'a' }, { name: 's', value: 'x', code: 21 }, 1, '0')[1].swatch, 'var(--sc-cat-2)', 'the palette wraps at 20');
 });
 
 ok('camera JSON round trip', () => {

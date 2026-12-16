@@ -6,12 +6,14 @@
      Hover readout (HoverReadout): a dashed line from the pointer to the value axis with the value there as a pill
      (original values on a scaled axis); a histogram's bin as a tooltip ("1,000–1,250 · 312 cells"); grouped, the group
      under the pointer ("leiden 3 · median 2.41 · n 1,180"); strips: the point under the pointer gets a ring and the
-     cell plot's card (barcode, then `pointRows`: the group, the value, the color). While a range is dragged: the line
+     cell plot's card (barcode, then `pointRows`: the group, the value, the color); split violins: the sub-group
+     under the pointer (group, level with its swatch, n, median). While a range is dragged: the line
      and pill only. Touch:
      press and hold 400 ms shows the same, release hides it. -->
 <script lang="ts">
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
-  import { binAt, distHeight, distModel, drawDist, groupAt, pointAt, pointXY, rowValueAt, selectedCounts, slotAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
+  import { splitRows } from '../../plot/split';
+  import { binAt, distHeight, distModel, drawDist, groupAt, pointAt, pointXY, rowValueAt, selectedCounts, slotAt, unitAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
   import type { Encoded } from '../../plot/encode';
   import { fmtAxis, inv } from '../../plot/scale';
   import { binTip, groupReadout } from '../../plot/scaleText';
@@ -31,6 +33,7 @@
     dim = false,
     label,
     groupName = '',
+    splitName = '',
     hover: hoverOn = true,
     onrange,
     oncat,
@@ -55,6 +58,8 @@
     label: string;
     /** grouped: the group column (the readout names the group by it) */
     groupName?: string;
+    /** violins split: the Split by column (the readout names the level by it) */
+    splitName?: string;
     /** the hover readout (the plot's Hover info) */
     hover?: boolean;
     /** a range was dragged (plotted units), and how it combines */
@@ -255,7 +260,17 @@
       const slot = dragging ? null : slotAt(g, p.x, p.y);
       const st = slot != null ? m.groups?.find((q) => q.code === slot) : null;
       const i = hoverI;
+      const u = dragging ? null : unitAt(g, m, p.x, p.y);
       if (i >= 0 && pointRows) tipOut = { head: barcode ? (code?.i === i ? code.text : '…') : undefined, rows: pointRows(i) };
+      else if (u)
+        tipOut = {
+          rows: splitRows(
+            { name: groupName, value: input.group?.categories[u.group] ?? String(u.group) },
+            { name: splitName, value: input.split?.categories[u.level] ?? String(u.level), code: u.level },
+            u.unit.n,
+            fmtAxis(inv(s, u.unit.q50)),
+          ),
+        };
       else if (st) tipOut = { line: groupReadout(groupName, input.group?.categories[st.code] ?? String(st.code), fmtAxis(inv(s, st.q50)), st.n) };
     }
     return { lines, pills, tip: tipOut };

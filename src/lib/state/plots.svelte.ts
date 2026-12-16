@@ -13,7 +13,7 @@ import type { DatasetSummary } from '../backend';
 import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, stepPlot, type PlotSpec } from './workflowPlot';
-import { catColumns, dataSig, genesKey, genesName, OPTS_DEF, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { catColumns, dataSig, genesKey, genesName, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 
 export const MAIN = 'main';
 
@@ -66,6 +66,8 @@ export interface DistSpec {
   colormap?: Colorscale | null;
   /** a numeric color on the colormap: Linear (null), Log or Log (x+1) */
   color_scale?: AxisScale | null;
+  /** violins: Split by, a second categorical column (at most SPLIT_VALS_MAX values); null: none */
+  split?: string | null;
 }
 
 /** A cell plot's controls, named as sclab's pinned views store them (`dist` is the app's own). */
@@ -312,6 +314,12 @@ export function stripColorOptions(s: DatasetSummary | null, d: Pick<DistSpec, 'g
   return out;
 }
 
+/** The violins' Split by options: None, then the categorical columns but the Group by one; a column with more than
+ *  SPLIT_VALS_MAX values is off ("12 values · 8 at most"), as on the Genes tab. */
+export function splitOptions(s: DatasetSummary | null, group: string | null): { v: string; label: string; off: string }[] {
+  return [{ v: '', label: 'None', off: '' }, ...groupColumns(s).filter((c) => c !== group).map((c) => ({ v: c, label: c, off: splitOff(nValues(s, c)) }))];
+}
+
 /** Whether the strips' Color by is numeric (a numeric column or a gene): the color scale and colormap show. */
 export function stripColorNumeric(s: DatasetSummary | null, d: Pick<DistSpec, 'color'>): boolean {
   const c = stripColorOf(d);
@@ -345,6 +353,7 @@ export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summa
   if (d.scale != null && !SCALES.includes(d.scale)) d.scale = null;
   const col = stripColorOf(d);
   d.color = col.startsWith('obs:') && !colorColumns(s).includes(col.slice(4)) ? 'group' : col;
+  if (!d.split || !d.group || d.split === d.group || !groupColumns(s).includes(d.split) || splitOff(nValues(s, d.split))) d.split = null;
   if (d.color_scale != null && !SCALES.includes(d.color_scale)) d.color_scale = null;
   if (d.colormap != null && !COLORSCALES.includes(d.colormap)) d.colormap = null;
   return d;
@@ -418,7 +427,7 @@ export function withDims(c: PlotControls, d: Dims, s: DatasetSummary | null = da
 /** What the legend highlight belongs to (1D: the group column; else the color): a change clears it. */
 const legendKey = (c: PlotControls) =>
   c.n_dimensions === '1D'
-    ? `g|${c.dist?.group ?? ''}|${c.dist?.gkind === 'strip' ? stripColorOf(c.dist) : ''}`
+    ? `g|${c.dist?.group ?? ''}|${c.dist?.gkind === 'strip' ? stripColorOf(c.dist) : (c.dist?.split ?? '')}`
     : c.gene
       ? `gene|${c.gene.gene}`
       : `c|${c.color ?? ''}`;

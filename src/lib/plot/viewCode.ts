@@ -1,8 +1,11 @@
 // Python for a pinned view: sclab's own view code (sclab.dataset.plotter._views.view_code, the "Code" of a view card in
 // the notebook), written here for 2D scatters because that module needs ipywidgets and plotly, which Pyodide lacks.
 // It draws the view with plotly express from `adata`; as sclab's, no "Emphasize values" sizes and no selection.
+// 1D views (the app's own, web.dist): a histogram, violins (Split by: split violins for 2 values, else dodged) or
+// strips (with their Color by).
 import type { DatasetSummary, ViewSpec } from '../backend';
-import { axisIndex, embeddings } from '../state/plots.svelte';
+import { defaultLayer, nValues } from '../state/genes';
+import { axisIndex, embeddings, stripColorOf, varName, varParts, type DistSpec } from '../state/plots.svelte';
 
 /** sclab's codegen line limit (_codegen.MAX_LINE) */
 const MAX_LINE = 88;
@@ -32,7 +35,74 @@ function call(func: string, args: unknown[], kwargs: [string, unknown][]): strin
   return [`${func}(`, ...parts.map((p) => `    ${p},`), ')'].join('\n');
 }
 
+/** `adata[:, gene]` in `layer` (null: the default layer) summed to one value per cell. */
+function geneExpr(gene: string, layer: string | null, summary: DatasetSummary | null): Name {
+  const l = layer ?? defaultLayer(summary);
+  const X = l === 'X' ? 'X' : `layers[${literal(l)}]`;
+  return new Name(`np.asarray(adata[:, ${literal(gene)}].${X}.sum(axis=1)).ravel()`);
+}
+
+/** A 1D view (web.dist) as code: the frame's lines, the plotly express call and its keywords, the lines after it. */
+function distParts(spec: ViewSpec, d: DistSpec, summary: DatasetSummary | null): { lines: string[]; func: string; kw: [string, unknown][]; after: string[] } {
+  const key = String(spec.controls.data_key);
+  const width = embeddings(summary).find((o) => o.key === key)?.width ?? 0;
+  const p = varParts(d.v);
+  const name = varName(key, d.v, width || Infinity) || 'value';
+  const lines: string[] = [];
+  if (p?.t === 'obs') lines.push(`df = adata.obs[[${literal(p.name)}]].copy()`);
+  else {
+    const vals = p?.t === 'gene' ? geneExpr(p.name, d.layer, summary) : new Name(`adata.obsm[${literal(key)}][:, ${axisIndex(key, p?.name ?? '', width || Infinity)}]`);
+    lines.push('df = ' + call('pd.DataFrame', [{ [name]: vals }], [['index', new Name('adata.obs_names')]]));
+  }
+  const scale = p?.t === 'comp' ? 'linear' : (d.scale ?? 'linear');
+  // Log (x+1): plotly has no such axis, the values are plotted as log10(1 + x)
+  if (scale === 'log1p') lines.push(`df[${literal(name)}] = np.log10(1 + df[${literal(name)}])`);
+  const col = (c: string) => lines.push(`df[${literal(c)}] = adata.obs[${literal(c)}]`);
+  const kw: [string, unknown][] = [];
+  let func = 'px.histogram';
+  const after: string[] = [];
+  if (!d.group) {
+    kw.push(['x', name]);
+    if (d.bins !== 'auto') kw.push(['nbins', Number(d.bins)]);
+    if (d.hist === 'density') kw.push(['histnorm', 'probability density']);
+    if (scale === 'log') kw.push(['log_x', true]);
+  } else {
+    if (d.group !== name) col(d.group);
+    kw.push(['x', d.group], ['y', name]);
+    if (d.gkind === 'violin') {
+      func = 'px.violin';
+      if (d.split) {
+        col(d.split);
+        kw.push(['color', d.split]);
+        // two values: split violins, the first value left
+        if (nValues(summary, d.split) === 2) after.push('for trace, side in zip(fig.data, ["negative", "positive"]):', '    trace.side = side', 'fig.update_layout(violinmode="overlay")');
+      }
+      kw.push(['box', true]);
+    } else {
+      func = 'px.strip';
+      const by = stripColorOf(d);
+      if (by === 'group') kw.push(['color', d.group]);
+      else if (by !== 'none') {
+        const gene = by.startsWith('gene:') ? by.slice(5) : '';
+        const c = by.slice(by.indexOf(':') + 1);
+        if (gene) lines.push(`df[${literal(gene)}] = ${geneExpr(gene, d.color_layer ?? null, summary).text}`);
+        else if (c !== d.group && c !== name) col(c);
+        const numeric = !!gene || summary?.obs.find((o) => o.name === c)?.kind === 'numeric';
+        kw.push(['color', c]);
+        // plotly's strip takes categories only: a number colors a scatter (no jitter)
+        if (numeric) {
+          func = 'px.scatter';
+          kw.push(['color_continuous_scale', d.colormap ?? (gene ? 'Oryel' : 'viridis')]);
+        }
+      }
+    }
+    if (scale === 'log') kw.push(['log_y', true]);
+  }
+  return { lines, func, kw, after };
+}
+
 export function viewCode(spec: ViewSpec, summary: DatasetSummary | null): string {
+  if (spec.controls.n_dimensions === '1D' && spec.web?.dist) return distCode(spec, spec.web.dist as DistSpec, summary);
   const c = spec.controls as Record<string, any>;
   const gene = spec.source === 'gene' ? spec.gene : undefined;
   const key = String(c.data_key);
@@ -82,6 +152,25 @@ export function viewCode(spec: ViewSpec, summary: DatasetSummary | null): string
     if (r.y) zoom.push(['yaxis_range', r.y]);
     lines.push(call('fig.update_layout', [], zoom));
   }
+  lines.push('fig');
+  const code = lines.join('\n');
+  const header = [`# ${spec.name}: the pinned view, drawn with plotly express`, "# adata: this dataset's AnnData"];
+  if (/\bnp\./.test(code)) header.push('import numpy as np');
+  if (/\bpd\./.test(code)) header.push('import pandas as pd');
+  header.push('import plotly.express as px');
+  return `${header.join('\n')}\n\n${code}\n`;
+}
+
+/** Python for a 1D view: the values (and the group, Split by and color columns) in a frame, then the figure. */
+function distCode(spec: ViewSpec, d: DistSpec, summary: DatasetSummary | null): string {
+  const { lines, func, kw, after } = distParts(spec, d, summary);
+  const c = spec.controls as Record<string, any>;
+  kw.push(['title', String(c.data_key)], ['template', 'simple_white']);
+  const [w, h] = spec.web?.size ?? [c.plot_width || 0, c.plot_height || 600];
+  kw.push(['height', Math.round(h)]);
+  if (w) kw.push(['width', Math.round(w)]);
+  lines.push('fig = ' + call(func, [new Name('df')], kw));
+  lines.push(...after);
   lines.push('fig');
   const code = lines.join('\n');
   const header = [`# ${spec.name}: the pinned view, drawn with plotly express`, "# adata: this dataset's AnnData"];

@@ -6,7 +6,8 @@
      a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
      Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips: Color by under Group by,
      "Group (leiden)", "None", then the 2D color list with a gene search, a numeric one with its Color scale and
-     Colormap). Size: marker size, emphasize.
+     Colormap; violins: Split by under Group by, None then the other categorical columns, over 8 values off). Size:
+     marker size, emphasize.
      Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
      Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
      in 1D "Scale" for a column or a gene (Linear | Log | Log (x+1)); none for embeddings.
@@ -31,6 +32,7 @@
     numericColumns,
     plots,
     scaleOfDist,
+    splitOptions,
     stripColorNumeric,
     stripColorOf,
     stripColorOptions,
@@ -177,6 +179,9 @@
   const stripOpts = $derived(dist ? stripColorOptions(s, dist) : []);
   const stripGene = $derived(stripBy.startsWith('gene:') ? stripBy.slice(5) : '');
   const stripNum = $derived(!!dist && stripColorNumeric(s, dist));
+  /** violins: the Split by */
+  const violins = $derived(grouped && dist?.gkind === 'violin');
+  const splitOpts = $derived(dist ? splitOptions(s, dist.group) : []);
   const stripMap = $derived<Colorscale>(dist?.colormap ?? (stripGene ? 'Oryel' : 'viridis'));
 </script>
 
@@ -361,6 +366,14 @@
           {#each groupOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
+      {#if violins}
+        <label class="lab"
+          >Split by
+          <select name="plot-dist-split" class="field" data-sc="field" value={dist.split ?? ''} onchange={(e) => plots.setDist({ split: e.currentTarget.value || null })}>
+            {#each splitOpts as o (o.v)}<option value={o.v} disabled={!!o.off} title={o.off || undefined}>{o.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
       {#if strips}
         <label class="lab"
           >Color by

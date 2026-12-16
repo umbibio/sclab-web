@@ -1116,7 +1116,7 @@ export interface ViewSpec {
     /** color scale of numeric obs columns (null: viridis) */
     colorscale?: string | null;
     /** 1D: the plot's settings (variable, histogram or density, bins, group column, violin or strip; strips: the
-     *  Color by, a gene color's layer, its colormap and color scale) */
+     *  Color by, a gene color's layer, its colormap and color scale; violins: the Split by) */
     dist?: {
       v: string;
       layer: string | null;
@@ -1129,6 +1129,8 @@ export interface ViewSpec {
       color_layer?: string | null;
       colormap?: string | null;
       color_scale?: string | null;
+      /** violins: Split by (a categorical column) */
+      split?: string | null;
     };
     /** the scales of the metadata axes and of a numeric color ("linear", "log", "log1p"); missing on older views */
     scales?: { x?: string; y?: string; color?: string };
