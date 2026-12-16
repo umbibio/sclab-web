@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any
 
-from . import files, live, rpc
+from . import files, live, rpc, warm
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -1048,6 +1048,9 @@ class _Bridge:
             out["error"] = scrub_error(out["error"])
         self.send(comm, {"id": rid, **out}, buffers or None)
         self.memory(comm)
+        if name == "env.info":
+            # connected: dataset.open's imports in the loop's idle time, a module per callback (warm.py)
+            warm.start_in_loop()
 
 
 class _Unsupported(Exception):

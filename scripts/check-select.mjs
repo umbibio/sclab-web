@@ -6,7 +6,9 @@
 // apply_label into a new column and a boolean column (reason text); replay of the history on the reopened file;
 // the generated code. A workflow's Keep / Drop slots (sclab dev70 filter_rows slots): steps.list, their panels (a
 // column QC adds is a reason until QC ran), Show on plot's mask (plot.keep_mask, buffers), the runs (History's slot and
-// slot_label, refused up front) and the replay of that history on the reopened file.
+// slot_label, refused up front) and the replay of that history on the reopened file. The first open lands while the
+// worker's warm-up after boot (warmup.ts + sclab_web.warm, on the worker's queue) is importing: it runs after the step
+// in progress, imports the rest itself, and the later steps are no-ops.
 //   node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -19,6 +21,7 @@ if (!root || !data) {
   process.exit(2);
 }
 const { inBox, inPolygon, countMask } = await import(pathToFileURL(join(root, 'src/lib/plot/select.ts')).href);
+const { PyQueue, warmUp } = await import(pathToFileURL(join(root, 'src/lib/backend/pyodide/warmup.ts')).href);
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
 const t0 = performance.now();
@@ -51,7 +54,41 @@ py.FS.mkdirTree('/data');
 const path = `/data/${basename(data)}`;
 py.FS.writeFile(path, readFileSync(data));
 
-let s = await call('dataset.open', { path, name: basename(data) });
+// the worker after boot: env.info, then the warm-up; dataset.open arrives while 'anndata' imports
+await call('env.info');
+const queue = new PyQueue();
+const warmMod = py.pyimport('sclab_web.warm');
+const warmNames = warmMod.MODULES.toJs();
+warmMod.destroy();
+const warmSteps = [];
+let openAt = null;
+let opening = null;
+const warming = warmUp(warmNames, (name) => {
+  const m = py.pyimport('sclab_web.warm');
+  try {
+    const t = performance.now();
+    m.step(name);
+    warmSteps.push([name, performance.now() - t, performance.now()]);
+  } finally {
+    m.destroy();
+  }
+}, queue, {
+  onStep: (name) => {
+    if (name !== 'anndata') return;
+    setTimeout(() => {
+      openAt = performance.now();
+      opening = queue.user(async () => [performance.now(), await call('dataset.open', { path, name: basename(data) })]);
+    }, 0);
+  },
+});
+const warmed = await warming;
+const [openStart, opened] = await opening;
+let s = opened;
+const ai = warmSteps.findIndex(([name]) => name === 'anndata');
+assert(ai >= 0 && ai < warmSteps.length - 1, `the open arrived mid-warm-up (during anndata, step ${ai + 1} of ${warmSteps.length})`);
+assert(openStart - warmSteps[ai][2] < 50 && openStart >= warmSteps[ai][2], `the open ran right after that step (${(openStart - openAt).toFixed(0)} ms after its message)`);
+assert(warmSteps.slice(ai + 1).every(([, ms, end]) => end > openStart && ms < 50), `the steps after the open are no-ops (${warmSteps.slice(ai + 1).map(([n, ms]) => `${n} ${ms.toFixed(0)} ms`).join(', ')})`);
+assert(s.n_obs > 0 && warmed.steps === warmNames.length, `dataset.open during the warm-up: ${s.n_obs} x ${s.n_vars}; the warm-up ended (${warmed.steps} steps)`);
 for (const step of ['qc', 'preprocess', 'pca']) {
   const r = await call('step.run', { step, params: {} });
   assert(r.entry.status === 'success', step);

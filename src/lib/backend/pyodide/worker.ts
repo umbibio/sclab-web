@@ -21,6 +21,7 @@ import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } fr
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
 import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
+import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -43,7 +44,8 @@ const PY_FILES = import.meta.glob('../../../py/sclab_web/*.py', { query: '?raw',
 let py: Pyodide = null;
 let interrupt: Uint8Array | null = null;
 let current: number | null = null; // request id whose logs we're collecting
-let queue: Promise<unknown> = Promise.resolve();
+/** Python runs one task at a time: requests, and between them the warm-up after boot (warmup.ts). */
+const queue = new PyQueue();
 let bootPhase: 'download' | 'start' = 'download';
 
 const post = (m: WireFromWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
@@ -86,7 +88,7 @@ function settleLater() {
   if (settleTimer) clearTimeout(settleTimer);
   settleTimer = setTimeout(() => {
     settleTimer = null;
-    if (pending === 0) queue = queue.then(() => pending === 0 && memory(true));
+    if (pending === 0) void queue.add(() => pending === 0 && memory(true));
   }, SETTLE_MS);
 }
 
@@ -220,6 +222,34 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
   // booted: drop the cached files this release no longer references (in the background)
   void rc.evict();
   return res.result as EnvInfo;
+}
+
+/** After boot: dataset.open's imports in the idle time (sclab_web.warm), behind any request. Silent: one debug line. */
+async function warm() {
+  try {
+    const mod = py.pyimport('sclab_web.warm');
+    const tuple = mod.MODULES;
+    let names: string[];
+    try {
+      names = tuple.toJs();
+    } finally {
+      tuple.destroy();
+      mod.destroy();
+    }
+    const step = (name: string) => {
+      const m = py.pyimport('sclab_web.warm');
+      try {
+        if (interrupt) interrupt[0] = 0;
+        m.step(name);
+      } finally {
+        m.destroy();
+      }
+    };
+    const r = await warmUp(names, step, queue);
+    console.debug(`warm-up: ${r.steps} modules · imports ${(r.importMs / 1000).toFixed(2)} s · ${(r.ms / 1000).toFixed(2)} s in all`);
+  } catch {
+    // only a head start: the open imports what is missing
+  }
 }
 
 // ---------------------------------------------------------------- requests
@@ -980,7 +1010,10 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
   const m = ev.data;
   if (m.kind === 'boot') {
     boot(m.base, m.interruptBuffer).then(
-      (env) => post({ kind: 'booted', env }),
+      (env) => {
+        post({ kind: 'booted', env });
+        void warm();
+      },
       (e) => {
         const error = toError(e);
         emit({ type: 'boot', phase: bootPhase, status: 'failed', message: error.message }, null);
@@ -1003,7 +1036,7 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
     pending++;
     cancelBeforeUpload = false; // here, not when the write starts: a Cancel while it waits in the queue counts
     const p = m.params as ParamsOf<'s3.save'>;
-    const written = queue.then(async () => {
+    const written = queue.user(async () => {
       current = m.id;
       try {
         return await s3Write(m.id, p);
@@ -1011,7 +1044,6 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
         current = null;
       }
     });
-    queue = written.catch(() => {});
     void respond(m.id, m.method, written.then((j) => s3Upload(m.id, j)));
   } else if (m.kind === 'request' && (m.method === 's3.resume' || m.method === 's3.discard')) {
     pending++;
@@ -1020,6 +1052,6 @@ self.onmessage = (ev: MessageEvent<WireToWorker>) => {
   } else if (m.kind === 'request') {
     // one request at a time: Python is single-threaded
     pending++;
-    queue = queue.then(() => handle(m.id, m.method, m.params));
+    void queue.user(() => handle(m.id, m.method, m.params));
   }
 };
