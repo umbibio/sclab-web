@@ -2,7 +2,7 @@
 // (built from a git ref of the sclab checkout, from a clean `git archive`; the checkout is only read) and this package
 // in editable mode, plus the test extras.
 //
-//   node scripts/kernel-env.mjs [--sclab-repo PATH] [--ref fe0970a] [--wheel FILE] [--venv .venv-kernel] [--lab]
+//   node scripts/kernel-env.mjs [--sclab-repo PATH] [--ref ad2fe3b] [--wheel FILE] [--venv .venv-kernel] [--lab]
 //   --lab: JupyterLab too (the package's `lab` extra), e.g. a throwaway venv for npm run check:kernel-lab
 //   .venv-kernel/bin/sclab-web            run the app (needs `npm run build:kernel` first)
 //   .venv-kernel/bin/python -m pytest     the Python tests
@@ -31,7 +31,7 @@ const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: process.env.SCLAB_REPO ?? defaultSclabRepo() },
     // the pinned sclab commit, as scripts/build-pyodide.mjs
-    ref: { type: 'string', default: 'fe0970a' },
+    ref: { type: 'string', default: 'ad2fe3b' },
     wheel: { type: 'string' },
     venv: { type: 'string', default: join(root, '.venv-kernel') },
     python: { type: 'string', default: '3.12' },
