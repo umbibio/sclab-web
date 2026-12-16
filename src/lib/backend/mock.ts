@@ -2471,6 +2471,9 @@ export class MockBackend implements Backend {
           throw new BackendError({ type: 'ValueError', message: "Slot 0: a table with a 'step' key" });
         result = mockChecked(mockEdit(p.draft, p.ops ?? []));
         break;
+      case 'workflow.extra':
+        result = this.slotsOf(KEEP_DROP_STEP.name).length ? [] : [{ ...KEEP_DROP_STEP, slots: [] }];
+        break;
       case 'workflow.form': {
         // as rpc workflow.form: data options are typed (free) with this dataset's values as suggestions
         const st = MOCK_STEPS.find((x) => x.name === p.step);

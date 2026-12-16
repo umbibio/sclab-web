@@ -6,7 +6,9 @@
 <script lang="ts">
   import type { ParamSchema, ParamState, StepSchema } from '../../backend';
   import { editor } from '../../state/editor.svelte';
+  import { KEEP_DROP_STEP } from '../../state/keepDrop';
   import ParamField from '../workspace/ParamField.svelte';
+  import FilterDefaults from './FilterDefaults.svelte';
 
   let {
     step,
@@ -104,10 +106,15 @@
     onparam(p.name, out);
   }
 
-  const views = $derived(step.params.map(view));
+  // Keep / Drop's defaults are filters and a choice, not schema controls
+  const keepDrop = $derived(step.name === KEEP_DROP_STEP);
+  const views = $derived(keepDrop ? [] : step.params.map(view));
 </script>
 
 <div class="form">
+  {#if keepDrop}
+    <FilterDefaults {inst} {values} error={errors.filters ?? ''} {readOnly} {onparam} />
+  {/if}
   {#each views as v (v.p.name)}
     <ParamField
       step="wf-{inst}"
@@ -121,7 +128,7 @@
       onchange={(x) => change(v, x)}
     />
   {/each}
-  {#if !views.length}<p class="none">No parameters</p>{/if}
+  {#if !views.length && !keepDrop}<p class="none">No parameters</p>{/if}
 </div>
 
 <style>

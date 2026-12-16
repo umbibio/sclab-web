@@ -1474,18 +1474,35 @@ def _problem_text(wf, p: dict, labels: dict) -> str:
 # Built-ins are never changed: the host edits copies. Nothing here touches the active workflow.
 
 
+def _keep_drop_schema() -> dict | None:
+    """Keep / Drop's schema (sclab's step_schema of its built-in filter_rows), listed as steps.list lists a step; None
+    for an older sclab without Keep / Drop slots."""
+    try:
+        from sclab.dataset.processor.schema import FilterRows, step_schema
+    except ImportError:
+        return None
+    return {**step_schema(FilterRows), "available": True, "unavailable": None, "needs": [], "install": None, "slots": []}
+
+
 def _editor_steps() -> list:
     """The steps a draft is checked against: the session's, and Keep / Drop (sclab dev70's built-in filter_rows, which
     Session.steps() lists only while the active workflow has a slot of it) so a draft's Keep / Drop slot is no
     "not installed" step."""
     schemas = _session().steps()
     if not any(st["name"] == "filter_rows" for st in schemas):
-        try:
-            from sclab.dataset.processor.schema import FilterRows, step_schema
-        except ImportError:  # an older sclab: no Keep / Drop slots
-            return schemas
-        schemas = [*schemas, step_schema(FilterRows)]
+        if (kd := _keep_drop_schema()) is not None:
+            schemas = [*schemas, kd]
     return schemas
+
+
+@method("workflow.extra")
+def workflow_extra():
+    """The steps the editor offers that steps.list leaves out (it lists Keep / Drop only while the active workflow has
+    a slot of it): their schemas, from sclab's step_schema, independent of the session's steps. A step steps.list has
+    is not repeated."""
+    listed = {st["name"] for st in _session().steps()}
+    kd = _keep_drop_schema()
+    return [kd] if kd is not None and kd["name"] not in listed else []
 
 
 def _checked(wf, schemas: list | None = None) -> dict:

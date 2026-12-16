@@ -171,6 +171,30 @@ def test_editor_drafts(opened):
     assert e["draft"]["steps"][-1]["label"] == "Keep / Drop · 2"
 
 
+def test_editor_offers_keep_drop_without_a_slot(opened):
+    # steps.list leaves Keep / Drop out while the active workflow has no slot of it; the editor's extras carry its
+    # schema (sclab's step_schema), so Add step and the defaults form can offer it
+    assert "filter_rows" not in [st["name"] for st in call("steps.list")]
+    extra = call("workflow.extra")
+    assert [st["name"] for st in extra] == ["filter_rows"]
+    kd = extra[0]
+    assert (kd["label"], kd["available"], kd["slots"], kd["install"]) == ("Keep / Drop", True, [], None)
+    assert [(p["name"], p["type"]) for p in kd["params"]] == [("filters", "Data"), ("shape", "Data"), ("drop", "Bool")]
+    # the defaults form's extras: the schema alone is enough (nothing raises)
+    assert isinstance(call("workflow.form", step="filter_rows")["params"], list)
+    # an editable draft takes a Keep / Drop slot with filters and Drop as defaults, no issue
+    d = call("workflow.draft", key="standard")["draft"]
+    e = call("workflow.edit", draft=d, ops=[{"op": "add", "step": "filter_rows", "index": 1}])
+    at = next(i for i, s in enumerate(e["draft"]["steps"]) if s["step"] == "filter_rows")
+    e = call("workflow.edit", draft=e["draft"], ops=[{"op": "set", "slot": at, "fields": {
+        "defaults": {"filters": {"sample": {"isin": ["A"]}, "total_counts": {"between": [500, 900]}}, "drop": True}}}])
+    assert [q for q in e["issues"] if q["slot"] == at] == []
+    assert 'filters = { sample = { isin = ["A"] }' in e["toml"] and "drop = true" in e["toml"]
+    # with a slot, steps.list lists it and the extras leave it out
+    call("workflow.set", toml=TOML)
+    assert call("workflow.extra") == []
+
+
 def test_size_check_with_slots(opened):
     # the size check after QC estimates the slots still to run: Keep / Drop has no model, nothing fails
     call("workflow.set", toml=TOML)

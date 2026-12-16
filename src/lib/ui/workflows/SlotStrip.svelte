@@ -4,7 +4,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { editor } from '../../state/editor.svelte';
-  import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
 
   const WHEN_TIP: Record<string, string> = { has_batches: 'Only with batches', has_counts: 'Only with counts' };
@@ -111,7 +110,7 @@
   const groups = $derived.by(() => {
     const q = catQuery.trim().toLowerCase();
     const by = new Map<string, { name: string; label: string; count: number }[]>();
-    for (const st of [...steps.list].sort((a, b) => a.order - b.order)) {
+    for (const st of [...editor.catalog].sort((a, b) => a.order - b.order)) {
       if (st.hidden || !editor.stepOf(st.name)) continue;
       if (q && !st.label.toLowerCase().includes(q) && !st.name.toLowerCase().includes(q)) continue;
       const c = (st.category || 'other').toLowerCase();
