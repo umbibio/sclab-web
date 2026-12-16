@@ -469,7 +469,8 @@ export const MOCK_STEPS: StepSchema[] = [
   // sclab dev30: headless; their panels get app wording and options from rpc (see `adaptMock`)
   STEP({ name: 'attach_metadata', description: 'Attach Metadata', label: 'Attach metadata', short_label: 'Metadata', category: 'processing', order: 5, run_label: 'Attach metadata',
     params: [
-      P({ type: 'Text', name: 'path', label: 'Table', default: '', placeholder: 'pick a file' }),
+      // sclab dev74: a File param (schema.File; empty: null)
+      P({ type: 'File', name: 'path', label: 'Table', default: null, accept: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz'], kind: 'table', record_as: null, what: 'File' }),
       P({ type: 'Choice', name: 'target', label: 'Target', default: 'obs', options: ['obs', 'var'] }),
       P({ type: 'Choice', name: 'on', label: 'Table key', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
       P({ type: 'Choice', name: 'key', label: 'Dataset key', options: { source: 'dynamic' } }),

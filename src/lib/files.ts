@@ -39,6 +39,39 @@ export function kindFor(kinds: FileKind[], name: string, head = ''): FileKind {
   return kinds.includes(k) ? k : kinds[0];
 }
 
+/** The field of a File param (sclab dev74 `schema.File`: `accept`, the suffixes it takes, e.g. [".csv", ".csv.gz"];
+ *  `kind`, a free hint such as "table", "markers", "h5ad"), for any step, a plugin's too:
+ *  - `kinds`: the Files kinds its picker lists: the hint's ("h5ad" a Reference dataset; an unknown hint, or none: the
+ *    kinds of the suffixes it takes), plus Gene sets when it takes .gmt (scType's Markers);
+ *  - `accept`: the upload's accept attribute (".csv.gz" offered as ".gz" too: a browser matches the last suffix);
+ *  - `takes`: the files it takes, by `accept` (none given: by its kinds), in its picker and its file dialog. */
+export interface FileParamField {
+  kinds: FileKind[];
+  accept: string;
+  takes: (name: string) => boolean;
+}
+const KIND_HINT: Record<string, FileKind> = {
+  table: 'table',
+  markers: 'markers',
+  gene_sets: 'gene_sets',
+  gmt: 'gene_sets',
+  model: 'model',
+  reference: 'reference',
+  h5ad: 'reference',
+  dataset: 'reference',
+};
+export function fileParamField(p: { kind?: unknown; accept?: unknown; [field: string]: unknown }): FileParamField {
+  const suffixes = (Array.isArray(p.accept) ? p.accept : []).filter((x): x is string => typeof x === 'string' && x.startsWith('.')).map((x) => x.toLowerCase());
+  const hint = typeof p.kind === 'string' ? KIND_HINT[p.kind.toLowerCase()] : undefined;
+  const bySuffix = [...new Set(suffixes.map((x) => detectKind(`file${x.replace(/\.gz$/, '')}`)))];
+  const kinds: FileKind[] = hint ? [hint] : bySuffix.filter((k) => k !== 'other');
+  if (suffixes.some((x) => /^\.(gmt|gmx)(\.gz)?$/.test(x)) && !kinds.includes('gene_sets')) kinds.push('gene_sets');
+  if (!kinds.length) kinds.push('other');
+  const accept = [...new Set(suffixes.flatMap((x) => (x.split('.').length > 2 ? [x, `.${x.split('.').pop()}`] : [x])))].join(',');
+  const takes = suffixes.length ? (name: string) => suffixes.some((x) => name.toLowerCase().endsWith(x)) : kindAccepts(kinds);
+  return { kinds, accept, takes };
+}
+
 /** The Kind column and select ("other" shows only where a file has it). */
 export const KIND_LABEL: Record<FileKind, string> = {
   markers: 'Marker table',
@@ -214,6 +247,10 @@ export const FILES_TEXT = {
   useCurrent: 'Use current',
   chooseAnother: 'Choose another',
   replayStopped: (label: string, name: string, status: 'changed' | 'missing') => `Replay stopped at ${label} · ${name} ${status}`,
+  /** sclab's replay refusal of a step's file (fileRefusal); sclab can't tell missing from changed */
+  fileRefused: (what: string, name: string) => `${what} '${name}' missing or changed · choose it again`, // invented
+  /** a replay stopped by it (a toast) */
+  replayRefused: (label: string, why: string) => `Replay stopped at ${label} · ${why}`, // invented
   moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
   cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`,
   cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // "Can't delete markers.csv · …"
@@ -233,4 +270,13 @@ export function freeName(name: string, taken: { name: string }[]): string {
   let out = name;
   while (taken.some((t) => t.name === out)) out = `${stem} (${++n})${ext}`;
   return out;
+}
+
+/** sclab's refusal to replay a step whose file is missing or changed (sclab dev74 `schema.File`: "<what> '<name>' is
+ *  missing or changed (sha256 differs)", e.g. a line of "Cannot replay the loaded history here, nothing was
+ *  applied:\nstep 1 (Attach Metadata): File 'meta.csv' is …") in the app's words: "Markers file 'x.csv' missing or
+ *  changed · choose it again"; null for any other error. */
+export function fileRefusal(message: string | null | undefined): string | null {
+  const m = /(?:^|: )([^'\n:]+?) '([^\n]+)' is missing or changed \(sha256 differs\)/m.exec(message ?? '');
+  return m ? FILES_TEXT.fileRefused(m[1], m[2]) : null;
 }

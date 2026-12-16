@@ -3,7 +3,9 @@
      default (a table's first 5 rows × 6 columns, a .gmt's set count and first names). The value is the library path
      (src/lib/files.ts) set on the step's param. Server file… (kernel) / S3 or URL… (browser): the file dialog, the files
      of the field's kind selectable and the rest greyed out (KIND_FILES), copied into Files as that kind, then chosen.
-     Attach Metadata uses TableField instead (its match line, no rows). -->
+     StepPanel renders it for any File param (sclab dev74 schema.File, a plugin's too): `kind` and `accept` from the
+     param (fileParamField); `takes` limits the picker's files and the dialog's to its suffixes. Attach Metadata uses
+     TableField instead (its match line, no rows). The value is the library path, or null before a file is chosen. -->
 <script lang="ts">
   import { FILES_TEXT as T, kindAccepts, kindFor, type FileKind } from '../../files';
   import { dataset } from '../../state/dataset.svelte';
@@ -24,13 +26,24 @@
     value,
     locked = false,
     accept = '',
+    takes = undefined,
     onchange,
-  }: { step: string; param: string; label: string; kind: FileKind | FileKind[]; value: unknown; locked?: boolean; accept?: string; onchange: (path: string) => void } = $props();
+  }: {
+    step: string;
+    param: string;
+    label: string;
+    kind: FileKind | FileKind[];
+    value: unknown;
+    locked?: boolean;
+    accept?: string;
+    takes?: (name: string) => boolean;
+    onchange: (path: string) => void;
+  } = $props();
 
   const uid = $derived(`p-${step}-${param}`.replace(/\s+/g, '_'));
   const path = $derived(typeof value === 'string' ? value : '');
   // svelte-ignore state_referenced_locally
-  const st = new FileFieldState(kind, (f) => onchange(f.path));
+  const st = new FileFieldState(kind, (f) => onchange(f.path), takes);
   // the value, or the library, changed: what it names here
   $effect(() => {
     void files.list;
@@ -76,7 +89,7 @@
   <TableDialog
     origin={dataset.s3Dir}
     serverDir={dataset.serverDir}
-    accept={kindAccepts(kind)}
+    accept={takes ?? kindAccepts(kind)}
     title={T.serverTitle}
     useLabel={T.useFile}
     noneLabel={T.noneOfKind}

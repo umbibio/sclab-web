@@ -31,7 +31,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { render, dataset, packages, runtime, steps, ui, openPending, StepPanel, StepChip, StepCatalog, NeedsLoad, PackagesSection, reasonLink, LAYER_ROLES_STEP } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { render, dataset, packages, runtime, steps, ui, openPending, StepPanel, StepChip, StepCatalog, NeedsLoad, PackagesSection, reasonLink, LAYER_ROLES_STEP, MOCK_STEPS } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -185,6 +185,36 @@ eq(reasonLink(roles)?.head, 'Needs raw counts or log-normalized data · see ', '
 eq(reasonLink(roles)?.also, [{ text: 'Transform layer', target: { step: 'transform_layer' } }], 'then Transform layer');
 eq(reasonLink('Set layer roles first')?.target, { step: LAYER_ROLES_STEP }, 'Set layer roles first opens Layer roles');
 eq(reasonLink('see Layer roles'), null, 'the link words alone are no reason');
+
+// ---------- a plugin step with a File param (sclab dev74 schema.File, e.g. scBAMqc's Attach BAM QC table) ----------
+// nothing in the app names it: StepPanel gives any File param the Files picker, its suffixes from the param
+const ct0 = MOCK_STEPS.find((st) => st.name === 'celltypist');
+MOCK_STEPS.push({
+  ...ct0,
+  name: 'fake_table',
+  description: 'Fake Table',
+  label: 'Fake table',
+  short_label: 'Fake',
+  params: [
+    { type: 'File', name: 'table_path', label: 'Table', help: '', visible: true, enabled: true, omit_hidden: false, default: null, accept: ['.csv', '.csv.gz'], kind: 'table', record_as: 'fake', what: 'Fake table' },
+    { type: 'Text', name: 'note', label: 'Note', help: '', visible: true, enabled: true, omit_hidden: false, default: '' },
+  ],
+});
+await steps.load();
+steps.pick('fake_table');
+await steps.refreshPanel('fake_table');
+await until(() => steps.panels.fake_table?.params?.table_path, 'File param panel');
+eq(steps.panels.fake_table.params.table_path.value, null, 'File param: empty is null');
+html = render(StepPanel, { props: {} }).body;
+has(html, '<label for="p-fake_table-table_path" class="lbl', 'File param: the field\'s label');
+has(html, 'id="p-fake_table-table_path"', 'File param: the picker button');
+has(text(html), 'Table Choose a file', 'File param: "Choose a file" while null');
+has(html, 'name="p-fake_table-table_path-upload" accept=".csv,.csv.gz,.gz"', 'File param: Upload… takes its suffixes');
+has(html, 'value=""', 'the Text param beside it: a plain field');
+eq((html.match(/type="file"/g) ?? []).length, 1, 'one file input');
+assert(!/<input[^>]*name="p-fake_table-table_path"[^>]*type="text"/.test(html) && !html.includes('placeholder="file path"'), 'no text field for the File param');
+MOCK_STEPS.pop();
+await steps.load();
 
 console.log(`test-plugins: ${n} checks ok`);
 process.exit(0);

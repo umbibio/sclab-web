@@ -8,8 +8,7 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
-import { historyFileText } from '../../state/files.svelte';
-import { libRef } from '../../files';
+import { historyFiles, historyFileText } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeText } from '../../state/sctype';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
@@ -81,18 +80,13 @@ export function fmtParams(p: Record<string, unknown> | null | undefined): string
 /** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"; a Keep / Drop
  *  slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and Transform layer
  *  ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
- *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"). */
+ *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's files,
+ *  a library file or a run's sclab dev74 file record, as "path=meta.csv (3f2a9c1d)": historyFiles). */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
   (step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   outsideText(step, p) ??
   selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
-  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, libraryNames(p), root));
-
-/** Library files (src/lib/files.ts) as History names them: "markers.csv (3f2a9c1d)", the file's current name. */
-export function libraryNames(p: Record<string, unknown> | null | undefined): Record<string, unknown> | null | undefined {
-  if (!p || !Object.values(p).some((v) => libRef(v))) return p;
-  return Object.fromEntries(Object.entries(p).map(([k, v]) => [k, historyFileText(v) ?? v]));
-}
+  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
 
 /** A row's params text in parts, the fingerprints of library files apart (muted monospace in History). */
 export function paramParts(text: string): { text: string; fp: boolean }[] {
