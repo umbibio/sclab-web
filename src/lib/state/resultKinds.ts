@@ -4,7 +4,7 @@
 // when sclab's registry lands only the lookup (results.list) changes, not this file's consumers.
 import type { ResultInfo } from '../backend';
 import type { IconName } from '../ui/icons';
-import { historyFileText } from './files.svelte';
+import { historyFile } from './files.svelte';
 import { SCTYPE_TITLE, sctypeText } from './sctype';
 
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
@@ -139,7 +139,7 @@ const SCTYPE: KindSpec = {
     { name: 'cells', label: () => 'Cells', format: 'int', firstSort: 'desc', w: '64px', wf: '80px' },
     { name: 'median_score', label: () => 'Median score', format: 'num', firstSort: 'desc', w: '96px', wf: '112px' },
   ],
-  summary: (info) => sctypeText(info.params, historyFileText(info.params.markers_path)),
+  summary: (info) => sctypeText(info.params, historyFile(info.params.markers_path)),
   code(info) {
     const col = q(String(info.params.key_added ?? info.key));
     return `adata.obs[${col}].value_counts(dropna=False)\n`;

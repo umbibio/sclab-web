@@ -8,9 +8,10 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
-import { historyFiles, historyFileText } from '../../state/files.svelte';
+import { fileSegments, HistoryFile, segmentsText, type Segment } from '../../files';
+import { historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
-import { isSctype, sctypeText } from '../../state/sctype';
+import { isSctype, sctypeSegments } from '../../state/sctype';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
@@ -23,6 +24,8 @@ export interface HistRow {
   index: number | null;
   step: string;
   params: string;
+  /** `params` in parts: a file as its name (monospace) and fingerprint (muted, the full sha256 as tooltip) */
+  parts: Segment[];
   status: RowStatus;
   time: string;
   shape: string;
@@ -67,38 +70,43 @@ function fmtValue(v: unknown): string {
     if (v.length === 2 && v.every((x) => typeof x === 'number')) return `${v[0]}–${v[1]}`;
     return `[${v.map(fmtValue).join(', ')}]`;
   }
+  if (v instanceof HistoryFile) return segmentsText(fileSegments(v));
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }
 
-/** "min_counts=50, min_genes=5", or "defaults" without parameters. */
-export function fmtParams(p: Record<string, unknown> | null | undefined): string {
+/** "min_counts=50, min_genes=5", or "defaults" without parameters; a file (History's HistoryFile) as "meta.csv · 3f2a9c1d",
+ *  in parts: the name monospace, the fingerprint muted. */
+export function fmtParamSegments(p: Record<string, unknown> | null | undefined): Segment[] {
   const e = Object.entries(p ?? {});
-  return e.length ? e.map(([k, v]) => `${k}=${fmtValue(v)}`).join(', ') : 'defaults';
+  if (!e.length) return [{ text: 'defaults' }];
+  return e.flatMap(([k, v], i): Segment[] => [...(i ? [{ text: ', ' }] : []), ...(v instanceof HistoryFile ? fileSegments(v) : [{ text: `${k}=${fmtValue(v)}` }])]);
 }
+export const fmtParams = (p: Record<string, unknown> | null | undefined): string => segmentsText(fmtParamSegments(p));
 
-/** A row's params: the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on UMAP"; a Keep / Drop
- *  slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and Transform layer
- *  ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else fmtParams
- *  (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's files,
- *  a library file or a run's sclab dev74 file record, as "path=meta.csv (3f2a9c1d)": historyFiles). */
+const plain = (text: string | null): Segment[] | null => (text === null ? null : [{ text }]);
+
+/** A row's params in parts (rowParams as text): the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on
+ *  UMAP"; a Keep / Drop slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and
+ *  Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else
+ *  fmtParams (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's
+ *  files, a library file or a run's sclab dev74 file record, as "meta.csv · 3f2a9c1d": historyFiles). */
+export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): Segment[] =>
+  plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
+  plain(outsideText(step, p)) ??
+  plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p)) ??
+  (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
+  fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
+
+/** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */
 export const rowParams = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): string =>
-  (step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
-  outsideText(step, p) ??
-  selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p) ??
-  (isSctype(step) && p ? sctypeText(p, historyFileText(p.markers_path)) : null) ?? fmtParams(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
+  segmentsText(rowParamSegments(step, p, root, e));
 
-/** A row's params text in parts, the fingerprints of library files apart (muted monospace in History). */
-export function paramParts(text: string): { text: string; fp: boolean }[] {
-  const out: { text: string; fp: boolean }[] = [];
-  let at = 0;
-  for (const m of text.matchAll(/ \(([0-9a-f]{8})\)/g)) {
-    out.push({ text: text.slice(at, m.index! + 2), fp: false }, { text: m[1], fp: true });
-    at = m.index! + m[0].length - 1;
-  }
-  out.push({ text: text.slice(at), fp: false });
-  return out.filter((x) => x.text);
-}
+/** A row's `params` and `parts`. */
+const paramsOf = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }) => {
+  const parts = rowParamSegments(step, p, root, e);
+  return { params: segmentsText(parts), parts };
+};
 
 /** A change made outside the app (sclab_web.live): what changed ("obs +2 columns (cluster2, score) · obsm +X_new · X
  *  unchanged"), after the notebook's note when it left one. */
@@ -158,6 +166,7 @@ export function historyRows(src: RowSource): HistRow[] {
       n: 0,
       step: 'load',
       params: src.load.params,
+      parts: [{ text: src.load.params }],
       status: 'success',
       time: src.load.secs != null ? fmtSec(src.load.secs) : '—',
       shape: fmtShape(src.load.shape),
@@ -176,7 +185,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), params: rowParams(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), ...paramsOf(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -191,7 +200,7 @@ export function historyRows(src: RowSource): HistRow[] {
         id: `e${i}`,
         index: i,
         step: src.label(e.step, e.slot, e.slot_label),
-        params: rowParams(e.step, e.params, src.root, e),
+        ...paramsOf(e.step, e.params, src.root, e),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
         pair: !!src.paired?.(i) && st === 'success',

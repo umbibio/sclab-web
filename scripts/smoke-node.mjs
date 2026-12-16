@@ -183,7 +183,7 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     const rep = await call('session.replay', { entries: hist });
     lap(`replay with the table: ${rep.history.map((h) => h.step).join(' → ')}`);
     // sclab dev74 (schema.File): the run recorded the table's name, sha256 and size; a changed table refuses the replay
-    // up front with sclab's words (the app shows them as "File 'smoke_meta.csv' missing or changed · choose it again")
+    // up front with sclab's words (the app shows them as "File smoke_meta.csv is missing or changed · choose it again")
     const rec = am.entry.params;
     if (rec.path_file !== 'smoke_meta.csv' || rec.path_sha256?.length !== 64 || rec.path_size !== text.length) throw new Error(`attach_metadata: no file record ${JSON.stringify(rec)}`);
     console.log(`attach_metadata recorded ${rec.path_file} (${rec.path_sha256.slice(0, 8)}) · ${rec.path_size} B`);

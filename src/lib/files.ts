@@ -146,6 +146,29 @@ export function mapRefs(v: unknown, map: (r: { sha256: string; name: string }, p
 }
 
 /** "3f2a…9c1d" */
+/** A piece of a History row's params: `mono` code, `muted` secondary, `title` its tooltip. */
+export interface Segment {
+  text: string;
+  mono?: boolean;
+  muted?: boolean;
+  title?: string;
+}
+export const segmentsText = (parts: Segment[]) => parts.map((x) => x.text).join('');
+
+/** A file as History names it: its name and full fingerprint (a History params value). */
+export class HistoryFile {
+  constructor(
+    readonly name: string,
+    readonly sha256: string,
+  ) {}
+}
+/** "meta.csv · 3f2a9c1d" in parts: the name in monospace, the fingerprint muted with the full sha256 as its tooltip. */
+export const fileSegments = (f: HistoryFile): Segment[] => [
+  { text: f.name, mono: true },
+  { text: ' · ' },
+  { text: f.sha256.slice(0, 8), mono: true, muted: true, title: FILES_TEXT.historyShaTip(f.sha256) },
+];
+
 export const shortSha = (sha: string) => `${sha.slice(0, 4)}…${sha.slice(-4)}`;
 /** History's 8 characters */
 export const sha8 = (sha: string) => sha.slice(0, 8);
@@ -211,6 +234,8 @@ export const FILES_TEXT = {
   delete: 'Delete',
   rowMenu: 'File actions', // the ⋯ button's accessible name
   shaTip: (sha: string) => `Fingerprint ${shortSha(sha)}`,
+  /** a History row's fingerprint (the full sha256) */
+  historyShaTip: (sha: string) => `Fingerprint ${sha}`,
   nameRequired: 'Name required',
   nameUsed: 'Name already used',
   deleted: (name: string) => `Deleted ${name}`,
@@ -248,7 +273,7 @@ export const FILES_TEXT = {
   chooseAnother: 'Choose another',
   replayStopped: (label: string, name: string, status: 'changed' | 'missing') => `Replay stopped at ${label} · ${name} ${status}`,
   /** sclab's replay refusal of a step's file (fileRefusal); sclab can't tell missing from changed */
-  fileRefused: (what: string, name: string) => `${what} '${name}' missing or changed · choose it again`, // invented
+  fileRefused: (what: string, name: string) => `${what} ${name} is missing or changed · choose it again`, // invented
   /** a replay stopped by it (a toast) */
   replayRefused: (label: string, why: string) => `Replay stopped at ${label} · ${why}`, // invented
   moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
@@ -274,7 +299,7 @@ export function freeName(name: string, taken: { name: string }[]): string {
 
 /** sclab's refusal to replay a step whose file is missing or changed (sclab dev74 `schema.File`: "<what> '<name>' is
  *  missing or changed (sha256 differs)", e.g. a line of "Cannot replay the loaded history here, nothing was
- *  applied:\nstep 1 (Attach Metadata): File 'meta.csv' is …") in the app's words: "Markers file 'x.csv' missing or
+ *  applied:\nstep 1 (Attach Metadata): File 'meta.csv' is …") in the app's words: "Markers file x.csv is missing or
  *  changed · choose it again"; null for any other error. */
 export function fileRefusal(message: string | null | undefined): string | null {
   const m = /(?:^|: )([^'\n:]+?) '([^\n]+)' is missing or changed \(sha256 differs\)/m.exec(message ?? '');
