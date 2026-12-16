@@ -200,12 +200,17 @@ function legend(ctx: CanvasRenderingContext2D, s: FigureSpec) {
   }
 }
 
-export async function savePng(name: string, s: FigureSpec, dpi: number) {
-  const scale = dpi / 100;
+/** The figure drawn on a new canvas at `scale` device px per CSS px. */
+export function figureCanvas(s: FigureSpec, scale: number): HTMLCanvasElement {
   const cv = document.createElement('canvas');
   cv.width = Math.round(s.w * scale);
   cv.height = Math.round(s.h * scale);
   drawFigure(cv.getContext('2d')!, s, scale);
+  return cv;
+}
+
+export async function savePng(name: string, s: FigureSpec, dpi: number) {
+  const cv = figureCanvas(s, dpi / 100);
   const blob = await new Promise<Blob | null>((res) => cv.toBlob(res, 'image/png'));
   if (!blob) throw new Error('PNG export failed');
   saveBytes(`${name}.png`, new Uint8Array(await blob.arrayBuffer()), 'image/png');

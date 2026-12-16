@@ -19,13 +19,13 @@ import { cameraFromJSON, cameraToJSON, sameCamera, type CameraState } from '../p
 import { sameView, type View } from '../plot/render';
 import { scaleOf } from '../plot/scale';
 import { viewCode } from '../plot/viewCode';
-import { drawThumb, encodeView, THUMB_H, THUMB_W, viewFigure } from '../plot/viewFigure';
+import { distFigure, distThumb, drawThumb, encodeView, THUMB_H, THUMB_W, viewFigure, type DistData } from '../plot/viewFigure';
 import type { GenesByGroup, GenesMiss, GenesTrend } from '../backend';
 import { drawGenesFigure, genesCodeParams, genesFigureWidth, genesModel, genesRequest, genesTheme, type GenesFig } from '../plot/genesFigure';
 import { defaultLayer, genesState, genesSummary, OPTS_DEF, PTS_MAX, xKind, type GenesOpts } from './genes';
 import { columnWrites } from './columns';
 import { dataset } from './dataset.svelte';
-import { colorRequest, coordsRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
+import { colorRequest, coordsRequest, distRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
 import {
   BIN_OPTS,
   basisName,
@@ -347,6 +347,26 @@ async function fetchData(c: PlotControls): Promise<ViewData | { missing: string 
     k ? plotData.color(id, k).then((x) => ({ c: x, e: '' }), (e) => ({ c: null, e: firstLine(e) })) : Promise.resolve({ c: null, e: '' }),
   ]);
   return { pos, color: col.c, colorError: col.e };
+}
+
+/** A 1D view's data on the open data, read as the cell plot reads it; `missing` when there is nothing to plot. */
+async function fetchDist(c: PlotControls): Promise<{ data: DistData; colorError: string } | { missing: string }> {
+  const r = distRequest(c);
+  if ('missing' in r) return r;
+  const id = plotData.dataId();
+  const cat = (col: string | null) =>
+    col
+      ? plotData.color(id, { column: col }).then((x) => ({ c: x.kind === 'categorical' ? x : null, e: '' }), (e) => ({ c: null, e: firstLine(e) }))
+      : Promise.resolve({ c: null, e: '' });
+  const color = r.color ? plotData.color(id, r.color).then((x) => ({ c: x, e: '' }), (e) => ({ c: null, e: firstLine(e) })) : Promise.resolve({ c: null, e: '' });
+  const [values, g, k, sp] = await Promise.all([plotData.values(id, r.values), cat(r.group), color, cat(r.split)]);
+  return { data: { values, group: g.c, color: k.c, split: sp.c }, colorError: g.e || sp.e || k.e };
+}
+
+/** A view's figure size (CSS px): as pinned, else its plot size. */
+function sizeOf(spec: ViewSpec): [number, number] {
+  const cc = spec.controls;
+  return spec.web?.size ?? [num(cc.plot_width, 0) || 900, num(cc.plot_height, 0) || 600];
 }
 
 interface Thumb {
@@ -736,11 +756,20 @@ class Views {
         return;
       }
       const c = controlsOf(v.spec);
+      const size = sizeOf(v.spec);
+      if (dimsOf(c) === '1D') {
+        // the 1D plot, as the plot toolbar's Save draws it
+        const r = await fetchDist(c);
+        if ('missing' in r) throw new Error(r.missing);
+        const fig = distFigure(c, r.data, size, readTheme(document.body), dataset.summary, dpi / 100);
+        if (!fig) throw new Error('nothing to plot');
+        toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
+        await savePng(file, fig, dpi);
+        return;
+      }
       const d = await fetchData(c);
       if ('missing' in d) throw new Error(d.missing);
       const zoom = this.zoomOf(v);
-      const cc = v.spec.controls;
-      const size: [number, number] = v.spec.web?.size ?? [num(cc.plot_width, 0) || 900, num(cc.plot_height, 0) || 600];
       toasts.push('info', `Download started · ${file}.png · ${dpi}\u00a0dpi`);
       await savePng(file, viewFigure(c, d.pos, d.color, zoom, size, readTheme(document.body), dataset.summary), dpi);
     } catch (e) {
@@ -829,7 +858,11 @@ class Views {
         try {
           const f = genesFigOf(v.spec);
           if (f) thumb = await this.genesThumb(v, f, key, el);
-          else {
+          else if (dimsOf(controlsOf(v.spec)) === '1D') {
+            const c = controlsOf(v.spec);
+            const r = await fetchDist(c);
+            thumb = 'missing' in r ? { key, url: '', colorError: '' } : { key, url: distThumb(c, r.data, sizeOf(v.spec), readTheme(el), dataset.summary), colorError: r.colorError };
+          } else {
             const c = controlsOf(v.spec);
             const d = await fetchData(c);
             if ('missing' in d) thumb = { key, url: '', colorError: '' };
