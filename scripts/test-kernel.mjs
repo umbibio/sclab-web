@@ -87,7 +87,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i + 1 < order.length; i++) eq(V.compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
   eq(V.compareVersions('1.0', '1.0.0'), 0, '1.0 == 1.0.0');
   ok(Number.isNaN(V.compareVersions('a.b', '1')), 'unparsable: NaN');
-  ok(V.sclabOk('0.5.0.dev71') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev70') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
+  ok(V.sclabOk('0.5.0.dev73') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev72') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
   const h = { protocol: 1, sclab_web: '0.1.0-dev.17', sclab: '0.5.0', python: '3.12' };
   ok(V.compatible(h, APP), 'same protocol and version');
   ok(V.compatible({ ...h, sclab_web: '0.1.0.dev17' }, APP), 'PEP 440 form of the same version');
@@ -208,7 +208,7 @@ try {
   const { b, events, storage } = backend(fake);
   eq([b.kind, b.label, b.canInterrupt], ['kernel', `Kernel · ${new URL(fake.baseUrl).host}`, true], 'kind, label, canInterrupt');
   const env = await b.boot(onBoot);
-  eq(env, { sclab: '0.5.0.dev71', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30, memory_source: 'cgroup' }, 'env.info, memory_limit (and its source) from the memory event');
+  eq(env, { sclab: '0.5.0.dev73', python: '3.12.7', pyodide: null, memory_limit: 16 * 2 ** 30, memory_source: 'cgroup' }, 'env.info, memory_limit (and its source) from the memory event');
   eq(b.packageManager?.kind, 'pip', 'hello: the package manager');
   eq(bootLog.map((e) => `${e.phase}:${e.status}`), ['isolation:skipped', 'download:skipped', 'start:running', 'start:ok', 'ready:ok'], 'boot phases');
   eq(b.module, 'sclab_web', 'the installed package is used');
@@ -332,7 +332,7 @@ try {
   const conn = events.slice(before).filter((e) => e.type === 'connection');
   eq(conn.map((e) => e.state), ['reconnecting', 'connected'], 'connection events: reconnecting, connected');
   eq([conn[0].attempt, conn[0].of], [1, 5], 'reconnect attempt 1 of 5');
-  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev71', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
+  eq(await b.call('env.info', {}), { sclab: '0.5.0.dev73', python: '3.12.7', pyodide: null }, 'calls work after the reconnect');
 
   // Stop: pending calls Stopped, kernel restarted, bootstrap again
   const long = b.call('debug.sleep', { seconds: 5 });
@@ -376,7 +376,7 @@ try {
   await dup.b.boot(() => {});
   eq(k.commOpens.at(-1).data, {}, 'the duplicate asked without taking over');
   ok(dup.b.kernelId !== k.id && dupStorage.m.size === 1 && [...dupStorage.m.values()][0] === dup.b.kernelId, 'the refused tab forgets the kernel and keeps its own new one');
-  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev71', 0.01], 'a kernel of its own; the first tab is untouched');
+  eq([fake.kernels.size, (await dup.b.call('env.info', {})).sclab, (await reload.b.call('debug.sleep', { seconds: 0.01 })).slept], [2, '0.5.0.dev73', 0.01], 'a kernel of its own; the first tab is untouched');
   await dup.b.shutdown();
   eq(fake.kernels.size, 1, 'shutdown deletes the kernel');
 
@@ -579,7 +579,7 @@ for (const lost of [1, 2]) {
     const storage = memStorage();
     const { b } = backend(f, { storage, deps: { fetch: bf, reach: reachFrom() } });
     await b.boot(() => {});
-    eq((await b.call('env.info', {})).sclab, '0.5.0.dev71', 'the page: boots and calls through CORS');
+    eq((await b.call('env.info', {})).sclab, '0.5.0.dev73', 'the page: boots and calls through CORS');
     ok(bf.log.every(([, , r]) => r === 'ok'), 'the page could read every answer');
     b.detach();
     // a reload whose kernel is gone: its GET is a 404 without CORS headers (unreadable); the server, origin and token
