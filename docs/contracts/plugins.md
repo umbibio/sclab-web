@@ -139,6 +139,14 @@ categorical (`astype("category")`) for labels, float for scores.
 `outputs(params, adata)` (a staticmethod) lists what a run made, for the Results list:
 `[{"kind": "obs_columns", "location": {"obs": [...]}, "title": "..."}]`.
 
+A run or an action can ask for a plot (sclab `>=0.5.0.dev75`): publish `ctrl_value_change_request` with plot controls
+(`sclab.workflows.PLOT_KEYS`), e.g. `self.broker.publish("ctrl_value_change_request", data_key="metadata",
+selected_axes_1="rank_bin", selected_axes_2="mean_clip_frac")`. The app shows it on the main plot after the run (two
+numeric columns: a scatter; a categorical and a numeric column: violins). A plot-only action records no History entry.
+
+Workflows: register them on import with `sclab.methods.register_workflow(files("my_plugin.workflows") / "qc.toml")`
+(sclab `>=0.5.0.dev75`). The workflow picker lists them under "From plugins", with your plugin's package name.
+
 ## 6. History
 
 Every run is recorded as `{"step": description, "params": resolved_params(params), ...}` in

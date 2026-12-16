@@ -21,7 +21,8 @@ import pandas as pd
 
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_step
+from sclab.methods import register_step, register_workflow
+from sclab.workflows import Workflow
 
 
 def label_columns(adata, column, prefix, upper):
@@ -60,6 +61,37 @@ class FakeLabel(ProcessorStepBase):
 
     def function(self, column=None, upper=True, prefix="fake"):
         label_columns(self.parent.dataset.adata, column, prefix, upper)
+
+
+@register_step("Annotation", short_label="Bins")
+class FakeBins(ProcessorStepBase):
+    """A plot-only step (as scBAMqc's violins): its action asks for a plot and records nothing (sclab dev75: the
+    result is only {"plot": ...})."""
+
+    name = "fake_bins"
+    description = "Fake Bins"
+    plot_only = True
+    params = []
+    actions = [schema.Action("show_bins", "Show bins")]
+
+    def function(self):
+        pass
+
+    def show_bins(self):
+        request = "ctrl_value_change_request"
+        self.broker.publish(request, data_key="metadata", selected_axes_1="fk_label")
+        self.broker.publish(request, selected_axes_2="fk_score")
+
+
+# a workflow the plugin ships (sclab dev75: sclab.workflows.register; its plugin: this package)
+register_workflow(Workflow.from_dict({
+    "name": "Fake QC",
+    "description": "Label, then keep the A cells",
+    "steps": [
+        {"step": "fake_label", "defaults": {"column": "group", "prefix": "fk"}},
+        {"step": "filter_rows", "label": "Keep A", "defaults": {"filters": {"fk_label": {"isin": ["A"]}}}},
+    ],
+}), name="fake_qc")
 '''
 
 BROKEN = "raise ImportError('needs a package that is not there')\n"
@@ -200,6 +232,9 @@ def site(tmp_path_factory):
     sys.path.remove(str(root))
     for _, (module, _, _) in PLUGINS.items():
         sys.modules.pop(module, None)
+    from sclab import workflows
+
+    workflows._registered.pop("fake_qc", None)  # sclab has no unregister: the other tests list sclab's own only
     plugins.load()  # the plugins installed here registered again, as before these tests
 
 
@@ -226,7 +261,10 @@ def test_env_info_lists_plugins(site):
     assert set(got) >= {"fake", "broken", "dup", "bad", "need", "noname"}  # and any plugin installed here
     fake = got["fake"]
     assert fake["package"] == "fakeplug" and fake["version"] == "0.1.0" and fake["error"] is None
-    assert fake["steps"] == [{"name": "fake_label", "title": "Fake Label", "category": "annotation"}]
+    assert fake["steps"] == [
+        {"name": "fake_label", "title": "Fake Label", "category": "annotation"},
+        {"name": "fake_bins", "title": "Fake Bins", "category": "annotation"},
+    ]
     # packages.list (Settings) carries the same list
     assert by_name(call("packages.list")["plugins"]) == got
 
@@ -330,7 +368,7 @@ def test_imported_before_load(site):
 
     got = by_name(call("env.info")["plugins"])
     assert got["fake"]["error"] is None
-    assert [s["name"] for s in got["fake"]["steps"]] == ["fake_label"]
+    assert [s["name"] for s in got["fake"]["steps"]] == ["fake_label", "fake_bins"]
 
 
 def test_file_param_from_the_schema(data, tmp_path):
@@ -385,3 +423,35 @@ def test_file_record_follows_a_renamed_library_file(data, tmp_path):
     # another fingerprint in the path than recorded: not a rename, left to sclab
     other = {**entry, "params": {**entry["params"], "table_path": str(tmp_path / "files" / ("0" * 64) / "renamed.csv")}}
     assert rpc._file_renamed(other) is other
+
+
+def test_plot_only_action_reports_its_plot(data):
+    """A plot-only action (sclab dev75: run_action returns only {"plot": ...}): no History entry, the plot it asked for."""
+    call("step.run", step="fake_label", params={"column": "group", "prefix": "fk"})
+    out = call("step.action", step="fake_bins", action="show_bins")
+    assert out["entry"] is None
+    assert out["plot"] == {"data_key": "metadata", "selected_axes_1": "fk_label", "selected_axes_2": "fk_score"}
+    assert [e["step"] for e in out["summary"]["history"]] == ["Fake Label"]  # nothing recorded
+    # a run that records an entry: the entry without "plot", plot apart (None: the step asked for none)
+    run = call("step.run", step="fake_label", params={"column": "group", "prefix": "fk2"})
+    assert run["entry"]["step"] == "Fake Label" and "plot" not in run["entry"] and run["plot"] is None
+
+
+def test_plugin_workflow_listed_and_set(data):
+    """A workflow a plugin registered (sclab dev75): workflow.list lists it after sclab's with its plugin; workflow.set
+    takes its key and the active workflow carries the plugin."""
+    listed = call("workflow.list")
+    keys = [w["key"] for w in listed["builtin"]]
+    assert "fake_qc" in keys and keys.index("fake_qc") > keys.index("standard")
+    fq = next(w for w in listed["builtin"] if w["key"] == "fake_qc")
+    assert fq["plugin"] == "fakeplug" and fq["name"] == "Fake QC" and fq["n_steps"] == 2
+    assert next(w for w in listed["builtin"] if w["key"] == "standard")["plugin"] is None
+    out = call("workflow.set", key="fake_qc")
+    assert out["workflow"]["key"] == "fake_qc" and out["workflow"]["plugin"] == "fakeplug"
+    names = [s["name"] for s in out["steps"]]
+    assert names.index("fake_label") < names.index("filter_rows")  # in the workflow's order, its Keep / Drop slot too
+    assert call("workflow.list")["active"]["plugin"] == "fakeplug"
+    # Session(workflow=key) takes it as well
+    from sclab.session import Session
+
+    assert Session(rpc.S.adata.copy(), workflow="fake_qc").workflow.name == "Fake QC"

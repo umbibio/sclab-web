@@ -201,3 +201,88 @@ def test_size_check_with_slots(opened):
     call("step.run", step="qc", params={})
     est = call("estimate.pipeline", after="qc")
     assert [s["slot"] for s in est["steps"]] == ["keep_counts", "drop_c"]
+
+
+EDIT_TOML = """sclab_workflow = 1
+name = "Keep / Drop edits"
+
+[[steps]]
+step = "filter_rows"
+id = "bins"
+label = "Keep low bins"
+defaults = { filters = { rank_bin = { isin = ["low"] }, in_bam_qc = { isin = [true] } } }
+
+[[steps]]
+step = "filter_rows"
+id = "frac"
+label = "Keep mid fractions"
+defaults = { filters = { frac = { between = [0.2, 0.6] } } }
+
+[[steps]]
+step = "filter_rows"
+id = "many"
+label = "Keep some barcodes"
+defaults = { filters = { barcode = { isin = ["c1", "c2"] } } }
+"""
+
+
+@pytest.fixture()
+def editable(opened):
+    obs = rpc.S.adata.obs
+    obs["rank_bin"] = pd.Categorical(np.array(["low", "mid", "high"])[np.arange(N) % 3], categories=["low", "mid", "high"])
+    obs["frac"] = (np.arange(N) / (N - 1)).astype(np.float64)  # 0..1
+    obs["barcode"] = [f"c{i}" for i in range(N)]  # 300 values: too many to pick from
+    call("workflow.set", toml=EDIT_TOML)
+    return opened
+
+
+def test_slot_columns(editable):
+    """sclab dev75: a Keep / Drop slot's panel has ``columns``, a control per filtered column."""
+    bins = panel("bins")["columns"]
+    assert bins == [
+        {"column": "rank_bin", "op": "isin", "value": ["low"], "default": ["low"], "options": ["low", "mid", "high"]},
+        {"column": "in_bam_qc", "op": "isin", "value": [True], "default": [True], "options": [True, False]},
+    ]
+    (frac,) = panel("frac")["columns"]
+    assert (frac["op"], frac["value"], frac["default"], frac["min"], frac["max"]) == ("between", [0.2, 0.6], [0.2, 0.6], 0.0, 1.0)
+    (many,) = panel("many")["columns"]
+    assert many["options"] is None and many["value"] == ["c1", "c2"]  # > 100 values: no control, shown read-only
+
+
+def test_slot_edits_kept_run_and_reset(editable):
+    """Edits go through step.panel_state (the whole ``filters``): kept per slot, recounted, used by the run and the
+    preview mask; unset goes back to the slot's defaults; another workflow forgets them."""
+    first = panel("bins")
+    assert first["selected"] == int(((np.arange(N) % 3 == 0) & (np.arange(N) % 4 != 0)).sum())
+    edit = {"rank_bin": {"isin": ["low", "mid"]}, "in_bam_qc": {"isin": [True]}}
+    p = call("step.panel_state", step="filter_rows", params={"filters": edit}, slot="bins")
+    want = int(((np.arange(N) % 3 != 2) & (np.arange(N) % 4 != 0)).sum())
+    assert p["selected"] == want and p["columns"][0]["value"] == ["low", "mid"] and p["columns"][0]["default"] == ["low"]
+    assert panel("bins")["selected"] == want  # kept: a plain refresh has it
+    assert panel("frac")["columns"][0]["value"] == [0.2, 0.6]  # per slot
+    call("plot.keep_mask", slot="bins")  # the preview follows the edit
+    (_, mask), = rpc.take_buffers()
+    assert int(mask.sum()) == want
+
+    # reset: back to the slot's defaults
+    p = call("step.panel_state", step="filter_rows", slot="bins", unset=["filters"])
+    assert p["selected"] == first["selected"] and p["columns"][0]["value"] == ["low"]
+
+    # the run takes the edited values and records them
+    call("step.panel_state", step="filter_rows", params={"filters": edit}, slot="bins")
+    e = call("step.run", step="filter_rows", params={}, slot="bins")["entry"]
+    assert e["params"]["filters"] == edit and e["params"]["n"] == want and rpc.S.adata.n_obs == want
+
+    # a range edit, then another workflow: the edits are forgotten
+    call("step.panel_state", step="filter_rows", params={"filters": {"frac": {"between": [0.0, 0.3]}}}, slot="frac")
+    assert panel("frac")["columns"][0]["value"] == [0.0, 0.3]
+    call("workflow.set", toml=TOML)
+    call("workflow.set", toml=EDIT_TOML)
+    assert panel("frac")["columns"][0]["value"] == [0.2, 0.6]
+
+
+def test_run_result_plot(opened):
+    """sclab dev75: step.run's ``plot`` is the plot the run asked for (QC: its metadata view), apart from the entry."""
+    out = call("step.run", step="qc", params={})
+    assert out["entry"]["step"] == "QC" and "plot" not in out["entry"]
+    assert out["plot"]["data_key"] == "metadata" and out["plot"]["selected_axes_1"] == "barcode_rank"
