@@ -1,5 +1,6 @@
-"""The boot (import sclab, sclab_web; env.info) imports neither sclab.tools nor matplotlib nor sklearn (sclab dev70:
-sclab.methods, sclab.workflows and sclab.session load them lazily; env.info's genes_split reads the version)."""
+"""The boot (import sclab, sclab_web; env.info) imports none of sclab.tools, matplotlib, sklearn, scipy.stats,
+scipy.signal, scipy.integrate (sclab dev71: sclab.methods, sclab.workflows and sclab.session load them lazily; env.info's
+genes_split reads the version)."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import json, sys
 import sclab, sclab_web
 from sclab_web import rpc
 info = rpc.HANDLERS["env.info"]()
-print(json.dumps([info["genes_split"], [m for m in ("sclab.tools", "matplotlib", "sklearn") if m in sys.modules]]))
+print(json.dumps([info["genes_split"], [m for m in ("sclab.tools", "matplotlib", "sklearn", "scipy.stats", "scipy.signal", "scipy.integrate") if m in sys.modules]]))
 """
 
 
