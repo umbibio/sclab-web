@@ -21,6 +21,11 @@
      rotates, Shift+drag pans, the wheel zooms; Lasso and Box select "2D only"); 1D one variable's distribution
      (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
      value axis selects a range of cells; grouped, a click on a group's label selects its category; Escape clears it).
+     Strips take a Color by (dist.color): the group (no legend: the axis names the groups), none (plain points), or the
+     2D plot's color (a column or a gene in its layer, read as the 2D plot reads it), encoded as the 2D plot encodes it
+     (same category colors and draw order; the legend or color bar on the right); hover: barcode, group, value, color.
+     Violins take a Split by (dist.split): the levels in the category colors with their legend on the right; a click on
+     a legend row selects that level (with the modifiers); hover: group, level, n, median.
      The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
      tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
      Log (x+1)", "120 cells ≤ 0 shown as NA"); short of room the hint truncates first.
@@ -39,15 +44,16 @@
   import { fmtCount } from '../../nb';
   import type { PlotColor } from '../../backend';
   import type { CameraState } from '../../plot/camera3d';
-  import { gradient, PALETTE_SIZE } from '../../plot/colormaps';
+  import { gradient } from '../../plot/colormaps';
   import { countFinite, countIn, groupTip, rangeLabel } from '../../plot/dist1d';
   import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue, withUse } from '../../plot/encode';
+  import { colorRowOf, stripColor, stripRows } from '../../plot/stripColor';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, valsText, type DrawnShape, type SelOp } from '../../plot/select';
-  import { fmtCell, inv, type AxisScale } from '../../plot/scale';
-  import { colorNaNote, droppedNote, footNotes, NA_VALUE, scaleSuffix } from '../../plot/scaleText';
+  import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { inv, type AxisScale } from '../../plot/scale';
+  import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf, type ModKeys } from '../../plot/selKeys';
@@ -65,8 +71,8 @@
     type Positions,
     type Values,
   } from '../../state/plotData.svelte';
-  import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, varName, varParts, type PlotControls } from '../../state/plots.svelte';
-  import { selection, summaryOf, type Applied, type CatsShape, type RangeShape, type SclabShape } from '../../state/selection.svelte';
+  import { axisIndex, basisName, componentName, dimsOf, distOf, embeddings, MAIN, plots, stripColorOf, varName, varParts, type PlotControls } from '../../state/plots.svelte';
+  import { selection, summaryOf, type Applied, type RangeShape, type SclabShape } from '../../state/selection.svelte';
   import { ORDER_COLUMN, pseudotime, type CellUse, type UseSpec } from '../../state/pseudotime.svelte';
   import { previewHint } from '../../state/keepDrop';
   import { keepDropPreview } from '../../state/keepDropPreview.svelte';
@@ -153,6 +159,11 @@
     values: Values;
     group: Extract<PlotColor, { kind: 'categorical' }> | null;
     groupError: string;
+    /** strips colored by a column or a gene */
+    color: PlotColor | null;
+    colorError: string;
+    /** violins: the Split by column */
+    split: Extract<PlotColor, { kind: 'categorical' }> | null;
     key: string;
   }
   let shown = $state.raw<Shown | null>(null);
@@ -192,9 +203,13 @@
       const group = r.group
         ? plotData.color(id, { column: r.group }).then((c) => ({ c: c.kind === 'categorical' ? c : null, e: '' }), (e) => ({ c: null, e: firstLine(e) }))
         : Promise.resolve({ c: null, e: '' });
-      Promise.all([plotData.values(id, r.values), group]).then(([values, g]) => {
+      const scol = r.color ? plotData.color(id, r.color).then((c) => ({ c, e: '' }), (e) => ({ c: null, e: firstLine(e) })) : Promise.resolve({ c: null, e: '' });
+      const split = r.split
+        ? plotData.color(id, { column: r.split }).then((c) => ({ c: c.kind === 'categorical' ? c : null, e: '' }), (e) => ({ c: null, e: firstLine(e) }))
+        : Promise.resolve({ c: null, e: '' });
+      Promise.all([plotData.values(id, r.values), group, scol, split]).then(([values, g, k, sp]) => {
         if (n !== seq) return;
-        shown1 = { values, group: g.c, groupError: g.e, key: JSON.stringify(r.values) };
+        shown1 = { values, group: g.c, groupError: g.e || sp.e, color: k.c, colorError: k.e, split: sp.c, key: JSON.stringify(r.values) };
         error = '';
         loading = false;
       }, failed(n));
@@ -308,11 +323,37 @@
   const dist = $derived(distOf(controls));
   const width = $derived(embeddings(dataset.summary).find((o) => o.key === controls.data_key)?.width ?? 0);
   const grouped = $derived(is1 && !!shown1?.group);
+  /** violins split by a second column (its categories) */
+  const splitC = $derived(grouped && dist.gkind === 'violin' && dist.split ? (shown1?.split ?? null) : null);
   const distInput = $derived<DistInput | null>(
-    shown1 ? { values: shown1.values.values, scale: shown1.values.scale, group: shown1.group ? { codes: shown1.group.codes, categories: shown1.group.categories } : null } : null,
+    shown1
+      ? {
+          values: shown1.values.values,
+          scale: shown1.values.scale,
+          group: shown1.group ? { codes: shown1.group.codes, categories: shown1.group.categories } : null,
+          split: splitC ? { codes: splitC.codes, categories: splitC.categories } : null,
+        }
+      : null,
   );
   /** 1D grouped: the groups as a categorical legend (category colors, highlight as in 2D) */
   const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight, colorscale: 'viridis', emphasize: false, gene: false }) : null);
+  /** strips: what colors the points ('group', 'none', 'obs:<column>', 'gene:<gene>') */
+  const strip = $derived(grouped && dist.gkind === 'strip');
+  const stripBy = $derived(stripColorOf(dist));
+  /** strips colored by a column or a gene (not the group, not none) */
+  const stripColored = $derived(strip && stripBy !== 'group' && stripBy !== 'none');
+  const scolor = $derived(stripColored ? (shown1?.color ?? null) : null);
+  /** strips: the points' colors and draw order (encoded as the 2D plot encodes its color) and their legend */
+  const sc = $derived(
+    strip && shown1?.group
+      ? stripColor(shown1.values.values.length, stripBy, shown1.group, scolor, { highlight, colormap: dist.colormap ?? null, scale: dist.color_scale ?? null })
+      : null,
+  );
+  const senc = $derived(sc?.enc ?? null);
+  /** violins split: the levels as a categorical legend (category colors; a click selects a level) */
+  const spenc = $derived(splitC ? encode(splitC.codes.length, splitC, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false }) : null);
+  /** the 1D legend: the groups (violins), the levels (split violins), the strips' color (a column or a gene), else none */
+  const lenc1 = $derived(strip ? (sc?.legend ?? null) : (spenc ?? genc));
   const varShort = $derived(varName(controls.data_key, dist.v, width));
   const valueLabel = $derived((shown1 ? shown1.values.label || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
   /** the range selected on this variable, while it alone is the shared selection */
@@ -347,23 +388,20 @@
   }
 
   /** A group's label clicked (grouped 1D): its category combined with the selection by `op` (as code: isin). */
-  function setCat(code: number, op: SelOp) {
-    const g = shown1?.group;
-    const column = dist.group;
-    if (!g || !column || code >= g.categories.length) return;
-    const value = g.categories[code];
+  function setCat(code: number, op: SelOp, level = false) {
+    const g = level ? splitC : shown1?.group;
+    const column = level ? dist.split : dist.group;
+    if (!g || !column) return;
     const bool = dataset.summary?.obs.find((o) => o.name === column)?.kind === 'bool';
-    const shape: CatsShape = { type: 'cats', column, values: [value], bool, text: valsText(column, [value]) };
-    const cells = new Uint8Array(g.codes.length);
-    for (let i = 0; i < cells.length; i++) if (g.codes[i] === code) cells[i] = 1;
-    applied(selection.apply({ op, shape, on: column, exact: true }, cells), op);
+    const p = catPick(column, g, code, bool);
+    if (p) applied(selection.apply({ op, shape: p.shape, on: column, exact: true }, p.cells), op);
   }
 
   /** The tooltip over a group's label: "Select leiden = 3", with " · 412 of 1,180 selected" once part of the group is in */
   function catTip(code: number, sel: { n: number; of: number } | null): string {
     const g = shown1?.group;
     if (!g || !dist.group || code >= g.categories.length) return '';
-    return groupTip(`Select ${valsText(dist.group, [g.categories[code]])}`, sel);
+    return groupTip(pickTip(dist.group, g.categories[code]), sel);
   }
 
   function clearSelection() {
@@ -412,11 +450,11 @@
   /** "colored by", "grouped by", or nothing (1D ungrouped) */
   const capMid = $derived(is1 ? (grouped ? 'grouped by' : '') : 'colored by');
   const legendTitle = $derived(
-    is1 ? (dist.group ?? '') : orderColor ? 'initial order' : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''),
+    is1 ? (stripColored ? stripBy.slice(stripBy.indexOf(':') + 1) : splitC ? (dist.split ?? '') : (dist.group ?? '')) : orderColor ? 'initial order' : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''),
   );
   const USE_LABELS = { fit: 'Fit', ordered: 'Ordered', unused: 'Not used' } as const;
   const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
-  const legend = $derived(is1 ? (genc?.legend ?? { kind: 'none' as const }) : (enc?.legend ?? { kind: 'none' as const }));
+  const legend = $derived(is1 ? (lenc1?.legend ?? { kind: 'none' as const }) : (enc?.legend ?? { kind: 'none' as const }));
   const vmin = $derived(legend.kind === 'continuous' ? fmtValue(legend.min) : '');
   const vmax = $derived(legend.kind === 'continuous' ? fmtValue(legend.max) : '');
   const catItems = $derived(legend.kind === 'categorical' ? legend.items.filter((it) => it.count > 0) : []);
@@ -430,7 +468,7 @@
         : `${dist.hist === 'density' ? 'Density' : 'Histogram'} of ${valueLabel}`
       : `${is3 ? `${title} 3D, ${axes3.join(' × ')}` : title}, colored by ${colorLabel}`,
   );
-  const subError = $derived(is1 ? (shown1?.groupError ?? '') : (shown?.colorError ?? ''));
+  const subError = $derived(is1 ? shown1?.groupError || (stripColored ? shown1?.colorError : '') || '' : (shown?.colorError ?? ''));
   /** cells a scale leaves out (one count across both axes): "120 cells ≤ 0 not shown · use Log (x+1)" */
   const dropNote = $derived.by(() => {
     if (is1) return shown1 ? droppedNote(shown1.values.dropped, shown1.values.scale) : '';
@@ -438,7 +476,7 @@
     return droppedNote(shown.pos.dropped ?? 0, scales.includes('log') ? 'log' : 'log1p');
   });
   /** cells the color scale leaves out, drawn NA grey: "120 cells ≤ 0 shown as NA" */
-  const colorNote = $derived(!is1 && legend.kind === 'continuous' ? colorNaNote(legend.scaled ?? 0, legend.tf ?? 'linear') : '');
+  const colorNote = $derived(legend.kind === 'continuous' ? colorNaNote(legend.scaled ?? 0, legend.tf ?? 'linear') : '');
   /** the caption line's right side */
   const notes = $derived(footNotes(dropNote, colorNote));
 
@@ -447,15 +485,15 @@
   /** the tooltip's color row: the column (or gene) and the cell's category with its swatch, or its value */
   function colorRow(i: number): ReadoutRow | null {
     const c = color;
-    if (!c || orderColor) return null;
-    const label = c.kind === 'numeric' && c.gene ? c.gene : (c.column ?? '');
-    if (c.kind === 'categorical') {
-      const k = c.codes[i];
-      if (k === c.na_code || k >= c.categories.length) return { label, value: NA_VALUE, swatch: 'var(--sc-plot-na)' };
-      return { label, value: c.categories[k], swatch: `var(--sc-cat-${(k % PALETTE_SIZE) + 1})` };
-    }
-    const v = c.values[i];
-    return { label, value: Number.isFinite(v) ? fmtCell(v) : NA_VALUE };
+    return c && !orderColor ? colorRowOf(c, i) : null;
+  }
+
+  /** strips: the hover card's rows of cell i: the group, the value (its own units), the color (none with Color by Group:
+   *  the group row says it) */
+  function pointRows(i: number): ReadoutRow[] {
+    const s1 = shown1;
+    if (!s1?.group || !dist.group) return [];
+    return stripRows(i, { name: dist.group, color: s1.group }, { name: varShort, raw: s1.values.raw }, scolor);
   }
 
   /** barcodes of hovered cells, per dataset state (obs.table's index, one row) */
@@ -703,7 +741,7 @@
       if (kind === 'svg') return;
       const r = raster(DPI / 100);
       if (!r) return;
-      const e = is3 ? enc : genc;
+      const e = is3 ? enc : lenc1;
       spec = {
         ...common,
         rect: { l: 0, t: 0, w: r.w, h: r.h },
@@ -762,13 +800,17 @@
           hist={dist.hist}
           bins={dist.bins}
           gkind={dist.gkind}
-          {highlight}
+          highlight={strip || splitC ? [] : highlight}
+          color={strip ? senc : null}
+          pointRows={strip ? pointRows : null}
+          {barcode}
           band={range ? [range.lo, range.hi] : null}
           cells={cells1}
           right={reserve}
           dim={loading}
           label={aria}
           groupName={dist.group ?? ''}
+          splitName={splitC ? (dist.split ?? '') : ''}
           hover={controls.enable_hover_info}
           onrange={setRange}
           oncat={grouped ? setCat : undefined}
@@ -1000,9 +1042,9 @@
           data-sc="btn-ghost"
           class="lrow"
           class:off={!it.on}
-          aria-pressed={legend.highlighted && it.on}
-          title={legend.highlighted && it.on ? 'Click: show all · Cmd/Ctrl+click: toggle' : 'Click: highlight · Cmd/Ctrl+click: add'}
-          onclick={(e) => plots.toggleHighlight(it.k, e.ctrlKey || e.metaKey)}
+          aria-pressed={splitC ? undefined : legend.highlighted && it.on}
+          title={splitC ? pickTip(dist.split ?? '', it.label) : legend.highlighted && it.on ? 'Click: show all · Cmd/Ctrl+click: toggle' : 'Click: highlight · Cmd/Ctrl+click: add'}
+          onclick={(e) => (splitC ? setCat(it.k, opOf(e), true) : plots.toggleHighlight(it.k, e.ctrlKey || e.metaKey))}
         >
           <span class="sw" aria-hidden="true" style="background:{it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)'}"></span>
           <span class="llabel">{it.label}</span>

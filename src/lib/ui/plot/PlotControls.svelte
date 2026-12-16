@@ -4,7 +4,10 @@
      numeric obs columns), in 3D X, Y and Z (picking another axis's component swaps the two), in 1D the Variable (a
      component, a numeric obs column or a gene: search, then a removable chip with its layer). Color: the obs column, or
      a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
-     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip). Size: marker size, emphasize.
+     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips: Color by under Group by,
+     "Group (leiden)", "None", then the 2D color list with a gene search, a numeric one with its Color scale and
+     Colormap; violins: Split by under Group by, None then the other categorical columns, over 8 values off). Size:
+     marker size, emphasize.
      Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
      Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
      in 1D "Scale" for a column or a gene (Linear | Log | Log (x+1)); none for embeddings.
@@ -29,6 +32,10 @@
     numericColumns,
     plots,
     scaleOfDist,
+    splitOptions,
+    stripColorNumeric,
+    stripColorOf,
+    stripColorOptions,
     varParts,
     type Colorscale,
   } from '../../state/plots.svelte';
@@ -98,6 +105,8 @@
 
   // ---------------------------------------------------------------- gene search (var.table on the gene names)
 
+  /** which gene search is typed in: the 1D Variable's or the strips' Color by */
+  let target = $state<'var' | 'color'>('var');
   let q = $state('');
   let hits = $state<string[]>([]);
   let active = $state(0);
@@ -133,7 +142,8 @@
   }
 
   function choose(gene: string) {
-    if (dims === '1D') plots.setDist({ v: `gene:${gene}` });
+    if (dims === '1D' && target === 'color') plots.setDist({ color: `gene:${gene}` });
+    else if (dims === '1D') plots.setDist({ v: `gene:${gene}` });
     else plots.update({ gene: { gene, layer: c?.gene?.layer ?? null, colorscale: c?.gene?.colorscale ?? null } });
     q = '';
     hits = [];
@@ -163,6 +173,16 @@
   const fmtX = (v: number) => `×${v.toFixed(1)}`;
   /** 1D: the variable's scale (a component has none) */
   const distScale = $derived(dist && varParts(dist.v)?.t !== 'comp' ? scaleOfDist(dist) : null);
+  /** strips: the Color by */
+  const strips = $derived(grouped && dist?.gkind === 'strip');
+  const stripBy = $derived(dist ? stripColorOf(dist) : 'group');
+  const stripOpts = $derived(dist ? stripColorOptions(s, dist) : []);
+  const stripGene = $derived(stripBy.startsWith('gene:') ? stripBy.slice(5) : '');
+  const stripNum = $derived(!!dist && stripColorNumeric(s, dist));
+  /** violins: the Split by */
+  const violins = $derived(grouped && dist?.gkind === 'violin');
+  const splitOpts = $derived(dist ? splitOptions(s, dist.group) : []);
+  const stripMap = $derived<Colorscale>(dist?.colormap ?? (stripGene ? 'Oryel' : 'viridis'));
 </script>
 
 {#snippet scaleSeg(label: string, name: string, value: AxisScale, pick: (v: AxisScale) => void)}
@@ -176,29 +196,32 @@
   </div>
 {/snippet}
 
-{#snippet geneSearch()}
+{#snippet geneSearch(which: 'var' | 'color' = 'var')}
         <label class="lab"
           >Gene
           <span class="searchwrap">
             <input
-              name="plot-gene-search"
+              name={which === 'color' ? 'plot-dist-color-gene' : 'plot-gene-search'}
               type="search"
               class="field search"
               data-sc="field"
               placeholder="Search genes, e.g. CD3E"
               autocomplete="off"
               role="combobox"
-              aria-expanded={open && hits.length > 0}
-              aria-controls="pc-genes"
+              aria-expanded={target === which && open && hits.length > 0}
+              aria-controls="pc-genes-{which}"
               aria-autocomplete="list"
-              value={q}
-              oninput={(e) => search(e.currentTarget.value)}
+              value={target === which ? q : ''}
+              oninput={(e) => {
+                target = which;
+                search(e.currentTarget.value);
+              }}
               onkeydown={key}
               onblur={() => setTimeout(() => (open = false), 150)}
             />
             <Icon name="search" size={14} class="sicon" />
-            {#if open && q.trim()}
-              <div class="hits" id="pc-genes" role="listbox" aria-label="Genes">
+            {#if target === which && open && q.trim()}
+              <div class="hits" id="pc-genes-{which}" role="listbox" aria-label="Genes">
                 {#each hits as g, i (g)}
                   <button
                     type="button"
@@ -343,6 +366,59 @@
           {#each groupOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
+      {#if violins}
+        <label class="lab"
+          >Split by
+          <select name="plot-dist-split" class="field" data-sc="field" value={dist.split ?? ''} onchange={(e) => plots.setDist({ split: e.currentTarget.value || null })}>
+            {#each splitOpts as o (o.v)}<option value={o.v} disabled={!!o.off} title={o.off || undefined}>{o.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
+      {#if strips}
+        <label class="lab"
+          >Color by
+          <select
+            name="plot-dist-color"
+            class="field"
+            data-sc="field"
+            value={stripBy}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              if (!v.startsWith('gene:')) plots.setDist({ color: v });
+            }}
+          >
+            {#each stripOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+        {#if stripGene}
+          <div class="lab" role="group" aria-label="Gene">
+            Gene
+            <span class="chip">
+              <span class="chiptext mono" title={stripGene}>{stripGene}</span>
+              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {stripGene}" title="Clear" onclick={() => plots.setDist({ color: 'group', color_layer: null })}>
+                <Icon name="x" size={14} />
+              </button>
+            </span>
+          </div>
+          <label class="lab"
+            >Layer
+            <select name="plot-dist-color-layer" class="field" data-sc="field" value={dist.color_layer ?? defaultLayer} onchange={(e) => plots.setDist({ color_layer: e.currentTarget.value })}>
+              {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+            </select>
+          </label>
+        {:else}
+          {@render geneSearch('color')}
+        {/if}
+        {#if stripNum}
+          {@render scaleSeg(SCALE_FIELD.color, 'scale-dist-color', dist.color_scale ?? 'linear', (v) => plots.setDist({ color_scale: v }))}
+          <label class="lab"
+            >{COLORMAP_FIELD}
+            <select name="plot-dist-colormap" class="field" data-sc="field" value={stripMap} onchange={(e) => plots.setDist({ colormap: e.currentTarget.value as Colorscale })}>
+              {#each COLORSCALES as v (v)}<option value={v}>{v}</option>{/each}
+            </select>
+          </label>
+        {/if}
+      {/if}
       <div class="seg two-seg" role="radiogroup" aria-label={grouped ? 'Group shape' : 'Distribution shape'}>
         {#each shapes as [v, label] (v)}
           <button type="button" role="radio" data-sc="seg" aria-checked={shapeNow === v} class:on={shapeNow === v} onclick={() => pickShape(v)}>{label}</button>

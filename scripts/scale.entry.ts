@@ -17,3 +17,13 @@ export { controlsOf, specOf, stateKey, sameState, genesFigOf } from '../src/lib/
 export { freshControls, distOf, scaleOfDist, distWithScale, withScales, plots } from '../src/lib/state/plots.svelte';
 export { coordsRequest, distRequest } from '../src/lib/state/plotData.svelte';
 export { dataset } from '../src/lib/state/dataset.svelte';
+export { stripColor, stripRows, colorRowOf } from '../src/lib/plot/stripColor';
+export { pointAt, pointXY, stripPoints } from '../src/lib/plot/dist1dDraw';
+export { stripColorOf, stripColorOptions, stripColorNumeric, MAIN } from '../src/lib/state/plots.svelte';
+export { stripColorRequest } from '../src/lib/state/plotData.svelte';
+export { unitAt } from '../src/lib/plot/dist1dDraw';
+export { splitOptions } from '../src/lib/state/plots.svelte';
+export { catPick, pickTip } from '../src/lib/plot/select';
+export { selection } from '../src/lib/state/selection.svelte';
+export { drawCat } from '../src/lib/plot/genesDraw';
+export { viewCode } from '../src/lib/plot/viewCode';
