@@ -407,5 +407,54 @@ withData(PCA_UMAP, ['leiden', 'stage', 'doublet_label']);
 plots.showStepPlot(['X_pca', 'X_2Dumap'], 'combine_doublets', {}, {});
 eq(shown()[1], 'doublet_label', 'Combine calls without one: doublet_label');
 
+// ================================================================ run results (sclab dev75): the plot a run or an action asked for
+// pure: the controls beyond data and color, on the data the plot shows
+const RI = { dataKey: 'metadata', numeric: ['total_counts', 'n_genes', 'mean_clip_frac'], groups: ['stage', 'rank_bin'], axisOk: () => false };
+eq(W.requestedControls({ data_key: 'metadata', selected_axes_1: 'rank_bin', selected_axes_2: 'mean_clip_frac' }, RI), { violin: { v: 'obs:mean_clip_frac', group: 'rank_bin' } }, 'metadata, a categorical and a numeric column: violins (scBAMqc)');
+eq(W.requestedControls({ data_key: 'metadata', selected_axes_1: 'barcode_rank', selected_axes_2: 'total_counts', log_axes_2: true }, { ...RI, numeric: [...RI.numeric, 'barcode_rank'] }), { axes: ['barcode_rank', 'total_counts'], scales: ['linear', 'log'] }, 'metadata, two numeric columns: the axes, log_axes as Log');
+eq(W.requestedControls({ data_key: 'X_pca', selected_axes_1: 'rank_bin' }, RI), null, 'data the plot does not show: no axes');
+eq(W.requestedControls({ selected_axes_1: 'X_PCA 2', selected_axes_2: 'X_PCA 3' }, { ...RI, dataKey: 'X_pca', axisOk: (a) => /^X_PCA \d+$/.test(a) }), { axes: ['X_PCA 2', 'X_PCA 3'] }, 'an embedding: its components');
+eq(W.requestedControls({ marker_size: 2, emphasize_values: false, marker_opacity: 9, plot_width: 300 }, RI), { marker_size: 2, emphasize_values: false }, 'marker settings in range; the others ignored');
+eq(W.requestedControls(null, RI), null, 'no plot');
+
+// through steps.run: an action that recorded nothing (only {"plot"}), and a run's plot
+const realCall2 = runtime.backend.call;
+let actionReply = null;
+runtime.backend.call = async (method, params, opts) => (method === 'step.action' && actionReply ? actionReply(params) : realCall2(method, params, opts));
+reply = null;
+reset();
+await reopen();
+const qcKey = keyOf('qc');
+steps.pick(qcKey);
+await until(() => !!steps.panels[qcKey], 'qc panel');
+steps.panels[qcKey] = { ...steps.panels[qcKey], actions: { show_bins: { enabled: true, tooltip: '' } } };
+plots.update({ data_key: 'X_pca' });
+eq(plots.handEdited, true, 'start: edited by hand');
+const hist0 = dataset.summary.history.length;
+const status0 = steps.status(qcKey);
+const last0 = JSON.stringify(steps.lastEntry(qcKey));
+actionReply = async () => ({ summary: dataset.summary, entry: null, plot: { data_key: 'metadata', selected_axes_1: 'stage', selected_axes_2: 'total_counts' } });
+eq(await steps.run(qcKey, 'show_bins'), true, 'a plot-only action ran');
+const c1 = plots.mainControls;
+eq([c1.data_key, c1.n_dimensions, c1.dist?.v, c1.dist?.group, c1.dist?.gkind], ['metadata', '1D', 'obs:total_counts', 'stage', 'violin'], 'its plot applies after a hand edit: violins of total_counts by stage');
+eq([dataset.summary.history.length, steps.status(qcKey), JSON.stringify(steps.lastEntry(qcKey))], [hist0, status0, last0], 'no History entry, the run status as it was');
+actionReply = async () => ({ summary: dataset.summary, entry: null, plot: null });
+plots.update({ data_key: 'X_pca' });
+steps.panels[qcKey] = { ...steps.panels[qcKey], actions: { show_bins: { enabled: true, tooltip: '' } } }; // refreshed after the run
+eq(await steps.run(qcKey, 'show_bins'), true, 'an action asking for no plot');
+eq(plots.mainControls.data_key, 'X_pca', 'the plot stays');
+actionReply = null;
+// a run's plot (the step's request and its slot's, merged by sclab): applies, unless the user edited the plot by hand
+reply = (params, res) => (params.step === 'qc' ? { ...res, plot: { data_key: 'metadata', selected_axes_1: 'total_counts', selected_axes_2: 'n_genes', log_axes_2: true } } : res);
+await run('qc');
+eq(plots.mainControls.data_key, 'X_pca', 'after a hand edit: a run\'s plot does not apply');
+reset();
+await reopen();
+await run('qc');
+const c2 = plots.mainControls;
+eq([c2.data_key, c2.n_dimensions, c2.selected_axes_1, c2.selected_axes_2, c2.scale_1, c2.scale_2, plots.handEdited], ['metadata', '2D', 'total_counts', 'n_genes', 'linear', 'log', false], 'QC\'s plot: metadata, its axes and Log; not a hand edit');
+eq(dataset.summary.history.at(-1).step, 'QC', 'the run\'s History entry as usual');
+reply = null;
+
 console.log(`\n${n} checks passed`);
 process.exit(0);

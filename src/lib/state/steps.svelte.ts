@@ -339,6 +339,8 @@ class Steps {
   loadAsk = $state<AfterLoad | null>(null);
   /** Called after a step run (not an action) succeeds, with its item key (Guided Pseudotime shows its fit). */
   ranHooks: ((key: string) => void)[] = [];
+  /** Called with an item's key when its panel state arrived (Show on plot fetches its mask again for edited filters). */
+  panelHooks: ((key: string) => void)[] = [];
   /** Called after the open dataset was exported as .h5ad (the switcher marks it Saved). */
   exportedHooks: (() => void)[] = [];
 
@@ -822,7 +824,14 @@ class Steps {
   /** Apply a workflow change from the backend: new step list, statuses, selection, panels. */
   private async changeWorkflow<R extends { workflow: WorkflowInfo | null; steps: StepSchema[] }>(call: () => Promise<R>): Promise<R & { warnings: string[]; kept: number }> {
     const before = this.item(this.sel);
+    // Keep / Drop slots' edited filters: sclab's set_workflow forgets them, so does the app (not sent again)
+    const kd = this.items.filter((i) => i.step.name === KEEP_DROP_STEP).map((i) => i.key);
     const res = await call();
+    for (const k of kd) {
+      this.touched.get(k)?.delete('filters');
+      this.fresh.get(k)?.delete('filters');
+      this.unsets.get(k)?.delete('filters');
+    }
     this.setList(res.steps);
     // the runs made here keep their times; slots new to this workflow get their status from the history
     this.runs = { ...this.historyRuns(), ...this.runs };
@@ -935,6 +944,7 @@ class Steps {
       const vals: Record<string, unknown> = {};
       for (const [k, p] of Object.entries(st.params)) vals[k] = p.value;
       this.values[name] = vals;
+      for (const f of this.panelHooks) f(name);
       if (schema?.name === SCTYPE_STEP) this.sctypeDefault(name, st);
     } catch (e) {
       if (this.seq[name] !== n) return;

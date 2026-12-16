@@ -61,15 +61,15 @@ eq(
     filterLine('score', { between: [-0.5, 1.25] }),
     filterLine('n_genes', { between: [200, 5000] }),
   ],
-  ['leiden = 0, 3', 'in_bam_qc is true', 'in_bam_qc is false', 'sample is not s1, s2', 'total_counts 500–900', 'total_counts ≥ 500', 'pct_counts_mt ≤ 20', 'score −0.5 to 1.25', 'n_genes 200–5,000'],
+  ['leiden is one of 0, 3', 'in_bam_qc is true', 'in_bam_qc is false', 'sample is not s1, s2', 'total_counts 500–900', 'total_counts ≥ 500', 'pct_counts_mt ≤ 20', 'score −0.5 to 1.25', 'n_genes 200–5,000'],
   'filter lines: full column names',
 );
-eq(filterLines({ sample: { isin: ['A'] } }, { type: 'lasso', basis: 'X_umap', dims: [0, 1] }, basisName), ['sample = A', 'lasso on UMAP'], 'a shape as its own line');
+eq(filterLines({ sample: { isin: ['A'] } }, { type: 'lasso', basis: 'X_umap', dims: [0, 1] }, basisName), ['sample is one of A', 'lasso on UMAP'], 'a shape as its own line');
 const panel = (o) => ({ params: { filters: { value: o.filters ?? null }, shape: { value: null }, drop: { value: !!o.drop } }, reason: o.reason ?? null, run_label: o.drop ? 'Drop' : 'Keep', selected: o.selected, kept: o.drop ? o.n - o.selected : o.selected, n_obs: o.n });
 const one = panel({ filters: { in_bam_qc: { isin: [true] } }, selected: 71, n: 300 });
 eq(keepDropView(one, basisName), { drop: false, head: '', lines: ['in_bam_qc is true'], count: `Keeps 71 of 300${NB}cells`, run: 'Keep' }, 'a Keep slot: one filter, no head');
 const two = panel({ filters: { sample: { isin: ['A', 'B'] }, pct_counts_mt: { le: 20 } }, selected: 229, n: 300, drop: true });
-eq(keepDropView(two, basisName), { drop: true, head: 'All filters must match', lines: ['sample = A, B', 'pct_counts_mt ≤ 20'], count: `Drops 229 of 300${NB}cells`, run: 'Drop' }, 'a Drop slot: two filters, the head');
+eq(keepDropView(two, basisName), { drop: true, head: 'All filters must match', lines: ['sample is one of A, B', 'pct_counts_mt ≤ 20'], count: `Drops 229 of 300${NB}cells`, run: 'Drop' }, 'a Drop slot: two filters, the head');
 eq(
   [
     keepDropBlock(panel({ selected: 71, n: 71 })),
@@ -185,7 +185,7 @@ eq([p2.run_label, keepDropView(p2, basisName).drop, keepDropView(p2, basisName).
 failRun = 'RuntimeError: boom';
 eq(await steps.run('drop_s'), false, 'a failed run');
 const att = rows().at(-1);
-eq([att.step, att.status, att.params], ['Drop clusters 0 and 1', 'failed', 'leiden = 0, 1 · total_counts ≥ 1,000'], 'the attempt in History: the slot\'s label, its filters');
+eq([att.step, att.status, att.params], ['Drop clusters 0 and 1', 'failed', 'leiden is one of 0, 1 · total_counts ≥ 1,000'], 'the attempt in History: the slot\'s label, its filters');
 eq(await steps.run('drop_s'), true, 'the Drop slot ran');
 const d = dataset.summary.history.at(-1);
 eq([d.slot, d.params.drop, d.params.n, d.shape_after[0]], ['drop_s', true, p2.selected, N2 - p2.selected], 'its entry');

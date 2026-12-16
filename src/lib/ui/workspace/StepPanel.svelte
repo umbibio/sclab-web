@@ -5,9 +5,10 @@
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
      Guided Pseudotime: its three sections, Cells · Order · Fit with Start at its end (PseudotimeSections), instead of the
      generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
-     (CombineCalls). A Keep / Drop slot (sclab's filter_rows in a workflow): no fields; its filters as muted lines, the
-     count ("Keeps 71 of 300 cells"; once it ran "Kept 71 of 300 cells"), Show on plot (keepDropPreview) and the button
-     with sclab's run_label (Drop: danger). -->
+     (CombineCalls). A Keep / Drop slot (sclab's filter_rows in a workflow): its filters to edit (KeepDropFilters; an
+     older sclab without `columns`: muted lines), the count ("Keeps 71 of 300 cells", live while editing; once it ran
+     "Kept 71 of 300 cells" until the next edit), Show on plot (keepDropPreview) and the button with sclab's run_label
+     (Drop: danger). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
@@ -44,8 +45,9 @@
   import FileField from '../files/FileField.svelte';
   import { ANNOTATE_BY, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
   import { fileParamField } from '../../files';
-  import { KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
+  import { filterLines, KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
   import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
+  import KeepDropFilters from './KeepDropFilters.svelte';
   import { basisName } from '../../state/plots.svelte';
 
   const name = $derived(steps.sel);
@@ -90,7 +92,15 @@
   const kd = $derived(schema?.name === KEEP_DROP_STEP && !!steps.item(name)?.slot);
   const kdView = $derived(kd && panel ? keepDropView(panel, basisName) : null);
   const kdDone = $derived(kd && st === 'ok' ? steps.lastEntry(name) : null);
-  const kdLine = $derived(kdDone ? keepDropDone(kdDone) : (kdView?.count ?? ''));
+  /** edited since the slot last ran: the live count, not the run's line */
+  let kdLive = $state(false);
+  $effect(() => {
+    void kdDone;
+    kdLive = false;
+  });
+  const kdLine = $derived(kdDone && !kdLive ? keepDropDone(kdDone) : (kdView?.count ?? ''));
+  const kdCols = $derived(kd && Array.isArray(panel?.columns) && panel.columns.length > 0);
+  const kdShape = $derived(kd && panel ? filterLines(null, panel.params.shape?.value, basisName) : []);
   const kdOn = $derived(kd && keepDropPreview.isOn(name));
   // Show on plot ends when the panel closes (another step, another tab, the inspector collapsed) or goes away
   $effect(() => {
@@ -268,8 +278,13 @@
           <PseudotimeSections key={name} />
         {:else if kdView}
           <div class="kd" role="group" aria-label="Filters">
-            {#if kdView.head}<p class="cap">{kdView.head}</p>{/if}
-            {#each kdView.lines as l, i (i)}<p class="cap kdline">{l}</p>{/each}
+            {#if kdCols}
+              <KeepDropFilters {name} {panel} disabled={busy} onedit={() => (kdLive = true)} />
+              {#each kdShape as l, i (i)}<p class="cap kdline">{l}</p>{/each}
+            {:else}
+              {#if kdView.head}<p class="cap">{kdView.head}</p>{/if}
+              {#each kdView.lines as l, i (i)}<p class="cap kdline">{l}</p>{/each}
+            {/if}
             <p class="kdcount">{kdLine}</p>
             <div>
               <button

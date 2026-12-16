@@ -63,6 +63,7 @@
     "test:files": "node scripts/test-files.mjs",
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
+    "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",
     "test:warmup": "node scripts/test-warmup.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
