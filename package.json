@@ -17,6 +17,7 @@
     "smoke:plugins": "node scripts/smoke-plugins.mjs",
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
+    "test:plot-views": "node scripts/test-plot-views.mjs",
     "test:scale": "node scripts/test-scale.mjs",
     "test:select": "node scripts/test-select.mjs",
     "test:select-state": "node scripts/test-select-state.mjs",
