@@ -15,6 +15,7 @@
     "smoke:mtx": "node scripts/smoke-mtx.mjs",
     "smoke:s3-save": "node scripts/smoke-s3-save.mjs",
     "smoke:plugins": "node scripts/smoke-plugins.mjs",
+    "smoke:demo": "node scripts/smoke-demo.mjs",
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:plot-views": "node scripts/test-plot-views.mjs",
@@ -79,6 +80,7 @@
     "test:dev42-fixes": "node scripts/test-dev42-fixes.mjs",
     "test:view-links": "node scripts/test-view-links.mjs",
     "test:view-links-ui": "node scripts/test-view-links-ui.mjs",
+    "test:examples-ui": "node scripts/test-examples-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {
