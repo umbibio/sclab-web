@@ -1,4 +1,4 @@
-<!-- Workspace, layout B (LayoutB.dc.html): top bar; rail; step row, plot area and inspector. Toasts float at the
+<!-- Workspace, layout B (LayoutB.dc.html): top bar; the left panel (or the rail, collapsed); step row, plot area and inspector. Toasts float at the
      bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
      While the data is restored, or datasets are switched or merged, a scrim with the job card covers the workspace.
      The dataset dialogs (load ask, unload and remove asks, close, merge) float above it. With no dataset (after Close), or
@@ -31,7 +31,7 @@
   import { startOver } from '../../state/startOver.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
-  import Rail from './Rail.svelte';
+  import LeftPanel from '../panel/LeftPanel.svelte';
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
   import KernelBanner from './KernelBanner.svelte';
@@ -63,7 +63,7 @@
 <div class="root">
   <TopBar />
   <div class="main">
-    <Rail />
+    <LeftPanel />
     <div class="content">
       <KernelBanner />
       <!-- a view link waiting for its dataset (none open, or another one) -->

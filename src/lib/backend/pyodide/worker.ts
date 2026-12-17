@@ -560,6 +560,12 @@ async function filesCall(id: number, method: string, p: any): Promise<unknown> {
       return l.resolve(p.name, p.sha256);
     case 'files.use':
       return l.use(p.sha256, p.use);
+    case 'files.set_organisms':
+      return l.setOrganisms(p.sha256, p.organisms ?? null);
+    case 'files.head':
+      return l.head(p.sha256, p.bytes);
+    case 'files.clear':
+      return l.clear();
     case 'files.read': {
       const { file, blob } = await l.blob(p.sha256);
       return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };

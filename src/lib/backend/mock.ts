@@ -2412,6 +2412,12 @@ export class MockBackend implements Backend {
           return await l.resolve(p.name, p.sha256);
         case 'files.use':
           return await l.use(p.sha256, p.use);
+        case 'files.set_organisms':
+          return await l.setOrganisms(p.sha256, p.organisms ?? null);
+        case 'files.head':
+          return await l.head(p.sha256, p.bytes);
+        case 'files.clear':
+          return await l.clear();
         case 'files.read': {
           const { file, blob } = await l.blob(p.sha256);
           return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };

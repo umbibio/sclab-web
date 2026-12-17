@@ -7,7 +7,8 @@
      param (fileParamField); `takes` limits the picker's files and the dialog's to its suffixes. Attach Metadata uses
      TableField instead (its match line, no rows). The value is the library path, or null before a file is chosen.
      A param with built-in resources (sclab dev76 `resources`): the picker's "Built-in" section; a chosen one's cached
-     file is the value. -->
+     file is the value. A gene table, gene set or markers file whose genes are mostly not in the dataset: the amber
+     gene-overlap line (GeneOverlapLine). -->
 <script lang="ts">
   import type { ResourceChoice } from '../../backend';
   import { FILES_TEXT as T, kindAccepts, kindFor, type FileKind } from '../../files';
@@ -19,6 +20,7 @@
   import Icon from '../Icon.svelte';
   import TableDialog from '../workspace/TableDialog.svelte';
   import FilePicker from './FilePicker.svelte';
+  import GeneOverlapLine from './GeneOverlapLine.svelte';
   import PreviewView from './PreviewView.svelte';
 
   let {
@@ -47,6 +49,8 @@
   } = $props();
 
   const uid = $derived(`p-${step}-${param}`.replace(/\s+/g, '_'));
+  /** gene tables, gene sets and markers: the gene-overlap line */
+  const geneKeyed = $derived((Array.isArray(kind) ? kind : [kind]).some((k) => k === 'gene_table' || k === 'gene_sets' || k === 'markers'));
   const path = $derived(typeof value === 'string' ? value : '');
   // svelte-ignore state_referenced_locally
   const st = new FileFieldState(kind, (f) => onchange(f.path), takes);
@@ -82,6 +86,7 @@
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
   <FilePicker {st} id={uid} {locked} {busy} {accept} {resources} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
+  {#if geneKeyed && st.status === 'ok'}<GeneOverlapLine file={st.file} />{/if}
   {#if st.status === 'ok'}
     <button type="button" class="disc" data-sc="btn-quiet" aria-expanded={st.previewOpen} onclick={() => void st.togglePreview()}>
       <Icon name={st.previewOpen ? 'chevron-down' : 'chevron-right'} size={16} />{T.preview}

@@ -1947,6 +1947,36 @@ export interface Methods {
   'files.locate': { params: { sha256: string }; result: { file: LibraryFile; rel: string } };
   /** Record a step that used the file (Used by). */
   'files.use': { params: { sha256: string; use: FileUse }; result: Record<string, never> };
+  /** A file's genome tags (organisms.ts; the field keeps its first name): a list ([] none), or null (never set: the guess shows). */
+  'files.set_organisms': { params: { sha256: string; organisms: string[] | null }; result: { file: LibraryFile } };
+  /** A file's first bytes as text (at most 64 KB): the organism guess. */
+  'files.head': { params: { sha256: string; bytes?: number }; result: { text: string } };
+  /** Remove every file (Settings › Storage, "Clear browser files"); the browser's library only. */
+  'files.clear': { params: Record<string, never>; result: { removed: number } };
+  // ---- the server's files (kernel only; sclab_web/serverfiles.py): the Files panel's Server group. Paths are contents
+  // paths under the root; listing and uploads go through the contents API (backend/kernel/contents.ts).
+  /** Every folder and file under the root (hidden ones, the temp folder, the inside of a .zarr store left out; a store is
+   *  one entry, `store`), with a sha256 up to 64 MB (cached); `truncated` past `max_files` (5,000). */
+  'server_files.list': {
+    params: { max_files?: number };
+    result: {
+      dirs: { path: string; name: string; modified: string }[];
+      files: { path: string; name: string; size: number | null; modified: string; sha256: string | null; store: boolean }[];
+      truncated: boolean;
+    };
+  };
+  /** Genome tags of server files, by contents path (the sidecar <root>/.sclab/organisms.json). */
+  'server_files.tags': { params: Record<string, never>; result: { tags: Record<string, string[]> } };
+  /** Set a server file's tags (null: never set, the guess shows; [] none). */
+  'server_files.set_tags': { params: { path: string; organisms: string[] | null }; result: Record<string, never> };
+  /** Move a file or folder into folder `dir` ('' the root): a name taken there gets a free one ("markers (2).csv");
+   *  its tags follow. */
+  'server_files.move': { params: { path: string; dir: string }; result: { path: string; name: string } };
+  /** Rename in place: ValueError "Name required" or "Name already used"; its tags follow. */
+  'server_files.rename': { params: { path: string; name: string }; result: { path: string; name: string } };
+  /** Delete a file or folder: it waits in <root>/.sclab/trash for Undo (server_files.restore) until the next delete. */
+  'server_files.remove': { params: { path: string }; result: { token: string } };
+  'server_files.restore': { params: { token: string }; result: { path: string } };
 }
 
 export type Method = keyof Methods;
