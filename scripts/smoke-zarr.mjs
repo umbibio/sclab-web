@@ -105,8 +105,8 @@ console.log('inspect', JSON.stringify(info));
 assert(info.format === 'zarr' && info.n_obs === 4000 && info.n_vars === 600, 'inspect: zarr, shape');
 assert(info.load_bytes > 0 && info.gene_columns === true, 'inspect: load_bytes, X/csc');
 
-// the roles chosen in the Layer roles dialog: Analyze with X, so view only and loaded read the same X (with no roles
-// sent, the confident ones apply: Analyze with lognorm, which Load makes X, the file's X kept as "X_file")
+// the roles chosen in the Layer roles dialog: Analyze with X, the file's X in both modes (with no roles sent, the
+// confident ones apply: Analyze with lognorm, X in both modes, the file's X as "X_file": the inferred case below)
 const roles = { roles: { counts: 'counts', lognorm: 'lognorm' }, analyze: 'X' };
 const s = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard', ...roles });
 lap(`dataset.view: ${s.n_obs} x ${s.n_vars}, lazy ${s.lazy}, load ${s.load_bytes} B, layers ${s.layers}`);
@@ -220,6 +220,35 @@ const reopened = await call('dataset.open', { path, name: 'synth.zarr', workflow
 assert(reopened.lazy === false && reopened.n_obs === 4000 && reopened.layers.includes('counts'), 'reopen whole: dataset.open on the store');
 const again = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
 assert(again.lazy === true, 'reopen in view only: dataset.view again');
+
+// ---- inferred roles (no dialog, nothing sent): Analyze with lognorm. View only reads by the names Load gives, so X is
+// lognorm before Load too and the file's X is "X_file"; the same numbers before and after
+{
+  const iv = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard', replace: true });
+  assert(iv.lazy === true && iv.layers.includes('X_file'), `inferred: view only lists X_file (${iv.layers})`);
+  const ic = await call('plot.color', { gene });
+  const iv1 = buffers().values;
+  assert(ic.layer === 'X' && lwant.every((w, i) => Math.abs(w - iv1[i]) < 1e-6), 'inferred, view only: gene on X is lognorm');
+  await call('plot.color', { gene, layer: 'X_file' });
+  const ixf = buffers().values;
+  assert(want.every((w, i) => Math.abs(w - ixf[i]) < 1e-6), "inferred, view only: X_file is the file's X");
+  const iargs = { ident: { key: 'de_grp', identity: '0' }, leiden: { key: 'de_leiden' } };
+  const idots = {};
+  for (const [k, args] of Object.entries(iargs)) idots[k] = { r: await call('result.dotplot', args), b: buffers() };
+  const il = await call('dataset.load', { workflow: 'standard' });
+  assert(il.lazy === false && il.layers.includes('X_file') && il.expression?.analyze === 'lognorm', 'inferred: load, X is lognorm');
+  const same = (x, y) => x.length === y.length && x.every((v, i) => Math.abs(v - y[i]) < 1e-5);
+  for (const [k, args] of Object.entries(iargs)) {
+    const r = await call('result.dotplot', args);
+    const b = buffers();
+    assert(JSON.stringify(r.genes) === JSON.stringify(idots[k].r.genes) && r.layer === idots[k].r.layer && same(b.mean, idots[k].b.mean) && same(b.fraction, idots[k].b.fraction),
+      `inferred, load: dot plot ${k} as in view only`);
+  }
+  await call('plot.color', { gene });
+  assert(same(buffers().values, iv1), 'inferred, load: gene on X as in view only');
+  await call('plot.color', { gene, layer: 'X_file' });
+  assert(same(buffers().values, ixf), 'inferred, load: X_file as in view only');
+}
 
 // ---- Close: dataset.close frees the dataset; a call that needs one says so; the next open works
 await call('dataset.close');
