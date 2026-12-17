@@ -3,7 +3,8 @@
 // 8-value Split by limit, matching and the tooltip, "+N" fitting, the gene search ranking, a trend's starting fit), then
 // the stores: a shortcut on a cell plot opens a Genes tab; on a Genes tab it switches the tab in place, focuses an open
 // tab that already shows it, does nothing when pressed; Cmd/Ctrl+click opens a new tab; a gene on a Genes tab changes
-// its gene; tab identity; a missing column.
+// its gene; tab identity; a missing column; the edit menu's choices plot (in place, one plot for quick picks, Remove
+// does not, Trend at once).
 //
 //   node scripts/test-gene-shortcuts.mjs
 import { mkdtempSync } from 'node:fs';
@@ -286,6 +287,84 @@ eq([G.splineSmooth(1), G.splineSmooth(10), G.splineSmooth(0.1), G.splineSmooth(1
 eq([G.smoothRough(0.5), G.smoothRough(0), G.smoothRough(1), G.smoothRough(0.75)], [1, 10, 0.1, 0.32], 'roughness of Smoothness 0.5, 0, 1, 0.75');
 eq(G.splineSmooth(G.smoothRough(0.3)).toFixed(2), '0.30', 'round trip (the 2-digit roughness)');
 eq(G.LOESS_CYCLIC, "LOESS can't wrap around · choose Spline", 'the Cyclic disabled reason');
+
+// ================================================================ the edit menu plots (edit: pick + the body's action)
+{
+  geneShortcuts.plotDelay = 30;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const calls = [];
+  const goReal = plots.goShortcut.bind(plots);
+  plots.goShortcut = (scx, gene, newTab, m) => (calls.push([scx.kind, scx.col, scx.split, newTab]), goReal(scx, gene, newTab, m));
+  const reset = () => {
+    geneShortcuts.flushPlot();
+    calls.length = 0;
+    plots.reset();
+    plots.pickGene('CD3E');
+  };
+  geneShortcuts.list = [sc('s1', 'violin', 'leiden'), sc('s2', 'strip', 'is_doublet'), sc('s3', 'trend', 'total_counts')];
+
+  // a Violin / Strip pick on a cell plot: a Genes tab opens after the delay, with the new setting, never as a new tab
+  reset();
+  eq(geneShortcuts.edit('s1', 'violin', 'split', 'condition'), 's1', 'edit: the shortcut changes');
+  eq([geneShortcuts.list[0].split, calls.length, genesTabs().length], ['condition', 0, 0], 'edit: nothing plots until the delay passes');
+  await wait(80);
+  eq([calls, genesTabs().length, cur().kind, cur().x, cur().split, cur().o.mark], [[['violin', 'leiden', 'condition', false]], 1, 'genes', 'leiden', 'condition', 'violin'], 'edit on a cell plot: the Genes tab of the new setting, in view');
+
+  // on a Genes tab: the tab changes in place
+  const tab = cur().id;
+  calls.length = 0;
+  geneShortcuts.edit('s1', 'violin', 'col', 'stage');
+  await wait(80);
+  eq([calls.length, calls[0][3], genesTabs().length, cur().id, cur().x, cur().split], [1, false, 1, tab, 'stage', 'condition'], 'edit on a Genes tab: switched in place, no new tab');
+  calls.length = 0;
+  geneShortcuts.edit('s2', 'violin', 'col', 'is_doublet');
+  await wait(80);
+  eq([cur().id, cur().x, cur().split, cur().o.mark, plots.label(cur())], [tab, 'is_doublet', '', 'violin', 'CD3E · by is_doublet'], 'a changed kind: the marks follow in place');
+
+  // rapid picks: one plot, the last setting; a pick during the wait restarts it
+  calls.length = 0;
+  const load0 = cur().load;
+  for (const c of ['leiden', 'stage', 'is_doublet', 'condition', 'leiden']) {
+    geneShortcuts.edit('s1', 'violin', 'col', c);
+    await wait(5);
+  }
+  eq(calls.length, 0, 'rapid picks: nothing plots while they keep coming');
+  await wait(80);
+  eq([calls, cur().x, cur().load - load0, genesTabs().length], [[['violin', 'leiden', '', false]], 'leiden', 1, 1], 'rapid picks: one plot, the last setting, one reload');
+  // Group by then Split by, quickly: the pair plots once
+  calls.length = 0;
+  geneShortcuts.edit('s1', 'violin', 'col', 'stage');
+  geneShortcuts.edit('s1', 'violin', 'split', 'condition');
+  await wait(80);
+  eq([calls, cur().x, cur().split], [[['violin', 'stage', 'condition', false]], 'stage', 'condition'], 'Group by and Split by in a row: one plot with both');
+
+  // Remove does not plot; a pending pick of a removed shortcut plots nothing
+  calls.length = 0;
+  geneShortcuts.remove('s2');
+  await wait(80);
+  eq([calls.length, ids(geneShortcuts.list)], [0, ['s1', 's3']], 'Remove does not plot');
+  geneShortcuts.edit('s1', 'violin', 'col', 'leiden');
+  geneShortcuts.remove('s1');
+  await wait(80);
+  eq([calls.length, ids(geneShortcuts.list)], [0, ['s3']], 'a pick then Remove: nothing plots');
+
+  // Trend: apply and close plots once, at once, along the picked column
+  geneShortcuts.list = [sc('s1', 'violin', 'leiden'), sc('s3', 'trend', 'total_counts')];
+  reset();
+  geneShortcuts.edit('s3', 'trend', 'col', 'barcode_rank', true);
+  eq([calls, genesTabs().length, cur().x], [[['trend', 'barcode_rank', '', false]], 1, 'barcode_rank'], 'Trend: plotted at once with the picked numbers');
+  await wait(80);
+  eq([calls.length, genesTabs().length], [1, 1], 'Trend: plotted once (no later plot)');
+
+  // a missing column or no gene: the same as a body click, nothing opens
+  reset();
+  plots.clearGene();
+  geneShortcuts.edit('s1', 'violin', 'col', 'leiden');
+  await wait(80);
+  eq(genesTabs().length, 0, 'no gene on the cell plot: nothing opens (as a body click)');
+  plots.goShortcut = goReal;
+  geneShortcuts.plotDelay = 200;
+}
 
 // ================================================================ Pin and Code of a Genes tab (a Genes view)
 views.items = [];
