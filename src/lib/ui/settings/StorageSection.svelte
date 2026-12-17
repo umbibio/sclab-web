@@ -6,7 +6,9 @@
      dropped a session-only secret); Edit (the dialog prefilled, the secret left empty keeps it) or Reconnect; Remove asks
      first when the credentials are remembered ("Forget credentials for <bucket>?"). State: state/s3conn.svelte.ts.
      Above it, with either backend, "Python runtime" (LayoutB "Runtime cache"): the runtime cache's size on this device,
-     whether the browser keeps it, and Clear (state/runtimeStore.svelte.ts). -->
+     whether the browser keeps it, and Clear (state/runtimeStore.svelte.ts). Then "Browser files" (the Files library in
+     this browser, spec 2026-12-17: its files are managed in the left panel's Files): "12 files · 84 MB" and "Clear
+     browser files" (asks first). -->
 <script lang="ts">
   import { runtime } from '../../state/runtime.svelte';
   import { runtimeStore } from '../../state/runtimeStore.svelte';
@@ -16,8 +18,25 @@
   import { maskKey } from '../../storage/s3auth';
   import { endpointHost, type Connection } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
+  import { browserFiles } from '../../state/files.svelte';
+  import { PANEL_TEXT as P } from '../../files';
+  import { toasts } from '../../state/toasts.svelte';
 
   const rows = $derived(s3conn.list);
+
+  // the browser's Files library: its usage, Clear browser files
+  const lib = $derived(browserFiles());
+  $effect(() => {
+    void lib.load();
+  });
+  let clearAsk = $state(false);
+  let clearBtn = $state<HTMLButtonElement | null>(null);
+  $effect(() => clearBtn?.focus());
+  async function doClear() {
+    clearAsk = false;
+    const n = await lib.clear();
+    if (n) toasts.push('success', P.cleared(n));
+  }
 
   // the runtime cache's size: read when Settings → Storage shows, and again when a runtime download ends
   const downloading = $derived(runtimeStore.downloading);
@@ -66,10 +85,11 @@
     forget = null;
   }
   function winKey(e: KeyboardEvent) {
-    if (forget && e.key === 'Escape') {
+    if ((forget || clearAsk) && e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       forget = null;
+      clearAsk = false;
     }
   }
 </script>
@@ -97,6 +117,13 @@
       title={runtimeStore.clearTitle || undefined}
       onclick={() => void runtimeStore.clear()}>Clear</button
     >
+  </div>
+  <h4 id="set-libfiles">{P.storageHead}</h4>
+  <div class="rt" aria-labelledby="set-libfiles" role="group" data-browser-files>
+    <div class="rt-text">
+      <span class="rt-line">{lib.list.length ? lib.usage : P.noFiles}</span>
+    </div>
+    <button type="button" class="btn btn-sm" data-sc={lib.list.length ? 'btn-secondary' : undefined} disabled={!lib.list.length} onclick={() => (clearAsk = true)}>{P.clear}</button>
   </div>
   <h4 id="set-s3">S3 connections</h4>
   <p class="muted">Buckets you open appear here · public buckets need no credentials</p>
@@ -161,6 +188,24 @@
     S3-compatible endpoint
   </button>
 </section>
+
+{#if clearAsk}
+  <div class="scrim">
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-clearfiles-title" tabindex="-1">
+      <div class="dhead">
+        <h2 id="sc-clearfiles-title">{P.clearTitle}</h2>
+        <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => (clearAsk = false)}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      <p class="dbody">{lib.usage}</p>
+      <div class="dfoot">
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (clearAsk = false)}>Cancel</button>
+        <button type="button" class="btn" data-sc="btn-danger" bind:this={clearBtn} onclick={() => void doClear()}>{P.clear}</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if forget}
   <div class="scrim">

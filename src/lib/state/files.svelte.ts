@@ -1,8 +1,8 @@
-// The Files library's state (src/lib/files.ts): Settings → Files (FilesSection.svelte), the Add file dialog
+// The Files library's state (src/lib/files.ts): the left panel's Files (state/filesPanel.svelte.ts), the Add file dialog
 // (AddFileDialog.svelte), the file field of steps (FileField.svelte, TableField.svelte), and the History hooks: a run's
 // use of a file (Used by), a replay's check of the files its entries name, a backend move's carrying them along.
-import type { Backend, HistoryEntry } from '../backend';
-import { cleanName } from '../storage/library';
+import { BackendError, type Backend, type CallOptions, type HistoryEntry, type Method, type ParamsOf, type ResultOf } from '../backend';
+import { cleanName, FileLibrary, LibraryError, opfsDir } from '../storage/library';
 import { saveBytes } from '../download';
 import {
   detectKind,
@@ -25,11 +25,13 @@ import {
   type FilePreview,
   type LibraryFile,
   type ResolveStatus,
+  pyodidePath,
 } from '../files';
 import { resources, type ResourceState } from './resources.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
-import { ui } from './ui.svelte';
+import { orgFilter, orgGuesses } from './organism.svelte';
+import { effectiveTags, orgVisible } from '../organisms';
 
 export { freeName };
 
@@ -58,10 +60,12 @@ export class AddFile {
     readonly locked: FileKind | null,
     private readonly done: (f: LibraryFile) => void,
     readonly close: () => void,
+    /** the library it goes to (the Files panel's "+": This browser) */
+    readonly store: Files = files,
   ) {
     const own = cleanName(file.name ?? 'file') || 'file';
-    this.taken = files.list.some((f) => f.name === own) ? own : '';
-    this.name = this.taken ? freeName(own, files.list) : own;
+    this.taken = store.list.some((f) => f.name === own) ? own : '';
+    this.name = this.taken ? freeName(own, store.list) : own;
     this.kind = locked ?? detectKind(own);
   }
 
@@ -84,7 +88,7 @@ export class AddFile {
   /** the library's file the name typed names (Add then replaces it), or null */
   get replacing(): LibraryFile | null {
     const n = cleanName(this.name);
-    return (n && files.list.find((f) => f.name === n)) || null;
+    return (n && this.store.list.find((f) => f.name === n)) || null;
   }
   /** amber: "Replaces markers.csv · 2 steps will show it changed" */
   get replaces(): string {
@@ -108,14 +112,14 @@ export class AddFile {
     const replace = !!this.replacing;
     try {
       const src = this.file instanceof Blob ? { file: this.file, name } : { server: this.file.server, name };
-      const r = await runtime.backend.call('files.add', { ...src, kind: this.kind, replace }, {
+      const r = await this.store.call('files.add', { ...src, kind: this.kind, replace }, {
         onEvent: (e) => {
           if (e.type === 'progress') this.progress = { label: e.label, done: e.done, total: e.total };
         },
       });
-      await files.load();
+      await this.store.load();
       if (r.existing) toasts.push('info', T.already(r.file.name));
-      files.selected = r.file.sha256;
+      this.store.selected = r.file.sha256;
       this.close();
       this.done(r.file);
     } catch (e) {
@@ -127,7 +131,17 @@ export class AddFile {
   }
 }
 
-class Files {
+/** A library's calls (files.*): a backend's, or this page's own library (Caller over OPFS: localCaller). */
+export type Caller = <M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions) => Promise<ResultOf<M>>;
+
+export class Files {
+  constructor(private readonly caller: () => Caller = () => runtime.backend.call.bind(runtime.backend) as Caller) {}
+
+  /** a files.* call to this library */
+  call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    return this.caller()(method, params, opts);
+  }
+
   list = $state.raw<LibraryFile[]>([]);
   /** where they are kept: "browser", or the folder on the server */
   dir = $state('browser');
@@ -176,10 +190,10 @@ class Files {
     return this.list.filter((f) => f.kind === kind);
   }
 
-  async load(b: Backend = runtime.backend) {
+  async load(b?: Backend) {
     const k = ++this.seq;
     try {
-      const r = await b.call('files.list', {});
+      const r = b ? await b.call('files.list', {}) : await this.call('files.list', {});
       if (k !== this.seq) return;
       this.list = r.files;
       this.dir = r.dir;
@@ -197,10 +211,17 @@ class Files {
 
   /** Upload… : the Add file dialog for `file`; `kind` presets and locks the kind (a field's). */
   openAdd(file: (Blob & { name?: string }) | { server: string; name: string }, kind: FileKind | null = null, done: (f: LibraryFile) => void = () => {}) {
-    const a = new AddFile(file, kind, done, () => {
-      if (this.adding === a) this.adding = null;
-    });
-    this.adding = a;
+    // one dialog for every library (AddFileDialog reads files.adding)
+    const a: AddFile = new AddFile(
+      file,
+      kind,
+      done,
+      () => {
+        if (files.adding === a) files.adding = null;
+      },
+      this,
+    );
+    files.adding = a;
     void a.init();
     return a;
   }
@@ -209,7 +230,7 @@ class Files {
    *  other contents: a free name, never a silent replace). Settings → Add server file… opens Add file instead. */
   async addServer(path: string, name: string, kind: FileKind | null = null): Promise<LibraryFile | null> {
     try {
-      const r = await runtime.backend.call('files.add', { server: path, name, kind: kind ?? detectKind(name) });
+      const r = await this.call('files.add', { server: path, name, kind: kind ?? detectKind(name) });
       await this.load();
       if (r.existing) toasts.push('info', T.already(r.file.name));
       this.selected = r.file.sha256;
@@ -250,7 +271,7 @@ class Files {
       return false;
     }
     try {
-      await runtime.backend.call('files.rename', { sha256: sha, name });
+      await this.call('files.rename', { sha256: sha, name });
       this.cancelRename();
       await this.load();
       return true;
@@ -272,7 +293,7 @@ class Files {
   async doRemove(f: LibraryFile, force: boolean) {
     this.confirm = null;
     try {
-      await runtime.backend.call('files.remove', { sha256: f.sha256, force });
+      await this.call('files.remove', { sha256: f.sha256, force });
       await this.load();
       toasts.push('success', T.deleted(f.name), { label: T.undo, run: () => void this.undo(f) });
     } catch (e) {
@@ -282,7 +303,7 @@ class Files {
 
   async undo(f: LibraryFile) {
     try {
-      await runtime.backend.call('files.restore', { sha256: f.sha256 });
+      await this.call('files.restore', { sha256: f.sha256 });
       await this.load();
       this.selected = f.sha256;
     } catch (e) {
@@ -292,16 +313,34 @@ class Files {
 
   async download(f: LibraryFile) {
     try {
-      const r = await runtime.backend.call('files.read', { sha256: f.sha256 });
+      const r = await this.call('files.read', { sha256: f.sha256 });
       saveBytes(r.file.name, r.bytes);
     } catch (e) {
       toasts.push('error', T.cantDo(`download ${f.name}`, firstLine(e)));
     }
   }
 
-  /** Settings → Files (the field's "Manage files"). */
-  manage() {
-    ui.openSettings('files');
+  /** A file's organism tags (Organisms…, a suggestion confirmed); null: never set. */
+  async setOrganisms(f: LibraryFile, organisms: string[] | null) {
+    try {
+      await this.call('files.set_organisms', { sha256: f.sha256, organisms });
+      await this.load();
+    } catch (e) {
+      toasts.push('error', T.cantDo(`tag ${f.name}`, firstLine(e)));
+    }
+  }
+
+  /** Remove every file (Settings › Storage, "Clear browser files"). */
+  async clear(): Promise<number> {
+    try {
+      const r = await this.call('files.clear', {});
+      await this.load();
+      return r.removed;
+    } catch (e) {
+      toasts.push('error', T.cantDo('clear browser files', firstLine(e)));
+      await this.load();
+      return 0;
+    }
   }
 
   /** After a step's run: the files its params name record it (Used by). */
@@ -317,6 +356,84 @@ class Files {
 }
 
 export const files = new Files();
+
+// ---------------------------------------------------------------- this page's own library (a kernel in use)
+// With a Jupyter kernel the backend's library is the kernel's; the Files panel's "This browser" group still shows the
+// browser's library (OPFS sclab-files/, as the Pyodide worker keeps it), read here on the page. Tests give it a folder
+// in memory (setLocalLibrary).
+
+let local: FileLibrary | null = null;
+
+/** Tests: the page's own library (storage/library.ts over memoryDir). */
+export function setLocalLibrary(l: FileLibrary | null) {
+  local = l;
+}
+
+/** The browser's library, read on this page (OPFS). */
+export async function localLibrary(): Promise<FileLibrary> {
+  if (local) return local;
+  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) throw new BackendError({ type: 'Unsupported', message: 'No browser storage here · use another browser' });
+  const root = await navigator.storage.getDirectory();
+  return (local = new FileLibrary(opfsDir(await root.getDirectoryHandle('sclab-files', { create: true })), pyodidePath));
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/** files.* on this page's own library (as the worker's filesCall), its errors as a backend's. */
+export const localCall: Caller = (async (method: string, p: any) => {
+  const l = await localLibrary();
+  try {
+    switch (method) {
+      case 'files.list':
+        return { files: await l.list(), dir: 'browser', bytes: await l.bytes() };
+      case 'files.add': {
+        if ('server' in p || 'url' in p) throw new LibraryError('Unsupported', 'Not from this page');
+        return await l.add({ data: p.file, name: p.name, kind: p.kind, replace: !!p.replace, organisms: p.organisms });
+      }
+      case 'files.remove':
+        return await l.remove(p.sha256, !!p.force);
+      case 'files.restore':
+        return await l.restore(p.sha256);
+      case 'files.rename':
+        return await l.rename(p.sha256, p.name);
+      case 'files.resolve':
+        return await l.resolve(p.name, p.sha256);
+      case 'files.use':
+        return await l.use(p.sha256, p.use);
+      case 'files.set_organisms':
+        return await l.setOrganisms(p.sha256, p.organisms ?? null);
+      case 'files.head':
+        return await l.head(p.sha256, p.bytes);
+      case 'files.clear':
+        return await l.clear();
+      case 'files.read': {
+        const { file, blob } = await l.blob(p.sha256);
+        return { file, bytes: new Uint8Array(await blob.arrayBuffer()) };
+      }
+      case 'files.read_preview': {
+        const { file, blob } = await l.blob(p.sha256);
+        return textPreview(file.name, await blob.slice(0, 64 * 1024).text(), blob.size <= 64 * 1024);
+      }
+    }
+  } catch (e) {
+    if (e instanceof LibraryError) throw new BackendError({ type: e.type, message: e.message });
+    throw e;
+  }
+  throw new BackendError({ type: 'NotImplementedError', message: `Unknown method ${method}` });
+}) as Caller;
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/** The browser's library read on this page (the Files panel's "This browser" while a kernel is the backend). */
+export const pageFiles = new Files(() => localCall);
+
+/** "This browser": the backend's own library when it runs in this browser (Pyodide, the mock), else this page's. */
+export function browserFiles(): Files {
+  return runtime.isKernel ? pageFiles : files;
+}
+
+/** A library file's tags for the filter and the mismatch line (confirmed, else the guess). */
+export function fileTags(f: LibraryFile): string[] {
+  return effectiveTags(f.organisms, orgGuesses.get(`sha:${f.sha256}`));
+}
 
 /** History params of a file: "markers.csv" and its fingerprint. A library path: the file's current name (from the library
  *  when it has the fingerprint) and its fingerprint; else the run's record of it (`rec`: sclab dev74 schema.File's
@@ -554,16 +671,36 @@ export class FileFieldState {
     return this.ofKinds().length > 8;
   }
 
-  get options(): LibraryFile[] {
+  /** the picker shows the files the active organisms hide (dimmed): "3 hidden" ↔ "Hide 3" */
+  showHidden = $state(false);
+
+  /** the files of its kinds the search keeps, before the organism filter */
+  private matching(): LibraryFile[] {
     const q = this.searchable ? this.query.trim().toLowerCase() : '';
     return this.ofKinds().filter((f) => !q || f.name.toLowerCase().includes(q));
+  }
+
+  /** the files the active organisms hide (Files panel's filter: tagged, none of them active) */
+  get hidden(): LibraryFile[] {
+    return this.matching().filter((f) => !orgVisible(fileTags(f), orgFilter.active));
+  }
+
+  get options(): LibraryFile[] {
+    const all = this.matching();
+    return this.showHidden ? all : all.filter((f) => orgVisible(fileTags(f), orgFilter.active));
+  }
+
+  /** a row hidden by the filter, shown dimmed */
+  isHidden(f: LibraryFile): boolean {
+    return !orgVisible(fileTags(f), orgFilter.active);
   }
 
   toggle() {
     this.open = !this.open;
     if (this.open) {
       this.query = '';
-      void files.load();
+      this.showHidden = false;
+      void files.load().then(() => orgGuesses.ensureLibrary(files, files.list));
     }
   }
 
