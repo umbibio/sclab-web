@@ -22,7 +22,16 @@ function problems(message: string): string {
 const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 
 /** The workflow lists' words (designer's spec 2026-12-16: plugin workflows in the picker). */
-export const WF_TEXT = { builtin: 'Built-in', plugins: 'From plugins', custom: 'Custom' } as const;
+export const WF_TEXT = {
+  builtin: 'Built-in',
+  plugins: 'From plugins',
+  custom: 'Custom',
+  /** the Workflows page's primary action (feedback-2026-12-17 1a) */
+  newWorkflow: 'New workflow',
+  /** the workflow picker's first item */
+  newWorkflowItem: 'New workflow…',
+  noWorkflows: 'No workflows yet',
+} as const;
 
 /** The picker's groups: sclab's built-ins, then the plugins' workflows (sclab dev75: `plugin` set), then the custom
  *  ones; empty groups left out. */

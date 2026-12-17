@@ -1,5 +1,7 @@
 <!-- Workflows page (WorkflowEditor.dc.html, HANDOFF "Workflow editor"): the workflow list (built-ins read-only with a
-     lock, "Default" on Standard, a dot for unsaved changes; New and Import… below), and the open workflow: name and
+     lock, "Default" on Standard, a dot for unsaved changes; "New workflow" right of the title, the page's primary action
+     (docs/contracts/feedback-2026-12-17-ui.md 1a); Import… below; none at all: "No workflows yet" with the same button
+     centred), and the open workflow: name and
      description, Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
      count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). Alt+←/→ moves the selected slot from
      anywhere on the page outside text fields (a focused chip: that chip). Python runs one call at a time, so the page
@@ -118,9 +120,18 @@
 
 <svelte:window onkeydown={onKey} />
 
+{#snippet newBtn()}
+  <button type="button" class="btn btn-sm" data-sc="btn-primary" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={() => editor.newWorkflow()}>
+    <Icon name="plus" size={14} />{WF_TEXT.newWorkflow}
+  </button>
+{/snippet}
+
 <div class="root">
   <nav class="list" aria-label="Workflows">
-    <h2 class="lhead">Workflows</h2>
+    <div class="lhead">
+      <h2>Workflows</h2>
+      {@render newBtn()}
+    </div>
     <div class="lbody">
       {#each groups as g (g.label)}
         <div class="group" role="group" aria-label={g.label}>
@@ -150,9 +161,6 @@
       {/each}
     </div>
     <div class="lfoot">
-      <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={() => editor.newWorkflow()}>
-        <Icon name="plus" size={14} />New
-      </button>
       <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={pickFile}>
         <Icon name="upload" size={14} />Import…
       </button>
@@ -160,7 +168,12 @@
     </div>
   </nav>
 
-  {#if !d}
+  {#if !editor.rows.length}
+    <div class="empty none" role="status">
+      <span>{WF_TEXT.noWorkflows}</span>
+      {@render newBtn()}
+    </div>
+  {:else if !d}
     <div class="empty">{editor.failed || (editor.row ? '' : 'No workflow selected')}</div>
   {:else}
     <section class="main" aria-label="Workflow {d.name}">
@@ -296,8 +309,14 @@
     border-right: 1px solid var(--sc-line-soft);
   }
   .lhead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-4) var(--sc-s-3) var(--sc-s-2) var(--sc-s-4);
+  }
+  .lhead h2 {
     margin: 0;
-    padding: var(--sc-s-4) var(--sc-s-4) var(--sc-s-2);
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
     line-height: var(--sc-lh-tight);
@@ -416,6 +435,13 @@
     flex: 1 1 auto;
     padding: var(--sc-s-6);
     color: var(--sc-muted);
+  }
+  .empty.none {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sc-s-3);
   }
   /* ---- main ---- */
   .main {
