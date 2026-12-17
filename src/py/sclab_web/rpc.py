@@ -520,6 +520,8 @@ def summary(adata=None, name=None) -> dict:
         out["counts_warning"] = _counts_warning()
     if expr := expression.summary(adata):
         out["expression"] = expr
+    if ex := citations.example(adata):
+        out["example"] = ex  # an example dataset of the deploy (citations.EXAMPLE_KEY): the Example tag, its credit
     if S.multi and adata is S.adata:
         out["live_id"] = S.active  # the dataset's id among those in memory (dataset.live)
     store = _lazy_store() if adata is S.adata else None
@@ -2479,6 +2481,15 @@ def _starts_with(entries: list, done: list) -> bool:
 def citations_list():
     """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``."""
     return citations.listing(_adata())
+
+
+@method("dataset.example")
+def dataset_example(id: str, name: str, source: str, source_url: str, license: str, license_url: str, citation: str):
+    """Mark the open dataset as the deploy's example ``id`` (demo/demo.json's fields): kept in its uns, so the mark and
+    its Data reference go wherever the data goes (browser copies, restore points, the kernel, an export). Marking it
+    again replaces the mark. ``{example}``: the fields as summaries carry them."""
+    fields = {"id": id, "name": name, "source": source, "source_url": source_url, "license": license, "license_url": license_url, "citation": citation}
+    return {"example": citations.set_example(_adata(), fields)}
 
 
 @method("citations.export")

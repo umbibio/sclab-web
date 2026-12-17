@@ -14,17 +14,25 @@ existed (an older file, the dashboard) are listed with no step (``legacy``). A m
 parents' attributions under their names (``parents``).
 
 If an entry of sclab's History carries ``citations`` itself (a later sclab), those are used for it instead.
+
+An example dataset of the deploy (the app's ``?demo=`` and Example datasets) is marked in
+``adata.uns["sclab"]["web_example"]`` (a JSON string: id, name, source, source_url, license, license_url, citation):
+the dataset's Example tag and its credit, and the Data reference listed first. Marking it again replaces the mark (one
+reference, however often it is reopened).
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 from contextlib import contextmanager
 
 UNS_KEY = "sclab"
 CITATIONS_KEY = "citations"  # sclab's list
 NOTE_KEY = "web_citations"  # ours
+EXAMPLE_KEY = "web_example"  # ours: the example dataset it is
+EXAMPLE_FIELDS = ("id", "name", "source", "source_url", "license", "license_url", "citation")
 # recorded by sclab for any dataset (sclab, anndata) or by nearly every step (scanpy): no Used by, always listed
 DEFAULTS = ("sclab", "anndata", "scanpy")
 FORMATS = ("bibtex", "ris", "text")
@@ -88,6 +96,60 @@ def write_note(adata, note: dict) -> None:
 
 def has_note(adata) -> bool:
     return isinstance(_uns(adata).get(NOTE_KEY), str)
+
+
+# ---------------------------------------------------------------- example dataset
+
+
+def example(adata) -> dict | None:
+    """The example dataset ``adata`` is (its fields, EXAMPLE_FIELDS), None when it isn't one."""
+    raw = _uns(adata).get(EXAMPLE_KEY)
+    try:
+        ex = json.loads(raw) if isinstance(raw, str) and raw else None
+    except ValueError:
+        return None
+    if not isinstance(ex, dict) or not all(isinstance(ex.get(k), str) and ex[k] for k in EXAMPLE_FIELDS):
+        return None
+    return {k: ex[k] for k in EXAMPLE_FIELDS}
+
+
+def set_example(adata, fields: dict) -> dict:
+    """Mark ``adata`` as an example dataset (replaces an earlier mark). Every field of EXAMPLE_FIELDS, non-empty."""
+    ex = {k: str(fields.get(k) or "").strip() for k in EXAMPLE_FIELDS}
+    missing = [k for k, v in ex.items() if not v]
+    if missing:
+        raise ValueError(f"example: missing {', '.join(missing)}")
+    _replace(adata, **{EXAMPLE_KEY: json.dumps(ex, separators=(",", ":"))})
+    return ex
+
+
+def _year(text: str) -> int | None:
+    m = re.search(r"\b(19|20)\d\d\b", text)
+    return int(m.group(0)) if m else None
+
+
+def _data_entry(ex: dict) -> dict:
+    """The example's reference (the Data section): its citation as given, a BibTeX @misc and an RIS DATA record."""
+    year = _year(ex["citation"])
+    bib = {"title": "{" + ex["name"] + "}", "howpublished": ex["source"], "year": str(year) if year else None, "url": ex["source_url"], "note": ex["citation"]}
+    bibtex = "@misc{" + ex["id"] + ",\n" + ",\n".join(f"  {k} = {{{v}}}" for k, v in bib.items() if v) + "\n}"
+    tags = [("TY", "DATA"), ("TI", ex["name"]), ("PB", ex["source"]), ("PY", str(year) if year else None), ("UR", ex["source_url"]), ("N1", ex["citation"])]
+    ris = "\n".join(f"{t}  - {v}" for t, v in tags if v) + "\nER  - "
+    return {
+        "key": f"data-{ex['id']}",
+        "kind": "dataset",
+        "section": "data",
+        "text": ex["citation"],
+        "bibtex": bibtex,
+        "ris": ris,
+        "doi": None,
+        "url": ex["source_url"],
+        "year": year,
+        "title": ex["name"],
+        "authors_short": ex["source"],
+        "used_by": [],
+        "legacy": False,
+    }
 
 
 # ---------------------------------------------------------------- attribution
@@ -355,6 +417,8 @@ def listing(adata) -> dict:
             "legacy": c["legacy"],
         })
     steps = {(u["parent"], u["index"]) for e in entries for u in e["used_by"]}
+    if ex := example(adata):
+        entries.insert(0, _data_entry(ex))
     return {"entries": entries, "count": len(entries), "steps": len(steps)}
 
 
@@ -363,4 +427,6 @@ def export(adata, format: str) -> str:
         raise ValueError(f"format must be one of {FORMATS}, got {format!r}")
     from sclab import citation
 
-    return "\n\n".join(citation(c["key"], format=format) for c in collect(adata)) + "\n"
+    ex = example(adata)
+    data = [_data_entry(ex)[format]] if ex else []
+    return "\n\n".join(data + [citation(c["key"], format=format) for c in collect(adata)]) + "\n"
