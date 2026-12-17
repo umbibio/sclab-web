@@ -609,7 +609,9 @@ def fetch_url(url: str, name: str | None = None, key: str | None = None):
     name = name or _url_name(url)
     if name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
         return {"path": url, "name": name, "bytes": 0}
-    suffix = os.path.splitext(name)[1] or ".h5ad"
+    # a plugin's type keeps its whole suffix (".foo.gz"): sclab picks the reader by it
+    found = rpc.plugin_reader(name)
+    suffix = found[1] if found is not None else os.path.splitext(name)[1] or ".h5ad"
     rel, p = _temp_target(key, suffix)
     prog = rpc.S.progress
     try:
