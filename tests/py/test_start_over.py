@@ -352,7 +352,7 @@ def test_replay_joins_the_kept_columns_again(opened):
     start_over._STASH.clear()
     start_over.sidecar(entry["params"]["id"]).unlink()
     call("dataset.open", path=str(path), name="syn.h5ad", replace=True)
-    with pytest.raises(start_over.KeptGone, match="^Can't replay Started over · its kept columns aren't stored any more$"):
+    with pytest.raises(start_over.KeptGone, match="^Can't replay Started over · its kept columns are no longer stored$"):
         call("session.replay", entries=[entry])
     # a start over that kept nothing replays without them
     call("dataset.start_over", path=str(path), keep=[])

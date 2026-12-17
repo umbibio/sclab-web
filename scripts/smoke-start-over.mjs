@@ -177,7 +177,7 @@ try {
 } catch (e) {
   gone = e;
 }
-assert(gone?.type === 'KeptGone' && gone.msg === "Can't replay Started over · its kept columns aren't stored any more", `no file: stops with KeptGone (${gone?.msg})`);
+assert(gone?.type === 'KeptGone' && gone.msg === "Can't replay Started over · its kept columns are no longer stored", `no file: stops with KeptGone (${gone?.msg})`);
 // soRestore: back to MEMFS before the replay
 py.FS.mkdirTree(SO_MEMFS);
 py.FS.writeFile(soFile, stored);

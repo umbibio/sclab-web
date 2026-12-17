@@ -9,7 +9,7 @@ test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, 
 ## 1. Where
 - "Start over…" in the dataset menu, right after Close (current dataset only); a quiet text button "Start over…" in the
   History tab's header. Both open the same dialog.
-- Off (with the reason as tooltip) while a job runs, for a merge ("No source to reopen"), and in view only ("Load into
+- Off (with the reason as tooltip) while a job runs, for a merge ("The original file isn't available"), and in view only ("Load into
   memory first").
 
 ## 2. Dialog
@@ -52,7 +52,7 @@ test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, 
   start over. A kernel keeps the file on its disk; in the browser the worker copies it to browser storage
   (`sclab-start-over`) and back to Python before a replay. Files older than 30 days go.
 - Neither there (no browser storage, the file deleted, a backend switch that falls back to replay on the other side):
-  the replay stops at "Started over" with "Can't replay Started over · its kept columns aren't stored any more" (a
+  the replay stops at "Started over" with "Can't replay Started over · its kept columns are no longer stored" (a
   warning toast after a restore; the switch's error), then "… later steps lost".
 
 ## 5. Errors
