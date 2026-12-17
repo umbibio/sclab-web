@@ -165,7 +165,7 @@
     <div class="tabbar" data-tabs="insp">
       <div role="tablist" aria-label="Inspector" class="tabs">
         {#each ui.tabs as [id, label] (id)}
-          <button type="button" data-sc="tab" role="tab" aria-selected={ui.tab === id} class:on={ui.tab === id} onclick={() => ui.openTab(id)}>
+          <button type="button" data-sc="tab" role="tab" data-tip={id === 'select' ? 'select-tab' : undefined} aria-selected={ui.tab === id} class:on={ui.tab === id} onclick={() => ui.openTab(id)}>
             {label}
           </button>
         {/each}

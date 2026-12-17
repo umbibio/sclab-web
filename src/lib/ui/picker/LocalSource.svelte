@@ -6,6 +6,7 @@
   import { gb, WASM_LIMIT } from '../../sizing';
   import { datasetReaders, dirFromEntry, dirFromInput, fmtLong, formatOf, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
 
   let input: HTMLInputElement;
   let folder: HTMLInputElement;
@@ -86,7 +87,7 @@
   >
     <Icon name="upload" size={24} style="color:var(--sc-muted)" />
     <strong>Drop a file or folder here</strong>
-    <span class="cap" title={pluginTitle}>Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx</span>
+    <span class="cap" title={pluginTitle}><GlossaryText text="Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx" /></span>
     <span class="choose">
       <button type="button" class="btn" data-sc="btn-primary" onclick={() => input.click()}>Choose a file</button>
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>

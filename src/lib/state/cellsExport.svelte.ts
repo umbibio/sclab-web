@@ -31,7 +31,7 @@ export const CX_TEXT = {
   noColumns: 'No matching columns',
   cancel: 'Cancel',
   download: 'Download',
-  noSample: 'Choose a sample',
+  noSample: 'Choose at least one sample',
   busy: 'Step running',
 } as const;
 
@@ -159,7 +159,7 @@ class CellsExport {
       this.form = new CellsExportForm(await runtime.backend.call('cells.export_info', {}));
     } catch (e) {
       const err = toErrorInfo(e);
-      if (err.type !== 'Stopped') toasts.push('error', `Can't export cells · ${err.message.split('\n')[0]}`);
+      if (err.type !== 'Stopped') toasts.push('error', `Can't save the cells table · ${err.message.split('\n')[0]}`);
     } finally {
       this.opening = false;
     }
@@ -177,7 +177,7 @@ class CellsExport {
       const r = await runtime.backend.call('cells.export_csv', f.params());
       const name = f.fileName.trim() || f.defaultName;
       saveText(/\.csv$/i.test(name) ? name : `${name}.csv`, r.text, 'text/csv');
-      toasts.push('info', `Exported cells · ${fmtCount(r.rows, 'row')}`);
+      toasts.push('info', `Cells table saved · ${fmtCount(r.rows, 'row')}`);
       if (this.form === f) this.form = null;
     } catch (e) {
       const err = toErrorInfo(e);

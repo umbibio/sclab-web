@@ -24,6 +24,8 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { firstTerm } from '../../glossary';
+  import { glossaryHover } from '../../state/glossary.svelte';
   import Icon from '../Icon.svelte';
 
   let {
@@ -95,14 +97,15 @@
   <div role="table" aria-label={label} aria-rowcount={total} class="tbl" class:full>
     <div role="row" class="row head" style="grid-template-columns:{grid}">
       {#each columns as c (c.name)}
+        {@const term = firstTerm(c.title ?? c.label)}
         <span role="columnheader" aria-sort={sortLabel(c.name)} class="hcell" class:r={c.right}>
           {#if onsort}
-            <button type="button" data-sc="btn-ghost" class="hbtn" class:on={sort?.column === c.name} title={c.title} onclick={() => onsort(c.name)}>
+            <button type="button" data-sc="btn-ghost" class="hbtn" class:on={sort?.column === c.name} title={term ? undefined : c.title} use:glossaryHover={term} onclick={() => onsort(c.name)}>
               <span class="hlabel">{c.label}</span>
               {#if sort?.column === c.name}<Icon name={sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
             </button>
           {:else}
-            <span class="hbtn plain" title={c.title}><span class="hlabel">{c.label}</span></span>
+            <span class="hbtn plain" title={term ? undefined : c.title} use:glossaryHover={term}><span class="hlabel">{c.label}</span></span>
           {/if}
         </span>
       {/each}

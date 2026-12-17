@@ -86,6 +86,7 @@
     "test:viewer-deploy": "node scripts/test-viewer-deploy.mjs",
     "smoke:viewer": "node scripts/smoke-viewer.mjs",
     "test:feedback-ui": "node scripts/test-feedback-ui.mjs",
+    "test:tips-targets": "node scripts/test-tips-targets.mjs",
     "test:cells-export-ui": "node scripts/test-cells-export-ui.mjs",
     "test:umap-grid": "node scripts/test-umap-grid.mjs",
     "test:url-args": "node scripts/test-url-args.mjs",
