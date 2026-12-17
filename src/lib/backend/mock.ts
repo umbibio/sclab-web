@@ -70,10 +70,14 @@ const MOCK_PLUGINS: PluginInfo[] = [
   { name: 'celltypist', package: 'sclab-celltypist', version: '0.1.0', steps: [{ name: 'celltypist', title: 'CellTypist', category: 'Annotation' }], error: null },
   { name: 'scvi', package: 'sclab-scvi', version: '0.0.3', steps: [], error: "ModuleNotFoundError: No module named 'scvi'" },
 ];
-// readers: sclab dev76's file suffixes, a plugin's table type after sclab's own
+// readers: sclab dev76's file suffixes, a plugin's table type after sclab's own; sclab dev77: a plugin's dataset type
 const ENV: EnvInfo = {
   sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true, plugins: MOCK_PLUGINS,
-  readers: { adata: ['.h5', '.h5ad', '.zarr'], table: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz', '.plugtab'] },
+  readers: {
+    adata: ['.h5', '.h5ad', '.zarr', '.plugdata'],
+    table: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz', '.plugtab'],
+    labels: { '.plugdata': 'Plug data .plugdata · sclab_plugdata' },
+  },
 };
 
 /** The bundle's core packages and on-demand features (a real manifest's shape; versions as of dev37). */
@@ -2411,7 +2415,11 @@ export class MockBackend implements Backend {
           // a staged 10x mtx folder: shape from the headers, readable ("missing" empty)
           result = { format: 'mtx', format_label: '10x mtx folder', bytes: 24_000_000, n_obs: 9_000, n_vars: 33_538,
             matrices: [{ name: 'X', nnz: nnz(12), dtype: 'float32', sparse: true }], obsm: [], can_cap_barcodes: false, missing: [] };
-        } else if (/\.h5$/.test(name))
+        } else if (/\.plugdata$/i.test(name))
+          // a plugin's dataset type (sclab dev77): its name from the reader, no shape before reading
+          result = { format: 'plugin', format_label: 'Plug data .plugdata · sclab_plugdata', bytes: 2_400_000, n_obs: null, n_vars: null,
+            matrices: [], obsm: [], can_cap_barcodes: false };
+        else if (/\.h5$/.test(name))
           result = { format: '10x-h5', format_label: '10x Genomics .h5', bytes: 34_045_991, n_obs: 1_146_696, n_vars: 9857,
             matrices: [{ name: 'X', nnz: nnz(18.1), dtype: 'int32', sparse: true }], obsm: [], can_cap_barcodes: true };
         else if (/near|warm/.test(name)) {

@@ -3,7 +3,7 @@
 // a GET of its consolidated metadata, zarr.json; a folder URL: each 10x mtx file probed by name). A local .zarr or 10x
 // mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
 // (an object, or a 10x mtx folder with its roles) is kept here, next to the other sources' selections.
-import type { DatasetSource, MtxSourceFile, ServerSource } from '../backend';
+import type { DatasetSource, EnvInfo, MtxSourceFile, ServerSource } from '../backend';
 import {
   MTX_ROLES,
   STD_SHOWN,
@@ -23,11 +23,13 @@ import {
 } from '../storage/mtx';
 import type { S3Location } from '../storage/s3';
 import { fmtSize } from './clock.svelte';
+import { runtime } from './runtime.svelte';
 
 /** 'server': Server files, the Local file tab's place with a Jupyter kernel */
 export type SourceTab = 's3' | 'url' | 'local' | 'server';
 export type CheckStatus = 'ok' | 'failed' | 'todo' | 'running';
-export type Format = 'h5ad' | 'h5' | 'zarr' | 'mtx';
+/** 'plugin': a file type a plugin reads (sclab dev77 `sclab.io.register_reader`; datasetReaders) */
+export type Format = 'h5ad' | 'h5' | 'zarr' | 'mtx' | 'plugin';
 
 export interface Check {
   name: string;
@@ -37,7 +39,46 @@ export interface Check {
   role?: boolean;
 }
 
-export const FMT_LONG: Record<Format, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5', zarr: 'Zarr store (v3)', mtx: '10x mtx · matrix, features, barcodes' };
+export const FMT_LONG: Record<Exclude<Format, 'plugin'>, string> = { h5ad: 'AnnData .h5ad', h5: '10x .h5', zarr: 'Zarr store (v3)', mtx: '10x mtx · matrix, features, barcodes' };
+
+/** A plugin's dataset type: its suffix and its name ("Loom .loom · sclab_loom", env.info `readers.labels`). */
+export interface PluginFormat {
+  suffix: string;
+  label: string;
+}
+
+/** The dataset file types plugins registered (sclab dev77 `sclab.io.register_reader`: env.info `readers.adata` past
+ *  sclab's own), set by each backend's boot. A file of one opens through sclab's read_adata, read in full: a reader
+ *  declares no view-only read, and no folder type (folders stay .zarr and 10x mtx). */
+class DatasetReaders {
+  formats = $state.raw<PluginFormat[]>([]);
+
+  set(readers: EnvInfo['readers']) {
+    const own = new Set(['.h5', '.h5ad', '.zarr']);
+    const labels = readers?.labels ?? {};
+    this.formats = (readers?.adata ?? [])
+      .map((x) => x.toLowerCase())
+      .filter((x) => x.startsWith('.') && !own.has(x))
+      .map((suffix) => ({ suffix, label: labels[suffix] ?? suffix }));
+  }
+
+  /** The plugin type of a file name, URL path or key (the longest suffix that matches, any case); null for sclab's own
+   *  types (read_adata matches its own first) and for a name no plugin reads. */
+  of(name: string): PluginFormat | null {
+    const n = name.replace(/\/+$/, '').toLowerCase();
+    if (/\.(h5ad|h5|zarr)$/.test(n)) return null;
+    let best: PluginFormat | null = null;
+    for (const f of this.formats) if (n.endsWith(f.suffix) && (!best || f.suffix.length > best.suffix.length)) best = f;
+    return best;
+  }
+
+  /** ".loom,.foo" for a file input's accept (a browser matches the last suffix: ".foo.gz" offered as ".gz" too) */
+  get accept(): string {
+    return [...new Set(this.formats.flatMap((f) => (f.suffix.split('.').length > 2 ? [f.suffix, `.${f.suffix.split('.').pop()}`] : [f.suffix])))].join(',');
+  }
+}
+export const datasetReaders = new DatasetReaders();
+runtime.onReady((env) => datasetReaders.set(env.readers));
 
 /** Format from a file name or URL path. '' = not supported (yet). A folder (10x mtx) is told apart from a path by
  *  `parseUrl`, a picked folder by its files. */
@@ -45,7 +86,13 @@ export function formatOf(path: string): Format | '' {
   if (/\.h5ad$/i.test(path)) return 'h5ad';
   if (/\.h5$/i.test(path)) return 'h5';
   if (/\.zarr\/?$/i.test(path)) return 'zarr';
+  if (datasetReaders.of(path)) return 'plugin';
   return '';
+}
+
+/** The Format row's text: FMT_LONG, a plugin type's name for `name`. */
+export function fmtLong(fmt: Format, name: string): string {
+  return fmt === 'plugin' ? (datasetReaders.of(name)?.label ?? '') : FMT_LONG[fmt];
 }
 
 function suffixMsg(path: string): string {
@@ -175,7 +222,7 @@ function parseUrl(text: string): UrlParts {
             ? 'http:// blocked on an https page · use https://'
             : 'Not a URL · must start with https://',
     },
-    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt === 'mtx' ? 'Folder · checked for 10x mtx files by name' : fmt ? FMT_LONG[fmt] : suffixMsg(path) },
+    { name: 'Suffix', st: fmt ? 'ok' : 'failed', msg: fmt === 'mtx' ? 'Folder · checked for 10x mtx files by name' : fmt ? fmtLong(fmt, path) : suffixMsg(path) },
   ];
   const segs = path.split('/').filter(Boolean);
   return {

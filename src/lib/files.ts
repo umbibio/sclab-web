@@ -31,7 +31,7 @@ export const KIND_FILES: Record<FileKind, RegExp> = {
 /** Settings → Add server file…: any file */
 export const anyFile = (_name: string): boolean => true;
 export const kindAccepts = (kind: FileKind | FileKind[]) => (name: string): boolean =>
-  (Array.isArray(kind) ? kind : [kind]).some((k) => KIND_FILES[k].test(name));
+  (Array.isArray(kind) ? kind : [kind]).some((k) => KIND_FILES[k].test(name) || (k === 'reference' && isPluginDataset(name.toLowerCase())));
 /** The kind a file gets from a field that takes `kinds` (scType's Markers: Marker table or Gene sets): its detected kind
  *  when the field takes it, else the field's first. */
 export function kindFor(kinds: FileKind[], name: string, head = ''): FileKind {
@@ -212,13 +212,21 @@ export function setTableSuffixes(suffixes: readonly string[] | null | undefined)
   pluginTables = (suffixes ?? []).map((x) => x.toLowerCase()).filter((x) => x.startsWith('.') && !TABLE_RE.test(`f${x}`));
 }
 const isTable = (n: string) => TABLE_RE.test(n) || pluginTables.some((x) => n.endsWith(x));
+/** Dataset suffixes plugins read (sclab dev77 `register_reader`, kind "adata": env.info `readers.adata` past sclab's
+ *  own), set at boot (setDatasetSuffixes): a library file of one is a Reference dataset, as a .h5ad. */
+let pluginDatasets: string[] = [];
+export function setDatasetSuffixes(suffixes: readonly string[] | null | undefined) {
+  pluginDatasets = (suffixes ?? []).map((x) => x.toLowerCase()).filter((x) => x.startsWith('.') && !/^\.(h5|h5ad|zarr)$/.test(x));
+}
+const isPluginDataset = (n: string) => pluginDatasets.some((x) => n.endsWith(x));
 
-/** The kind a new file probably is, by its name and first line: .gmt gene sets; .h5ad/.zarr/.loom a reference; model
+/** The kind a new file probably is, by its name and first line: .gmt gene sets; .h5ad/.zarr/.loom (or a plugin's dataset
+ *  type) a reference; model
  *  files; a table naming markers (by name, or a gene column beside a cell type column) a marker table; else a cell table. */
 export function detectKind(name: string, head = ''): FileKind {
   const n = name.toLowerCase();
   if (/\.gmt$|\.gmx$/.test(n)) return 'gene_sets';
-  if (/\.(h5ad|zarr|loom|h5)$/.test(n)) return 'reference';
+  if (/\.(h5ad|zarr|loom|h5)$/.test(n) || isPluginDataset(n)) return 'reference';
   if (/\.(pkl|pickle|pt|pth|ckpt|joblib|model|onnx|bin)$/.test(n)) return 'model';
   if (isTable(n)) {
     if (/marker/.test(n)) return 'markers';

@@ -26,7 +26,7 @@ await build({
 globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
-const { picker, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, URL_SOURCE, URL_INVALID, isTableUrl, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { picker, datasetReaders, fmtLong, serverFiles, s3, lastUsed, earlyWarning, earlyWarningText, dataset, runtime, s3conn, TableBrowser, OTHER, URL_SOURCE, URL_INVALID, isTableUrl, errorPanel, conn } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -448,6 +448,47 @@ try {
   picker.setDir(dir('filtered', ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz']));
   picker.setFile(null);
   eq([picker.localMtx, picker.source], [null, null], 'local: Remove clears a folder');
+
+  // ---------- sclab dev77: a plugin's dataset type (the mock lists ".plugdata"), opened in full like a .h5ad ----------
+  const PLUG = 'Plug data .plugdata · sclab_plugdata';
+  eq(datasetReaders.formats, [{ suffix: '.plugdata', label: PLUG }], 'plugin type: set from env.info readers at boot');
+  eq([datasetReaders.of('A/CELLS.PLUGDATA')?.suffix, datasetReaders.of('x.plugdata.h5ad'), datasetReaders.of('x.h5ad'), datasetReaders.accept], ['.plugdata', null, null, '.plugdata'], 'plugin type: by suffix, any case; sclab\'s own first');
+  picker.tab = 'url';
+  picker.urlText = 'http://127.0.0.1:1/data/cells.plugdata?sig=1';
+  eq([picker.parts.fmt, picker.parts.ok, picker.parts.name, picker.checks[1].msg, fmtLong('plugin', picker.parts.path)], ['plugin', true, 'cells.plugdata', PLUG, PLUG], 'url: a plugin\'s type passes the suffix check, named');
+  picker.urlText = 'http://127.0.0.1:1/data/cells.unknowndata';
+  eq([picker.parts.ok, picker.checks[1].msg], [false, 'Unsupported file type · use .h5ad, .h5, .zarr or a 10x mtx folder'], 'url: a type no plugin reads stays refused');
+  picker.tab = 'local';
+  picker.setFile(new File(['x'], 'cells.PLUGDATA'));
+  eq([picker.source?.kind, picker.source?.file.name], ['file', 'cells.PLUGDATA'], 'local: a plugin\'s type is a file source');
+  picker.setFile(new File(['x'], 'cells.unknowndata'));
+  eq(picker.source, null, 'local: an unknown type gives no source');
+  picker.setDir(dir('cells.plugdata', ['a.csv']));
+  eq(picker.source, null, 'local: a folder named as a plugin type is not one (plugin types are files)');
+  picker.setFile(null);
+  // S3: a listing's file of a plugin type is openable, its suffix the badge (".md" made one here)
+  picker.tab = 's3';
+  datasetReaders.set({ adata: ['.h5', '.h5ad', '.zarr', '.plugdata', '.md'], table: [], labels: { '.md': 'Markdown .md · mdplug' } });
+  await listed('tables/');
+  const md = s3.rows.find((r) => r.name === 'README.md');
+  eq([md.badge, md.fmt, md.openable, s3.rows.find((r) => r.name === 'notes.txt').openable], ['.md', 'plugin', true, false], 's3: a plugin type\'s row');
+  s3.select(md);
+  eq([picker.s3Object.fmt, picker.source.kind, picker.source.url.endsWith('/demo/tables/README.md'), fmtLong(picker.s3Object.fmt, picker.s3Object.name)], ['plugin', 'url', true, 'Markdown .md · mdplug'], 's3: opened by URL, named');
+  datasetReaders.set({ adata: ['.h5', '.h5ad', '.zarr', '.plugdata'], table: [], labels: { '.plugdata': PLUG } });
+  eq(s3.rows.find((r) => r.name === 'README.md').openable, false, 's3: the type gone with its plugin (another backend)');
+  picker.setS3Object(null);
+  // Server files: a plugin type's file is selectable, its suffix the badge
+  serverFiles.files = [{ name: 'cells.plugdata', path: 'data/cells.plugdata', size: 3, modified: '' }, { name: 'notes.unknowndata', path: 'data/notes.unknowndata', size: 3, modified: '' }];
+  eq(serverFiles.rows.map((r) => [r.name, r.badge, r.fmt, r.openable]), [['cells.plugdata', '.plugdata', 'plugin', true], ['notes.unknowndata', '', '', false]], 'server: a plugin type\'s row');
+  serverFiles.files = [];
+  // the size check names it (dataset.inspect format "plugin") and Open reads it in full
+  stageCalls.length = 0;
+  await dataset.prepare({ kind: 'file', file: new File(['x'], 'cells.plugdata') });
+  pend = dataset.pending;
+  eq([pend.info.format, pend.info.format_label, pend.phase, stageCalls.slice(0, 2)], ['plugin', PLUG, 'check', ['dataset.stage', 'dataset.inspect']], 'plugin type: staged, inspected, the size check (not view only)');
+  const plugOpened = await dataset.openPending(null, 'standard');
+  eq([plugOpened.n_obs > 0, stageCalls.includes('dataset.open'), stageCalls.includes('dataset.view'), dataset.lazy], [true, true, false, null], 'plugin type: opened in full');
+  dataset.close();
 
   console.log(`ok · ${n} checks on the picker state against the fake S3 at ${fake.origin} (${fake.requests.length} requests)`);
 } catch (e) {

@@ -7,7 +7,7 @@
 <script lang="ts">
   import { clock, fmtDuration, fmtInt, fmtSize } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { FMT_LONG, formatOf, picker } from '../../state/picker.svelte';
+  import { FMT_LONG, fmtLong, formatOf, picker } from '../../state/picker.svelte';
   import { loadEstimate } from '../../storage/mtx';
   import { sizePair } from '../../nb';
   import { kernelOpenError } from '../../state/dataset.svelte';
@@ -79,7 +79,7 @@
         view,
         rows: [
           { label: 'Source', value: obj.where, mono: true },
-          { label: 'Format', value: FMT_LONG[obj.fmt], mono: false },
+          { label: 'Format', value: fmtLong(obj.fmt, obj.name), mono: false },
           { label: 'Size', value: obj.size != null ? fmtSize(obj.size) : 'Not reported · many files', mono: obj.size != null },
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
@@ -96,7 +96,7 @@
         view,
         rows: [
           { label: 'Source', value: picker.parts.host, mono: true },
-          { label: 'Format', value: FMT_LONG[fmt], mono: false },
+          { label: 'Format', value: fmtLong(fmt, picker.parts.path), mono: false },
           { label: 'Size', value: picker.urlSize, mono: !view },
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
@@ -127,7 +127,7 @@
         view,
         rows: [
           { label: 'Source', value: src.where, mono: true },
-          { label: 'Format', value: FMT_LONG[sf], mono: false },
+          { label: 'Format', value: fmtLong(sf, src.name), mono: false },
           { label: 'Size', value: src.bytes != null ? fmtSize(src.bytes) : 'Not reported · many files', mono: src.bytes != null },
           { label: 'Cells × genes', value: view ? 'From Zarr metadata on open' : 'Known after reading', mono: false },
         ],
@@ -140,7 +140,7 @@
       view: false,
       rows: [
         { label: 'Source', value: 'This computer', mono: false },
-        { label: 'Format', value: FMT_LONG[fmt], mono: false },
+        { label: 'Format', value: fmtLong(fmt, src.file.name), mono: false },
         { label: 'Size', value: fmtSize(src.file.size), mono: true },
         { label: 'Cells × genes', value: 'Known after reading', mono: false },
       ],
