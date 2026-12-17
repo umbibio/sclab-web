@@ -595,6 +595,88 @@ def test_zarr_view_then_load_with_roles(tmp_path):
     assert a.X is a.layers["logcounts"] and rpc.S.session.dataset.counts_layer == "raw"
 
 
+def _web_zarr(tmp_path):
+    """A web Zarr (gene-major copies of X and both layers): X and "counts" raw counts, "lognorm" log-normalized; a
+    group column and a DE result on layer "X" (made up)."""
+    from sclab.io import write_web_zarr
+
+    c = _counts()
+    a = ad.AnnData(X=sp.csr_matrix(c.astype(np.float32)),
+                   obs=pd.DataFrame({"grp": pd.Categorical(np.where(np.arange(N) % 3 == 0, "A", "B"))},
+                                    index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"g{i}" for i in range(G)]),
+                   layers={"counts": sp.csr_matrix(c.astype(np.float32)),
+                           "lognorm": sp.csr_matrix(_lognorm(c).astype(np.float32))})
+    t = pd.DataFrame([(f"{g}_vs_rest", f"g{k}", 1.0, 5.0, 1e-6, 1e-5) for g in "AB" for k in range(3)],
+                     columns=["contrast", "gene", "logFC", "score", "pval", "padj"])
+    a.uns["de_grp"] = {"params": {"method": "wilcoxon", "layer": "X", "group_key": "grp", "condition_group": ["A", "B"],
+                                  "reference_group": "rest"}, "table": t}
+    path = str(tmp_path / "w.zarr")
+    write_web_zarr(a, path, csc_layers=["counts", "lognorm"])
+    return path, a
+
+
+@pytest.mark.parametrize("sent", [None, {"roles": {"counts": "counts", "lognorm": "lognorm"}, "analyze": "lognorm"},
+                                  {"roles": {"counts": "counts", "lognorm": "lognorm"}, "analyze": "X"}])
+def test_zarr_view_reads_as_loaded(tmp_path, sent):
+    # view only reads by the names Load gives: X the analyzed matrix (inferred roles, nothing sent: lognorm), the
+    # file's X as "X_file"; a layer by its name. Gene color, Genes tab, dot plot: the same values before and after Load
+    path, src = _web_zarr(tmp_path)
+    v = call("dataset.view", path=path, name="w.zarr", **(sent or {}))
+    analyze = (sent or {}).get("analyze", "lognorm")
+    assert v["lazy"] is True
+    assert ("X_file" in v["layers"]) == (analyze != "X")
+    want = {"X": src.layers[analyze] if analyze != "X" else src.X, "counts": src.layers["counts"],
+            "lognorm": src.layers["lognorm"], **({"X_file": src.X} if analyze != "X" else {})}
+
+    def reads():
+        out = {}
+        for lay in want:
+            r = call("plot.color", gene="g4", layer=lay)
+            out[lay] = (r["layer"], rpc._BUFFERS["values"].copy())
+        call("plot.color", gene="g4")
+        out["default"] = rpc._BUFFERS["values"].copy()
+        g = call("genes.by_group", gene="g4", groupby="grp")
+        out["genes"] = (g["layer"], [(x["group"], x["mean"]) for x in g["groups"]])
+        d = call("result.dotplot", key="de_grp")
+        out["dot"] = (d["layer"], d["genes"], rpc._BUFFERS["mean"].copy(), rpc._BUFFERS["fraction"].copy())
+        return out
+
+    before = reads()
+    for lay, m in want.items():
+        assert before[lay][0] == lay
+        np.testing.assert_allclose(before[lay][1], m[:, 4].toarray().ravel(), rtol=1e-6)
+    np.testing.assert_allclose(before["default"], want["X"][:, 4].toarray().ravel(), rtol=1e-6)
+    call("dataset.load")
+    assert rpc._lazy_store() is None
+    after = reads()
+    for k in want:
+        assert before[k][0] == after[k][0]
+        np.testing.assert_allclose(before[k][1], after[k][1], rtol=1e-6)
+    np.testing.assert_allclose(before["default"], after["default"], rtol=1e-6)
+    assert before["genes"][0] == after["genes"][0] == "X"
+    np.testing.assert_allclose([m for _, m in before["genes"][1]], [m for _, m in after["genes"][1]], rtol=1e-5)
+    assert before["dot"][:2] == after["dot"][:2]
+    np.testing.assert_allclose(before["dot"][2], after["dot"][2], rtol=1e-5)
+    np.testing.assert_allclose(before["dot"][3], after["dot"][3], rtol=1e-5)
+
+
+def test_view_names():
+    plan = {"roles": {"counts": "counts", "lognorm": "lognorm"}, "analyze": "lognorm", "explicit": True, "warn": False}
+    assert expression.view_names(plan, True, ["counts", "lognorm"]) == {"X": "lognorm", "X_file": "X"}
+    assert expression.view_names(plan, True, ["X_file", "lognorm"]) == {"X": "lognorm", "X_file_2": "X"}
+    assert expression.view_names(plan, False, ["counts", "lognorm"]) == {"X": "lognorm"}
+    # X analyzed: as it is, unless it is Raw counts (Load copies it to a counts layer)
+    assert expression.view_names({**plan, "analyze": "X"}, True, ["lognorm"]) == {}
+    assert expression.view_names({**plan, "roles": {"X": "counts"}, "analyze": "X"}, True, ["lognorm"]) == {"counts": "X"}
+    assert expression.view_names({**plan, "roles": {"X": "counts"}, "analyze": "X"}, True, ["counts"]) == {"counts_X": "X"}
+    # nothing to apply at Load: recorded roles (a file saved with them), sclab's way, view only for want of roles
+    assert expression.view_names({**plan, "explicit": False}, True, ["lognorm"]) == {}
+    assert expression.view_names({"roles": None, "analyze": "X", "explicit": False, "warn": False}, True, []) == {}
+    assert expression.view_names({**plan, "analyze": None}, True, ["lognorm"]) == {}
+    assert expression.view_names(None, True, []) == {}
+
+
 def test_zarr_with_x_loads_without_roles(tmp_path):
     c = _counts()
     path = _write(tmp_path, {"scaled": _scaled(c)}, x=_lognorm(c), fmt="zarr")

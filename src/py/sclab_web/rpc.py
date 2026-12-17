@@ -502,7 +502,7 @@ def summary(adata=None, name=None) -> dict:
         "obs": obs,
         "var_columns": [str(c) for c in adata.var.columns],
         # anndata >= 0.13 exposes X as layers[None]; layer_keys drops it
-        "layers": layer_keys(adata),
+        "layers": _view_layers(adata),  # view only: also the layers Load adds (the file's X as "X_file")
         "x_name": x_name(adata),
         "obsm": [{"key": str(k), "width": int(v.shape[1]) if getattr(v, "ndim", 1) > 1 else 1} for k, v in adata.obsm.items()],
         "obsp": [str(k) for k in adata.obsp.keys()],
@@ -532,8 +532,8 @@ def summary(adata=None, name=None) -> dict:
         if store is not None:
             out["x_dtype"], out["x_sparse"] = _store_x(store)
     elif store is not None:
-        # X is not loaded: what the store holds (layer_keys lists the store's layers already)
-        x_dtype, x_sparse = _store_x(store)
+        # X is not loaded: what the store holds (layer_keys lists the store's layers already); X: the matrix Load makes X
+        x_dtype, x_sparse = _store_x(store, _view_name("X"))
         out.update(x_dtype=x_dtype, x_sparse=x_sparse, lazy=True, load_bytes=_load_bytes())
     return out
 
@@ -874,6 +874,26 @@ def _lazy_store():
     return S.store
 
 
+def _store_layers(group) -> list:
+    return list(group["layers"]) if "layers" in group else []
+
+
+def _view_name(layer: str) -> str:
+    """While view only: the store's matrix ("X" or a layer) that ``layer`` names once loaded, as Load applies the open's
+    layer roles (expression.view_names: "X" is the analyzed matrix, the file's X "X_file"); else ``layer``."""
+    return (getattr(S.session, "_web_view", None) or {}).get(layer, layer)
+
+
+def _view_layers(adata) -> list:
+    """The layers by their names once loaded: the store's, and those Load adds (the file's X as "X_file")."""
+    from sclab.utils import layer_keys
+
+    keys = layer_keys(adata)
+    if adata is S.adata and _lazy_store() is not None:
+        keys += [k for k in (getattr(S.session, "_web_view", None) or {}) if k != "X" and k not in keys]
+    return keys
+
+
 def _x_and_layers(group) -> dict:
     """{"X": X, "layers/<name>": layer}: the elements of a store that load_x reads."""
     out = {"X": group["X"]} if "X" in group else {}
@@ -920,11 +940,11 @@ def _load_bytes() -> int:
     return int(S.session.bytes_to_load or 0)
 
 
-def _store_x(group) -> tuple[str, bool]:
-    """X's dtype and sparseness in the store."""
+def _store_x(group, name: str = "X") -> tuple[str, bool]:
+    """X's dtype and sparseness in the store (``name``: a layer's)."""
     import numpy as np
 
-    x = group["X"] if "X" in group else None
+    x = group["X"] if name == "X" and "X" in group else group["layers"][name] if name in _store_layers(group) else None
     if x is None:
         return "float32", False
     sparse = x.attrs.get("encoding-type") in _SPARSE
@@ -1022,6 +1042,8 @@ def dataset_view(path: str, name: str | None = None, workflow: str | None = None
             expression.write_pending(adata, plan["roles"], warn=plan["warn"], open_choice=choice)
         _new_session(adata, workflow, lazy=True)
         S.session._web_roles = plan  # for dataset.load
+        # the names as Load gives them (X: the analyzed matrix), for the reads while view only
+        S.session._web_view = expression.view_names(plan, "X" in S.store, _store_layers(S.store))
     print(f"Opened {S.name} lazily: {adata.n_obs} x {adata.n_vars} in {time.perf_counter() - t0:.1f} s")
     return _opened(prev, activate)
 
@@ -1119,7 +1141,8 @@ def _lazy_gene(adata, gene: str, layer: str | None) -> tuple[str, Any]:
     lay = layer or _gene_layer(adata)
     for cand in (lay, "X") if layer is None and lay != "X" else (lay,):
         try:
-            v = gene_values(S.store, j, None if cand == "X" else cand)
+            src = _view_name(cand)
+            v = gene_values(S.store, j, None if src == "X" else src)
         except KeyError:  # no gene-major copy of it in the store
             continue
         return cand, np.ascontiguousarray(v, dtype=np.float32)
@@ -3036,10 +3059,10 @@ def _lazy_columns(adata, genes: list, layer: str):
     import scipy.sparse as sp
     from sclab.io import gene_values
 
-    cols = []
+    cols, src = [], _view_name(layer)
     for g in genes:
         try:
-            cols.append(gene_values(S.store, _gene_index(adata, g), None if layer == "X" else layer))
+            cols.append(gene_values(S.store, _gene_index(adata, g), None if src == "X" else src))
         except KeyError as e:
             raise RuntimeError(f"{_LOAD_FIRST} · {layer} can't be read in view only") from e
     return sp.csr_matrix(np.column_stack(cols)) if cols else sp.csr_matrix((adata.n_obs, 0))
@@ -3109,7 +3132,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     uniq = list(dict.fromkeys(names))
 
     layer = p.get("layer") or "X"
-    if layer != "X" and layer not in layer_keys(adata):  # layer_keys: also the store's while view only
+    if layer != "X" and layer not in _view_layers(adata):  # also the store's while view only
         layer = _gene_layer(adata)
     cpm = str(p.get("method", "")).startswith("pseudobulk")
     cik = p.get("cell_identity_key")
@@ -3123,7 +3146,7 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
     if uniq:
         if not cpm and not subset:
             try:
-                df = group_summary(adata, uniq, groupby, layer=layer)
+                df = group_summary(adata, uniq, groupby, layer=_view_name(layer) if lazy else layer)
             except KeyError as e:
                 if not lazy:
                     raise
@@ -3956,7 +3979,8 @@ def genes_by_group(gene: str, groupby: str, layer: str | None = None, cells: str
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_by_group
 
-    res = expression_by_group(adata, gene, groupby, layer=None if lay == "X" else lay, mask=mask, n_grid=int(n_grid),
+    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
+    res = expression_by_group(adata, gene, groupby, layer=None if src == "X" else src, mask=mask, n_grid=int(n_grid),
                               expr_threshold=float(expr_threshold), **({"split_by": split_by} if split_by else {}))
     groups = res["groups"]
     n_cells = int(adata.n_obs if mask is None else mask.sum())
@@ -4081,6 +4105,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     lay, label, v, miss = _genes_scope(adata, gene, layer)
     if miss:
         return {**miss, "x_key": x_key}
+    src = _view_name(lay) if _lazy_store() is not None else lay  # view only: the store's matrix of that name
     mask = _genes_cells(adata, cells, selection)
     from sclab.tools import expression_trend
 
@@ -4098,7 +4123,7 @@ def genes_trend(gene: str, x_key: str, layer: str | None = None, cells: str | No
     spline = {"roughness": float(roughness), "period": period, "seed": int(seed)} if fit == "spline" or period is not None else {}
 
     def trend(fit_):
-        return expression_trend(adata, gene, x_key, layer=None if lay == "X" else lay, mask=mask, bins=int(bins), binning=binning,
+        return expression_trend(adata, gene, x_key, layer=None if src == "X" else src, mask=mask, bins=int(bins), binning=binning,
                                 fit=fit_, frac=float(frac), ci=float(ci), n_grid=int(n_grid), expr_threshold=float(expr_threshold), **spline)
 
     spline_note = None
