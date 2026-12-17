@@ -728,6 +728,7 @@ class Datasets {
     if (!r) return;
     const write = this.mustWrite(r);
     await this.capture(r);
+    steps.restorePointReplaced(); // the restore point is the dataset's while current: "Before start over" reopens instead
     if (write) {
       line?.(`Saving ${r.name} to browser storage`);
       await this.writeCopy(r);
@@ -1139,6 +1140,7 @@ class Datasets {
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
     const hadCopy = r.copy != null;
+    steps.dropBefore(id); // its History before a start over goes with it
     r.live = null; // a kernel frees it (dataset.close)
     if (r.source) {
       Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null });
@@ -1367,6 +1369,7 @@ class Datasets {
     if (liveId) this.dropLive(r);
     this.list = this.list.filter((d) => d.id !== id);
     // its browser copy stays until this page closes (Undo brings it back); the next page clears it
+    steps.dropBefore(r.id); // its History before a start over goes with it (Undo doesn't bring it back)
     const undo = {
       label: 'Undo',
       run: () => {

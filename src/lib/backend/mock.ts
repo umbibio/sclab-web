@@ -3186,8 +3186,8 @@ export class MockBackend implements Backend {
         break;
       }
       case 'dataset.start_over': {
-        // the source read again beside the open dataset: its columns, the kept ones joined on, "Started over" alone in
-        // History (the mock's file carries none); a failure changes nothing
+        // the source read again beside the open dataset: its columns, the kept ones joined on, the file's History and
+        // "Started over" after it; a failure changes nothing
         await this.work(800, 'Reading file', opts);
         const keep = (p.keep ?? []) as string[];
         const have = new Map(MOCK_SUMMARY.obs.map((c) => [c.name, c]));
@@ -3200,7 +3200,7 @@ export class MockBackend implements Backend {
         this.subsampled = false;
         this.hvgSubset = false;
         this.resetSelectionEdits();
-        MOCK_SUMMARY.history = [{ step: 'Started over', params: { kept: [...keep], id: `so${Date.now() % 1e6}` }, status: 'success', time: new Date().toISOString(), shape_before: before, shape_after: [MOCK_N_OBS, MOCK_SUMMARY.n_vars] }];
+        MOCK_SUMMARY.history = [...JSON.parse(JSON.stringify(BASE_HISTORY)) as HistoryEntry[], { step: 'Started over', params: { kept: [...keep], id: `so${Date.now() % 1e6}` }, status: 'success', time: new Date().toISOString(), shape_before: before, shape_after: [MOCK_N_OBS, MOCK_SUMMARY.n_vars] }];
         result = this.summary();
         break;
       }

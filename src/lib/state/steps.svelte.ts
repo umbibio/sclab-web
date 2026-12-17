@@ -2055,8 +2055,9 @@ class Steps {
     if (id && this.befores[id]) delete this.befores[id];
   }
 
-  /** The backend keeps one restore point: a new one replaces those of the Histories before a start over. */
-  private restorePointReplaced() {
+  /** The backend keeps one restore point: a new one (or another dataset current) replaces those of the Histories before
+   *  a start over; they reopen the source and replay instead. */
+  restorePointReplaced() {
     for (const g of Object.values(this.befores)) g.snapId = null;
   }
 

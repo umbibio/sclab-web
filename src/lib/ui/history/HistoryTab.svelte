@@ -65,7 +65,6 @@
       restorePointAt: g.snapId ? g.snapAt : null,
     });
   });
-  let beforeOpen = $state(false);
 
   // a Citations chip: scroll to the run's row (highlighted while citations.focusRow names it)
   $effect(() => {
@@ -129,12 +128,12 @@
     <tbody class="before" data-so="before">
       <tr class="ghead">
         <td colspan="6">
-          <button type="button" class="gtoggle" data-sc="row" aria-expanded={beforeOpen} title={SO_TEXT.beforeTip} onclick={() => (beforeOpen = !beforeOpen)}>
-            <Icon name={beforeOpen ? 'chevron-down' : 'chevron-right'} size={14} />{SO_TEXT.before}
+          <button type="button" class="gtoggle" data-sc="row" aria-expanded={startOver.beforeOpen} title={SO_TEXT.beforeTip} onclick={() => (startOver.beforeOpen = !startOver.beforeOpen)}>
+            <Icon name={startOver.beforeOpen ? 'chevron-down' : 'chevron-right'} size={14} />{SO_TEXT.before}
           </button>
         </td>
       </tr>
-      {#if beforeOpen}
+      {#if startOver.beforeOpen}
         {#each beforeRows as r (r.id)}
           <tr data-sc="row" class="old" class:muted={r.status !== 'success'} class:pair={r.pair}>
             <td class="r n">{r.n}</td>

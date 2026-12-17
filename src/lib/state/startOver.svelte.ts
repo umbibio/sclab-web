@@ -92,6 +92,8 @@ export class StartOverForm {
 class StartOver {
   form = $state<StartOverForm | null>(null);
   opening = $state(false);
+  /** History's group "Before start over" expanded (collapsed after each start over) */
+  beforeOpen = $state(false);
 
   /** Why Start over is off ('' = on): a job runs or Python isn't ready, no source (a merge), view only. */
   get block(): string {
@@ -166,6 +168,7 @@ class StartOver {
     }
     await datasets.startedOver();
     steps.setBefore(id, before);
+    this.beforeOpen = false;
     steps.endDatasetJob();
     toasts.push('success', SO_TEXT.done(keep.length));
   }
