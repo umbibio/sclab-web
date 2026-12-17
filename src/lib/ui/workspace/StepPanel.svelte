@@ -18,7 +18,7 @@
   import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { isMoreOption, moreIsSet, moreLabel, PREPROCESS_TEXT } from '../../state/preprocessPanel';
   import { packages } from '../../state/packages.svelte';
-  import { modKey, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
+  import { keyAction, modKey, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
   import { queue } from '../../state/queue.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { ranLine } from '../../state/ranmarks';
@@ -210,19 +210,18 @@
   }
   function onKey(e: KeyboardEvent) {
     if (!schema || e.defaultPrevented || e.isComposing) return;
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) {
+    const a = keyAction(e, inField(e.target));
+    if (!a) return;
+    if (a === 'primary' || a === 'then') {
       e.preventDefault();
-      if (e.shiftKey) {
-        if (then && !thenOff) runThen();
-      } else primary();
+      if (a === 'primary') primary();
+      else if (then && !thenOff) runThen();
       return;
     }
-    if ((e.key === '[' || e.key === ']') && !e.ctrlKey && !e.metaKey && !e.altKey && !inField(e.target) && nav) {
-      const to = e.key === '[' ? nav.prev.item : nav.next.item;
-      if (!to) return;
-      e.preventDefault();
-      steps.pick(to.key);
-    }
+    const to = a === 'prev' ? nav?.prev.item : nav?.next.item;
+    if (!to) return;
+    e.preventDefault();
+    steps.pick(to.key);
   }
   const est = $derived(steps.estimate(name));
   const gb = gbNum;

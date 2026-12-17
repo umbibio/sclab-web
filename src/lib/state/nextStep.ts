@@ -79,3 +79,12 @@ export function thenButton(next: NextItem | null, o: { done: boolean; changed: b
     ? { label: `Queue, then ${name}`, tip: `Queues this step and opens ${next.label} · ${keys}`, run: true }
     : { label: `Run, then ${name}`, tip: `Runs this step and opens ${next.label} · ${keys}`, run: true };
 }
+
+/** What a key press in the step tab does: Ctrl/⌘+Enter Run or Queue (`primary`), Ctrl/⌘+Shift+Enter Run or Queue, then
+ *  the next step (`then`); "[" and "]" Previous and Next when focus isn't in a field. No plain Shift+Enter. */
+export function keyAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, inField: boolean): 'primary' | 'then' | 'prev' | 'next' | null {
+  const mod = e.ctrlKey || e.metaKey;
+  if (e.key === 'Enter') return mod && !e.altKey ? (e.shiftKey ? 'then' : 'primary') : null;
+  if ((e.key === '[' || e.key === ']') && !mod && !e.altKey && !inField) return e.key === '[' ? 'prev' : 'next';
+  return null;
+}

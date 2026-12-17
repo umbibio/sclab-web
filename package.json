@@ -28,6 +28,8 @@
     "test:columns": "node scripts/test-columns.mjs",
     "test:messages": "node scripts/test-messages.mjs",
     "test:next-step": "node scripts/test-next-step.mjs",
+    "test:queue-model": "node scripts/test-queue-model.mjs",
+    "test:queue-ui": "node scripts/test-queue-ui.mjs",
     "test:plot-effects": "node scripts/test-plot-effects.mjs",
     "test:genes": "node scripts/test-genes.mjs",
     "test:genes-svg": "node scripts/test-genes-svg.mjs",
