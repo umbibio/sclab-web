@@ -5,7 +5,7 @@
 export const PROTOCOL = 1;
 
 /** The oldest sclab the app works with: the pin of scripts/build-pyodide.mjs (and pyproject's dependency). */
-export const MIN_SCLAB = '0.5.0.dev76';
+export const MIN_SCLAB = '0.5.0.dev77';
 
 export interface Pep440 {
   release: number[];

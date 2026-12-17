@@ -379,6 +379,8 @@ const P = (o: Partial<StepSchema['params'][number]> & { type: StepSchema['params
 
 /** sclab's detection methods (sclab.tools.doublet_detection DOUBLET_METHODS): the Doublet Detection flavors and Combine calls' methods */
 const DOUBLET_METHODS = ['doubletdetection', 'scDblFinder', 'scrublet'] as const;
+/** the Flavor dropdown's order (sclab's processor step METHODS, dev77): scrublet first, the default */
+const DOUBLET_FLAVORS = ['scrublet', 'scDblFinder', 'doubletdetection'] as const;
 const DOUBLET_RULES = ['any', 'majority', 'all'] as const;
 
 /** sclab's hidden step `combine_doublets` ("Combine Doublet Calls"), shown in Doublet Detection's panel (`sub`) */
@@ -445,8 +447,8 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', options: { source: 'ObsValues', param: 'group_key' } }),
     ] }),
   STEP({ name: 'doublet_detection', description: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
-    // sclab's `flavor`: every detection method (DOUBLET_METHODS); Combine calls lists the same
-    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'scrublet', options: [...DOUBLET_METHODS] })] }),
+    // sclab's `flavor`: every detection method (DOUBLET_FLAVORS); Combine calls lists the same
+    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'scrublet', options: [...DOUBLET_FLAVORS] })] }),
   STEP({ name: 'subsample_cells', description: 'Subsample Cells', label: 'Subsample cells', category: 'processing', short_label: 'Subsample', pipeline: false, order: 80, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
