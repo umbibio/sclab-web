@@ -10,6 +10,9 @@
 //   3. built-in resources: the picker's "Built-in" section first (name, description, size, license, citation tooltip),
 //      the field's download line and thin bar, the error with Retry, the "Built-in" tag, "Downloaded" and instant later
 //      picks, History's "path = <name> (built-in)" and the citation in the Citations tab after a run;
+//   4. plot presets: the "Presets" button at the top of the plot controls (hidden when none applies), the menu (labels,
+//      plugin names muted), "Applied <label>" with Undo, the button's label following "matches", Ctrl/⌘-click opening a
+//      new tab, nothing saved as a View.
 //
 //   node scripts/test-dev76-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -41,6 +44,7 @@ const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, rMethods, R_TEXT, runtime, dataset, steps, toasts, ui, openPending } = U;
 const { BackendSection, Toasts, NeedsLoad, StepPanel, TopBar, countsCheck, COUNTS_TEXT, ROLES_STEP } = U;
 const { FilePicker, FileFieldState, resources, citations, rowParamSegments, F } = U;
+const { PlotControls, plotPresets, PRESETS_TEXT, plots, MAIN, results, views } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -275,6 +279,51 @@ eq(F.segmentsText(rowParamSegments(entry.step, entry.params)).split(', ')[0], 'p
 const cl = await citations.load();
 const cite = cl.entries.find((e) => e.key === 'sclab');
 ok(cite.used_by.some((u) => u.index === hist0 && u.step === entry.step), 'resources: its citation lists the run (Citations tab)');
+
+// ================================================================ 4. plot presets
+plots.reset();
+plots.focus(MAIN);
+await results.reload();
+const pc = () => html(PlotControls).replace(/<!--[^>]*-->/g, '');
+const presetsBtn = (hh) => text(hh.match(/<div class="pm[^"]*" data-presets[^>]*>\s*<button[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? '');
+h = pc();
+ok(h.includes('data-presets') && h.indexOf('data-presets') < h.indexOf('>Axes</legend>'), 'presets: the button at the top of the plot controls');
+eq(presetsBtn(h), 'Presets', 'presets: it reads "Presets"');
+ok(!/role="menu"[^>]*aria-label="Presets"/.test(h), 'presets: the menu closed');
+plotPresets.menu = true;
+h = pc();
+const items = [...h.matchAll(/<button[^>]*role="menuitem"[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1]);
+eq(items.map((x) => text(x)), ['UMAP by cluster mockplug', 'QC metrics mockplug'], 'presets: the menu lists each label with its plugin');
+ok(items.every((x) => /<span class="mp[^"]*">mockplug<\/span>/.test(x)), 'presets: the plugin name muted on the right');
+const views0 = JSON.stringify(views.items);
+const before = JSON.stringify(plots.mainControls);
+const tabs0 = plots.tabs.length;
+eq(plotPresets.pick('qc_metrics', {}), true, 'presets: QC metrics chosen');
+eq([plotPresets.menu, plots.tabs.length, plots.mainControls.data_key, plots.mainControls.selected_axes_1], [false, tabs0, 'metadata', 'total_counts'], 'presets: the menu closes; the plot tab\'s settings replaced');
+const applied = toasts.items.at(-1);
+eq([applied.text, applied.act?.label], ['Applied QC metrics', 'Undo'], 'presets: the toast "Applied QC metrics" with Undo');
+eq(presetsBtn(pc()), 'QC metrics', 'presets: the button shows the preset\'s label while it matches');
+plots.update({ selected_axes_1: 'n_genes' });
+eq(presetsBtn(pc()), 'Presets', 'presets: back to "Presets" after an edit');
+plots.update({ selected_axes_1: 'total_counts' });
+applied.act.run();
+eq([JSON.stringify(plots.mainControls) === before, presetsBtn(pc())], [true, 'Presets'], 'presets: Undo puts the plot back');
+// Ctrl/⌘-click: a new tab, the plot in view unchanged, no toast
+const toasts0 = toasts.items.length;
+eq(plotPresets.pick('umap_clusters', { ctrlKey: true }), true, 'presets: Ctrl-click');
+eq([plots.tabs.length, plots.current !== MAIN, plots.shownControls.color, JSON.stringify(plots.mainControls) === before], [tabs0 + 1, true, 'leiden', true], 'presets: Ctrl-click opens it in a new tab');
+eq(plotPresets.pick('qc_metrics', { metaKey: true }), true, 'presets: ⌘-click');
+eq(plots.tabs.length, tabs0 + 2, 'presets: ⌘-click opens a new tab too');
+eq(toasts.items.length, toasts0, 'presets: no "Applied" toast for a new tab');
+eq(presetsBtn(pc()), 'QC metrics', 'presets: the new tab matches its preset');
+eq(JSON.stringify(views.items), views0, 'presets: nothing saved as a View');
+// none applies: hidden
+d76.noPresets = true;
+await results.reload();
+ok(!pc().includes('data-presets'), 'presets: hidden when none applies');
+d76.noPresets = false;
+await results.reload();
+ok(pc().includes('data-presets'), 'presets: back when they apply');
 
 console.log(`dev76 UI: ${n} checks passed`);
 process.exit(0);

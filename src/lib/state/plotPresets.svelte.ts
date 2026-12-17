@@ -21,6 +21,8 @@ class PlotPresets {
   list = $state.raw<PlotPreset[]>([]);
   /** the preset applied last and the plot it went to (the button's label while the plot matches it) */
   applied = $state<{ name: string; id: string } | null>(null);
+  /** the menu (PresetsMenu) is open */
+  menu = $state(false);
   private undoSnap: PlotSnapshot | null = null;
   private seq = 0;
 
@@ -39,6 +41,7 @@ class PlotPresets {
 
   clear() {
     this.seq++;
+    this.menu = false;
     this.list = [];
     this.applied = null;
     this.undoSnap = null;
@@ -83,6 +86,13 @@ class PlotPresets {
     }
     log.event(`Plot preset · ${p.label}${o.newTab ? ' · new tab' : ''}`);
     return true;
+  }
+
+  /** A click on a preset in the menu: Cmd/Ctrl opens it in a new tab (as the gene shortcuts do), else it replaces the
+   *  plot in view's settings. */
+  pick(name: string, e: { ctrlKey?: boolean; metaKey?: boolean } = {}): boolean {
+    this.menu = false;
+    return this.apply(name, { newTab: !!(e.ctrlKey || e.metaKey) });
   }
 
   /** Undo the last apply (in place): the plot as it was. False when there is nothing to undo or its tab is gone. */

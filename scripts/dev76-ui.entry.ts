@@ -25,3 +25,5 @@ export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { default as TopBar } from '../src/lib/ui/workspace/TopBar.svelte';
 export { ROLES_STEP } from '../src/lib/state/expression';
 export { default as FilePicker } from '../src/lib/ui/files/FilePicker.svelte';
+export { default as PlotControls } from '../src/lib/ui/plot/PlotControls.svelte';
+export { views } from '../src/lib/state/views.svelte';
