@@ -1027,6 +1027,50 @@ export interface PlotCoords {
   z_range?: [number, number] | null;
 }
 
+/** `debug.umap_grid` params: lists of values; `init` 'spectral' or 'pca'; `n_epochs` null: auto (500 up to 10,000 cells,
+ *  else 200); `seed`: the layout's random_state and the subsample's; `max_cells` null: all cells. */
+export interface UmapGridParams {
+  use_rep: string;
+  n_neighbors: number[];
+  min_dist: number[];
+  spread: number[];
+  init?: 'spectral' | 'pca';
+  n_epochs?: number | null;
+  seed?: number;
+  max_cells?: number | null;
+}
+
+/** One layout of `debug.umap_grid`: its values, umap's a and b, the seconds of its layout and of its graph. */
+export interface UmapGridPanel {
+  n_neighbors: number;
+  min_dist: number;
+  spread: number;
+  a: number;
+  b: number;
+  seconds: number;
+  graph_seconds: number;
+}
+
+/** `debug.umap_grid` result. `coords`: float32, panels × n × 2 (x, y per cell) in the order of `panels`; `cells`: with a
+ *  cell cap, the rows of the subsample (uint32, sorted), absent otherwise. `neighbors_params`: what the Neighbors step's
+ *  Run takes for these graphs (n_neighbors aside); `umap_step`: the values the UMAP step always runs with. */
+export interface UmapGrid {
+  n: number;
+  n_obs: number;
+  use_rep: string;
+  init: 'spectral' | 'pca';
+  n_epochs: number;
+  n_epochs_auto: boolean;
+  seed: number;
+  neighbors: { dims: [number, number]; metric: string; batch_key: string | null };
+  neighbors_params: Record<string, unknown>;
+  umap_step: { min_dist: number; spread: number; init: string; n_epochs: number | null; seed: number };
+  panels: UmapGridPanel[];
+  seconds: number;
+  coords: Float32Array;
+  cells?: Uint32Array;
+}
+
 /** Per-cell colors (`plot.color`): numbers (an obs column, or a gene in a layer) or category codes. */
 export type PlotColor =
   | {
@@ -1738,6 +1782,10 @@ export interface Methods {
   'views.save': { params: { views: ViewSpec[] }; result: { saved: number } };
   /** Test hook: sleeps in Python (in short slices) so Cancel can be exercised. */
   'debug.sleep': { params: { seconds: number }; result: { slept: number } };
+  /** The debug UMAP explorer (?debug=umap): a UMAP per (n_neighbors, min_dist, spread), in that nesting order, on copies
+   *  (nothing written to the dataset). Graphs with sclab's Neighbors function and the Neighbors panel's dims, metric and
+   *  batch grouping; layouts with sclab's UMAP port. Progress "UMAP grid" i of n; Cancel leaves nothing. Typed arrays. */
+  'debug.umap_grid': { params: UmapGridParams; result: UmapGrid };
   /** Guided Pseudotime's Plot signal for the panel's values (nothing changes in the data). ValueError for a path sclab
    *  can't use. */
   'pseudotime.signal': {

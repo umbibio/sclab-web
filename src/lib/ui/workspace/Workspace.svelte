@@ -38,6 +38,9 @@
   import TopBar from './TopBar.svelte';
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
+  import UmapExplorer from '../debug/UmapExplorer.svelte';
+  import { debugFlags } from '../../state/debugFlags.svelte';
+  import { umapGrid } from '../../state/umapGrid.svelte';
 
   // pinned views are written to the dataset when they or the data change, once Python is free
   $effect(() => views.autosave());
@@ -71,6 +74,10 @@
           {#if checking}<SizeCheck embedded />{/if}
           <Toasts page />
         </div>
+      {:else if section === 'analyze' && umapGrid.open && debugFlags.has('umap') && !datasets.none}
+        <!-- debug only (?debug=umap): the UMAP explorer in place of the step row, plot and inspector -->
+        <UmapExplorer />
+        <Toasts page />
       {:else if section === 'analyze'}
         {#if !ui.viewOnly}<StepRow />{/if}
         <div class="work">

@@ -30,6 +30,8 @@
   import { EX_TEXT } from '../../state/examples.svelte';
   import { lab } from '../../state/lab.svelte';
   import { LAB } from '../../state/labStrings';
+  import { debugFlags } from '../../state/debugFlags.svelte';
+  import { GRID_TEXT, umapGrid } from '../../state/umapGrid.svelte';
 
   const sum = $derived(dataset.summary);
   const cur = $derived(datasets.current);
@@ -193,6 +195,12 @@
     </span>
   {/if}
   <ViewOnlySwitch reason={viewReason} />
+  {#if debugFlags.has('umap') && sum}
+    <!-- debug only (?debug=umap): the UMAP explorer -->
+    <button type="button" data-sc="top-btn" class="dbg" data-debug-umap aria-pressed={umapGrid.open} title="Debug · UMAP explorer" onclick={() => (ui.section = 'analyze', umapGrid.toggle())}
+      >{GRID_TEXT.button}</button
+    >
+  {/if}
   <span class="kmenu-wrap" data-kmenu-wrap>
   <button
     type="button"
@@ -369,6 +377,23 @@
     border-radius: var(--sc-r-sm);
     border: 1px solid var(--sc-top-line);
     color: var(--sc-top-muted);
+  }
+  .dbg {
+    flex: 0 0 auto;
+    height: var(--sc-h-md);
+    padding: 0 var(--sc-s-3);
+    border: 1px dashed var(--sc-top-line);
+    border-radius: var(--sc-r-md);
+    background: transparent;
+    color: var(--sc-top-ink-2);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .dbg[aria-pressed='true'] {
+    color: var(--sc-top-ink, var(--sc-top-ink-2));
+    border-style: solid;
   }
   .backend {
     flex: 0 1 auto;
