@@ -1,9 +1,10 @@
-<!-- Shows the first-visit hints (state/tips.svelte.ts): restarts an IDLE_MS timer on every pointer, key and wheel event;
-     when it fires, asks tips.idle for the next tip whose target is in the page and visible, and places its card under
+<!-- Shows the first-visit hints (state/tips.svelte.ts): restarts the idle clock on every pointer, key and wheel event;
+     once idle for IDLE_MS (and every 500 ms after), asks tips.idle for the next tip whose target is in the page and visible, and places its card under
      the target (above it when there is no room). The card follows the target on scroll and resize; it is withdrawn
      (not dismissed) when the target goes, a job starts or tips turn off. Esc = "Got it" (unless something else took the
      key first). Mounted once, at the root. -->
 <script lang="ts">
+  import { createIdleWatcher } from '../../state/hintWatch';
   import { IDLE_MS, tips, tipText } from '../../state/tips.svelte';
   import Hint from './Hint.svelte';
 
@@ -12,7 +13,6 @@
   const CARD_W = 280;
   const CARD_H = 88;
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let place = $state<{ top: number; left: number; side: 'below' | 'above'; arrow: number } | null>(null);
 
   /** a visible element for a tip's target selector */
@@ -50,16 +50,18 @@
     };
   }
 
-  function arm() {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (tips.idle((s) => !!find(s))) locate();
-    }, IDLE_MS);
-  }
+  // asks every POLL_MS once idle for IDLE_MS (not only once after the last input): a target that appears later, or a
+  // boot or job that ends, is noticed without further input
+  const watcher = createIdleWatcher({
+    idleMs: IDLE_MS,
+    tick: () => {
+      if (!tips.current && tips.idle((s) => !!find(s))) locate();
+    },
+  });
 
   function activity() {
     if (tips.current) locate();
-    arm();
+    watcher.activity();
   }
 
   function key(e: KeyboardEvent) {
@@ -75,8 +77,8 @@
     if (!tips.current) place = null;
   });
   $effect(() => {
-    arm();
-    return () => clearTimeout(timer);
+    watcher.start();
+    return () => watcher.stop();
   });
 </script>
 
