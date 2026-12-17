@@ -27,8 +27,11 @@
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
   import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
   import { appVersion } from './lib/state/appVersion.svelte';
+  import { debugFlags } from './lib/state/debugFlags.svelte';
 
   onMount(() => {
+    // debug tools (?debug=umap): read once, the address bar cleaned, kept for this tab's session
+    debugFlags.start();
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
     appVersion.start();
     // ?server=<address> and ?open=<https URL> (docs/contracts/url-args.md): read once, first (?demo wins over ?open), the
