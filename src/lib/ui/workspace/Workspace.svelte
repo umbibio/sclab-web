@@ -33,6 +33,7 @@
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
   import KernelBanner from './KernelBanner.svelte';
+  import ViewLinkBanner from './ViewLinkBanner.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import TopBar from './TopBar.svelte';
   import SettingsPage from '../settings/SettingsPage.svelte';
@@ -60,6 +61,8 @@
     <Rail />
     <div class="content">
       <KernelBanner />
+      <!-- a view link waiting for its dataset (none open, or another one) -->
+      <ViewLinkBanner />
       <!-- this tab lost its kernel (moved to another tab, shut down): the work dims and takes no input; Settings stays -->
       <div class="held" class:dim={held} inert={held}>
       {#if section === 'analyze' && datasets.loader}

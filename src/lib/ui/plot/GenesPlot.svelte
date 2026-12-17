@@ -62,6 +62,8 @@
   import { steps } from '../../state/steps.svelte';
   import { toasts } from '../../state/toasts.svelte';
   import { views } from '../../state/views.svelte';
+  import { viewLinks } from '../../state/viewLinks.svelte';
+  import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import Icon from '../Icon.svelte';
 
   let { tab }: { tab: GenesTab } = $props();
@@ -617,6 +619,20 @@
             </div>
           {/if}
         </span>
+        <!-- Copy link: this tab's settings (and a selection rule) as a link to the app (viewLinks) -->
+        <button
+          type="button"
+          data-sc="btn-icon"
+          class="tool"
+          data-copy-link="genes"
+          aria-label={VIEW_LINK_TEXT.copy}
+          title={VIEW_LINK_TEXT.copy}
+          onclick={() => {
+            pinOpen = false;
+            saveOpen = false;
+            void viewLinks.copy({ kind: 'genes', tab });
+          }}><Icon name="link" size={16} /></button
+        >
         <span class="menuwrap" data-gp-menu>
           <button
             type="button"
