@@ -15,6 +15,11 @@
   import { s3connect } from '../../state/s3connect.svelte';
   import { s3save, type ExportForm } from '../../state/s3save.svelte';
   import Icon from '../Icon.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
+
+  // glossary terms underlined once in this dialog (file types)
+  glossaryScope();
 
   let { form: f }: { form: ExportForm } = $props();
 
@@ -88,7 +93,7 @@
         {#if f.dest === 'download'}
           <div class="dl">
             <span class="mono strong">{baseName(d?.name)}.h5ad</span>
-            <span class="hint">.h5ad (gzip)</span>
+            <span class="hint"><GlossaryText text=".h5ad (gzip)" /></span>
           </div>
         {:else}
           {#if s3}

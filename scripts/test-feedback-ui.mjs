@@ -42,10 +42,10 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, runtime, dataset, steps, toasts, ui, SET_SECS, openPending, workflows, NEW_WF_TEXT, editor } = U;
-const { tips, TIP_TEXT, TIPS, pickTip, pageKey, SEEN_KEY, OFF_KEY } = U;
+const { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, isMacPlatform, SEEN_KEY, OFF_KEY } = U;
 const { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry, glossaryTip, GlossaryScope, HOVER_MS, TIP_ID } = U;
 const { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } = U;
-const { WorkflowsPage, WorkflowPicker, StepPanel, SettingsPage, GeneralSection, Hint, GlossaryText, GlossaryTip } = U;
+const { DataGrid, WorkflowsPage, WorkflowPicker, StepPanel, SettingsPage, GeneralSection, Hint, GlossaryText, GlossaryTip } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -124,7 +124,29 @@ ui.screen = 'workspace';
 
 // ================================================================ 1b. first-visit hints
 {
-  eq(TIPS, [], 'the registry ships empty (texts from Mockups; drafts in docs/contracts/tips-draft.md)');
+  // the registry: Mockups' final list (docs/contracts/tips.md), ids and order as drafted, inspector-collapse dropped
+  eq(
+    TIPS.map((t) => t.id),
+    ['new-workflow', 'select-modifiers', 'axis-range', 'pin-view', 'copy-link', 'gene-shortcuts', 'select-tab', 'keep-drop', 'step-catalog', 'next-step', 'view-only', 'workflow-picker', 'history-replay', 'columns-panel', 'export-cells', 'code-tab', 'result-click', 'merge', 'files-library'],
+    'the registry: the final ids in order',
+  );
+  eq(new Set(TIPS.map((t) => t.id)).size, TIPS.length, 'ids are unique');
+  eq(TIPS.filter((t) => t.disabled).map((t) => t.id), ['axis-range'], 'only the unbuilt axis-range tip is disabled');
+  const T = Object.fromEntries(TIPS.map((t) => [t.id, t.text]));
+  eq(T['new-workflow'], 'Build your own workflow · pick the steps and their defaults', 'text: new-workflow');
+  eq(T['select-modifiers'], 'Shift adds · Alt subtracts · Ctrl intersects', 'text: select-modifiers');
+  eq(T['step-catalog'], 'Run any step at any time · Ctrl K opens this list', 'text: step-catalog');
+  eq(T['files-library'], 'Files that steps can use · add once, reuse anywhere', 'text: files-library');
+  ok(TIPS.every((t) => t.text && !/\.$/.test(t.text) && t.target && t.page), 'every tip: a text without a final period, a target, a page');
+  // "Ctrl" reads "⌘" on Mac (userAgentData first, then navigator.platform)
+  eq(tipText('Shift adds · Alt subtracts · Ctrl intersects', true), 'Shift adds · Alt subtracts · ⌘ intersects', 'Mac: Ctrl shows as ⌘');
+  eq(tipText('Run any step at any time · Ctrl K opens this list', true), 'Run any step at any time · ⌘ K opens this list', 'Mac: Ctrl K');
+  eq(tipText('Ctrl K', false), 'Ctrl K', 'elsewhere: Ctrl stays');
+  eq(tipText('Controls and Ctrlx', true), 'Controls and Ctrlx', 'Mac: whole word only');
+  ok(isMacPlatform({ platform: 'MacIntel' }) && isMacPlatform({ userAgentData: { platform: 'macOS' }, platform: '' }) && !isMacPlatform({ platform: 'Linux x86_64' }) && !isMacPlatform({ userAgentData: { platform: 'Windows' }, platform: 'MacIntel' }), 'Mac detection');
+  // a disabled tip never shows
+  eq(pickTip(TIPS.filter((t) => t.id === 'axis-range'), { seen: [], shownOn: new Set(), page: 'workspace:analyze', present: () => true }), null, 'pickTip: a disabled tip is skipped');
+  tips.registry = [];
   const A = { id: 'a', target: '#a', text: 'Tip A' };
   const B = { id: 'b', target: '#b', text: 'Tip B' };
   const C = { id: 'c', target: '#c', text: 'Tip C', page: 'workspace:data' };
@@ -210,15 +232,31 @@ ui.screen = 'workspace';
   eq(terms('HVG methods'), [['HVG', 'HVG']], 'HVG methods');
   eq(terms('Keep only HVGs'), [['HVGs', 'HVG']], 'a plural');
   eq(terms('DE · leiden · wilcoxon'), [['DE', 'DE']], 'DE in a result name');
-  eq(terms('Pseudobulk DE · DESeq2'), [['DE', 'DE']], 'DE, not inside DESeq2');
+  eq(terms('Pseudobulk DE · DESeq2'), [['Pseudobulk', 'pseudobulk'], ['DE', 'DE']], 'DE, not inside DESeq2');
+  eq(terms('adj. p-value'), [['adj. p-value', 'adj. p']], 'adj. p-value: one term, the earliest and longest');
+  eq(terms('p-value · score · % in group'), [['p-value', 'p-value'], ['score', 'score'], ['% in group', '% in group']], 'DE table headers');
+  eq(terms('Regress out total counts'), [['Regress out', 'regress out']], 'regress out, as written');
+  eq(terms('Group by batch'), [['batch', 'batch']], 'batch');
+  eq(terms('Files: .h5ad, 10x .h5 · folders: .zarr, 10x mtx'), [['h5ad', 'h5ad'], ['zarr', 'Zarr'], ['mtx', 'mtx']], 'h5ad, Zarr and mtx are separate terms');
+  eq(terms('PC1 and PC2, PCA'), [['PC1', 'PC'], ['PC2', 'PC'], ['PCA', 'PCA']], 'PC1 is PC, not PCA');
+  eq(terms('Library size · Log1p · Scale'), [['Library size', 'Library size'], ['Log1p', 'Log1p'], ['Scale', 'Scale']], 'the Preprocess terms');
   eq(terms('UMAP · integrated, PCA'), [['UMAP', 'UMAP'], ['PCA', 'PCA']], 'two terms in order');
   eq(terms('X_umap, mapped'), [], 'no match inside other words or in another case');
   eq(splitTerms('HVG methods').map((s) => s.text).join(''), 'HVG methods', 'the text is kept whole');
   eq(glossaryLine(glossaryEntry('HVG')), 'HVG · highly variable genes', 'the tooltip line "HVG · highly variable genes"');
   ok(glossaryTitle(glossaryEntry('HVG')).startsWith('HVG · highly variable genes · '), 'as one line: the meaning after " · "');
   eq(firstTerm('Run UMAP')?.term, 'UMAP', 'firstTerm');
-  ok(GLOSSARY.every((e) => e.draft), 'the texts are marked as drafts');
-  eq(GLOSSARY.map((e) => e.term), ['HVG', 'PCA', 'UMAP', 'DE'], 'wired terms');
+  // the final list (Mockups, docs/contracts/glossary.md): these are final text, the rest of the registry is marked draft
+  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx'];
+  eq(GLOSSARY.filter((e) => !e.draft).map((e) => e.term), FINAL, 'the final terms, in the final file\'s order');
+  ok(GLOSSARY.filter((e) => e.draft).every((e) => !FINAL.includes(e.term)), 'only the unlisted rows are drafts');
+  eq(new Set(GLOSSARY.map((e) => e.term)).size, GLOSSARY.length, 'terms are unique');
+  const gl = (t) => glossaryEntry(t);
+  eq([gl('UMAP').meaning, gl('PCA').meaning], ['A 2D or 3D map where similar cells sit close together', 'Reduces the genes to a few components that keep most of the variation'], 'final text replaces the draft');
+  eq([gl('QC').expansion, gl('QC').meaning], ['quality control', 'Checks cells and genes by their counts and filters out poor ones'], 'QC');
+  eq([gl('neighbors').expansion, gl('score').expansion, gl('Library size').expansion, gl('equalize depth').expansion], ['k-nearest-neighbor graph', 'test statistic', 'total-count normalization', 'depth equalization'], 'expansions');
+  eq([gl('h5ad').expansion, gl('Zarr').expansion, gl('mtx').expansion], ['AnnData file', 'Zarr folder', '10x matrix folder'], 'file types, three entries');
+  eq(glossaryLine(gl('p-value')), 'p-value · p-value', 'a term that is its own expansion');
 
   // a scope: the first claim wins, per view; released, the next may claim
   let view = 'p1';
@@ -254,6 +292,22 @@ ui.screen = 'workspace';
     await showPanel(umapKey);
     ok(/data-term="UMAP"/.test(html(StepPanel)), 'UMAP: the panel title underlined');
   }
+
+  // table headers: a term's header gets the glossary tooltip (no native title, no underline); others keep their title
+  h = html(DataGrid, {
+    label: 'DE',
+    columns: [
+      { name: 'gene', label: 'gene', title: 'The gene', at: 0, w: '1fr', right: false, mono: true, text: String },
+      { name: 'padj', label: 'adj. p', title: 'adj. p-value', at: 1, w: '72px', right: true, mono: false, text: String },
+    ],
+    rows: [['CD3E', 0.01]],
+    first: 0,
+    total: 1,
+    sort: null,
+    onsort: () => {},
+  });
+  ok(/title="The gene"/.test(h) && !/title="adj\. p-value"/.test(h), 'headers: a term drops the native title, others keep it');
+  ok(!h.includes('class="term"'), 'headers: no underline');
 
   // the tooltip: after HOVER_MS, at once on focus, gone on leave
   const owner = {};

@@ -4,6 +4,7 @@
   import { fmtSize } from '../../state/clock.svelte';
   import { fmtLong, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
   const checks = $derived(picker.checks);
@@ -64,7 +65,7 @@
       Check URL
     </button>
   </span>
-  <span class="hint">https:// link to .h5ad (plain or gzip), 10x .h5, .zarr, or a 10x mtx folder</span>
+  <span class="hint"><GlossaryText text="https:// link to .h5ad (plain or gzip), 10x .h5, .zarr, or a 10x mtx folder" /></span>
 </label>
 
 <ul class="checks" aria-label="URL checks">

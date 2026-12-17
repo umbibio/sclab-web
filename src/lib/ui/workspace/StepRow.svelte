@@ -247,6 +247,7 @@
       data-sc={ui.catOpen ? 'btn-primary' : 'btn-secondary'}
       aria-expanded={ui.catOpen}
       aria-haspopup="dialog"
+      data-tip="step-catalog"
       title="Ctrl K"
       onclick={click}
       onpointerenter={enter}

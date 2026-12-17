@@ -4,7 +4,7 @@
      (not dismissed) when the target goes, a job starts or tips turn off. Esc = "Got it" (unless something else took the
      key first). Mounted once, at the root. -->
 <script lang="ts">
-  import { IDLE_MS, tips } from '../../state/tips.svelte';
+  import { IDLE_MS, tips, tipText } from '../../state/tips.svelte';
   import Hint from './Hint.svelte';
 
   const GAP = 8;
@@ -90,5 +90,5 @@
 />
 
 {#if tips.current && place}
-  <Hint id={tips.current.id} text={tips.current.text} {...place} ongot={() => tips.gotIt()} onhideall={() => tips.hideAll()} />
+  <Hint id={tips.current.id} text={tipText(tips.current.text)} {...place} ongot={() => tips.gotIt()} onhideall={() => tips.hideAll()} />
 {/if}

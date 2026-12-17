@@ -242,7 +242,7 @@ const FIVE = [
   ok(/^[ACGT]{16}-1,A$/.test(lines[1]), `an original barcode with its sample (${lines[1]})`);
   eq(lines.length - 1, N, 'every cell');
   ok(/,B$/.test(lines[4]), 'the 4th cell is in B');
-  eq(last().text, `Exported cells · ${N.toLocaleString('en-US')}${NB}rows`, 'the toast');
+  eq(last().text, `Cells table saved · ${N.toLocaleString('en-US')}${NB}rows`, 'the toast');
   eq(cellsExport.form, null, 'the dialog closes');
 
   await cellsExport.open();
@@ -262,7 +262,7 @@ const FIVE = [
   f = cellsExport.form;
   f.setAllSamples(false);
   eq(f.blocked, T.noSample, 'no sample: blocked');
-  ok(/data-sc="btn-primary" disabled="" title="Choose a sample">Download<\/button>/.test(dialog()), 'Download disabled with why');
+  ok(/data-sc="btn-primary" disabled="" title="Choose at least one sample">Download<\/button>/.test(dialog()), 'Download disabled with why');
   const before = saved.length;
   await cellsExport.download();
   eq(saved.length, before, 'nothing saved');

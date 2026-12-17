@@ -121,7 +121,7 @@
       {#if !viewer}
       <div class="acts">
         <button type="button" class="btn" data-sc="btn-secondary" disabled={!selectRun.can('keep')} title={tip('keep')} onclick={() => void selectRun.openAsk('keep')}>Keep selected</button>
-        <button type="button" class="btn" data-sc="btn-secondary" disabled={!selectRun.can('drop')} title={tip('drop')} onclick={() => void selectRun.openAsk('drop')}>Drop selected</button>
+        <button type="button" class="btn" data-sc="btn-secondary" data-tip="keep-drop" disabled={!selectRun.can('drop')} title={tip('drop')} onclick={() => void selectRun.openAsk('drop')}>Drop selected</button>
         <button
           type="button"
           class="btn"

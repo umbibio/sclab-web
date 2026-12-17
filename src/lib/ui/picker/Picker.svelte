@@ -26,8 +26,12 @@
   import ExampleDatasets from './ExampleDatasets.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
 
   let { embedded = false }: { embedded?: boolean } = $props();
+
+  // glossary terms (file types) underlined once per source tab
+  glossaryScope(() => picker.tab);
 
   const kernel = $derived(runtime.backend.kind === 'kernel');
   /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
