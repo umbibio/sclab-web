@@ -46,7 +46,7 @@ const URL0 = `http://127.0.0.1:${server.address().port}/fake_filtered_gene_bc_ma
 
 const registry = (over = {}) => {
   const p = join(tmp, `registry-${n}.json`);
-  const d = { id: 'fake', name: 'Fake 5', source: 'Nobody', format: '10x-mtx-tar', url: URL0, sha256: tarSha, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.', ...over };
+  const d = { id: 'fake', name: 'Fake 5', source: 'Nobody', format: '10x-mtx-tar', url: URL0, sha256: tarSha, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.', approved: '2026-12-17', ...over };
   writeFileSync(p, JSON.stringify({ datasets: [d] }));
   return p;
 };
