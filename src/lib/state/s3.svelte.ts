@@ -5,7 +5,7 @@
 // picker (`setS3Object`, `setS3Mtx`) next to the other sources' selections.
 import { detectMtx } from '../storage/mtx';
 import { formatOf, objectUrl, parseBucket, type S3Location } from '../storage/s3';
-import { picker, type Format } from './picker.svelte';
+import { datasetReaders, picker, type Format } from './picker.svelte';
 import { s3conn } from './s3conn.svelte';
 import { S3Listing } from './s3list.svelte';
 
@@ -25,7 +25,7 @@ export interface Row {
   name: string;
   /** a folder's full prefix (ends in `/`), a file's key */
   key: string;
-  /** badge: '.h5ad', '10x h5' or 'Zarr · view only' */
+  /** badge: '.h5ad', '10x h5' or 'Zarr · view only'; a plugin's type: its suffix */
   badge: string;
   fmt: Format | '';
   /** a file the app opens, or a .zarr folder */
@@ -151,13 +151,15 @@ class S3Browser extends S3Listing {
     for (const f of this.files) {
       if (q && !f.name.toLowerCase().includes(q)) continue;
       const fmt = inZarr(this.loc?.prefix ?? '') ? null : formatOf(f.name);
+      // a plugin's type (sclab dev77 register_reader): its suffix as the badge, opened by URL as a .h5ad is
+      const plug = fmt || inZarr(this.loc?.prefix ?? '') ? null : datasetReaders.of(f.name);
       out.push({
         kind: 'file',
         name: f.name,
         key: f.key,
-        badge: fmt ? BADGE[fmt] : '',
-        fmt: fmt ? PICKER_FMT[fmt] : '',
-        openable: !!fmt,
+        badge: fmt ? BADGE[fmt] : (plug?.suffix ?? ''),
+        fmt: fmt ? PICKER_FMT[fmt] : plug ? 'plugin' : '',
+        openable: !!fmt || !!plug,
         zarr: false,
         size: f.size,
         modified: f.modified.slice(0, 10),

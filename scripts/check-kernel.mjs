@@ -24,7 +24,8 @@
 // 1c resources (sclab dev76): a plugin on the kernel's PYTHONPATH offers a table served on 127.0.0.1; resources.get
 // downloads it into sclab's cache (SCLAB_CACHE_DIR, outside the root) with progress, the path guard lets exactly that
 // file through (table.preview, Attach Metadata, which records path_resource) and nothing else in the cache; `staged`
-// (the Pyodide worker's) is refused on a kernel.
+// (the Pyodide worker's) is refused on a kernel. 1d a plugin's dataset type (sclab dev77 register_reader, the same plugin):
+// env.info names it, a server file and a gzipped URL open in full through the app's open flow.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -34,6 +35,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,12 +129,27 @@ const scrubTok = (s) => String(s).split(TOKEN).join('[redacted]');
 const resCells = spawnSync(join(venv, 'bin/python'), ['-I', '-c', 'import sys, anndata as ad; print("\\n".join(ad.read_h5ad(sys.argv[1], backed="r").obs_names))', dataPath], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
 const resCsv = `barcode,res_group\n${resCells.map((c, i) => `${c},g${i % 4}`).join('\n')}\n`;
 const resSha = createHash('sha256').update(resCsv).digest('hex');
-const resWeb = httpServerFor((req, res) => (req.url === '/res_meta.csv' ? res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Length': Buffer.byteLength(resCsv) }).end(resCsv) : res.writeHead(404).end()));
+// 1d: a plugin's dataset type (sclab dev77 register_reader): a CSV of counts, as a server file and gzipped at a URL
+const fakeCsv = `cell,${Array.from({ length: 8 }, (_, j) => `g${j}`).join(',')}\n${Array.from({ length: 40 }, (_, i) => `c${i},${Array.from({ length: 8 }, (_, j) => (i * j) % 5).join(',')}`).join('\n')}\n`;
+const fakeGz = gzipSync(fakeCsv);
+const resWeb = httpServerFor((req, res) =>
+  req.url === '/res_meta.csv'
+    ? res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Length': Buffer.byteLength(resCsv) }).end(resCsv)
+    : req.url === '/cells.fakecsv.gz'
+      ? res.writeHead(200, { 'Content-Type': 'application/gzip', 'Content-Length': fakeGz.length }).end(fakeGz)
+      : res.writeHead(404).end(),
+);
 await new Promise((r) => resWeb.listen(0, '127.0.0.1', r));
 const resUrl = `http://127.0.0.1:${resWeb.address().port}/res_meta.csv`;
 const plugDir = join(tmp, 'plugpath');
 mkdirSync(join(plugDir, 'chkres-0.1.dist-info'), { recursive: true });
-writeFileSync(join(plugDir, 'chkres.py'), `from sclab import resources\nresources.register("chk_meta", ${JSON.stringify(resUrl)}, ${JSON.stringify(resSha)}, kind="table", license="CC BY 4.0", description="Check metadata", size=${Buffer.byteLength(resCsv)}, plugin="chkres")\n`);
+writeFileSync(
+  join(plugDir, 'chkres.py'),
+  `from sclab import resources\nresources.register("chk_meta", ${JSON.stringify(resUrl)}, ${JSON.stringify(resSha)}, kind="table", license="CC BY 4.0", description="Check metadata", size=${Buffer.byteLength(resCsv)}, plugin="chkres")\n` +
+    `from sclab.io import register_reader\n\n\ndef read_fakecsv(path):\n    import anndata as ad, numpy as np, pandas as pd\n\n    df = pd.read_csv(path, index_col=0)  # a .fakecsv.gz: gzip by its suffix\n` +
+    `    return ad.AnnData(df.to_numpy(np.float32), obs=pd.DataFrame(index=df.index.astype(str)), var=pd.DataFrame(index=df.columns.astype(str)))\n\n\n` +
+    `register_reader((".fakecsv", ".fakecsv.gz"), read_fakecsv, label="Fake CSV")\n`,
+);
 writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'METADATA'), 'Metadata-Version: 2.1\nName: chkres\nVersion: 0.1\n');
 writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'entry_points.txt'), '[sclab_web.plugins]\nchkres = chkres\n');
 writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'RECORD'), 'chkres.py,,\n');
@@ -342,6 +359,20 @@ try {
       const e = await rejects(b.call('table.preview', { path: bad }), `table.preview ${bad}`);
       assert(e.type === 'ValueError' && !String(e.message).includes('secret'), `1c. anything else in the cache is refused (${bad.replace(tmp, '<tmp>')})`);
     }
+
+    // 1d. a plugin's dataset type (sclab dev77): listed with its name, a server file read in place and a URL downloaded
+    // by the kernel (the whole suffix kept: the reader is picked by it), each through the app's open flow, read in full
+    assert(env.readers?.adata.includes('.fakecsv.gz') && env.readers.labels?.['.fakecsv'] === 'Fake CSV .fakecsv · chkres', `1d. env.info readers: the plugin's dataset type, named (${JSON.stringify(env.readers?.labels)})`);
+    writeFileSync(join(rootDir, 'cells.fakecsv'), fakeCsv);
+    const fsrc = { kind: 'server', path: 'cells.fakecsv', name: 'cells.fakecsv', where: 'localhost/', bytes: Buffer.byteLength(fakeCsv) };
+    const fst = await b.call('dataset.stage', { source: fsrc });
+    const finfo = await b.call('dataset.inspect', { path: fst.path });
+    assert(finfo.format === 'plugin' && finfo.format_label === 'Fake CSV .fakecsv · chkres' && finfo.n_obs === null, `1d. dataset.inspect: the plugin's type (${finfo.format_label})`);
+    const fpo1 = await b.call('dataset.open', { staged: fst, workflow: 'standard' });
+    assert(fpo1.n_obs === 40 && fpo1.n_vars === 8 && fpo1.lazy === false, `1d. a server file opened in full (${fpo1.n_obs} x ${fpo1.n_vars})`);
+    const fpo2 = await b.call('dataset.open', { source: { kind: 'url', url: resUrl.replace('res_meta.csv', 'cells.fakecsv.gz'), name: 'cells.fakecsv.gz' }, workflow: 'standard' });
+    assert(fpo2.n_obs === 40 && fpo2.n_vars === 8 && fpo2.lazy === false && fpo2.name === 'cells.fakecsv.gz', `1d. a URL downloaded by the kernel and opened in full (${fpo2.name})`);
+    assert((await b.call('step.run', { step: 'qc', params: {} })).entry.status === 'success', '1d. a step runs on it');
     await b.shutdown();
   }
 

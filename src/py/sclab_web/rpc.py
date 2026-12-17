@@ -570,6 +570,9 @@ def dataset_inspect(path: str):
     size = os.path.getsize(path)
     info = {"format": "other", "format_label": "", "bytes": size, "n_obs": None, "n_vars": None,
             "matrices": [], "obsm": [], "can_cap_barcodes": False}
+    if (found := plugin_reader(path)) is not None:  # sclab dev77: a plugin's type (a .loom is HDF5 too): read in full
+        info.update(format="plugin", format_label=_plugin_format_label(*found))
+        return info
     if not h5py.is_hdf5(path):
         info["format_label"] = path.rsplit(".", 1)[-1]
         return info
@@ -2209,12 +2212,42 @@ def plot_presets():
 
 def _readers() -> dict:
     """The file suffixes sclab reads (sclab dev76 ``sclab._readers``: its own, then the plugins' registered readers):
-    ``{"adata": [...], "table": [...]}``; None for an older sclab."""
+    ``{"adata": [...], "table": [...], "labels": {suffix: format name}}``, ``labels`` for the plugins' dataset types
+    (the size check's Format, plugin_reader); None for an older sclab."""
     try:
-        from sclab._readers import adata_suffixes, table_suffixes
+        from sclab._readers import ADATA_SUFFIXES, adata_suffixes, reader_for, table_suffixes
     except ImportError:
         return None
-    return {"adata": list(adata_suffixes()), "table": list(table_suffixes())}
+    labels = {}
+    for s in adata_suffixes()[len(ADATA_SUFFIXES) :]:
+        reader = reader_for(f"x{s}", "adata")
+        if reader is not None:
+            labels[s] = _plugin_format_label(reader, s)
+    return {"adata": list(adata_suffixes()), "table": list(table_suffixes()), "labels": labels}
+
+
+def plugin_reader(path: str):
+    """sclab dev77: the plugin's reader (``sclab.io.register_reader``) that read_adata reads the file ``path`` (a path
+    or a URL) with, and the suffix it registered: ``(reader, suffix)``; None for sclab's own types (read_adata matches
+    those first) and an older sclab. A plugin's type is a file: read in full (a reader declares no view-only read)."""
+    try:
+        from sclab._readers import ADATA_SUFFIXES, adata_suffixes, reader_for
+    except ImportError:
+        return None
+    name = str(path).split("?", 1)[0].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    if os.path.splitext(name)[1] in ADATA_SUFFIXES:
+        return None
+    reader = reader_for(name, "adata")
+    if reader is None:
+        return None
+    suffix = max((s for s in adata_suffixes()[len(ADATA_SUFFIXES) :] if name.lower().endswith(s)), key=len)
+    return reader, suffix
+
+
+def _plugin_format_label(reader, suffix: str) -> str:
+    """A plugin's dataset type as the size check names it: "Loom .loom · sclab_loom" (its label, the suffix, the
+    plugin)."""
+    return f"{reader.label} {suffix}" + (f" · {reader.plugin}" if reader.plugin else "")
 
 
 @method("step.run")

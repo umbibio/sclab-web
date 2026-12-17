@@ -283,8 +283,9 @@ export interface EnvInfo {
    *  sclab-web */
   plugins?: PluginInfo[];
   /** sclab dev76: the file suffixes sclab reads, its own then the plugins' registered readers (`adata`: datasets, not
-   *  mtx folders; `table`: obs/var tables, what a File param's "table" accepts); absent or null: an older sclab */
-  readers?: { adata: string[]; table: string[] } | null;
+   *  mtx folders; `table`: obs/var tables, what a File param's "table" accepts); absent or null: an older sclab.
+   *  `labels` (sclab dev77): each plugin dataset type's name, "Loom .loom · sclab_loom" (the size check's Format) */
+  readers?: { adata: string[]; table: string[]; labels?: Record<string, string> } | null;
 }
 
 /** A plugin: a distribution whose `sclab_web.plugins` entry point registers steps with sclab (sclab_web.plugins). */
@@ -1391,7 +1392,8 @@ export interface MatrixInfo {
 }
 
 export interface DatasetInfo {
-  format: 'h5ad' | '10x-h5' | 'zarr' | 'mtx' | 'other';
+  /** 'plugin': a file type a plugin's reader reads (sclab dev77 register_reader): read in full by sclab's read_adata */
+  format: 'h5ad' | '10x-h5' | 'zarr' | 'mtx' | 'plugin' | 'other';
   /** e.g. "AnnData .h5ad, gzip" */
   format_label: string;
   bytes: number;

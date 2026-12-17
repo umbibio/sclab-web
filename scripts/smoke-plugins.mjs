@@ -6,7 +6,8 @@
 // (no History entry), the plugin's workflow is listed with its plugin and set by its key, and its Keep / Drop slot's
 // values are edited, kept, reset and run. sclab dev76: the plugin's viewer (results.views, results.table), plot presets
 // (plot.presets), a resource fetched as the worker does it (resources.info, the bytes written to MEMFS, resources.get
-// with `staged`: sclab's own download needs JSPI) and run, and its table reader (env.info readers). Synthetic data only.
+// with `staged`: sclab's own download needs JSPI) and run, and its table reader (env.info readers). sclab dev77: its dataset
+// type (env.info readers.labels), staged into MEMFS as the worker does, inspected and opened in full. Synthetic data only.
 //
 //   node scripts/smoke-plugins.mjs
 import { readdirSync, readFileSync } from 'node:fs';
@@ -106,6 +107,18 @@ register_viewer("upper_label", _upper_view, label="Upper table", plugin="wasm-pl
 plot_presets.register("by_upper", "By upper", plot={"data_key": "metadata", "color": "upper"}, when="obs:upper",
                       plugin="wasm-plug")
 register_reader(".uppertab", lambda path, **kw: pd.read_csv(path), kind="table", plugin="wasm-plug")
+
+
+def read_fakecsv(path):
+    """sclab dev77: a dataset type: a CSV of counts, a row per cell (its name first), a column per gene."""
+    import anndata as ad, numpy as np
+
+    df = pd.read_csv(path, index_col=0)
+    return ad.AnnData(df.to_numpy(np.float32), obs=pd.DataFrame(index=df.index.astype(str)),
+                      var=pd.DataFrame(index=df.columns.astype(str)))
+
+
+register_reader(".fakecsv", read_fakecsv, label="Fake CSV", plugin="wasm-plug")
 resources.register("upper_meta", "https://example.invalid/upper_meta.csv", "${RES_SHA}", kind="upper_table",
                    license="CC BY 4.0", description="Upper metadata", plugin="wasm-plug")
 
@@ -147,6 +160,7 @@ const byName = Object.fromEntries(env.plugins.map((p) => [p.name, p]));
 check(byName.wasmplug?.package === 'wasm-plug' && byName.wasmplug.version === '0.2.0' && byName.wasmplug.error === null, 'plugin found by its entry point');
 check(JSON.stringify(byName.wasmplug.steps.slice(0, 2)) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'annotation' }, { name: 'upper_bins', title: 'Upper Bins', category: 'annotation' }]), 'its steps');
 check(env.readers?.table.includes('.uppertab') && env.readers.table.includes('.csv') && env.readers.adata.includes('.h5ad'), "env.info readers: sclab's and the plugin's table type");
+check(env.readers.adata.at(-1) === '.fakecsv' && JSON.stringify(env.readers.labels) === JSON.stringify({ '.fakecsv': 'Fake CSV .fakecsv · wasm-plug' }), "env.info readers: the plugin's dataset type, named");
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
 check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
 
@@ -231,4 +245,20 @@ check(got.downloaded && got.path === info.path && got.bytes === bytes.length && 
 check((await call('resources.get', { name: 'upper_meta' })).downloaded === false, 'then cached');
 const rm = await call('step.run', { step: 'upper_meta', params: { path: got.path } });
 check(rm.entry.params.path_resource === 'upper_meta' && rm.entry.params.path_sha256 === sha, 'a run on it records path_resource');
+
+// ---------------------------------------------------------------- sclab dev77: a plugin's dataset type
+// the worker's path (worker.ts stageDataset): the file's bytes into MEMFS under /data by its name, then inspect and open
+const fcsv = `cell,${Array.from({ length: 8 }, (_, j) => `g${j}`).join(',')}\n${Array.from({ length: 40 }, (_, i) => `c${i},${Array.from({ length: 8 }, (_, j) => (i * j) % 5).join(',')}`).join('\n')}\n`;
+py.FS.mkdirTree('/data');
+py.FS.writeFile('/data/cells.fakecsv', new TextEncoder().encode(fcsv));
+const finfo = await call('dataset.inspect', { path: '/data/cells.fakecsv' });
+check(finfo.format === 'plugin' && finfo.format_label === 'Fake CSV .fakecsv · wasm-plug' && finfo.n_obs === null && !finfo.can_cap_barcodes, "dataset.inspect: the plugin's type, named (the size check's Format)");
+const fopen = await call('dataset.open', { path: '/data/cells.fakecsv', name: 'cells.fakecsv', workflow: 'standard' });
+check(fopen.n_obs === 40 && fopen.n_vars === 8 && fopen.lazy === false && fopen.name === 'cells.fakecsv', 'dataset.open: read in full by its reader (not view only)');
+const fqc = await call('step.run', { step: 'qc', params: {} });
+check(fqc.entry.status === 'success', 'a step runs on it');
+check((await call('session.code')).code.includes('cells.fakecsv'), 'the generated code reads it by its name');
+py.FS.writeFile('/data/cells.unknowncsv', new TextEncoder().encode(fcsv));
+const unk = JSON.parse(await rpcReply(py, 'dataset.open', { path: '/data/cells.unknowncsv', name: 'cells.unknowncsv' }));
+check(!unk.ok && unk.error.type === 'ValueError' && unk.error.message.includes('.fakecsv'), 'a type no plugin reads: refused by read_adata');
 console.log('smoke-plugins: all ok');

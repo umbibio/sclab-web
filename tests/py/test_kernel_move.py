@@ -233,3 +233,47 @@ def test_fetch_url_and_probe(root, comm, http_root):
     r = comm.call("dataset.fetch_url", {"url": base + "missing.h5ad"})
     assert r["ok"] is False
     assert not [f for f in os.listdir(root / "sclab-web-tmp") if f.endswith(".h5ad")]
+
+
+FAKECSV = '''
+import anndata as ad, numpy as np, pandas as pd
+from sclab.io import register_reader
+
+
+def read_fakecsv(path):
+    df = pd.read_csv(path, index_col=0)  # a .fakecsv.gz: gzip by its suffix
+    return ad.AnnData(df.to_numpy(np.float32), obs=pd.DataFrame(index=df.index.astype(str)),
+                      var=pd.DataFrame(index=df.columns.astype(str)))
+
+
+register_reader((".fakecsv", ".fakecsv.gz"), read_fakecsv, label="Fake CSV", plugin="readplug")
+'''
+
+
+def test_plugin_dataset_type_server_file_and_url(kernel, root, comm, http_root):
+    """sclab dev77: a plugin's dataset type on a kernel: a server file read in place and a URL downloaded to a temp file
+    that keeps the whole suffix (".fakecsv.gz": sclab picks the reader by it, pandas the gzip), both opened in full."""
+    import gzip
+
+    _, kc = kernel
+    assert run_code(kc, FAKECSV)["status"] == "ok"
+    try:
+        csv = "cell," + ",".join(f"g{j}" for j in range(6)) + "\n" + "".join(
+            f"c{i}," + ",".join(str((i + j) % 4) for j in range(6)) + "\n" for i in range(25))
+        (root / "data" / "cells.fakecsv").write_text(csv)
+        st = ok(comm.call("dataset.server_file", {"path": "data/cells.fakecsv"}))
+        info = ok(comm.call("dataset.inspect", {"path": st["path"]}))
+        assert (info["format"], info["format_label"]) == ("plugin", "Fake CSV .fakecsv · readplug")
+        s = ok(comm.call("dataset.open", {"path": st["path"], "name": st["name"]}, timeout=120))
+        assert (s["n_obs"], s["n_vars"], s["lazy"]) == (25, 6, False)
+
+        served, base = http_root
+        (served / "cells.fakecsv.gz").write_bytes(gzip.compress(csv.encode()))
+        got = ok(comm.call("dataset.fetch_url", {"url": base + "cells.fakecsv.gz"}, timeout=60))
+        assert got["name"] == "cells.fakecsv.gz" and got["path"].endswith(".fakecsv.gz")
+        assert ok(comm.call("dataset.inspect", {"path": str(root / got["path"])}))["format"] == "plugin"
+        s = ok(comm.call("dataset.open", {"path": str(root / got["path"]), "name": got["name"]}, timeout=120))
+        assert (s["n_obs"], s["n_vars"]) == (25, 6)
+        ok(comm.call("dataset.drop_temp", {"path": got["path"]}))
+    finally:
+        run_code(kc, "from sclab.io import unregister_reader; unregister_reader(('.fakecsv', '.fakecsv.gz'))")

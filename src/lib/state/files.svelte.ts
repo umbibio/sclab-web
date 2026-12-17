@@ -18,6 +18,7 @@ import {
   mapRefs,
   refsIn,
   segmentsText,
+  setDatasetSuffixes,
   setTableSuffixes,
   textPreview,
   type FileKind,
@@ -602,5 +603,8 @@ export class FileFieldState {
 }
 
 // sclab dev76: the table suffixes sclab and the plugins read (env.info `readers`): a library file of a plugin's table
-// type is a table too
-runtime.onReady((env) => setTableSuffixes(env.readers?.table));
+// type is a table too; sclab dev77: a plugin's dataset type is a Reference dataset
+runtime.onReady((env) => {
+  setTableSuffixes(env.readers?.table);
+  setDatasetSuffixes(env.readers?.adata);
+});

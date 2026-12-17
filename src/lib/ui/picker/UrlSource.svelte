@@ -2,7 +2,7 @@
 <script lang="ts">
   import { MTX_ROLES, ROLE_LABEL, standardName } from '../../storage/mtx';
   import { fmtSize } from '../../state/clock.svelte';
-  import { FMT_LONG, picker } from '../../state/picker.svelte';
+  import { fmtLong, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
 
@@ -20,7 +20,7 @@
   const facts = $derived(
     picker.urlOk && picker.parts.fmt
       ? [
-          { label: 'Detected format', value: FMT_LONG[picker.parts.fmt] },
+          { label: 'Detected format', value: fmtLong(picker.parts.fmt, picker.parts.path) },
           {
             label: 'Data path',
             value: picker.parts.fmt === 'zarr' ? 'View only · read in place · load to compute' : isMtx ? 'Compute · loads into memory' : 'Compute (all steps)',
