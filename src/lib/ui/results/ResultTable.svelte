@@ -301,6 +301,12 @@
     color: var(--sc-muted);
     pointer-events: none;
   }
+  /* numbers right-aligned in tabular figures, at least 8 px apart (the grid's 4 px gap and this): "4.8e-186" next to a
+     logFC no longer touches it */
+  .pane :global(.row .cell.r) {
+    padding-left: var(--sc-s-1);
+    font-variant-numeric: tabular-nums;
+  }
   .more {
     display: flex;
     align-items: center;

@@ -55,6 +55,8 @@ export interface VolcanoData {
   /** y: -log10 adj. p, or the score where the method gives no p-values */
   neglog10_padj: number[];
   y_kind: 'padj' | 'score';
+  /** points whose logFC stands for an infinite one (a mean of 0 in one group): on the frame, out of the range */
+  off?: number[];
 }
 
 /** The contrasts that have rows (the others were skipped, e.g. too few cells). */

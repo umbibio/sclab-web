@@ -2956,23 +2956,30 @@ def result_table(key: str, group: str, identity: str | None = None, offset: int 
 def result_volcano(key: str, group: str, identity: str | None = None, max_padj: float | None = None):
     """Volcano points for one group: gene, logFC and y = -log10(padj) (padj 0 clipped to the
     smallest positive value). Without p-values (logreg) y is the score (``y_kind`` "score").
-    Genes missing either value are left out."""
+    Genes missing either value are left out. ``off``: the indexes of the points whose logFC
+    stands for an infinite one, a mean of 0 in one of the two groups (scanpy's pseudo-count makes
+    it about ±25 to ±35): the figure leaves them out of its range and draws them on the frame."""
     import numpy as np
 
     rows = _de_rows(key, group, identity, max_padj)
     lfc = rows["logFC"].to_numpy(dtype=float)
     padj = rows["padj"].to_numpy(dtype=float)
+    zero = np.zeros(len(rows), dtype=bool)
+    if "mean_cnd" in rows.columns and "mean_ref" in rows.columns:
+        zero = (rows["mean_cnd"].to_numpy(dtype=float) == 0) | (rows["mean_ref"].to_numpy(dtype=float) == 0)
     if not np.isfinite(padj).any():
         score = rows["score"].to_numpy(dtype=float)
         ok = np.isfinite(lfc) & np.isfinite(score)
         return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(), "logfc": np.round(lfc[ok], 4).tolist(),
-                "neglog10_padj": np.round(score[ok], 4).tolist(), "y_kind": "score"}
+                "neglog10_padj": np.round(score[ok], 4).tolist(), "y_kind": "score",
+                "off": np.flatnonzero(zero[ok]).tolist()}
     ok = np.isfinite(lfc) & np.isfinite(padj)
     pos = padj[ok & (padj > 0)]
     floor = pos.min() if pos.size else 1e-300
     y = -np.log10(np.clip(padj[ok], floor, None))
     return {"genes": rows["gene"].astype(str).to_numpy()[ok].tolist(),
-            "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist(), "y_kind": "padj"}
+            "logfc": np.round(lfc[ok], 4).tolist(), "neglog10_padj": np.round(y, 4).tolist(), "y_kind": "padj",
+            "off": np.flatnonzero(zero[ok]).tolist()}
 
 
 # per-cell totals of a counts matrix (log2-CPM of the dot plot), by the matrix's identity

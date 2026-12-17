@@ -8,7 +8,7 @@
   import { steps } from '../../state/steps.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { fmtNum } from '../../state/resultKinds';
-  import { clamp, drawVolcano, LFC_CUT, volcanoTheme, type VolcanoDraw, type VolcanoTheme } from '../../plot/volcanoFigure';
+  import { clamp, drawVolcano, LFC_CUT, volcanoLeft, volcanoRange, volcanoTheme, type VolcanoDraw, type VolcanoTheme } from '../../plot/volcanoFigure';
 
   let {
     resultKey,
@@ -39,7 +39,6 @@
   const pCut = $derived(-Math.log10(padj ?? 0.05));
   const DRAG_MIN = 4;
   const mini = $derived(size === 'mini');
-  const M = $derived(mini ? { l: 40, r: 8, t: 6, b: 32 } : { l: 56, r: 24, t: 16, b: 44 });
 
   let data = $state.raw<(VolcanoData & { tag: string }) | null>(null);
   let loading = $state(false);
@@ -96,21 +95,10 @@
     return () => ro.disconnect();
   });
 
-  const quantile = (a: number[], q: number) => {
-    if (!a.length) return 0;
-    const s = Float64Array.from(a).sort();
-    return s[Math.min(s.length - 1, Math.floor(q * s.length))];
-  };
-
-  /** Axis ranges: symmetric x, y from 0; the extremes beyond the 99.9th percentile sit on the frame. */
-  const range = $derived.by(() => {
-    const d = shown;
-    if (!d || !d.genes.length) return { xmax: 2, ymin: 0, ymax: 2 };
-    const xmax = Math.max(2, Math.ceil(quantile(d.logfc.map(Math.abs), 0.999)));
-    const ymax = Math.max(2, Math.ceil(quantile(d.neglog10_padj, 0.999)));
-    const ymin = d.y_kind === 'score' ? Math.min(0, Math.floor(quantile(d.neglog10_padj, 0.001))) : 0;
-    return { xmax, ymin, ymax };
-  });
+  /** Axis ranges: the data's (finite, without the infinite logFCs), padded; what lies beyond sits on the frame. */
+  const range = $derived(volcanoRange(shown));
+  /** margins; the left one fits the y title and the widest tick label side by side */
+  const M = $derived(mini ? { l: volcanoLeft(range, true, 40), r: 8, t: 6, b: 32 } : { l: volcanoLeft(range, false, 56), r: 24, t: 16, b: 44 });
 
 
   /** Pixel positions of the points at the current size. */

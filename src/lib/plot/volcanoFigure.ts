@@ -15,6 +15,54 @@ const niceStep = (max: number, n: number) => {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
 };
 
+export interface VolcanoRange {
+  xmax: number;
+  ymin: number;
+  ymax: number;
+}
+
+const quantile = (a: number[], q: number) => {
+  if (!a.length) return 0;
+  const s = Float64Array.from(a).sort();
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+};
+
+/** Axis ranges from the finite values: x symmetric, the largest |logFC| with 5 % padding (2 at least), leaving out the
+ *  points that stand for an infinite logFC (`off`: a mean of 0 in one group, ±25 to ±35 from the pseudo-count); y from 0
+ *  (a score: from its low end) to its 99.9th percentile with 4 % padding. What lies beyond sits on the frame. */
+export function volcanoRange(d: Pick<VolcanoData, 'logfc' | 'neglog10_padj' | 'y_kind' | 'off'> | null): VolcanoRange {
+  if (!d || !d.logfc.length) return { xmax: 2, ymin: 0, ymax: 2 };
+  const off = new Set(d.off ?? []);
+  let m = 0;
+  d.logfc.forEach((v, i) => {
+    if (Number.isFinite(v) && !off.has(i)) m = Math.max(m, Math.abs(v));
+  });
+  const ys = d.neglog10_padj.filter(Number.isFinite);
+  const xmax = Math.max(2, Math.ceil(m * 1.05));
+  const ymax = Math.max(2, Math.ceil(quantile(ys, 0.999) * 1.04));
+  const ymin = d.y_kind === 'score' ? Math.min(0, Math.floor(quantile(ys, 0.001) * 1.04)) : 0;
+  return { xmax, ymin, ymax };
+}
+
+/** The y axis' ticks. */
+export function yTicks(range: VolcanoRange, mini: boolean): number[] {
+  const { ymin, ymax } = range;
+  const ys = niceStep(ymax - ymin, mini ? 2 : 5);
+  const out: number[] = [];
+  for (let t = Math.ceil(ymin / ys) * ys; t <= ymax; t += ys) out.push(t);
+  return out;
+}
+const yTickText = (t: number) => minus(Math.round(t * 10) / 10);
+/** the y title's band at the left edge (12 px text turned; its center at half of it) */
+const TITLE_BAND = 16;
+
+/** The left margin: the y title's band, a gap, the widest tick label (`measure`: its width at 12 px; by default 7.5 px a
+ *  character, tabular figures), a gap to the frame; `base` at least. */
+export function volcanoLeft(range: VolcanoRange, mini: boolean, base: number, measure = (t: string) => t.length * 7.5): number {
+  const w = Math.max(0, ...yTicks(range, mini).map((t) => measure(yTickText(t))));
+  return Math.max(base, Math.ceil(TITLE_BAND + 4 + w + 4));
+}
+
 export interface VolcanoTheme {
   frame: string;
   axis: string;
@@ -54,7 +102,7 @@ export interface VolcanoDraw {
   mini: boolean;
   M: { l: number; r: number; t: number; b: number };
   d: VolcanoData | null;
-  range: { xmax: number; ymin: number; ymax: number };
+  range: VolcanoRange;
   /** pixel positions of the points at w x h */
   px: Float32Array;
   py: Float32Array;
@@ -101,15 +149,14 @@ export function drawVolcano(ctx: CanvasRenderingContext2D, scale: number, p: Vol
     if (t === -xmax) continue; // on the frame's corner, it would touch the y-axis labels
     ctx.fillText(minus(t), X(t), M.t + ph + 3);
   }
-  const ys = niceStep(ymax - ymin, mini ? 2 : 5);
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  for (let t = Math.ceil(ymin / ys) * ys; t <= ymax; t += ys) ctx.fillText(minus(Math.round(t * 10) / 10), M.l - 4, Y(t));
+  for (const t of yTicks(range, mini)) ctx.fillText(yTickText(t), M.l - 4, Y(t));
   ctx.textAlign = 'center';
   ctx.textBaseline = 'bottom';
   ctx.fillText('logFC', M.l + pw / 2, h - 1);
   ctx.save();
-  ctx.translate(12, M.t + ph / 2);
+  ctx.translate(TITLE_BAND / 2, M.t + ph / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textBaseline = 'middle';
   ctx.fillText(byScore ? 'Score' : '−log10 adj. p', 0, 0);

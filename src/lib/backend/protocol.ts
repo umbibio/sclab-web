@@ -1602,7 +1602,7 @@ export interface Methods {
     result: ResultTable;
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */
-  'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score' } };
+  'result.volcano': { params: { key: string; group: string; identity?: string | null; max_padj?: number | null }; result: { genes: string[]; logfc: number[]; neglog10_padj: number[]; y_kind: 'padj' | 'score'; off?: number[] } };
   /** Dot plot numbers: `genes` (custom), else the top `top` per contrast (logFC > 0, the method's order, only genes
    *  that pass `max_padj` when given: the result table's cut-off); groups of
    *  `groupby` (null: the result's group column); only the cells of `identity` when per identity. Typed arrays,

@@ -1190,19 +1190,21 @@ class Steps {
       // a run or an action that recorded no History entry (a preview, a plot-only action): no run status, no "done"
       let quiet = preview;
       if (action) {
+        const n0 = dataset.summary?.history.length ?? null;
         res = await runtime.backend.call('step.action', { step: this.target(name).step, action, params }, { onEvent });
         dataset.summary = res.summary;
         quiet ||= !recorded(res);
-        if (!quiet) this.land(res, (Date.now() - started) / 1000);
+        if (!quiet) this.land(res, (Date.now() - started) / 1000, false, n0);
       } else {
         for (const [i, d] of (dims.length ? dims : [null]).entries()) {
           part = d;
           if (d && dims.length > 1) Object.assign(this.job, { part: umapPart(label, d, i, dims.length), lastLine: '', progress: null });
           const t0 = i ? Date.now() : started; // the first run counts from the job's start, as any step
+          const n0 = dataset.summary?.history.length ?? null;
           res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...params, n_components: dimN(d) } : params }, { onEvent });
           if (!first) firstPlot = res.plot ?? null;
           first ??= res;
-          this.land(res, (Date.now() - t0) / 1000, i > 0);
+          this.land(res, (Date.now() - t0) / 1000, i > 0, n0);
           landed++;
         }
       }
@@ -1907,10 +1909,13 @@ class Steps {
   }
 
   /** A run's reply is in: the dataset summary, what History & tables shows of the run (time, shape), and, for the second
-   *  run of a UMAP job, the pair mark. */
-  private land(res: StepResult, secs: number, pair = false) {
+   *  run of a UMAP job, the pair mark. `n0`: History's length before the run. A step that runs another after it records
+   *  two entries (Doublet Detection, then its Combine Doublet Calls; one reply, one time): the time is on the step's
+   *  own entry, the first new one, and the other has none. */
+  private land(res: StepResult, secs: number, pair = false, n0: number | null = null) {
     dataset.summary = res.summary;
-    const at = res.summary.history.length - 1;
+    const len = res.summary.history.length;
+    const at = n0 != null && len > n0 + 1 ? n0 : len - 1;
     this.durations.set(at, secs);
     this.runInfo[at] = { secs, shape: [res.summary.n_obs, res.summary.n_vars] };
     if (pair) this.pairs[at] = true;

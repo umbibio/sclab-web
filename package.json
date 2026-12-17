@@ -73,6 +73,7 @@
     "test:dev76": "node scripts/test-dev76-state.mjs",
     "test:dev76-ui": "node scripts/test-dev76-ui.mjs",
     "test:result-views": "node scripts/test-result-views-ui.mjs",
+    "test:dev42-fixes": "node scripts/test-dev42-fixes.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {

@@ -7,7 +7,7 @@ import { dataset } from './dataset.svelte';
 import { transform, droppedCells, finiteRange, type AxisScale } from '../plot/scale';
 import { axisIndex, basisName, dimsOf, distOf, embeddings, scaleOfDist, stripColorOf, varParts, widthOf, type DistSpec, type PlotControls } from './plots.svelte';
 import { runtime } from './runtime.svelte';
-import { nValues, tooManyGroups } from './genes';
+import { nValues, splitLimit } from './genes';
 
 /** Positions as plotted: axis scales applied (values a scale leaves out become NaN), with their finite ranges. */
 export interface Positions {
@@ -101,8 +101,9 @@ export function distRequest(c: PlotControls): DistRequest | { missing: string } 
         ? { column: p.name, scale: scaleOfDist(d) }
         : { gene: p.name, layer: d.layer, scale: scaleOfDist(d) };
   const split = d.group && d.gkind === 'violin' ? (d.split ?? null) : null;
-  // groups × Split by values over the limit: the Genes tab's message
-  const many = split ? tooManyGroups(nValues(s, d.group!), nValues(s, split)) : '';
+  // Split by values over 8, or groups × values over 60: the Genes tab's messages (as the summary counts them; the
+  // values read are checked again: splitLimit in CellPlot and fetchDist)
+  const many = split ? splitLimit(nValues(s, d.group!), nValues(s, split)) : '';
   if (many) return { missing: many };
   return { values, group: d.group, color: d.group && d.gkind === 'strip' ? stripColorRequest(d) : null, split };
 }

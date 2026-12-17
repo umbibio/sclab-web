@@ -637,7 +637,8 @@ function transform1(v) {
   const c0 = { ...freshControls('metadata', ['total_counts', 'total_counts']), n_dimensions: '1D', dist: d0 };
   const withD = (p) => ({ ...c0, dist: { ...d0, ...p } });
   eq(distOf(c0).split, null, 'Split by defaults to None');
-  eq([distOf(withD({ split: 'stage' })).split, distOf(withD({ split: 'leiden' })).split, distOf(withD({ split: 'gone' })).split], [null, null, null], 'over 8 values, the Group by column or a missing column: None');
+  eq([distOf(withD({ split: 'leiden' })).split, distOf(withD({ split: 'gone' })).split], [null, null], 'the Group by column or a missing column: None');
+  eq([distOf(withD({ split: 'stage' })).split, S.distRequest(withD({ split: 'stage' }))], ['stage', { missing: '12 values · 8 at most' }], 'over 8 values: kept, the plot area says why');
   eq(S.distRequest(withD({ split: 'condition' })).split, 'condition', 'violins: the Split by column read');
   eq(S.distRequest(withD({ split: 'condition', gkind: 'strip' })).split, null, 'strips: no Split by');
   eq(S.distRequest(withD({ group: 'big', split: 'sample' })), { missing: '72 groups · 60 at most' }, 'groups × levels over 60: the Genes message in the plot area');
