@@ -46,8 +46,14 @@ test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, 
   "Not saved with the dataset"). Each successful row after the file's own has "Restore": back to that row (its restore
   point if it still holds, else reopen the source and replay), the start over undone, toast "Start over undone". The
   group goes when the dataset is closed or removed, or after a Restore from it.
-- Replay of "Started over" (Restore, backend switch, kernel restore) joins the kept columns again from Python's memory.
-  After Python restarted they are gone: the replay stops there ("… later steps lost").
+- Replay of "Started over" (Restore, Stop, a kernel or browser Python restart, backend switch) joins the kept columns
+  again: from Python's memory, else from their file. dataset.start_over writes them (an HDF5 data frame, dtypes as they
+  are) to `~/.cache/sclab-web/start-over/<id>.h5` (`$SCLAB_WEB_START_OVER_DIR`) before it lands; can't write it: no
+  start over. A kernel keeps the file on its disk; in the browser the worker copies it to browser storage
+  (`sclab-start-over`) and back to Python before a replay. Files older than 30 days go.
+- Neither there (no browser storage, the file deleted, a backend switch that falls back to replay on the other side):
+  the replay stops at "Started over" with "Can't replay Started over · its kept columns aren't stored any more" (a
+  warning toast after a restore; the switch's error), then "… later steps lost".
 
 ## 5. Errors
 - Source gone: "Can't reopen pbmc-12k.h5ad · the original file isn't available" with "Open…" (the open dialog).
@@ -56,4 +62,5 @@ test:start-over-ui`), scripts/smoke-start-over.mjs (`npm run smoke:start-over`, 
 ## Decisions
 - "Original" = the dataset's source, as Restore reopens it: the file or URL it was opened from (examples reopen their
   URL). A merge has no source: Start over is off.
-- The kept columns' data is held in Python memory per session for replay; not saved anywhere.
+- The kept columns' file is not part of the dataset or its export. Restore points were not used for this: a kernel has
+  none.

@@ -1842,6 +1842,8 @@ class Steps {
             // sclab refused a file it read that is missing or changed (a File param's record): say which
             const why = fileRefusal(toErrorInfo(e).message);
             if (why) toasts.push('warning', FILES_TEXT.replayRefused(label, why));
+            // a start over whose kept columns are stored nowhere any more (docs/contracts/start-over.md): say so
+            else if (toErrorInfo(e).type === 'KeptGone') toasts.push('warning', firstLine(toErrorInfo(e).message));
             lostFrom = i;
             break;
           }

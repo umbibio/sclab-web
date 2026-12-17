@@ -9,7 +9,11 @@
 //     "Started over"; the same dataset slot;
 //   - a failure (a path that isn't there): the dataset exactly as it was;
 //   - a Restore after a step: reopen the source and replay "Started over" and the step: the kept columns again;
-//   - the h5ad written after a start over carries only the new History.
+//   - the h5ad written after a start over carries only the new History;
+//   - a restart of Python (a fresh Pyodide, as after Stop or a crash): the kept columns' file comes back from browser
+//     storage the worker's way (dataset.start_over wrote it to MEMFS, the worker copied it out; before session.replay
+//     it goes back) and the replay has the kept columns and the later step; without the file the replay stops at
+//     "Started over" with start_over.GONE.
 //
 //   node scripts/smoke-start-over.mjs [synthetic.h5ad]   (default /tmp/claude-1001/synthetic_3k.h5ad)
 import { readdirSync, readFileSync } from 'node:fs';
@@ -33,25 +37,29 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
 const lock = JSON.parse(readFileSync(base + 'sclab-lock.json', 'utf8'));
-const py = await loadPyodide({ indexURL: base, lockFileContents: lock, packageBaseUrl: base });
-await py.loadPackage(manifest.packages, { messageCallback: () => {} });
-const dir = '/home/pyodide/sclab_web';
-py.FS.mkdirTree(dir);
-const pydir = join(root, 'src/py/sclab_web');
-for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(pydir, f), 'utf8'));
-await py.runPythonAsync('import sclab, sclab_web');
-lap('import sclab');
-
+let py;
 const call = async (method, params = {}) => {
   const res = JSON.parse(await rpcReply(py, method, params));
-  if (!res.ok) throw Object.assign(new Error(`${method}: ${res.error.type}: ${res.error.message}`), { type: res.error.type });
+  if (!res.ok) throw Object.assign(new Error(`${method}: ${res.error.type}: ${res.error.message}`), { type: res.error.type, msg: res.error.message });
   return res.result;
 };
-await call('packages.offer', { optional: manifest.optional ?? {} });
-await call('env.info');
+/** Python as the worker starts it (a restart: a fresh one, MEMFS empty) */
+async function boot() {
+  py = await loadPyodide({ indexURL: base, lockFileContents: lock, packageBaseUrl: base });
+  await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+  const dir = '/home/pyodide/sclab_web';
+  py.FS.mkdirTree(dir);
+  const pydir = join(root, 'src/py/sclab_web');
+  for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(pydir, f), 'utf8'));
+  await py.runPythonAsync('import sclab, sclab_web');
+  await call('packages.offer', { optional: manifest.optional ?? {} });
+  await call('env.info');
+  py.FS.mkdirTree('/data');
+}
+await boot();
+lap('import sclab');
 
 // the worker stages a file under /data; a restage copies the source again (same bytes, a fresh path)
-py.FS.mkdirTree('/data');
 const bytes = readFileSync(data);
 let stagedN = 0;
 const stage = () => {
@@ -145,6 +153,40 @@ lap('reopen and replay');
 assert(same(sr.history.map((h) => h.step), hist.map((h) => h.step)), 'the replay: History as before');
 assert(same(a2.obs, [...openObs, 'lab', 'n', 'm']), 'the kept columns joined again, then the later column');
 assert(a2.lab.missing === a1.lab.missing && a2.n.missing === a1.n.missing, 'with the same missing cells');
+
+// ---- a restart of Python: the worker's copy of the kept columns' file (worker.ts soKeep / soRestore)
+const SO_MEMFS = '/home/pyodide/.cache/sclab-web/start-over'; // worker.ts SO_MEMFS
+const sid = s1.history.at(-1).params.id;
+const soFile = `${SO_MEMFS}/${String(sid).replace(/[^A-Za-z0-9]/g, '_')}.h5`;
+assert(py.runPython('from sclab_web import start_over as so; str(so.sidecar_dir())') === SO_MEMFS, "Python's folder for the files is the worker's");
+const stored = py.FS.readFile(soFile); // soKeep: to browser storage
+assert(stored.byteLength > 0, `the kept columns' file written (${stored.byteLength} bytes)`);
+
+await boot();
+lap('Python restarted');
+const replayAll = async () => {
+  await call('dataset.open', { path: stage(), name });
+  let out;
+  for (const e of hist.slice(openHist)) out = await call('session.replay', { entries: [e] });
+  return out;
+};
+// without the file: the replay stops at Started over, saying why
+let gone = null;
+try {
+  await replayAll();
+} catch (e) {
+  gone = e;
+}
+assert(gone?.type === 'KeptGone' && gone.msg === "Can't replay Started over · its kept columns aren't stored any more", `no file: stops with KeptGone (${gone?.msg})`);
+// soRestore: back to MEMFS before the replay
+py.FS.mkdirTree(SO_MEMFS);
+py.FS.writeFile(soFile, stored);
+const s3 = await replayAll();
+const a3 = pyState();
+lap('reopen and replay after the restart');
+assert(same(s3.history.map((h) => h.step), hist.map((h) => h.step)), 'History as before the restart');
+assert(same(a3.obs, [...openObs, 'lab', 'n', 'm']), 'the kept columns and the later step after the restart');
+assert(a3.lab.missing === a1.lab.missing && a3.n.missing === a1.n.missing && a3.n.dtype === a1.n.dtype && a3.lab.dtype === 'category', 'with the same values missing and the same dtypes');
 
 console.log(`smoke-start-over: ${checks} checks passed`);
 process.exit(0);

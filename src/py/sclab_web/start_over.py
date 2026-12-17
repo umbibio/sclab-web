@@ -11,14 +11,20 @@ What rpc's ``dataset.start_over`` and ``start_over.columns`` use, kept apart so 
   Drop had dropped) are missing: a categorical stays categorical with its categories (no "NA" category), integers and
   booleans become pandas' nullable Int / boolean of the same width, floats get NaN, text NA. Without missing cells the
   dtype is the column's own.
-- The History entry ``STEP`` ("Started over") records the kept columns' names, and an ``id`` under which this process
-  keeps the columns themselves (``stash``): a replay of the entry (a restore that reopens the source) joins them again.
-  They are not in the dataset: after a restart of Python the replay stops at the entry (``KeptGone``).
+- The History entry ``STEP`` ("Started over") records the kept columns' names, and an ``id`` under which the columns
+  themselves are kept: in this process (``stash``) and in a file of their own (``save``: ``<id>.h5`` in ``sidecar_dir``,
+  written before the start over lands). A replay of the entry (a restore that reopens the source, after a restart of
+  Python too) joins them again from either. A kernel's files stay on its disk; in the browser the worker keeps a copy
+  in browser storage and puts it back before a replay. Neither there: the replay stops at the entry (``KeptGone``,
+  ``GONE``).
 """
 
 from __future__ import annotations
 
+import os
+import time
 import uuid
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,8 +39,34 @@ USER_STEPS = {"apply_label", "add_column", "set_categories", "attach_metadata", 
 _STASH: dict[str, pd.DataFrame] = {}
 
 
+#: KeptGone's message: the replay of a start over stops there
+GONE = "Can't replay Started over · its kept columns aren't stored any more"
+
+#: sidecars older than this go when another is written
+_SIDECAR_DAYS = 30
+
+
 class KeptGone(RuntimeError):
-    """A replayed start over whose kept columns this process doesn't have (Python restarted since)."""
+    """A replayed start over whose kept columns are neither in this process nor in their file."""
+
+
+def sidecar_dir() -> Path:
+    """Where the kept columns' files go: $SCLAB_WEB_START_OVER_DIR, else ~/.cache/sclab-web/start-over (in the browser
+    /home/pyodide/.cache/sclab-web/start-over, which the worker mirrors to browser storage)."""
+    d = os.environ.get("SCLAB_WEB_START_OVER_DIR")
+    return Path(d) if d else Path.home() / ".cache" / "sclab-web" / "start-over"
+
+
+def sidecar(sid) -> Path:
+    return sidecar_dir() / f"{''.join(ch if ch.isalnum() else '_' for ch in str(sid))}.h5"
+
+
+def _elem_io():
+    try:
+        from anndata.io import read_elem, write_elem
+    except ImportError:  # anndata < 0.11
+        from anndata.experimental import read_elem, write_elem
+    return read_elem, write_elem
 
 
 def _key(step) -> str:
@@ -132,12 +164,55 @@ def stash(params: dict, kept: pd.DataFrame | None) -> None:
         _STASH[str(params["id"])] = kept
 
 
+def save(params: dict, kept: pd.DataFrame | None) -> Path | None:
+    """The kept columns in their file (an HDF5 data frame, anndata's encoding: dtypes as they are), so a replay after a
+    restart of Python finds them; older files go. None: nothing kept, no file."""
+    if kept is None or not len(kept.columns):
+        return None
+    import h5py
+
+    _, write_elem = _elem_io()
+    path = sidecar(params["id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = time.time() - _SIDECAR_DAYS * 86400
+    for f in path.parent.glob("*.h5"):
+        try:
+            if f.stat().st_mtime < old:
+                f.unlink()
+        except OSError:
+            pass
+    tmp = path.with_suffix(".tmp")
+    with h5py.File(tmp, "w") as f:
+        write_elem(f, "kept", kept)
+    os.replace(tmp, path)
+    return path
+
+
+def load(sid) -> pd.DataFrame | None:
+    """The kept columns of start over ``sid`` from their file; None when it isn't there."""
+    path = sidecar(sid)
+    if not path.is_file():
+        return None
+    import h5py
+
+    read_elem, _ = _elem_io()
+    with h5py.File(path, "r") as f:
+        return read_elem(f["kept"])
+
+
 def replay(obs: pd.DataFrame, params: dict) -> None:
     """A replayed "Started over" entry (on its source just reopened): its kept columns joined again."""
     names = list((params or {}).get("kept") or [])
     if not names:
         return
-    kept = _STASH.get(str((params or {}).get("id")))
+    sid = str((params or {}).get("id"))
+    kept = _STASH.get(sid)
     if kept is None:
-        raise KeptGone("Kept columns aren't in memory any more · Python restarted since the start over")
+        try:
+            kept = load(sid)
+        except Exception as e:  # unreadable: as if gone
+            raise KeptGone(f"{GONE} · {type(e).__name__}: {e}") from e
+        if kept is None or any(c not in kept.columns for c in names):
+            raise KeptGone(GONE)
+        _STASH[sid] = kept
     rejoin(obs, kept[names])

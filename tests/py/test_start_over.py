@@ -1,10 +1,17 @@
 """Start over (docs/contracts/start-over.md): sclab_web.start_over (the Cell columns and their groups, the re-join by
 barcode) and the rpc methods start_over.columns and dataset.start_over (read beside the open dataset, "Started over"
-in History, the dataset unchanged on failure, the replay of the entry). Synthetic data only."""
+in History, the dataset unchanged on failure, the replay of the entry: from this process's stash, from the kept
+columns' file after a restart of Python, a clear stop without either). Synthetic data only."""
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import textwrap
 import warnings
+from pathlib import Path
 
 import anndata as ad
 import numpy as np
@@ -122,6 +129,35 @@ def test_columns_groups_from_history_and_registry():
 # ---------------------------------------------------------------- the rpc
 
 
+@pytest.fixture(autouse=True)
+def sidecars(tmp_path, monkeypatch):
+    """The kept columns' files in this test's folder; no stash left from another test."""
+    d = tmp_path / "start-over"
+    monkeypatch.setenv("SCLAB_WEB_START_OVER_DIR", str(d))
+    start_over._STASH.clear()
+    yield d
+    start_over._STASH.clear()
+
+
+def test_the_sidecar_keeps_the_dtypes(sidecars):
+    kept = _kept()
+    params = {"kept": list(kept.columns), "id": "abc"}
+    path = start_over.save(params, kept)
+    assert path == sidecars / "abc.h5" and path.is_file()
+    back = start_over.load("abc")
+    assert list(back.index) == list(kept.index) and list(back.columns) == list(kept.columns)
+    for c in kept.columns:
+        if isinstance(kept[c].dtype, pd.CategoricalDtype):
+            assert list(back[c].cat.categories) == list(kept[c].cat.categories)
+        elif kept[c].dtype != object:
+            assert back[c].dtype == kept[c].dtype, c
+    assert start_over.save({"kept": [], "id": "x"}, None) is None and start_over.load("x") is None
+    # an old file goes when another is written
+    os.utime(path, (0, 0))
+    start_over.save({"kept": list(kept.columns), "id": "def"}, kept)
+    assert not path.exists() and (sidecars / "def.h5").is_file()
+
+
 @pytest.fixture()
 def opened(tmp_path):
     rng = np.random.default_rng(0)
@@ -220,6 +256,68 @@ def test_a_failure_after_the_read_leaves_the_dataset_as_it_was(opened, monkeypat
     assert call("dataset.summary") == before
 
 
+def test_no_sidecar_written_no_start_over(opened, monkeypatch):
+    path, _ = opened
+    before = call("dataset.summary")
+    adata = rpc.S.adata
+
+    def fail(params, kept):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(start_over, "save", fail)
+    with pytest.raises(OSError, match="disk full"):
+        call("dataset.start_over", path=str(path), keep=["lab"])
+    assert rpc.S.adata is adata
+    assert call("dataset.summary") == before
+
+
+_RESTART = textwrap.dedent('''
+    import json, sys, warnings
+    warnings.simplefilter("ignore")
+    from sclab_web import rpc
+    call = lambda m, **kw: rpc.HANDLERS[m](**kw)
+    path, phase = sys.argv[1], sys.argv[2]
+    if phase == "1":
+        call("dataset.open", path=path, name="syn.h5ad")
+        call("step.run", step="apply_label", params={"column": "lab", "label": "L1", "filters": {"sample": {"isin": ["A"]}}, "n": 100})
+        call("step.run", step="add_column", params={"axis": "obs", "column": "n", "dtype": "int", "value": 3})
+        call("step.run", step="filter_rows", params={"filters": {"sample": {"isin": ["C"]}}, "drop": True, "n": 100})
+        call("dataset.start_over", path=path, keep=["lab", "n"])
+        call("step.run", step="add_column", params={"axis": "obs", "column": "m", "dtype": "float", "value": 1.5})
+        print(json.dumps(call("dataset.summary")["history"]))
+    else:
+        hist = json.loads(sys.stdin.read())
+        call("dataset.open", path=path, name="syn.h5ad")
+        n = len(call("dataset.summary")["history"])
+        for e in hist[n:]:
+            out = call("session.replay", entries=[e])
+        o = rpc.S.adata.obs
+        print(json.dumps({"steps": [h["step"] for h in out["history"]], "obs": list(map(str, o.columns)),
+                          "lab": int(o["lab"].notna().sum()), "n": int(o["n"].notna().sum()), "n_dtype": str(o["n"].dtype),
+                          "m": int(o["m"].notna().sum()), "n_obs": int(o.shape[0])}))
+''')
+
+
+def test_a_python_restart_replays_from_the_sidecar(tmp_path, sidecars):
+    """The kernel's case: start over keeping 2 columns, a step after it; a new Python process reopens the source and
+    replays the History: the kept columns and the later step are both there."""
+    rng = np.random.default_rng(0)
+    a = ad.AnnData(sp.csr_matrix(rng.poisson(10.0, (N, G)).astype(np.float32)), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]),
+                   var=pd.DataFrame(index=[f"G{i:03d}" for i in range(G)]))
+    a.obs["sample"] = pd.Categorical(np.array(["A", "B", "C"])[np.arange(N) % 3])
+    path = tmp_path / "syn.h5ad"
+    a.write_h5ad(path)
+    env = {**os.environ, "SCLAB_WEB_START_OVER_DIR": str(sidecars),
+           "PYTHONPATH": os.pathsep.join([str(Path(rpc.__file__).parents[1]), os.environ.get("PYTHONPATH", "")])}
+    run = lambda phase, inp=None: subprocess.run([sys.executable, "-c", _RESTART, str(path), phase], input=inp, env=env,
+                                                 capture_output=True, text=True, check=True).stdout.strip().splitlines()[-1]
+    hist = run("1")
+    out = json.loads(run("2", hist))
+    assert out["steps"][-2] == "Started over" and len(out["steps"]) == 2, out["steps"]
+    assert out["n_obs"] == N and out["lab"] == 100 and out["n"] == 200 and out["n_dtype"] == "Int64" and out["m"] == N
+    assert {"lab", "n", "m"} <= set(out["obs"])
+
+
 def test_unknown_column(opened):
     path, _ = opened
     with pytest.raises(ValueError, match="No column 'nope'"):
@@ -244,10 +342,17 @@ def test_replay_joins_the_kept_columns_again(opened):
     assert obs["lab"].notna().sum() == 100 and str(obs["n"].dtype) == "Int64"
     assert "total_counts" in obs.columns
     assert out["history"][0]["params"] == entry["params"]
-    # the kept columns are this process's: after a restart the replay stops there
+    # not in this process any more (a restart): from their file
     start_over._STASH.clear()
     call("dataset.open", path=str(path), name="syn.h5ad", replace=True)
-    with pytest.raises(start_over.KeptGone):
+    call("session.replay", entries=[entry])
+    obs = rpc.S.adata.obs
+    assert obs["lab"].notna().sum() == 100 and str(obs["n"].dtype) == "Int64"
+    # neither: the replay stops there, saying why
+    start_over._STASH.clear()
+    start_over.sidecar(entry["params"]["id"]).unlink()
+    call("dataset.open", path=str(path), name="syn.h5ad", replace=True)
+    with pytest.raises(start_over.KeptGone, match="^Can't replay Started over · its kept columns aren't stored any more$"):
         call("session.replay", entries=[entry])
     # a start over that kept nothing replays without them
     call("dataset.start_over", path=str(path), keep=[])

@@ -746,6 +746,7 @@ def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | 
     try:
         adata = _read_dataset(path, workflow, roles, analyze, cap)
         params = start_over.record(kept)
+        start_over.save(params, kept)  # replayable after a restart of Python; can't write it: no start over
         back = start_over.rejoin(adata.obs, kept) if kept is not None else 0
         S.session.processor.append_to_step_history(start_over.STEP, params, "success", None, shape_before)
     except BaseException:
@@ -2538,7 +2539,8 @@ _START_OVER = "Started over"  # sclab_web.start_over.STEP
 
 def _replay_start_over(session, todo: list) -> None:
     """Replay ``todo`` (entries past the dataset's History) when one is a start over: its kept columns joined again
-    from this process's stash (start_over.replay; KeptGone after a restart), the others through sclab, in order."""
+    from this process's stash or their file (start_over.replay; KeptGone when neither is there), the others through
+    sclab, in order."""
     from sclab import read_step_history
 
     from . import start_over

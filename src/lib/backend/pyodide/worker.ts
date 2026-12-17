@@ -706,6 +706,71 @@ async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<
   return { deleted: n };
 }
 
+// ---------------------------------------------------------------- start over: the kept columns' files
+// dataset.start_over writes the kept columns to MEMFS (sclab_web.start_over.sidecar_dir, <id>.h5) before it lands; this
+// copy in browser storage outlives a restart of Python (Stop, a crash, a reload) and goes back to MEMFS before a replay
+// of "Started over" needs it. Without it the replay stops there (start_over.GONE). Files older than 30 days go.
+
+const SO_MEMFS = '/home/pyodide/.cache/sclab-web/start-over';
+const SO_DIR = 'sclab-start-over';
+const SO_DAYS = 30;
+const soName = (sid: unknown) => `${String(sid).replace(/[^A-Za-z0-9]/g, '_')}.h5`;
+const soId = (e: any): string | null => (e?.step === 'Started over' && e.params?.kept?.length && e.params?.id != null ? String(e.params.id) : null);
+
+async function soStore(): Promise<FileSystemDirectoryHandle> {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle(SO_DIR, { create: true });
+}
+
+/** After dataset.start_over (its reply `out`): the new entry's file copied to browser storage. Best effort: a browser
+ *  without storage keeps it in MEMFS only (gone with a restart). */
+async function soKeep(out: string) {
+  try {
+    const res = JSON.parse(out);
+    const sid = res.ok ? soId(res.result?.history?.at(-1)) : null;
+    if (!sid) return;
+    const data: Uint8Array = py.FS.readFile(`${SO_MEMFS}/${soName(sid)}`);
+    const dir = await soStore();
+    const old = Date.now() - SO_DAYS * 864e5;
+    for await (const [name, h] of (dir as any).entries())
+      if (h.kind === 'file' && (await h.getFile()).lastModified < old) await dir.removeEntry(name).catch(() => {});
+    const h = await ((await dir.getFileHandle(soName(sid), { create: true })) as any).createSyncAccessHandle();
+    try {
+      h.truncate(0);
+      h.write(data, { at: 0 });
+      h.flush();
+    } finally {
+      h.close();
+    }
+  } catch (e) {
+    console.warn('start over: kept columns not in browser storage', e);
+  }
+}
+
+/** Before session.replay: the files of its "Started over" entries back in MEMFS, from browser storage, when Python
+ *  doesn't have them (it restarted since). */
+async function soRestore(entries: unknown) {
+  for (const e of Array.isArray(entries) ? entries : []) {
+    const sid = soId(e);
+    if (!sid) continue;
+    const path = `${SO_MEMFS}/${soName(sid)}`;
+    if (py.FS.analyzePath(path).exists) continue;
+    try {
+      const h = await ((await (await soStore()).getFileHandle(soName(sid))) as any).createSyncAccessHandle();
+      try {
+        const buf = new Uint8Array(h.getSize());
+        h.read(buf, { at: 0 });
+        py.FS.mkdirTree(SO_MEMFS);
+        py.FS.writeFile(path, buf);
+      } finally {
+        h.close();
+      }
+    } catch {
+      /* not stored: Python says so (start_over.GONE) */
+    }
+  }
+}
+
 /** merge.stage (JS + Python): a merge input that is not the open dataset, from its browser copy or its source, staged
  *  to MEMFS and read by Python (merge.add_input), then the staged file is freed (one at a time in the JS heap). */
 async function mergeStage(id: number, p: { key: string; name: string; snapshot?: string; source?: DatasetSource; max_barcodes?: number | null }): Promise<string> {
@@ -965,6 +1030,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
     const files = await lib().then((l) => l.list()).catch(() => []);
     return call(method, { names: Object.fromEntries(files.map((f) => [f.sha256, f.name])) });
   }
+  if (method === 'session.replay') await soRestore(params.entries);
   if (LOCALIZE.has(method)) params = await localize(params);
   if (method === 'result.xlsx') return resultXlsx(params.key);
   if (method === 'dataset.export_h5ad') return datasetExportH5ad();
@@ -995,6 +1061,11 @@ async function route(id: number, method: string, params: any): Promise<string | 
     emit({ type: 'progress', label: 'Reading dataset' }, id);
     // origin: a dataset moved from the kernel (backend switch) keeps what the generated code reads
     return call('dataset.open', { path: params.staged.path, name: params.staged.name, max_barcodes: params.max_barcodes ?? null, workflow: params.workflow ?? null, ...(params.origin ? { origin: params.origin } : {}), ...exprParams(params) });
+  }
+  if (method === 'dataset.start_over') {
+    const out = await call(method, params);
+    await soKeep(out);
+    return out;
   }
   if (method === 'dataset.view') {
     const staged: StagedFile = params.staged ?? (await stageDataset(id, params.source));
