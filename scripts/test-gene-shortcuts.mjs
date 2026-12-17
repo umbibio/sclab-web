@@ -97,12 +97,33 @@ eq(G.scLoad(null), G.SC_DEF, 'nothing saved: Violins by leiden, Along pseudotime
   const tab = { x: 'leiden', split: 'condition', o: { mark: 'violin' } };
   eq([G.scMatches(v, tab), G.scMatches(v, { ...tab, o: { mark: 'strip' } }), G.scMatches(v, { ...tab, split: '' }), G.scMatches(sc('t', 'trend', 'leiden'), tab)], [true, false, false, true], 'matching: X, Split by and marks (Trend: X)');
   eq([G.modKey('MacIntel'), G.modKey('Linux x86_64'), G.modKey('Win32')], ['⌘', 'Ctrl', 'Ctrl'], 'Cmd on a Mac');
-  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', true, 'CD3E', 'Ctrl'), 'Show violins by leiden · Ctrl+click for a new tab', 'tooltip on a Genes tab');
-  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', true, 'CD3E', '⌘'), 'Show violins by leiden · ⌘+click for a new tab', 'tooltip on a Genes tab, Mac');
-  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', false, 'CD3E', 'Ctrl'), 'Genes tab · CD3E · violins by leiden', 'tooltip on a cell plot');
-  eq(G.scTitle(v, 'condition', true, 'CD3E', 'Ctrl'), "No column 'condition' in this dataset", 'tooltip of a missing column');
+  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', 'CD3E', 'Ctrl'), 'Violin of CD3E by leiden · Ctrl+click opens a new tab', 'tooltip: kind, gene, columns');
+  eq(G.scTitle(sc('a', 'violin', 'leiden'), '', 'CD3E', '⌘'), 'Violin of CD3E by leiden · ⌘+click opens a new tab', 'tooltip, Mac');
+  eq(G.scTitle(v, '', 'CD3E', 'Ctrl'), 'Violin of CD3E by leiden × condition · Ctrl+click opens a new tab', 'tooltip: the columns as the label shows them');
+  eq([G.scTitle(sc('a', 'strip', 'sample'), '', 'CD3E', 'Ctrl'), G.scTitle(sc('a', 'trend', 'pseudotime'), '', 'CD3E', 'Ctrl')], ['Strip of CD3E by sample · Ctrl+click opens a new tab', 'Trend of CD3E by pseudotime · Ctrl+click opens a new tab'], 'tooltip: Strip, Trend');
+  eq(G.scTitle(v, 'condition', 'CD3E', 'Ctrl'), "No column 'condition' in this dataset", 'tooltip of a missing column');
   eq([G.scMissing(v, ['leiden']), G.scMissing(v, ['condition']), G.scMissing(v, ['leiden', 'condition'])], ['condition', 'leiden', ''], 'the first missing column');
   eq([G.scFit([80, 80, 80], Infinity), G.scFit([80, 80, 80], 300), G.scFit([80, 80, 80], 200), G.scFit([80, 80, 80], 60)], [3, 3, 1, 0], 'how many fit before "+N"');
+  // the plot row's folding order: state text to 120 px (flex), shortcuts into "+N" (last first), lead-in hides, search
+  // 200 -> 140, chip count only
+  {
+    const base = { chipFull: 300, chipCount: 120, widths: [100, 100, 100], leadW: 60, group: true };
+    const fit = (rowW, o = {}) => G.plotRowFit({ ...base, rowW, ...o });
+    eq([G.GS_W, G.GS_W_MIN, G.STATE_MIN, G.ROW_GAP, G.SC_SEARCH_GAP], [200, 140, 120, 12, 8], 'row constants: search 200 / 140, state min 120, gaps 12 and 8');
+    eq(fit(1300), { n: 3, lead: true, gsW: 200, chipCount: false }, 'wide: everything shows');
+    eq([fit(1100).n, fit(1000).n, fit(900).n], [3, 2, 1], 'step 2: shortcuts fold into +N, last ones first');
+    eq([fit(1000).lead, fit(900).lead, fit(900).gsW, fit(900).chipCount], [true, true, 200, false], 'step 2 leaves the lead-in, the search and the chip alone');
+    eq(fit(880), { n: 1, lead: false, gsW: 200, chipCount: false }, 'step 3: the lead-in hides');
+    eq(fit(800), { n: 1, lead: false, gsW: 140, chipCount: false }, 'step 4: the search shrinks to 140');
+    eq(fit(700), { n: 1, lead: false, gsW: 140, chipCount: true }, 'step 5: the chip shows only its count');
+    eq(fit(300), { n: 0, lead: false, gsW: 140, chipCount: true }, 'nothing more to fold: only "+N" and "+" are left');
+    eq(fit(1300, { widths: [] }), { n: 0, lead: false, gsW: 200, chipCount: false }, 'no shortcuts: no lead-in');
+    const none = (rowW) => G.plotRowFit({ ...base, rowW, group: false, widths: [] });
+    eq([none(900), none(600), none(500), none(300)].map((x) => [x.gsW, x.chipCount]), [[200, false], [140, false], [140, true], [140, true]], 'no shortcuts group: search 140 then the chip count');
+    // every step's measure only shrinks as the row narrows: shortcuts shown, lead-in, search width, chip with its summary
+    const mono = [1300, 1100, 1000, 900, 880, 800, 700, 600].map((w) => fit(w)).map((x) => [x.n, +x.lead, x.gsW, +!x.chipCount]);
+    eq(mono.every((x, i) => i === 0 || x.every((v, k) => v <= mono[i - 1][k])), true, 'a narrower row never unfolds a step');
+  }
   eq([G.tooManyGroups(32, 3), G.tooManyGroups(12, 5), G.splitOff(12), G.splitOff(8)], ['96 groups · 60 at most', '', '12 values · 8 at most', ''], 'the limits\' wording');
 }
 
@@ -164,11 +185,11 @@ plots.pickGene('CD3E');
 eq([plots.current, plots.geneNow], [MAIN, 'CD3E'], 'the main plot colored by CD3E');
 const [sT, sV] = [geneShortcuts.list[0], geneShortcuts.list[1]];
 eq(geneShortcuts.list.map((x) => geneShortcuts.pressed(x)), [false, false], 'on a cell plot none is pressed');
-eq(geneShortcuts.title(sV, 'Linux'), 'Genes tab · CD3E · violins by leiden', 'tooltip on the cell plot');
+eq(geneShortcuts.title(sV, false), 'Violin of CD3E by leiden · Ctrl+click opens a new tab', 'tooltip on the cell plot');
 const a = geneShortcuts.go(sV, false);
 eq([plots.current, cur().kind, cur().gene, cur().x, cur().split, cur().o.mark, plots.label(cur())], [a, 'genes', 'CD3E', 'leiden', '', 'violin', 'CD3E · by leiden'], 'Violins by leiden: a Genes tab, in view');
 eq([geneShortcuts.pressed(sV), geneShortcuts.pressed(sT)], [true, false], 'the matching shortcut is pressed');
-eq(geneShortcuts.title(sV, 'MacIntel'), 'Show violins by leiden · ⌘+click for a new tab', 'tooltip on the Genes tab');
+eq(geneShortcuts.title(sV, true), 'Violin of CD3E by leiden · ⌘+click opens a new tab', 'tooltip on the Genes tab, Mac');
 const load0 = cur().load;
 eq(geneShortcuts.go(sV, false), a, 'the pressed shortcut does nothing');
 eq([genesTabs().length, cur().load], [1, load0], 'no new tab, no reload');
