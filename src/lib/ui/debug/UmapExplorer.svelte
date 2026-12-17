@@ -72,53 +72,53 @@
     <form class="controls" onsubmit={(e) => (e.preventDefault(), void G.run())}>
       <label>
         <span>min_dist</span>
-        <input class="field mono" class:bad={!!parsed.errors.minDist} data-sc="field" data-grid-field="minDist" bind:value={G.form.minDist} />
+        <input class="field mono" class:bad={!!parsed.errors.minDist} data-sc="field" name="umap-grid-minDist" data-grid-field="minDist" bind:value={G.form.minDist} />
         {#if parsed.errors.minDist}<span class="cap err">{parsed.errors.minDist}</span>{/if}
       </label>
       <label>
         <span>spread</span>
-        <input class="field mono" class:bad={!!parsed.errors.spread} data-sc="field" data-grid-field="spread" bind:value={G.form.spread} />
+        <input class="field mono" class:bad={!!parsed.errors.spread} data-sc="field" name="umap-grid-spread" data-grid-field="spread" bind:value={G.form.spread} />
         {#if parsed.errors.spread}<span class="cap err">{parsed.errors.spread}</span>{/if}
       </label>
       <label>
         <span>n_neighbors</span>
-        <input class="field mono" class:bad={!!parsed.errors.nNeighbors} data-sc="field" data-grid-field="nNeighbors" bind:value={G.form.nNeighbors} />
+        <input class="field mono" class:bad={!!parsed.errors.nNeighbors} data-sc="field" name="umap-grid-nNeighbors" data-grid-field="nNeighbors" bind:value={G.form.nNeighbors} />
         {#if parsed.errors.nNeighbors}<span class="cap err">{parsed.errors.nNeighbors}</span>{/if}
       </label>
       <div class="pair">
         <label>
           <span>Init</span>
-          <select class="field" data-sc="field" data-grid-field="init" bind:value={G.form.init}>
+          <select class="field" data-sc="field" name="umap-grid-init" data-grid-field="init" bind:value={G.form.init}>
             <option value="spectral">Spectral</option>
             <option value="pca">PCA</option>
           </select>
         </label>
         <label>
           <span>Epochs</span>
-          <input class="field mono" class:bad={!!parsed.errors.nEpochs} data-sc="field" data-grid-field="nEpochs" placeholder={T.auto} bind:value={G.form.nEpochs} />
+          <input class="field mono" class:bad={!!parsed.errors.nEpochs} data-sc="field" name="umap-grid-nEpochs" data-grid-field="nEpochs" placeholder={T.auto} bind:value={G.form.nEpochs} />
         </label>
         <label>
           <span>Seed</span>
-          <input class="field mono" class:bad={!!parsed.errors.seed} data-sc="field" data-grid-field="seed" bind:value={G.form.seed} />
+          <input class="field mono" class:bad={!!parsed.errors.seed} data-sc="field" name="umap-grid-seed" data-grid-field="seed" bind:value={G.form.seed} />
         </label>
       </div>
       {#if parsed.errors.nEpochs || parsed.errors.seed}<span class="cap err">{parsed.errors.nEpochs ?? parsed.errors.seed}</span>{/if}
       <label>
         <span>Representation</span>
-        <select class="field mono" data-sc="field" data-grid-field="rep" value={G.rep} onchange={(e) => (G.form.rep = e.currentTarget.value)} disabled={!G.reps.length}>
+        <select class="field mono" data-sc="field" name="umap-grid-rep" data-grid-field="rep" value={G.rep} onchange={(e) => (G.form.rep = e.currentTarget.value)} disabled={!G.reps.length}>
           {#each G.reps as r (r)}<option value={r}>{r}</option>{/each}
         </select>
       </label>
       <label>
         <span>Color by</span>
-        <select class="field mono" data-sc="field" data-grid-field="color" value={G.form.color} onchange={(e) => G.setColor(e.currentTarget.value)}>
+        <select class="field mono" data-sc="field" name="umap-grid-color" data-grid-field="color" value={G.form.color} onchange={(e) => G.setColor(e.currentTarget.value)}>
           <option value="">{T.noColor}</option>
           {#each G.columns as c (c)}<option value={c}>{c}</option>{/each}
         </select>
       </label>
       <div class="cap-row">
-        <label class="check"><input type="checkbox" data-grid-field="capOn" bind:checked={G.form.capOn} /><span>Cell cap</span></label>
-        <input class="field mono" class:bad={!!parsed.errors.cap} data-sc="field" data-grid-field="cap" disabled={!G.form.capOn} bind:value={G.form.cap} />
+        <label class="check"><input type="checkbox" name="umap-grid-capOn" data-grid-field="capOn" bind:checked={G.form.capOn} /><span>Cell cap</span></label>
+        <input class="field mono" class:bad={!!parsed.errors.cap} data-sc="field" name="umap-grid-cap" aria-label="Cell cap" data-grid-field="cap" disabled={!G.form.capOn} bind:value={G.form.cap} />
       </div>
       {#if parsed.errors.cap}<span class="cap err">{parsed.errors.cap}</span>{/if}
       <span class="cap" data-grid-count class:err={!!parsed.errors.grid}>{parsed.errors.grid ?? T.combos(parsed.total)}</span>
