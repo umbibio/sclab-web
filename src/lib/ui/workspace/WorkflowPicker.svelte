@@ -12,7 +12,8 @@
   import Icon from '../Icon.svelte';
   import SaveWorkflowDialog from './SaveWorkflowDialog.svelte';
 
-  let open = $state(false);
+  /** the menu is open (bindable: a test renders it open) */
+  let { open = $bindable(false) }: { open?: boolean } = $props();
   let file: HTMLInputElement;
   let trigger: HTMLButtonElement;
 
