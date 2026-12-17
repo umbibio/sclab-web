@@ -14,6 +14,10 @@
   import type { MergeRow } from '../../backend';
   import { gb } from '../../sizing';
   import Icon from '../Icon.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
+
+  glossaryScope();
 
   const m = $derived(datasets.merge);
   const chk = $derived(datasets.mergeCheck());
@@ -164,7 +168,7 @@
             <label class="opt eq">
               <input name="merge-equal" type="checkbox" class="cb" checked={m.equal} onchange={() => datasets.setMerge({ equal: !m.equal })} />
               <span class="eqtext"
-                >Equalize depth<span class="hint">Binomial thinning to the lowest median counts{low != null ? ` (${fmtInt(Math.round(low))})` : ''}</span></span
+                ><GlossaryText text="Equalize depth" /><span class="hint">Binomial thinning to the lowest median counts{low != null ? ` (${fmtInt(Math.round(low))})` : ''}</span></span
               >
             </label>
           </div>

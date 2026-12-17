@@ -292,7 +292,7 @@
   const note = $derived(error || (shown && !shown.genes.length ? 'No points' : ''));
 </script>
 
-<div class="wrap" bind:this={wrap} aria-busy={loading}>
+<div class="wrap" data-tip="volcano" bind:this={wrap} aria-busy={loading}>
   <canvas
     bind:this={canvas}
     aria-label="Volcano plot, {fmtCount(shown?.genes.length ?? 0, 'gene')}"

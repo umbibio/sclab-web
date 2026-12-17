@@ -189,6 +189,7 @@
     class="act"
     class:off={!!datasets.mergeBlock}
     data-sc="row"
+    data-tip="merge"
     role="menuitem"
     aria-disabled={!!datasets.mergeBlock}
     title={datasets.mergeBlock || undefined}

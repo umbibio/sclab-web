@@ -1,6 +1,7 @@
 // Glossary hover (docs/contracts/feedback-2026-12-17-ui.md 1c): the terms the app explains on hover, and the search
 // that finds them in a label. The tooltip reads "HVG · highly variable genes", with an optional muted second line (the
-// meaning). The texts here are DRAFTS until Mockups writes them (docs/contracts/glossary-draft.md has the full list).
+// meaning). The texts are Mockups' final ones (docs/contracts/glossary.md) except the entries marked `draft`, which the
+// final list does not cover.
 
 export interface GlossaryEntry {
   /** the term as shown in the tooltip's first part ("HVG") */
@@ -11,38 +12,50 @@ export interface GlossaryEntry {
   meaning?: string;
   /** how it appears in labels; whole words only. Default: the term, case as written, an optional plural "s". */
   match?: RegExp;
-  /** the texts are drafts, not Mockups' yet */
+  /** the final list does not cover it: the draft text */
   draft?: boolean;
 }
 
-/** The terms wired in so far (feedback-2026-12-17 1c: HVG in Preprocess, UMAP, PCA, DE). Drafts. */
+/** The terms the app explains. Final text unless `draft`. Whole words, case as the UI writes them. */
 export const GLOSSARY: GlossaryEntry[] = [
-  {
-    term: 'HVG',
-    expansion: 'highly variable genes',
-    meaning: 'Genes that vary most between cells · used for PCA and clustering',
-    match: /\bHVGs?\b/,
-    draft: true,
-  },
-  {
-    term: 'PCA',
-    expansion: 'principal component analysis',
-    meaning: 'Compresses the genes into a few components that keep most of the variation',
-    draft: true,
-  },
-  {
-    term: 'UMAP',
-    expansion: 'uniform manifold approximation and projection',
-    meaning: 'A 2D or 3D map of the cells in which similar cells sit close together',
-    draft: true,
-  },
-  {
-    term: 'DE',
-    expansion: 'differential expression',
-    meaning: 'Genes whose expression differs between groups of cells',
-    match: /\bDE\b/,
-    draft: true,
-  },
+  { term: 'HVG', expansion: 'highly variable genes', meaning: 'Genes that vary most between cells · used for PCA and clustering', match: /\bHVGs?\b/ },
+  { term: 'PCA', expansion: 'principal component analysis', meaning: 'Reduces the genes to a few components that keep most of the variation' },
+  { term: 'PC', expansion: 'principal component', meaning: 'One axis of the PCA', match: /\bPC\d*\b/ },
+  { term: 'UMAP', expansion: 'uniform manifold approximation and projection', meaning: 'A 2D or 3D map where similar cells sit close together' },
+  { term: 'DE', expansion: 'differential expression', meaning: 'Genes whose expression differs between groups of cells', match: /\bDE\b/ },
+  { term: 'QC', expansion: 'quality control', meaning: 'Checks cells and genes by their counts and filters out poor ones' },
+  { term: 'neighbors', expansion: 'k-nearest-neighbor graph', meaning: 'Links each cell to its most similar cells · clustering and UMAP use it', match: /\b(?:kNN|[Nn]eighbors)\b/ },
+  { term: 'adj. p', expansion: 'adjusted p-value', meaning: 'p-value corrected for testing many genes', match: /\badj\. p(?:-value)?(?![\w-])/ },
+  { term: 'p-value', expansion: 'p-value', meaning: 'Chance of a difference this large if there were none', match: /\bp-value\b/ },
+  { term: 'score', expansion: 'test statistic', meaning: 'Ranks the genes · higher comes first', match: /\bscore\b/ },
+  { term: '% in group', expansion: 'percent of cells expressing', meaning: "Share of the group's cells with the gene detected", match: /% in group/ },
+  { term: 'Library size', expansion: 'total-count normalization', meaning: 'Scales each cell to the same total count' },
+  { term: 'Log1p', expansion: 'log(1 + x)', meaning: 'Log of the counts · zeros stay zero' },
+  { term: 'Scale', expansion: 'scaling to z-scores', meaning: 'Each gene centered at 0 with unit variance' },
+  { term: 'regress out', expansion: 'regress out', meaning: 'Removes the variation explained by a covariate, such as total counts', match: /\b[Rr]egress out\b/ },
+  { term: 'batch', expansion: 'batch', meaning: 'Cells processed together · can differ for technical reasons', match: /\b[Bb]atch(?:es)?\b/ },
+  { term: 'Polar', expansion: 'polar order', meaning: 'Orders cells by angle around a center · for cycles' },
+  { term: 'Zero center', expansion: 'zero center', meaning: 'Shifts each gene to mean 0 before PCA', match: /\b[Zz]ero center\b/ },
+  { term: 'equalize depth', expansion: 'depth equalization', meaning: "Thins deeper samples' counts down to the shallowest one's depth", match: /\b[Ee]qualize depth\b/ },
+  { term: 'h5ad', expansion: 'AnnData file', meaning: 'One file with the matrix, cell and gene tables' },
+  { term: 'Zarr', expansion: 'Zarr folder', meaning: 'AnnData stored as a folder of chunks', match: /\b[Zz]arr\b/ },
+  { term: 'mtx', expansion: '10x matrix folder', meaning: 'Matrix, barcodes and features files from Cell Ranger' },
+  // not in the final list: the draft texts (docs/contracts/glossary.md)
+  { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
+  { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },
+  { term: 'logFC', expansion: 'log fold change', meaning: 'How much higher (positive) or lower a gene is in the group than in the reference', draft: true },
+  { term: 'pseudobulk', expansion: 'pseudobulk', meaning: 'Sums counts per sample and group, then tests samples, not cells', match: /\b[Pp]seudobulk\b/, draft: true },
+  { term: 'CPM', expansion: 'counts per million', meaning: 'Counts scaled so each cell totals one million', draft: true },
+  { term: 'doublet', expansion: 'doublet', meaning: 'Two cells captured as one barcode', match: /\b[Dd]oublets?\b/, draft: true },
+  { term: 'BBKNN', expansion: 'batch-balanced k-nearest neighbors', meaning: 'Neighbors found within each batch, then joined', draft: true },
+  { term: 'pseudotime', expansion: 'pseudotime', meaning: "Each cell's position along a path, from start to end", match: /\b[Pp]seudotime\b/, draft: true },
+  { term: 'principal curve', expansion: 'principal curve', meaning: 'A smooth curve through the middle of the cells', match: /\b[Pp]rincipal curve\b/, draft: true },
+  { term: 'SNR', expansion: 'signal-to-noise ratio', meaning: 'How clearly a gene follows the pseudotime', draft: true },
+  { term: 'Roughness', expansion: 'roughness penalty', meaning: 'Higher gives smoother fits', draft: true },
+  { term: 'scType', expansion: 'scType', meaning: 'Cell type scores from a marker gene file', draft: true },
+  { term: 'CellTypist', expansion: 'CellTypist', meaning: 'Cell types from a trained model', draft: true },
+  { term: 'Ensembl ID', expansion: 'Ensembl gene ID', meaning: 'A stable gene ID (ENSG…) instead of a gene symbol', match: /\bEnsembl IDs?\b/, draft: true },
+  { term: 'barcode', expansion: 'cell barcode', meaning: "The cell's ID from sequencing · names each cell", match: /\b[Bb]arcodes?\b/, draft: true },
 ];
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

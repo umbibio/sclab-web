@@ -1,0 +1,70 @@
+# Glossary hover: term list and texts
+
+**Status: FINAL** for the rows marked "final" (Mockups, 2026-12-17, `sclab-web-mockups/layouts/tips-glossary-final.md`);
+rows marked "draft" are not in the final list and keep the first draft's text. Terms were found in the app's UI strings
+(src/lib) and in the sclab step and param labels the panels show (sclab 6ce9229, `examples/processor_steps`). The tooltip
+shows "<term> · <expansion>" and, muted, the meaning. The registry is `GLOSSARY` in src/lib/glossary.ts: every final
+row, plus the draft rows that are specific names (Leiden, Resolution, logFC, pseudobulk, CPM, doublet, BBKNN, pseudotime,
+principal curve, SNR, Roughness, scType, CellTypist, Ensembl ID, barcode). Not registered (plain words or option
+values, no label to attach to): wilcoxon / t-test / logreg, total counts / n genes,
+counts / lognorm / scaled, scrublet / scDblFinder / doubletdetection, Integration, harmony / rPCA / CCA, embedding,
+N top genes, seurat / seurat_v3 / cell_ranger.
+
+Wired in: step panels (title, param labels), result names (DE), table headers (DataGrid: DE table "adj. p", "score",
+"logFC", "% in group"; Cells and Genes columns), the picker's file-type hints, the Export dialog's file type, the Merge
+dialog's "Equalize depth". Not wired: plot axes ("PC1"; canvas), layer roles. First appearance per panel underlines;
+headers and controls show the tooltip on hover without an underline.
+
+| Term | Expansion | One-line meaning | Text | Where it shows |
+| --- | --- | --- | --- | --- |
+| HVG | highly variable genes | Genes that vary most between cells · used for PCA and clustering | final | Preprocess: "HVG methods", "HVG combine", "Keep only HVGs"; size check notice |
+| PCA | principal component analysis | Reduces the genes to a few components that keep most of the variation | final | step PCA; plot axes "PC1"; "Use representation" options |
+| PC | principal component | One axis of the PCA | final | plot axes "PC1", "PC2" |
+| UMAP | uniform manifold approximation and projection | A 2D or 3D map where similar cells sit close together | final | step UMAP; plot data "X_umap"; workflow slots "UMAP · integrated" |
+| DE | differential expression | Genes whose expression differs between groups of cells | final | result names "DE · leiden · wilcoxon"; step chip "DE"; Keep only HVGs tooltip |
+| QC | quality control | Checks cells and genes by their counts and filters out poor ones | final | step QC; size check after QC |
+| neighbors | k-nearest-neighbor graph | Links each cell to its most similar cells · clustering and UMAP use it | final | step Neighbors, "N neighbors", "Needs PCA" |
+| Leiden | Leiden clustering | Groups the cells of the neighbor graph into clusters | draft | step Cluster, column "leiden" |
+| Resolution | clustering resolution | Higher gives more, smaller clusters | draft | Cluster |
+| logFC | log fold change | How much higher (positive) or lower a gene is in the group than in the reference | draft | DE table, volcano x axis |
+| adj. p | adjusted p-value | p-value corrected for testing many genes | final | DE table "adj. p-value", volcano |
+| p-value | p-value | Chance of a difference this large if there were none | final | DE table |
+| score | test statistic | Ranks the genes · higher comes first | final | DE table |
+| % in group | percent of cells expressing | Share of the group's cells with the gene detected | final | DE table, dot plot |
+| wilcoxon / t-test / logreg | Wilcoxon rank-sum test / Welch's t-test / logistic regression | Cell-level DE tests | draft | DE "Method" |
+| pseudobulk | pseudobulk | Sums counts per sample and group, then tests samples, not cells | draft | DE methods "pseudobulk_*", server setup "Pseudobulk DE · limma" |
+| CPM | counts per million | Counts scaled so each cell totals one million | draft | normalization notes, Layer roles |
+| Library size | total-count normalization | Scales each cell to the same total count | final | Preprocess "Normalization" |
+| Log1p | log(1 + x) | Log of the counts · zeros stay zero | final | Preprocess "Log1p", layer names "…log1p" |
+| Scale | scaling to z-scores | Each gene centered at 0 with unit variance | final | Preprocess "Scale" |
+| regress out | regress out | Removes the variation explained by a covariate, such as total counts | final | Preprocess "Regress out total counts", "Regress out n genes" |
+| total counts / n genes | total counts / genes detected | Counts per cell / genes with any count per cell | draft | QC columns `total_counts`, `n_genes_by_counts` |
+| counts / lognorm / scaled | raw counts / log-normalized / scaled | What a matrix holds · steps pick the right one | draft | Layer roles |
+| doublet | doublet | Two cells captured as one barcode | draft | Doublet detection, Combine calls, "Drop doublets" |
+| scrublet / scDblFinder / doubletdetection | doublet detection methods | Score each cell's chance of being a doublet | draft | Doublet detection "Flavor", Combine calls |
+| batch | batch | Cells processed together · can differ for technical reasons | final | "Group by batch", Integration, merge's sample label |
+| Integration | batch integration | Aligns batches so the same cell types overlap | draft | step Integration |
+| harmony / rPCA / CCA | Harmony / reciprocal PCA / canonical correlation analysis | Integration methods | draft | Integration "Flavor" |
+| BBKNN | batch-balanced k-nearest neighbors | Neighbors found within each batch, then joined | draft | Neighbors "Group by batch" |
+| embedding | embedding | Coordinates of the cells in a reduced space (PCA, UMAP) | draft | plot data, "Use representation" |
+| pseudotime | pseudotime | Each cell's position along a path, from start to end | draft | Guided Pseudotime |
+| principal curve | principal curve | A smooth curve through the middle of the cells | draft | Guided Pseudotime "Order" |
+| Polar | polar order | Orders cells by angle around a center · for cycles | final | Guided Pseudotime "Order" |
+| SNR | signal-to-noise ratio | How clearly a gene follows the pseudotime | draft | Guided Pseudotime fits |
+| Roughness | roughness penalty | Higher gives smoother fits | draft | Guided Pseudotime fits |
+| scType | scType | Cell type scores from a marker gene file | draft | step "Cell type (scType)" |
+| CellTypist | CellTypist | Cell types from a trained model | draft | plugin step |
+| N top genes | number of top genes | How many HVGs to keep | draft | Preprocess |
+| seurat / seurat_v3 / cell_ranger | HVG methods | Ways to pick highly variable genes | draft | Preprocess "HVG methods" |
+| Zero center | zero center | Shifts each gene to mean 0 before PCA | final | UMAP / PCA |
+| barcode | cell barcode | The cell's ID from sequencing · names each cell | draft | Cells table, Attach Metadata, Export cells table |
+| Ensembl ID | Ensembl gene ID | A stable gene ID (ENSG…) instead of a gene symbol | draft | merge preview |
+| equalize depth | depth equalization | Thins deeper samples' counts down to the shallowest one's depth | final | Merge |
+| h5ad | AnnData file | One file with the matrix, cell and gene tables | final | open, export, picker hints |
+| Zarr | Zarr folder | AnnData stored as a folder of chunks | final | open, export, picker hints |
+| mtx | 10x matrix folder | Matrix, barcodes and features files from Cell Ranger | final | open, export, picker hints |
+
+Notes:
+- "First appearance per panel": a panel is a step panel or a result (GlossaryScope).
+- Not in the list on purpose: words the wording glossary already defines in plain terms (dataset, layer, kernel, browser
+  storage).
