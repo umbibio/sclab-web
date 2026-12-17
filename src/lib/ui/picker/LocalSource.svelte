@@ -36,7 +36,12 @@
   );
 
   /** the plugins' dataset types after sclab's own (sclab dev77): ", .loom" */
-  const pluginTypes = $derived(datasetReaders.formats.map((f) => `, ${f.suffix}`).join(''));
+  // plugin file types after the built-in ones: up to 2 listed, more as "+ n more" with all of them in the tooltip
+  const pluginSuffixes = $derived(datasetReaders.formats.map((f) => f.suffix));
+  const pluginTypes = $derived(
+    pluginSuffixes.length > 2 ? `, ${pluginSuffixes.slice(0, 2).join(', ')} + ${pluginSuffixes.length - 2} more` : pluginSuffixes.map((x) => `, ${x}`).join(''),
+  );
+  const pluginTitle = $derived(pluginSuffixes.length > 2 ? pluginSuffixes.join(', ') : undefined);
 
   function take(files: FileList | null | undefined) {
     const f = files?.[0];
@@ -81,7 +86,7 @@
   >
     <Icon name="upload" size={24} style="color:var(--sc-muted)" />
     <strong>Drop a file or folder here</strong>
-    <span class="cap">Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx</span>
+    <span class="cap" title={pluginTitle}>Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx</span>
     <span class="choose">
       <button type="button" class="btn" data-sc="btn-primary" onclick={() => input.click()}>Choose a file</button>
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>
