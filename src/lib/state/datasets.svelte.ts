@@ -11,6 +11,7 @@
 // minus the live datasets), "Not enough kernel memory" offers to unload others first. Leaving the kernel for the browser
 // moves the current dataset only: the others stay in the kernel (detached, not shut down) and show "In kernel" until the
 // kernel is back; a kernel that restarted or is gone loses them (Not loaded).
+import { viewerMode } from '../viewer/mode';
 import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
@@ -957,7 +958,7 @@ class Datasets {
   /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
    *  opens. */
   add() {
-    if (this.block) return;
+    if (this.block || viewerMode.on) return; // the viewer opens its own datasets only
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();

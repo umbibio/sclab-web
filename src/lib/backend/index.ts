@@ -5,6 +5,8 @@ import { profileFromPage, type KernelProfile } from './kernel/profile';
 import { appSources } from './kernel/sources';
 import { MockBackend } from './mock';
 import { PyodideBackend } from './pyodide/client';
+import { BackendError } from './protocol';
+import { viewerMode } from '../viewer/mode';
 
 export type { Backend, BackendKind, CallOptions } from './backend';
 export type { KernelProfile } from './kernel/profile';
@@ -32,6 +34,8 @@ export const backendFactories = {
 };
 
 export function createFor(t: BackendTarget, o: KernelOptions = {}): Backend {
+  // the published viewer runs in the browser only (viewer/mode.ts)
+  if (t.kind === 'kernel' && viewerMode.on) throw new BackendError({ type: 'NotInViewer', message: 'No Jupyter kernel in the viewer' });
   return t.kind === 'kernel' ? backendFactories.kernel(t.profile, o) : backendFactories.pyodide();
 }
 
@@ -51,7 +55,7 @@ export function pageProfile(): KernelProfile | null {
 export function createBackend(search = location.search): Backend {
   const kind = new URLSearchParams(search).get('backend');
   if (kind === 'mock') return new MockBackend();
-  const profile = pageProfile();
+  const profile = viewerMode.on ? null : pageProfile();
   if (profile) return backendFactories.kernel(profile);
   return backendFactories.pyodide();
 }

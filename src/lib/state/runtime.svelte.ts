@@ -21,6 +21,7 @@ import {
 } from '../backend';
 import type { S3Auth } from '../storage/s3auth';
 import { toasts } from './toasts.svelte';
+import { viewerMode } from '../viewer/mode';
 
 export type PhaseStatus = 'todo' | 'running' | 'ok' | 'skipped' | 'failed';
 
@@ -207,6 +208,8 @@ class Runtime {
   private instrument(b: Backend) {
     const call = b.call.bind(b) as Backend['call'];
     b.call = ((method, params, opts) => {
+      // the published viewer: only its read-only calls reach Python (viewer/mode.ts)
+      if (viewerMode.on && !viewerMode.allows(method, params)) return Promise.reject(new BackendError({ type: 'NotInViewer', message: `${method} · not in the viewer` }));
       const step = (params as { step?: unknown } | undefined)?.step;
       const where = typeof step === 'string' ? `${method} · ${step}` : method;
       const wrapped = opts?.onEvent

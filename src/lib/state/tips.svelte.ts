@@ -3,7 +3,7 @@
 //   - at most one at a time, and one per page per visit (this tab's session, in memory);
 //   - only after IDLE_MS without input (the host restarts its timer on every pointer, key and wheel event);
 //   - never while Python starts, a dataset opens or a job runs (steps.busy), never in the published viewer or embed
-//     (`suppressed`: the hook those modes set; there is no viewer mode yet);
+//     (`suppressed`: the hook those modes set, viewer/viewer.svelte.ts);
 //   - "Got it" (or Esc) hides that tip for good (browser storage `sclab.tips.seen`); "Hide all tips" turns them all off
 //     (`sclab.tips.off`); Settings › General: "Show tips" switches them back on, "Reset tips" shows them all again.
 // The registry is empty until Mockups writes the texts: the drafts and their targets are in docs/contracts/tips-draft.md.

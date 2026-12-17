@@ -7,6 +7,7 @@
 // relative ('./'), so each deploy only loads its own files under whatever URL it is served from.
 //
 //   node scripts/deploy-pages.mjs [--push | --dry-run] [--no-demo] [--remote origin] [--branch pages] [--host <pages host>]
+//                                 [--viewer <dir> --branch <its own branch>]
 //
 // The build knows the live address (VITE_SCLAB_LIVE_URL: <host>/OWNER/REPO/branch/<branch>/index.html, or that variable
 // when set): there it shows a newer deploy's notice, at any other URL (a version's tag, a commit) it is a pinned copy.
@@ -18,8 +19,17 @@
 // deploy anything that looks like research data, except the example datasets: after the build, scripts/build-demo.mjs
 // writes dist/demo/ (<id>.h5ad and demo.json, from scripts/demo-datasets.json; downloads cached in ~/.cache/sclab-web/demo)
 // and the guard allows exactly the files demo.json lists, by path and sha256 (scripts/data-guard.mjs). --no-demo skips it.
+//
+// --viewer <dir>: a published dataset viewer (docs/contracts/viewer.md), a separate deploy on a branch of its own
+// (--branch, not pages; no version tag, no examples). <dir>/viewer.json is checked as the app reads it
+// (src/lib/viewer/config.ts) and copied to dist/; each dataset's local `file` is copied next to it after the same guard:
+// only files viewer.json lists, each with the sha256 it lists (a file of <dir> not listed stays behind).
+// Every deploy gets a _headers file (CSP frame-ancestors; hosts that read _headers enforce it): the full app 'none'
+// (never framed), a viewer 'self' and its embed_allow. Hosts that ignore it rely on the app's own guard
+// (src/lib/viewer/frameGuard.ts).
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,14 +42,42 @@ const { values: opt } = parseArgs({
     push: { type: 'boolean', default: false },
     'dry-run': { type: 'boolean', default: false },
     remote: { type: 'string', default: 'origin' },
-    branch: { type: 'string', default: 'pages' },
+    branch: { type: 'string' },
     host: { type: 'string' },
     'no-demo': { type: 'boolean', default: false },
+    viewer: { type: 'string' },
   },
 });
 if (opt.push && opt['dry-run']) throw new Error('--push and --dry-run: pick one');
+if (opt.viewer && (!opt.branch || opt.branch === 'pages')) throw new Error('--viewer deploys to a branch of its own: pass --branch <name> (not pages)');
+opt.branch ??= 'pages';
 if (opt.push && process.env.SCLAB_DEMO_UNAPPROVED === '1') throw new Error('SCLAB_DEMO_UNAPPROVED=1 is for local checks: unset it to deploy');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+// a viewer's configuration, checked before anything is built
+let viewer = null;
+if (opt.viewer) {
+  const dir = resolve(opt.viewer);
+  const file = join(dir, 'viewer.json');
+  if (!existsSync(file)) throw new Error(`--viewer: no viewer.json in ${dir}`);
+  const { parseViewerConfig } = await import(new URL('../src/lib/viewer/config.ts', import.meta.url).href);
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new Error(`--viewer: viewer.json is not JSON (${e.message})`);
+  }
+  const parsed = parseViewerConfig(raw);
+  if (!parsed.ok) throw new Error(`--viewer: viewer.json: ${parsed.error}`);
+  const data = parsed.config.datasets.filter((d) => d.file);
+  for (const d of data) {
+    const p = join(dir, d.file);
+    if (!existsSync(p)) throw new Error(`--viewer: ${d.id}: no ${d.file} in ${dir}`);
+    const got = createHash('sha256').update(readFileSync(p)).digest('hex');
+    if (got !== d.sha256) throw new Error(`--viewer: refusing ${d.file}: sha256 ${got}, viewer.json lists ${d.sha256}`);
+  }
+  viewer = { dir, file, config: parsed.config, data };
+}
 const hostFile = join(root, 'pages-host.local');
 opt.host = (opt.host || process.env.SCLAB_PAGES_HOST || (existsSync(hostFile) ? readFileSync(hostFile, 'utf8').split('\n')[0].trim() : '')).replace(/\/+$/, '');
 if (!opt.host) throw new Error('no pages host: pass --host https://<pages host>, set SCLAB_PAGES_HOST, or write it in pages-host.local');
@@ -63,14 +101,28 @@ const dist = join(root, 'dist');
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 writeFileSync(join(dist, 'version.json'), `${JSON.stringify({ version })}\n`);
 
-// the example datasets (dist/demo/)
-const demo = opt['no-demo'] ? [] : buildDemo({ out: dist });
+// the example datasets (dist/demo/); a viewer has none
+const demo = opt['no-demo'] || viewer ? [] : buildDemo({ out: dist });
 
-// research data never leaves the machine (see .gitignore): only demo.json's own files, matched by path and sha256
+// a viewer: viewer.json and its data files at the root (the same bytes as checked above)
+if (viewer) {
+  copyFileSync(viewer.file, join(dist, 'viewer.json'));
+  for (const d of viewer.data) copyFileSync(join(viewer.dir, d.file), join(dist, d.file));
+}
+
+// frame-ancestors for hosts that read _headers (the app's own guard covers the others)
+const ancestors = viewer ? ["'self'", ...viewer.config.embed_allow].join(' ') : "'none'";
+writeFileSync(join(dist, '_headers'), `/*\n  Content-Security-Policy: frame-ancestors ${ancestors}\n${viewer ? '' : '  X-Frame-Options: DENY\n'}`);
+
+// research data never leaves the machine (see .gitignore): only demo.json's and viewer.json's own files, by path and sha256
 const { files, allowed, bad } = dataGuard(dist);
 if (bad.length) throw new Error(`refusing to deploy data-like files: ${bad.join(', ')}`);
-if (allowed.length !== demo.length) throw new Error(`demo: ${demo.length} datasets built, ${allowed.length} in dist/demo/`);
-const demoNote = opt['no-demo'] ? 'no demo' : `demo: ${allowed.join(', ')}`;
+const demoAllowed = allowed.filter((f) => f.startsWith('demo/'));
+if (demoAllowed.length !== demo.length) throw new Error(`demo: ${demo.length} datasets built, ${demoAllowed.length} in dist/demo/`);
+if (viewer && allowed.length - demoAllowed.length !== viewer.data.length) throw new Error(`viewer: ${viewer.data.length} data files listed, ${allowed.length - demoAllowed.length} in dist/`);
+const demoNote = viewer
+  ? `viewer: ${viewer.config.datasets.length} datasets, data: ${viewer.data.map((d) => d.file).join(', ') || 'none'}, frame-ancestors ${ancestors}`
+  : opt['no-demo'] ? 'no demo' : `demo: ${demoAllowed.join(', ')}`;
 if (opt['dry-run']) {
   console.log(`dry run: dist/ has ${files.length} files, version.json ${version}, ${demoNote}, live address ${live} (nothing committed)`);
   process.exit(0);
@@ -110,20 +162,23 @@ try {
   const app = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
   const vtag = `pages-v${app}`;
   let tagged = '';
-  try {
-    git(['fetch', '-q', opt.remote, `refs/tags/${vtag}:refs/tags/${vtag}`]);
-  } catch {
-    /* not on the remote */
-  }
-  if (!git(['tag', '-l', vtag])) {
-    git(['tag', '-a', vtag, ref, '-m', `sclab-web ${app} deployed`]);
-    tagged = vtag;
-  } else if (git(['rev-parse', `${vtag}^{commit}`]) !== git(['rev-parse', ref])) {
-    console.warn(`${vtag} stays on its first deploy: bump the version for a new one`);
+  // a viewer is no version of the app: its branch only, no tag
+  if (!viewer) {
+    try {
+      git(['fetch', '-q', opt.remote, `refs/tags/${vtag}:refs/tags/${vtag}`]);
+    } catch {
+      /* not on the remote */
+    }
+    if (!git(['tag', '-l', vtag])) {
+      git(['tag', '-a', vtag, ref, '-m', `sclab-web ${app} deployed`]);
+      tagged = vtag;
+    } else if (git(['rev-parse', `${vtag}^{commit}`]) !== git(['rev-parse', ref])) {
+      console.warn(`${vtag} stays on its first deploy: bump the version for a new one`);
+    }
   }
   if (opt.push) {
     git(['push', opt.remote, `${ref}:${ref}`, ...(tagged ? [`refs/tags/${tagged}`] : [])]);
-    console.log(`version: ${opt.host}/${m[1]}/${m[2]}/tag/${vtag}/index.html`);
+    if (!viewer) console.log(`version: ${opt.host}/${m[1]}/${m[2]}/tag/${vtag}/index.html`);
     const sha = git(['rev-parse', '--short', ref]);
     console.log(`live at ${opt.host}${base}index.html\nthis deploy: ${opt.host}/${m[1]}/${m[2]}/commit/${sha}/index.html`);
   } else console.log(`not pushed (--push): would be live at ${opt.host}${base}`);

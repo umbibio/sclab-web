@@ -17,6 +17,7 @@ import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { viewLinks } from './viewLinks.svelte';
+import { viewerMode } from '../viewer/mode';
 
 /** The words (designer's spec, docs/contracts/examples-ui.md). */
 export const EX_TEXT = {
@@ -211,6 +212,7 @@ class Examples {
    * Example datasets, toast "No example named <id>"; no demo.json: nothing.
    */
   async start(loc?: Pick<Location, 'pathname' | 'search' | 'hash'>): Promise<void> {
+    if (viewerMode.on) return; // no examples and no `?demo` in the viewer
     const id = this.read(loc);
     if (id === null) {
       await this.load();

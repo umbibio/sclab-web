@@ -13,8 +13,12 @@
   import { exportingText, steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+  import { viewerMode } from '../../viewer/mode';
 
   let { info, size }: { info: ResultInfo; size: 'compact' | 'full' } = $props();
+
+  /** the published viewer: results read only (no History & tables, no export, no delete) */
+  const viewer = viewerMode.on;
 
   const kind = $derived(kindOf(info));
   const full = $derived(size === 'full');
@@ -119,12 +123,12 @@
     <h3 title={info.name}><GlossaryText text={info.name} /></h3>
     {#if created}<span class="time">{created}</span>{/if}
     <span class="grow" aria-hidden="true"></span>
-    {#if !full}
+    {#if !full && !viewer}
       <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Open in History & tables" title="Open in History & tables" onclick={openFull}>
         <Icon name="history" size={16} />
       </button>
     {/if}
-    {#if kind.exportable}
+    {#if kind.exportable && !viewer}
       <span class="popwrap" data-export="1">
         <button
           bind:this={trigger}
@@ -156,7 +160,7 @@
     <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Code" title="Copy code" onclick={() => results.copyCode(info)}>
       <Icon name="code" size={16} />
     </button>
-    {#if kind.deletable}
+    {#if kind.deletable && !viewer}
       <span class="delwrap" data-del="1">
         <button
           type="button"

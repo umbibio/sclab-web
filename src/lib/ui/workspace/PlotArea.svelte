@@ -29,6 +29,9 @@
   import DotPlot from '../results/DotPlot.svelte';
   import { pickGroup } from '../results/actions';
 
+  /** `compact`: the viewer's embed (one plot tab, no tab strip) */
+  let { compact = false }: { compact?: boolean } = $props();
+
   const act = $derived(plots.active);
   const tabBrush = $derived(act?.kind === 'volcano' ? results.brushOf(act.key, act.group, act.identity) : null);
   const tabPadj = $derived(act?.kind === 'volcano' ? (results.view(act.key)?.padj ?? null) : null);
@@ -282,6 +285,7 @@
     {#if shortOn}<GeneShortcuts room={scRoom} />{/if}
   </div>
   <div class="frame">
+    {#if !compact}
     <div class="strip" data-tabs="plot">
       <div role="tablist" aria-label="Plots" class="list">
         {#each all as t, i (t.id)}
@@ -328,6 +332,7 @@
         >
       </span>
     </div>
+    {/if}
 
     <div class="pane" role="tabpanel" aria-label={act ? plots.label(act) : plots.mainLabel}>
       {#if !act}
