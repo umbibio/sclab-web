@@ -1,5 +1,7 @@
 <!-- History tab (Secondary.dc.html): one row per run. Cancelled and failed runs are muted rows with a status tag and no
-     restore-point icon. The archive icon marks the last successful row before the latest restore point (its state). -->
+     restore-point icon. The archive icon marks the last successful row before the latest restore point (its state).
+     After a start over (docs/contracts/start-over.md) the earlier History follows in the collapsed group "Before start
+     over" (not saved with the dataset); Restore on one of its rows goes back to it, undoing the start over. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { KernelBackend } from '../../backend/kernel/client';
@@ -13,6 +15,10 @@
   import { LAB } from '../../state/labStrings';
   import { files } from '../../state/files.svelte';
   import ViewsLink from '../results/ViewsLink.svelte';
+  import { datasets } from '../../state/datasets.svelte';
+  import { startOver } from '../../state/startOver.svelte';
+  import { SO_TEXT } from '../../state/startOver';
+  import { isUmapPair } from '../../state/umapDims';
 
   // library files show their current names: the library of the backend in use
   $effect(() => {
@@ -41,6 +47,24 @@
       restorePointAt: steps.restorePointAt,
     }),
   );
+
+  // the History before the last start over: its rows as they were (Restore on those after the file's own)
+  const before = $derived(steps.beforeOf(datasets.currentId));
+  const beforeRows = $derived.by(() => {
+    const g = before;
+    if (!g) return [];
+    return historyRows({
+      entries: g.entries,
+      attempts: g.attempts,
+      load: dataset.summary ? { params: loadParams, secs: dataset.openSecs, shape: dataset.openShape } : null,
+      label: (s, slot, slotLabel) => steps.historyLabel(s, slot, slotLabel),
+      duration: (i) => g.runInfo[i]?.secs,
+      shapeAfter: (i) => g.runInfo[i]?.shape,
+      paired: (i) => !!g.pairs[i] && isUmapPair(g.entries[i - 1], g.entries[i]),
+      root: runtime.backend instanceof KernelBackend ? runtime.backend.root : null,
+      restorePointAt: g.snapId ? g.snapAt : null,
+    });
+  });
 
   // a Citations chip: scroll to the run's row (highlighted while citations.focusRow names it)
   $effect(() => {
@@ -100,6 +124,43 @@
       </tr>
     {/each}
   </tbody>
+  {#if before}
+    <tbody class="before" data-so="before">
+      <tr class="ghead">
+        <td colspan="6">
+          <button type="button" class="gtoggle" data-sc="row" aria-expanded={startOver.beforeOpen} title={SO_TEXT.beforeTip} onclick={() => (startOver.beforeOpen = !startOver.beforeOpen)}>
+            <Icon name={startOver.beforeOpen ? 'chevron-down' : 'chevron-right'} size={14} />{SO_TEXT.before}
+          </button>
+        </td>
+      </tr>
+      {#if startOver.beforeOpen}
+        {#each beforeRows as r (r.id)}
+          <tr data-sc="row" class="old" class:muted={r.status !== 'success'} class:pair={r.pair}>
+            <td class="r n">{r.n}</td>
+            <td class="step">
+              {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
+              {#if r.rp}
+                <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
+              {/if}
+              {#if r.index !== null && r.index >= dataset.openHistLen && r.status === 'success'}
+                <button type="button" class="btn btn-sm restore" data-sc="btn-ghost" data-so="restore" disabled={steps.busy} onclick={() => startOver.restore(r.index!)}>{SO_TEXT.restore}</button>
+              {/if}
+            </td>
+            <td class="params">
+              {#each r.parts as part, j (j)}{#if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
+            </td>
+            <td class="stat">
+              <span class="badge {r.status}" title={r.error ?? undefined}>
+                <StatusIcon st={r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : 'cancelled'} size={14} />{r.status === 'cancelled' ? 'canceled' : r.status}
+              </span>
+            </td>
+            <td class="r" title={r.at || undefined}>{r.time}</td>
+            <td class="r">{r.shape}</td>
+          </tr>
+        {/each}
+      {/if}
+    </tbody>
+  {/if}
 </table>
 
 <style>
@@ -225,6 +286,33 @@
   .badge.stopped {
     background: var(--sc-surface-sunk);
     color: var(--sc-ink-2);
+  }
+  tbody.before tr.ghead td {
+    padding: 0;
+    border-top: 1px solid var(--sc-line);
+  }
+  .gtoggle {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    width: 100%;
+    min-height: var(--sc-h-row);
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    background: var(--sc-surface-2);
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    color: var(--sc-muted);
+    text-align: left;
+    cursor: pointer;
+  }
+  tr.old {
+    color: var(--sc-ink-2);
+  }
+  .restore {
+    margin-left: var(--sc-s-2);
+    vertical-align: middle;
   }
   .badge.failed {
     background: var(--sc-danger-soft);

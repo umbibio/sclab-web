@@ -3,7 +3,9 @@
      tab for the gene (on a Genes tab: switches the tab in place; Cmd/Ctrl+click: a new tab), pressed when the current
      Genes tab shows it; the 18 px chevron zone edits it (hover after 150 ms, click, Enter / Space / ArrowDown): Violin ▸,
      Strip ▸, Trend ▸, Remove shortcut; Violin / Strip: Group by + Split by side by side (applies at once, stays open);
-     Trend: the numbers (applies and closes). + adds (6 at most); trailing shortcuts fold into "+N" when `count` is short.
+     Trend: the numbers (applies and closes). Every choice also plots, as a body click with the new settings (in place
+     on a Genes tab, else its Genes tab; never a new tab; Violin / Strip picks wait 200 ms, the last one plots, the
+     menu stays open over the loading plot); Remove does not. + adds (6 at most); trailing shortcuts fold into "+N" when `count` is short.
      Drag a body (4 px) or Alt+Arrow to reorder; a polite live region says what changed. Before the first body a lead-in
      "CD3E by" (the gene, mono, then " by" muted; `lead`); `count` says how many bodies show (PlotArea's plotRowFit). -->
 <script lang="ts">
@@ -165,7 +167,7 @@
 
   function choose(kind: ShortcutKind, field: 'col' | 'split', col: string) {
     if (!menu) return;
-    const id = geneShortcuts.pick(menu.target, kind, field, col);
+    const id = geneShortcuts.edit(menu.target, kind, field, col, kind === 'trend');
     if (!id) return;
     if (kind === 'trend') return close(true);
     // Violin / Strip stay open so Group by and Split by can both be set (an added one is the target from now on)

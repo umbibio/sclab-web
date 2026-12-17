@@ -127,6 +127,8 @@ class Dataset {
   summary = $state.raw<DatasetSummary | null>(null);
   /** History entries the file itself carried when opened: a reopen has them already, replay starts after. */
   openHistLen = 0;
+  /** The obs columns when first opened (Start over lists those added since); null: not known (a merge, an older record). */
+  openObs: string[] | null = null;
   /** Seconds the first read took and the shape it gave (the "load" row of History & tables). */
   openSecs = $state<number | null>(null);
   openShape = $state<[number, number] | null>(null);
@@ -255,6 +257,7 @@ class Dataset {
       this.openHistLen = summary.history.length;
       this.openSecs = p.readSecs;
       this.openShape = [summary.n_obs, summary.n_vars];
+      this.openObs = summary.obs.map((o) => o.name);
       this.noteOpened(summary);
       return summary;
     } catch (e) {
@@ -337,6 +340,7 @@ class Dataset {
       this.openHistLen = summary.history.length;
       this.openSecs = p.readSecs;
       this.openShape = [summary.n_obs, summary.n_vars];
+      this.openObs = summary.obs.map((o) => o.name);
       return summary;
     } catch (e) {
       this.failPending(e);
@@ -407,6 +411,7 @@ class Dataset {
     openHistLen: number;
     openSecs: number | null;
     openShape: [number, number] | null;
+    openObs?: string[] | null;
   }) {
     this.source = o.source;
     this.info = o.info;
@@ -415,6 +420,7 @@ class Dataset {
     this.openHistLen = o.openHistLen;
     this.openSecs = o.openSecs;
     this.openShape = o.openShape;
+    this.openObs = o.openObs ?? null;
     this.lazy = o.summary.lazy && o.info && o.source ? lazyOf(o.info, o.source, o.summary) : null;
     this.pending = null;
     this.error = null;
@@ -429,6 +435,7 @@ class Dataset {
     this.maxBarcodes = null;
     this.openSecs = null;
     this.openShape = null;
+    this.openObs = null;
     this.pending = null;
   }
 }

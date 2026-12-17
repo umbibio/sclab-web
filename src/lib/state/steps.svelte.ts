@@ -50,6 +50,7 @@ import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP,
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
 import { KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
+import { SO_TEXT } from './startOver';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
@@ -176,11 +177,24 @@ export interface Job {
   dataset: DatasetJob | null;
 }
 
+/** The History before a start over (docs/contracts/start-over.md), with what History & tables shows of it and its restore
+ *  point: kept for this session (History's group "Before start over"), never saved with the dataset. */
+export interface BeforeGroup {
+  entries: HistoryEntry[];
+  attempts: RunAttempt[];
+  runInfo: Record<number, { secs: number; shape: [number, number] }>;
+  pairs: Record<number, true>;
+  /** its restore point (null: none, or replaced since: the backend keeps one) and the History length it holds */
+  snapId: string | null;
+  snapAt: number;
+  snapBytes: number;
+}
+
 /** A dataset job: "Switching dataset" (no Cancel: the data in Python changes hands), "Merging datasets" (Cancel, and
  *  Stop restores the open dataset as it is: nothing written), "Loading dataset" (a not-loaded dataset from its source:
  *  Cancel, and Stop brings back the dataset left, as datasets.svelte.ts does it). */
 export interface DatasetJob {
-  kind: 'switch' | 'merge' | 'load' | 'backend';
+  kind: 'switch' | 'merge' | 'load' | 'backend' | 'startover';
   title: string;
   cancel: boolean;
   /** load: the dataset Cancel and Stop go back to ('' none) */
@@ -367,6 +381,8 @@ class Steps {
   /** Cancelled and failed runs of this session. sclab records them in the history too; the app keeps its own list
    *  because a restore (replay or restore point) drops them from the dataset's history. */
   attempts = $state<RunAttempt[]>([]);
+  /** The History before the last start over of each dataset (by the switcher's record id), until it is closed. */
+  private befores = $state<Record<string, BeforeGroup>>({});
   /** UMAP Dimensions the user checked, by item key (without one: the panel's n_components, see `dims`). */
   private umapDims = $state<Record<string, UmapDim[]>>({});
   /** scType's Annotate by the user chose, by item key (without one: Clusters when a cluster column is set) */
@@ -1733,6 +1749,7 @@ class Steps {
       this.snapAt = ctx.before.length;
       this.snapBytes = info.bytes;
       this.snapOwn = null;
+      this.restorePointReplaced();
       log.event(`Restore point saved · before ${ctx.label} · ${fmtSize(info.bytes)}`);
       return id;
     } catch (e) {
@@ -1747,7 +1764,7 @@ class Steps {
    */
   private async restore(
     ctx: RunCtx,
-    o: { stop: boolean; outcome: 'cancelled' | 'failed' | 'stopped' | 'reopened'; errText?: string; record?: RunRecord; reopen?: string },
+    o: { stop: boolean; outcome: 'cancelled' | 'failed' | 'stopped' | 'reopened' | 'back'; errText?: string; record?: RunRecord; reopen?: string; after?: () => void },
   ) {
     if (this.cancelTimer) clearTimeout(this.cancelTimer);
     this.cancelTimer = null;
@@ -1825,6 +1842,8 @@ class Steps {
             // sclab refused a file it read that is missing or changed (a File param's record): say which
             const why = fileRefusal(toErrorInfo(e).message);
             if (why) toasts.push('warning', FILES_TEXT.replayRefused(label, why));
+            // a start over whose kept columns are stored nowhere any more (docs/contracts/start-over.md): say so
+            else if (toErrorInfo(e).type === 'KeptGone') toasts.push('warning', firstLine(toErrorInfo(e).message));
             lostFrom = i;
             break;
           }
@@ -1835,6 +1854,7 @@ class Steps {
       await this.load();
       const to = lostFrom >= 0 ? this.historyLabel(entries[lostFrom].step, entries[lostFrom].slot, entries[lostFrom].slot_label) : ctx.label;
       if (o.record) this.runs[ctx.name] = { ...o.record, restored: to };
+      o.after?.();
       this.endJob();
 
       const lost = lostFrom >= 0 ? entries.length - lostFrom : 0;
@@ -1843,6 +1863,7 @@ class Steps {
         runtime.dataBack(); // the kernel has the data again
         toasts.push(lost ? 'warning' : 'success', `Reopened ${o.reopen}${tail}`);
       }
+      else if (o.outcome === 'back') toasts.push(lost ? 'warning' : 'success', `${SO_TEXT.undone}${tail}`);
       else if (o.outcome === 'cancelled') toasts.push(lost ? 'warning' : 'info', `${ctx.label} canceled · restored to before ${to}${tail}`);
       else if (o.outcome === 'failed') toasts.push('error', `${ctx.label} failed · restored to before ${to}${tail} · ${o.errText}`, null, failKey(ctx.name));
       else if (ctx.export && o.outcome === 'stopped') toasts.push('warning', `${ctx.label} stopped · nothing saved${tail}`);
@@ -2002,6 +2023,79 @@ class Steps {
     this.snapAt = at;
     this.snapBytes = bytes;
     this.snapOwn = own;
+  }
+
+  // ---------------------------------------------------------------- start over (docs/contracts/start-over.md)
+
+  /** The History as it is now, with what History & tables shows of it and its restore point (a dataset's browser copy
+   *  as restore point is left out: it is rewritten after the start over): Start over keeps it before reading again. */
+  captureBefore(): BeforeGroup {
+    const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    const own = !!this.snapOwn;
+    return {
+      entries: copy(dataset.summary?.history ?? []),
+      attempts: copy(this.attempts),
+      runInfo: copy(this.runInfo),
+      pairs: copy(this.pairs),
+      snapId: own ? null : this.snapId,
+      snapAt: own ? 0 : this.snapAt,
+      snapBytes: own ? 0 : this.snapBytes,
+    };
+  }
+
+  /** The History before dataset `id`'s last start over (null: none). */
+  beforeOf(id: string | null): BeforeGroup | null {
+    return (id && this.befores[id]) || null;
+  }
+
+  setBefore(id: string, g: BeforeGroup) {
+    this.befores[id] = g;
+  }
+
+  /** Dataset `id` closed (or read from its source as a new one): its earlier History goes. */
+  dropBefore(id: string | null) {
+    if (id && this.befores[id]) delete this.befores[id];
+  }
+
+  /** The backend keeps one restore point: a new one (or another dataset current) replaces those of the Histories before
+   *  a start over; they reopen the source and replay instead. */
+  restorePointReplaced() {
+    for (const g of Object.values(this.befores)) g.snapId = null;
+  }
+
+  /** History "Restore" on row `i` of the group "Before start over" of dataset `id`: the data as after that row (from its
+   *  restore point, else by reopening the source and replaying the rows), the start over undone. `onBack`: after it
+   *  landed (the switcher's record no longer matches its copy or last export). */
+  restoreBefore(id: string, i: number, onBack: () => void) {
+    const g = this.beforeOf(id);
+    const e = g?.entries[i];
+    if (!g || !e || this.busy) return;
+    const n = i + 1;
+    // its restore point stands for the dataset's own during the restore
+    this.snapId = g.snapId;
+    this.snapAt = g.snapAt;
+    this.snapBytes = g.snapBytes;
+    this.snapOwn = null;
+    const before = JSON.parse(JSON.stringify(g.entries.slice(0, n))) as HistoryEntry[];
+    const label = this.historyLabel(e.step, e.slot, e.slot_label);
+    log.event(`Start over · back to ${label}`);
+    void this.restore(
+      { name: '', label, before, snapId: g.snapId, started: true, export: true },
+      {
+        stop: false,
+        outcome: 'back',
+        after: () => {
+          // what History & tables showed of the rows kept
+          this.attempts = g.attempts.filter((a) => a.at <= n);
+          this.runInfo = Object.fromEntries(Object.entries(g.runInfo).filter(([k]) => Number(k) < n));
+          this.durations = new Map(Object.entries(this.runInfo).map(([k, v]) => [Number(k), v.secs]));
+          this.pairs = Object.fromEntries(Object.entries(g.pairs).filter(([k]) => Number(k) < n));
+          if (this.snapAt > n) this.dropRestorePoint(); // it holds rows past this one
+          this.dropBefore(id);
+          onBack();
+        },
+      },
+    );
   }
 
   /** The open dataset moved to the other backend (backendSwitch.svelte.ts): its restore point stays in browser storage

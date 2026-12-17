@@ -1,7 +1,9 @@
 // Gene search shortcuts (HANDOFF "Gene search in the plot area", Shortcuts): a device preference across datasets
 // (localStorage `sclab.geneShortcuts`), shown right of the plot state text while a gene colors a cell plot or a Genes
 // tab has a gene. A body opens (or, on a Genes tab, switches to) a Genes tab; the edit menu changes the kind and the
-// columns; + adds, Remove deletes, drag or Alt+Arrow reorders. The list logic lives in genes.ts (scPick, scMove, ...).
+// columns and plots at once (`edit`: the body's action with the new settings, in place on a Genes tab, never a new tab;
+// Violin / Strip picks wait 200 ms so quick picks plot the last one only); + adds, Remove deletes (and does not plot),
+// drag or Alt+Arrow reorders. The list logic lives in genes.ts (scPick, scMove, ...).
 import { dataset } from './dataset.svelte';
 import { nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
 import { plots } from './plots.svelte';
@@ -44,8 +46,40 @@ class GeneShortcuts {
     return r.id;
   }
 
+  /** ms a Violin / Strip pick waits before it plots (a later pick replaces it); tests set it. */
+  plotDelay = 200;
+  private plotTimer: ReturnType<typeof setTimeout> | undefined;
+  private plotId = '';
+
+  private cancelPlot() {
+    clearTimeout(this.plotTimer);
+    this.plotTimer = undefined;
+    this.plotId = '';
+  }
+
+  /** Plot the pending pick now (the shortcut as it is at this moment; a removed one plots nothing). */
+  flushPlot() {
+    const id = this.plotId;
+    this.cancelPlot();
+    const sc = this.list.find((x) => x.id === id);
+    if (sc) this.go(sc, false);
+  }
+
+  /** A choice in the edit menu: `pick`, then the body's action with the new settings (never a new tab). `now` (a
+   *  Trend's apply) plots at once, else the plot waits `plotDelay` and only the last pick plots. Returns the id. */
+  edit(target: string, kind: ShortcutKind, field: 'col' | 'split', col: string, now = false): string | null {
+    const id = this.pick(target, kind, field, col);
+    if (!id) return null;
+    clearTimeout(this.plotTimer);
+    this.plotId = id;
+    if (now) this.flushPlot();
+    else this.plotTimer = setTimeout(() => this.flushPlot(), this.plotDelay);
+    return id;
+  }
+
   remove(id: string) {
     if (!this.list.some((x) => x.id === id)) return;
+    if (this.plotId === id) this.cancelPlot();
     this.set(
       this.list.filter((x) => x.id !== id),
       'Shortcut removed',

@@ -723,6 +723,73 @@ def dataset_open(
     return _opened(prev, activate)
 
 
+@method("start_over.columns")
+def start_over_columns(since: int = 0, open_obs: list | None = None):
+    """Start over's Cell columns (sclab_web.start_over.columns): the obs columns added or changed since History entry
+    ``since`` (the History the file carried when opened), each "yours" or "steps"; ``open_obs`` the obs columns at
+    open, when the app knows them. ``{"columns": [{"name", "group"}]}``."""
+    from sclab import read_step_history
+
+    from . import start_over
+
+    adata = _adata()
+    try:
+        from sclab import read_results
+
+        records = read_results(adata)
+    except Exception:  # noqa: BLE001 - an sclab without the registry: the History's params alone
+        records = []
+    cols = start_over.columns(adata.obs.columns, read_step_history(adata), records, int(since or 0), open_obs)
+    return {"columns": cols}
+
+
+@method("dataset.start_over")
+def dataset_start_over(path: str, keep: list | None = None, max_barcodes: int | None = None, workflow: str | None = None,
+                       roles: dict | None = None, analyze=expression.AUTO):
+    """Start over (docs/contracts/start-over.md): read the open dataset's source again (staged at ``path``, the barcode
+    cap and layer roles it was opened with, the app's ``workflow``) beside the open dataset, join the ``keep`` obs
+    columns onto it by barcode (sclab_web.start_over.rejoin), add the History entry "Started over", and only then put
+    it in the open dataset's place (its slot: a kernel's id stays). Anything failing or canceled before that leaves the
+    open dataset exactly as it was. The name and what the generated code reads stay the dataset's."""
+    from . import start_over
+
+    old = S.live
+    if old.session is None:
+        raise RuntimeError("No dataset is open")
+    keep = [str(c) for c in (keep or [])]
+    obs = old.session.adata.obs
+    gone = [c for c in keep if c not in obs.columns]
+    if gone:
+        raise ValueError(f"No column {gone[0]!r}")
+    kept = obs[keep].copy() if keep else None
+    shape_before = tuple(int(x) for x in old.session.adata.shape)
+    cap = int(max_barcodes) if max_barcodes and _cap_supported() else None
+    new = Live()
+    new.name, new.source, new.max_barcodes = old.name, old.source, cap
+    t0 = time.perf_counter()
+    S.live = new  # read into a slot of its own: the open dataset stays as it is until the end
+    try:
+        adata = _read_dataset(path, workflow, roles, analyze, cap)
+        params = start_over.record(kept)
+        start_over.save(params, kept)  # replayable after a restart of Python; can't write it: no start over
+        back = start_over.rejoin(adata.obs, kept) if kept is not None else 0
+        S.session.processor.append_to_step_history(start_over.STEP, params, "success", None, shape_before)
+    except BaseException:
+        _close_store(new)
+        S.live = old
+        _clear_caches()
+        raise
+    _close_store(old)
+    old.session, old.store, old.max_barcodes = new.session, new.store, new.max_barcodes
+    S.live = old
+    _clear_caches()
+    gc.collect()
+    start_over.stash(params, kept)
+    print(f"Started over from {S.name}: {adata.n_obs} x {adata.n_vars}, kept {len(keep)} columns"
+          f"{f' ({back} cells back)' if back else ''} in {time.perf_counter() - t0:.1f} s")
+    return summary()
+
+
 @method("snapshot.write")
 def snapshot_write(path: str):
     """Write the open dataset to ``path`` (uncompressed h5ad: fast to write and read back)."""
@@ -2462,6 +2529,10 @@ def session_replay(entries: list):
     if not _starts_with(entries, done):
         entries = list(done) + list(entries)
     t0 = time.perf_counter()
+    if any(e.get("step") == _START_OVER for e in entries[len(done):]):
+        _replay_start_over(session, entries[len(done):])
+        print(f"Replayed {len(entries) - len(done)} steps in {time.perf_counter() - t0:.1f} s")
+        return summary()
     with citations.replaying(session) as on_step:
         try:
             session.replay(entries, on_step=on_step)
@@ -2472,6 +2543,35 @@ def session_replay(entries: list):
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
+
+
+_START_OVER = "Started over"  # sclab_web.start_over.STEP
+
+
+def _replay_start_over(session, todo: list) -> None:
+    """Replay ``todo`` (entries past the dataset's History) when one is a start over: its kept columns joined again
+    from this process's stash or their file (start_over.replay; KeptGone when neither is there), the others through
+    sclab, in order."""
+    from sclab import read_step_history
+
+    from . import start_over
+
+    for e in todo:
+        if (e.get("status") or "success") != "success":
+            continue
+        if e.get("step") == _START_OVER:
+            shape = tuple(int(x) for x in session.adata.shape)
+            start_over.replay(session.adata.obs, e.get("params") or {})
+            session.processor.append_to_step_history(_START_OVER, dict(e.get("params") or {}), "success", None, shape)
+            continue
+        with citations.replaying(session) as on_step:
+            try:
+                session.replay(list(read_step_history(session.adata)) + [e], on_step=on_step)
+            except ValueError as err:
+                if SCLAB_R_OFF in str(err):
+                    raise UsesR(_r_text(str(err))) from err
+                raise
+    _loaded_by_step()
 
 
 def file_params(step: Any) -> list:

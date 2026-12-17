@@ -2,7 +2,7 @@
      dataset button. Rows: check (current only) · name; second line "11,834 × 18,210" with " · Modified" or " · Saved";
      a muted tag: none on the current row ("View only" for a Zarr in view only), "In browser · 0.4 GB", "Not loaded".
      Row tooltip: the source. Click switches (a not-loaded row asks to load first); disabled while a step runs. ⋯ opens
-     Close (the current row only, first), Rename, Export…, Unload, Remove to the right of the button (from the fifth row,
+     Close and Start over… (the current row only, first), Rename, Export…, Unload, Remove to the right of the button (from the fifth row,
      aligned to its bottom). Footer: Open dataset… (the loader replaces Analyze) and Merge datasets… (needs 2 datasets).
      With no dataset the list has no checked row. A Jupyter kernel: every dataset in its memory, the current one too,
      shows "In kernel · 1.1 GB" and switches at once; Unload frees kernel memory. In the browser, the datasets left in a
@@ -15,6 +15,8 @@
   import { datasets, LIVE_TEXT, nameError, sourceTip, type DsRecord } from '../../state/datasets.svelte';
   import { gb } from '../../sizing';
   import { s3save } from '../../state/s3save.svelte';
+  import { startOver } from '../../state/startOver.svelte';
+  import { SO_TEXT } from '../../state/startOver';
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
 
@@ -58,6 +60,7 @@
     const live = !cur && datasets.isLive(d);
     return [
       ...(cur ? [{ label: 'Close', dis: block, run: () => void datasets.close(d.id) }] : []),
+      ...(cur ? [{ label: SO_TEXT.menu, dis: startOver.block, run: () => (datasets.closeMenu(), void startOver.open()) }] : []),
       { label: 'Rename', dis: '', run: () => startRename(d.id) },
       live
         ? { label: 'Export…', dis: block, run: () => void datasets.openExport(d.id) }

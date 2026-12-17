@@ -50,6 +50,13 @@ export interface HistoryEntry {
   slot_label?: string;
 }
 
+/** A Cell column Start over offers to keep: the user's own ("yours": labels, attached metadata, edited columns) or a
+ *  step's ("steps": leiden, scores, doublet calls). */
+export interface StartOverColumn {
+  name: string;
+  group: 'yours' | 'steps';
+}
+
 /** One History run that recorded a reference (sclab_web.citations): `index` its History index, or null for a merged
  *  dataset's parent's run (`parent` names the parent); `option` what distinguishes the run (HVG methods, a flavor). */
 export interface CitationUse {
@@ -1635,6 +1642,14 @@ export interface Methods {
   /** Restore without a restore point: after reopening the source, replay these history
    *  entries (e.g. the summary's history up to the stopped step). */
   'session.replay': { params: { entries: HistoryEntry[] }; result: DatasetSummary };
+  /** Start over's Cell columns (docs/contracts/start-over.md): the obs columns added or changed since History entry
+   *  `since` (the History the file carried at open), each the user's ("yours") or a step's; `open_obs`: the obs columns
+   *  at open, when known. */
+  'start_over.columns': { params: { since: number; open_obs?: string[] | null }; result: { columns: StartOverColumn[] } };
+  /** Start over: the source staged again (`path`) read beside the open dataset with the same barcode cap and layer roles,
+   *  `keep`'s obs columns joined on by barcode, the History entry "Started over"; then it takes the open dataset's place
+   *  (a kernel: the same id). A failure leaves the open dataset as it was. */
+  'dataset.start_over': { params: { path: string; keep: string[]; max_barcodes?: number | null; workflow?: string | null } & ExpressionChoice; result: DatasetSummary };
   /** The open dataset's references for the Citations tab (sclab_web.citations). */
   'citations.list': { params: Record<string, never>; result: CitationList };
   /** Mark the open dataset as the deploy's example (kept in its uns: the summary's `example`, the Citations tab's Data
