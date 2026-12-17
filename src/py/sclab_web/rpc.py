@@ -4412,7 +4412,7 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
 
 
 def _adapt_panel(step: str, state: dict) -> dict:
-    """App wording and options for the panels of Gene Expression and Attach Metadata."""
+    """App wording and options for the panels of Gene Expression and Attach Metadata; Preprocess's batch count."""
     p = state.get("params") or {}
     if step == "gene_expression":
         # the app searches the genes itself (var.table): not all of them on every refresh
@@ -4449,6 +4449,10 @@ def _adapt_panel(step: str, state: dict) -> dict:
         _adapt_combine(state)
     elif step == "sctype" and S.adata is not None:
         _adapt_sctype(state)
+    elif step == "preprocess" and S.adata is not None:
+        # "Group by" shows only with more than 1 batch: the values of sclab's batch key (processor.batch_values, set
+        # with processor.batch_key; condition("has_batches") is the same test)
+        state["n_batches"] = len(getattr(_session().processor, "batch_values", None) or ())
     return state
 
 

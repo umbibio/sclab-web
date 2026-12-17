@@ -787,6 +787,9 @@ export interface PanelState {
   count?: string;
   /** A Keep / Drop slot (sclab dev75): a control per filtered column, to edit its values (KeepDropColumn) */
   columns?: KeepDropColumn[];
+  /** Preprocess (rpc): the values of sclab's batch key (processor.batch_values; 0 without one); "Group by" shows only
+   *  above 1 */
+  n_batches?: number;
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
