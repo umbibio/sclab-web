@@ -39,7 +39,7 @@ export const TIP_TEXT = {
 /** The registry: Mockups' final texts (docs/contracts/tips.md), in priority order within a page. A target is a stable
  *  selector where the UI has one, else a `data-tip` attribute on the element. */
 export const TIPS: TipDef[] = [
-  { id: 'new-workflow', page: 'workspace:workflows', target: '.lhead [data-sc="btn-primary"]', text: 'Build your own workflow · pick the steps and their defaults' },
+  { id: 'new-workflow', page: 'workspace:workflows', target: '.gnew', text: 'Build your own workflow · pick the steps and their defaults' },
   { id: 'select-modifiers', page: 'workspace:analyze', target: '[role="toolbar"][aria-label="Plot tools"] [aria-label="Lasso select"]', text: 'Shift adds · Alt subtracts · Ctrl intersects' },
   // not built: the axis margin of a 2D plot takes no drag yet (needs a `data-tip="axis-margin"` on it); enable with it
   { id: 'axis-range', page: 'workspace:analyze', target: '[data-tip="axis-margin"]', text: 'Drag along an axis to select a range', disabled: true },

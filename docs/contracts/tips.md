@@ -12,7 +12,7 @@ Pages: `picker`, `workspace:analyze`, `workspace:data` (History & tables), `work
 
 | # | id | page | target (selector) | text | note |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `new-workflow` | workspace:workflows | `.lhead [data-sc="btn-primary"]` (Workflows page, "New workflow") | Build your own workflow · pick the steps and their defaults |  |
+| 1 | `new-workflow` | workspace:workflows | `.gnew` (Workflows page, "+ New" right of the Custom header) | Build your own workflow · pick the steps and their defaults |  |
 | 2 | `select-modifiers` | workspace:analyze | `[role="toolbar"][aria-label="Plot tools"] [aria-label="Lasso select"]` | Shift adds · Alt subtracts · Ctrl intersects |  |
 | 3 | `axis-range` | workspace:analyze | `[data-tip="axis-margin"]` on the axis margin of a 2D plot | Drag along an axis to select a range | **disabled**: the margin range drag is not built |
 | 4 | `pin-view` | workspace:analyze | `button[aria-label="Pin view"]` | Pin this plot to reopen it from Views |  |
