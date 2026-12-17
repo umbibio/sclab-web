@@ -17,6 +17,7 @@
     "smoke:plugins": "node scripts/smoke-plugins.mjs",
     "smoke:demo": "node scripts/smoke-demo.mjs",
     "smoke:umap-grid": "node scripts/smoke-umap-grid.mjs",
+    "smoke:queue": "node scripts/smoke-queue.mjs",
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:plot-views": "node scripts/test-plot-views.mjs",

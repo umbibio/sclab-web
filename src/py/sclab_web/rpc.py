@@ -1987,8 +1987,14 @@ def _promised_outputs(step: str, state: dict) -> list[dict]:
             out.append({"kind": str(o.get("kind") or ""), "location": loc, "title": str(o.get("title") or "")})
         return out
     except Exception as e:  # noqa: BLE001 - a promise is a hint: none rather than a broken panel
-        print(f"outputs of {step}: {type(e).__name__}: {e}", file=sys.stderr)
+        # once per step and error (panels refresh often; e.g. a step whose inputs aren't chosen yet)
+        if (step, type(e).__name__) not in _OUTPUTS_WARNED:
+            _OUTPUTS_WARNED.add((step, type(e).__name__))
+            print(f"outputs of {step}: {type(e).__name__}: {e}", file=sys.stderr)
         return []
+
+
+_OUTPUTS_WARNED: set[tuple[str, str]] = set()
 
 
 def _hide_app_params(step: str, state: dict) -> dict:
