@@ -48,6 +48,7 @@
   import { filterLines, KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
   import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
   import KeepDropFilters from './KeepDropFilters.svelte';
+  import ViewsLink from '../results/ViewsLink.svelte';
   import { basisName } from '../../state/plots.svelte';
   import { countsCheck, countsParts, COUNTS_TEXT } from '../../state/countsCheck.svelte';
 
@@ -463,7 +464,7 @@
               <span class="result">Failed · restored to before {run.restored}</span>
             {/if}
             {#if !mine && st === 'ok' && !kd}
-              <span class="result ok"><Icon name="check" size={14} />Last run succeeded</span>
+              <span class="result ok"><Icon name="check" size={14} />Last run succeeded<ViewsLink step={name} /></span>
             {:else if !mine && st === 'cancelled'}
               <span class="result">{run?.restored ? `Canceled · restored to before ${run.restored}` : 'Canceled · data unchanged'}</span>
             {/if}

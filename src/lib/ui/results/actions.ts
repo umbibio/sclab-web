@@ -1,6 +1,7 @@
 // What a click in a result view does to the plot. From History & tables, a plain click also goes to Analyze (LayoutB).
 import { valsText, type CatsShape, type SelOp } from '../../plot/select';
 import { plotData } from '../../state/plotData.svelte';
+import { resultViews } from '../../state/resultViews.svelte';
 import { plots, type PlotTab } from '../../state/plots.svelte';
 import { SCTYPE_UNKNOWN } from '../../state/sctype';
 import { selection } from '../../state/selection.svelte';
@@ -72,4 +73,14 @@ export function expandFigure(fig: 'volcano' | 'dot', key: string, group: string,
   if (fig === 'dot') plots.openDot(key, identity, groupby);
   else plots.openVolcano(key, group, identity);
   if (from === 'data') ui.section = 'analyze';
+}
+
+/** "View results" (the step panel's done line) and a History row's "Results": History & tables on the Results tab,
+ *  showing History entry `i`'s views. */
+export function openViews(i: number) {
+  resultViews.pick(i);
+  ui.closeCatalog();
+  ui.closePeek();
+  ui.goto('data');
+  ui.secTab = 'results';
 }
