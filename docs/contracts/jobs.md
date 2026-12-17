@@ -16,7 +16,7 @@ when it completes: validated, merged all or nothing, recorded in History at that
 [4 Job package](#4-job-package) · [5 Result package](#5-result-package-and-validation) ·
 [6 Life cycle and store](#6-life-cycle-and-job-store) · [7 Staleness and apply](#7-staleness-and-apply) ·
 [8 History](#8-history-replay-code) · [9 Runners](#9-runner-interface) · [10 UI](#10-ui-sketch) ·
-[11 Pyodide](#11-pyodide-constraints) · [12 Security](#12-security) · [13 Stages](#13-stages) ·
+[11 Pyodide](#11-pyodide-constraints) · [12 Security](#12-security) · [13 Stages](#13-stages) · [Plan](#plan) ·
 [Requests to sclab](#requests-to-sclab) · [Open questions](#open-questions)
 
 ## Today
@@ -26,8 +26,8 @@ What a step run is now, and what this design keeps.
 | Piece | Where | Today |
 |---|---|---|
 | Run | `steps.run` (`src/lib/state/steps.svelte.ts`) → `step.run` (`src/py/sclab_web/rpc.py`) → `Session.run` | In-process, one job at a time (`steps.busy`: `job.phase !== 'idle'`); the kernel's shell thread runs one call at a time, so the app waits for the step |
-| Isolation | sclab `Step.compute` (`dataset/processor/step/_step.py`) | Background steps (PCA, Neighbors, UMAP, Cluster, DE, Doublets, scType) work on a shallow copy; `_apply_changes` copies what the copy set or deleted back to `adata`. A cancelled or failed run leaves the data unchanged. This is prepare/run/apply in miniature, in one process |
-| In-place steps | QC, Preprocess, Integration, Transfer Metadata | Write into `adata` directly; QC and Preprocess are `NOT_TRANSACTIONAL` and restore after Cancel or a failure |
+| Isolation | sclab `Step.compute` (`dataset/processor/step/_step.py`) | Background steps (PCA, Neighbors, UMAP, Cluster, DE, Doublets, scType) work on a shallow copy; `_apply_changes` copies what the copy set or deleted back to `adata`. A cancelled or failed run leaves the data unchanged. This is prepare/compute/apply in miniature, in one process |
+| In-place steps | QC, Preprocess, Integration, Transfer Metadata (`gui/components/_transfer_metadata.py`) | Write into `adata` directly; QC and Preprocess are `NOT_TRANSACTIONAL` and restore after Cancel or a failure |
 | Restore points | `saveRestorePoint` (`snapshot.save`) | Taken before `RESTORE_POINT` steps (PCA, Neighbors, UMAP, Cluster, Doublets, Integration, DE); Stop restarts Python and restores from one, else reopens and replays |
 | Job card | `src/lib/ui/workspace/JobCard.svelte` | One card: installing, saving, running, cancelling, restoring; exports, loads and dataset switches are jobs too |
 | History | sclab `_history.make_entry`, mirrored to `uns["sclab"]["history"]` | Recorded when the step ends: `step`, `params` (`resolved_params`), `status`, `time`, shapes, `versions`, `step_versions`, `slot` |
@@ -36,35 +36,45 @@ What a step run is now, and what this design keeps.
 | Files | `sclab_web/files.py` | A file param is a content-addressed path `…/files/<sha256>/<name>`, so History and replay find it by its fingerprint |
 | Plugins | `sclab_web.plugins` entry points (`docs/contracts/plugins.md`) | Loaded in each Python process before the first dataset |
 
-The design keeps every one of these. A clean apply records the same History entry a run records today, so replay and
-the generated code don't change.
+The design keeps every one of these and builds on the split that exists:
+
+- `Step.compute(fn)` runs the heavy part on a shallow copy (`_step.py:425`); `_apply_changes` (`_step.py:78`) merges the
+  copy's writes and deletes. PCA, Neighbors, UMAP, Cluster, DE, scType and Doublet Detection go through it.
+- **Prepare** = resolve the params and slice the reads. **Compute** = `execute`: the step run headless on the slice,
+  diffing the work copy. **Apply** = `Session.apply`: `Step._run` with `compute` fed the job's outputs instead of
+  calling the function, so History, the results registry, citations, events and follow-ups come for free.
+- The writes-within test (section 1) uses the same diff `execute` takes.
+
+A clean apply records the same History entry a run records today, so replay and the generated code don't change.
 
 ## Terms
 
 | Term | Meaning |
 |---|---|
-| step I/O | a step's declared `reads` and `writes`, with templates resolved against the run's params |
+| step I/O | a step's declared `reads` and `writes` (an `IO`), with templates resolved against the run's params |
 | slice | one declared read or write: an obs column, an obsm key, an obsp graph, a layer, `X`, a var column, an uns key; optionally limited to a cell or gene subset |
 | job package | the manifest plus the input slices, written by prepare |
 | result package | the result manifest plus the output slices, written by the runner |
 | runner | what turns a package into a result: in-kernel, local process, browser worker, a cluster plugin |
 | data version | a stamp per data key that rises on every write (section 3) |
-| apply | validate the result, merge it atomically, record History |
+| apply | validate the result, merge it atomically through `Step._run`, record History |
 | stale | a job whose inputs changed after prepare |
 
 ## 1. Step I/O declaration
 
 **Proposal.** A class attribute `io` on sclab's `Step`, built from the types in `sclab.dataset.processor.schema`.
-`step_schema()` carries it as JSON under `"io"`, and `Session.io(step, params)` resolves it to concrete keys.
+`step_schema()` (also in `schema.py`) carries it as JSON under `"io"`, and `Session.io(step, params)` resolves it to
+concrete keys. The path type is `At`: `schema.Data` already exists as a Param type. The flags live inside `IO`, not on
+`Step`; only `io_version` is a `Step` attribute.
 
 ```python
-from sclab.dataset.processor.schema import IO, R, W, Param, Data
+from sclab.dataset.processor.schema import IO, R, W, Param, At
 
 class UMAP(Step):
     io = IO(
         reads=[R("obsp", "connectivities"),
                R("uns", "neighbors"),
-               R("obsm", Data("uns", "neighbors", "params", "use_rep"), optional=True)],
+               R("obsm", At("uns", "neighbors", "params", "use_rep"), optional=True)],
         writes=[W("obsm", "X_{n_components}Dumap")],
         per_cell=False,
         deterministic="env",
@@ -74,51 +84,53 @@ class UMAP(Step):
 
 | Field | Type | Rules |
 |---|---|---|
-| `R(kind, key, *, cells=None, genes=None, cols=None, optional=False)` | a read | `kind` ∈ `X`, `layers`, `obs`, `var`, `obsm`, `varm`, `obsp`, `varp`, `uns`. `key` is a template (`"{use_rep}"`, `"{layer}"`) over the **resolved** params (`resolved_params`, so `counts_layer` and `batch_key` are available), or a `Data(...)` path read from the dataset at prepare time. `cells` / `genes`: a param naming a bool obs / var column (`genes="{mask_var}"`) or a stored selection id; only those rows or columns are packaged. `cols`: a slice of obsm columns (`cols="{dims}"`). `optional`: packaged when present |
+| `R(kind, key, *, cells=None, genes=None, cols=None, optional=False)` | a read | `kind` ∈ `X`, `layers`, `obs`, `var`, `obsm`, `varm`, `obsp`, `varp`, `uns`. `key` is a template (`"{use_rep}"`, `"{layer}"`) over the **resolved** params (`resolved_params`, so `counts_layer` and `batch_key` are available), or an `At(...)` path read from the dataset at prepare time. `cells` / `genes`: a param naming a bool obs / var column (`genes="{mask_var}"`) or a stored selection id; only those rows or columns are packaged. `cols`: a slice of obsm columns (`cols="{dims}"`). `optional`: packaged when present |
 | `W(kind, key, *, optional=False)` | a write | Same templates. `optional`: may be absent from the result (e.g. Integration's anchor score, only with anchor flavors). A write's key is final at prepare: a step that picks a free key (DE's `key_added`) picks it then |
 | `per_cell` | bool | Each cell's outputs depend only on that cell's inputs. Allows applying after cells were dropped (section 7, case 4). Default False |
 | `reshapes` | `None`, `"obs"`, `"var"`, `"both"` | The step drops cells or genes, or rewrites `X`. Default None. Not a job in stages 2–4: it stays in-kernel (QC, Preprocess, Keep / Drop) |
 | `deterministic` | `True`, `"env"`, `False` | `True`: the same bits anywhere; `"env"`: the same bits in the same environment (BLAS, threads, GPU); `False`: varies between runs |
 | `seed` | param name or None | The param that seeds it (`random_state`); recorded, never left at None in a job |
-| `follow_ups` | step names | Steps the app runs in-kernel right after apply (Doublet Detection → Combine Doublet Calls) |
+| `follow_ups` | step names | Descriptive only. Doublet Detection → Combine Doublet Calls already runs from the step's end callback and is skipped on replay; the app must not run it again after apply |
 
 Rules:
 
-- **Reads are complete.** A runner gets only the declared slices. sclab tests each declaration by running the step on
-  the minimal AnnData built from its reads (`sclab.jobs.slice`) and checking that what it writes is within `writes`
-  (requests 3 and 5). A missing read fails that test, not a user's job.
+- **Reads are complete.** A runner gets only the declared slices. sclab tests each declaration by running the step
+  headless (`execute`) on the minimal AnnData built from its reads (`sclab.jobs.slice`), diffing the work copy, and
+  checking that what it writes is within `writes`. The same test cross-checks `writes` against the existing
+  `Step.outputs` (results registry). A missing read fails that test, not a user's job.
 - **`obs_names` always travel** (as a hash for remote runners, see section 12), and `var_names` whenever a
   var-aligned slice does. They align the result.
 - The JSON form is plain data: `{"reads": [{"kind": "obsm", "key": "{use_rep}", "cols": "{dims}"}], "writes": [...],
-  "per_cell": false, "reshapes": null, "deterministic": "env", "seed": "random_state", "follow_ups": []}`; a
-  `Data` path is `{"data": ["uns", "neighbors", "params", "use_rep"]}`.
+  "per_cell": false, "reshapes": null, "deterministic": "env", "seed": "random_state", "follow_ups": []}`; an
+  `At` path is `{"at": ["uns", "neighbors", "params", "use_rep"]}`.
 - A step without `io` runs in-kernel only, as today. Plugins opt in the same way (`docs/contracts/plugins.md` gains a
   section when this lands).
 
 ## 2. Current steps, declared
 
 Taken from the sclab sources (develop, 2026-12-17). Keys are resolved-param templates. "Job" means it can leave the
-kernel from stage 2.
+kernel from stage 2. Every step that cites also writes `uns["sclab"]["citations"]` (see section 3).
 
 | Step (`name`) | Reads | Writes | per_cell | Det. / seed | Job |
 |---|---|---|---|---|---|
 | QC (`qc`) | `layers/{layer}` (counts) | obs `n_genes_by_counts`, `total_counts`, `n_genes`, `barcode_rank`; var `n_cells_by_counts`, `mean_counts`, `pct_dropout_by_counts`, `total_counts`, `n_cells` | — | True / — | No: `reshapes="both"` (min counts, genes, cells) |
 | Preprocess (`preprocess`) | `layers/{layer}`, obs `{group_by}` | `X`, new layers, var HVG columns, obs metrics | — | env / — | No: `reshapes` (rewrites `X`, may subset genes) |
 | PCA (`pca`) | `X` (genes=`{mask_var}`), obs `{batch_key}` when `reference_batch`, `layers/{counts_layer}` when reference-batch HVGs | obsm `X_pca`, varm `PCs`, uns `pca` | False | env / `random_state` | Yes |
-| Integration (`integration`) | obsm `{use_rep}` or `X` (genes=`{mask_var}`), obs `{group_by}` | obsm `{use_rep or X}_{flavor}`, obs `{…}_anchor_score` (optional) | False | env / `random_state` | Yes, once it writes through `compute` (request 10) |
+| Integration (`integration`) | obsm `{use_rep}` or `X` (genes=`{mask_var}`), obs `{group_by}` | obsm `{use_rep or X}_{flavor}`, uns `{adjusted_basis}` (Seurat flavors), obs `{…}_anchor_score` (optional), uns `sclab/citations` | False | env / `random_state` | Yes, once it writes through `compute` (request 10) |
 | Neighbors (`neighbors`) | obsm `{use_rep}` (cols=`{dims}`), obs `{batch_key}` when `group_by_batch` | obsp `connectivities`, `distances`; uns `neighbors` | False | env / `random_state` | Yes |
-| UMAP (`umap`) | obsp `connectivities`, uns `neighbors`, obsm `Data(uns.neighbors.params.use_rep)` (optional) | obsm `X_{n_components}Dumap` | False | env / `random_state` | Yes |
+| UMAP (`umap`) | obsp `connectivities`, uns `neighbors`, obsm `At(uns.neighbors.params.use_rep)` (optional) | obsm `X_{n_components}Dumap` | False | env / `random_state` | Yes |
 | Cluster / Leiden (`cluster`) | obsp `connectivities` | obs `leiden` | False | env / `random_state` | Yes |
 | Differential Expression (`differential_expression`) | `layers/{layer}` or `X`, obs `{groupby}`, `{cell_identity}`, `{sample_key}` | uns `{key_added}` (picked free at prepare) | False | True / `random_state` (pseudobulk replicas) | Yes |
-| Doublet Detection (`doublet_detection`) | `layers/{layer}`, obs `{clusters}` (scDblFinder) | obs `{flavor}_label`, `{flavor}_score`, `{flavor}_cluster` (optional) | False | env / `random_state` | Yes; `follow_ups=["combine_doublets"]`; R backend in-kernel only |
+| Doublet Detection (`doublet_detection`) | `layers/{layer}`, obs `{clusters}` (scDblFinder) | obs `{flavor}_label`, `{flavor}_score`, `{flavor}_cluster` (optional) | False | env / `random_state` | Yes; `follow_ups=["combine_doublets"]` (descriptive); the R backend runs outside `compute`, in-kernel only |
 | Transfer Metadata (`transfer_metadata`) | obs `{group_key}`, `{column}`; obsp `connectivities`, `distances` | obs `transferred_{column}`, `…_error`, `…_proportion` | False | True / — | Yes, once it writes through `compute` (request 10) |
-| scType (`sctype`) | `X` or `layers/{layer}`, file `{markers_path}`, obs `{cluster_key}`; without clusters uns `{neighbors_key}` and obsp `Data(uns.{neighbors_key}.connectivities_key)` | obs `{key_added}`, `{key_added}_noNA`, `{key_added}_score`; obsm `{key_added}_scores` (optional) | False (scales genes across cells) | True / — | Yes |
+| scType (`sctype`) | `X` or `layers/{layer}`, file `{markers_path}`, obs `{cluster_key}`; without clusters uns `{neighbors_key}` and obsp `At(uns.{neighbors_key}.connectivities_key)` | obs `{key_added}`, `{key_added}_noNA`, `{key_added}_score`; obsm `{key_added}_scores` (optional) | False (scales genes across cells) | True / — | Yes |
 | CellTypist (plugin, label transfer by model) | `layers/{layer}`, obs `{over_clustering}`, file `{model}` | obs `{key_added}_label`, … | True without majority voting | env / — | Yes |
 
 Notes:
 
-- Neighbors has no `key_added`: every graph is `obsp/connectivities`. "Save under a new name" (section 7) is not
-  offered for it unless sclab adds one (request 11, optional).
+- Neighbors has no `key_added`: every graph is `obsp/connectivities`, and UMAP, Cluster, Transfer Metadata and scType
+  read that fixed key. A `key_added` needs a `neighbors_key` on each of them: hard, planned for 0.6 (request 11). Until
+  then Neighbors offers only Overwrite or Keep (section 7).
 - PCA with `mask_var="highly_variable"` packages only the HVG columns of `X`: about a tenth of the matrix.
 - Few steps are truly per-cell. Most that look it (scType, cell-cycle scores) scale or pool across cells.
 
@@ -139,17 +151,18 @@ Staleness is checked on a job's **inputs**, not on the whole dataset.
   never gets an old stamp back. A deleted key leaves the table.
 - `axis/obs` and `axis/var` stamp the cells and genes themselves: a Keep / Drop, QC filter or gene subset bumps the
   axis, not every obs-aligned key. A rewrite of a key's content bumps that key.
-- `uns/sclab` (History, selections, views, results registry) is not tracked.
+- `uns/sclab` (History, selections, views, results registry) is not tracked. Its `citations` key is written by
+  Integration and any step that cites: it is excluded from stamping and merged on apply.
 - `lineage`: random, made when the table is created. A job records it.
 
-**Who bumps.**
+**Who bumps.** There is no single write choke point, so several places stamp:
 
 | Writer | How |
 |---|---|
-| sclab steps via `compute` | `_apply_changes` already knows each key set or deleted: it stamps them |
-| sclab in-place steps and `Session` edits (column edits, `filter_rows`, Layer roles, merges) | `ProcessorCore` diffs a cheap fingerprint (as `live.fingerprint`: identity, shape, dtype, column signature) before and after the run and stamps what changed |
-| Apply of a job result | Stamps every written key (in the same atomic merge) |
-| A notebook on the app's kernel | `live.after_cell` already diffs fingerprints: it stamps the changed keys too |
+| sclab steps via `compute`, and `Session.apply` | `_apply_changes` knows each key set or deleted: it stamps them (the same merge applies a job's outputs) |
+| In-place steps and `Session` edits (column edits, `filter_rows`, Layer roles, merges) | `_sync_step_history`, after every History entry, diffs a cheap fingerprint (as `live.fingerprint`: identity, shape, dtype, column signature) before and after and stamps what changed |
+| In-place mutation (Preprocess normalizing `X`) | Defeats an identity, shape and dtype fingerprint: steps with `reshapes` stamp every key they declare instead |
+| A notebook on the app's kernel | `live.after_cell` already diffs fingerprints: it calls `Session.stamp(keys)` for the changed keys |
 | Anything else (a plain script that reopens the file) | Not seen. Covered by the hash fallback below |
 
 **Saved with the dataset.** h5ad, zarr, restore points and the moved `.h5ad` of a backend switch carry it in `uns`.
@@ -282,14 +295,18 @@ result package.
    `Step.runtime_params`, e.g. `backend`); anything else is refused, as a replay that records other params is.
 8. Package paths are relative and stay inside the package (no `..`, no links).
 
-**Apply (atomic).** In the kernel (or the browser's Python), one call `job.apply`:
+**Apply (atomic).** One call, `job.apply`, which is `Session.apply`: `Step._run` with `compute` fed the job's outputs
+instead of calling the step's function. So `_apply_changes` merges, stamps and keeps `uns["sclab"]["citations"]`, and
+History, the results registry (`outputs()`), citations and the step's dataset events behave as for a run.
 
 1. Validate; read outputs into memory (new objects, nothing assigned).
 2. Staleness check (section 7) against the current stamps; ask when not clean.
-3. Assign every output, stamp the keys, record the History entry, update the results registry (`outputs()`), run
-   `follow_ups` and publish the step's dataset events. Each previous value is kept until the end: an exception
-   restores them all and removes the entry. The data is then exactly as before ("Apply failed · data unchanged").
-4. The job becomes `applied`; the app refreshes panels, results and the plot (`plot` as a run's).
+3. Run `_run` with the outputs. It records the **prepare-time** `resolved_params` (they read the live `batch_key`,
+   `counts_layer` and DE keys at prepare) and never calls `resolved_params` again. It does not run `follow_ups`: Doublet
+   Detection's Combine runs from the step's end callback and is skipped on replay, so the app must not run it after apply.
+4. Rollback is cheap: `_apply_changes` assigns references, so keeping the old references costs O(keys). An exception
+   restores them all and removes the entry ("Apply failed · data unchanged").
+5. The job becomes `applied`; the app refreshes panels, results and the plot (`plot` as a run's).
 
 ## 6. Life cycle and job store
 
@@ -339,7 +356,7 @@ At apply, the job's recorded stamps are compared with the dataset's, checked in 
 |---|---|---|---|---|
 | 4 | `axis/obs` changed (cells dropped) | Stale, unless `per_cell` | per-cell: Apply (to the cells left); else as case 3 | per-cell: normal entry, `cells_applied` noted |
 | 3 | a read's stamp changed (or its hash, without lineage) | Stale | **Re-run** (params prefilled) · Discard · Apply anyway | Apply anyway: entry `stale: true`, row "From older inputs · not reproducible" |
-| 2 | reads unchanged, a write's stamp changed (written meanwhile) | Output conflict | **Overwrite** · Keep current · Save under a new name | normal entry (Save as: params carry the new key) |
+| 2 | reads unchanged, a write's stamp changed (written meanwhile) | Output conflict | **Overwrite** · Keep current · Save under a new name (only with a key param) | normal entry (Save as: params carry the new key) |
 | 1 | reads and writes unchanged | Clean | Apply (or auto-apply) | normal entry |
 
 `axis/var` changed (genes dropped) is case 3 for a step that reads var-aligned slices, and ignored otherwise.
@@ -348,10 +365,10 @@ At apply, the job's recorded stamps are compared with the dataset's, checked in 
 Recording its entry at the apply position is then a faithful replay order, whatever ran in between. Case 2's
 Overwrite keeps that too: it is a re-write of the outputs. Only Apply anyway breaks it, and it is marked.
 
-**Save under a new name** works only for steps whose output key is a param (`key_added`, DE's `name`, scType's
-`key_added`, CellTypist's `key_added`): the app re-keys the outputs and records the param with the new key.
-Embeddings with a fixed name (UMAP `X_2Dumap`) get a suffixed key (`X_2Dumap_2`) and a note in the entry
-(`renamed: {"X_2Dumap": "X_2Dumap_2"}`); its code adds the rename line. Neighbors offers only Overwrite or Keep.
+**Save under a new name** is offered only for steps that have a key param (`key_added`, DE's `name`, scType's and
+CellTypist's `key_added`): the app re-runs the apply with that param changed, so the entry records the new key. There is
+no rename record: replay and `history_hash` use only step and params. Steps with fixed output names (UMAP `X_2Dumap`,
+Neighbors) offer Overwrite or Keep.
 
 **Downstream flags.** Every History entry records its read stamps (`inputs`, request 7). An entry is flagged when one
 of its inputs was rewritten later: "Ran on the previous UMAP 2D". This is computed in the app from the History and
@@ -373,6 +390,7 @@ The entry is recorded at apply time with today's fields, plus (Proposal):
   with `deterministic: "env"` replayed in another environment may differ in the last bits, as today.
 - `stale: true` entries replay on whatever inputs exist at that point: the replay warns "Replayed on current inputs".
 - Code: `to_code(params)` unchanged; a comment line `# UMAP · Local process · job j-7f3a9c2e` above the block.
+- `params` are the prepare-time `resolved_params`; apply records them as they are.
 - History rows show the runner as a muted tag when it is not this kernel or this browser.
 - The in-kernel runner records no `job` block: its entries look as they do today.
 
@@ -491,7 +509,7 @@ ever applied automatically; cases 2–4 always ask (open question 2).
 **Dialogs.**
 
 - Output conflict: "UMAP 2D changed since this job started" · "Keep current or replace it with this job's"
-  · **Overwrite** · Keep current · Save as… (name field, "UMAP 2D (2)").
+  · **Overwrite** · Keep current · Save as… (name field; only for steps with a key param).
 - Stale: "Inputs changed · PCA ran again since this job started" · **Re-run** · Discard · Apply anyway
   (its tooltip: "From older inputs · not reproducible").
 - Cells dropped: "1,200 cells dropped since this job started" · per-cell: "Applies to the 98,800 cells left" ·
@@ -534,37 +552,60 @@ outside edits); "Ran on the previous UMAP 2D" (muted) on flagged rows.
 
 | Stage | Scope | Done when |
 |---|---|---|
-| 1 | This doc; sclab's I/O contract (requests below) | Reviewed by the user and scLab Dev; requests 1–7 accepted |
+| 1 | This doc; sclab's I/O contract (requests below) | Reviewed by the user and scLab Dev; the Plan's batches A–D accepted |
 | 2 | Data versions; prepare and apply; job store; in-kernel and local-process runners; fake runner; job tray, Apply, the three dialogs; History fields | A UMAP run on Local process survives Cancel of another step, a kernel restart and a closed tab, and applies cleanly; the four cases tested with the fake runner (`tests/py/test_jobs.py`, `test:jobs`); `check:kernel-jobs` on a real server |
 | 3 | A cluster runner (private plugin) | The plugin's tests in its own repo; this repo only gains generic hooks it asked for |
 | 4 | Browser worker runner; other backends | UMAP on a second Pyodide worker for a dataset near the main heap's limit |
+
+## Plan
+
+scLab Dev's batches. A–D are additive and could land before sclab 0.5.0, marked provisional.
+
+| Batch | Scope | Requests |
+|---|---|---|
+| A | `IO`, `R`, `W`, `At` types, `io_version`, flags inside `IO`, `"io"` in `step_schema`, `Session.io` | 1, 2, 8 |
+| B | Core declarations, `slice`, the writes-within test, Integration and Transfer Metadata onto `compute` | 3, 9, 10 |
+| C | Data versions | 4 |
+| D | `Session.apply` on `_run` / `compute`; History `job`, `inputs`, `stale`, `cells_applied` | 6, 7 |
+| E (later) | The `write_inputs` / `execute` / `read_outputs` package format, 1–2 batches. Unchecked: zarr and numcodecs in Pyodide | 5 |
+| 0.6 | Neighbors `key_added` | 11 |
+
+Release split, **pending the user's decision**: E and `key_added` go in 0.6 unless the stage-2 local runner must ship
+with 0.5.
 
 ## Requests to sclab
 
 What scLab Dev would provide (names are proposals):
 
-1. **`Step.io`** and the types `IO`, `R`, `W`, `Data` in `sclab.dataset.processor.schema`; `step_schema()` emits
-   `"io"`; `Session.io(step, params)` → the resolved reads and writes (concrete keys, `Data` paths read, subsets).
+1. **`Step.io`** and the types `IO`, `R`, `W`, `At` in `sclab.dataset.processor.schema` (`Data` is taken);
+   `step_schema()` (same file) emits `"io"`; `Session.io(step, params)` → the resolved reads and writes (concrete keys,
+   `At` paths read, subsets).
 2. **`Step.io_version`** (int, default 1), bumped when a step's outputs or their meaning change; recorded in jobs.
-3. **Declarations for the core steps** (section 2), and a test per step that runs it on `sclab.jobs.slice(adata,
-   io)` and checks its writes are within `writes`.
-4. **Data versions**: `uns["sclab"]["data_versions"]` (section 3), stamped by `_apply_changes`, by a fingerprint
-   diff around in-place runs and `Session` edits, created for files without one; `Session.data_versions()`;
-   `Session.stamp(keys)` for writers outside sclab (the live notebook hook).
-5. **`sclab.jobs`**: `slice(adata, io) -> AnnData` (views, no copies where possible), `write_inputs(adata, io,
-   path)`, `execute(manifest, adata) -> outputs` (the step's function on the minimal AnnData in a headless core with
-   the manifest's `context`), `read_outputs(path)`.
-6. **`Session.apply(step, params, outputs, *, slot=None, job=None, rename=None)`**: atomic assign with rollback,
-   stamps, the History entry (with `job`, `inputs`), results registry, `follow_ups`, the step's dataset events; a
-   typed error and no change on failure. Plus `Step.runtime_params` (the keys a run may resolve, e.g. `backend`).
-7. **History fields** `job`, `inputs`, `stale`, `renamed`, `cells_applied` documented in `_history.py`; `inputs`
-   recorded for every run, not only jobs; replay ignores `job`; codegen adds the runner comment and the rename line.
-8. **`per_cell`, `reshapes`, `deterministic`, `seed`, `follow_ups`** as step attributes (Doublet Detection's Combine
-   becomes a declared follow-up).
-9. **Seeds never None in a job**: a step whose seed defaults to None (Doublet Detection's `default_seed`) resolves it
-   in `resolved_params`.
+3. **Declarations for the core steps** (section 2), and a test per step that runs `execute` on `sclab.jobs.slice(adata,
+   io)`, diffs the work copy and checks its writes are within `writes`; it cross-checks `writes` against `Step.outputs`
+   and asserts generically that a resolved seed is never None (request 9).
+4. **Data versions**: `uns["sclab"]["data_versions"]` (section 3), stamped in `_apply_changes` and, via a fingerprint
+   diff, in `_sync_step_history` after every entry; steps with `reshapes` stamp every key they declare; `citations`
+   excluded; created for files without one; `Session.data_versions()`; `Session.stamp(keys)` (trivial) for writers
+   outside sclab (the live notebook hook).
+5. **`sclab.jobs`** (batch E): `slice(adata, io) -> AnnData` (views, no copies where possible), `write_inputs(adata, io,
+   path)`, `execute(manifest, adata) -> outputs` (the step run headless on the slice, diffing the work copy, with the
+   manifest's `context`), `read_outputs(path)`.
+6. **`Session.apply(step, params, outputs, *, slot=None, job=None)`**: `Step._run` with `compute` fed the outputs;
+   records the prepare-time `resolved_params` and never calls `resolved_params`; keeps old references for O(keys)
+   rollback; a typed error and no change on failure. Plus `Step.runtime_params` (the keys a run may resolve, e.g.
+   `backend`).
+7. **History fields** `job`, `inputs`, `stale`, `cells_applied` documented in `_history.py`; `inputs` recorded for every
+   run, not only jobs; replay ignores `job`; codegen adds the runner comment. No `renamed`: it conflicts with replay and
+   `history_hash`, which use only step and params.
+8. **`per_cell`, `reshapes`, `deterministic`, `seed`, `follow_ups`** as fields of `IO`, not of `Step`. `follow_ups` is
+   descriptive (Doublet Detection's Combine already runs from the end callback).
+9. **Seeds never None in a job.** Holds already for Doublet Detection (`resolved_params` fills `default_seed`); it only
+   needs the generic assert in request 3's test.
 10. **Integration and Transfer Metadata through `compute`**, so their writes are isolated like the background steps'.
-11. Optional: a `key_added` for Neighbors (several graphs side by side; Save under a new name for graphs).
+    Easy: Integration's stdout capture moves to `broker.jobs.output()`, as Doublet Detection does.
+11. **Neighbors `key_added`** (0.6, hard): several graphs side by side. UMAP, Cluster, Transfer Metadata and scType read
+    the fixed `obsp/connectivities`, so each needs a `neighbors_key`.
 
 ## Open questions
 
