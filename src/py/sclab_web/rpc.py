@@ -1893,6 +1893,11 @@ def _unset(step: str, slot: str | None, names: list) -> None:
     _session().unset(step, list(names), slot=slot)
 
 
+# params the app keeps out of view (the user's call, 2026-12-17): they keep their defaults and are still recorded and
+# replayed; asked scLab Dev to hide them in sclab itself
+APP_HIDDEN = {"umap": {"zero_center"}}
+
+
 @method("step.panel_state")
 def step_panel_state(step: str, params: dict | None = None, slot: str | None = None, unset: list | None = None):
     """The panel's state; ``install``: the bundled feature that provides what the current params
@@ -1922,7 +1927,16 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
+    _hide_app_params(step, state)
     return _adapt_panel(step, state)
+
+
+def _hide_app_params(step: str, state: dict) -> dict:
+    """APP_HIDDEN's params of ``step``: kept (value, replay) but not visible."""
+    for name in APP_HIDDEN.get(step, ()):
+        if isinstance(ps := (state.get("params") or {}).get(name), dict):
+            ps["visible"] = False
+    return state
 
 
 def _roles_reason(step: str, state: dict) -> str | None:
