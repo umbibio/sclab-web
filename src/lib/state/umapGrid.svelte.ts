@@ -277,7 +277,11 @@ class UmapGridState {
     const key = `${datasets.currentId ?? ''}|${dataset.summary?.name ?? ''}|${dataset.summary?.n_obs ?? 0}`;
     if (key === this.owner) return;
     this.owner = key;
-    if (this.running) return;
+    if (this.running) {
+      // another dataset while the grid runs: it stops after the layout running, its panels are dropped
+      this.stop = true;
+      this.cancelling = true;
+    }
     this.meta = null;
     this.panels = [];
     this.color = null;
@@ -302,6 +306,7 @@ class UmapGridState {
     this.asked = params;
     this.progress = { done: 0, total };
     const t0 = Date.now();
+    const own = this.owner;
     log.event(`UMAP grid · started · ${GRID_TEXT.combos(total)}`);
     try {
       for (const k of params.n_neighbors) {
@@ -312,6 +317,7 @@ class UmapGridState {
             if (e.type === 'progress' && e.label === 'UMAP grid' && e.total) this.progress = { done: base + (e.done ?? 0), total };
           },
         });
+        if (this.owner !== own) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
         const { coords: _c, cells, panels: _p, seconds: _s, ...rest } = res;
         this.meta ??= { ...rest, cells: cells ?? null };
         this.panels = [...this.panels, ...splitPanels(res)];
@@ -325,7 +331,12 @@ class UmapGridState {
     } catch (e) {
       const info = toErrorInfo(e);
       this.seconds = (Date.now() - t0) / 1000;
-      if (info.type === 'Cancelled' || info.type === 'KeyboardInterrupt') {
+      if (this.owner !== own) {
+        this.meta = null;
+        this.panels = [];
+        this.color = null;
+        this.colorOf = '';
+      } else if (info.type === 'Cancelled' || info.type === 'KeyboardInterrupt') {
         this.note = GRID_TEXT.canceled(this.panels.length, total);
         log.event(`UMAP grid · ${this.note}`);
       } else if (info.type !== 'Stopped') {
