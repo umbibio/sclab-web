@@ -94,6 +94,8 @@
     "test:umap-grid": "node scripts/test-umap-grid.mjs",
     "test:url-args": "node scripts/test-url-args.mjs",
     "test:url-args-ui": "node scripts/test-url-args-ui.mjs",
+    "test:barcode-cap": "node scripts/test-barcode-cap.mjs",
+    "test:barcode-cap-ui": "node scripts/test-barcode-cap-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {
