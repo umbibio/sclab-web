@@ -160,10 +160,11 @@ HEAD_BYTES = 64 * 1024
 
 
 def clean_tags(tags: Any) -> list:
-    """Organism tags as kept: trimmed, lower case, unique, non-empty (as storage/library.ts cleanTags)."""
+    """Genome tags as kept: trimmed, inner spaces single, case kept ("GRCh38"), unique, non-empty (as
+    storage/library.ts cleanTags)."""
     out: list = []
     for t in tags or []:
-        t = str(t or "").strip().lower()
+        t = " ".join(str(t or "").split())
         if t and t not in out:
             out.append(t)
     return out

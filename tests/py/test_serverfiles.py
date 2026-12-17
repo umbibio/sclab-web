@@ -63,10 +63,10 @@ def test_list_whole_tree_with_fingerprints(sf):
 def test_tags_sidecar(sf):
     S, root = sf
     assert S.tags() == {"tags": {}}
-    S.set_tags("markers.csv", ["Mouse", " mouse ", "Human"])
+    S.set_tags("markers.csv", ["GRCm39", " GRCm39 ", "Tg  ME49"])  # genomes: case kept, spaces single
     S.set_tags("tables/markers.csv", [])
-    assert S.tags() == {"tags": {"markers.csv": ["mouse", "human"], "tables/markers.csv": []}}
-    assert side(root) == {"markers.csv": ["mouse", "human"], "tables/markers.csv": []}
+    assert S.tags() == {"tags": {"markers.csv": ["GRCm39", "Tg ME49"], "tables/markers.csv": []}}
+    assert side(root) == {"markers.csv": ["GRCm39", "Tg ME49"], "tables/markers.csv": []}
     S.set_tags("markers.csv", None)  # back to never set
     assert S.tags()["tags"] == {"tables/markers.csv": []}
     assert serverfiles.tags_of(str(root), "tables/markers.csv") == [] and serverfiles.tags_of(str(root), "markers.csv") is None
@@ -161,14 +161,14 @@ def test_library_organisms(tmp_path):
     src.write_text("gene\nENSMUSG00000000001\n")
     f = L.add(str(src), "m.csv", "markers", move=False)["file"]
     assert "organisms" not in f
-    assert L.set_organisms(f["sha256"], ["Mouse", "mouse"])["file"]["organisms"] == ["mouse"]
-    assert L.list()["files"][0]["organisms"] == ["mouse"]
+    assert L.set_organisms(f["sha256"], ["GRCm39", " GRCm39"])["file"]["organisms"] == ["GRCm39"]
+    assert L.list()["files"][0]["organisms"] == ["GRCm39"]
     assert "organisms" not in L.set_organisms(f["sha256"], None)["file"]
     assert L.head(f["sha256"], 4)["text"] == "gene"
     g = L.add(str(tmp_path / "m.csv"), "n.csv", "markers", move=False, organisms=["Rat"])  # same fingerprint: existing
     assert g["existing"] is True
     src.write_text("other\n")
-    assert L.add(str(src), "o.csv", "table", move=False, organisms=["Rat"])["file"]["organisms"] == ["rat"]
+    assert L.add(str(src), "o.csv", "table", move=False, organisms=["mRatBN7.2"])["file"]["organisms"] == ["mRatBN7.2"]
 
 
 # ---------------------------------------------------------------- through a real kernel
