@@ -4,6 +4,9 @@
 //   1. R methods: the Settings › Backend switch (a kernel with R only; its note; on/off kept per server address), the
 //      off-state reason's link, the replay stop's card ("Turn on R methods" next to Cancel; Cancel; turning on goes on
 //      with the replay) and the browser / no-R variant (a toast, no button);
+//   2. the counts caveat: the step panel's amber line (the layer in monospace, " · <reason>", the Layer roles link; Run
+//      not blocked; sclab's other warnings stay apart), the Layer roles row (Detected amber, Keep), the header's "Check
+//      counts" tag (opens Layer roles; gone after Keep or with another Raw counts layer);
 //
 //   node scripts/test-dev76-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -33,7 +36,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, rMethods, R_TEXT, runtime, dataset, steps, toasts, ui, openPending } = U;
-const { BackendSection, Toasts, NeedsLoad, StepPanel } = U;
+const { BackendSection, Toasts, NeedsLoad, StepPanel, TopBar, countsCheck, COUNTS_TEXT, ROLES_STEP } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -139,6 +142,67 @@ eq([toasts.items.at(-1).text, toasts.items.at(-1).act], ['Replay stopped at Doub
 ok(!text(h).includes(R_TEXT.turnOn), 'R: no "Turn on R methods" in the browser');
 rMethods.dismiss();
 toasts.clear?.();
+
+// ================================================================ 2. counts caveat
+const keyOf = (step) => steps.items.find((i) => i.step.name === step)?.key;
+const showPanel = async (key, params = {}) => {
+  steps.pick(key);
+  await until(() => !!steps.panels[key] && !steps.busy, `${key} panel`);
+  steps.panels[key] = await mock.call('step.panel_state', { step: steps.item(key).step.name, params });
+};
+ok(!html(TopBar).includes('data-counts-tag'), 'counts: no tag with integer counts');
+d76.floatCounts = true;
+dataset.summary = await mock.call('dataset.summary', {});
+h = html(TopBar);
+ok(h.includes('data-counts-tag') && text(h).includes(COUNTS_TEXT.tag), 'counts: the header\'s "Check counts" tag');
+eq(COUNTS_TEXT.tag, 'Check counts', 'counts: the tag\'s words');
+// the step panel (QC): the amber line, the layer in monospace, the reason after " · ", the Layer roles link
+const qcKey = keyOf('qc');
+await showPanel(qcKey);
+h = html(StepPanel);
+const line = h.replace(/<!--[^>]*-->/g, '').match(/<p class="warn[^"]*" data-counts-warning[^>]*>([\s\S]*?)<\/p>/);
+ok(line, 'counts: QC\'s amber line');
+eq(text(line[1]), "Layer counts doesn't look like raw counts · not whole numbers · Layer roles", 'counts: "Layer counts doesn\'t look like raw counts · not whole numbers · Layer roles"');
+ok(/<code class="mono[^"]*">counts<\/code>/.test(line[1]), 'counts: the layer name in monospace');
+ok(/<button[^>]*>Layer roles<\/button>/.test(line[1]), 'counts: "Layer roles" is a link');
+ok(!text(h).includes('Warning: Layer counts'), 'counts: not repeated as a "Warning:" line');
+eq(steps.canRun(qcKey), true, 'counts: Run is not blocked');
+// sclab's own warning beside it stays on its line
+steps.panels[qcKey] = { ...steps.panels[qcKey], warning: `Few cells; ${steps.panels[qcKey].counts_warning.text}` };
+h = html(StepPanel);
+ok(text(h).includes('Warning: Few cells') && !text(h).includes('Warning: Few cells; Layer'), 'counts: another warning keeps its own line');
+// Preprocess and Doublet detection carry it too; another step doesn't
+for (const st of ['preprocess', 'doublet_detection']) {
+  await showPanel(keyOf(st));
+  ok(html(StepPanel).includes('data-counts-warning'), `counts: ${st} shows the line`);
+}
+await showPanel(keyOf('pca') ?? keyOf('neighbors'));
+ok(!html(StepPanel).includes('data-counts-warning'), 'counts: a step that doesn\'t read counts has no line');
+// the link and the tag open Layer roles
+ui.goto('data');
+eq(countsCheck.openRoles(), true, 'counts: Layer roles opens');
+eq([ui.section, ui.itab, steps.item(steps.sel)?.step.name], ['analyze', 'step', ROLES_STEP], 'counts: Analyze, the Step tab, Layer roles');
+// Layer roles: the counts row's Detected cell amber with the reason, and Keep
+const rolesKey = keyOf(ROLES_STEP);
+await showPanel(rolesKey);
+h = html(StepPanel).replace(/<!--[^>]*-->/g, '');
+const cell = h.match(/<td class="amber-cell[^"]*" data-counts-cell[^>]*>([^<]*)<\/td>/);
+ok(cell && cell[1].endsWith(' · not whole numbers'), `counts: the counts row's Detected cell amber with the reason (${cell?.[1]})`);
+const row = h.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*data-counts-cell(?:(?!<\/tr>)[\s\S])*<\/tr>/)?.[0] ?? '';
+ok(/<td class="mono[^"]*">counts<\/td>/.test(row) && /<button[^>]*>Keep<\/button>/.test(row), 'counts: "Keep" in the counts row');
+ok(!h.includes('data-counts-warning'), 'counts: Layer roles itself has no link line');
+countsCheck.keep();
+ok(!html(TopBar).includes('data-counts-tag'), 'counts: Keep: the tag goes');
+h = html(StepPanel);
+ok(h.includes('data-counts-cell') && !/>Keep<\/button>/.test(h), 'counts: Keep: the cell stays amber, the button goes');
+// another Raw counts layer (the caveat gone, or naming another layer): no tag
+d76.floatCounts = false;
+dataset.summary = await mock.call('dataset.summary', {});
+ok(!html(TopBar).includes('data-counts-tag'), 'counts: another Raw counts layer: no tag');
+dataset.summary = { ...dataset.summary, counts_warning: { layer: 'raw2', reason: 'negative values', text: "Layer raw2 doesn't look like raw counts · negative values" } };
+ok(html(TopBar).includes('data-counts-tag'), 'counts: a caveat on another layer shows the tag again');
+d76.floatCounts = false;
+dataset.summary = await mock.call('dataset.summary', {});
 
 console.log(`dev76 UI: ${n} checks passed`);
 process.exit(0);

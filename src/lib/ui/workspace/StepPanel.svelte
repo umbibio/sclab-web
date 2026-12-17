@@ -49,6 +49,7 @@
   import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
   import KeepDropFilters from './KeepDropFilters.svelte';
   import { basisName } from '../../state/plots.svelte';
+  import { countsCheck, countsParts, COUNTS_TEXT } from '../../state/countsCheck.svelte';
 
   const name = $derived(steps.sel);
   const schema = $derived(steps.schema(name));
@@ -125,6 +126,13 @@
   const shownActions = $derived(gp ? [] : (schema?.actions ?? []).filter((a) => steps.actionShown(a.name)));
   /** Guided Pseudotime: the first section's reason ("Fix Start above" for Start's) */
   const blockedLine = $derived(gp ? pseudotime.runLine(name) : reasons.blocked);
+  /** sclab dev76's counts caveat (QC, Preprocess, Doublet detection): its own amber line, the layer in monospace, with
+   *  the Layer roles link; it doesn't block Run. sclab's other warnings stay on the "Warning:" line. */
+  const countsW = $derived(panel?.counts_warning ?? null);
+  const countsLine = $derived(countsW ? countsParts(countsW) : null);
+  const warnRest = $derived(
+    countsW ? (panel?.warning ?? '').split('; ').filter((w) => w.trim() && w !== countsW.text).join('; ') : (panel?.warning ?? ''),
+  );
   const shown = $derived(schema && panel && !gp ? schema.params.filter((p) => panel.params[p.name]) : []);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
   const errLine = $derived(
@@ -346,6 +354,9 @@
                 rawOther={panel?.layer_roles?.raw_other ?? null}
                 later={false}
                 locked={ctlOff}
+                counts={countsCheck.warning}
+                keep={countsCheck.tag}
+                onkeep={() => countsCheck.keep()}
                 prefix="step-roles"
                 onchange={(f) => {
                   steps.setValue(name, 'roles', f.roles);
@@ -486,10 +497,18 @@
           {#if blockedLine && !reasons.unavailable && !busy && !ui.tableFetching}
             <p class="cap"><NeedsLoad message={blockedLine} /></p>
           {/if}
-          {#if panel.warning}
+          {#if countsLine}
+            <p class="warn" data-counts-warning>
+              <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:1px" />
+              <span
+                >{countsLine.head}{#if countsLine.layer}<code class="mono">{countsLine.layer}</code>{/if}{countsLine.tail}{#if rolesKey && !rolesStep}{' · '}<button type="button" class="linkbtn cclink" onclick={() => countsCheck.openRoles()}>{COUNTS_TEXT.layerRoles}</button>{/if}</span
+              >
+            </p>
+          {/if}
+          {#if warnRest}
             <p class="warn">
               <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:1px" />
-              <span>Warning: {panel.warning}</span>
+              <span>Warning: {warnRest}</span>
             </p>
           {/if}
           {#if panel.error}
@@ -559,6 +578,12 @@
     color: var(--sc-muted);
     font-size: 12px;
     overflow-wrap: anywhere;
+  }
+  .linkbtn.cclink {
+    margin-left: 0;
+  }
+  .warn code {
+    font-size: inherit;
   }
   .linkbtn {
     border: 0;

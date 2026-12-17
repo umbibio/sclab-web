@@ -5,6 +5,9 @@
 // another layer) or keeps this one ("Keep" in Layer roles): kept for this layer and reason, for the session.
 import type { CountsWarning } from '../backend';
 import { dataset } from './dataset.svelte';
+import { ROLES_STEP } from './expression';
+import { steps } from './steps.svelte';
+import { ui } from './ui.svelte';
 
 /** The strings (spec 2026-12-16). */
 export const COUNTS_TEXT = {
@@ -14,6 +17,19 @@ export const COUNTS_TEXT = {
   tag: 'Check counts',
   keep: 'Keep',
 };
+
+/** The line in parts, for the layer name in monospace: "Layer ", "counts", " doesn't look like raw counts · not whole
+ *  numbers" (sclab's "(…)" already " · <reason>": rpc counts_note). */
+export function countsParts(w: CountsWarning): { head: string; layer: string; tail: string } {
+  const head = 'Layer ';
+  return w.text.startsWith(`${head}${w.layer} `)
+    ? { head, layer: w.layer, tail: w.text.slice(head.length + w.layer.length) }
+    : { head: '', layer: '', tail: w.text };
+}
+
+/** Layer roles' Detected cell of the counts layer: its detected kind with the caveat's reason ("Scaled or other · not
+ *  whole numbers"), in the amber conflict style. */
+export const countsDetected = (label: string, w: CountsWarning) => `${label} · ${w.reason}`;
 
 const keyOf = (name: string, w: CountsWarning) => `${name}\u0000${w.layer}\u0000${w.reason}`;
 
@@ -30,6 +46,15 @@ class CountsCheck {
   get tag(): boolean {
     const w = this.warning;
     return !!w && !this.kept.includes(keyOf(dataset.summary!.name, w));
+  }
+
+  /** The step Layer roles (the header tag, the panel's link): false when the row has no such step. */
+  openRoles(): boolean {
+    const key = steps.items.find((i) => i.step.name === ROLES_STEP)?.key;
+    if (!key) return false;
+    ui.goto('analyze');
+    steps.pick(key);
+    return true;
   }
 
   /** "Keep": the user confirms the current counts layer; the tag goes (the panels' line stays: it is sclab's). */
