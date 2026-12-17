@@ -32,6 +32,9 @@
   import { LAB } from '../../state/labStrings';
   import { debugFlags } from '../../state/debugFlags.svelte';
   import { GRID_TEXT, umapGrid } from '../../state/umapGrid.svelte';
+  import { queue } from '../../state/queue.svelte';
+  import { QUEUE_TEXT } from '../../state/queueModel';
+  import JobTray from './JobTray.svelte';
 
   const sum = $derived(dataset.summary);
   const cur = $derived(datasets.current);
@@ -82,6 +85,18 @@
     if (job.phase === 'native') return `${name} not interruptible`;
     return `${name} running ${clock.since(job.startedAt)}\u00a0s`;
   });
+  // the step queue's tray button: "PCA · 2 queued" while busy; with steps the queue didn't run, "1 not run" when idle
+  const trayText = $derived(
+    queue.keys.length && queue.head
+      ? QUEUE_TEXT.trayBusy(steps.label(queue.head), queue.keys.length)
+      : jobText || (queue.notRun.length ? QUEUE_TEXT.notRunTray(queue.notRun.length) : ''),
+  );
+  const trayable = $derived(queue.keys.length > 0 || queue.notRun.length > 0);
+  let tray = $state(false);
+  $effect(() => {
+    if (!trayText) tray = false;
+  });
+
   // a Zarr too large to load stays view only (LayoutB viewReason)
   const viewReason = $derived(
     datasets.none
@@ -106,9 +121,15 @@
   // the switcher closes on a click outside it (and outside the dataset button) or Escape
   function onDown(e: PointerEvent) {
     if (kmenu && !(e.target as HTMLElement | null)?.closest?.('[data-kmenu-wrap]')) kmenu = false;
+    if (tray && !(e.target as HTMLElement | null)?.closest?.('[data-tray-wrap]')) tray = false;
     if (datasets.menu && !(e.target as HTMLElement | null)?.closest?.('[data-ds-wrap]')) datasets.closeMenu();
   }
   function onKey(e: KeyboardEvent) {
+    if (tray && e.key === 'Escape') {
+      e.preventDefault();
+      tray = false;
+      return;
+    }
     if (kmenu && e.key === 'Escape') {
       e.preventDefault();
       kmenu = false;
@@ -261,7 +282,15 @@
       >
     </span>
   {/if}
-  {#if jobText}
+  {#if trayable && trayText}
+    <span class="tray-wrap" data-tray-wrap>
+      <button type="button" class="job jobbtn" data-tray-btn aria-haspopup="dialog" aria-expanded={tray} title={trayText} onclick={() => (tray = !tray)}>
+        {#if jobText}<Icon name="loader-circle" size={14} spin />{:else}<Icon name="minus" size={14} />{/if}
+        <span class="job-text">{trayText}</span>
+      </button>
+      {#if tray}<JobTray />{/if}
+    </span>
+  {:else if jobText}
     <span class="job" role="status" title={jobText}>
       <Icon name="loader-circle" size={14} spin />
       <span class="job-text">{jobText}</span>
@@ -565,6 +594,17 @@
   .spacer {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  .tray-wrap {
+    position: relative;
+    display: inline-flex;
+    min-width: 0;
+  }
+  .jobbtn {
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+    max-width: 240px;
   }
   .job {
     display: inline-flex;

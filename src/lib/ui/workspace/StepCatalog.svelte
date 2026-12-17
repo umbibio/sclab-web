@@ -10,6 +10,8 @@
   import PluginMark from './PluginMark.svelte';
   import Icon from '../Icon.svelte';
   import { mb, steps, type CatalogRow } from '../../state/steps.svelte';
+  import { queue } from '../../state/queue.svelte';
+  import { QUEUE_TEXT } from '../../state/queueModel';
 
   let {
     focusOnMount,
@@ -104,7 +106,8 @@
           {@const key = r.key}
           {@const st = steps.status(key)}
           {@const selected = steps.sel === key}
-          {@const text = steps.statusText(key, clock.since(steps.job.startedAt))}
+          {@const qmark = st === 'running' ? null : queue.isQueued(key) ? 'queued' : queue.notRunOf(key) ? 'notrun' : null}
+          {@const text = qmark === 'queued' ? QUEUE_TEXT.chipTip(queue.position(key)) : qmark === 'notrun' ? QUEUE_TEXT.notRun(queue.notRunOf(key)) : steps.statusText(key, clock.since(steps.job.startedAt))}
           {@const big = !!lazy?.tooLarge && steps.needsLoad(key)}
           {@const lastTip = steps.lastRunTip(key)}
           {@const why = big ? 'Too large to load' : r.why || (st === 'unavailable' ? (steps.reasons(key).unavailable ?? '') : '')}
@@ -120,7 +123,7 @@
             class:off={big}
             onclick={() => pick(key)}
           >
-            <StatusIcon {st} />
+            <StatusIcon st={qmark ?? st} />
             {#if r.num}<span class="num">{r.num}</span>{/if}
             <span class="lbl">{r.item.label}</span>
             <PluginMark name={r.item.step.name} />

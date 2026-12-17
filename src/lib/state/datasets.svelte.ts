@@ -276,7 +276,7 @@ class Datasets {
 
   /** The switcher can't change datasets now: why ('' = it can). */
   get block(): string {
-    if (steps.busy) return 'Unavailable while a step runs';
+    if (steps.busy || steps.queueHold) return 'Unavailable while a step runs'; // the step queue too
     if (runtime.status !== 'ready') return 'Python not ready';
     return '';
   }

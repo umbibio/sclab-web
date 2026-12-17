@@ -18,6 +18,7 @@ import {
   type KeepDropColumn,
   type Method,
   type PanelState,
+  type StepOutput,
   type ParamsOf,
   type PipelineEstimate,
   type ResultInfo,
@@ -441,7 +442,10 @@ export const MOCK_STEPS: StepSchema[] = [
     ] }),
   STEP({ name: 'neighbors', description: 'Neighbors', label: 'Neighbors', short_label: 'Neighbors', pipeline: true, order: 40, background: false, run_label: 'Run', actions: [],
     params: [
+      // sclab's: an obsm key (X_pca once PCA ran), its dims bounded by that key's width (the step queue's re-check)
+      P({ type: 'Choice', name: 'use_rep', label: 'Use representation', options: { source: 'ObsmKeys(prefer=None)' }, default: { source: "ObsmKeys(prefer='X_pca')" } }),
       P({ type: 'Int', name: 'n_neighbors', label: 'N neighbors', default: 20, min: 2 }),
+      P({ type: 'IntRange', name: 'dims', label: 'Use dims', default: [1, 10], min: 1, max: { source: "ObsmWidth('use_rep')" } }),
       P({ type: 'Bool', name: 'group_by_batch', label: 'Group by batch', default: false }),
     ] }),
   STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [],
@@ -542,6 +546,8 @@ function mockSource(src: { source: string; param?: string }, values: Record<stri
   switch (src.source) {
     case 'Layers':
       return [['X', null], ...pairs(MOCK_SUMMARY.layers)];
+    case 'ObsmKeys(prefer=None)':
+      return pairs(MOCK_SUMMARY.obsm.map((o) => o.key));
     case 'ObsColumns':
       return pairs(columns);
     case 'ObsValues':
@@ -570,7 +576,27 @@ function mockSourceDefault(src: { source: string }, batches = false): unknown {
   if (src.source === 'BatchKey') return batches ? 'batch' : null;
   if (src.source === 'CellTypistDefaultModel') return 'Immune_All_Low.pkl';
   if (src.source === 'CellTypistDefaultInput') return 'counts';
+  if (src.source === "ObsmKeys(prefer='X_pca')") return MOCK_SUMMARY.obsm.some((o) => o.key === 'X_pca') ? 'X_pca' : null;
   return null;
+}
+
+/** The step queue's promises (rpc _promised_outputs: sclab's Step.outputs) and implicit reads, for the mock's steps. */
+function mockOutputs(step: string, panel: PanelState): { outputs: StepOutput[]; reads: string[] } {
+  const v = (k: string) => panel.params[k]?.value;
+  switch (step) {
+    case 'qc':
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['n_genes_by_counts', 'total_counts', 'n_genes', 'barcode_rank'] }, title: 'Cell QC metrics' }], reads: [] };
+    case 'pca':
+      return { outputs: [{ kind: 'embedding', location: { obsm: 'X_pca', varm: 'PCs', uns: 'pca' }, title: `PCA (${v('n_comps')} components)` }], reads: [] };
+    case 'neighbors':
+      return { outputs: [{ kind: 'graph', location: { obsp: ['connectivities', 'distances'], uns: 'neighbors' }, title: `Neighbor graph (${v('use_rep')}, ${v('n_neighbors')} neighbors)` }], reads: [] };
+    case 'umap':
+      return { outputs: [{ kind: 'embedding', location: { obsm: `X_${v('n_components') ?? 2}Dumap` }, title: `UMAP (${v('n_components') ?? 2}D)` }], reads: ['graph'] };
+    case 'cluster':
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['leiden'] }, title: `Leiden clusters (resolution ${v('resolution')})` }], reads: ['graph'] };
+    default:
+      return { outputs: [], reads: [] };
+  }
 }
 
 /** A panel. `defaults`: the workflow slot's; a value still at the previous default follows a new one, as in sclab
@@ -605,8 +631,16 @@ function mockPanel(
       unknown = `${p.label} '${String(set)}' not found`;
       value = null;
     }
+    // an IntRange bounded by an obsm key's width (sclab's ObsmWidth): clamped to it
+    let max = p.max;
+    if (isSource(max) && max.source.startsWith('ObsmWidth')) {
+      const of = /'([^']+)'/.exec(max.source)?.[1] ?? '';
+      const key = params[of]?.value;
+      max = MOCK_SUMMARY.obsm.find((o) => o.key === key)?.width ?? 30;
+      if (Array.isArray(value)) value = value.map((v) => (typeof v === 'number' ? Math.min(v, max as number) : v));
+    }
     params[p.name] = { value, visible: true, enabled: true, ...(options && { options }), ...(unknown && { reason: unknown }),
-      ...(typeof p.min === 'number' && { min: p.min }), ...(typeof p.max === 'number' && { max: p.max }) };
+      ...(typeof p.min === 'number' && { min: p.min }), ...(typeof max === 'number' && { max }) };
   }
   // as rpc._label_options in the browser: a flavor the bundle can't install (scDblFinder runs in Python here)
   const unavailable = step.name === 'doublet_detection' && values.flavor === 'doubletdetection' ? 'doubletdetection · needs a Jupyter kernel' : null;
@@ -901,6 +935,9 @@ export class MockBackend implements Backend {
   private views = MOCK_VIEWS;
   /** uns["sclab"]["web_example"] (dataset.example): the example dataset the open one is; a file opened has none */
   private example: ExampleMark | null = null;
+  /** tests: how long a step's run takes (ms; null: 4 s), and steps whose runs fail */
+  runMs: number | null = null;
+  failSteps = new Set<string>();
   /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
@@ -2729,6 +2766,7 @@ export class MockBackend implements Backend {
         if (step.name === 'preprocess') panel.n_batches = this.nBatchesMock ?? (this.batches ? mockSource({ source: 'BatchValues' }, {}, true).length : 0);
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
+        Object.assign(panel, mockOutputs(step.name, panel));
         result = this.dev76.panel(
           step.name,
           p.params,
@@ -2766,7 +2804,15 @@ export class MockBackend implements Backend {
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
         // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
         const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
-        await this.work(this.hang ? 20000 : quick ? 300 : 4000, `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
+        await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
+        // tests: a step that fails (sclab records the failed run; rpc raises StepFailed)
+        if (this.failSteps.has(p.step)) throw new BackendError({ type: 'StepFailed', message: `RuntimeError: ${p.step} failed (mock)` });
+        if (p.step === 'pca') {
+          const width = Number(p.params?.n_comps) || 30;
+          const at = MOCK_SUMMARY.obsm.findIndex((o) => o.key === 'X_pca');
+          if (at >= 0) MOCK_SUMMARY.obsm[at] = { key: 'X_pca', width };
+          else MOCK_SUMMARY.obsm.push({ key: 'X_pca', width });
+        }
         const first = this.slotsOf(p.step)[0]?.id;
         let params = p.params;
         if (quick || p.step === 'celltypist') {

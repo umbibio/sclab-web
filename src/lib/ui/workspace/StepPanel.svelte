@@ -18,7 +18,9 @@
   import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { isMoreOption, moreIsSet, moreLabel, PREPROCESS_TEXT } from '../../state/preprocessPanel';
   import { packages } from '../../state/packages.svelte';
-  import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
+  import { modKey, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
+  import { queue } from '../../state/queue.svelte';
+  import { QUEUE_TEXT } from '../../state/queueModel';
   import { ranLine } from '../../state/ranmarks';
   import { BANNER, BANNER_BUTTON, ROLES_STEP, ROLES_TIP, TRANSFORM_STEP } from '../../state/expression';
   import RolesTable from '../common/RolesTable.svelte';
@@ -165,12 +167,63 @@
   const canRun = $derived(genesStep ? steps.canOpenGenes(name) : steps.canRun(name));
   /** a kernel that can't run anything now ("Kernel disconnected", "Reopen the dataset first"): the running job's lock */
   const hostLocked = $derived(!busy && !ui.viewOnly ? hostLock() : '');
-  /** fields locked: a job runs, view only, or the kernel can't run */
-  const ctlOff = $derived(busy || ui.viewOnly || !!hostLocked);
-  /** "Next · <step>": the row's slot after this one (none for the last step, a step outside the row, view only).
-   *  Run is always primary; after a current success Next is primary too. */
+  /** a step runs and others can be queued: this panel's settings stay editable (read when it starts), not the running
+   *  step's */
+  const editable = $derived(queue.editable(name));
+  /** fields locked: a job runs (not while the queue takes steps), view only, or the kernel can't run */
+  const ctlOff = $derived((busy && !editable) || ui.viewOnly || !!hostLocked);
+  /** The step queue: Run reads Queue while a step runs; a queued step's button reads Queued (disabled) */
+  const queuedHere = $derived(queue.isQueued(name) || (queue.starting === name && !mine));
+  const mode = $derived<'run' | 'queue' | 'queued'>(genesStep ? 'run' : queuedHere ? 'queued' : queue.open ? 'queue' : 'run');
+  const canPrimary = $derived(mode === 'queue' ? queue.canQueue(name) : mode === 'run' ? canRun && !gpBlock : false);
+  const notRunWhy = $derived(queue.notRunOf(name));
+  const mod = modKey();
+  const runTip = $derived(
+    hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mod)}` : `${NAV_TEXT.runKeys(mod)}`),
+  );
+  /** Run (or Queue) this step */
+  function primary(): boolean {
+    if (!canPrimary || mine) return false;
+    if (mode === 'queue') queue.add(name);
+    else runStep();
+    return true;
+  }
+  /** The row's slot after this one (none for the last step, a step outside the row, view only) and the button beside Run:
+   *  "Run, then PCA" (or Queue, then), plain "Next · PCA" once this step is done with unchanged settings. Secondary;
+   *  Run stays primary. */
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
-  const nextIsPrimary = $derived(!!next && nextPrimary(st, ranOn, mine));
+  const then = $derived(
+    mine || mode === 'queued' ? thenButton(next, { done: true, changed: false, queue: false, mod }) : thenButton(next, { done: st === 'ok' && !ranOn, changed: steps.settingsChanged(name), queue: mode !== 'run', mod }),
+  );
+  const thenOff = $derived(!!then?.run && !canPrimary);
+  function runThen() {
+    if (!then || !next) return;
+    const to = next.key;
+    if (then.run && !primary()) return;
+    steps.pick(to);
+  }
+  /** Previous / Next in the header (the row's slots; none for a step outside it) */
+  const nav = $derived(navButtons(steps.row, name));
+  function inField(t: EventTarget | null): boolean {
+    const el = t as HTMLElement | null;
+    return !!el && (el.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(el.tagName));
+  }
+  function onKey(e: KeyboardEvent) {
+    if (!schema || e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.altKey) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        if (then && !thenOff) runThen();
+      } else primary();
+      return;
+    }
+    if ((e.key === '[' || e.key === ']') && !e.ctrlKey && !e.metaKey && !e.altKey && !inField(e.target) && nav) {
+      const to = e.key === '[' ? nav.prev.item : nav.next.item;
+      if (!to) return;
+      e.preventDefault();
+      steps.pick(to.key);
+    }
+  }
   const est = $derived(steps.estimate(name));
   const gb = gbNum;
   const LIMIT_GB = gb(memoryLimit());
@@ -317,6 +370,7 @@
     value={hvg ? hvg.value : vals[p.name]}
     locked={ctlOff}
     onchange={(v) => steps.setValue(name, p.name, v)}
+    promised={queue.promisedFor(name, p.name)}
     tip={sct && p.name === 'match_case' && typeof p.help === 'string' ? p.help : (hvg?.tip ?? '')}
     disabled={hvg?.disabled ?? false}
     offOptions={tf && p.name === 'operation' ? tfOff : {}}
@@ -352,6 +406,8 @@
   {/if}
 {/snippet}
 
+<svelte:document onkeydown={onKey} />
+
 {#if !schema}
   <p class="pad muted">No step selected</p>
 {:else}
@@ -365,7 +421,28 @@
     {/if}
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
-        <h3><GlossaryText text={steps.label(name)} /></h3>
+        <div class="hrow">
+          <h3><GlossaryText text={steps.label(name)} /></h3>
+          {#if nav}
+            <span class="nav">
+              <button type="button" class="navbtn" data-nav="prev" aria-label={nav.prev.tip} title={nav.prev.tip} disabled={!nav.prev.item} onclick={() => nav.prev.item && steps.pick(nav.prev.item.key)}
+                ><Icon name="chevron-left" size={16} /></button
+              >
+              <button type="button" class="navbtn" data-nav="next" aria-label={nav.next.tip} title={nav.next.tip} disabled={!nav.next.item} onclick={() => nav.next.item && steps.pick(nav.next.item.key)}
+                ><Icon name="chevron-right" size={16} /></button
+              >
+            </span>
+          {/if}
+        </div>
+        {#if mode === 'queued'}
+          <p class="qline" data-queue-status>
+            <span>{QUEUE_TEXT.status(queue.position(name), queue.after(name))}</span>
+            <button type="button" class="quiet" onclick={() => queue.remove(name)}>{QUEUE_TEXT.remove}</button>
+          </p>
+          <p class="cap">{QUEUE_TEXT.applies}</p>
+        {:else if notRunWhy && !mine}
+          <p class="amber" data-notrun>{QUEUE_TEXT.notRun(notRunWhy)}</p>
+        {/if}
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}
@@ -384,7 +461,7 @@
           <Icon name="lock" size={14} />
           {hostLocked}
         </div>
-      {:else if busy}
+      {:else if busy && !editable}
         <div class="locked">
           <Icon name="lock" size={14} />
           {job.export ? exportLockText(job.export) : mine || !job.step ? 'Locked while running' : `Locked while ${steps.label(job.step)} runs`}
@@ -479,15 +556,17 @@
                 {job.phase === 'cancelling' ? 'Canceling…' : job.phase === 'installing' ? 'Installing' : 'Running'}
                 {#if job.phase !== 'cancelling'}<span class="time">{clock.since(job.startedAt)}&nbsp;s</span>{/if}
               </button>
-            {:else if run?.st === 'failed' && !run.restored}
-              <button type="button" class="btn failed" disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={runStep}>
+            {:else if mode === 'queued'}
+              <button type="button" class="btn" data-sc="btn-primary" data-run-btn disabled>{QUEUE_TEXT.queued}</button>
+            {:else if mode === 'run' && run?.st === 'failed' && !run.restored}
+              <button type="button" class="btn failed" data-run-btn disabled={!canPrimary} title={runTip} onclick={primary}>
                 <Icon name="x" size={16} style="color:var(--sc-danger)" />
                 {run.install ? 'Retry' : 'Failed · run again'}
               </button>
             {:else}
-              <button type="button" class="btn" data-sc={kdView?.drop ? 'btn-danger' : 'btn-primary'} disabled={!canRun || !!gpBlock} title={hostLocked || gpBlock || undefined} onclick={runStep}>
+              <button type="button" class="btn" data-run-btn data-sc={kdView?.drop ? 'btn-danger' : 'btn-primary'} disabled={!canPrimary} title={runTip} onclick={primary}>
                 {#if est?.level === 'warn'}<Icon name="triangle-alert" size={16} />{/if}
-                {runLabel}
+                {mode === 'queue' ? QUEUE_TEXT.queue : runLabel}
               </button>
               {#if runWarn}
                 <span class="runwarn" role="img" aria-label={runWarn} title={runWarn}><Icon name="triangle-alert" size={16} /></span>
@@ -501,17 +580,19 @@
             {:else if !mine && st === 'cancelled'}
               <span class="result">{run?.restored ? `Canceled · restored to before ${run.restored}` : 'Canceled · data unchanged'}</span>
             {/if}
-            {#if next}
-              <!-- Next only navigates, as its chip does; the job lock does not cover it -->
+            {#if then && next}
+              <!-- runs (or queues) this step, then opens the next one; once done with unchanged settings only navigates -->
               <button
                 type="button"
                 class="btn nextbtn"
-                data-sc={nextIsPrimary ? 'btn-primary' : 'btn-secondary'}
-                aria-label="Next: {next.label}"
-                title={nextTip(next.label) || undefined}
-                onclick={() => steps.pick(next.key)}
+                data-sc="btn-secondary"
+                data-then-btn
+                aria-label={then.label}
+                title={then.tip || undefined}
+                disabled={thenOff}
+                onclick={runThen}
               >
-                Next · {nextName(next.label)}
+                {then.label}
                 <Icon name="arrow-right" size={16} />
               </button>
             {/if}
@@ -761,6 +842,61 @@
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-4);
+  }
+  .hrow {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .hrow h3 {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .nav {
+    display: inline-flex;
+    gap: 2px;
+    flex: 0 0 auto;
+  }
+  .navbtn {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    border-radius: var(--sc-r-sm);
+    background: none;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .navbtn:hover:not(:disabled) {
+    border-color: var(--sc-line);
+    background: var(--sc-surface-2);
+  }
+  .navbtn:disabled {
+    color: var(--sc-faint);
+    cursor: default;
+  }
+  .qline {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink-2);
+  }
+  .quiet {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: var(--sc-muted);
+    cursor: pointer;
+  }
+  .quiet:hover {
+    color: var(--sc-ink);
+    text-decoration: underline;
   }
   h3 {
     font-size: var(--sc-fs-lg);
