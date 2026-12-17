@@ -1,7 +1,10 @@
 <!-- Startup details (Boot.dc.html): the four boot phases with their state, measure and bar; the failure block
      with Retry and likely causes; versions and browser features when ready; aside with the way back to the picker,
-     expected start times and About. -->
+     expected start times and About. The published viewer (viewer/viewer.svelte.ts) shows it while it loads: `title` the
+     dataset's (in the header and as the headline), `sub` the dataset's phase once Python is ready, `children` below the
+     phases (its error and Retry); no way to the picker. -->
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import { version } from '../../../../package.json';
   import { BROWSERS, browser, browserFeatures, type BrowserId } from '../../state/browser';
   import { PHASES, runtime } from '../../state/runtime.svelte';
@@ -12,6 +15,8 @@
   import Icon from '../Icon.svelte';
   import { bootCauses, bootTotal, headline, phaseRows, phaseTitle } from './bootModel';
   import Notices from './Notices.svelte';
+
+  let { title, sub, children }: { title?: string; sub?: string; children?: Snippet } = $props();
 
   const head = $derived(headline());
   const causes = $derived(bootCauses());
@@ -67,7 +72,7 @@
 </script>
 
 <div class="page">
-  <AppHeader label="Starting">
+  <AppHeader label={title ?? 'Starting'}>
     <a href="#notices">Third-party notices</a>
   </AppHeader>
 
@@ -76,8 +81,8 @@
     <section class="board" aria-label="Boot progress">
       <div class="headline">
         <div class="titles">
-          <h1 class="screen-title">{head.title}</h1>
-          <p class="sub">{head.subtitle}</p>
+          <h1 class="screen-title">{title ?? head.title}</h1>
+          <p class="sub">{sub ?? (title ? [head.title, head.subtitle].filter(Boolean).join(' · ') : head.subtitle)}</p>
         </div>
         <span class="overall {head.kind}">
           <StatusIcon st={head.kind} />
@@ -106,6 +111,8 @@
           </li>
         {/each}
       </ol>
+
+      {@render children?.()}
 
       {#if runtime.phases.isolation.status === 'running'}
         <div class="first" role="status">
@@ -173,6 +180,7 @@
     </section>
 
     <aside aria-label="While you wait">
+      {#if !title}
       <section class="side">
         <h2 class="panel-title">{ready ? 'Open data' : failed ? 'Data picker available' : 'Choose data while Python starts'}</h2>
         {#if !ready}<p class="sub">URL checks work without Python</p>{/if}
@@ -180,6 +188,7 @@
           {ready ? 'Continue to data' : 'Choose data'}
         </button>
       </section>
+      {/if}
 
       <section class="side">
         <h2 class="panel-title">Expected start time</h2>

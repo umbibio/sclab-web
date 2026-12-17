@@ -1,6 +1,7 @@
 // The deploy's research-data guard (scripts/deploy-pages.mjs): research data never leaves the machine (see .gitignore).
-// Every data-looking file in the build is refused, except the example datasets scripts/build-demo.mjs wrote: a file is
-// allowed only when demo/demo.json lists it (demo/<file>) and its sha256 is the listed one.
+// Every data-looking file in the build is refused, except the example datasets scripts/build-demo.mjs wrote and a
+// viewer's own data files (deploy-pages --viewer): a file is allowed only when demo/demo.json lists it (demo/<file>), or
+// viewer.json lists it (a dataset's `file`, at the root), and its sha256 is the listed one.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -36,10 +37,24 @@ export function demoAllowList(dist) {
   return allow;
 }
 
-/** The build's files, the allowed example datasets and the refused data-like files. */
+/** viewer.json's data files (its datasets' `file`) as path -> sha256 (empty without one) */
+export function viewerAllowList(dist) {
+  const index = join(dist, 'viewer.json');
+  const allow = new Map();
+  if (!existsSync(index)) return allow;
+  const cfg = JSON.parse(readFileSync(index, 'utf8'));
+  for (const d of Array.isArray(cfg?.datasets) ? cfg.datasets : []) {
+    if (d?.file === undefined) continue;
+    if (typeof d.file !== 'string' || !NAME.test(d.file) || typeof d.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(d.sha256)) throw new Error(`viewer.json: bad entry ${JSON.stringify(d?.id ?? d)}`);
+    allow.set(d.file, d.sha256);
+  }
+  return allow;
+}
+
+/** The build's files, the allowed example datasets (and a viewer's data files) and the refused data-like files. */
 export function dataGuard(dist) {
   const files = listFiles(dist);
-  const allow = demoAllowList(dist);
+  const allow = new Map([...demoAllowList(dist), ...viewerAllowList(dist)]);
   const allowed = [];
   const bad = [];
   for (const f of files.filter((f) => DATA.test(f))) {

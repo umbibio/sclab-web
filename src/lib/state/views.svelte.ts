@@ -49,6 +49,8 @@ import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
+import { viewerMode } from '../viewer/mode';
+import { viewerPins } from '../viewer/pins';
 
 export const DPI_MIN = 50;
 export const DPI_MAX = 1200;
@@ -410,6 +412,14 @@ class Views {
   /** After a dataset opens: its stored views. A failure leaves none (the dataset still opens). */
   async load() {
     this.reset();
+    if (viewerMode.on) {
+      // the viewer: this browser's pins of the dataset (localStorage), never the file's
+      this.items = viewerPins.read().map((spec) => ({ kind: 'view', id: spec.id || this.newId(), spec }));
+      this.savedJson = this.json();
+      this.savedFor = dataset.summary;
+      this.loaded = true;
+      return;
+    }
     try {
       const { views } = await runtime.backend.call('views.load', {});
       this.items = views.map((spec) => ({ kind: 'view', id: spec.id || this.newId(), spec }));
@@ -429,6 +439,11 @@ class Views {
   autosave() {
     const s = dataset.summary;
     const json = this.json();
+    if (viewerMode.on) {
+      // the viewer: written to this browser only
+      if (this.loaded && json !== this.savedJson && viewerPins.write(JSON.parse(json) as ViewSpec[])) this.savedJson = json;
+      return;
+    }
     if (!this.loaded || !s || steps.busy || runtime.status !== 'ready' || this.saving) return;
     if (s === this.savedFor && json === this.savedJson) return;
     this.saving = true;

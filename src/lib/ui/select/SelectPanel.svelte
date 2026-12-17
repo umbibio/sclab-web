@@ -19,6 +19,10 @@
   import AddFilter from './AddFilter.svelte';
   import FilterCardView from './FilterCardView.svelte';
   import LabelPanel from './LabelPanel.svelte';
+  import { viewerMode } from '../../viewer/mode';
+
+  /** the published viewer: selection only (no Keep, Drop or Label: they write History) */
+  const viewer = viewerMode.on;
 
   const m = $derived(selection.live);
   const sel = $derived(selection.current);
@@ -114,6 +118,7 @@
           <span class="tag">{why ? 'as mask' : 'as code'}</span>
         </div>
       {/if}
+      {#if !viewer}
       <div class="acts">
         <button type="button" class="btn" data-sc="btn-secondary" disabled={!selectRun.can('keep')} title={tip('keep')} onclick={() => void selectRun.openAsk('keep')}>Keep selected</button>
         <button type="button" class="btn" data-sc="btn-secondary" data-tip="keep-drop" disabled={!selectRun.can('drop')} title={tip('drop')} onclick={() => void selectRun.openAsk('drop')}>Drop selected</button>
@@ -127,12 +132,13 @@
           onclick={() => selectRun.toggleLabel()}>Label…</button
         >
       </div>
-      {#if viewOnly}
+      {/if}
+      {#if viewOnly && !viewer}
         <span class="muted">Load into memory first</span>
       {:else if all}
         <span class="muted">All cells selected</span>
       {/if}
-      {#if selectRun.label}<LabelPanel disabled={locked} />{/if}
+      {#if selectRun.label && !viewer}<LabelPanel disabled={locked} />{/if}
       {#if m}
         <button type="button" data-sc="link" class="clear" onclick={() => selection.clear()}>Clear selection</button>
       {/if}

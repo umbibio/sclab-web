@@ -8,6 +8,7 @@
 // the `?open` dataset (viewLinks.hold) and applies once it is open, or shows its banner when the open is dropped.
 import { fmtSize } from '../nb';
 import { parseOpenArg, parseServerArg, readAddressArgs, serverHostList, URL_ARGS_TEXT as T } from '../urlArgs';
+import { viewerMode } from '../viewer/mode';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { kernelUi } from './kernel.svelte';
@@ -62,6 +63,7 @@ class UrlArgs {
 
   /** Startup: `?server` (its dialog, or the panel filled), then `?open` (checked, then its dialog). */
   start(loc?: Pick<Location, 'pathname' | 'search' | 'hash'>): Promise<void> {
+    if (viewerMode.on) return Promise.resolve(); // the published viewer ignores ?open and ?server
     const { open, server } = this.read(loc);
     if (server !== null) this.server(server);
     if (open === null) return Promise.resolve();

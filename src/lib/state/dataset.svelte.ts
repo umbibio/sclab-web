@@ -1,6 +1,6 @@
 // The open dataset and the way there: stage (copy into Python's FS) -> inspect (headers only) ->
 // size check (SizeCheck.dc.html) -> open. Keeps the source and barcode cap so Stop can reopen it.
-import type { DatasetInfo, DatasetSource, DatasetSummary, StagedFile } from '../backend';
+import type { DatasetInfo, DatasetOrigin, DatasetSource, DatasetSummary, StagedFile } from '../backend';
 import { choiceOf, choiceParams, defaultForm, reopenChoice, type RolesForm } from './expression';
 import { estimate } from '../sizing';
 import { mtxInfoFromHeader, readMtxHeader, remoteMtxMatrix } from '../storage/mtxheader';
@@ -217,8 +217,9 @@ class Dataset {
 
   /** Size check Open: read the staged file. The caller prepares the workspace after. `onPhase` (a caller without the
    *  size check on screen, the job card): called when a remote folder's download makes progress (`dl`), and when the
-   *  backend starts reading (`dl` null). */
-  async openPending(maxBarcodes: number | null, workflow: string, onPhase?: (dl: { done: number; total?: number } | null) => void): Promise<DatasetSummary> {
+   *  backend starts reading (`dl` null). `origin`: what the generated code reads instead of the file's name (the viewer:
+   *  the data's download address). */
+  async openPending(maxBarcodes: number | null, workflow: string, onPhase?: (dl: { done: number; total?: number } | null) => void, origin?: DatasetOrigin): Promise<DatasetSummary> {
     const p = this.pending;
     if (!p) throw new Error('Nothing to open');
     Object.assign(p, { phase: 'reading', startedAt: Date.now(), lastLine: '', stages: [], error: null });
@@ -228,7 +229,7 @@ class Dataset {
       const summary = await runtime.backend.call(
         'dataset.open',
         // the Layer roles section's choice, when it showed (a staged mtx folder never has one)
-        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow, ...choiceParams(choiceOf(p.info.expression, p.expression ?? null)) },
+        { staged: plainStaged(p.staged), max_barcodes: maxBarcodes, workflow, ...choiceParams(choiceOf(p.info.expression, p.expression ?? null)), ...(origin ? { origin: { ...origin } } : {}) },
         {
           onEvent: (e) => {
             if (e.type === 'log' && e.text.trim()) p.lastLine = lastLine(e.text);
