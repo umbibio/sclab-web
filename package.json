@@ -41,6 +41,8 @@
     "test:plugins": "node scripts/test-plugins.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",
+    "test:deploy-pages": "node scripts/test-deploy-pages.mjs",
+    "test:version": "node scripts/test-version.mjs",
     "bump": "node scripts/bump.mjs",
     "test:heap": "node scripts/test-heap-2gb.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",

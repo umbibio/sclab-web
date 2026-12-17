@@ -36,7 +36,7 @@
       <span>{label}</span>
     </button>
   {/each}
-  <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => ui.openSettings('about')}>{appVersion.label}</button>
+  <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => appVersion.openAbout()}>{appVersion.label}</button>
 </nav>
 
 <style>

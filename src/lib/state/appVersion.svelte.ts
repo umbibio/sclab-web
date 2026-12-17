@@ -18,6 +18,7 @@ import { KERNELS_TEXT } from './kernelsText';
 import { datasets } from './datasets.svelte';
 import { runtime } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
+import { ui } from './ui.svelte';
 
 export const VERSION_TEXT = {
   label: (v: string, pinned: boolean) => `v${v}${pinned ? ' · pinned' : ''}`,
@@ -203,6 +204,11 @@ class AppVersion {
     const id = this.ask?.exportId;
     this.ask = null;
     if (id) void datasets.exportRow(id);
+  }
+
+  /** the rail's version label: Settings › About */
+  openAbout() {
+    ui.openSettings('about');
   }
 
   /** About's "Copy versions" */
