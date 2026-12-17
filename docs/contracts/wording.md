@@ -30,7 +30,8 @@ History are not affected.
 | shared machine | a kernel without its own memory limit | host RAM, shared host |
 | kernel limit | a kernel's own memory limit | cgroup limit, RSS |
 | browser storage | where the browser keeps datasets and Files | OPFS, MEMFS |
-| Files | the library of tables and gene sets steps use (Settings → Files) | library |
+| Files | the files steps use: this browser's and the server's (the left panel's Files) | library |
+| genome | a file's or dataset's tag: the assembly or strain ("GRCh38", "ME49"); the organism is only a label to group by | organism (as the tag), species, build |
 | fingerprint | a file's content hash, shortened | sha256 |
 | package | an optional Python package (Settings → Packages) | dep, feature, extra |
 | restore point | a saved copy taken before a step | snapshot (of the dataset) |
