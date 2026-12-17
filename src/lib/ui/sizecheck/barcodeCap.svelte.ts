@@ -1,7 +1,7 @@
 // The size check's Barcodes control (designer 2026-12-17): "Top by counts" | "All", the slider and the field. The
 // live value follows the drag and the typing; the committed one (the verdict, Open's max_barcodes) changes on the
 // slider's release, a key, or TYPE_DEBOUNCE_MS after typing stops. Remembered per file for this page session only
-// (no storage): another file starts at the default.
+// (no storage): another file starts at the default (All, for a file of at most the default cap).
 import { fmtInt } from '../../state/clock.svelte';
 import { DEFAULT_MAX_BARCODES } from '../../sizing';
 import { capFromPos, capPos, capStops, clampCap, parseCap, snapCap, stepCap, TYPE_DEBOUNCE_MS } from './barcodes';
@@ -41,7 +41,7 @@ export class BarcodeCap {
   setMode(m: CapMode) {
     this.#cancel();
     this.dragging = false;
-    if (m === 'top' && this.mode === 'all' && this.value >= this.total) this.#reset();
+    if (m === 'top' && this.mode === 'all' && this.value >= this.total) this.#top();
     this.mode = m;
   }
   /** the slider moved to `pos` (0 – 1): the nearest stop, live; the verdict waits for release() */
@@ -91,8 +91,22 @@ export class BarcodeCap {
     this.committed = this.value;
     if (this.value >= this.total) this.mode = 'all';
   }
+  /** a new file: Top at the default cap; All when the file has no more barcodes than that (Top at the total is All) */
   #reset() {
-    const v = Math.min(DEFAULT_MAX_BARCODES, this.total);
+    if (this.total <= DEFAULT_MAX_BARCODES) {
+      this.mode = 'all';
+      this.#show(this.total);
+      this.committed = this.total;
+    } else {
+      this.mode = 'top';
+      this.#top();
+    }
+  }
+  /** the value Top starts from when the value is the total: the default cap, else (a file of at most the default) the
+   *  largest 1-2-5 stop below the total */
+  #top() {
+    const below = this.stops.length > 1 ? this.stops[this.stops.length - 2] : this.total;
+    const v = this.total > DEFAULT_MAX_BARCODES ? DEFAULT_MAX_BARCODES : below;
     this.#show(v);
     this.committed = v;
   }

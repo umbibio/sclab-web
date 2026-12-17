@@ -18,6 +18,7 @@
   import { INTRO, openLabel, SECTION_TITLE } from '../../state/expression';
   import RolesTable from '../common/RolesTable.svelte';
   import { barcodeCap, type CapKey } from './barcodeCap.svelte';
+  import { MIN_STOP } from './barcodes';
   import { tick } from 'svelte';
 
   let { embedded = false }: { embedded?: boolean } = $props();
@@ -215,7 +216,7 @@
                     step="any"
                     value={cap.pos * 1000}
                     aria-label="Barcodes to keep"
-                    aria-valuetext="{fmtInt(cap.value)} barcodes"
+                    aria-valuetext="{fmtInt(cap.value)} barcodes{cap.value < MIN_STOP ? ` · below ${fmtInt(MIN_STOP)}` : ''}"
                     oninput={(e) => cap.drag(Number(e.currentTarget.value) / 1000)}
                     onchange={() => cap.release()}
                     onpointerup={() => cap.release()}

@@ -80,6 +80,7 @@ ok(/<div class="gs[^"]*" style="width:200px/.test(row), 'the gene search is 200 
 const search = readFileSync(join(root, 'src/lib/ui/plot/GeneSearch.svelte'), 'utf8');
 const menuCss = search.match(/\.menu \{[^}]*\}/)?.[0] ?? '';
 ok(/width: 320px/.test(menuCss) && /right: 0/.test(menuCss) && !/left:/.test(menuCss), 'its dropdown is 320 px wide, aligned to the field\'s right edge');
+ok(/\.field:focus-within \{[^}]*outline: 2px solid[^}]*outline-offset: 2px/.test(search) && /\.q:focus-visible \{\s*outline: none !important/.test(search) && !/\.field\.open/.test(search), 'the gene search shows one focus ring, on its box (not the input\'s own, no second box)');
 const area = readFileSync(join(root, 'src/lib/ui/workspace/PlotArea.svelte'), 'utf8');
 ok(/\.selrow > :global\(\.gss\) \{\s*margin-right: calc\(var\(--sc-s-2\) - var\(--sc-s-3\)\)/.test(area), 'the shortcuts sit 8 px before the search (the row gap is 12)');
 const stateCss = area.match(/\.pstate \{[^}]*\}/)?.[0] ?? '';
