@@ -6,7 +6,8 @@
      Otherwise the form: Server address, Token (masked, show/hide), Remember on this device; Test and Connect, the run
      line, one result line with its action or a command to copy. The token is read from its input when Test or Connect
      runs and never kept in app state (only the connection holds it); "Remember on this device" stores it. State:
-     state/kernel.svelte.ts. -->
+     state/kernel.svelte.ts. `?server=<address>` (state/urlArgs.svelte.ts) fills the address, puts the focus in the token
+     field and shows its hint; a whole printed line pasted there gives the address and the token (serverSetup/paste). -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { HUB_SIGNED_OUT, HUB_STOPPED } from '../../backend/kernel/profile';
@@ -15,23 +16,53 @@
   import { kernels } from '../../state/kernels.svelte';
   import { serverSetup, SETUP_TEXT } from '../../state/serverSetup.svelte';
   import { KERNELS_TEXT } from '../../state/kernelsText';
+  import { parseServerLine } from '../../serverSetup/paste';
+  import { URL_ARGS_TEXT } from '../../urlArgs';
   import Icon from '../Icon.svelte';
 
-  // the dev hint's address wins; a remembered token only goes with its own address
+  // ?server's address wins, then the dev hint's; a remembered token only goes with its own address
+  const pre = kernelUi.prefill;
   const remembered = readRemembered();
-  const kept = remembered && (!kernelUi.hinted || remembered.url === kernelUi.startAddress) ? remembered : null;
-  let address = $state(kept?.url ?? kernelUi.startAddress);
+  const kept = remembered && (pre ? remembered.url === pre.address : !kernelUi.hinted || remembered.url === kernelUi.startAddress) ? remembered : null;
+  let address = $state(pre?.address ?? kept?.url ?? kernelUi.startAddress);
   let keep = $state(!!kept);
   let showToken = $state(false);
   let copied = $state(false);
   let tokenEl = $state<HTMLInputElement | null>(null);
   let copyTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** the ?server prefill this form has taken */
+  let seen = pre?.n ?? 0;
+
   onMount(() => {
     // the remembered token goes straight into the field (never through app state)
     if (kept?.token && tokenEl) tokenEl.value = kept.token;
+    if (pre) tokenEl?.focus();
     return () => clearTimeout(copyTimer);
   });
+
+  // a ?server prefill while the form is already shown: its address, an empty token field with the focus
+  $effect(() => {
+    const p = kernelUi.prefill;
+    if (!p || p.n === seen) return;
+    seen = p.n;
+    address = p.address;
+    if (tokenEl) {
+      tokenEl.value = '';
+      tokenEl.focus();
+    }
+  });
+
+  /** A token typed or pasted; the whole line the server printed: its address and token (the line itself is not kept). */
+  function onToken() {
+    kernelUi.edited();
+    const v = tokenEl?.value ?? '';
+    if (!tokenEl || !v.includes('://')) return;
+    const r = parseServerLine(v);
+    if (!r.ok) return;
+    tokenEl.value = r.token;
+    address = r.baseUrl;
+  }
 
   const local = kernelUi.local;
   const hub = kernelUi.hub;
@@ -111,6 +142,7 @@
     last = 'connect';
     const r = await kernelUi.connect(address, token(), keep);
     if (r?.ok && tokenEl) tokenEl.value = '';
+    if (r?.ok) kernelUi.prefill = null; // ?server is done: no hint or focus when the form shows again
   }
 
   /** Retry runs the last Test or Connect again; Start new kernel connects (the refused kernel was forgotten: a new one
@@ -203,13 +235,16 @@
       <label class="tok"
         >Token
         <span class="tokwrap">
+          <!-- svelte-ignore a11y_autofocus -->
           <input
             name="kernel-token"
             bind:this={tokenEl}
             class="field mono"
             data-sc="field"
             type={showToken ? 'text' : 'password'}
-            oninput={() => kernelUi.edited()}
+            autofocus={!!kernelUi.prefill}
+            aria-describedby={kernelUi.prefill ? 'kc-token-hint' : undefined}
+            oninput={onToken}
             onkeydown={onKey}
             spellcheck="false"
             autocomplete="new-password"
@@ -229,6 +264,7 @@
             <Icon name={showToken ? 'eye-off' : 'eye'} size={16} />
           </button>
         </span>
+        {#if kernelUi.prefill}<span class="hint tokhint" id="kc-token-hint" data-kc-token-hint>{URL_ARGS_TEXT.tokenHint}</span>{/if}
       </label>
     </div>
 
@@ -364,6 +400,9 @@
   }
   .tokwrap .field {
     padding-right: var(--sc-h-md);
+  }
+  .tokhint {
+    font-weight: var(--sc-fw-regular);
   }
   .eye {
     position: absolute;

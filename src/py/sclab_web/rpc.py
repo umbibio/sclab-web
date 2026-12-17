@@ -1137,23 +1137,18 @@ def _session():
     return S.session
 
 
-def _install_for(reason: str | None, needs: list | None = None) -> dict | None:
-    """The on-demand feature that makes an unavailable step available: from the step's ``needs``
-    (pip names, sclab after dev23), else by matching module names in its reason ("Needs a
-    doublet detection package, e.g. scrublet: ..."). Only features this build bundles count,
-    so impossible ones (R) never get an offer."""
-    if not reason and not needs:
+def _install_for(needs: list | None) -> dict | None:
+    """The on-demand feature that makes an unavailable step (or the selected option) available: from sclab's
+    ``needs`` (pip names: steps()' and panel_state()'s, for the option selected). Only features this build bundles
+    count, so impossible ones (R) never get an offer."""
+    if not needs:
         return None
     from sclab._compat import FEATURES
 
     for feature, info in S.installable.items():
         f = FEATURES.get(feature)
-        mods = f.modules if f else (feature,)
         pips = f.pip if f else (feature,)
-        if needs is not None:
-            hit = any(p in needs for p in pips)
-        else:
-            hit = any(m in (reason or "") for m in mods)
+        hit = any(p in needs for p in pips)
         if hit and not _feature_installed(feature):
             return {"feature": feature, "label": feature, "bytes": int(info.get("bytes", 0))}
     return None
@@ -1305,12 +1300,15 @@ def _label_options(state: dict) -> None:
 
 
 def _feature_installed(feature: str) -> bool:
+    """Whether the feature's modules are all there (sclab's optional_dependencies: find_spec, nothing imported); a
+    name sclab doesn't know: that module."""
     import importlib.util
 
-    from sclab._compat import FEATURES
+    from sclab import optional_dependencies
 
-    mods = FEATURES[feature].modules if feature in FEATURES else (feature,)
-    return all(importlib.util.find_spec(m) is not None for m in mods)
+    rows = optional_dependencies(print_table=False)
+    hit = rows.loc[rows["feature"] == feature, "available"]
+    return bool(hit.iloc[0]) if len(hit) else importlib.util.find_spec(feature) is not None
 
 
 @method("steps.list")
@@ -1323,7 +1321,7 @@ def steps_list():
     for st in session.steps():
         if st.get("hidden"):
             continue
-        st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
+        st["install"] = None if st.get("available") else _install_for(st.get("needs"))
         st["unavailable"] = _r_text(st.get("unavailable"))
         for p in st.get("params") or []:
             if isinstance(p, dict) and "resources" in p:  # sclab dev76: a File param's resources, with ``cached``
@@ -1362,7 +1360,7 @@ def _substeps(session, owner: str) -> list[dict]:
         slots = [  # the workflow's slots of the hidden step: only their `plot` is used (Combine calls colors the plot as a run does)
             {"id": sid, "index": ids.index(sid), "label": slot.label or schema["label"], "when": slot.when,
              "active": session.processor.condition(slot.when), "defaults": dict(slot.defaults), "plot": dict(slot.plot)}
-            for sid, slot in session.processor._slots_of(name)
+            for sid, slot in zip(ids, wf.steps if wf else []) if slot.step == name
         ]
         out.append({**schema, "available": True, "unavailable": None, "needs": [], "install": None, "slots": slots})
     return out
@@ -1678,7 +1676,7 @@ def workflow_form(step: str):
     from sclab.dataset.processor.schema import Source, option_pairs
 
     try:
-        st = _session()._step(step)
+        st = expression.find_step(_session(), step)
     except Exception:  # not installed or unavailable here: the schema alone
         return {"params": []}
     values = dict(getattr(st, "values", {}) or {})
@@ -1871,23 +1869,19 @@ class InstallFailed(RuntimeError):
 
 @method("packages.installed")
 def packages_installed(feature: str, errors: list | None = None):
-    """After the host loaded the feature's packages: check the imports and rebuild the session
-    so steps that needed them become available (sclab checks availability when it builds them)."""
+    """After the host loaded the feature's packages: check the imports and refresh the session (sclab's
+    Session.refresh) so steps that needed them become available."""
     import importlib
 
     importlib.invalidate_caches()
     if not _feature_installed(feature):
         raise InstallFailed("; ".join(errors or []) or f"Could not install {feature}")
     if S.session is not None:
-        if hasattr(S.session, "refresh"):  # sclab after dev23: rebuilds unavailable steps in place
-            S.session.refresh()
-            # a kernel's other live datasets too (an install there serves all of them)
-            for slot in S.datasets.values():
-                if slot is not S.live and slot.session is not None:
-                    slot.session.refresh()
-        else:
-            # the history lives in adata.uns, so the new session resumes it; the workflow stays the app's
-            _new_session(S.adata, S.session.workflow, lazy=_lazy_store() is not None)
+        S.session.refresh()  # rebuilds the unavailable steps in place: data and History kept
+        # a kernel's other live datasets too (an install there serves all of them)
+        for slot in S.datasets.values():
+            if slot is not S.live and slot.session is not None:
+                slot.session.refresh()
     return {"feature": feature, "installed": True}
 
 
@@ -1912,7 +1906,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     else:
         state = _session().panel_state(step, params, slot=slot)
     needs = state.get("needs")
-    state["install"] = _install_for(None, needs) if needs else None
+    state["install"] = _install_for(needs)
     _label_options(state)
     reason = state.get("reason")
     state["reason"] = _r_text(_REASONS.get(reason, reason))
@@ -2132,9 +2126,10 @@ def resources_get(name: str, staged: str | None = None):
     path = res._path(r)
     fetched = not path.is_file()
     if fetched and staged:
-        from sclab._io import get_file_hash
+        import hashlib
 
-        got = get_file_hash(staged)
+        with open(staged, "rb") as f:
+            got = hashlib.file_digest(f, "sha256").hexdigest()
         if got != r.sha256:
             Path(staged).unlink(missing_ok=True)
             raise ValueError(f"Resource {name!r}: the download has sha256 {got}, not the registered {r.sha256}")
@@ -2419,20 +2414,13 @@ def session_replay(entries: list):
     if not _starts_with(entries, done):
         entries = list(done) + list(entries)
     t0 = time.perf_counter()
-    if hasattr(session, "replay"):  # sclab after dev23
-        with citations.replaying(session) as on_step:
-            try:
-                session.replay(entries, on_step=on_step)
-            except ValueError as e:  # an entry recorded with an R backend while R is off (sclab dev76): UsesR
-                if SCLAB_R_OFF in str(e):
-                    raise UsesR(_r_text(str(e))) from e
-                raise
-    else:
-        from sclab.dataset.processor import _history
-
-        proc = session.processor
-        proc._loaded_step_history = [_history.normalize_entry(e) for e in entries]
-        proc.apply_step_history()
+    with citations.replaying(session) as on_step:
+        try:
+            session.replay(entries, on_step=on_step)
+        except ValueError as e:  # an entry recorded with an R backend while R is off (sclab dev76): UsesR
+            if SCLAB_R_OFF in str(e):
+                raise UsesR(_r_text(str(e))) from e
+            raise
     _loaded_by_step()
     print(f"Replayed {len(entries)} steps in {time.perf_counter() - t0:.1f} s")
     return summary()
@@ -2449,7 +2437,7 @@ def file_params(step: Any) -> list:
     if kind is None or S.session is None or not isinstance(step, str) or not step:
         return []
     try:
-        st = S.session._step(step, available=False)
+        st = expression.find_step(S.session, step)
     except Exception:  # noqa: BLE001 - not a step here: the call itself says so
         return []
     params = getattr(st, "params", None) or getattr(getattr(st, "step", None), "params", None) or ()
@@ -3165,10 +3153,8 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
 
 
 def _excel_bytes():
-    try:  # public path (after dev25)
-        from sclab.tools.differential_expression import excel_bytes
-    except ImportError:
-        from sclab.examples.processor_steps._differential_expression import excel_bytes
+    from sclab.tools.differential_expression import excel_bytes
+
     return excel_bytes
 
 
@@ -4174,9 +4160,9 @@ def _changed_steps(entries: list) -> list:
 
 
 def _succeeded_history() -> list:
-    from sclab.dataset.processor import _history
+    from sclab import read_step_history
 
-    return _history.succeeded(_history.loads_uns(_adata()))
+    return [e for e in read_step_history(_adata()) if e.get("status", "success") == "success"]
 
 
 def _upgrade_view(v: dict) -> dict:
@@ -4297,9 +4283,12 @@ def _table_keys(adata, key: str | None, target: str) -> set:
 def _table_sep(path: str) -> str | None:
     """The separator sclab's read_table reads ``path`` with (by its suffix: .csv, .tsv/.txt, their .gz forms); None
     for .xlsx and any other type (read_table itself reads those, or says why not)."""
-    from sclab._io import suffix_of
+    from pathlib import Path
 
-    suffix = suffix_of(path).lower().removesuffix(".gz")
+    suffixes = [s.lower() for s in Path(path).suffixes]
+    if suffixes[-1:] == [".gz"]:  # a gzipped table: the suffix before (.csv.gz -> .csv)
+        suffixes = suffixes[:-1] if len(suffixes) > 1 else [""]
+    suffix = suffixes[-1] if suffixes else ""
     return "," if suffix == ".csv" else "\t" if suffix in (".tsv", ".txt") else None
 
 
@@ -4439,10 +4428,10 @@ def _adapt_panel(step: str, state: dict) -> dict:
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
     elif step == expression.ROLES_STEP and S.adata is not None:
-        state["layer_roles"] = expression.roles_panel(_session()._step(step))
+        state["layer_roles"] = expression.roles_panel(expression.find_step(_session(), step))
     elif step == expression.TRANSFORM_STEP and S.adata is not None:
         values = {k: v.get("value") for k, v in p.items()}
-        state["transform"] = expression.transform_panel(_session()._step(step), values)
+        state["transform"] = expression.transform_panel(expression.find_step(_session(), step), values)
     elif step == "guided_pseudotime" and S.adata is not None:
         _adapt_gp_fit(state)
     elif step == "combine_doublets" and S.adata is not None:
@@ -4749,6 +4738,7 @@ def pca_variance():
 
 _SIGNAL_DIMS = 16  # the notebook's signal plot shows at most this many components
 _SIGNAL_CELLS = 4000  # cells drawn per panel (a sample beyond that)
+_LOG_COUNTS = "log1p_total_counts"  # the signal column of estimate_start's cells and curve (its StartEstimate doc)
 _CURVE_POINTS = 512
 
 
@@ -4880,7 +4870,6 @@ def pseudotime_estimate_start(key: str, smoothing: float = 1e-4):
     "Total counts drop")."""
     import numpy as np
     from sclab.tools.cellflow import estimate_start
-    from sclab.tools.cellflow._pseudotime._pseudotime import LOG_COUNTS
     from sclab.utils import layer_keys
 
     adata = _adata()
@@ -4895,7 +4884,7 @@ def pseudotime_estimate_start(key: str, smoothing: float = 1e-4):
     found = estimate_start(adata, key, smoothing=float(smoothing),
                            layer=layer if layer in layer_keys(adata) else None)
     t = found.cells[key].to_numpy(dtype=float)
-    y = found.cells[LOG_COUNTS].to_numpy(dtype=float)
+    y = found.cells[_LOG_COUNTS].to_numpy(dtype=float)
     n = int(t.size)
     pick = np.arange(n)
     if n > _SIGNAL_CELLS:
@@ -4903,7 +4892,7 @@ def pseudotime_estimate_start(key: str, smoothing: float = 1e-4):
     return {
         "key": key, "smoothing": float(smoothing), "n_cells": n, "shown": int(pick.size),
         "t": _round(t[pick]), "y": _round(y[pick]),
-        "t_curve": _round(found.curve.index.to_numpy()), "curve": _round(found.curve[LOG_COUNTS].to_numpy()),
+        "t_curve": _round(found.curve.index.to_numpy()), "curve": _round(found.curve[_LOG_COUNTS].to_numpy()),
         "position": float(found.position), "offset": float(found.offset), "flip": bool(found.flip),
         "confidence": float(found.confidence), "low_confidence": bool(found.low_confidence),
     }

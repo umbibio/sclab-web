@@ -1080,6 +1080,17 @@ def code(script: str, adata) -> str:
 # ---------------------------------------------------------------- reasons: view only, missing roles
 
 
+def find_step(session, name: str):
+    """The session's step object ``name`` (its History description, or its schema name), from the processor's
+    ``steps``, as sclab's Session finds it; an unavailable one too (its placeholder: no ``params``). KeyError if
+    none."""
+    steps = session.processor.steps
+    found = steps.get(name) or next((st for st in steps.values() if getattr(st, "name", None) == name), None)
+    if found is None:
+        raise KeyError(f"No step {name!r}")
+    return found
+
+
 def _uses_counts_layer(step) -> bool:
     """A step with a param defaulting to the counts layer (QC, Preprocess, Doublet Detection)."""
     for p in getattr(step, "params", None) or ():
@@ -1096,7 +1107,7 @@ def may_need_counts(session, step_name: str) -> bool:
     if ds.counts_layer in layer_keys(ds.adata):
         return False
     try:
-        return _uses_counts_layer(session._step(step_name, available=False))
+        return _uses_counts_layer(find_step(session, step_name))
     except KeyError:
         return False
 
@@ -1114,7 +1125,7 @@ def counts_reason(session, step_name: str, state: dict) -> str | None:
     if ds.counts_layer in layer_keys(ds.adata):
         return None
     try:
-        step = session._step(step_name, available=False)
+        step = find_step(session, step_name)
     except KeyError:
         return None
     if not _uses_counts_layer(step):
