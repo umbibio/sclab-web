@@ -11,6 +11,7 @@ export { openPending } from '../src/lib/state/session';
 export { workflows, NEW_WF_TEXT } from '../src/lib/state/workflows.svelte';
 export { editor } from '../src/lib/state/editor.svelte';
 export { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, isMacPlatform, IDLE_MS, SEEN_KEY, OFF_KEY } from '../src/lib/state/tips.svelte';
+export { createIdleWatcher, POLL_MS } from '../src/lib/state/hintWatch';
 export { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry } from '../src/lib/glossary';
 export { glossaryTip, GlossaryScope, HOVER_MS, TIP_ID } from '../src/lib/state/glossary.svelte';
 export { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } from '../src/lib/state/preprocessPanel';
