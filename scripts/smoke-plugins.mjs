@@ -205,6 +205,11 @@ const t0 = uv.view.views[0];
 check(t0.type === 'table' && t0.rows.length === 10 && t0.total_rows === 25 && t0.download_name === 'upper', 'results.views: the table cut at max_rows');
 const csv = await call('results.table', { result: uv.result, viewer: uv.viewer, path: [0], format: 'csv' });
 check(csv.rows === 25 && csv.filename === 'upper.csv' && csv.text.split('\n').length === 27, 'results.table: the full table as CSV');
+// the Results tab draws it: every view a type the viewers know; its markdown through the app's renderer
+const kinds = (v) => (v.type === 'group' ? ['group', ...v.views.flatMap(kinds)] : [v.type]);
+check(kinds(uv.view).every((k) => ['group', 'table', 'figure', 'markdown'].includes(k)), 'results.views: only view types the Results tab draws');
+const { renderMarkdown } = await import(pathToFileURL(join(root, 'src/lib/ui/results/views/markdown.ts')).href);
+check(renderMarkdown(uv.view.views[1].text) === '<p><strong>upper</strong></p>', "results.views: the plugin's markdown as the Results tab renders it");
 // plot presets: the plugin's, while its condition holds
 const presets = await call('plot.presets');
 check(JSON.stringify(presets.map((x) => [x.name, x.label, x.plugin, x.plot])) === JSON.stringify([['by_upper', 'By upper', 'wasm-plug', { data_key: 'metadata', color: 'upper' }]]), 'plot.presets: the plugin\'s preset');

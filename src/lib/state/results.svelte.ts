@@ -120,7 +120,15 @@ class Results {
 
   /** The history entry's time ("14:09") when the result's step is known. */
   created(info: ResultInfo): string {
-    const t = info.time ?? (info.history_id === null ? null : dataset.summary?.history[info.history_id]?.time);
+    return this.timeText(info.time ?? (info.history_id === null ? null : dataset.summary?.history[info.history_id]?.time));
+  }
+
+  /** History entry `i`'s time ("14:09"), '' when unknown (a Results entry of views). */
+  entryTime(i: number): string {
+    return this.timeText(dataset.summary?.history[i]?.time);
+  }
+
+  private timeText(t: string | null | undefined): string {
     if (!t) return '';
     const d = new Date(t);
     return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -205,7 +213,9 @@ class Results {
   }
 
   pick(key: string) {
-    if (this.list.some((r) => r.key === key)) this.sel = key;
+    if (!this.list.some((r) => r.key === key)) return;
+    this.sel = key;
+    resultViews.sel = null;
   }
 
   // ---------------------------------------------------------------- view state

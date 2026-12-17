@@ -69,6 +69,7 @@
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",
     "test:warmup": "node scripts/test-warmup.mjs",
     "test:dev76": "node scripts/test-dev76-state.mjs",
+    "test:result-views": "node scripts/test-result-views-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {
@@ -85,7 +86,8 @@
     "@fontsource-variable/inter": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "coi-serviceworker": "^0.1.7",
-    "lucide-static": "0.460.0"
+    "lucide-static": "0.460.0",
+    "plotly.js-dist-min": "^4.3.1"
   },
   "license": "AGPL-3.0-or-later"
 }

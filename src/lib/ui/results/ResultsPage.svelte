@@ -1,15 +1,36 @@
-<!-- Results tab of History & tables (LayoutB): the list of results on the left (kind, name, time), the selected one at full size on the right. -->
+<!-- Results tab of History & tables (LayoutB): the list of results on the left (kind, name, time), the selected one at full size on the right.
+     A History entry with views (sclab dev76 results viewers, ./views) is an entry of its own, listed by label with the
+     plugin muted, in History order among the results. -->
 <script lang="ts">
   import type { ResultInfo } from '../../backend';
   import { kindOf } from '../../state/resultKinds';
   import { ranOnText } from '../../state/ranmarks';
   import { results } from '../../state/results.svelte';
+  import { resultViews, type ResultsEntry } from '../../state/resultViews.svelte';
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
+  import { entryIcon } from './views/registry';
+  import ViewsPane from './views/ViewsPane.svelte';
 
-  const cur = $derived(results.current);
-  const list = $derived([...results.list].reverse());
+  type Item = { kind: 'result'; r: ResultInfo; at: number; id: string } | { kind: 'views'; v: ResultsEntry; at: number; id: string };
+  /** results and History entries with views, newest first: by History entry (a result without one sits after the one
+   *  before it in the list) */
+  const list = $derived.by(() => {
+    let at = -1;
+    const items: Item[] = results.list.map((r) => ({ kind: 'result', r, at: (at = r.history_id ?? at), id: `r:${r.key}` }));
+    for (const v of resultViews.entries) items.push({ kind: 'views', v, at: v.entry, id: `v:${v.entry}` });
+    return items
+      .map((x, i) => [x, i] as const)
+      .sort((a, b) => a[0].at - b[0].at || (a[0].kind === b[0].kind ? a[1] - b[1] : a[0].kind === 'result' ? -1 : 1))
+      .map(([x]) => x)
+      .reverse();
+  });
+  /** the entry shown: the picked views, else the picked (or first) result, else the newest views */
+  const curViews = $derived(resultViews.entries.find((e) => e.entry === resultViews.sel) ?? (results.current ? undefined : resultViews.entries.at(-1)));
+  const cur = $derived(curViews ? undefined : results.current);
+  const viewsMeta = (v: ResultsEntry) => [...new Set(v.views.map((x) => x.plugin).filter(Boolean))].join(' · ');
+  const viewsName = (v: ResultsEntry) => [...new Set(v.views.map((x) => x.label))].join(' · ');
   /** " · Ran on N cells" for a result of a step that ran before a Keep / Drop, else '' */
   const ranOn = (r: ResultInfo) => {
     const n = steps.ranOnResult(r.history_id);
@@ -17,7 +38,7 @@
   };
 </script>
 
-{#if !cur}
+{#if !cur && !curViews}
   <div class="empty">
     <strong>No results</strong>
     <span class="cap">Added by analysis steps</span>
@@ -25,20 +46,38 @@
 {:else}
   <div class="area">
     <div role="group" aria-label="Results" class="list">
-      {#each list as r (r.key)}
-        {@const on = r.key === cur.key}
-        <button type="button" data-sc="row" class="item" class:on aria-pressed={on} onclick={() => results.pick(r.key)}>
-          <Icon name={kindOf(r).icon} size={16} style="margin-top:1px;color:var(--sc-ink-2)" />
-          <span class="text">
-            <span class="name">{r.name}</span>
-            <span class="meta">{kindOf(r).label} · {r.key}{ranOn(r)}</span>
-          </span>
-          <span class="time">{results.created(r)}</span>
-        </button>
+      {#each list as it (it.id)}
+        {#if it.kind === 'result'}
+          {@const r = it.r}
+          {@const on = r.key === cur?.key}
+          <button type="button" data-sc="row" class="item" class:on aria-pressed={on} onclick={() => results.pick(r.key)}>
+            <Icon name={kindOf(r).icon} size={16} style="margin-top:1px;color:var(--sc-ink-2)" />
+            <span class="text">
+              <span class="name">{r.name}</span>
+              <span class="meta">{kindOf(r).label} · {r.key}{ranOn(r)}</span>
+            </span>
+            <span class="time">{results.created(r)}</span>
+          </button>
+        {:else}
+          {@const v = it.v}
+          {@const on = v.entry === curViews?.entry}
+          <button type="button" data-sc="row" class="item" class:on aria-pressed={on} data-views-item={v.entry} onclick={() => resultViews.pick(v.entry)}>
+            <Icon name={entryIcon(v)} size={16} style="margin-top:1px;color:var(--sc-ink-2)" />
+            <span class="text">
+              <span class="name">{viewsName(v)}</span>
+              {#if viewsMeta(v)}<span class="meta">{viewsMeta(v)}</span>{/if}
+            </span>
+            <span class="time">{results.entryTime(v.entry)}</span>
+          </button>
+        {/if}
       {/each}
     </div>
     <div class="host">
-      {#key cur.key}<ResultView info={cur} size="full" />{/key}
+      {#if curViews}
+        {#key curViews.entry}<ViewsPane entry={curViews} />{/key}
+      {:else if cur}
+        {#key cur.key}<ResultView info={cur} size="full" />{/key}
+      {/if}
     </div>
   </div>
 {/if}

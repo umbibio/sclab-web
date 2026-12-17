@@ -92,6 +92,8 @@ class ResultViews {
   gen = $state(0);
   /** the key (`viewKey`) of a table whose full download runs, '' when none */
   downloading = $state('');
+  /** the Results tab shows this History entry's views (null: a result of results.list, or the newest entry) */
+  sel = $state<number | null>(null);
   private seq = 0;
 
   /** The Results entries: one per History entry with views, in History order. */
@@ -111,6 +113,11 @@ class ResultViews {
     return this.list.some((v) => v.entry_index === i);
   }
 
+  /** Show History entry `i`'s views in the Results tab (its row's "Results" link, the step's "View results"). */
+  pick(i: number) {
+    if (this.has(i)) this.sel = i;
+  }
+
   /** Fetch the views. Never throws: a failed call is in the log, the list stays as it was ([] before sclab dev76). */
   async reload() {
     const n = ++this.seq;
@@ -128,6 +135,7 @@ class ResultViews {
   clear() {
     this.seq++;
     this.list = [];
+    this.sel = null;
     this.gen++;
   }
 
