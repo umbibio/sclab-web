@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any
 
-from . import files, live, rpc, warm
+from . import files, live, rpc, serverfiles, warm
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -61,6 +61,7 @@ def hello() -> dict:
         "python": sys.version.split()[0],
         "package_manager": detect_package_manager(sys.prefix, os.environ),
         "root": os.path.abspath(_root()),
+        "home": os.path.expanduser("~"),
         "cull": cull(),
     }
 
@@ -1336,6 +1337,7 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["session.replay"] = _replay_guard(rpc.session_replay)
     rpc.HANDLERS["resources.get"] = _resources_get
     files.install_kernel(_root, _temp_abs, _inside_root)  # the Files library under <root>/.sclab/files
+    serverfiles.install(_root, _inside_root)  # the Files panel's Server group: move, rename, delete, organism tags
     if not _atexit_set:
         atexit.register(_cleanup)
         _atexit_set.append(True)
