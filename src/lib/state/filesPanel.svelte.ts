@@ -11,9 +11,11 @@
 // 340 of 1,200 MB", a thin bar and × (cancel); then "Copied markers.csv to server", or "Can't copy markers.csv · <detail>"
 // with Retry. Names taken get a free one ("markers (2).csv").
 //
-// Organism tags (organisms.ts): a library file keeps them in the library's index (files.set_organisms); a server file in
-// the sidecar <root>/.sclab/organisms.json keyed by contents path (server_files.set_tags), chosen over an app-side store
-// so they stay with the files for every browser that connects; moves, renames and deletes made here carry them.
+// Genome tags (organisms.ts; plain strings, stored under the field name `organisms`): a library file keeps them in the
+// library's index (files.set_organisms); a server file in the sidecar <root>/.sclab/organisms.json keyed by contents
+// path (server_files.set_tags), chosen over an app-side store so they stay with the files for every browser that
+// connects; moves, renames and deletes made here carry them. A free-text genome's organism is remembered per browser
+// (genomeOrgs).
 //
 // Remembered per browser (sclab.filesView): Group by, the collapsed groups per grouping, the Show checkboxes.
 import { KernelBackend } from '../backend/kernel/client';
@@ -38,11 +40,11 @@ import {
   type ShowOpts,
   type StepUse,
 } from '../filesView';
-import { cleanTag, menuOrganisms, ORG_PRESETS, type OrgGuess } from '../organisms';
+import { cleanTag, GENOME_PRESETS, ORGANISMS, organismOf, PRESET_GENOMES, type Guess } from '../organisms';
 import { dataset } from './dataset.svelte';
 import { browserFiles, localLibrary, pageFiles, type Files } from './files.svelte';
 import { leftPanel } from './leftPanel.svelte';
-import { guessable, orgFilter, orgGuesses } from './organism.svelte';
+import { genomeOrgs, guessable, orgFilter, orgGuesses } from './organism.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -124,12 +126,15 @@ export interface Transfer {
   run: (t: Transfer) => Promise<void>;
 }
 
-// ---------------------------------------------------------------- the Organisms… dialog
+// ---------------------------------------------------------------- the Genomes… dialog
 
-/** The Organisms… dialog of a file: chips (presets toggle, free text), the guess as dashed chips until confirmed. */
+/** The Genomes… dialog of a file: chips (presets toggle, under their organisms; free text adds others, each with an
+ *  optional organism), the guess as dashed chips until confirmed. */
 export class OrgDialog {
   chips = $state<{ tag: string; guessed: boolean }[]>([]);
   text = $state('');
+  /** organisms chosen here for free-text genomes (saved with the tags) */
+  orgs = $state<Record<string, string>>({});
   changed = $state(false);
   busy = $state(false);
 
@@ -138,20 +143,31 @@ export class OrgDialog {
     private readonly write: (tags: string[]) => Promise<void>,
     readonly close: () => void,
   ) {
-    this.chips = item.guess ? item.guess.organisms.map((t) => ({ tag: t, guessed: true })) : item.tags.map((t) => ({ tag: t, guessed: false }));
+    this.chips = item.guess ? item.tags.map((t) => ({ tag: t, guessed: true })) : item.tags.map((t) => ({ tag: t, guessed: false }));
   }
 
-  /** the presets, then this file's tags that aren't presets */
-  get presets(): string[] {
-    return menuOrganisms(this.chips.map((c) => c.tag));
+  /** the presets under their organisms */
+  get presets(): { organism: string; genomes: string[] }[] {
+    return ORGANISMS.map((o) => ({ organism: o, genomes: GENOME_PRESETS.filter((p) => p.organism === o).map((p) => p.genome) }));
+  }
+
+  /** the free-text chips (not presets): each gets an organism select */
+  get custom(): string[] {
+    return this.chips.map((c) => c.tag).filter((t) => !PRESET_GENOMES.includes(t));
+  }
+
+  /** a free-text genome's organism: chosen here, remembered, or known ("GT1": toxoplasma); '' none */
+  organismOf(tag: string): string {
+    return this.orgs[tag] ?? organismOf(tag, genomeOrgs.map) ?? '';
+  }
+
+  setOrganism(tag: string, organism: string) {
+    this.changed = true;
+    this.orgs = { ...this.orgs, [tag]: organism };
   }
 
   has(tag: string): boolean {
     return this.chips.some((c) => c.tag === tag);
-  }
-
-  isPreset(tag: string): boolean {
-    return (ORG_PRESETS as readonly string[]).includes(tag);
   }
 
   toggle(tag: string) {
@@ -170,7 +186,7 @@ export class OrgDialog {
     this.chips = this.chips.filter((c) => c.tag !== tag);
   }
 
-  /** free text (Enter, comma): one tag or several */
+  /** free text (Enter, comma): one genome or several */
   addText() {
     const parts = this.text
       .split(',')
@@ -181,7 +197,8 @@ export class OrgDialog {
     this.text = '';
   }
 
-  /** Save: the chips left (a suggestion left in too, once anything changed); nothing changed: nothing written. */
+  /** Save: the chips left (a suggestion left in too, once anything changed), the organisms chosen; nothing changed:
+   *  nothing written. */
   async save() {
     if (this.text.trim()) this.addText();
     if (!this.changed) {
@@ -190,6 +207,7 @@ export class OrgDialog {
     }
     this.busy = true;
     try {
+      for (const [g, o] of Object.entries(this.orgs)) if (this.has(g)) genomeOrgs.set(g, o || null);
       await this.write(this.chips.map((c) => c.tag));
       this.close();
     } finally {
@@ -255,7 +273,7 @@ class FilesPanel {
   collapsed = $state<Partial<Record<GroupBy, string[]>>>({});
   viewMenu = $state(false);
   addMenu = $state(false);
-  /** groups showing what the active organisms hide (dimmed), by group id */
+  /** groups showing what the active genomes hide (dimmed), by group id */
   showHidden = $state<Record<string, boolean>>({});
   /** Location: open server folders */
   opened = $state.raw<string[]>([]);
@@ -398,6 +416,7 @@ class FilesPanel {
       show: this.show,
       server: !!this.server,
       active: orgFilter.active,
+      organisms: genomeOrgs.map,
       showHidden: this.showHidden,
       steps: this.stepList,
       folders: this.srvDirs,
@@ -578,7 +597,7 @@ class FilesPanel {
 
   /** a suggested tag clicked: confirmed as it is */
   confirmGuess(it: FileItem) {
-    if (it.guess) void this.setTags(it, [...it.guess.organisms]);
+    if (it.guess) void this.setTags(it, [...it.tags]);
   }
 
   async download(it: FileItem, group?: string) {
@@ -870,6 +889,7 @@ class FilesPanel {
         show: this.show,
         server: !!this.server,
         active: orgFilter.active,
+        organisms: genomeOrgs.map,
         showHidden: new Proxy({}, { get: () => true }),
         steps: this.stepList,
         folders: this.srvDirs,
@@ -896,5 +916,4 @@ class FilesPanel {
 
 export const filesPanel = new FilesPanel();
 
-/** a guess's tooltip on a row */
-export type { OrgGuess };
+export type { Guess };

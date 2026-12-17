@@ -671,7 +671,7 @@ export class FileFieldState {
     return this.ofKinds().length > 8;
   }
 
-  /** the picker shows the files the active organisms hide (dimmed): "3 hidden" ↔ "Hide 3" */
+  /** the picker shows the files the active genomes hide (dimmed): "3 hidden" ↔ "Hide 3" */
   showHidden = $state(false);
 
   /** the files of its kinds the search keeps, before the organism filter */
@@ -680,7 +680,7 @@ export class FileFieldState {
     return this.ofKinds().filter((f) => !q || f.name.toLowerCase().includes(q));
   }
 
-  /** the files the active organisms hide (Files panel's filter: tagged, none of them active) */
+  /** the files the active genomes hide (Files panel's filter: tagged, none of them active) */
   get hidden(): LibraryFile[] {
     return this.matching().filter((f) => !orgVisible(fileTags(f), orgFilter.active));
   }

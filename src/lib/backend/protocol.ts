@@ -1932,7 +1932,7 @@ export interface Methods {
   'files.locate': { params: { sha256: string }; result: { file: LibraryFile; rel: string } };
   /** Record a step that used the file (Used by). */
   'files.use': { params: { sha256: string; use: FileUse }; result: Record<string, never> };
-  /** A file's organism tags (organisms.ts): a list ([] none), or null (never set: the guess shows). */
+  /** A file's genome tags (organisms.ts; the field keeps its first name): a list ([] none), or null (never set: the guess shows). */
   'files.set_organisms': { params: { sha256: string; organisms: string[] | null }; result: { file: LibraryFile } };
   /** A file's first bytes as text (at most 64 KB): the organism guess. */
   'files.head': { params: { sha256: string; bytes?: number }; result: { text: string } };
@@ -1950,7 +1950,7 @@ export interface Methods {
       truncated: boolean;
     };
   };
-  /** Organism tags of server files, by contents path (the sidecar <root>/.sclab/organisms.json). */
+  /** Genome tags of server files, by contents path (the sidecar <root>/.sclab/organisms.json). */
   'server_files.tags': { params: Record<string, never>; result: { tags: Record<string, string[]> } };
   /** Set a server file's tags (null: never set, the guess shows; [] none). */
   'server_files.set_tags': { params: { path: string; organisms: string[] | null }; result: Record<string, never> };

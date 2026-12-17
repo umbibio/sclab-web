@@ -1,7 +1,7 @@
 <!-- The left panel's Datasets section (spec 2026-12-17): the session's datasets as the switcher lists them (check on the
      current one, name, "11,834 × 18,210"); a click switches (datasets.pick, as the top bar's menu). Under the current
-     one, its guessed organism "Organism: human (guessed)" (the dataset details: About this dataset is the viewer's
-     only; state/organism.svelte.ts). Last, "Open dataset…". -->
+     one, its guessed genome "Genome: GRCh38 (guessed)", "Genomes: hg19, mm10" (the dataset details: About this dataset
+     is the viewer's only; state/organism.svelte.ts). Last, "Open dataset…". -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
   import { datasets } from '../../state/datasets.svelte';
@@ -33,7 +33,7 @@
         <span class="text">
           <span class="name">{d.name}</span>
           <span class="sub">{dims(d)}</span>
-          {#if cur && datasetOrg.organisms.length}<span class="sub" data-ds-organism>{ORG_TEXT.datasetLine(datasetOrg.organisms)}</span>{/if}
+          {#if cur && datasetOrg.genomes.length}<span class="sub" data-ds-genome title={datasetOrg.genomes.join(', ')}>{ORG_TEXT.datasetLine(datasetOrg.genomes)}</span>{/if}
         </span>
       </button>
     </li>

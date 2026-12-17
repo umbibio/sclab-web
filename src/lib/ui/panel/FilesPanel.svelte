@@ -1,28 +1,28 @@
-<!-- The left panel's Files section (designer's specs 2026-12-17: Files in the left panel, organism tags, grouping).
-     Header: "Files" and its count; on the right the organism button ("All organisms", "human", "human, mouse": a menu
-     of checkboxes, then "Show all"), the View button (sliders, "Group and filter": Group by, Show, Reset view; a dot
+<!-- The left panel's Files section (designer's specs 2026-12-17: Files in the left panel, genome tags, grouping).
+     Header: "Files" and its count; on the right the genome button ("All genomes", "GRCh38", "GRCh38, GRCm39": a menu of
+     checkboxes, genomes under organism sub-headers, then "Show all"), the View button (sliders, "Group and filter": Group by, Show, Reset view; a dot
      when the view isn't the default) and "+" ("Add files"; with a server its menu "Add to this browser" / "Add to
      server"). Under it, while a row is dragged, the drop targets that make sense ("Copy to this browser", "Copy to
      server"); the copies under way ("Uploading markers.csv · 340 of 1,200 MB", a thin bar, ×; a failure "Can't copy …"
      with Retry); "Filtered · 5 hidden · Reset" when the Show filters hide files. Then the groups (default: what the
-     file is for), each collapsible with a muted count and, at its end, the organism filter's "3 hidden" / "Hide 3".
-     A row: kind icon (its kind in the tooltip), the name middle-truncated, organism tags (a suggestion dashed: click
-     confirms), with a server the location icons (laptop, server), the size; its tooltip "Used by …" and "Last used in
+     file is for), each collapsible with a muted count and, at its end, the genome filter's "3 hidden" / "Hide 3".
+     A row: kind icon (its kind in the tooltip), the name middle-truncated, genome tags (about 10 characters each, "+1" past two; a suggestion
+     dashed: click confirms), with a server the location icons (laptop, server), the size; its tooltip "Used by …" and "Last used in
      …"; a click opens its details, ⋯ its menu. Files dropped from the desktop land in this browser. State:
      filesPanel (state/filesPanel.svelte.ts), the model filesView.ts. -->
 <script lang="ts">
   import { fmtAdded, FILES_TEXT as T, KIND_LABEL, PANEL_TEXT as P, type FileKind } from '../../files';
   import { lastUsedText, rowTip, usedByText, VIEW_TEXT as V, GROUP_BYS, type FileItem, type ViewRow, type ViewGroup } from '../../filesView';
-  import { activeLabel, menuOrganisms, ORG_TEXT, tagText, tagTip } from '../../organisms';
+  import { activeLabel, menuGroups, ORG_TEXT, tagText, tagTip } from '../../organisms';
   import { fmtSize } from '../../state/clock.svelte';
   import { filesPanel as fp } from '../../state/filesPanel.svelte';
   import { leftPanel } from '../../state/leftPanel.svelte';
-  import { orgFilter } from '../../state/organism.svelte';
+  import { genomeOrgs, orgFilter } from '../../state/organism.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import PanelSection from './PanelSection.svelte';
-  import OrganismsDialog from './OrganismsDialog.svelte';
+  import GenomesDialog from './GenomesDialog.svelte';
 
   const KIND_ICON: Record<FileKind, IconName> = {
     table: 'table',
@@ -147,11 +147,16 @@
     </button>
     {#if orgMenu}
       <div class="menu" role="menu" aria-label={ORG_TEXT.filterLabel} data-org-menu>
-        {#each menuOrganisms(fp.tagsInUse) as o (o)}
-          <button type="button" role="menuitemcheckbox" aria-checked={orgFilter.active.includes(o)} onclick={() => orgFilter.toggle(o)}>
-            <span class="box" aria-hidden="true">{#if orgFilter.active.includes(o)}<Icon name="check" size={12} />{/if}</span>{o}
-          </button>
-        {/each}
+        <div class="mscroll">
+          {#each menuGroups(fp.tagsInUse, genomeOrgs.map) as grp (grp.organism)}
+            <span class="mhead" role="presentation">{grp.organism}</span>
+            {#each grp.genomes as o (o)}
+              <button type="button" role="menuitemcheckbox" aria-checked={orgFilter.active.includes(o)} onclick={() => orgFilter.toggle(o)}>
+                <span class="box" aria-hidden="true">{#if orgFilter.active.includes(o)}<Icon name="check" size={12} />{/if}</span>{o}
+              </button>
+            {/each}
+          {/each}
+        </div>
         <span class="sep" role="separator"></span>
         <button type="button" role="menuitem" onclick={() => ((orgFilter.showAll(), (orgMenu = false)))}>{ORG_TEXT.showAll}</button>
       </div>
@@ -284,7 +289,7 @@
           {#if it.size != null}<dt>{T.colSize}</dt><dd>{fmtSize(it.size)}</dd>{/if}
           {#if it.browser}<dt>{T.colAdded}</dt><dd>{fmtAdded(it.browser.added)}</dd>{/if}
           {#if it.server}<dt>{P.path}</dt><dd class="mono">{it.server.path}</dd>{/if}
-          {#if it.tags.length}<dt>{ORG_TEXT.groupBy}</dt><dd>{it.tags.join(', ')}{it.guess ? ` · ${ORG_TEXT.suggested.toLowerCase()}` : ''}</dd>{/if}
+          {#if it.tags.length}<dt>{ORG_TEXT.groupByGenome}</dt><dd>{it.tags.join(', ')}{it.guess ? ` · ${ORG_TEXT.suggested.toLowerCase()}` : ''}</dd>{/if}
         </dl>
         {#if usedByText(it)}<p class="mut">{usedByText(it)}</p>{/if}
         {#if lastUsedText(it)}<p class="mut">{lastUsedText(it)}</p>{/if}
@@ -418,7 +423,7 @@
   </div>
 {/if}
 
-{#if fp.orgDialog}<OrganismsDialog d={fp.orgDialog} />{/if}
+{#if fp.orgDialog}<GenomesDialog d={fp.orgDialog} />{/if}
 
 <style>
   .ctl {
@@ -497,6 +502,12 @@
   }
   .menu .danger {
     color: var(--sc-danger);
+  }
+  .mscroll {
+    max-height: 320px;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
   }
   .box {
     width: 14px;
@@ -717,7 +728,7 @@
   }
   .tag {
     flex: 0 0 auto;
-    max-width: 76px;
+    max-width: 150px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -1,8 +1,9 @@
-<!-- Organisms… (spec 2026-12-17): a file's organism tags as chips. The presets (human, mouse, …) toggle; free text adds
-     others (Enter or comma); the guess shows as dashed chips until clicked (confirmed) or removed. Save writes them
-     (filesPanel.setTags: the library's index, the server's sidecar). -->
+<!-- Genomes… (spec 2026-12-17, the genome decision): a file's genome tags as chips. The presets toggle, under their
+     organisms (human: GRCh38, GRCh37; mouse: GRCm39, GRCm38; …); free text adds others (Enter or comma), each with an
+     optional organism (a select, remembered per browser); the guess shows as dashed chips until clicked (confirmed) or
+     removed. Save writes them (filesPanel.setTags: the library's index, the server's sidecar). -->
 <script lang="ts">
-  import { ORG_TEXT as O, tagTip } from '../../organisms';
+  import { ORGANISMS, ORG_TEXT as O, tagTip } from '../../organisms';
   import type { OrgDialog } from '../../state/filesPanel.svelte';
   import Icon from '../Icon.svelte';
 
@@ -40,7 +41,7 @@
       {#each d.chips as c (c.tag)}
         <span class="chip" class:guess={c.guessed}>
           {#if c.guessed}
-            <button type="button" class="ct" title={tagTip([c.tag], d.item.guess)} aria-label={O.confirm(c.tag)} onclick={() => d.confirm(c.tag)}>{c.tag}</button>
+            <button type="button" class="ct" title={tagTip([c.tag], d.item.guess?.filter((g) => g.genome === c.tag) ?? null)} aria-label={O.confirm(c.tag)} onclick={() => d.confirm(c.tag)}>{c.tag}</button>
           {:else}
             <span class="ct">{c.tag}</span>
           {/if}
@@ -49,9 +50,28 @@
       {/each}
       <input bind:this={field} name="organisms-add" aria-label={O.addPlaceholder} placeholder={O.addPlaceholder} spellcheck="false" autocomplete="off" bind:value={d.text} onkeydown={key} />
     </div>
+    {#if d.custom.length}
+      <div class="customs">
+        {#each d.custom as g (g)}
+          <label class="corg">
+            <span class="cname mono">{g}</span>
+            <select name="genome-organism" data-sc="field" aria-label={O.organismOf(g)} value={d.organismOf(g)} onchange={(e) => d.setOrganism(g, e.currentTarget.value)}>
+              <option value="">{O.noOrganism}</option>
+              {#each ORGANISMS as o (o)}<option value={o}>{o}</option>{/each}
+              {#if d.organismOf(g) && !ORGANISMS.includes(d.organismOf(g))}<option value={d.organismOf(g)}>{d.organismOf(g)}</option>{/if}
+            </select>
+          </label>
+        {/each}
+      </div>
+    {/if}
     <div class="presets">
-      {#each d.presets as p (p)}
-        <button type="button" class="pre" aria-pressed={d.has(p)} onclick={() => d.toggle(p)}>{p}</button>
+      {#each d.presets as grp (grp.organism)}
+        <div class="pgroup">
+          <span class="porg">{grp.organism}</span>
+          {#each grp.genomes as p (p)}
+            <button type="button" class="pre" aria-pressed={d.has(p)} onclick={() => d.toggle(p)}>{p}</button>
+          {/each}
+        </div>
       {/each}
     </div>
     <div class="foot">
@@ -163,8 +183,36 @@
   }
   .presets {
     display: flex;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: 4px;
+  }
+  .pgroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .porg {
+    width: 72px;
+    color: var(--sc-muted);
+    font-size: 12px;
+  }
+  .customs {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .corg {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    font-size: var(--sc-fs-sm);
+  }
+  .cname {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .pre {
     padding: 2px 10px;

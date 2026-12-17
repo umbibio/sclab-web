@@ -24,7 +24,7 @@
   import { files, FileFieldState } from '../../state/files.svelte';
   import Icon from '../Icon.svelte';
   import FilePicker from '../files/FilePicker.svelte';
-  import OrgMismatch from '../files/OrgMismatch.svelte';
+  import GeneOverlapLine from '../files/GeneOverlapLine.svelte';
   import TableDialog from './TableDialog.svelte';
 
   let {
@@ -251,7 +251,8 @@
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
   <FilePicker st={field} id={uid} {locked} {busy} {accept} {resources} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
-  {#if field.status === 'ok'}<OrgMismatch file={field.file} />{/if}
+  <!-- a table attached to genes: the gene-overlap line (cell tables: none) -->
+  {#if field.status === 'ok' && preview?.noun === 'genes'}<GeneOverlapLine file={field.file} />{/if}
   {#if fetching}
     <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching.name}</span></span>
   {/if}

@@ -1,36 +1,75 @@
-// Organism tags (designer's spec 2026-12-17, "Files in the left panel and organism tags"): the rules that guess a file's
-// or a dataset's organisms, cheaply and locally (a file's first bytes, a dataset's first genes; nothing fetched), the
-// tag text, the active-organisms filter and the mismatch line. Pure: no Svelte, no backend (scripts/test-organisms.mjs).
+// Genome tags (designer's spec 2026-12-17, "Files in the left panel", with the user's decision of the same day: the tag is
+// the GENOME; the organism is only a label to group by). This module holds all of it, pure (no Svelte, no backend;
+// scripts/test-organisms.mjs): the presets and their organisms, the guess rules (a file's first bytes, a dataset's first
+// genes; nothing fetched), the tag text, the active-genomes filter, the gene-overlap check of a step's file, and every
+// string of the feature (button, menu, dialog, dataset line, overlap line).
 //
-// Guessing, strongest first:
-//   1. gene ID prefixes (ENSG human, ENSMUSG mouse, ENSRNOG rat, ENSDARG zebrafish, FBgn fly, WBGene worm, yeast
-//      systematic names such as YAL001C, ...), also behind a genome prefix ("GRCh38_ENSG…", "mm10___Actb": the
-//      genome names the organism on its own);
-//   2. a GTF/GFF header (#!genome-build GRCh38.p14, ##species …?id=10090, ##sequence-region with an assembly name);
-//   3. symbol case, a weak hint only: mostly ALL CAPS suggests human, mostly Capitalized suggests mouse.
-// A guess is shown as a suggested tag (dashed) until the user confirms or edits it; `weak` marks rule 3.
-//
-// Two levels: the organism ("human", the tag today) and, where the evidence names one, the genome assembly or strain
-// ("GRCh38", "ME49"): `genome` of a guess. Tags are plain strings; this module holds the presets, the guess rules and
-// every string of the feature (button, menu, dialog, mismatch line), so tagging genomes instead of organisms is a change
-// here (the user is weighing it: strains make organism tags coarse).
+// Guessing, strongest first; each guess is {organism, genome, evidence, confidence} (sclab's upcoming guess_genomes):
+//   1. a genome named outright: a barnyard prefix ("GRCh38_CD3E", "mm10___Actb"), a GTF/GFF `#!genome-build`, a 10x var
+//      'genome' value (taken as it is), a strain-specific gene ID prefix (TGME49_ → ME49, TGGT1_ → GT1, PF3D7_ → 3D7);
+//   2. the organism only (ENSG → human, ENSMUSG → mouse, a GFF ##species taxon): the organism's most recent preset genome
+//      is suggested, `assumed` ("Suggested · from ENSG gene IDs · check the assembly");
+//   3. symbol case, a weak hint: mostly ALL CAPS human, mostly Capitalized mouse (confidence low, assumed genome).
+// A guess shows as a suggested tag (dashed) until the user confirms or edits it.
 
-/** The presets of the Organisms… dialog and the active-organisms menu, in this order. */
-export const ORG_PRESETS = ['human', 'mouse', 'rat', 'zebrafish', 'fly', 'worm', 'yeast'] as const;
+/** The presets of the Genomes… dialog and the filter menu, in this order, each with its organism. Per organism, the first
+ *  is the most recent (the one an organism-only guess suggests). */
+export const GENOME_PRESETS: readonly { genome: string; organism: string }[] = [
+  { genome: 'GRCh38', organism: 'human' },
+  { genome: 'GRCh37', organism: 'human' },
+  { genome: 'GRCm39', organism: 'mouse' },
+  { genome: 'GRCm38', organism: 'mouse' },
+  { genome: 'mRatBN7.2', organism: 'rat' },
+  { genome: 'GRCz11', organism: 'zebrafish' },
+  { genome: 'BDGP6', organism: 'fly' },
+  { genome: 'WBcel235', organism: 'worm' },
+  { genome: 'R64', organism: 'yeast' },
+];
+export const PRESET_GENOMES: readonly string[] = GENOME_PRESETS.map((p) => p.genome);
+/** The organisms of the presets, in order (the menu's sub-headers; the dialog's organism choices). */
+export const ORGANISMS: readonly string[] = [...new Set(GENOME_PRESETS.map((p) => p.organism))];
 
-export interface OrgGuess {
-  /** most evidence first */
-  organisms: string[];
-  /** what it came from, for the tooltip "Suggested · from <from>": "ENSMUSG gene IDs", "the GTF header" */
-  from: string;
-  /** symbol case only */
-  weak?: boolean;
-  /** the genome assembly or strain when the evidence names one ("GRCh38", "GRCm39", "ME49") */
-  genome?: string;
+/** An organism's most recent preset genome (an organism-only guess suggests it); null without a preset. */
+export const latestGenome = (organism: string): string | null => GENOME_PRESETS.find((p) => p.organism === organism)?.genome ?? null;
+
+/** Other names of genomes the rules know (aliases, strains): [pattern, organism]. */
+const KNOWN: [RegExp, string][] = [
+  [/^(GRCh3[78]|hg1[89]|hg38|hs)$/i, 'human'],
+  [/^(GRCm3[89]|mm(9|10|39))$/i, 'mouse'],
+  [/^(mRatBN7(\.2)?|Rnor_?[56](\.0)?|rn[4-7])$/i, 'rat'],
+  [/^(GRCz1[01]|danRer1[01])$/i, 'zebrafish'],
+  [/^(BDGP6(\.\d+)?|dm6)$/i, 'fly'],
+  [/^(WBcel235|ce11)$/i, 'worm'],
+  [/^(R64(-\d+-\d+)?|sacCer3)$/i, 'yeast'],
+  [/^(ME49|GT1|VEG)$/, 'toxoplasma'],
+  [/^3D7$/, 'plasmodium'],
+];
+
+/** A genome's organism: the user's choice for a free-text genome (`custom`), a preset's, a known alias's; else null. */
+export function organismOf(genome: string, custom: Readonly<Record<string, string>> = {}): string | null {
+  if (custom[genome]) return custom[genome];
+  const p = GENOME_PRESETS.find((x) => x.genome === genome);
+  if (p) return p.organism;
+  const b = genome.split(/[\s]/)[0].replace(/\.p\d+$/, '');
+  for (const [re, org] of KNOWN) if (re.test(b)) return org;
+  return null;
 }
 
-/** Gene ID prefixes: [pattern, organism, the prefix as the tooltip names it, the genome or strain if the prefix names
- *  one]. Versions (".12") are fine. */
+export interface GenomeGuess {
+  organism: string | null;
+  /** the genome assembly or strain; an organism-only guess: its most recent preset (`assumed`), or null without one */
+  genome: string | null;
+  /** what it came from, for the tooltip "Suggested · from <evidence>": "ENSG gene IDs", "the GTF header" */
+  evidence: string;
+  confidence: 'high' | 'medium' | 'low';
+  /** the genome is the organism's most recent preset, not named by the evidence ("· check the assembly") */
+  assumed?: boolean;
+}
+
+/** A guess: one entry per genome (a barnyard: two), most evidence first; null: nothing found. */
+export type Guess = GenomeGuess[] | null;
+
+/** Gene ID prefixes: [pattern, organism, the prefix as the tooltip names it, the strain if the prefix names one]. */
 const ID_RULES: [RegExp, string, string, string?][] = [
   [/^ENSG\d{6,}/, 'human', 'ENSG'],
   [/^ENSMUSG\d{6,}/, 'mouse', 'ENSMUSG'],
@@ -46,103 +85,74 @@ const ID_RULES: [RegExp, string, string, string?][] = [
   [/^WBGene\d{5,}/, 'worm', 'WBGene'],
   [/^Y[A-P][LR]\d{3}[WC](-[A-Z])?$/, 'yeast', 'yeast ORF'],
   [/^AT[1-5CM]G\d{5}/, 'arabidopsis', 'AGI'],
-  // Toxoplasma gondii (VEuPathDB ToxoDB): the strain is in the prefix
+  // Toxoplasma gondii (VEuPathDB ToxoDB) and Plasmodium falciparum (PlasmoDB): the strain is in the prefix
   [/^TGME49_\d+/, 'toxoplasma', 'TGME49', 'ME49'],
   [/^TGGT1_\d+/, 'toxoplasma', 'TGGT1', 'GT1'],
   [/^TGVEG_\d+/, 'toxoplasma', 'TGVEG', 'VEG'],
   [/^PF3D7_\d+/, 'plasmodium', 'PF3D7', '3D7'],
-];
-
-/** Genome assembly names (a barnyard prefix "GRCh38_", "mm10___"; a GTF header's genome-build): [pattern, organism]. */
-const GENOMES: [RegExp, string][] = [
-  [/^(GRCh3[78]|hg1[89]|hg38|hs)$/i, 'human'],
-  [/^(GRCm3[89]|mm(9|10|39))$/i, 'mouse'],
-  [/^(mRatBN7|Rnor_?[56]|rn[4-7])$/i, 'rat'],
-  [/^(GRCz1[01]|danRer1[01])$/i, 'zebrafish'],
-  [/^(BDGP6|dm6)$/i, 'fly'],
-  [/^(WBcel235|ce11)$/i, 'worm'],
-  [/^(R64|sacCer3)$/i, 'yeast'],
 ];
 const GENOME_PREFIX = /^(GRCh3[78]|hg19|hg38|GRCm3[89]|mm10|mm39|mRatBN7(?:\.2)?|GRCz11|BDGP6|WBcel235|R64)[_.-]+(.+)$/i;
 
 /** NCBI taxonomy ids (a GFF ##species line). */
 const TAXA: Record<string, string> = { '9606': 'human', '10090': 'mouse', '10116': 'rat', '7955': 'zebrafish', '7227': 'fly', '6239': 'worm', '4932': 'yeast', '559292': 'yeast' };
 
-const genomeOrg = (build: string): string | null => {
-  const b = build.split(/[.\s]/)[0];
-  for (const [re, org] of GENOMES) if (re.test(b)) return org;
-  return null;
+/** An organism-only guess: its most recent preset genome, assumed. */
+const byOrganism = (organism: string, evidence: string, confidence: GenomeGuess['confidence']): GenomeGuess => {
+  const g = latestGenome(organism);
+  return { organism, genome: g, evidence, confidence, ...(g ? { assumed: true } : {}) };
 };
 
-/** Each organism's count over `values` (gene IDs or names; a genome prefix counts for its organism), and the prefixes
- *  seen per organism. */
-function tally(values: readonly string[]): { n: Map<string, number>; via: Map<string, Set<string>>; genomes: Map<string, Map<string, number>>; total: number } {
-  const n = new Map<string, number>();
-  const via = new Map<string, Set<string>>();
-  const genomes = new Map<string, Map<string, number>>();
+const clean = (raw: unknown) =>
+  String(raw ?? '')
+    .trim()
+    .replace(/^"|"$/g, '');
+
+/** The genomes gene IDs (or names with a genome prefix) say: each with at least 10% of the matches and 3 values, when
+ *  matches are at least 20% of the values (a table with a few IDs in a notes column says nothing). */
+export function guessFromIds(values: readonly string[]): Guess {
+  // by genome key: a named genome ("GRCh38", "ME49"), else "org:<organism>"
+  const hits = new Map<string, { n: number; organism: string; genome: string | null; via: Set<string> }>();
   let total = 0;
-  const hit = (org: string, how: string, genome?: string) => {
-    n.set(org, (n.get(org) ?? 0) + 1);
-    if (!via.has(org)) via.set(org, new Set());
-    via.get(org)!.add(how);
-    if (genome) {
-      if (!genomes.has(org)) genomes.set(org, new Map());
-      const g = genomes.get(org)!;
-      g.set(genome, (g.get(genome) ?? 0) + 1);
-    }
+  const hit = (key: string, organism: string, genome: string | null, how: string) => {
+    const h = hits.get(key) ?? { n: 0, organism, genome, via: new Set<string>() };
+    h.n++;
+    h.via.add(how);
+    hits.set(key, h);
   };
   for (const raw of values) {
-    const v = String(raw ?? '').trim().replace(/^"|"$/g, '');
+    const v = clean(raw);
     if (!v) continue;
     total++;
     const g = GENOME_PREFIX.exec(v);
-    if (g) {
-      const org = genomeOrg(g[1]);
-      if (org) {
-        hit(org, `${g[1]} genes`, g[1]);
-        continue;
-      }
+    const gOrg = g && organismOf(g[1]);
+    if (g && gOrg) {
+      hit(g[1], gOrg, g[1], `${g[1]} genes`);
+      continue;
     }
-    for (const [re, org, label, genome] of ID_RULES)
+    for (const [re, org, label, strain] of ID_RULES)
       if (re.test(v)) {
-        hit(org, `${label} gene IDs`, genome);
+        hit(strain ?? `org:${org}`, org, strain ?? null, `${label} gene IDs`);
         break;
       }
   }
-  return { n, via, genomes, total };
-}
-
-/** "ENSMUSG gene IDs"; two kinds: "ENSG and ENSMUSG gene IDs" (invented composition); genome prefixes as they are. */
-function fromText(parts: string[]): string {
-  const ids = parts.filter((p) => p.endsWith(' gene IDs')).map((p) => p.slice(0, -' gene IDs'.length));
-  const rest = parts.filter((p) => !p.endsWith(' gene IDs'));
-  const out = [...(ids.length ? [`${ids.join(' and ')} gene IDs`] : []), ...rest];
-  return out.join(' and ');
-}
-
-/** The organisms gene IDs (or names with a genome prefix) say: each that has at least 10% of the matches and 3 values,
- *  when matches are at least 20% of the values (a table with a few IDs in a notes column says nothing). */
-export function guessFromIds(values: readonly string[]): OrgGuess | null {
-  const { n, via, genomes, total } = tally(values);
-  const matched = [...n.values()].reduce((s, x) => s + x, 0);
+  const matched = [...hits.values()].reduce((s, x) => s + x.n, 0);
   if (!total || matched < Math.min(3, total) || matched / total < 0.2) return null;
-  const orgs = [...n.entries()].filter(([, c]) => c >= Math.min(3, matched) && c / matched >= 0.1).sort((a, b) => b[1] - a[1]);
-  if (!orgs.length) return null;
-  const out: OrgGuess = { organisms: orgs.map(([o]) => o), from: fromText(orgs.flatMap(([o]) => [...(via.get(o) ?? [])])) };
-  // the genome of the leading organism, when its matches name one
-  const gs = genomes.get(orgs[0][0]);
-  if (gs?.size) out.genome = [...gs.entries()].sort((a, b) => b[1] - a[1])[0][0];
-  return out;
+  const kept = [...hits.values()].filter((h) => h.n >= Math.min(3, matched) && h.n / matched >= 0.1).sort((a, b) => b.n - a.n);
+  if (!kept.length) return null;
+  return kept.map((h) => {
+    const evidence = [...h.via].join(' and ');
+    return h.genome ? { organism: h.organism, genome: h.genome, evidence, confidence: 'high' as const } : byOrganism(h.organism, evidence, 'medium');
+  });
 }
 
 /** The weak hint from symbol case: of the alphabetic symbols, 80% ALL CAPS ("CD3E", "MT-CO1") suggests human; 80%
  *  Capitalized ("Cd3e", "mt-Co1" counts too) suggests mouse. Needs 20 symbols. */
-export function guessFromSymbols(values: readonly string[]): OrgGuess | null {
+export function guessFromSymbols(values: readonly string[]): Guess {
   let caps = 0;
   let cap1 = 0;
   let n = 0;
   for (const raw of values) {
-    const v = String(raw ?? '').trim().replace(/^"|"$/g, '');
+    const v = clean(raw);
     if (!/^[A-Za-z][A-Za-z0-9.-]{1,}$/.test(v) || !/[A-Za-z].*[A-Za-z]/.test(v)) continue;
     n++;
     const s = v.replace(/^mt-/i, '');
@@ -152,79 +162,73 @@ export function guessFromSymbols(values: readonly string[]): OrgGuess | null {
     else if (/^[A-Z]/.test(s) && rest === rest.toLowerCase()) cap1++;
   }
   if (n < 20) return null;
-  if (caps / n >= 0.8) return { organisms: ['human'], from: 'gene symbol case', weak: true };
-  if (cap1 / n >= 0.8) return { organisms: ['mouse'], from: 'gene symbol case', weak: true };
+  if (caps / n >= 0.8) return [byOrganism('human', 'gene symbol case', 'low')];
+  if (cap1 / n >= 0.8) return [byOrganism('mouse', 'gene symbol case', 'low')];
   return null;
 }
 
 /** A gene list (a dataset's first genes; a table's gene column): IDs first, then symbol case. */
-export function guessGenes(values: readonly string[]): OrgGuess | null {
+export function guessGenes(values: readonly string[]): Guess {
   return guessFromIds(values) ?? guessFromSymbols(values);
 }
 
-/** A GTF/GFF file's header lines (`#!genome-build`, `#!genome-version`, `##species`, `##genome-build`): its
- *  organism, "from the GTF header" (or GFF); else the gene_id / ID values of its first records. */
-export function guessAnnotation(name: string, head: string): OrgGuess | null {
+/** A GTF/GFF file's header lines (`#!genome-build`, `#!genome-version`, `##species`, `#!organism`): its genome, "from the
+ *  GTF header" (or GFF); else the gene_id / ID values of its first records. */
+export function guessAnnotation(name: string, head: string): Guess {
   const kind = /\.gtf(\.gz)?$/i.test(name) ? 'GTF' : 'GFF';
-  const from = `the ${kind} header`;
-  const lines = head.split(/\r?\n/);
-  for (const l of lines) {
+  const evidence = `the ${kind} header`;
+  for (const l of head.split(/\r?\n/)) {
     if (!l.startsWith('#')) break;
     const build = /^#[#!]\s*genome-(?:build|version)\s+(\S+)/i.exec(l);
     if (build) {
-      const org = genomeOrg(build[1]);
-      if (org) return { organisms: [org], from, genome: build[1].split(/\.p\d+$/)[0] };
+      const genome = build[1].replace(/\.p\d+$/, '');
+      return [{ organism: organismOf(genome), genome, evidence, confidence: 'high' }];
     }
     const sp = /^##species\s+\S*?[?&]id=(\d+)/i.exec(l) ?? /^##species\s+.*?\b(\d{4,7})\b/.exec(l);
-    if (sp && TAXA[sp[1]]) return { organisms: [TAXA[sp[1]]], from };
+    if (sp && TAXA[sp[1]]) return [byOrganism(TAXA[sp[1]], evidence, 'medium')];
     const org = /^#[#!]\s*organism\s+(.+)$/i.exec(l)?.[1]?.toLowerCase() ?? '';
-    if (/homo sapiens/.test(org)) return { organisms: ['human'], from };
-    if (/mus musculus/.test(org)) return { organisms: ['mouse'], from };
+    if (/homo sapiens/.test(org)) return [byOrganism('human', evidence, 'medium')];
+    if (/mus musculus/.test(org)) return [byOrganism('mouse', evidence, 'medium')];
   }
   const ids = [...head.matchAll(/(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]);
   return guessFromIds(ids);
 }
 
-/** The cells of a delimited text's first lines (the header dropped), by column. */
-function columnsOf(text: string, sep: string): { header: string[]; cols: string[][] } {
+/** The cells of a delimited text's lines (the header first), by column. */
+function columnsOf(text: string, sep: string, limit = 1000): { header: string[]; cols: string[][] } {
   const rows = text.split(/\r?\n/).filter((l) => l.trim());
   const cells = (l: string) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
   const header = rows.length ? cells(rows[0]) : [];
   const cols: string[][] = header.map(() => []);
-  for (const r of rows.slice(1, 1001)) {
+  for (const r of rows.slice(1, limit + 1)) {
     const c = cells(r);
     for (let i = 0; i < c.length; i++) (cols[i] ??= []).push(c[i]);
   }
   return { header, cols };
 }
 
-const GENE_COL = /^(gene|genes|gene_?ids?|gene_?names?|gene_?symbols?|symbols?|features?|feature_?ids?|ensembl(_?ids?)?|ensembl_gene_id|markers?|var_names|index|names?)$/i;
+const GENE_COL = /^(gene|genes|gene_?ids?|gene_?names?|gene_?symbols?|symbols?|features?|feature_?ids?|ensembl(_?ids?)?|ensembl_gene_id|markers?|var_names|names?)$/i;
+const isTable = (n: string) => /\.(csv|tsv|txt)$/i.test(n);
+const isGmt = (n: string) => /\.(gmt|gmx)$/i.test(n);
 
-/** A file's organisms from its name and first bytes (`head`, text; a compressed file: nothing to read, null):
+/** A file's genomes from its name and first bytes (`head`, text; a compressed file: nothing to read, null):
  *  - GTF/GFF: the header, else its gene ids;
  *  - a table (.csv, .tsv, .txt): gene ids in any column (all cells), else symbol case in a gene-named column;
  *  - a .gmt: the genes of its sets.
  *  Anything else: null. */
-export function guessFile(name: string, head: string): OrgGuess | null {
+export function guessFile(name: string, head: string): Guess {
   const n = name.toLowerCase();
   if (!head || /\.(gz|bz2|zip|xz|zst)$/.test(n)) return null;
   if (/\.(gtf|gff3?)$/.test(n)) return guessAnnotation(name, head);
-  if (/\.(gmt|gmx)$/.test(n)) {
-    const genes = head
-      .split(/\r?\n/)
-      .slice(0, 200)
-      .flatMap((l) => l.split('\t').slice(2));
-    return guessGenes(genes);
-  }
-  if (/\.(csv|tsv|txt)$/.test(n)) {
-    const sep = n.endsWith('.csv') ? ',' : '\t';
+  if (isGmt(n)) return guessGenes(gmtGenes(head));
+  if (isTable(n)) {
     const lines = head.split(/\r?\n/);
     if (head.length >= 4096) lines.pop(); // the last line may be cut
-    const { header, cols } = columnsOf(lines.join('\n'), sep);
+    const { header, cols } = columnsOf(lines.join('\n'), n.endsWith('.csv') ? ',' : '\t');
     const all = cols.flat();
     const ids = guessFromIds(all.length ? all : header);
     if (ids) return ids;
-    // the first column of a table with gene names as its index ("", "gene")
+    // a gene-named column, or the unnamed first column of a table with gene names as its index
     const gi = header.findIndex((h) => GENE_COL.test(h));
     const genes = gi >= 0 ? cols[gi] : header[0] === '' ? cols[0] : null;
     return genes ? guessFromSymbols(genes) : null;
@@ -232,85 +236,178 @@ export function guessFile(name: string, head: string): OrgGuess | null {
   return null;
 }
 
-/** A 10x dataset's var `genome` column (barnyard references: "GRCh38", "mm10"): its genomes, with their organisms. */
-export function guessGenomeColumn(values: readonly string[]): OrgGuess | null {
+/** A 10x dataset's var 'genome' column (barnyard references: "GRCh38", "mm10"): its genomes as they are, the most
+ *  genes first, with their organisms when known. */
+export function guessGenomeColumn(values: readonly string[]): Guess {
   const counts = new Map<string, number>();
   for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
-  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g);
-  const orgs = [...new Set(ranked.map((g) => genomeOrg(g)).filter((o): o is string => !!o))];
-  if (!orgs.length) return null;
-  return { organisms: orgs, from: 'the genome column', genome: ranked[0] };
+  if (!counts.size) return null;
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => ({ organism: organismOf(g), genome: g, evidence: 'the genome column', confidence: 'high' as const }));
 }
 
-// ---------------------------------------------------------------- tags, filter, mismatch
+/** A guess's tags: its genomes. */
+export const guessTags = (g: Guess | undefined): string[] => [...new Set((g ?? []).map((x) => x.genome).filter((x): x is string => !!x))];
 
-/** A row's tag text: "human", "human + mouse", with more than 2 "human +2" (the full list in the tooltip, tagTip). */
-export function tagText(orgs: readonly string[]): string {
-  if (!orgs.length) return '';
-  if (orgs.length <= 2) return orgs.join(' + ');
-  return `${orgs[0]} +${orgs.length - 1}`;
+// ---------------------------------------------------------------- tags, filter
+
+/** A tag on a row: at most about 10 characters ("Toxoplasma…"), the full name in the tooltip. */
+export const shortTag = (t: string) => (t.length > 10 ? `${t.slice(0, 9)}…` : t);
+
+/** A row's tag text: "GRCh38", "GRCh38 + GRCm39", with more than 2 "GRCh38 + GRCm39 +1" (names shortened; the full list
+ *  in the tooltip, tagTip). */
+export function tagText(tags: readonly string[]): string {
+  if (!tags.length) return '';
+  const two = tags.slice(0, 2).map(shortTag).join(' + ');
+  return tags.length > 2 ? `${two} +${tags.length - 2}` : two;
 }
 
-/** The tag's tooltip: the full list when it is shortened; a suggested tag "Suggested · from ENSMUSG gene IDs". */
-export function tagTip(orgs: readonly string[], guess: OrgGuess | null = null): string {
-  if (guess) return `${ORG_TEXT.suggested} · from ${guess.from}${orgs.length > 2 ? ` · ${orgs.join(', ')}` : ''}`;
-  return orgs.length > 2 ? orgs.join(', ') : '';
+/** The tag's tooltip: the full list when the text shortens it; a suggested tag "Suggested · from ENSG gene IDs · check
+ *  the assembly". */
+export function tagTip(tags: readonly string[], guess: Guess = null): string {
+  const shortened = tags.length > 2 || tags.some((t) => shortTag(t) !== t);
+  const list = shortened ? tags.join(', ') : '';
+  if (guess?.length) {
+    const ev = [...new Set(guess.map((g) => g.evidence))].join(' and ');
+    return [ORG_TEXT.suggested, `from ${ev}`, ...(guess.some((g) => g.assumed) ? [ORG_TEXT.checkAssembly] : []), ...(list ? [list] : [])].join(' · ');
+  }
+  return list;
 }
 
-/** The tags a file has for the filter and the mismatch line: the confirmed ones (an empty list the user saved means
- *  none, no guess), else the guess. */
-export function effectiveTags(confirmed: readonly string[] | null | undefined, guess: OrgGuess | null | undefined): string[] {
+/** The tags a file has for the filter, grouping and the overlap line: the confirmed ones (an empty list the user saved
+ *  means none, no guess), else the guess's genomes. */
+export function effectiveTags(confirmed: readonly string[] | null | undefined, guess: Guess | undefined): string[] {
   if (confirmed) return [...confirmed];
-  return guess ? [...guess.organisms] : [];
+  return guessTags(guess);
 }
 
-/** The active-organisms filter: a file shows when nothing is active, it is untagged, or it has any active organism. */
+/** The active-genomes filter: a file shows when nothing is active, it is untagged, or it has any active genome. */
 export function orgVisible(tags: readonly string[], active: readonly string[]): boolean {
   return !active.length || !tags.length || tags.some((t) => active.includes(t));
 }
 
-/** The header button: "All organisms", "human", "human, mouse". */
+/** The header button: "All genomes", "GRCh38", "GRCh38, GRCm39". */
 export function activeLabel(active: readonly string[]): string {
   return active.length ? active.join(', ') : ORG_TEXT.all;
 }
 
-/** The menu's checkboxes: the presets, then any other tag in use (sorted). */
-export function menuOrganisms(inUse: Iterable<string>): string[] {
-  const extra = [...new Set(inUse)].filter((t) => t && !(ORG_PRESETS as readonly string[]).includes(t)).sort();
-  return [...ORG_PRESETS, ...extra];
+/** The filter menu: genomes under organism sub-headers. The presets' organisms in order, each with its presets and the
+ *  genomes in use of that organism; then other organisms (alphabetical); genomes of no known organism last under
+ *  "Other". */
+export function menuGroups(inUse: Iterable<string>, custom: Readonly<Record<string, string>> = {}): { organism: string; genomes: string[] }[] {
+  const groups = new Map<string, string[]>(ORGANISMS.map((o) => [o, GENOME_PRESETS.filter((p) => p.organism === o).map((p) => p.genome)]));
+  const other: string[] = [];
+  for (const g of [...new Set(inUse)].filter((t) => t && !PRESET_GENOMES.includes(t)).sort()) {
+    const o = organismOf(g, custom);
+    if (!o) other.push(g);
+    else groups.set(o, [...(groups.get(o) ?? []), g]);
+  }
+  const known = [...groups.entries()].map(([organism, genomes]) => ({ organism, genomes }));
+  const ordered = [...known.filter((g) => ORGANISMS.includes(g.organism)), ...known.filter((g) => !ORGANISMS.includes(g.organism)).sort((a, b) => a.organism.localeCompare(b.organism))];
+  return other.length ? [...ordered, { organism: ORG_TEXT.otherOrganism, genomes: other }] : ordered;
 }
 
-/** A tag typed in the dialog: trimmed, lower case, inner spaces single. Empty: null. */
+/** A genome typed in the dialog: trimmed, inner spaces single, its case kept ("GRCh38"). Empty: null. */
 export function cleanTag(text: string): string | null {
-  const t = text.trim().replace(/\s+/g, ' ').toLowerCase();
+  const t = text.trim().replace(/\s+/g, ' ');
   return t ? t.slice(0, 40) : null;
 }
 
-/** The step panel's amber line when a table's tags share no organism with the dataset's guess: "Table is tagged mouse
- *  · this dataset looks human"; '' when either side is unknown or they share one. */
-export function mismatchLine(fileTags: readonly string[], datasetOrgs: readonly string[]): string {
-  if (!fileTags.length || !datasetOrgs.length) return '';
-  if (fileTags.some((t) => datasetOrgs.includes(t))) return '';
-  return ORG_TEXT.mismatch(tagText(fileTags), datasetOrgs.join(' + '));
+// ---------------------------------------------------------------- gene overlap (a step's gene-keyed file)
+
+const BARCODE = /^([ACGTN]{6,}([-_.]\d+)?|[A-Za-z0-9]+[_:#-][ACGTN]{6,}([-_.]\d+)?)$/;
+const looksCells = (vals: readonly string[]) => vals.length > 0 && vals.filter((v) => BARCODE.test(v)).length / vals.length >= 0.5;
+
+/** The genes of a gene-keyed file a step uses (a gene table, gene sets, markers): a .gmt's set members; a table's gene
+ *  column (a gene-named header), else its first column. null: nothing to check (another format, a cell-level table:
+ *  barcodes, not genes). Unique, in file order. */
+export function fileGenes(name: string, text: string): string[] | null {
+  const n = name.toLowerCase();
+  let genes: string[] | null = null;
+  if (isGmt(n)) genes = gmtGenes(text);
+  else if (isTable(n)) {
+    const { header, cols } = columnsOf(text, n.endsWith('.csv') ? ',' : '\t', Number.MAX_SAFE_INTEGER);
+    if (!header.length) return null;
+    const gi = header.findIndex((h) => GENE_COL.test(h));
+    const col = cols[gi >= 0 ? gi : 0] ?? [];
+    // no header row (a plain gene list): the first line is a gene too
+    genes = gi < 0 && header.length === 1 && !/^(index|id|)$/i.test(header[0]) ? [header[0], ...col] : col;
+  }
+  if (!genes) return null;
+  const out = [...new Set(genes.map((g) => g.trim()).filter(Boolean))];
+  return out.length && !looksCells(out) ? out : null;
 }
 
-/** The strings (spec 2026-12-17; "invented" where it gave none). */
+function gmtGenes(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .filter((l) => l.trim())
+    .flatMap((l) => l.split('\t').slice(2));
+}
+
+/** An Ensembl-style ID without its version ("ENSG00000141510.17" → "ENSG00000141510"). */
+const unversioned = (g: string) => g.replace(/^(ENS[A-Z]*G\d+)\.\d+$/, '$1');
+
+/** Of a file's genes, those in the dataset (its names and gene IDs, versions ignored). */
+export function geneOverlap(fileGenes: readonly string[], dataset: ReadonlySet<string>): { matched: number; total: number } {
+  let matched = 0;
+  for (const g of fileGenes) if (dataset.has(g) || dataset.has(unversioned(g))) matched++;
+  return { matched, total: fileGenes.length };
+}
+
+/** The dataset's genes as a set for geneOverlap: names and IDs, versions dropped too. */
+export function datasetGeneSet(...lists: readonly (readonly string[])[]): Set<string> {
+  const s = new Set<string>();
+  for (const l of lists)
+    for (const g of l) {
+      if (!g) continue;
+      s.add(g);
+      s.add(unversioned(g));
+    }
+  return s;
+}
+
+/** Below this share of the file's genes in the dataset, the step panel's amber line. */
+export const OVERLAP_MIN = 0.2;
+
+/** The step panel's amber line for a gene-keyed file: '' when the overlap is fine (at least 20% of the file's genes in
+ *  the dataset) or there is nothing to compare; "Only 312 of 2,400 table genes are in this dataset"; none at all "None of
+ *  the table's genes are in this dataset · check IDs vs symbols". With tags on both sides, " · table is GT1, dataset
+ *  looks ME49" ("dataset is" when its genome is confirmed). Run stays enabled. */
+export function overlapLine(o: { matched: number; total: number }, fileTags: readonly string[] = [], datasetTags: readonly string[] = [], datasetGuessed = true): string {
+  if (!o.total || o.matched / o.total >= OVERLAP_MIN) return '';
+  const head = o.matched === 0 ? ORG_TEXT.overlapNone : ORG_TEXT.overlapLow(o.matched, o.total);
+  const tags = fileTags.length && datasetTags.length ? ORG_TEXT.overlapTags(fileTags, datasetTags, datasetGuessed) : '';
+  return head + tags;
+}
+
+const fmtN = (n: number) => n.toLocaleString('en-US');
+
+/** The strings (spec 2026-12-17 with the genome decision; "invented" where it gave none). */
 export const ORG_TEXT = {
-  all: 'All organisms',
+  all: 'All genomes',
   showAll: 'Show all',
   suggested: 'Suggested',
+  checkAssembly: 'check the assembly',
   /** the tag's click: confirm (invented: the aria-label of a suggested tag) */
   confirm: (t: string) => `Confirm ${t}`,
-  dialogTitle: 'Organisms',
-  menuItem: 'Organisms…',
-  addPlaceholder: 'Add organism', // invented
+  dialogTitle: 'Genomes',
+  menuItem: 'Genomes…',
+  addPlaceholder: 'Add genome', // invented
   remove: (t: string) => `Remove ${t}`, // invented (a chip's ×)
+  /** a free-text genome's organism select in the dialog (invented) */
+  organismOf: (g: string) => `Organism of ${g}`,
+  noOrganism: 'Organism…',
   save: 'Save', // invented
   cancel: 'Cancel',
-  filterLabel: 'Active organisms', // invented (the header button's accessible name)
-  /** the Organism grouping: its "Group by" item, the group of untagged files (invented) */
+  filterLabel: 'Active genomes', // invented (the header button's accessible name)
+  /** Group by: the genome's organism label, the genome itself */
   groupBy: 'Organism',
-  untagged: 'No organism',
-  mismatch: (file: string, ds: string) => `Table is tagged ${file} · this dataset looks ${ds}`,
-  datasetLine: (orgs: readonly string[]) => `Organism: ${orgs.join(' + ')} (guessed)`,
+  groupByGenome: 'Genome',
+  untagged: 'No genome', // invented (files with no genome tag)
+  otherOrganism: 'Other', // invented (genomes of no known organism)
+  /** the dataset's guessed genomes: "Genome: GRCh38 (guessed)", "Genomes: hg19, mm10" */
+  datasetLine: (genomes: readonly string[]) => (genomes.length > 1 ? `Genomes: ${genomes.join(', ')}` : `Genome: ${genomes[0]} (guessed)`),
+  overlapLow: (matched: number, total: number) => `Only ${fmtN(matched)} of ${fmtN(total)} table genes are in this dataset`,
+  overlapNone: "None of the table's genes are in this dataset · check IDs vs symbols",
+  overlapTags: (file: readonly string[], ds: readonly string[], guessed: boolean) => ` · table is ${file.join(', ')}, dataset ${guessed ? 'looks' : 'is'} ${ds.join(', ')}`,
 };

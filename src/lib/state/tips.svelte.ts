@@ -58,7 +58,7 @@ export const TIPS: TipDef[] = [
   { id: 'code-tab', page: 'workspace:data', target: '#sectab-code', text: 'The Python that reproduces this analysis' },
   { id: 'result-click', page: 'workspace:analyze', target: '[data-tip="volcano"]', text: 'Click a gene to color the plot by it' },
   { id: 'merge', page: 'workspace:analyze', target: '[data-tip="merge"]', text: 'Combine datasets · each cell keeps its sample label' },
-  { id: 'files-library', page: 'workspace:settings', target: '#setnav-files', text: 'Files that steps can use · add once, reuse anywhere' },
+  { id: 'files-library', page: 'workspace:analyze', target: '[data-panel-section="files"] [aria-controls="lp-files-body"]', text: 'Files that steps can use · add once, reuse anywhere' },
 ];
 
 /** Apple platforms (userAgentData where there is one, else navigator.platform). */

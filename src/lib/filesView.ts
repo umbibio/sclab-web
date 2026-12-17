@@ -4,19 +4,20 @@
 //
 // Pluggable:
 //   - GROUPINGS (`groupBy`): purpose (what it's for: each kind in exactly one group, PURPOSE), step (every step whose
-//     File params take its kind; a file shows under each), organism (each tag; untagged last), location (This
-//     browser; Server as its folder tree), none (flat, by name). A grouping is a function from the items to groups.
+//     File params take its kind; a file shows under each), organism (its genomes' organism labels; untagged last),
+//     genome (each genome tag; untagged last), location (This browser; Server as its folder tree), none (flat, by
+//     name). A grouping is a function from the items to groups.
 //   - SHOW filters (`show`): location (This browser, Server) and "Only files used in this dataset" (usedHere), each a
 //     predicate on FileItem (`shown`); `filtered` counts what they hide.
-//   - the active organisms (orgVisible) inside each group: hidden rows counted ("3 hidden"), shown dimmed on demand.
+//   - the active genomes (orgVisible) inside each group: hidden rows counted ("3 hidden"), shown dimmed on demand.
 //   - FileItem fields a grouping or filter can use: kind, locations, tags and guess, steps (who can use it), used
 //     (History records: who did), usedHere, folder, size, sha256.
 import { detectKind, type FileKind, type LibraryFile } from './files';
-import { effectiveTags, ORG_PRESETS, ORG_TEXT, orgVisible, type OrgGuess } from './organisms';
+import { effectiveTags, ORGANISMS, ORG_TEXT, organismOf, orgVisible, PRESET_GENOMES, type Guess } from './organisms';
 
 export type Location = 'browser' | 'server';
-export type GroupBy = 'purpose' | 'step' | 'organism' | 'location' | 'none';
-export const GROUP_BYS: GroupBy[] = ['purpose', 'step', 'organism', 'location', 'none'];
+export type GroupBy = 'purpose' | 'step' | 'organism' | 'genome' | 'location' | 'none';
+export const GROUP_BYS: GroupBy[] = ['purpose', 'step', 'organism', 'genome', 'location', 'none'];
 
 /** A file or .zarr store on the server (server_files.list). */
 export interface ServerFile {
@@ -60,10 +61,10 @@ export interface FileItem {
   server: ServerFile | null;
   /** the server file's folder ('' the root); null: not on the server */
   folder: string | null;
-  /** the tags shown: confirmed (browser first, then server), else the guess */
+  /** the genome tags shown: confirmed (browser first, then server), else the guess's genomes */
   tags: string[];
   /** the tags shown are this suggestion */
-  guess: OrgGuess | null;
+  guess: Guess;
   /** the steps whose params take its kind */
   steps: StepUse[];
   /** runs that used it (the library's Used by, the open dataset's History), oldest first */
@@ -79,7 +80,7 @@ export interface MergeInput {
   /** server tags by path */
   srvTags?: Record<string, string[]>;
   /** a guess by key (`sha:<sha256>`, or a server file's srvGuessKey) */
-  guessOf?: (key: string) => OrgGuess | null;
+  guessOf?: (key: string) => Guess;
   steps?: readonly StepUse[];
   /** the open dataset's name, and the files its History names (fingerprint, step label) */
   dataset?: string | null;
@@ -121,7 +122,7 @@ export function mergeItems(m: MergeInput): FileItem[] {
     const conf = Array.isArray(bTags) ? bTags : it.server ? (m.srvTags?.[it.server.path] ?? null) : null;
     const guess = (it.sha256 ? guessOf(`sha:${it.sha256}`) : null) ?? (it.server ? guessOf(srvGuessKey(it.server)) : null);
     it.tags = effectiveTags(conf, guess);
-    it.guess = conf ? null : guess;
+    it.guess = conf || !it.tags.length ? null : guess;
     it.steps = steps.filter((s) => s.kinds.includes(it.kind));
     const used: UseRecord[] = (it.browser?.used_by ?? []).map((u) => ({ dataset: u.dataset, label: u.label || u.step }));
     for (const h of hist) if (it.sha256 && h.sha256 === it.sha256 && m.dataset) used.push({ dataset: m.dataset, label: h.label });
@@ -157,9 +158,11 @@ export interface ViewOpts {
   show: ShowOpts;
   /** a server is connected (its Show checkbox applies; Location has a Server group) */
   server: boolean;
-  /** the active organisms ([]: all) */
+  /** the active genomes ([]: all) */
   active: readonly string[];
-  /** groups whose organism-hidden rows show (dimmed), by group id */
+  /** free-text genomes' organisms (the Organism grouping) */
+  organisms?: Readonly<Record<string, string>>;
+  /** groups whose genome-hidden rows show (dimmed), by group id */
   showHidden?: Record<string, boolean>;
   /** the Step grouping's order */
   steps?: readonly StepUse[];
@@ -176,7 +179,7 @@ export interface ViewRow {
   depth: number;
   /** a folder shown open */
   open: boolean;
-  /** hidden by the active organisms, shown dimmed */
+  /** hidden by the active genomes, shown dimmed */
   hidden: boolean;
 }
 
@@ -186,7 +189,7 @@ export interface ViewGroup {
   rows: ViewRow[];
   /** files in the group (organism-hidden ones too) */
   count: number;
-  /** files the active organisms hide here */
+  /** files the active genomes hide here */
   hiddenCount: number;
   showHidden: boolean;
   /** Location's groups */
@@ -205,7 +208,7 @@ export interface FilesView {
 export const VIEW_TEXT = {
   purpose: { cells: 'Cell metadata', sets: 'Gene sets and markers', reference: 'Reference datasets', models: 'Models', geneinfo: 'Gene info', other: 'Other' },
   groupBy: 'Group by',
-  groupLabels: { purpose: "What it's for", step: 'Step', organism: ORG_TEXT.groupBy, location: 'Location', none: 'None' } as Record<GroupBy, string>,
+  groupLabels: { purpose: "What it's for", step: 'Step', organism: ORG_TEXT.groupBy, genome: ORG_TEXT.groupByGenome, location: 'Location', none: 'None' } as Record<GroupBy, string>,
   show: 'Show',
   showBrowser: 'This browser',
   showServer: 'Server',
@@ -275,13 +278,19 @@ export function buildView(items: readonly FileItem[], o: ViewOpts): FilesView {
       break;
     }
     case 'organism': {
+      // the genomes' organism labels; a genome of no known organism: "Other"
+      const orgOf = (t: string) => organismOf(t, o.organisms) ?? ORG_TEXT.otherOrganism;
+      const labels = [...new Set(pass.flatMap((it) => it.tags.map(orgOf)))];
+      const rank = (l: string) => (l === ORG_TEXT.otherOrganism ? ORGANISMS.length + 1 : ORGANISMS.includes(l) ? ORGANISMS.indexOf(l) : ORGANISMS.length);
+      labels.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+      groups = nonEmpty([...labels.map((l) => group(`org:${l}`, l, pass.filter((it) => it.tags.some((t) => orgOf(t) === l)))), group('untagged', ORG_TEXT.untagged, pass.filter((it) => !it.tags.length))]);
+      break;
+    }
+    case 'genome': {
       const tags = [...new Set(pass.flatMap((it) => it.tags))];
-      const rank = (t: string) => {
-        const i = (ORG_PRESETS as readonly string[]).indexOf(t);
-        return i < 0 ? ORG_PRESETS.length : i;
-      };
+      const rank = (t: string) => (PRESET_GENOMES.includes(t) ? PRESET_GENOMES.indexOf(t) : PRESET_GENOMES.length);
       tags.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-      groups = nonEmpty([...tags.map((t) => group(`org:${t}`, t, pass.filter((it) => it.tags.includes(t)))), group('untagged', ORG_TEXT.untagged, pass.filter((it) => !it.tags.length))]);
+      groups = nonEmpty([...tags.map((t) => group(`genome:${t}`, t, pass.filter((it) => it.tags.includes(t)))), group('untagged', ORG_TEXT.untagged, pass.filter((it) => !it.tags.length))]);
       break;
     }
     case 'location': {
