@@ -3,6 +3,7 @@
 // Laptop (HANDOFF "Laptop inspector", Collapsed variant): below 1366 px the inspector starts as the strip.
 
 import { results } from './results.svelte';
+import { viewerMode } from '../viewer/mode';
 
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
@@ -70,11 +71,13 @@ class UI {
 
   /** Rail click: History & tables opens on the tab it showed last. */
   goto(section: Section) {
+    if (viewerMode.on) return; // the viewer has Analyze only
     this.section = section;
   }
 
   /** Open Settings (the top bar's button, the step panel's "Packages" link) on a section. */
   openSettings(sec: SetSection = 'packages') {
+    if (viewerMode.on) return;
     this.closeCatalog();
     this.closePeek();
     this.setSec = sec;
@@ -83,6 +86,7 @@ class UI {
 
   /** History & tables on the Log tab (Events by default): the hook for the bell's "Open log" and error toasts. */
   openLog(view: LogView = 'events') {
+    if (viewerMode.on) return;
     this.closeCatalog();
     this.closePeek();
     this.section = 'data';
@@ -185,7 +189,7 @@ class UI {
 
   /** View mode on: catalog closes and a Step tab gives way to Plot (remembered). Off: a remembered Step tab comes back. */
   setViewOnly(on: boolean) {
-    if (on === this.viewOnly) return;
+    if (on === this.viewOnly || (!on && viewerMode.on)) return; // the viewer stays view only
     this.viewOnly = on;
     if (on) {
       this.closeCatalog();

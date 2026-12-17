@@ -40,6 +40,7 @@ import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { controlsOf, genesFigOf, views } from './views.svelte';
+import { viewerMode } from '../viewer/mode';
 import {
   cleanAddress,
   decodeFragment,
@@ -192,22 +193,23 @@ class ViewLinks {
     return untrack(() => this.applyPending(false));
   }
 
-  /** Apply the waiting link to the dataset open now. `here`: Apply here (another name: no fingerprint check). */
-  async applyPending(here = false): Promise<void> {
+  /** Apply the waiting link to the dataset open now. `here`: Apply here (another name: no fingerprint check). `opened`:
+   *  the toast's first words (the viewer's Figures: the figure's label) instead of "Opened linked view". */
+  async applyPending(here = false, opened?: string): Promise<void> {
     const link = this.pending;
     if (!link || !this.ready || this.applying) return;
     this.pending = null;
     this.demo = null;
     this.applying = true;
     try {
-      await this.apply(link, here);
+      await this.apply(link, here, opened);
     } finally {
       this.applying = false;
     }
   }
 
   /** Open the link's view in a new tab, its selection rule as the selection; one toast says what was left out. */
-  private async apply(link: ViewLinkData, here: boolean) {
+  private async apply(link: ViewLinkData, here: boolean, opened: string = T.opened) {
     const s = dataset.summary;
     const rec = datasets.current;
     if (!s || !rec) return;
@@ -248,7 +250,7 @@ class ViewLinks {
     }
 
     const fpDiffers = !here && !!link.fp && sameName(rec.name, link.name) && await datasetFingerprint(rec).then((fp) => !!fp && fp !== link.fp);
-    const text = [T.opened, ...(replaced ? [T.replaced] : []), ...(fpDiffers ? [T.differs] : []), ...(miss.length ? [T.missing(miss)] : [])].join(' · ');
+    const text = [opened, ...(replaced ? [T.replaced] : []), ...(fpDiffers ? [T.differs] : []), ...(miss.length ? [T.missing(miss)] : [])].join(' · ');
     const back = replaced;
     toasts.push(miss.length || fpDiffers ? 'warning' : 'success', text, back ? { label: T.undo, run: () => selection.restore(back) } : null);
   }
@@ -406,7 +408,23 @@ class ViewLinks {
   async copy(state: LinkState, withSel = true): Promise<boolean> {
     const rec = datasets.current;
     if (!rec || !dataset.summary) return false;
-    const fp = await datasetFingerprint(rec);
+    const built = this.build(state, withSel, await datasetFingerprint(rec));
+    if (!built) return false;
+    try {
+      await navigator.clipboard.writeText(built.url);
+    } catch {
+      toasts.push('error', T.blocked);
+      return false;
+    }
+    toasts.push('success', built.left === 'mask' ? T.copiedMask : built.left === 'long' ? T.copiedLong : T.copied);
+    return true;
+  }
+
+  /** The link of a tab's state on the open dataset (`fp`: its fingerprint, '' unknown) and what it leaves out; null
+   *  with no dataset. In the viewer: the full viewer's link (its dataset named, no `?embed`). */
+  build(state: LinkState, withSel: boolean, fp: string): { url: string; left: '' | 'mask' | 'long' } | null {
+    const rec = datasets.current;
+    if (!rec || !dataset.summary) return null;
     const rule = withSel ? selRule() : null;
     const link: ViewLinkData = { kind: state.kind, name: linkName(rec.name), fp, sel: rule && rule !== 'mask' ? rule : null };
     if (state.kind === 'plot') link.plot = plotDiff(state.controls, freshControls());
@@ -422,15 +440,8 @@ class ViewLinks {
       frag = encodeFragment(link);
     }
     // an example dataset: "?demo=<id>#…", opening it loads the example first
-    const url = linkUrl(location.href, frag, dataset.summary?.example?.id);
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      toasts.push('error', T.blocked);
-      return false;
-    }
-    toasts.push('success', left === 'mask' ? T.copiedMask : left === 'long' ? T.copiedLong : T.copied);
-    return true;
+    const url = linkUrl(viewerMode.on ? viewerMode.fullLink(location.href) : location.href, frag, viewerMode.on ? null : dataset.summary?.example?.id);
+    return { url, left };
   }
 
   /** Copy link of a pinned view (the Views tab): its state as Restore opens it, without the selection. */
