@@ -94,7 +94,7 @@ try {
   ok(S.commands.start.includes('bin/jupyter-lab"') && S.commands.start.includes('--ServerApp.port=9001') && S.commands.start.includes('mkdir -p "$HOME"\'/my data\''), 'start: jupyter-lab, port 9001, the data folder made and quoted');
   eq(block(h, 'install'), S.commands.install, 'the blocks follow the options');
   ok(/name="setup-extra-doublets" checked/.test(h) && /name="setup-lab" checked/.test(h), 'the checked features render checked');
-  eq([...h.matchAll(/data-extra="([^"]+)"/g)].map((m) => m[1]).join(' '), 'bbknn doublets scdblfinder-py de de-edger de-deseq2 jupyterlab', 'Features listed by step, JupyterLab last');
+  eq([...h.matchAll(/data-extra="([^"]+)"/g)].map((m) => m[1]).join(' '), 'bbknn doublets doubletdetection scdblfinder-py de de-edger de-deseq2 jupyterlab', 'Features listed by step, JupyterLab last');
   S.setExtra('bbknn', true);
   eq(S.extras, ['doublets', 'bbknn'].sort((a, b) => EXTRAS.findIndex((x) => x.name === a) - EXTRAS.findIndex((x) => x.name === b)), 'extras kept in sclab order');
   S.setExtra('bbknn', false);

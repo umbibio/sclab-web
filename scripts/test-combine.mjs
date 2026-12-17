@@ -141,7 +141,7 @@ steps.setValue(ddKey, 'flavor', 'scrublet'); // the mock records the params it i
 await steps.run(ddKey);
 await until(() => doublets.view?.methods.some((m) => m.on) && !steps.busy, 'area after the detection run');
 v = doublets.view;
-eq(chips(v), [['doubletdetection', false, true, NOT_RUN], ['scDblFinder', false, true, NOT_RUN], ['scrublet', true, false, '']], 'after scrublet: it is checked, the others "Not run yet"');
+eq(chips(v), [['scrublet', true, false, ''], ['scDblFinder', false, true, NOT_RUN], ['doubletdetection', false, true, NOT_RUN]], 'after scrublet: it is checked, the others "Not run yet" (the Flavor order, scrublet first)');
 eq([v.off, v.canCombine, v.rule], [false, true, 'any'], 'enabled after a run');
 const n1 = doublets.panel.n_doublets;
 eq(n1 > 0, true, `${n1}\u00a0cells called doublet`);
@@ -155,7 +155,7 @@ steps.setValue(ddKey, 'flavor', 'doubletdetection');
 await steps.run(ddKey);
 await until(() => doublets.view?.methods.filter((m) => m.on).length === 2 && !steps.busy, 'two methods');
 v = doublets.view;
-eq(chips(v).filter((c) => c[1]).map((c) => c[0]), ['doubletdetection', 'scrublet'], 'both run: both checked');
+eq(chips(v).filter((c) => c[1]).map((c) => c[0]), ['scrublet', 'doubletdetection'], 'both run: both checked');
 eq(v.okLine.endsWith('(any of 2\u00a0methods)'), true, 'any of 2\u00a0methods');
 const nAny = doublets.panel.n_doublets;
 
@@ -173,13 +173,13 @@ eq([steps.job.step, doublets.view.off, doublets.view.canCombine, doublets.view.c
 eq(await run, true, 'Combine ran');
 await until(() => doublets.panel?.combined?.rule === 'all' && !steps.busy, 'combined with all');
 const last = dataset.summary.history[dataset.summary.history.length - 1];
-eq([dataset.summary.history.length, last.step, last.params], [hLen + 1, 'Combine Doublet Calls', { rule: 'all', methods: ['doubletdetection', 'scrublet'] }], 'History: one Combine Doublet Calls row with the rule and methods');
+eq([dataset.summary.history.length, last.step, last.params], [hLen + 1, 'Combine Doublet Calls', { rule: 'all', methods: ['scrublet', 'doubletdetection'] }], 'History: one Combine Doublet Calls row with the rule and methods');
 const nAll = doublets.panel.n_doublets;
 eq(nAll <= nAny, true, `all (${nAll}) ≤ any (${nAny})`);
 eq(doublets.view.okLine, `Combined: ${nAll.toLocaleString('en-US')}\u00a0${nAll === 1 ? 'doublet' : 'doublets'} (all of 2\u00a0methods)`, 'success line with the rule');
 eq(plots.colorBy?.column, 'doublet_label', 'Combine colors the plot by doublet_label');
 const rows = historyRows({ entries: dataset.summary.history, attempts: [], load: null, label: (s) => steps.historyLabel(s), duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
-eq([rows[rows.length - 1].step, rows[rows.length - 1].params, rows[rows.length - 1].status], ['Combine Doublet Calls', 'rule=all, methods=[doubletdetection, scrublet]', 'success'], 'the History row renders');
+eq([rows[rows.length - 1].step, rows[rows.length - 1].params, rows[rows.length - 1].status], ['Combine Doublet Calls', 'rule=all, methods=[scrublet, doubletdetection]', 'success'], 'the History row renders');
 
 // a method unchecked: Combine with the other one only; none: sclab's reason
 doublets.toggleMethod('doubletdetection', false);
