@@ -7,7 +7,7 @@
 //      (the summary's mark, the Data reference first in citations.list);
 //   4. a Jupyter kernel's path: .venv-kernel's Python downloads the URL with sclab_web.kernel's dataset.fetch_url (what
 //      the kernel does for a URL source) and opens it with the same shape.
-// Build dist/ first (node scripts/deploy-pages.mjs --dry-run).
+// Build dist/ first (SCLAB_DEMO_UNAPPROVED=1 node scripts/deploy-pages.mjs --dry-run: examples not yet approved too).
 //
 //   node scripts/smoke-demo.mjs [dist]
 import { spawn } from 'node:child_process';

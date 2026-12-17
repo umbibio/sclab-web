@@ -1,8 +1,9 @@
 {
-  "comment": "Example datasets the hosted app serves from ./demo/ (scripts/build-demo.mjs). Public data only; nothing here is committed but this registry.",
+  "comment": "Example datasets the hosted app serves from ./demo/ (scripts/build-demo.mjs). Public data only; nothing here is committed but this registry. A deploy ships only entries the maintainer has looked at and approved (\"approved\": \"<date>\"); SCLAB_DEMO_UNAPPROVED=1 builds the others for local checks (never with --push).",
   "datasets": [
     {
       "id": "pbmc3k",
+      "approved": false,
       "name": "PBMC 3k",
       "source": "10x Genomics",
       "format": "10x-mtx-tar",

@@ -84,8 +84,17 @@ export function buildDemo({
   registry = join(root, 'scripts/demo-datasets.json'),
   python = join(root, '.venv-kernel/bin/python'),
   log = console.log,
+  unapproved = process.env.SCLAB_DEMO_UNAPPROVED === '1',
 } = {}) {
-  const list = readRegistry(registry);
+  // only examples the maintainer has looked at and approved ("approved": "<date>"), unless asked for local checks
+  const all = readRegistry(registry);
+  const list = all.filter((d) => unapproved || (typeof d.approved === 'string' && d.approved));
+  const skipped = all.filter((d) => !list.includes(d)).map((d) => d.id);
+  if (skipped.length) log(`demo: not approved, left out: ${skipped.join(', ')}`);
+  if (!list.length) {
+    rmSync(join(out, 'demo'), { recursive: true, force: true });
+    return [];
+  }
   if (!existsSync(python)) throw new Error(`no Python at ${python} (the kernel venv, .venv-kernel, with anndata)`);
   const demo = join(out, 'demo');
   rmSync(demo, { recursive: true, force: true });

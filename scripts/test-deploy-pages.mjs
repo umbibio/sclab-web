@@ -34,7 +34,7 @@ const before = refs();
 
 const env = { ...process.env };
 delete env.VITE_SCLAB_LIVE_URL;
-const run = (args, extra = {}) => spawnSync('node', [join(root, 'scripts/deploy-pages.mjs'), ...args], { cwd: root, env: { ...env, ...extra }, encoding: 'utf8' });
+const run = (args, extra = {}) => spawnSync('node', [join(root, 'scripts/deploy-pages.mjs'), ...args], { cwd: root, env: { ...env, SCLAB_DEMO_UNAPPROVED: '1', ...extra }, encoding: 'utf8' });
 
 // --push with --dry-run: refused before anything is built
 let r = run(['--dry-run', '--push', '--host', HOST]);
@@ -55,6 +55,15 @@ eq(demo.map((d) => d.id), registry.map((d) => d.id), 'dist/demo/demo.json: every
 eq(readdirSync(join(dist, 'demo')).sort(), ['demo.json', ...demo.map((d) => d.file)].sort(), 'dist/demo/: demo.json and its files');
 for (const d of demo) eq(createHash('sha256').update(readFileSync(join(dist, 'demo', d.file))).digest('hex'), d.sha256, `${d.file}: the listed sha256`);
 ok(r.stdout.includes(`demo: ${demo.map((d) => `demo/${d.file}`).join(', ')}`), 'the dry run names the demo files');
+
+// without SCLAB_DEMO_UNAPPROVED: only approved examples; with it, --push is refused
+const approvedIds = registry.filter((d) => typeof d.approved === 'string' && d.approved).map((d) => d.id);
+r = run(['--dry-run', '--host', HOST], { SCLAB_DEMO_UNAPPROVED: '' });
+if (r.status !== 0) throw new Error(`deploy dry run failed:\n${r.stdout}\n${r.stderr}`);
+eq(existsSync(join(dist, 'demo/demo.json')) ? JSON.parse(readFileSync(join(dist, 'demo/demo.json'), 'utf8')).map((d) => d.id) : [], approvedIds, 'a deploy ships approved examples only');
+r = run(['--push', '--host', HOST]);
+ok(r.status !== 0 && r.stderr.includes('SCLAB_DEMO_UNAPPROVED'), '--push refused with SCLAB_DEMO_UNAPPROVED=1');
+eq(refs(), before, 'git left alone by the refused push');
 
 // VITE_SCLAB_LIVE_URL set: it wins over --host (and --no-demo)
 const OTHER = 'https://other.example.test/app/';

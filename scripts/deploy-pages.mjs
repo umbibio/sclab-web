@@ -38,6 +38,7 @@ const { values: opt } = parseArgs({
   },
 });
 if (opt.push && opt['dry-run']) throw new Error('--push and --dry-run: pick one');
+if (opt.push && process.env.SCLAB_DEMO_UNAPPROVED === '1') throw new Error('SCLAB_DEMO_UNAPPROVED=1 is for local checks: unset it to deploy');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const hostFile = join(root, 'pages-host.local');
 opt.host = (opt.host || process.env.SCLAB_PAGES_HOST || (existsSync(hostFile) ? readFileSync(hostFile, 'utf8').split('\n')[0].trim() : '')).replace(/\/+$/, '');
