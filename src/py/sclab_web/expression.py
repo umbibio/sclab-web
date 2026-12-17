@@ -861,6 +861,22 @@ def write_pending(adata, roles, *, warn: bool, open_choice=None) -> None:
                        "counts_from_x": False, "open": open_choice, "warn": warn, "view_only_open": True})
 
 
+def view_names(plan: dict | None, has_x: bool, layers) -> dict:
+    """View only, before a Load that applies ``plan``'s roles (dataset.view's: given or inferred, not applied yet): the
+    names that mean another matrix of the store once loaded (apply_roles), mapped to it ("X" or a layer): "X" the
+    analyzed layer, the file's X kept as "X_file", the counts copy of an X that is Raw counts and analyzed. So a read
+    while view only gives what the same name gives after Load. Empty when Load renames nothing (no roles to apply, a
+    file saved with them: its X is the analyzed matrix already)."""
+    if not plan or not plan.get("explicit") or plan.get("analyze") is None:
+        return {}
+    names, analyze = list(layers), plan["analyze"]
+    if analyze != "X":
+        return {"X": analyze, **({_free(names, X_FILE): "X"} if has_x else {})}
+    if has_x and (plan.get("roles") or {}).get("X") == "counts":
+        return {("counts" if "counts" not in names else _free(names, "counts_X")): "X"}
+    return {}
+
+
 def relink(adata) -> None:
     """A file saved with roles: X is written as its own copy of the analyzed layer; made a reference again while they
     hold the same values (not after a step replaced X)."""
