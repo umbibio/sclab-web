@@ -41,7 +41,7 @@ globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v
 globalThis.document = { getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, steps, toasts, ui, SET_SECS, openPending, workflows, WF_TEXT, editor } = U;
+const { render, runtime, dataset, steps, toasts, ui, SET_SECS, openPending, workflows, NEW_WF_TEXT, editor } = U;
 const { tips, TIP_TEXT, TIPS, pickTip, pageKey, SEEN_KEY, OFF_KEY } = U;
 const { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry, glossaryTip, GlossaryScope, HOVER_MS, TIP_ID } = U;
 const { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } = U;
@@ -89,7 +89,7 @@ ui.screen = 'workspace';
   const head = h.match(/<div class="lhead">([\s\S]*?)<\/div>/)?.[1] ?? '';
   ok(/<h2>Workflows<\/h2>/.test(head), 'the list header: the title');
   ok(/<button[^>]*data-sc="btn-primary"[^>]*>[\s\S]*New workflow<\/button>/.test(head), 'right of the title: the primary "New workflow"');
-  eq(WF_TEXT.newWorkflow, 'New workflow', '"New workflow"');
+  eq(NEW_WF_TEXT, { button: 'New workflow', item: 'New workflow…', none: 'No workflows yet' }, 'the strings');
   ok(!/>New<\/button>/.test(h) && !/<\/svg>New\s*<\/button>/.test(h), 'the list foot\'s old "New" is gone');
   ok(text(h).includes('Import…'), 'Import… stays');
 

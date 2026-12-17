@@ -10,7 +10,7 @@
   import { fmtCount } from '../../nb';
   import { untrack } from 'svelte';
   import { editor } from '../../state/editor.svelte';
-  import { tomlFileName, WF_TEXT } from '../../state/workflows.svelte';
+  import { NEW_WF_TEXT, tomlFileName, WF_TEXT } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import SlotStrip from './SlotStrip.svelte';
@@ -122,7 +122,7 @@
 
 {#snippet newBtn()}
   <button type="button" class="btn btn-sm" data-sc="btn-primary" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={() => editor.newWorkflow()}>
-    <Icon name="plus" size={14} />{WF_TEXT.newWorkflow}
+    <Icon name="plus" size={14} />{NEW_WF_TEXT.button}
   </button>
 {/snippet}
 
@@ -170,7 +170,7 @@
 
   {#if !editor.rows.length}
     <div class="empty none" role="status">
-      <span>{WF_TEXT.noWorkflows}</span>
+      <span>{NEW_WF_TEXT.none}</span>
       {@render newBtn()}
     </div>
   {:else if !d}

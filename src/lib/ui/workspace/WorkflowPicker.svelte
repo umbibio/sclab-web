@@ -8,7 +8,7 @@
   import type { WorkflowInfo } from '../../backend';
   import { editor } from '../../state/editor.svelte';
   import { steps } from '../../state/steps.svelte';
-  import { WF_TEXT, workflowGroups, workflows, workflowTitle } from '../../state/workflows.svelte';
+  import { NEW_WF_TEXT, workflowGroups, workflows, workflowTitle } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import SaveWorkflowDialog from './SaveWorkflowDialog.svelte';
 
@@ -92,7 +92,7 @@
   </button>
   {#if open}
     <div class="menu" role="menu" aria-label="Workflows">
-      <button type="button" data-sc="row" role="menuitem" class="item" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={newClick}>{WF_TEXT.newWorkflowItem}</button>
+      <button type="button" data-sc="row" role="menuitem" class="item" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={newClick}>{NEW_WF_TEXT.item}</button>
       <span class="sep" role="separator"></span>
       {#each groups as g (g.label)}
         <span class="head" role="presentation">{g.label}</span>

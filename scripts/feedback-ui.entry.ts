@@ -8,7 +8,7 @@ export { steps } from '../src/lib/state/steps.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui, SET_SECS } from '../src/lib/state/ui.svelte';
 export { openPending } from '../src/lib/state/session';
-export { workflows, WF_TEXT } from '../src/lib/state/workflows.svelte';
+export { workflows, NEW_WF_TEXT } from '../src/lib/state/workflows.svelte';
 export { editor } from '../src/lib/state/editor.svelte';
 export { tips, TIP_TEXT, TIPS, pickTip, pageKey, IDLE_MS, SEEN_KEY, OFF_KEY } from '../src/lib/state/tips.svelte';
 export { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry } from '../src/lib/glossary';
