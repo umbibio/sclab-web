@@ -5,10 +5,9 @@
      the token goes only to the connection. Nothing runs or downloads from the page. Columns stack below 720 px. -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { EXTRAS } from '../../serverSetup';
   import { kernelUi } from '../../state/kernel.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { extraNote, pasteInfo, serverSetup as S, SETUP_TEXT as T, type PasteInfo } from '../../state/serverSetup.svelte';
+  import { extraNote, listedExtras, pasteInfo, serverSetup as S, SETUP_TEXT as T, type PasteInfo } from '../../state/serverSetup.svelte';
   import Icon from '../Icon.svelte';
 
   const errors = $derived(S.errors);
@@ -135,7 +134,7 @@
 
           <fieldset class="grp">
             <legend class="lbl">{T.features}</legend>
-            {#each EXTRAS as x (x.name)}
+            {#each listedExtras() as x (x.name)}
               <label class="cb" data-extra={x.name}>
                 <input type="checkbox" name="setup-extra-{x.name}" checked={S.extras.includes(x.name)} onchange={(e) => S.setExtra(x.name, e.currentTarget.checked)} />
                 <span class="cbtext"><span class="name">{x.name}</span><span class="note">{extraNote(x)}</span></span>

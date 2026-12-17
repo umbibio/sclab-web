@@ -48,6 +48,10 @@ export const EXTRA_NOTES: Record<string, string> = {
   doublets: 'Doublet detection · scrublet and DoubletDetection',
   'scdblfinder-py': 'Doublet detection · scDblFinder',
 };
+/** The Features list's order: by workflow step (unknown extras after, in sclab's order). */
+const LIST_ORDER = ['bbknn', 'doublets', 'scdblfinder-py', 'de', 'de-edger', 'de-deseq2'];
+export const listedExtras = (all: SclabExtra[] = EXTRAS): SclabExtra[] =>
+  [...all].sort((a, b) => (LIST_ORDER.indexOf(a.name) + 1 || 99) - (LIST_ORDER.indexOf(b.name) + 1 || 99));
 export const extraNote = (x: SclabExtra): string => EXTRA_NOTES[x.name] ?? x.uses;
 
 /** The system this browser runs on: Windows, else macOS / Linux. */
