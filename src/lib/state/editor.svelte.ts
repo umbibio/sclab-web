@@ -169,6 +169,14 @@ class Editor {
     void this.pick(this.defaultId());
   }
 
+  /** "New workflow…" in the picker: the Workflows page on a new custom workflow. */
+  async openNew() {
+    if (this.locked) return;
+    ui.closeCatalog();
+    ui.section = 'workflows';
+    await this.newWorkflow();
+  }
+
   /** The page shows a workflow from the list (a rail click keeps the last one, if it still exists). */
   async ensureOpen() {
     if (!this.row) await this.pick(this.defaultId());

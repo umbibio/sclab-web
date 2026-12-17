@@ -16,8 +16,11 @@
   import ResultHeader from './ResultHeader.svelte';
   import ResultTable from './ResultTable.svelte';
   import Volcano from './Volcano.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
 
   let { info, size }: { info: ResultInfo; size: 'compact' | 'full' } = $props();
+  // glossary terms (DE, ...) underlined at their first appearance in the result's panel (feedback-2026-12-17 1c)
+  glossaryScope(() => info.key);
 
   const full = $derived(size === 'full');
   const from: Origin = $derived(full ? 'data' : 'inspector');

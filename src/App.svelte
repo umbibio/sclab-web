@@ -27,6 +27,8 @@
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
   import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
   import { appVersion } from './lib/state/appVersion.svelte';
+  import HintHost from './lib/ui/common/HintHost.svelte';
+  import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
   import { debugFlags } from './lib/state/debugFlags.svelte';
 
   onMount(() => {
@@ -79,5 +81,9 @@
 <KernelOfferDialog />
 <!-- the new-version notice's "Reload now?" -->
 <ReloadDialog />
+<!-- first-visit hints (state/tips.svelte.ts) -->
+<HintHost />
+<!-- the glossary's tooltip (state/glossary.svelte.ts) -->
+<GlossaryTip />
 <!-- ?open's "Open this dataset?", ?server's "Connect to this server?" and their refusals -->
 <UrlArgsDialog />

@@ -2,14 +2,17 @@
      (opens the Columns panel: show or hide, drop, add and edit columns; the index always shows) and the CSV download. The download exports what the table
      shows: its search, sort and columns ("Download CSV · 1,204 rows"). While a search is active the same button opens a
      small menu (chevron) that also offers every row ("All rows · CSV"), the Export menu pattern of ResultHeader: arrow
-     keys, Escape in the window capture phase, a pointer outside closes it. -->
+     keys, Escape in the window capture phase, a pointer outside closes it. The Cells tab also has Export… (Export cells
+     table: samples, columns, original or merged barcodes; CellsExportDialog). -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { fmtInt } from '../../state/clock.svelte';
+  import { cellsExport, CX_TEXT } from '../../state/cellsExport.svelte';
   import { columns } from '../../state/columns.svelte';
   import { steps } from '../../state/steps.svelte';
   import { tables, type Frame } from '../../state/tables.svelte';
   import Icon from '../Icon.svelte';
+  import CellsExportDialog from './CellsExportDialog.svelte';
 
   let { frame }: { frame: Frame } = $props();
 
@@ -138,7 +141,13 @@
       </div>
     {/if}
   </span>
+  {#if frame === 'obs'}
+    <button type="button" class="btn" data-sc="btn-secondary" disabled={!!why || cellsExport.opening} title={why || CX_TEXT.title} onclick={() => void cellsExport.open()}
+      >{CX_TEXT.open}</button
+    >
+  {/if}
 </div>
+{#if frame === 'obs' && cellsExport.form}<CellsExportDialog form={cellsExport.form} />{/if}
 
 <style>
   .tools {

@@ -43,6 +43,7 @@ import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
+import { MockCellsExport } from './mockCellsExport';
 import {
   defaultAnalyze,
   exactNote,
@@ -422,6 +423,11 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'hvg_methods', label: 'HVG methods', multiple: true, default: ['seurat', 'seurat_v3_paper'], options: ['seurat', 'cell_ranger', 'seurat_v3', 'seurat_v3_paper'],
         help: 'Select none to skip highly variable genes' }),
       P({ type: 'Int', name: 'n_top_genes', label: 'N top genes', default: 2000, min: 100 }),
+      // sclab's per-group HVGs and scaling (the panel shows it only with more than 1 batch: n_batches) and the
+      // regress-out switches (behind "More options")
+      P({ type: 'Choice', name: 'group_by', label: 'Group by', options: { source: 'ObsColumns' } }),
+      P({ type: 'Bool', name: 'regress_total_counts', label: 'Regress out total counts', default: false }),
+      P({ type: 'Bool', name: 'regress_n_genes', label: 'Regress out n genes', default: false }),
       // sclab dev28: drops the other genes (and their layers) before normalize/log/scale
       P({ type: 'Bool', name: 'subset_hvg', label: 'Keep only HVGs', default: false,
         help: 'Saves memory: the other genes are dropped from this session (differential expression and gene plots use only the kept genes)' }),
@@ -2011,7 +2017,11 @@ export class MockBackend implements Backend {
 
   /** test hooks: `columns.supported` (a sclab without the steps), `batchKeyMock` (sclab's obs batch key) */
   readonly columns = new MockColumns();
+  /** Export cells table (mockCellsExport.ts); test hook `cellsExport.force` */
+  readonly cellsExport = new MockCellsExport();
   batchKeyMock: string | null | undefined = undefined;
+  /** test hook: Preprocess's n_batches (undefined: from `&batches=1`) */
+  nBatchesMock: number | undefined = undefined;
 
   private columnsHost(): ColumnsHost {
     const self = this;
@@ -2709,6 +2719,8 @@ export class MockBackend implements Backend {
         panel.reason = needsLoad ? LOAD_FIRST : (unknown ?? panel.reason);
         panel.needs_load = needsLoad || panel.reason === LOAD_FIRST;
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
+        // rpc: the values of sclab's batch key ("Group by" shows above 1)
+        if (step.name === 'preprocess') panel.n_batches = this.nBatchesMock ?? (this.batches ? mockSource({ source: 'BatchValues' }, {}, true).length : 0);
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
         result = this.dev76.panel(
@@ -2865,6 +2877,18 @@ export class MockBackend implements Backend {
       case 'var.table':
         await sleep(40);
         result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        break;
+      case 'cells.export_info':
+        await sleep(30);
+        result = this.cellsExport.info((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, MOCK_SUMMARY.name ?? 'dataset');
+        break;
+      case 'cells.export_csv':
+        await sleep(100);
+        try {
+          result = this.cellsExport.csv((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, p as ParamsOf<'cells.export_csv'>);
+        } catch (e) {
+          throw new BackendError({ type: 'ValueError', message: (e as Error).message.replace(/^ValueError: /, '') });
+        }
         break;
       case 'obs.csv':
       case 'var.csv': {

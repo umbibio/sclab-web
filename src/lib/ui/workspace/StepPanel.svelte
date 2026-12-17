@@ -16,6 +16,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import type { ParamSchema, ParamState, ResourceChoice } from '../../backend';
   import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
+  import { isMoreOption, moreIsSet, moreLabel, PREPROCESS_TEXT } from '../../state/preprocessPanel';
   import { packages } from '../../state/packages.svelte';
   import { nextItem, nextName, nextPrimary, nextTip } from '../../state/nextStep';
   import { ranLine } from '../../state/ranmarks';
@@ -37,6 +38,8 @@
   import NeedsLoad from './NeedsLoad.svelte';
   import { pluginOf, pluginText } from '../../state/plugins';
   import ParamField from './ParamField.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
   import PseudotimeSections from './PseudotimeSections.svelte';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
@@ -53,6 +56,8 @@
   import { countsCheck, countsParts, COUNTS_TEXT } from '../../state/countsCheck.svelte';
 
   const name = $derived(steps.sel);
+  // glossary terms (HVG, PCA, UMAP, ...) underlined at their first appearance in the step's panel (feedback-2026-12-17 1c)
+  glossaryScope(() => name);
   const schema = $derived(steps.schema(name));
   const panel = $derived(steps.panels[name]);
   /** Attach Metadata: sclab keeps the parsed table (hundreds of MB for a big one) for the panel's refreshes and
@@ -140,6 +145,17 @@
     countsW ? (panel?.warning ?? '').split('; ').filter((w) => w.trim() && w !== countsW.text).join('; ') : (panel?.warning ?? ''),
   );
   const shown = $derived(schema && panel && !gp ? schema.params.filter((p) => panel.params[p.name]) : []);
+  const panelParams = $derived(panel?.params ?? {});
+  /** Preprocess (feedback-2026-12-17 4): "Group by" only with more than 1 batch (rpc n_batches; a value already set
+   *  stays shown); the regress-out switches behind "More options", "More options · 1 set" when one is on */
+  const pre = $derived(schema?.name === 'preprocess');
+  const groupHidden = (p: ParamSchema) =>
+    pre && p.name === 'group_by' && typeof panel?.n_batches === 'number' && panel.n_batches < 2 && vals.group_by == null;
+  const mainShown = $derived(shown.filter((p) => !(pre && isMoreOption(p.name)) && !groupHidden(p)));
+  const moreShown = $derived(pre ? shown.filter((p) => isMoreOption(p.name) && panel?.params[p.name]?.visible) : []);
+  const moreSet = $derived(moreShown.filter((p) => moreIsSet(panel?.params[p.name]?.value)).length);
+  let moreOpen = $state<Record<string, boolean>>({});
+  const moreIsOpen = $derived(!!moreOpen[name]);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
   const errLine = $derived(
     run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
@@ -237,6 +253,105 @@
   );
 </script>
 
+{#snippet field(p: ParamSchema)}
+  {@const hvg = hvgField(p)}
+  {#if genesStep && p.name === 'colorscale'}
+    <!-- the Genes tab has no color scale (HANDOFF "Genes plot tab": Color scale is gone) -->
+  {:else if umap && p.name === 'n_components'}
+    <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
+  {:else if p.type === 'File'}
+    <!-- any File param (sclab dev74 schema.File; scType's Markers, a plugin's table): the Files picker, its kinds
+         and suffixes from the param; Attach Metadata's Table with its match line (TableField) -->
+    {@const ff = fileParamField(p)}
+    {#if schema?.name === 'attach_metadata' && p.name === 'path'}
+      <TableField step={name} label={p.label} values={vals} locked={ctlOff} accept={ff.accept} takes={ff.takes} resources={paramResources(p)} set={(k, v) => steps.setValue(name, k, v)} />
+    {:else}
+      <!-- keyed by the step: its kinds and suffixes are taken once; another step's param of the same name differs -->
+      {#key name}
+        <FileField step={name} param={p.name} label={panelParams[p.name]?.label ?? p.label} kind={ff.kinds} accept={ff.accept} takes={ff.takes} resources={paramResources(p)} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+      {/key}
+    {/if}
+  {:else if sct && p.name === 'cluster_key'}
+    <div class="param">
+      <span class="lbl" id="p-{name}-annotate-by">Annotate by</span>
+      <div class="seg" role="radiogroup" aria-labelledby="p-{name}-annotate-by">
+        {#each ANNOTATE_BY as [l, m] (m)}
+          <button type="button" role="radio" data-sc="seg" class:on={sctBy === m} aria-checked={sctBy === m} disabled={ctlOff} onclick={() => steps.setAnnotateBy(name, m)}>{l}</button>
+        {/each}
+      </div>
+      {#if sctBy === 'cells'}<span class="cap">{SCTYPE_NOTES.cells}</span>{/if}
+    </div>
+    {#if sctBy === 'clusters' && sct.has_clusters}
+      <ParamField step={name} {p} ps={panelParams[p.name]} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+    {/if}
+  {:else if sct && p.name === 'neighbors_key' && sctBy === 'clusters'}
+    <!-- Cells only -->
+  {:else if schema?.name === 'gene_expression' && p.name === 'gene_input'}
+    <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
+  {:else if rolesStep && p.name === 'roles'}
+    <RolesTable
+      matrices={roleMatrices}
+      hasX={roleMatrices.some((m) => m.name === 'X')}
+      form={rolesForm}
+      rawOther={panel?.layer_roles?.raw_other ?? null}
+      later={false}
+      locked={ctlOff}
+      counts={countsCheck.warning}
+      keep={countsCheck.tag}
+      onkeep={() => countsCheck.keep()}
+      prefix="step-roles"
+      onchange={(f) => {
+        steps.setValue(name, 'roles', f.roles);
+        steps.setValue(name, 'analyze', f.analyze);
+      }}
+    />
+  {:else if rolesStep && p.name === 'analyze'}
+    <!-- in the table's Analyze with -->
+  {:else if genesStep && p.name === 'time_key'}
+    <GeneXField step={name} value={vals[p.name]} locked={false} onchange={(v) => steps.setValue(name, p.name, v)} />
+  {:else}
+  <ParamField
+    step={name}
+    {p}
+    ps={panelParams[p.name]}
+    value={hvg ? hvg.value : vals[p.name]}
+    locked={ctlOff}
+    onchange={(v) => steps.setValue(name, p.name, v)}
+    tip={sct && p.name === 'match_case' && typeof p.help === 'string' ? p.help : (hvg?.tip ?? '')}
+    disabled={hvg?.disabled ?? false}
+    offOptions={tf && p.name === 'operation' ? tfOff : {}}
+    note={sct && p.name === 'save_scores' ? SCTYPE_NOTES.saveScores : sct && p.name === 'match_case' ? '' : (hvg?.note ?? null)}
+  />
+  {/if}
+  {#if sct && p.name === 'markers_format' && panelParams[p.name]?.visible}
+    {#if sct.unreadable}<p class="amber">{sct.unreadable}</p>{:else if sct.summary}<p class="cap">{sct.summary}</p>{/if}
+  {:else if sct && p.name === 'threshold'}
+    <p class="cap">{SCTYPE_NOTES.threshold}</p>
+  {:else if sct && p.name === 'key_added' && sct.overwrites}
+    <p class="amber">{sct.overwrites}</p>
+  {/if}
+  {#if sct && sct.match && p.name === (panelParams.weight_col?.visible ? 'weight_col' : panelParams.tissue?.visible ? 'tissue' : 'markers_format')}
+    <p class:cap={!sct.match_low} class:amber={sct.match_low}>{sct.match}</p>
+  {/if}
+  {#if tf && p.name === 'operation' && tf.exact_note}
+    <p class="cap">{tf.exact_note}</p>
+  {:else if tf && p.name === 'target_sum' && tf.source_note && panelParams.target_sum?.visible}
+    <p class="amber">{tf.source_note}</p>
+  {/if}
+  {#if p.name === 'flavor' && flavorHint}
+    <div class="size warn flavor-hint">
+      <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:2px" />
+      <span>
+        {flavorHint}
+        <span class="links">
+          {#if steps.flavor(name) !== 'harmony'}<button type="button" class="link" data-sc="link" disabled={busy || ui.viewOnly} onclick={useHarmony}>Use harmony</button>{/if}
+          {#if flavorSlow != null && flavorSlow > 30 * 60}<button type="button" class="link" data-sc="link" onclick={kernel}>Use a kernel</button>{/if}
+        </span>
+      </span>
+    </div>
+  {/if}
+{/snippet}
+
 {#if !schema}
   <p class="pad muted">No step selected</p>
 {:else}
@@ -250,7 +365,7 @@
     {/if}
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
-        <h3>{steps.label(name)}</h3>
+        <h3><GlossaryText text={steps.label(name)} /></h3>
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}
@@ -317,104 +432,22 @@
           </div>
         {:else}
         <div class="fields">
-          {#each shown as p (p.name)}
-            {@const hvg = hvgField(p)}
-            {#if genesStep && p.name === 'colorscale'}
-              <!-- the Genes tab has no color scale (HANDOFF "Genes plot tab": Color scale is gone) -->
-            {:else if umap && p.name === 'n_components'}
-              <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
-            {:else if p.type === 'File'}
-              <!-- any File param (sclab dev74 schema.File; scType's Markers, a plugin's table): the Files picker, its kinds
-                   and suffixes from the param; Attach Metadata's Table with its match line (TableField) -->
-              {@const ff = fileParamField(p)}
-              {#if schema.name === 'attach_metadata' && p.name === 'path'}
-                <TableField step={name} label={p.label} values={vals} locked={ctlOff} accept={ff.accept} takes={ff.takes} resources={paramResources(p)} set={(k, v) => steps.setValue(name, k, v)} />
-              {:else}
-                <!-- keyed by the step: its kinds and suffixes are taken once; another step's param of the same name differs -->
-                {#key name}
-                  <FileField step={name} param={p.name} label={panel.params[p.name]?.label ?? p.label} kind={ff.kinds} accept={ff.accept} takes={ff.takes} resources={paramResources(p)} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
-                {/key}
-              {/if}
-            {:else if sct && p.name === 'cluster_key'}
-              <div class="param">
-                <span class="lbl" id="p-{name}-annotate-by">Annotate by</span>
-                <div class="seg" role="radiogroup" aria-labelledby="p-{name}-annotate-by">
-                  {#each ANNOTATE_BY as [l, m] (m)}
-                    <button type="button" role="radio" data-sc="seg" class:on={sctBy === m} aria-checked={sctBy === m} disabled={ctlOff} onclick={() => steps.setAnnotateBy(name, m)}>{l}</button>
-                  {/each}
-                </div>
-                {#if sctBy === 'cells'}<span class="cap">{SCTYPE_NOTES.cells}</span>{/if}
-              </div>
-              {#if sctBy === 'clusters' && sct.has_clusters}
-                <ParamField step={name} {p} ps={panel.params[p.name]} value={vals[p.name]} locked={ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
-              {/if}
-            {:else if sct && p.name === 'neighbors_key' && sctBy === 'clusters'}
-              <!-- Cells only -->
-            {:else if schema.name === 'gene_expression' && p.name === 'gene_input'}
-              <GeneField step={name} label={p.label} value={vals[p.name]} locked={genesStep ? false : ctlOff} onchange={(v) => steps.setValue(name, p.name, v)} />
-            {:else if rolesStep && p.name === 'roles'}
-              <RolesTable
-                matrices={roleMatrices}
-                hasX={roleMatrices.some((m) => m.name === 'X')}
-                form={rolesForm}
-                rawOther={panel?.layer_roles?.raw_other ?? null}
-                later={false}
-                locked={ctlOff}
-                counts={countsCheck.warning}
-                keep={countsCheck.tag}
-                onkeep={() => countsCheck.keep()}
-                prefix="step-roles"
-                onchange={(f) => {
-                  steps.setValue(name, 'roles', f.roles);
-                  steps.setValue(name, 'analyze', f.analyze);
-                }}
-              />
-            {:else if rolesStep && p.name === 'analyze'}
-              <!-- in the table's Analyze with -->
-            {:else if genesStep && p.name === 'time_key'}
-              <GeneXField step={name} value={vals[p.name]} locked={false} onchange={(v) => steps.setValue(name, p.name, v)} />
-            {:else}
-            <ParamField
-              step={name}
-              {p}
-              ps={panel.params[p.name]}
-              value={hvg ? hvg.value : vals[p.name]}
-              locked={ctlOff}
-              onchange={(v) => steps.setValue(name, p.name, v)}
-              tip={sct && p.name === 'match_case' && typeof p.help === 'string' ? p.help : (hvg?.tip ?? '')}
-              disabled={hvg?.disabled ?? false}
-              offOptions={tf && p.name === 'operation' ? tfOff : {}}
-              note={sct && p.name === 'save_scores' ? SCTYPE_NOTES.saveScores : sct && p.name === 'match_case' ? '' : (hvg?.note ?? null)}
-            />
-            {/if}
-            {#if sct && p.name === 'markers_format' && panel.params[p.name]?.visible}
-              {#if sct.unreadable}<p class="amber">{sct.unreadable}</p>{:else if sct.summary}<p class="cap">{sct.summary}</p>{/if}
-            {:else if sct && p.name === 'threshold'}
-              <p class="cap">{SCTYPE_NOTES.threshold}</p>
-            {:else if sct && p.name === 'key_added' && sct.overwrites}
-              <p class="amber">{sct.overwrites}</p>
-            {/if}
-            {#if sct && sct.match && p.name === (panel.params.weight_col?.visible ? 'weight_col' : panel.params.tissue?.visible ? 'tissue' : 'markers_format')}
-              <p class:cap={!sct.match_low} class:amber={sct.match_low}>{sct.match}</p>
-            {/if}
-            {#if tf && p.name === 'operation' && tf.exact_note}
-              <p class="cap">{tf.exact_note}</p>
-            {:else if tf && p.name === 'target_sum' && tf.source_note && panel.params.target_sum?.visible}
-              <p class="amber">{tf.source_note}</p>
-            {/if}
-            {#if p.name === 'flavor' && flavorHint}
-              <div class="size warn flavor-hint">
-                <Icon name="triangle-alert" size={14} style="color:var(--sc-warn);margin-top:2px" />
-                <span>
-                  {flavorHint}
-                  <span class="links">
-                    {#if steps.flavor(name) !== 'harmony'}<button type="button" class="link" data-sc="link" disabled={busy || ui.viewOnly} onclick={useHarmony}>Use harmony</button>{/if}
-                    {#if flavorSlow != null && flavorSlow > 30 * 60}<button type="button" class="link" data-sc="link" onclick={kernel}>Use a kernel</button>{/if}
-                  </span>
-                </span>
-              </div>
-            {/if}
+          {#each mainShown as p (p.name)}
+            {@render field(p)}
           {/each}
+          {#if moreShown.length}
+            <div class="more" role="group" aria-label={PREPROCESS_TEXT.more}>
+              <button type="button" class="morebtn" aria-expanded={moreIsOpen} onclick={() => (moreOpen = { ...moreOpen, [name]: !moreIsOpen })}>
+                <Icon name={moreIsOpen ? 'chevron-down' : 'chevron-right'} size={14} />
+                {moreLabel(moreSet)}
+              </button>
+              {#if moreIsOpen}
+                {#each moreShown as p (p.name)}
+                  {@render field(p)}
+                {/each}
+              {/if}
+            </div>
+          {/if}
           {#if !anyVisible}
             <p class="muted">No parameters</p>
           {/if}
@@ -748,6 +781,29 @@
     display: flex;
     flex-direction: column;
     gap: var(--sc-field-gap);
+  }
+  .more {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-field-gap);
+  }
+  .morebtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-medium);
+    line-height: var(--sc-lh-tight);
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .morebtn:hover {
+    color: var(--sc-ink);
   }
   .runarea {
     display: flex;
