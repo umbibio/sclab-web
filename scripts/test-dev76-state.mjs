@@ -122,7 +122,7 @@ const resume = async () => {
 };
 rMethods.replayStopped('Doublet detection', resume);
 eq([rMethods.stop?.text, rMethods.stop?.canEnable], [R_TEXT.replayStopped('Doublet detection'), true], 'R: "Replay stopped at Doublet detection · uses R"');
-eq([lastToast().text, lastToast().act?.label], ['Replay stopped at Doublet detection · uses R', 'Turn on R methods'], 'R: the toast offers "Turn on R methods"');
+eq(toasts.items.some((t) => t.key === 'replay:uses-r'), false, 'R: no toast: the stop\'s card offers "Turn on R methods" (RStopCard)');
 eq(await rMethods.enableAndContinue(), true, 'R: turned on and the replay went on');
 eq([resumed, rMethods.useR, rMethods.stop, rMethods.kept], [1, true, null, true], 'R: the rest replayed, R on and kept, the stop cleared');
 

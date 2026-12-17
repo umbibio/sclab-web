@@ -23,6 +23,7 @@ export const R_TEXT = {
   replayStopped: (label: string) => `Replay stopped at ${label} · uses R`,
   replayNoR: (label: string) => `Replay stopped at ${label} · uses R · needs a Jupyter kernel with R`,
   turnOn: 'Turn on R methods',
+  cancel: 'Cancel',
   cantTurnOn: (why: string) => `Can't turn on R methods · ${why}`, // invented
 };
 
@@ -179,13 +180,15 @@ class RMethods {
     }
   }
 
-  /** A replay stopped at `label` for want of R (isUsesR): keeps the stop and shows it as a toast, with "Turn on R methods"
-   *  where R can be turned on. `resume` goes on from that entry. */
+  /** A replay stopped at `label` for want of R (isUsesR): keeps the stop. Where R can be turned on, the stop's card
+   *  (RStopCard, above the toasts) offers "Turn on R methods" next to Cancel; elsewhere a toast says why, no button.
+   *  `resume` goes on from that entry. */
   replayStopped(label: string, resume: (() => Promise<void>) | null) {
     const canEnable = this.available && runtime.backend.kind === 'kernel';
     const text = canEnable ? R_TEXT.replayStopped(label) : R_TEXT.replayNoR(label);
     this.stop = { label, text, canEnable, resume: canEnable ? resume : null };
-    toasts.push('warning', text, canEnable ? { label: R_TEXT.turnOn, run: () => void this.enableAndContinue() } : null, 'replay:uses-r');
+    if (canEnable) log.event(text, 'step', 'warning');
+    else toasts.push('warning', text, null, 'replay:uses-r');
   }
 
   /** "Turn on R methods": R on (kept for this server), then the replay goes on. */

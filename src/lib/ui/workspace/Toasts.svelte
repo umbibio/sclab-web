@@ -1,12 +1,15 @@
 <!-- Toast stack (LayoutB.dc.html, HANDOFF "Messages"): 360 px, radius 8, shadow-2; status icon, one-line message,
      optional action link, close. In Analyze it sits at the bottom-right of the plot area (left of the inspector,
      the strip, or the floating tab: `inset`); elsewhere at the page's bottom-right (`page`). `top`: a card floating
-     above the stack (the job card of an Excel export outside Analyze). -->
+     above the stack (the job card of an Excel export outside Analyze). A replay stopped for want of R on a kernel with R
+     floats there too (RStopCard: "Turn on R methods" next to Cancel). -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { nb } from '../../nb';
   import { toasts } from '../../state/toasts.svelte';
+  import { rMethods } from '../../state/rMethods.svelte';
   import Icon from '../Icon.svelte';
+  import RStopCard from './RStopCard.svelte';
   import { TOAST_ICON } from './toastIcons';
 
   let { page = false, inset = 0, top }: { page?: boolean; inset?: number; top?: Snippet } = $props();
@@ -25,7 +28,7 @@
   const ICON = TOAST_ICON;
 </script>
 
-{#if toasts.items.length || top}
+{#if toasts.items.length || top || rMethods.stop?.canEnable}
   <div
     class="host"
     class:page
@@ -33,6 +36,7 @@
     style={page ? undefined : `right:${16 + inset}px;max-width:calc(100% - ${32 + inset}px)${lift != null ? `;bottom:${lift}px` : ''}`}
   >
     {#if top}<div class="top">{@render top()}</div>{/if}
+    {#if rMethods.stop?.canEnable}<div class="top"><RStopCard /></div>{/if}
     <div
       class="list"
       role="region"
