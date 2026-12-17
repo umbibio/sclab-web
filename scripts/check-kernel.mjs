@@ -21,9 +21,15 @@
 // 10 package installs (when uv is on PATH): a kernel on a throwaway uv venv under the temp dir (.venv-kernel's packages
 // through a .pth, a kernelspec of its own) installs a local wheel (no network) through packages.install: the plan, the
 // manager's output as log events, the result; a PEP 508 refusal; then the package imports in that environment.
+// 1c resources (sclab dev76): a plugin on the kernel's PYTHONPATH offers a table served on 127.0.0.1; resources.get
+// downloads it into sclab's cache (SCLAB_CACHE_DIR, outside the root) with progress, the path guard lets exactly that
+// file through (table.preview, Attach Metadata, which records path_resource) and nothing else in the cache; `staged`
+// (the Pyodide worker's) is refused on a kernel.
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { createServer as httpServerFor } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -117,8 +123,24 @@ const port = await freePort();
 const base = `http://127.0.0.1:${port}/`;
 const logPath = join(tmp, 'server.log');
 const scrubTok = (s) => String(s).split(TOKEN).join('[redacted]');
+// 1c: a resource served here, offered by a plugin on the kernel's path (an entry point in a dist-info, as pip leaves it)
+const resCells = spawnSync(join(venv, 'bin/python'), ['-I', '-c', 'import sys, anndata as ad; print("\\n".join(ad.read_h5ad(sys.argv[1], backed="r").obs_names))', dataPath], { encoding: 'utf8' }).stdout.split('\n').filter(Boolean);
+const resCsv = `barcode,res_group\n${resCells.map((c, i) => `${c},g${i % 4}`).join('\n')}\n`;
+const resSha = createHash('sha256').update(resCsv).digest('hex');
+const resWeb = httpServerFor((req, res) => (req.url === '/res_meta.csv' ? res.writeHead(200, { 'Content-Type': 'text/csv', 'Content-Length': Buffer.byteLength(resCsv) }).end(resCsv) : res.writeHead(404).end()));
+await new Promise((r) => resWeb.listen(0, '127.0.0.1', r));
+const resUrl = `http://127.0.0.1:${resWeb.address().port}/res_meta.csv`;
+const plugDir = join(tmp, 'plugpath');
+mkdirSync(join(plugDir, 'chkres-0.1.dist-info'), { recursive: true });
+writeFileSync(join(plugDir, 'chkres.py'), `from sclab import resources\nresources.register("chk_meta", ${JSON.stringify(resUrl)}, ${JSON.stringify(resSha)}, kind="table", license="CC BY 4.0", description="Check metadata", size=${Buffer.byteLength(resCsv)}, plugin="chkres")\n`);
+writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'METADATA'), 'Metadata-Version: 2.1\nName: chkres\nVersion: 0.1\n');
+writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'entry_points.txt'), '[sclab_web.plugins]\nchkres = chkres\n');
+writeFileSync(join(plugDir, 'chkres-0.1.dist-info', 'RECORD'), 'chkres.py,,\n');
+const resCache = join(tmp, 'sclab-cache');
 const env = {
   ...process.env,
+  PYTHONPATH: [plugDir, process.env.PYTHONPATH].filter(Boolean).join(':'),
+  SCLAB_CACHE_DIR: resCache,
   JUPYTER_TOKEN: TOKEN,
   JUPYTER_CONFIG_DIR: join(tmp, 'config'),
   JUPYTER_DATA_DIR: join(tmp, 'data'),
@@ -297,6 +319,29 @@ try {
     const fr = await b.call('files.read', { sha256: sha });
     assert(new TextDecoder().decode(fr.bytes) === csv && fr.file.name === 'cells.csv', '1b. files.read: the bytes through the comm');
     assert(!existsSync(join(rootDir, 'sclab-web-tmp')) || readdirSync(join(rootDir, 'sclab-web-tmp')).length === 0, '1b. files.add leaves no temp file');
+
+    // 1c. resources (sclab dev76), through the pushed sources
+    const rl = await b.call('resources.list', { kind: 'table' });
+    const rinfo = rl.find((r) => r.name === 'chk_meta');
+    assert(rinfo && rinfo.cached === false && rinfo.plugin === 'chkres' && rinfo.license === 'CC BY 4.0', `1c. resources.list: the plugin's resource, not cached (${rl.map((r) => r.name)})`);
+    const amSchema = (await b.call('steps.list', {})).find((x) => x.name === 'attach_metadata').params.find((x) => x.name === 'path');
+    assert(amSchema.resources?.some((r) => r.name === 'chk_meta' && r.cached === false), "1c. Attach Metadata's Table offers it");
+    const rev = [];
+    const rg = await b.call('resources.get', { name: 'chk_meta' }, { onEvent: (e) => rev.push(e) });
+    assert(rg.downloaded && rg.path.startsWith(resCache + '/') && !rg.path.startsWith(b.root) && readFileSync(rg.path, 'utf8') === resCsv, `1c. resources.get: downloaded into sclab's cache, outside the root (${rg.path.replace(tmp, '<tmp>')})`);
+    assert(rev.some((e) => e.type === 'progress' && e.label === 'Downloading chk_meta' && e.done === Buffer.byteLength(resCsv)), '1c. resources.get reports "Downloading chk_meta" progress');
+    assert((await b.call('resources.get', { name: 'chk_meta' })).downloaded === false, '1c. then cached');
+    const staged = await rejects(b.call('resources.get', { name: 'chk_meta', staged: join(rootDir, 'libsrc', 'meta.csv') }), 'resources.get staged on a kernel');
+    assert(staged.type === 'ValueError' && existsSync(join(rootDir, 'libsrc', 'meta.csv')), `1c. resources.get with staged is refused on a kernel, the file untouched (${staged.message})`);
+    assert((await b.call('table.preview', { path: rg.path })).matched === fin.n_obs, '1c. the guard lets the resource file through (table.preview)');
+    const rrun = await b.call('step.run', { step: 'attach_metadata', params: { path: rg.path, on: 'barcode', overwrite: true } });
+    assert(rrun.entry.status === 'success' && rrun.entry.params.path_resource === 'chk_meta' && rrun.entry.params.path_sha256 === resSha, '1c. Attach Metadata on it records path_resource');
+    const near = join(dirname(rg.path), 'other.csv');
+    writeFileSync(near, 'barcode,secret\nx,1\n');
+    for (const bad of [near, join(resCache, 'resources')]) {
+      const e = await rejects(b.call('table.preview', { path: bad }), `table.preview ${bad}`);
+      assert(e.type === 'ValueError' && !String(e.message).includes('secret'), `1c. anything else in the cache is refused (${bad.replace(tmp, '<tmp>')})`);
+    }
     await b.shutdown();
   }
 
@@ -746,6 +791,7 @@ try {
 } catch (e) {
   failed = e;
 } finally {
+  resWeb.close();
   await stopServer();
   const log = serverLog();
   if (failed) {

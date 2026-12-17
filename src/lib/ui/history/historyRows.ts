@@ -8,7 +8,7 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
-import { fileSegments, HistoryFile, segmentsText, type Segment } from '../../files';
+import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsText, type Segment } from '../../files';
 import { historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeSegments } from '../../state/sctype';
@@ -71,6 +71,7 @@ function fmtValue(v: unknown): string {
     return `[${v.map(fmtValue).join(', ')}]`;
   }
   if (v instanceof HistoryFile) return segmentsText(fileSegments(v));
+  if (v instanceof HistoryResource) return segmentsText(resourceSegments(v));
   if (typeof v === 'object') return JSON.stringify(v);
   return String(v);
 }
@@ -80,7 +81,7 @@ function fmtValue(v: unknown): string {
 export function fmtParamSegments(p: Record<string, unknown> | null | undefined): Segment[] {
   const e = Object.entries(p ?? {});
   if (!e.length) return [{ text: 'defaults' }];
-  return e.flatMap(([k, v], i): Segment[] => [...(i ? [{ text: ', ' }] : []), ...(v instanceof HistoryFile ? fileSegments(v) : [{ text: `${k}=${fmtValue(v)}` }])]);
+  return e.flatMap(([k, v], i): Segment[] => [...(i ? [{ text: ', ' }] : []), ...(v instanceof HistoryFile ? fileSegments(v) : v instanceof HistoryResource ? resourceSegments(v) : [{ text: `${k}=${fmtValue(v)}` }])]);
 }
 export const fmtParams = (p: Record<string, unknown> | null | undefined): string => segmentsText(fmtParamSegments(p));
 

@@ -405,7 +405,7 @@ const urlFileName = (url: string, fallback: string) => decodeURIComponent(new UR
 
 /** A table (or library file) downloaded from `url`, with progress events "Downloading" (bytes; total from
  *  Content-Length) at most every 0.1 s; Cancel rejects with type 'Cancelled'. */
-async function downloadTable(id: number, url: string): Promise<Uint8Array> {
+async function downloadTable(id: number, url: string, label = 'Downloading'): Promise<Uint8Array> {
   const ac = (tableAbort = new AbortController());
   try {
     const res = await fetch(url, { signal: ac.signal });
@@ -423,7 +423,7 @@ async function downloadTable(id: number, url: string): Promise<Uint8Array> {
       const now = performance.now();
       if (now - last > 100) {
         last = now;
-        emit({ type: 'progress', label: 'Downloading', done, total }, id);
+        emit({ type: 'progress', label, done, total }, id);
       }
     }
     const bytes = new Uint8Array(done);
@@ -465,6 +465,30 @@ async function uploadTable(id: number, p: { file: Blob; name: string } | { url: 
 }
 
 const ok =(result: unknown) => JSON.stringify({ ok: true, result });
+
+/** resources.get (sclab dev76 resources): sclab's own download needs JSPI (run_sync), which not every browser has, so the
+ *  worker fetches the file itself (progress "Downloading <name>", Cancel aborts as a table download) into MEMFS next to
+ *  its place in sclab's cache, and Python checks its sha256 and moves it there (`staged`). A cached one: Python answers. */
+async function resourceGet(id: number, name: string): Promise<string> {
+  const info = JSON.parse(await call('resources.info', { name }));
+  if (!info.ok) return JSON.stringify(info);
+  const r = info.result as { url: string; path: string; cached: boolean };
+  if (r.cached) return call('resources.get', { name });
+  const bytes = await downloadTable(id, r.url, `Downloading ${name}`);
+  const dir = r.path.slice(0, r.path.lastIndexOf('/'));
+  py.FS.mkdirTree(dir);
+  const staged = `${dir}/.download-${++replySeq}`;
+  py.FS.writeFile(staged, bytes);
+  try {
+    return await call('resources.get', { name, staged });
+  } finally {
+    try {
+      py.FS.unlink(staged); // moved into place, or removed on a sha256 mismatch
+    } catch {
+      /* gone */
+    }
+  }
+}
 
 // ---------------------------------------------------------------- the Files library (OPFS, src/lib/files.ts)
 // Kept in OPFS sclab-files/ (storage/library.ts). Python reads a file at /files/<sha256>/<name>: mounted (WORKERFS: read
@@ -958,6 +982,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
   if (method === 'table.upload') return ok(await uploadTable(id, params));
+  if (method === 'resources.get') return resourceGet(id, params.name);
   // the size check's heap: what is allocated now, not the wasm size (see liveBytes)
   if (method === 'estimate.pipeline') return call(method, { ...params, heap_bytes: params.heap_bytes ?? liveBytes() ?? py._module.HEAPU8.buffer.byteLength });
   if (method === 'dataset.open' && params.source) {

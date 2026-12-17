@@ -127,6 +127,17 @@ export interface DatasetSummary {
   /** View only until the layer roles name a matrix to analyze (Decide later; or no X and nothing chosen): every step but
    *  Layer roles says "Set layer roles first"; plots, obs, embeddings and tables work. Not `lazy` (nothing to Load). */
   roles_pending?: boolean;
+  /** sclab dev76 `dataset.counts_warning`: the counts layer is used as is (chosen, or stored with the data) but doesn't
+   *  look like raw counts; null when it does or there is none; absent before dev76 */
+  counts_warning?: CountsWarning | null;
+}
+
+/** sclab dev76's counts caveat in the app's words (rpc counts_note): `text` "Layer counts doesn't look like raw counts ·
+ *  not whole numbers", `layer` (monospace in the UI) and `reason` ("not whole numbers", "negative values"). */
+export interface CountsWarning {
+  layer: string;
+  reason: string;
+  text: string;
 }
 
 /** What a matrix of a file holds, from a sample of its rows (`dataset.inspect`'s `expression`). `counts`: non-negative
@@ -271,6 +282,9 @@ export interface EnvInfo {
   /** third-party plugins (`sclab_web.plugins` entry points, docs/contracts/plugins.md), loaded or not; absent: an older
    *  sclab-web */
   plugins?: PluginInfo[];
+  /** sclab dev76: the file suffixes sclab reads, its own then the plugins' registered readers (`adata`: datasets, not
+   *  mtx folders; `table`: obs/var tables, what a File param's "table" accepts); absent or null: an older sclab */
+  readers?: { adata: string[]; table: string[] } | null;
 }
 
 /** A plugin: a distribution whose `sclab_web.plugins` entry point registers steps with sclab (sclab_web.plugins). */
@@ -381,6 +395,65 @@ export interface ParamSchema {
   omit_hidden: boolean;
   default: unknown;
   [field: string]: unknown;
+}
+
+/** A file a plugin offers for a File param of its kind (sclab dev76 `sclab.resources`; `resources` of the param's schema
+ *  and panel state): fetched with `resources.get`, whose `path` is then the param's value. `cached`: downloaded already
+ *  (rpc). */
+export interface ResourceChoice {
+  name: string;
+  description: string;
+  /** bytes, null when the plugin didn't say */
+  size: number | null;
+  license: string | null;
+  /** a citation key (cited when a run uses the file) or a free text */
+  citation: string | null;
+  cached: boolean;
+}
+
+/** A registered resource in full (`resources.list` / `resources.info`). */
+export interface ResourceInfo extends Omit<ResourceChoice, 'cached'> {
+  url: string;
+  sha256: string;
+  filename: string;
+  kind: string | null;
+  plugin: string | null;
+  cached: boolean;
+}
+
+/** One view of a step's results (sclab dev76 `Session.result_views`): a table (at most `max_rows` rows; `total_rows` all
+ *  of them), a plotly figure, markdown text or a group of views. NaN and infinities are null. */
+export type ResultView =
+  | { type: 'table'; title: string | null; columns: string[]; rows: unknown[][]; total_rows: number; download_name: string | null }
+  | { type: 'figure'; title: string | null; figure: { data?: unknown[]; layout?: Record<string, unknown>; [k: string]: unknown } }
+  | { type: 'markdown'; text: string }
+  | { type: 'group'; title: string | null; views: ResultView[] };
+
+/** A result's view with where it comes from (`results.views`). */
+export interface ResultViewEntry {
+  /** the step's description ("Plug A") */
+  step: string;
+  /** the result's id (sclab's results registry): with `viewer`, what `results.table` takes */
+  result: string;
+  /** its History entry (the index in the summary's `history`) */
+  entry_index: number;
+  /** the viewer's name */
+  viewer: string;
+  /** what the Results tab lists it by */
+  label: string;
+  /** the plugin that registered the viewer (null: sclab's own, or registered from a notebook) */
+  plugin: string | null;
+  view: ResultView;
+}
+
+/** A plot preset that applies to the data now (sclab dev76 `Session.plot_presets`): `plot` the plot controls, as a
+ *  workflow slot's `plot`, applied as a run's (state/plotPresets). */
+export interface PlotPreset {
+  name: string;
+  label: string;
+  plot: Record<string, unknown>;
+  when: string | null;
+  plugin: string | null;
 }
 
 export interface ActionSchema {
@@ -643,6 +716,8 @@ export interface ParamState {
   /** sclab dev32: the value sent for it is not offered ("Reference 'B' not found"); the value is then null (a choice) or
    *  the default (a text with options), and the panel's `reason` is the first such reason, which blocks the run */
   reason?: string;
+  /** a File param (sclab dev76): the files plugins offer for it (ResourceChoice) */
+  resources?: ResourceChoice[];
 }
 
 export interface PanelState {
@@ -651,7 +726,13 @@ export interface PanelState {
   unavailable: string | null;
   /** blocked by current inputs (e.g. "Needs PCA"): Run disabled, one line under Run */
   reason: string | null;
+  /** sclab's warning (the step's own, then the counts caveat's text in the app's words, joined by "; ") */
   warning: string | null;
+  /** sclab dev76: the step reads the counts layer, which doesn't look like raw counts (rpc); null otherwise */
+  counts_warning?: CountsWarning | null;
+  /** the reason (or a param's) is that the step needs R while R methods are off (rpc R_OFF / R_NONE): the UI links
+   *  Settings › Backend when R can be turned on (rMethods.available) */
+  r_off?: boolean;
   error: string | null;
   tool: string | null;
   running: boolean;
@@ -1475,6 +1556,30 @@ export interface Methods {
   'session.replay': { params: { entries: HistoryEntry[] }; result: DatasetSummary };
   /** The open dataset's references for the Citations tab (sclab_web.citations). */
   'citations.list': { params: Record<string, never>; result: CitationList };
+  /** sclab dev76 R methods (`sclab.settings.use_r`): get, or set with `use_r` (every open dataset's steps re-read it);
+   *  `available`: this Python can have R (a kernel whose machine has R; never the browser). Turning it on where it isn't
+   *  available fails (ValueError "Uses R · needs a Jupyter kernel with R"). A replay of an entry recorded with an R
+   *  backend while R is off fails with type 'UsesR'. */
+  'settings.r': { params: { use_r?: boolean }; result: { use_r: boolean; available: boolean } };
+  /** sclab dev76 results viewers: every result's views in History order (`step`: only that step's; `max_rows`: rows per
+   *  table, default 1000, null: all) */
+  'results.views': { params: { step?: string | null; max_rows?: number | null }; result: ResultViewEntry[] };
+  /** a table view in full ("Download all"): `path` its indexes into groups; csv (default): the text and the file name
+   *  (the view's download name, with .csv); json: the table view with every row */
+  'results.table': {
+    params: { result: string; viewer: string; path?: number[]; format?: 'csv' | 'json' };
+    result: { text: string; rows: number; filename: string } | Extract<ResultView, { type: 'table' }>;
+  };
+  /** sclab dev76 resources: the registered ones (of a File param's `kind`), each with `cached` */
+  'resources.list': { params: { kind?: string | null }; result: ResourceInfo[] };
+  /** one resource and where its file goes in sclab's cache (the Pyodide worker's own download) */
+  'resources.info': { params: { name: string }; result: ResourceInfo & { path: string } };
+  /** a resource's local file, downloaded into sclab's cache on first use (progress events "Downloading <name>", bytes):
+   *  `path` the File param's value; `downloaded` false when it was cached. ValueError when its sha256 differs. In the
+   *  browser the worker downloads it (fetch, every browser) and hands it over as `staged`. */
+  'resources.get': { params: { name: string; staged?: string }; result: { name: string; path: string; bytes: number; downloaded: boolean } };
+  /** sclab dev76 plot presets that apply to the open dataset now */
+  'plot.presets': { params: Record<string, never>; result: PlotPreset[] };
   /** All of them as one string, in the tab's order, entries separated by a blank line. */
   'citations.export': { params: { format: 'bibtex' | 'ris' | 'text' }; result: string };
   /** Download and load a feature's packages (progress events "Installing <feature>"), then

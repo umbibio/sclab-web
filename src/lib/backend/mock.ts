@@ -42,6 +42,7 @@ import { countMask, inBox, inPolygon } from '../plot/select';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
+import { MockDev76 } from './mockDev76';
 import {
   defaultAnalyze,
   exactNote,
@@ -69,7 +70,11 @@ const MOCK_PLUGINS: PluginInfo[] = [
   { name: 'celltypist', package: 'sclab-celltypist', version: '0.1.0', steps: [{ name: 'celltypist', title: 'CellTypist', category: 'Annotation' }], error: null },
   { name: 'scvi', package: 'sclab-scvi', version: '0.0.3', steps: [], error: "ModuleNotFoundError: No module named 'scvi'" },
 ];
-const ENV: EnvInfo = { sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true, plugins: MOCK_PLUGINS };
+// readers: sclab dev76's file suffixes, a plugin's table type after sclab's own
+const ENV: EnvInfo = {
+  sclab: '0.5.0.dev (mock)', python: '3.13.2', pyodide: '314.0.7', genes_split: true, plugins: MOCK_PLUGINS,
+  readers: { adata: ['.h5', '.h5ad', '.zarr'], table: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz', '.plugtab'] },
+};
 
 /** The bundle's core packages and on-demand features (a real manifest's shape; versions as of dev37). */
 const pv = (name: string, version: string) => ({ name, version });
@@ -893,8 +898,14 @@ export class MockBackend implements Backend {
   private lazyBytes = 1.8 * 1e9;
 
   private summary(): DatasetSummary {
-    return { ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary() };
+    return this.dev76.summary({ ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary() });
   }
+  /** sclab dev76: R methods, the counts caveat, results viewers, resources, plot presets (mockDev76.ts) */
+  readonly dev76 = new MockDev76({
+    history: () => MOCK_SUMMARY.history,
+    cancelled: () => this.cancelled,
+    hasObsm: (key) => MOCK_SUMMARY.obsm.some((o) => o.key === key),
+  });
   /** The open file's expression facts (mockExpression; layers made by Transform layer join them) and the roles
    *  recorded for it (null: none). `warn`: no X and nothing chosen (the toast). */
   private expr: { info: ExpressionInfo; note: ExpressionNote | null; warn: boolean } | null = null;
@@ -2348,6 +2359,9 @@ export class MockBackend implements Backend {
     let result: unknown;
     if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
     if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay') await this.libTables(params);
+    if (method === 'resources.get') this.cancelled = false;
+    const d76 = await this.dev76.call(method, p, opts);
+    if (d76) return d76.result as ResultOf<M>;
     switch (method) {
       case 'env.info':
         result = ENV;
@@ -2484,7 +2498,7 @@ export class MockBackend implements Backend {
         result = this.summary();
         break;
       case 'steps.list':
-        result = this.stepsList();
+        result = this.stepsList().map((st) => this.dev76.schemaResources(st));
         break;
       case 'workflow.list':
         result = { active: this.wfInfo(this.wf), builtin: MOCK_BUILTIN.map((w) => this.wfInfo(w)), custom: this.custom.map((w) => this.wfInfo(w)) };
@@ -2613,9 +2627,13 @@ export class MockBackend implements Backend {
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
-        result = deseq
-          ? { ...panel, unavailable: panel.unavailable ?? 'Needs pydeseq2', needs: ['pydeseq2'], install: { feature: 'pydeseq2', label: 'pydeseq2', bytes: 740_819 } }
-          : { ...panel, needs: [], install: null };
+        result = this.dev76.panel(
+          step.name,
+          p.params,
+          deseq
+            ? { ...panel, unavailable: panel.unavailable ?? 'Needs pydeseq2', needs: ['pydeseq2'], install: { feature: 'pydeseq2', label: 'pydeseq2', bytes: 740_819 } }
+            : { ...panel, needs: [], install: null },
+        );
         break;
       }
       case 'step.run':
@@ -2660,6 +2678,7 @@ export class MockBackend implements Backend {
           // the plugin records its resolved params and whether it normalized the counts
           if (p.step === 'celltypist') params = { ...this.celltypist(params), normalize: params.layer === 'counts' };
         }
+        params = this.dev76.recorded(p.step, params); // a resource's file: `path_resource` (sclab dev76)
         // sclab records the step's description ("QC") in the history
         const shapeBefore: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         const entry: HistoryEntry = { step: MOCK_STEPS.find((s) => s.name === p.step)?.description ?? p.step, params, status: 'success' as const, shape_before: shapeBefore, ...(p.slot && p.slot !== first ? { slot: p.slot as string } : {}) };
@@ -3042,6 +3061,7 @@ export class MockBackend implements Backend {
         // {"__summary__": "list", "len", "sha256"}): displayed and compared, not replayed
         const sum = (p.entries as { step: string; params?: unknown }[]).flatMap((e, i) => (hasSummary(e.params) ? [`step ${i + 1} (${e.step}): summarized params (from adata.uns) cannot be replayed`] : []));
         if (sum.length) throw valueError(`Cannot replay the loaded history here, nothing was applied:\n${sum.join('\n')}`);
+        this.dev76.replayCheck(p.entries);
         for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
         result = { ...MOCK_SUMMARY, name: this.name };
         break;

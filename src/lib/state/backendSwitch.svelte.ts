@@ -28,6 +28,7 @@ import { verdict, type Verdict } from '../ui/sizecheck/verdict';
 import { fmtSize } from './clock.svelte';
 import { dataset, plainSource } from './dataset.svelte';
 import { carryFiles, checkEntryFiles, usedFiles } from './files.svelte';
+import { isUsesR, replayRest, rMethods } from './rMethods.svelte';
 import { FILES_TEXT, fileRefusal } from '../files';
 import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
@@ -98,6 +99,8 @@ interface ReplayStop {
   /** the step ran and stays in History (sclab refused its replay after it ran: "replayed with other params than
    *  recorded"): no failed attempt is added, History shows it as it ran */
   landed: boolean;
+  /** an entry recorded with an R backend while R is off (sclab dev76 UsesR): goes on from it once R is on */
+  resumeR?: () => Promise<void>;
 }
 
 interface Ctx {
@@ -694,6 +697,22 @@ class BackendSwitch {
           const prev = summary.history.length > dataset.openHistLen && last ? steps.historyLabel(last.step, last.slot, last.slot_label) : 'load';
           // sclab refused a file it read that is missing or changed (a File param's record): that is the reason
           const why = fileRefusal(info.message);
+          // R off (sclab dev76): "Turn on R methods" goes on with the rest, on the backend switched to
+          const rest = entries.slice(i);
+          const resumeR = isUsesR(err)
+            ? async () => {
+                const b = to;
+                const s = await replayRest(b, rest, {
+                  label: (x) => steps.historyLabel(x.step, x.slot, x.slot_label),
+                  map: async (x) => {
+                    for (const id of maskIds(x.params)) if (!ids[id] && masks[id]) ids[id] = (await b.call('selection.store', { indices: masks[id] })).id;
+                    return remapMasks(x, ids);
+                  },
+                });
+                if (s) dataset.summary = s;
+                await steps.load();
+              }
+            : undefined;
           stop = {
             entry: e,
             label,
@@ -701,6 +720,7 @@ class BackendSwitch {
             error: why ?? `${info.type}: ${firstLine(info.message)}`,
             ...(why ? { toast: FILES_TEXT.replayRefused(label, why) } : {}),
             landed: summary.history.length > before,
+            ...(resumeR ? { resumeR } : {}),
           };
           break;
         }
@@ -710,9 +730,10 @@ class BackendSwitch {
       this.landing = { kind: 'replayed', to, from, summary, stop };
       const toWhere = toK ? 'Jupyter kernel' : 'the browser';
       log.event(`Switched to ${toWhere} · ${c.name} reopened${stop ? ` · replay stopped at ${stop.label}` : ''}`);
-      if (stop) toasts.push('warning', stop.toast ?? `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
-      else toasts.push('success', `Switched to ${toWhere}`);
+      if (stop && !stop.resumeR) toasts.push('warning', stop.toast ?? `Replay stopped at ${stop.label} · data as of ${stop.prev}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      else if (!stop) toasts.push('success', `Switched to ${toWhere}`);
       this.finish('switch');
+      if (stop?.resumeR) rMethods.replayStopped(stop.label, stop.resumeR);
     } catch (e) {
       const err = toErrorInfo(e);
       if (opened) void to.call('dataset.close', {}).catch(() => {});

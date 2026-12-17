@@ -558,6 +558,16 @@ const tabKey = (t: NewTab) =>
     ? genesKey(t)
     : `volcano|${t.key}|${t.group}|${t.identity ?? ''}`;
 
+/** A cell plot's controls and how they followed the dataset, to put it back (plotPresets' Undo). */
+export interface PlotSnapshot {
+  id: string;
+  controls: PlotControls;
+  followData: boolean;
+  followColor: boolean;
+  handEdited: boolean;
+  highlight: number[];
+}
+
 class Plots {
   tabs = $state<PlotTab[]>([]);
   /** MAIN or a tab id */
@@ -987,11 +997,25 @@ class Plots {
 
   /** The controls a run asked for beyond data and color (requestedControls), on the main plot, in view. */
   private showRequested(spec: PlotSpec) {
-    const s = dataset.summary;
     const cur = this.mainControls;
-    const width = widthOf(s, cur.data_key);
-    const r = requestedControls(spec, { dataKey: cur.data_key, numeric: numericColumns(s), groups: groupColumns(s), axisOk: (a) => axisIndex(cur.data_key, a, width) >= 0 });
+    const r = this.requested(cur, spec);
     if (!r) return;
+    const next = this.withRequested(cur, r);
+    this.focus(MAIN);
+    if (r.axes || r.violin) this.followData = false; // hold what the run asked for
+    if (legendKey(next) !== legendKey(cur)) this.mainHighlight = [];
+    this.main = next;
+  }
+
+  private requested(cur: PlotControls, spec: PlotSpec) {
+    const s = dataset.summary;
+    const width = widthOf(s, cur.data_key);
+    return requestedControls(spec, { dataKey: cur.data_key, numeric: numericColumns(s), groups: groupColumns(s), axisOk: (a) => axisIndex(cur.data_key, a, width) >= 0 });
+  }
+
+  /** `cur` with the requested controls `r` (requestedControls) applied. */
+  private withRequested(cur: PlotControls, r: NonNullable<ReturnType<typeof requestedControls>>): PlotControls {
+    const s = dataset.summary;
     let next: PlotControls = { ...cur };
     for (const k of ['marker_size', 'marker_opacity', 'emphasize_values', 'aspect_equal', 'enable_hover_info'] as const) if (r[k] !== undefined) (next as unknown as Record<string, unknown>)[k] = r[k];
     if (r.axes) {
@@ -1002,10 +1026,76 @@ class Plots {
       const d = distOf(next, s);
       next = { ...next, n_dimensions: '1D', dist: { ...d, v: r.violin.v, group: r.violin.group, gkind: 'violin', scale: d.v === r.violin.v ? d.scale : null } };
     } else if (r.dims) next = withDims(next, r.dims, s);
-    this.focus(MAIN);
-    if (r.axes || r.violin) this.followData = false; // hold what the run asked for
-    if (legendKey(next) !== legendKey(cur)) this.mainHighlight = [];
+    return next;
+  }
+
+  /** `base` with a plot spec applied (a plot preset's `plot`, sclab dev76; as a run's: workflowPlot.ts): its data and
+   *  color where the open data has them, then its other controls (axes, violins, markers). Pure. */
+  controlsWith(base: PlotControls, spec: PlotSpec): PlotControls {
+    const s = dataset.summary;
+    const { data, color } = openPlot(spec, embeddings(s).map((o) => o.key), colorColumns(s));
+    let next: PlotControls = { ...base };
+    if (data && next.data_key !== data) {
+      const axes = defaultAxes(s, data);
+      next = { ...next, data_key: data, selected_axes_1: axes[0], selected_axes_2: axes[1], selected_axes_3: '', scale_1: 'linear', scale_2: 'linear' };
+      if (dimsOf(base, s) === '3D') next = withDims({ ...next, n_dimensions: '2D' }, '3D', s);
+    }
+    if (color) next = { ...next, color, gene: null };
+    const r = this.requested(next, spec);
+    return fix3D(r ? this.withRequested(next, r) : next, s);
+  }
+
+  /** The cell plot in view: MAIN or a colored tab's id; null for a result figure. */
+  get shownId(): string | null {
+    const cur = this.active;
+    return cur ? (cur.kind === 'color' ? cur.id : null) : MAIN;
+  }
+
+  /** What `restoreShown` needs to put the cell plot `id` back as it is now (a preset's Undo). */
+  snapshot(id: string): PlotSnapshot | null {
+    if (id === MAIN) return { id, controls: { ...this.main }, followData: this.followData, followColor: this.followColor, handEdited: this.handEdited, highlight: [...this.mainHighlight] };
+    const t = this.tabs.find((x) => x.id === id);
+    return t?.kind === 'color' ? { id, controls: { ...t.controls }, followData: false, followColor: false, handEdited: this.handEdited, highlight: [...t.highlight] } : null;
+  }
+
+  /** Put a cell plot back as `snap` took it (a preset's Undo); false when its tab is gone. */
+  restoreShown(snap: PlotSnapshot): boolean {
+    if (snap.id === MAIN) {
+      this.main = snap.controls;
+      this.followData = snap.followData;
+      this.followColor = snap.followColor;
+      this.handEdited = snap.handEdited;
+      this.mainHighlight = snap.highlight;
+      return true;
+    }
+    const t = this.tabs.find((x) => x.id === snap.id);
+    if (t?.kind !== 'color') return false;
+    t.controls = snap.controls;
+    t.highlight = snap.highlight;
+    return true;
+  }
+
+  /** Replace the controls of the cell plot in view (a preset): the main plot holds them (no longer following the
+   *  dataset), a colored tab takes them. False for a result figure. */
+  setShown(next: PlotControls): boolean {
+    const cur = this.active;
+    if (cur && cur.kind !== 'color') return false;
+    if (cur?.kind === 'color') {
+      if (legendKey(next) !== legendKey(cur.controls)) cur.highlight = [];
+      cur.controls = next;
+      return true;
+    }
+    this.followData = false;
+    this.followColor = false;
+    this.handEdited = true;
+    if (legendKey(next) !== legendKey(this.main)) this.mainHighlight = [];
     this.main = next;
+    return true;
+  }
+
+  /** A colored tab with `controls`, in view (a preset opened with Cmd/Ctrl, as the gene shortcuts open theirs). */
+  openControls(controls: PlotControls): string {
+    return this.open({ kind: 'color', controls, highlight: [] }, false);
   }
 
   /** The workflow's `[plot]` as far as the open data has its values: at dataset open, and on a workflow switch

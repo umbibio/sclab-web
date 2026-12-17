@@ -521,7 +521,7 @@ def test_sclab_reason_mapped_per_step(tmp_path, monkeypatch):
     call("dataset.open", path=path, name="f.h5ad", roles={"X": "lognorm"}, analyze="X")
     steps = rpc.S.session.processor.steps
     for name in ("Doublet Detection", "Differential Expression"):  # their optional packages: not in the test env
-        monkeypatch.setattr(type(steps[name]), "unavailable", lambda self, params: None)
+        monkeypatch.setattr(type(steps[name]), "unavailable", lambda self, params, **kw: None)
     cases = [
         ("qc", {}),
         ("preprocess", {}),
@@ -832,8 +832,11 @@ def test_code_roles_before_sclab_ensure(mixed, tmp_path, choice):
     at = lines.index(expression.ENSURE_CALL)
     assert max(k for k, ln in enumerate(lines) if ln.startswith("adata.X = ") or ln.startswith("counts_layer = ")) < at
     assert next(k for k, ln in enumerate(lines) if ln.startswith("adata = ")) < at
+    # sclab dev76: a chosen counts layer that isn't whole numbers ("partial") warns that it doesn't look like raw counts
     strict = code.replace(expression.ENSURE_CALL, "import warnings\nwith warnings.catch_warnings():\n"
-                          "    warnings.simplefilter('error')\n    " + expression.ENSURE_CALL)
+                          "    warnings.simplefilter('error')\n"
+                          "    warnings.filterwarnings('ignore', 'Counts layer .* does not look like raw counts')\n    "
+                          + expression.ENSURE_CALL)
     _same(_run_code(strict, tmp_path, str(tmp_path / "out.npz")), rpc.S.adata)
 
 

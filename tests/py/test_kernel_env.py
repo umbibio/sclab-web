@@ -125,14 +125,29 @@ def test_r_option_kept_when_selected(env, no_r):
     assert st["unavailable"] == "R · not installed in the kernel"
 
 
-def test_r_option_shown_with_r(env, with_r):
-    """A kernel with R: both backends, as before."""
+def test_r_option_shown_with_r(env, with_r, monkeypatch):
+    """A kernel with R and R methods on (sclab dev76 settings.use_r): both backends, as before."""
+    from sclab import settings
+
+    monkeypatch.setattr(settings, "use_r", True)
     env.environment = "kernel"
     env.installable = {}
     st = _backend("python")
     rpc._label_options(st)
     assert [o[0] for o in st["params"]["backend"]["options"]] == ["Python · not installed in the kernel", "R · not installed in the kernel"]
     assert st["params"]["backend"]["visible"] is True
+
+
+def test_r_option_hidden_while_r_off(env, with_r, monkeypatch):
+    """A kernel with R but R methods off (sclab dev76's default): R is not offered, as without R."""
+    from sclab import settings
+
+    monkeypatch.setattr(settings, "use_r", False)
+    env.environment = "kernel"
+    env.installable = {}
+    st = _backend("python")
+    rpc._label_options(st)
+    assert [o[1] for o in st["params"]["backend"]["options"]] == ["python"]
 
 
 def test_kernel_packages_hide_r_without_r(env, monkeypatch):

@@ -442,6 +442,8 @@ def env_info():
         "pyodide": pyo,
         "genes_split": _genes_split_ok(),
         "plugins": plugins.info(),
+        # sclab dev76: the file types sclab and the plugins read (after plugins.info: plugins register on import)
+        "readers": _readers(),
     }
 
 
@@ -514,6 +516,8 @@ def summary(adata=None, name=None) -> dict:
             warns.append(expression.NO_RAW)
     if warns:
         out["open_warnings"] = warns
+    if adata is S.adata:  # sclab dev76: the counts layer doesn't look like raw counts (counts_note), else None
+        out["counts_warning"] = _counts_warning()
     if expr := expression.summary(adata):
         out["expression"] = expr
     if S.multi and adata is S.adata:
@@ -1197,6 +1201,63 @@ def _r_present() -> bool:
     return _R_PRESENT
 
 
+# ---- R methods (sclab dev76 ``sclab.settings.use_r``, off by default; SCLAB_USE_R=1 turns it on at import). Off,
+# nothing starts R, R options are not listed (sclab) and a panel or a replay asking for R gets sclab's R_OFF reason,
+# which names notebook code: the app says it in its words (docs/contracts/sclab-dev76-ui.md §1). The app keeps the
+# choice per server address and sets it on connect (settings.r).
+
+# sclab's reason (sclab._settings.R_OFF), matched as text: an older sclab has no such module
+SCLAB_R_OFF = "Uses R: set sclab.settings.use_r = True (or SCLAB_USE_R=1)"
+# the app's reason where R can be turned on (a kernel with R): the UI links "Settings › Backend"
+R_OFF = "Uses R · turn on R methods in Settings › Backend"
+# where it can't (the browser, a kernel without R)
+R_NONE = "Uses R · needs a Jupyter kernel with R"
+
+
+class UsesR(ValueError):
+    """A replay stopped at an entry recorded with an R backend while R is off (sclab's R_OFF): ``message`` the app's
+    reason (R_OFF where settings.r can turn R on, else R_NONE). The app offers "Turn on R methods" and continues."""
+
+
+def _r_reason() -> str:
+    return R_OFF if _r_present() else R_NONE
+
+
+def _r_text(text):
+    """``text`` with sclab's R_OFF reason in the app's words (unchanged when it has none)."""
+    if isinstance(text, str) and SCLAB_R_OFF in text:
+        return text.replace(SCLAB_R_OFF, _r_reason())
+    return text
+
+
+def _use_r() -> bool:
+    try:
+        from sclab import settings
+    except ImportError:  # an sclab before dev76: R as it was
+        return _r_present()
+    return bool(settings.use_r)
+
+
+@method("settings.r")
+def settings_r(use_r: bool | None = None):
+    """R methods: ``{"use_r", "available"}``; ``available``: whether this Python can have them (_r_present: a Jupyter
+    kernel whose machine has R; never the browser). ``use_r`` given: sets ``sclab.settings.use_r`` for this process and
+    re-reads it in every open dataset's steps (Session.refresh: data and History kept). Turning it on where R isn't
+    available raises ValueError (R_NONE); turning it off always works."""
+    if use_r is not None:
+        use_r = bool(use_r)
+        if use_r and not _r_present():
+            raise ValueError(R_NONE)
+        from sclab import settings
+
+        if settings.use_r != use_r:
+            settings.use_r = use_r
+            for slot in list(S.datasets.values()) or [S.live]:
+                if slot.session is not None:
+                    slot.session.refresh()
+    return {"use_r": _use_r(), "available": _r_present()}
+
+
 def _label_options(state: dict) -> None:
     """Choices whose options need packages (sclab's ``option_needs``, dev40: every option listed, [] = nothing to
     install): "scrublet · not installed" when the bundle can install it, "doubletdetection · needs a Jupyter kernel"
@@ -1207,7 +1268,7 @@ def _label_options(state: dict) -> None:
     kernel without R), unless selected; a choice left with one option that way (scDblFinder's Backend: Python) is
     hidden, as there is nothing to choose."""
     kernel_only = False
-    r_ok = _r_present()
+    r_ok = _r_present() and _use_r()  # sclab dev76 lists R options only with use_r on
     for p in (state.get("params") or {}).values():
         needs_by = p.get("option_needs")
         if not isinstance(needs_by, dict) or not p.get("options"):
@@ -1258,6 +1319,10 @@ def steps_list():
         if st.get("hidden"):
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("unavailable"), st.get("needs"))
+        st["unavailable"] = _r_text(st.get("unavailable"))
+        for p in st.get("params") or []:
+            if isinstance(p, dict) and "resources" in p:  # sclab dev76: a File param's resources, with ``cached``
+                p["resources"] = _with_cached(p["resources"])
         if st["name"] in _SUBSTEPS:
             st["sub"] = _substeps(session, st["name"])
         out.append(st)
@@ -1845,7 +1910,14 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     state["install"] = _install_for(None, needs) if needs else None
     _label_options(state)
     reason = state.get("reason")
-    state["reason"] = _REASONS.get(reason, reason)
+    state["reason"] = _r_text(_REASONS.get(reason, reason))
+    state["unavailable"] = _r_text(state.get("unavailable"))
+    for ps in (state.get("params") or {}).values():  # an option not offered: its reason (sclab dev76, R off)
+        if isinstance(ps, dict) and ps.get("reason"):
+            ps["reason"] = _r_text(ps["reason"])
+    state["r_off"] = R_OFF in (state["reason"] or "") or R_NONE in (state["reason"] or "")
+    _counts_panel(state)
+    _resource_states(state)
     if (roles := _roles_reason(step, state)) is not None:
         state["reason"], reason = roles, None  # view only until the layer roles are set; missing roles
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
@@ -1874,6 +1946,275 @@ _REASONS = {
     # Order's Draw (sclab dev42), in the panel's words (StepPanel.dc.html pseudotime)
     "Draw needs exactly 2 components": "Draw uses 2 components",
 }
+
+
+# ---- the counts layer's caveat (sclab dev76): a counts layer used as is (given, stored or set) that doesn't look
+# like raw counts gives ``dataset.counts_warning``, and the steps whose ``layer`` is it (QC, Preprocess, Doublet
+# Detection) its text in their panel's ``warning`` (after their own, joined by "; "). In the app's words
+# (docs/contracts/sclab-dev76-ui.md §2): "Layer counts doesn't look like raw counts · not whole numbers".
+
+_SCLAB_COUNTS = re.compile(
+    r"Counts layer (?P<q>['\"])(?P<layer>.*?)(?P=q) does not look like raw counts \((?P<problem>[^)]*)\): "
+    r"steps that need raw counts may give wrong results"
+)
+# sclab's problems (sclab.utils._checks.raw_counts_problem), in the app's words; its "max 8.3" is left out
+_COUNTS_PROBLEMS = {"negative values": "negative values", "non-integer values": "not whole numbers"}
+
+
+def counts_note(text: str | None) -> dict | None:
+    """sclab's counts caveat as ``{"layer", "reason", "text"}`` (``text``: the app's line, "Layer counts doesn't look
+    like raw counts · not whole numbers"; ``reason``: "not whole numbers", "negative values · not whole numbers");
+    None for None or any other text."""
+    m = _SCLAB_COUNTS.search(text or "")
+    if m is None:
+        return None
+    parts = [_COUNTS_PROBLEMS[p.strip()] for p in m["problem"].split(",") if p.strip() in _COUNTS_PROBLEMS]
+    reason = " · ".join(parts) or m["problem"]
+    return {"layer": m["layer"], "reason": reason, "text": f"Layer {m['layer']} doesn't look like raw counts · {reason}"}
+
+
+def _counts_panel(state: dict) -> None:
+    """The panel's ``warning`` with sclab's counts caveat in the app's words, and ``counts_warning`` (counts_note: the
+    layer and the reason, for the panel's line and its Layer roles link; None without one)."""
+    warning = state.get("warning")
+    note = counts_note(warning)
+    state["counts_warning"] = note
+    if note is not None:
+        rest = [w for w in _SCLAB_COUNTS.sub("", warning).split("; ") if w.strip()]
+        state["warning"] = "; ".join([*rest, note["text"]])
+
+
+def _counts_warning() -> dict | None:
+    """The open dataset's counts caveat (sclab dev76 ``dataset.counts_warning``; checked once per layer and matrix) as
+    counts_note; None without one, while X is not loaded, or for an older sclab."""
+    if S.session is None or _lazy_store() is not None:
+        return None
+    try:
+        return counts_note(getattr(S.session.dataset, "counts_warning", None))
+    except Exception:  # noqa: BLE001 - a caveat must not break the summary
+        return None
+
+
+# ---- resources (sclab dev76 ``sclab.resources``): files plugins offer by URL and sha256 (references, marker lists).
+# A File param of kind k offers those of kind k (``resources`` in its schema and panel state); using one is fetching it
+# (resources.get) and passing its path as the param's value. A run records ``<prefix>_resource`` and cites the
+# resource's citation key. sclab downloads into its cache ($SCLAB_CACHE_DIR, else ~/.cache/sclab) with its own code,
+# which in Pyodide needs JSPI (run_sync): the Pyodide worker downloads with fetch instead (resources.info, then
+# resources.get with ``staged``), so it works in every browser.
+
+
+def _resources():
+    try:
+        from sclab import resources
+    except ImportError:  # an sclab before dev76
+        return None
+    return resources
+
+
+def _resource(name: str):
+    res = _resources()
+    if res is None or name not in res._registry:
+        raise KeyError(f"No resource {name!r}")
+    return res._registry[name]
+
+
+def _resource_cached(r) -> bool:
+    return _resources()._path(r).is_file()
+
+
+def _with_cached(items) -> list:
+    """A File param's ``resources`` ([{name, description, size, license, citation}]) with ``cached``: downloaded
+    already (resources.get answers at once)."""
+    res = _resources()
+    out = []
+    for d in items or []:
+        r = res._registry.get(d.get("name")) if res is not None and isinstance(d, dict) else None
+        out.append({**d, "cached": bool(r is not None and _resource_cached(r))})
+    return out
+
+
+def _resource_states(state: dict) -> None:
+    """The panel's File params: their ``resources`` with ``cached`` (_with_cached)."""
+    for p in (state.get("params") or {}).values():
+        if isinstance(p, dict) and "resources" in p:
+            p["resources"] = _with_cached(p["resources"])
+
+
+def resource_path(path) -> str | None:
+    """The absolute path when ``path`` is the cached file of a registered resource (exactly that file: sclab's
+    ``resources.name_of``, symlinks resolved), else None. The kernel's path guard lets these through: they live in
+    sclab's cache, outside the server's folder."""
+    res = _resources()
+    if res is None or not isinstance(path, str) or not path or "\x00" in path or "://" in path:
+        return None
+    name = res.name_of(path)
+    if name is None:
+        return None
+    p = res._path(res._registry[name])
+    return str(p) if p.is_file() else None
+
+
+def resource_local(entry: Any) -> Any:
+    """A History entry whose File param holds a resource (``<prefix>_resource`` recorded, the resource registered
+    here): the param's path is this machine's copy (fetched now outside Pyodide when missing; in Pyodide the app
+    fetches it first, resources.get), as the run recorded the path of the machine it ran on."""
+    params = entry.get("params") if isinstance(entry, dict) else None
+    res = _resources()
+    if not isinstance(params, dict) or res is None:
+        return entry
+    out = params
+    for p in file_params(entry.get("step")):
+        name = params.get(f"{p.prefix}_resource")
+        if not isinstance(name, str) or name not in res._registry:
+            continue
+        path = res._path(res._registry[name])
+        if not path.is_file() and sys.platform != "emscripten":
+            path = res.get(name, progress=_download_progress(name))
+        if path.is_file():
+            out = {**out, p.name: str(path)}
+    return entry if out is params else {**entry, "params": out}
+
+
+def _download_progress(name: str):
+    """sclab's download progress callback (bytes done, total or None) to the host hook, as "Downloading <name>"."""
+    if S.progress is None:
+        return None
+    label = f"Downloading {name}"
+
+    def progress(done, total=None):
+        try:
+            S.progress(label, int(done), None if total is None else int(total))
+        except Exception as e:  # noqa: BLE001 - progress is cosmetic
+            if type(e).__name__ == "ConversionError":
+                raise KeyboardInterrupt from e
+
+    return progress
+
+
+def _resource_info(r) -> dict:
+    keys = ("name", "url", "sha256", "filename", "kind", "license", "citation", "description", "size", "plugin")
+    return {**{k: getattr(r, k) for k in keys}, "cached": _resource_cached(r)}
+
+
+@method("resources.list")
+def resources_list(kind: str | None = None):
+    """The registered resources (of File param kind ``kind``, if given): name, url, sha256, filename, kind, license,
+    citation, description, size (bytes or None), plugin, and ``cached``. [] for an sclab before dev76."""
+    res = _resources()
+    if res is None:
+        return []
+    return [_resource_info(r) for r in res._registry.values() if kind is None or r.kind == kind]
+
+
+@method("resources.info")
+def resources_info(name: str):
+    """One resource as resources.list gives it, plus ``path``: where its file is (or goes) in sclab's cache. The
+    Pyodide worker reads it to download the file itself (resources.get's ``staged``). KeyError for an unknown name."""
+    r = _resource(name)
+    return {**_resource_info(r), "path": str(_resources()._path(r))}
+
+
+@method("resources.get")
+def resources_get(name: str, staged: str | None = None):
+    """Resource ``name``'s local file, downloaded into sclab's cache on first use: ``{"name", "path", "bytes",
+    "downloaded"}`` (``path``: the param's value; ``downloaded``: fetched by this call). Progress events "Downloading
+    <name>" (bytes, total when known) outside Pyodide. ``staged``: a file the host downloaded (the Pyodide worker):
+    its sha256 is checked and it is moved into the cache. ValueError when the sha256 differs (nothing kept)."""
+    from pathlib import Path
+
+    res = _resources()
+    r = _resource(name)
+    path = res._path(r)
+    fetched = not path.is_file()
+    if fetched and staged:
+        from sclab._io import get_file_hash
+
+        got = get_file_hash(staged)
+        if got != r.sha256:
+            Path(staged).unlink(missing_ok=True)
+            raise ValueError(f"Resource {name!r}: the download has sha256 {got}, not the registered {r.sha256}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staged, path)
+    elif fetched:
+        if sys.platform == "emscripten":  # sclab's own download needs JSPI: the worker downloads (see above)
+            raise RuntimeError(f"Resource {name!r} is not downloaded yet")
+        path = res.get(name, progress=_download_progress(name))
+    return {"name": name, "path": str(path), "bytes": int(path.stat().st_size), "downloaded": fetched}
+
+
+# ---- results viewers (sclab dev76 ``Session.result_views``): how a step's results are shown, sclab's or a plugin's
+
+
+def _view_of(result: str, viewer: str, path: list | None = None):
+    """The view object of ``viewer`` for the result ``result`` (its id), then ``path``'s indexes into its groups."""
+    from sclab.dataset.processor import viewers
+
+    session = _session()
+    pairs = [(r, v) for r, v in viewers.candidates(session.adata, session.processor.steps)
+             if r.get("id") == result and v.name == viewer]
+    found = viewers.call(session.adata, pairs)
+    if not found:
+        raise KeyError(f"No view {viewer!r} of result {result!r}")
+    meta, view = found[0]
+    for i in path or []:
+        if not isinstance(view, viewers.Group) or not 0 <= int(i) < len(view.views):
+            raise KeyError(f"No view at {list(path)!r} in {viewer!r} of result {result!r}")
+        view = view.views[int(i)]
+    return meta, view
+
+
+@method("results.views")
+def results_views(step: str | None = None, max_rows: int | None = 1000):
+    """The results' views (sclab dev76 ``Session.result_views``): ``[{step, result, entry_index, viewer, label, plugin,
+    view}]`` in History order, ``view`` a table (at most ``max_rows`` rows; None: all, ``total_rows`` all of them),
+    figure (plotly ``{data, layout}``), markdown or group; NaN as null. ``step`` (name or description): only its.
+    [] for an sclab before dev76."""
+    session = _session()
+    if not hasattr(session, "result_views"):
+        return []
+    return session.result_views(step, max_rows=None if max_rows is None else int(max_rows))
+
+
+@method("results.table")
+def results_table(result: str, viewer: str, path: list | None = None, format: str = "csv"):
+    """A table view in full (the Results tab's "Download all"): the view ``viewer`` of the result ``result`` (its id, as
+    results.views gives it), ``path`` its indexes into groups ([]: the view itself). ``format`` "csv": ``{"text",
+    "rows", "filename"}`` (``filename``: the view's download name, with .csv); "json": the table view with every row.
+    KeyError when there is no such view, TypeError when it isn't a table."""
+    from sclab.dataset.processor import viewers
+
+    meta, view = _view_of(result, viewer, path)
+    if not isinstance(view, viewers.Table):
+        raise TypeError(f"View {viewer!r} of result {result!r} is not a table")
+    if format == "json":
+        return view.to_json(None)
+    df = view.frame()
+    name = view.download_name or view.title or meta.get("label") or "table"
+    name = re.sub(r"[\\/\x00-\x1f]", "_", str(name))
+    if not name.lower().endswith(".csv"):
+        name += ".csv"
+    return {"text": df.to_csv(index=False, lineterminator="\n"), "rows": int(len(df)), "filename": name}
+
+
+# ---- plot presets (sclab dev76 ``Session.plot_presets``): named plot states plugins offer while their ``when`` holds
+
+
+@method("plot.presets")
+def plot_presets():
+    """The plot presets that apply to the open dataset: ``[{name, label, plot, when, plugin}]``, ``plot`` the plot
+    controls as a workflow slot's ``plot`` (the app applies it as a run's). [] for an sclab before dev76."""
+    session = _session()
+    return session.plot_presets() if hasattr(session, "plot_presets") else []
+
+
+def _readers() -> dict:
+    """The file suffixes sclab reads (sclab dev76 ``sclab._readers``: its own, then the plugins' registered readers):
+    ``{"adata": [...], "table": [...]}``; None for an older sclab."""
+    try:
+        from sclab._readers import adata_suffixes, table_suffixes
+    except ImportError:
+        return None
+    return {"adata": list(adata_suffixes()), "table": list(table_suffixes())}
 
 
 @method("step.run")
@@ -2039,13 +2380,18 @@ def session_replay(entries: list):
     # may send only the entries still to apply (one at a time, for "Replaying 2/3"), so prepend
     # the history the dataset already has unless the entries already include it.
     done = read_step_history(session.adata)
-    entries = [_file_renamed(e) for e in entries]
+    entries = [resource_local(_file_renamed(e)) for e in entries]
     if not _starts_with(entries, done):
         entries = list(done) + list(entries)
     t0 = time.perf_counter()
     if hasattr(session, "replay"):  # sclab after dev23
         with citations.replaying(session) as on_step:
-            session.replay(entries, on_step=on_step)
+            try:
+                session.replay(entries, on_step=on_step)
+            except ValueError as e:  # an entry recorded with an R backend while R is off (sclab dev76): UsesR
+                if SCLAB_R_OFF in str(e):
+                    raise UsesR(_r_text(str(e))) from e
+                raise
     else:
         from sclab.dataset.processor import _history
 

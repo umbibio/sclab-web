@@ -30,7 +30,7 @@ MODULES = (
     "pydantic",
     "pydantic_settings",
     "anndata",
-    "sclab.io",
+    "sclab._io",  # sclab dev76: `import sclab.io` is light, its readers load from sclab._io
     "sclab.dataset.processor._core",
     "sclab.session",
     "sclab.workflows",

@@ -4,7 +4,9 @@
 // error, the app still works); on a small synthetic dataset the plugin's step is listed under its category, its
 // panel resolves, it runs and its code is in the generated script. sclab dev75: a plot-only action answers only its plot
 // (no History entry), the plugin's workflow is listed with its plugin and set by its key, and its Keep / Drop slot's
-// values are edited, kept, reset and run. Synthetic data only.
+// values are edited, kept, reset and run. sclab dev76: the plugin's viewer (results.views, results.table), plot presets
+// (plot.presets), a resource fetched as the worker does it (resources.info, the bytes written to MEMFS, resources.get
+// with `staged`: sclab's own download needs JSPI) and run, and its table reader (env.info readers). Synthetic data only.
 //
 //   node scripts/smoke-plugins.mjs
 import { readdirSync, readFileSync } from 'node:fs';
@@ -38,6 +40,9 @@ const plugin = (dist, module, source, value) => {
   py.FS.writeFile(`${info}/entry_points.txt`, `[sclab_web.plugins]\n${module} = ${value}\n`);
   py.FS.writeFile(`${info}/RECORD`, `${module}.py,,\n`);
 };
+// a resource's bytes (sclab dev76): the worker's download of it, as fetch would give them
+const RES_BYTES = new TextEncoder().encode('v\n1\n2\n');
+const RES_SHA = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', RES_BYTES)), (b) => b.toString(16).padStart(2, '0')).join('');
 plugin(
   'wasm-plug',
   'wasmplug',
@@ -45,8 +50,11 @@ plugin(
 import pandas as pd
 from sclab.dataset.processor import schema
 from sclab.dataset.processor.step import ProcessorStepBase
-from sclab.methods import register_step, register_workflow
+from sclab.methods import register_step, register_viewer, register_workflow
 from sclab.workflows import Workflow
+from sclab import plot_presets, resources
+from sclab.dataset.processor import viewers
+from sclab.io import register_reader
 
 
 @register_step("Annotation")
@@ -57,6 +65,10 @@ class Upper(ProcessorStepBase):
 
     def validate(self, params):
         return None if params.get("column") else "Choose a column"
+
+    @staticmethod
+    def outputs(params, adata):
+        return [{"kind": "obs_columns", "location": {"obs": ["upper"]}, "title": "Upper"}]
 
     def to_code(self, params):
         return f'adata.obs["upper"] = adata.obs[{params["column"]!r}].astype(str).str.upper().astype("category")'
@@ -84,6 +96,31 @@ class Bins(ProcessorStepBase):
         self.broker.publish("ctrl_value_change_request", selected_axes_2="score")
 
 
+def _upper_view(adata, result):
+    df = adata.obs[["upper", "score"]]
+    return viewers.Group([viewers.Table(df, title="Upper", download_name="upper"), viewers.Markdown("**upper**")],
+                         title="Upper")
+
+
+register_viewer("upper_label", _upper_view, label="Upper table", plugin="wasm-plug")
+plot_presets.register("by_upper", "By upper", plot={"data_key": "metadata", "color": "upper"}, when="obs:upper",
+                      plugin="wasm-plug")
+register_reader(".uppertab", lambda path, **kw: pd.read_csv(path), kind="table", plugin="wasm-plug")
+resources.register("upper_meta", "https://example.invalid/upper_meta.csv", "${RES_SHA}", kind="upper_table",
+                   license="CC BY 4.0", description="Upper metadata", plugin="wasm-plug")
+
+
+@register_step("Annotation")
+class UpperMeta(ProcessorStepBase):
+    name = "upper_meta"
+    description = "Upper Meta"
+    params = [schema.File("path", "Table", ("table",), kind="upper_table")]
+
+    def function(self, path):
+        t = pd.read_csv(path)
+        self.parent.dataset.adata.obs["upper_v"] = float(t["v"].sum())
+
+
 register_workflow(Workflow.from_dict({
     "name": "Upper QC",
     "description": "Label, then keep the T cells",
@@ -108,7 +145,8 @@ await call('packages.offer', { optional: manifest.optional ?? {} });
 const env = await call('env.info');
 const byName = Object.fromEntries(env.plugins.map((p) => [p.name, p]));
 check(byName.wasmplug?.package === 'wasm-plug' && byName.wasmplug.version === '0.2.0' && byName.wasmplug.error === null, 'plugin found by its entry point');
-check(JSON.stringify(byName.wasmplug.steps) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'annotation' }, { name: 'upper_bins', title: 'Upper Bins', category: 'annotation' }]), 'its steps');
+check(JSON.stringify(byName.wasmplug.steps.slice(0, 2)) === JSON.stringify([{ name: 'upper_label', title: 'Upper Label', category: 'annotation' }, { name: 'upper_bins', title: 'Upper Bins', category: 'annotation' }]), 'its steps');
+check(env.readers?.table.includes('.uppertab') && env.readers.table.includes('.csv') && env.readers.adata.includes('.h5ad'), "env.info readers: sclab's and the plugin's table type");
 check(byName.brokenplug?.error === "ModuleNotFoundError: No module named 'not_a_module_anywhere'", 'broken plugin reported');
 check((await call('packages.list')).plugins.length === 2, 'packages.list lists them');
 
@@ -157,4 +195,35 @@ check(k2.selected === k0.selected && JSON.stringify(k2.columns[0].value) === JSO
 await kd({ params: { filters } });
 const ran = await call('step.run', { step: 'filter_rows', params: {}, slot: 'keep_t' });
 check(JSON.stringify(ran.entry.params.filters) === JSON.stringify(filters) && ran.summary.n_obs === 25, 'the run takes the edited values');
+
+// ---------------------------------------------------------------- sclab dev76
+// results viewers: the plugin's viewer for its step's run (table cut at max_rows, the full table as CSV)
+const views = await call('results.views', { max_rows: 10 });
+const uv = views.find((v) => v.step === 'Upper Label');
+check(uv?.label === 'Upper table' && uv.plugin === 'wasm-plug' && uv.entry_index === 0 && uv.view.type === 'group', "results.views: the plugin's viewer, by History entry");
+const t0 = uv.view.views[0];
+check(t0.type === 'table' && t0.rows.length === 10 && t0.total_rows === 25 && t0.download_name === 'upper', 'results.views: the table cut at max_rows');
+const csv = await call('results.table', { result: uv.result, viewer: uv.viewer, path: [0], format: 'csv' });
+check(csv.rows === 25 && csv.filename === 'upper.csv' && csv.text.split('\n').length === 27, 'results.table: the full table as CSV');
+// plot presets: the plugin's, while its condition holds
+const presets = await call('plot.presets');
+check(JSON.stringify(presets.map((x) => [x.name, x.label, x.plugin, x.plot])) === JSON.stringify([['by_upper', 'By upper', 'wasm-plug', { data_key: 'metadata', color: 'upper' }]]), 'plot.presets: the plugin\'s preset');
+// resources: the worker's path (worker.ts resourceGet): info, the bytes into MEMFS beside the cache path, get with staged
+const [bytes, sha] = [RES_BYTES, RES_SHA];
+const ps = await call('step.panel_state', { step: 'upper_meta', params: {} });
+check(JSON.stringify(ps.params.path.resources.map((r) => [r.name, r.cached, r.license])) === JSON.stringify([['upper_meta', false, 'CC BY 4.0']]), "the File param offers the resource, not cached");
+const notYet = JSON.parse(await rpcReply(py, 'resources.get', { name: 'upper_meta' }));
+check(!notYet.ok && notYet.error.message.includes('not downloaded yet'), 'resources.get in Pyodide without the worker\'s download: refused (no JSPI needed)');
+const info = await call('resources.info', { name: 'upper_meta' });
+const cacheDir = info.path.slice(0, info.path.lastIndexOf('/'));
+py.FS.mkdirTree(cacheDir);
+py.FS.writeFile(`${cacheDir}/.download-bad`, new TextEncoder().encode('tampered'));
+const bad = JSON.parse(await rpcReply(py, 'resources.get', { name: 'upper_meta', staged: `${cacheDir}/.download-bad` }));
+check(!bad.ok && bad.error.message.includes('sha256') && !py.FS.analyzePath(info.path).exists && !py.FS.analyzePath(`${cacheDir}/.download-bad`).exists, 'a download with another sha256: refused, nothing kept');
+py.FS.writeFile(`${cacheDir}/.download-1`, bytes);
+const got = await call('resources.get', { name: 'upper_meta', staged: `${cacheDir}/.download-1` });
+check(got.downloaded && got.path === info.path && got.bytes === bytes.length && !py.FS.analyzePath(`${cacheDir}/.download-1`).exists, 'resources.get with staged: checked and moved into the cache');
+check((await call('resources.get', { name: 'upper_meta' })).downloaded === false, 'then cached');
+const rm = await call('step.run', { step: 'upper_meta', params: { path: got.path } });
+check(rm.entry.params.path_resource === 'upper_meta' && rm.entry.params.path_sha256 === sha, 'a run on it records path_resource');
 console.log('smoke-plugins: all ok');

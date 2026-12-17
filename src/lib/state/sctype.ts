@@ -1,6 +1,6 @@
 // scType (sclab's step "sctype", designer spec 2026-12-15): the panel's extra state (rpc _adapt_sctype), Annotate by
 // (Clusters | Cells: sclab's cluster_key set, or None), and the History row's text.
-import { fileSegments, HistoryFile, segmentsText, type Segment } from '../files';
+import { FILES_TEXT, fileSegments, HistoryFile, segmentsText, type Segment } from '../files';
 export const SCTYPE_STEP = 'sctype';
 /** its History entries' step (sclab records the description) */
 export const SCTYPE_TITLE = 'Cell type (scType)';
@@ -38,9 +38,13 @@ export function sctypeSegments(p: Record<string, unknown>, file: HistoryFile | n
   if (typeof p.tissue === 'string' && p.tissue) rest.push(p.tissue);
   rest.push(typeof p.cluster_key === 'string' && p.cluster_key ? `clusters ${p.cluster_key}` : 'cells');
   if (typeof p.threshold === 'number') rest.push(`threshold ${p.threshold}`);
+  // a file a plugin offers (sclab dev76 `markers_resource`): "ScTypeDB full (built-in)"
+  const resource = typeof p.markers_resource === 'string' && p.markers_resource ? p.markers_resource : null;
   return [
     { text: `${String(p.key_added ?? 'sctype')} · ` },
-    ...(markers ? fileSegments(markers) : [{ text: String(name ?? ''), mono: true }]),
+    ...(resource
+      ? [{ text: resource }, { text: ` ${FILES_TEXT.builtInTag}`, muted: true }]
+      : markers ? fileSegments(markers) : [{ text: String(name ?? ''), mono: true }]),
     { text: ` · ${rest.join(' · ')}` },
   ];
 }
