@@ -42,6 +42,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, runtime, dataset, steps, toasts, ui, SET_SECS, openPending, workflows, NEW_WF_TEXT, editor } = U;
+const { createIdleWatcher, POLL_MS, IDLE_MS } = U;
 const { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, isMacPlatform, SEEN_KEY, OFF_KEY } = U;
 const { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry, glossaryTip, GlossaryScope, HOVER_MS, TIP_ID } = U;
 const { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } = U;
@@ -210,6 +211,57 @@ ui.screen = 'workspace';
   eq(tips.idle(all), null, 'the viewer / embed hook: no tips');
   tips.suppressed = false;
   tips.registry = [];
+
+
+  // a tip renders the first time its target appears, with no input after that, and not again once dismissed (the
+  // host's clock, state/hintWatch.ts, over a fake clock and a fake page: no browser here)
+  {
+    tips.registry = [];
+    store.clear();
+    tips.reset(); // a fresh visit
+    tips.loadStored();
+    tips.register({ id: 'gene-shortcuts', page: 'workspace:analyze', target: '[data-tip="gene-shortcuts"]', text: 'Open this gene as a violin or strip in one click · the arrow changes the columns' });
+    ui.section = 'analyze';
+    const page = new Set(); // the targets in the page
+    let t = 0;
+    let timer;
+    const env = { now: () => t, setInterval: (fn, ms) => (timer = { fn, ms }), clearInterval: () => (timer = undefined) };
+    let shown = 0;
+    const w = createIdleWatcher({ idleMs: IDLE_MS, env, tick: () => void (!tips.current && tips.idle((s) => page.has(s)) && shown++) });
+    const advance = (ms) => {
+      for (let i = 0; i < ms; i += POLL_MS) {
+        t += POLL_MS;
+        timer?.fn();
+      }
+    };
+    w.start();
+    eq(timer.ms, POLL_MS, 'the host polls');
+    // Python still starting when the first idle time passes: nothing, and no input afterwards
+    const status = runtime.status;
+    runtime.status = 'booting';
+    advance(IDLE_MS + 1000);
+    eq(tips.current, null, 'booting: no tip');
+    runtime.status = status;
+    advance(IDLE_MS + 1000);
+    eq(tips.current, null, 'ready, target not there yet: no tip');
+    page.add('[data-tip="gene-shortcuts"]'); // the target appears later, no input follows
+    advance(POLL_MS);
+    eq(tips.current?.id, 'gene-shortcuts', 'the target appeared: its tip shows once idle');
+    h = html(Hint, { id: tips.current.id, text: tipText(tips.current.text, false), top: 0, left: 0, side: 'below', arrow: 12, ongot() {}, onhideall() {} });
+    ok(h.includes('data-tip-id="gene-shortcuts"') && h.includes('Open this gene as a violin or strip in one click · the arrow changes the columns'), 'the card renders, text included');
+    tips.gotIt();
+    advance(IDLE_MS * 4);
+    eq([tips.current, shown], [null, 1], 'dismissed: never again, however long it idles');
+    tips.seen = [];
+    tips.loadStored(); // a reload reads the dismissed tip back from browser storage
+    eq(tips.seen, ['gene-shortcuts'], 'kept in storage');
+    advance(IDLE_MS * 4);
+    eq(tips.current, null, 'dismissed: not after a reload either');
+    w.stop();
+    eq(timer, undefined, 'stopped');
+    tips.seen = [];
+    tips.registry = [];
+  }
 
   eq(SET_SECS[0], ['general', 'General'], 'Settings: General first in the nav');
   ui.setSec = 'general';
