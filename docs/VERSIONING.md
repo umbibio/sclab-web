@@ -29,6 +29,29 @@ Work on the next feature set merges to main as it lands and ships in patch relea
 features turns it on for those who want to try it. The minor release that completes the set turns it on for everyone
 and removes its switch. Preview features carry no compatibility promise.
 
+### Registering a preview feature
+
+The registry is `PREVIEW_FEATURES` in `src/lib/state/preview.svelte.ts`. A feature adds one entry:
+
+```ts
+{ id: 'my-feature', name: 'My feature', description: 'What it does, in one line', needsReload: false }
+```
+
+- `id`: stable, what the code asks for and what the browser stores (localStorage `sclab-web:preview`);
+- `name`, `description`: the row in Settings › Preview features (a short name; a one-line description, house wording);
+- `needsReload`: the feature is read once at startup. Its switch then shows "Reload to apply" once changed, and
+  `enabled()` keeps the value the page loaded with until the reload.
+
+The code asks `preview.enabled('<id>')` wherever the feature shows or runs (an unregistered id is off). The minor
+release that completes the set removes the entry and the checks, and the feature is simply on.
+
+### The Preview tag
+
+Wherever a preview feature shows (a panel header, History rows, picker entries, a step in the catalog), place
+`<PreviewTag />` (`src/lib/ui/common/PreviewTag.svelte`) right after that thing's name, inside the same row: a small
+outline tag "Preview" with the tooltip "Preview feature · can change". Only where the feature itself shows, and only
+while `preview.enabled(id)`; never on the switch's own row in Settings.
+
 ## sclab versions
 
 Each sclab-web minor supports one sclab minor range (e.g. `sclab>=0.6,<0.7`), stated in its release notes and enforced
