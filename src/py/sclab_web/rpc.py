@@ -5214,3 +5214,4 @@ def debug_sleep(seconds: float):
 
 # the Files library (its preview method; a kernel serves the rest): imported last, it registers with this module
 from . import files  # noqa: E402
+from . import cells_export  # noqa: E402  (Export cells table: cells.export_info, cells.export_csv)

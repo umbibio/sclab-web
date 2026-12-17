@@ -81,6 +81,7 @@
     "test:view-links": "node scripts/test-view-links.mjs",
     "test:view-links-ui": "node scripts/test-view-links-ui.mjs",
     "test:examples-ui": "node scripts/test-examples-ui.mjs",
+    "test:cells-export-ui": "node scripts/test-cells-export-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {
