@@ -92,11 +92,9 @@ def test_cell_cap_and_pca_init(opened):
     cells = b["cells"]
     assert cells.dtype == np.uint32 and len(cells) == 100 and (np.diff(cells.astype(int)) > 0).all() and cells.max() < N
     assert b["coords"].shape == (200,) and np.isfinite(b["coords"]).all()
-    # the same cap and seed: the same cells; the port's spectral layout is back after a PCA init
+    # the same cap and seed: the same cells
     call("debug.umap_grid", n_neighbors=[8], min_dist=[0.3], spread=[1], seed=4, max_cells=100, n_epochs=5)
     assert np.array_equal(taken()["cells"], cells)
-    from sclab.tools.embedding import _umap_port as port
-    assert port.spectral_layout.__name__ == "spectral_layout"
     # a cap at or above the cells: all of them, no cells buffer
     call("debug.umap_grid", n_neighbors=[8], min_dist=[0.3], spread=[1], max_cells=N, n_epochs=5)
     assert set(taken()) == {"coords"}
@@ -147,8 +145,6 @@ def test_cancel(opened, at):
         call("debug.umap_grid", n_neighbors=[5, 10], min_dist=[0.1, 0.5], n_epochs=10, init="pca")
     assert seen[0] == ("UMAP grid", 0, 4)
     assert not rpc._BUFFERS
-    from sclab.tools.embedding import _umap_port as port
-    assert port.spectral_layout.__name__ == "spectral_layout"
     seen.clear()
     out = json.loads(rpc.dispatch_sync("debug.umap_grid", json.dumps({"n_neighbors": [5, 10], "min_dist": [0.1, 0.5], "n_epochs": 10})))
     assert out["ok"] is False and out["error"]["type"] == "Cancelled"

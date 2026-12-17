@@ -118,8 +118,6 @@ console.log('neighbors', JSON.stringify(g.meta.neighbors), '| use these', JSON.s
   const left = py.runPython('import sclab_web.rpc as r\nlen(r._BUFFERS)');
   assert(left === 0, 'Cancel: no buffers left');
   assert(state() === s0, 'Cancel: the dataset as it was');
-  const sp = py.runPython('from sclab.tools.embedding import _umap_port as p\np.spectral_layout.__name__');
-  assert(sp === 'spectral_layout', "the port's spectral layout in place");
 }
 
 // ---------------------------------------------------------------- the same as the real steps

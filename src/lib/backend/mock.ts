@@ -447,7 +447,12 @@ export const MOCK_STEPS: StepSchema[] = [
   STEP({ name: 'umap', description: 'UMAP', label: 'UMAP', short_label: 'UMAP', pipeline: true, order: 50, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n_components', label: 'N components', default: 2, min: 2, max: 3 }), // the panel shows Dimensions (2D, 3D) instead
-      P({ type: 'Bool', name: 'zero_center', label: 'Zero center', default: false }),
+      P({ type: 'Float', name: 'min_dist', label: 'Min. distance', default: 0.5, min: 0, help: 'How tightly points pack: smaller, tighter clusters' }),
+      P({ type: 'Float', name: 'spread', label: 'Spread', default: 1.0, min: 0, help: 'Scale of the embedded points, with Min. distance' }),
+      P({ type: 'Choice', name: 'init', label: 'Initialization', default: 'spectral', options: [['Spectral', 'spectral'], ['Random', 'random'], ['PCA', 'pca']] }),
+      P({ type: 'Choice', name: 'n_epochs', label: 'Epochs', default: null, options: [['Auto', null], ['100', 100], ['200', 200], ['500', 500], ['1000', 1000]], help: 'Auto: 500 up to 10,000 cells, else 200' }),
+      P({ type: 'Int', name: 'random_state', label: 'Random seed', default: 0 }),
+      P({ type: 'Bool', name: 'zero_center', label: 'Zero center', default: false, visible: false }), // sclab hides it
     ] }),
   STEP({ name: 'cluster', description: 'Cluster', label: 'Cluster', short_label: 'Cluster', pipeline: true, order: 60, background: false, run_label: 'Run', actions: [],
     params: [P({ type: 'Float', name: 'resolution', label: 'Resolution', default: 1.0, min: 0.05, max: 5, step: 0.05 })] }),
