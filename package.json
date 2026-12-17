@@ -64,6 +64,7 @@
     "check:kernel-s3": "node scripts/check-kernel-s3.mjs",
     "check:kernel-lab": "node scripts/check-kernel-lab.mjs",
     "check:kernel-attach": "node scripts/check-kernel-attach.mjs",
+    "check:kernel-files": "node scripts/check-kernel-files.mjs",
     "check:server-setup": "node scripts/check-server-setup.mjs",
     "server:pins": "node scripts/server-pins.mjs",
     "test:server-setup": "node scripts/server-pins.mjs --check && node scripts/test-server-setup.mjs && node scripts/test-server-setup-ui.mjs",
