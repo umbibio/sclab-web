@@ -81,6 +81,8 @@
     "test:view-links": "node scripts/test-view-links.mjs",
     "test:view-links-ui": "node scripts/test-view-links-ui.mjs",
     "test:examples-ui": "node scripts/test-examples-ui.mjs",
+    "test:url-args": "node scripts/test-url-args.mjs",
+    "test:url-args-ui": "node scripts/test-url-args-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {
