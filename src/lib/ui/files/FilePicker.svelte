@@ -1,7 +1,8 @@
 <!-- The file field's control (Files spec 2026-12-15): a select-style button "markers.csv · 24 KB" ("Choose a file" when
      empty); its popover lists the library's files of the field's kind (name, size, date; the newest first; a search above
      8), then a divider, "Upload…" and, with a kernel, "Server file…" (`onserver`; the browser: `onother`, the table
-     dialog's S3 and URL sources), and the footer link "Manage files" (Settings → Files). Under it, a path History
+     dialog's S3 and URL sources), and the footer link "Show in Files" (the left panel's Files, the file flashed). The active organisms hide files tagged
+     only others ("3 hidden" at the list's end shows them dimmed; "Hide 3"). Under it, a path History
      recorded that isn't here: amber "markers.csv · missing" with "Upload it again or choose another", or "markers.csv ·
      changed since this step ran" with Use current / Choose another. A file dropped on the field goes to Add file.
      Built-in resources (sclab dev76, `resources` of the param; docs/contracts/sclab-dev76-ui.md §4): a "Built-in"
@@ -14,7 +15,10 @@
   import { fmtAdded, FILES_TEXT as T, resourceSize } from '../../files';
   import { fmtSize } from '../../state/clock.svelte';
   import type { FileFieldState } from '../../state/files.svelte';
-  import { files } from '../../state/files.svelte';
+  import { fileTags } from '../../state/files.svelte';
+  import { filesPanel } from '../../state/filesPanel.svelte';
+  import { PANEL_TEXT } from '../../files';
+  import { tagText } from '../../organisms';
   import { resources as resStore } from '../../state/resources.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
@@ -148,14 +152,19 @@
       {#if st.options.length}
         <ul role="listbox" aria-label={T.choose}>
           {#each st.options as f (f.sha256)}
+            {@const tags = fileTags(f)}
             <li role="option" aria-selected={st.file?.sha256 === f.sha256}>
-              <button type="button" class="opt" onclick={() => st.choose(f)}>
+              <button type="button" class="opt" class:dim={st.isHidden(f)} onclick={() => st.choose(f)}>
                 <span class="nm">{f.name}</span>
+                {#if tags.length}<span class="tag">{tagText(tags)}</span>{/if}
                 <span class="meta">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
               </button>
             </li>
           {/each}
         </ul>
+      {/if}
+      {#if st.hidden.length}
+        <button type="button" class="hid link" data-sc="link" data-hidden-link onclick={() => (st.showHidden = !st.showHidden)}>{st.showHidden ? PANEL_TEXT.hide(st.hidden.length) : PANEL_TEXT.hidden(st.hidden.length)}</button>
       {/if}
       <div class="div" role="separator"></div>
       <button type="button" class="opt act" onclick={upload}><Icon name="upload" size={16} />{T.upload}</button>
@@ -185,7 +194,7 @@
           data-sc="link"
           onclick={() => {
             st.open = false;
-            files.manage();
+            void filesPanel.reveal({ sha256: st.file?.sha256 ?? null });
           }}>{T.manage}</button
         >
       </div>
@@ -208,6 +217,21 @@
 {/if}
 
 <style>
+  .opt.dim {
+    opacity: 0.55;
+  }
+  .tag {
+    flex: 0 0 auto;
+    padding: 0 4px;
+    border: 1px solid var(--sc-line-soft);
+    border-radius: 3px;
+    color: var(--sc-muted);
+    font-size: 11px;
+  }
+  .hid {
+    margin: 2px var(--sc-s-2);
+    font-size: 12px;
+  }
   .fp {
     position: relative;
     border-radius: var(--sc-r-md);

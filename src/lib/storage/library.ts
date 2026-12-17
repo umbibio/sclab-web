@@ -93,6 +93,8 @@ interface Entry {
   added: string;
   used_by: FileUse[];
   stored: string;
+  /** organism tags (absent: never set) */
+  organisms?: string[] | null;
 }
 
 interface Index {
@@ -112,7 +114,12 @@ export class LibraryError extends Error {
 }
 
 const INDEX = 'index.json';
-const KINDS: FileKind[] = ['table', 'markers', 'gene_sets', 'model', 'reference', 'other'];
+/** the most `head` reads */
+export const HEAD_BYTES = 64 * 1024;
+/** tags as kept: trimmed, lower case, unique, non-empty */
+/** Genome tags as kept: trimmed, inner spaces single, case kept ("GRCh38"), unique, non-empty (as files.py clean_tags). */
+export const cleanTags = (tags: readonly string[]): string[] => [...new Set(tags.map((t) => String(t ?? '').trim().replace(/\s+/g, ' ')).filter(Boolean))];
+const KINDS: FileKind[] = ['table', 'markers', 'gene_sets', 'model', 'reference', 'gene_table', 'other'];
 
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>);
@@ -155,7 +162,9 @@ export class FileLibrary {
   }
 
   private out(e: Entry): LibraryFile {
-    return { name: e.name, kind: e.kind, size: e.size, sha256: e.sha256, added: e.added, used_by: e.used_by.map((u) => ({ ...u })), path: this.pathOf(e.sha256, e.name) };
+    const out: LibraryFile = { name: e.name, kind: e.kind, size: e.size, sha256: e.sha256, added: e.added, used_by: e.used_by.map((u) => ({ ...u })), path: this.pathOf(e.sha256, e.name) };
+    if (Array.isArray(e.organisms)) out.organisms = [...e.organisms];
+    return out;
   }
 
   /** Free the trash's folders (unless a file of the library has the same fingerprint). */
@@ -185,7 +194,7 @@ export class FileLibrary {
   /** Add a file. The same fingerprint already there: nothing added (`existing`). A file of the same name with other
    *  contents is never replaced silently: the new one gets a free name ("markers (2).csv"), unless `replace` (Add file's
    *  "Replace"; `replaced`: History that used the old one then finds it "changed"). */
-  add(p: { data: Blob; name: string; kind: FileKind; replace?: boolean }): Promise<{ file: LibraryFile; existing: boolean; replaced: boolean }> {
+  add(p: { data: Blob; name: string; kind: FileKind; replace?: boolean; organisms?: string[] | null }): Promise<{ file: LibraryFile; existing: boolean; replaced: boolean }> {
     return this.serial(async () => {
       let name = cleanName(p.name);
       if (!name) throw new LibraryError('ValueError', 'Name required');
@@ -204,6 +213,7 @@ export class FileLibrary {
       }
       await (await this.root.dir(sha, true)).write(name, bytes);
       const e: Entry = { name, kind, size: bytes.byteLength, sha256: sha, added: this.now(), used_by: [], stored: name };
+      if (Array.isArray(p.organisms)) e.organisms = cleanTags(p.organisms);
       ix.files.push(e);
       await this.write(ix);
       return { file: this.out(e), existing: false, replaced: !!old };
@@ -274,6 +284,35 @@ export class FileLibrary {
       e.used_by.push({ dataset: use.dataset, step: use.step, slot: use.slot ?? null, label: use.label });
       await this.write(ix);
       return {};
+    });
+  }
+
+  /** Set a file's organism tags (null: back to never set, the guess shows again). */
+  setOrganisms(sha256: string, organisms: string[] | null): Promise<{ file: LibraryFile }> {
+    return this.serial(async () => {
+      const ix = await this.read();
+      const e = ix.files.find((f) => f.sha256 === sha256);
+      if (!e) throw new LibraryError('FileNotFoundError', 'Not in Files');
+      if (organisms == null) delete e.organisms;
+      else e.organisms = cleanTags(organisms);
+      await this.write(ix);
+      return { file: this.out(e) };
+    });
+  }
+
+  /** A file's first `n` bytes as text (the organism guess reads a table's or a GTF's first lines). */
+  async head(sha256: string, n = HEAD_BYTES): Promise<{ text: string }> {
+    const { blob } = await this.blob(sha256);
+    return { text: await blob.slice(0, Math.max(0, Math.min(n, HEAD_BYTES))).text() };
+  }
+
+  /** Remove every file and the trash (Settings › Storage, "Clear browser files"). */
+  clear(): Promise<{ removed: number }> {
+    return this.serial(async () => {
+      const ix = await this.read();
+      for (const name of await this.root.names()) if (name !== INDEX) await this.root.remove(name);
+      await this.write({ version: 1, files: [], trash: [] });
+      return { removed: ix.files.length };
     });
   }
 

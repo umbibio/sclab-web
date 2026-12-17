@@ -7,7 +7,6 @@
   import AboutSection from './AboutSection.svelte';
   import AppearanceSection from './AppearanceSection.svelte';
   import BackendSection from './BackendSection.svelte';
-  import FilesSection from './FilesSection.svelte';
   import GeneralSection from './GeneralSection.svelte';
   import PackagesSection from './PackagesSection.svelte';
   import PreviewSection from './PreviewSection.svelte';
@@ -56,8 +55,6 @@
         <AppearanceSection />
       {:else if ui.setSec === 'storage'}
         <StorageSection />
-      {:else if ui.setSec === 'files'}
-        <FilesSection />
       {:else if ui.setSec === 'preview'}
         <PreviewSection />
       {:else if ui.setSec === 'about'}
