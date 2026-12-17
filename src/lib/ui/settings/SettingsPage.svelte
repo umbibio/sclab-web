@@ -1,6 +1,6 @@
 <!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (Packages, Backend, Appearance, Storage, Memory, About) and one
      section at a time, content at most 880 px. Reached from the rail's Settings item, the top bar's Settings button and
-     the step panel's "Packages" link. Built: Packages, Backend (where Python runs), Appearance (themes), Storage (S3 connections), Files (the library steps read), About. Memory is a
+     the step panel's "Packages" link. Built: Packages, Backend (where Python runs), Appearance (themes), Storage (S3 connections), Files (the library steps read), Preview features, About. Memory is a
      placeholder. -->
 <script lang="ts">
   import { SET_SECS, ui, type SetSection } from '../../state/ui.svelte';
@@ -9,6 +9,7 @@
   import BackendSection from './BackendSection.svelte';
   import FilesSection from './FilesSection.svelte';
   import PackagesSection from './PackagesSection.svelte';
+  import PreviewSection from './PreviewSection.svelte';
   import StorageSection from './StorageSection.svelte';
 
   const LATER: Partial<Record<SetSection, string>> = {
@@ -54,6 +55,8 @@
         <StorageSection />
       {:else if ui.setSec === 'files'}
         <FilesSection />
+      {:else if ui.setSec === 'preview'}
+        <PreviewSection />
       {:else if ui.setSec === 'about'}
         <AboutSection />
       {:else}

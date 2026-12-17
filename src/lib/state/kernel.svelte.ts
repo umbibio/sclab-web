@@ -152,6 +152,9 @@ class KernelUi {
   readonly hinted: boolean;
   /** For tests in node: the kernel deps (fetch, WebSocket) Test and Connect use */
   options: KernelOptions = {};
+  /** `?server=<address>` (state/urlArgs.svelte.ts): the address the form takes, focus in the token field and its hint;
+   *  `n` changes with each one (a form already shown takes it too). Never a token. */
+  prefill = $state<{ address: string; n: number } | null>(null);
 
   constructor() {
     let hint: string | null = null;
@@ -267,6 +270,13 @@ class KernelUi {
   useKernel() {
     ui.openSettings('backend');
     if (runtime.backend.kind !== 'kernel') this.seg = 'kernel';
+  }
+
+  /** `?server=`: the Kernel connect form shown (the picker's Backend card, else Settings → Backend) with this address. */
+  prefillServer(address: string) {
+    this.prefill = { address, n: (this.prefill?.n ?? 0) + 1 };
+    if (runtime.backend.kind !== 'kernel') this.seg = 'kernel';
+    if (ui.screen === 'workspace') ui.openSettings('backend');
   }
 
   /** Edit of a field: a stale result goes. */
