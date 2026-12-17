@@ -74,7 +74,7 @@ try {
     ok(S.checkOptions(opts({ origin: o })).origin, `origin ${JSON.stringify(o)} refused`);
   ok(S.checkOptions(opts({ base: 'https://other.example/' })).origin, 'a base URL on another origin refused');
   eq(S.checkOptions(opts({ dataDir: '  ' })).dataDir, 'Enter a folder', 'empty data folder refused');
-  eq(S.checkOptions(opts({ dataDir: 'a\nb' })).dataDir, 'Not a folder name · no line breaks', 'a line break in the data folder refused');
+  eq(S.checkOptions(opts({ dataDir: 'a\nb' })).dataDir, "Folder names can't contain line breaks", 'a line break in the data folder refused');
   ok(S.checkOptions(opts({ extras: ['nope'] })).extras, 'an unknown extra refused');
   eq(S.sclabRequirement([]), `sclab @ git+${S.SCLAB_GIT}@${S.SCLAB_SHA}`, 'sclab without extras');
   const two = S.EXTRAS.slice(0, 2).map((x) => x.name);

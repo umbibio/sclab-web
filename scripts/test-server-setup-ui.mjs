@@ -94,9 +94,9 @@ try {
   ok(S.commands.start.includes('bin/jupyter-lab"') && S.commands.start.includes('--ServerApp.port=9001') && S.commands.start.includes('mkdir -p "$HOME"\'/my data\''), 'start: jupyter-lab, port 9001, the data folder made and quoted');
   eq(block(h, 'install'), S.commands.install, 'the blocks follow the options');
   ok(/name="setup-extra-doublets" checked/.test(h) && /name="setup-lab" checked/.test(h), 'the checked features render checked');
-  S.setExtra('scanpy', true);
-  eq(S.extras, ['doublets', 'scanpy'].sort((a, b) => EXTRAS.findIndex((x) => x.name === a) - EXTRAS.findIndex((x) => x.name === b)), 'extras kept in sclab order');
-  S.setExtra('scanpy', false);
+  S.setExtra('bbknn', true);
+  eq(S.extras, ['doublets', 'bbknn'].sort((a, b) => EXTRAS.findIndex((x) => x.name === a) - EXTRAS.findIndex((x) => x.name === b)), 'extras kept in sclab order');
+  S.setExtra('bbknn', false);
 
   S.setOs('windows');
   h = html();

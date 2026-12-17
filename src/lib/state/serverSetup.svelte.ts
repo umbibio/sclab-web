@@ -41,14 +41,12 @@ export const SETUP_TEXT = {
 
 /** What each sclab extra enables (sclab's own words, pins.ts `uses`, for an extra without one here). */
 export const EXTRA_NOTES: Record<string, string> = {
-  bbknn: 'Batch correction · bbknn',
-  de: 'limma · pseudobulk DE in Python',
-  'de-edger': 'edgeR · pseudobulk DE in Python',
-  'de-deseq2': 'DESeq2 · pseudobulk DE in Python',
-  doublets: 'Doublet detection · scrublet, doubletdetection',
-  lazy: 'Large datasets · lazy loading with xarray, dask',
-  scanpy: 'scanpy · QC to clustering with scanpy itself',
-  'scdblfinder-py': 'Doublet detection · scDblFinder without R',
+  bbknn: 'Batch correction · BBKNN in Neighbors',
+  de: 'Pseudobulk DE · limma',
+  'de-edger': 'Pseudobulk DE · edgeR',
+  'de-deseq2': 'Pseudobulk DE · DESeq2',
+  doublets: 'Doublet detection · scrublet and DoubletDetection',
+  'scdblfinder-py': 'Doublet detection · scDblFinder',
 };
 export const extraNote = (x: SclabExtra): string => EXTRA_NOTES[x.name] ?? x.uses;
 

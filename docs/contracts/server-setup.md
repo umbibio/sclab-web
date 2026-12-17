@@ -49,13 +49,13 @@ field; the store keeps only the host.
   version and sclab's public git URL.
 - `npm run server:pins` writes `src/lib/serverSetup/pins.ts` (committed): the full sha, sclab's version, its extras
   from `pyproject.toml` at that commit with what uses them (`sclab._compat.FEATURES`), R-only extras (rpy2,
-  anndata2ri) and notebook-only ones (`jscatter`) left out; the helper deps and the `lab` extra from this repo's
+  anndata2ri) and those with nothing visible in the app (`jscatter`, `scanpy`, `lazy`) left out; the helper deps and the `lab` extra from this repo's
   `pyproject.toml`; the constraints file's name.
 - `npm run server:pins -- --constraints` re-resolves `public/server/constraints-<hash>.txt` (committed, served with the
   pages build next to `index.html`): `uv pip compile --universal --python-version <PYTHON>` of sclab with every offered
   extra, JupyterLab and the helper deps, constrained to the dev kernel env's versions (`.venv-kernel`) where it has the
   package; sclab's own line dropped. Its header records the sha, Python and an inputs fingerprint. The name is a hash of
-  the content: a deploy serves the file its commands name (a copied command breaks once that deploy is replaced). `uv pip install -c <https URL>` reads it directly.
+  the content. Older files stay committed and published, so an Install command copied from an earlier release still works when run again; the current one is the file whose header matches the inputs. `uv pip install -c <https URL>` reads it directly.
 
 ## Checks
 

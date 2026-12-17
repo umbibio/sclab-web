@@ -11,7 +11,7 @@
 //   node scripts/server-pins.mjs --check         fail when pins.ts or the constraints file is stale vs the pins
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -35,8 +35,10 @@ const { values: args } = parseArgs({
 
 const PINS_TS = join(root, 'src/lib/serverSetup/pins.ts');
 const CONSTRAINTS_DIR = join(root, 'public/server');
-/** Not offered: notebook-only (a widget plot backend the app doesn't use). R-only extras are left out by their packages. */
-const NOT_FOR_APP = new Set(['jscatter']);
+/** Not offered: nothing visible in the app. jscatter is a notebook-only plot backend; scanpy only swaps the
+ *  implementation of steps the app already has (sclab's native code, also faster on a server); lazy (xarray, dask)
+ *  isn't used by the app's lazy open (h5py / zarr). R-only extras are left out by their packages. */
+const NOT_FOR_APP = new Set(['jscatter', 'scanpy', 'lazy']);
 const R_PACKAGES = /^(rpy2|anndata2ri)\b/i;
 
 const repo = args['sclab-repo'];
@@ -118,20 +120,22 @@ function resolveConstraints() {
   const text = `${header(kept.length)}\n${pins.join('\n')}\n`;
   const name = `constraints-${createHash('sha256').update(text).digest('hex').slice(0, 12)}.txt`;
   mkdirSync(CONSTRAINTS_DIR, { recursive: true });
-  for (const f of existing()) if (f !== name) unlinkSync(join(CONSTRAINTS_DIR, f));
+  // older files stay: an Install command copied from an earlier release keeps working when run again
   writeFileSync(join(CONSTRAINTS_DIR, name), text);
   console.log(`public/server/${name}: ${pins.length} pins (${kept.length} from the kernel env)`);
 }
 
-/** the one constraints file, checked against the current inputs; null + why when there is none or it is stale */
+/** the constraints file resolved for the current inputs (older ones stay published for commands copied earlier);
+ *  null + why when there is none */
 function currentConstraints() {
   const files = existing();
-  if (files.length !== 1) return { file: null, why: `expected one public/server/constraints-*.txt, found ${files.length}` };
-  const text = readFileSync(join(CONSTRAINTS_DIR, files[0]), 'utf8');
-  const m = text.match(/^# sclab (\S+) \(.*\) · Python (\S+) · inputs (\S+)$/m);
-  if (!m || m[1] !== sha || m[2] !== PYTHON || m[3] !== fingerprint)
-    return { file: files[0], why: `${files[0]} was resolved for other pins (${m ? `sclab ${m[1].slice(0, 7)}, Python ${m[2]}, inputs ${m[3]}` : 'no header'}; now sclab ${sha.slice(0, 7)}, Python ${PYTHON}, inputs ${fingerprint})` };
-  return { file: files[0], why: '' };
+  const head = (f) => readFileSync(join(CONSTRAINTS_DIR, f), 'utf8').match(/^# sclab (\S+) \(.*\) · Python (\S+) · inputs (\S+)$/m);
+  const ok = files.filter((f) => {
+    const m = head(f);
+    return m && m[1] === sha && m[2] === PYTHON && m[3] === fingerprint;
+  });
+  if (ok.length) return { file: ok[0], why: '' };
+  return { file: files.at(-1) ?? null, why: `no public/server/constraints-*.txt resolved for sclab ${sha.slice(0, 7)}, Python ${PYTHON}, inputs ${fingerprint} (${files.length} older)` };
 }
 
 function pinsTs(constraintsFile) {

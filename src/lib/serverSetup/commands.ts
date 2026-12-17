@@ -40,7 +40,7 @@ export const DEFAULT_PORT = 8888;
 export const PORT_ERROR = 'Use a port from 1024 to 65535';
 export const pluginError = (spec: string) => `Not a package name: ${spec}`;
 export const DATA_DIR_EMPTY = 'Enter a folder';
-export const DATA_DIR_BAD = 'Not a folder name · no line breaks';
+export const DATA_DIR_BAD = "Folder names can't contain line breaks";
 
 /** A published package: a PEP 508 name, optional extras, optional version specifiers. No URLs, paths, markers, spaces
  *  or shell metacharacters ($ ` ; | & < > ( ) quotes ...) beyond the comparison operators, which are quoted. */

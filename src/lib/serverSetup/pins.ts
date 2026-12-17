@@ -58,21 +58,6 @@ export const EXTRAS: SclabExtra[] = [
     "uses": "Doublet detection: scrublet · Doublet detection: doubletdetection"
   },
   {
-    "name": "lazy",
-    "packages": [
-      "xarray>=2023.1.0",
-      "dask>=2023.1.0"
-    ],
-    "uses": "Lazy loading of large datasets"
-  },
-  {
-    "name": "scanpy",
-    "packages": [
-      "scanpy[leiden,skmisc]>=1.10"
-    ],
-    "uses": "QC, Preprocess, PCA, Neighbors, UMAP, Cluster and wilcoxon/t-test/logreg DE use it when installed (else sclab's native port)"
-  },
-  {
     "name": "scdblfinder-py",
     "packages": [
       "igraph>=0.10.8",
@@ -88,4 +73,4 @@ export const HELPER_DEPS: string[] = ["jupyter_server>=2.14","ipykernel>=6.29","
 export const LAB_DEPS: string[] = ["jupyterlab>=4"];
 
 /** the tested versions, served with the app: resolved against the page's base URL */
-export const CONSTRAINTS_FILE = "server/constraints-cce833eba8f0.txt";
+export const CONSTRAINTS_FILE = "server/constraints-2bdb8d7f5dd8.txt";
