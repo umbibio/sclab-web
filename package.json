@@ -81,6 +81,9 @@
     "test:view-links": "node scripts/test-view-links.mjs",
     "test:view-links-ui": "node scripts/test-view-links-ui.mjs",
     "test:examples-ui": "node scripts/test-examples-ui.mjs",
+    "test:viewer-ui": "node scripts/test-viewer-ui.mjs",
+    "test:viewer-deploy": "node scripts/test-viewer-deploy.mjs",
+    "smoke:viewer": "node scripts/smoke-viewer.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {

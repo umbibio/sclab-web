@@ -1,0 +1,28 @@
+// Bundle entry for scripts/test-viewer-ui.mjs (SSR build: the components render to HTML with the same stores).
+export { render } from 'svelte/server';
+export { dataset } from '../src/lib/state/dataset.svelte';
+export { datasets } from '../src/lib/state/datasets.svelte';
+export { runtime } from '../src/lib/state/runtime.svelte';
+export { steps } from '../src/lib/state/steps.svelte';
+export { ui } from '../src/lib/state/ui.svelte';
+export { toasts } from '../src/lib/state/toasts.svelte';
+export { plots } from '../src/lib/state/plots.svelte';
+export { results } from '../src/lib/state/results.svelte';
+export { selection } from '../src/lib/state/selection.svelte';
+export { views } from '../src/lib/state/views.svelte';
+export { examples } from '../src/lib/state/examples.svelte';
+export { viewLinks } from '../src/lib/state/viewLinks.svelte';
+export { encodeFragment, decodeFragment, VIEW_LINK_TEXT } from '../src/lib/state/viewLink';
+export { parseViewerConfig, loadViewerConfig, datasetUrl, figureFragment, originOf } from '../src/lib/viewer/config';
+export { viewerMode, VIEWER_CALLS } from '../src/lib/viewer/mode';
+export { viewer, appName } from '../src/lib/viewer/viewer.svelte';
+export { VIEWER_TEXT } from '../src/lib/viewer/text';
+export { renderMarkdown } from '../src/lib/viewer/markdown';
+export { frameEnv, fullAppAllowed, viewerAllowed } from '../src/lib/viewer/frameGuard';
+export { viewerPins, PINS_KEY } from '../src/lib/viewer/pins';
+export { default as ViewerApp } from '../src/lib/ui/viewer/ViewerApp.svelte';
+export { default as PageNotice } from '../src/lib/ui/viewer/PageNotice.svelte';
+export { default as SelectPanel } from '../src/lib/ui/select/SelectPanel.svelte';
+export { default as Inspector } from '../src/lib/ui/workspace/Inspector.svelte';
+export { default as ResultHeader } from '../src/lib/ui/results/ResultHeader.svelte';
+export { default as BootScreen } from '../src/lib/ui/boot/BootScreen.svelte';
