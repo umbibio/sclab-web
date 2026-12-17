@@ -4,7 +4,9 @@
 // and the view opens in a NEW plot or Genes tab as soon as a dataset of the linked name is open; until then a banner at
 // the top of the main area offers Open… (and Apply here while another dataset is open) and Dismiss. Fields the dataset
 // lacks are left out and named in one toast; a selection rule replaces the selection (Undo). Nothing runs steps or opens
-// data by itself: the link only reads what the open dataset has (its columns, genes, coordinates).
+// data by itself: the link only reads what the open dataset has (its columns, genes, coordinates). A link copied on an
+// example dataset carries "?demo=<id>" (state/examples.svelte.ts reads it first and opens the example; the link waits
+// for it, and its banner offers "Open example" in place of Open…).
 import { untrack } from 'svelte';
 import type { PlotColor } from '../backend';
 import { cellsInShape, modeOf, toFilterParams, valsText, type CatsShape, type FilterCard, type SclabShape, type SelShape } from '../plot/select';
@@ -109,11 +111,16 @@ class ViewLinks {
   pending = $state<ViewLinkData | null>(null);
   /** a link being applied (its reads) */
   applying = $state(false);
+  /** the example the waiting link came with (`?demo=<id>#v=1&view=…`, a link copied on an example): the banner's
+   *  button opens it ("Open example") */
+  demo = $state<string | null>(null);
+  /** an example is opening (state/examples.svelte.ts): a waiting link holds, no banner, until it is open */
+  hold = $state(false);
 
   /** The banner at the top of the main area while a link waits: no dataset open, or another one. */
   get banner(): LinkBanner | null {
     const p = this.pending;
-    if (!p) return null;
+    if (!p || this.hold) return null;
     const rec = ui.screen === 'workspace' && !datasets.none ? datasets.current : undefined;
     if (!rec) return { text: T.bannerNone(p.name), other: false };
     if (sameName(rec.name, p.name)) return null; // it applies (see the effect below)
@@ -133,6 +140,7 @@ class ViewLinks {
       return;
     }
     this.pending = d.link;
+    this.demo = null;
   }
 
   /** The address without the fragment (no reload, no history entry). */
@@ -153,6 +161,7 @@ class ViewLinks {
 
   dismiss() {
     this.pending = null;
+    this.demo = null;
   }
 
   /** The banner's Open…: the usual open dialog (Open dataset… with a dataset open; the loader's file source else). */
@@ -179,7 +188,7 @@ class ViewLinks {
   maybeApply(): Promise<void> | null {
     const p = this.pending;
     const rec = datasets.current;
-    if (!p || !rec || !this.ready || this.applying || !sameName(rec.name, p.name)) return null;
+    if (!p || !rec || !this.ready || this.applying || this.hold || !sameName(rec.name, p.name)) return null;
     return untrack(() => this.applyPending(false));
   }
 
@@ -188,6 +197,7 @@ class ViewLinks {
     const link = this.pending;
     if (!link || !this.ready || this.applying) return;
     this.pending = null;
+    this.demo = null;
     this.applying = true;
     try {
       await this.apply(link, here);
@@ -411,7 +421,8 @@ class ViewLinks {
       left = 'long';
       frag = encodeFragment(link);
     }
-    const url = linkUrl(location.href, frag);
+    // an example dataset: "?demo=<id>#…", opening it loads the example first
+    const url = linkUrl(location.href, frag, dataset.summary?.example?.id);
     try {
       await navigator.clipboard.writeText(url);
     } catch {

@@ -70,15 +70,17 @@ export interface CitationRef {
   ris: string;
   doi: string | null;
   url: string | null;
-  year: number;
+  /** null: a data reference whose citation names no year */
+  year: number | null;
   title: string;
   /** the first author's family name */
   authors_short: string;
 }
 
 export interface CitationEntry extends CitationRef {
-  /** "methods" (articles, preprints) or "software" (kind software, plus sclab, anndata and scanpy) */
-  section: 'methods' | 'software';
+  /** "methods" (articles, preprints), "software" (kind software, plus sclab, anndata and scanpy) or "data" (an example
+   *  dataset's reference, kind "dataset") */
+  section: 'methods' | 'software' | 'data';
   used_by: CitationUse[];
   /** recorded before the app noted which step used it (an older file): listed with no step */
   legacy: boolean;
@@ -130,6 +132,20 @@ export interface DatasetSummary {
   /** sclab dev76 `dataset.counts_warning`: the counts layer is used as is (chosen, or stored with the data) but doesn't
    *  look like raw counts; null when it does or there is none; absent before dev76 */
   counts_warning?: CountsWarning | null;
+  /** an example dataset of the deploy (`dataset.example`, kept in its uns): the Example tag and its credit; absent for
+   *  any other dataset */
+  example?: ExampleMark;
+}
+
+/** The example dataset a dataset is (demo/demo.json's fields, src/lib/examples.ts), as `dataset.example` marked it. */
+export interface ExampleMark {
+  id: string;
+  name: string;
+  source: string;
+  source_url: string;
+  license: string;
+  license_url: string;
+  citation: string;
 }
 
 /** sclab dev76's counts caveat in the app's words (rpc counts_note): `text` "Layer counts doesn't look like raw counts ·
@@ -1558,6 +1574,9 @@ export interface Methods {
   'session.replay': { params: { entries: HistoryEntry[] }; result: DatasetSummary };
   /** The open dataset's references for the Citations tab (sclab_web.citations). */
   'citations.list': { params: Record<string, never>; result: CitationList };
+  /** Mark the open dataset as the deploy's example (kept in its uns: the summary's `example`, the Citations tab's Data
+   *  reference); again replaces the mark. */
+  'dataset.example': { params: ExampleMark; result: { example: ExampleMark } };
   /** sclab dev76 R methods (`sclab.settings.use_r`): get, or set with `use_r` (every open dataset's steps re-read it);
    *  `available`: this Python can have R (a kernel whose machine has R; never the browser). Turning it on where it isn't
    *  available fails (ValueError "Uses R · needs a Jupyter kernel with R"). A replay of an entry recorded with an R

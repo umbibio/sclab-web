@@ -34,6 +34,7 @@ export const VIEW_LINK_TEXT = {
   bannerOther: (name: string) => `Link to a view of ${name} · a different dataset is open`,
   applyHere: 'Apply here',
   open: 'Open…',
+  openExample: 'Open example',
   dismiss: 'Dismiss',
   undo: 'Undo',
 };
@@ -292,11 +293,14 @@ export function decodeFragment(hash: string): Decoded | null {
 const PRIVATE_PARAMS = ['kernel', 'token'];
 
 /** The link: the app's address as it is (a pinned one stays pinned) without its fragment and the private query
- *  parameters, then "#" and the fragment. */
-export function linkUrl(href: string, fragment: string): string {
+ *  parameters, then "#" and the fragment. `demo`: the example dataset it was copied on ("?demo=<id>"). */
+export function linkUrl(href: string, fragment: string, demo?: string | null): string {
   const u = new URL(href);
   u.hash = '';
   for (const k of PRIVATE_PARAMS) u.searchParams.delete(k);
+  // an example dataset's link opens the example first (`?demo=<id>`); any other link has none
+  u.searchParams.delete('demo');
+  if (demo) u.searchParams.set('demo', demo);
   return `${u.toString().replace(/#$/, '')}#${fragment}`;
 }
 

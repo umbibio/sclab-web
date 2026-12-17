@@ -24,6 +24,9 @@ and freezes the result to `public/pyodide/sclab-lock.json`. The first run needs 
 - `npm run smoke [file.h5ad]`: checks the Python RPC layer on the bundle under node.
 - `npm run smoke:zarr`: the Zarr view-only path (open lazily, color by gene, Cancel, load) on a synthetic store;
   `URL=1` also reads it over HTTP (needs JSPI in node).
+- `npm run smoke:demo [dist]`: a built deploy's example datasets (`node scripts/deploy-pages.mjs --dry-run` first)
+  served over HTTP: demo.json, each file's bytes and sha256, opened in Pyodide and through the kernel's download.
+- `?demo=<id>`: opens that example dataset of the deploy at startup (docs/contracts/examples-ui.md).
 - `node scripts/measure-qc.mjs <raw.h5>`: load → QC time and peak wasm memory.
 
 ## Kernel backend (PyPI package `sclab-web`)

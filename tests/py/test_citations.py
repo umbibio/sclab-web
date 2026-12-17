@@ -282,3 +282,48 @@ def test_options():
     assert citations.option("Neighbors", {"group_by_batch": True, "batch_key": "batch"}) == "bbknn"
     assert citations.option("Neighbors", {"group_by_batch": True}) is None
     assert citations.option("UMAP", {}) is None
+
+
+EXAMPLE = {
+    "id": "pbmc3k",
+    "name": "PBMC 3k",
+    "source": "10x Genomics",
+    "source_url": "https://example.test/pbmc3k.tar.gz",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "citation": "3k PBMCs from a Healthy Donor, Single Cell Gene Expression Dataset by Cell Ranger 1.1.0, 10x Genomics, (2016, May 26).",
+}
+
+
+def test_example_mark_and_data_reference(opened):
+    assert "example" not in rpc.summary()
+    assert call("dataset.example", **EXAMPLE) == {"example": EXAMPLE}
+    assert rpc.summary()["example"] == EXAMPLE
+    r = call("citations.list")
+    e = r["entries"][0]
+    assert (e["key"], e["section"], e["kind"], e["text"], e["url"], e["year"]) == ("data-pbmc3k", "data", "dataset", EXAMPLE["citation"], EXAMPLE["source_url"], 2016)
+    assert r["count"] == 4 and [x["key"] for x in r["entries"][1:]] == ["sclab", "anndata", "scanpy"]
+    # marked again (a reopen): one reference
+    call("dataset.example", **EXAMPLE)
+    assert [x["key"] for x in call("citations.list")["entries"]].count("data-pbmc3k") == 1
+    # steps keep it; it comes first in the exports
+    _run(["qc"])
+    assert rpc.summary()["example"] == EXAMPLE and call("citations.list")["entries"][0]["key"] == "data-pbmc3k"
+    bib = call("citations.export", format="bibtex")
+    assert bib.startswith("@misc{pbmc3k,") and "year = {2016}" in bib and bib.count("@") == call("citations.list")["count"]
+    ris = call("citations.export", format="ris")
+    assert ris.startswith("TY  - DATA") and ris.count("ER  - ") == call("citations.list")["count"]
+    assert call("citations.export", format="text").startswith(EXAMPLE["citation"])
+    # a missing field is refused
+    r = json.loads(rpc.dispatch_sync("dataset.example", json.dumps({**EXAMPLE, "license": ""})))
+    assert not r["ok"] and "license" in r["error"]["message"]
+
+
+def test_example_mark_survives_a_snapshot(opened):
+    call("dataset.example", **EXAMPLE)
+    before = call("citations.list")
+    snap = str(opened / "snap.h5ad")
+    call("snapshot.write", path=snap)
+    call("dataset.close")
+    call("snapshot.read", path=snap)
+    assert rpc.summary()["example"] == EXAMPLE and call("citations.list") == before

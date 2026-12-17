@@ -1,6 +1,6 @@
 // The mock backend's citations.list / citations.export (sclab_web.citations): sclab's rendering of a few real
 // references (sclab.citation, copied), attributed to the mock History's steps by a fixed map.
-import type { CitationEntry, CitationList, CitationRef, CitationUse, HistoryEntry } from './protocol';
+import type { CitationEntry, CitationList, CitationRef, CitationUse, ExampleMark, HistoryEntry } from './protocol';
 import { MOCK_RESOURCE } from './mockDev76';
 
 export const MOCK_REFS: Record<string, CitationRef> = {
@@ -163,13 +163,35 @@ function collect(history: HistoryEntry[], parents: MockCiteParent[]): CitationEn
   return [...methods, ...head, ...rest].map(({ order: _, ...e }) => e);
 }
 
-export function mockCitations(history: HistoryEntry[], parents: MockCiteParent[]): CitationList {
-  const entries = collect(history, parents);
+/** An example dataset's Data reference, as sclab_web.citations._data_entry renders it. */
+export function mockDataEntry(ex: ExampleMark): CitationEntry {
+  const year = Number(ex.citation.match(/\b(19|20)\d\d\b/)?.[0]) || null;
+  const bib: [string, string | null][] = [['title', `{${ex.name}}`], ['howpublished', ex.source], ['year', year ? String(year) : null], ['url', ex.source_url], ['note', ex.citation]];
+  const ris: [string, string | null][] = [['TY', 'DATA'], ['TI', ex.name], ['PB', ex.source], ['PY', year ? String(year) : null], ['UR', ex.source_url], ['N1', ex.citation]];
+  return {
+    key: `data-${ex.id}`,
+    kind: 'dataset',
+    section: 'data',
+    text: ex.citation,
+    bibtex: `@misc{${ex.id},\n${bib.filter(([, v]) => v).map(([k, v]) => `  ${k} = {${v}}`).join(',\n')}\n}`,
+    ris: `${ris.filter(([, v]) => v).map(([t, v]) => `${t}  - ${v}`).join('\n')}\nER  - `,
+    doi: null,
+    url: ex.source_url,
+    year,
+    title: ex.name,
+    authors_short: ex.source,
+    used_by: [],
+    legacy: false,
+  };
+}
+
+export function mockCitations(history: HistoryEntry[], parents: MockCiteParent[], example: ExampleMark | null = null): CitationList {
+  const entries = [...(example ? [mockDataEntry(example)] : []), ...collect(history, parents)];
   const steps = new Set(entries.flatMap((e) => e.used_by.map((u) => `${u.parent}:${u.index}`)));
   return { entries, count: entries.length, steps: steps.size };
 }
 
-export function mockCitationExport(history: HistoryEntry[], parents: MockCiteParent[], format: 'bibtex' | 'ris' | 'text'): string {
+export function mockCitationExport(history: HistoryEntry[], parents: MockCiteParent[], format: 'bibtex' | 'ris' | 'text', example: ExampleMark | null = null): string {
   if (!['bibtex', 'ris', 'text'].includes(format)) throw new Error(`format must be one of bibtex, ris, text, got ${format}`);
-  return collect(history, parents).map((e) => e[format]).join('\n\n') + '\n';
+  return [...(example ? [mockDataEntry(example)] : []), ...collect(history, parents)].map((e) => e[format]).join('\n\n') + '\n';
 }

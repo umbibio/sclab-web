@@ -18,6 +18,8 @@ export const CIT = {
   noMethods: 'Methods appear as steps run',
   methods: 'Methods',
   software: 'Software',
+  /** an example dataset's reference (state/examples.svelte.ts) */
+  data: 'Data',
   section: (label: string, n: number) => `${label} · ${n}`,
   preprint: 'Preprint',
   usedBy: 'Used by',
@@ -73,6 +75,7 @@ class Citations {
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
+  readonly data = $derived((this.list?.entries ?? []).filter((e) => e.section === 'data'));
   readonly methods = $derived((this.list?.entries ?? []).filter((e) => e.section === 'methods'));
   readonly software = $derived((this.list?.entries ?? []).filter((e) => e.section === 'software'));
   /** the tab's label: "Citations · 9", plain "Citations" until loaded */
@@ -119,9 +122,9 @@ class Citations {
     return CIT.chip(steps.historyLabel(u.step, u.slot, u.slot_label), u.option, u.parent);
   }
 
-  /** "Copy all": the formatted references, Methods then Software, a blank line between them. */
+  /** "Copy all": the formatted references, Data, Methods then Software, a blank line between them. */
   allText(): string {
-    return [...this.methods, ...this.software].map((e) => e.text).join('\n\n');
+    return [...this.data, ...this.methods, ...this.software].map((e) => e.text).join('\n\n');
   }
 
   async copyAll(): Promise<boolean> {

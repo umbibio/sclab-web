@@ -972,9 +972,10 @@ class Datasets {
    * dataset". The current dataset (if any) is left first by the switch rule (written to browser storage when it
    * changed), then the staged file is read and becomes the current dataset; toast "Opened <name>". Cancel (Python
    * interrupt) and Stop go back to the dataset left ("Opening canceled · back to X"); a failed read goes back to it too
-   * and shows the error in the size check (Try again, Choose another dataset). `view`: a Zarr, opened lazily.
+   * and shows the error in the size check (Try again, Choose another dataset). `view`: a Zarr, opened lazily. `toast`:
+   * the success toast's text in place of "Opened <name>" (an example: "Opened example PBMC 3k").
    */
-  async openFromLoader(o: { view: boolean; maxBarcodes: number | null; keepHvg: boolean }, memChecked = false): Promise<void> {
+  async openFromLoader(o: { view: boolean; maxBarcodes: number | null; keepHvg: boolean; toast?: string }, memChecked = false): Promise<void> {
     const p = dataset.pending;
     if (!p) return;
     if (this.block) {
@@ -1026,7 +1027,7 @@ class Datasets {
       ui.section = 'analyze';
       steps.endDatasetJob();
       log.event(`Opened ${r.name}`);
-      toasts.push('success', `Opened ${r.name}`);
+      toasts.push('success', o.toast ?? `Opened ${r.name}`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopOpen)

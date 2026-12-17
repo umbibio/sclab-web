@@ -1,12 +1,16 @@
 <!-- A view link waiting for its dataset (state/viewLinks.svelte.ts), at the top of the main area: "Link to a view of
      <name> · open it to apply" with Open… and Dismiss, or, while another dataset is open, "… · a different dataset is
-     open" with Apply here (secondary), Open… and Dismiss. It goes once the link applies or is dismissed. -->
+     open" with Apply here (secondary), Open… and Dismiss. It goes once the link applies or is dismissed. A link that came
+     with an example (`?demo=<id>`): "Open example" opens it in place of Open…; none while an example opens. -->
 <script lang="ts">
   import { viewLinks } from '../../state/viewLinks.svelte';
   import { VIEW_LINK_TEXT as T } from '../../state/viewLink';
+  import { examples } from '../../state/examples.svelte';
   import Icon from '../Icon.svelte';
 
   const b = $derived(viewLinks.banner);
+  /** the example the link came with, when this deploy has it */
+  const ex = $derived(examples.byId(viewLinks.demo));
 </script>
 
 {#if b}
@@ -16,7 +20,11 @@
     {#if b.other}
       <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-link-act="apply" disabled={!viewLinks.ready} onclick={() => viewLinks.applyHere()}>{T.applyHere}</button>
     {/if}
-    <button type="button" class="btn btn-sm" data-sc="btn-primary" data-link-act="open" onclick={() => viewLinks.openDialog()}>{T.open}</button>
+    {#if ex}
+      <button type="button" class="btn btn-sm" data-sc="btn-primary" data-link-act="example" disabled={examples.busy} onclick={() => void examples.open(ex)}>{T.openExample}</button>
+    {:else}
+      <button type="button" class="btn btn-sm" data-sc="btn-primary" data-link-act="open" onclick={() => viewLinks.openDialog()}>{T.open}</button>
+    {/if}
     <button type="button" class="btn btn-sm" data-sc="btn-ghost" data-link-act="dismiss" onclick={() => viewLinks.dismiss()}>{T.dismiss}</button>
   </div>
 {/if}

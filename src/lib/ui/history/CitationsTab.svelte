@@ -1,6 +1,7 @@
 <!-- Citations tab (designer's spec 2026-12-15): a toolbar ("9 references · from 6 steps", Copy all, Download with a
-     menu: BibTeX (.bib), RIS (.ris)), then two sections, Methods (in order of first use in History) and Software. Each
-     entry is a plain row: sclab's formatted reference (a "Preprint" tag after the year), its DOI or URL as a muted link,
+     menu: BibTeX (.bib), RIS (.ris)), then two sections, Methods (in order of first use in History) and Software; an
+     example dataset's reference (its citation as given) before them, in a Data section. Each entry is a plain row:
+     sclab's formatted reference (a "Preprint" tag after the year), its DOI or URL as a muted link,
      the "Used by" chips (a chip opens History on that row; a merged dataset's parents' runs are plain), and icon
      buttons Copy reference and Copy BibTeX, shown on hover or focus (always on touch). The Download menu follows
      FrameTools' CSV menu: arrow keys, Escape in the window capture phase, a pointer outside closes it. -->
@@ -12,6 +13,7 @@
 
   const list = $derived(citations.list);
   const sections = $derived([
+    { id: 'data', label: CIT.data, entries: citations.data },
     { id: 'methods', label: CIT.methods, entries: citations.methods },
     { id: 'software', label: CIT.software, entries: citations.software },
   ]);
