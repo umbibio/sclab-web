@@ -105,7 +105,10 @@ console.log('inspect', JSON.stringify(info));
 assert(info.format === 'zarr' && info.n_obs === 4000 && info.n_vars === 600, 'inspect: zarr, shape');
 assert(info.load_bytes > 0 && info.gene_columns === true, 'inspect: load_bytes, X/csc');
 
-const s = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard' });
+// the roles chosen in the Layer roles dialog: Analyze with X, so view only and loaded read the same X (with no roles
+// sent, the confident ones apply: Analyze with lognorm, which Load makes X, the file's X kept as "X_file")
+const roles = { roles: { counts: 'counts', lognorm: 'lognorm' }, analyze: 'X' };
+const s = await call('dataset.view', { path, name: 'synth.zarr', workflow: 'standard', ...roles });
 lap(`dataset.view: ${s.n_obs} x ${s.n_vars}, lazy ${s.lazy}, load ${s.load_bytes} B, layers ${s.layers}`);
 assert(s.lazy === true && s.load_bytes === info.load_bytes, 'view: lazy summary');
 assert(s.obsm.some((o) => o.key === 'X_umap') && s.obs.some((o) => o.name === 'leiden'), 'view: obs and obsm read');

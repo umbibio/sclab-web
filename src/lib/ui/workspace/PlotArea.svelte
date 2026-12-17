@@ -1,7 +1,9 @@
-<!-- Plot area (LayoutB.dc.html frame): a row above with the selection chip (SelectionChip), the gene search
-     (GeneSearch), the plot state text (Data / Dimensions / Color / Size; 1D: Variable / Group by) and the gene shortcuts
-     (GeneShortcuts, while a gene colors a cell plot or a Genes tab has one; they fold into "+N" before the state text goes
-     under 120 px); the plot tab strip (HANDOFF "Plot tabs") with + (New plot tab → Gene plot) over the current tab. The main tab and
+<!-- Plot area (LayoutB.dc.html frame): a row above, left to right: the selection chip (SelectionChip), the plot state
+     text (Data / Dimensions / Color / Size; 1D: Variable / Group by; flex, ellipsis, the full text in its tooltip), the
+     gene shortcuts (GeneShortcuts, while a gene colors a cell plot or a Genes tab has one; 8 px before the search, no
+     divider) and the gene search (GeneSearch, 200 px, at the far right). When space is short (plotRowFit): the state text
+     shrinks to 120 px, the shortcuts fold into "+N" (last first), the "CD3E by" lead-in hides, the search shrinks to
+     140 px, the selection chip shows only its count. The plot tab strip (HANDOFF "Plot tabs") with + (New plot tab → Gene plot) over the current tab. The main tab and
      the colored tabs draw the cell plot (CellPlot) with their own controls; a volcano or dot plot tab draws the figure
      (the dot plot with its own Group by, Genes, Swap axes and Scale per gene, and the legend). Only the tab in view is
      mounted, so hidden tabs fetch nothing. Not built: the overflow menu of the tab strip (tabs scroll instead). -->
@@ -11,7 +13,8 @@
   import { dataset } from '../../state/dataset.svelte';
   import { dotLayerText } from '../../plot/dotFigure';
   import { basisName, componentName, dimsOf, distOf, exprControls, MAIN, plots, type DotGenesMode, type DotTab } from '../../state/plots.svelte';
-  import { defaultLayer, STATE_MIN } from '../../state/genes';
+  import { defaultLayer, GS_W, plotRowFit, scBodyW, scShort, SC_LEAD_GAP } from '../../state/genes';
+  import { geneShortcuts } from '../../state/geneShortcuts.svelte';
   import GeneSearch from '../plot/GeneSearch.svelte';
   import GeneShortcuts from '../plot/GeneShortcuts.svelte';
   import { groupLabel } from '../../state/resultKinds';
@@ -147,10 +150,10 @@
   });
   let selRow = $state<HTMLDivElement>();
   let rowW = $state(0);
-  let winW = $state(1440);
-  /** the 1280 laptop width (LayoutB): a narrower gene search */
-  const laptop = $derived(winW < 1440);
-  const gsW = $derived(laptop ? 176 : 200);
+  /** the selection chip's width with its summary (SelectionChip measures it) */
+  let chipFullW = $state(0);
+  /** and with the count only */
+  let chipCountW = $state(0);
   let measure: CanvasRenderingContext2D | null = null;
   function textW(t: string, mono: boolean): number {
     if (typeof document === 'undefined') return t.length * 7;
@@ -160,24 +163,20 @@
     measure.font = `500 12px ${mono ? cs.getPropertyValue('--sc-font-mono') || 'monospace' : cs.fontFamily || 'sans-serif'}`;
     return measure.measureText(t).width;
   }
-  /** The state text's minimum before shortcuts fold into "+N": at least STATE_MIN, and while a gene colors the plot
-   *  the parts up to and including Color (Data, Dimensions, Color: the gene and its layer) so the gene stays readable
-   *  when the inspector narrows the row; Size ellipsizes first (HANDOFF: the state text truncates, then shortcuts fold). */
-  const stateMin = $derived.by(() => {
-    const i = stateParts.findIndex(([l]) => l === 'Color');
-    if (i < 0 || !shortOn) return STATE_MIN;
-    let w = 0;
-    stateParts.slice(0, i + 1).forEach(([l, v, mono], k) => {
-      w += textW(`${l} `, false) + textW(v, mono) + (k ? 16 : 0);
+  /** the state text, whole (its tooltip: it ellipsizes) */
+  const stateText = $derived(stateParts.map(([l, v]) => `${l} ${v}`).join(' · '));
+  /** how the row folds at this width (genes.ts plotRowFit): shortcuts shown, the lead-in, the search's width, the chip */
+  const fit = $derived.by(() => {
+    if (!rowW) return { n: Infinity, lead: true, gsW: GS_W, chipCount: false };
+    const chipCap = (shortOn ? 0.28 : 0.6) * rowW;
+    return plotRowFit({
+      rowW,
+      chipFull: Math.min(chipFullW || 0, chipCap),
+      chipCount: Math.min(chipCountW || 0, chipFullW || 0),
+      widths: shortOn ? geneShortcuts.list.map((sc) => scBodyW(textW(scShort(sc), false))) : [],
+      leadW: Math.ceil(textW(gsGene, true) + textW(' by', false)) + SC_LEAD_GAP,
+      group: shortOn,
     });
-    return Math.min(Math.max(STATE_MIN, Math.ceil(w) + 8), 420);
-  });
-  /** the shortcuts' room: the row less the selection chip (28% at most), the search, the gaps and the state text's minimum */
-  const scRoom = $derived.by(() => {
-    if (!rowW || !selRow) return Infinity;
-    const chip = selRow.querySelector<HTMLElement>(':scope > .chip');
-    const chipW = Math.min(chip?.scrollWidth ?? 0, 0.28 * rowW);
-    return rowW - chipW - gsW - 12 * 3 - stateMin;
   });
   $effect(() => {
     const el = selRow;
@@ -267,7 +266,7 @@
 </script>
 
 <svelte:document onpointerdown={docDown} />
-<svelte:window bind:innerWidth={winW} onkeydowncapture={winKey} onresize={() => addOpen && closeAdd(false)} />
+<svelte:window onkeydowncapture={winKey} onresize={() => addOpen && closeAdd(false)} />
 
 {#if addOpen}
   <div class="addmenu" data-ptab-menu="1" role="menu" aria-label="New plot tab" style={addPlace} use:portal>
@@ -277,12 +276,12 @@
 
 <div class="area">
   <div class="selrow" class:short={shortOn} bind:this={selRow}>
-    <SelectionChip />
-    <GeneSearch width={gsW} />
-    <p class="pstate" aria-label="Plot state">
+    <SelectionChip compact={fit.chipCount} bind:fullW={chipFullW} bind:countW={chipCountW} />
+    <p class="pstate" aria-label="Plot state" title={stateText}>
       {#each stateParts as [l, v, mono] (l)}<span class="ps">{l} <strong class:mono>{v}</strong></span>{/each}
     </p>
-    {#if shortOn}<GeneShortcuts room={scRoom} />{/if}
+    {#if shortOn}<GeneShortcuts count={fit.n} lead={fit.lead} />{/if}
+    <GeneSearch width={fit.gsW} />
   </div>
   <div class="frame">
     {#if !compact}
@@ -488,6 +487,10 @@
   /* the selection chip gives way to the shortcuts (LayoutB selChipWrap: 28% with shortcuts, else 60%) */
   .selrow.short > :global(.chip) {
     max-width: 28%;
+  }
+  /* the shortcuts sit 8 px before the search (the row gap is 12) */
+  .selrow > :global(.gss) {
+    margin-right: calc(var(--sc-s-2) - var(--sc-s-3));
   }
   .pstate {
     flex: 1 1 0;

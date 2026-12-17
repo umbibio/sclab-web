@@ -17,7 +17,7 @@ Pages: `picker`, `workspace:analyze`, `workspace:data` (History & tables), `work
 | 3 | `axis-range` | workspace:analyze | `[data-tip="axis-margin"]` on the axis margin of a 2D plot | Drag along an axis to select a range | **disabled**: the margin range drag is not built |
 | 4 | `pin-view` | workspace:analyze | `button[aria-label="Pin view"]` | Pin this plot to reopen it from Views |  |
 | 5 | `copy-link` | workspace:analyze | `[data-copy-link="plot"]` | Copy a link that reopens this view |  |
-| 6 | `gene-shortcuts` | workspace:analyze | `[aria-label="Add shortcut"]` | Keep genes you check often one click away |  |
+| 6 | `gene-shortcuts` | workspace:analyze | `[data-tip="gene-shortcuts"]` (the first shortcut's body, plot row) | Open this gene as a violin or strip in one click · the arrow changes the columns |  |
 | 7 | `select-tab` | workspace:analyze | `[data-tip="select-tab"]` (Inspector, Select tab) | Your selections appear here · edit or combine them |  |
 | 8 | `keep-drop` | workspace:analyze | `[data-tip="keep-drop"]` (Select tab, "Drop selected") | Keep or drop these cells · History records it |  |
 | 9 | `step-catalog` | workspace:analyze | `[data-tip="step-catalog"]` (step row, "All steps") | Run any step at any time · Ctrl K opens this list |  |
