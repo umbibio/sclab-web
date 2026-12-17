@@ -3,8 +3,9 @@
      tab for the gene (on a Genes tab: switches the tab in place; Cmd/Ctrl+click: a new tab), pressed when the current
      Genes tab shows it; the 18 px chevron zone edits it (hover after 150 ms, click, Enter / Space / ArrowDown): Violin ▸,
      Strip ▸, Trend ▸, Remove shortcut; Violin / Strip: Group by + Split by side by side (applies at once, stays open);
-     Trend: the numbers (applies and closes). + adds (6 at most); trailing shortcuts fold into "+N" when `room` is short.
-     Drag a body (4 px) or Alt+Arrow to reorder; a polite live region says what changed. -->
+     Trend: the numbers (applies and closes). + adds (6 at most); trailing shortcuts fold into "+N" when `count` is short.
+     Drag a body (4 px) or Alt+Arrow to reorder; a polite live region says what changed. Before the first body a lead-in
+     "CD3E by" (the gene, mono, then " by" muted; `lead`); `count` says how many bodies show (PlotArea's plotRowFit). -->
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -16,7 +17,6 @@
     SC_MAX,
     SC_SEARCH,
     scDropIndex,
-    scFit,
     scLabel,
     scShort,
     SPLIT_NEEDS,
@@ -25,34 +25,24 @@
     type Shortcut,
     type ShortcutKind,
   } from '../../state/genes';
+  import { plots } from '../../state/plots.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
 
-  let { room = Infinity }: { room?: number } = $props();
+  let { count = Infinity, lead = true }: { count?: number; lead?: boolean } = $props();
 
-  const ADD_W = 28;
-  const MORE_W = 40;
   const ICON: Record<ShortcutKind, IconName> = { violin: 'mark-violin', strip: 'mark-strip', trend: 'mark-trend' };
 
   const list = $derived(geneShortcuts.list);
   const s = $derived(dataset.summary);
   const splitOk = $derived(!!runtime.env?.genes_split);
 
-  // ---------------------------------------------------------------- widths and "+N"
-  let measureCtx: CanvasRenderingContext2D | null = null;
-  function textW(t: string): number {
-    if (typeof document === 'undefined') return t.length * 7;
-    if (!measureCtx) {
-      measureCtx = document.createElement('canvas').getContext('2d');
-      if (measureCtx) measureCtx.font = `500 12px ${getComputedStyle(document.body).fontFamily || 'sans-serif'}`;
-    }
-    return measureCtx ? measureCtx.measureText(t).width : t.length * 7;
-  }
-  const widths = $derived(list.map((sc) => Math.ceil(textW(scShort(sc))) + 51));
-  const nShow = $derived(scFit(widths, room, ADD_W, MORE_W));
+  // ---------------------------------------------------------------- "+N": the first `count` show
+  const nShow = $derived(Math.max(0, Math.min(list.length, count)));
   const shown = $derived(list.slice(0, nShow));
   const hidden = $derived(list.slice(nShow));
+  const gene = $derived(plots.geneNow);
 
   // ---------------------------------------------------------------- the menu
   type Menu = { anchor: string; target: string; sub: ShortcutKind | ''; how: 'hover' | 'click'; q: string };
@@ -301,6 +291,7 @@
 {#snippet check(on: boolean)}<span class="ck">{#if on}<Icon name="check" size={14} />{/if}</span>{/snippet}
 
 <div class="gss" class:dragging={!!drag?.on} bind:this={wrap} role="group" aria-label="Shortcuts">
+  {#if lead && gene && shown.length}<span class="lead" data-gss-lead="1"><span class="mono">{gene}</span> by</span>{/if}
   {#each shown as sc, i (sc.id)}
     {@const miss = geneShortcuts.missing(sc)}
     {@const on = geneShortcuts.pressed(sc)}
@@ -314,6 +305,7 @@
         class:miss
         class:pressed={on}
         data-gss-body={sc.id}
+        data-tip={i === 0 ? 'gene-shortcuts' : undefined}
         aria-disabled={!!miss}
         aria-pressed={on}
         aria-label={scLabel(sc)}
@@ -335,7 +327,7 @@
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Edit shortcut: {scLabel(sc)}"
-        title="Edit shortcut"
+        title="Change this shortcut"
         onclick={() => editClick(sc.id)}
         onkeydown={(e) => editKey(e, () => void openMenu({ anchor: sc.id, target: sc.id, sub: '', how: 'click', q: '' }))}
         onpointerenter={() => zoneEnter(sc.id)}
@@ -371,7 +363,7 @@
     aria-expanded={anchor === 'add'}
     aria-disabled={full}
     aria-label="Add shortcut"
-    title={full ? `${SC_MAX} shortcuts at most` : 'Add shortcut'}
+    title={full ? `${SC_MAX} shortcuts at most` : 'Add a shortcut'}
     onclick={addClick}
     onkeydown={(e) => !full && editKey(e, () => void openMenu({ anchor: 'add', target: '', sub: '', how: 'click', q: '' }))}><Icon name="plus" size={16} /></button
   >
@@ -414,7 +406,7 @@
                 geneShortcuts.go(sc, e.ctrlKey || e.metaKey);
               }}>{@render kindIcon(sc.kind)}<span class="ell">{scLabel(sc)}</span></button
             >
-            <button type="button" data-sc="btn-ghost" class="hedit" tabindex="-1" aria-label="Edit shortcut: {scLabel(sc)}" title="Edit shortcut" onclick={() => editHidden(sc.id)}
+            <button type="button" data-sc="btn-ghost" class="hedit" tabindex="-1" aria-label="Edit shortcut: {scLabel(sc)}" title="Change this shortcut" onclick={() => editHidden(sc.id)}
               ><Icon name="chevron-right" size={14} /></button
             >
           </div>
@@ -530,6 +522,17 @@
     align-items: center;
     gap: 2px;
     user-select: none;
+  }
+  .lead {
+    flex: 0 0 auto;
+    margin-right: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
+    color: var(--sc-muted);
+  }
+  .lead .mono {
+    font-family: var(--sc-font-mono);
+    color: var(--sc-ink-2);
   }
   .gss.dragging {
     cursor: grabbing;

@@ -191,6 +191,15 @@ export const SC_MAX = 6;
 export const SC_SEARCH = 8;
 /** the state text keeps at least this width; shortcuts fold into "+N" first */
 export const STATE_MIN = 120;
+/** the plot row (selection chip · state text · shortcuts · gene search): the gap between parts, between the shortcuts
+ *  and the search, the search's width and its narrowest, the shortcut lead-in's gap to the first button, a body's
+ *  width beyond its text (kind icon, paddings, chevron) */
+export const ROW_GAP = 12;
+export const SC_SEARCH_GAP = 8;
+export const GS_W = 200;
+export const GS_W_MIN = 140;
+export const SC_LEAD_GAP = 4;
+export const scBodyW = (textW: number) => Math.ceil(textW) + 51;
 export const SC_DEF: Shortcut[] = [
   { id: 's1', kind: 'violin', col: 'leiden', split: '' },
   { id: 's2', kind: 'trend', col: 'pseudotime', split: '' },
@@ -332,13 +341,12 @@ export function scTarget(sc: Shortcut): { x: string; split: string; mark: GenesM
 /** "Mac" platforms say ⌘ for Ctrl+click (Ctrl+click is a right click there). */
 export const modKey = (platform: string) => (/Mac|iPhone|iPad/.test(platform) ? '⌘' : 'Ctrl');
 
-/** A shortcut's tooltip: a missing column; on a Genes tab "Show violins by leiden · Ctrl+click for a new tab"; else
- *  "Genes tab · CD3E · violins by leiden". */
-export function scTitle(sc: Shortcut, missing: string, onGenes: boolean, gene: string, mod: string): string {
+/** A shortcut body's tooltip: a missing column; else "Violin of CD3E by leiden · Ctrl+click opens a new tab" (the kind
+ *  name, the columns as the button shows them). */
+export function scTitle(sc: Shortcut, missing: string, gene: string, mod: string): string {
   if (missing) return `No column '${missing}' in this dataset`;
-  const l = scLabel(sc);
-  const low = l.charAt(0).toLowerCase() + l.slice(1);
-  return onGenes ? `Show ${low} · ${mod}+click for a new tab` : `Genes tab · ${gene} · ${low}`;
+  const kind = sc.kind === 'strip' ? 'Strip' : sc.kind === 'trend' ? 'Trend' : 'Violin';
+  return `${kind} of ${gene} by ${scShort(sc)} · ${mod}+click opens a new tab`;
 }
 
 /** How many shortcuts show before "+N" (LayoutB gsScVals): `widths` estimated per shortcut, `room` the width they may
@@ -380,4 +388,59 @@ export const gsRecent = (list: string[], gene: string) => [gene, ...list.filter(
 export function geneIdColumn(s: DatasetSummary | null): string | null {
   const cols = s?.var_columns ?? [];
   return ['gene_ids', 'gene_id', 'ensembl_id', 'ensembl', 'gene_ids-0', 'feature_id'].find((c) => cols.includes(c)) ?? null;
+}
+
+export interface PlotRowIn {
+  rowW: number;
+  /** the selection chip's width with its summary / with the count only */
+  chipFull: number;
+  chipCount: number;
+  /** the shortcut bodies' widths (empty: no shortcuts group); the lead-in's width with its gap */
+  widths: number[];
+  leadW: number;
+  /** whether the group (shortcuts, "+") is in the row at all */
+  group: boolean;
+}
+export interface PlotRowFit {
+  /** shortcuts shown before "+N" */
+  n: number;
+  /** the "CD3E by" lead-in shows */
+  lead: boolean;
+  /** the gene search's width */
+  gsW: number;
+  /** the selection chip shows only its count */
+  chipCount: boolean;
+}
+
+/** The plot row's folding when space is short (the state text takes the rest and shrinks to STATE_MIN first):
+ *  1. the shortcuts fold into "+N", the last ones first (down to one);
+ *  2. the lead-in label hides;
+ *  3. the search shrinks from 200 to 140;
+ *  4. the selection chip shows only its count. */
+export function plotRowFit(o: PlotRowIn, addW = 28, moreW = 40): PlotRowFit {
+  const stages = [
+    { lead: true, gsW: GS_W, chipCount: false },
+    { lead: false, gsW: GS_W, chipCount: false },
+    { lead: false, gsW: GS_W_MIN, chipCount: false },
+    { lead: false, gsW: GS_W_MIN, chipCount: true },
+  ];
+  const withGroup = o.group && o.widths.length > 0;
+  let cap = o.widths.length;
+  for (let i = 0; i < stages.length; i++) {
+    const st = stages[i];
+    const last = i === stages.length - 1;
+    const chip = st.chipCount ? o.chipCount : o.chipFull;
+    let free = o.rowW - chip - st.gsW - STATE_MIN - ROW_GAP * 2;
+    if (!o.group) {
+      if (free >= 0 || last) return { n: 0, lead: false, gsW: st.gsW, chipCount: st.chipCount };
+      continue;
+    }
+    free -= SC_SEARCH_GAP;
+    const lead = st.lead && withGroup;
+    const n = Math.min(scFit(o.widths, free - (lead ? o.leadW : 0), addW, moreW), cap);
+    if (n >= Math.min(1, o.widths.length) && free - (lead ? o.leadW : 0) >= addW) return { n, lead, gsW: st.gsW, chipCount: st.chipCount };
+    if (last) return { n, lead: false, gsW: st.gsW, chipCount: true };
+    cap = Math.min(cap, 1);
+  }
+  return { n: 0, lead: false, gsW: GS_W_MIN, chipCount: true };
 }

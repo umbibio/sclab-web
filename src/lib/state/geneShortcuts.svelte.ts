@@ -3,8 +3,9 @@
 // tab has a gene. A body opens (or, on a Genes tab, switches to) a Genes tab; the edit menu changes the kind and the
 // columns; + adds, Remove deletes, drag or Alt+Arrow reorders. The list logic lives in genes.ts (scPick, scMove, ...).
 import { dataset } from './dataset.svelte';
-import { modKey, nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
+import { nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
 import { plots } from './plots.svelte';
+import { isMacPlatform } from './tips.svelte';
 
 const store = () => {
   try {
@@ -70,8 +71,9 @@ class GeneShortcuts {
     return t?.kind === 'genes' && !this.missing(sc) && scMatches(sc, t);
   }
 
-  title(sc: Shortcut, platform = typeof navigator === 'undefined' ? '' : navigator.platform): string {
-    return scTitle(sc, this.missing(sc), plots.active?.kind === 'genes', plots.geneNow, modKey(platform));
+  /** A body's tooltip: "Violin of CD3E by leiden · Ctrl+click opens a new tab" (⌘ on a Mac, as the tips detect it). */
+  title(sc: Shortcut, mac = isMacPlatform()): string {
+    return scTitle(sc, this.missing(sc), plots.geneNow, mac ? '⌘' : 'Ctrl');
   }
 
   /** A body's click (`newTab`: Cmd/Ctrl). A shortcut with a missing column does nothing. */
