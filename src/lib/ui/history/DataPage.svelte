@@ -1,5 +1,6 @@
 <!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Cells,
-     Genes, Results, Citations, Log). The download group sits at the right of the History tab.
+     Genes, Results, Citations, Log). The download group sits at the right of the History tab, after the quiet
+     "Start over…" (docs/contracts/start-over.md).
      Cells and Genes put their search, Columns and Download CSV there instead.
      The Citations tab's label counts its references ("Citations · 9"). -->
 <script lang="ts">
@@ -8,6 +9,8 @@
   import { code } from '../../state/code.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { steps } from '../../state/steps.svelte';
+  import { startOver } from '../../state/startOver.svelte';
+  import { SO_TEXT } from '../../state/startOver';
   import { SEC_TABS, ui, type SecTab } from '../../state/ui.svelte';
   import CitationsTab from './CitationsTab.svelte';
   import CodeTab from './CodeTab.svelte';
@@ -73,6 +76,7 @@
         {/each}
       </div>
       {#if ui.secTab === 'history'}
+        <button type="button" class="btn so" data-sc="btn-ghost" data-so="history" disabled={!!startOver.block} title={startOver.block || undefined} onclick={() => void startOver.open()}>{SO_TEXT.menu}</button>
         <div class="dl" role="group" aria-label="Download">
           <button type="button" class="btn" data-sc="btn-secondary" disabled={waiting} title={waiting ? 'Step running' : undefined} onclick={downloadScript}>Script (.py)</button>
           <button type="button" class="btn" data-sc="btn-secondary" onclick={downloadHistory}>History (.json)</button>
@@ -157,6 +161,9 @@
     border-bottom-color: var(--sc-accent);
     font-weight: var(--sc-fw-semibold);
     color: var(--sc-ink);
+  }
+  .so {
+    margin: var(--sc-s-1) 0;
   }
   .dl {
     display: flex;

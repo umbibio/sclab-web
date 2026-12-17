@@ -3175,6 +3175,35 @@ export class MockBackend implements Backend {
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       }
+      case 'start_over.columns': {
+        // the file's columns stay out; what a step of the mock wrote is a step's, any other column the user's
+        await sleep(60);
+        const base = new Set(BASE_OBS.map((c) => c.name));
+        const steps = new Set(['leiden', 'qc_score', 'is_doublet']);
+        result = {
+          columns: MOCK_SUMMARY.obs.filter((c) => !base.has(c.name) || steps.has(c.name)).map((c) => ({ name: c.name, group: base.has(c.name) ? 'steps' : 'yours' })),
+        };
+        break;
+      }
+      case 'dataset.start_over': {
+        // the source read again beside the open dataset: its columns, the kept ones joined on, "Started over" alone in
+        // History (the mock's file carries none); a failure changes nothing
+        await this.work(800, 'Reading file', opts);
+        const keep = (p.keep ?? []) as string[];
+        const have = new Map(MOCK_SUMMARY.obs.map((c) => [c.name, c]));
+        const gone = keep.find((c) => !have.has(c));
+        if (gone) throw valueError(`No column '${gone}'`);
+        const before: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+        const kept = keep.map((c) => have.get(c)!);
+        MOCK_SUMMARY.obs = [...BASE_OBS.filter((c) => !keep.includes(c.name)).map((c) => ({ ...c })), ...kept];
+        MOCK_SUMMARY.n_obs = MOCK_N_OBS;
+        this.subsampled = false;
+        this.hvgSubset = false;
+        this.resetSelectionEdits();
+        MOCK_SUMMARY.history = [{ step: 'Started over', params: { kept: [...keep], id: `so${Date.now() % 1e6}` }, status: 'success', time: new Date().toISOString(), shape_before: before, shape_after: [MOCK_N_OBS, MOCK_SUMMARY.n_vars] }];
+        result = this.summary();
+        break;
+      }
       case 'estimate.shape': {
         // Preprocess on this shape: Keep only HVGs about halves the full-pipeline peak (3.8 -> 1.9 GB, 3.4 -> 1.7 GB)
         await sleep(120);
