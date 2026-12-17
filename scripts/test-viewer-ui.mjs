@@ -360,6 +360,11 @@ let page;
   await examples.start(location);
   eq([fetched.filter((u) => u.endsWith('demo.json')).length, location.search], [nDemo, '?demo=pbmc3k&backend=mock'], '?demo: ignored (not read, not opened)');
   goTo('/?backend=mock');
+  goTo('/?open=https%3A%2F%2Fdata.example.org%2Fother.h5ad&server=https%3A%2F%2Fhub.example.org%2Fuser%2Fx%2F&backend=mock');
+  const nFetch = fetched.length;
+  await U.urlArgs.start(location);
+  eq([fetched.length, location.search, U.urlArgs.queue.length, U.urlArgs.checking], [nFetch, '?open=https%3A%2F%2Fdata.example.org%2Fother.h5ad&server=https%3A%2F%2Fhub.example.org%2Fuser%2Fx%2F&backend=mock', 0, false], '?open, ?server: ignored (not read, no dialog)');
+  goTo('/?backend=mock');
 
   const during = refused.slice(0, before);
   ok(!during.includes('views.save') && !during.includes('step.run'), 'opening and drawing needed nothing outside the list');

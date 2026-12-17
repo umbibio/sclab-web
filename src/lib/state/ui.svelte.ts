@@ -8,7 +8,7 @@ import { viewerMode } from '../viewer/mode';
 export type Screen = 'picker' | 'boot' | 'workspace';
 export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
 /** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
-export type SetSection = 'packages' | 'backend' | 'appearance' | 'storage' | 'files' | 'memory' | 'about';
+export type SetSection = 'packages' | 'backend' | 'appearance' | 'storage' | 'files' | 'memory' | 'preview' | 'about';
 export const SET_SECS: [SetSection, string][] = [
   ['packages', 'Packages'],
   ['backend', 'Backend'],
@@ -16,6 +16,7 @@ export const SET_SECS: [SetSection, string][] = [
   ['storage', 'Storage'],
   ['files', 'Files'],
   ['memory', 'Memory'],
+  ['preview', 'Preview features'],
   ['about', 'About'],
 ];
 /** Tabs of History & tables (Secondary.dc.html). */
