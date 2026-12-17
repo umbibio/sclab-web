@@ -11,3 +11,5 @@ export { splitLimit } from '../src/lib/state/genes';
 export { default as PlotControls } from '../src/lib/ui/plot/PlotControls.svelte';
 export { default as GenesPlot } from '../src/lib/ui/plot/GenesPlot.svelte';
 export { default as HistoryTab } from '../src/lib/ui/history/HistoryTab.svelte';
+export { drawVolcano, volcanoLeft, volcanoRange } from '../src/lib/plot/volcanoFigure';
+export { KINDS, fmtCell } from '../src/lib/state/resultKinds';

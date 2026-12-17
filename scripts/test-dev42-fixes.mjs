@@ -6,6 +6,9 @@
 //      Genes tab says the same for its Split by.
 //   2. "Set up a local server" fits short viewports: the dialog at most the viewport less 48 px, the header and the
 //      Connect row fixed, the options and the commands scroll between them; still one column below 720 px.
+//   3. DE results: the volcano's x range is the data's (finite values; the logFCs that stand for infinite ones, a mean
+//      of 0 in one group, left out) with padding, not ±25 for data within ±5; its y title clear of the tick labels; the
+//      table's p and adj. p cells wide enough for "4.8e-186", apart from logFC.
 //   4. History's Time of a step that records an auto-combine (Doublet detection, then Combine Doublet Calls): the
 //      run's time is on the step the user ran, "—" on the combine (it was the other way round).
 //
@@ -111,6 +114,54 @@ for (let t = 0; !(dataset.summary && !dataset.pending && !steps.busy); t += 20) 
   const narrow = src.slice(src.indexOf('@media (max-width: 720px)'), src.indexOf('}', src.indexOf('}', src.indexOf('@media (max-width: 720px)')) + 1));
   ok(/\.cols\s*{\s*grid-template-columns: minmax\(0, 1fr\)/.test(narrow), 'below 720 px: one column');
   section('2. server setup dialog in short viewports');
+}
+
+// ================================================================ 3. DE results: volcano range and axis, table widths
+{
+  const { drawVolcano, volcanoLeft, volcanoRange, KINDS, fmtCell } = U;
+  // the bulk within ±5, three genes with a mean of 0 in the group (logFC about −25 to −33), and values that aren't finite
+  const logfc = [-4.6, -2, -0.5, 0, 0.3, 1.2, 3.8, 4.9, -25.1, -30.4, -32.9, NaN, Infinity];
+  const y = [3, 1, 0.2, 0, 0.1, 2, 40, 185, 30, 18, 52, 4, 9];
+  const r = volcanoRange({ logfc, neglog10_padj: y, y_kind: 'padj', off: [8, 9, 10] });
+  eq(r.xmax, 6, 'x: ±6 for data within ±4.9 (5 % padding), not ±33');
+  ok(r.ymax >= 185 && r.ymax <= 195 && r.ymin === 0, `y: 0 to the top value, padded (${r.ymax})`);
+  eq(volcanoRange({ logfc: [1, NaN, -Infinity], neglog10_padj: [NaN, 2, 3], y_kind: 'padj' }), { xmax: 2, ymin: 0, ymax: 4 }, 'non-finite values left out');
+  eq(volcanoRange({ logfc: [-3, 7.5], neglog10_padj: [1, 2], y_kind: 'padj' }).xmax, 8, 'without off: the largest |logFC|');
+
+  // the y title against the tick labels, drawn on a recording canvas (labels 7.5 px a character at 12 px)
+  for (const mini of [true, false]) {
+    const ops = [];
+    let align = 'left';
+    let tx = 0;
+    const ctx = new Proxy(
+      {},
+      {
+        get: (_, k) =>
+          k === 'measureText' ? (t) => ({ width: String(t).length * 7.5 }) : k === 'translate' ? (x) => (tx = x) : k === 'restore' ? () => (tx = 0) : k === 'fillText' ? (t, x) => ops.push({ t: String(t), x: x + tx, align }) : () => {},
+        set: (_, k, v) => {
+          if (k === 'textAlign') align = v;
+          return true;
+        },
+      },
+    );
+    const M = { l: volcanoLeft(r, mini, mini ? 40 : 56), r: 8, t: 6, b: 32 };
+    drawVolcano(ctx, 1, { w: mini ? 320 : 800, h: mini ? 160 : 500, mini, M, d: null, range: r, px: new Float32Array(), py: new Float32Array(), cls: new Int8Array(), byScore: false, padj: 0.05, pCut: 1.3, brush: null, drag: null, hover: -1, selIndex: -1, theme: { frame: '', axis: '', na: '', up: '', down: '', ink: '', halo: '', bg: '', font: 'sans', mono: 'mono' } });
+    const title = ops.find((o) => o.t.includes('log10'));
+    const ticks = ops.filter((o) => o.align === 'right');
+    const left = Math.min(...ticks.map((o) => o.x - o.t.length * 7.5));
+    ok(ticks.length >= 2 && title && title.x + 7 + 2 <= left, `${mini ? 'mini' : 'full'}: the y title (to ${title?.x + 7}) clear of the tick labels (from ${left})`);
+  }
+
+  // the table: p and adj. p hold "4.8e-186" (14 px, about 0.6 em a character) with room from logFC
+  const cols = KINDS.de.columns;
+  const w = (name) => parseInt(cols.find((c) => c.name === name).w, 10);
+  const text = fmtCell(4.797354644112888e-186, 'p');
+  eq(text, '4.8e-186', 'adj. p as shown');
+  ok(text.length * 8.4 + 4 <= Math.min(w('pval'), w('padj')), `compact p and adj. p hold it (${w('pval')} px, ${w('padj')} px)`);
+  const { readFileSync } = await import('node:fs');
+  const rt = readFileSync(join(root, 'src/lib/ui/results/ResultTable.svelte'), 'utf8');
+  ok(/:global\(\.row \.cell\.r\) \{\s*padding-left: var\(--sc-s-1\);\s*font-variant-numeric: tabular-nums;/.test(rt), 'numbers: padding from the column before, tabular figures');
+  section('3. DE results: volcano and table');
 }
 
 // ================================================================ 4. History: the time of a step with an auto-combine
