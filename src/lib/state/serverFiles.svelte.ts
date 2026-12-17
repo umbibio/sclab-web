@@ -7,7 +7,7 @@
 import type { ServerSource } from '../backend';
 import { KernelBackend } from '../backend/kernel/client';
 import { TEMP_DIR, type JupyterFiles } from '../backend/kernel/contents';
-import { formatOf, picker, type Format } from './picker.svelte';
+import { datasetReaders, formatOf, picker, type Format } from './picker.svelte';
 import { runtime } from './runtime.svelte';
 
 export type ServerStatus = 'idle' | 'listing' | 'listed' | 'error';
@@ -17,7 +17,7 @@ export interface ServerRow {
   name: string;
   /** contents path ("data/pbmc.h5ad") */
   path: string;
-  /** '.h5ad', '10x h5', 'Zarr · view only' (the S3 listing's badges) */
+  /** '.h5ad', '10x h5', 'Zarr · view only' (the S3 listing's badges); a plugin's type: its suffix */
   badge: string;
   fmt: Format | '';
   /** a file the app opens, or a .zarr folder */
@@ -125,7 +125,7 @@ export class ServerListing {
   }
 }
 
-/** The Server files tab: datasets (.h5ad, 10x .h5, .zarr folders), selected into the picker. */
+/** The Server files tab: datasets (.h5ad, 10x .h5, .zarr folders, a plugin's file types), selected into the picker. */
 class ServerFiles extends ServerListing {
   /** Rows (folders first), after the filter. */
   get rows(): ServerRow[] {
@@ -140,8 +140,10 @@ class ServerFiles extends ServerListing {
     for (const f of this.files) {
       if (q && !f.name.toLowerCase().includes(q)) continue;
       const fmt = here ? '' : formatOf(f.name);
-      const ok = fmt === 'h5ad' || fmt === 'h5';
-      out.push({ kind: 'file', name: f.name, path: f.path, badge: ok ? BADGE[fmt] : '', fmt: ok ? fmt : '', openable: ok, zarr: false, size: f.size, modified: f.modified });
+      const ok = fmt === 'h5ad' || fmt === 'h5' || fmt === 'plugin';
+      // a plugin's type (sclab dev77): its suffix as the badge
+      const badge = !ok ? '' : fmt === 'plugin' ? (datasetReaders.of(f.name)?.suffix ?? '') : BADGE[fmt];
+      out.push({ kind: 'file', name: f.name, path: f.path, badge, fmt: ok ? fmt : '', openable: ok, zarr: false, size: f.size, modified: f.modified });
     }
     return out;
   }

@@ -19,8 +19,12 @@
   import KernelConfirmDialog from './lib/ui/settings/KernelConfirmDialog.svelte';
   import ServerSetupDialog from './lib/ui/settings/ServerSetupDialog.svelte';
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
+  import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
+  import { appVersion } from './lib/state/appVersion.svelte';
 
   onMount(() => {
+    // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
+    appVersion.start();
     runtime
       .boot()
       .catch(() => {
@@ -52,3 +56,5 @@
 <!-- Running kernels: Attach / Take over / Shut down confirms; "Attach to a running kernel?" on start -->
 <KernelConfirmDialog />
 <KernelOfferDialog />
+<!-- the new-version notice's "Reload now?" -->
+<ReloadDialog />

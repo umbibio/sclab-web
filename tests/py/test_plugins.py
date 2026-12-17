@@ -5,6 +5,7 @@ import, one whose step takes a built-in's name, one whose step constructor raise
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 import textwrap
@@ -189,6 +190,24 @@ class FakeTable(ProcessorStepBase):
         adata.obs["fake_tab"] = t["label"].reindex(adata.obs_names).astype("category")
 '''
 
+READPLUG = '''
+import anndata as ad
+import numpy as np
+import pandas as pd
+
+from sclab.io import register_reader
+
+
+def read_fakecsv(path):
+    """A CSV of counts, a row per cell (its name first), a column per gene, as an AnnData."""
+    df = pd.read_csv(path, index_col=0)
+    return ad.AnnData(df.to_numpy(np.float32), obs=pd.DataFrame(index=df.index.astype(str)),
+                      var=pd.DataFrame(index=df.columns.astype(str)))
+
+
+register_reader(".fakecsv", read_fakecsv, label="Fake CSV")
+'''
+
 PLUGINS = {  # distribution -> (module, its source, entry point value)
     "fakeplug": ("fakeplug", FAKE, "fakeplug"),
     "brokenplug": ("brokenplug", BROKEN, "brokenplug"),
@@ -197,6 +216,7 @@ PLUGINS = {  # distribution -> (module, its source, entry point value)
     "needplug": ("needplug", NEEDPKG, "needplug"),
     "nonameplug": ("nonameplug", NONAME, "nonameplug"),
     "fileplug": ("fileplug", FILEPLUG, "fileplug"),
+    "readplug": ("readplug", READPLUG, "readplug"),
 }
 
 
@@ -235,6 +255,10 @@ def site(tmp_path_factory):
     from sclab import workflows
 
     workflows._registered.pop("fake_qc", None)  # sclab has no unregister: the other tests list sclab's own only
+    from sclab.io import unregister_reader
+
+    with contextlib.suppress(KeyError):
+        unregister_reader(".fakecsv")
     plugins.load()  # the plugins installed here registered again, as before these tests
 
 
@@ -455,3 +479,41 @@ def test_plugin_workflow_listed_and_set(data):
     from sclab.session import Session
 
     assert Session(rpc.S.adata.copy(), workflow="fake_qc").workflow.name == "Fake QC"
+
+
+def _fakecsv(path, n=30, g=12):
+    rng = np.random.default_rng(3)
+    counts = rng.poisson(2.0, (n, g))
+    df = pd.DataFrame(counts, index=[f"cell{i}" for i in range(n)], columns=[f"gene{j}" for j in range(g)])
+    df.to_csv(path)
+    return counts
+
+
+def test_plugin_dataset_reader_opens(site, tmp_path):
+    """A plugin's dataset type (sclab dev77 ``register_reader``, kind "adata"): env.info lists its suffix and format
+    name, dataset.inspect names it (the size check's Format), dataset.open reads it through sclab's read_adata in full
+    (not view only), and the generated code reads the file by its name. sclab's own types win over a
+    plugin's, and a type nobody reads stays refused."""
+    r = call("env.info")["readers"]
+    assert ".fakecsv" in r["adata"] and r["adata"][:3] == [".h5", ".h5ad", ".zarr"]
+    assert r["labels"] == {".fakecsv": "Fake CSV .fakecsv · readplug"}
+    path = tmp_path / "cells.fakecsv"
+    counts = _fakecsv(path)
+    info = call("dataset.inspect", path=str(path))
+    assert (info["format"], info["format_label"], info["bytes"], info["can_cap_barcodes"], info["n_obs"]) == (
+        "plugin", "Fake CSV .fakecsv · readplug", path.stat().st_size, False, None)
+    s = call("dataset.open", path=str(path), name="cells.fakecsv")
+    assert (s["n_obs"], s["n_vars"], s["name"], s.get("lazy")) == (30, 12, "cells.fakecsv", False)
+    assert np.array_equal(np.asarray(rpc.S.adata.X), counts.astype(np.float32))
+    assert call("step.panel_state", step="qc", params={}).get("needs_load") in (None, False)  # computable
+    assert "cells.fakecsv" in call("session.code")["code"]
+    # the reader, by name: case aside, longest suffix; sclab's own suffix first
+    assert rpc.plugin_reader("A/B.FAKECSV")[1] == ".fakecsv"
+    assert rpc.plugin_reader("https://h/x/cells.fakecsv?sig=1")[1] == ".fakecsv"
+    assert rpc.plugin_reader("cells.fakecsv.h5ad") is None and rpc.plugin_reader("cells.h5ad") is None
+    other = tmp_path / "cells.unknowncsv"
+    other.write_text("x\n")
+    assert call("dataset.inspect", path=str(other))["format"] == "other"
+    err = fail("dataset.open", path=str(other), name="cells.unknowncsv")
+    assert err["type"] == "ValueError" and ".fakecsv" in err["message"]
+    call("dataset.close")

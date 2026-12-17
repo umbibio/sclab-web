@@ -1,6 +1,9 @@
 <!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Workflows, Settings. With no dataset, History & tables is
-     disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. -->
+     disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
+     footer: the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
+     Settings › About. -->
 <script lang="ts">
+  import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import { ui, type Section } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
@@ -33,6 +36,7 @@
       <span>{label}</span>
     </button>
   {/each}
+  <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => appVersion.openAbout()}>{appVersion.label}</button>
 </nav>
 
 <style>
@@ -67,6 +71,20 @@
   button.off {
     color: var(--sc-rail-faint, var(--sc-faint));
     cursor: not-allowed;
+  }
+  /* the footer under the last item: the version, monospace 11 px muted; wraps after "-" in the 72 px rail */
+  button.ver {
+    min-height: 0;
+    margin-top: auto;
+    padding: var(--sc-s-1) 2px;
+    color: var(--sc-muted);
+    font-family: var(--sc-font-mono);
+    font-size: 11px;
+    font-weight: normal;
+    overflow-wrap: anywhere;
+  }
+  button.ver:hover {
+    color: var(--sc-ink);
   }
   button.on {
     background: var(--sc-rail-active-bg, var(--sc-accent-soft));

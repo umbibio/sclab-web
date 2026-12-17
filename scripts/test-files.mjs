@@ -176,6 +176,11 @@ eq(F.refsIn({ path: `/files/${sha}/a.csv`, list: [`/files/${sha}/b.csv`, 'x'] })
 eq(F.mapRefs({ path: `/k/files/${sha}/a.csv`, on: 'x' }, (r) => F.pyodidePath(r.sha256, 'b.csv')), { path: `/files/${sha}/b.csv`, on: 'x' }, 'mapRefs');
 eq(['m.gmt', 'ref.h5ad', 'model.pkl', 'cell_markers.csv', 'x.tsv', 'notes.pdf'].map((x) => F.detectKind(x)), ['gene_sets', 'reference', 'model', 'markers', 'table', 'other'], 'detectKind by name');
 eq(F.detectKind('table.csv', 'gene,cell_type\n'), 'markers', 'detectKind: a gene column beside a cell type column');
+// sclab dev77: a plugin's dataset type (env.info readers.adata past sclab's own) is a Reference dataset, as a .h5ad
+F.setDatasetSuffixes(['.h5', '.h5ad', '.zarr', '.plugdata']);
+eq([F.detectKind('cells.PLUGDATA'), F.detectKind('cells.unknowndata'), F.kindAccepts('reference')('cells.plugdata'), F.kindAccepts('table')('cells.plugdata')], ['reference', 'other', true, false], 'a plugin dataset type: Reference dataset');
+F.setDatasetSuffixes(null);
+eq([F.detectKind('cells.plugdata'), F.kindAccepts('reference')('cells.plugdata')], ['other', false], 'no plugin: not a dataset');
 const pv = F.textPreview('m.csv', 'a,b,c,d,e,f,g\n' + Array.from({ length: 7 }, (_, i) => `${i},1,2,3,4,5,6`).join('\n'), true);
 eq([pv.columns, pv.rows.length, pv.rows[0], pv.n_rows, pv.n_cols], [['a', 'b', 'c', 'd', 'e', 'f'], 5, ['0', '1', '2', '3', '4', '5'], 7, 7], 'textPreview: 5 rows × 6 columns, the size');
 eq(F.textPreview('m.csv', 'a,b\n1,2\n3,', false).n_rows, null, 'textPreview: a cut text has no row count');

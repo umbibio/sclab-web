@@ -4,7 +4,7 @@
 <script lang="ts">
   import { fmtSize } from '../../state/clock.svelte';
   import { gb, WASM_LIMIT } from '../../sizing';
-  import { FMT_LONG, dirFromEntry, dirFromInput, formatOf, picker } from '../../state/picker.svelte';
+  import { datasetReaders, dirFromEntry, dirFromInput, fmtLong, formatOf, picker } from '../../state/picker.svelte';
   import Icon from '../Icon.svelte';
 
   let input: HTMLInputElement;
@@ -35,6 +35,14 @@
           : '',
   );
 
+  /** the plugins' dataset types after sclab's own (sclab dev77): ", .loom" */
+  // plugin file types after the built-in ones: up to 2 listed, more as "+ n more" with all of them in the tooltip
+  const pluginSuffixes = $derived(datasetReaders.formats.map((f) => f.suffix));
+  const pluginTypes = $derived(
+    pluginSuffixes.length > 2 ? `, ${pluginSuffixes.slice(0, 2).join(', ')} + ${pluginSuffixes.length - 2} more` : pluginSuffixes.map((x) => `, ${x}`).join(''),
+  );
+  const pluginTitle = $derived(pluginSuffixes.length > 2 ? pluginSuffixes.join(', ') : undefined);
+
   function take(files: FileList | null | undefined) {
     const f = files?.[0];
     if (f) picker.setFile(f);
@@ -51,7 +59,7 @@
   }
 </script>
 
-<input name="picker-local-file" bind:this={input} class="visually-hidden" type="file" accept=".h5ad,.h5" tabindex="-1" onchange={(e) => take(e.currentTarget.files)} />
+<input name="picker-local-file" bind:this={input} class="visually-hidden" type="file" accept={['.h5ad,.h5', datasetReaders.accept].filter(Boolean).join(',')} tabindex="-1" onchange={(e) => take(e.currentTarget.files)} />
 <input
   name="picker-local-folder"
   bind:this={folder}
@@ -78,7 +86,7 @@
   >
     <Icon name="upload" size={24} style="color:var(--sc-muted)" />
     <strong>Drop a file or folder here</strong>
-    <span class="cap">Files: .h5ad, 10x .h5 · folders: .zarr, 10x mtx</span>
+    <span class="cap" title={pluginTitle}>Files: .h5ad, 10x .h5{pluginTypes} · folders: .zarr, 10x mtx</span>
     <span class="choose">
       <button type="button" class="btn" data-sc="btn-primary" onclick={() => input.click()}>Choose a file</button>
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => folder.click()}>Choose a folder</button>
@@ -92,7 +100,7 @@
         <strong class="mono">{picked.name}</strong>
         {#if mtx}<span class="badge" class:maybe={mtx.det.status === 'maybe'}>{mtx.det.status === 'mtx' ? '10x mtx' : 'Maybe 10x mtx'}</span>{/if}
       </span>
-      <span class="cap">{mtx ? `${mtx.files.length} files · ${fmtSize(picked.bytes)}` : `${fmtSize(picked.bytes)}${fmt ? `, ${FMT_LONG[fmt]}` : ''}`}</span>
+      <span class="cap">{mtx ? `${mtx.files.length} files · ${fmtSize(picked.bytes)}` : `${fmtSize(picked.bytes)}${fmt ? `, ${fmtLong(fmt, picked.name)}` : ''}`}</span>
     </div>
     <button type="button" class="btn btn-sm" data-sc="btn-quiet" onclick={() => picker.setFile(null)}>Remove</button>
   </div>
