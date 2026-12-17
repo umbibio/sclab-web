@@ -1,7 +1,8 @@
 <!-- The scrolling part of a paged table (result tables, Cells, Genes): its own scroll with a sticky sortable
      header and a sticky first column, then the rows. Columns carry what a click acts on: with `entity`, the row stands
      for that column's value (a gene) and is a button; a column with `act` makes its cells buttons that act on the
-     column itself (an obs column: color by it). Search, count and paging belong to the caller. -->
+     column itself (an obs column: color by it). Search, count and paging belong to the caller. Without `onsort` the
+     header is plain text; `padTop` / `padBottom` hold the place of rows left out (a caller's virtual scrolling). -->
 <script lang="ts" module>
   export type Cell = string | number | null;
 
@@ -45,6 +46,8 @@
     danger = false,
     after,
     scroller = $bindable(),
+    padTop = 0,
+    padBottom = 0,
   }: {
     label: string;
     columns: GridColumn[];
@@ -53,7 +56,8 @@
     first: number;
     total: number;
     sort: { column: string; desc: boolean } | null;
-    onsort: (name: string) => void;
+    /** absent: the header is plain text (no sorting) */
+    onsort?: (name: string) => void;
     full?: boolean;
     dim?: boolean;
     /** column (in `columns`) whose value the row stands for; the row is a button */
@@ -69,6 +73,9 @@
     /** under the rows, after the message (a note with an action) */
     after?: Snippet;
     scroller?: HTMLDivElement;
+    /** px above and below the rows: the rows a virtual window leaves out */
+    padTop?: number;
+    padBottom?: number;
   } = $props();
 
   const grid = $derived(columns.map((c) => c.w).join(' '));
@@ -89,14 +96,19 @@
     <div role="row" class="row head" style="grid-template-columns:{grid}">
       {#each columns as c (c.name)}
         <span role="columnheader" aria-sort={sortLabel(c.name)} class="hcell" class:r={c.right}>
-          <button type="button" data-sc="btn-ghost" class="hbtn" class:on={sort?.column === c.name} title={c.title} onclick={() => onsort(c.name)}>
-            <span class="hlabel">{c.label}</span>
-            {#if sort?.column === c.name}<Icon name={sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
-          </button>
+          {#if onsort}
+            <button type="button" data-sc="btn-ghost" class="hbtn" class:on={sort?.column === c.name} title={c.title} onclick={() => onsort(c.name)}>
+              <span class="hlabel">{c.label}</span>
+              {#if sort?.column === c.name}<Icon name={sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}
+            </button>
+          {:else}
+            <span class="hbtn plain" title={c.title}><span class="hlabel">{c.label}</span></span>
+          {/if}
         </span>
       {/each}
     </div>
     <div role="rowgroup">
+      {#if padTop > 0}<div class="pad" aria-hidden="true" style="height:{padTop}px"></div>{/if}
       {#each rows as r, ri (first + ri)}
         {#if ent}
           {@const gv = ent.at >= 0 ? r[ent.at] : null}
@@ -134,6 +146,7 @@
           </div>
         {/if}
       {/each}
+      {#if padBottom > 0}<div class="pad" aria-hidden="true" style="height:{padBottom}px"></div>{/if}
     </div>
     {#if message}
       <p class="empty" class:danger>{message}</p>
@@ -232,6 +245,9 @@
     white-space: nowrap;
     color: var(--sc-muted);
     cursor: pointer;
+  }
+  .hbtn.plain {
+    cursor: default;
   }
   .hbtn.on {
     color: var(--sc-ink);

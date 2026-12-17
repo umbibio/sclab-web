@@ -12,6 +12,7 @@
   import { historyRows } from './historyRows';
   import { LAB } from '../../state/labStrings';
   import { files } from '../../state/files.svelte';
+  import ViewsLink from '../results/ViewsLink.svelte';
 
   // library files show their current names: the library of the backend in use
   $effect(() => {
@@ -77,6 +78,7 @@
           {#if r.rp}
             <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
           {/if}
+          {#if r.index !== null}<ViewsLink entry={r.index} />{/if}
         </td>
         <td class="params">
           {#each r.parts as part, j (j)}{#if part.mono || part.muted || part.title}<span class:mono={part.mono} class:muted={part.muted} title={part.title}>{part.text}</span>{:else}{part.text}{/if}{/each}
