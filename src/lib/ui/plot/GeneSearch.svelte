@@ -9,9 +9,10 @@
   import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
   import { plots } from '../../state/plots.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
+  import { GS_W } from '../../state/genes';
   import Icon from '../Icon.svelte';
 
-  let { width = 200 }: { width?: number } = $props();
+  let { width = GS_W }: { width?: number } = $props();
 
   const gene = $derived(plots.geneNow);
   const locked = $derived(!!pseudotime.drawing);
@@ -268,8 +269,8 @@
     position: absolute;
     z-index: 40;
     top: calc(100% + var(--sc-s-1));
-    left: 0;
-    width: 280px;
+    right: 0;
+    width: 320px;
     box-sizing: border-box;
     padding: var(--sc-s-1);
     display: flex;

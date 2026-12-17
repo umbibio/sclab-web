@@ -4,11 +4,19 @@
      shows nothing; user 2026-12-09) and × Clear selection. Locked look (surface-2, line-soft) while a Guided Pseudotime path is drawn. A
      click opens the Select tab. -->
 <script lang="ts">
+  import { tick } from 'svelte';
   import { fmtCount } from '../../nb';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { maskReason, selection, summaryOf } from '../../state/selection.svelte';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
+
+  /** `compact`: the count only (the plot row folds the summary away when space is short); `fullW`: the width with the
+   *  summary and the mask tag, measured while they are hidden (position absolute), for the plot row's folding; `countW`: the width with the count only. */
+  let { compact = false, fullW = $bindable(0), countW = $bindable(0) }: { compact?: boolean; fullW?: number; countW?: number } = $props();
+  let box = $state<HTMLDivElement>();
+  let summaryEl = $state<HTMLElement>();
+  let tagEl = $state<HTMLElement>();
 
   const sel = $derived(selection.current);
   const locked = $derived(!!pseudotime.drawing);
@@ -19,14 +27,26 @@
   const aria = $derived(
     sel ? `Selection: ${count}, ${summary}${why ? ', not reproducible as code, recorded as a cell mask' : ''}` : 'No selection',
   );
+  $effect(() => {
+    void [sel, summary, why, compact];
+    const el = box;
+    if (!el) return;
+    void tick().then(() => {
+      // the summary's natural width (clipped or hidden, its scrollWidth is whole) and the tag's, each with its 8 px gap
+      const sum = summaryEl ? summaryEl.scrollWidth - (compact ? 0 : summaryEl.offsetWidth) + (compact ? 8 : 0) : 0;
+      const tag = compact && tagEl ? tagEl.offsetWidth + 8 : 0;
+      fullW = Math.ceil(el.offsetWidth + sum + tag);
+      countW = Math.ceil(compact ? el.offsetWidth : el.offsetWidth - (summaryEl ? summaryEl.offsetWidth + 8 : 0) - (tagEl ? tagEl.offsetWidth + 8 : 0));
+    });
+  });
 </script>
 
-<div class="chip" class:on={!!sel} class:locked role="group" aria-label={aria}>
+<div class="chip" class:on={!!sel} class:locked class:compact bind:this={box} role="group" aria-label={aria}>
   <button type="button" class="body" title="Open the Select tab" onclick={() => ui.openTab('select')}>
     {#if sel}
       <strong class="count">{count}</strong>
-      <span class="summary" title={summary}>{summary}</span>
-      {#if why}<span class="tag" title={maskTip}><Icon name="triangle-alert" size={14} />Mask only</span>{/if}
+      <span class="summary" bind:this={summaryEl} title={summary}>{summary}</span>
+      {#if why}<span class="tag" bind:this={tagEl} title={maskTip}><Icon name="triangle-alert" size={14} />Mask only</span>{/if}
     {:else}
       <Icon name="lasso" size={16} style="color:var(--sc-muted)" />
       <span class="none">No selection</span>
@@ -89,6 +109,12 @@
   .count {
     font-weight: var(--sc-fw-semibold);
     font-variant-numeric: tabular-nums;
+  }
+  .compact .summary,
+  .compact .tag {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
   }
   .summary {
     min-width: 0;
