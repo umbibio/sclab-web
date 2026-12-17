@@ -89,9 +89,12 @@ ui.screen = 'workspace';
   let h = html(WorkflowsPage);
   const head = h.match(/<div class="lhead">([\s\S]*?)<\/div>/)?.[1] ?? '';
   ok(/<h2>Workflows<\/h2>/.test(head), 'the list header: the title');
-  ok(/<button[^>]*data-sc="btn-primary"[^>]*>[\s\S]*New workflow<\/button>/.test(head), 'right of the title: the primary "New workflow"');
-  eq(NEW_WF_TEXT, { button: 'New workflow', item: 'New workflow…', none: 'No workflows yet' }, 'the strings');
-  ok(!/>New<\/button>/.test(h) && !/<\/svg>New\s*<\/button>/.test(h), 'the list foot\'s old "New" is gone');
+  ok(!/<button/.test(head), 'nothing right of the title');
+  eq(NEW_WF_TEXT, { button: 'New workflow', short: 'New', item: 'New workflow…', none: 'No workflows yet' }, 'the strings');
+  const custom = h.match(/<div class="ghead grow[^"]*">([\s\S]*?)<\/div>/)?.[1] ?? '';
+  ok(/<span>Custom<\/span>/.test(custom), 'the Custom header is shown');
+  ok(/<button[^>]*class="gnew[^"]*"[^>]*data-sc="btn-ghost"[^>]*>[\s\S]*New\s*<\/button>/.test(custom), 'a quiet "+ New" right of the Custom header');
+  ok(!/data-sc="btn-primary"[^>]*>[\s\S]{0,200}New workflow/.test(h), 'no accent button');
   ok(text(h).includes('Import…'), 'Import… stays');
 
   h = html(WorkflowPicker, { open: true });

@@ -24,7 +24,7 @@ const plural = (n: number, one: string, many: string) => fmtCount(n, one, many);
 /** The workflow lists' words (designer's spec 2026-12-16: plugin workflows in the picker). */
 export const WF_TEXT = { builtin: 'Built-in', plugins: 'From plugins', custom: 'Custom' } as const;
 /** New workflow (feedback-2026-12-17 1a): the Workflows page's primary action, the picker's first item, the empty page */
-export const NEW_WF_TEXT = { button: 'New workflow', item: 'New workflow…', none: 'No workflows yet' } as const;
+export const NEW_WF_TEXT = { button: 'New workflow', short: 'New', item: 'New workflow…', none: 'No workflows yet' } as const;
 
 /** The picker's groups: sclab's built-ins, then the plugins' workflows (sclab dev75: `plugin` set), then the custom
  *  ones; empty groups left out. */
