@@ -4,7 +4,9 @@
      opens the switcher; View only is disabled and Export hidden. The backend button (Pyodide, or "Kernel · host:port" with the connection's state) opens Settings → Backend; with a
      kernel the save state reads "No restore points". The counts layer's caveat (sclab dev76): a small amber "Check
      counts" tag after the dataset opens Layer roles, until another Raw counts layer is picked or Keep confirms it
-     (state/countsCheck.svelte.ts). Not built: Saved state in the browser, Source. -->
+     (state/countsCheck.svelte.ts). A newer deployed version (live address only, state/appVersion.svelte.ts): a quiet
+     "New version · Reload" tag at the start of the right side, × dismisses it. Not built: Saved state in the browser,
+     Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
@@ -23,6 +25,7 @@
   import ViewOnlySwitch from './ViewOnlySwitch.svelte';
   import DatasetMenu from './DatasetMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
+  import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
   import { lab } from '../../state/lab.svelte';
   import { LAB } from '../../state/labStrings';
 
@@ -237,6 +240,14 @@
 
   <div class="spacer"></div>
 
+  {#if appVersion.notice}
+    <span class="vnew" data-version-notice>
+      <button type="button" class="vreload" title={VERSION_TEXT.noticeTip(appVersion.notice)} onclick={() => appVersion.reload()}>{VERSION_TEXT.notice}</button>
+      <button type="button" class="vx" aria-label={VERSION_TEXT.dismiss} title={VERSION_TEXT.dismiss} onclick={() => appVersion.dismiss()}
+        ><Icon name="x" size={12} /></button
+      >
+    </span>
+  {/if}
   {#if jobText}
     <span class="job" role="status" title={jobText}>
       <Icon name="loader-circle" size={14} spin />
@@ -434,6 +445,36 @@
     line-height: 18px;
     white-space: nowrap;
     cursor: pointer;
+  }
+  /* the new-version notice: accent text, no fill */
+  .vnew {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    white-space: nowrap;
+  }
+  .vnew button {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 2px;
+    border: 0;
+    background: none;
+    color: var(--sc-top-accent-ink, var(--sc-accent-ink));
+    font-family: inherit;
+    font-size: var(--sc-fs-sm);
+    line-height: 18px;
+    cursor: pointer;
+  }
+  .vnew .vreload:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .vnew .vx {
+    color: var(--sc-top-muted);
+  }
+  .vnew .vx:hover {
+    color: var(--sc-top-ink);
   }
   .nbtag {
     flex: 0 0 auto;

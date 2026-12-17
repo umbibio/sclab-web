@@ -55,7 +55,11 @@ function kernelPage(): Plugin {
 
 export default defineConfig({
   plugins: [svelte(), reachWorker(), ...(kernelBuild ? [kernelPage()] : [])],
-  define: { __APP_VERSION__: JSON.stringify(pkg.version) },
+  define: {
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    // the live address (scripts/deploy-pages.mjs sets VITE_SCLAB_LIVE_URL for its build): never in the kernel build
+    ...(kernelBuild && { 'import.meta.env.VITE_SCLAB_LIVE_URL': '""' }),
+  },
   server: { headers: isolation },
   preview: { headers: isolation },
   worker: { format: 'es' },
