@@ -7,9 +7,13 @@
      Inferred roles (designer's spec, cautious inference): an inferred row's muted "Suggested" tag after its select
      (tooltip: why) until the user changes or confirms it; an unset row's select reads "Choose a role" and, while any
      row is unset, "Matrices without a role are ignored" under the table; a name its content contradicts: the Detected
-     cell amber ("Named counts · not whole numbers"); adata.raw with other genes: a muted row, "Not usable". -->
+     cell amber ("Named counts · not whole numbers"); adata.raw with other genes: a muted row, "Not usable".
+     The counts layer's caveat (sclab dev76, `counts`: the step Layer roles only): its row's Detected cell amber with the
+     reason ("Scaled or other · not whole numbers"), and "Keep" (`onkeep`) to confirm it while the header's "Check
+     counts" tag shows (`keep`). -->
 <script lang="ts">
-  import type { LayerRole, RawOther, RoleMatrix } from '../../backend';
+  import type { CountsWarning, LayerRole, RawOther, RoleMatrix } from '../../backend';
+  import { COUNTS_TEXT, countsDetected } from '../../state/countsCheck.svelte';
   import {
     ANALYZE_LABEL,
     analyzeNote,
@@ -42,6 +46,9 @@
     locked = false,
     prefix,
     onchange,
+    counts = null,
+    keep = false,
+    onkeep,
   }: {
     matrices: RoleMatrix[];
     hasX: boolean;
@@ -54,6 +61,11 @@
     /** the fields' name prefix ("size-roles", "step-roles") */
     prefix: string;
     onchange: (form: RolesForm) => void;
+    /** the counts layer's caveat (sclab dev76): its row's Detected cell amber */
+    counts?: CountsWarning | null;
+    /** "Keep" shows in that row (the caveat isn't confirmed yet) */
+    keep?: boolean;
+    onkeep?: () => void;
   } = $props();
 
   const names = $derived(matrices.map((m) => m.name));
@@ -83,7 +95,9 @@
       {#each matrices as m (m.name)}
         <tr>
           <td class="mono">{m.name}</td>
-          {#if m.conflict}<td class="amber-cell">{m.conflict}</td>{:else}<td class="muted">{m.label}</td>{/if}
+          {#if m.conflict}<td class="amber-cell">{m.conflict}</td>{:else if counts && counts.layer === m.name}<td class="amber-cell" data-counts-cell
+              >{countsDetected(m.label, counts)}</td
+            >{:else}<td class="muted">{m.label}</td>{/if}
           <td>
             <div class="cell">
               <select
@@ -104,6 +118,9 @@
                 {#each roleOptions(form.roles, m.name) as o (o.value)}<option value={o.value} disabled={o.disabled}>{o.label}</option>{/each}
               </select>
               {#if tagged(m)}<span class="tag" title={suggestedTip(m.hint!, form.roles[m.name])}>{SUGGESTED}</span>{/if}
+              {#if keep && onkeep && counts?.layer === m.name}<button type="button" class="btn btn-sm keep" data-sc="btn-secondary" disabled={locked} onclick={onkeep}
+                  >{COUNTS_TEXT.keep}</button
+                >{/if}
             </div>
             {#if notWhole(m.kind, form.roles[m.name])}<span class="amber">{NOT_WHOLE}</span>{/if}
           </td>
@@ -195,6 +212,9 @@
   }
   .amber-cell {
     color: var(--sc-warn-ink);
+  }
+  .keep {
+    flex: none;
   }
   tr.off td {
     color: var(--sc-muted);

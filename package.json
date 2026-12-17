@@ -69,6 +69,7 @@
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",
     "test:warmup": "node scripts/test-warmup.mjs",
     "test:dev76": "node scripts/test-dev76-state.mjs",
+    "test:dev76-ui": "node scripts/test-dev76-ui.mjs",
     "test:result-views": "node scripts/test-result-views-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },

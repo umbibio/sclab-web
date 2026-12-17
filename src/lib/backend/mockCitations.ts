@@ -1,6 +1,7 @@
 // The mock backend's citations.list / citations.export (sclab_web.citations): sclab's rendering of a few real
 // references (sclab.citation, copied), attributed to the mock History's steps by a fixed map.
 import type { CitationEntry, CitationList, CitationRef, CitationUse, HistoryEntry } from './protocol';
+import { MOCK_RESOURCE } from './mockDev76';
 
 export const MOCK_REFS: Record<string, CitationRef> = {
   "sclab": {
@@ -101,6 +102,14 @@ const STEP_KEYS: Record<string, string[]> = {
   'Guided Pseudotime': ['sclab'],
 };
 
+/** The citation keys of the built-in resources a run used (sclab dev76 `<prefix>_resource`): sclab records the
+ *  resource's key for the run. */
+function resourceKeys(params: Record<string, unknown> | null | undefined): string[] {
+  return Object.entries(params ?? {}).flatMap(([k, v]) =>
+    k.endsWith('_resource') && v === MOCK_RESOURCE.name && MOCK_RESOURCE.citation && MOCK_REFS[MOCK_RESOURCE.citation] ? [MOCK_RESOURCE.citation] : [],
+  );
+}
+
 /** as sclab_web.citations.option */
 export function mockOption(step: string, params: Record<string, unknown> | undefined): string | null {
   const p = params ?? {};
@@ -139,7 +148,7 @@ function collect(history: HistoryEntry[], parents: MockCiteParent[]): CitationEn
   );
   history.forEach((e, i) => {
     if ((e.status ?? 'success') !== 'success') return;
-    for (const k of STEP_KEYS[e.step] ?? []) add(k, { index: i, parent: null, step: e.step, slot: e.slot ?? null, slot_label: e.slot_label ?? null, option: mockOption(e.step, e.params) }, 1e6 + i);
+    for (const k of new Set([...(STEP_KEYS[e.step] ?? []), ...resourceKeys(e.params)])) add(k, { index: i, parent: null, step: e.step, slot: e.slot ?? null, slot_label: e.slot_label ?? null, option: mockOption(e.step, e.params) }, 1e6 + i);
   });
   DEFAULTS.forEach((k, j) => first.has(k) || first.set(k, 1e9 + j));
   const out = [...first.entries()].map(([k, order]): CitationEntry & { order: number } => {

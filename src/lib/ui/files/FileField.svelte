@@ -5,8 +5,11 @@
      of the field's kind selectable and the rest greyed out (KIND_FILES), copied into Files as that kind, then chosen.
      StepPanel renders it for any File param (sclab dev74 schema.File, a plugin's too): `kind` and `accept` from the
      param (fileParamField); `takes` limits the picker's files and the dialog's to its suffixes. Attach Metadata uses
-     TableField instead (its match line, no rows). The value is the library path, or null before a file is chosen. -->
+     TableField instead (its match line, no rows). The value is the library path, or null before a file is chosen.
+     A param with built-in resources (sclab dev76 `resources`): the picker's "Built-in" section; a chosen one's cached
+     file is the value. -->
 <script lang="ts">
+  import type { ResourceChoice } from '../../backend';
   import { FILES_TEXT as T, kindAccepts, kindFor, type FileKind } from '../../files';
   import { dataset } from '../../state/dataset.svelte';
   import { files, FileFieldState } from '../../state/files.svelte';
@@ -27,6 +30,7 @@
     locked = false,
     accept = '',
     takes = undefined,
+    resources = [],
     onchange,
   }: {
     step: string;
@@ -37,6 +41,8 @@
     locked?: boolean;
     accept?: string;
     takes?: (name: string) => boolean;
+    /** the param's built-in resources (sclab dev76) */
+    resources?: ResourceChoice[];
     onchange: (path: string) => void;
   } = $props();
 
@@ -44,6 +50,7 @@
   const path = $derived(typeof value === 'string' ? value : '');
   // svelte-ignore state_referenced_locally
   const st = new FileFieldState(kind, (f) => onchange(f.path), takes);
+  st.onResource = (p) => onchange(p);
   // the value, or the library, changed: what it names here
   $effect(() => {
     void files.list;
@@ -74,7 +81,7 @@
 
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
-  <FilePicker {st} id={uid} {locked} {busy} {accept} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
+  <FilePicker {st} id={uid} {locked} {busy} {accept} {resources} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
   {#if st.status === 'ok'}
     <button type="button" class="disc" data-sc="btn-quiet" aria-expanded={st.previewOpen} onclick={() => void st.togglePreview()}>
       <Icon name={st.previewOpen ? 'chevron-down' : 'chevron-right'} size={16} />{T.preview}

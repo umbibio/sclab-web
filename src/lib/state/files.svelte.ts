@@ -25,6 +25,7 @@ import {
   type LibraryFile,
   type ResolveStatus,
 } from '../files';
+import { resources, type ResourceState } from './resources.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
@@ -443,6 +444,13 @@ export class FileFieldState {
   previewOpen = $state(false);
   preview = $state.raw<FilePreview | null>(null);
   previewError = $state('');
+  /** sclab dev76: the built-in resource chosen here last (its download's progress and error, Retry); null once a
+   *  library file is chosen */
+  resource = $state<string | null>(null);
+  /** the value it names (a library path, a resource's cached file, any path) */
+  value = $state('');
+  /** a built-in resource fetched: its file becomes the value (FileField: the param; TableField: previewed, then set) */
+  onResource: ((path: string, name: string) => void) | null = null;
   private seq = 0;
   private path = '';
 
@@ -473,6 +481,7 @@ export class FileFieldState {
       this.previewError = '';
     }
     this.path = path;
+    this.value = path;
     const r = libRef(path);
     if (!path) {
       [this.status, this.file, this.recorded] = ['empty', null, ''];
@@ -494,8 +503,45 @@ export class FileFieldState {
     }
   }
 
-  /** the button's text: "markers.csv · 24 KB", "Choose a file", "markers.csv · missing", ... */
+  /** The built-in resource the value is (its cached file, fetched by this page), else null: the field shows its name
+   *  with the "Built-in" tag. */
+  get builtIn(): string | null {
+    const v = this.value;
+    if (!v) return null;
+    for (const [name, s] of Object.entries(resources.states)) if (s.path === v) return name;
+    return null;
+  }
+
+  /** The chosen resource's download while it runs or after it failed (the field's progress line, or its error with
+   *  Retry); null otherwise. */
+  get download(): (ResourceState & { name: string; line: string }) | null {
+    const name = this.resource;
+    const s = name ? resources.states[name] : undefined;
+    const line = name ? resources.line(name) : null;
+    return name && s && line && (s.status === 'downloading' || s.status === 'error') ? { ...s, name, line } : null;
+  }
+
+  /** A built-in resource chosen in the picker: fetched into the backend's cache (once; progress in `download`), then
+   *  its file is the value (`onResource`). False when the download failed (Retry: `retryResource`) or another choice
+   *  came meanwhile. */
+  async useResource(name: string): Promise<boolean> {
+    this.open = false;
+    this.resource = name;
+    const path = await resources.get(name);
+    if (!path || this.resource !== name) return false;
+    this.onResource?.(path, name);
+    return true;
+  }
+
+  /** "Retry" after a failed download. */
+  retryResource(): Promise<boolean> {
+    return this.resource ? this.useResource(this.resource) : Promise.resolve(false);
+  }
+
+  /** the button's text: "markers.csv · 24 KB", "Choose a file", "markers.csv · missing", a built-in resource's name, ... */
   get label(): string {
+    const b = this.builtIn;
+    if (b) return b;
     if (this.status === 'ok' && this.file) return T.fieldValue(this.file.name, this.file.size);
     if (this.status === 'missing') return T.missing(this.recorded);
     if (this.status === 'changed') return T.changed(this.recorded);
@@ -522,11 +568,13 @@ export class FileFieldState {
 
   choose(f: LibraryFile) {
     this.open = false;
+    this.resource = null;
     this.pick(f);
   }
 
   /** "Use current": the file of that name now (status changed). */
   useCurrent() {
+    this.resource = null;
     if (this.file) this.pick(this.file);
   }
 
@@ -534,7 +582,10 @@ export class FileFieldState {
    *  kindFor); the new file is chosen. */
   upload(file: Blob & { name?: string }) {
     this.open = false;
-    files.openAdd(file, kindFor(this.kinds, file.name ?? ''), (f) => this.pick(f));
+    files.openAdd(file, kindFor(this.kinds, file.name ?? ''), (f) => {
+      this.resource = null;
+      this.pick(f);
+    });
   }
 
   async togglePreview(b: Backend = runtime.backend) {

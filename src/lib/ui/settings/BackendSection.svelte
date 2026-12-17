@@ -1,9 +1,11 @@
 <!-- Settings → Backend (LayoutB.dc.html "Backend"): where Python runs. Segment Browser (Pyodide) | Jupyter kernel; the
      browser's card while it is in use, "Browser in use until connected" above the kernel form until Connect; a kernel
      in use shows its status in KernelConnect (Disconnect: back to the browser through runtime.switchBackend). The local
-     app (served by Jupyter) has no segment, a read-only card. -->
+     app (served by Jupyter) has no segment, a read-only card. A kernel whose machine has R: the "Use R methods" switch
+     (sclab dev76, off by default, kept per server address: state/rMethods.svelte.ts); hidden elsewhere. -->
 <script lang="ts">
   import { gbText, kernelUi } from '../../state/kernel.svelte';
+  import { rMethods, R_TEXT } from '../../state/rMethods.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
   import { WASM_LIMIT } from '../../sizing';
@@ -13,6 +15,8 @@
   const local = kernelUi.local;
   const kernel = $derived(runtime.backend.kind === 'kernel');
   const shown = $derived(kernel ? 'kernel' : kernelUi.seg);
+  /** R methods: a kernel that answered settings.r and has R */
+  const rShown = $derived(kernel && rMethods.loaded && rMethods.available && runtime.switching !== 'pyodide');
   const SEGS = [
     ['pyodide', 'Browser (Pyodide)'],
     ['kernel', 'Jupyter kernel'],
@@ -62,6 +66,24 @@
   {/if}
   {#if local || kernel || shown === 'kernel'}
     <KernelConnect />
+  {/if}
+  {#if rShown}
+    <div class="rset">
+      <button
+        type="button"
+        role="switch"
+        class="sw"
+        class:on={rMethods.useR}
+        aria-checked={rMethods.useR}
+        aria-describedby="set-r-note"
+        disabled={rMethods.busy}
+        onclick={() => void rMethods.set(!rMethods.useR)}
+      >
+        <span class="track" aria-hidden="true"><span class="knob"></span></span>
+        <span class="swl">{R_TEXT.label}</span>
+      </button>
+      <span class="rnote" id="set-r-note">{R_TEXT.note}</span>
+    </div>
   {/if}
   {#if kernel && runtime.switching !== 'pyodide'}
     <RunningKernels />
@@ -145,6 +167,64 @@
     line-height: var(--sc-lh-body);
     color: var(--sc-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .rset {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sw {
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--sc-ink);
+    cursor: pointer;
+  }
+  .sw:disabled {
+    cursor: default;
+    opacity: 0.7;
+  }
+  .swl {
+    font-weight: var(--sc-fw-medium);
+  }
+  .track {
+    position: relative;
+    display: block;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 16px;
+    box-sizing: border-box;
+    border-radius: 3px;
+    border: 1px solid var(--sc-field, var(--sc-line-strong));
+    background: var(--sc-surface);
+  }
+  .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--sc-field, var(--sc-line-strong));
+  }
+  .sw.on .track {
+    border-color: var(--sc-ink);
+    background: var(--sc-ink);
+  }
+  .sw.on .knob {
+    left: 12px;
+    background: var(--sc-surface);
+  }
+  .rnote {
+    padding-left: calc(26px + var(--sc-s-2));
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    line-height: var(--sc-lh-body);
   }
   .muted {
     margin: 0;

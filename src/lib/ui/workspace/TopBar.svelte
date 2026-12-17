@@ -2,11 +2,14 @@
      job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), the Messages
      bell (MessagesBell), full screen, Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
      opens the switcher; View only is disabled and Export hidden. The backend button (Pyodide, or "Kernel · host:port" with the connection's state) opens Settings → Backend; with a
-     kernel the save state reads "No restore points". Not built: Saved state in the browser, Source. -->
+     kernel the save state reads "No restore points". The counts layer's caveat (sclab dev76): a small amber "Check
+     counts" tag after the dataset opens Layer roles, until another Raw counts layer is picked or Keep confirms it
+     (state/countsCheck.svelte.ts). Not built: Saved state in the browser, Source. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import { clock, fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
+  import { countsCheck, COUNTS_TEXT } from '../../state/countsCheck.svelte';
   import { datasets, sourceTip } from '../../state/datasets.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { backendButton } from '../../state/kernelLock.svelte';
@@ -157,6 +160,11 @@
       </button>
       {#if datasets.menu}<DatasetMenu />{/if}
     </span>
+    {#if countsCheck.tag}
+      <button type="button" class="cctag" data-counts-tag title={countsCheck.warning?.text} onclick={() => countsCheck.openRoles()}
+        ><Icon name="triangle-alert" size={12} />{COUNTS_TEXT.tag}</button
+      >
+    {/if}
   {:else}
     <span class="ds-wrap" data-ds-wrap>
       <button
@@ -410,6 +418,22 @@
   .kwhy {
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
+  }
+  .cctag {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-warn-line);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-warn-soft);
+    color: var(--sc-top-warn);
+    font-family: inherit;
+    font-size: var(--sc-fs-sm);
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
   }
   .nbtag {
     flex: 0 0 auto;

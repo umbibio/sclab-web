@@ -11,7 +11,8 @@
      Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
      Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
      in 1D "Scale" for a column or a gene (Linear | Log | Log (x+1)); none for embeddings.
-     Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode). -->
+     Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode).
+     At the top, the "Presets" menu (sclab dev76 plot presets: PresetsMenu), hidden when none applies. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -42,6 +43,7 @@
   import { SCALES, type AxisScale } from '../../plot/scale';
   import { COLORMAP_FIELD, SCALE_FIELD, SCALE_LABEL } from '../../plot/scaleText';
   import Icon from '../Icon.svelte';
+  import PresetsMenu from './PresetsMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
 
   const c = $derived(plots.shownControls);
@@ -250,6 +252,7 @@
       <p class="drawlock" role="status"><Icon name="lock" size={14} />Locked while drawing · finish or abandon to change</p>
     {/if}
     <fieldset class="all" disabled={!!pseudotime.drawing}>
+    <PresetsMenu />
 
     <fieldset>
       <legend>Axes</legend>
