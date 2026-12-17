@@ -9,7 +9,7 @@
   import { datasets } from '../../state/datasets.svelte';
   import { cancelReading, openPending, openView } from '../../state/session';
   import { runtime } from '../../state/runtime.svelte';
-  import { DEFAULT_MAX_BARCODES, estimate, gb, WASM_LIMIT } from '../../sizing';
+  import { estimate, gb, WASM_LIMIT } from '../../sizing';
   import { sizePair } from '../../nb';
   import { RESTART_SECONDS, aboutTime } from '../../timings';
   import Icon from '../Icon.svelte';
@@ -17,6 +17,8 @@
   import { count, verdict, type HvgOption } from './verdict';
   import { INTRO, openLabel, SECTION_TITLE } from '../../state/expression';
   import RolesTable from '../common/RolesTable.svelte';
+  import { barcodeCap, type CapKey } from './barcodeCap.svelte';
+  import { tick } from 'svelte';
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
@@ -27,9 +29,20 @@
   const raw10x = $derived(info.format === '10x-h5');
   const canCap = $derived(raw10x && info.can_cap_barcodes && info.n_obs != null);
 
-  let cap = $state(DEFAULT_MAX_BARCODES);
-  /** max_barcodes to send: only when the file has more barcodes than the cap */
-  const maxBarcodes = $derived(canCap && info.n_obs! > cap ? cap : null);
+  /** Barcodes: "Top by counts" (slider and field) | "All", remembered per file for this page session */
+  const cap = $derived(canCap ? barcodeCap(`${sourceName(p.source)}|${info.bytes}`, info.n_obs!) : null);
+  /** max_barcodes to send: the committed Top value when the file has more barcodes; All: null */
+  const maxBarcodes = $derived(cap?.maxBarcodes ?? null);
+  const CAP_KEYS: Record<string, CapKey> = { ArrowRight: 'next', ArrowUp: 'next', PageUp: 'next', ArrowLeft: 'prev', ArrowDown: 'prev', PageDown: 'prev', Home: 'first', End: 'last' };
+  let allBtn = $state<HTMLButtonElement>();
+  function capKey(e: KeyboardEvent) {
+    const to = CAP_KEYS[e.key];
+    if (!to || !cap) return;
+    e.preventDefault();
+    if (cap.key(to)) void tick().then(() => allBtn?.focus()); // the last stop: All, the slider row goes
+  }
+  /** the value bubble over the thumb (a 16 px thumb: its centre runs from 8 px in to 8 px short of the end) */
+  const bubbleLeft = $derived(cap ? `calc(${(cap.pos * 100).toFixed(2)}% + ${((0.5 - cap.pos) * 16).toFixed(1)}px)` : '0');
 
   // Keep only HVGs: what it saves comes from sclab's estimate of Preprocess on the file's shape (nothing is read yet)
   let hvgOption = $state<HvgOption | null>(null);
@@ -181,27 +194,54 @@
             </div>
           {/each}
         </div>
-        {#if canCap}
-          <label class="capctl">
-            Keep top
-            <input
-              name="size-cap"
-              class="field mono"
-              data-sc="field"
-              type="number"
-              min="1000"
-              max={info.n_obs}
-              step="1000"
-              value={cap}
-              onchange={(e) => {
-                const n = Math.round(Number(e.currentTarget.value));
-                cap = Number.isFinite(n) && n > 0 ? Math.min(n, info.n_obs!) : DEFAULT_MAX_BARCODES;
-                e.currentTarget.value = String(cap);
-              }}
-            />
-            barcodes
-            <span class="cap">of {fmtInt(info.n_obs!)} in file · by total counts</span>
-          </label>
+        {#if cap}
+          <div class="bc" role="group" aria-labelledby="sc-bc-label">
+            <div class="bc-head">
+              <span id="sc-bc-label" class="bc-label">Barcodes</span>
+              <div class="seg" role="radiogroup" aria-labelledby="sc-bc-label">
+                <button type="button" role="radio" data-sc="seg" aria-checked={cap.mode === 'top'} class:on={cap.mode === 'top'} onclick={() => cap.setMode('top')}>Top by counts</button>
+                <button bind:this={allBtn} type="button" role="radio" data-sc="seg" aria-checked={cap.mode === 'all'} class:on={cap.mode === 'all'} onclick={() => cap.setMode('all')}>All</button>
+              </div>
+            </div>
+            {#if cap.mode === 'top'}
+              <div class="bc-row">
+                <div class="bc-slider">
+                  {#if cap.dragging}<span class="bc-bubble" aria-hidden="true" style="left:{bubbleLeft}">{fmtInt(cap.value)}</span>{/if}
+                  <input
+                    name="size-cap-slider"
+                    type="range"
+                    min="0"
+                    max="1000"
+                    step="any"
+                    value={cap.pos * 1000}
+                    aria-label="Barcodes to keep"
+                    aria-valuetext="{fmtInt(cap.value)} barcodes"
+                    oninput={(e) => cap.drag(Number(e.currentTarget.value) / 1000)}
+                    onchange={() => cap.release()}
+                    onpointerup={() => cap.release()}
+                    onpointercancel={() => cap.release()}
+                    onblur={() => cap.release()}
+                    onkeydown={capKey}
+                  />
+                </div>
+                <input
+                  name="size-cap"
+                  class="field mono bc-field"
+                  data-sc="field"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  aria-label="Barcodes to keep"
+                  value={cap.text}
+                  oninput={(e) => cap.type(e.currentTarget.value)}
+                  onchange={() => cap.flush()}
+                />
+              </div>
+              <span class="cap">of {fmtInt(cap.total)} in file</span>
+            {:else}
+              <span class="cap">{fmtInt(cap.total)} barcodes · includes empty droplets</span>
+            {/if}
+          </div>
         {/if}
       </div>
 
@@ -441,17 +481,85 @@
     font-weight: var(--sc-fw-regular);
     color: var(--sc-muted);
   }
-  .capctl {
+  .bc {
     display: flex;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
     gap: var(--sc-s-2);
     margin-top: var(--sc-s-1);
+  }
+  .bc-head {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+  }
+  .bc-label {
     font-weight: var(--sc-fw-medium);
     color: var(--sc-ink-2);
   }
-  .capctl input {
-    width: 112px;
+  .seg {
+    display: inline-flex;
+    align-items: stretch;
+    box-sizing: border-box;
+    height: var(--sc-h-md);
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
+  }
+  .seg button {
+    box-sizing: border-box;
+    padding: 0 var(--sc-s-3);
+    border: 0;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    line-height: 1;
+    cursor: pointer;
+    background: var(--sc-surface);
+    color: var(--sc-ink-2);
+    font-weight: var(--sc-fw-medium);
+  }
+  .seg button + button {
+    border-left: 1px solid var(--sc-line-strong);
+  }
+  .seg button.on {
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .bc-row {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    padding-top: var(--sc-s-4); /* room for the value bubble */
+  }
+  .bc-slider {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+  }
+  .bc-slider input {
+    width: 100%;
+    margin: 0;
+    accent-color: var(--sc-ink);
+  }
+  .bc-bubble {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    transform: translateX(-50%);
+    padding: 2px 6px;
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-ink);
+    color: var(--sc-on-accent);
+    font-size: var(--sc-fs-sm);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .bc-field {
+    flex: 0 0 auto;
+    width: calc(9ch + 2 * var(--sc-s-2));
+    font-variant-numeric: tabular-nums;
+    text-align: right;
   }
   .verdict {
     display: flex;
