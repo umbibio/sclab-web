@@ -43,6 +43,7 @@ import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
+import { MockCellsExport } from './mockCellsExport';
 import {
   defaultAnalyze,
   exactNote,
@@ -2011,6 +2012,8 @@ export class MockBackend implements Backend {
 
   /** test hooks: `columns.supported` (a sclab without the steps), `batchKeyMock` (sclab's obs batch key) */
   readonly columns = new MockColumns();
+  /** Export cells table (mockCellsExport.ts); test hook `cellsExport.force` */
+  readonly cellsExport = new MockCellsExport();
   batchKeyMock: string | null | undefined = undefined;
 
   private columnsHost(): ColumnsHost {
@@ -2802,6 +2805,18 @@ export class MockBackend implements Backend {
       case 'var.table':
         await sleep(40);
         result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        break;
+      case 'cells.export_info':
+        await sleep(30);
+        result = this.cellsExport.info((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, MOCK_SUMMARY.name ?? 'dataset');
+        break;
+      case 'cells.export_csv':
+        await sleep(100);
+        try {
+          result = this.cellsExport.csv((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, p as ParamsOf<'cells.export_csv'>);
+        } catch (e) {
+          throw new BackendError({ type: 'ValueError', message: (e as Error).message.replace(/^ValueError: /, '') });
+        }
         break;
       case 'obs.csv':
       case 'var.csv': {
