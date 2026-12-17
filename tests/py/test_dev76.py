@@ -355,3 +355,52 @@ def test_plot_presets(tmp_path):
     call("dataset.open", path=_write(tmp_path), name="d.h5ad")
     assert call("plot.presets") == [{"name": "spatial", "label": "Spatial (tissue)", "plot": {"data_key": "X_spatial"},
                                      "when": "obsm:X_spatial", "plugin": "plugpkg"}]
+
+
+# ---------------------------------------------------------------- 7. citations: a plugin's registered keys
+
+
+def test_plugin_citation_keys_listed(tmp_path, monkeypatch):
+    """A key a plugin registers (sclab.citations.register) shows in the Citations tab (citations.list) like sclab's:
+    recorded by a run on a resource that names it, and by a plugin step that @cites it."""
+    from sclab import citations
+    from sclab._citations import cites
+
+    cited = tmp_path / "cited.csv"  # another file: a resource is known by its sha256
+    pd.DataFrame({"grp": list("ABC"), "v": [4, 5, 6]}).to_csv(cited, index=False)
+    sha = hashlib.sha256(cited.read_bytes()).hexdigest()
+    monkeypatch.setattr(_io, "download", lambda url, dest_dir, progress=None, suffixes=None: Path(
+        shutil.copy(cited, Path(dest_dir) / Path(url).name)))
+    citations.register("plugx2025", """@article{plugx2025, author = {Doe, Jane and Roe, Richard},
+      title = {{PlugX}: a method}, journal = {Bioinformatics}, year = {2025}, doi = {10.1000/xyz}}""", plugin="plugpkg")
+    citations.register("plugy2024", {"use": "PlugY", "kind": "software", "authors": [("Poe", "Ann")], "title": "PlugY",
+                                     "journal": "Zenodo", "year": 2024, "url": "https://example.org/plugy"},
+                       plugin="plugpkg")
+    try:
+        resources.register("plug_meta_cited", "https://example.org/data/cited.csv", sha, kind="plug_table",
+                           citation="plugx2025", description="Plug metadata", plugin="plugpkg")
+
+        @cites("plugy2024")
+        def plug_method(adata):  # a plugin's method: cites records for its AnnData argument
+            adata.obs["plug_c"] = 1.0
+
+        def _cited(self):
+            plug_method(self.parent.dataset.adata)
+
+        register_step("Plugin")(type("PlugC", (ProcessorStepBase,), {
+            "name": "plug_c", "description": "Plug C", "params": [], "function": _cited}))
+        call("dataset.open", path=_write(tmp_path), name="d.h5ad")
+        got = call("resources.get", name="plug_meta_cited")
+        call("step.run", step="plug_resource_table", params={"path": got["path"]})
+        call("step.run", step="plug_c", params={})
+        listing = call("citations.list")
+        by = {e["key"]: e for e in listing["entries"]}
+        n = len(call("dataset.summary")["history"])
+        assert by["plugx2025"]["section"] == "methods" and by["plugx2025"]["authors_short"] == "Doe"
+        assert [u["index"] for u in by["plugx2025"]["used_by"]] == [n - 2]
+        assert "PlugX: a method" in by["plugx2025"]["text"] and "@article{plugx2025" in by["plugx2025"]["bibtex"]
+        assert by["plugy2024"]["section"] == "software" and [u["index"] for u in by["plugy2024"]["used_by"]] == [n - 1]
+        assert "plugx2025" in call("citations.export", format="bibtex")
+    finally:
+        for k in ("plugx2025", "plugy2024"):
+            citations.unregister(k)

@@ -3,7 +3,8 @@
 // that a renamed step is repointed here only. The backend's reasons carry the words verbatim: the layer roles' reasons
 // ("Needs raw counts · see Layer roles", a plugin step's "Needs raw counts or log-normalized data · see Layer roles":
 // links Layer roles and Transform layer; "Set layer roles first": all of it opens Layer roles), and the hint
-// sclab_web.plugins adds to a plugin step's missing package ("Needs celltypist · install it in Settings → Packages").
+// sclab_web.plugins adds to a plugin step's missing package ("Needs celltypist · install it in Settings → Packages"),
+// and R methods while they are off (rpc R_OFF: "Uses R · turn on R methods in Settings › Backend").
 import type { SetSection } from './ui.svelte';
 import { ROLES_STEP, SECTION_TITLE, SET_ROLES_FIRST, TRANSFORM_LINK, TRANSFORM_STEP } from './expression';
 
@@ -18,6 +19,7 @@ export const REASON_LINKS: { text: string; target: ReasonTarget; lead?: string; 
   { text: `see ${SECTION_TITLE}`, lead: 'see ', target: { step: LAYER_ROLES_STEP }, also: [{ text: TRANSFORM_LINK, target: { step: TRANSFORM_STEP } }] },
   { text: SET_ROLES_FIRST, target: { step: LAYER_ROLES_STEP }, whole: true },
   { text: 'install it in Settings → Packages', target: { settings: 'packages' } },
+  { text: 'Settings › Backend', target: { settings: 'backend' } },
 ];
 
 /** `message` split into its text and the link words at its end (and the links after them), or null when it has none. */

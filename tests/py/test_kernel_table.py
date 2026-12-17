@@ -238,6 +238,10 @@ def test_resource_files_pass_the_guard(root, comm, kernel, tmp_path):
         other.write_text("barcode,x\n")
         r = comm.call("step.panel_state", {"step": "kfile", "params": {"table_path": str(other)}})
         assert r["ok"] is False and r["error"]["type"] == "ValueError"
+        pv = ok(comm.call("table.preview", {"path": got["path"]}))  # the guard of a call's own path too
+        assert pv["n_rows"] == 1
+        r = comm.call("table.preview", {"path": str(other)})
+        assert r["ok"] is False and r["error"]["type"] == "ValueError"
         run = ok(comm.call("step.run", {"step": "kfile", "params": {"table_path": got["path"]}}, timeout=120))
         assert run["entry"]["params"]["table_resource"] == "k_meta"
         # replayed after the cached copy is gone: fetched again, then read

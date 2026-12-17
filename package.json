@@ -68,6 +68,7 @@
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",
     "test:warmup": "node scripts/test-warmup.mjs",
+    "test:dev76": "node scripts/test-dev76-state.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {

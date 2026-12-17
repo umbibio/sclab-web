@@ -11,12 +11,14 @@ import {
   fileSegments,
   freeName,
   HistoryFile,
+  HistoryResource,
   KIND_LABEL,
   kindFor,
   libRef,
   mapRefs,
   refsIn,
   segmentsText,
+  setTableSuffixes,
   textPreview,
   type FileKind,
   type FilePreview,
@@ -349,16 +351,19 @@ export function fileRecords(p: Record<string, unknown> | null | undefined): { pr
 }
 
 /** History's params with every file as a HistoryFile: a run's file record under the param that named the file, its
- *  `_file`, `_sha256` and `_size` dropped; a library path elsewhere by its current name. */
+ *  `_file`, `_sha256` and `_size` dropped; a library path elsewhere by its current name. A file a plugin offers (sclab
+ *  dev76 `<prefix>_resource`) as a HistoryResource ("markers = ScTypeDB full (built-in)"), its `_resource` dropped. */
 export function historyFiles(p: Record<string, unknown> | null | undefined, names: Map<string, LibraryFile> = files.bySha): Record<string, unknown> | null | undefined {
   const recs = fileRecords(p);
   if (!p || (!recs.length && !Object.values(p).some((v) => libRef(v)))) return p;
   const out: Record<string, unknown> = {};
-  const drop = new Set(recs.flatMap((r) => [`${r.prefix}_sha256`, `${r.prefix}_size`, ...(r.param ? [`${r.prefix}_file`] : [])]));
+  const resource = (prefix: string) => (typeof p[`${prefix}_resource`] === 'string' && p[`${prefix}_resource`] ? (p[`${prefix}_resource`] as string) : null);
+  const drop = new Set(recs.flatMap((r) => [`${r.prefix}_sha256`, `${r.prefix}_size`, ...(r.param ? [`${r.prefix}_file`] : []), ...(resource(r.prefix) ? [`${r.prefix}_resource`] : [])]));
   for (const [k, v] of Object.entries(p)) {
     if (drop.has(k)) continue;
     const r = recs.find((x) => x.param === k || (!x.param && `${x.prefix}_file` === k));
-    out[k] = r ? (historyFile(r.param ? v : null, names, r) ?? v) : (historyFile(v, names) ?? v);
+    const res = r && resource(r.prefix);
+    out[k] = res ? new HistoryResource(res, r.prefix) : r ? (historyFile(r.param ? v : null, names, r) ?? v) : (historyFile(v, names) ?? v);
   }
   return out;
 }
@@ -366,6 +371,15 @@ export function historyFiles(p: Record<string, unknown> | null | undefined, name
 /** A replay's check of an entry's files on backend `b`: the entry with each library path as `b`'s copy (by fingerprint),
  *  or the first file that is "changed" or "missing" there. */
 export async function checkEntryFiles(b: Backend, e: HistoryEntry): Promise<{ entry: HistoryEntry; problem: { name: string; status: 'changed' | 'missing' } | null }> {
+  // the files plugins offer that it used (sclab dev76 `<prefix>_resource`): fetched on `b` first (the browser can't
+  // fetch them from Python), the replay reads `b`'s copy (rpc resource_local)
+  for (const name of resourcesIn(e.params)) {
+    try {
+      await b.call('resources.get', { name });
+    } catch {
+      return { entry: e, problem: { name, status: 'missing' } };
+    }
+  }
   const refs = refsIn(e.params);
   if (!refs.length) return { entry: e, problem: null };
   const paths = new Map<string, string>();
@@ -380,6 +394,11 @@ export async function checkEntryFiles(b: Backend, e: HistoryEntry): Promise<{ en
     paths.set(r.sha256, got.path);
   }
   return { entry: { ...e, params: mapRefs(e.params, (r) => paths.get(r.sha256)) as HistoryEntry['params'] }, problem: null };
+}
+
+/** The resources a run's params name (sclab dev76 `<prefix>_resource`). */
+export function resourcesIn(p: Record<string, unknown> | null | undefined): string[] {
+  return Object.entries(p ?? {}).flatMap(([k, v]) => (k.endsWith('_resource') && typeof v === 'string' && v ? [v] : []));
 }
 
 /** The library files a History names that backend `from` has, for a backend move. */
@@ -530,3 +549,7 @@ export class FileFieldState {
     }
   }
 }
+
+// sclab dev76: the table suffixes sclab and the plugins read (env.info `readers`): a library file of a plugin's table
+// type is a table too
+runtime.onReady((env) => setTableSuffixes(env.readers?.table));

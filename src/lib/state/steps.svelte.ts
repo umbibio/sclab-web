@@ -37,6 +37,7 @@ import { colorColumns, embeddings, plots } from './plots.svelte';
 import { lastRun, lastRunTip, type LastRun } from './lastRun';
 import { exprMarks, ranMarks, runKey } from './ranmarks';
 import { checkEntryFiles, files } from './files.svelte';
+import { isUsesR, replayRest, rMethods } from './rMethods.svelte';
 import { FILES_TEXT, fileRefusal } from '../files';
 import { results, testedGroups } from './results.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
@@ -1812,6 +1813,13 @@ class Steps {
             summary = await runtime.backend.call('session.replay', { entries: [fc.entry] });
           } catch (e) {
             if (toErrorInfo(e).type === 'Stopped') throw e;
+            // an entry recorded with an R backend while R is off (sclab dev76): "Turn on R methods" goes on from here
+            if (isUsesR(e)) {
+              const rest = entries.slice(i);
+              rMethods.replayStopped(label, () => this.replayOn(rest));
+              lostFrom = i;
+              break;
+            }
             // sclab refused a file it read that is missing or changed (a File param's record): say which
             const why = fileRefusal(toErrorInfo(e).message);
             if (why) toasts.push('warning', FILES_TEXT.replayRefused(label, why));
@@ -1847,6 +1855,16 @@ class Steps {
         run: () => this.reopenAfterLoss(ctx),
       });
     }
+  }
+
+  /** A restore's replay that stopped (rMethods: R turned on since) goes on with `rest`, up to a change made outside the
+   *  app; then the panels reload. */
+  private async replayOn(rest: HistoryEntry[]) {
+    const upto = rest.findIndex((e) => e.step === OUTSIDE_STEP);
+    const todo = upto >= 0 ? rest.slice(0, upto) : rest;
+    const summary = await replayRest(runtime.backend, todo, { label: (e) => this.historyLabel(e.step, e.slot, e.slot_label), line: (t) => log.event(t) });
+    if (summary) dataset.summary = summary;
+    await this.load();
   }
 
   /** The source can't be read again: the data is not trustworthy until the user reopens it. */
@@ -2091,3 +2109,6 @@ export function mb(bytes: number): string {
 }
 
 export const steps = new Steps();
+
+// R methods turned on or off (sclab dev76): the steps' lists and panels change (Doublet detection's Backend)
+rMethods.onChange(() => (dataset.summary ? steps.load() : undefined));

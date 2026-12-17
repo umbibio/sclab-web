@@ -291,6 +291,13 @@ class Runtime {
     this.endedAt = 0;
   }
 
+  /** Called with the env each time a backend is ready (a boot, a restart, a switch): stores that set the new Python up
+   *  from the app's choices (R methods: rMethods) or read its env (the readers: files.setTableSuffixes). */
+  private readyHooks: ((env: EnvInfo) => void)[] = [];
+  onReady(fn: (env: EnvInfo) => void) {
+    this.readyHooks.push(fn);
+  }
+
   /** The env of a backend that is ready: status, limit, waiters. */
   private ready(env: EnvInfo) {
     this.env = env;
@@ -301,6 +308,13 @@ class Runtime {
     const w = this.waiters;
     this.waiters = [];
     w.forEach((fn) => fn());
+    for (const fn of this.readyHooks) {
+      try {
+        fn(env);
+      } catch {
+        // a hook's failure is its own; the backend is ready
+      }
+    }
   }
 
   /** Boot or restart of the backend in use; a backend replaced meanwhile settles nothing. */

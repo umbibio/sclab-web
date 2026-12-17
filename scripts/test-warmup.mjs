@@ -25,7 +25,7 @@ const block = (ms) => {
   while (performance.now() < end);
 };
 const later = (ms) => new Promise((r) => setTimeout(r, ms));
-const NAMES = ['dateutil', 'pytz', 'pandas', 'h5py', 'zarr', 'anndata', 'sclab.io', 'sclab.session', 'sclab.methods'];
+const NAMES = ['dateutil', 'pytz', 'pandas', 'h5py', 'zarr', 'anndata', 'sclab._io', 'sclab.session', 'sclab.methods'];
 
 /** A fake interpreter: sys.modules, the log of what ran, steps of `stepMs`. */
 function fakePython(stepMs = 20) {

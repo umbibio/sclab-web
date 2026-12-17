@@ -402,7 +402,7 @@ def _table_guard(fn, direct: bool = False):
         if direct:
             path = kw.get("path")
             if isinstance(path, str) and path:
-                kw["path"] = _inside_root(files.localize(path))
+                kw["path"] = _file_guard(path)
         else:
             params = kw.get("params") or {}
             checked = {

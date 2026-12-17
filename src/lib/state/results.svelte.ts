@@ -6,6 +6,8 @@ import type { DotPlotData, ResultInfo, ResultTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
 import { plots } from './plots.svelte';
+import { plotPresets } from './plotPresets.svelte';
+import { resultViews } from './resultViews.svelte';
 import { groupLabel, kindOf, type ColumnSpec, type FigureSpec } from './resultKinds';
 import { SvelteMap } from 'svelte/reactivity';
 import { runtime, toErrorInfo } from './runtime.svelte';
@@ -126,8 +128,15 @@ class Results {
 
   // ---------------------------------------------------------------- loading
 
-  /** Fetch the list. Never throws: a failed call is in the log, the list stays as it was. */
+  /** Fetch the list, and with it the results' views and the plot presets (sclab dev76: they follow the data too). Never
+   *  throws: a failed call is in the log, the list stays as it was. */
   async reload() {
+    await this.reloadList();
+    await resultViews.reload();
+    await plotPresets.reload();
+  }
+
+  private async reloadList() {
     const n = ++this.seq;
     try {
       const list = await runtime.backend.call('results.list', {});
@@ -176,6 +185,8 @@ class Results {
   }
 
   reset() {
+    resultViews.clear();
+    plotPresets.clear();
     this.seq++;
     this.list = [];
     this.sel = '';

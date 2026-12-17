@@ -12,7 +12,7 @@
 // comment (files.code_names), so a notebook next to the file works.
 //
 // Strings: the designer's spec and review (Files, 2026-12-15) unless marked "invented".
-import { fmtCount, fmtSize } from './nb';
+import { fmtCount, fmtSize, GB, KB, MB, sizePair } from './nb';
 
 export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'other';
 
@@ -169,11 +169,42 @@ export const fileSegments = (f: HistoryFile): Segment[] => [
   { text: f.sha256.slice(0, 8), mono: true, muted: true, title: FILES_TEXT.historyShaTip(f.sha256) },
 ];
 
+/** A History param that names a resource (sclab dev76 `<prefix>_resource`: a file a plugin offers, fetched into
+ *  sclab's cache): its name and the param's prefix ("markers"). */
+export class HistoryResource {
+  constructor(
+    readonly name: string,
+    readonly prefix: string,
+  ) {}
+}
+/** "markers = ScTypeDB full (built-in)" in parts (docs/contracts/sclab-dev76-ui.md §4): the prefix, the name, the tag muted. */
+export const resourceSegments = (r: HistoryResource): Segment[] => [
+  { text: `${r.prefix} = ` },
+  { text: r.name },
+  { text: ` ${FILES_TEXT.builtInTag}`, muted: true },
+];
+
+/** "1.2 of 3.4 MB": sizePair with one decimal while the total is under 10 of its unit (a resource of a few MB). */
+export function dlPair(done: number, total: number): string {
+  const [u, d] = total >= GB ? ['GB', GB] : total >= MB ? ['MB', MB] : ['KB', KB];
+  if (total / d >= 10) return sizePair(done, total);
+  const f = (n: number) => (n / d).toFixed(1);
+  return `${f(done)} of ${f(total)}\u00a0${u}`;
+}
+
 export const shortSha = (sha: string) => `${sha.slice(0, 4)}…${sha.slice(-4)}`;
 /** History's 8 characters */
 export const sha8 = (sha: string) => sha.slice(0, 8);
 
 const TABLE_RE = /\.(csv|tsv|txt)(\.gz)?$|\.xlsx$/i;
+/** Table suffixes sclab reads besides its own (sclab dev76: plugins' `register_reader(..., kind="table")`; env.info
+ *  `readers.table`), set at boot (setTableSuffixes): a library file of one is a table too. */
+let pluginTables: string[] = [];
+/** The table suffixes sclab reads (env.info `readers.table`, sclab's own first): those not TABLE_RE's count as tables. */
+export function setTableSuffixes(suffixes: readonly string[] | null | undefined) {
+  pluginTables = (suffixes ?? []).map((x) => x.toLowerCase()).filter((x) => x.startsWith('.') && !TABLE_RE.test(`f${x}`));
+}
+const isTable = (n: string) => TABLE_RE.test(n) || pluginTables.some((x) => n.endsWith(x));
 
 /** The kind a new file probably is, by its name and first line: .gmt gene sets; .h5ad/.zarr/.loom a reference; model
  *  files; a table naming markers (by name, or a gene column beside a cell type column) a marker table; else a cell table. */
@@ -182,7 +213,7 @@ export function detectKind(name: string, head = ''): FileKind {
   if (/\.gmt$|\.gmx$/.test(n)) return 'gene_sets';
   if (/\.(h5ad|zarr|loom|h5)$/.test(n)) return 'reference';
   if (/\.(pkl|pickle|pt|pth|ckpt|joblib|model|onnx|bin)$/.test(n)) return 'model';
-  if (TABLE_RE.test(n)) {
+  if (isTable(n)) {
     if (/marker/.test(n)) return 'markers';
     const cols = (head.split(/\r?\n/)[0] ?? '').toLowerCase().split(/[,\t]/).map((c) => c.trim().replace(/^"|"$/g, ''));
     const gene = cols.some((c) => /^(gene|genes|gene_?symbol|marker|markers|symbol)s?$/.test(c));
@@ -276,6 +307,15 @@ export const FILES_TEXT = {
   fileRefused: (what: string, name: string) => `${what} ${name} is missing or changed · choose it again`, // invented
   /** a replay stopped by it (a toast) */
   replayRefused: (label: string, why: string) => `Replay stopped at ${label} · ${why}`, // invented
+  /** sclab dev76 resources (docs/contracts/sclab-dev76-ui.md §4) */
+  builtIn: 'Built-in',
+  builtInTag: '(built-in)',
+  downloaded: 'Downloaded',
+  license: (l: string) => `License: ${l}`,
+  /** "Downloading ScTypeDB full · 1.2 of 3.4 MB" (dlPair; without a total, the bytes so far) */
+  downloading: (name: string, done: number, total: number | null) => `Downloading ${name} · ${total ? dlPair(done, total) : fmtSize(done)}`,
+  cantDownload: (name: string, detail: string) => `Can't download ${name} · ${detail}`,
+  retry: 'Retry',
   moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
   cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`,
   cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // "Can't delete markers.csv · …"
