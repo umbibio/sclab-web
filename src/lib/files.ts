@@ -192,6 +192,13 @@ export function dlPair(done: number, total: number): string {
   return `${f(done)} of ${f(total)}\u00a0${u}`;
 }
 
+/** A resource's size in its picker row, "3.4 MB": one decimal while under 10 of its unit (as dlPair). */
+export function resourceSize(bytes: number): string {
+  const [u, d] = bytes >= GB ? ['GB', GB] : bytes >= MB ? ['MB', MB] : ['KB', KB];
+  const v = bytes / d;
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)}\u00a0${u}`;
+}
+
 export const shortSha = (sha: string) => `${sha.slice(0, 4)}…${sha.slice(-4)}`;
 /** History's 8 characters */
 export const sha8 = (sha: string) => sha.slice(0, 8);

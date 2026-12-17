@@ -30,6 +30,8 @@ export const MOCK_RESOURCE: Omit<ResourceInfo, 'cached'> = {
   plugin: 'mockplug',
 };
 const RESOURCE_PATH = `/home/pyodide/.cache/sclab/resources/${'a'.repeat(64)}/example_metadata.csv`;
+/** the resource's file: a barcode column and a synthetic sample label */
+const RESOURCE_TEXT = ['barcode,sample', ...Array.from({ length: 40 }, (_, i) => `${Array.from({ length: 8 }, (_, k) => 'ACGT'[(i >> (2 * k)) & 3]).join('')}-1,${i % 2 ? 'B' : 'A'}`)].join('\n') + '\n';
 
 export const MOCK_PRESETS: PlotPreset[] = [
   { name: 'umap_clusters', label: 'UMAP by cluster', plot: { data_key: 'X_umap', color: 'leiden' }, when: 'obsm:X_umap', plugin: 'mockplug' },
@@ -55,7 +57,7 @@ export class MockDev76 {
   /** the presets' plugin isn't installed: none apply */
   noPresets = false;
 
-  constructor(private host: { history(): HistoryEntry[]; cancelled(): boolean; hasObsm(key: string): boolean }) {}
+  constructor(private host: { history(): HistoryEntry[]; cancelled(): boolean; hasObsm(key: string): boolean; table?(path: string, text: string): void }) {}
 
   private rReason() {
     return this.rAvailable ? MOCK_R_OFF : MOCK_R_NONE;
@@ -172,6 +174,7 @@ export class MockDev76 {
           }
           this.cached = true;
         }
+        this.host.table?.(RESOURCE_PATH, RESOURCE_TEXT); // its content, for table.preview and a run
         return { result: { name: p.name, path: RESOURCE_PATH, bytes: MOCK_RESOURCE.size, downloaded } };
       }
       case 'plot.presets':

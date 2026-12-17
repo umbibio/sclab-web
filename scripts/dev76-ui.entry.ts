@@ -24,3 +24,4 @@ export { default as NeedsLoad } from '../src/lib/ui/workspace/NeedsLoad.svelte';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { default as TopBar } from '../src/lib/ui/workspace/TopBar.svelte';
 export { ROLES_STEP } from '../src/lib/state/expression';
+export { default as FilePicker } from '../src/lib/ui/files/FilePicker.svelte';

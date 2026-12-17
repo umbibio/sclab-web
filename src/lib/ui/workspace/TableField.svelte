@@ -9,11 +9,12 @@
      column, dataset key or target changes (table.preview); or "Can't read annotations.csv · <reason>". No rows preview
      (the user's decision). A big table takes seconds per phase: a status line "Downloading table · 12 of 34 MB", then
      "Reading table · …" (the preview, then the panel's own read until its Columns list arrives), with Cancel while
-     downloading or previewing. -->
+     downloading or previewing. A built-in resource (sclab dev76 `resources`, the picker's "Built-in" section) is
+     fetched into the backend's cache, then taken as a library file is (its cached file previewed, then set). -->
 <script lang="ts">
   import { fmtCount, MB } from '../../nb';
   import { onDestroy } from 'svelte';
-  import type { BackendEvent, LibraryFile, TablePreview } from '../../backend';
+  import type { BackendEvent, LibraryFile, ResourceChoice, TablePreview } from '../../backend';
   import { fmtInt, fmtMB } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime, toErrorInfo } from '../../state/runtime.svelte';
@@ -33,6 +34,7 @@
     set,
     accept = '.csv,.tsv,.txt,.gz,.xlsx',
     takes = undefined,
+    resources = [],
   }: {
     step: string;
     label: string;
@@ -42,6 +44,8 @@
     /** the File param's suffixes (fileParamField): the upload's accept attribute, the files the picker and dialog take */
     accept?: string;
     takes?: (name: string) => boolean;
+    /** the param's built-in resources (sclab dev76) */
+    resources?: ResourceChoice[];
   } = $props();
 
   const uid = $derived(`p-${step}-path`.replace(/\s+/g, '_'));
@@ -49,6 +53,7 @@
   /** the picker: the library's cell tables; a file chosen there is previewed, then set */
   // svelte-ignore state_referenced_locally
   const field = new FileFieldState('table', (f) => void take(f), takes);
+  field.onResource = (p, name) => void take({ path: p, name } as LibraryFile);
   $effect(() => {
     void files.list;
     void field.resolve(path);
@@ -244,7 +249,7 @@
 
 <div class="param">
   <label for={uid} class="lbl">{label}</label>
-  <FilePicker st={field} id={uid} {locked} {busy} {accept} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
+  <FilePicker st={field} id={uid} {locked} {busy} {accept} {resources} onserver={() => (browsing = true)} onother={() => (browsing = true)} />
   {#if fetching}
     <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching.name}</span></span>
   {/if}

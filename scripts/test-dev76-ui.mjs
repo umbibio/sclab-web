@@ -7,6 +7,9 @@
 //   2. the counts caveat: the step panel's amber line (the layer in monospace, " · <reason>", the Layer roles link; Run
 //      not blocked; sclab's other warnings stay apart), the Layer roles row (Detected amber, Keep), the header's "Check
 //      counts" tag (opens Layer roles; gone after Keep or with another Raw counts layer);
+//   3. built-in resources: the picker's "Built-in" section first (name, description, size, license, citation tooltip),
+//      the field's download line and thin bar, the error with Retry, the "Built-in" tag, "Downloaded" and instant later
+//      picks, History's "path = <name> (built-in)" and the citation in the Citations tab after a run;
 //
 //   node scripts/test-dev76-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -37,6 +40,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, rMethods, R_TEXT, runtime, dataset, steps, toasts, ui, openPending } = U;
 const { BackendSection, Toasts, NeedsLoad, StepPanel, TopBar, countsCheck, COUNTS_TEXT, ROLES_STEP } = U;
+const { FilePicker, FileFieldState, resources, citations, rowParamSegments, F } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -203,6 +207,74 @@ dataset.summary = { ...dataset.summary, counts_warning: { layer: 'raw2', reason:
 ok(html(TopBar).includes('data-counts-tag'), 'counts: a caveat on another layer shows the tag again');
 d76.floatCounts = false;
 dataset.summary = await mock.call('dataset.summary', {});
+
+// ================================================================ 3. built-in resources
+const amKey = keyOf('attach_metadata');
+await showPanel(amKey);
+const choices = steps.panels[amKey].params.path.resources;
+eq(choices.map((r) => [r.name, r.cached]), [['example_metadata', false]], 'resources: Attach metadata\'s Table offers one, not downloaded');
+let chosen = null;
+const st = new FileFieldState('table', (f) => (chosen = f.path));
+st.onResource = (p) => (chosen = p);
+const picker = () => html(FilePicker, { st, id: 'am', resources: choices }).replace(/<!--[^>]*-->/g, '');
+st.open = true;
+h = picker();
+ok(h.indexOf('>Built-in</div>') >= 0 && h.indexOf('>Built-in</div>') < h.indexOf('Upload'), 'resources: the "Built-in" section first');
+const resRow = h.match(/<li role="option"[^>]*>\s*<button[^>]*class="opt res[^"]*"[\s\S]*?<\/li>/)?.[0] ?? '';
+eq(text(resRow), 'example_metadata 3.4 MB Example cell metadata License: CC BY 4.0', 'resources: the row: name, size, muted description, license');
+ok(resRow.includes('3.4\u00a0MB') && /title="sclab"/.test(resRow), 'resources: "3.4 MB" (no-break space), the citation as the row\'s tooltip');
+ok(!resRow.includes(F.FILES_TEXT.downloaded), 'resources: not "Downloaded" yet');
+// a failed download: the progress line and thin bar, then the error with Retry
+d76.resFail = true;
+resources.reset();
+let sawLine = null;
+let sawBar = false;
+let p = st.useResource('example_metadata');
+eq(st.open, false, 'resources: choosing one closes the picker');
+while (resources.state('example_metadata').status !== 'error') {
+  const hh = picker();
+  const m = text(hh).match(/Downloading example_metadata · [\d.]+ of 3\.4 MB/);
+  if (m && resources.state('example_metadata').done > 0) sawLine = m[0];
+  if (/class="dlbar[^"]*"[\s\S]*?class="dlfill[^"]*" style="width:\s*[\d.]+%/.test(hh)) sawBar = true;
+  await new Promise((r) => setTimeout(r, 5));
+}
+eq(await p, false, 'resources: the download failed');
+ok(sawLine, `resources: the field reads "Downloading example_metadata · 1.4 of 3.4 MB" (${sawLine})`);
+ok(sawBar, 'resources: with a thin bar');
+h = picker();
+eq(text(h.match(/<div class="rerr[^"]*">[\s\S]*?<\/div>/)?.[0] ?? ''), "Can't download example_metadata · GET https://example.org/sclab/example_metadata.csv: HTTP 503 Retry", 'resources: "Can\'t download <name> · <detail>" with Retry');
+eq(chosen, null, 'resources: nothing set after a failure');
+// Retry: downloaded, the field shows the name with the "Built-in" tag
+d76.resFail = false;
+eq(await st.retryResource(), true, 'resources: Retry');
+ok(chosen?.endsWith('/example_metadata.csv'), 'resources: the param gets the cached file');
+await st.resolve(chosen);
+h = picker();
+eq([st.label, /class="bitag[^"]*" data-builtin-tag[^>]*>Built-in</.test(h), h.includes('class="rerr')], ['example_metadata', true, false], 'resources: the field shows the name with the "Built-in" tag, no error');
+st.open = true;
+h = picker();
+ok(/aria-selected="true"[^>]*>\s*<button[^>]*class="opt res/.test(h), 'resources: its row selected');
+ok(text(h).includes(`License: CC BY 4.0 · ${F.FILES_TEXT.downloaded}`), 'resources: the row shows "Downloaded"');
+// later picks are instant: no download, no progress line
+const t0 = Date.now();
+eq(await st.useResource('example_metadata'), true, 'resources: picked again');
+ok(Date.now() - t0 < 200 && !st.download, 'resources: instant once cached');
+// a library file chosen instead: the resource's line goes
+st.choose({ path: 'lib://cells.csv', name: 'cells.csv', sha256: 'b'.repeat(64), size: 10, kind: 'table', added: 0 });
+eq([st.resource, chosen], [null, 'lib://cells.csv'], 'resources: a library file replaces it');
+// a run on it: History "path = example_metadata (built-in)", its citation in the Citations tab
+const resPath = resources.state('example_metadata').path;
+steps.setValue(amKey, 'path', resPath);
+await until(() => steps.panels[amKey]?.params.path?.value === resPath && !steps.refreshing[amKey] && !steps.busy, 'attach panel on the resource');
+eq(steps.panels[amKey].reason, null, `resources: Attach metadata can run on it (${steps.panels[amKey].reason})`);
+const hist0 = dataset.summary.history.length;
+eq(await steps.run(amKey), true, 'resources: Attach metadata ran on it');
+const entry = dataset.summary.history[hist0];
+eq(entry.params.path_resource, 'example_metadata', 'resources: the run recorded it');
+eq(F.segmentsText(rowParamSegments(entry.step, entry.params)).split(', ')[0], 'path = example_metadata (built-in)', 'resources: History "path = example_metadata (built-in)"');
+const cl = await citations.load();
+const cite = cl.entries.find((e) => e.key === 'sclab');
+ok(cite.used_by.some((u) => u.index === hist0 && u.step === entry.step), 'resources: its citation lists the run (Citations tab)');
 
 console.log(`dev76 UI: ${n} checks passed`);
 process.exit(0);

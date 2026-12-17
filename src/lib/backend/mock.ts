@@ -905,6 +905,7 @@ export class MockBackend implements Backend {
     history: () => MOCK_SUMMARY.history,
     cancelled: () => this.cancelled,
     hasObsm: (key) => MOCK_SUMMARY.obsm.some((o) => o.key === key),
+    table: (path, text) => void this.tables.set(path, text),
   });
   /** The open file's expression facts (mockExpression; layers made by Transform layer join them) and the roles
    *  recorded for it (null: none). `warn`: no X and nothing chosen (the toast). */
