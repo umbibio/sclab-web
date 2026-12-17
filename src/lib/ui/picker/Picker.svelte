@@ -1,7 +1,8 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Above them, the Backend card (Python in
      this browser or a Jupyter kernel: KernelConnect, the facts) and the Browser runtime strip (Python boots meanwhile);
      beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel S3 works the same
-     (the kernel downloads, this browser signs: Selected data says so). Resume session, Import and Example datasets are not built. `embedded` (Picker.dc.html):
+     (the kernel downloads, this browser signs: Selected data says so). Below them, Example datasets (ExampleDatasets: the deploy's
+     demo/demo.json; none without it). Resume session and Import are not built. `embedded` (Picker.dc.html):
      the loader inside the workspace, for the switcher's "Open dataset…" (a quiet "Back to <dataset>" link; the current
      dataset stays until another one opens) and for no dataset after Close. No page header, no Browser runtime card (the
      workspace already runs Python); the host (Workspace) shows the size check over it. -->
@@ -22,6 +23,7 @@
   import ServerSource from './ServerSource.svelte';
   import SelectedData from './SelectedData.svelte';
   import UrlSource from './UrlSource.svelte';
+  import ExampleDatasets from './ExampleDatasets.svelte';
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
 
@@ -194,6 +196,8 @@
         {#if !tabNa}<SelectedData />{/if}
       </div>
     </div>
+
+    <ExampleDatasets />
   </main>
 </div>
 

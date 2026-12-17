@@ -4,7 +4,8 @@
      opens the switcher; View only is disabled and Export hidden. The backend button (Pyodide, or "Kernel · host:port" with the connection's state) opens Settings → Backend; with a
      kernel the save state reads "No restore points". The counts layer's caveat (sclab dev76): a small amber "Check
      counts" tag after the dataset opens Layer roles, until another Raw counts layer is picked or Keep confirms it
-     (state/countsCheck.svelte.ts). A newer deployed version (live address only, state/appVersion.svelte.ts): a quiet
+     (state/countsCheck.svelte.ts). An example dataset (state/examples.svelte.ts): a small muted "Example" tag after the
+     dataset, its tooltip the credit ("Source: 10x Genomics · License: CC BY 4.0") and the citation below. A newer deployed version (live address only, state/appVersion.svelte.ts): a quiet
      "New version · Reload" tag at the start of the right side, × dismisses it. Not built: Saved state in the browser,
      Source. -->
 <script lang="ts">
@@ -26,6 +27,7 @@
   import DatasetMenu from './DatasetMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
+  import { EX_TEXT } from '../../state/examples.svelte';
   import { lab } from '../../state/lab.svelte';
   import { LAB } from '../../state/labStrings';
 
@@ -163,6 +165,9 @@
       </button>
       {#if datasets.menu}<DatasetMenu />{/if}
     </span>
+    {#if sum.example}
+      <span class="extag" data-example-tag title={EX_TEXT.tip(sum.example)}>{EX_TEXT.tag}</span>
+    {/if}
     {#if countsCheck.tag}
       <button type="button" class="cctag" data-counts-tag title={countsCheck.warning?.text} onclick={() => countsCheck.openRoles()}
         ><Icon name="triangle-alert" size={12} />{COUNTS_TEXT.tag}</button
@@ -475,6 +480,18 @@
   }
   .vnew .vx:hover {
     color: var(--sc-top-ink);
+  }
+  /* an example dataset: small, muted; the credit in its tooltip */
+  .extag {
+    flex: 0 0 auto;
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-top-line);
+    border-radius: var(--sc-r-sm);
+    color: var(--sc-top-muted);
+    font-size: var(--sc-fs-sm);
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: default;
   }
   .nbtag {
     flex: 0 0 auto;

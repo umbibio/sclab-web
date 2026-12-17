@@ -59,7 +59,7 @@ import {
   SOURCE_NOT_COUNTS,
   TRANSFORM_STEP,
 } from '../state/expression';
-import type { LayerKind, LayerRole, LayerRoles } from './protocol';
+import type { ExampleMark, LayerKind, LayerRole, LayerRoles } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
@@ -893,6 +893,8 @@ export class MockBackend implements Backend {
   private citeFrom = 0;
   /** uns["sclab"]["views"]: a JSON string, as sclab stores it */
   private views = MOCK_VIEWS;
+  /** uns["sclab"]["web_example"] (dataset.example): the example dataset the open one is; a file opened has none */
+  private example: ExampleMark | null = null;
   /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
@@ -904,7 +906,7 @@ export class MockBackend implements Backend {
   private lazyBytes = 1.8 * 1e9;
 
   private summary(): DatasetSummary {
-    return this.dev76.summary({ ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary() });
+    return this.dev76.summary({ ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary(), ...this.exampleSummary() });
   }
   /** sclab dev76: R methods, the counts caveat, results viewers, resources, plot presets (mockDev76.ts) */
   readonly dev76 = new MockDev76({
@@ -916,6 +918,10 @@ export class MockBackend implements Backend {
   /** The open file's expression facts (mockExpression; layers made by Transform layer join them) and the roles
    *  recorded for it (null: none). `warn`: no X and nothing chosen (the toast). */
   private expr: { info: ExpressionInfo; note: ExpressionNote | null; warn: boolean } | null = null;
+  /** The summary's example part (dataset.example's mark), absent when none. */
+  private exampleSummary(): Partial<DatasetSummary> {
+    return this.example ? { example: { ...this.example } } : {};
+  }
   /** The summary's expression part: the note, view only until the roles are set, and the toast. */
   private exprSummary(): Partial<DatasetSummary> {
     const note = this.expr?.note;
@@ -2177,7 +2183,7 @@ export class MockBackend implements Backend {
   liveBytes = new Map<string, number>();
   private liveSeq = 0;
   private liveActive: string | null = null;
-  private liveKept = new Map<string, { name: string; lazy: boolean; n_obs: number; n_vars: number; history: HistoryEntry[] }>();
+  private liveKept = new Map<string, { name: string; lazy: boolean; n_obs: number; n_vars: number; history: HistoryEntry[]; example?: ExampleMark | null }>();
 
   private liveStash() {
     if (this.liveActive == null) return;
@@ -2187,6 +2193,7 @@ export class MockBackend implements Backend {
       n_obs: MOCK_SUMMARY.n_obs,
       n_vars: MOCK_SUMMARY.n_vars,
       history: JSON.parse(JSON.stringify(MOCK_SUMMARY.history)),
+      example: this.example,
     });
   }
 
@@ -2197,6 +2204,7 @@ export class MockBackend implements Backend {
     MOCK_SUMMARY.n_obs = k.n_obs;
     MOCK_SUMMARY.n_vars = k.n_vars;
     MOCK_SUMMARY.history.splice(0, MOCK_SUMMARY.history.length, ...JSON.parse(JSON.stringify(k.history)));
+    this.example = k.example ?? null;
     this.liveActive = id;
   }
 
@@ -2446,6 +2454,7 @@ export class MockBackend implements Backend {
         this.hvgSubset = false;
         this.citeParents = [];
         this.citeFrom = 0;
+        this.example = null;
         this.resetSelectionEdits();
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => !this.attached.has(c.name));
@@ -2470,6 +2479,7 @@ export class MockBackend implements Backend {
         this.live = 0.5 * GB;
         this.subsampled = false;
         this.hvgSubset = false;
+        this.example = null;
         this.resetSelectionEdits();
         MOCK_SUMMARY.n_obs = MOCK_N_OBS;
         this.name = name;
@@ -2960,6 +2970,7 @@ export class MockBackend implements Backend {
           await this.work(800, 'Reading browser copy', opts);
           this.name = p.name ?? s.name;
           this.lazy = false;
+          this.example = s.example ?? null;
           this.useWorkflow(p.workflow);
           result = { ...s, name: this.name, lazy: false };
           break;
@@ -3095,12 +3106,21 @@ export class MockBackend implements Backend {
         break;
       case 'citations.list':
         await sleep(40);
-        result = mockCitations(this.citeHistory(), this.citeParents);
+        result = mockCitations(this.citeHistory(), this.citeParents, this.example);
         break;
       case 'citations.export':
         await sleep(40);
-        result = mockCitationExport(this.citeHistory(), this.citeParents, p.format);
+        result = mockCitationExport(this.citeHistory(), this.citeParents, p.format, this.example);
         break;
+      case 'dataset.example': {
+        // as sclab_web.citations.set_example: every field, non-empty; again replaces the mark
+        const keys = ['id', 'name', 'source', 'source_url', 'license', 'license_url', 'citation'] as const;
+        const missing = keys.filter((k) => typeof p[k] !== 'string' || !p[k].trim());
+        if (missing.length) throw valueError(`example: missing ${missing.join(', ')}`);
+        this.example = Object.fromEntries(keys.map((k) => [k, p[k].trim()])) as unknown as ExampleMark;
+        result = { example: { ...this.example } };
+        break;
+      }
       case 'session.code':
         result = { code: '# Generated by sclab (mock)\nimport sclab.io\nimport sclab.preprocess\n\nadata = sclab.io.read_adata("data.h5ad")\n' };
         break;
