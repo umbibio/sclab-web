@@ -6,7 +6,7 @@
 //     (`suppressed`: the hook those modes set; there is no viewer mode yet);
 //   - "Got it" (or Esc) hides that tip for good (browser storage `sclab.tips.seen`); "Hide all tips" turns them all off
 //     (`sclab.tips.off`); Settings › General: "Show tips" switches them back on, "Reset tips" shows them all again.
-// The registry is empty until Mockups writes the texts: the drafts and their targets are in docs/contracts/tips-draft.md.
+// The registry is Mockups' final list (docs/contracts/tips.md): id, target, text, page. "Ctrl" in a text shows as "⌘" on Mac.
 
 import { dataset } from './dataset.svelte';
 import { runtime } from './runtime.svelte';
@@ -23,6 +23,8 @@ export interface TipDef {
   text: string;
   /** the page it belongs to (pageKey); default: wherever its target shows */
   page?: string;
+  /** registered, never shown: its target is not built yet */
+  disabled?: boolean;
 }
 
 export const TIP_TEXT = {
@@ -34,8 +36,37 @@ export const TIP_TEXT = {
   resetDone: 'Tips reset',
 } as const;
 
-/** The registry (Mockups writes the texts; drafts: docs/contracts/tips-draft.md). */
-export const TIPS: TipDef[] = [];
+/** The registry: Mockups' final texts (docs/contracts/tips.md), in priority order within a page. A target is a stable
+ *  selector where the UI has one, else a `data-tip` attribute on the element. */
+export const TIPS: TipDef[] = [
+  { id: 'new-workflow', page: 'workspace:workflows', target: '.lhead [data-sc="btn-primary"]', text: 'Build your own workflow · pick the steps and their defaults' },
+  { id: 'select-modifiers', page: 'workspace:analyze', target: '[role="toolbar"][aria-label="Plot tools"] [aria-label="Lasso select"]', text: 'Shift adds · Alt subtracts · Ctrl intersects' },
+  // not built: the axis margin of a 2D plot takes no drag yet (needs a `data-tip="axis-margin"` on it); enable with it
+  { id: 'axis-range', page: 'workspace:analyze', target: '[data-tip="axis-margin"]', text: 'Drag along an axis to select a range', disabled: true },
+  { id: 'pin-view', page: 'workspace:analyze', target: 'button[aria-label="Pin view"]', text: 'Pin this plot to reopen it from Views' },
+  { id: 'copy-link', page: 'workspace:analyze', target: '[data-copy-link="plot"]', text: 'Copy a link that reopens this view' },
+  { id: 'gene-shortcuts', page: 'workspace:analyze', target: '[aria-label="Add shortcut"]', text: 'Keep genes you check often one click away' },
+  { id: 'select-tab', page: 'workspace:analyze', target: '[data-tip="select-tab"]', text: 'Your selections appear here · edit or combine them' },
+  { id: 'keep-drop', page: 'workspace:analyze', target: '[data-tip="keep-drop"]', text: 'Keep or drop these cells · History records it' },
+  { id: 'step-catalog', page: 'workspace:analyze', target: '[data-tip="step-catalog"]', text: 'Run any step at any time · Ctrl K opens this list' },
+  { id: 'next-step', page: 'workspace:analyze', target: '.nextbtn', text: 'Steps run in any order · this follows the workflow' },
+  { id: 'view-only', page: 'workspace:analyze', target: '[aria-label="View only"]', text: 'Explore without changing the data' },
+  { id: 'workflow-picker', page: 'workspace:analyze', target: '[data-wf-menu] button[aria-haspopup="menu"]', text: 'Switch workflows · values you changed are kept' },
+  { id: 'history-replay', page: 'workspace:data', target: '[aria-label="Restore point"]', text: 'Go back to the data as it was before this step' },
+  { id: 'columns-panel', page: 'workspace:data', target: '[data-tip="columns"]', text: 'Show, add or edit cell columns' },
+  { id: 'export-cells', page: 'workspace:data', target: '[data-tip="export-cells"]', text: 'Save the cells table to a file' },
+  { id: 'code-tab', page: 'workspace:data', target: '#sectab-code', text: 'The Python that reproduces this analysis' },
+  { id: 'result-click', page: 'workspace:analyze', target: '[data-tip="volcano"]', text: 'Click a gene to color the plot by it' },
+  { id: 'merge', page: 'workspace:analyze', target: '[data-tip="merge"]', text: 'Combine datasets · each cell keeps its sample label' },
+  { id: 'files-library', page: 'workspace:settings', target: '#setnav-files', text: 'Files that steps can use · add once, reuse anywhere' },
+];
+
+/** Apple platforms (userAgentData where there is one, else navigator.platform). */
+export const isMacPlatform = (nav: { userAgentData?: { platform?: string }; platform?: string } | undefined = typeof navigator === 'undefined' ? undefined : navigator): boolean =>
+  /mac|iphone|ipad/i.test(nav?.userAgentData?.platform || nav?.platform || '');
+
+/** A tip's text as shown: "Ctrl" reads "⌘" on Mac. */
+export const tipText = (text: string, mac = isMacPlatform()): string => (mac ? text.replace(/\bCtrl\b/g, '⌘') : text);
 
 export const IDLE_MS = 1000;
 export const SEEN_KEY = 'sclab.tips.seen';
@@ -59,7 +90,7 @@ export function pickTip(
   o: { seen: readonly string[]; shownOn: ReadonlySet<string>; page: string; present: (target: string) => boolean },
 ): TipDef | null {
   if (o.shownOn.has(o.page)) return null;
-  return registry.find((t) => !o.seen.includes(t.id) && (!t.page || t.page === o.page) && o.present(t.target)) ?? null;
+  return registry.find((t) => !o.seen.includes(t.id) && !t.disabled && (!t.page || t.page === o.page) && o.present(t.target)) ?? null;
 }
 
 class Tips {

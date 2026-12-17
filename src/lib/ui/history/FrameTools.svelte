@@ -108,6 +108,7 @@
     class="btn"
     class:on={panelOpen}
     data-sc="btn-secondary"
+    data-tip="columns"
     aria-expanded={panelOpen}
     aria-controls="sc-cols-panel"
     disabled={!tables.allColumns(frame).length}
@@ -142,7 +143,7 @@
     {/if}
   </span>
   {#if frame === 'obs'}
-    <button type="button" class="btn" data-sc="btn-secondary" disabled={!!why || cellsExport.opening} title={why || CX_TEXT.title} onclick={() => void cellsExport.open()}
+    <button type="button" class="btn" data-sc="btn-secondary" data-tip="export-cells" disabled={!!why || cellsExport.opening} title={why || CX_TEXT.title} onclick={() => void cellsExport.open()}
       >{CX_TEXT.open}</button
     >
   {/if}
