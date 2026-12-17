@@ -25,6 +25,7 @@
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
   import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
   import { appVersion } from './lib/state/appVersion.svelte';
+  import HintHost from './lib/ui/common/HintHost.svelte';
 
   onMount(() => {
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
@@ -70,3 +71,5 @@
 <KernelOfferDialog />
 <!-- the new-version notice's "Reload now?" -->
 <ReloadDialog />
+<!-- first-visit hints (state/tips.svelte.ts) -->
+<HintHost />
