@@ -38,6 +38,8 @@
   import NeedsLoad from './NeedsLoad.svelte';
   import { pluginOf, pluginText } from '../../state/plugins';
   import ParamField from './ParamField.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import { glossaryScope } from '../../state/glossary.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
   import PseudotimeSections from './PseudotimeSections.svelte';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
@@ -54,6 +56,8 @@
   import { countsCheck, countsParts, COUNTS_TEXT } from '../../state/countsCheck.svelte';
 
   const name = $derived(steps.sel);
+  // glossary terms (HVG, PCA, UMAP, ...) underlined at their first appearance in the step's panel (feedback-2026-12-17 1c)
+  glossaryScope(() => name);
   const schema = $derived(steps.schema(name));
   const panel = $derived(steps.panels[name]);
   /** Attach Metadata: sclab keeps the parsed table (hundreds of MB for a big one) for the panel's refreshes and
@@ -361,7 +365,7 @@
     {/if}
     <section class="panel" aria-label="{steps.label(name)} step">
       <div class="title">
-        <h3>{steps.label(name)}</h3>
+        <h3><GlossaryText text={steps.label(name)} /></h3>
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}

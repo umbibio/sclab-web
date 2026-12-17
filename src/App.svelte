@@ -26,6 +26,7 @@
   import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
   import { appVersion } from './lib/state/appVersion.svelte';
   import HintHost from './lib/ui/common/HintHost.svelte';
+  import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
 
   onMount(() => {
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
@@ -73,3 +74,5 @@
 <ReloadDialog />
 <!-- first-visit hints (state/tips.svelte.ts) -->
 <HintHost />
+<!-- the glossary's tooltip (state/glossary.svelte.ts) -->
+<GlossaryTip />
