@@ -72,6 +72,7 @@
     "test:citations": "node scripts/test-citations.mjs",
     "test:files": "node scripts/test-files.mjs",
     "test:organisms": "node scripts/test-organisms.mjs",
+    "test:files-view": "node scripts/test-files-view.mjs",
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",

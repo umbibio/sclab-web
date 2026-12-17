@@ -37,6 +37,14 @@ eq(O.guessFromIds([...ids('ENSG', 2), ...Array.from({ length: 50 }, (_, i) => `c
 eq(orgs(O.guessFromIds([...ids('ENSG', 80), ...ids('ENSMUSG', 2)])), ['human'], 'a stray other id is ignored');
 eq(O.guessFromIds([]), null, 'nothing: null');
 
+// genomes, where the evidence names one
+eq(O.guessFromIds(['TGME49_200010', 'TGME49_200020', 'TGME49_200030']), { organisms: ['toxoplasma'], from: 'TGME49 gene IDs', genome: 'ME49' }, 'ToxoDB ME49');
+eq(O.guessFromIds(['TGGT1_200010', 'TGGT1_200020', 'TGGT1_200030']).genome, 'GT1', 'ToxoDB GT1: another strain');
+eq(gp.genome, 'GRCh38', 'genome prefixes: the leading genome');
+eq(O.guessFromIds(ids('ENSG', 5)).genome, undefined, 'an ENSG id names no assembly');
+eq(O.guessGenomeColumn(['GRCh38', 'GRCh38', 'mm10']), { organisms: ['human', 'mouse'], from: 'the genome column', genome: 'GRCh38' }, "10x var 'genome' column");
+eq(O.guessGenomeColumn(['', 'x']), null, 'an unknown genome column: nothing');
+
 // ---------------------------------------------------------------- symbol case (weak)
 const human = ['CD3E', 'MS4A1', 'LYZ', 'NKG7', 'GNLY', 'CD14', 'FCGR3A', 'MT-CO1', 'IL7R', 'CCR7', 'S100A8', 'S100A9', 'CST3', 'PPBP', 'HLA-DRA', 'CD79A', 'CD8A', 'GZMB', 'FCER1A', 'LST1', 'AIF1'];
 const mouse = human.map((g) => (g.startsWith('MT-') ? `mt-${g[3]}${g.slice(4).toLowerCase()}` : g[0] + g.slice(1).toLowerCase()));
@@ -49,7 +57,7 @@ eq(orgs(O.guessGenes(human)), ['human'], 'guessGenes: then symbol case');
 
 // ---------------------------------------------------------------- files
 const gtfHead = ['#!genome-build GRCm39', '#!genome-version GRCm39', '#!genome-date 2020-06', '1\tensembl\tgene\t3143476\t3144545\t.\t+\t.\tgene_id "ENSMUSG00000102693";'].join('\n');
-eq(O.guessFile('Mus_musculus.GRCm39.110.gtf', gtfHead), { organisms: ['mouse'], from: 'the GTF header' }, 'a GTF header');
+eq(O.guessFile('Mus_musculus.GRCm39.110.gtf', gtfHead), { organisms: ['mouse'], from: 'the GTF header', genome: 'GRCm39' }, 'a GTF header: organism and genome');
 eq(O.guessFile('genes.gff3', '##gff-version 3\n##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=9606\n'), { organisms: ['human'], from: 'the GFF header' }, 'a GFF ##species line');
 const gtfNoHead = Array.from({ length: 10 }, (_, i) => `1\tx\tgene\t1\t2\t.\t+\t.\tgene_id "ENSDARG0000000${1000 + i}"; gene_name "g${i}";`).join('\n');
 eq(orgs(O.guessFile('anno.gtf', gtfNoHead)), ['zebrafish'], 'a GTF without a header: its gene_ids');

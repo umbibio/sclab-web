@@ -118,7 +118,7 @@ const INDEX = 'index.json';
 export const HEAD_BYTES = 64 * 1024;
 /** tags as kept: trimmed, lower case, unique, non-empty */
 export const cleanTags = (tags: readonly string[]): string[] => [...new Set(tags.map((t) => String(t ?? '').trim().toLowerCase()).filter(Boolean))];
-const KINDS: FileKind[] = ['table', 'markers', 'gene_sets', 'model', 'reference', 'other'];
+const KINDS: FileKind[] = ['table', 'markers', 'gene_sets', 'model', 'reference', 'gene_table', 'other'];
 
 export async function sha256Hex(data: Uint8Array): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', data as Uint8Array<ArrayBuffer>);

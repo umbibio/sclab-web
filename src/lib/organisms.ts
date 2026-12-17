@@ -9,6 +9,11 @@
 //   2. a GTF/GFF header (#!genome-build GRCh38.p14, ##species …?id=10090, ##sequence-region with an assembly name);
 //   3. symbol case, a weak hint only: mostly ALL CAPS suggests human, mostly Capitalized suggests mouse.
 // A guess is shown as a suggested tag (dashed) until the user confirms or edits it; `weak` marks rule 3.
+//
+// Two levels: the organism ("human", the tag today) and, where the evidence names one, the genome assembly or strain
+// ("GRCh38", "ME49"): `genome` of a guess. Tags are plain strings; this module holds the presets, the guess rules and
+// every string of the feature (button, menu, dialog, mismatch line), so tagging genomes instead of organisms is a change
+// here (the user is weighing it: strains make organism tags coarse).
 
 /** The presets of the Organisms… dialog and the active-organisms menu, in this order. */
 export const ORG_PRESETS = ['human', 'mouse', 'rat', 'zebrafish', 'fly', 'worm', 'yeast'] as const;
@@ -20,10 +25,13 @@ export interface OrgGuess {
   from: string;
   /** symbol case only */
   weak?: boolean;
+  /** the genome assembly or strain when the evidence names one ("GRCh38", "GRCm39", "ME49") */
+  genome?: string;
 }
 
-/** Gene ID prefixes: [pattern, organism, the prefix as the tooltip names it]. Versions (".12") are fine. */
-const ID_RULES: [RegExp, string, string][] = [
+/** Gene ID prefixes: [pattern, organism, the prefix as the tooltip names it, the genome or strain if the prefix names
+ *  one]. Versions (".12") are fine. */
+const ID_RULES: [RegExp, string, string, string?][] = [
   [/^ENSG\d{6,}/, 'human', 'ENSG'],
   [/^ENSMUSG\d{6,}/, 'mouse', 'ENSMUSG'],
   [/^ENSRNOG\d{6,}/, 'rat', 'ENSRNOG'],
@@ -38,6 +46,11 @@ const ID_RULES: [RegExp, string, string][] = [
   [/^WBGene\d{5,}/, 'worm', 'WBGene'],
   [/^Y[A-P][LR]\d{3}[WC](-[A-Z])?$/, 'yeast', 'yeast ORF'],
   [/^AT[1-5CM]G\d{5}/, 'arabidopsis', 'AGI'],
+  // Toxoplasma gondii (VEuPathDB ToxoDB): the strain is in the prefix
+  [/^TGME49_\d+/, 'toxoplasma', 'TGME49', 'ME49'],
+  [/^TGGT1_\d+/, 'toxoplasma', 'TGGT1', 'GT1'],
+  [/^TGVEG_\d+/, 'toxoplasma', 'TGVEG', 'VEG'],
+  [/^PF3D7_\d+/, 'plasmodium', 'PF3D7', '3D7'],
 ];
 
 /** Genome assembly names (a barnyard prefix "GRCh38_", "mm10___"; a GTF header's genome-build): [pattern, organism]. */
@@ -63,14 +76,20 @@ const genomeOrg = (build: string): string | null => {
 
 /** Each organism's count over `values` (gene IDs or names; a genome prefix counts for its organism), and the prefixes
  *  seen per organism. */
-function tally(values: readonly string[]): { n: Map<string, number>; via: Map<string, Set<string>>; total: number } {
+function tally(values: readonly string[]): { n: Map<string, number>; via: Map<string, Set<string>>; genomes: Map<string, Map<string, number>>; total: number } {
   const n = new Map<string, number>();
   const via = new Map<string, Set<string>>();
+  const genomes = new Map<string, Map<string, number>>();
   let total = 0;
-  const hit = (org: string, how: string) => {
+  const hit = (org: string, how: string, genome?: string) => {
     n.set(org, (n.get(org) ?? 0) + 1);
     if (!via.has(org)) via.set(org, new Set());
     via.get(org)!.add(how);
+    if (genome) {
+      if (!genomes.has(org)) genomes.set(org, new Map());
+      const g = genomes.get(org)!;
+      g.set(genome, (g.get(genome) ?? 0) + 1);
+    }
   };
   for (const raw of values) {
     const v = String(raw ?? '').trim().replace(/^"|"$/g, '');
@@ -80,17 +99,17 @@ function tally(values: readonly string[]): { n: Map<string, number>; via: Map<st
     if (g) {
       const org = genomeOrg(g[1]);
       if (org) {
-        hit(org, `${g[1]} genes`);
+        hit(org, `${g[1]} genes`, g[1]);
         continue;
       }
     }
-    for (const [re, org, label] of ID_RULES)
+    for (const [re, org, label, genome] of ID_RULES)
       if (re.test(v)) {
-        hit(org, `${label} gene IDs`);
+        hit(org, `${label} gene IDs`, genome);
         break;
       }
   }
-  return { n, via, total };
+  return { n, via, genomes, total };
 }
 
 /** "ENSMUSG gene IDs"; two kinds: "ENSG and ENSMUSG gene IDs" (invented composition); genome prefixes as they are. */
@@ -104,12 +123,16 @@ function fromText(parts: string[]): string {
 /** The organisms gene IDs (or names with a genome prefix) say: each that has at least 10% of the matches and 3 values,
  *  when matches are at least 20% of the values (a table with a few IDs in a notes column says nothing). */
 export function guessFromIds(values: readonly string[]): OrgGuess | null {
-  const { n, via, total } = tally(values);
+  const { n, via, genomes, total } = tally(values);
   const matched = [...n.values()].reduce((s, x) => s + x, 0);
   if (!total || matched < Math.min(3, total) || matched / total < 0.2) return null;
   const orgs = [...n.entries()].filter(([, c]) => c >= Math.min(3, matched) && c / matched >= 0.1).sort((a, b) => b[1] - a[1]);
   if (!orgs.length) return null;
-  return { organisms: orgs.map(([o]) => o), from: fromText(orgs.flatMap(([o]) => [...(via.get(o) ?? [])])) };
+  const out: OrgGuess = { organisms: orgs.map(([o]) => o), from: fromText(orgs.flatMap(([o]) => [...(via.get(o) ?? [])])) };
+  // the genome of the leading organism, when its matches name one
+  const gs = genomes.get(orgs[0][0]);
+  if (gs?.size) out.genome = [...gs.entries()].sort((a, b) => b[1] - a[1])[0][0];
+  return out;
 }
 
 /** The weak hint from symbol case: of the alphabetic symbols, 80% ALL CAPS ("CD3E", "MT-CO1") suggests human; 80%
@@ -150,7 +173,7 @@ export function guessAnnotation(name: string, head: string): OrgGuess | null {
     const build = /^#[#!]\s*genome-(?:build|version)\s+(\S+)/i.exec(l);
     if (build) {
       const org = genomeOrg(build[1]);
-      if (org) return { organisms: [org], from };
+      if (org) return { organisms: [org], from, genome: build[1].split(/\.p\d+$/)[0] };
     }
     const sp = /^##species\s+\S*?[?&]id=(\d+)/i.exec(l) ?? /^##species\s+.*?\b(\d{4,7})\b/.exec(l);
     if (sp && TAXA[sp[1]]) return { organisms: [TAXA[sp[1]]], from };
@@ -207,6 +230,16 @@ export function guessFile(name: string, head: string): OrgGuess | null {
     return genes ? guessFromSymbols(genes) : null;
   }
   return null;
+}
+
+/** A 10x dataset's var `genome` column (barnyard references: "GRCh38", "mm10"): its genomes, with their organisms. */
+export function guessGenomeColumn(values: readonly string[]): OrgGuess | null {
+  const counts = new Map<string, number>();
+  for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => g);
+  const orgs = [...new Set(ranked.map((g) => genomeOrg(g)).filter((o): o is string => !!o))];
+  if (!orgs.length) return null;
+  return { organisms: orgs, from: 'the genome column', genome: ranked[0] };
 }
 
 // ---------------------------------------------------------------- tags, filter, mismatch
@@ -275,6 +308,9 @@ export const ORG_TEXT = {
   save: 'Save', // invented
   cancel: 'Cancel',
   filterLabel: 'Active organisms', // invented (the header button's accessible name)
+  /** the Organism grouping: its "Group by" item, the group of untagged files (invented) */
+  groupBy: 'Organism',
+  untagged: 'No organism',
   mismatch: (file: string, ds: string) => `Table is tagged ${file} · this dataset looks ${ds}`,
   datasetLine: (orgs: readonly string[]) => `Organism: ${orgs.join(' + ')} (guessed)`,
 };

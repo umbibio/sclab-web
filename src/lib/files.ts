@@ -13,8 +13,11 @@
 //
 // Strings: the designer's spec and review (Files, 2026-12-15) unless marked "invented".
 import { fmtCount, fmtSize, GB, KB, MB, sizePair } from './nb';
+import { ORG_TEXT } from './organisms';
 
-export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'other';
+/** `gene_table`: reserved (a gene info table, from a GTF/GFF; spec 2026-12-17): its label and icon exist, no step
+ *  takes it yet and Add file doesn't offer it. */
+export type FileKind = 'table' | 'markers' | 'gene_sets' | 'model' | 'reference' | 'gene_table' | 'other';
 
 export const FILE_KINDS: FileKind[] = ['markers', 'gene_sets', 'table', 'model', 'reference', 'other'];
 
@@ -26,6 +29,7 @@ export const KIND_FILES: Record<FileKind, RegExp> = {
   gene_sets: /\.gmt$/i,
   model: /\.(pkl|pt)$/i,
   reference: /\.(h5ad|zarr)$/i,
+  gene_table: /\.(csv|tsv|txt|gz|xlsx|gtf|gff3?)$/i,
   other: /./,
 };
 /** Settings → Add server file…: any file */
@@ -59,6 +63,8 @@ const KIND_HINT: Record<string, FileKind> = {
   reference: 'reference',
   h5ad: 'reference',
   dataset: 'reference',
+  gene_table: 'gene_table',
+  genes: 'gene_table',
 };
 export function fileParamField(p: { kind?: unknown; accept?: unknown; [field: string]: unknown }): FileParamField {
   const suffixes = (Array.isArray(p.accept) ? p.accept : []).filter((x): x is string => typeof x === 'string' && x.startsWith('.')).map((x) => x.toLowerCase());
@@ -79,6 +85,7 @@ export const KIND_LABEL: Record<FileKind, string> = {
   table: 'Cell table',
   model: 'Model',
   reference: 'Reference dataset',
+  gene_table: 'Gene table',
   other: 'Other',
 };
 
@@ -311,7 +318,7 @@ export const FILES_TEXT = {
   choose: 'Choose a file',
   serverFile: 'Server file…',
   otherSource: 'S3 or URL…', // the browser's way to the table dialog's S3 and URL sources
-  manage: 'Manage files',
+  manage: 'Show in Files',
   preview: 'Preview', // the disclosure's label
   tableSize: (rows: number, cols: number) => `${fmtCount(rows, 'row')} · ${fmtCount(cols, 'column')}`,
   geneSets: (n: number, median: number) => `${fmtCount(n, 'gene set')} · median ${fmtCount(median, 'gene')}`,
@@ -337,6 +344,53 @@ export const FILES_TEXT = {
   moving: (n: number, bytes: number) => `Moving ${fmtCount(n, 'file')} · ${fmtSize(bytes)}`,
   cantAdd: (name: string, why: string) => `Can't add ${name} · ${why}`,
   cantDo: (what: string, why: string) => `Can't ${what} · ${why}`, // "Can't delete markers.csv · …"
+};
+
+/** "340 of 1,200 MB" (a copy's progress: MB with thousands separators from 1 MB; KB below). */
+export function mbPair(done: number, total: number): string {
+  const [u, d] = total >= MB ? ['MB', MB] : ['KB', KB];
+  const f = (n: number) => Math.round(n / d).toLocaleString('en-US');
+  return `${f(done)} of ${f(total)}\u00a0${u}`;
+}
+
+/** The Files panel (spec 2026-12-17, "Files in the left panel"; "invented" where the spec gave none). */
+export const PANEL_TEXT = {
+  datasets: 'Datasets',
+  files: 'Files',
+  settings: 'Settings',
+  add: 'Add files',
+  browser: 'This browser',
+  server: 'Server',
+  copyTo: (to: 'browser' | 'server') => (to === 'server' ? 'Copy to server' : 'Copy to this browser'),
+  organisms: ORG_TEXT.menuItem,
+  rename: 'Rename',
+  download: 'Download',
+  delete: 'Delete',
+  rowMenu: 'File actions',
+  /** "Uploading markers.csv · 340 of 1,200 MB"; the other way "Downloading …" (invented) */
+  progress: (to: 'browser' | 'server', name: string, done: number, total: number) => `${to === 'server' ? 'Uploading' : 'Downloading'} ${name}${total ? ` · ${mbPair(done, total)}` : ''}`,
+  copied: (name: string, to: 'browser' | 'server') => `Copied ${name} to ${to === 'server' ? 'server' : 'this browser'}`, // "to this browser": invented
+  cantCopy: (name: string, detail: string) => `Can't copy ${name} · ${detail}`,
+  retry: 'Retry',
+  cancelCopy: (name: string) => `Cancel copy of ${name}`, // invented (the ×'s accessible name)
+  dismiss: 'Dismiss', // invented (an error row's ×)
+  emptyBrowser: 'No files · drop them here or use +',
+  emptyServer: (root: string) => `No files in ${root}`,
+  hidden: (n: number) => `${n} hidden`,
+  hide: (n: number) => `Hide ${n}`,
+  folder: 'Folder', // invented (a folder's icon tooltip)
+  expand: (name: string) => `Expand ${name}`, // invented (aria)
+  collapse: (name: string) => `Collapse ${name}`, // invented (aria)
+  panelCollapse: 'Collapse panel', // invented
+  panelExpand: 'Expand panel', // invented
+  modified: 'Modified', // invented (a server file's details)
+  path: 'Path', // invented (a server file's details)
+  openDataset: 'Open dataset…',
+  clearTitle: 'Clear browser files?', // invented
+  clear: 'Clear browser files',
+  storageHead: 'Browser files', // invented (Settings › Storage)
+  noFiles: 'No files', // invented (Settings › Storage, an empty library)
+  cleared: (n: number) => `Cleared ${fmtCount(n, 'file')}`, // invented
 };
 
 /** "Dec 15, 2026" */
