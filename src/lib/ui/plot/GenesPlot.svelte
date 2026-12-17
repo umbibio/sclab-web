@@ -152,6 +152,8 @@
   }
 
   // ---------------------------------------------------------------- what to show
+  const SPLIT_WHY = 'Split by None or another column';
+  const MANY_WHY = 'Choose fewer groups or Split by None';
   /** Split by choices: the other categorical columns; more than 8 values off */
   const splitOpts = $derived(cats.filter((c) => c !== tab.x).map((c) => ({ v: c, off: splitOff(nValues(s, c)) })));
   /** Why there is no chart ('' = there is one): no gene, X to choose, the columns, the sub-group limit, the selection */
@@ -160,8 +162,11 @@
     if (!tab.x) return { k: 'nox' };
     if (!kind) return { k: 'miss', title: `Column '${tab.x}' not found` };
     if (tab.split && !s?.obs.some((o) => o.name === tab.split)) return { k: 'miss', title: `Column '${tab.split}' not found` };
+    // a Split by over 8 values (a saved tab, or a column that grew): the message, not a chart split anyway
+    const vals = tab.split && isCat ? splitOff(nValues(s, tab.split)) : '';
+    if (vals) return { k: 'miss', title: vals, why: SPLIT_WHY };
     const many = tab.split ? tooManyGroups(nValues(s, tab.x), nValues(s, tab.split)) : '';
-    if (many) return { k: 'miss', title: many, why: 'Choose fewer groups or Split by None' };
+    if (many) return { k: 'miss', title: many, why: MANY_WHY };
     if (onSel && !selN) return { k: 'miss', title: 'No cells · selection is empty' };
     return null;
   });
@@ -226,7 +231,17 @@
     );
   });
 
-  const ok = $derived(!blocked && res && res.state === 'ok' && resKey.endsWith(`|${reqKey}`) ? res : null);
+  /** the Split by as read is over the limits (a text column: the summary has no count for it): the message instead */
+  const over = $derived.by((): { title: string; why: string } | null => {
+    const r = !blocked && res && res.state === 'ok' && resKey.endsWith(`|${reqKey}`) && 'groups' in res ? res : null;
+    if (!r?.split_by) return null;
+    const ns = r.splits?.length ?? null;
+    const vals = splitOff(ns);
+    if (vals) return { title: vals, why: SPLIT_WHY };
+    const many = tooManyGroups(nValues(s, tab.x), ns);
+    return many ? { title: many, why: MANY_WHY } : null;
+  });
+  const ok = $derived(!blocked && !over && res && res.state === 'ok' && resKey.endsWith(`|${reqKey}`) ? res : null);
   const okCat = $derived(ok && 'groups' in ok ? ok : null);
   const okNum = $derived(ok && 'bins' in ok ? ok : null);
   const miss = $derived(!blocked && res && res.state === 'miss' && resKey.endsWith(`|${reqKey}`) ? res : null);
@@ -239,7 +254,7 @@
   const missWhy = $derived(
     !miss?.why || (miss.reason === 'gene' && !miss.hvg_only) || miss.reason === 'column' ? '' : miss.why.charAt(0).toUpperCase() + miss.why.slice(1),
   );
-  const showLoading = $derived(!blocked && !miss && (loading || (!ok && !error)));
+  const showLoading = $derived(!blocked && !miss && !over && (loading || (!ok && !error)));
   const chartOn = $derived(!blocked && !!ok && !loading);
 
   // ---------------------------------------------------------------- caption
@@ -656,11 +671,12 @@
         <strong>Choose X</strong>
         <span class="sub">A category gives violins; a number gives a trend</span>
       </div>
-    {:else if blocked?.k === 'miss' || miss}
+    {:else if blocked?.k === 'miss' || miss || over}
+      {@const why = blocked?.why || over?.why || missWhy}
       <div class="center" role="status">
         <Icon name="info" size={20} style="color:var(--sc-muted)" />
-        <strong>{blocked?.title ?? missTitle}</strong>
-        {#if blocked?.why || missWhy}<span class="sub">{blocked?.why || missWhy}</span>{/if}
+        <strong>{blocked?.title ?? over?.title ?? missTitle}</strong>
+        {#if why}<span class="sub">{why}</span>{/if}
       </div>
     {:else if error}
       <div class="center" role="status">

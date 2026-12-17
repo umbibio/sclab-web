@@ -167,6 +167,12 @@ export function splitOff(n: number | null): string {
   return n != null && n > SPLIT_VALS_MAX ? `${n} values · ${SPLIT_VALS_MAX} at most` : '';
 }
 
+/** Why a Split by can't be drawn ('' = it can): its values over SPLIT_VALS_MAX, else groups x values over
+ *  SPLIT_GROUPS_MAX. On the counts as read (a text column has none in the summary; a saved view may carry any split). */
+export function splitLimit(nx: number | null, ns: number | null): string {
+  return splitOff(ns) || tooManyGroups(nx, ns);
+}
+
 // ---------------------------------------------------------------- shortcuts
 
 export type ShortcutKind = 'violin' | 'strip' | 'trend';

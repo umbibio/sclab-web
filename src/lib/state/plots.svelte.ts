@@ -353,7 +353,8 @@ export function distOf(c: PlotControls, s: DatasetSummary | null = dataset.summa
   if (d.scale != null && !SCALES.includes(d.scale)) d.scale = null;
   const col = stripColorOf(d);
   d.color = col.startsWith('obs:') && !colorColumns(s).includes(col.slice(4)) ? 'group' : col;
-  if (!d.split || !d.group || d.split === d.group || !groupColumns(s).includes(d.split) || splitOff(nValues(s, d.split))) d.split = null;
+  // a split over the limits stays (the select shows it, the plot says why it isn't drawn: distRequest)
+  if (!d.split || !d.group || d.split === d.group || !groupColumns(s).includes(d.split)) d.split = null;
   if (d.color_scale != null && !SCALES.includes(d.color_scale)) d.color_scale = null;
   if (d.colormap != null && !COLORSCALES.includes(d.colormap)) d.colormap = null;
   return d;

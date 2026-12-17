@@ -1,0 +1,93 @@
+// Fixes from the browser check of 0.1.0-dev.42, in node on the mock backend (SSR build: the components render to HTML
+// with the stores; no DOM, no Python). Synthetic data only. Checks:
+//   1. Split by over 8 values: a saved 1D violins split (or one picked before the column grew) is kept and the plot
+//      area says "<n> values · 8 at most" (it was dropped without a word while the select still showed it); the
+//      option stays off with that tooltip and shows as chosen; the limits on the values as read (splitLimit); the
+//      Genes tab says the same for its Split by.
+//
+//   node scripts/test-dev42-fixes.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'dev42-fixes-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  publicDir: false,
+  plugins: [svelte()],
+  define: { __APP_VERSION__: JSON.stringify('0.1.0-dev.0') },
+  ssr: { noExternal: true },
+  build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/dev42-fixes.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'ui.js' } } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock', origin: 'http://localhost:5173', href: 'http://localhost:5173/?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+globalThis.document = { getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} }, documentElement: {} };
+
+const U = await import(pathToFileURL(join(out, 'ui.js')).href);
+const { render, dataset, runtime, steps, openPending } = U;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (cond, what) => eq(!!cond, true, what);
+const section = (s) => console.log(`ok ${s}`);
+
+await runtime.boot();
+await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc.h5ad' });
+await openPending(null);
+for (let t = 0; !(dataset.summary && !dataset.pending && !steps.busy); t += 20) {
+  if (t > 60000) throw new Error('timed out: open');
+  await new Promise((r) => setTimeout(r, 20));
+}
+
+// ================================================================ 1. Split by over 8 values
+{
+  const { plots, MAIN, freshControls, distOf, distRequest, splitLimit, PlotControls, GenesPlot } = U;
+  const nLeiden = dataset.summary.obs.find((o) => o.name === 'leiden').n_categories;
+  ok(nLeiden > 8, 'the mock has a categorical column over 8 values (leiden)');
+  const d0 = { v: 'obs:total_counts', layer: null, hist: 'hist', bins: 'auto', group: 'is_doublet', gkind: 'violin', scale: null };
+  const c1 = (d) => ({ ...freshControls('metadata', ['total_counts', 'n_genes']), n_dimensions: '1D', dist: { ...d0, ...d } });
+  const msg = `${nLeiden} values · 8 at most`;
+
+  // a saved view (or a pick made while the column had fewer values) carrying Split by leiden
+  const c = c1({ split: 'leiden' });
+  eq(distOf(c).split, 'leiden', 'an over-limit Split by is kept, not dropped');
+  eq(distRequest(c), { missing: msg }, 'the plot area says why it is not split');
+  eq(distRequest(c1({ split: 'stage', group: 'is_doublet' })), { missing: '9 values · 8 at most' }, '9 values: the message');
+  eq(distRequest(c1({ split: 'gone' })).split, null, 'a missing column: None, as before');
+  eq(distRequest(c1({ split: 'leiden', gkind: 'strip' })).split, null, 'strips: no Split by, no message');
+
+  plots.main = c;
+  plots.current = MAIN;
+  const h = render(PlotControls, { props: {} }).body;
+  const sel = h.slice(h.indexOf('name="plot-dist-split"'), h.indexOf('</select>', h.indexOf('name="plot-dist-split"')));
+  const opt = (sel.match(/<option value="leiden"[^>]*>/) ?? [''])[0];
+  ok(/disabled/.test(opt) && opt.includes(`title="${msg}"`), 'the option stays off with "<n> values · 8 at most"');
+  ok(/selected/.test(opt) && !/<option value=""[^>]*selected/.test(sel), 'the select shows the split the plot area explains');
+
+  // the counts as read (a text column has none in the summary; a column may have grown since)
+  eq([splitLimit(3, 10), splitLimit(10, 7), splitLimit(10, 6), splitLimit(null, 9), splitLimit(4, null)], ['10 values · 8 at most', '70 groups · 60 at most', '', '9 values · 8 at most', ''], 'splitLimit: values first, then groups × values');
+
+  // the Genes tab: a tab carrying the same Split by says the same (it drew the 28 levels before: 2 × 28 is under 60)
+  const id = plots.openGenes({ gene: 'CD3E', x: 'is_doublet', split: 'leiden' });
+  const tab = plots.tabs.find((t) => t.id === id);
+  const g = render(GenesPlot, { props: { tab } }).body;
+  ok(g.includes(msg) && g.includes('Split by None or another column'), 'Genes: "<n> values · 8 at most" in the plot area');
+  ok(/<option value="leiden"[^>]*disabled[^>]*>/.test(g), 'Genes: the option is off');
+  section('1. Split by over 8 values');
+}
+
+console.log(`${n} checks passed`);
+process.exit(0);

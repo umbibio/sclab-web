@@ -75,6 +75,7 @@
   import { selection, summaryOf, type Applied, type RangeShape, type SclabShape } from '../../state/selection.svelte';
   import { ORDER_COLUMN, pseudotime, type CellUse, type UseSpec } from '../../state/pseudotime.svelte';
   import { previewHint } from '../../state/keepDrop';
+  import { splitLimit } from '../../state/genes';
   import { keepDropPreview } from '../../state/keepDropPreview.svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
@@ -168,6 +169,9 @@
   }
   let shown = $state.raw<Shown | null>(null);
   let shown1 = $state.raw<Shown1 | null>(null);
+  /** violins: the Split by as read is over the limits (a text column the summary has no count for): the plot area's
+   *  message, nothing drawn */
+  let splitMsg = $state('');
   let error = $state('');
   let loading = $state(false);
   let seq = 0;
@@ -182,6 +186,7 @@
       error = firstLine(e);
       shown = null;
       shown1 = null;
+      splitMsg = '';
     }
   };
 
@@ -194,12 +199,14 @@
         seq++;
         loading = false;
         shown1 = null;
+        splitMsg = '';
         error = '';
         return;
       }
       if (steps.busy) return;
       const n = ++seq;
       loading = true;
+      splitMsg = '';
       const group = r.group
         ? plotData.color(id, { column: r.group }).then((c) => ({ c: c.kind === 'categorical' ? c : null, e: '' }), (e) => ({ c: null, e: firstLine(e) }))
         : Promise.resolve({ c: null, e: '' });
@@ -209,7 +216,8 @@
         : Promise.resolve({ c: null, e: '' });
       Promise.all([plotData.values(id, r.values), group, scol, split]).then(([values, g, k, sp]) => {
         if (n !== seq) return;
-        shown1 = { values, group: g.c, groupError: g.e || sp.e, color: k.c, colorError: k.e, split: sp.c, key: JSON.stringify(r.values) };
+        splitMsg = g.c && sp.c ? splitLimit(g.c.categories.length, sp.c.categories.length) : '';
+        shown1 = splitMsg ? null : { values, group: g.c, groupError: g.e || sp.e, color: k.c, colorError: k.e, split: sp.c, key: JSON.stringify(r.values) };
         error = '';
         loading = false;
       }, failed(n));
@@ -458,7 +466,7 @@
   const vmin = $derived(legend.kind === 'continuous' ? fmtValue(legend.min) : '');
   const vmax = $derived(legend.kind === 'continuous' ? fmtValue(legend.max) : '');
   const catItems = $derived(legend.kind === 'categorical' ? legend.items.filter((it) => it.count > 0) : []);
-  const missing = $derived(is1 ? (dreq && 'missing' in dreq ? dreq.missing : '') : 'missing' in creq ? creq.missing : '');
+  const missing = $derived(is1 ? (dreq && 'missing' in dreq ? dreq.missing : splitMsg) : 'missing' in creq ? creq.missing : '');
   const has = $derived(is1 ? !!shown1 : !!shown);
   const note = $derived(missing || error || (!has && steps.busy ? 'Waiting for step' : ''));
   const aria = $derived(

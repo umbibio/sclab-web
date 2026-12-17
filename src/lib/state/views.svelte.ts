@@ -22,7 +22,7 @@ import { viewCode } from '../plot/viewCode';
 import { distFigure, distThumb, drawThumb, encodeView, THUMB_H, THUMB_W, viewFigure, type DistData } from '../plot/viewFigure';
 import type { GenesByGroup, GenesMiss, GenesTrend } from '../backend';
 import { drawGenesFigure, genesCodeParams, genesFigureWidth, genesModel, genesRequest, genesTheme, type GenesFig } from '../plot/genesFigure';
-import { defaultLayer, genesState, genesSummary, OPTS_DEF, PTS_MAX, xKind, type GenesOpts } from './genes';
+import { defaultLayer, genesState, genesSummary, OPTS_DEF, PTS_MAX, splitLimit, xKind, type GenesOpts } from './genes';
 import { columnWrites } from './columns';
 import { dataset } from './dataset.svelte';
 import { colorRequest, coordsRequest, distRequest, plotData, ZOOM_PENDING, type Positions } from './plotData.svelte';
@@ -360,6 +360,8 @@ async function fetchDist(c: PlotControls): Promise<{ data: DistData; colorError:
       : Promise.resolve({ c: null, e: '' });
   const color = r.color ? plotData.color(id, r.color).then((x) => ({ c: x, e: '' }), (e) => ({ c: null, e: firstLine(e) })) : Promise.resolve({ c: null, e: '' });
   const [values, g, k, sp] = await Promise.all([plotData.values(id, r.values), cat(r.group), color, cat(r.split)]);
+  const over = g.c && sp.c ? splitLimit(g.c.categories.length, sp.c.categories.length) : '';
+  if (over) return { missing: over };
   return { data: { values, group: g.c, color: k.c, split: sp.c }, colorError: g.e || sp.e || k.e };
 }
 
