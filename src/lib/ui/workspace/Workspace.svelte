@@ -27,6 +27,8 @@
   import ExportDialog from './ExportDialog.svelte';
   import { s3save } from '../../state/s3save.svelte';
   import MergeDialog from './MergeDialog.svelte';
+  import StartOverDialog from './StartOverDialog.svelte';
+  import { startOver } from '../../state/startOver.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
   import LeftPanel from '../panel/LeftPanel.svelte';
@@ -113,6 +115,7 @@
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if backendSwitch.dialog}<BackendSwitchDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
+  {#if startOver.form}<StartOverDialog form={startOver.form} />{/if}
   {#if datasets.memAsk}<MemoryAskDialog />{/if}
   {#if s3save.form}<ExportDialog form={s3save.form} />{/if}
 </div>

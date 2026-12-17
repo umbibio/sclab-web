@@ -13,6 +13,7 @@ import { historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeSegments } from '../../state/sctype';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
+import { startOverText } from '../../state/startOver';
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -95,6 +96,7 @@ const plain = (text: string | null): Segment[] | null => (text === null ? null :
 export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): Segment[] =>
   plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   plain(outsideText(step, p)) ??
+  plain(startOverText(step, p)) ??
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
