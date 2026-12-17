@@ -2173,6 +2173,69 @@ export class MockBackend implements Backend {
     }
   }
 
+  /** debug.umap_grid as the rpc answers it: the mock's UMAP drawn tighter for a smaller min_dist and spread, looser for
+   *  fewer neighbors; ~`?gridms` ms per layout (default 40); progress "UMAP grid" i of n; Cancel stops between layouts. */
+  private async umapGrid(p: ParamsOf<'debug.umap_grid'>, opts?: CallOptions): Promise<ResultOf<'debug.umap_grid'>> {
+    const ks = p.n_neighbors, mds = p.min_dist, sps = p.spread;
+    if (!ks.length || !mds.length || !sps.length) throw new BackendError({ type: 'ValueError', message: 'give at least one value' });
+    const total = ks.length * mds.length * sps.length;
+    if (total > 64) throw new BackendError({ type: 'ValueError', message: `${total} combinations · at most 64` });
+    if (!MOCK_SUMMARY.obsm.some((o) => o.key === p.use_rep)) throw new BackendError({ type: 'LookupError', message: `representation '${p.use_rep}' missing` });
+    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
+    const nAll = pl.n;
+    let cells: Uint32Array | undefined;
+    if (p.max_cells != null && p.max_cells < nAll) {
+      const rnd = mockRandom(1 + (p.seed ?? 0));
+      const idx = Array.from({ length: nAll }, (_, i) => i);
+      for (let i = nAll - 1; i > 0; i--) {
+        const j = Math.floor(rnd() * (i + 1));
+        [idx[i], idx[j]] = [idx[j], idx[i]];
+      }
+      cells = Uint32Array.from(idx.slice(0, p.max_cells).sort((a, b) => a - b));
+    }
+    const n = cells ? cells.length : nAll;
+    const coords = new Float32Array(total * n * 2);
+    const panels: ResultOf<'debug.umap_grid'>['panels'] = [];
+    const ms = Number((typeof location !== 'undefined' && new URLSearchParams(location.search).get('gridms')) || 40);
+    const [ux, uy] = pl.umap;
+    this.cancelled = false;
+    let i = 0;
+    for (const k of ks) {
+      for (const md of mds) {
+        for (const sp of sps) {
+          if (this.cancelled) throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
+          opts?.onEvent?.({ type: 'progress', label: 'UMAP grid', done: i, total });
+          await sleep(ms);
+          const f = (0.6 + md) * Math.sqrt(sp) * (1 + 5 / k);
+          for (let j = 0; j < n; j++) {
+            const c = cells ? cells[j] : j;
+            coords[(i * n + j) * 2] = ux[c] * f;
+            coords[(i * n + j) * 2 + 1] = uy[c] * f;
+          }
+          panels.push({ n_neighbors: k, min_dist: md, spread: sp, a: 1.58, b: 0.9, seconds: ms / 1000, graph_seconds: 0.01 });
+          i++;
+        }
+      }
+    }
+    opts?.onEvent?.({ type: 'progress', label: 'UMAP grid', done: total, total });
+    return {
+      n,
+      n_obs: nAll,
+      use_rep: p.use_rep,
+      init: p.init ?? 'spectral',
+      n_epochs: p.n_epochs ?? (n <= 10000 ? 500 : 200),
+      n_epochs_auto: p.n_epochs == null,
+      seed: p.seed ?? 0,
+      neighbors: { dims: [1, 10], metric: 'euclidean', batch_key: null },
+      neighbors_params: { use_rep: p.use_rep, dims: [1, 10], metric: 'euclidean' },
+      umap_step: { min_dist: 0.5, spread: 1, init: 'spectral', n_epochs: null, seed: 0 },
+      panels,
+      seconds: (total * ms) / 1000,
+      coords,
+      ...(cells ? { cells } : {}),
+    };
+  }
+
   private async work(ms: number, label: string, opts?: CallOptions) {
     this.cancelled = false;
     const steps = 20;
@@ -3189,6 +3252,9 @@ export class MockBackend implements Backend {
       case 'debug.sleep':
         await this.work(p.seconds * 1000, 'Sleeping', opts);
         result = { slept: p.seconds };
+        break;
+      case 'debug.umap_grid':
+        result = await this.umapGrid(p as ParamsOf<'debug.umap_grid'>, opts);
         break;
       case 'pseudotime.signal':
         await sleep(400);

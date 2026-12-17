@@ -29,8 +29,11 @@
   import { appVersion } from './lib/state/appVersion.svelte';
   import HintHost from './lib/ui/common/HintHost.svelte';
   import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
+  import { debugFlags } from './lib/state/debugFlags.svelte';
 
   onMount(() => {
+    // debug tools (?debug=umap): read once, the address bar cleaned, kept for this tab's session
+    debugFlags.start();
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
     appVersion.start();
     // ?server=<address> and ?open=<https URL> (docs/contracts/url-args.md): read once, first (?demo wins over ?open), the
