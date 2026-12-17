@@ -269,7 +269,7 @@
     display: flex;
     align-items: flex-start;
     justify-content: center;
-    padding: 48px 0;
+    padding: 24px 0;
     box-sizing: border-box;
     overflow-y: auto;
     background: var(--sc-scrim);
@@ -280,9 +280,13 @@
   .scrim.behind {
     z-index: 55;
   }
+  /* at most the viewport less 24 px above and below: the header and the Connect row stay, the options and the commands
+     scroll between them */
   .dlg {
     width: 860px;
     max-width: calc(100% - 32px);
+    max-height: calc(100vh - 48px);
+    max-height: calc(100dvh - 48px);
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
@@ -295,6 +299,7 @@
     font-size: var(--sc-fs-md);
   }
   .head {
+    flex: 0 0 auto;
     display: flex;
     align-items: flex-start;
     gap: var(--sc-s-2);
@@ -332,6 +337,9 @@
     color: var(--sc-danger-ink);
   }
   .cols {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
     display: grid;
     grid-template-columns: 300px minmax(0, 1fr);
     gap: var(--sc-s-4);
@@ -492,6 +500,7 @@
     right: var(--sc-s-1);
   }
   .connect {
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-2);

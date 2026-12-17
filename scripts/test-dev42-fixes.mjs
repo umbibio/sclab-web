@@ -4,6 +4,8 @@
 //      area says "<n> values · 8 at most" (it was dropped without a word while the select still showed it); the
 //      option stays off with that tooltip and shows as chosen; the limits on the values as read (splitLimit); the
 //      Genes tab says the same for its Split by.
+//   2. "Set up a local server" fits short viewports: the dialog at most the viewport less 48 px, the header and the
+//      Connect row fixed, the options and the commands scroll between them; still one column below 720 px.
 //
 //   node scripts/test-dev42-fixes.mjs
 import { mkdtempSync } from 'node:fs';
@@ -87,6 +89,26 @@ for (let t = 0; !(dataset.summary && !dataset.pending && !steps.busy); t += 20) 
   ok(g.includes(msg) && g.includes('Split by None or another column'), 'Genes: "<n> values · 8 at most" in the plot area');
   ok(/<option value="leiden"[^>]*disabled[^>]*>/.test(g), 'Genes: the option is off');
   section('1. Split by over 8 values');
+}
+
+// ================================================================ 2. the server setup dialog in short viewports
+{
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(join(root, 'src/lib/ui/settings/ServerSetupDialog.svelte'), 'utf8');
+  const css = (sel) => {
+    const i = src.indexOf(`\n  ${sel} {`);
+    return i < 0 ? '' : src.slice(i, src.indexOf('}', i));
+  };
+  const markup = src.slice(src.indexOf('<div class="dlg"'), src.indexOf('<style>'));
+  ok(markup.indexOf('class="head"') < markup.indexOf('class="cols"') && markup.indexOf('class="cols"') < markup.indexOf('class="connect"'), 'header, then options and commands, then Connect');
+  ok(/max-height: calc\(100vh - 48px\)/.test(css('.dlg')) && /flex-direction: column/.test(css('.dlg')), 'the dialog: at most the viewport less 48 px, a column');
+  const pad = /padding: (\d+)px 0;/.exec(css('.scrim'));
+  ok(pad && Number(pad[1]) * 2 <= 48, 'the scrim leaves room for it (24 px above and below)');
+  ok(/flex: 1 1 auto/.test(css('.cols')) && /min-height: 0/.test(css('.cols')) && /overflow-y: auto/.test(css('.cols')), 'the middle scrolls');
+  ok(/flex: 0 0 auto/.test(css('.head')) && /flex: 0 0 auto/.test(css('.connect')), 'the header and the Connect row stay');
+  const narrow = src.slice(src.indexOf('@media (max-width: 720px)'), src.indexOf('}', src.indexOf('}', src.indexOf('@media (max-width: 720px)')) + 1));
+  ok(/\.cols\s*{\s*grid-template-columns: minmax\(0, 1fr\)/.test(narrow), 'below 720 px: one column');
+  section('2. server setup dialog in short viewports');
 }
 
 console.log(`${n} checks passed`);
