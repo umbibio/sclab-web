@@ -194,9 +194,14 @@
     border-radius: var(--sc-r-md);
     background: var(--sc-surface);
   }
-  .field.open {
-    border-color: var(--sc-accent);
-    box-shadow: 0 0 0 1px var(--sc-accent);
+  /* one focus ring, the global one (tokens.css: 2px, offset 2px), on the box; the input's own ring and the extra
+     accent border and shadow are gone (they drew a second box inside the first) */
+  .field:focus-within {
+    outline: 2px solid var(--sc-focus, #616b86);
+    outline-offset: 2px;
+  }
+  .q:focus-visible {
+    outline: none !important;
   }
   .mono {
     font-family: var(--sc-font-mono);

@@ -17,7 +17,9 @@ export function capStops(total: number): number[] {
   return out;
 }
 
-/** The slider position (0 – 1, log scale between MIN_STOP and `total`) of `value`; below MIN_STOP: 0. */
+/** The slider position (0 – 1, log scale between MIN_STOP and `total`) of `value`; below MIN_STOP: 0. Below MIN_STOP
+ *  (a typed 500) the thumb stays at the left end; the field shows the exact value and the slider's aria-valuetext says
+ *  it (SizeCheck.svelte), so the slider keeps one scale from 1,000. */
 export function capPos(value: number, total: number): number {
   if (total <= MIN_STOP) return 1;
   const p = Math.log(value / MIN_STOP) / Math.log(total / MIN_STOP);
