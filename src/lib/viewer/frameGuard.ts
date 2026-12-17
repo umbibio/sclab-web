@@ -5,6 +5,8 @@
 //   - the viewer: not framed, or framed by its own origin or a site of embed_allow. The parent's origin comes from
 //     location.ancestorOrigins where the browser has it (Chromium, Safari: every ancestor, not forgeable), else from
 //     document.referrer (Firefox: the direct parent only; a parent that sends no referrer is refused).
+import type { ParsedConfig, ViewerConfig } from './config';
+import { VIEWER_TEXT } from './text';
 
 export interface FrameEnv {
   /** the page is not the top window */
@@ -45,4 +47,15 @@ export function viewerAllowed(env: FrameEnv, allow: readonly string[]): boolean 
   } catch {
     return false;
   }
+}
+
+/** What src/main.ts mounts: the full app, the viewer, or a notice (a frame it may not run in, a bad viewer.json). */
+export type Start = { kind: 'app' } | { kind: 'viewer'; config: ViewerConfig } | { kind: 'notice'; text: string; href?: string };
+
+/** `parsed`: the deploy's viewer.json (null: none); `href`: this page's address (the notice's "Open in its own tab"). */
+export function decideStart(parsed: ParsedConfig | null, env: FrameEnv, href: string): Start {
+  if (!parsed) return fullAppAllowed(env) ? { kind: 'app' } : { kind: 'notice', text: VIEWER_TEXT.framedApp, href };
+  if (!parsed.ok) return { kind: 'notice', text: VIEWER_TEXT.badConfig(parsed.error) };
+  if (!viewerAllowed(env, parsed.config.embed_allow)) return { kind: 'notice', text: VIEWER_TEXT.framedViewer, href };
+  return { kind: 'viewer', config: parsed.config };
 }

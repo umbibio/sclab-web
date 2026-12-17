@@ -18,7 +18,7 @@ export { viewerMode, VIEWER_CALLS } from '../src/lib/viewer/mode';
 export { viewer, appName } from '../src/lib/viewer/viewer.svelte';
 export { VIEWER_TEXT } from '../src/lib/viewer/text';
 export { renderMarkdown } from '../src/lib/viewer/markdown';
-export { frameEnv, fullAppAllowed, viewerAllowed } from '../src/lib/viewer/frameGuard';
+export { frameEnv, fullAppAllowed, viewerAllowed, decideStart } from '../src/lib/viewer/frameGuard';
 export { viewerPins, PINS_KEY } from '../src/lib/viewer/pins';
 export { default as ViewerApp } from '../src/lib/ui/viewer/ViewerApp.svelte';
 export { default as PageNotice } from '../src/lib/ui/viewer/PageNotice.svelte';

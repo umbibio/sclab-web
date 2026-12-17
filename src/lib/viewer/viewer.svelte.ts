@@ -93,7 +93,7 @@ class Viewer {
     try {
       await runtime.boot();
     } catch {
-      return; // the boot screen shows the failure (Retry)
+      await runtime.whenReady(); // the boot screen shows the failure; its Retry starts Python again
     }
     await this.open();
   }

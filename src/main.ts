@@ -5,9 +5,8 @@ import './styles/base.css';
 import { mount } from 'svelte';
 import { theme } from './lib/theme/theme.svelte';
 import { datasetUrl, loadViewerConfig } from './lib/viewer/config';
-import { frameEnv, fullAppAllowed, viewerAllowed } from './lib/viewer/frameGuard';
+import { decideStart, frameEnv } from './lib/viewer/frameGuard';
 import { viewerMode } from './lib/viewer/mode';
-import { VIEWER_TEXT } from './lib/viewer/text';
 import PageNotice from './lib/ui/viewer/PageNotice.svelte';
 
 // the saved theme goes on <html> before anything renders, so the first paint is already themed
@@ -22,17 +21,13 @@ theme.init();
 async function start() {
   const target = document.getElementById('app')!;
   const base = new URL(import.meta.env.BASE_URL || './', document.baseURI).href;
-  const parsed = await loadViewerConfig(base);
-  const env = frameEnv();
-  const ownTab = location.href;
-  if (!parsed) {
-    if (!fullAppAllowed(env)) return mount(PageNotice, { target, props: { text: VIEWER_TEXT.framedApp, href: ownTab } });
+  const choice = decideStart(await loadViewerConfig(base), frameEnv(), location.href);
+  if (choice.kind === 'notice') return mount(PageNotice, { target, props: { text: choice.text, href: choice.href } });
+  if (choice.kind === 'app') {
     const { default: App } = await import('./App.svelte');
     return mount(App, { target });
   }
-  if (!parsed.ok) return mount(PageNotice, { target, props: { text: VIEWER_TEXT.badConfig(parsed.error) } });
-  const config = parsed.config;
-  if (!viewerAllowed(env, config.embed_allow)) return mount(PageNotice, { target, props: { text: VIEWER_TEXT.framedViewer, href: ownTab } });
+  const config = choice.config;
   viewerMode.set(
     config,
     config.datasets.map((d) => datasetUrl(d, base)),

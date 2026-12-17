@@ -79,7 +79,7 @@ globalThis.fetch = async (url, init) => {
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, datasets, runtime, ui, toasts, plots, results, views, examples, viewLinks, decodeFragment, encodeFragment } = U;
 const { parseViewerConfig, loadViewerConfig, datasetUrl, figureFragment, originOf, viewerMode, VIEWER_CALLS, viewer, appName, VIEWER_TEXT: T, renderMarkdown } = U;
-const { frameEnv, fullAppAllowed, viewerAllowed, viewerPins, PINS_KEY } = U;
+const { frameEnv, fullAppAllowed, viewerAllowed, decideStart, viewerPins, PINS_KEY } = U;
 const { ViewerApp, PageNotice, SelectPanel, Inspector, ResultHeader, BootScreen } = U;
 
 let n = 0;
@@ -480,6 +480,15 @@ function steps() {
   eq(viewerAllowed(frameEnv(win({ framed: true, referrer: '' })), allow), false, '… none sent: refused');
   const throwing = { self: {}, get top() { throw new Error('cross-origin'); }, location: { origin: ORIGIN }, document: { referrer: '' } };
   eq(frameEnv(throwing).framed, true, 'a top that cannot be read: framed');
+  // what src/main.ts mounts
+  const here = `${ORIGIN}/`;
+  const good = parseViewerConfig(CONFIG);
+  eq(decideStart(null, top, here), { kind: 'app' }, 'no viewer.json, not framed: the full app');
+  eq(decideStart(null, frameEnv(win({ framed: true, ancestors: [ORIGIN] })), here), { kind: 'notice', text: "Can't run inside another page", href: here }, 'no viewer.json, framed: the notice, never the app');
+  eq(decideStart(good, top, here).kind, 'viewer', 'a viewer.json: the viewer');
+  eq(decideStart(good, frameEnv(win({ framed: true, ancestors: ['https://journal.example.com'] })), here).kind, 'viewer', '… framed by a listed site');
+  eq(decideStart(good, evil, here), { kind: 'notice', text: "Can't be embedded on this site", href: here }, '… framed by another: the notice');
+  eq(decideStart({ ok: false, error: 'datasets: a non-empty list' }, top, here), { kind: 'notice', text: "Can't read viewer.json · datasets: a non-empty list" }, 'a bad viewer.json: its notice, not the app');
   const notice = html(PageNotice, { text: T.framedApp, href: `${ORIGIN}/` });
   has(notice, "Can't run inside another page", 'the full app framed: says so');
   has(notice, `<a href="${ORIGIN}/" target="_blank" rel="noopener noreferrer">Open in its own tab</a>`, '… "Open in its own tab"');
