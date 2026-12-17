@@ -5,6 +5,7 @@ read by its server path, nothing copied (table.server_file); one from the browse
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -188,4 +189,63 @@ def test_any_file_param_inside_the_root(root, comm, kernel):
         ok(comm.call("session.replay", {"entries": [run["entry"]]}, timeout=120))
     finally:
         r = run_code(kc, "from sclab.methods import unregister_step; unregister_step('kfile')")
+        assert r["status"] == "ok", r
+
+
+RESOURCE = """
+import hashlib, os, shutil
+from pathlib import Path
+from sclab import _io, resources
+os.environ["SCLAB_CACHE_DIR"] = {cache!r}
+src = Path({src!r})
+def _fake_download(url, dest_dir, progress=None, suffixes=None):
+    if progress:
+        progress(src.stat().st_size, src.stat().st_size)
+    out = Path(dest_dir) / Path(url).name
+    shutil.copy(src, out)
+    return out
+_io.download = _fake_download
+resources._registry.pop("k_meta", None)
+resources.register("k_meta", "https://example.org/k/meta.csv", hashlib.sha256(src.read_bytes()).hexdigest(), kind="table",
+                   description="K metadata", plugin="kplug")
+"""
+
+
+def test_resource_files_pass_the_guard(root, comm, kernel, tmp_path):
+    """sclab dev76 resources live in sclab's cache, outside the root: a registered resource's cached file passes the
+    File params' guard (panel, run, replay), nothing else there does; resources.get downloads with progress, and its
+    ``staged`` (the browser's) is refused on a kernel."""
+    _, kc = kernel
+    cache = tmp_path / "cache"
+    src = root.parent / "outside" / "served.csv"
+    src.write_text("barcode,x\nc1,1\n")
+    r = run_code(kc, KFILE_STEP + RESOURCE.format(cache=str(cache), src=str(src)))
+    assert r["status"] == "ok", r
+    try:
+        ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad"}, timeout=120))
+        st = ok(comm.call("steps.list"))
+        kf = next(s for s in st if s["name"] == "kfile")
+        assert kf["params"][0]["resources"] == [{"name": "k_meta", "description": "K metadata", "size": None,
+                                                 "license": None, "citation": None, "cached": False}]
+        assert comm.call("resources.get", {"name": "k_meta", "staged": str(src)})["error"]["type"] == "ValueError"
+        assert src.exists()
+        got = ok(comm.call("resources.get", {"name": "k_meta"}, timeout=120))
+        assert got["downloaded"] is True and got["path"].startswith(str(cache))
+        assert any(e["event"].get("label") == "Downloading k_meta" for e in comm.events if "event" in e)
+        st = ok(comm.call("step.panel_state", {"step": "kfile", "params": {"table_path": got["path"]}}))
+        assert st["params"]["table_path"]["value"] == got["path"]
+        other = Path(got["path"]).parent / "other.csv"
+        other.write_text("barcode,x\n")
+        r = comm.call("step.panel_state", {"step": "kfile", "params": {"table_path": str(other)}})
+        assert r["ok"] is False and r["error"]["type"] == "ValueError"
+        run = ok(comm.call("step.run", {"step": "kfile", "params": {"table_path": got["path"]}}, timeout=120))
+        assert run["entry"]["params"]["table_resource"] == "k_meta"
+        # replayed after the cached copy is gone: fetched again, then read
+        Path(got["path"]).unlink()
+        ok(comm.call("dataset.open", {"path": str(root / "data/syn.h5ad"), "name": "syn.h5ad", "replace": True}, timeout=120))
+        s = ok(comm.call("session.replay", {"entries": [run["entry"]]}, timeout=120))
+        assert s["history"][-1]["params"]["table_path"] == got["path"] and Path(got["path"]).exists()
+    finally:
+        r = run_code(kc, "from sclab.methods import unregister_step; unregister_step('kfile'); "
+                         "from sclab import resources; resources._registry.pop('k_meta', None)")
         assert r["status"] == "ok", r

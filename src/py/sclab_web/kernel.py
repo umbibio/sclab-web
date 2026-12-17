@@ -384,6 +384,12 @@ def table_adopt(path: str, name: str):
     return _staged_table(os.path.abspath(target))
 
 
+def _file_guard(path: str) -> str:
+    """The path a step's File param may read: a registered resource's file in sclab's cache (rpc.resource_path: exactly
+    such a file, nothing else there), else inside the root (_inside_root)."""
+    return rpc.resource_path(path) or _inside_root(files.localize(path))
+
+
 def _table_guard(fn, direct: bool = False):
     """A handler of a call that reads a step's file: its path must be inside the root (_inside_root), and what is read
     is the absolute path that was checked (a contents path is made absolute: the step records that one). ``direct``:
@@ -400,7 +406,7 @@ def _table_guard(fn, direct: bool = False):
         else:
             params = kw.get("params") or {}
             checked = {
-                p.name: _inside_root(files.localize(params[p.name]))
+                p.name: _file_guard(params[p.name])
                 for p in rpc.file_params(kw.get("step"))
                 if isinstance(params.get(p.name), str) and params[p.name]
             }
@@ -413,21 +419,33 @@ def _table_guard(fn, direct: bool = False):
 
 
 def _replay_guard(fn):
-    """session.replay: every File param of the entries to replay (rpc.file_params) inside the root, else ValueError
-    before anything runs. The recorded paths stay as they are (sclab compares them with what the replay records)."""
+    """session.replay: every File param of the entries to replay (rpc.file_params) inside the root, or a registered
+    resource's file (a run's ``<prefix>_resource``: this machine's copy, rpc.resource_local), else ValueError before
+    anything runs. The other recorded paths stay as they are (sclab compares them with what the replay records)."""
 
     def handler(*a, **kw):
-        for e in kw.get("entries") or []:
+        entries = [rpc.resource_local(e) for e in kw.get("entries") or []]
+        for e in entries:
             params = e.get("params") if isinstance(e, dict) else None
             if not isinstance(params, dict):
                 continue
             for p in rpc.file_params(e.get("step")):
                 if isinstance(params.get(p.name), str) and params[p.name]:
-                    _inside_root(files.localize(params[p.name]))
+                    _file_guard(params[p.name])
+        if "entries" in kw:
+            kw["entries"] = entries
         return fn(*a, **kw)
 
     handler.__doc__ = fn.__doc__
     return handler
+
+
+def _resources_get(name: str, staged=None):
+    """resources.get on a kernel: sclab downloads into its cache; ``staged`` (the Pyodide worker's own download, a path
+    to move into the cache) is refused, as a client must not name files on the server to move."""
+    if staged is not None:
+        raise ValueError("Not on a kernel: the kernel downloads resources itself")
+    return rpc.resources_get(name)
 
 
 def _url_name(url: str) -> str:
@@ -1314,6 +1332,7 @@ def register(root: str | None = None) -> None:
     for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
         rpc.HANDLERS[name] = _table_guard(fn)
     rpc.HANDLERS["session.replay"] = _replay_guard(rpc.session_replay)
+    rpc.HANDLERS["resources.get"] = _resources_get
     files.install_kernel(_root, _temp_abs, _inside_root)  # the Files library under <root>/.sclab/files
     if not _atexit_set:
         atexit.register(_cleanup)
