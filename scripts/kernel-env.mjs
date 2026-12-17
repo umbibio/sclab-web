@@ -14,6 +14,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { PYTHON, SCLAB_REF } from './pins.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** The sclab checkout next to the sclab-web checkout (a worktree resolves to its main checkout's sibling). */
@@ -30,11 +31,11 @@ function defaultSclabRepo() {
 const { values: args } = parseArgs({
   options: {
     'sclab-repo': { type: 'string', default: process.env.SCLAB_REPO ?? defaultSclabRepo() },
-    // the pinned sclab commit, as scripts/build-pyodide.mjs
-    ref: { type: 'string', default: 'ad2fe3b' },
+    // the pinned sclab commit (scripts/pins.mjs), as scripts/build-pyodide.mjs
+    ref: { type: 'string', default: SCLAB_REF },
     wheel: { type: 'string' },
     venv: { type: 'string', default: join(root, '.venv-kernel') },
-    python: { type: 'string', default: '3.12' },
+    python: { type: 'string', default: PYTHON },
     lab: { type: 'boolean', default: false },
   },
 });
