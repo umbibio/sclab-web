@@ -156,6 +156,25 @@ def free_name(name: str, taken: list[str]) -> str:
     return out
 
 
+HEAD_BYTES = 64 * 1024
+
+
+def clean_tags(tags: Any) -> list:
+    """Organism tags as kept: trimmed, lower case, unique, non-empty (as storage/library.ts cleanTags)."""
+    out: list = []
+    for t in tags or []:
+        t = str(t or "").strip().lower()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def read_head(path: str, n: int = HEAD_BYTES) -> str:
+    """The first ``n`` bytes (at most HEAD_BYTES) of a file as text."""
+    with open(path, "rb") as f:
+        return f.read(max(0, min(int(n), HEAD_BYTES))).decode("utf-8", errors="replace")
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -195,7 +214,10 @@ class KernelLibrary:
 
     def _out(self, e: dict) -> dict:
         keys = ("name", "kind", "size", "sha256", "added")
-        return {**{k: e[k] for k in keys}, "used_by": [dict(u) for u in e.get("used_by") or []], "path": self.path(e)}
+        out = {**{k: e[k] for k in keys}, "used_by": [dict(u) for u in e.get("used_by") or []], "path": self.path(e)}
+        if isinstance(e.get("organisms"), list):
+            out["organisms"] = list(e["organisms"])
+        return out
 
     def _purge(self, ix: dict) -> None:
         for t in ix["trash"]:
@@ -217,7 +239,8 @@ class KernelLibrary:
         out = [self._out(f) for f in files]
         return {"files": out, "dir": self.dir_label(), "bytes": sum(f["size"] for f in out)}
 
-    def add(self, src: str, name: str, kind: str, move: bool, replace: bool = False) -> dict:
+    def add(self, src: str, name: str, kind: str, move: bool, replace: bool = False,
+            organisms: list | None = None) -> dict:
         """Add file ``src`` (moved in when ``move``, else copied) as ``name``. Same fingerprint already there: nothing
         added (``existing``); a file of that name with other contents is never replaced silently: the new one gets a
         free name ("markers (2).csv"), unless ``replace`` (then ``replaced``)."""
@@ -249,6 +272,8 @@ class KernelLibrary:
             shutil.copyfile(src, dst)
         e = {"name": name, "kind": kind, "size": int(os.path.getsize(dst)), "sha256": sha, "added": _now(),
              "used_by": [], "stored": name}
+        if isinstance(organisms, list):
+            e["organisms"] = clean_tags(organisms)
         ix["files"].append(e)
         self._write(ix)
         return {"file": self._out(e), "existing": False, "replaced": old is not None}
@@ -315,6 +340,22 @@ class KernelLibrary:
             self._write(ix)
         return {}
 
+    def set_organisms(self, sha256: str, organisms: list | None) -> dict:
+        """A file's organism tags: a list ([] none), or None (never set: the app's guess shows)."""
+        ix = self._read()
+        e = self._find(ix, sha256)
+        if organisms is None:
+            e.pop("organisms", None)
+        else:
+            e["organisms"] = clean_tags(organisms)
+        self._write(ix)
+        return {"file": self._out(e)}
+
+    def head(self, sha256: str, n: int = HEAD_BYTES) -> dict:
+        """A file's first bytes as text (the app's organism guess)."""
+        e = self._find(self._read(), sha256)
+        return {"text": read_head(self.path(e), n)}
+
     def localize(self, path: Any) -> Any:
         """A library path (this kernel's or the browser's) as this library's copy of the same fingerprint; anything
         else as it is."""
@@ -347,7 +388,7 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
     H = rpc.HANDLERS
 
     def add(kind: str = "other", name: str | None = None, temp: str | None = None, server: str | None = None,
-            replace: bool = False):
+            replace: bool = False, organisms: list | None = None):
         if temp:
             src, move = temp_abs(temp), True
         elif server:
@@ -356,7 +397,12 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
             raise ValueError("Nothing to add")
         if not os.path.isfile(src):
             raise FileNotFoundError(f"No such file on the server: {server or temp}")
-        return lib.add(src, name or os.path.basename(src), kind, move, bool(replace))
+        if organisms is None and server:
+            # a server file's tags (the Files panel's sidecar) come along
+            from . import serverfiles
+
+            organisms = serverfiles.tags_of(root(), str(server))
+        return lib.add(src, name or os.path.basename(src), kind, move, bool(replace), organisms)
 
     def read_preview(sha256: str):
         e = lib._find(lib._read(), sha256)
@@ -371,3 +417,5 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
     H["files.read_preview"] = read_preview
     H["files.locate"] = lambda sha256: lib.locate(sha256)
     H["files.use"] = lambda sha256, use: lib.use(sha256, use or {})
+    H["files.set_organisms"] = lambda sha256, organisms=None: lib.set_organisms(sha256, organisms)
+    H["files.head"] = lambda sha256, bytes=HEAD_BYTES: lib.head(sha256, bytes)

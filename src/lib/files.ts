@@ -103,6 +103,9 @@ export interface LibraryFile {
   added: string;
   used_by: FileUse[];
   path: string;
+  /** organism tags the user set (Organisms…, a confirmed suggestion); [] means none (no suggestion shown); absent:
+   *  never set (the guess, organisms.ts, is shown as a suggestion) */
+  organisms?: string[] | null;
 }
 
 /** files.read_preview */
