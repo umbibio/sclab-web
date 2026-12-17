@@ -1,11 +1,15 @@
 // deploy:pages as a dry run (node scripts/deploy-pages.mjs --dry-run): the build gets the live address
 // (VITE_SCLAB_LIVE_URL, from --host and the remote's OWNER/REPO, or that variable when set), dist/ has version.json
 // ({ version } from package.json) at its root, the file the live branch and the version's tag both serve, and git is left
-// alone (no ref or tag moved). --push with --dry-run is refused. Needs the Pyodide bundle (npm run build:pyodide).
+// alone (no ref or tag moved). --push with --dry-run is refused. The example datasets: dist/demo/ has demo.json and its
+// files (scripts/build-demo.mjs; the guard lets exactly those through), and --no-demo leaves dist/demo/ out. Needs the
+// Pyodide bundle (npm run build:pyodide), .venv-kernel, and the demo download (cached in ~/.cache/sclab-web/demo, else
+// fetched once).
 //
 //   node scripts/test-deploy-pages.mjs
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,14 +49,21 @@ ok(r.stdout.includes(`version.json ${pkg.version}`) && r.stdout.includes(`live a
 const js = readdirSync(join(dist, 'assets')).filter((f) => f.endsWith('.js'));
 ok(js.some((f) => readFileSync(join(dist, 'assets', f), 'utf8').includes(LIVE)), 'the build has the live address (from --host and the remote)');
 eq(refs(), before, 'git left alone: no ref or tag moved');
+const demo = JSON.parse(readFileSync(join(dist, 'demo/demo.json'), 'utf8'));
+const registry = JSON.parse(readFileSync(join(root, 'scripts/demo-datasets.json'), 'utf8')).datasets;
+eq(demo.map((d) => d.id), registry.map((d) => d.id), 'dist/demo/demo.json: every registry entry');
+eq(readdirSync(join(dist, 'demo')).sort(), ['demo.json', ...demo.map((d) => d.file)].sort(), 'dist/demo/: demo.json and its files');
+for (const d of demo) eq(createHash('sha256').update(readFileSync(join(dist, 'demo', d.file))).digest('hex'), d.sha256, `${d.file}: the listed sha256`);
+ok(r.stdout.includes(`demo: ${demo.map((d) => `demo/${d.file}`).join(', ')}`), 'the dry run names the demo files');
 
-// VITE_SCLAB_LIVE_URL set: it wins over --host
+// VITE_SCLAB_LIVE_URL set: it wins over --host (and --no-demo)
 const OTHER = 'https://other.example.test/app/';
-r = run(['--dry-run', '--host', HOST], { VITE_SCLAB_LIVE_URL: OTHER });
+r = run(['--dry-run', '--no-demo', '--host', HOST], { VITE_SCLAB_LIVE_URL: OTHER });
 if (r.status !== 0) throw new Error(`deploy dry run failed:\n${r.stdout}\n${r.stderr}`);
 ok(r.stdout.includes(`live address ${OTHER}`), 'VITE_SCLAB_LIVE_URL wins');
 ok(readdirSync(join(dist, 'assets')).filter((f) => f.endsWith('.js')).some((f) => readFileSync(join(dist, 'assets', f), 'utf8').includes(OTHER)), 'the build has that address');
 eq(JSON.parse(readFileSync(join(dist, 'version.json'), 'utf8')), { version: pkg.version }, 'version.json written again');
+ok(!existsSync(join(dist, 'demo')) && r.stdout.includes('no demo'), '--no-demo: no dist/demo/');
 eq(refs(), before, 'git still left alone');
 
 console.log(`deploy pages: ${n} checks passed`);

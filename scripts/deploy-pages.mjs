@@ -6,7 +6,7 @@
 // (the proxy serves a branch's or commit's files as is; only public repositories render). The build's base is
 // relative ('./'), so each deploy only loads its own files under whatever URL it is served from.
 //
-//   node scripts/deploy-pages.mjs [--push | --dry-run] [--remote origin] [--branch pages] [--host <pages host>]
+//   node scripts/deploy-pages.mjs [--push | --dry-run] [--no-demo] [--remote origin] [--branch pages] [--host <pages host>]
 //
 // The build knows the live address (VITE_SCLAB_LIVE_URL: <host>/OWNER/REPO/branch/<branch>/index.html, or that variable
 // when set): there it shows a newer deploy's notice, at any other URL (a version's tag, a commit) it is a pinned copy.
@@ -15,13 +15,17 @@
 //
 // Needs the Pyodide bundle (npm run build:pyodide). The build goes to dist/; the branch gets dist/ as its whole tree
 // (one commit per deploy on top of the last; unchanged files, e.g. the bundle's wheels, are stored once). Refuses to
-// deploy anything that looks like research data.
+// deploy anything that looks like research data, except the example datasets: after the build, scripts/build-demo.mjs
+// writes dist/demo/ (<id>.h5ad and demo.json, from scripts/demo-datasets.json; downloads cached in ~/.cache/sclab-web/demo)
+// and the guard allows exactly the files demo.json lists, by path and sha256 (scripts/data-guard.mjs). --no-demo skips it.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { buildDemo } from './build-demo.mjs';
+import { dataGuard } from './data-guard.mjs';
 
 const { values: opt } = parseArgs({
   options: {
@@ -30,6 +34,7 @@ const { values: opt } = parseArgs({
     remote: { type: 'string', default: 'origin' },
     branch: { type: 'string', default: 'pages' },
     host: { type: 'string' },
+    'no-demo': { type: 'boolean', default: false },
   },
 });
 if (opt.push && opt['dry-run']) throw new Error('--push and --dry-run: pick one');
@@ -57,21 +62,16 @@ const dist = join(root, 'dist');
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version;
 writeFileSync(join(dist, 'version.json'), `${JSON.stringify({ version })}\n`);
 
-// research data never leaves the machine (see .gitignore)
-const DATA = /\.(h5ad|h5|hdf5|loom|mtx|mtx\.gz|csv\.gz|tsv\.gz|xlsx)$|\.zarr(\/|$)/i;
-const files = [];
-const walk = (d) => {
-  for (const f of readdirSync(d)) {
-    const p = join(d, f);
-    if (statSync(p).isDirectory()) walk(p);
-    else files.push(relative(dist, p));
-  }
-};
-walk(dist);
-const bad = files.filter((f) => DATA.test(f));
+// the example datasets (dist/demo/)
+const demo = opt['no-demo'] ? [] : buildDemo({ out: dist });
+
+// research data never leaves the machine (see .gitignore): only demo.json's own files, matched by path and sha256
+const { files, allowed, bad } = dataGuard(dist);
 if (bad.length) throw new Error(`refusing to deploy data-like files: ${bad.join(', ')}`);
+if (allowed.length !== demo.length) throw new Error(`demo: ${demo.length} datasets built, ${allowed.length} in dist/demo/`);
+const demoNote = opt['no-demo'] ? 'no demo' : `demo: ${allowed.join(', ')}`;
 if (opt['dry-run']) {
-  console.log(`dry run: dist/ has ${files.length} files, version.json ${version}, live address ${live} (nothing committed)`);
+  console.log(`dry run: dist/ has ${files.length} files, version.json ${version}, ${demoNote}, live address ${live} (nothing committed)`);
   process.exit(0);
 }
 
