@@ -1,6 +1,6 @@
 <!-- Workflows page (WorkflowEditor.dc.html, HANDOFF "Workflow editor"): the workflow list (built-ins read-only with a
-     lock, "Default" on Standard, a dot for unsaved changes; "New workflow" right of the title, the page's primary action
-     (docs/contracts/feedback-2026-12-17-ui.md 1a); Import… below; none at all: "No workflows yet" with the same button
+     lock, "Default" on Standard, a dot for unsaved changes; the Custom group always shown, even empty, with a quiet "+ New"
+     right of its header (user, 2026-12-17; was a primary "New workflow" right of the title); Import… below; none at all: "No workflows yet" with the same button
      centred), and the open workflow: name and
      description, Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
      count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). Alt+←/→ moves the selected slot from
@@ -30,7 +30,7 @@
       { label: WF_TEXT.builtin, rows: editor.rows.filter((r) => r.builtin && !r.info.plugin) },
       { label: WF_TEXT.plugins, rows: editor.rows.filter((r) => r.builtin && !!r.info.plugin) },
       { label: WF_TEXT.custom, rows: editor.rows.filter((r) => !r.builtin) },
-    ].filter((g) => g.rows.length),
+    ].filter((g) => g.rows.length || g.label === WF_TEXT.custom),
   );
 
   const d = $derived(editor.draft);
@@ -130,12 +130,20 @@
   <nav class="list" aria-label="Workflows">
     <div class="lhead">
       <h2>Workflows</h2>
-      {@render newBtn()}
     </div>
     <div class="lbody">
       {#each groups as g (g.label)}
         <div class="group" role="group" aria-label={g.label}>
-          <span class="ghead">{g.label}</span>
+          {#if g.label === WF_TEXT.custom}
+            <div class="ghead grow">
+              <span>{g.label}</span>
+              <button type="button" class="gnew" data-sc="btn-ghost" disabled={editor.locked} title={editor.locked ? editor.lockText : NEW_WF_TEXT.button} onclick={() => editor.newWorkflow()}>
+                <Icon name="plus" size={12} />{NEW_WF_TEXT.short}
+              </button>
+            </div>
+          {:else}
+            <span class="ghead">{g.label}</span>
+          {/if}
           {#each g.rows as w (w.id)}
             {@const on = w.id === editor.editId}
             <button
@@ -343,6 +351,31 @@
     font-weight: var(--sc-fw-semibold);
     line-height: 16px;
     color: var(--sc-muted);
+  }
+  .ghead.grow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .gnew {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    border-radius: var(--sc-r-sm, 4px);
+    background: none;
+    color: var(--sc-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+  .gnew:hover:not(:disabled) {
+    color: var(--sc-text);
+    background: var(--sc-hover, rgba(0, 0, 0, 0.05));
+  }
+  .gnew:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .wrow {
     display: flex;

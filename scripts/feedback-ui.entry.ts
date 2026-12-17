@@ -13,7 +13,7 @@ export { editor } from '../src/lib/state/editor.svelte';
 export { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, isMacPlatform, IDLE_MS, SEEN_KEY, OFF_KEY } from '../src/lib/state/tips.svelte';
 export { createIdleWatcher, POLL_MS } from '../src/lib/state/hintWatch';
 export { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry } from '../src/lib/glossary';
-export { glossaryTip, GlossaryScope, HOVER_MS, TIP_ID } from '../src/lib/state/glossary.svelte';
+export { glossaryTip, GlossaryScope, HOVER_MS, LEAVE_MS, TIP_ID } from '../src/lib/state/glossary.svelte';
 export { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } from '../src/lib/state/preprocessPanel';
 export { default as WorkflowsPage } from '../src/lib/ui/workflows/WorkflowsPage.svelte';
 export { default as WorkflowPicker } from '../src/lib/ui/workspace/WorkflowPicker.svelte';
