@@ -20,6 +20,8 @@
   import Toasts from './lib/ui/workspace/Toasts.svelte';
   import { viewLinks } from './lib/state/viewLinks.svelte';
   import { examples } from './lib/state/examples.svelte';
+  import { urlArgs } from './lib/state/urlArgs.svelte';
+  import UrlArgsDialog from './lib/ui/workspace/UrlArgsDialog.svelte';
   import KernelConfirmDialog from './lib/ui/settings/KernelConfirmDialog.svelte';
   import ServerSetupDialog from './lib/ui/settings/ServerSetupDialog.svelte';
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
@@ -32,6 +34,10 @@
     debugFlags.start();
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
     appVersion.start();
+    // ?server=<address> and ?open=<https URL> (docs/contracts/url-args.md): read once, first (?demo wins over ?open), the
+    // address bar cleaned; ?server's dialog (or the Kernel connect panel filled), then ?open's after one check of the
+    // URL; a view link waits for the ?open dataset. Nothing runs by itself.
+    void urlArgs.start();
     // an example in the address (?demo=<id>): read once, before the view link (which waits for it), the address bar
     // cleaned; the deploy's examples (demo/demo.json) load for the picker's Example datasets
     void examples.start();
@@ -73,3 +79,5 @@
 <KernelOfferDialog />
 <!-- the new-version notice's "Reload now?" -->
 <ReloadDialog />
+<!-- ?open's "Open this dataset?", ?server's "Connect to this server?" and their refusals -->
+<UrlArgsDialog />
