@@ -1,6 +1,6 @@
 <!-- A glossary term in a label, heading or message (docs/contracts/feedback-2026-12-17-ui.md 1c): at its first
      appearance in the panel (GlossaryScope) a dotted underline, keyboard-focusable, the tooltip after 500 ms of hover
-     or at once on focus ("HVG · highly variable genes" + the muted meaning); later appearances, and terms outside a
+     or at once on focus, gone shortly after the pointer leaves ("HVG · highly variable genes" + the muted meaning); later appearances, and terms outside a
      panel's scope, are plain text. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
@@ -18,7 +18,7 @@
   const first = claim !== null;
   onDestroy(() => {
     if (claim !== null) scope?.release(claim, owner);
-    glossaryTip.leave(owner);
+    glossaryTip.drop(owner);
   });
 
   let el = $state<HTMLElement>();
@@ -27,7 +27,7 @@
   function key(e: KeyboardEvent) {
     if (e.key === 'Escape' && shown) {
       e.stopPropagation();
-      glossaryTip.leave(owner);
+      glossaryTip.drop(owner);
     }
   }
 </script>
@@ -40,10 +40,10 @@
     tabindex="0"
     data-term={term}
     aria-describedby={shown ? TIP_ID : undefined}
-    onpointerenter={() => el && glossaryTip.hover(owner, entry, () => anchorOf(el!))}
+    onpointerenter={() => el && glossaryTip.hover(owner, entry, () => anchorOf(el!), el)}
     onpointerleave={() => glossaryTip.leave(owner)}
-    onfocus={() => el && glossaryTip.focus(owner, entry, anchorOf(el))}
-    onblur={() => glossaryTip.leave(owner)}
+    onfocus={() => el && glossaryTip.focus(owner, entry, anchorOf(el), el)}
+    onblur={() => glossaryTip.drop(owner)}
     onkeydown={key}>{text}</span
   >{:else}{text}{/if}
 
