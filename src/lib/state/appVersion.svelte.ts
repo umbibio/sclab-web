@@ -115,7 +115,11 @@ class AppVersion {
     this.current = o.current ?? __APP_VERSION__;
     this.latest = null;
     this.ask = null;
-    this.dismissed = storage()?.getItem(DISMISS_KEY) ?? null;
+    try {
+      this.dismissed = storage()?.getItem(DISMISS_KEY) ?? null;
+    } catch {
+      this.dismissed = null;
+    }
   }
 
   get pinned(): boolean {
