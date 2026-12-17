@@ -16,6 +16,9 @@
   import AddFileDialog from './lib/ui/files/AddFileDialog.svelte';
   import LabCancelDialog from './lib/ui/workspace/LabCancelDialog.svelte';
   import KernelBanner from './lib/ui/workspace/KernelBanner.svelte';
+  import ViewLinkBanner from './lib/ui/workspace/ViewLinkBanner.svelte';
+  import Toasts from './lib/ui/workspace/Toasts.svelte';
+  import { viewLinks } from './lib/state/viewLinks.svelte';
   import KernelConfirmDialog from './lib/ui/settings/KernelConfirmDialog.svelte';
   import ServerSetupDialog from './lib/ui/settings/ServerSetupDialog.svelte';
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
@@ -25,6 +28,8 @@
   onMount(() => {
     // the deployed version: the live address's notice, a pinned address's "latest is" (none on other hosts)
     appVersion.start();
+    // a view link in the address (#v=1&view=…): read once, the address bar cleaned; again on hashchange
+    viewLinks.start();
     runtime
       .boot()
       .catch(() => {
@@ -42,7 +47,10 @@
 {:else}
   <!-- this tab lost its kernel before opening a dataset: the same banner as the workspace's -->
   <KernelBanner />
+  <!-- a view link waiting for its dataset; its toasts (link unreadable, newer version) show here too -->
+  <ViewLinkBanner />
   <Picker />
+  <Toasts page />
 {/if}
 <S3ConnectDialog />
 <!-- a kernel install's confirm and Restart kernel's (Settings → Packages, a step's Install and run) -->

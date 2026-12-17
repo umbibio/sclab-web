@@ -292,6 +292,35 @@ class SelectionStore {
     this.model = null;
   }
 
+  /** The model as it is now (a linked view's Undo puts it back); null: none. */
+  snapshot(): SelModel | null {
+    return this.live;
+  }
+
+  /** Put a snapshot back, if it belongs to the cells shown now (null: no selection). */
+  restore(m: SelModel | null) {
+    if (!m) this.model = null;
+    else if (m.key === cellsKey() && m.total === dataset.summary?.n_obs) this.model = m;
+  }
+
+  /** Replace the selection with filter cards and drawn parts (each with its cells, combined in order): a linked view's
+   *  rule. False when the cells are not the ones shown. */
+  replace(cards: FilterCard[], parts: { part: SelShape; cells: Uint8Array }[]): boolean {
+    const key = cellsKey();
+    const total = dataset.summary?.n_obs ?? 0;
+    if (!key || parts.some((p) => p.cells.length !== total)) return false;
+    let mask: Uint8Array | null = null;
+    const shapes: SelShape[] = [];
+    for (const { part, cells } of parts) {
+      const op: SelOp = mask ? part.op : part.op === 'sub' ? 'sub' : 'set';
+      const from = mask ?? (op === 'sub' ? new Uint8Array(total).fill(1) : null);
+      mask = combine(from, cells, op);
+      shapes.push({ ...part, op });
+    }
+    this.set({ shapes, shapeMask: mask, cards });
+    return true;
+  }
+
   /** a selection on other cells goes (dataset switch, n_obs changed) */
   drop(key: string) {
     if (this.model && this.model.key !== key) this.model = null;

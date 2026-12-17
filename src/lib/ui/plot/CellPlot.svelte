@@ -84,6 +84,8 @@
   import { toasts } from '../../state/toasts.svelte';
   import { ui } from '../../state/ui.svelte';
   import { sameState, views } from '../../state/views.svelte';
+  import { viewLinks } from '../../state/viewLinks.svelte';
+  import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import type { View } from '../../plot/render';
   import { readTheme } from '../../plot/colormaps';
   import Icon from '../Icon.svelte';
@@ -944,6 +946,23 @@
         </div>
       {/if}
     </span>
+    {#if !geneY}
+      <!-- Copy link: this view (and a selection rule) as a link to the app (viewLinks) -->
+      <button
+        type="button"
+        data-sc="btn-icon"
+        class="tb"
+        data-copy-link="plot"
+        aria-label={VIEW_LINK_TEXT.copy}
+        title={VIEW_LINK_TEXT.copy}
+        onclick={() => {
+          menu = '';
+          void viewLinks.copy({ kind: 'plot', controls });
+        }}
+      >
+        <Icon name="link" size={16} />
+      </button>
+    {/if}
     <span class="menuwrap" data-plot-menu="1">
       <button
         type="button"

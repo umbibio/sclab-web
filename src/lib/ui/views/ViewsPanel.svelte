@@ -1,6 +1,6 @@
 <!-- Views tab (LayoutB.dc.html, HANDOFF "Pinned views"): the PNG resolution (50–1200 dpi, default 200), then the pinned
      views and snapshots as cards: thumbnail, editable name, summary ("UMAP · 2D · leiden"), problem badges, Restore,
-     Code (a dialog with the Python), PNG, move left/right, delete. The card of the view shown in the current plot tab has the accent border.
+     Code (a dialog with the Python), PNG, move left/right, Copy link (a view link: viewLinks), delete. The card of the view shown in the current plot tab has the accent border.
      Thumbnails are drawn here from the open data, once Python is free; while a step runs they wait (a sweep). -->
 <script lang="ts">
   import { MAIN, plots } from '../../state/plots.svelte';
@@ -9,6 +9,8 @@
   import { ui } from '../../state/ui.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { toasts } from '../../state/toasts.svelte';
+  import { viewLinks } from '../../state/viewLinks.svelte';
+  import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import Icon from '../Icon.svelte';
   import CodeDialog from './CodeDialog.svelte';
 
@@ -160,6 +162,19 @@
                 <Icon name="chevron-right" size={16} />
               </button>
               <span class="grow" aria-hidden="true"></span>
+              {#if v.kind === 'view'}
+                <button
+                  type="button"
+                  class="icon-btn sm"
+                  data-sc="btn-icon"
+                  data-copy-link="view"
+                  aria-label="{VIEW_LINK_TEXT.copyRow} to {name}"
+                  title={VIEW_LINK_TEXT.copyRow}
+                  onclick={() => void viewLinks.copyView(v.id)}
+                >
+                  <Icon name="link" size={16} />
+                </button>
+              {/if}
               <button type="button" class="icon-btn sm" data-sc="btn-icon" aria-label="Delete {name}" title="Delete" onclick={() => views.remove(v.id)}>
                 <Icon name="trash-2" size={16} />
               </button>

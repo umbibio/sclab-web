@@ -1094,6 +1094,15 @@ class Plots {
     return true;
   }
 
+  /** A linked view (viewLinks): always a new tab, in view, even when an open tab shows the same (no tab changes).
+   *  Returns its id. */
+  openLinked(t: Omit<ColorTab, 'id'> | Omit<GenesTab, 'id'>): string {
+    const id = `p${++this.seq}`;
+    this.tabs = [...this.tabs, { ...t, id } as PlotTab];
+    this.current = id;
+    return id;
+  }
+
   /** A colored tab with `controls`, in view (a preset opened with Cmd/Ctrl, as the gene shortcuts open theirs). */
   openControls(controls: PlotControls): string {
     return this.open({ kind: 'color', controls, highlight: [] }, false);
