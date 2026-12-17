@@ -2,7 +2,8 @@
 doesn't make with the app's rules, and the organism tags of server files.
 
 The app lists folders and uploads files through the contents API (src/lib/backend/kernel/contents.ts) and downloads
-through ``dataset.read_file``. Here, by contents path (relative to the root, "/" separated; hidden paths refused):
+through ``dataset.read_file``. Here, by contents path (``server_files.list``: the whole tree at once, with
+fingerprints up to 64 MB cached in ``<root>/.sclab/fingerprints.json``, for the panel's groupings) (relative to the root, "/" separated; hidden paths refused):
 
 - ``server_files.move``: into a folder; a name taken there gets a free one ("markers (2).csv", files.free_name);
 - ``server_files.rename``: in place ("Name required", "Name already used");
@@ -29,6 +30,10 @@ from .files import clean_tags, free_name
 
 SIDECAR = ".sclab/organisms.json"
 TRASH = ".sclab/trash"
+FINGERPRINTS = ".sclab/fingerprints.json"
+TEMP_DIR = "sclab-web-tmp"  # the backend switch's temp folder (kernel.TEMP_DIR): not listed
+HASH_MAX = 64 * 2**20  # files up to this size get a fingerprint (cached by path, size and time)
+LIST_MAX = 5000  # the most files one listing returns
 
 
 def _norm(path: Any) -> str:
@@ -54,6 +59,19 @@ def _write_json(p: str, v: dict) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(v, f)
     os.replace(tmp, p)
+
+
+def _iso(t: float) -> str:
+    import time
+
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _mtime(p: str) -> str:
+    try:
+        return _iso(os.stat(p).st_mtime)
+    except OSError:
+        return ""
 
 
 def _sidecar(root: str) -> str:
@@ -110,6 +128,74 @@ class ServerFiles:
         if not os.path.lexists(p):
             raise FileNotFoundError(f"No such file on the server: {rel}")
         return rel, p
+
+    # ------------------------------------------------------------ listing
+
+    def list(self, max_files: int = LIST_MAX) -> dict:
+        """Every folder and file under the root (hidden ones, the temp folder and what is inside a .zarr store left
+        out; a .zarr store is one entry, ``store``), by contents path, with its size, time and, up to HASH_MAX, its
+        sha256 (the Files panel matches a server file with a browser one by it). ``truncated`` past ``max_files``."""
+        root = self.root
+        fp_path = os.path.join(root, FINGERPRINTS)
+        old = _read_json(fp_path, {})
+        fps: dict = {}
+        dirs: list = []
+        out: list = []
+        truncated = False
+        for here, subdirs, names in os.walk(root):
+            rel_here = os.path.relpath(here, root).replace(os.sep, "/")
+            rel_here = "" if rel_here == "." else rel_here
+            keep = []
+            for d in sorted(subdirs):
+                if d.startswith(".") or (not rel_here and d == TEMP_DIR):
+                    continue
+                rel = f"{rel_here}/{d}" if rel_here else d
+                full = os.path.join(here, d)
+                if os.path.islink(full):
+                    continue
+                if d.lower().endswith(".zarr"):
+                    out.append({"path": rel, "name": d, "size": None, "modified": _mtime(full), "sha256": None,
+                                "store": True})
+                    continue
+                dirs.append({"path": rel, "name": d, "modified": _mtime(full)})
+                keep.append(d)
+            subdirs[:] = keep
+            for n in sorted(names):
+                if n.startswith("."):
+                    continue
+                if len(out) >= max_files:
+                    truncated = True
+                    break
+                full = os.path.join(here, n)
+                rel = f"{rel_here}/{n}" if rel_here else n
+                try:
+                    st = os.stat(full)
+                except OSError:
+                    continue
+                sha = None
+                if st.st_size <= HASH_MAX:
+                    prev = old.get(rel)
+                    if isinstance(prev, list) and len(prev) == 3 and prev[0] == st.st_size and prev[1] == st.st_mtime_ns:
+                        sha = prev[2]
+                    else:
+                        try:
+                            from .files import _sha256
+
+                            sha = _sha256(full)
+                        except OSError:
+                            sha = None
+                    if sha:
+                        fps[rel] = [st.st_size, st.st_mtime_ns, sha]
+                out.append({"path": rel, "name": n, "size": int(st.st_size), "modified": _iso(st.st_mtime),
+                            "sha256": sha, "store": False})
+            if truncated:
+                break
+        if fps != old:
+            try:
+                _write_json(fp_path, fps)
+            except OSError:
+                pass  # a read-only root: fingerprints again next time
+        return {"dirs": dirs, "files": out, "truncated": truncated}
 
     # ------------------------------------------------------------ tags
 
@@ -214,6 +300,7 @@ def install(root: Callable[[], str], inside_root: Callable[[str], str]) -> Serve
     """Serve server_files.* (sclab_web.kernel.register)."""
     sf = ServerFiles(root, inside_root)
     H = rpc.HANDLERS
+    H["server_files.list"] = lambda max_files=LIST_MAX: sf.list(int(max_files))
     H["server_files.tags"] = lambda: sf.tags()
     H["server_files.set_tags"] = lambda path, organisms=None: sf.set_tags(path, organisms)
     H["server_files.move"] = lambda path, dir="": sf.move(path, dir)

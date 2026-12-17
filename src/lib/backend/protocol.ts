@@ -1940,6 +1940,16 @@ export interface Methods {
   'files.clear': { params: Record<string, never>; result: { removed: number } };
   // ---- the server's files (kernel only; sclab_web/serverfiles.py): the Files panel's Server group. Paths are contents
   // paths under the root; listing and uploads go through the contents API (backend/kernel/contents.ts).
+  /** Every folder and file under the root (hidden ones, the temp folder, the inside of a .zarr store left out; a store is
+   *  one entry, `store`), with a sha256 up to 64 MB (cached); `truncated` past `max_files` (5,000). */
+  'server_files.list': {
+    params: { max_files?: number };
+    result: {
+      dirs: { path: string; name: string; modified: string }[];
+      files: { path: string; name: string; size: number | null; modified: string; sha256: string | null; store: boolean }[];
+      truncated: boolean;
+    };
+  };
   /** Organism tags of server files, by contents path (the sidecar <root>/.sclab/organisms.json). */
   'server_files.tags': { params: Record<string, never>; result: { tags: Record<string, string[]> } };
   /** Set a server file's tags (null: never set, the guess shows; [] none). */

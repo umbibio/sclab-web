@@ -32,6 +32,34 @@ def side(root):
     return json.loads((root / ".sclab" / "organisms.json").read_text())["files"]
 
 
+def test_list_whole_tree_with_fingerprints(sf):
+    import hashlib
+
+    S, root = sf
+    (root / ".hidden").mkdir()
+    (root / ".hidden" / "x.csv").write_text("x\n")
+    (root / "sclab-web-tmp").mkdir()
+    (root / "sclab-web-tmp" / "t.h5ad").write_text("t")
+    (root / "pbmc.zarr" / "X").mkdir(parents=True)
+    (root / "pbmc.zarr" / "X" / "0.0").write_text("chunk")
+    out = S.list()
+    assert [d["path"] for d in out["dirs"]] == ["tables", "tables/deep"]
+    paths = [f["path"] for f in out["files"]]
+    assert paths == ["pbmc.zarr", "markers.csv", "tables/markers.csv", "tables/deep/x.csv"]
+    z = out["files"][0]
+    assert z["store"] is True and z["size"] is None and z["sha256"] is None
+    m = out["files"][1]
+    assert m["sha256"] == hashlib.sha256((root / "markers.csv").read_bytes()).hexdigest() and m["size"] == 22
+    assert out["truncated"] is False
+    cache = json.loads((root / ".sclab" / "fingerprints.json").read_text())
+    assert cache["markers.csv"][2] == m["sha256"]
+    # cached: the same answer; a changed file is hashed again
+    assert S.list()["files"][1]["sha256"] == m["sha256"]
+    (root / "markers.csv").write_text("other contents\n")
+    assert S.list()["files"][1]["sha256"] != m["sha256"]
+    assert S.list(max_files=2)["truncated"] is True
+
+
 def test_tags_sidecar(sf):
     S, root = sf
     assert S.tags() == {"tags": {}}
@@ -165,6 +193,7 @@ def kroot(kernel, tmp_path):
 
 def test_handlers_on_a_kernel(kroot, comm):
     assert "home" in ok(comm.call("hello"))
+    assert [f["path"] for f in ok(comm.call("server_files.list"))["files"]] == ["data/markers.csv"]
     ok(comm.call("server_files.set_tags", {"path": "data/markers.csv", "organisms": ["mouse"]}))
     assert ok(comm.call("server_files.tags")) == {"tags": {"data/markers.csv": ["mouse"]}}
     # a server file copied into the library brings its tags; the library's tags and head

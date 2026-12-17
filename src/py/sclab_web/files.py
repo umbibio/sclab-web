@@ -33,7 +33,7 @@ from . import rpc
 
 _REF = re.compile(r"(?:^|/)files/([0-9a-f]{64})/([^/]+)$")
 _IN_CODE = re.compile(r"""(['"])((?:[^'"\n]*/)?files/([0-9a-f]{64})/([^/'"\n]+))\1""")
-KINDS = ("table", "markers", "gene_sets", "model", "reference", "other")
+KINDS = ("table", "markers", "gene_sets", "model", "reference", "gene_table", "other")
 FILES_DIR = ".sclab/files"
 INDEX = "index.json"
 
