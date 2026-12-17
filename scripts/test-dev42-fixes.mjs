@@ -6,6 +6,8 @@
 //      Genes tab says the same for its Split by.
 //   2. "Set up a local server" fits short viewports: the dialog at most the viewport less 48 px, the header and the
 //      Connect row fixed, the options and the commands scroll between them; still one column below 720 px.
+//   4. History's Time of a step that records an auto-combine (Doublet detection, then Combine Doublet Calls): the
+//      run's time is on the step the user ran, "—" on the combine (it was the other way round).
 //
 //   node scripts/test-dev42-fixes.mjs
 import { mkdtempSync } from 'node:fs';
@@ -109,6 +111,32 @@ for (let t = 0; !(dataset.summary && !dataset.pending && !steps.busy); t += 20) 
   const narrow = src.slice(src.indexOf('@media (max-width: 720px)'), src.indexOf('}', src.indexOf('}', src.indexOf('@media (max-width: 720px)')) + 1));
   ok(/\.cols\s*{\s*grid-template-columns: minmax\(0, 1fr\)/.test(narrow), 'below 720 px: one column');
   section('2. server setup dialog in short viewports');
+}
+
+// ================================================================ 4. History: the time of a step with an auto-combine
+{
+  const { HistoryTab } = U;
+  await runtime.backend.call('packages.install', { feature: 'scrublet' });
+  await steps.load();
+  const key = steps.items.find((i) => i.step.name === 'doublet_detection').key;
+  steps.setValue(key, 'flavor', 'scrublet');
+  const before = dataset.summary.history.length;
+  await steps.run(key);
+  for (let t = 0; steps.busy; t += 20) {
+    if (t > 60000) throw new Error('timed out: doublet detection');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const hist = dataset.summary.history;
+  eq(hist.slice(before).map((h) => h.step), ['Doublet Detection', 'Combine Doublet Calls'], 'the run records the step, then the auto-combine');
+  ok(typeof steps.duration(before) === 'number', 'the time is on Doublet Detection');
+  eq(steps.duration(before + 1), undefined, 'none on Combine Doublet Calls');
+  const h = render(HistoryTab).body.replace(/<!--[^>]*-->/g, '');
+  const cells = (i) => [...(h.match(new RegExp(`<tr id="hist-e${i}"[\\s\\S]*?</tr>`)) ?? [''])[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').trim());
+  const dd = cells(before);
+  const cb = cells(before + 1);
+  ok(dd[1]?.startsWith('Doublet detection') && /^\d+(\.\d+)?\s?(ms|s)$/.test(dd[4] ?? ''), `History: Doublet detection's Time (${dd[4]})`);
+  ok(/Combine/i.test(cb[1] ?? '') && cb[4] === '—', `History: "—" on the combine (${cb[4]})`);
+  section('4. History: the time on the step that ran');
 }
 
 console.log(`${n} checks passed`);

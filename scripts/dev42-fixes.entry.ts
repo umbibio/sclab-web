@@ -10,3 +10,4 @@ export { distRequest } from '../src/lib/state/plotData.svelte';
 export { splitLimit } from '../src/lib/state/genes';
 export { default as PlotControls } from '../src/lib/ui/plot/PlotControls.svelte';
 export { default as GenesPlot } from '../src/lib/ui/plot/GenesPlot.svelte';
+export { default as HistoryTab } from '../src/lib/ui/history/HistoryTab.svelte';
