@@ -353,6 +353,7 @@ let page;
   eq(datasets.loader, false, 'the loader (Open dataset…): refused');
   ui.setViewOnly(false);
   eq(ui.viewOnly, true, 'view only stays');
+  eq([U.tips.suppressed, U.tips.enabled], [true, false], 'first-visit tips: suppressed');
   ok(!steps().canRunBasic, 'no step can run');
 
   const nDemo = fetched.filter((u) => u.endsWith('demo.json')).length;

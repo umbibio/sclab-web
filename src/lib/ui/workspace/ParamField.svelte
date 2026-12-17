@@ -4,11 +4,13 @@
      error under the field and, for a text field, the dataset's values as suggestions.
      A switch can carry a muted `note` under it (replacing its inline help text, which moves to the `tip` tooltip) and be
      held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). A select's option can be held off
-     with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). -->
+     with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). Glossary terms in the
+     label are underlined inside a panel's glossary scope (StepPanel; GlossaryText). -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
   import Icon from '../Icon.svelte';
+  import GlossaryText from '../common/GlossaryText.svelte';
 
   let {
     step,
@@ -93,12 +95,12 @@
         {#if p.type === 'Choice' && multiple}
           <!-- a checkbox group isn't a labelable element: the heading names it through aria-labelledby -->
           <span id="{uid}-label" class="lbl">
-            {label}
+            <GlossaryText text={label} />
             {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
           </span>
         {:else}
           <label for={uid} class="lbl">
-            {label}
+            <GlossaryText text={label} />
             {#if help}<span class="help" title={help}><Icon name="info" size={14} /></span>{/if}
           </label>
         {/if}
@@ -156,7 +158,7 @@
       <div class="head">
         <label class="bool {kind}" title={tip || undefined}>
           <input type="checkbox" id={uid} name={uid} checked={!!value} disabled={dis} onchange={(e) => onchange(e.currentTarget.checked)} />
-          <span>{label}</span>
+          <span><GlossaryText text={label} /></span>
           {#if help && note === null}<span class="cap">{help}</span>{/if}
         </label>
         {#if reset}{@render resetBtn(reset)}{/if}

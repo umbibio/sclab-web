@@ -268,6 +268,19 @@ export interface ColumnInfo {
   n_categories?: number;
 }
 
+/** Export cells table (cells.export_info): `merged` when the history starts with sclab's merge entry; `label` its label
+ *  column (null when not merged); `samples` the label's values with their cells (the merge's order; merged only);
+ *  `original` whether each sample's own barcodes can be recovered (the merge's "-<sample>" suffix on every cell);
+ *  `columns` the obs columns; `name` the dataset's name. */
+export interface CellsExportInfo {
+  merged: boolean;
+  label: string | null;
+  samples: { value: string; n: number }[];
+  original: boolean;
+  columns: string[];
+  name: string;
+}
+
 export interface ColumnList {
   axis: 'obs' | 'var';
   columns: ColumnInfo[];
@@ -787,6 +800,9 @@ export interface PanelState {
   count?: string;
   /** A Keep / Drop slot (sclab dev75): a control per filtered column, to edit its values (KeepDropColumn) */
   columns?: KeepDropColumn[];
+  /** Preprocess (rpc): the values of sclab's batch key (processor.batch_values; 0 without one); "Group by" shows only
+   *  above 1 */
+  n_batches?: number;
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
@@ -1698,6 +1714,15 @@ export interface Methods {
   'obs.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** Every row of the Genes table as CSV text, likewise. */
   'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
+  /** Export cells table: what its dialog shows (sclab_web.cells_export). */
+  'cells.export_info': { params: Record<string, never>; result: CellsExportInfo };
+  /** Export cells table as CSV text: a "barcode" column first (merged names, or `original`: each sample's own; ValueError
+   *  when they weren't kept), then `columns`; the cells of `samples` (null: all); with original barcodes and more than
+   *  one sample the label column is added first if missing. */
+  'cells.export_csv': {
+    params: { samples: string[] | null; columns: string[]; barcodes: 'original' | 'merged' };
+    result: { text: string; rows: number };
+  };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */
   'result.xlsx': { params: { key: string }; result: { filename: string; bytes: Uint8Array } };
   /** The open dataset with every result as .h5ad bytes (anndata write_h5ad, gzip); not for a Zarr in view only. A kernel

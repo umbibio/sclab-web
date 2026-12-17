@@ -3,6 +3,7 @@
      as the table shows it (search, cut-off or box, sort, visible columns), with its row count; every row of the contrast
      too while the table shows fewer; all contrasts as Excel (a job, steps.exportExcel). -->
 <script lang="ts">
+  import GlossaryText from '../common/GlossaryText.svelte';
   import { tick } from 'svelte';
   import type { ResultInfo } from '../../backend';
   import { xlsxSizeText } from '../../sizing';
@@ -119,7 +120,7 @@
 <header class="head" class:full>
   <div class="line">
     <Icon name={kind.icon} size={16} style="color:var(--sc-ink-2)" />
-    <h3 title={info.name}>{info.name}</h3>
+    <h3 title={info.name}><GlossaryText text={info.name} /></h3>
     {#if created}<span class="time">{created}</span>{/if}
     <span class="grow" aria-hidden="true"></span>
     {#if !full && !viewer}

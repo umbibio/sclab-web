@@ -15,6 +15,7 @@ import { plots } from '../state/plots.svelte';
 import { results } from '../state/results.svelte';
 import { runtime, toErrorInfo } from '../state/runtime.svelte';
 import { tables } from '../state/tables.svelte';
+import { tips } from '../state/tips.svelte';
 import { toasts } from '../state/toasts.svelte';
 import { ui } from '../state/ui.svelte';
 import { decodeFragment, linkName, sameName, VIEW_LINK_TEXT } from '../state/viewLink';
@@ -89,6 +90,7 @@ class Viewer {
   async start(loc: Pick<Location, 'search' | 'hash'> = location): Promise<void> {
     this.select(this.pick(loc));
     viewLinks.start();
+    tips.suppressed = true; // no first-visit tips in the viewer or embed
     ui.setViewOnly(true);
     try {
       await runtime.boot();

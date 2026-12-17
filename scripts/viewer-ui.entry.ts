@@ -12,6 +12,7 @@ export { selection } from '../src/lib/state/selection.svelte';
 export { views } from '../src/lib/state/views.svelte';
 export { examples } from '../src/lib/state/examples.svelte';
 export { urlArgs } from '../src/lib/state/urlArgs.svelte';
+export { tips } from '../src/lib/state/tips.svelte';
 export { kernelUi } from '../src/lib/state/kernel.svelte';
 export { viewLinks } from '../src/lib/state/viewLinks.svelte';
 export { encodeFragment, decodeFragment, VIEW_LINK_TEXT } from '../src/lib/state/viewLink';
