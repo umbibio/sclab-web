@@ -5210,3 +5210,5 @@ def debug_sleep(seconds: float):
 
 # the Files library (its preview method; a kernel serves the rest): imported last, it registers with this module
 from . import files  # noqa: E402
+# the debug UMAP explorer's grid (debug.umap_grid; the app shows it with ?debug=umap): registers with this module
+from . import umapgrid  # noqa: E402,F401
