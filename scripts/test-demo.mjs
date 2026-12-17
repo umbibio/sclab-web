@@ -46,7 +46,7 @@ const URL0 = `http://127.0.0.1:${server.address().port}/fake_filtered_gene_bc_ma
 
 const registry = (over = {}) => {
   const p = join(tmp, `registry-${n}.json`);
-  const d = { id: 'fake', name: 'Fake 5', format: '10x-mtx-tar', url: URL0, sha256: tarSha, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.', ...over };
+  const d = { id: 'fake', name: 'Fake 5', source: 'Nobody', format: '10x-mtx-tar', url: URL0, sha256: tarSha, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.', ...over };
   writeFileSync(p, JSON.stringify({ datasets: [d] }));
   return p;
 };
@@ -70,7 +70,7 @@ try {
   eq(existsSync(cached) && sha(cached), tarSha, 'the download is cached under <cache>/<id>/');
   const h5ad = join(out, 'demo/fake.h5ad');
   const index = JSON.parse(readFileSync(join(out, 'demo/demo.json'), 'utf8'));
-  eq(index, [{ id: 'fake', name: 'Fake 5', file: 'fake.h5ad', cells: 5, genes: 4, bytes: readFileSync(h5ad).length, sha256: sha(h5ad), source_url: URL0, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.' }], 'demo.json: the entry, its counts, size and sha256');
+  eq(index, [{ id: 'fake', name: 'Fake 5', file: 'fake.h5ad', cells: 5, genes: 4, bytes: readFileSync(h5ad).length, sha256: sha(h5ad), source: 'Nobody', source_url: URL0, license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.' }], 'demo.json: the entry, its counts, size and sha256');
   const py = execFileSync(join(root, '.venv-kernel/bin/python'), ['-I', '-W', 'ignore', '-c', 'import sys, json, anndata as ad; a = ad.read_h5ad(sys.argv[1]); print(json.dumps({"obs": list(a.obs_names), "var": list(a.var_names), "ids": list(a.var["gene_ids"]), "X": a.X.toarray().tolist(), "dtype": str(a.X.dtype), "fmt": type(a.X).__name__}))', h5ad], { encoding: 'utf8' });
   const a = JSON.parse(py);
   eq(a.obs, ['AAA-1', 'CCC-1', 'GGG-1', 'TTT-1', 'ACG-1'], 'obs: the barcodes');

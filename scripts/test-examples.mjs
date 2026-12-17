@@ -29,7 +29,7 @@ const eq = (got, want, what) => {
 };
 
 const BASE = 'https://pages.example.test/o/r/branch/pages/index.html';
-const good = { id: 'pbmc3k', name: 'PBMC 3k', file: 'pbmc3k.h5ad', cells: 2700, genes: 32738, bytes: 7756062, sha256: 'a'.repeat(64), source_url: 'https://example.test/x.tar.gz', license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.' };
+const good = { id: 'pbmc3k', name: 'PBMC 3k', file: 'pbmc3k.h5ad', cells: 2700, genes: 32738, bytes: 7756062, sha256: 'a'.repeat(64), source: '10x Genomics', source_url: 'https://example.test/x.tar.gz', license: 'CC BY 4.0', license_url: 'https://creativecommons.org/licenses/by/4.0/', citation: 'Synthetic.' };
 const calls = [];
 const mock = (impl) => async (url, init) => {
   calls.push({ url, init });
@@ -57,6 +57,7 @@ const bad = [
   { ...good, genes: -1 },
   { ...good, sha256: 'xyz' },
   { ...good, license: undefined },
+  { ...good, source: '' },
   null,
   'pbmc3k',
 ];

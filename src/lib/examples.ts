@@ -14,6 +14,8 @@ export interface Example {
   bytes: number;
   /** the file's sha256, hex */
   sha256: string;
+  /** who published the data, e.g. "10x Genomics" */
+  source: string;
   /** where the data came from */
   source_url: string;
   license: string;
@@ -38,6 +40,7 @@ function isExample(e: unknown): e is Example {
     count(x.bytes) &&
     str(x.sha256) &&
     /^[0-9a-f]{64}$/.test(x.sha256) &&
+    str(x.source) &&
     str(x.source_url) &&
     str(x.license) &&
     str(x.license_url) &&

@@ -3,7 +3,7 @@
 // counts, no processing: scripts/demo-h5ad.py with .venv-kernel's Python) and written with an index the app reads
 // (src/lib/examples.ts):
 //   <out>/demo/<id>.h5ad
-//   <out>/demo/demo.json   [{ id, name, file, cells, genes, bytes, sha256, source_url, license, license_url, citation }]
+//   <out>/demo/demo.json   [{ id, name, file, cells, genes, bytes, sha256, source, source_url, license, license_url, citation }]
 // The same tarball and the same Python packages give the same bytes (HDF5 without timestamps): rerunning keeps the sha.
 //
 //   node scripts/build-demo.mjs [--out dist] [--cache ~/.cache/sclab-web/demo] [--registry scripts/demo-datasets.json]
@@ -39,7 +39,7 @@ export function readRegistry(path) {
     seen.add(d.id);
     if (typeof d.sha256 !== 'string' || !SHA.test(d.sha256)) throw new Error(`${path}: ${d.id}: sha256 must be 64 hex digits`);
     if (typeof d.url !== 'string' || !/^https?:\/\//.test(d.url)) throw new Error(`${path}: ${d.id}: url must be http(s)`);
-    for (const k of ['name', 'license', 'license_url', 'citation']) if (typeof d[k] !== 'string' || !d[k]) throw new Error(`${path}: ${d.id}: no ${k}`);
+    for (const k of ['name', 'source', 'license', 'license_url', 'citation']) if (typeof d[k] !== 'string' || !d[k]) throw new Error(`${path}: ${d.id}: no ${k}`);
     if (d.format !== '10x-mtx-tar') throw new Error(`${path}: ${d.id}: unknown format ${JSON.stringify(d.format)}`);
   }
   return list;
@@ -97,7 +97,7 @@ export function buildDemo({
     const dest = join(demo, file);
     const res = execFileSync(python, ['-I', '-W', 'ignore', join(root, 'scripts/demo-h5ad.py'), src, dest], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
     const { cells, genes } = JSON.parse(res.trim().split('\n').pop());
-    const entry = { id: d.id, name: d.name, file, cells, genes, bytes: statSync(dest).size, sha256: sha256File(dest), source_url: d.url, license: d.license, license_url: d.license_url, citation: d.citation };
+    const entry = { id: d.id, name: d.name, file, cells, genes, bytes: statSync(dest).size, sha256: sha256File(dest), source: d.source, source_url: d.url, license: d.license, license_url: d.license_url, citation: d.citation };
     log(`${d.id}: ${file} ${cells} cells x ${genes} genes, ${entry.bytes} bytes, sha256 ${entry.sha256}`);
     index.push(entry);
   }
