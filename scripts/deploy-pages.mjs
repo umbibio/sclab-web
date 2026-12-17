@@ -1,7 +1,8 @@
 // Build the app for the git server's pages proxy and commit it to the `pages` branch:
-//   https://pages.local.agents/OWNER/REPO/branch/pages/index.html     the latest deploy
-//   https://pages.local.agents/OWNER/REPO/commit/<pages sha>/index.html  a given deploy
-//   https://pages.local.agents/OWNER/REPO/tag/pages-v<version>/index.html  a version's first deploy
+//   <host>/OWNER/REPO/branch/pages/index.html     the latest deploy
+//   <host>/OWNER/REPO/commit/<pages sha>/index.html  a given deploy
+//   <host>/OWNER/REPO/tag/pages-v<version>/index.html  a version's first deploy
+// <host> is --host, else $SCLAB_PAGES_HOST, else the first line of ./pages-host.local (untracked: *.local).
 // (the proxy serves a branch's or commit's files as is; only public repositories render). The build's base is
 // relative ('./'), so each deploy only loads its own files under whatever URL it is served from.
 //
@@ -28,11 +29,14 @@ const { values: opt } = parseArgs({
     'dry-run': { type: 'boolean', default: false },
     remote: { type: 'string', default: 'origin' },
     branch: { type: 'string', default: 'pages' },
-    host: { type: 'string', default: 'https://pages.local.agents' },
+    host: { type: 'string' },
   },
 });
 if (opt.push && opt['dry-run']) throw new Error('--push and --dry-run: pick one');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const hostFile = join(root, 'pages-host.local');
+opt.host = (opt.host || process.env.SCLAB_PAGES_HOST || (existsSync(hostFile) ? readFileSync(hostFile, 'utf8').split('\n')[0].trim() : '')).replace(/\/+$/, '');
+if (!opt.host) throw new Error('no pages host: pass --host https://<pages host>, set SCLAB_PAGES_HOST, or write it in pages-host.local');
 const git = (args, env = {}) => execFileSync('git', args, { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 // OWNER/REPO from the remote's URL (https://host/OWNER/REPO.git or git@host:OWNER/REPO.git)
