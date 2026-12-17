@@ -2,9 +2,9 @@
 // pinned commit, and this repo's pyproject.toml. Don't edit: `npm run server:pins` (`-- --constraints` re-resolves).
 
 /** the sclab commit the app is built and tested with (scripts/pins.mjs) */
-export const SCLAB_SHA = "406cee5fb40bdc1845eea92b2237e1a19962bdaf";
+export const SCLAB_SHA = "6ce9229d9c603cd03b034aa728b2b994b3bea77d";
 /** sclab's version at that commit */
-export const SCLAB_VERSION = "0.5.0.dev76";
+export const SCLAB_VERSION = "0.5.0.dev77";
 /** where installs fetch sclab from */
 export const SCLAB_GIT = "https://git.mathbiolab.org/umbibio/sclab";
 /** the kernel env's Python */
@@ -52,10 +52,16 @@ export const EXTRAS: SclabExtra[] = [
   {
     "name": "doublets",
     "packages": [
-      "doubletdetection>=4.3.0.post1",
       "scrublet>=0.2.3"
     ],
-    "uses": "Doublet detection: scrublet · Doublet detection: doubletdetection"
+    "uses": "Doublet detection: scrublet"
+  },
+  {
+    "name": "doubletdetection",
+    "packages": [
+      "doubletdetection>=4.3.0.post1"
+    ],
+    "uses": "Doublet detection: doubletdetection"
   },
   {
     "name": "scdblfinder-py",
@@ -73,4 +79,4 @@ export const HELPER_DEPS: string[] = ["jupyter_server>=2.14","ipykernel>=6.29","
 export const LAB_DEPS: string[] = ["jupyterlab>=4"];
 
 /** the tested versions, served with the app: resolved against the page's base URL */
-export const CONSTRAINTS_FILE = "server/constraints-4ed3d5483778.txt";
+export const CONSTRAINTS_FILE = "server/constraints-f2a0e8ef0570.txt";

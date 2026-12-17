@@ -183,7 +183,7 @@ async function combination(n, { extras, lab, uvOnPath, ownToken }) {
   }
   assert(off.length === 0 && compared > 50, `installed versions = the constraints' pins (${compared} packages compared${off.length ? `; off: ${off.join(', ')}` : ''})`);
   const has = (dist) => frozen.some((l) => l.toLowerCase().startsWith(`${dist}==`));
-  assert(has('scrublet') === extras.includes('doublets') && has('doubletdetection') === extras.includes('doublets'), `the doublets extra's packages: ${has('scrublet') ? 'installed' : 'not installed'}`);
+  assert(has('scrublet') === extras.includes('doublets') && has('doubletdetection') === extras.includes('doubletdetection'), `the doublets extra's package (scrublet ${has('scrublet') ? 'installed' : 'not installed'}; doubletdetection, its own extra, ${has('doubletdetection') ? 'installed' : 'not installed'})`);
   assert(has('jupyterlab') === lab, `JupyterLab ${lab ? 'installed' : 'not installed'}`);
   assert(!has('sclab-web'), 'no sclab-web package: the app sends its own Python');
 
@@ -276,7 +276,7 @@ async function combination(n, { extras, lab, uvOnPath, ownToken }) {
     assert(q.entry.status === 'success' && q.summary.obs.some((c) => c.name === 'total_counts'), 'QC runs (total_counts in the dataset)');
     const pk = await b.call('packages.list', {});
     const feat = (f) => pk.features?.find((x) => x.feature === f)?.installed;
-    assert(feat('scrublet') === extras.includes('doublets') && feat('doubletdetection') === extras.includes('doublets'), `the kernel sees the doublets packages ${extras.includes('doublets') ? 'installed' : 'missing'}`);
+    assert(feat('scrublet') === extras.includes('doublets') && feat('doubletdetection') === extras.includes('doubletdetection'), `the kernel sees scrublet ${extras.includes('doublets') ? 'installed' : 'missing'}, doubletdetection ${extras.includes('doubletdetection') ? 'installed' : 'missing'}`);
     if (extras.includes('doublets')) {
       const d = await b.call('step.run', { step: 'doublet_detection', params: { flavor: 'scrublet' } });
       assert(d.entry.status === 'success' && d.summary.obs.some((c) => c.name === 'doublet_label'), 'Doublet detection (scrublet) runs: the extra works');
