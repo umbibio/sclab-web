@@ -24,25 +24,30 @@ def call(method, **kw):
     return rpc.HANDLERS[method](**kw)
 
 
-# ---------------------------------------------------------------- original_barcodes
+# ---------------------------------------------------------------- original_barcodes (sclab's original_obs_names)
+
+
+def _strip(names, labels):
+    """What an older merge (no original_barcode column) gives back: the "-<label>" suffix stripped."""
+    a = _merged(names, labels, record=False)
+    out = ce.original_barcodes(a, "sample")
+    return None if out is None else list(out)
 
 
 def test_strip_labels_with_dash_and_barcodes_with_dash_one():
     names = ["AAAC-1-s-1", "AAAG-1-s-1", "AAAC-1-B", "x-B"]
     labels = ["s-1", "s-1", "B", "B"]
-    out, ok = ce.original_barcodes(names, labels)
-    assert ok and list(out) == ["AAAC-1", "AAAG-1", "AAAC-1", "x"]
+    assert _strip(names, labels) == ["AAAC-1", "AAAG-1", "AAAC-1", "x"]
 
 
 def test_strip_single_sample():
-    out, ok = ce.original_barcodes(["c0-only", "c1-only"], pd.Categorical(["only", "only"]))
-    assert ok and list(out) == ["c0", "c1"]
+    assert _strip(["c0-only", "c1-only"], ["only", "only"]) == ["c0", "c1"]
 
 
 def test_strip_only_the_own_label():
     # "c-1-1": label "1" strips one "-1"; label "1-1" both
-    assert list(ce.original_barcodes(["c-1-1"], ["1"])[0]) == ["c-1"]
-    assert list(ce.original_barcodes(["c-1-1"], ["1-1"])[0]) == ["c"]
+    assert _strip(["c-1-1"], ["1"]) == ["c-1"]
+    assert _strip(["c-1-1"], ["1-1"]) == ["c"]
 
 
 @pytest.mark.parametrize(
@@ -50,13 +55,22 @@ def test_strip_only_the_own_label():
     [
         (["c0-A", "c1-B"], ["A", "A"]),  # the second doesn't end with its own label
         (["c0-A", "c1A"], ["A", "A"]),  # no separator
-        (["-A"], ["A"]),  # nothing left
-        (["c0-A", "c1-A"], ["A", None]),  # a missing label
     ],
 )
 def test_strip_not_kept(names, labels):
-    out, ok = ce.original_barcodes(names, pd.Series(labels, dtype=object))
-    assert not ok and out is None
+    assert _strip(names, labels) is None
+
+
+def test_the_column_wins_over_the_names():
+    # sclab's merge keeps each cell's own name in obs["original_barcode"]: it holds after a rename or without the label column
+    a = _merged(["c0-A", "renamed"], ["A", "B"])
+    a.obs["original_barcode"] = ["c0", "c1"]
+    assert list(ce.original_barcodes(a)) == ["c0", "c1"]
+    assert ce.info(a)["original"] is True
+    assert ce.table_csv(a, ["A", "B"], ["score"], "original")["text"].splitlines()[:3] == ["barcode,sample,score", "c0,A,0.0", "c1,B,1.0"]
+    del a.obs["sample"]
+    assert ce.info(a)["original"] is True
+    assert ce.table_csv(a, None, ["score"], "original")["text"].splitlines()[1] == "c0,0.0"
 
 
 def _merged(names, labels, record=True, label="sample"):

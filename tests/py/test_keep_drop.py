@@ -286,3 +286,18 @@ def test_run_result_plot(opened):
     out = call("step.run", step="qc", params={})
     assert out["entry"]["step"] == "QC" and "plot" not in out["entry"]
     assert out["plot"]["data_key"] == "metadata" and out["plot"]["selected_axes_1"] == "barcode_rank"
+
+
+def test_embedding_dim_filter(opened):
+    """sclab dev78: a filter key ``obsm:<key>:<dim>`` (between / ge / le) is a panel column with the embedding's min and
+    max; the preview mask, the run and the count go through the same rpc as an obs column's."""
+    a = rpc.S.adata
+    a.obsm["X_umap"] = np.column_stack([np.linspace(-5, 5, N), np.zeros(N)]).astype(np.float32)
+    call("workflow.set", toml=TOML.replace("{ in_bam_qc = { isin = [true] } }", '{ "obsm:X_umap:0" = { between = [-5.0, 0.0] } }'))
+    p = panel("filter_rows")
+    assert p["reason"] is None and p["selected"] == 150 and p["params"]["filters"]["value"] == {"obsm:X_umap:0": {"between": [-5.0, 0.0]}}
+    (col,) = p["columns"]
+    assert (col["column"], col["op"], col["value"], col.get("options")) == ("obsm:X_umap:0", "between", [-5.0, 0.0], None)
+    assert (col["min"], col["max"]) == (-5.0, 5.0)
+    out = call("step.run", step="filter_rows", params={}, slot="filter_rows")
+    assert out["entry"]["params"]["filters"] == {"obsm:X_umap:0": {"between": [-5.0, 0.0]}} and rpc.S.adata.n_obs == 150

@@ -1508,6 +1508,9 @@ export interface DatasetInfo {
   missing?: string[];
   /** mtx folder: why it can't be read as one dataset (several prefixes) */
   problem?: string;
+  /** 10x .h5: the file's genomes in file order (sclab's peek_shape; absent when it names none); format_label lists them
+   *  past one ("10x Genomics .h5 · 2 genomes · hg19, mm10") */
+  genomes?: string[];
   /** .h5ad, local .zarr: what X and the layers hold, for the size check's Layer roles */
   expression?: ExpressionInfo;
 }

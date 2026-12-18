@@ -2,11 +2,11 @@
 chosen obs columns. On a merged dataset, the cells of chosen samples only, with their barcodes as merged or as in each
 sample's own file ("original").
 
-sclab's merge (``sclab.preprocess.merge_datasets``) concatenates with anndata's ``index_unique="-"`` and the sample
-values as keys: a cell named ``AAAC-1`` in sample ``s-1`` becomes ``AAAC-1-s-1``, and the merge's label column holds
-``s-1``. Its history starts with a ``"merge"`` entry recording ``label``, ``keys`` and ``index_unique``. The original
-barcode is the merged name less exactly ``"-" + <its label value>``; when the record or the label column is missing,
-or any cell's name doesn't end that way (renamed since), the originals weren't kept and only merged barcodes export.
+sclab's merge (``sclab.preprocess.merge_datasets``) stores each cell's name in its own dataset in ``obs["original_barcode"]``
+and starts the history with a ``"merge"`` entry recording ``label``, ``keys`` and ``index_unique``. The originals are
+``sclab.utils.original_obs_names``: that column, else (a dataset merged by an older sclab) the merged name less
+``"-" + <its label value>``; when neither works (no column, the label column gone, a cell renamed since) the originals
+weren't kept and only merged barcodes export.
 """
 
 from __future__ import annotations
@@ -16,24 +16,15 @@ from . import rpc
 BARCODE = "barcode"  # the CSV's first column, what Attach Metadata's "Key column" picks
 
 
-def original_barcodes(obs_names, labels, sep: str = "-"):
-    """``(originals, ok)``: each cell's name with ``sep + str(label)`` stripped from its end, as anndata's
-    ``concat(index_unique=sep, keys=...)`` added it. ``ok`` is False (originals None) when a label is missing or a
-    name doesn't end with its own suffix."""
-    import numpy as np
-    import pandas as pd
+def original_barcodes(adata, label: str | None = None):
+    """Each cell's barcode in its own dataset (sclab's ``original_obs_names``, in obs order), or None when they weren't
+    kept (it raises: no ``original_barcode`` column and no usable label column or suffix)."""
+    from sclab.utils import original_obs_names
 
-    names = pd.Index(obs_names).astype(str)
-    lab = pd.Series(labels, copy=False)
-    if len(lab) != len(names) or lab.isna().any():
-        return None, False
-    suffix = sep + lab.astype(str).to_numpy(dtype=object)
-    out = np.empty(len(names), dtype=object)
-    for i, (n, s) in enumerate(zip(names, suffix)):
-        if not n.endswith(s) or len(n) == len(s):
-            return None, False
-        out[i] = n[: len(n) - len(s)]
-    return out, True
+    try:
+        return original_obs_names(adata, label)
+    except (ValueError, KeyError):
+        return None
 
 
 def merge_record(adata) -> dict | None:
@@ -59,17 +50,16 @@ def info(adata) -> dict:
     columns = [str(c) for c in adata.obs.columns]
     out = {"merged": False, "label": None, "samples": [], "original": False, "columns": columns}
     if rec is None or label not in adata.obs.columns:
-        # a merge whose label column is gone: still merged (its record says so), originals not kept
+        # a merge whose label column is gone: still merged (its record says so); the originals only if obs keeps them
         if rec is not None:
-            out.update(merged=True, label=label)
+            out.update(merged=True, label=label, original=original_barcodes(adata, label) is not None)
         return out
     col = adata.obs[label]
     counts = col.astype(str).where(col.notna()).value_counts(sort=False)
     keys = [str(k) for k in (rec.get("keys") or [])]
     order = keys + [str(v) for v in counts.index if str(v) not in keys]
     samples = [{"value": v, "n": int(counts.get(v, 0))} for v in order if int(counts.get(v, 0)) > 0]
-    _, ok = original_barcodes(adata.obs_names, col, str(rec.get("index_unique") or "-"))
-    out.update(merged=True, label=label, samples=samples, original=bool(ok))
+    out.update(merged=True, label=label, samples=samples, original=original_barcodes(adata, label) is not None)
     return out
 
 
@@ -88,12 +78,10 @@ def table_csv(adata, samples: list | None = None, columns: list | None = None, b
         raise KeyError(f"No column {missing[0]!r} in the cells table")
     names = np.asarray(obs.index.astype(str), dtype=object)
     if barcodes == "original":
-        if rec is None or label not in obs.columns:
+        orig = original_barcodes(adata, label)
+        if orig is None:
             raise ValueError("Original barcodes weren't kept for this merge")
-        orig, ok = original_barcodes(obs.index, obs[label], str(rec.get("index_unique") or "-"))
-        if not ok:
-            raise ValueError("Original barcodes weren't kept for this merge")
-        names = orig
+        names = np.asarray(orig, dtype=object)
     keep = np.ones(len(obs), dtype=bool)
     if samples is not None and label and label in obs.columns:
         keep = obs[label].astype(str).isin([str(s) for s in samples]).to_numpy()

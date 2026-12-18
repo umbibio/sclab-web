@@ -65,10 +65,6 @@ ALLOWED = {
     "rpc.py: ._registry": "sclab.resources._registry: the Resource (sha256, filename) of a registered name",
     "rpc.py: ._path": "sclab.resources._path: where a resource's file is or goes in the cache, without downloading "
     "(cached flag; the Pyodide worker fetches the file itself and moves it there, resources.get needs JSPI)",
-    "umapgrid.py: sclab.tools.embedding._umap_port": "the UMAP step's layout with min_dist, spread, init and "
-    "n_epochs (public tools.embedding.umap takes n_components, zero_center and random_state only): the debug UMAP "
-    "explorer's grid (debug.umap_grid), its PCA init (in place of the port's spectral_layout) and the defaults the "
-    "step runs with",
     "warm.py: 'sclab._io'": "warm-up import of the heavy module read_adata loads (sclab.io is lazy); a rename only "
     "skips the step",
     "warm.py: 'sclab.dataset.processor._core'": "warm-up import of the module Session builds on, timed as its own "
