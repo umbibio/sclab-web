@@ -108,7 +108,7 @@ class StepQueue {
       names: [label, it?.short ?? '', it?.step.label ?? '', it?.step.description ?? ''].filter(Boolean),
       outputs,
       refs,
-      reads: p?.reads ?? [],
+      inputs: p?.inputs ?? [],
       reason: p?.reason ?? null,
     };
   }

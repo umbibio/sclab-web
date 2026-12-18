@@ -1,5 +1,6 @@
-"""The step queue's promises through the rpc (step.panel_state ``outputs`` and ``reads``): sclab's Step.outputs on the
-params the run would record, before the step ran; [] for steps that declare none. Synthetic data only."""
+"""The step queue's promises and needs through the rpc (step.panel_state ``outputs`` and ``inputs``): sclab's Step.outputs and
+Step.inputs (dev79) on the params the run would record, before the step ran; [] for steps that declare none. Records
+without a ``kind`` are writes that are not results (Preprocess replaces X). Synthetic data only."""
 
 from __future__ import annotations
 
@@ -48,7 +49,8 @@ def test_pca_promises_x_pca_before_it_ran(opened):
     st = call("step.panel_state", step="pca")
     assert "X_pca" in locs(st, "obsm")
     assert st["outputs"][0]["kind"] == "embedding"
-    assert st["reads"] == []
+    assert locs(st, "X") == []
+    assert st["inputs"] == [{"location": {"X": "X"}}]
 
 
 def test_neighbors_umap_cluster(opened):
@@ -58,10 +60,10 @@ def test_neighbors_umap_cluster(opened):
     assert nb["outputs"][0]["kind"] == "graph"
     um = call("step.panel_state", step="umap", params={"n_components": 3})
     assert locs(um, "obsm") == ["X_3Dumap"]
-    assert um["reads"] == ["graph"]
+    assert um["inputs"] == [{"location": {"obsp": ["connectivities"], "uns": "neighbors"}}]
     cl = call("step.panel_state", step="cluster")
     assert locs(cl, "obs") == ["leiden"]
-    assert cl["reads"] == ["graph"]
+    assert cl["inputs"] == um["inputs"]
 
 
 def test_every_panel_has_the_keys(opened):
@@ -70,4 +72,29 @@ def test_every_panel_has_the_keys(opened):
             continue
         st = call("step.panel_state", step=s["name"])
         assert isinstance(st["outputs"], list), s["name"]
-        assert isinstance(st["reads"], list), s["name"]
+        assert isinstance(st["inputs"], list), s["name"]
+
+
+def test_dependencies_come_from_declared_io(opened):
+    # PCA reads X and Preprocess replaces it (a record without a kind: not a result)
+    pre = call("step.panel_state", step="preprocess")
+    assert locs(pre, "X") == ["X"] and any("kind" not in o and "X" in o["location"] for o in pre["outputs"])
+    assert call("step.panel_state", step="pca")["inputs"] == [{"location": {"X": "X"}}]
+    # Neighbors reads the obsm key its use_rep names (a key not in the data yet is a param value sclab doesn't resolve:
+    # the queue's refs of the panel's values cover that until PCA ran)
+    rpc.S.adata.obsm["X_pca"] = np.zeros((N, 5), dtype=np.float32)
+    nb = call("step.panel_state", step="neighbors", params={"use_rep": "X_pca"})
+    assert locs({"outputs": nb["inputs"]}, "obsm") == ["X_pca"]
+    # the hardcoded implicit reads are gone
+    assert "reads" not in call("step.panel_state", step="umap")
+
+
+def test_declared_io_normalizes_sclab_records():
+    assert rpc._declared_io(None) == [] and rpc._declared_io([]) == []  # unknown: a plugin that declares none
+    got = rpc._declared_io([
+        {"kind": "graph", "location": {"obsp": ["connectivities", None, ""], "uns": "neighbors", "obs": []}, "title": "G"},
+        {"location": {"X": "X"}},
+        {"location": {}},
+        "junk",
+    ])
+    assert got == [{"kind": "graph", "location": {"obsp": ["connectivities"], "uns": "neighbors"}, "title": "G"}, {"location": {"X": "X"}}]

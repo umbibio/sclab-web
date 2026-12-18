@@ -2020,8 +2020,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params)
     else:
         state = _session().panel_state(step, params, slot=slot)
-    state["outputs"] = _promised_outputs(step, state)
-    state["reads"] = list(_IMPLICIT_READS.get(step, ()))
+    state["outputs"] = _declared_io(state.get("outputs"))
+    state["inputs"] = _declared_io(state.get("inputs"))
     needs = state.get("needs")
     state["install"] = _install_for(needs)
     _label_options(state)
@@ -2042,45 +2042,38 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     return _adapt_panel(step, state)
 
 
-# ---- the step queue's promises: what a queued or running step will write, so that a later step can choose it before it
-# exists (Neighbors on the X_pca PCA will write). From sclab's Step.outputs (the results registry's records) on the params
-# the run would record; sclab declares no implicit inputs, so the ones the app knows are listed here (a step that reads
-# the neighbor graph without a param naming it).
-
-_IMPLICIT_READS = {"umap": ("graph",), "cluster": ("graph",)}
-
-
-def _promised_outputs(step: str, state: dict) -> list[dict]:
-    """``[{"kind", "location": {slot: name or [names]}, "title"}]`` a run with the panel's values would write: sclab's
-    ``Step.outputs`` on the params resolved as a run records them (its own filter of keys not in the data is the
-    registry's, not done here). [] for a step that declares none (a plugin's), Keep / Drop, an unavailable step, or if
-    resolving or ``outputs`` raises (the queue then promises nothing for it)."""
-    try:
-        st = expression.find_step(_session(), step)
-        outputs = getattr(st, "outputs", None)
-        if outputs is None or getattr(st, "params", None) is None:
-            return []
-        params = {**(getattr(st, "fixed_params", None) or {}), **{k: s.get("value") for k, s in (state.get("params") or {}).items()}}
-        recorded = st.resolved_params(params)
-        out = []
-        for o in outputs(recorded, S.adata) or ():
-            loc = {}
-            for k, v in (o.get("location") or {}).items():
-                if isinstance(v, (list, tuple)):
-                    loc[str(k)] = [str(x) for x in v]
-                elif v is not None:
-                    loc[str(k)] = str(v)
-            out.append({"kind": str(o.get("kind") or ""), "location": loc, "title": str(o.get("title") or "")})
-        return out
-    except Exception as e:  # noqa: BLE001 - a promise is a hint: none rather than a broken panel
-        # once per step and error (panels refresh often; e.g. a step whose inputs aren't chosen yet)
-        if (step, type(e).__name__) not in _OUTPUTS_WARNED:
-            _OUTPUTS_WARNED.add((step, type(e).__name__))
-            print(f"outputs of {step}: {type(e).__name__}: {e}", file=sys.stderr)
-        return []
+# ---- the step queue's promises: what a queued or running step will write (``outputs``) and read (``inputs``), so that a
+# later step can choose what an earlier one will write (Neighbors on the X_pca PCA will write) and the queue knows which
+# steps need which. Both from sclab's Session.panel_state (dev79: Step.outputs and Step.inputs on the params the run would
+# record): ``{"location": {slot: key or [keys]}}`` per record, slot "X" for a step that reads or replaces X; a record with
+# a ``kind`` is a result (the results registry's), one without is other data the step writes. [] is unknown (a plugin's,
+# params not chosen yet, a hook that raised): the queue then promises or needs nothing for it.
 
 
-_OUTPUTS_WARNED: set[tuple[str, str]] = set()
+def _declared_io(records) -> list[dict]:
+    """``[{"kind"?, "location": {slot: name or [names]}, "title"?}]`` from sclab's records of one hook: strings only,
+    no empty keys; a record without a location is dropped; ``kind`` only when sclab gave one."""
+    out = []
+    for o in records or ():
+        if not isinstance(o, dict):
+            continue
+        loc = {}
+        for k, v in (o.get("location") or {}).items():
+            if isinstance(v, (list, tuple)):
+                names = [str(x) for x in v if x is not None and x != ""]
+                if names:
+                    loc[str(k)] = names
+            elif v is not None and v != "":
+                loc[str(k)] = str(v)
+        if not loc:
+            continue
+        rec: dict = {"location": loc}
+        if o.get("kind"):
+            rec["kind"] = str(o["kind"])
+        if o.get("title"):
+            rec["title"] = str(o["title"])
+        out.append(rec)
+    return out
 
 
 def _roles_reason(step: str, state: dict) -> str | None:
@@ -3728,7 +3721,8 @@ def _label_text(s):
 def var_label_info():
     """What the label rules read: a sample of var_names (evenly spaced, at most 500), each text var column's ``filled``
     and ``differs`` shares (a value; a value other than the var_name), and the saved choice (``{names, descs}``, a
-    column or None each; None when nothing is saved)."""
+    column or None each; None when nothing is saved), and ``id_kind``: sclab's ``gene_id_kind`` of the var_names
+    (``kind``, ``share``, ``pattern``; absent with an sclab before dev79: the app classifies the sample)."""
     import numpy as np
 
     var = _adata().var
@@ -3751,7 +3745,13 @@ def var_label_info():
             got = None
         if isinstance(got, dict):
             saved = {k: got[k] for k in ("names", "descs") if k in got and (got[k] is None or isinstance(got[k], str))}
-    return {"n": n, "sample": ids[at].tolist(), "columns": cols, "saved": saved}
+    out = {"n": n, "sample": ids[at].tolist(), "columns": cols, "saved": saved}
+    try:
+        from sclab.utils import gene_id_kind
+    except ImportError:  # sclab before dev79
+        return out
+    out["id_kind"] = gene_id_kind(ids)
+    return out
 
 
 @method("var.labels")
@@ -5355,7 +5355,7 @@ def _expected_genes(X, p: float):
     return float(np.median(per_cell))
 
 
-_ID_KIND = {"ensembl": "Ensembl", "symbol": "Symbols"}
+_ID_KIND = {"ensembl": "Ensembl", "symbol": "Symbols"}  # sclab before dev79 (no id_label)
 _COUNTS_CHECK = {"ok": "Integer", "not integer": "Not integer", "missing": "Missing"}
 
 
@@ -5406,7 +5406,7 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
             "value": v,
             "n_obs": int(info["n_obs"]),
             "n_vars": int(info["n_vars"]),
-            "id_kind": _ID_KIND.get(info["id_kind"], str(info["id_kind"])),
+            "id_kind": info.get("id_label") or _ID_KIND.get(info["id_kind"], str(info["id_kind"])),
             "genes_dropped": int(info["genes_dropped"]),
             "genes_filled": int(info["genes_filled"]),
             "counts": _COUNTS_CHECK.get(info["counts"], str(info["counts"])),
@@ -5433,7 +5433,12 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
         rows.append(row)
     if equalize_depth and known and low == 0:
         errors.append("Median counts 0 · can't equalize depth")
-    if len({r["id_kind"] for r in rows}) > 1:
+    if any("id_label" in d for d in pv["datasets"].values()):
+        # sclab decides (IDs of any kind never match symbols); its sentence becomes the app's fragment
+        if any(str(e).startswith("Datasets mix") for e in pv.get("errors", [])):
+            kinds = {d["id_kind"] for d in pv["datasets"].values()}
+            errors.append(("Ensembl IDs" if kinds == {"ensembl", "symbol"} else "IDs") + " and symbols mixed · genes won't match")
+    elif len({r["id_kind"] for r in rows}) > 1:  # sclab before dev79
         errors.append("Ensembl IDs and symbols mixed · genes won't match")
     ratios = [m / low for m in known] if low > 0 else []
     max_ratio = max(ratios) if ratios else 1.0
