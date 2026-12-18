@@ -2,7 +2,7 @@
 //
 //   node scripts/test-next-step.mjs
 import assert from 'node:assert/strict';
-import { nextItem, nextName, nextPrimary, nextTip } from '../src/lib/state/nextStep.ts';
+import { keyAction, modKey, navButtons, nextItem, nextName, nextPrimary, nextTip, prevItem, thenButton } from '../src/lib/state/nextStep.ts';
 import { clockAt, lastRun, lastRunTip } from '../src/lib/state/lastRun.ts';
 
 let checks = 0;
@@ -129,6 +129,38 @@ ok('last run: an entry without a time still marks, with no time', () => {
 ok('last run: tooltip text', () => {
   assert.equal(lastRunTip('14:03'), 'Last run · 14:03');
   assert.equal(lastRunTip(''), 'Last run');
+});
+
+
+// ---- Previous / Next in the header, the button beside Run, keys (designer spec 2026-12-17)
+ok('previous: the slot before; none first or outside the row', () => {
+  assert.equal(prevItem(row, 'pca')?.key, 'qc');
+  assert.equal(prevItem(row, 'qc'), null);
+  assert.equal(prevItem(row, 'de'), null);
+});
+ok('header chevrons: tooltips name the target and the key; ends disabled with their tooltip; none outside the row', () => {
+  const qcNav = navButtons(row, 'qc');
+  assert.deepEqual([qcNav.prev.item, qcNav.prev.tip, qcNav.next.item.key, qcNav.next.tip], [null, 'First step', 'pca', 'Next: pca · ]']);
+  const last = navButtons(row, 'cluster');
+  assert.deepEqual([last.prev.tip, last.next.item, last.next.tip], ['Previous: umap · [', null, 'Last step']);
+  assert.equal(navButtons(row, 'de'), null);
+});
+ok('beside Run: "Run, then X" idle, "Queue, then X" busy, plain "Next · X" when done and unchanged, none last', () => {
+  const nx = { key: 'pca', label: 'PCA' };
+  assert.deepEqual(thenButton(nx, { done: false, changed: false, queue: false, mod: 'Ctrl+' }), { label: 'Run, then PCA', tip: 'Runs this step and opens PCA · Ctrl+Shift+Enter', run: true });
+  assert.deepEqual(thenButton(nx, { done: true, changed: true, queue: true, mod: '⌘' }), { label: 'Queue, then PCA', tip: 'Queues this step and opens PCA · ⌘Shift+Enter', run: true });
+  assert.deepEqual(thenButton(nx, { done: true, changed: false, queue: true, mod: 'Ctrl+' }), { label: 'Next · PCA', tip: '', run: false });
+  assert.equal(thenButton(null, { done: false, changed: false, queue: false, mod: 'Ctrl+' }), null);
+});
+ok('keys: Ctrl/⌘+Enter, Ctrl/⌘+Shift+Enter, [ and ] outside fields, no plain Shift+Enter', () => {
+  const k = (key, o = {}) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
+  assert.equal(keyAction(k('Enter', { ctrlKey: true }), true), 'primary');
+  assert.equal(keyAction(k('Enter', { metaKey: true, shiftKey: true }), false), 'then');
+  assert.equal(keyAction(k('Enter', { shiftKey: true }), false), null);
+  assert.equal(keyAction(k(']'), false), 'next');
+  assert.equal(keyAction(k('['), true), null);
+  assert.equal(modKey('MacIntel'), '⌘');
+  assert.equal(modKey('Linux x86_64'), 'Ctrl+');
 });
 
 console.log(`${checks} checks passed`);

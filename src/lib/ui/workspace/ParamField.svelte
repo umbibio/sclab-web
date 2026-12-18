@@ -5,12 +5,15 @@
      A switch can carry a muted `note` under it (replacing its inline help text, which moves to the `tip` tooltip) and be
      held `disabled` by the panel (Preprocess's "Keep only HVGs": "Needs an HVG method"). A select's option can be held off
      with its reason (`offOptions`: "Rebuild counts · Needs a reversible log-normalized layer"). Glossary terms in the
-     label are underlined inside a panel's glossary scope (StepPanel; GlossaryText). -->
+     label are underlined inside a panel's glossary scope (StepPanel; GlossaryText). A Choice's option a queued or running
+     step will write (the step queue's `promised`: value → that step's label) joins the options with a clock and the muted
+     suffix "· after PCA" (a native select's option: "◷ X_pca · after PCA"); it can be chosen like any other. -->
 <script lang="ts">
   import type { ParamSchema, ParamState } from '../../backend';
   import { dataset } from '../../state/dataset.svelte';
   import Icon from '../Icon.svelte';
   import GlossaryText from '../common/GlossaryText.svelte';
+  import { QUEUE_TEXT } from '../../state/queueModel';
 
   let {
     step,
@@ -26,6 +29,7 @@
     tip = '',
     disabled = false,
     offOptions = {},
+    promised = new Map(),
   }: {
     step: string;
     p: ParamSchema;
@@ -41,6 +45,8 @@
     disabled?: boolean;
     /** Choice: option value → why it is off (the option is disabled, its label says why) */
     offOptions?: Record<string, string>;
+    /** Choice: values a queued or running step will write → its label */
+    promised?: Map<string, string>;
   } = $props();
 
   const uid = $derived(`p-${step}-${p.name}`.replace(/\s+/g, '_'));
@@ -61,8 +67,11 @@
     const raw = (ps.options ?? (Array.isArray(p.options) ? (p.options as unknown[]) : [])) as unknown[];
     const pairs = raw.map((o): [string, unknown] => (Array.isArray(o) ? [String(o[0]), o[1]] : [String(o), o]));
     const xName = dataset.summary?.x_name;
-    return pairs.map(([l, v]) => (l === 'X' && v === null && xName ? [`X (${xName})`, v] : [l, v]));
+    const out = pairs.map(([l, v]): [string, unknown] => (l === 'X' && v === null && xName ? [`X (${xName})`, v] : [l, v]));
+    for (const v of promised.keys()) if (!out.some(([, x]) => x === v)) out.push([v, v]);
+    return out;
   });
+  const after = (v: unknown) => (typeof v === 'string' ? promised.get(v) : undefined);
   const multiple = $derived(p.type === 'Choice' && !!p.multiple);
   // a current value missing from the options is still shown (StepPanel mock appends it)
   const selOptions = $derived.by(() => {
@@ -185,9 +194,12 @@
       <div class="chips" id={uid} role="group" aria-labelledby="{uid}-label">
         {#each options as [l, v] (l)}
           {@const on = arr.some((x) => same(x, v))}
-          <label data-sc="chip" class="chip {kind}" class:on>
+          {@const by = after(v)}
+          <label data-sc="chip" class="chip {kind}" class:on data-promised={by ? '' : undefined}>
             <input type="checkbox" name={uid} value={l} checked={on} disabled={dis} onchange={(e) => toggleOpt(v, e.currentTarget.checked)} />
+            {#if by}<Icon name="clock" size={12} />{/if}
             {l}
+            {#if by}<span class="after">{QUEUE_TEXT.promised(by)}</span>{/if}
           </label>
         {/each}
       </div>
@@ -203,7 +215,8 @@
         {#if selIndex < 0}<option value={-1} disabled></option>{/if}
         {#each selOptions as [l, v], i (i)}
           {@const why = typeof v === 'string' ? offOptions[v] : undefined}
-          <option value={i} disabled={!!why}>{why ? `${l} · ${why}` : l}</option>
+          {@const by = after(v)}
+          <option value={i} disabled={!!why} data-promised={by ? '' : undefined}>{why ? `${l} · ${why}` : by ? `\u25F7 ${l} ${QUEUE_TEXT.promised(by)}` : l}</option>
         {/each}
       </select>
     {:else if p.type === 'IntRange'}
@@ -247,6 +260,9 @@
 {/snippet}
 
 <style>
+  .after {
+    color: var(--sc-muted);
+  }
   .param {
     display: flex;
     flex-direction: column;
