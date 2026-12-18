@@ -133,7 +133,9 @@ expect('Preprocess ran', await steps.run(PRE), true);
 await steps.refreshPanel(NB);
 expect('before PCA: Neighbors has no X_pca to offer', (steps.panels[NB].params.use_rep?.options ?? []).map((o) => o[1] ?? o).includes('X_pca'), false);
 expect('PCA panel promises X_pca', (steps.panels[PCA].outputs ?? []).map((o) => o.location.obsm), ['X_pca']);
-expect('UMAP and Cluster read the graph', [steps.panels[UMAP].reads, steps.panels[CL].reads], [['graph'], ['graph']]);
+const readsOf = (k) => (steps.panels[k].inputs ?? []).flatMap((o) => Object.entries(o.location).map(([slot, v]) => `${slot}:${[v].flat().join(',')}`));
+expect('UMAP and Cluster read the graph (sclab Step.inputs)', [readsOf(UMAP).includes('obsp:connectivities'), readsOf(CL).includes('obsp:connectivities')], [true, true]);
+expect('PCA reads X, Preprocess replaces it', [readsOf(PCA), (steps.panels[PRE].outputs ?? []).some((o) => o.location.X === 'X' && !o.kind)], [['X:X'], true]);
 lap('QC, Preprocess');
 
 // ---------------------------------------------------------------- 1. PCA → Neighbors (promised X_pca) → UMAP → Cluster

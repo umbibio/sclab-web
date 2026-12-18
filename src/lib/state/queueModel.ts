@@ -1,12 +1,14 @@
 // The step queue's model, pure (state/queue.svelte.ts runs it): the running step first, then the queued ones in order.
 // Each step promises what its declared outputs name (sclab's Step.outputs on its params, step.panel_state `outputs`) and
-// needs what its params choose (a data name by slot, "obsm" → "X_pca"), what it reads without a param ("graph": UMAP,
-// Cluster; panel_state `reads`) and the step its blocked reason names ("Run the Neighbors step first"). A need is met by
-// the nearest step ahead that promises it: that one is what it needs first. Promises: nothing for a step that declares
-// no outputs (a plugin's).
+// needs what its declared inputs name (Step.inputs, `inputs`: "X", obsm "X_pca", obsp / uns of the graph), what its
+// params choose (a data name by slot, "obsm" → "X_pca"; for the inputs a step declares none of) and the step its blocked
+// reason names ("Run the Neighbors step first"). A need is met by the nearest step ahead that promises it: that one is
+// what it needs first. Promises: nothing for a step that declares no outputs (a plugin's); needs: nothing declared for
+// one with unknown inputs ([]).
 
 export interface StepOutput {
-  kind: string;
+  /** a result's kind; none: other data the step writes (any location counts as written) */
+  kind?: string;
   /** slot → name or names ({obsm: "X_pca", varm: "PCs"}, {obsp: ["connectivities", "distances"]}) */
   location: Record<string, string | string[]>;
   title?: string;
@@ -25,8 +27,8 @@ export interface QStep {
   names: string[];
   outputs: StepOutput[];
   refs: DataRef[];
-  /** kinds read without a param ("graph") */
-  reads: string[];
+  /** what it reads (sclab's Step.inputs); [] unknown */
+  inputs: StepOutput[];
   /** why it can't run with the data now ("Run the Neighbors step first"), null if it can */
   reason: string | null;
 }
@@ -47,7 +49,6 @@ const named = (text: string, names: string[]) =>
   names.some((n) => !!n && new RegExp(`(^|[^\\w])${escape(n)}([^\\w]|$)`).test(text));
 
 const promisesRef = (s: QStep, r: DataRef) => outputNames(s.outputs).some((o) => o.slot === r.slot && o.name === r.name);
-const promisesKind = (s: QStep, kind: string) => s.outputs.some((o) => o.kind === kind);
 
 /** Indices of the steps `steps[i]` needs first: for each of its needs, the nearest step ahead that meets it. */
 export function needsOf(steps: QStep[], i: number): number[] {
@@ -63,7 +64,7 @@ export function needsOf(steps: QStep[], i: number): number[] {
     }
   };
   for (const r of s.refs) nearest((t) => promisesRef(t, r));
-  for (const k of s.reads) nearest((t) => promisesKind(t, k));
+  for (const r of outputNames(s.inputs)) nearest((t) => promisesRef(t, r));
   if (s.reason) {
     const why = s.reason;
     nearest((t) => named(why, t.names));

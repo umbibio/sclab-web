@@ -604,22 +604,29 @@ function mockSourceDefault(src: { source: string }, batches = false): unknown {
   return null;
 }
 
-/** The step queue's promises (rpc _promised_outputs: sclab's Step.outputs) and implicit reads, for the mock's steps. */
-function mockOutputs(step: string, panel: PanelState): { outputs: StepOutput[]; reads: string[] } {
+/** The step queue's promises and needs for the mock's steps: sclab's Step.outputs and Step.inputs (panel_state, dev79).
+ *  Records without a kind are writes that are not results (Preprocess replaces X); a step the mock doesn't model
+ *  (a plugin's) declares none: [] is unknown. */
+function mockOutputs(step: string, panel: PanelState): { outputs: StepOutput[]; inputs: StepOutput[] } {
   const v = (k: string) => panel.params[k]?.value;
+  const graphIn = [{ location: { obsp: ['connectivities'], uns: 'neighbors' } }];
   switch (step) {
     case 'qc':
-      return { outputs: [{ kind: 'obs_columns', location: { obs: ['n_genes_by_counts', 'total_counts', 'n_genes', 'barcode_rank'] }, title: 'Cell QC metrics' }], reads: [] };
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['n_genes_by_counts', 'total_counts', 'n_genes', 'barcode_rank'] }, title: 'Cell QC metrics' }], inputs: [{ location: { layers: ['counts'] } }] };
+    case 'preprocess':
+      return { outputs: [{ location: { X: 'X', var: ['highly_variable'], uns: ['log1p', 'hvg'] } }], inputs: [{ location: { layers: ['counts'] } }] };
     case 'pca':
-      return { outputs: [{ kind: 'embedding', location: { obsm: 'X_pca', varm: 'PCs', uns: 'pca' }, title: `PCA (${v('n_comps')} components)` }], reads: [] };
-    case 'neighbors':
-      return { outputs: [{ kind: 'graph', location: { obsp: ['connectivities', 'distances'], uns: 'neighbors' }, title: `Neighbor graph (${v('use_rep')}, ${v('n_neighbors')} neighbors)` }], reads: [] };
+      return { outputs: [{ kind: 'embedding', location: { obsm: 'X_pca', varm: 'PCs', uns: 'pca' }, title: `PCA (${v('n_comps')} components)` }], inputs: [{ location: { X: 'X' } }] };
+    case 'neighbors': {
+      const rep = v('use_rep');
+      return { outputs: [{ kind: 'graph', location: { obsp: ['connectivities', 'distances'], uns: 'neighbors' }, title: `Neighbor graph (${rep}, ${v('n_neighbors')} neighbors)` }], inputs: typeof rep === 'string' && rep ? [{ location: { obsm: rep } }] : [] };
+    }
     case 'umap':
-      return { outputs: [{ kind: 'embedding', location: { obsm: `X_${v('n_components') ?? 2}Dumap` }, title: `UMAP (${v('n_components') ?? 2}D)` }], reads: ['graph'] };
+      return { outputs: [{ kind: 'embedding', location: { obsm: `X_${v('n_components') ?? 2}Dumap` }, title: `UMAP (${v('n_components') ?? 2}D)` }, { location: { uns: 'umap' } }], inputs: graphIn };
     case 'cluster':
-      return { outputs: [{ kind: 'obs_columns', location: { obs: ['leiden'] }, title: `Leiden clusters (resolution ${v('resolution')})` }], reads: ['graph'] };
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['leiden'] }, title: `Leiden clusters (resolution ${v('resolution')})` }, { location: { uns: 'leiden' } }], inputs: graphIn };
     default:
-      return { outputs: [], reads: [] };
+      return { outputs: [], inputs: [] };
   }
 }
 

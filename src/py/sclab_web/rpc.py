@@ -2020,8 +2020,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params)
     else:
         state = _session().panel_state(step, params, slot=slot)
-    state["outputs"] = _promised_outputs(step, state)
-    state["reads"] = list(_IMPLICIT_READS.get(step, ()))
+    state["outputs"] = _declared_io(state.get("outputs"))
+    state["inputs"] = _declared_io(state.get("inputs"))
     needs = state.get("needs")
     state["install"] = _install_for(needs)
     _label_options(state)
@@ -2042,45 +2042,38 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     return _adapt_panel(step, state)
 
 
-# ---- the step queue's promises: what a queued or running step will write, so that a later step can choose it before it
-# exists (Neighbors on the X_pca PCA will write). From sclab's Step.outputs (the results registry's records) on the params
-# the run would record; sclab declares no implicit inputs, so the ones the app knows are listed here (a step that reads
-# the neighbor graph without a param naming it).
-
-_IMPLICIT_READS = {"umap": ("graph",), "cluster": ("graph",)}
-
-
-def _promised_outputs(step: str, state: dict) -> list[dict]:
-    """``[{"kind", "location": {slot: name or [names]}, "title"}]`` a run with the panel's values would write: sclab's
-    ``Step.outputs`` on the params resolved as a run records them (its own filter of keys not in the data is the
-    registry's, not done here). [] for a step that declares none (a plugin's), Keep / Drop, an unavailable step, or if
-    resolving or ``outputs`` raises (the queue then promises nothing for it)."""
-    try:
-        st = expression.find_step(_session(), step)
-        outputs = getattr(st, "outputs", None)
-        if outputs is None or getattr(st, "params", None) is None:
-            return []
-        params = {**(getattr(st, "fixed_params", None) or {}), **{k: s.get("value") for k, s in (state.get("params") or {}).items()}}
-        recorded = st.resolved_params(params)
-        out = []
-        for o in outputs(recorded, S.adata) or ():
-            loc = {}
-            for k, v in (o.get("location") or {}).items():
-                if isinstance(v, (list, tuple)):
-                    loc[str(k)] = [str(x) for x in v]
-                elif v is not None:
-                    loc[str(k)] = str(v)
-            out.append({"kind": str(o.get("kind") or ""), "location": loc, "title": str(o.get("title") or "")})
-        return out
-    except Exception as e:  # noqa: BLE001 - a promise is a hint: none rather than a broken panel
-        # once per step and error (panels refresh often; e.g. a step whose inputs aren't chosen yet)
-        if (step, type(e).__name__) not in _OUTPUTS_WARNED:
-            _OUTPUTS_WARNED.add((step, type(e).__name__))
-            print(f"outputs of {step}: {type(e).__name__}: {e}", file=sys.stderr)
-        return []
+# ---- the step queue's promises: what a queued or running step will write (``outputs``) and read (``inputs``), so that a
+# later step can choose what an earlier one will write (Neighbors on the X_pca PCA will write) and the queue knows which
+# steps need which. Both from sclab's Session.panel_state (dev79: Step.outputs and Step.inputs on the params the run would
+# record): ``{"location": {slot: key or [keys]}}`` per record, slot "X" for a step that reads or replaces X; a record with
+# a ``kind`` is a result (the results registry's), one without is other data the step writes. [] is unknown (a plugin's,
+# params not chosen yet, a hook that raised): the queue then promises or needs nothing for it.
 
 
-_OUTPUTS_WARNED: set[tuple[str, str]] = set()
+def _declared_io(records) -> list[dict]:
+    """``[{"kind"?, "location": {slot: name or [names]}, "title"?}]`` from sclab's records of one hook: strings only,
+    no empty keys; a record without a location is dropped; ``kind`` only when sclab gave one."""
+    out = []
+    for o in records or ():
+        if not isinstance(o, dict):
+            continue
+        loc = {}
+        for k, v in (o.get("location") or {}).items():
+            if isinstance(v, (list, tuple)):
+                names = [str(x) for x in v if x is not None and x != ""]
+                if names:
+                    loc[str(k)] = names
+            elif v is not None and v != "":
+                loc[str(k)] = str(v)
+        if not loc:
+            continue
+        rec: dict = {"location": loc}
+        if o.get("kind"):
+            rec["kind"] = str(o["kind"])
+        if o.get("title"):
+            rec["title"] = str(o["title"])
+        out.append(rec)
+    return out
 
 
 def _roles_reason(step: str, state: dict) -> str | None:
