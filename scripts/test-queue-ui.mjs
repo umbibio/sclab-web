@@ -132,7 +132,7 @@ eq(keyAction(k('Enter', { shiftKey: true }), false), null, 'keys: no plain Shift
 eq(keyAction(k('Enter'), false), null, 'keys: no plain Enter');
 eq([keyAction(k('['), false), keyAction(k(']'), false)], ['prev', 'next'], 'keys: [ and ] outside a field');
 eq([keyAction(k('['), true), keyAction(k(']'), true)], [null, null], 'keys: [ and ] type in a field');
-eq(NAV_TEXT.thenKeys('⌘'), '⌘Shift+Enter', 'keys: the Mac form');
+eq([NAV_TEXT.runKeys('⌘+'), NAV_TEXT.thenKeys('⌘+')], ['⌘+Enter', '⌘+Shift+Enter'], 'keys: the Mac form');
 
 // ================================================================ queue PCA → Neighbors (on the promised X_pca) → UMAP → Cluster
 mock.runMs = 2500;
@@ -192,8 +192,8 @@ ok(/sc-chip-ico-run/.test(h), 'row: the running chip keeps its spinner');
 h = html(StepCatalog, { focusOnMount: false, onenter() {}, onleave() {}, onpin() {} });
 ok(h.includes('title="Cluster · Queued · 4th"'), 'catalog: a queued row\'s tooltip');
 // held while queued
-ok(!steps.canRunBasic && text(html(SelectPanel)).includes('Wait for the queue'), 'Keep / Drop / Label: "Wait for the queue"');
-eq(datasets.block, 'Unavailable while a step runs', 'Close / Open: unavailable while the queue runs');
+ok(!steps.canRunBasic && text(html(SelectPanel)).includes('Wait for the queue to finish'), 'Keep / Drop / Label: "Wait for the queue to finish"');
+eq(datasets.block, 'Unavailable while a step runs · stop it or wait', 'Close / Open: unavailable while the queue runs');
 // a step that declares no outputs can be queued; nothing is promised for it
 ok(queue.canQueue(OTHER) && queue.qstep(OTHER).outputs.length === 0, 'plugin-like: queueable without outputs, promising nothing');
 await pcaRun;

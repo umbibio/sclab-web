@@ -45,9 +45,9 @@ export function prevItem<T extends NextItem>(row: readonly T[], sel: string): T 
   return at > 0 ? row[at - 1] : null;
 }
 
-/** The modifier as the tooltips show it: "⌘" on a Mac, "Ctrl+" elsewhere. */
+/** The modifier as the tooltips show it: "⌘+" on a Mac, "Ctrl+" elsewhere ("⌘+Enter", "Ctrl+Enter"). */
 export function modKey(platform = typeof navigator !== 'undefined' ? navigator.platform || navigator.userAgent : ''): string {
-  return /Mac|iPhone|iPad/i.test(platform) ? '⌘' : 'Ctrl+';
+  return /Mac|iPhone|iPad/i.test(platform) ? '⌘+' : 'Ctrl+';
 }
 
 export const NAV_TEXT = {
