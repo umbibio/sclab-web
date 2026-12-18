@@ -18,6 +18,7 @@
     "smoke:demo": "node scripts/smoke-demo.mjs",
     "smoke:umap-grid": "node scripts/smoke-umap-grid.mjs",
     "smoke:start-over": "node scripts/smoke-start-over.mjs",
+    "smoke:gene-labels": "node scripts/smoke-gene-labels.mjs",
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:plot-views": "node scripts/test-plot-views.mjs",

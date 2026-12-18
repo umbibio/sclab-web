@@ -186,6 +186,7 @@ await until(() => geneLabels.index, 'labels read');
   // History: "LYZ (id)", the entry keeps the id
   eq(rowParams('some_step', { genes: [LYZ, NOSYM], n: 3 }), `genes=[LYZ (${LYZ}), ${NOSYM}], n=3`, 'History params: "LYZ (id)"; no symbol: the id');
   eq(rowParams('some_step', { gene: CD3E }), `gene=CD3E (${CD3E})`, 'History: a single gene');
+  eq(rowParams('gene_expression', { gene_input: `${LYZ} - LYZ - lysozyme` }), `gene_input=LYZ (${LYZ})`, "History: sclab's annotated Gene Expression option");
   section('2-4. chip, titles, tooltips, History');
 }
 

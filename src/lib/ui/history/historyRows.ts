@@ -17,10 +17,15 @@ import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
 
 /** A gene param (its name says gene: gene, genes, marker_genes, gene_input): each known gene as "SAG1 (TGME49_233460)"
- *  (docs/contracts/gene-names.md §2); the entry keeps the id. */
+ *  (docs/contracts/gene-names.md §2); the entry keeps the id. sclab's Gene Expression records its option, the id then
+ *  " - " and the annotation ("TGME49_233460 - SAG1 - ..."): the id is its first word. */
 const isGeneParam = (k: string) => /(^|_)genes?($|_)/i.test(k);
 function geneParamValue(v: unknown): unknown {
-  const one = (x: unknown) => (typeof x === 'string' && geneLabels.index?.has(x) ? geneLabels.hist(x) : x);
+  const one = (x: unknown) => {
+    if (typeof x !== 'string' || !geneLabels.index) return x;
+    const id = geneLabels.index.has(x) ? x : x.split(' ')[0];
+    return geneLabels.index.has(id) ? geneLabels.hist(id) : x;
+  };
   return Array.isArray(v) ? v.map(one) : one(v);
 }
 
