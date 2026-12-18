@@ -1,5 +1,5 @@
-<!-- The links to a History entry's views (docs/contracts/sclab-dev76-ui.md §3): "View results" after the step panel's
-     done line (`step`: the step's last successful entry), a small "Results" on a History row (`entry`). Nothing when the
+<!-- The links to a History entry's views (docs/contracts/sclab-dev76-ui.md §3): "View results" on the right of the step
+     strip's done state (`step`: the step's last successful entry), a small "Results" on a History row (`entry`). Nothing when the
      entry has no views. -->
 <script lang="ts">
   import { dataset } from '../../state/dataset.svelte';
@@ -19,17 +19,13 @@
 
 {#if shown && at !== null}
   {#if step !== undefined}
-    <span class="sep" aria-hidden="true">·</span><button type="button" data-sc="link" class="vl" data-views-link="step" onclick={() => openViews(at)}>{VIEWS_TEXT.viewResults}</button>
+    <button type="button" data-sc="link" class="vl" data-views-link="step" onclick={() => openViews(at)}>{VIEWS_TEXT.viewResults}</button>
   {:else}
     <button type="button" data-sc="link" class="vl small" data-views-link="history" onclick={() => openViews(at)}>{VIEWS_TEXT.historyLink}</button>
   {/if}
 {/if}
 
 <style>
-  /* the done line is an inline-flex row: its gap spaces the dot */
-  .sep {
-    color: var(--sc-muted);
-  }
   .vl {
     padding: 0;
     border: 0;

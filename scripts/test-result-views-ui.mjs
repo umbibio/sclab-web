@@ -273,8 +273,9 @@ eq(await steps.run(qcKey), true, 'QC ran');
 await until(() => resultViews.entries.length === 2, 'the run’s views');
 const last = dataset.summary.history.length - 1;
 h = render(StepPanel, { props: {} }).body;
-has(text(h), `Last run succeeded · ${VIEWS_TEXT.viewResults}`, 'the done line: "Last run succeeded · View results"');
+ok(!text(h).includes('Last run succeeded'), 'no "Last run succeeded" in the run area');
 has(h, 'data-views-link="step"', 'the step’s link');
+has(/<div class="strip[^>]*data-strip="done"[\s\S]*?<\/div>/.exec(h)?.[0] ?? '', VIEWS_TEXT.viewResults, 'the strip’s done state: "View results" on the right');
 h = render(HistoryTab).body;
 eq([...h.matchAll(/<tr id="hist-([^"]+)"[^]*?<\/tr>/g)].filter((m) => m[0].includes('data-views-link="history"')).map((m) => m[1]), ['e0', `e${last}`], 'History: the new run’s row has "Results" too');
 // a step without views: no link
@@ -284,7 +285,7 @@ if (pre) {
   await until(() => !!steps.panels[pre], 'preprocess panel');
   eq(await steps.run(pre), true, 'Preprocess ran');
   h = render(StepPanel, { props: {} }).body;
-  ok(text(h).includes('Last run succeeded') && !h.includes('data-views-link'), 'a run without views: no "View results"');
+  ok(!h.includes('data-views-link'), 'a run without views: no "View results"');
 }
 // the links open History & tables on Results with the entry shown
 ui.section = 'analyze';

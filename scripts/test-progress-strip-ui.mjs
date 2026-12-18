@@ -248,6 +248,21 @@ eq([s.state, s.seeJobs, s.cancel], ['attention', true, false], 'restoring: amber
 ok(text(html(JobTray)).includes('Restarting Python'), 'tray: the restoring card with its stages');
 steps.job = was;
 
+// ---------------------------------------------------------------- the .h5ad export: the chip names the file
+{
+  const prev = steps.job;
+  steps.job = { ...prev, phase: 'running', step: '', startedAt: Date.now() - 12000, export: { id: 99, kind: 'h5ad', key: '', name: 'pbmc-12k.h5ad', contrasts: 0 } };
+  ok(/^Exporting pbmc-12k\.h5ad · \d+:\d\d$/.test(chip()[1]), `export: the chip names the file (${chip()[1]})`);
+  steps.job = { ...prev, phase: 'running', step: '', startedAt: Date.now() - 12000, export: { id: 99, kind: 'excel', key: 'de', name: 'DE', contrasts: 2 } };
+  ok(/^Exporting Excel · \d+:\d\d$/.test(chip()[1]), `export: an Excel export keeps "Exporting Excel" (${chip()[1]})`);
+  steps.job = prev;
+}
+// "View results" sits in the strip's done state, never "Last run succeeded" in the run area
+steps.sel = NB;
+h = html(StepPanel);
+ok(!text(h).includes('Last run succeeded'), 'panel: no "Last run succeeded"');
+ok(!/data-views-link="step"/.test(h.replace(/<div class="strip[\s\S]*?<\/div>/, '')), 'panel: "View results" only in the strip');
+
 // ---------------------------------------------------------------- a dataset switch: chip "Opening pbmc-12k", no scrim card
 const t = steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false, name: 'pbmc-12k' }, 'Loading pbmc-12k · 0.4 GB');
 c = chip();

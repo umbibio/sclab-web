@@ -55,7 +55,6 @@
   import { filterLines, KD, KEEP_DROP_STEP, keepDropDone, keepDropView } from '../../state/keepDrop';
   import { keepDropPreview, panelOpen } from '../../state/keepDropPreview.svelte';
   import KeepDropFilters from './KeepDropFilters.svelte';
-  import ViewsLink from '../results/ViewsLink.svelte';
   import { basisName } from '../../state/plots.svelte';
   import { countsCheck, countsParts, COUNTS_TEXT } from '../../state/countsCheck.svelte';
 
@@ -432,7 +431,7 @@
           {/if}
         </div>
         <!-- this step's state: its run, its place in the queue, why the queue left it out, its last run -->
-        <StepStrip key={name} />
+        <StepStrip key={name} views={!kd} />
         {#if mode === 'queued'}<p class="cap">{QUEUE_TEXT.applies}</p>{/if}
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
@@ -566,9 +565,7 @@
             {#if !mine && st === 'failed' && run?.restored}
               <span class="result">Failed · restored to before {run.restored}</span>
             {/if}
-            {#if !mine && st === 'ok' && !kd}
-              <span class="result ok"><Icon name="check" size={14} />Last run succeeded<ViewsLink step={name} /></span>
-            {:else if !mine && st === 'cancelled'}
+            {#if !mine && st === 'cancelled'}
               <span class="result">{run?.restored ? `Canceled · restored to before ${run.restored}` : 'Canceled · data unchanged'}</span>
             {/if}
             {#if then && next}
@@ -944,10 +941,6 @@
     gap: var(--sc-s-1);
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
-  }
-  .result.ok {
-    font-weight: var(--sc-fw-semibold);
-    color: var(--sc-ok-ink);
   }
   .err {
     padding: var(--sc-s-2) var(--sc-s-3);
