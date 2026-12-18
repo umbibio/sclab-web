@@ -148,7 +148,7 @@ ok('header chevrons: tooltips name the target and the key; ends disabled with th
 ok('beside Run: "Run, then X" idle, "Queue, then X" busy, plain "Next · X" when done and unchanged, none last', () => {
   const nx = { key: 'pca', label: 'PCA' };
   assert.deepEqual(thenButton(nx, { done: false, changed: false, queue: false, mod: 'Ctrl+' }), { label: 'Run, then PCA', tip: 'Runs this step and opens PCA · Ctrl+Shift+Enter', run: true });
-  assert.deepEqual(thenButton(nx, { done: true, changed: true, queue: true, mod: '⌘' }), { label: 'Queue, then PCA', tip: 'Queues this step and opens PCA · ⌘Shift+Enter', run: true });
+  assert.deepEqual(thenButton(nx, { done: true, changed: true, queue: true, mod: '⌘+' }), { label: 'Queue, then PCA', tip: 'Queues this step and opens PCA · ⌘+Shift+Enter', run: true });
   assert.deepEqual(thenButton(nx, { done: true, changed: false, queue: true, mod: 'Ctrl+' }), { label: 'Next · PCA', tip: '', run: false });
   assert.equal(thenButton(null, { done: false, changed: false, queue: false, mod: 'Ctrl+' }), null);
 });
@@ -159,7 +159,7 @@ ok('keys: Ctrl/⌘+Enter, Ctrl/⌘+Shift+Enter, [ and ] outside fields, no plain
   assert.equal(keyAction(k('Enter', { shiftKey: true }), false), null);
   assert.equal(keyAction(k(']'), false), 'next');
   assert.equal(keyAction(k('['), true), null);
-  assert.equal(modKey('MacIntel'), '⌘');
+  assert.equal(modKey('MacIntel'), '⌘+');
   assert.equal(modKey('Linux x86_64'), 'Ctrl+');
 });
 

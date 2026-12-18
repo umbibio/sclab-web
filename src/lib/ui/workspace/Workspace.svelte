@@ -1,6 +1,8 @@
 <!-- Workspace, layout B (LayoutB.dc.html): top bar; the left panel (or the rail, collapsed); step row, plot area and inspector. Toasts float at the
      bottom-right of the plot area (elsewhere, of the page). View only hides the step row and the Step tab.
-     While the data is restored, or datasets are switched or merged, a scrim with the job card covers the workspace.
+     While the data is restored, or datasets are switched or merged, a light dim stays on the workspace (no input) so no
+     one edits stale content; the top bar's chip reads "Opening pbmc-12k" and its tray has the card (no scrim card).
+     With no dataset open, opening one keeps the card over the loader, as before.
      The dataset dialogs (load ask, unload and remove asks, close, merge) float above it. With no dataset (after Close), or
      after the switcher's "Open dataset…", Analyze shows the loader (the Picker, embedded) with the size check over it
      instead of the step row, plot and inspector. -->
@@ -51,18 +53,16 @@
   const section = $derived(ui.section === 'data' && datasets.none ? 'analyze' : ui.section);
   /** the size check over the loader (the job card takes over while it reads) */
   const checking = $derived(dataset.pending && (dataset.pending.phase === 'check' || dataset.pending.phase === 'error'));
+  /** restoring, or switching, opening or merging datasets: a light dim, no input */
   const covered = $derived(steps.job.phase === 'restoring' || !!steps.job.dataset);
-  /** An Excel export started from History & tables (or a load): its job card floats above the toasts (Analyze has it in
-   *  the inspector). */
+  /** with no dataset open, opening one keeps its card over the loader (nothing to dim; the chip has it too) */
+  const openCard = $derived(!!steps.job.dataset && datasets.none);
   const held = $derived((runtime.conn.state === 'moved' || runtime.conn.state === 'gone') && runtime.isKernel && section !== 'settings');
-  const exportCard = $derived((!!steps.job.export || !!steps.job.load || !!s3save.failed) && !covered);
 </script>
-
-{#snippet jobCard()}<JobCard />{/snippet}
 
 <div class="root">
   <TopBar />
-  <div class="main">
+  <div class="main" class:soft={covered && !openCard} inert={covered} data-covered={covered || undefined}>
     <LeftPanel />
     <div class="content">
       <KernelBanner />
@@ -92,7 +92,7 @@
         </div>
       {:else if section === 'data'}
         <DataPage />
-        <Toasts page top={exportCard ? jobCard : undefined} />
+        <Toasts page />
       {:else if section === 'workflows'}
         <WorkflowsPage />
         <Toasts page />
@@ -104,7 +104,7 @@
     </div>
   </div>
 
-  {#if covered}
+  {#if openCard}
     <div class="scrim">
       <div class="scrim-card"><JobCard /></div>
     </div>
@@ -153,6 +153,25 @@
     opacity: 0.45;
     pointer-events: none;
   }
+  .scrim {
+    position: absolute;
+    inset: 56px 0 0 0;
+    z-index: 40;
+    background: var(--sc-scrim);
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 120px;
+  }
+  .scrim-card {
+    width: 420px;
+    max-width: calc(100% - 32px);
+  }
+  .main.soft {
+    opacity: 0.7;
+    pointer-events: none;
+    transition: opacity var(--sc-dur-2);
+  }
   /* behind the plot card and the inspector: white, or tinted in Indigo cards (work-bg) */
   .loader {
     position: relative;
@@ -174,19 +193,5 @@
     min-width: 0;
     min-height: 0;
     display: flex;
-  }
-  .scrim {
-    position: absolute;
-    inset: 56px 0 0 0;
-    z-index: 40;
-    background: var(--sc-scrim);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding-top: 120px;
-  }
-  .scrim-card {
-    width: 420px;
-    max-width: calc(100% - 32px);
   }
 </style>

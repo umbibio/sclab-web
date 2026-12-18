@@ -159,6 +159,7 @@ ok('wording', () => {
   assert.equal(QUEUE_TEXT.notRun(QUEUE_TEXT.stopped('PCA')), 'Not run · PCA was stopped');
   assert.equal(QUEUE_TEXT.notRun(QUEUE_TEXT.missing('X_pca')), 'Not run · X_pca missing');
   assert.equal(QUEUE_TEXT.notRun(QUEUE_TEXT.tooWide('X_pca', 30, 50)), 'Not run · X_pca has 30 PCs · 50 asked');
+  assert.equal(QUEUE_TEXT.tooWide('X_harmony', 20, 30), 'X_harmony has 20 dimensions · 30 asked');
   assert.equal(QUEUE_TEXT.dropped(3, false), '3 queued steps were dropped');
   assert.equal(QUEUE_TEXT.dropped(3, true), '3 queued steps were dropped · their settings are kept');
   assert.equal(QUEUE_TEXT.runsAfter('PCA'), 'Runs after PCA');

@@ -3,9 +3,14 @@
      "after Neighbors"), each with a drag handle to reorder (arrow keys on the handle too), × to remove and a ⋯ menu with
      "Remove this and later steps". A drop that would put a step before what it needs is refused: the card stays, with
      "UMAP needs Neighbors first". Header: "Clear queue" (no confirm; the settings stay in the panels). Steps the queue
-     didn't run stay, dimmed, with their reason, "Run again" (queues or runs it) and ×. -->
+     didn't run stay, dimmed, with their reason, "Run again" (queues or runs it) and ×. It holds every job's full card
+     (docs/contracts/progress-strip.md): steps, exports, S3 and server saves, loads, switches and merges, restoring, and
+     a failed S3 save's error mode; and the latest step failure ("PCA failed", its first line; opens the step, ×). -->
 <script lang="ts">
+  import { nb } from '../../nb';
+  import { progress } from '../../state/progress.svelte';
   import { queue } from '../../state/queue.svelte';
+  import { s3save } from '../../state/s3save.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -20,7 +25,9 @@
   let refused = $state<{ key: string; text: string } | null>(null);
   let refusedT: ReturnType<typeof setTimeout> | undefined;
 
-  const showJob = $derived(steps.busy && !steps.job.dataset);
+  /** the running job's card (any job), or a failed S3 save's error mode */
+  const showJob = $derived(steps.busy || !!s3save.failed);
+  const failed = $derived(progress.failed);
 
   function refuse(key: string, text: string) {
     clearTimeout(refusedT);
@@ -55,6 +62,16 @@
     </div>
   {/if}
   {#if showJob}<JobCard />{/if}
+  {#if failed}
+    <div class="qcard failed" data-tray-failed={failed.key}>
+      <Icon name="circle-x" size={14} style="color:var(--sc-danger)" />
+      <button type="button" class="name" title={failed.line || undefined} onclick={() => open(failed.key)}>
+        <span>{QUEUE_TEXT.failed(failed.label)}</span>
+        {#if failed.line}<span class="after">{nb(failed.line)}</span>{/if}
+      </button>
+      <button type="button" class="ico" aria-label="Dismiss" onclick={() => progress.dismissFailure()}><Icon name="x" size={14} /></button>
+    </div>
+  {/if}
   {#if queue.keys.length}
     <ol class="list">
       {#each queue.keys as key, i (key)}
@@ -179,6 +196,13 @@
   }
   .qcard.dragging {
     opacity: 0.5;
+  }
+  .qcard.failed {
+    border-color: var(--sc-danger-line);
+    background: var(--sc-danger-soft);
+  }
+  .qcard.failed .name {
+    color: var(--sc-danger-ink);
   }
   .qcard.notrun {
     opacity: 0.7;

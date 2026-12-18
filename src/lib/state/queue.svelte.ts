@@ -277,7 +277,7 @@ class StepQueue {
     const out = dependents(m, 0).map((j) => m[j].key);
     if (!out.length) return;
     const label = steps.label(key);
-    const why = end === 'failed' ? QUEUE_TEXT.failed(label) : end === 'stopped' ? QUEUE_TEXT.stopped(label) : QUEUE_TEXT.canceled(label);
+    const why = end === 'failed' ? QUEUE_TEXT.failed(label) : QUEUE_TEXT.stopped(label); // Cancel and Stop: "was stopped"
     this.keys = this.keys.filter((k) => !out.includes(k));
     for (const k of out) this.markNotRun(k, why);
     this.sync();

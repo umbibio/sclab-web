@@ -278,7 +278,7 @@ class Datasets {
 
   /** The switcher can't change datasets now: why ('' = it can). */
   get block(): string {
-    if (steps.busy || steps.queueHold) return 'Unavailable while a step runs'; // the step queue too
+    if (steps.busy || steps.queueHold) return 'Unavailable while a step runs · stop it or wait'; // the step queue too
     if (runtime.status !== 'ready') return 'Python not ready';
     return '';
   }
@@ -844,11 +844,11 @@ class Datasets {
     views.autosave();
     const save = !!prev && this.mustWrite(prev);
     const load = from === 'source';
-    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '' }, loading(), () => this.stopLoad(prev));
+    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '', name: r.name }, loading(), () => this.stopLoad(prev));
     let t =
       load && !save
         ? beginLoad()
-        : steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false }, save ? `Saving ${prev!.name} to browser storage` : loading());
+        : steps.beginDatasetJob({ kind: 'switch', title: 'Switching dataset', cancel: false, name: r.name }, save ? `Saving ${prev!.name} to browser storage` : loading());
     const line = (s: string) => {
       if (steps.datasetJobIs(t)) steps.job.lastLine = s;
     };
@@ -1023,8 +1023,8 @@ class Datasets {
     this.loaderOpen = false;
     views.autosave();
     const save = !!prev && this.mustWrite(prev);
-    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: OPEN_TITLE, cancel: true, back: prev?.name ?? '' }, loading(), () => this.stopOpen(prev));
-    let t = save ? steps.beginDatasetJob({ kind: 'switch', title: OPEN_TITLE, cancel: false }, `Saving ${prev!.name} to browser storage`) : beginLoad();
+    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: OPEN_TITLE, cancel: true, back: prev?.name ?? '', name }, loading(), () => this.stopOpen(prev));
+    let t = save ? steps.beginDatasetJob({ kind: 'switch', title: OPEN_TITLE, cancel: false, name }, `Saving ${prev!.name} to browser storage`) : beginLoad();
     const line = (s: string) => {
       if (steps.datasetJobIs(t)) steps.job.lastLine = s;
     };

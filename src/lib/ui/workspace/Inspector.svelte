@@ -2,11 +2,10 @@
      16 px, Home/End), tabs Step, Plot, Select, Views; or collapsed to a 40 px icon strip whose icons open a floating
      peek (hover after 150 ms, closes 300 ms after leaving; a click or a press inside keeps it; Escape or a click
      outside closes it; Pin docks it). Below 1366 px it starts collapsed (ui.setNarrow, HANDOFF "Laptop inspector").
-     The Results tab joins once a result exists. Not built: the Overlay laptop variant. -->
+     The Results tab joins once a result exists. Jobs show in the step header's strip and the top-bar chip's tray, not
+     here (docs/contracts/progress-strip.md). Not built: the Overlay laptop variant. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { s3save } from '../../state/s3save.svelte';
-  import { steps } from '../../state/steps.svelte';
   import { INSP_KEY_STEP, INSP_MAX, INSP_MIN, ITABS, RESULTS_TAB, ui, type ITab } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
@@ -15,7 +14,6 @@
   import { plots } from '../../state/plots.svelte';
   import ResultsPanel from '../results/ResultsPanel.svelte';
   import ViewsPanel from '../views/ViewsPanel.svelte';
-  import JobCard from './JobCard.svelte';
   import StepPanel from './StepPanel.svelte';
   import SelectPanel from '../select/SelectPanel.svelte';
 
@@ -28,10 +26,6 @@
   let drag = { x: 0, w: 0 };
   let openT: ReturnType<typeof setTimeout> | undefined;
   let closeT: ReturnType<typeof setTimeout> | undefined;
-
-  // restoring, switching or merging datasets: the workspace's scrim shows the card
-  // a failed S3 save stays as the card's error mode until Dismiss
-  const showJob = $derived((steps.busy && steps.job.phase !== 'restoring' && !steps.job.dataset) || (!steps.busy && !!s3save.failed));
 
   // ---- resize
   function down(e: PointerEvent) {
@@ -122,7 +116,6 @@
 
 {#snippet body(tab: ITab)}
   <div class="body" class:fill={tab === 'results'}>
-    {#if showJob}<div class="jobwrap"><JobCard /></div>{/if}
     {#if tab === 'step'}
       <StepPanel />
     {:else if tab === 'results'}
@@ -309,9 +302,6 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-  }
-  .jobwrap {
-    padding: var(--sc-s-3) var(--sc-s-3) 0;
   }
   .peek {
     position: absolute;
