@@ -13,6 +13,9 @@ step queue spec (it also hosts the queue's status lines).
 - While running, a 2 px accent bar fills that line. It is determinate when sclab reports progress; otherwise a slow
   sliding segment moves along it.
 - It is the one place for a step's state: it also hosts the queue status lines.
+- A strip shows only its own step's state (user, 2026-12-17). While another step runs, it shows nothing about that run.
+  It keeps its own state ("Not run yet", "Ran …", "Queued …"): no bar, no Cancel, no "see jobs". The other step's
+  progress shows only in its own strip and in the top-bar chip and tray.
 
 **Looks**
 
