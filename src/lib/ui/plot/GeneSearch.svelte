@@ -1,7 +1,8 @@
 <!-- Gene search in the plot area (LayoutB.dc.html after the selection chip; HANDOFF "Gene search in the plot area"):
      magnifier, placeholder "Gene", key hint "/" (press / outside a text field to focus it). The current tab's gene shows
      as a chip "CD3E ×" (the cell plot's gene color or a Genes tab's gene; empty on figure tabs). Empty field: "Recent"
-     (up to 5 genes chosen in this session); typing: matches over symbols and gene ids (at most 8, symbol + id); "No gene
+     (up to 5 genes chosen in this session); typing: matches on the id, then the symbol, then the description (at most 8;
+     rows: GeneHitText, docs/contracts/gene-names.md); "No gene
      'CD3F'". Arrows move, Enter chooses, Escape closes and clears; a press outside closes. Choosing uses the plain-click
      rule (plots.pickGene: color the cell plot; on a Genes tab change its gene; on a figure go to the main plot). -->
 <script lang="ts">
@@ -10,7 +11,9 @@
   import { plots } from '../../state/plots.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
   import { GS_W } from '../../state/genes';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
+  import GeneHitText from '../common/GeneHitText.svelte';
 
   let { width = GS_W }: { width?: number } = $props();
 
@@ -26,7 +29,7 @@
   let seq = 0;
 
   const qt = $derived(q.trim());
-  const rows = $derived<GeneHit[]>(qt ? hits : geneSearch.recent.map((g) => ({ gene: g, id: geneSearch.idOf(g) })));
+  const rows = $derived<GeneHit[]>(qt ? hits : geneSearch.recent.map((g) => geneSearch.row(g)));
   const menu = $derived(open && (rows.length > 0 || !!qt));
   const cur = $derived(Math.min(idx, Math.max(0, rows.length - 1)));
 
@@ -47,7 +50,7 @@
         idx = 0;
         const go = queued && r.length;
         queued = false;
-        if (go) choose(r[0].gene);
+        if (go) choose(r[0].id);
       },
       () => {
         if (n !== seq) return;
@@ -102,7 +105,7 @@
     } else if (k === 'Enter') {
       e.preventDefault();
       if (!qt || hitsFor === qt) {
-        if (rows.length) choose(rows[cur].gene);
+        if (rows.length) choose(rows[cur].id);
       } else {
         // the matches are still coming: ask for them now and choose the best one when they arrive
         queued = true;
@@ -137,8 +140,8 @@
     <Icon name="search" size={16} style="flex:0 0 auto;color:var(--sc-muted)" />
     {#if gene}
       <span class="chip">
-        <span class="mono chipname">{gene}</span>
-        <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {gene}" title="Clear gene" disabled={locked} onclick={() => plots.clearGeneNow()}><Icon name="x" size={12} /></button>
+        <span class="chipname" class:mono={geneLabels.keepMono(gene)} title={geneLabels.tip(gene)}>{geneLabels.short(gene)}</span>
+        <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(gene)}" title="Clear gene" disabled={locked} onclick={() => plots.clearGeneNow()}><Icon name="x" size={12} /></button>
       </span>
     {/if}
     <input
@@ -166,10 +169,9 @@
   {#if menu}
     <div id="gs-list" class="menu" role="listbox" aria-label="Genes">
       {#if !qt && rows.length}<div class="head" aria-hidden="true">Recent</div>{/if}
-      {#each rows as r, i (r.gene)}
-        <button type="button" role="option" id="gs-opt-{i}" aria-selected={i === cur} class="row" class:on={i === cur} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => choose(r.gene)}>
-          <span class="mono name">{r.gene}</span>
-          <span class="mono id">{r.id}</span>
+      {#each rows as r, i (r.id)}
+        <button type="button" role="option" id="gs-opt-{i}" aria-selected={i === cur} class="row" class:on={i === cur} tabindex="-1" onpointerdown={(e) => e.preventDefault()} onclick={() => choose(r.id)}>
+          <GeneHitText hit={r} />
         </button>
       {/each}
       {#if qt && !rows.length}<div class="none" role="status">No gene '{qt}'</div>{/if}
@@ -240,7 +242,9 @@
     color: var(--sc-muted);
   }
   .chip {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 75%;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -254,6 +258,10 @@
     color: var(--sc-ink);
   }
   .chipname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: var(--sc-fw-medium);
   }
   .chipx {
@@ -311,14 +319,6 @@
   }
   .row.on {
     background: var(--sc-surface-sunk);
-  }
-  .name {
-    font-weight: var(--sc-fw-medium);
-  }
-  .id {
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-muted);
-    white-space: nowrap;
   }
   .none {
     padding: var(--sc-s-2);

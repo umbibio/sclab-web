@@ -14,6 +14,20 @@ import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeSegments } from '../../state/sctype';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
+import { geneLabels } from '../../state/geneLabels.svelte';
+
+/** A gene param (its name says gene: gene, genes, marker_genes, gene_input): each known gene as "SAG1 (TGME49_233460)"
+ *  (docs/contracts/gene-names.md §2); the entry keeps the id. sclab's Gene Expression records its option, the id then
+ *  " - " and the annotation ("TGME49_233460 - SAG1 - ..."): the id is its first word. */
+const isGeneParam = (k: string) => /(^|_)genes?($|_)/i.test(k);
+function geneParamValue(v: unknown): unknown {
+  const one = (x: unknown) => {
+    if (typeof x !== 'string' || !geneLabels.index) return x;
+    const id = geneLabels.index.has(x) ? x : x.split(' ')[0];
+    return geneLabels.index.has(id) ? geneLabels.hist(id) : x;
+  };
+  return Array.isArray(v) ? v.map(one) : one(v);
+}
 
 export type RowStatus = 'success' | 'failed' | 'cancelled' | 'stopped';
 
@@ -82,7 +96,10 @@ function fmtValue(v: unknown): string {
 export function fmtParamSegments(p: Record<string, unknown> | null | undefined): Segment[] {
   const e = Object.entries(p ?? {});
   if (!e.length) return [{ text: 'defaults' }];
-  return e.flatMap(([k, v], i): Segment[] => [...(i ? [{ text: ', ' }] : []), ...(v instanceof HistoryFile ? fileSegments(v) : v instanceof HistoryResource ? resourceSegments(v) : [{ text: `${k}=${fmtValue(v)}` }])]);
+  return e.flatMap(([k, v], i): Segment[] => [
+    ...(i ? [{ text: ', ' }] : []),
+    ...(v instanceof HistoryFile ? fileSegments(v) : v instanceof HistoryResource ? resourceSegments(v) : [{ text: `${k}=${fmtValue(isGeneParam(k) ? geneParamValue(v) : v)}` }]),
+  ]);
 }
 export const fmtParams = (p: Record<string, unknown> | null | undefined): string => segmentsText(fmtParamSegments(p));
 

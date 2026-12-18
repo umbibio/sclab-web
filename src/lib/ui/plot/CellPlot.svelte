@@ -93,6 +93,7 @@
   import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
   import Scatter3D from './Scatter3D.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
 
   let {
     tabId,
@@ -365,8 +366,9 @@
   const spenc = $derived(splitC ? encode(splitC.codes.length, splitC, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false }) : null);
   /** the 1D legend: the groups (violins), the levels (split violins), the strips' color (a column or a gene), else none */
   const lenc1 = $derived(strip ? (sc?.legend ?? null) : (spenc ?? genc));
-  const varShort = $derived(varName(controls.data_key, dist.v, width));
-  const valueLabel = $derived((shown1 ? shown1.values.label || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
+  const varShort = $derived(varName(controls.data_key, dist.v, width, (g) => geneLabels.short(g)));
+  const valueOf = (v: { label: string; gene?: string; layerLabel?: string }) => (v.gene ? `${geneLabels.short(v.gene)} · ${v.layerLabel}` : v.label);
+  const valueLabel = $derived((shown1 ? valueOf(shown1.values) || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
   /** the range selected on this variable, while it alone is the shared selection */
   const range = $derived(
     is1 && shown1 && memo.range?.key === shown1.key && isWholeRange(selCur, memo.range.shape) ? memo.range : null,
@@ -431,13 +433,13 @@
     is1
       ? varShort || 'none'
       : geneY
-        ? `${controls.selected_axes_2} vs ${controls.selected_axes_1}`
+        ? `${geneLabels.short(controls.selected_axes_2)} vs ${controls.selected_axes_1}`
         : meta
           ? `${controls.selected_axes_1} × ${controls.selected_axes_2}`
           : basisName(controls.data_key),
   );
   const axisTitle = (key: string, sc: AxisScale) => {
-    if (meta) return `${key}${scaleSuffix(sc)}`;
+    if (meta) return `${geneY && key === controls.selected_axes_2 ? geneLabels.short(key) : key}${scaleSuffix(sc)}`;
     const i = axisIndex(controls.data_key, key, width);
     return i >= 0 ? componentName(controls.data_key, i) : key;
   };
@@ -453,15 +455,27 @@
     if (is1) return dist.group ?? '';
     if (orderColor) return 'initial order (preview)';
     const c = color;
-    if (c?.kind === 'numeric' && c.gene) return `${c.gene} · ${c.layer_label ?? c.layer ?? 'X'}`;
+    if (c?.kind === 'numeric' && c.gene) return `${geneLabels.short(c.gene)} · ${c.layer_label ?? c.layer ?? 'X'}`;
     if (c) return c.column ?? '';
     const k = kreq;
-    return k ? ('gene' in k ? k.gene : k.column) : 'none';
+    return k ? ('gene' in k ? geneLabels.short(k.gene) : k.column) : 'none';
   });
   /** "colored by", "grouped by", or nothing (1D ungrouped) */
   const capMid = $derived(is1 ? (grouped ? 'grouped by' : '') : 'colored by');
   const legendTitle = $derived(
-    is1 ? (stripColored ? stripBy.slice(stripBy.indexOf(':') + 1) : splitC ? (dist.split ?? '') : (dist.group ?? '')) : orderColor ? 'initial order' : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''),
+    is1
+      ? stripColored
+        ? stripBy.startsWith('gene:')
+          ? geneLabels.short(stripBy.slice(5))
+          : stripBy.slice(stripBy.indexOf(':') + 1)
+        : splitC
+          ? (dist.split ?? '')
+          : (dist.group ?? '')
+      : orderColor
+        ? 'initial order'
+        : color?.kind === 'numeric' && color.gene
+          ? geneLabels.short(color.gene)
+          : (color?.column ?? ''),
   );
   const USE_LABELS = { fit: 'Fit', ordered: 'Ordered', unused: 'Not used' } as const;
   const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
@@ -496,7 +510,7 @@
   /** the tooltip's color row: the column (or gene) and the cell's category with its swatch, or its value */
   function colorRow(i: number): ReadoutRow | null {
     const c = color;
-    return c && !orderColor ? colorRowOf(c, i) : null;
+    return c && !orderColor ? colorRowOf(c, i, (g) => geneLabels.short(g)) : null;
   }
 
   /** strips: the hover card's rows of cell i: the group, the value (its own units), the color (none with Color by Group:
@@ -504,7 +518,7 @@
   function pointRows(i: number): ReadoutRow[] {
     const s1 = shown1;
     if (!s1?.group || !dist.group) return [];
-    return stripRows(i, { name: dist.group, color: s1.group }, { name: varShort, raw: s1.values.raw }, scolor);
+    return stripRows(i, { name: dist.group, color: s1.group }, { name: varShort, raw: s1.values.raw }, scolor, (g) => geneLabels.short(g));
   }
 
   /** barcodes of hovered cells, per dataset state (obs.table's index, one row) */
@@ -920,7 +934,7 @@
         dim={loading}
         {ticks}
         label={aria}
-        axisNames={meta || geneY ? [controls.selected_axes_1, controls.selected_axes_2] : null}
+        axisNames={meta || geneY ? [controls.selected_axes_1, geneY ? geneLabels.short(controls.selected_axes_2) : controls.selected_axes_2] : null}
         colorRow={color && !orderColor ? colorRow : null}
         {barcode}
         {memo}

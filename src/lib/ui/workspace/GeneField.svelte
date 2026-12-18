@@ -1,13 +1,15 @@
-<!-- Gene Expression's Gene (StepPanel.dc.html, Gene): a search over the gene names ("Search 18,210 genes", var.table, as
-     the plot controls' gene search); picking a hit sets the value, shown as a chip with a clear button (× empties the
+<!-- Gene Expression's Gene (StepPanel.dc.html, Gene): a search over the genes ("Search 18,210 genes"; geneSearch.svelte:
+     the id, then the symbol, then the description, as the plot controls' gene search); picking a hit sets the value, shown as a chip with a clear button (× empties the
      value and goes back to the search). The step's schema has the genes as options; rpc
      leaves them out of panel_state, so they don't travel on every refresh. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { onDestroy } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { runtime } from '../../state/runtime.svelte';
+  import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
+  import GeneHitText from '../common/GeneHitText.svelte';
 
   let { step, label, value, locked, onchange }: { step: string; label: string; value: unknown; locked: boolean; onchange: (v: string) => void } = $props();
 
@@ -17,7 +19,7 @@
 
   let q = $state('');
   let editing = $state(false);
-  let hits = $state<string[]>([]);
+  let hits = $state<GeneHit[]>([]);
   let active = $state(0);
   let open = $state(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,12 +41,9 @@
     timer = setTimeout(async () => {
       const k = ++seq;
       try {
-        const page = await runtime.backend.call('var.table', { query: t, limit: 8, columns: [] });
+        const found = await geneSearch.search(t);
         if (k !== seq) return;
-        const lower = t.toLowerCase();
-        // exact, then prefix matches first
-        const rank = (g: string) => (g.toLowerCase() === lower ? 0 : g.toLowerCase().startsWith(lower) ? 1 : 2);
-        hits = page.rows.map((r) => String(r[0])).sort((a, b) => rank(a) - rank(b));
+        hits = found;
         active = 0;
         open = true;
       } catch {
@@ -79,7 +78,7 @@
       active = (active - 1 + hits.length) % hits.length;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (hits[active]) choose(hits[active]);
+      if (hits[active]) choose(hits[active].id);
     } else if (e.key === 'Escape' && open) {
       e.preventDefault();
       e.stopPropagation();
@@ -102,8 +101,8 @@
     <!-- the chosen gene is plain text (not labelable): the heading names the chip through aria-labelledby -->
     <span id="{uid}-label" class="lbl">{label}</span>
     <span class="chip" role="group" aria-labelledby="{uid}-label">
-      <span class="chiptxt mono">{gene}</span>
-      <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear {gene}" title="Clear" disabled={locked} onclick={clear}><Icon name="x" size={14} /></button>
+      <span class="chiptxt" class:mono={geneLabels.keepMono(gene)} title={geneLabels.tip(gene)}>{geneLabels.short(gene)}</span>
+      <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear {geneLabels.short(gene)}" title="Clear" disabled={locked} onclick={clear}><Icon name="x" size={14} /></button>
     </span>
   {:else}
   <label for={uid} class="lbl">{label}</label>
@@ -130,15 +129,15 @@
     <Icon name="search" size={14} class="sicon" />
     {#if open && q.trim()}
       <div class="hits" id="{uid}-hits" role="listbox" aria-label="Genes">
-        {#each hits as g, i (g)}
+        {#each hits as g, i (g.id)}
           <button
             type="button"
             role="option"
             data-sc="row"
-            class="hit mono"
+            class="hit"
             aria-selected={i === active}
             onpointerdown={(e) => e.preventDefault()}
-            onclick={() => choose(g)}>{g}</button
+            onclick={() => choose(g.id)}><GeneHitText hit={g} /></button
           >
         {:else}
           <span class="nohit">No match</span>
@@ -234,6 +233,7 @@
     box-shadow: var(--sc-shadow-2);
   }
   .hit {
+    display: flex;
     min-height: var(--sc-h-row);
     padding: 0 var(--sc-s-2);
     border: 0;

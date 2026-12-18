@@ -4,6 +4,7 @@
 // matches a tab) and the gene search's ranking.
 import type { DatasetSummary } from '../backend';
 import type { AxisScale } from '../plot/scale';
+import { ID_COLS } from './geneLabels';
 
 // ---------------------------------------------------------------- the tab
 
@@ -132,11 +133,12 @@ export function xKind(s: DatasetSummary | null, x: string): 'cat' | 'num' | '' {
 
 /** The tab's name: "CD3E · by leiden", "CD3E · by leiden × condition", "GNLY · along pseudotime", "CD3E" (X to choose),
  *  "Gene plot" (no gene). */
-export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat' | 'num' | ''): string {
+export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat' | 'num' | '', show: (gene: string) => string = (g) => g): string {
   if (!t.gene) return 'Gene plot';
-  if (!t.x) return t.gene;
-  if (kind === 'num') return `${t.gene} · along ${t.x}`;
-  return `${t.gene} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
+  const g = show(t.gene);
+  if (!t.x) return g;
+  if (kind === 'num') return `${g} · along ${t.x}`;
+  return `${g} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
 }
 
 /** What a Genes tab shows, for a pinned view (Pin: "Same as View 3" until it differs): gene, layer, X, Split by and the
@@ -146,10 +148,10 @@ export const genesState = (t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split' |
 
 /** A pinned Genes view's summary: "Genes · CD3E by leiden", "Genes · CD3E by leiden × condition", "Genes · GNLY along
  *  pseudotime", with " · counts" for a layer other than the default. */
-export function genesSummary(t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split'>, kind: 'cat' | 'num' | '', defLayer: string): string {
+export function genesSummary(t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split'>, kind: 'cat' | 'num' | '', defLayer: string, show: (gene: string) => string = (g) => g): string {
   const lay = t.layer && t.layer !== defLayer ? ` · ${t.layer}` : '';
-  if (!t.x) return `Genes · ${t.gene}${lay}`;
-  return `Genes · ${t.gene}${kind === 'num' ? ' along ' : ' by '}${t.x}${t.split ? ` × ${t.split}` : ''}${lay}`;
+  if (!t.x) return `Genes · ${show(t.gene)}${lay}`;
+  return `Genes · ${show(t.gene)}${kind === 'num' ? ' along ' : ' by '}${t.x}${t.split ? ` × ${t.split}` : ''}${lay}`;
 }
 
 /** The identity of a Genes tab: one tab per gene + X + Split by + layer (opening the same again focuses it). */
@@ -364,30 +366,13 @@ export function scFit(widths: number[], room: number, addW = 28, moreW = 40): nu
 export const GS_MAX = 8;
 export const GS_RECENT_MAX = 5;
 
-/** Order hits as the search lists them (LayoutB gsMatch): symbol prefix first, then symbol contains, then gene id
- *  contains (from 4 characters); at most GS_MAX. */
-export function gsRank(q: string, rows: { gene: string; id: string }[]): { gene: string; id: string }[] {
-  const u = q.trim().toUpperCase();
-  if (!u) return [];
-  const pre: typeof rows = [];
-  const mid: typeof rows = [];
-  const ids: typeof rows = [];
-  for (const r of rows) {
-    const g = r.gene.toUpperCase();
-    if (g.startsWith(u)) pre.push(r);
-    else if (g.includes(u)) mid.push(r);
-    else if (u.length >= 4 && r.id.toUpperCase().includes(u)) ids.push(r);
-  }
-  return [...pre, ...mid, ...ids].slice(0, GS_MAX);
-}
-
 /** The recent list after choosing `gene`: newest first, at most GS_RECENT_MAX. */
 export const gsRecent = (list: string[], gene: string) => [gene, ...list.filter((g) => g !== gene)].slice(0, GS_RECENT_MAX);
 
 /** The var column holding gene ids, if the data has one. */
 export function geneIdColumn(s: DatasetSummary | null): string | null {
   const cols = s?.var_columns ?? [];
-  return ['gene_ids', 'gene_id', 'ensembl_id', 'ensembl', 'gene_ids-0', 'feature_id'].find((c) => cols.includes(c)) ?? null;
+  return ID_COLS.find((c) => cols.includes(c)) ?? null;
 }
 
 export interface PlotRowIn {

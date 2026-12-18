@@ -90,7 +90,7 @@ ok(/^Data .* · Dimensions .* · Color CD3E · /.test(stateTip), `the state text
 
 // ---------------------------------------------------------------- the lead-in
 const lead = row.slice(pos.lead, row.indexOf('</span> by', pos.lead) + 12);
-ok(/<span class="mono[^"]*">CD3E<\/span> by/.test(lead), 'lead-in: the gene in monospace, then " by"');
+ok(/<span [^>]*class="[^"]*\bmono\b[^"]*"[^>]*>CD3E<\/span> by/.test(lead), 'lead-in: the gene in monospace, then " by"');
 ok(/\.lead \{[^}]*color: var\(--sc-muted\)/.test(readFileSync(join(root, 'src/lib/ui/plot/GeneShortcuts.svelte'), 'utf8')), 'the lead-in is muted');
 
 // ---------------------------------------------------------------- tooltips

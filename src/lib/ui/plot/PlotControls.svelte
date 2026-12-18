@@ -45,6 +45,9 @@
   import Icon from '../Icon.svelte';
   import PresetsMenu from './PresetsMenu.svelte';
   import { pseudotime } from '../../state/pseudotime.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
+  import { geneSearch as geneFinder, type GeneHit } from '../../state/geneSearch.svelte';
+  import GeneHitText from '../common/GeneHitText.svelte';
 
   const c = $derived(plots.shownControls);
   const s = $derived(dataset.summary);
@@ -105,12 +108,12 @@
     else plots.update({ colorscale: v });
   }
 
-  // ---------------------------------------------------------------- gene search (var.table on the gene names)
+  // ---------------------------------------------------------------- gene search (geneSearch.svelte: id, symbol, description)
 
   /** which gene search is typed in: the 1D Variable's or the strips' Color by */
   let target = $state<'var' | 'color'>('var');
   let q = $state('');
-  let hits = $state<string[]>([]);
+  let hits = $state<GeneHit[]>([]);
   let active = $state(0);
   let open = $state(false);
   let searchT: ReturnType<typeof setTimeout> | undefined;
@@ -128,13 +131,9 @@
     searchT = setTimeout(async () => {
       const n = ++seq;
       try {
-        const page = await runtime.backend.call('var.table', { query: t, limit: 8, columns: [] });
+        const found = await geneFinder.search(t);
         if (n !== seq) return;
-        const lower = t.toLowerCase();
-        const names = page.rows.map((r) => String(r[0]));
-        // exact, then prefix matches first
-        const rank = (g: string) => (g.toLowerCase() === lower ? 0 : g.toLowerCase().startsWith(lower) ? 1 : 2);
-        hits = names.sort((a, b) => rank(a) - rank(b));
+        hits = found;
         active = 0;
         open = true;
       } catch {
@@ -162,7 +161,7 @@
       active = (active - 1 + hits.length) % hits.length;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      if (hits[active]) choose(hits[active]);
+      if (hits[active]) choose(hits[active].id);
     } else if (e.key === 'Escape' && open) {
       e.preventDefault();
       e.stopPropagation();
@@ -224,15 +223,15 @@
             <Icon name="search" size={14} class="sicon" />
             {#if target === which && open && q.trim()}
               <div class="hits" id="pc-genes-{which}" role="listbox" aria-label="Genes">
-                {#each hits as g, i (g)}
+                {#each hits as g, i (g.id)}
                   <button
                     type="button"
                     role="option"
                     data-sc="row"
-                    class="hit mono"
+                    class="hit"
                     aria-selected={i === active}
                     onpointerdown={(e) => e.preventDefault()}
-                    onclick={() => choose(g)}>{g}</button
+                    onclick={() => choose(g.id)}><GeneHitText hit={g} /></button
                   >
                 {:else}
                   <span class="nohit">No match</span>
@@ -311,8 +310,8 @@
           <div class="lab" role="group" aria-label="Gene">
             Gene
             <span class="chip">
-              <span class="chiptext mono" title={gene1}>{gene1}</span>
-              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {gene1}" title="Clear" onclick={() => plots.setDist({ v: '', layer: null })}>
+              <span class="chiptext" class:mono={geneLabels.keepMono(gene1)} title={geneLabels.tip(gene1)}>{geneLabels.short(gene1)}</span>
+              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(gene1)}" title="Clear" onclick={() => plots.setDist({ v: '', layer: null })}>
                 <Icon name="x" size={14} />
               </button>
             </span>
@@ -402,8 +401,8 @@
           <div class="lab" role="group" aria-label="Gene">
             Gene
             <span class="chip">
-              <span class="chiptext mono" title={stripGene}>{stripGene}</span>
-              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {stripGene}" title="Clear" onclick={() => plots.setDist({ color: 'group', color_layer: null })}>
+              <span class="chiptext" class:mono={geneLabels.keepMono(stripGene)} title={geneLabels.tip(stripGene)}>{geneLabels.short(stripGene)}</span>
+              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(stripGene)}" title="Clear" onclick={() => plots.setDist({ color: 'group', color_layer: null })}>
                 <Icon name="x" size={14} />
               </button>
             </span>
@@ -463,8 +462,8 @@
         <div class="lab" role="group" aria-label="Gene">
           Gene
           <span class="chip">
-            <span class="chiptext mono" title={c.gene.gene}>{c.gene.gene}</span>
-            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {c.gene.gene}" title="Clear" onclick={() => plots.clearGene()}>
+            <span class="chiptext" class:mono={geneLabels.keepMono(c.gene.gene)} title={geneLabels.tip(c.gene.gene)}>{geneLabels.short(c.gene.gene)}</span>
+            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(c.gene.gene)}" title="Clear" onclick={() => plots.clearGene()}>
               <Icon name="x" size={14} />
             </button>
           </span>
@@ -737,6 +736,7 @@
     box-shadow: var(--sc-shadow-2);
   }
   .hit {
+    display: flex;
     min-height: var(--sc-h-row);
     padding: 0 var(--sc-s-2);
     border: 0;

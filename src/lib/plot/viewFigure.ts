@@ -8,6 +8,10 @@ import type { Positions, Values } from '../state/plotData.svelte';
 import { axisIndex, basisName, componentName, distOf, embeddings, stripColorOf, varName, type PlotControls } from '../state/plots.svelte';
 import type { PlotTheme } from './colormaps';
 import { distModel, drawDist } from './dist1dDraw';
+import { geneLabels } from '../state/geneLabels.svelte';
+
+/** a gene as figure titles name it: its symbol (docs/contracts/gene-names.md) */
+const gs = (g: string) => geneLabels.short(g);
 import { encode, fmtValue, slotColors, type Encoded } from './encode';
 import { figureCanvas, type FigureSpec } from './exportFigure';
 import { stripColor } from './stripColor';
@@ -94,8 +98,8 @@ export function viewFigure(
     return i >= 0 ? componentName(c.data_key, i) : key;
   };
   const colorLabel =
-    color?.kind === 'numeric' && color.gene ? `${color.gene} · ${color.layer_label ?? color.layer ?? 'X'}` : (color?.column ?? 'none');
-  const legendTitle = color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? '');
+    color?.kind === 'numeric' && color.gene ? `${gs(color.gene)} · ${color.layer_label ?? color.layer ?? 'X'}` : (color?.column ?? 'none');
+  const legendTitle = color?.kind === 'numeric' && color.gene ? gs(color.gene) : (color?.column ?? '');
   const lg = enc.legend;
   const vmin = lg.kind === 'continuous' ? fmtValue(lg.min) : '';
   const vmax = lg.kind === 'continuous' ? fmtValue(lg.max) : '';
@@ -169,9 +173,9 @@ export function distFigure(
   const legendEnc = strip ? (sc?.legend ?? null) : splitC ? encode(splitC.codes.length, splitC, plain) : group ? encode(group.codes.length, group, plain) : null;
   const enc = legendEnc ?? encode(0, null, plain);
   const width = embeddings(summary).find((o) => o.key === c.data_key)?.width ?? 0;
-  const short = varName(c.data_key, d.v, width);
-  const valueLabel = (vals.label || short) + scaleSuffix(vals.scale);
-  const legendTitle = colored ? by.slice(by.indexOf(':') + 1) : splitC ? (d.split ?? '') : (d.group ?? '');
+  const short = varName(c.data_key, d.v, width, gs);
+  const valueLabel = (vals.gene ? `${gs(vals.gene)} · ${vals.layerLabel}` : vals.label || short) + scaleSuffix(vals.scale);
+  const legendTitle = colored ? (by.startsWith('gene:') ? gs(by.slice(5)) : by.slice(by.indexOf(':') + 1)) : splitC ? (d.split ?? '') : (d.group ?? '');
   const lg = enc.legend;
   const vmin = lg.kind === 'continuous' ? fmtValue(lg.min) : '';
   const vmax = lg.kind === 'continuous' ? fmtValue(lg.max) : '';

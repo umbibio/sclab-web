@@ -3121,15 +3121,23 @@ def _de_rows(key, group, identity=None, max_padj=None):
 @method("result.table")
 def result_table(key: str, group: str, identity: str | None = None, offset: int = 0, limit: int = 250,
                  sort: str | None = None, desc: bool = False, query: str | None = None,
-                 max_padj: float | None = None):
+                 max_padj: float | None = None, label_cols: list | None = None):
     """One group (contrast) of a result's table, filtered, sorted and paged.
     Rows are lists in ``columns`` order (contrast/cell_identity dropped). A scType result: its cell types
-    (_sctype_table; the group, identity and cut-off don't apply)."""
+    (_sctype_table; the group, identity and cut-off don't apply). ``query`` matches the gene, or its value in the var
+    columns ``label_cols`` (the symbols and descriptions the app shows)."""
     if (col := _sctype_column(key)) is not None:
         return _sctype_page(col, offset, limit, sort, desc, query)
     rows = _de_rows(key, group, identity, max_padj)
     if query:
-        rows = rows[rows["gene"].astype(str).str.contains(query, case=False, regex=False)]
+        genes = rows["gene"].astype(str)
+        hit = genes.str.contains(query, case=False, regex=False)
+        var = S.adata.var
+        for c in label_cols or []:
+            if c in var.columns:
+                m = var[c].astype(str).str.contains(query, case=False, regex=False, na=False).to_numpy(dtype=bool)
+                hit |= genes.isin(set(var.index.astype(str)[m]))
+        rows = rows[hit]
     if sort and sort in rows.columns:
         rows = rows.sort_values(sort, ascending=not desc, na_position="last", kind="stable")
     cols = [c for c in rows.columns if c not in ("contrast", "cell_identity")]
@@ -3674,6 +3682,110 @@ def var_table(offset: int = 0, limit: int = 250, sort: str | None = None, desc: 
               query: str | None = None, columns: list | None = None):
     """A page of adata.var: the gene name ("gene", the var index; clickable), then ``columns``."""
     return _frame_table("var", _adata().var, "gene", "gene", offset, limit, sort, desc, query, columns)
+
+
+# ---------------------------------------------------------------- gene labels
+# Gene symbols, descriptions and other ids for lookup and display (docs/contracts/gene-names.md). The rules (are
+# var_names ids, which columns) are the app's (src/lib/state/geneLabels.ts); here the numbers they read, the columns'
+# values once per dataset, compactly, and the user's choice, kept in uns["sclab"]["gene_labels"] (display only: no
+# History entry) as the pinned views are.
+
+_LABELS_UNS = "gene_labels"
+_LABELS_SAMPLE = 500
+
+
+def _text_columns(var):
+    """The var columns that hold text (strings, objects, categoricals), as (name, Series)."""
+    import pandas as pd
+
+    out = []
+    for c in var.columns:
+        s = var[c]
+        if isinstance(s.dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(s.dtype) or s.dtype == object:
+            if not pd.api.types.is_bool_dtype(s.dtype):
+                out.append((str(c), s))
+    return out
+
+
+def _label_text(s):
+    """A text column as an object array of str, None for missing or empty values."""
+    import numpy as np
+    import pandas as pd
+
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        codes = s.cat.codes.to_numpy()
+        cats = np.asarray(s.cat.categories.astype(str), dtype=object)
+        out = cats[np.clip(codes, 0, None)] if len(cats) else np.full(len(codes), None, dtype=object)
+        out = out.astype(object)
+        out[codes < 0] = None
+    else:
+        out = np.asarray([None if (x is None or x is pd.NA or (isinstance(x, float) and x != x)) else str(x) for x in s.tolist()], dtype=object)
+    out[out == ""] = None
+    return out
+
+
+@method("var.label_info")
+def var_label_info():
+    """What the label rules read: a sample of var_names (evenly spaced, at most 500), each text var column's ``filled``
+    and ``differs`` shares (a value; a value other than the var_name), and the saved choice (``{names, descs}``, a
+    column or None each; None when nothing is saved)."""
+    import numpy as np
+
+    var = _adata().var
+    n = int(len(var))
+    ids = np.asarray(var.index.astype(str), dtype=object)
+    at = np.unique(np.linspace(0, n - 1, min(n, _LABELS_SAMPLE)).astype(int)) if n else np.array([], dtype=int)
+    cols = []
+    for name, s in _text_columns(var):
+        t = _label_text(s)
+        has = t != None  # noqa: E711 - elementwise on an object array
+        diff = has & (t != ids)
+        cols.append({"name": name, "filled": float(has.mean()) if n else 0.0, "differs": float(diff.mean()) if n else 0.0})
+    saved = None
+    store = _adata().uns.get("sclab")
+    raw = store.get(_LABELS_UNS) if hasattr(store, "get") else None
+    if raw is not None:
+        try:
+            got = json.loads(raw) if isinstance(raw, str) else None
+        except ValueError:
+            got = None
+        if isinstance(got, dict):
+            saved = {k: got[k] for k in ("names", "descs") if k in got and (got[k] is None or isinstance(got[k], str))}
+    return {"n": n, "sample": ids[at].tolist(), "columns": cols, "saved": saved}
+
+
+@method("var.labels")
+def var_labels(names: str | None = None, descs: str | None = None, alt: str | None = None):
+    """The label columns' values for every gene, in var order: ``ids`` (the var_names), ``names`` and ``alt`` (text or
+    None per gene; None when the column isn't asked for or missing), ``descriptions`` factorized (``codes``, -1 for
+    none, and ``values``: descriptions repeat a lot)."""
+    import pandas as pd
+
+    var = _adata().var
+    have = {name: s for name, s in _text_columns(var)}
+
+    def col(c):
+        return _label_text(have[c]).tolist() if c in have else None
+
+    out = {"ids": var.index.astype(str).tolist(), "names": col(names), "alt": col(alt), "descriptions": None}
+    if descs in have:
+        codes, uniques = pd.factorize(pd.Series(_label_text(have[descs])), use_na_sentinel=True)
+        out["descriptions"] = {"codes": codes.tolist(), "values": [str(u) for u in uniques]}
+    return out
+
+
+@method("var.label_save")
+def var_label_save(names: str | None = None, descs: str | None = None, auto: bool = False):
+    """Keep the Genes table's "Names from" / "Descriptions from" choice in the dataset (a column, or None for "None
+    (use IDs)"); ``auto``: forget it (auto-detect again)."""
+    uns = _adata().uns
+    if not isinstance(uns.get("sclab"), dict):
+        uns["sclab"] = {}
+    if auto:
+        uns["sclab"].pop(_LABELS_UNS, None)
+    else:
+        uns["sclab"][_LABELS_UNS] = json.dumps({"names": names, "descs": descs})
+    return {"ok": True}
 
 
 @method("obs.csv")

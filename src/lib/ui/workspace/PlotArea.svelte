@@ -30,6 +30,7 @@
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
   import DotPlot from '../results/DotPlot.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import { pickGroup } from '../results/actions';
 
   /** `compact`: the viewer's embed (one plot tab, no tab strip) */
@@ -107,7 +108,7 @@
   }
 
   function addGene(t: DotTab, text: string) {
-    const g = text.trim();
+    const g = geneLabels.resolve(text);
     geneText = '';
     if (!g) return;
     notFound = [];
@@ -138,13 +139,13 @@
       const d = distOf(c, s);
       const [t, ...rest] = d.v.split(':');
       const name = rest.join(':');
-      parts.push(['Variable', t === 'comp' ? componentName(c.data_key, Math.max(0, Number(name.replace(/\D+/g, '')) - 1)) : name, true]);
+      parts.push(['Variable', t === 'comp' ? componentName(c.data_key, Math.max(0, Number(name.replace(/\D+/g, '')) - 1)) : t === 'gene' ? geneLabels.short(name) : name, true]);
       parts.push(['Group by', d.group ?? 'none', true]);
       return parts;
     }
     const g = c.gene;
     const layer = g ? (g.layer ?? defaultLayer(s)) : '';
-    parts.push(['Color', g ? `${g.gene} · ${layer === 'X' ? s.x_name || 'X' : layer}` : (c.color ?? 'none'), true]);
+    parts.push(['Color', g ? `${geneLabels.short(g.gene)} · ${layer === 'X' ? s.x_name || 'X' : layer}` : (c.color ?? 'none'), true]);
     parts.push(['Size', 'none', true]);
     return parts;
   });
@@ -174,7 +175,7 @@
       chipFull: Math.min(chipFullW || 0, chipCap),
       chipCount: Math.min(chipCountW || 0, chipFullW || 0),
       widths: shortOn ? geneShortcuts.list.map((sc) => scBodyW(textW(scShort(sc), false))) : [],
-      leadW: Math.ceil(textW(gsGene, true) + textW(' by', false)) + SC_LEAD_GAP,
+      leadW: Math.ceil(textW(geneLabels.short(gsGene), geneLabels.keepMono(gsGene)) + textW(' by', false)) + SC_LEAD_GAP,
       group: shortOn,
     });
   });
@@ -381,8 +382,8 @@
             <div class="custom" role="group" aria-label="Genes">
               {#each act.custom as g (g)}
                 <span class="chip">
-                  <span class="chiplabel mono">{g}</span>
-                  <button type="button" data-sc="btn-icon" class="chipx" aria-label="Remove {g}" title="Remove" onclick={() => (act.custom = act.custom.filter((x) => x !== g))}>
+                  <span class="chiplabel" class:mono={geneLabels.keepMono(g)} title={geneLabels.tip(g)}>{geneLabels.short(g)}</span>
+                  <button type="button" data-sc="btn-icon" class="chipx" aria-label="Remove {geneLabels.short(g)}" title="Remove" onclick={() => (act.custom = act.custom.filter((x) => x !== g))}>
                     <Icon name="x" size={14} />
                   </button>
                 </span>
@@ -400,8 +401,8 @@
               />
               {#if notFound.length}<span class="muted">Not found · {notFound.join(', ')}</span>{/if}
               {#each topOne.filter((g) => !act.custom.includes(g)) as g (g)}
-                <button type="button" class="btn btn-sm mono sugg" data-sc="btn-secondary" aria-label="Add {g}" onclick={() => addGene(act, g)}>
-                  <Icon name="plus" size={14} />{g}
+                <button type="button" class="btn btn-sm sugg" class:mono={geneLabels.keepMono(g)} data-sc="btn-secondary" aria-label="Add {geneLabels.short(g)}" title={geneLabels.tip(g)} onclick={() => addGene(act, g)}>
+                  <Icon name="plus" size={14} />{geneLabels.short(g)}
                 </button>
               {/each}
             </div>
