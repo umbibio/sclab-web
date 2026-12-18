@@ -1,6 +1,6 @@
 <!-- The step header's strip (docs/contracts/progress-strip.md): a 28 px row under the title row, always present, so the
      settings below it never move. Its own step's state only (state/progressStrip.ts): "Not run yet", "Ran 4 min ago ·
-     12 s", "Queued · 2nd · after PCA" with "Remove from queue", "Running · 1:23" with Cancel and a 2 px bar along the
+     12 s" with "View results" on the right when the step has results, "Queued · 2nd · after PCA" with "Remove from queue", "Running · 1:23" with Cancel and a 2 px bar along the
      bottom hairline (determinate with progress, else a slow sliding segment), amber "Running · 3:10 · see jobs" when the
      run needs a decision (the tray has it), "Failed · <first line>" with Details (a popover: the full message and Copy),
      amber "Not run · PCA failed", "Stopped · 0:42"; and the step's own file upload (Attach Metadata's table). Another
@@ -15,9 +15,11 @@
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { runtime } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
+  import ViewsLink from '../results/ViewsLink.svelte';
   import Icon from '../Icon.svelte';
 
-  let { key }: { key: string } = $props();
+  /** `views`: the done state shows "View results" on the right (when the step has results to view) */
+  let { key, views = false }: { key: string; views?: boolean } = $props();
 
   const job = $derived(steps.job);
   /** this step's own job (a step run or one of its actions), not an export, a load or a dataset job */
@@ -95,6 +97,7 @@
     {/if}
   </span>
   <span class="right">
+    {#if v.state === 'done' && views}<ViewsLink step={key} />{/if}
     {#if v.details}
       <button type="button" class="quiet" data-strip-details aria-haspopup="dialog" aria-expanded={pop} onclick={() => (pop = !pop)}>{STRIP_TEXT.details}</button>
     {/if}

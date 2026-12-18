@@ -22,7 +22,7 @@ step queue spec (it also hosts the queue's status lines).
 | State | Left | Right |
 |---|---|---|
 | Never run | muted "Not run yet" | |
-| Done | check + muted "Ran 4 min ago · 12 s" ("Ran 4 min ago · settings changed" once settings differ) | |
+| Done | check + muted "Ran 4 min ago · 12 s" ("Ran 4 min ago · settings changed" once settings differ) | "View results" (link), only when the step has results to view |
 | Queued | clock + "Queued · 2nd · after PCA" | "Remove from queue" |
 | Running | "Running · 1:23" ("Running · computing neighbors · 1:23" with a phase from sclab) | "Cancel" (quiet text button) |
 | Needs attention while running (can't interrupt, keep waiting, restoring) | amber "Running · 3:10 · see jobs" ("see jobs" opens the tray) | "Cancel" |
@@ -30,10 +30,16 @@ step queue spec (it also hosts the queue's status lines).
 | Not run by the queue | amber "Not run · PCA failed" (and the other reasons) | |
 | Stopped | muted "Stopped · 0:42" | |
 
+- **"Last run succeeded" is gone** from the step's run area (it repeated the strip). "View results" (same action: opens the
+  run's views in History & tables) moved to the right side of the strip's done state. The restored lines in the run area
+  stay where they are.
+
 ## 2. Top-bar chip
 
 - **Running:** a small spinner, then "PCA · 1:23 · 2 queued" (no "· 0 queued"). A 2 px bar runs along the chip's bottom
   edge. Clicking the chip opens the tray.
+- **.h5ad export:** the chip names the file: "Exporting pbmc-12k.h5ad · 0:12" (other exports keep "Exporting Excel" and
+  so on).
 - **After a failure,** until the tray is opened: a danger dot and "PCA failed".
 - **Idle:** as today.
 

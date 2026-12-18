@@ -78,7 +78,7 @@
     if (job.export) {
       if (job.phase === 'cancelling') return `${exportLabel(job.export)} canceling…`;
       if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
-      return `${exportingText(job.export)} · ${elapsed}`;
+      return `${job.export.kind === 'h5ad' && job.export.name ? `Exporting ${job.export.name}` : exportingText(job.export)} · ${elapsed}`;
     }
     if (job.load) {
       if (job.phase === 'cancelling') return `${LOAD_LABEL} canceling…`;

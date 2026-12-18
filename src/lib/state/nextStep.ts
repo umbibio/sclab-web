@@ -18,7 +18,7 @@ export function nextItem<T extends NextItem>(row: readonly T[], sel: string, vie
   return at >= 0 ? (row[at + 1] ?? null) : null;
 }
 
-/** Run is always primary. Next is primary too only after a successful run that is current: "Last run succeeded", no
+/** Run is always primary. Next is primary too only after a successful run that is current (strip "Ran …"), no
  *  "Ran on N cells" mark (`ranOn` 0) and not running. Otherwise (never run, failed, canceled, out of date) Next is
  *  secondary. */
 export function nextPrimary(status: string, ranOn: number, running = false): boolean {
