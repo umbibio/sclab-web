@@ -87,7 +87,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (let i = 0; i + 1 < order.length; i++) eq(V.compareVersions(order[i], order[i + 1]), -1, `${order[i]} < ${order[i + 1]}`);
   eq(V.compareVersions('1.0', '1.0.0'), 0, '1.0 == 1.0.0');
   ok(Number.isNaN(V.compareVersions('a.b', '1')), 'unparsable: NaN');
-  ok(V.sclabOk('0.5.0.dev78') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev78') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
+  ok(V.sclabOk('0.5.0.dev78') && V.sclabOk('0.5.0') && !V.sclabOk('0.5.0.dev77') && !V.sclabOk('0.4.9') && V.sclabOk('local-build'), 'sclab minimum');
   const h = { protocol: 1, sclab_web: '0.1.0-dev.17', sclab: '0.5.0', python: '3.12' };
   ok(V.compatible(h, APP), 'same protocol and version');
   ok(V.compatible({ ...h, sclab_web: '0.1.0.dev17' }, APP), 'PEP 440 form of the same version');
