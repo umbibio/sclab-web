@@ -785,6 +785,11 @@ export interface PanelState {
   /** a Zarr in view only: sclab's `reason` says the step needs X loaded first ("Load the data into memory first", sclab
    *  dev31 lazy Session); false for the steps that run on the lazy data (Neighbors, UMAP, Cluster, ...) */
   needs_load?: boolean;
+  /** the step queue's promises (rpc _promised_outputs): what a run with these values would write, from sclab's
+   *  Step.outputs ([] for a step that declares none); absent from an older rpc */
+  outputs?: StepOutput[];
+  /** kinds it reads without a param naming them ("graph": UMAP, Cluster; rpc _IMPLICIT_READS) */
+  reads?: string[];
   /** Guided Pseudotime (sclab dev45+): the last run's Principal curve, Closed (null after another Order) */
   loop_fit?: LoopFit | null;
   /** Guided Pseudotime (sclab dev47+): the last Order's Principal curve, Open (null after another Order); dev49: of a
@@ -912,6 +917,13 @@ export interface PathFit {
   init: unknown;
   too_far?: number;
   flipped?: boolean;
+}
+
+/** One result a step writes (sclab's Step.outputs): its kind, where (slot → name or names: {obsm: "X_pca"}), title. */
+export interface StepOutput {
+  kind: string;
+  location: Record<string, string | string[]>;
+  title?: string;
 }
 
 export interface StepResources {

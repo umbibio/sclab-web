@@ -7,6 +7,7 @@
      ("Reproducible as code" | "Recorded as a cell mask · union of selections") with its tag; Keep selected, Drop selected
      (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Clear selection. -->
 <script lang="ts">
+  import { QUEUE_TEXT } from '../../state/queueModel';
   import { maskReason, shapeWord } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -30,7 +31,8 @@
   const total = $derived(sel?.total ?? m?.total ?? 0);
   const any = $derived(!!sel);
   const pct = $derived(!sel ? '' : n >= sel.total ? '100' : n === 0 ? '0' : ((n / sel.total) * 100).toFixed(1));
-  const locked = $derived(steps.busy);
+  // the step queue: Keep / Drop and Label wait for it ("Wait for the queue")
+  const locked = $derived(steps.busy || steps.queueHold > 0);
   /** the job running: its label as the job card shows it */
   const jobLabel = $derived(steps.job.export ? 'an export' : steps.job.step ? steps.label(steps.job.step) : 'a job');
   const shapes = $derived(m?.shapes ?? []);
@@ -73,7 +75,7 @@
     <span class="sub">{any ? `· ${pct}% of ${fmtInt(total)}` : '· draw a lasso or add a filter'}</span>
   </div>
   {#if locked}
-    <div class="lock"><Icon name="lock" size={16} style="color:var(--sc-muted)" /><span>Locked while {jobLabel} runs</span></div>
+    <div class="lock"><Icon name="lock" size={16} style="color:var(--sc-muted)" /><span>{steps.queueHold > 0 ? QUEUE_TEXT.waitQueue : `Locked while ${jobLabel} runs`}</span></div>
   {/if}
   <fieldset class="edit" disabled={locked}>
     {#if (shapes.length && !range) || (is3 && !shapes.length)}

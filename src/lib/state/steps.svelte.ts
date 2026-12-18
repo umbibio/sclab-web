@@ -50,12 +50,16 @@ import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP,
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
+import { QUEUE_TEXT, widthParam } from './queueModel';
 import { SO_TEXT } from './startOver';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
 
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
+
+/** How a step's run ended, for the step queue (endHooks): `blocked` when it didn't start (it can't run now). */
+export type RunEnd = 'ok' | 'failed' | 'cancelled' | 'stopped' | 'blocked';
 
 /** A workflow slot, or a step outside the workflow: a chip or catalog row with its own values, status and panel. */
 export interface StepItem {
@@ -327,6 +331,8 @@ interface RunCtx {
   load?: boolean;
   /** Stop, done by the job's owner after the restart (loading a dataset from the switcher) */
   onStop?: () => Promise<void>;
+  /** a step run's start number (Steps.starts): Stop marks it stopped */
+  start?: number;
 }
 
 /** Why Stop can't restore a dataset without a source and without a restore point. */
@@ -358,6 +364,37 @@ class Steps {
   panelHooks: ((key: string) => void)[] = [];
   /** Called after the open dataset was exported as .h5ad (the switcher marks it Saved). */
   exportedHooks: (() => void)[] = [];
+  /** Called when a step's run (not an action) ends, with its item key and how (the step queue: a failed or stopped
+   *  step's dependents don't run). After Stop, at once (the restore goes on). */
+  endHooks: ((key: string, end: RunEnd) => void)[] = [];
+  /** Called when the open dataset's steps are forgotten (reset: Close, another dataset). */
+  resetHooks: (() => void)[] = [];
+  /** The step queue (state/queue.svelte.ts): steps waiting or starting. The selection's Keep / Drop and Label, the column
+   *  edits, step actions and exports wait for the queue (canRunBasic). */
+  queueHold = $state(0);
+  /** The step queue's answer: `key`'s value `value` of param `param` is what a step ahead of it in the queue will write
+   *  (its label), else null. Such a value is kept though not offered yet, with no reason. */
+  promisedTo: (key: string, param: string, value: unknown) => string | null = () => null;
+  /** The step queue's answer: `key` is queued or was not run: a value it set that is not offered (a promise that didn't
+   *  come) is kept, with its reason, instead of being dropped. */
+  holds: (key: string) => boolean = () => false;
+  /** Job starts (step runs), and the start Stop ended: how a run ended (run). */
+  private starts = 0;
+  private stoppedStart = -1;
+  /** The settings of each item's last successful run here (settingsSig), by key. */
+  private ranWith = $state<Record<string, string>>({});
+
+  /** What decides a run of `key`: the values the user set (and UMAP's Dimensions). */
+  private settingsSig(key: string): string {
+    return JSON.stringify([this.params(key) ?? {}, this.isUmap(key) ? this.dims(key) : null]);
+  }
+
+  /** `key`'s settings changed since its last successful run here (without one here: since the dataset was opened). */
+  settingsChanged(key: string): boolean {
+    const now = this.settingsSig(key);
+    const was = this.ranWith[key];
+    return was !== undefined ? was !== now : !!this.touched.get(key)?.size;
+  }
 
   private seq: Record<string, number> = {};
   private timers: Record<string, ReturnType<typeof setTimeout>> = {};
@@ -943,7 +980,8 @@ class Steps {
       return;
     }
     try {
-      const st = await runtime.backend.call('step.panel_state', { ...this.target(name), params: this.params(name), ...(unset.length ? { unset } : {}) });
+      const sent = this.params(name);
+      const st = await runtime.backend.call('step.panel_state', { ...this.target(name), params: sent, ...(unset.length ? { unset } : {}) });
       if (this.seq[name] !== n) {
         // a newer request is on its way: it answers for these edits too
         if (fresh) for (const k of fresh) this.markFresh(name, k);
@@ -953,12 +991,16 @@ class Steps {
       // layer or column gone after a run or a restore, a workflow switch) blocks the run ("Reference 'B' not found"):
       // drop it here and in sclab (which keeps every value sent), so the param follows its default again; ask again
       const mine = this.touched.get(name);
-      const stale = Object.entries(st.params).filter(([k, p]) => p.reason && mine?.has(k) && !fresh?.has(k));
+      // the step queue: a value a step ahead will write (Neighbors on the X_pca PCA will write), or one of a queued or not
+      // run step, is kept
+      const held = (k: string) => !!mine?.has(k) && !!sent && k in sent && (this.holds(name) || this.promisedTo(name, k, sent[k]) !== null);
+      const stale = Object.entries(st.params).filter(([k, p]) => p.reason && mine?.has(k) && !fresh?.has(k) && !held(k));
       if (stale.length) {
         for (const [k] of stale) mine!.delete(k);
         log.event(`${this.label(name)} · ${stale.map(([, p]) => p.reason).join(' · ')} · reset`);
         return this.panelOnce(name, stale.map(([k]) => k)); // still this step's request in flight
       }
+      if (sent) this.keepHeld(name, st, sent, held);
       this.panels[name] = st;
       const vals: Record<string, unknown> = {};
       for (const [k, p] of Object.entries(st.params)) vals[k] = p.value;
@@ -981,6 +1023,65 @@ class Steps {
         actions: prev?.actions ?? {},
       };
     }
+  }
+
+  /** The step queue's held values (see `held` in panelOnce): a choice not offered keeps its value (a promised one loses its
+   *  reason: it comes before the step starts), and a range sclab clamped to what the data has now keeps the asked one. */
+  private keepHeld(name: string, st: PanelState, sent: Record<string, unknown>, held: (k: string) => boolean) {
+    for (const [k, p] of Object.entries(st.params)) {
+      if (!held(k)) continue;
+      const v = sent[k];
+      if (p.reason && v != null) {
+        if (this.promisedTo(name, k, v) !== null) {
+          if (st.reason === p.reason) st.reason = null;
+          delete p.reason;
+        }
+        p.value = v;
+      } else if (Array.isArray(v) && typeof p.max === 'number' && v.some((x) => typeof x === 'number' && x > (p.max as number))) {
+        p.value = v;
+      }
+    }
+  }
+
+  /**
+   * The step queue's re-check just before a queued step starts: a fresh panel for the values it will send, against the
+   * data now. Why it can't run ("X_pca missing", "X_pca has 30 PCs · 50 asked", the panel's reason), or null. Its values
+   * stay as they are.
+   */
+  async recheck(key: string): Promise<string | null> {
+    clearTimeout(this.timers[key]);
+    const sent = this.params(key) ?? {};
+    await this.refreshPanel(key);
+    const p = this.panels[key];
+    if (!p) return null;
+    if (p.error) return firstLine(p.error);
+    const r = this.reasons(key);
+    if (r.unavailable) return r.unavailable;
+    const schema = this.schema(key);
+    for (const [k, v] of Object.entries(sent)) {
+      const ps = p.params[k];
+      if (!ps) continue;
+      if (ps.reason && v != null) return typeof v === 'string' ? QUEUE_TEXT.missing(v) : ps.reason;
+      const max = ps.max;
+      if (Array.isArray(v) && typeof max === 'number') {
+        const asked = Math.max(...v.filter((x): x is number => typeof x === 'number'));
+        if (asked > max) {
+          const sp = schema?.params.find((q) => q.name === k);
+          const wp = widthParam(sp?.max);
+          const what = wp ? String(this.values[key]?.[wp] ?? '') : '';
+          return QUEUE_TEXT.tooWide(what || String(ps.label ?? sp?.label ?? k), max, asked);
+        }
+      }
+    }
+    return r.blocked;
+  }
+
+  /** Resolves once no job runs (a Stop's restore included). */
+  idle(): Promise<void> {
+    return new Promise((resolve) => {
+      const tick = () => (this.job.phase === 'idle' ? resolve() : void setTimeout(tick, 50));
+      tick();
+    });
   }
 
   private markFresh(name: string, key: string) {
@@ -1122,7 +1223,7 @@ class Steps {
 
   canAction(name: string, action: string): boolean {
     const a = this.panels[name]?.actions[action];
-    return !!a?.enabled && !this.busy && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
+    return !!a?.enabled && !this.busy && !this.queueHold && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready' && !this.reasons(name).unavailable;
   }
 
   /**
@@ -1132,6 +1233,30 @@ class Steps {
    * Resolves true when it ran and succeeded.
    */
   async run(name: string, action = '', overrides: Record<string, unknown> = {}): Promise<boolean> {
+    const was = this.runs[name];
+    const start = this.starts;
+    const ok = await this.runOnce(name, action, overrides);
+    if (action) return ok;
+    const end: RunEnd = ok
+      ? 'ok'
+      : this.starts === start
+        ? 'blocked'
+        : this.stoppedStart === start + 1
+          ? 'stopped'
+          : this.runs[name] !== was && this.runs[name]?.st === 'cancelled'
+            ? 'cancelled'
+            : 'failed';
+    for (const f of this.endHooks) {
+      try {
+        f(name, end);
+      } catch {
+        // a hook's failure is its own
+      }
+    }
+    return ok;
+  }
+
+  private async runOnce(name: string, action: string, overrides: Record<string, unknown>): Promise<boolean> {
     // Gene Expression is a plot action (HANDOFF "Genes plot tab"): "Open in Genes tab", no job, no History entry
     if (!action && this.schema(name)?.name === 'gene_expression') return this.openGenes(name);
     if (action && this.canAction(name, action) && (await this.viewAction(name, action))) return true;
@@ -1154,7 +1279,7 @@ class Steps {
     const schema = this.schema(name);
     const label = action ? (schema?.actions.find((a) => a.name === action)?.label ?? action) : this.label(name);
     const before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
-    const ctx: RunCtx = { name, label, before, snapId: null, started: false };
+    const ctx: RunCtx = { name, label, before, snapId: null, started: false, start: ++this.starts };
     this.ctx = ctx;
     const started = Date.now();
     this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
@@ -1242,6 +1367,7 @@ class Steps {
         plots.showStepPlot(embeddingsBefore, schema?.name ?? name, null, { requested: res.plot, columnsBefore, action: true });
       }
       if (!quiet) this.runs[name] = { st: 'ok', time: secs };
+      if (!action) this.ranWith[name] = this.settingsSig(name);
       if (!quiet || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
@@ -1328,7 +1454,7 @@ class Steps {
   /** One of sclab's selection steps can run (Keep / Drop, Label): nothing running, Python ready, data trustworthy, not
    *  view only. */
   get canRunBasic(): boolean {
-    return !this.busy && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready';
+    return !this.busy && !this.queueHold && !hostLock() && !ui.viewOnly && !this.stale && runtime.status === 'ready';
   }
 
   /**
@@ -1396,7 +1522,7 @@ class Steps {
 
   /** Excel export can start: nothing running, Python ready, data trustworthy (View only allowed: it changes nothing). */
   get canExport(): boolean {
-    return !this.busy && !this.stale && runtime.status === 'ready';
+    return !this.busy && !this.queueHold && !this.stale && runtime.status === 'ready';
   }
 
   /**
@@ -1445,7 +1571,7 @@ class Steps {
   /** Why the dataset can't be exported as .h5ad now ('' = it can): a Zarr in view only has to be loaded first. */
   get exportH5adBlock(): string {
     if (this.job.export) return exportingText(this.job.export);
-    if (this.busy) return 'Step running';
+    if (this.busy || this.queueHold) return 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     if (dataset.lazy) return LOAD_FIRST;
     return '';
@@ -1454,7 +1580,7 @@ class Steps {
   /** Why a dataset's browser copy can't be exported now ('' = it can): the open dataset needn't be loaded. */
   get exportCopyBlock(): string {
     if (this.job.export) return exportingText(this.job.export);
-    if (this.busy) return 'Step running';
+    if (this.busy || this.queueHold) return 'Step running';
     if (this.stale || runtime.status !== 'ready') return 'Python not ready';
     return '';
   }
@@ -2124,6 +2250,7 @@ class Steps {
       await this.reopenLazy(ctx, true);
       return;
     }
+    if (ctx.start) this.stoppedStart = ctx.start;
     if (!ctx.export) {
       this.attempts.push({
         at: ctx.before.length,
@@ -2163,12 +2290,14 @@ class Steps {
     this.pairs = {};
     this.umapDims = {};
     this.sctypeBy = {};
+    this.ranWith = {};
     this.attempts = [];
     this.changed = false;
     this.stale = false;
     this.loadAsk = null;
     if (!keepJob) this.job = idleJob();
     sizeCheck.reset();
+    for (const f of this.resetHooks) f();
   }
 }
 

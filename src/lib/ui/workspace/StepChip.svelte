@@ -11,13 +11,23 @@
   import Icon from '../Icon.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
   import PluginMark from './PluginMark.svelte';
+  import { queue } from '../../state/queue.svelte';
+  import { QUEUE_TEXT } from '../../state/queueModel';
 
   /** `last`: a chip of the workflow row, which carries the last-run dot (a step outside the row gets none) */
   let { item, num = '', removable = false, last = false }: { item: StepItem; num?: string; removable?: boolean; last?: boolean } = $props();
 
   const st = $derived(steps.status(item.key));
+  /** the step queue's marks (not while it runs): queued (clock, "Queued · 2nd"), not run (amber dash, the reason) */
+  const qmark = $derived(st === 'running' ? null : queue.isQueued(item.key) ? 'queued' : queue.notRunOf(item.key) ? 'notrun' : null);
   const selected = $derived(steps.sel === item.key);
-  const text = $derived(steps.statusText(item.key, clock.since(steps.job.startedAt)));
+  const text = $derived(
+    qmark === 'queued'
+      ? QUEUE_TEXT.chipTip(queue.position(item.key))
+      : qmark === 'notrun'
+        ? QUEUE_TEXT.notRun(queue.notRunOf(item.key))
+        : steps.statusText(item.key, clock.since(steps.job.startedAt)),
+  );
   /** cells its last run saw, when a Keep / Drop came after it (0: not marked) */
   const ran = $derived(steps.ranOn(item.key));
   /** ran before the layer roles changed: the same mark, its own tooltip */
@@ -43,7 +53,7 @@
   class:removable
   onclick={() => steps.pick(item.key)}
 >
-  <StatusIcon {st} size={14} chip={selected ? 'current' : 'other'} />
+  <StatusIcon st={qmark ?? st} size={14} chip={selected ? 'current' : 'other'} />
   {#if num}<span class="num">{num}</span>{/if}
   <span class="lbl">{item.short}</span>
   <PluginMark name={item.step.name} />
