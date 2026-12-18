@@ -75,8 +75,9 @@ const SAG1 = 'TGME49_200000';
 
 // what the store does (geneLabels.svelte.ts refresh)
 const li = await call('var.label_info');
-const kind = L.geneIdKind(li.sample).kind;
-eq(kind, 'id', 'locus-tag var_names: ids');
+const kind = li.id_kind.kind; // sclab's decision (the app falls back to L.geneIdKind only without it)
+eq([kind, li.id_kind.pattern], ['id', 'locus tags'], 'locus-tag var_names: ids (sclab gene_id_kind)');
+eq(L.geneIdKind(li.sample).kind, kind, 'the fallback classifier agrees');
 const cols = L.pickLabelCols(kind, li.columns, li.saved);
 eq(cols, { names: 'symbol', descs: 'description', alt: null }, 'symbol and description detected');
 const ix = new L.LabelIndex(await call('var.labels', { names: cols.names, descs: cols.descs, alt: cols.alt }));

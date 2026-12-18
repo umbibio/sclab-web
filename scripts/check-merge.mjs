@@ -101,7 +101,7 @@ assert(ra.key === 'current' && rb.key === 'b' && rb.name === 'B set', 'rows in i
 assert(ra.genes_dropped === nA[1] - expect.shared && rb.genes_dropped === B.n_vars - expect.shared, `genes dropped ${ra.genes_dropped}, ${rb.genes_dropped}`);
 assert(ra.genes_filled === 0 && rb.genes_filled === 0, 'inner: nothing filled');
 assert(ra.counts === 'Integer' && rb.counts === 'Integer', 'counts check: integer');
-assert(ra.id_kind === 'Symbols' || ra.id_kind === 'Ensembl', `ID kind: ${ra.id_kind}`);
+assert(ra.id_kind === 'Symbols' || ra.id_kind === 'Ensembl IDs', `ID kind: ${ra.id_kind}`);
 assert(rb.median_counts > 2 * ra.median_counts * 0.9, `B is deeper: median ${rb.median_counts} vs ${ra.median_counts}`);
 assert(Math.abs(ra.depth_ratio - 1) < 1e-9 && rb.depth_ratio >= 2, `depth ratio ${ra.depth_ratio.toFixed(2)}, ${rb.depth_ratio.toFixed(2)}`);
 assert(pv.min_median_counts === ra.median_counts, 'lowest median counts');

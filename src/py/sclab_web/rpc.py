@@ -3728,7 +3728,8 @@ def _label_text(s):
 def var_label_info():
     """What the label rules read: a sample of var_names (evenly spaced, at most 500), each text var column's ``filled``
     and ``differs`` shares (a value; a value other than the var_name), and the saved choice (``{names, descs}``, a
-    column or None each; None when nothing is saved)."""
+    column or None each; None when nothing is saved), and ``id_kind``: sclab's ``gene_id_kind`` of the var_names
+    (``kind``, ``share``, ``pattern``; absent with an sclab before dev79: the app classifies the sample)."""
     import numpy as np
 
     var = _adata().var
@@ -3751,7 +3752,13 @@ def var_label_info():
             got = None
         if isinstance(got, dict):
             saved = {k: got[k] for k in ("names", "descs") if k in got and (got[k] is None or isinstance(got[k], str))}
-    return {"n": n, "sample": ids[at].tolist(), "columns": cols, "saved": saved}
+    out = {"n": n, "sample": ids[at].tolist(), "columns": cols, "saved": saved}
+    try:
+        from sclab.utils import gene_id_kind
+    except ImportError:  # sclab before dev79
+        return out
+    out["id_kind"] = gene_id_kind(ids)
+    return out
 
 
 @method("var.labels")
@@ -5355,7 +5362,7 @@ def _expected_genes(X, p: float):
     return float(np.median(per_cell))
 
 
-_ID_KIND = {"ensembl": "Ensembl", "symbol": "Symbols"}
+_ID_KIND = {"ensembl": "Ensembl", "symbol": "Symbols"}  # sclab before dev79 (no id_label)
 _COUNTS_CHECK = {"ok": "Integer", "not integer": "Not integer", "missing": "Missing"}
 
 
@@ -5406,7 +5413,7 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
             "value": v,
             "n_obs": int(info["n_obs"]),
             "n_vars": int(info["n_vars"]),
-            "id_kind": _ID_KIND.get(info["id_kind"], str(info["id_kind"])),
+            "id_kind": info.get("id_label") or _ID_KIND.get(info["id_kind"], str(info["id_kind"])),
             "genes_dropped": int(info["genes_dropped"]),
             "genes_filled": int(info["genes_filled"]),
             "counts": _COUNTS_CHECK.get(info["counts"], str(info["counts"])),
@@ -5433,7 +5440,12 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
         rows.append(row)
     if equalize_depth and known and low == 0:
         errors.append("Median counts 0 · can't equalize depth")
-    if len({r["id_kind"] for r in rows}) > 1:
+    if any("id_label" in d for d in pv["datasets"].values()):
+        # sclab decides (IDs of any kind never match symbols); its sentence becomes the app's fragment
+        if any(str(e).startswith("Datasets mix") for e in pv.get("errors", [])):
+            kinds = {d["id_kind"] for d in pv["datasets"].values()}
+            errors.append(("Ensembl IDs" if kinds == {"ensembl", "symbol"} else "IDs") + " and symbols mixed · genes won't match")
+    elif len({r["id_kind"] for r in rows}) > 1:  # sclab before dev79
         errors.append("Ensembl IDs and symbols mixed · genes won't match")
     ratios = [m / low for m in known] if low > 0 else []
     max_ratio = max(ratios) if ratios else 1.0

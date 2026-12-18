@@ -101,7 +101,7 @@ class GeneLabels {
     try {
       const info = await runtime.backend.call('var.label_info', {});
       if (n !== this.seq) return;
-      const kind = geneIdKind(info.sample).kind;
+      const kind = info.id_kind?.kind ?? geneIdKind(info.sample).kind; // sclab's decision; ours only without it (mock, older sclab)
       const saved = info.saved ?? null;
       const cols = pickLabelCols(kind, info.columns, saved);
       let index: LabelIndex | null = null;

@@ -37,6 +37,8 @@ def test_label_info(adata):
     assert set(cols) == {"symbol", "description", "gene_id"}  # text columns only (no numbers, no bools)
     assert cols["symbol"]["filled"] == pytest.approx(4 / 6) and cols["symbol"]["differs"] == pytest.approx(3 / 6)
     assert cols["description"]["filled"] == pytest.approx(5 / 6) and cols["gene_id"]["differs"] == 0
+    # sclab's gene_id_kind decides (dev79): locus tags are ids
+    assert r["id_kind"]["kind"] == "id" and r["id_kind"]["pattern"] == "locus tags" and r["id_kind"]["share"] == 1.0
 
 
 def test_labels_values(adata):

@@ -15,8 +15,8 @@ export interface GeneLabel {
 
 export type GeneIdKind = 'ensembl' | 'id' | 'symbol' | 'mixed';
 
-/** Gene id patterns, in the order they're tried (sclab's merge `_id_kind`, widened; swap for sclab's
- *  `sclab.utils.gene_id_kind` once it exists). Anything else is a symbol. */
+/** Gene id patterns, in the order they're tried. A stand-in for sclab's `gene_id_kind` (dev79), which decides when it
+ *  comes with `var.label_info` (`id_kind`); this is the mock's and older sclab's fallback. Anything else is a symbol. */
 export const ID_PATTERNS: [string, RegExp][] = [
   ['ensembl', /^ENS[A-Z]*[GTP]\d{6,}/],
   ['numeric', /^\d+$/],

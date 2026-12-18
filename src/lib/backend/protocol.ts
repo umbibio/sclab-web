@@ -593,6 +593,9 @@ export interface VarLabelInfo {
   sample: string[];
   columns: { name: string; filled: number; differs: number }[];
   saved: { names?: string | null; descs?: string | null } | null;
+  /** sclab's `gene_id_kind` of the var_names (sclab 0.5.0.dev79; absent in the mock and with older sclab: the app
+   *  classifies `sample` itself, geneLabels.ts). `pattern`: "Ensembl", "locus tags", ... for ids. */
+  id_kind?: { kind: 'ensembl' | 'id' | 'symbol' | 'mixed'; share: number; pattern: string | null };
 }
 
 /** `var.labels`: parallel to `ids` (the var_names). */
@@ -1022,7 +1025,7 @@ export interface MergeRow {
   value: string;
   n_obs: number;
   n_vars: number;
-  /** "Symbols" or "Ensembl" */
+  /** sclab's label for the gene names: "Ensembl IDs", "IDs (locus tags)", "Symbols", "Mixed IDs and symbols" */
   id_kind: string;
   genes_dropped: number;
   genes_filled: number;
