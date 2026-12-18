@@ -16,6 +16,8 @@
   import DataGrid, { type Cell, type GridColumn } from '../common/DataGrid.svelte';
   import Icon from '../Icon.svelte';
   import ColumnsPanel from './ColumnsPanel.svelte';
+  import GeneLabelsBar from './GeneLabelsBar.svelte';
+  import { viewerMode } from '../../viewer/mode';
   import { pickEntity } from '../results/actions';
 
   let { frame }: { frame: Frame } = $props();
@@ -124,6 +126,7 @@
 
 <div class="wrap">
 <div class="pane">
+  {#if frame === 'var' && !viewerMode.on}<GeneLabelsBar />{/if}
   <DataGrid
     bind:scroller
     label={unit}
