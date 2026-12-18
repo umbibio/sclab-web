@@ -8,6 +8,7 @@
      again); Reset (when a value differs from the workflow's) sends `unset: ["filters"]`. -->
 <script lang="ts">
   import type { KeepDropColumn, PanelState } from '../../backend';
+  import { columnLabel, needsEmbedding, parseEmbedColumn, rangeError, rangeValue, spanDp } from '../../plot/embedRange';
   import { numDp } from '../../plot/select';
   import { dataset } from '../../state/dataset.svelte';
   import { columnValue, controlOf, editedFilters, kdEdited, KD, optionText, readOnlyValue } from '../../state/keepDrop';
@@ -41,10 +42,15 @@
     // in the options' order
     set(c, on ? (c.options ?? []).filter((o) => same(o, v) || rest.some((x) => same(x, o))) : rest);
   }
-  const dpOf = (c: KeepDropColumn) => numDp([c.min ?? 0, c.max ?? 0], obs.find((o) => o.name === c.column)?.dtype ?? '');
+  const dpOf = (c: KeepDropColumn) => (parseEmbedColumn(c.column) ? spanDp((c.max ?? 0) - (c.min ?? 0)) : numDp([c.min ?? 0, c.max ?? 0], obs.find((o) => o.name === c.column)?.dtype ?? ''));
   const round = (x: number, dp: number) => +x.toFixed(dp);
+  /** an embedding coordinate typed outside its axis: its field error ("UMAP 1 runs from −8.2 to 12.4"), nothing sent */
+  let bad = $state<Record<string, string>>({});
   function bound(c: KeepDropColumn, which: 'lo' | 'hi', x: number) {
     if (!Number.isFinite(x)) return;
+    const err = parseEmbedColumn(c.column) ? rangeError(columnLabel(c.column), x, c.min ?? null, c.max ?? null) : '';
+    bad = { ...bad, [c.column]: err };
+    if (err) return;
     const dp = dpOf(c);
     const v = round(Math.min(c.max!, Math.max(c.min!, x)), dp);
     if (c.op !== 'between') return set(c, v);
@@ -54,6 +60,11 @@
   }
   const num = (x: unknown, fallback: number) => (typeof x === 'number' && Number.isFinite(x) ? x : fallback);
   const fieldText = (x: number, dp: number) => String(round(x, dp));
+  /** an embedding's value read-only while the embedding is missing: "2.1–5.4", "≥ 2.1", "≤ 3.2" */
+  function embedValue(c: KeepDropColumn, v: unknown): string {
+    if (c.op === 'between' && Array.isArray(v) && v.length === 2) return rangeValue(Number(v[0]), Number(v[1]), 1);
+    return c.op === 'ge' ? rangeValue(Number(v), null, 1) : c.op === 'le' ? rangeValue(null, Number(v), 1) : '';
+  }
 </script>
 
 {#snippet resetBtn()}
@@ -71,9 +82,11 @@
     {@const kind = controlOf(c)}
     {@const v = columnValue(c, filters)}
     {@const dp = dpOf(c)}
-    <div class="blk" role="group" aria-label="{c.column} {KD.ops[c.op]}">
+    {@const emb = parseEmbedColumn(c.column)}
+    {@const label = emb ? columnLabel(c.column) : c.column}
+    <div class="blk" role="group" aria-label="{label} {KD.ops[c.op]}">
       <div class="lrow">
-        <span class="col mono">{c.column}</span>
+        <span class="col mono" title={emb ? c.column : undefined}>{label}</span>
         <span class="op">{KD.ops[c.op]}</span>
         {#if cols.length === 1 && i === 0 && edited}{@render resetBtn()}{/if}
       </div>
@@ -94,18 +107,23 @@
             <button type="button" data-sc="seg" role="radio" aria-checked={on} class:on {disabled} onclick={() => !on && set(c, [b])}>{KD.bools[k]}</button>
           {/each}
         </div>
+      {:else if emb && kind === 'readonly'}
+        <!-- the embedding is not there: its values read-only, and what to do -->
+        <p class="ro mono">{embedValue(c, v)}</p>
+        <p class="cap note">{needsEmbedding(emb.key)}</p>
       {:else if kind === 'range'}
         {@const lo = num(Array.isArray(v) ? v[0] : null, c.min!)}
         {@const hi = num(Array.isArray(v) ? v[1] : null, c.max!)}
-        <RangeTrack range={[c.min!, c.max!]} {lo} {hi} {dp} name={c.column} {disabled} onset={(w, x) => bound(c, w, x)} />
+        <RangeTrack range={[c.min!, c.max!]} {lo} {hi} {dp} name={label} {disabled} onset={(w, x) => bound(c, w, x)} />
         <div class="fields">
-          <input name="kd-{name}-{c.column}-min" class="nf" data-sc="field" type="number" step={10 ** -dp} value={fieldText(lo, dp)} aria-label="Minimum {c.column}" {disabled} onchange={(e) => bound(c, 'lo', Number(e.currentTarget.value))} />
+          <input name="kd-{name}-{c.column}-min" class="nf" data-sc="field" type="number" step={10 ** -dp} value={fieldText(lo, dp)} aria-label="Minimum {label}" aria-invalid={bad[c.column] ? true : undefined} {disabled} onchange={(e) => bound(c, 'lo', Number(e.currentTarget.value))} />
           <span class="to">to</span>
-          <input name="kd-{name}-{c.column}-max" class="nf" data-sc="field" type="number" step={10 ** -dp} value={fieldText(hi, dp)} aria-label="Maximum {c.column}" {disabled} onchange={(e) => bound(c, 'hi', Number(e.currentTarget.value))} />
+          <input name="kd-{name}-{c.column}-max" class="nf" data-sc="field" type="number" step={10 ** -dp} value={fieldText(hi, dp)} aria-label="Maximum {label}" aria-invalid={bad[c.column] ? true : undefined} {disabled} onchange={(e) => bound(c, 'hi', Number(e.currentTarget.value))} />
         </div>
+        {#if bad[c.column]}<span class="errtext" role="alert">{bad[c.column]}</span>{/if}
       {:else if kind === 'bound'}
         {@const x = num(v, c.op === 'ge' ? c.min! : c.max!)}
-        <RangeTrack range={[c.min!, c.max!]} lo={c.op === 'ge' ? x : null} hi={c.op === 'le' ? x : null} {dp} name={c.column} {disabled} onset={(w, y) => bound(c, w, y)} />
+        <RangeTrack range={[c.min!, c.max!]} lo={c.op === 'ge' ? x : null} hi={c.op === 'le' ? x : null} {dp} name={label} {disabled} onset={(w, y) => bound(c, w, y)} />
         <div class="fields">
           <input
             name="kd-{name}-{c.column}-{c.op}"
@@ -114,11 +132,13 @@
             type="number"
             step={10 ** -dp}
             value={fieldText(x, dp)}
-            aria-label="{c.column} {KD.ops[c.op]}"
+            aria-label="{label} {KD.ops[c.op]}"
+            aria-invalid={bad[c.column] ? true : undefined}
             {disabled}
             onchange={(e) => bound(c, c.op === 'ge' ? 'lo' : 'hi', Number(e.currentTarget.value))}
           />
         </div>
+        {#if bad[c.column]}<span class="errtext" role="alert">{bad[c.column]}</span>{/if}
       {:else}
         {@const ro = readOnlyValue(v)}
         <p class="ro" title={ro.full}>{ro.text}{#if ro.more} <span class="more">{ro.more}</span>{/if}</p>
@@ -281,6 +301,14 @@
   }
   .to {
     color: var(--sc-muted);
+  }
+  .errtext {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-danger-ink);
+  }
+  .nf[aria-invalid='true'] {
+    border-color: var(--sc-danger);
   }
   .ro {
     margin: 0;

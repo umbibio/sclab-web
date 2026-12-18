@@ -51,7 +51,8 @@
   import { colorRowOf, stripColor, stripRows } from '../../plot/stripColor';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
   import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
@@ -571,8 +572,23 @@
       // shapes are kept in data units: onto these axes' scales
       out.push({ op: s.op, kind: sh.type, pts: outlineOn(sh, scales) });
     }
+    // the embedding ranges of the cards on these axes: a box (both axes) or a band (one: its far side is off the plot)
+    if (embedAxes && !('missing' in r)) {
+      const far = 1e9;
+      const edge = (dim: number): [number, number] | null => {
+        const c = selCur.filters.find((f) => f.column === embedColumn(r.data_key, dim));
+        if (!c) return null;
+        const f = c.filter;
+        return 'between' in f ? [f.between[0], f.between[1]] : 'ge' in f ? [f.ge, far] : 'le' in f ? [-far, f.le] : null;
+      };
+      const x = edge(Number(r.x));
+      const y = edge(Number(r.y));
+      if (x || y) out.push({ op: 'set', kind: 'box', pts: [[(x ?? [-far, far])[0], (y ?? [-far, far])[0]], [(x ?? [-far, far])[1], (y ?? [-far, far])[1]]] });
+    }
     return out;
   });
+  /** an embedding in 2D: a box or an axis drag there makes range filters on its coordinates */
+  const embedAxes = $derived(dims === '2D' && !meta && !geneY && !drawing && !('missing' in creq));
 
   function onSelect(d: DrawnShape, op: SelOp) {
     const s = shown;
@@ -586,8 +602,52 @@
     const shape: SclabShape = 'x' in dd ? { type: 'box', ...axes, x: dd.x, y: dd.y } : { type: 'lasso', ...axes, ...dd };
     const raw = s.pos.raw ?? { x: s.pos.x, y: s.pos.y };
     const cells = cellsInShape(shape, raw, s.pos, sc);
+    if (embedAxes) {
+      const dm = [Number(r.x), Number(r.y)] as [number, number];
+      // a box on an embedding is two range filters (Ctrl/⌘: narrows what is selected); Shift and Alt need a shape
+      if (shape.type === 'box' && (op === 'set' || op === 'and')) {
+        applied(selection.applyRanges(r.data_key, dm, { x: shape.x, y: shape.y }, extOf(s), cells, op), op);
+        return;
+      }
+      if (op === 'add' || op === 'sub') foldRanges(r.data_key, dm, s, title);
+    }
     const why = r.gene_y ? 'gene on an axis' : shape.type === 'lasso' && shape.scales ? 'log axes' : undefined;
     applied(selection.apply({ op, shape, on: title, exact: !why, why }, cells), op);
+  }
+
+  /** the plot's axes' ends (the embedding's min and max per axis) */
+  const extOf = (s: Shown) => ({ x: s.pos.x_range, y: s.pos.y_range });
+
+  /** Ranges on these axes before a Shift / Alt drag: they become the box they make, so the union or subtraction has a
+   *  shape to combine with (the Select tab then shows the box as a shape, recorded as a cell mask). */
+  function foldRanges(basis: string, dm: [number, number], s: Shown, on: string) {
+    const box = selection.rangeBox(basis, dm, extOf(s));
+    if (!box) return;
+    const shape: SclabShape = { type: 'box', basis, dims: dm, x: box.x, y: box.y };
+    const cells = inBox(s.pos.x, s.pos.y, box.x[0], box.x[1], box.y[0], box.y[1]);
+    selection.foldRanges(basis, dm, { op: 'set', shape, on, exact: true }, cells);
+  }
+
+  /** A drag along an axis (the margin): one range filter on that coordinate; Shift / Alt take it as a box over the
+   *  whole other axis. */
+  function onBand(axis: 'x' | 'y', lo: number, hi: number, op: SelOp) {
+    const s = shown;
+    const r = creq;
+    if (!s || 'missing' in r || !embedAxes) return;
+    const dm: [number, number] = [Number(r.x), Number(r.y)];
+    const ext = extOf(s);
+    const x = axis === 'x';
+    const cells = inRange(x ? s.pos.x : s.pos.y, lo, hi);
+    if (op === 'set' || op === 'and') {
+      applied(selection.applyRanges(r.data_key, dm, x ? { x: [lo, hi], y: null } : { x: null, y: [lo, hi] }, ext, cells, op), op);
+      return;
+    }
+    const ex = x ? ext.y : ext.x;
+    if (!ex) return;
+    const box = x ? { x: [lo, hi] as [number, number], y: ex } : { x: ex, y: [lo, hi] as [number, number] };
+    foldRanges(r.data_key, dm, s, title);
+    const shape: SclabShape = { type: 'box', basis: r.data_key, dims: dm, ...box };
+    applied(selection.apply({ op, shape, on: title, exact: true }, inBox(s.pos.x, s.pos.y, box.x[0], box.x[1], box.y[0], box.y[1])), op);
   }
 
   // ---------------------------------------------------------------- selection modifiers
@@ -869,6 +929,8 @@
         select={selTool}
         onselect={onSelect}
         {outlines}
+        axisBands={embedAxes}
+        onband={onBand}
       />
     {/if}
     {#if badge && pointer}

@@ -196,7 +196,7 @@ ok('record: one exact shape as code, anything else as mask; summaries', () => {
   assert.equal(summaryOf(two), '2 shapes on UMAP');
   const mixed = sel([{ op: 'set', shape: box, on: 'UMAP', exact: true }, { op: 'sub', shape: lasso, on: 'PCA', exact: true }]);
   assert.equal(summaryOf(mixed), 'box on UMAP − lasso on PCA');
-  assert.equal(maskReason(mixed), 'subtracted shape');
+  assert.equal(maskReason(mixed), 'subtraction');
   // 1D range: an obs column as a between filter, a component or gene as a mask
   const range = { type: 'range', column: 'total_counts', lo: 1200, hi: 3400, text: 'total_counts 1,200–3,400' };
   const r1 = sel([{ op: 'set', shape: range, on: 'total_counts', exact: true }]);
@@ -250,7 +250,7 @@ ok('record with filters: as code with the filters, mask reasons, texts', () => {
   assert.equal(summaryOf(sel({ filters: [f1] })), 'leiden 0–3');
   assert.deepEqual(toFilterParams(sel({ filters: [f1] })), { filters: { leiden: f1.filter }, shape: null });
   // reasons
-  assert.equal(maskReason(sel({ shapes: [L, { ...L, op: 'add', shape: { ...lasso, polygon: [[0, 0], [2, 0], [0, 2]] } }], filters: [f1] })), 'several shapes');
+  assert.equal(maskReason(sel({ shapes: [L, { ...L, op: 'add', shape: { ...lasso, polygon: [[0, 0], [2, 0], [0, 2]] } }], filters: [f1] })), 'union of selections');
   assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false, why: 'gene on an axis' }] })), 'gene on an axis');
   assert.equal(maskReason(sel({ shapes: [{ ...L, exact: false }] })), 'log axes');
   const pc = { op: 'set', shape: { type: 'range', column: null, lo: 1, hi: 2, text: 'PC1 1.00–2.00' }, on: 'PC1', exact: false, why: 'PC range' };
@@ -333,11 +333,11 @@ ok('across views: a shape ∩ a 1D range or category stays code; shape combos an
   assert.equal(summaryOf(rec([shp('set', ULASSO, 'UMAP'), cat('and', 'leiden', ['3'])])), 'lasso on UMAP ∩ leiden = 3');
   assert.equal(why([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')]), 'shape combined with a filter', '1D range, then Shift-lasso');
   assert.equal(summaryOf(rec([rng('set', 'tc', 100, 300), shp('add', ULASSO, 'UMAP')])), 'range on tc + lasso on UMAP');
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', UBOX, 'UMAP')]), 'several shapes');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', UBOX, 'UMAP')]), 'union of selections');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('add', PBOX, 'PCA')]), 'shapes on different plots');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', UBOX, 'UMAP')]), 'overlap of two shapes');
   assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('and', PBOX, 'PCA')]), 'shapes on different plots');
-  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('sub', UBOX, 'UMAP')]), 'subtracted shape');
+  assert.equal(why([shp('set', ULASSO, 'UMAP'), shp('sub', UBOX, 'UMAP')]), 'subtraction');
   // the same shape added again changes nothing: still code
   assert.deepEqual(code([shp('set', ULASSO, 'UMAP'), shp('add', ULASSO, 'UMAP')]).shape, ULASSO);
   // a non-exact part: its own reason wins

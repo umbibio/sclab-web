@@ -5,6 +5,7 @@
 // (designer's specs 2026-12-15 and 2026-12-16). Pure: the panel state and History entries in, text out.
 import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protocol';
 import { fmtCount } from '../nb.ts';
+import { filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn } from '../plot/embedRange.ts';
 
 /** sclab's step name (History records it as is) */
 export const KEEP_DROP_STEP = 'filter_rows';
@@ -38,6 +39,10 @@ const isBool1 = (a: unknown[]) => a.length === 1 && typeof a[0] === 'boolean';
 /** One filter as the panel and History write it: "leiden is one of 0, 3", "in_bam_qc is true", "sample is not s1, s2",
  *  "total_counts 500–900", "total_counts ≥ 500", "pct_mt ≤ 20". The column's full name. */
 export function filterLine(column: string, f: Filter): string {
+  if (isEmbedColumn(column)) {
+    const t = filterRangeText(column, f);
+    if (t) return t;
+  }
   if (Array.isArray(f.isin)) return isBool1(f.isin) ? `${column} is ${f.isin[0]}` : `${column} is one of ${f.isin.map(lit).join(', ')}`;
   if (Array.isArray(f.not_in)) return `${column} is not ${f.not_in.map(lit).join(', ')}`;
   if (Array.isArray(f.between) && f.between.length === 2) {
@@ -79,6 +84,18 @@ export function keepDropView(p: PanelState, basisName: (b: string) => string): K
   const sel = p.selected ?? 0;
   const count = `${drop ? 'Drops' : 'Keeps'} ${sel.toLocaleString('en-US')} of ${fmtCount(n, 'cell')}`;
   return { drop, head: lines.length >= 2 ? KD.allMatch : '', lines, count, run: p.run_label || (drop ? 'Drop' : 'Keep') };
+}
+
+/** The reason of a slot whose embedding filters have no embedding yet: "Needs UMAP · run it first" in place of sclab's
+ *  "Embedding 'X_umap' not found…" (one per embedding). null: no such reason (sclab's own stays). */
+export function embeddingReason(p: PanelState | undefined): string | null {
+  if (!p?.reason) return null;
+  const keys: string[] = [];
+  for (const c of p.columns ?? []) {
+    const e = parseEmbedColumn(c.column);
+    if (e && (c.min == null || c.max == null) && !keys.includes(e.key)) keys.push(e.key);
+  }
+  return keys.length ? keys.map(needsEmbedding).join(' · ') : null;
 }
 
 /** The app's own reason (after sclab's, which comes first): nothing would change. null: it can run. */

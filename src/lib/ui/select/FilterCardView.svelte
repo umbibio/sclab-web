@@ -6,6 +6,7 @@
      look, not counted). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
+  import { columnLabel, embeddingGone, parseEmbedColumn, rangeError, rangeValue } from '../../plot/embedRange';
   import { cardActive, cardBounds, spanText, tickedOf, type FilterCard } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { selection } from '../../state/selection.svelte';
@@ -15,12 +16,17 @@
   let { card, disabled = false }: { card: FilterCard; disabled?: boolean } = $props();
 
   const name = $derived(card.column);
+  /** an embedding coordinate: "UMAP 1" (the key shows in the tooltip only) */
+  const embed = $derived(parseEmbedColumn(name));
+  const label = $derived(columnLabel(name));
   const data = $derived(selection.dataOf(name));
   const failed = $derived(selection.failedOf(name));
-  const gone = $derived(selection.gone(name));
+  const gone = $derived(selection.gone(name) && !embed);
+  /** an embedding that is not there now: the card is dimmed and kept */
+  const embedGone = $derived(!!embed && selection.gone(name));
   const range = $derived(data?.kind === 'numeric' ? data.range : null);
   const dp = $derived(selection.dpOf(name, range));
-  const active = $derived(!gone && cardActive(card, data));
+  const active = $derived(!gone && !embedGone && cardActive(card, data));
   const cats = $derived(data?.kind === 'categorical' ? data.categories : []);
   const counts = $derived(data?.kind === 'categorical' ? data.counts : []);
   const ticked = $derived(card.t !== 'num' ? tickedOf(card, data) : []);
@@ -35,9 +41,9 @@
     return n;
   });
   const summary = $derived.by(() => {
-    if (gone) return '';
+    if (gone || embedGone) return '';
     if (!active) return data ? 'All values' : '';
-    if (card.t === 'num') return b ? spanText(b.lo, b.hi, dp) : '';
+    if (card.t === 'num') return b ? (embed ? rangeValue(range && b.lo > range[0] ? b.lo : null, range && b.hi < range[1] ? b.hi : null, dp) : spanText(b.lo, b.hi, dp)) : '';
     if (ticked.length === 1) return ticked[0];
     const ints = ticked.every((v) => /^\d+$/.test(v));
     if (ints && ticked.length >= 3 && ticked.every((v, i) => i === 0 || Number(v) === Number(ticked[i - 1]) + 1)) return `${ticked[0]}–${ticked[ticked.length - 1]}`;
@@ -47,25 +53,37 @@
   const step = $derived(10 ** -dp);
   const fieldText = (x: number) => String(+x.toFixed(dp));
 
+  /** an embedding's typed value outside its axis: "UMAP 1 runs from −8.2 to 12.4" (not applied) */
+  let bad = $state('');
   function field(e: Event, which: 'lo' | 'hi') {
-    selection.setBound(name, which, Number((e.currentTarget as HTMLInputElement).value));
+    const v = Number((e.currentTarget as HTMLInputElement).value);
+    const err = embed ? rangeError(label, v, range?.[0] ?? null, range?.[1] ?? null) : '';
+    bad = err;
+    if (!err) selection.setBound(name, which, v);
   }
+  // a bound moved some other way (the slider, Reset) clears the error
+  $effect(() => {
+    void [card.t === 'num' ? card.lo : 0, card.t === 'num' ? card.hi : 0];
+    bad = '';
+  });
 </script>
 
-<div class="card" class:gone role="group" aria-label={name}>
+<div class="card" class:gone class:ghost={embedGone} role="group" aria-label={label} title={embed ? name : undefined}>
   <div class="top">
-    <button type="button" data-sc="btn-ghost" class="toggle" aria-expanded={card.open} aria-label="{name}, {card.open ? 'collapse' : 'expand'}" onclick={() => selection.toggleOpen(name)} {disabled}>
+    <button type="button" data-sc="btn-ghost" class="toggle" aria-expanded={card.open} aria-label="{label}, {card.open ? 'collapse' : 'expand'}" onclick={() => selection.toggleOpen(name)} {disabled}>
       <span class="chev" class:open={card.open} class:hide={gone}><Icon name="chevron-right" size={14} /></span>
       <Icon name={icon} size={14} style="color:var(--sc-muted)" />
-      <span class="name">{name}</span>
+      <span class="name">{label}</span>
       <span class="sum">{summary}</span>
     </button>
-    <button type="button" data-sc="btn-icon" class="x" aria-label="Remove filter {name}" title="Remove filter" onclick={() => selection.removeFilter(name)} {disabled}>
+    <button type="button" data-sc="btn-icon" class="x" aria-label="Remove filter {label}" title="Remove filter" onclick={() => selection.removeFilter(name)} {disabled}>
       <Icon name="x" size={14} />
     </button>
   </div>
   {#if gone}
     <div class="warn" role="status"><Icon name="triangle-alert" size={14} style="color:var(--sc-warn)" /><span>Column removed · filter dropped</span></div>
+  {:else if embedGone && embed}
+    <div class="note" role="status">{embeddingGone(embed.key)}</div>
   {:else if card.open}
     {#if failed}
       <div class="note err">{failed}</div>
@@ -90,13 +108,19 @@
       </div>
     {:else if range && b}
       <div class="num">
-        <RangeTrack {range} lo={b.lo} hi={b.hi} {dp} {name} {disabled} onset={(which, v) => selection.setBound(name, which, v)} />
+        <RangeTrack {range} lo={b.lo} hi={b.hi} {dp} name={label} {disabled} onset={(which, v) => selection.setBound(name, which, v)} />
         <div class="fields">
-          <input name="select-min-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.lo)} aria-label="Minimum {name}" onchange={(e) => field(e, 'lo')} {disabled} />
+          <input name="select-min-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.lo)} aria-label="Minimum {label}" aria-invalid={bad ? true : undefined} onchange={(e) => field(e, 'lo')} {disabled} />
           <span class="to">to</span>
-          <input name="select-max-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.hi)} aria-label="Maximum {name}" onchange={(e) => field(e, 'hi')} {disabled} />
+          <input name="select-max-{name}" class="nf" data-sc="field" type="number" {step} value={fieldText(b.hi)} aria-label="Maximum {label}" aria-invalid={bad ? true : undefined} onchange={(e) => field(e, 'hi')} {disabled} />
         </div>
-        <span class="keeps">{keeps != null ? `keeps ${fmtInt(keeps)}` : 'All values'}</span>
+        {#if bad}<span class="errtext" role="alert">{bad}</span>{/if}
+        <div class="foot">
+          <span class="keeps">{keeps != null ? `keeps ${fmtInt(keeps)}` : 'All values'}</span>
+          {#if selection.edited(card)}
+            <button type="button" class="reset" data-sc="btn-ghost" title="Back to the drawn range" {disabled} onclick={() => selection.resetBound(name)}>Reset</button>
+          {/if}
+        </div>
       </div>
     {:else}
       <div class="note">No values</div>
@@ -289,5 +313,41 @@
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .foot {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--sc-s-2);
+  }
+  .reset {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .reset:hover:not(:disabled) {
+    color: var(--sc-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .reset:disabled {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .errtext {
+    font-size: var(--sc-fs-sm);
+    line-height: var(--sc-lh-snug);
+    color: var(--sc-danger-ink);
+  }
+  .nf[aria-invalid='true'] {
+    border-color: var(--sc-danger);
+  }
+  .card.ghost {
+    opacity: 0.6;
   }
 </style>

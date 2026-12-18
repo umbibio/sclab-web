@@ -4,7 +4,7 @@
      its operator ("Lasso on UMAP", "2 shapes on UMAP", "Lasso on UMAP − box on PCA ∩ range on total_counts"),
      × Remove shape; "Shapes need a 2D plot" while the plot is 3D); a 1D range alone as a read-only card; the filter cards and
      "All filters must match" at 2+; + Add filter (searchable list of every obs column); the provenance line
-     ("Reproducible as code" | "Recorded as a cell mask · several shapes") with its tag; Keep selected, Drop selected
+     ("Reproducible as code" | "Recorded as a cell mask · union of selections") with its tag; Keep selected, Drop selected
      (confirm dialog, then a job), Label… (inline panel); "Load into memory first" in view only; Clear selection. -->
 <script lang="ts">
   import { maskReason, shapeWord } from '../../plot/select';
