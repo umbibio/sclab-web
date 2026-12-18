@@ -65,6 +65,8 @@ export interface DsRecord {
   openSecs: number | null;
   openShape: [number, number] | null;
   openHistLen: number;
+  /** the obs columns when first opened (Start over); absent: not known */
+  openObs?: string[] | null;
   /** its browser copy: bytes (null: none) and the history length it holds */
   copy: number | null;
   copyHist: number;
@@ -636,6 +638,7 @@ class Datasets {
       void runtime.backend.call('snapshot.delete', { dir: COPY_DIR }).catch(() => {});
     }
     const old = reuse ? this.rec(reuse) : undefined;
+    if (old) steps.dropBefore(old.id); // its History starts fresh
     const name = old ? old.name : this.uniqueName(baseName(s.name));
     const n = doneLen(s.history);
     const r: DsRecord = {
@@ -650,6 +653,7 @@ class Datasets {
       openSecs: dataset.openSecs,
       openShape: dataset.openShape,
       openHistLen: dataset.openHistLen,
+      openObs: dataset.openObs,
       copy: null,
       copyHist: 0,
       baseHist: n,
@@ -724,6 +728,7 @@ class Datasets {
     if (!r) return;
     const write = this.mustWrite(r);
     await this.capture(r);
+    steps.restorePointReplaced(); // the restore point is the dataset's while current: "Before start over" reopens instead
     if (write) {
       line?.(`Saving ${r.name} to browser storage`);
       await this.writeCopy(r);
@@ -752,7 +757,7 @@ class Datasets {
     }
     if (summary.name !== r.name) summary = await runtime.backend.call('dataset.rename', { name: r.name });
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
-    dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape });
+    dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape, openObs: r.openObs });
     this.currentId = r.id;
     this.lastId = null;
     this.loaderOpen = false;
@@ -777,6 +782,27 @@ class Datasets {
   }
 
   /** The workspace on the current dataset: steps, results, tables, views; its plot as it was left. */
+  /** Start over (state/startOver.svelte.ts): the current dataset was read from its source again. Its browser copy and
+   *  last export no longer hold it (written again when it leaves, Modified until exported), and it starts as opened:
+   *  steps, results, tables, plots and views from the new data. */
+  async startedOver(): Promise<void> {
+    const r = this.current;
+    if (!r) return;
+    this.historyReplaced();
+    r.plot = null;
+    r.shape = dataset.summary ? [dataset.summary.n_obs, dataset.summary.n_vars] : r.shape;
+    await this.prepare(r);
+  }
+
+  /** The current dataset's History was replaced (a start over, or one undone from History): its copy and last export
+   *  no longer hold it. */
+  historyReplaced() {
+    const r = this.current;
+    if (!r) return;
+    r.savedHist = null;
+    if (r.copy != null) r.copyHist = -1;
+  }
+
   private async prepare(r: DsRecord) {
     steps.reset(true);
     code.reset();
@@ -1114,6 +1140,7 @@ class Datasets {
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
     const hadCopy = r.copy != null;
+    steps.dropBefore(id); // its History before a start over goes with it
     r.live = null; // a kernel frees it (dataset.close)
     if (r.source) {
       Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null });
@@ -1135,6 +1162,7 @@ class Datasets {
    * browser storage or discarded before). Keeps a running dataset job (the caller ends it).
    */
   async toNone(): Promise<void> {
+    steps.dropBefore(this.currentId); // closed: its History before a start over goes
     this.currentId = null;
     this.loaderOpen = false;
     this.closeMenu();
@@ -1341,6 +1369,7 @@ class Datasets {
     if (liveId) this.dropLive(r);
     this.list = this.list.filter((d) => d.id !== id);
     // its browser copy stays until this page closes (Undo brings it back); the next page clears it
+    steps.dropBefore(r.id); // its History before a start over goes with it (Undo doesn't bring it back)
     const undo = {
       label: 'Undo',
       run: () => {

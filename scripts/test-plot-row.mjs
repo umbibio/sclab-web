@@ -104,6 +104,15 @@ const edits = [...row.matchAll(/<button[^>]*data-gss-edit[^>]*>/g)].map((m) => m
 ok(edits.length === bodies.length && edits.every((e) => attr(e, 'title') === 'Change this shortcut'), 'chevron tooltip: "Change this shortcut"');
 ok(attr(row.match(/<button[^>]*data-gss-add[^>]*>/)[0], 'title') === 'Add a shortcut', 'plus tooltip: "Add a shortcut"');
 
+// ---------------------------------------------------------------- the edit menu plots
+const gss = readFileSync(join(root, 'src/lib/ui/plot/GeneShortcuts.svelte'), 'utf8');
+ok(/geneShortcuts\.edit\(menu\.target, kind, field, col, kind === 'trend'\)/.test(gss) && !/geneShortcuts\.pick\(/.test(gss), "a choice in the edit menu plots (edit = pick + the body's action); a Trend's apply plots at once");
+const rm = gss.match(/function remove\(\) \{[^]*?\n  \}/)?.[0] ?? '';
+ok(rm.includes('geneShortcuts.remove(') && !/\.edit\(|\.go\(/.test(rm), 'Remove shortcut does not plot');
+const chooseFn = gss.match(/function choose\([^]*?\n  \}/)?.[0] ?? '';
+ok(/if \(kind === 'trend'\) return close\(true\)/.test(chooseFn) && /menu = \{ \.\.\.menu, target: id, how: 'click' \}/.test(chooseFn), 'Violin / Strip stay open after a choice; Trend closes');
+ok(/Every choice also plots/.test(gss), 'the header comment says so');
+
 // ---------------------------------------------------------------- the tip
 const tip = TIPS.find((t) => t.id === 'gene-shortcuts');
 ok(tip.target === '[data-tip="gene-shortcuts"]' && tip.page === 'workspace:analyze' && !tip.disabled, 'tip gene-shortcuts: target, page, enabled');
