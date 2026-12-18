@@ -90,7 +90,7 @@ class GeneLabels {
   /** Read again when the dataset changed (once per dataset: its name, genes and var columns). */
   async refresh(force = false) {
     const s = dataset.summary;
-    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${s.var_columns.join(',')}` : '';
+    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${(s.var_columns ?? []).join(',')}` : '';
     if (key === this.key && !force) return;
     this.key = key;
     const n = ++this.seq;
