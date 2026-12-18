@@ -209,7 +209,7 @@ export function exportJson(o: { dataset: string; backend: string; meta: GridMeta
     subsampled: !!m.cells,
     use_rep: m.use_rep,
     neighbors: { ...m.neighbors, function: 'sclab.preprocess.neighbors' },
-    umap: { init: m.init, n_epochs: m.n_epochs, n_epochs_auto: m.n_epochs_auto, seed: m.seed, function: 'sclab.tools.embedding._umap_port.umap' },
+    umap: { init: m.init, n_epochs: m.n_epochs, n_epochs_auto: m.n_epochs_auto, seed: m.seed, function: 'sclab.tools.embedding.umap_layout' },
     color: o.color || null,
     seconds: Number(o.seconds.toFixed(3)),
     panels: o.panels.map((p) => ({ n_neighbors: p.n_neighbors, min_dist: p.min_dist, spread: p.spread, a: p.a, b: p.b, seconds: p.seconds, graph_seconds: p.graph_seconds })),

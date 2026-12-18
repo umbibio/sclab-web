@@ -579,12 +579,21 @@ def dataset_inspect(path: str):
         info["format_label"] = path.rsplit(".", 1)[-1]
         return info
     with h5py.File(path, "r") as f:
-        if "matrix" in f and "shape" in f["matrix"]:  # 10x Genomics HDF5
-            n_vars, n_obs = (int(x) for x in f["matrix/shape"][()])
-            data = f["matrix/data"]
-            info.update(format="10x-h5", format_label="10x Genomics .h5", n_obs=n_obs, n_vars=n_vars,
-                        matrices=[{"name": "X", "nnz": int(data.shape[0]), "dtype": str(data.dtype), "sparse": True}],
+        if (nnz := _tenx_h5_nnz(f)) is not None:  # 10x Genomics HDF5: Cell Ranger 3+ ("matrix") or legacy (a group per genome)
+            from sclab._io import peek_shape
+
+            shape = peek_shape(path)  # what read_adata reads: Gene Expression features, a legacy file's genomes side by side
+            genomes = getattr(shape, "genomes", None) or []
+            label = "10x Genomics .h5" + (f" · {len(genomes)} genomes · {', '.join(genomes)}" if len(genomes) > 1 else "")
+            if shape is not None:
+                n_obs, n_vars = int(shape[0]), int(shape[1])
+            else:  # unreadable by sclab (read_adata says why): the file's own shape, Cell Ranger 3+ only
+                n_vars, n_obs = (int(x) for x in f["matrix/shape"][()]) if "matrix" in f else (None, None)
+            info.update(format="10x-h5", format_label=label, n_obs=n_obs, n_vars=n_vars,
+                        matrices=[{"name": "X", "nnz": nnz[0], "dtype": nnz[1], "sparse": True}],
                         can_cap_barcodes=_cap_supported())
+            if genomes:
+                info["genomes"] = list(genomes)
             return info
         if "X" in f or "obs" in f:  # AnnData h5ad
             comp = None
@@ -615,6 +624,22 @@ def dataset_inspect(path: str):
             return info
     info["format_label"] = "HDF5"
     return info
+
+
+def _tenx_h5_nnz(f) -> tuple[int, str] | None:
+    """(stored non-zeros, dtype) of an open 10x Genomics .h5 (Cell Ranger 3+: ``matrix``; legacy: a group per genome with
+    barcodes, data and indptr, summed); None when the file isn't one."""
+    import h5py
+
+    if "matrix" in f:
+        data = f["matrix"].get("data") if "shape" in f["matrix"] else None
+        return None if data is None else (int(data.shape[0]), str(data.dtype))
+    if not len(f) or "X" in f or "obs" in f:
+        return None
+    groups = [f[k] for k in f]
+    if not all(isinstance(g, h5py.Group) and {"barcodes", "data", "indptr", "shape"} <= set(g) for g in groups):
+        return None
+    return sum(int(g["data"].shape[0]) for g in groups), str(groups[0]["data"].dtype)
 
 
 def _mtx_header(path) -> tuple[int, int, int] | None:
@@ -1983,11 +2008,6 @@ def _unset(step: str, slot: str | None, names: list) -> None:
     _session().unset(step, list(names), slot=slot)
 
 
-# params the app keeps out of view (the user's call, 2026-12-17): they keep their defaults and are still recorded and
-# replayed; asked scLab Dev to hide them in sclab itself
-APP_HIDDEN = {"umap": {"zero_center"}}
-
-
 @method("step.panel_state")
 def step_panel_state(step: str, params: dict | None = None, slot: str | None = None, unset: list | None = None):
     """The panel's state; ``install``: the bundled feature that provides what the current params
@@ -2017,16 +2037,7 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
-    _hide_app_params(step, state)
     return _adapt_panel(step, state)
-
-
-def _hide_app_params(step: str, state: dict) -> dict:
-    """APP_HIDDEN's params of ``step``: kept (value, replay) but not visible."""
-    for name in APP_HIDDEN.get(step, ()):
-        if isinstance(ps := (state.get("params") or {}).get(name), dict):
-            ps["visible"] = False
-    return state
 
 
 def _roles_reason(step: str, state: dict) -> str | None:

@@ -3,9 +3,10 @@
 Nothing is written to the dataset: each graph is built on a minimal AnnData of its own (the representation's matrix and,
 for BBKNN, the batch column; a subsample of the cells with a cell cap) with the function the Neighbors step runs
 (``sclab.preprocess.neighbors``, the step's panel values: dims, metric, group by batch), then laid out by the function the
-UMAP step runs (sclab's port of ``scanpy.tl.umap``, ``sclab.tools.embedding._umap_port.umap``) with each min_dist and
-spread. With the UMAP step's own values (min_dist 0.5, spread 1, spectral, epochs auto, seed 0) and all cells a panel
-is the step's result to the bit. One graph at a time: it is dropped before the next n_neighbors.
+UMAP step runs (``sclab.tools.embedding.umap_layout``, nothing written) with each min_dist and spread, on the graph's
+own representation (the columns the graph was built on). With the UMAP step's own values (min_dist 0.5, spread 1,
+spectral, epochs auto, seed 0) and all cells a panel is the step's result to the bit. One graph at a time: it is dropped
+before the next n_neighbors.
 
 The coordinates go back as one float32 buffer ``coords`` (panels x cells x 2, in the order of ``panels``) and, with a
 cell cap, ``cells`` (uint32, the rows of the subsample, sorted): the host takes them as any plot buffer (take_buffers).
@@ -14,7 +15,6 @@ Progress "UMAP grid" i of n before each layout; Cancel (KeyboardInterrupt) leave
 
 from __future__ import annotations
 
-import contextlib
 import gc
 import math
 import time
@@ -47,14 +47,25 @@ def _numbers(values, name: str, kind=float, lo: float = 0.0, strict: bool = Fals
 
 
 def umap_step_values() -> dict:
-    """What the UMAP step always runs with (it has no min_dist, spread, init, epochs nor seed of its own): the defaults
-    of sclab's port and of the step's function. A panel with other values can't be recorded by the step."""
+    """What the UMAP step runs with by default (its panel's defaults): the defaults of sclab's ``umap_layout``. A panel
+    with other values is not what a Run of the step with its defaults records."""
     import inspect
 
-    from sclab.tools.embedding import _umap_port as port
+    from sclab.tools.embedding import umap_layout
 
-    d = inspect.signature(port.umap).parameters
-    return {"min_dist": d["min_dist"].default, "spread": d["spread"].default, "init": d["init_pos"].default, "n_epochs": None, "seed": 0}
+    d = inspect.signature(umap_layout).parameters
+    return {"min_dist": d["min_dist"].default, "spread": d["spread"].default, "init": d["init"].default, "n_epochs": d["n_epochs"].default, "seed": d["random_state"].default}
+
+
+def _ab_params(spread: float, min_dist: float) -> tuple[float, float]:
+    """umap-learn's ``find_ab_params`` (the curve the layout is fitted to; sclab has no public one): shown per panel."""
+    import numpy as np
+    from scipy.optimize import curve_fit
+
+    xv = np.linspace(0, spread * 3, 300)
+    yv = np.where(xv < min_dist, 1.0, np.exp(-(xv - min_dist) / spread))
+    params, _ = curve_fit(lambda x, a, b: 1.0 / (1.0 + a * x ** (2 * b)), xv, yv)
+    return float(params[0]), float(params[1])
 
 
 def _neighbors_values(width: int) -> dict:
@@ -81,29 +92,6 @@ def _neighbors_values(width: int) -> dict:
     return out
 
 
-@contextlib.contextmanager
-def _pca_init():
-    """umap-learn's ``init="pca"`` in sclab's port, which ports only spectral and random: the port's spectral layout
-    replaced, for this layout, by a PCA of the graph's representation (umap-learn's: PCA with the layout's RandomState,
-    then the same noisy rescale the port applies to the spectral one)."""
-    from sklearn.decomposition import PCA
-
-    from sclab.tools.embedding import _umap_port as port
-
-    spectral = port.spectral_layout
-
-    def pca_layout(data, graph, dim, random_state, metric="euclidean", metric_kwds=None):
-        import numpy as np
-
-        return PCA(n_components=dim, random_state=random_state).fit_transform(np.asarray(data)).astype(np.float32)
-
-    port.spectral_layout = pca_layout
-    try:
-        yield
-    finally:
-        port.spectral_layout = spectral
-
-
 @rpc.method("debug.umap_grid")
 def umap_grid(
     use_rep: str = "X_pca",
@@ -124,7 +112,7 @@ def umap_grid(
     import pandas as pd
 
     from sclab.preprocess import neighbors
-    from sclab.tools.embedding import _umap_port as port
+    from sclab.tools.embedding import umap_layout
 
     rpc._BUFFERS.clear()
     adata = rpc._adata()
@@ -172,21 +160,23 @@ def umap_grid(
         g = ad.AnnData(obs=obs.copy(), obsm={use_rep: X})
         neighbors(g, use_rep=use_rep, dims=tuple(nb["dims"]), n_neighbors=k, metric=nb["metric"], batch_key=nb["batch_key"], random_state=0, backend="auto")
         graph_s = round(time.perf_counter() - t0, 3)
+        gp = g.uns["neighbors"]["params"]  # what the UMAP step reads: the graph, its representation (the dims it used), metric
+        graph = g.obsp["connectivities"]
+        rep_data = g.obsm[gp["use_rep"]][:, : gp["n_pcs"]]
         try:
             for md in mds:
                 for sp in sps:
                     if progress is not None:
                         progress(i, total)
                     t1 = time.perf_counter()
-                    with _pca_init() if init == "pca" else contextlib.nullcontext():
-                        port.umap(g, min_dist=md, spread=sp, maxiter=n_epochs, init_pos="spectral", random_state=seed)
-                    coords[i] = g.obsm.pop("X_umap")
-                    a, b = g.uns["umap"]["params"]["a"], g.uns["umap"]["params"]["b"]
+                    coords[i] = umap_layout(graph, data=rep_data, min_dist=md, spread=sp, init=init, n_epochs=n_epochs, random_state=seed,
+                                            metric=gp.get("metric", "euclidean"))
+                    a, b = _ab_params(sp, md)
                     panels.append({"n_neighbors": k, "min_dist": md, "spread": sp, "a": float(a), "b": float(b),
                                    "seconds": round(time.perf_counter() - t1, 3), "graph_seconds": graph_s})
                     i += 1
         finally:
-            del g  # one graph at a time
+            del g, graph, rep_data  # one graph at a time
             gc.collect()
     if progress is not None:
         progress(total, total)
