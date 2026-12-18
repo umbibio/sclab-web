@@ -29,7 +29,7 @@ export const SO_TEXT = {
   sourceGone: (file: string) => `Can't reopen ${file} · the original file isn't available`,
   open: 'Open…',
   failed: (detail: string) => `Can't start over · ${detail}`,
-  canceled: 'canceled',
+  canceled: 'stopped',
   done: (kept: number) => `Started over · ${fmtCount(kept, 'column')} kept`,
   kept: (names: string[]) => `kept ${names.join(', ')}`,
   cleared: 'cleared all columns',
@@ -37,7 +37,7 @@ export const SO_TEXT = {
   beforeTip: 'Not saved with the dataset',
   restore: 'Restore',
   undone: 'Start over undone',
-  noSource: 'No source to reopen',
+  noSource: "The original file isn't available",
 } as const;
 
 /** Columns above this many get a filter field. */

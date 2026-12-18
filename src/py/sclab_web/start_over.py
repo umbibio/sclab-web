@@ -40,7 +40,7 @@ _STASH: dict[str, pd.DataFrame] = {}
 
 
 #: KeptGone's message: the replay of a start over stops there
-GONE = "Can't replay Started over · its kept columns aren't stored any more"
+GONE = "Can't replay Started over · its kept columns are no longer stored"
 
 #: sidecars older than this go when another is written
 _SIDECAR_DAYS = 30
