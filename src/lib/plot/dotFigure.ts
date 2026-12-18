@@ -27,6 +27,8 @@ export interface DotTheme {
   bg: string;
   font: string;
   mono: string;
+  /** a gene label as drawn (its symbol; docs/contracts/gene-names.md); absent: the gene */
+  show?: (gene: string) => string;
 }
 
 /** The colors and fonts the figure takes from the page's CSS variables. */
@@ -110,11 +112,12 @@ export function dotLayout(ctx: CanvasRenderingContext2D, M: DotMatrix, wAvail: n
     for (const x of list) mx = Math.max(mx, ctx.measureText(x).width);
     return mx;
   };
-  const colLabMax = meas(cols, genesOnX);
+  const sh = theme.show ?? ((g: string) => g);
+  const colLabMax = meas(genesOnX ? cols.map(sh) : cols, genesOnX);
   const nc = Math.max(1, cols.length);
   const nr = Math.max(1, rows.length);
   const bandsOn = !!d.bands && !mini;
-  let rowLabW = Math.ceil(meas(rows, !genesOnX)) + 10;
+  let rowLabW = Math.ceil(meas(genesOnX ? rows : rows.map(sh), !genesOnX)) + 10;
   let bandTop = 0;
   let bandRight = 0;
   let px: number;
@@ -225,6 +228,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     }
   }
 
+  const sh = C.show ?? ((g: string) => g);
   const lab = (text: string, isGene: boolean) => {
     const on = isGene ? text === p.selGene : p.selGroups.includes(text);
     ctx.font = `${on ? '600 ' : ''}12px ${isGene ? C.mono : C.font}`;
@@ -241,7 +245,7 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     const show = on.includes(r) || (r % step === 0 && !on.some((q) => q !== r && Math.abs(q - r) < step));
     if (!show) continue;
     lab(L.rows[r], !L.genesOnX);
-    ctx.fillText(L.rows[r], L.gx - 6, L.gy + (r + 0.5) * L.py);
+    ctx.fillText(L.genesOnX ? L.rows[r] : sh(L.rows[r]), L.gx - 6, L.gy + (r + 0.5) * L.py);
   }
   // column labels (below), rotated when they don't fit
   const cstep = L.px < 9 ? 2 : 1;
@@ -255,12 +259,12 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
       ctx.rotate(-Math.PI / 3);
       ctx.textAlign = 'right';
       ctx.textBaseline = 'middle';
-      ctx.fillText(L.cols[c], 0, 0);
+      ctx.fillText(L.genesOnX ? sh(L.cols[c]) : L.cols[c], 0, 0);
       ctx.restore();
     } else {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(L.cols[c], x, ly);
+      ctx.fillText(L.genesOnX ? sh(L.cols[c]) : L.cols[c], x, ly);
     }
   }
   // bands over the gene blocks (genes from the top N per contrast, grouped by the result's column)

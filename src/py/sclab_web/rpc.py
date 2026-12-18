@@ -3078,15 +3078,23 @@ def _de_rows(key, group, identity=None, max_padj=None):
 @method("result.table")
 def result_table(key: str, group: str, identity: str | None = None, offset: int = 0, limit: int = 250,
                  sort: str | None = None, desc: bool = False, query: str | None = None,
-                 max_padj: float | None = None):
+                 max_padj: float | None = None, label_cols: list | None = None):
     """One group (contrast) of a result's table, filtered, sorted and paged.
     Rows are lists in ``columns`` order (contrast/cell_identity dropped). A scType result: its cell types
-    (_sctype_table; the group, identity and cut-off don't apply)."""
+    (_sctype_table; the group, identity and cut-off don't apply). ``query`` matches the gene, or its value in the var
+    columns ``label_cols`` (the symbols and descriptions the app shows)."""
     if (col := _sctype_column(key)) is not None:
         return _sctype_page(col, offset, limit, sort, desc, query)
     rows = _de_rows(key, group, identity, max_padj)
     if query:
-        rows = rows[rows["gene"].astype(str).str.contains(query, case=False, regex=False)]
+        genes = rows["gene"].astype(str)
+        hit = genes.str.contains(query, case=False, regex=False)
+        var = S.adata.var
+        for c in label_cols or []:
+            if c in var.columns:
+                m = var[c].astype(str).str.contains(query, case=False, regex=False, na=False).to_numpy(dtype=bool)
+                hit |= genes.isin(set(var.index.astype(str)[m]))
+        rows = rows[hit]
     if sort and sort in rows.columns:
         rows = rows.sort_values(sort, ascending=not desc, na_position="last", kind="stable")
     cols = [c for c in rows.columns if c not in ("contrast", "cell_identity")]

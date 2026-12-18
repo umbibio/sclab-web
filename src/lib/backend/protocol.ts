@@ -1709,9 +1709,10 @@ export interface Methods {
   'packages.list': { params: Record<string, never>; result: PackageList };
   /** Results in the open dataset. */
   'results.list': { params: Record<string, never>; result: ResultInfo[] };
-  /** One group of a result, searched (gene substring), sorted and paged. */
+  /** One group of a result, searched (gene substring, or the substring of its value in the var columns `label_cols`:
+   *  symbols, descriptions), sorted and paged. */
   'result.table': {
-    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null; max_padj?: number | null };
+    params: { key: string; group: string; identity?: string | null; offset?: number; limit?: number; sort?: string | null; desc?: boolean; query?: string | null; max_padj?: number | null; label_cols?: string[] | null };
     result: ResultTable;
   };
   /** Volcano points for one group: logFC x -log10(adj. p); genes without either are left out. */

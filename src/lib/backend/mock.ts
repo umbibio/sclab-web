@@ -2845,7 +2845,16 @@ export class MockBackend implements Backend {
         if (!r) throw new BackendError({ type: 'KeyError', message: `No result ${p.key}` });
         let rows = r.rows.get(p.group) ?? [];
         if (p.max_padj != null) rows = rows.filter((x) => x[4] != null && (x[4] as number) <= p.max_padj);
-        if (p.query) rows = rows.filter((x) => String(x[0]).toLowerCase().includes(String(p.query).toLowerCase()));
+        if (p.query) {
+          const q = String(p.query).toLowerCase();
+          const f = (this.varFrame ??= mockVar());
+          const also = new Set<string>();
+          for (const c of p.label_cols ?? []) {
+            const col = f.cols.find((k) => k.name === c);
+            col?.values.forEach((v, i) => v != null && String(v).toLowerCase().includes(q) && also.add(f.index[i]));
+          }
+          rows = rows.filter((x) => String(x[0]).toLowerCase().includes(q) || also.has(String(x[0])));
+        }
         const ci = DE_COLS.indexOf(p.sort);
         if (ci >= 0) rows = [...rows].sort((a, b) => cmpNull(a[ci], b[ci]) * (p.desc ? -1 : 1));
         const off = p.offset ?? 0;
