@@ -6,7 +6,8 @@
      look, not counted). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
-  import { columnLabel, embeddingGone, parseEmbedColumn, rangeError, rangeValue } from '../../plot/embedRange';
+  import { columnLabel, embeddingGone, parseEmbedColumn, rangeValue } from '../../plot/embedRange';
+  import { fieldErrors } from '../../state/fieldErrors.svelte';
   import { cardActive, cardBounds, spanText, tickedOf, type FilterCard } from '../../plot/select';
   import { fmtInt } from '../../state/clock.svelte';
   import { selection } from '../../state/selection.svelte';
@@ -54,17 +55,14 @@
   const fieldText = (x: number) => String(+x.toFixed(dp));
 
   /** an embedding's typed value outside its axis: "UMAP 1 runs from −8.2 to 12.4" (not applied) */
-  let bad = $state('');
+  const bad = $derived(fieldErrors.get(`select:${name}`));
   function field(e: Event, which: 'lo' | 'hi') {
-    const v = Number((e.currentTarget as HTMLInputElement).value);
-    const err = embed ? rangeError(label, v, range?.[0] ?? null, range?.[1] ?? null) : '';
-    bad = err;
-    if (!err) selection.setBound(name, which, v);
+    selection.typeBound(name, which, Number((e.currentTarget as HTMLInputElement).value));
   }
   // a bound moved some other way (the slider, Reset) clears the error
   $effect(() => {
     void [card.t === 'num' ? card.lo : 0, card.t === 'num' ? card.hi : 0];
-    bad = '';
+    fieldErrors.set(`select:${name}`, '');
   });
 </script>
 

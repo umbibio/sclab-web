@@ -8,10 +8,11 @@
      again); Reset (when a value differs from the workflow's) sends `unset: ["filters"]`. -->
 <script lang="ts">
   import type { KeepDropColumn, PanelState } from '../../backend';
-  import { columnLabel, needsEmbedding, parseEmbedColumn, rangeError, rangeValue, spanDp } from '../../plot/embedRange';
+  import { columnLabel, needsEmbedding, parseEmbedColumn, rangeValue, spanDp } from '../../plot/embedRange';
+  import { fieldErrors } from '../../state/fieldErrors.svelte';
   import { numDp } from '../../plot/select';
   import { dataset } from '../../state/dataset.svelte';
-  import { columnValue, controlOf, editedFilters, kdEdited, KD, optionText, readOnlyValue } from '../../state/keepDrop';
+  import { columnValue, controlOf, editedFilters, kdEdited, KD, optionText, readOnlyValue, typedError } from '../../state/keepDrop';
   import { steps } from '../../state/steps.svelte';
   import RangeTrack from '../common/RangeTrack.svelte';
 
@@ -32,6 +33,7 @@
     onedit?.();
   }
   function reset() {
+    for (const c of cols) fieldErrors.set(errKey(c), '');
     steps.unsetValue(name, 'filters');
     onedit?.();
   }
@@ -45,11 +47,12 @@
   const dpOf = (c: KeepDropColumn) => (parseEmbedColumn(c.column) ? spanDp((c.max ?? 0) - (c.min ?? 0)) : numDp([c.min ?? 0, c.max ?? 0], obs.find((o) => o.name === c.column)?.dtype ?? ''));
   const round = (x: number, dp: number) => +x.toFixed(dp);
   /** an embedding coordinate typed outside its axis: its field error ("UMAP 1 runs from −8.2 to 12.4"), nothing sent */
-  let bad = $state<Record<string, string>>({});
+  const errKey = (c: KeepDropColumn) => `kd:${name}:${c.column}`;
+  const bad = $derived(Object.fromEntries(cols.map((c) => [c.column, fieldErrors.get(errKey(c))])));
   function bound(c: KeepDropColumn, which: 'lo' | 'hi', x: number) {
     if (!Number.isFinite(x)) return;
-    const err = parseEmbedColumn(c.column) ? rangeError(columnLabel(c.column), x, c.min ?? null, c.max ?? null) : '';
-    bad = { ...bad, [c.column]: err };
+    const err = typedError(c, x);
+    fieldErrors.set(errKey(c), err);
     if (err) return;
     const dp = dpOf(c);
     const v = round(Math.min(c.max!, Math.max(c.min!, x)), dp);

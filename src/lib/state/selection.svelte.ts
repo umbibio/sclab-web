@@ -26,7 +26,8 @@ import {
   type SelShape,
   type Selection,
 } from '../plot/select';
-import { embedColumn, isEmbedColumn, parseEmbedColumn, roundedRange, spanDp } from '../plot/embedRange';
+import { columnLabel, embedColumn, isEmbedColumn, parseEmbedColumn, rangeError, roundedRange, spanDp } from '../plot/embedRange';
+import { fieldErrors } from './fieldErrors.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { plotData } from './plotData.svelte';
@@ -400,6 +401,17 @@ class SelectionStore {
         return which === 'lo' ? { ...c, lo: Math.min(Math.max(x, range[0]), hi) } : { ...c, hi: Math.max(Math.min(x, range[1]), lo) };
       }),
     );
+  }
+
+  /** A bound typed into a card's field: an embedding value outside its axis is a field error ("UMAP 1 runs from −8.2 to 12.4")
+   *  and is not applied; anything else moves the bound (setBound). Returns the error ('' when applied). */
+  typeBound(name: string, which: 'lo' | 'hi', value: number): string {
+    const d = this.dataOf(name);
+    const range = d?.kind === 'numeric' ? d.range : null;
+    const err = isEmbedColumn(name) ? rangeError(columnLabel(name), value, range?.[0] ?? null, range?.[1] ?? null) : '';
+    fieldErrors.set(`select:${name}`, err);
+    if (!err) this.setBound(name, which, value);
+    return err;
   }
 
   /** An embedding range's bounds back to what they were made as (Reset). */

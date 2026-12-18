@@ -39,6 +39,7 @@ import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
+import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
@@ -691,7 +692,7 @@ function slotIds(w: MockWorkflow): string[] {
 
 const tomlValue = (v: unknown): string =>
   typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(tomlValue).join(', ')}]` : typeof v === 'object' && v !== null
-    ? `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlValue(x)}`).join(', ')} }` : String(v);
+    ? `{ ${Object.entries(v).map(([k, x]) => `${/^[\w-]+$/.test(k) ? k : JSON.stringify(k)} = ${tomlValue(x)}`).join(', ')} }` : String(v);
 
 function toToml(w: MockWorkflow): string {
   const lines = ['sclab_workflow = 1', `name = ${tomlValue(w.name)}`];
@@ -735,7 +736,8 @@ function parseToml(text: string): MockWorkflow {
         }
       }
       if (inner.slice(at).trim()) parts.push(inner.slice(at));
-      return Object.fromEntries(parts.map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }));
+      // a key with a colon is quoted ("obsm:X_umap:0")
+      return Object.fromEntries(parts.map((kv) => { const i = kv.indexOf('='); return [kv.slice(0, i).trim().replace(/^"(.*)"$/, '$1'), value(kv.slice(i + 1))]; }));
     }
     if (v === 'true' || v === 'false') return v === 'true';
     if (v.startsWith('[')) return JSON.parse(v);
@@ -1787,6 +1789,13 @@ export class MockBackend implements Backend {
     );
   }
 
+  /** An embedding's coordinates (one array per dimension); null when the dataset has no such key (the mock's obsm). */
+  private embedCoords(key: string): Float32Array[] | null {
+    if (!MOCK_SUMMARY.obsm.some((o) => o.key === key)) return null;
+    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
+    return key === 'X_umap' ? pl.umap : key === 'X_pca' ? pl.pca : this.gp.coords(key);
+  }
+
   /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask. KeyError for a missing column
    *  or selection; a mask of another length: MaskLengthError (a reason in selection.count). */
   private selMask(p: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, any> | null; mask?: unknown }): Uint8Array {
@@ -1796,6 +1805,19 @@ export class MockBackend implements Backend {
     const m = new Uint8Array(n).fill(1);
     const lit = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
     for (const [name, f] of Object.entries(p.filters ?? {})) {
+      const emb = parseEmbedColumn(name);
+      if (emb) {
+        // sclab's "obsm:<key>:<dim>": an embedding's coordinate takes between, ge or le
+        if (!/^(between|ge|le)$/.test(Object.keys(f)[0] ?? '')) throw valueError(`Filter on '${name}': an embedding takes between, ge or le`);
+        const co = this.embedCoords(emb.key);
+        if (!co) throw new BackendError({ type: 'KeyError', message: `Embedding '${emb.key}' not found: run the earlier steps first` });
+        if (emb.dim >= co.length) throw valueError(`filter '${name}': dim ${emb.dim} out of range, '${emb.key}' has ${co.length} dimensions (0 to ${co.length - 1})`);
+        const c = co[emb.dim];
+        const g = f as { between?: number[]; ge?: number; le?: number };
+        const [a, b] = g.between ? g.between.map(Number) : g.ge != null ? [Number(g.ge), Infinity] : [-Infinity, Number(g.le)];
+        for (let i = 0; i < n; i++) if (!(c[i] >= a && c[i] <= b)) m[i] = 0;
+        continue;
+      }
       const col = obs.cols.find((c) => c.name === name);
       if (!col) throw new BackendError({ type: 'KeyError', message: `column '${name}' not in adata.obs` });
       const v = col.values;
@@ -1851,7 +1873,7 @@ export class MockBackend implements Backend {
     try {
       m = this.selMask(p as never);
     } catch (e) {
-      if (e instanceof BackendError && (e.type === 'KeyError' || e.type === 'MaskLengthError')) return { selected: 0, kept: n, reason: e.message };
+      if (e instanceof BackendError && (e.type === 'KeyError' || e.type === 'MaskLengthError' || e.type === 'ValueError')) return { selected: 0, kept: n, reason: e.message };
       throw e;
     }
     const selected = countMask(m);
@@ -1881,7 +1903,7 @@ export class MockBackend implements Backend {
     const drop = d.drop === true;
     const c = this.selCount({ filters, shape, drop } as never);
     const obs = (this.obsFrame ??= mockObs());
-    const missing = Object.keys(filters ?? {}).find((k) => !obs.cols.some((col) => col.name === k));
+    const missing = Object.keys(filters ?? {}).find((k) => !parseEmbedColumn(k) && !obs.cols.some((col) => col.name === k));
     const n = obs.index.length;
     const ps = (value: unknown) => ({ value, visible: true, enabled: true });
     return {
@@ -1916,8 +1938,15 @@ export class MockBackend implements Backend {
       const op = (['between', 'isin', 'not_in', 'ge', 'le'] as const).find((o) => o in (f ?? {}));
       if (!op) continue;
       const c: KeepDropColumn = { column, op, value: f[op], default: defaults[column]?.[op] ?? null };
+      const emb = parseEmbedColumn(column);
       const col = obs.cols.find((x) => x.name === column);
-      if (op === 'isin' || op === 'not_in') {
+      if (emb) {
+        // an embedding's coordinate: its range, null while the embedding is missing
+        const v = this.embedCoords(emb.key)?.[emb.dim];
+        const r = v ? finiteRange(v) : null;
+        c.min = r ? r[0] : null;
+        c.max = r ? r[1] : null;
+      } else if (op === 'isin' || op === 'not_in') {
         if (!col) c.options = null;
         else if (col.dtype === 'bool') c.options = [true, false];
         else if (col.rank) c.options = [...new Set(col.rank)].sort((a, b) => a - b).map((k) => col.values[col.rank!.indexOf(k)]);

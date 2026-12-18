@@ -5,7 +5,7 @@
 // (designer's specs 2026-12-15 and 2026-12-16). Pure: the panel state and History entries in, text out.
 import type { HistoryEntry, KeepDropColumn, PanelState } from '../backend/protocol';
 import { fmtCount } from '../nb.ts';
-import { filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn } from '../plot/embedRange.ts';
+import { columnLabel, filterRangeText, isEmbedColumn, needsEmbedding, parseEmbedColumn, rangeError } from '../plot/embedRange.ts';
 
 /** sclab's step name (History records it as is) */
 export const KEEP_DROP_STEP = 'filter_rows';
@@ -84,6 +84,12 @@ export function keepDropView(p: PanelState, basisName: (b: string) => string): K
   const sel = p.selected ?? 0;
   const count = `${drop ? 'Drops' : 'Keeps'} ${sel.toLocaleString('en-US')} of ${fmtCount(n, 'cell')}`;
   return { drop, head: lines.length >= 2 ? KD.allMatch : '', lines, count, run: p.run_label || (drop ? 'Drop' : 'Keep') };
+}
+
+/** The field error of a value typed for a slot's column: an embedding coordinate outside its axis ("UMAP 1 runs from −8.2 to
+ *  12.4"); '' for anything else. */
+export function typedError(c: KeepDropColumn, x: number): string {
+  return isEmbedColumn(c.column) ? rangeError(columnLabel(c.column), x, c.min ?? null, c.max ?? null) : '';
 }
 
 /** The reason of a slot whose embedding filters have no embedding yet: "Needs UMAP · run it first" in place of sclab's
