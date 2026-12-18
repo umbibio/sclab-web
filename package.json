@@ -25,6 +25,8 @@
     "test:scale": "node scripts/test-scale.mjs",
     "test:select": "node scripts/test-select.mjs",
     "test:select-state": "node scripts/test-select-state.mjs",
+    "test:embed-range": "node scripts/test-embed-range.mjs",
+    "test:embed-range-ui": "node scripts/test-embed-range-ui.mjs",
     "test:combine": "node scripts/test-combine.mjs",
     "test:ranmarks": "node scripts/test-ranmarks.mjs",
     "test:columns": "node scripts/test-columns.mjs",

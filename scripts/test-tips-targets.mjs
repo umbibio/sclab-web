@@ -4,7 +4,7 @@
 // [attr^=value], descendant space). A disabled tip is skipped, and only the unbuilt ones are disabled.
 //
 //   node scripts/test-tips-targets.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -163,7 +163,15 @@ seen('workspace:analyze', page());
 // ---------------------------------------------------------------- the tips
 const enabled = TIPS.filter((t) => !t.disabled);
 ok(enabled.length >= 18, `${enabled.length} enabled tips`);
+// Targets inside the scatter exist only once the plot's data has loaded (effects, which the SSR render does not run):
+// the element carrying them is checked in the component's source instead.
+const IN_PLOT = { 'axis-range': ['src/lib/ui/plot/Scatter.svelte', 'data-tip="axis-margin"'] };
 for (const t of enabled) {
+  if (IN_PLOT[t.id]) {
+    const [file, needle] = IN_PLOT[t.id];
+    ok(readFileSync(join(root, file), 'utf8').includes(needle), `tip ${t.id}: ${needle} is in ${file}`);
+    continue;
+  }
   ok(found.has(t.id), `tip ${t.id}: its target ${t.target} is in the rendered UI`);
   ok(!t.page || found.get(t.id).includes(t.page), `tip ${t.id}: found on its page ${t.page} (found on ${found.get(t.id)})`);
 }

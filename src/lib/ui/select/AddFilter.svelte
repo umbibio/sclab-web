@@ -4,6 +4,7 @@
      added, Enter adds, Escape closes. Max height 240 px, scrolls; "38 of 126 columns" under it. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
+  import { columnLabel, rangeValue } from '../../plot/embedRange';
   import { spanText } from '../../plot/select';
   import { selection, type FilterColumn } from '../../state/selection.svelte';
   import Icon from '../Icon.svelte';
@@ -29,14 +30,18 @@
     const rec = selection.recent.map((n) => by.get(n)).filter((c): c is FilterColumn => !!c);
     const recSet = new Set(rec.map((c) => c.name));
     const rest = match.filter((c) => !recSet.has(c.name)).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-    return { rec, rest, flat: [...rec, ...rest] };
+    // "Embeddings": one entry per dimension, after the cell columns; found by its label ("UMAP 1") or its key
+    const emb = selection.embeddingColumns.filter((c) => !s || columnLabel(c.name).toLowerCase().includes(s) || c.name.toLowerCase().includes(s));
+    return { rec, rest, emb, flat: [...rec, ...rest, ...emb] };
   });
   const pickable = $derived(opts.flat.filter((c) => !used.has(c.name)));
   const hot = $derived(pickable.length ? pickable[Math.min(idx, pickable.length - 1)].name : '');
   const heads = $derived(!q.trim() && opts.rec.length > 0);
 
   const meta = (c: FilterColumn) =>
-    c.t === 'num' ? (c.range ? spanText(c.range[0], c.range[1], selection.dpOf(c.name, c.range)) : '') : c.nValues != null ? fmtCount(c.nValues, 'value') : '';
+    isEmb(c) ? (c.range ? rangeValue(c.range[0], c.range[1], selection.dpOf(c.name, c.range)) : '') : c.t === 'num' ? (c.range ? spanText(c.range[0], c.range[1], selection.dpOf(c.name, c.range)) : '') : c.nValues != null ? fmtCount(c.nValues, 'value') : '';
+  const isEmb = (c: FilterColumn) => selection.isEmbedding(c.name);
+  const nameOf = (c: FilterColumn) => columnLabel(c.name);
   const typeWord = (c: FilterColumn) => (c.t === 'num' ? 'number' : c.t === 'bool' ? 'boolean' : 'category');
   const icon = (c: FilterColumn) => (c.t === 'num' ? 'hash' : c.t === 'bool' ? 'toggle-left' : 'tags');
 
@@ -75,12 +80,13 @@
     class:hot={c.name === hot}
     role="option"
     aria-selected={c.name === hot}
-    aria-label="{c.name}, {typeWord(c)}{meta(c) ? `, ${meta(c)}` : ''}"
+    aria-label="{nameOf(c)}, {typeWord(c)}{meta(c) ? `, ${meta(c)}` : ''}"
+    title={isEmb(c) ? c.name : undefined}
     disabled={u}
     onclick={() => pick(c.name)}
   >
     <Icon name={icon(c)} size={14} style="color:var(--sc-muted)" />
-    <span class="oname">{c.name}</span>
+    <span class="oname">{nameOf(c)}</span>
     <span class="meta">{u ? 'added' : meta(c)}</span>
   </button>
 {/snippet}
@@ -111,9 +117,11 @@
     {#each opts.rec as c (c.name)}{@render row(c)}{/each}
     {#if heads && opts.rest.length}<div class="head" role="presentation">All columns</div>{/if}
     {#each opts.rest as c (c.name)}{@render row(c)}{/each}
+    {#if opts.emb.length}<div class="head" role="presentation">Embeddings</div>{/if}
+    {#each opts.emb as c (c.name)}{@render row(c)}{/each}
     {#if !opts.flat.length}<div class="none">No columns match</div>{/if}
   </div>
-  <div class="count">{opts.flat.length} of {fmtCount(all.length, 'column')}</div>
+  <div class="count">{opts.rec.length + opts.rest.length} of {fmtCount(all.length, 'column')}</div>
 </div>
 
 <style>

@@ -14,7 +14,9 @@
      read from the keys held once the pointer moved 4 px and while it drags, keys pressed mid-drag too). While dragged:
      replace / add accent 1.5 px with an 8% accent fill, subtract ink-2 dashed 4 4 without fill, intersect accent dotted
      1 3 with the fill. A click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept
-     drawn (ink on a halo; dashed when subtracted). -->
+     drawn (ink on a halo; dashed when subtracted). With `axisBands` (an embedding in 2D) the left and bottom margins take a
+     drag along the axis: a band across the plot, handed over as an axis range (`onband`) with the same modifiers;
+     col-resize / row-resize cursors; no tool needs to be on. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
@@ -51,6 +53,8 @@
     select = null,
     onselect = null,
     outlines = [],
+    axisBands = false,
+    onband = null,
   }: {
     pos: Positions;
     enc: Encoded;
@@ -84,6 +88,9 @@
     onselect?: ((shape: DrawnShape, op: SelOp) => void) | null;
     /** the selection's shapes drawn on this plot (data coordinates; box as its 2 corners): kept as outlines */
     outlines?: { op: SelOp; kind: 'lasso' | 'box'; pts: Pt[] }[];
+    /** the margins take an axis drag (embeddings): the drag's ends in data units of that axis */
+    axisBands?: boolean;
+    onband?: ((axis: 'x' | 'y', lo: number, hi: number, op: SelOp) => void) | null;
   } = $props();
 
   /** drawing: a vertex every this many px of drag; a stroke ending this close to its start closes */
@@ -93,6 +100,10 @@
   const LASSO_STEP_PX = 3;
 
   const PAD = 10;
+  /** the margin an axis drag starts in (embeddings, which draw no tick labels there) */
+  const GUTTER = 16;
+  /** a band's far side: past any plot, clipped */
+  const FAR = 1e9;
   const SETTLE_MS = 140;
   /** a full drawing slower than this moves the bitmap while panning or zooming */
   const SLOW_MS = 12;
@@ -112,8 +123,9 @@
   /** the hovered cell's barcode once known */
   let code = $state<{ i: number; text: string } | null>(null);
 
-  const padL = $derived(ticks ? TICK_MARGIN.l : PAD);
-  const padB = $derived(ticks ? TICK_MARGIN.b : PAD);
+  const gut = $derived(axisBands && !ticks && !ondraw);
+  const padL = $derived(ticks ? TICK_MARGIN.l : gut ? GUTTER : PAD);
+  const padB = $derived(ticks ? TICK_MARGIN.b : gut ? GUTTER : PAD);
   const rect = $derived<Rect>({ l: padL, t: PAD, w: Math.max(10, w - padL - PAD - right), h: Math.max(10, h - PAD - padB) });
   const fit = $derived(fitView(pos.x_range, pos.y_range, rect, equal));
   const view = $derived(zoom ? (equal ? equalize(zoom, rect) : zoom) : fit);
@@ -579,7 +591,7 @@
   let live: Pt[] | null = null;
   let liveAt = { x: 0, y: 0, x0: 0, y0: 0 };
   /** the lasso or box being dragged: its points in data coordinates (box: the two corners), the last one on screen */
-  let sel: { kind: 'lasso' | 'box'; op: SelOp; pts: Pt[]; at: { x: number; y: number; x0: number; y0: number }; moved: boolean } | null = null;
+  let sel: { kind: 'lasso' | 'box'; op: SelOp; pts: Pt[]; at: { x: number; y: number; x0: number; y0: number }; moved: boolean; band?: 'x' | 'y' } | null = null;
 
   const local = (e: MouseEvent) => {
     const r = canvas!.getBoundingClientRect();
@@ -626,6 +638,20 @@
     }
   }
 
+  const clampTo = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+  /** A press in the bottom (x) or left (y) margin: a band along that axis is dragged. */
+  function bandDown(e: PointerEvent, axis: 'x' | 'y') {
+    if (e.button !== 0 || ondraw) return;
+    const p = local(e);
+    const d = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
+    const a: Pt = axis === 'x' ? [d[0], -FAR] : [-FAR, d[1]];
+    sel = { kind: 'box', band: axis, op: 'set', pts: [a, [...a] as Pt], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
+    hoverI = -1;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+
   /** The crosshair follows the pointer (drawing or dragging a shape: crosshair only, no cell). */
   function pointAt(x: number, y: number) {
     pointer = hoverOn && x >= rect.l && x <= rect.l + rect.w && y >= rect.t && y <= rect.t + rect.h ? { x, y } : null;
@@ -650,8 +676,10 @@
       if (!sel.moved && Math.hypot(p.x - sel.at.x0, p.y - sel.at.y0) < MOD_MOVE_PX) return;
       sel.moved = true;
       sel.op = opOf(e);
-      if (sel.kind === 'box') sel.pts[1] = dataAt(p.x, p.y);
-      else {
+      if (sel.kind === 'box') {
+        const d = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
+        sel.pts[1] = sel.band === 'x' ? [d[0], FAR] : sel.band === 'y' ? [FAR, d[1]] : dataAt(p.x, p.y);
+      } else {
         if (Math.hypot(p.x - sel.at.x, p.y - sel.at.y) < LASSO_STEP_PX) return;
         sel.pts.push(dataAt(p.x, p.y));
         sel.at.x = p.x;
@@ -737,7 +765,13 @@
     if (sel) {
       const d = sel;
       sel = null;
-      if (e?.type === 'pointerup' && d.moved) {
+      if (e?.type === 'pointerup' && d.moved && d.band) {
+        // an axis drag: its ends along that axis
+        const p = local(e);
+        const b = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
+        const k = d.band === 'x' ? 0 : 1;
+        onband?.(d.band, Math.min(d.pts[0][k], b[k]), Math.max(d.pts[0][k], b[k]), opOf(e));
+      } else if (e?.type === 'pointerup' && d.moved) {
         const p = local(e);
         d.op = opOf(e);
         if (d.kind === 'box') {
@@ -881,6 +915,28 @@
     onpointercancel={up}
     onpointerleave={leave}
   ></canvas>
+  {#if gut}
+    <!-- the margins: a drag along an axis selects a range on it (no tool needed) -->
+    <div
+      class="margin mx"
+      data-tip="axis-margin"
+      role="presentation"
+      style="left:{rect.l}px;top:{rect.t + rect.h}px;width:{rect.w}px;height:{Math.max(0, h - rect.t - rect.h)}px"
+      onpointerdown={(e) => bandDown(e, 'x')}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+    ></div>
+    <div
+      class="margin my"
+      role="presentation"
+      style="left:0;top:{rect.t}px;width:{rect.l}px;height:{rect.h}px"
+      onpointerdown={(e) => bandDown(e, 'y')}
+      onpointermove={move}
+      onpointerup={up}
+      onpointercancel={up}
+    ></div>
+  {/if}
   {#if readout}
     <HoverReadout {w} {h} {pointer} lines={readout.lines} pills={readout.pills} tip={readout.tip} />
   {/if}
@@ -902,6 +958,16 @@
   }
   canvas.drawing {
     cursor: crosshair;
+  }
+  .margin {
+    position: absolute;
+    touch-action: none;
+  }
+  .mx {
+    cursor: col-resize;
+  }
+  .my {
+    cursor: row-resize;
   }
   canvas.dim {
     opacity: 0.6;

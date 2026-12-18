@@ -105,7 +105,7 @@ eq(selection.recent, ['total_counts', 'leiden'], 'recent columns, newest first')
 const box2 = { ...box, x: [(x0 + x1) / 2, x1] };
 const cells2 = S.inBox(umap.x, umap.y, box2.x[0], box2.x[1], box2.y[0], box2.y[1]);
 selection.apply({ op: 'add', shape: box2, on: 'UMAP', exact: true }, cells2);
-eq([S.modeOf(selection.current), S.maskReason(selection.current), selection.live.cards.length], ['mask', 'several shapes', 2], 'two shapes: as mask, filters kept');
+eq([S.modeOf(selection.current), S.maskReason(selection.current), selection.live.cards.length], ['mask', 'union of selections', 2], 'two shapes: as mask, filters kept');
 selection.removeShapes();
 eq([S.modeOf(selection.current), selection.live.shapes.length], ['code', 0], 'shapes removed: filters only, as code');
 selection.removeFilter('total_counts');

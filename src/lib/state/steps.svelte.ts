@@ -49,7 +49,7 @@ import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
-import { KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
+import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 import { QUEUE_TEXT, widthParam } from './queueModel';
 import { SO_TEXT } from './startOver';
 
@@ -716,7 +716,9 @@ class Steps {
     const noClusters = s?.name === SCTYPE_STEP && this.annotateBy(key) === 'clusters' && this.clusterKey(key) == null ? SCTYPE_NO_CLUSTERS : null;
     // a Keep / Drop slot that would change nothing ("Nothing to keep · all 71 cells match")
     const nothing = s?.name === KEEP_DROP_STEP ? keepDropBlock(p) : null;
-    return { unavailable, blocked: p?.unavailable ?? noClusters ?? p?.reason ?? nothing ?? none };
+    // a Keep / Drop slot filtering an embedding that isn't there: "Needs UMAP · run it first", not sclab's "Embedding … not found"
+    const needs = s?.name === KEEP_DROP_STEP ? embeddingReason(p) : null;
+    return { unavailable, blocked: p?.unavailable ?? noClusters ?? needs ?? p?.reason ?? nothing ?? none };
   }
 
   /** scType's cluster column now: the value set, else the panel's */

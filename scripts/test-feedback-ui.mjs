@@ -135,7 +135,7 @@ ui.screen = 'workspace';
     'the registry: the final ids in order',
   );
   eq(new Set(TIPS.map((t) => t.id)).size, TIPS.length, 'ids are unique');
-  eq(TIPS.filter((t) => t.disabled).map((t) => t.id), ['axis-range'], 'only the unbuilt axis-range tip is disabled');
+  eq(TIPS.filter((t) => t.disabled).map((t) => t.id), [], 'every tip is built (the axis margin carries data-tip="axis-margin")');
   const T = Object.fromEntries(TIPS.map((t) => [t.id, t.text]));
   eq(T['new-workflow'], 'Build your own workflow · pick the steps and their defaults', 'text: new-workflow');
   eq(T['select-modifiers'], 'Shift adds · Alt subtracts · Ctrl intersects', 'text: select-modifiers');
@@ -149,7 +149,7 @@ ui.screen = 'workspace';
   eq(tipText('Controls and Ctrlx', true), 'Controls and Ctrlx', 'Mac: whole word only');
   ok(isMacPlatform({ platform: 'MacIntel' }) && isMacPlatform({ userAgentData: { platform: 'macOS' }, platform: '' }) && !isMacPlatform({ platform: 'Linux x86_64' }) && !isMacPlatform({ userAgentData: { platform: 'Windows' }, platform: 'MacIntel' }), 'Mac detection');
   // a disabled tip never shows
-  eq(pickTip(TIPS.filter((t) => t.id === 'axis-range'), { seen: [], shownOn: new Set(), page: 'workspace:analyze', present: () => true }), null, 'pickTip: a disabled tip is skipped');
+  eq(pickTip(TIPS.filter((t) => t.id === 'axis-range').map((t) => ({ ...t, disabled: true })), { seen: [], shownOn: new Set(), page: 'workspace:analyze', present: () => true }), null, 'pickTip: a disabled tip is skipped');
   tips.registry = [];
   const A = { id: 'a', target: '#a', text: 'Tip A' };
   const B = { id: 'b', target: '#b', text: 'Tip B' };
