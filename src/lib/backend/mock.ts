@@ -1342,6 +1342,15 @@ export class MockBackend implements Backend {
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
+  private varIds = false;
+  /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
+  private vf(): MockFrame {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids) {
+      this.varFrame = mockVar();
+      this.varIds = mockGeneLayout.ids;
+    }
+    return this.varFrame;
+  }
   /** uns["sclab"]["gene_labels"] (var.label_save): the Genes table's Names from / Descriptions from; null: auto */
   private geneLabelChoice: { names: string | null; descs: string | null } | null = null;
   private plotFrame: MockPlot | null = null;
@@ -1351,7 +1360,7 @@ export class MockBackend implements Backend {
   private addDE(historyId: number, groupKey: string) {
     const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
     const genes = mockGeneLayout.ids
-      ? (this.varFrame ??= mockVar()).index.slice(0, 2000)
+      ? this.vf().index.slice(0, 2000)
       : Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
     const groups = Array.from({ length: 8 }, (_, g) => `${g}_vs_rest`);
     let seed = 7;
@@ -1404,7 +1413,7 @@ export class MockBackend implements Backend {
     const short: { label: string; found: number; wanted: number }[] = [];
     if (p.genes) {
       const names = new Map<string, string>();
-      for (const g of [...(this.varFrame ??= mockVar()).index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
+      for (const g of [...this.vf().index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
       for (const g of p.genes) {
         const hit = names.get(g.toLowerCase());
         if (!hit) missing.push(g);
@@ -1762,7 +1771,7 @@ export class MockBackend implements Backend {
     if (!byGroup && info.kind !== 'numeric') return miss('not_numeric', `'${colName}' is not a number`, null, key);
     const layer: string = p.layer ?? 'counts_log1p';
     const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
-    if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
+    if (!this.vf().index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
     if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) return miss('layer', `layer '${layer}' missing`, null, { gene: p.gene, layer, layer_label: label, ...key });
     if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
     let v = mockGene(pl, p.gene);
@@ -2053,7 +2062,7 @@ export class MockBackend implements Backend {
   private columnsHost(): ColumnsHost {
     const self = this;
     return {
-      frame: (axis: Axis) => (axis === 'obs' ? (self.obsFrame ??= mockObs()) : (self.varFrame ??= mockVar())),
+      frame: (axis: Axis) => (axis === 'obs' ? (self.obsFrame ??= mockObs()) : self.vf()),
       get obs() {
         return MOCK_SUMMARY.obs;
       },
@@ -2847,7 +2856,7 @@ export class MockBackend implements Backend {
         if (p.max_padj != null) rows = rows.filter((x) => x[4] != null && (x[4] as number) <= p.max_padj);
         if (p.query) {
           const q = String(p.query).toLowerCase();
-          const f = (this.varFrame ??= mockVar());
+          const f = this.vf();
           const also = new Set<string>();
           for (const c of p.label_cols ?? []) {
             const col = f.cols.find((k) => k.name === c);
@@ -2918,11 +2927,11 @@ export class MockBackend implements Backend {
       }
       case 'var.table':
         await sleep(40);
-        result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        result = frameTable(this.vf(), 'gene', 'gene', p);
         break;
       case 'var.label_info': {
         await sleep(20);
-        const f = (this.varFrame ??= mockVar());
+        const f = this.vf();
         const n = f.index.length;
         const step = Math.max(1, Math.floor(n / 500));
         const columns = f.cols
@@ -2937,7 +2946,7 @@ export class MockBackend implements Backend {
       }
       case 'var.labels': {
         await sleep(30);
-        const f = (this.varFrame ??= mockVar());
+        const f = this.vf();
         const col = (c: string | null) => {
           const x = c ? f.cols.find((k) => k.name === c && k.kind === 'text') : undefined;
           return x ? x.values.map((v) => (v == null || v === '' ? null : String(v))) : null;
@@ -2978,7 +2987,7 @@ export class MockBackend implements Backend {
       case 'var.csv': {
         await sleep(200);
         const obs = method === 'obs.csv';
-        const f = obs ? (this.obsFrame ??= mockObs()) : (this.varFrame ??= mockVar());
+        const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
         const t = frameTable(f, obs ? 'cell' : 'gene', obs ? 'text' : 'gene', { ...p, offset: 0, limit: 0 });
         const cell = (v: Cell) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
         const lines = [t.columns.map((c) => c.name), ...t.rows].map((r) => r.map(cell).join(','));
@@ -3020,7 +3029,7 @@ export class MockBackend implements Backend {
         const obs = (this.obsFrame ??= mockObs());
         const pl = (this.plotFrame ??= mockPlot(obs));
         if (p.gene) {
-          if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
+          if (!this.vf().index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
           // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend
