@@ -102,7 +102,7 @@
       <button type="button" class="quiet" data-strip-remove onclick={() => queue.remove(key)}>{QUEUE_TEXT.remove}</button>
     {/if}
     {#if v.cancel}
-      <button type="button" class="quiet" data-strip-cancel aria-disabled={v.cancelOff} disabled={v.cancelOff} onclick={cancel}>{STRIP_TEXT.cancel}</button>
+      <button type="button" class="quiet" data-strip-cancel disabled={v.cancelOff} onclick={cancel}>{STRIP_TEXT.cancel}</button>
     {/if}
   </span>
   {#if v.bar}

@@ -140,7 +140,8 @@ export function stripView(o: StripInput): StripView {
     if (r.phase === 'native' || r.phase === 'restoring')
       return view({ state: 'attention', tone: 'warn', text: STRIP_TEXT.running('', clock), seeJobs: true, cancel: r.phase === 'native', cancelOff: true, bar });
     if (r.phase === 'cancelling') return view({ state: 'stopping', tone: 'ink', text: STRIP_TEXT.stopping(clock), cancel: true, cancelOff: true, bar });
-    const stage = r.phase === 'saving' ? 'saving restore point' : midLine(r.stage);
+    // "Running · running PCA" says nothing more: such a phase is left out
+    const stage = r.phase === 'saving' ? 'saving restore point' : /^running\b/i.test(r.stage) ? '' : midLine(r.stage);
     const canCancel = r.interrupt && r.phase !== 'installing';
     return view({
       state: 'running',
