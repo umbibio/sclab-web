@@ -40,6 +40,7 @@ import type { S3Auth } from '../storage/s3auth';
 import { bytesSource, discard, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../storage/s3upload';
 import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from './mockPseudotime';
 import { countMask, inBox, inPolygon } from '../plot/select';
+import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
@@ -199,17 +200,35 @@ function mockObs(): MockFrame {
   return { index, cols };
 }
 
+/** Gene labels' layout (docs/contracts/gene-names.md; tests): `false` var_names are symbols with a gene_ids column (10x);
+ *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
+ *  from 20 has none, every 3rd from 16 has no description). Set before the dataset opens. */
+export const mockGeneLayout = { ids: false };
+const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
+const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
+const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
+const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
+const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
+/** Switch the layout (and the summary's var columns). */
+export function setMockGeneLayout(ids: boolean) {
+  mockGeneLayout.ids = ids;
+  MOCK_SUMMARY.var_columns = [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
+  BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
+}
+
 /** adata.var: one row per gene (the MOCK_GENES first), the columns MOCK_SUMMARY lists. */
 function mockVar(): MockFrame {
   const rnd = mockRandom(23);
   const n = MOCK_SUMMARY.n_vars;
-  const index = Array.from({ length: n }, (_, i) => MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`);
+  const index = Array.from({ length: n }, (_, i) => (mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
   // the named genes are the well-expressed ones
   const means = Array.from({ length: n }, (_, i) => +(i < MOCK_GENES.length ? 1 + 3 * rnd() : 5 * rnd() ** 4).toFixed(4));
   const cols: MockFrame['cols'] = MOCK_SUMMARY.var_columns.map((name) => {
     if (name === 'gene_ids') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => `ENSG00000${String(100000 + i * 37).padStart(6, '0')}`) };
     if (name === 'highly_variable') return { name, kind: 'text', dtype: 'bool', values: means.map((m) => (m > 0.5 && rnd() < 0.5 ? 'True' : 'False')) };
     if (name === 'means') return { name, kind: 'number', dtype: 'float64', values: means };
+    if (name === 'symbol') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockSymbolOf(i)) };
+    if (name === 'description') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockDescOf(i)) };
     return { name, kind: 'number', dtype: 'float32', values: Array.from({ length: n }, () => +rnd().toFixed(3)) };
   });
   return { index, cols };
@@ -725,7 +744,7 @@ function slotIds(w: MockWorkflow): string[] {
 
 const tomlValue = (v: unknown): string =>
   typeof v === 'string' ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(tomlValue).join(', ')}]` : typeof v === 'object' && v !== null
-    ? `{ ${Object.entries(v).map(([k, x]) => `${k} = ${tomlValue(x)}`).join(', ')} }` : String(v);
+    ? `{ ${Object.entries(v).map(([k, x]) => `${/^[\w-]+$/.test(k) ? k : JSON.stringify(k)} = ${tomlValue(x)}`).join(', ')} }` : String(v);
 
 function toToml(w: MockWorkflow): string {
   const lines = ['sclab_workflow = 1', `name = ${tomlValue(w.name)}`];
@@ -769,7 +788,8 @@ function parseToml(text: string): MockWorkflow {
         }
       }
       if (inner.slice(at).trim()) parts.push(inner.slice(at));
-      return Object.fromEntries(parts.map((kv) => { const [k, ...x] = kv.split('='); return [k.trim(), value(x.join('='))]; }));
+      // a key with a colon is quoted ("obsm:X_umap:0")
+      return Object.fromEntries(parts.map((kv) => { const i = kv.indexOf('='); return [kv.slice(0, i).trim().replace(/^"(.*)"$/, '$1'), value(kv.slice(i + 1))]; }));
     }
     if (v === 'true' || v === 'false') return v === 'true';
     if (v.startsWith('[')) return JSON.parse(v);
@@ -1361,13 +1381,26 @@ export class MockBackend implements Backend {
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
+  private varIds = false;
+  /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
+  private vf(): MockFrame {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids) {
+      this.varFrame = mockVar();
+      this.varIds = mockGeneLayout.ids;
+    }
+    return this.varFrame;
+  }
+  /** uns["sclab"]["gene_labels"] (var.label_save): the Genes table's Names from / Descriptions from; null: auto */
+  private geneLabelChoice: { names: string | null; descs: string | null } | null = null;
   private plotFrame: MockPlot | null = null;
   private gp = new MockPseudotime();
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
   private addDE(historyId: number, groupKey: string) {
     const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
-    const genes = Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
+    const genes = mockGeneLayout.ids
+      ? this.vf().index.slice(0, 2000)
+      : Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
     const groups = Array.from({ length: 8 }, (_, g) => `${g}_vs_rest`);
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -1419,7 +1452,7 @@ export class MockBackend implements Backend {
     const short: { label: string; found: number; wanted: number }[] = [];
     if (p.genes) {
       const names = new Map<string, string>();
-      for (const g of [...(this.varFrame ??= mockVar()).index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
+      for (const g of [...this.vf().index, ...(r.rows.values().next().value ?? []).map((x) => String(x[0]))]) names.set(g.toLowerCase(), g);
       for (const g of p.genes) {
         const hit = names.get(g.toLowerCase());
         if (!hit) missing.push(g);
@@ -1777,7 +1810,7 @@ export class MockBackend implements Backend {
     if (!byGroup && info.kind !== 'numeric') return miss('not_numeric', `'${colName}' is not a number`, null, key);
     const layer: string = p.layer ?? 'counts_log1p';
     const label: string = layer === 'X' ? (MOCK_SUMMARY.x_name as string) : layer;
-    if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
+    if (!this.vf().index.includes(p.gene)) return miss('gene', `${p.gene} not in the data`, null, { gene: p.gene, layer, layer_label: label, hvg_only: false, ...key });
     if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) return miss('layer', `layer '${layer}' missing`, null, { gene: p.gene, layer, layer_label: label, ...key });
     if (this.lazy && layer === 'counts') throw new BackendError({ type: 'LookupError', message: `${LOAD_FIRST} · counts can't be read in view only` });
     let v = mockGene(pl, p.gene);
@@ -1824,6 +1857,13 @@ export class MockBackend implements Backend {
     );
   }
 
+  /** An embedding's coordinates (one array per dimension); null when the dataset has no such key (the mock's obsm). */
+  private embedCoords(key: string): Float32Array[] | null {
+    if (!MOCK_SUMMARY.obsm.some((o) => o.key === key)) return null;
+    const pl = (this.plotFrame ??= mockPlot((this.obsFrame ??= mockObs())));
+    return key === 'X_umap' ? pl.umap : key === 'X_pca' ? pl.pca : this.gp.coords(key);
+  }
+
   /** sclab's selection_mask on the synthetic data: filters AND shape AND a stored mask. KeyError for a missing column
    *  or selection; a mask of another length: MaskLengthError (a reason in selection.count). */
   private selMask(p: { filters?: Record<string, Record<string, unknown>> | null; shape?: Record<string, any> | null; mask?: unknown }): Uint8Array {
@@ -1833,6 +1873,19 @@ export class MockBackend implements Backend {
     const m = new Uint8Array(n).fill(1);
     const lit = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False') : String(v));
     for (const [name, f] of Object.entries(p.filters ?? {})) {
+      const emb = parseEmbedColumn(name);
+      if (emb) {
+        // sclab's "obsm:<key>:<dim>": an embedding's coordinate takes between, ge or le
+        if (!/^(between|ge|le)$/.test(Object.keys(f)[0] ?? '')) throw valueError(`Filter on '${name}': an embedding takes between, ge or le`);
+        const co = this.embedCoords(emb.key);
+        if (!co) throw new BackendError({ type: 'KeyError', message: `Embedding '${emb.key}' not found: run the earlier steps first` });
+        if (emb.dim >= co.length) throw valueError(`filter '${name}': dim ${emb.dim} out of range, '${emb.key}' has ${co.length} dimensions (0 to ${co.length - 1})`);
+        const c = co[emb.dim];
+        const g = f as { between?: number[]; ge?: number; le?: number };
+        const [a, b] = g.between ? g.between.map(Number) : g.ge != null ? [Number(g.ge), Infinity] : [-Infinity, Number(g.le)];
+        for (let i = 0; i < n; i++) if (!(c[i] >= a && c[i] <= b)) m[i] = 0;
+        continue;
+      }
       const col = obs.cols.find((c) => c.name === name);
       if (!col) throw new BackendError({ type: 'KeyError', message: `column '${name}' not in adata.obs` });
       const v = col.values;
@@ -1888,7 +1941,7 @@ export class MockBackend implements Backend {
     try {
       m = this.selMask(p as never);
     } catch (e) {
-      if (e instanceof BackendError && (e.type === 'KeyError' || e.type === 'MaskLengthError')) return { selected: 0, kept: n, reason: e.message };
+      if (e instanceof BackendError && (e.type === 'KeyError' || e.type === 'MaskLengthError' || e.type === 'ValueError')) return { selected: 0, kept: n, reason: e.message };
       throw e;
     }
     const selected = countMask(m);
@@ -1918,7 +1971,7 @@ export class MockBackend implements Backend {
     const drop = d.drop === true;
     const c = this.selCount({ filters, shape, drop } as never);
     const obs = (this.obsFrame ??= mockObs());
-    const missing = Object.keys(filters ?? {}).find((k) => !obs.cols.some((col) => col.name === k));
+    const missing = Object.keys(filters ?? {}).find((k) => !parseEmbedColumn(k) && !obs.cols.some((col) => col.name === k));
     const n = obs.index.length;
     const ps = (value: unknown) => ({ value, visible: true, enabled: true });
     return {
@@ -1953,8 +2006,15 @@ export class MockBackend implements Backend {
       const op = (['between', 'isin', 'not_in', 'ge', 'le'] as const).find((o) => o in (f ?? {}));
       if (!op) continue;
       const c: KeepDropColumn = { column, op, value: f[op], default: defaults[column]?.[op] ?? null };
+      const emb = parseEmbedColumn(column);
       const col = obs.cols.find((x) => x.name === column);
-      if (op === 'isin' || op === 'not_in') {
+      if (emb) {
+        // an embedding's coordinate: its range, null while the embedding is missing
+        const v = this.embedCoords(emb.key)?.[emb.dim];
+        const r = v ? finiteRange(v) : null;
+        c.min = r ? r[0] : null;
+        c.max = r ? r[1] : null;
+      } else if (op === 'isin' || op === 'not_in') {
         if (!col) c.options = null;
         else if (col.dtype === 'bool') c.options = [true, false];
         else if (col.rank) c.options = [...new Set(col.rank)].sort((a, b) => a - b).map((k) => col.values[col.rank!.indexOf(k)]);
@@ -2068,7 +2128,7 @@ export class MockBackend implements Backend {
   private columnsHost(): ColumnsHost {
     const self = this;
     return {
-      frame: (axis: Axis) => (axis === 'obs' ? (self.obsFrame ??= mockObs()) : (self.varFrame ??= mockVar())),
+      frame: (axis: Axis) => (axis === 'obs' ? (self.obsFrame ??= mockObs()) : self.vf()),
       get obs() {
         return MOCK_SUMMARY.obs;
       },
@@ -2869,7 +2929,16 @@ export class MockBackend implements Backend {
         if (!r) throw new BackendError({ type: 'KeyError', message: `No result ${p.key}` });
         let rows = r.rows.get(p.group) ?? [];
         if (p.max_padj != null) rows = rows.filter((x) => x[4] != null && (x[4] as number) <= p.max_padj);
-        if (p.query) rows = rows.filter((x) => String(x[0]).toLowerCase().includes(String(p.query).toLowerCase()));
+        if (p.query) {
+          const q = String(p.query).toLowerCase();
+          const f = this.vf();
+          const also = new Set<string>();
+          for (const c of p.label_cols ?? []) {
+            const col = f.cols.find((k) => k.name === c);
+            col?.values.forEach((v, i) => v != null && String(v).toLowerCase().includes(q) && also.add(f.index[i]));
+          }
+          rows = rows.filter((x) => String(x[0]).toLowerCase().includes(q) || also.has(String(x[0])));
+        }
         const ci = DE_COLS.indexOf(p.sort);
         if (ci >= 0) rows = [...rows].sort((a, b) => cmpNull(a[ci], b[ci]) * (p.desc ? -1 : 1));
         const off = p.offset ?? 0;
@@ -2933,7 +3002,49 @@ export class MockBackend implements Backend {
       }
       case 'var.table':
         await sleep(40);
-        result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        result = frameTable(this.vf(), 'gene', 'gene', p);
+        break;
+      case 'var.label_info': {
+        await sleep(20);
+        const f = this.vf();
+        const n = f.index.length;
+        const step = Math.max(1, Math.floor(n / 500));
+        const columns = f.cols
+          .filter((c) => c.kind === 'text' && c.dtype !== 'bool')
+          .map((c) => {
+            const has = c.values.filter((v) => v != null && v !== '').length;
+            const differs = c.values.filter((v, i) => v != null && v !== '' && String(v) !== f.index[i]).length;
+            return { name: c.name, filled: has / n, differs: differs / n };
+          });
+        result = { n, sample: f.index.filter((_, i) => i % step === 0).slice(0, 500), columns, saved: this.geneLabelChoice };
+        break;
+      }
+      case 'var.labels': {
+        await sleep(30);
+        const f = this.vf();
+        const col = (c: string | null) => {
+          const x = c ? f.cols.find((k) => k.name === c && k.kind === 'text') : undefined;
+          return x ? x.values.map((v) => (v == null || v === '' ? null : String(v))) : null;
+        };
+        const d = col(p.descs);
+        let descriptions: { codes: number[]; values: string[] } | null = null;
+        if (d) {
+          const values: string[] = [];
+          const at = new Map<string, number>();
+          const codes = d.map((v) => {
+            if (v == null) return -1;
+            if (!at.has(v)) at.set(v, values.push(v) - 1);
+            return at.get(v)!;
+          });
+          descriptions = { codes, values };
+        }
+        result = { ids: [...f.index], names: col(p.names), alt: col(p.alt), descriptions };
+        break;
+      }
+      case 'var.label_save':
+        await sleep(10);
+        this.geneLabelChoice = p.auto ? null : { names: p.names ?? null, descs: p.descs ?? null };
+        result = { ok: true };
         break;
       case 'cells.export_info':
         await sleep(30);
@@ -2951,7 +3062,7 @@ export class MockBackend implements Backend {
       case 'var.csv': {
         await sleep(200);
         const obs = method === 'obs.csv';
-        const f = obs ? (this.obsFrame ??= mockObs()) : (this.varFrame ??= mockVar());
+        const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
         const t = frameTable(f, obs ? 'cell' : 'gene', obs ? 'text' : 'gene', { ...p, offset: 0, limit: 0 });
         const cell = (v: Cell) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
         const lines = [t.columns.map((c) => c.name), ...t.rows].map((r) => r.map(cell).join(','));
@@ -2993,7 +3104,7 @@ export class MockBackend implements Backend {
         const obs = (this.obsFrame ??= mockObs());
         const pl = (this.plotFrame ??= mockPlot(obs));
         if (p.gene) {
-          if (!(this.varFrame ??= mockVar()).index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
+          if (!this.vf().index.includes(p.gene)) throw new BackendError({ type: 'LookupError', message: `gene '${p.gene}' missing` });
           const layer = p.layer ?? 'counts_log1p';
           if (layer !== 'X' && !MOCK_SUMMARY.layers.includes(layer)) throw new BackendError({ type: 'LookupError', message: `layer '${layer}' missing` });
           // a Zarr in view only reads genes from X only (rpc: gene_values), as the real backend

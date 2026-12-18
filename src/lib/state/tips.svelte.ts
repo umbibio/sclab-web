@@ -41,8 +41,7 @@ export const TIP_TEXT = {
 export const TIPS: TipDef[] = [
   { id: 'new-workflow', page: 'workspace:workflows', target: '.gnew', text: 'Build your own workflow · pick the steps and their defaults' },
   { id: 'select-modifiers', page: 'workspace:analyze', target: '[role="toolbar"][aria-label="Plot tools"] [aria-label="Lasso select"]', text: 'Shift adds · Alt subtracts · Ctrl intersects' },
-  // not built: the axis margin of a 2D plot takes no drag yet (needs a `data-tip="axis-margin"` on it); enable with it
-  { id: 'axis-range', page: 'workspace:analyze', target: '[data-tip="axis-margin"]', text: 'Drag along an axis to select a range', disabled: true },
+  { id: 'axis-range', page: 'workspace:analyze', target: '[data-tip="axis-margin"]', text: 'Drag along an axis to select a range' },
   { id: 'pin-view', page: 'workspace:analyze', target: 'button[aria-label="Pin view"]', text: 'Pin this plot to reopen it from Views' },
   { id: 'copy-link', page: 'workspace:analyze', target: '[data-copy-link="plot"]', text: 'Copy a link that reopens this view' },
   { id: 'gene-shortcuts', page: 'workspace:analyze', target: '[data-tip="gene-shortcuts"]', text: 'Open this gene as a violin or strip in one click · the arrow changes the columns' },

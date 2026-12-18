@@ -10,6 +10,7 @@
 import { fmtCount } from '../nb.ts';
 import type { PlotColor } from '../backend/protocol';
 import { fwd, inv, type AxisScale } from './scale.ts';
+import { columnLabel, filterRangeText, isEmbedColumn, rangeText } from './embedRange.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -151,7 +152,15 @@ export type ColType = 'cat' | 'bool' | 'num';
  *  numbers: the bounds, null at the column's end (inactive until moved). `open`: the card's body shows. */
 export type FilterCard =
   | { column: string; t: 'cat' | 'bool'; values: string[]; open: boolean }
-  | { column: string; t: 'num'; lo: number | null; hi: number | null; open: boolean };
+  | {
+      column: string;
+      t: 'num';
+      lo: number | null;
+      hi: number | null;
+      open: boolean;
+      /** an embedding range's bounds as it was made (the drag's, or the ends): Reset goes back to them */
+      init?: [number | null, number | null];
+    };
 
 /** sclab filter_rows filters (one op per obs column; bounds inclusive; a missing value passes only not_in) */
 export type SclabFilter =
@@ -245,6 +254,8 @@ export function valsText(column: string, on: readonly string[]): string {
 export function boundsText(column: string, lo: number, hi: number, range: [number, number], dp: number): string {
   const a = lo > range[0];
   const b = hi < range[1];
+  // an embedding coordinate: "UMAP 1 2.1–5.4" (range-filters contract)
+  if (isEmbedColumn(column)) return rangeText(columnLabel(column), a ? lo : null, b ? hi : null, dp);
   return `${column} ${a && b ? spanText(lo, hi, dp) : a ? `≥ ${fmtNum(lo, dp)}` : `≤ ${fmtNum(hi, dp)}`}`;
 }
 
@@ -493,10 +504,10 @@ function join(a: SclabFilter, b: SclabFilter): SclabFilter | null {
 
 /** Mask reasons of the combinations sclab's filters can't write (placeholders until design words them). */
 export const WHY = {
-  severalShapes: 'several shapes',
+  severalShapes: 'union of selections',
   severalViews: 'shapes on different plots',
   intersected: 'overlap of two shapes',
-  subtracted: 'subtracted shape',
+  subtracted: 'subtraction',
   addedShape: 'shape combined with a filter',
   acrossColumns: 'OR across columns',
   disjoint: 'separate ranges',
@@ -700,6 +711,10 @@ const litText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False')
 
 /** one recorded filter as text: "leiden 0–3", "pct_counts_mt ≤ 8", "batch not in b1" */
 export function filterText(column: string, f: Record<string, unknown>): string {
+  if (isEmbedColumn(column)) {
+    const t = filterRangeText(column, f);
+    if (t) return t;
+  }
   if (Array.isArray(f.between) && f.between.length === 2) {
     const [a, b] = f.between.map(Number);
     return `${column} ${a < 0 ? `${auto(a)} to ${auto(b)}` : `${auto(a)}–${auto(b)}`}`;

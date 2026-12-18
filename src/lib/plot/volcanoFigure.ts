@@ -75,6 +75,8 @@ export interface VolcanoTheme {
   bg: string;
   font: string;
   mono: string;
+  /** a gene label as drawn (its symbol; docs/contracts/gene-names.md); absent: the gene */
+  show?: (gene: string) => string;
 }
 
 /** The colors and fonts the figure takes from the page's CSS variables. */
@@ -243,7 +245,8 @@ export function drawVolcano(ctx: CanvasRenderingContext2D, scale: number, p: Vol
     let labeled = 0;
     for (const j of top.slice(0, 60)) {
       if (labeled >= 10) break;
-      const tw = ctx.measureText(d.genes[j]).width;
+      const text = C.show ? C.show(d.genes[j]) : d.genes[j];
+      const tw = ctx.measureText(text).width;
       let best: { lx: number; ly: number; dir: number; box: (typeof placed)[number] } | null = null;
       const first = d.logfc[j] >= 0 ? 1 : -1;
       search: for (const [ox, oy] of offs) {
@@ -272,9 +275,9 @@ export function drawVolcano(ctx: CanvasRenderingContext2D, scale: number, p: Vol
       ctx.strokeStyle = C.halo;
       ctx.lineWidth = 3;
       ctx.lineJoin = 'round';
-      ctx.strokeText(d.genes[j], best.lx, best.ly);
+      ctx.strokeText(text, best.lx, best.ly);
       ctx.fillStyle = C.ink;
-      ctx.fillText(d.genes[j], best.lx, best.ly);
+      ctx.fillText(text, best.lx, best.ly);
       ctx.lineWidth = 1;
     }
   }

@@ -128,18 +128,9 @@ eq(G.scLoad(null), G.SC_DEF, 'nothing saved: Violins by leiden, Along pseudotime
   eq([G.tooManyGroups(32, 3), G.tooManyGroups(12, 5), G.splitOff(12), G.splitOff(8)], ['96 groups · 60 at most', '', '12 values · 8 at most', ''], 'the limits\' wording');
 }
 
-// ================================================================ gene search ranking, recent, a trend's fit
+// ================================================================ gene search recent, a trend's fit
 {
-  const rows = [
-    { gene: 'XCD3', id: 'ENSG01' },
-    { gene: 'CD3E', id: 'ENSG00000198851' },
-    { gene: 'GNLY', id: 'ENSG0000CD3X' },
-    { gene: 'CD3D', id: 'ENSG00000167286' },
-  ];
-  eq(G.gsRank('cd3', rows).map((r) => r.gene), ['CD3E', 'CD3D', 'XCD3'], 'symbol prefix, then contains; ids only from 4 characters');
-  eq(G.gsRank('0198', rows).map((r) => r.gene), ['CD3E'], 'gene id contains');
-  eq(G.gsRank('  ', rows), [], 'blank: none');
-  eq(G.gsRank('E', Array.from({ length: 20 }, (_, i) => ({ gene: `E${i}`, id: '' }))).length, 8, '8 at most');
+  // the ranking itself: scripts/test-gene-labels.mjs
   eq(G.gsRecent(['A', 'B', 'C', 'D', 'E'], 'C'), ['C', 'A', 'B', 'D', 'E'], 'recent: newest first, no duplicates');
   eq(G.gsRecent(['A', 'B', 'C', 'D', 'E'], 'F'), ['F', 'A', 'B', 'C', 'D'], 'recent: 5 at most');
   const skew = (c) => c === 'total_counts';

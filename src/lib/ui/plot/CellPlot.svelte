@@ -51,7 +51,8 @@
   import { colorRowOf, stripColor, stripRows } from '../../plot/stripColor';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { cellsInShape, drawnToData, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
   import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
@@ -92,6 +93,7 @@
   import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
   import Scatter3D from './Scatter3D.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
 
   let {
     tabId,
@@ -364,8 +366,9 @@
   const spenc = $derived(splitC ? encode(splitC.codes.length, splitC, { highlight: [], colorscale: 'viridis', emphasize: false, gene: false }) : null);
   /** the 1D legend: the groups (violins), the levels (split violins), the strips' color (a column or a gene), else none */
   const lenc1 = $derived(strip ? (sc?.legend ?? null) : (spenc ?? genc));
-  const varShort = $derived(varName(controls.data_key, dist.v, width));
-  const valueLabel = $derived((shown1 ? shown1.values.label || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
+  const varShort = $derived(varName(controls.data_key, dist.v, width, (g) => geneLabels.short(g)));
+  const valueOf = (v: { label: string; gene?: string; layerLabel?: string }) => (v.gene ? `${geneLabels.short(v.gene)} · ${v.layerLabel}` : v.label);
+  const valueLabel = $derived((shown1 ? valueOf(shown1.values) || varShort : varShort) + (shown1 ? scaleSuffix(shown1.values.scale) : ''));
   /** the range selected on this variable, while it alone is the shared selection */
   const range = $derived(
     is1 && shown1 && memo.range?.key === shown1.key && isWholeRange(selCur, memo.range.shape) ? memo.range : null,
@@ -430,13 +433,13 @@
     is1
       ? varShort || 'none'
       : geneY
-        ? `${controls.selected_axes_2} vs ${controls.selected_axes_1}`
+        ? `${geneLabels.short(controls.selected_axes_2)} vs ${controls.selected_axes_1}`
         : meta
           ? `${controls.selected_axes_1} × ${controls.selected_axes_2}`
           : basisName(controls.data_key),
   );
   const axisTitle = (key: string, sc: AxisScale) => {
-    if (meta) return `${key}${scaleSuffix(sc)}`;
+    if (meta) return `${geneY && key === controls.selected_axes_2 ? geneLabels.short(key) : key}${scaleSuffix(sc)}`;
     const i = axisIndex(controls.data_key, key, width);
     return i >= 0 ? componentName(controls.data_key, i) : key;
   };
@@ -452,15 +455,27 @@
     if (is1) return dist.group ?? '';
     if (orderColor) return 'initial order (preview)';
     const c = color;
-    if (c?.kind === 'numeric' && c.gene) return `${c.gene} · ${c.layer_label ?? c.layer ?? 'X'}`;
+    if (c?.kind === 'numeric' && c.gene) return `${geneLabels.short(c.gene)} · ${c.layer_label ?? c.layer ?? 'X'}`;
     if (c) return c.column ?? '';
     const k = kreq;
-    return k ? ('gene' in k ? k.gene : k.column) : 'none';
+    return k ? ('gene' in k ? geneLabels.short(k.gene) : k.column) : 'none';
   });
   /** "colored by", "grouped by", or nothing (1D ungrouped) */
   const capMid = $derived(is1 ? (grouped ? 'grouped by' : '') : 'colored by');
   const legendTitle = $derived(
-    is1 ? (stripColored ? stripBy.slice(stripBy.indexOf(':') + 1) : splitC ? (dist.split ?? '') : (dist.group ?? '')) : orderColor ? 'initial order' : color?.kind === 'numeric' && color.gene ? color.gene : (color?.column ?? ''),
+    is1
+      ? stripColored
+        ? stripBy.startsWith('gene:')
+          ? geneLabels.short(stripBy.slice(5))
+          : stripBy.slice(stripBy.indexOf(':') + 1)
+        : splitC
+          ? (dist.split ?? '')
+          : (dist.group ?? '')
+      : orderColor
+        ? 'initial order'
+        : color?.kind === 'numeric' && color.gene
+          ? geneLabels.short(color.gene)
+          : (color?.column ?? ''),
   );
   const USE_LABELS = { fit: 'Fit', ordered: 'Ordered', unused: 'Not used' } as const;
   const nCells = $derived(is1 ? (shown1 ? fmtInt(shown1.values.values.length) : '') : shown ? fmtInt(shown.pos.n) : '');
@@ -495,7 +510,7 @@
   /** the tooltip's color row: the column (or gene) and the cell's category with its swatch, or its value */
   function colorRow(i: number): ReadoutRow | null {
     const c = color;
-    return c && !orderColor ? colorRowOf(c, i) : null;
+    return c && !orderColor ? colorRowOf(c, i, (g) => geneLabels.short(g)) : null;
   }
 
   /** strips: the hover card's rows of cell i: the group, the value (its own units), the color (none with Color by Group:
@@ -503,7 +518,7 @@
   function pointRows(i: number): ReadoutRow[] {
     const s1 = shown1;
     if (!s1?.group || !dist.group) return [];
-    return stripRows(i, { name: dist.group, color: s1.group }, { name: varShort, raw: s1.values.raw }, scolor);
+    return stripRows(i, { name: dist.group, color: s1.group }, { name: varShort, raw: s1.values.raw }, scolor, (g) => geneLabels.short(g));
   }
 
   /** barcodes of hovered cells, per dataset state (obs.table's index, one row) */
@@ -571,8 +586,23 @@
       // shapes are kept in data units: onto these axes' scales
       out.push({ op: s.op, kind: sh.type, pts: outlineOn(sh, scales) });
     }
+    // the embedding ranges of the cards on these axes: a box (both axes) or a band (one: its far side is off the plot)
+    if (embedAxes && !('missing' in r)) {
+      const far = 1e9;
+      const edge = (dim: number): [number, number] | null => {
+        const c = selCur.filters.find((f) => f.column === embedColumn(r.data_key, dim));
+        if (!c) return null;
+        const f = c.filter;
+        return 'between' in f ? [f.between[0], f.between[1]] : 'ge' in f ? [f.ge, far] : 'le' in f ? [-far, f.le] : null;
+      };
+      const x = edge(Number(r.x));
+      const y = edge(Number(r.y));
+      if (x || y) out.push({ op: 'set', kind: 'box', pts: [[(x ?? [-far, far])[0], (y ?? [-far, far])[0]], [(x ?? [-far, far])[1], (y ?? [-far, far])[1]]] });
+    }
     return out;
   });
+  /** an embedding in 2D: a box or an axis drag there makes range filters on its coordinates */
+  const embedAxes = $derived(dims === '2D' && !meta && !geneY && !drawing && !('missing' in creq));
 
   function onSelect(d: DrawnShape, op: SelOp) {
     const s = shown;
@@ -586,8 +616,52 @@
     const shape: SclabShape = 'x' in dd ? { type: 'box', ...axes, x: dd.x, y: dd.y } : { type: 'lasso', ...axes, ...dd };
     const raw = s.pos.raw ?? { x: s.pos.x, y: s.pos.y };
     const cells = cellsInShape(shape, raw, s.pos, sc);
+    if (embedAxes) {
+      const dm = [Number(r.x), Number(r.y)] as [number, number];
+      // a box on an embedding is two range filters (Ctrl/⌘: narrows what is selected); Shift and Alt need a shape
+      if (shape.type === 'box' && (op === 'set' || op === 'and')) {
+        applied(selection.applyRanges(r.data_key, dm, { x: shape.x, y: shape.y }, extOf(s), cells, op), op);
+        return;
+      }
+      if (op === 'add' || op === 'sub') foldRanges(r.data_key, dm, s, title);
+    }
     const why = r.gene_y ? 'gene on an axis' : shape.type === 'lasso' && shape.scales ? 'log axes' : undefined;
     applied(selection.apply({ op, shape, on: title, exact: !why, why }, cells), op);
+  }
+
+  /** the plot's axes' ends (the embedding's min and max per axis) */
+  const extOf = (s: Shown) => ({ x: s.pos.x_range, y: s.pos.y_range });
+
+  /** Ranges on these axes before a Shift / Alt drag: they become the box they make, so the union or subtraction has a
+   *  shape to combine with (the Select tab then shows the box as a shape, recorded as a cell mask). */
+  function foldRanges(basis: string, dm: [number, number], s: Shown, on: string) {
+    const box = selection.rangeBox(basis, dm, extOf(s));
+    if (!box) return;
+    const shape: SclabShape = { type: 'box', basis, dims: dm, x: box.x, y: box.y };
+    const cells = inBox(s.pos.x, s.pos.y, box.x[0], box.x[1], box.y[0], box.y[1]);
+    selection.foldRanges(basis, dm, { op: 'set', shape, on, exact: true }, cells);
+  }
+
+  /** A drag along an axis (the margin): one range filter on that coordinate; Shift / Alt take it as a box over the
+   *  whole other axis. */
+  function onBand(axis: 'x' | 'y', lo: number, hi: number, op: SelOp) {
+    const s = shown;
+    const r = creq;
+    if (!s || 'missing' in r || !embedAxes) return;
+    const dm: [number, number] = [Number(r.x), Number(r.y)];
+    const ext = extOf(s);
+    const x = axis === 'x';
+    const cells = inRange(x ? s.pos.x : s.pos.y, lo, hi);
+    if (op === 'set' || op === 'and') {
+      applied(selection.applyRanges(r.data_key, dm, x ? { x: [lo, hi], y: null } : { x: null, y: [lo, hi] }, ext, cells, op), op);
+      return;
+    }
+    const ex = x ? ext.y : ext.x;
+    if (!ex) return;
+    const box = x ? { x: [lo, hi] as [number, number], y: ex } : { x: ex, y: [lo, hi] as [number, number] };
+    foldRanges(r.data_key, dm, s, title);
+    const shape: SclabShape = { type: 'box', basis: r.data_key, dims: dm, ...box };
+    applied(selection.apply({ op, shape, on: title, exact: true }, inBox(s.pos.x, s.pos.y, box.x[0], box.x[1], box.y[0], box.y[1])), op);
   }
 
   // ---------------------------------------------------------------- selection modifiers
@@ -860,7 +934,7 @@
         dim={loading}
         {ticks}
         label={aria}
-        axisNames={meta || geneY ? [controls.selected_axes_1, controls.selected_axes_2] : null}
+        axisNames={meta || geneY ? [controls.selected_axes_1, geneY ? geneLabels.short(controls.selected_axes_2) : controls.selected_axes_2] : null}
         colorRow={color && !orderColor ? colorRow : null}
         {barcode}
         {memo}
@@ -869,6 +943,8 @@
         select={selTool}
         onselect={onSelect}
         {outlines}
+        axisBands={embedAxes}
+        onband={onBand}
       />
     {/if}
     {#if badge && pointer}

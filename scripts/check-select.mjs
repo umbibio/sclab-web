@@ -9,6 +9,10 @@
 // slot_label, refused up front) and the replay of that history on the reopened file. The first open lands while the
 // worker's warm-up after boot (warmup.ts + sclab_web.warm, on the worker's queue) is importing: it runs after the step
 // in progress, imports the rest itself, and the later steps are no-ops.
+// Range filters on embedding coordinates (docs/contracts/range-filters.md, sclab dev78 "obsm:<key>:<dim>"): PCA →
+// Neighbors → UMAP, selection.count / Keep with UMAP 1 (and 2) in a range against numpy, the reasons (a missing or
+// too-narrow embedding), the History entry, the generated code and the replay of that history on the reopened file; a
+// Keep / Drop slot on the embedding (panel_state columns with min and max, "not found" before the embedding exists).
 //   node scripts/check-select.mjs <sclab-web root> <synthetic.h5ad>
 import { readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -21,6 +25,7 @@ if (!root || !data) {
   process.exit(2);
 }
 const { inBox, inPolygon, countMask } = await import(pathToFileURL(join(root, 'src/lib/plot/select.ts')).href);
+const { roundedRange, embedColumn, columnLabel } = await import(pathToFileURL(join(root, 'src/lib/plot/embedRange.ts')).href);
 const { PyQueue, warmUp } = await import(pathToFileURL(join(root, 'src/lib/backend/pyodide/warmup.ts')).href);
 const base = join(root, 'public/pyodide') + '/';
 const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
@@ -188,6 +193,90 @@ assert(c.reason && /mask was made on/.test(c.reason), `stale mask reason: ${c.re
 const code = await call('session.code');
 const text = typeof code === 'string' ? code : JSON.stringify(code);
 assert(/filter_rows|select|apply_label|picked/.test(text), 'generated code mentions the selection steps');
+
+// ---------- range filters on embedding coordinates ----------
+await call('dataset.open', { path, name: basename(data) });
+for (const step of ['qc', 'preprocess', 'pca', 'neighbors']) await call('step.run', { step, params: {} });
+{
+  c = await call('selection.count', { filters: { 'obsm:X_2Dumap:0': { ge: 0 } } });
+  assert(c.selected === 0 && /Embedding 'X_2Dumap' not found/.test(c.reason ?? ''), `before UMAP: ${c.reason}`);
+}
+const ru = await call('step.run', { step: 'umap', params: { n_components: 2 } });
+assert(ru.entry.status === 'success' && ru.summary.obsm.some((o) => o.key === 'X_2Dumap' && o.width === 2), 'UMAP ran: obsm X_2Dumap, 2 wide');
+const KEY = 'X_2Dumap';
+const E0 = embedColumn(KEY, 0), E1 = embedColumn(KEY, 1);
+assert(columnLabel(E0) === 'UMAP 1' && columnLabel(E1) === 'UMAP 2', 'the labels: UMAP 1, UMAP 2');
+await call('plot.coords', { data_key: KEY, x: 0, y: 1 });
+const { x: ux, y: uy } = takeBuffers(py);
+const Nu = ux.length;
+const ext = (a) => { let lo = Infinity, hi = -Infinity; for (const v of a) { if (v < lo) lo = v; if (v > hi) hi = v; } return [lo, hi]; };
+const q = (a, f) => Float32Array.from(a).sort()[Math.floor(f * (a.length - 1))];
+const r0 = roundedRange(q(ux, 0.25), q(ux, 0.75), ext(ux));
+const r1 = roundedRange(q(uy, 0.1), q(uy, 0.6), ext(uy));
+const npCount = async (lo0, hi0, lo1, hi1) => Number(await py.runPythonAsync(`
+import numpy as np
+u = np.asarray(sclab_web.rpc._session().adata.obsm["X_2Dumap"])
+m = np.ones(len(u), bool)
+if ${lo0 === null ? 'False' : 'True'}: m &= (u[:, 0] >= ${lo0 ?? 0}) & (u[:, 0] <= ${hi0 ?? 1e30})
+if ${lo1 === null ? 'False' : 'True'}: m &= (u[:, 1] >= ${lo1 ?? 0}) & (u[:, 1] <= ${hi1 ?? 1e30})
+int(m.sum())
+`));
+const jsCount = (lo0, hi0, lo1, hi1) => { let k = 0; for (let i = 0; i < Nu; i++) if ((lo0 === null || (ux[i] >= lo0 && ux[i] <= hi0)) && (lo1 === null || (uy[i] >= lo1 && uy[i] <= hi1))) k++; return k; };
+// one axis (an axis-margin drag): between on UMAP 1
+const f1 = { [E0]: { between: r0 } };
+const want1 = await npCount(r0[0], r0[1], null, null);
+c = await call('selection.count', { filters: f1 });
+assert(c.reason === null && c.selected === want1 && want1 > 0 && want1 < Nu, `UMAP 1 ${r0.join('–')}: sclab ${c.selected} = numpy ${want1} = app ${jsCount(r0[0], r0[1], null, null)}`);
+assert(want1 === jsCount(r0[0], r0[1], null, null), 'the app\'s own count on plot.coords equals numpy');
+// a 2D box: two ranges, with an obs filter ANDed
+const f2 = { [E0]: { between: r0 }, [E1]: { between: r1 } };
+const want2 = await npCount(r0[0], r0[1], r1[0], r1[1]);
+c = await call('selection.count', { filters: f2 });
+assert(c.selected === want2 && want2 === jsCount(r0[0], r0[1], r1[0], r1[1]), `box (two ranges): sclab ${c.selected} = numpy ${want2}`);
+c = await call('selection.count', { filters: { [E0]: { ge: r0[0] }, [E1]: { le: r1[1] } } });
+assert(c.reason === null && c.selected > 0, `ge and le: ${c.selected}`);
+// the reasons
+c = await call('selection.count', { filters: { 'obsm:X_umap:0': { ge: 0 } } });
+assert(c.selected === 0 && /^Embedding 'X_umap' not found/.test(c.reason), `a missing embedding: ${c.reason}`);
+c = await call('selection.count', { filters: { [embedColumn(KEY, 2)]: { ge: 0 } } });
+assert(/dim 2 out of range/.test(c.reason ?? ''), `a missing dimension: ${c.reason}`);
+c = await call('selection.count', { filters: { [E0]: { isin: [0] } } });
+assert(/between, ge or le/.test(c.reason ?? ''), `an embedding takes no "is one of": ${c.reason}`);
+// the slot's panel: columns with min and max
+const SLOT = `sclab_workflow = 1
+name = "Embedding box"
+
+[[steps]]
+step = "filter_rows"
+id = "box"
+label = "Keep a box"
+defaults = { filters = { "${E0}" = { between = [${r0[0]}, ${r0[1]}] }, "${E1}" = { ge = ${r1[0]} } } }
+`;
+await call('workflow.set', { toml: SLOT });
+const sp = await call('step.panel_state', { step: 'filter_rows', slot: 'box' });
+const [s0, s1] = sp.columns;
+const ux0 = ext(ux), uy0 = ext(uy);
+assert(sp.reason === null && s0.column === E0 && s0.op === 'between' && JSON.stringify(s0.value) === JSON.stringify(r0) && Math.abs(s0.min - ux0[0]) < 1e-5 && Math.abs(s0.max - ux0[1]) < 1e-5, `slot panel: ${s0.column} ${s0.op} ${s0.value}, min ${s0.min} max ${s0.max}`);
+assert(s1.op === 'ge' && s1.default === r1[0] && Math.abs(s1.min - uy0[0]) < 1e-5, `slot panel: ${s1.column} ${s1.op} ${s1.value}`);
+assert(sp.selected === await npCount(r0[0], r0[1], r1[0], null), `slot count ${sp.count}: numpy ${sp.selected}`);
+// Keep (the Select tab's Keep): through filter_rows with the filters
+r = await call('step.run', { step: 'filter_rows', params: { filters: f2, n: want2 } });
+assert(r.entry.status === 'success' && r.summary.n_obs === want2 && JSON.stringify(r.entry.params.filters) === JSON.stringify(f2), `Keep UMAP 1 and 2 ranges → ${r.summary.n_obs} cells = numpy ${want2}; the entry carries the filters`);
+const kept = JSON.parse(await py.runPythonAsync('import json; json.dumps(list(map(str, sclab_web.rpc.S.adata.obs_names)))'));
+const cd = await call('session.code');
+const ctext = typeof cd === 'string' ? cd : (cd.code ?? JSON.stringify(cd));
+assert(ctext.includes('obsm["X_2Dumap"]') && /between\(/.test(ctext), 'the generated code reads obsm["X_2Dumap"][:, 0] with between');
+// replay on the reopened file: the whole history (…UMAP, Keep) gives the same cells
+const hist2 = JSON.parse(await py.runPythonAsync('import json, sclab; json.dumps(sclab.read_step_history(sclab_web.rpc._session().adata), default=str)'));
+await call('dataset.open', { path, name: basename(data) });
+const rr = await call('session.replay', { entries: hist2 });
+const kept2 = JSON.parse(await py.runPythonAsync('import json; json.dumps(list(map(str, sclab_web.rpc.S.adata.obs_names)))'));
+assert(rr.n_obs === want2 && kept2.join() === kept.join(), `History replay on the reopened file → the same ${rr.n_obs} cells`);
+// the slot before the embedding exists: sclab's reason (the app shows "Needs UMAP · run it first"), min / max null
+await call('dataset.open', { path, name: basename(data), workflow: SLOT });
+const sb = await call('step.panel_state', { step: 'filter_rows', slot: 'box' });
+assert(/Embedding 'X_2Dumap' not found/.test(sb.reason ?? '') && sb.columns[0].min === null && sb.columns[0].max === null, `slot without the embedding: ${sb.reason}; min / max null`);
+lap('RANGE FILTERS OK');
 
 // ---------- a workflow's Keep / Drop slots ----------
 const TOML = `sclab_workflow = 1

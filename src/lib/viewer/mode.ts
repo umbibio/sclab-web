@@ -36,6 +36,8 @@ export const VIEWER_CALLS: ReadonlySet<string> = new Set([
   'obs.value_counts',
   'obs.describe',
   'var.table',
+  'var.label_info',
+  'var.labels',
   'columns.list',
   'columns.categories',
   // results, read only

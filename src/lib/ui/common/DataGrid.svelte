@@ -17,6 +17,10 @@
     right: boolean;
     mono: boolean;
     text: (v: Cell) => string;
+    /** per cell: monospace (instead of `mono`), a tooltip; the column muted (a gene's ID) */
+    monoOf?: (v: Cell) => boolean;
+    tip?: (v: Cell) => string;
+    muted?: boolean;
     /** cells are buttons acting on the column; the tooltip */
     act?: string;
   }
@@ -85,6 +89,8 @@
 
   const sortLabel = (name: string) => (sort?.column === name ? (sort.desc ? 'descending' : 'ascending') : 'none');
   const cellText = (c: GridColumn, r: Cell[]) => (c.at < 0 ? '' : c.text(r[c.at]));
+  const cellMono = (c: GridColumn, r: Cell[]) => (c.monoOf && c.at >= 0 ? c.monoOf(r[c.at]) : c.mono);
+  const cellTip = (c: GridColumn, r: Cell[]) => (c.tip && c.at >= 0 && r[c.at] !== null ? c.tip(r[c.at]) : undefined);
 
   function pick(e: MouseEvent, r: Cell[]) {
     if (!ent || ent.at < 0) return;
@@ -131,7 +137,7 @@
             onpointerleave={() => onhover?.(null)}
           >
             {#each columns as c (c.name)}
-              <span role="cell" class="cell" class:r={c.right} class:mono={c.mono}>{cellText(c, r)}</span>
+              <span role="cell" class="cell" class:r={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
             {/each}
           </button>
         {:else}
@@ -143,7 +149,7 @@
                   >{cellText(c, r)}</button
                 >
               {:else}
-                <span role="cell" class="cell" class:r={c.right} class:mono={c.mono}>{cellText(c, r)}</span>
+                <span role="cell" class="cell" class:r={c.right} class:mono={cellMono(c, r)} class:muted={c.muted} title={cellTip(c, r)}>{cellText(c, r)}</span>
               {/if}
             {/each}
           </div>
@@ -268,6 +274,11 @@
   }
   .cell.r {
     text-align: right;
+  }
+  .cell.muted,
+  .cell.mono.muted {
+    color: var(--sc-muted);
+    font-weight: var(--sc-fw-regular);
   }
   .cell.mono {
     font-family: var(--sc-font-mono);

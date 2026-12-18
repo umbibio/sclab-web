@@ -12,6 +12,13 @@ import { groupLabel, kindOf, type ColumnSpec, type FigureSpec } from './resultKi
 import { SvelteMap } from 'svelte/reactivity';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
+import { geneLabels } from './geneLabels.svelte';
+import { geneCsvCols, geneCsvVals } from './geneLabels';
+
+/** The gene label columns a result table adds after Gene (docs/contracts/gene-names.md §6), by name: ID (names from a
+ *  column; shown until hidden) and Description (off until shown). Not the result's own columns. */
+export const GENE_ID_COL = '__gene_id';
+export const GENE_DESC_COL = '__gene_desc';
 
 /** Rows a page of the table holds. */
 export const PAGE = 250;
@@ -93,6 +100,13 @@ class Results {
   /** Columns left out of each result's table (Columns menu), by uns key: the user's choice for the session, kept
    *  through reloads and dataset opens; a column the result no longer has is dropped (apply). */
   hidden = $state<Record<string, string[]>>({});
+  /** The gene label columns per result (GENE_ID_COL, GENE_DESC_COL): ID on and Description off until the Columns menu
+   *  says otherwise. */
+  geneCols = $state<Record<string, { id: boolean; desc: boolean }>>({});
+
+  geneColsOf(key: string): { id: boolean; desc: boolean } {
+    return this.geneCols[key] ?? { id: true, desc: false };
+  }
 
   /** The last table page each result showed: a view mounted while Python is busy shows it until it can fetch; the
    *  Export menu reads its row count. */
@@ -293,6 +307,10 @@ class Results {
 
   /** Columns menu: hide or show one column of a result's table. */
   setHidden(key: string, column: string, hide: boolean) {
+    if (column === GENE_ID_COL || column === GENE_DESC_COL) {
+      this.geneCols[key] = { ...this.geneColsOf(key), [column === GENE_ID_COL ? 'id' : 'desc']: !hide };
+      return;
+    }
     const h = (this.hidden[key] ?? []).filter((c) => c !== column);
     this.hidden[key] = hide ? [...h, column] : h;
     const v = this.views[key];
@@ -301,6 +319,7 @@ class Results {
 
   showAll(key: string) {
     this.hidden[key] = [];
+    this.geneCols[key] = { id: true, desc: true };
   }
 
   // ---------------------------------------------------------------- data
@@ -321,6 +340,7 @@ class Results {
       desc: v.desc,
       query: 'query' in o ? o.query : v.q.trim() || null,
       max_padj: 'padj' in o ? o.padj : v.padj,
+      label_cols: [geneLabels.cols.names, geneLabels.cols.descs].filter((c): c is string => !!c),
     });
   }
 
@@ -357,7 +377,12 @@ class Results {
     }
     const g = all.columns.indexOf(this.entityColumn(info) ?? 'gene');
     const q = v.q.trim().toLowerCase();
-    let rows = all.rows.filter((r) => inside.has(String(r[g])) && (!q || String(r[g]).toLowerCase().includes(q)));
+    const match = (id: string) => {
+      if (id.toLowerCase().includes(q)) return true;
+      const l = geneLabels.label(id);
+      return !!(l.symbol?.toLowerCase().includes(q) || l.description?.toLowerCase().includes(q));
+    };
+    let rows = all.rows.filter((r) => inside.has(String(r[g])) && (!q || match(String(r[g]))));
     const si = v.sort ? all.columns.indexOf(v.sort) : -1;
     if (si >= 0) {
       const sign = v.desc ? -1 : 1;
@@ -441,7 +466,16 @@ class Results {
       const keep = this.visibleColumns(info, 'full').map((c) => c.name).filter((c) => columns.includes(c));
       const at = keep.map((c) => columns.indexOf(c));
       rows = rows.map((r) => at.map((i) => r[i]));
-      const text = [keep.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
+      // a gene column: gene_id and symbol (and description when the dataset has them) in its place (gene-names.md §6)
+      const ent = this.entityColumn(info);
+      const gi = ent && info.columns.find((c) => c.name === ent)?.kind === 'gene' ? keep.indexOf(ent) : -1;
+      let head: string[] = keep;
+      if (gi >= 0) {
+        const hasDesc = geneLabels.hasDesc;
+        head = [...keep.slice(0, gi), ...geneCsvCols(hasDesc), ...keep.slice(gi + 1)];
+        rows = rows.map((r) => [...r.slice(0, gi), ...geneCsvVals(geneLabels.label(String(r[gi] ?? '')), hasDesc, geneLabels.symbols), ...r.slice(gi + 1)]);
+      }
+      const text = [head.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\n') + '\n';
       const part = [info.key, v.group, v.identity].filter((x) => x !== null && x !== '').join('.');
       saveText(`${baseName(dataset.summary?.name)}.${part}.csv`, text, 'text/csv');
       toasts.push('info', `Exported ${groupLabel(v.group)} · ${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'row' : 'rows'}`);

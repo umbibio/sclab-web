@@ -17,6 +17,7 @@
   import { toErrorInfo } from '../../state/runtime.svelte';
   import NeedsLoad from '../workspace/NeedsLoad.svelte';
   import { steps } from '../../state/steps.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
 
   let {
     resultKey,
@@ -150,7 +151,7 @@
 
   let theme = $state.raw<DotTheme | null>(null);
   $effect(() => {
-    if (canvas) theme = dotTheme(canvas);
+    if (canvas) theme = { ...dotTheme(canvas), show: (g) => geneLabels.short(g) };
   });
 
   /** a context to measure labels with */
@@ -188,7 +189,7 @@
    *  not resampled), and its size (CSS px). Holds the data and the theme of this moment. */
   export function snapshot(): { w: number; h: number; render: (ctx: CanvasRenderingContext2D, scale: number) => void } | null {
     if (!canvas || !M) return null;
-    const t = dotTheme(canvas);
+    const t = { ...dotTheme(canvas), show: (g: string) => geneLabels.short(g) };
     const ctx = measurer();
     if (!ctx) return null;
     const lay = dotLayout(ctx, M, 0, 0, mini, swap, t);
@@ -256,7 +257,7 @@
       <canvas bind:this={canvas} aria-label={aria} class:pick={pointer} style="width:{L?.W ?? 0}px;height:{L?.H ?? 0}px" onpointermove={move} onpointerleave={leave} onclick={click}></canvas>
       {#if tip}
         <div class="tip" role="tooltip" style={tip.style}>
-          <strong>{tip.gene}</strong>
+          <strong title={geneLabels.tip(tip.gene)}>{geneLabels.short(tip.gene)}</strong>
           {#each tip.lines as l (l)}<span>{l}</span>{/each}
         </div>
       {/if}

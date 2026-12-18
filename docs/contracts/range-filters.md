@@ -38,3 +38,10 @@ Keep/Drop and Select filters on embedding coordinates (sclab 0.5.0.dev78). The b
 ## Out of range
 
 Field error: "UMAP 1 runs from −8.2 to 12.4".
+
+## Built (web)
+
+- Labels, texts, precision and the messages: `src/lib/plot/embedRange.ts` (tests: `test:embed-range`). `X_2Dumap` reads "UMAP", `X_3Dumap` "UMAP 3D".
+- Plain box on an embedding → two cards; axis-margin drag (left and bottom margin of a 2D embedding, 16 px, no tool needed) → one. Ctrl/⌘ narrows (a range on the same coordinate meets); a plain drag replaces the drawn ranges and keeps obs cards. Shift/Alt fold the ranges into one box part first, so the union or subtraction is a cell mask ("union of selections" / "subtraction"). Lasso and 3D stay as they were.
+- Cards: raw key in the tooltip, Reset back to the drag's ends, typed values outside the axis give the field error and are not applied.
+- Slot and Select flows: `test:embed-range-ui`; real backend: `scripts/check-select.mjs` ("RANGE FILTERS OK").

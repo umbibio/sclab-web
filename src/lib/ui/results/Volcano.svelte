@@ -9,6 +9,9 @@
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { fmtNum } from '../../state/resultKinds';
   import { clamp, drawVolcano, LFC_CUT, volcanoLeft, volcanoRange, volcanoTheme, type VolcanoDraw, type VolcanoTheme } from '../../plot/volcanoFigure';
+  import { geneLabels } from '../../state/geneLabels.svelte';
+  /** a gene as the figure labels it: its symbol */
+  const geneShow = (g: string) => geneLabels.short(g);
 
   let {
     resultKey,
@@ -180,14 +183,14 @@
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);
     const ctx = cv.getContext('2d');
-    if (ctx) drawVolcano(ctx, dpr, figure(volcanoTheme(cv), true));
+    if (ctx) drawVolcano(ctx, dpr, figure({ ...volcanoTheme(cv), show: geneShow }, true));
   }
 
   /** The figure as it is now, to be drawn again at any scale (Pin: the PNG is drawn at the Views dpi, not resampled).
    *  Holds the data and the theme of this moment. */
   export function snapshot(): ((ctx: CanvasRenderingContext2D, scale: number) => void) | null {
     if (!canvas || w <= 0 || h <= 0) return null;
-    const fig = figure(volcanoTheme(canvas), false);
+    const fig = figure({ ...volcanoTheme(canvas), show: geneShow }, false);
     return (ctx, scale) => drawVolcano(ctx, scale, fig, true);
   }
 
@@ -308,7 +311,7 @@
   ></canvas>
   {#if tip}
     <div class="tip" role="tooltip" style={tip.style}>
-      <strong>{tip.gene}</strong>
+      <strong title={geneLabels.tip(tip.gene)}>{geneLabels.short(tip.gene)}</strong>
       {#each tip.lines as l (l)}<span>{l}</span>{/each}
     </div>
   {/if}

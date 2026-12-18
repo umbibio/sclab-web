@@ -8,7 +8,8 @@
   import { fmtInt } from '../../state/clock.svelte';
   import { plots } from '../../state/plots.svelte';
   import { fmtCell, groupParts, kindOf } from '../../state/resultKinds';
-  import { PAGE, results, type ResultViewState } from '../../state/results.svelte';
+  import { GENE_DESC_COL, GENE_ID_COL, PAGE, results, type ResultViewState } from '../../state/results.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
   import { steps } from '../../state/steps.svelte';
   import ColumnsMenu from '../common/ColumnsMenu.svelte';
@@ -35,9 +36,23 @@
   const eff = $derived(view.sort !== null ? { column: view.sort, desc: view.desc } : kind.defaultSort(info));
   const cols = $derived(results.visibleColumns(info, size));
   /** what the Columns menu lists: every column the result has but the entity column (always shown) */
-  const choosable = $derived(
-    kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && !entity(c.name)).map((c) => ({ name: c.name, label: c.label(parts) })),
-  );
+  /** a gene column's label columns (gene-names.md §6): "ID" when names come from a column, "Description" when the
+   *  dataset has them; in the Columns menu */
+  const hasGene = $derived(info.columns.some((x) => x.kind === 'gene'));
+  const extraCols = $derived([
+    ...(hasGene && geneLabels.named ? [{ name: GENE_ID_COL, label: 'ID' }] : []),
+    ...(hasGene && geneLabels.cols.descs ? [{ name: GENE_DESC_COL, label: 'Description' }] : []),
+  ]);
+  const choosable = $derived([
+    ...kind.columns.filter((c) => info.columns.some((x) => x.name === c.name) && !entity(c.name)).map((c) => ({ name: c.name, label: c.label(parts) })),
+    ...extraCols.map((c) => ({ name: c.name, label: c.label })),
+  ]);
+  const gc = $derived(results.geneColsOf(info.key));
+  /** the hidden list the Columns menu shows: the result's, ID when off, Description unless on */
+  const menuHidden = $derived([
+    ...(results.hidden[info.key] ?? []),
+    ...extraCols.filter((c) => (c.name === GENE_ID_COL ? !gc.id : !gc.desc)).map((c) => c.name),
+  ]);
   /** entity type by column name (from the result, not the registry) */
   const entity = (name: string) => {
     const k = info.columns.find((x) => x.name === name)?.kind;
@@ -161,7 +176,7 @@
   const total = $derived(shown?.total ?? 0);
   /** "· 6 of 8 columns" once the user hides one, as in Cells/Genes */
   const colsPart = $derived.by(() => {
-    const h = results.hidden[info.key] ?? [];
+    const h = menuHidden;
     const n = choosable.filter((c) => h.includes(c.name)).length;
     return n ? ` · ${fmtInt(choosable.length - n)} of ${fmtCount(choosable.length, 'column')}` : '';
   });
@@ -179,19 +194,38 @@
     hiddenMatches ? '' : brush ? 'No genes in the box' : view.q.trim() ? 'No matches' : view.padj !== null ? `No genes at adj. p ≤ ${view.padj}` : `No ${kind.unit[1]}`,
   );
 
-  /** the registry's columns as the grid shows them */
-  const gridCols = $derived<GridColumn[]>(
-    cols.map((c, i) => ({
-      name: c.name,
-      label: (!full && c.short) || c.label(parts),
-      title: c.title ?? (c.short ? c.label(parts) : undefined),
-      at: idx[i],
-      w: full ? (c.wf ?? c.w) : c.w,
-      right: i > 0,
-      mono: entity(c.name) === 'gene',
-      text: (v) => fmtCell(v, c.format),
-    })),
-  );
+  /** the registry's columns as the grid shows them; a gene column shows the symbol (the id in the tooltip), then the ID
+   *  and Description columns when on */
+  const gridCols = $derived.by<GridColumn[]>(() => {
+    const out: GridColumn[] = [];
+    cols.forEach((c, i) => {
+      const gene = entity(c.name) === 'gene';
+      const col: GridColumn = {
+        name: c.name,
+        label: (!full && c.short) || c.label(parts),
+        title: c.title ?? (c.short ? c.label(parts) : undefined),
+        at: idx[i],
+        w: full ? (c.wf ?? c.w) : c.w,
+        right: i > 0,
+        mono: gene,
+        text: (v) => fmtCell(v, c.format),
+      };
+      if (!gene) {
+        out.push(col);
+        return;
+      }
+      const id = (v: unknown) => (v === null ? '' : String(v));
+      out.push({ ...col, text: (v) => geneLabels.short(id(v)), monoOf: (v) => geneLabels.keepMono(id(v)), tip: (v) => geneLabels.tip(id(v)) });
+      const w = full ? 'minmax(112px,1fr)' : 'minmax(0,1fr)';
+      if (extraCols.some((x) => x.name === GENE_ID_COL) && gc.id)
+        out.push({ name: GENE_ID_COL, label: 'ID', at: idx[i], w, right: false, mono: true, muted: true, text: (v) => id(v) });
+      if (extraCols.some((x) => x.name === GENE_DESC_COL) && gc.desc)
+        out.push({ name: GENE_DESC_COL, label: 'Description', at: idx[i], w: full ? 'minmax(160px,2fr)' : 'minmax(0,1.5fr)', right: false, mono: false, muted: true, text: (v) => geneLabels.label(id(v)).description ?? '', tip: (v) => geneLabels.label(id(v)).description ?? '' });
+    });
+    return out;
+  });
+  /** the grid's entity column (the gene's own; the added label columns shift the others) */
+  const gridEnt = $derived(entCol < 0 ? -1 : gridCols.findIndex((c) => c.name === cols[entCol].name));
 </script>
 
 <div class="pane">
@@ -215,7 +249,7 @@
     <ColumnsMenu
       small
       columns={choosable}
-      hidden={results.hidden[info.key] ?? []}
+      hidden={menuHidden}
       onset={(c, h) => results.setHidden(info.key, c, h)}
       onshowall={() => results.showAll(info.key)}
     />
@@ -234,7 +268,7 @@
     }}
     {full}
     dim={loading && !!shown}
-    entity={entCol}
+    entity={gridEnt}
     onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, e.ctrlKey || e.metaKey, e)}
     selected={geneRows ? selectedGene : null}
     hover={geneRows ? results.hoverGene : null}

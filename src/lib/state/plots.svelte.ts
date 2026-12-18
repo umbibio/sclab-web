@@ -14,8 +14,12 @@ import { dataset } from './dataset.svelte';
 import { groupLabel } from './resultKinds';
 import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
 import { catColumns, dataSig, genesKey, genesName, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
+import { geneLabels } from './geneLabels.svelte';
 
 export const MAIN = 'main';
+
+/** A gene as titles show it (docs/contracts/gene-names.md): its symbol, else the id. */
+const geneShort = (g: string) => geneLabels.short(g);
 
 /** What a plot is colored by: a gene, or an obs column. */
 export type ColorBy = { gene: string; column?: undefined } | { column: string; gene?: undefined };
@@ -282,10 +286,12 @@ export function varParts(v: string): { t: 'comp' | 'obs' | 'gene'; name: string 
   return m ? { t: m[1] as 'comp' | 'obs' | 'gene', name: m[2] } : null;
 }
 
-/** A 1D variable as the plot names it: "PC1", "total_counts", "CD3E". */
-export function varName(dataKey: string, v: string, width = Infinity): string {
+/** A 1D variable as the plot names it: "PC1", "total_counts", "CD3E". `show`: a gene as the app shows it (its symbol;
+ *  code keeps the id). */
+export function varName(dataKey: string, v: string, width = Infinity, show: (gene: string) => string = (g) => g): string {
   const p = varParts(v);
   if (!p) return '';
+  if (p.t === 'gene') return show(p.name);
   if (p.t !== 'comp') return p.name;
   const i = axisIndex(dataKey, p.name, width);
   return i >= 0 ? componentName(dataKey, i) : p.name;
@@ -529,7 +535,7 @@ export function dimsTitle(c: PlotControls, s: DatasetSummary | null = dataset.su
   if (d === '3D') return `${basisName(c.data_key)} · 3D`;
   if (d !== '1D') return null;
   const dist = distOf(c, s);
-  const v = varName(c.data_key, dist.v, widthOf(s, c.data_key)) || 'none';
+  const v = varName(c.data_key, dist.v, widthOf(s, c.data_key), geneShort) || 'none';
   return dist.group ? `${v} by ${dist.group}` : `${v} · ${dist.hist === 'density' ? 'density' : 'histogram'}`;
 }
 
@@ -646,14 +652,14 @@ class Plots {
       const c = colorOf(t.controls);
       const d = dimsOf(t.controls);
       if (d === '1D') return dimsTitle(t.controls)!;
-      return `${d === '3D' ? dimsTitle(t.controls) : plotTitle(t.controls)} · ${c ? colorName(c) : 'none'}`;
+      return `${d === '3D' ? dimsTitle(t.controls) : plotTitle(t.controls)} · ${c ? (c.gene ? geneShort(c.gene) : c.column) : 'none'}`;
     }
     if (t.kind === 'dot') return `Dot plot · ${t.groupby}${t.identity !== null ? ` · ${t.identity}` : ''}`;
-    if (t.kind === 'expr') return `${t.expr.gene} vs ${t.expr.x}`;
+    if (t.kind === 'expr') return `${geneShort(t.expr.gene)} vs ${t.expr.x}`;
     if (t.kind === 'fitpreview') return 'Pseudotime · fit preview';
     if (t.kind === 'start') return 'Pseudotime · start';
     if (t.kind === 'variance') return 'PCA · variance ratio';
-    if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x));
+    if (t.kind === 'genes') return genesName(t, xKind(dataset.summary, t.x), geneShort);
     return `Volcano · ${groupLabel(t.group)}${t.identity !== null ? ` · ${t.identity}` : ''}`;
   }
 

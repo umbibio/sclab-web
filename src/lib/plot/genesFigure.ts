@@ -11,6 +11,8 @@ import { AXIS_W, scaleModel, catModel, drawAxis, drawCat, drawNum, geometry, num
 /** What a Genes figure shows (a tab's or a pinned view's settings). */
 export interface GenesFig {
   gene: string;
+  /** the gene as titles show it (its symbol; docs/contracts/gene-names.md), `gene` when absent */
+  label?: string;
   layer: string | null;
   x: string;
   split: string;
@@ -91,7 +93,7 @@ function paintGenes(ctx: CanvasRenderingContext2D, th: GenesTheme, bg: string, m
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, AXIS_W + G.cw, H);
   const Ys = yScale(m, G);
-  drawAxis(ctx, th, G, Ys, `${f.gene} · ${layerLabel}`, f.x);
+  drawAxis(ctx, th, G, Ys, `${f.label ?? f.gene} · ${layerLabel}`, f.x);
   ctx.translate(AXIS_W, 0);
   if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, f.o, -1);
   else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, f.o, f.x, -1);
