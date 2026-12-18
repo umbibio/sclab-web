@@ -1,45 +1,40 @@
-// Gene search (HANDOFF "Gene search in the plot area"; the Genes tab's Gene field): matches over the gene names and, when
-// the data has them, the gene ids (var.table's search covers both), ranked as the design lists them; and the genes chosen
-// in this session ("Recent", newest first).
+// Gene search (HANDOFF "Gene search in the plot area"; the Genes tab's Gene field; docs/contracts/gene-names.md "Lookup"):
+// matches on the id, then the symbol, then the other id, then the description (geneLabels.ts gsRankLabels), over every
+// gene when the dataset's labels are read (geneLabels.svelte.ts), else over var.table's search of the var_names; and
+// the genes chosen in this session ("Recent", newest first).
 import { runtime } from './runtime.svelte';
-import { dataset } from './dataset.svelte';
-import { geneIdColumn, gsRank, gsRecent } from './genes';
+import { geneLabels } from './geneLabels.svelte';
+import { gsRecent, GS_MAX } from './genes';
+import { gsRankLabels, type GeneHit } from './geneLabels';
 
-export interface GeneHit {
-  gene: string;
-  /** the gene id ('' when the data has no id column) */
-  id: string;
-}
+export type { GeneHit } from './geneLabels';
 
 class GeneSearch {
   /** genes chosen in this session, newest first (at most 5) */
   recent = $state<string[]>([]);
-  /** gene ids of the recent genes, as found */
-  private ids = new Map<string, string>();
-
-  idOf(gene: string): string {
-    return this.ids.get(gene) ?? '';
-  }
 
   /** Remember a chosen gene. */
   chose(gene: string) {
     if (gene) this.recent = gsRecent(this.recent, gene);
   }
 
-  /** Matches for `q` (at most 8): symbol prefix, symbol contains, then id contains (from 4 characters). */
-  async search(q: string): Promise<GeneHit[]> {
+  /** A recent gene as a row (no match to bold). */
+  row(gene: string): GeneHit {
+    return { ...geneLabels.label(gene), field: 'id', at: -1, len: 0 };
+  }
+
+  /** Matches for `q` (at most `max`, 8 by default). */
+  async search(q: string, max = GS_MAX): Promise<GeneHit[]> {
     const t = q.trim();
     if (!t) return [];
-    const idCol = geneIdColumn(dataset.summary);
-    const page = await runtime.backend.call('var.table', { query: t, limit: 200, columns: idCol ? [idCol] : [] });
-    const rows = page.rows.map((r) => ({ gene: String(r[0]), id: idCol && r[1] != null ? String(r[1]) : '' }));
-    for (const r of rows) if (r.id) this.ids.set(r.gene, r.id);
-    return gsRank(t, rows);
+    const ix = geneLabels.index;
+    if (ix) return ix.search(t, max);
+    const page = await runtime.backend.call('var.table', { query: t, limit: 200, columns: [] });
+    return gsRankLabels(t, page.rows.map((r) => ({ id: String(r[0]) })), max);
   }
 
   reset() {
     this.recent = [];
-    this.ids.clear();
   }
 }
 

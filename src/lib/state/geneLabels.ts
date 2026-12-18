@@ -1,0 +1,273 @@
+// Gene labels (docs/contracts/gene-names.md): a gene's id (its var_name, the stable key), symbol, description and other
+// id, and the rules on them: whether var_names are ids or symbols, which var columns give names and descriptions, the
+// search ranking, and how a gene shows (short text, tooltip, History). Pure (no runes), so node tests can import it.
+
+/** A gene as the app shows it. `id`: the var_name (what views, steps and History store). `symbol`: from a names column
+ *  (var_names are ids). `altId`: another id column (var_names are symbols, e.g. 10x's gene_ids). */
+export interface GeneLabel {
+  id: string;
+  symbol?: string;
+  description?: string;
+  altId?: string;
+}
+
+// ---------------------------------------------------------------- are var_names ids?
+
+export type GeneIdKind = 'ensembl' | 'id' | 'symbol' | 'mixed';
+
+/** Gene id patterns, in the order they're tried (sclab's merge `_id_kind`, widened; swap for sclab's
+ *  `sclab.utils.gene_id_kind` once it exists). Anything else is a symbol. */
+export const ID_PATTERNS: [string, RegExp][] = [
+  ['ensembl', /^ENS[A-Z]*[GTP]\d{6,}/],
+  ['numeric', /^\d+$/],
+  ['flybase', /^FBgn\d+/],
+  ['wormbase', /^WBGene\d+/],
+  ['agi', /^AT[1-5CM]G\d{5}/],
+  ['yeast', /^Y[A-P][LR]\d{3}[CW]/],
+  ['refseq', /^[NX][MR]_\d+/],
+  ['locus', /^[A-Za-z][A-Za-z0-9]*_\d{3,}(\.\d+)?$/],
+];
+
+/** The pattern a name matches ('' : a symbol). */
+export function idPattern(name: string): string {
+  for (const [p, re] of ID_PATTERNS) if (re.test(name)) return p;
+  return '';
+}
+
+/** Whether a sample of var_names are ids or symbols, by majority: `kind` ensembl when most are Ensembl ids, id when most
+ *  match another id pattern (or a mix of them), symbol when most match none, mixed on a tie; `share` the majority's
+ *  share; `pattern` the most common id pattern (null for symbols). */
+export function geneIdKind(names: readonly string[]): { kind: GeneIdKind; share: number; pattern: string | null } {
+  const n = names.length;
+  if (!n) return { kind: 'symbol', share: 0, pattern: null };
+  const by = new Map<string, number>();
+  for (const x of names) {
+    const p = idPattern(String(x));
+    by.set(p, (by.get(p) ?? 0) + 1);
+  }
+  const sym = by.get('') ?? 0;
+  const ids = n - sym;
+  if (sym === ids) return { kind: 'mixed', share: 0.5, pattern: null };
+  if (sym > ids) return { kind: 'symbol', share: sym / n, pattern: null };
+  let pattern = '';
+  let most = 0;
+  for (const [p, k] of by) if (p && k > most) [pattern, most] = [p, k];
+  return { kind: pattern === 'ensembl' && most * 2 > n ? 'ensembl' : 'id', share: ids / n, pattern };
+}
+
+// ---------------------------------------------------------------- which columns
+
+/** Names (symbols) columns, descriptions columns and other-id columns, in the order auto-detection tries them. */
+export const NAME_COLS = ['symbol', 'gene_symbols', 'gene_symbol', 'gene_name', 'feature_name', 'gene_names'];
+export const DESC_COLS = ['description', 'gene_description', 'product'];
+export const ID_COLS = ['gene_ids', 'gene_id', 'ensembl_id', 'ensembl', 'gene_ids-0', 'feature_id'];
+
+/** A text var column's fill: `filled` the share of genes with a value, `differs` the share with a value other than the
+ *  gene's id (var_name). */
+export interface VarColStat {
+  name: string;
+  filled: number;
+  differs: number;
+}
+
+/** A column counts for labels when most genes have a value that isn't their id. */
+export const colCounts = (c: VarColStat | undefined) => !!c && c.filled > 0.5 && c.differs > 0.5;
+
+/** The label columns in use: names (null: none, the ids show), descriptions, other id. */
+export interface LabelCols {
+  names: string | null;
+  descs: string | null;
+  alt: string | null;
+}
+
+/** The saved choice (uns): a column, null for "None (use IDs)", absent for auto-detect. */
+export interface LabelChoice {
+  names?: string | null;
+  descs?: string | null;
+}
+
+/** The label columns: the saved choice where it names a column that's there (or None), else auto-detected. Names only
+ *  when var_names aren't symbols (`kind`); the other id only when no names column is in use and var_names are symbols. */
+export function pickLabelCols(kind: GeneIdKind, cols: readonly VarColStat[], saved?: LabelChoice | null): LabelCols {
+  const byName = new Map(cols.map((c) => [c.name, c]));
+  const auto = (list: string[]) => list.find((c) => colCounts(byName.get(c))) ?? null;
+  const take = (v: string | null | undefined, list: string[], on: boolean) =>
+    v === null ? null : v !== undefined && byName.has(v) ? v : on ? auto(list) : null;
+  const names = take(saved?.names, NAME_COLS, kind !== 'symbol');
+  const descs = take(saved?.descs, DESC_COLS, true);
+  const alt = !names && kind === 'symbol' ? auto(ID_COLS) : null;
+  return { names, descs, alt };
+}
+
+// ---------------------------------------------------------------- the index
+
+/** The label columns' values from Python (`var.labels`), parallel to `ids`; descriptions factorized (code -1: none). */
+export interface LabelValues {
+  ids: string[];
+  names: (string | null)[] | null;
+  descriptions: { codes: number[]; values: string[] } | null;
+  alt: (string | null)[] | null;
+}
+
+const clean = (v: string | null | undefined, id: string) => (v != null && v !== '' && v !== id ? v : undefined);
+
+/** Every gene's label, by id, and the symbols' counts (uniqueness); upper-case copies for the search. */
+export class LabelIndex {
+  readonly n: number;
+  private at = new Map<string, number>();
+  private symCount = new Map<string, number>();
+  private U: { id: string[]; sym: (string | null)[]; alt: (string | null)[]; desc: string[] } = { id: [], sym: [], alt: [], desc: [] };
+
+  constructor(private v: LabelValues) {
+    this.n = v.ids.length;
+    v.ids.forEach((id, i) => this.at.set(id, i));
+    for (const s of v.names ?? []) if (s) this.symCount.set(s, (this.symCount.get(s) ?? 0) + 1);
+  }
+
+  has(id: string) {
+    return this.at.has(id);
+  }
+
+  label(id: string): GeneLabel {
+    const i = this.at.get(id);
+    if (i === undefined) return { id };
+    return this.labelAt(i);
+  }
+
+  private labelAt(i: number): GeneLabel {
+    const v = this.v;
+    const id = v.ids[i];
+    const out: GeneLabel = { id };
+    const s = clean(v.names?.[i], id);
+    if (s) out.symbol = s;
+    const c = v.descriptions?.codes[i] ?? -1;
+    const d = c >= 0 ? clean(v.descriptions!.values[c], id) : undefined;
+    if (d) out.description = d;
+    const a = clean(v.alt?.[i], id);
+    if (a) out.altId = a;
+    return out;
+  }
+
+  /** a symbol another gene of the dataset has too */
+  dup(symbol: string | undefined): boolean {
+    return !!symbol && (this.symCount.get(symbol) ?? 0) > 1;
+  }
+
+  /** The best `max` matches for `q` over every gene (gsRankLabels' order). */
+  search(q: string, max: number): GeneHit[] {
+    const u = q.trim().toUpperCase();
+    if (!u) return [];
+    const v = this.v;
+    if (this.U.id.length !== this.n) {
+      this.U = {
+        id: v.ids.map((x) => x.toUpperCase()),
+        sym: v.names ? v.names.map((x) => (x ? x.toUpperCase() : null)) : [],
+        alt: v.alt ? v.alt.map((x) => (x ? x.toUpperCase() : null)) : [],
+        desc: v.descriptions ? v.descriptions.values.map((x) => x.toUpperCase()) : [],
+      };
+    }
+    const U = this.U;
+    const codes = v.descriptions?.codes;
+    // tiers: id prefix, id contains, symbol prefix, symbol contains, other id ..., description ...
+    const tiers: GeneHit[][] = Array.from({ length: 8 }, () => []);
+    const put = (t: number, i: number, field: GeneHit['field'], at: number) => {
+      if (tiers[t].length < max) tiers[t].push({ ...this.labelAt(i), field, at, len: u.length });
+    };
+    for (let i = 0; i < this.n; i++) {
+      let k = U.id[i].indexOf(u);
+      if (k >= 0) {
+        put(k === 0 ? 0 : 1, i, 'id', k);
+        if (k === 0 && tiers[0].length >= max) break;
+        continue;
+      }
+      const s = U.sym[i];
+      if (s && (k = s.indexOf(u)) >= 0) {
+        put(k === 0 ? 2 : 3, i, 'symbol', k);
+        continue;
+      }
+      const a = U.alt[i];
+      if (a && (k = a.indexOf(u)) >= 0) {
+        put(k === 0 ? 4 : 5, i, 'alt', k);
+        continue;
+      }
+      const c = codes ? codes[i] : -1;
+      if (c >= 0 && (k = U.desc[c].indexOf(u)) >= 0) put(k === 0 ? 6 : 7, i, 'desc', k);
+    }
+    return tiers.flat().slice(0, max);
+  }
+}
+
+// ---------------------------------------------------------------- search
+
+/** A search match: the gene's label, the field matched and where (bold in the dropdown). */
+export interface GeneHit extends GeneLabel {
+  field: 'id' | 'symbol' | 'alt' | 'desc';
+  at: number;
+  len: number;
+}
+
+/** Rank `rows` for `q` (gene-names.md "Lookup"): the id, then the symbol, then the other id, then the description; a hit
+ *  on a higher field always ranks above a lower one, and within a field a prefix before a contains. At most `max`. */
+export function gsRankLabels(q: string, rows: readonly GeneLabel[], max: number): GeneHit[] {
+  const u = q.trim().toUpperCase();
+  if (!u) return [];
+  const tiers: GeneHit[][] = Array.from({ length: 8 }, () => []);
+  const fields: [GeneHit['field'], keyof GeneLabel][] = [
+    ['id', 'id'],
+    ['symbol', 'symbol'],
+    ['alt', 'altId'],
+    ['desc', 'description'],
+  ];
+  for (const r of rows) {
+    for (let f = 0; f < fields.length; f++) {
+      const k = (r[fields[f][1]] ?? '').toUpperCase().indexOf(u);
+      if (k < 0) continue;
+      tiers[f * 2 + (k === 0 ? 0 : 1)].push({ ...r, field: fields[f][0], at: k, len: u.length });
+      break;
+    }
+  }
+  return tiers.flat().slice(0, max);
+}
+
+/** A text cut where a hit matched: [before, match, after] ('' match: the field didn't match). */
+export function hitParts(text: string, hit: Pick<GeneHit, 'at' | 'len'> | null): [string, string, string] {
+  if (!hit || hit.at < 0 || hit.at >= text.length) return [text, '', ''];
+  return [text.slice(0, hit.at), text.slice(hit.at, hit.at + hit.len), text.slice(hit.at + hit.len)];
+}
+
+// ---------------------------------------------------------------- display
+
+/** The short text (chips, titles, tables): the symbol; "SAG1 · TGME49_233460" when another gene has the same symbol; the
+ *  id when there's none. */
+export const geneShort = (l: GeneLabel, dup = false) => (l.symbol ? (dup ? `${l.symbol} · ${l.id}` : l.symbol) : l.id);
+
+/** Whether the short text is the id (shown in monospace). */
+export const geneMono = (l: GeneLabel) => !l.symbol;
+
+/** The tooltip: "SAG1 · TGME49_233460" (the id with its other id, else the id), the description on a second line. */
+export function geneTip(l: GeneLabel): string {
+  const head = l.symbol ? `${l.symbol} · ${l.id}` : l.altId ? `${l.id} · ${l.altId}` : l.id;
+  return l.description ? `${head}\n${l.description}` : head;
+}
+
+/** A History param: "SAG1 (TGME49_233460)"; the id when there's no symbol. */
+export const geneHistory = (l: GeneLabel) => (l.symbol ? `${l.symbol} (${l.id})` : l.id);
+
+/** The dropdown's two lines: line 1 the symbol (ink) and the id (mono, muted), or the id (mono, ink) and its other id;
+ *  line 2 the description ('' : one line). */
+export function geneRows(l: GeneLabel): { main: string; mainMono: boolean; sub: string; desc: string } {
+  return l.symbol ? { main: l.symbol, mainMono: false, sub: l.id, desc: l.description ?? '' } : { main: l.id, mainMono: true, sub: l.altId ?? '', desc: l.description ?? '' };
+}
+
+/** The CSV columns for genes: gene_id and symbol always, description when there is one. `has`: whether any gene of the
+ *  dataset has a description. */
+export function geneCsvCols(hasDesc: boolean): string[] {
+  return hasDesc ? ['gene_id', 'symbol', 'description'] : ['gene_id', 'symbol'];
+}
+
+/** A gene's CSV values in geneCsvCols' order. `symbols`: var_names are symbols (gene_id: the other id when there is
+ *  one); else gene_id is the var_name and symbol the names column's value ('' when none). */
+export function geneCsvVals(l: GeneLabel, hasDesc: boolean, symbols: boolean): string[] {
+  const base = symbols ? [l.altId ?? l.id, l.id] : [l.id, l.symbol ?? ''];
+  return hasDesc ? [...base, l.description ?? ''] : base;
+}

@@ -198,17 +198,35 @@ function mockObs(): MockFrame {
   return { index, cols };
 }
 
+/** Gene labels' layout (docs/contracts/gene-names.md; tests): `false` var_names are symbols with a gene_ids column (10x);
+ *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
+ *  from 20 has none, every 3rd from 16 has no description). Set before the dataset opens. */
+export const mockGeneLayout = { ids: false };
+const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
+const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
+const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
+const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
+const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
+/** Switch the layout (and the summary's var columns). */
+export function setMockGeneLayout(ids: boolean) {
+  mockGeneLayout.ids = ids;
+  MOCK_SUMMARY.var_columns = [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
+  BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
+}
+
 /** adata.var: one row per gene (the MOCK_GENES first), the columns MOCK_SUMMARY lists. */
 function mockVar(): MockFrame {
   const rnd = mockRandom(23);
   const n = MOCK_SUMMARY.n_vars;
-  const index = Array.from({ length: n }, (_, i) => MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`);
+  const index = Array.from({ length: n }, (_, i) => (mockGeneLayout.ids ? `TGME49_${200000 + i * 7}` : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`)));
   // the named genes are the well-expressed ones
   const means = Array.from({ length: n }, (_, i) => +(i < MOCK_GENES.length ? 1 + 3 * rnd() : 5 * rnd() ** 4).toFixed(4));
   const cols: MockFrame['cols'] = MOCK_SUMMARY.var_columns.map((name) => {
     if (name === 'gene_ids') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => `ENSG00000${String(100000 + i * 37).padStart(6, '0')}`) };
     if (name === 'highly_variable') return { name, kind: 'text', dtype: 'bool', values: means.map((m) => (m > 0.5 && rnd() < 0.5 ? 'True' : 'False')) };
     if (name === 'means') return { name, kind: 'number', dtype: 'float64', values: means };
+    if (name === 'symbol') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockSymbolOf(i)) };
+    if (name === 'description') return { name, kind: 'text', dtype: 'object', values: index.map((_, i) => mockDescOf(i)) };
     return { name, kind: 'number', dtype: 'float32', values: Array.from({ length: n }, () => +rnd().toFixed(3)) };
   });
   return { index, cols };
@@ -1324,13 +1342,17 @@ export class MockBackend implements Backend {
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
+  /** uns["sclab"]["gene_labels"] (var.label_save): the Genes table's Names from / Descriptions from; null: auto */
+  private geneLabelChoice: { names: string | null; descs: string | null } | null = null;
   private plotFrame: MockPlot | null = null;
   private gp = new MockPseudotime();
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
   private addDE(historyId: number, groupKey: string) {
     const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
-    const genes = Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
+    const genes = mockGeneLayout.ids
+      ? (this.varFrame ??= mockVar()).index.slice(0, 2000)
+      : Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
     const groups = Array.from({ length: 8 }, (_, g) => `${g}_vs_rest`);
     let seed = 7;
     const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -2888,6 +2910,48 @@ export class MockBackend implements Backend {
       case 'var.table':
         await sleep(40);
         result = frameTable((this.varFrame ??= mockVar()), 'gene', 'gene', p);
+        break;
+      case 'var.label_info': {
+        await sleep(20);
+        const f = (this.varFrame ??= mockVar());
+        const n = f.index.length;
+        const step = Math.max(1, Math.floor(n / 500));
+        const columns = f.cols
+          .filter((c) => c.kind === 'text' && c.dtype !== 'bool')
+          .map((c) => {
+            const has = c.values.filter((v) => v != null && v !== '').length;
+            const differs = c.values.filter((v, i) => v != null && v !== '' && String(v) !== f.index[i]).length;
+            return { name: c.name, filled: has / n, differs: differs / n };
+          });
+        result = { n, sample: f.index.filter((_, i) => i % step === 0).slice(0, 500), columns, saved: this.geneLabelChoice };
+        break;
+      }
+      case 'var.labels': {
+        await sleep(30);
+        const f = (this.varFrame ??= mockVar());
+        const col = (c: string | null) => {
+          const x = c ? f.cols.find((k) => k.name === c && k.kind === 'text') : undefined;
+          return x ? x.values.map((v) => (v == null || v === '' ? null : String(v))) : null;
+        };
+        const d = col(p.descs);
+        let descriptions: { codes: number[]; values: string[] } | null = null;
+        if (d) {
+          const values: string[] = [];
+          const at = new Map<string, number>();
+          const codes = d.map((v) => {
+            if (v == null) return -1;
+            if (!at.has(v)) at.set(v, values.push(v) - 1);
+            return at.get(v)!;
+          });
+          descriptions = { codes, values };
+        }
+        result = { ids: [...f.index], names: col(p.names), alt: col(p.alt), descriptions };
+        break;
+      }
+      case 'var.label_save':
+        await sleep(10);
+        this.geneLabelChoice = p.auto ? null : { names: p.names ?? null, descs: p.descs ?? null };
+        result = { ok: true };
         break;
       case 'cells.export_info':
         await sleep(30);

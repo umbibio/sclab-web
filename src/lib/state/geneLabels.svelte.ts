@@ -1,0 +1,143 @@
+// The open dataset's gene labels (docs/contracts/gene-names.md): whether var_names are ids, the label columns in use (the
+// saved "Names from" / "Descriptions from", else auto-detected) and every gene's symbol, description and other id, read
+// once per dataset (var.label_info, then var.labels). Display helpers for every place a gene shows; the rules are
+// geneLabels.ts'.
+import { untrack } from 'svelte';
+import { runtime } from './runtime.svelte';
+import { dataset } from './dataset.svelte';
+import {
+  LabelIndex,
+  geneHistory,
+  geneIdKind,
+  geneMono,
+  geneShort,
+  geneTip,
+  pickLabelCols,
+  type GeneIdKind,
+  type GeneLabel,
+  type LabelChoice,
+  type LabelCols,
+  type VarColStat,
+} from './geneLabels';
+
+const NONE: LabelCols = { names: null, descs: null, alt: null };
+
+class GeneLabels {
+  /** var_names: ids or symbols (by a sample); 'symbol' until read */
+  kind = $state<GeneIdKind>('symbol');
+  /** the text var columns (the header menus) */
+  stats = $state.raw<VarColStat[]>([]);
+  /** the saved choice (null: auto) */
+  saved = $state.raw<LabelChoice | null>(null);
+  /** the columns in use */
+  cols = $state.raw<LabelCols>(NONE);
+  /** every gene's label (null: no label column in use, or not read yet) */
+  index = $state.raw<LabelIndex | null>(null);
+  private key = '';
+  private seq = 0;
+
+  /** var_names are symbols and no names column is in use: genes show as before (no mono, no ID column) */
+  get symbols(): boolean {
+    return this.kind === 'symbol' && !this.cols.names;
+  }
+
+  /** a names column gives symbols (tables add the ID column) */
+  get named(): boolean {
+    return !!this.cols.names;
+  }
+
+  label(id: string): GeneLabel {
+    return this.index?.label(id) ?? { id };
+  }
+
+  /** chips, titles, tables: the symbol ("SAG1 · TGME49_233460" when not unique), else the id */
+  short(id: string): string {
+    if (!id) return id;
+    const l = this.label(id);
+    return geneShort(l, this.index?.dup(l.symbol) ?? false);
+  }
+
+  /** the short text is an id of an id dataset (monospace) */
+  mono(id: string): boolean {
+    return !this.symbols && geneMono(this.label(id));
+  }
+
+  /** "SAG1 · TGME49_233460", the description on a second line */
+  tip(id: string): string {
+    return id ? geneTip(this.label(id)) : '';
+  }
+
+  /** History params: "SAG1 (TGME49_233460)" */
+  hist(id: string): string {
+    return geneHistory(this.label(id));
+  }
+
+  /** whether any gene has a description (CSV) */
+  get hasDesc(): boolean {
+    return !!this.cols.descs && !!this.index;
+  }
+
+  /** Read again when the dataset changed (once per dataset: its name, genes and var columns). */
+  async refresh(force = false) {
+    const s = dataset.summary;
+    const key = s ? `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${s.var_columns.join(',')}` : '';
+    if (key === this.key && !force) return;
+    this.key = key;
+    const n = ++this.seq;
+    if (!s || !s.n_vars) {
+      this.clear();
+      return;
+    }
+    try {
+      const info = await runtime.backend.call('var.label_info', {});
+      if (n !== this.seq) return;
+      const kind = geneIdKind(info.sample).kind;
+      const saved = info.saved ?? null;
+      const cols = pickLabelCols(kind, info.columns, saved);
+      let index: LabelIndex | null = null;
+      if (cols.names || cols.descs || cols.alt) {
+        const v = await runtime.backend.call('var.labels', { names: cols.names, descs: cols.descs, alt: cols.alt });
+        if (n !== this.seq) return;
+        index = new LabelIndex(v);
+      }
+      this.kind = kind;
+      this.stats = info.columns;
+      this.saved = saved;
+      this.cols = cols;
+      this.index = index;
+    } catch {
+      if (n === this.seq) this.clear();
+    }
+  }
+
+  /** The Genes table's "Names from" / "Descriptions from": a column, or null for "None (use IDs)". Kept in the dataset. */
+  async choose(c: { names: string | null; descs: string | null }) {
+    await runtime.backend.call('var.label_save', { names: c.names, descs: c.descs });
+    await this.refresh(true);
+  }
+
+  private clear() {
+    this.kind = 'symbol';
+    this.stats = [];
+    this.saved = null;
+    this.cols = NONE;
+    this.index = null;
+  }
+
+  /** tests */
+  reset() {
+    this.key = '';
+    this.seq++;
+    this.clear();
+  }
+}
+
+export const geneLabels = new GeneLabels();
+
+// read the labels whenever the open dataset changes
+$effect.root(() => {
+  $effect(() => {
+    void dataset.summary;
+    untrack(() => void geneLabels.refresh());
+  });
+});

@@ -587,6 +587,22 @@ export interface FrameTable {
   offset: number;
 }
 
+/** `var.label_info` (gene labels: the rules are geneLabels.ts'). */
+export interface VarLabelInfo {
+  n: number;
+  sample: string[];
+  columns: { name: string; filled: number; differs: number }[];
+  saved: { names?: string | null; descs?: string | null } | null;
+}
+
+/** `var.labels`: parallel to `ids` (the var_names). */
+export interface VarLabels {
+  ids: string[];
+  names: (string | null)[] | null;
+  alt: (string | null)[] | null;
+  descriptions: { codes: number[]; values: string[] } | null;
+}
+
 /** Search (case-insensitive substring of the index or of a shown text/categorical column), sort (a shown column or
  *  the index; missing values last) and page of an obs/var table. `columns`: the ones to show after the index (all
  *  when null; unknown names are skipped). */
@@ -1728,6 +1744,13 @@ export interface Methods {
   'columns.categories': { params: { axis: 'obs' | 'var'; column: string }; result: ColumnCategories };
   /** A page of adata.var: the gene name ("gene", kind "gene"), then the columns. */
   'var.table': { params: FrameQuery; result: FrameTable };
+  /** Gene labels (docs/contracts/gene-names.md): a sample of var_names (at most 500, evenly spaced), each text var
+   *  column's filled / differs shares, the saved "Names from" / "Descriptions from" choice (null: none saved). */
+  'var.label_info': { params: Record<string, never>; result: VarLabelInfo };
+  /** The label columns' values for every gene, in var order (descriptions factorized; null: not asked or missing). */
+  'var.labels': { params: { names: string | null; descs: string | null; alt: string | null }; result: VarLabels };
+  /** Keep the choice in the dataset's uns (`auto`: forget it). Display only: no History entry. */
+  'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
   /** Every row of the Cells table as CSV text (searched, sorted, `columns` shown; the index first). */
   'obs.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
   /** Every row of the Genes table as CSV text, likewise. */
