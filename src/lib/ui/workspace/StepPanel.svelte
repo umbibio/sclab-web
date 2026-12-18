@@ -8,7 +8,8 @@
      (CombineCalls). A Keep / Drop slot (sclab's filter_rows in a workflow): its filters to edit (KeepDropFilters; an
      older sclab without `columns`: muted lines), the count ("Keeps 71 of 300 cells", live while editing; once it ran
      "Kept 71 of 300 cells" until the next edit), Show on plot (keepDropPreview) and the button with sclab's run_label
-     (Drop: danger). -->
+     (Drop: danger). Under the title row, the step's strip (StepStrip, docs/contracts/progress-strip.md): its own state,
+     the queue's lines and its error with Details; the job card is in the top bar's tray. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
