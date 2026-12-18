@@ -46,6 +46,7 @@
   import PseudotimeSections from './PseudotimeSections.svelte';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
+  import StepStrip from './StepStrip.svelte';
   import TableField from './TableField.svelte';
   import FileField from '../files/FileField.svelte';
   import { ANNOTATE_BY, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
@@ -159,9 +160,6 @@
   let moreOpen = $state<Record<string, boolean>>({});
   const moreIsOpen = $derived(!!moreOpen[name]);
   const anyVisible = $derived(shown.some((p) => panel?.params[p.name]?.visible));
-  const errLine = $derived(
-    run?.st === 'failed' && run.error ? (run.install ? run.error.message : `${run.error.type}: ${run.error.message.split('\n')[0]}`) : '',
-  );
   /** Gene Expression is a plot action: its button opens a Genes tab (no job) */
   const genesStep = $derived(schema?.name === 'gene_expression');
   const canRun = $derived(genesStep ? steps.canOpenGenes(name) : steps.canRun(name));
@@ -176,7 +174,6 @@
   const queuedHere = $derived(queue.isQueued(name) || (queue.starting === name && !mine));
   const mode = $derived<'run' | 'queue' | 'queued'>(genesStep ? 'run' : queuedHere ? 'queued' : queue.open ? 'queue' : 'run');
   const canPrimary = $derived(mode === 'queue' ? queue.canQueue(name) : mode === 'run' ? canRun && !gpBlock : false);
-  const notRunWhy = $derived(queue.notRunOf(name));
   const mod = modKey();
   const runTip = $derived(
     hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mod)}` : `${NAV_TEXT.runKeys(mod)}`),
@@ -433,15 +430,9 @@
             </span>
           {/if}
         </div>
-        {#if mode === 'queued'}
-          <p class="qline" data-queue-status>
-            <span>{QUEUE_TEXT.status(queue.position(name), queue.after(name))}</span>
-            <button type="button" class="quiet" onclick={() => queue.remove(name)}>{QUEUE_TEXT.remove}</button>
-          </p>
-          <p class="cap">{QUEUE_TEXT.applies}</p>
-        {:else if notRunWhy && !mine}
-          <p class="amber" data-notrun>{QUEUE_TEXT.notRun(notRunWhy)}</p>
-        {/if}
+        <!-- this step's state: its run, its place in the queue, why the queue left it out, its last run -->
+        <StepStrip key={name} />
+        {#if mode === 'queued'}<p class="cap">{QUEUE_TEXT.applies}</p>{/if}
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}
         {#if exprMarked}<p class="cap">{ROLES_TIP}</p>{/if}
@@ -597,21 +588,8 @@
             {/if}
           </div>
 
-          {#if errLine && !mine && run?.st === 'failed' && run.restored}
-            <p class="err-muted">
-              {errLine}
-              <button type="button" class="linkbtn" onclick={() => ui.openLog('errors')}>Open log</button>
-            </p>
-          {:else if errLine}
-            <p class="err" role="alert">{errLine}</p>
-            {#if run?.error?.traceback && !run.install}
-              <details class="tb">
-                <summary>Details</summary>
-                <pre>{run.error.traceback}</pre>
-              </details>
-            {/if}
-            {#if failedInstall && !mine}<KernelInstallCard feature={failedInstall} head={false} />{/if}
-          {/if}
+          <!-- the error itself is in the strip (Details) -->
+          {#if failedInstall && !mine && run?.st === 'failed'}<KernelInstallCard feature={failedInstall} head={false} />{/if}
 
           {#if blockedLine && !reasons.unavailable && !busy && !ui.tableFetching}
             <p class="cap"><NeedsLoad message={blockedLine} /></p>
@@ -691,12 +669,6 @@
   .kdshow.on {
     border-color: var(--sc-accent);
     color: var(--sc-accent-ink);
-  }
-  .err-muted {
-    margin: 6px 0 0;
-    color: var(--sc-muted);
-    font-size: 12px;
-    overflow-wrap: anywhere;
   }
   .linkbtn.cclink {
     margin-left: 0;
@@ -877,26 +849,6 @@
     color: var(--sc-faint);
     cursor: default;
   }
-  .qline {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--sc-s-2);
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-ink-2);
-  }
-  .quiet {
-    border: 0;
-    background: none;
-    padding: 0;
-    font: inherit;
-    color: var(--sc-muted);
-    cursor: pointer;
-  }
-  .quiet:hover {
-    color: var(--sc-ink);
-    text-decoration: underline;
-  }
   h3 {
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
@@ -1004,24 +956,6 @@
     font-size: var(--sc-fs-sm);
     line-height: 1.55;
     color: var(--sc-danger-ink);
-    overflow-wrap: anywhere;
-  }
-  .tb summary {
-    cursor: pointer;
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-link);
-  }
-  .tb pre {
-    margin: var(--sc-s-1) 0 0;
-    max-height: 240px;
-    overflow: auto;
-    padding: var(--sc-s-2) var(--sc-s-3);
-    background: var(--sc-surface-sunk);
-    border-radius: var(--sc-r-md);
-    font-family: var(--sc-font-mono);
-    font-size: var(--sc-fs-sm);
-    line-height: var(--sc-lh-code);
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .warn {
