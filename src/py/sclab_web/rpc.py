@@ -2020,6 +2020,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
         state = _session().panel_state(step, params)
     else:
         state = _session().panel_state(step, params, slot=slot)
+    state["outputs"] = _promised_outputs(step, state)
+    state["reads"] = list(_IMPLICIT_READS.get(step, ()))
     needs = state.get("needs")
     state["install"] = _install_for(needs)
     _label_options(state)
@@ -2038,6 +2040,47 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     # memory first", also with a cause after it); the others run on the lazy data
     state["needs_load"] = bool(reason and reason.startswith(_LOAD_FIRST))
     return _adapt_panel(step, state)
+
+
+# ---- the step queue's promises: what a queued or running step will write, so that a later step can choose it before it
+# exists (Neighbors on the X_pca PCA will write). From sclab's Step.outputs (the results registry's records) on the params
+# the run would record; sclab declares no implicit inputs, so the ones the app knows are listed here (a step that reads
+# the neighbor graph without a param naming it).
+
+_IMPLICIT_READS = {"umap": ("graph",), "cluster": ("graph",)}
+
+
+def _promised_outputs(step: str, state: dict) -> list[dict]:
+    """``[{"kind", "location": {slot: name or [names]}, "title"}]`` a run with the panel's values would write: sclab's
+    ``Step.outputs`` on the params resolved as a run records them (its own filter of keys not in the data is the
+    registry's, not done here). [] for a step that declares none (a plugin's), Keep / Drop, an unavailable step, or if
+    resolving or ``outputs`` raises (the queue then promises nothing for it)."""
+    try:
+        st = expression.find_step(_session(), step)
+        outputs = getattr(st, "outputs", None)
+        if outputs is None or getattr(st, "params", None) is None:
+            return []
+        params = {**(getattr(st, "fixed_params", None) or {}), **{k: s.get("value") for k, s in (state.get("params") or {}).items()}}
+        recorded = st.resolved_params(params)
+        out = []
+        for o in outputs(recorded, S.adata) or ():
+            loc = {}
+            for k, v in (o.get("location") or {}).items():
+                if isinstance(v, (list, tuple)):
+                    loc[str(k)] = [str(x) for x in v]
+                elif v is not None:
+                    loc[str(k)] = str(v)
+            out.append({"kind": str(o.get("kind") or ""), "location": loc, "title": str(o.get("title") or "")})
+        return out
+    except Exception as e:  # noqa: BLE001 - a promise is a hint: none rather than a broken panel
+        # once per step and error (panels refresh often; e.g. a step whose inputs aren't chosen yet)
+        if (step, type(e).__name__) not in _OUTPUTS_WARNED:
+            _OUTPUTS_WARNED.add((step, type(e).__name__))
+            print(f"outputs of {step}: {type(e).__name__}: {e}", file=sys.stderr)
+        return []
+
+
+_OUTPUTS_WARNED: set[tuple[str, str]] = set()
 
 
 def _roles_reason(step: str, state: dict) -> str | None:

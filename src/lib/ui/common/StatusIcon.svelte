@@ -1,7 +1,8 @@
 <!-- Status by icon shape (design tokens v2 §3): ok check, running loader-circle, failed x, ready play,
-     cancelled square, unavailable circle-dashed, todo circle, skipped minus. -->
+     cancelled square, unavailable circle-dashed, todo circle, skipped minus; the step queue's queued clock (muted) and not run
+     minus (amber). -->
 <script lang="ts" module>
-  export type Status = 'ok' | 'running' | 'failed' | 'ready' | 'cancelled' | 'unavailable' | 'todo' | 'skipped';
+  export type Status = 'ok' | 'running' | 'failed' | 'ready' | 'cancelled' | 'unavailable' | 'todo' | 'skipped' | 'queued' | 'notrun';
 </script>
 
 <script lang="ts">
@@ -21,6 +22,8 @@
     unavailable: ['circle-dashed', 'var(--sc-faint)'],
     todo: ['circle', 'var(--sc-muted)'],
     skipped: ['minus', 'var(--sc-muted)'],
+    queued: ['clock', 'var(--sc-muted)'],
+    notrun: ['minus', 'var(--sc-warn)'],
   };
   // chip roles (LayoutB.dc.html CHIP_ICO); statuses without a role of their own use chip-ico
   const CHIP: Record<Status, string> = {
@@ -32,6 +35,8 @@
     unavailable: 'var(--sc-chip-ico-faint, var(--sc-faint))',
     todo: 'var(--sc-chip-ico, var(--sc-muted))',
     skipped: 'var(--sc-chip-ico, var(--sc-muted))',
+    queued: 'var(--sc-chip-ico, var(--sc-muted))',
+    notrun: 'var(--sc-chip-ico-warn, var(--sc-warn))',
   };
   const m = $derived(MAP[st]);
   const color = $derived(chip === 'other' ? CHIP[st] : m[1]);
