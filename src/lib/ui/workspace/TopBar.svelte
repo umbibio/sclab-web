@@ -1,5 +1,7 @@
 <!-- Top bar (TopBar.dc.html): dataset (click: the dataset switcher, a 384 px menu under it), View only, backend,
-     job chip, memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), the Messages
+     job chip (docs/contracts/progress-strip.md: a spinner and "PCA · 1:23 · 2 queued" with a 2 px bar along its bottom
+     edge; "Opening pbmc-12k" while a dataset opens; a danger dot and "PCA failed" until the tray is opened; a click opens
+     the job tray, which holds every job's full card), memory (the current dataset only: one is in memory), Export (the dataset as .h5ad, a job), the Messages
      bell (MessagesBell), full screen, Settings. With no dataset (after Close) the dataset button reads "No dataset" (muted, no shape or backend tag) and still
      opens the switcher; View only is disabled and Export hidden. The backend button (Pyodide, or "Kernel · host:port" with the connection's state) opens Settings → Backend; with a
      kernel the save state reads "No restore points". The counts layer's caveat (sclab dev76): a small amber "Check
@@ -34,6 +36,8 @@
   import { GRID_TEXT, umapGrid } from '../../state/umapGrid.svelte';
   import { queue } from '../../state/queue.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
+  import { progress } from '../../state/progress.svelte';
+  import { fmtClock, STRIP_TEXT } from '../../state/progressStrip';
   import JobTray from './JobTray.svelte';
 
   const sum = $derived(dataset.summary);
@@ -58,6 +62,7 @@
   }
 
   const job = $derived(steps.job);
+  const elapsed = $derived(fmtClock(clock.since(job.startedAt)));
   const jobText = $derived.by(() => {
     if (job.phase === 'idle') return '';
     if (job.phase === 'running' && runtime.activity.waiting) return LAB.waiting;
@@ -66,35 +71,41 @@
       const what = job.dataset.kind === 'load' ? LOAD_LABEL : 'Merge';
       if (job.phase === 'cancelling') return `${what} canceling…`;
       if (job.phase === 'native') return `${what} not interruptible`;
-      return `${job.dataset.title} ${clock.since(job.startedAt)}\u00a0s`;
+      // switching or opening: "Opening pbmc-12k"
+      if (job.dataset.name && (job.dataset.kind === 'switch' || job.dataset.kind === 'load')) return STRIP_TEXT.opening(job.dataset.name);
+      return `${job.dataset.title} · ${elapsed}`;
     }
     if (job.export) {
       if (job.phase === 'cancelling') return `${exportLabel(job.export)} canceling…`;
       if (job.phase === 'native') return `${exportLabel(job.export)} not interruptible`;
-      return `${exportingText(job.export)} ${clock.since(job.startedAt)}\u00a0s`;
+      return `${exportingText(job.export)} · ${elapsed}`;
     }
     if (job.load) {
       if (job.phase === 'cancelling') return `${LOAD_LABEL} canceling…`;
       if (job.phase === 'native') return `${LOAD_LABEL} not interruptible`;
-      return `${LOAD_TITLE} ${clock.since(job.startedAt)}\u00a0s`;
+      return `${LOAD_TITLE} · ${elapsed}`;
     }
     const name = steps.label(job.step);
     if (job.phase === 'installing') return `Installing ${job.install}`;
-    if (job.phase === 'saving') return `${name} · saving restore point`;
     if (job.phase === 'cancelling') return `${name} canceling…`;
     if (job.phase === 'native') return `${name} not interruptible`;
-    return `${name} running ${clock.since(job.startedAt)}\u00a0s`;
+    // "PCA · 1:23 · 2 queued" (saving its restore point too: the run's first part)
+    return STRIP_TEXT.chip(name, elapsed, queue.keys.length);
   });
-  // the step queue's tray button: "PCA · 2 queued" while busy; with steps the queue didn't run, "1 not run" when idle
-  const trayText = $derived(
-    queue.keys.length && queue.head
-      ? QUEUE_TEXT.trayBusy(steps.label(queue.head), queue.keys.length)
-      : jobText || (queue.notRun.length ? QUEUE_TEXT.notRunTray(queue.notRun.length) : ''),
+  /** a failure the chip shows with a danger dot: a step's until the tray is opened, a failed S3 save's until Dismiss */
+  const failText = $derived(progress.failText || (s3save.failed ? QUEUE_TEXT.failed(exportLabel({ kind: 's3' })) : ''));
+  // the chip: the job running; the step queue between two steps ("PCA · 2 queued"); a failure; "1 not run"
+  const chipText = $derived(
+    jobText ||
+      (queue.keys.length && queue.head ? QUEUE_TEXT.trayBusy(steps.label(queue.head), queue.keys.length) : '') ||
+      failText ||
+      (queue.notRun.length ? QUEUE_TEXT.notRunTray(queue.notRun.length) : ''),
   );
-  const trayable = $derived(queue.keys.length > 0 || queue.notRun.length > 0);
-  let tray = $state(false);
+  const chipBusy = $derived(!!jobText || (!!queue.keys.length && !!queue.head));
+  const chipFail = $derived(!chipBusy && !!failText && chipText === failText);
+  const chipPct = $derived(job.phase === 'idle' || job.progress == null ? null : Math.round(Math.min(1, Math.max(0, job.progress)) * 100));
   $effect(() => {
-    if (!trayText) tray = false;
+    if (!chipText) progress.closeTray();
   });
 
   // a Zarr too large to load stays view only (LayoutB viewReason)
@@ -121,13 +132,13 @@
   // the switcher closes on a click outside it (and outside the dataset button) or Escape
   function onDown(e: PointerEvent) {
     if (kmenu && !(e.target as HTMLElement | null)?.closest?.('[data-kmenu-wrap]')) kmenu = false;
-    if (tray && !(e.target as HTMLElement | null)?.closest?.('[data-tray-wrap]')) tray = false;
+    if (progress.tray && !(e.target as HTMLElement | null)?.closest?.('[data-tray-wrap], [data-see-jobs]')) progress.closeTray();
     if (datasets.menu && !(e.target as HTMLElement | null)?.closest?.('[data-ds-wrap]')) datasets.closeMenu();
   }
   function onKey(e: KeyboardEvent) {
-    if (tray && e.key === 'Escape') {
+    if (progress.tray && e.key === 'Escape') {
       e.preventDefault();
-      tray = false;
+      progress.closeTray();
       return;
     }
     if (kmenu && e.key === 'Escape') {
@@ -282,18 +293,34 @@
       >
     </span>
   {/if}
-  {#if trayable && trayText}
+  {#if chipText}
     <span class="tray-wrap" data-tray-wrap>
-      <button type="button" class="job jobbtn" data-tray-btn aria-haspopup="dialog" aria-expanded={tray} title={trayText} onclick={() => (tray = !tray)}>
-        {#if jobText}<Icon name="loader-circle" size={14} spin />{:else}<Icon name="minus" size={14} />{/if}
-        <span class="job-text">{trayText}</span>
+      <button
+        type="button"
+        class="job jobbtn"
+        class:fail={chipFail}
+        data-tray-btn
+        data-chip={chipBusy ? 'busy' : chipFail ? 'failed' : 'idle'}
+        aria-haspopup="dialog"
+        aria-expanded={progress.tray}
+        title={chipText}
+        onclick={() => progress.toggleTray()}
+      >
+        {#if chipBusy}
+          <Icon name="loader-circle" size={14} spin />
+        {:else if chipFail}
+          <span class="dot" data-chip-dot aria-hidden="true"></span>
+        {:else}
+          <Icon name="minus" size={14} />
+        {/if}
+        <span class="job-text" role="status">{chipText}</span>
+        {#if chipBusy && jobText}
+          <span class="chipbar" aria-hidden="true">
+            {#if chipPct != null}<span class="chipfill" style="width:{chipPct}%"></span>{:else}<span class="chipslide"></span>{/if}
+          </span>
+        {/if}
       </button>
-      {#if tray}<JobTray />{/if}
-    </span>
-  {:else if jobText}
-    <span class="job" role="status" title={jobText}>
-      <Icon name="loader-circle" size={14} spin />
-      <span class="job-text">{jobText}</span>
+      {#if progress.tray}<JobTray />{/if}
     </span>
   {/if}
   <MemoryMeter />
@@ -601,10 +628,44 @@
     min-width: 0;
   }
   .jobbtn {
+    position: relative;
+    overflow: hidden;
     border: 0;
     font: inherit;
     cursor: pointer;
     max-width: 240px;
+  }
+  .jobbtn.fail {
+    background: var(--sc-danger-soft);
+    color: var(--sc-danger-ink);
+  }
+  .dot {
+    flex: 0 0 auto;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--sc-top-danger);
+  }
+  .chipbar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 2px;
+    overflow: hidden;
+  }
+  .chipfill {
+    display: block;
+    height: 2px;
+    background: var(--sc-top-run);
+    transition: width var(--sc-dur-2) linear;
+  }
+  .chipslide {
+    display: block;
+    width: 30%;
+    height: 2px;
+    background: var(--sc-top-run);
+    animation: sc-sweep calc(var(--sc-dur-sweep) * 2) linear infinite;
   }
   .job {
     display: inline-flex;

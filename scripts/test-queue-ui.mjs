@@ -36,7 +36,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, datasets, steps, queue, QUEUE_TEXT, keyAction, NAV_TEXT, toasts, ui, openPending, MOCK_SUMMARY } = U;
+const { render, runtime, dataset, datasets, steps, queue, QUEUE_TEXT, keyAction, NAV_TEXT, toasts, ui, openPending, MOCK_SUMMARY, progress } = U;
 const { StepPanel, TopBar, JobTray, StepChip, StepCatalog, SelectPanel } = U;
 
 let n = 0;
@@ -132,7 +132,7 @@ eq(keyAction(k('Enter', { shiftKey: true }), false), null, 'keys: no plain Shift
 eq(keyAction(k('Enter'), false), null, 'keys: no plain Enter');
 eq([keyAction(k('['), false), keyAction(k(']'), false)], ['prev', 'next'], 'keys: [ and ] outside a field');
 eq([keyAction(k('['), true), keyAction(k(']'), true)], [null, null], 'keys: [ and ] type in a field');
-eq(NAV_TEXT.thenKeys('⌘'), '⌘Shift+Enter', 'keys: the Mac form');
+eq([NAV_TEXT.runKeys('⌘+'), NAV_TEXT.thenKeys('⌘+')], ['⌘+Enter', '⌘+Shift+Enter'], 'keys: the Mac form');
 
 // ================================================================ queue PCA → Neighbors (on the promised X_pca) → UMAP → Cluster
 mock.runMs = 2500;
@@ -167,7 +167,7 @@ ok(text(panelOf(UMAP)).includes('Queued · 3rd · after Neighbors'), 'queued pan
 eq(runBtn(panelOf(QC))[2], 'Runs after Cluster · Ctrl+Enter', 'Queue: its tooltip names the last step in the queue');
 // the tray
 h = html(TopBar);
-ok(/data-tray-btn[^>]*>[\s\S]*PCA · 3 queued/.test(h), 'tray button: "PCA · 3 queued"');
+ok(/data-tray-btn[^>]*>[\s\S]*PCA · \d:\d\d · 3 queued/.test(h), 'chip: "PCA · 0:02 · 3 queued"');
 h = html(JobTray);
 const t = text(h);
 ok(t.includes('Clear queue'), 'tray: header "Clear queue"');
@@ -192,8 +192,8 @@ ok(/sc-chip-ico-run/.test(h), 'row: the running chip keeps its spinner');
 h = html(StepCatalog, { focusOnMount: false, onenter() {}, onleave() {}, onpin() {} });
 ok(h.includes('title="Cluster · Queued · 4th"'), 'catalog: a queued row\'s tooltip');
 // held while queued
-ok(!steps.canRunBasic && text(html(SelectPanel)).includes('Wait for the queue'), 'Keep / Drop / Label: "Wait for the queue"');
-eq(datasets.block, 'Unavailable while a step runs', 'Close / Open: unavailable while the queue runs');
+ok(!steps.canRunBasic && text(html(SelectPanel)).includes('Wait for the queue to finish'), 'Keep / Drop / Label: "Wait for the queue to finish"');
+eq(datasets.block, 'Unavailable while a step runs · stop it or wait', 'Close / Open: unavailable while the queue runs');
 // a step that declares no outputs can be queued; nothing is promised for it
 ok(queue.canQueue(OTHER) && queue.qstep(OTHER).outputs.length === 0, 'plugin-like: queueable without outputs, promising nothing');
 await pcaRun;
@@ -219,14 +219,19 @@ mock.failSteps.clear();
 eq(queue.notRun.map((x) => [x.label, x.why]), [['Neighbors', 'PCA failed'], ['UMAP', 'PCA failed'], ['Cluster', 'PCA failed']], 'failure: its dependents (transitively) not run');
 eq(hist().slice(h1), ['QC'], 'failure: the independent QC ran; History has no not-run step');
 h = panelOf(NB);
-ok(/class="amber[^"]*"[^>]*data-notrun[^>]*>Not run · PCA failed/.test(h), 'not run: amber line "Not run · PCA failed"');
+ok(/class="strip tone-warn[^"]*" data-strip="notrun"/.test(h) && text(h).includes('Not run · PCA failed'), 'not run: the strip\'s amber "Not run · PCA failed"');
 eq(runBtn(h).slice(0, 2), ['Run', false], 'not run: the button back to Run');
 eq(steps.values[NB].use_rep, 'X_pca', 'not run: settings kept');
 steps.sel = QC;
 h = html(StepChip, { item: steps.item(NB), num: '4' });
 ok(/title="Neighbors · Not run · PCA failed"/.test(h) && /var\(--sc-chip-ico-warn, var\(--sc-warn\)\)"><path d="M5 12h14"/.test(h), 'row: not run: amber dash, the reason as tooltip');
 h = html(TopBar);
+ok(/data-chip="failed"[^>]*>[\s\S]*PCA failed/.test(h), 'chip after the failure: "PCA failed" until the tray is opened');
+progress.openTray();
+progress.closeTray();
+h = html(TopBar);
 ok(/data-tray-btn[^>]*>[\s\S]*3 not run/.test(h), 'tray button when idle: "3 not run"');
+progress.dismissFailure();
 h = html(JobTray);
 eq((h.match(/data-notrun-card/g) ?? []).length, 3, 'tray: not-run cards stay');
 ok(text(h).includes('Neighbors Not run · PCA failed Run again'), 'tray: dimmed card, reason, "Run again"');

@@ -7,6 +7,7 @@ export { datasets } from '../src/lib/state/datasets.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { queue } from '../src/lib/state/queue.svelte';
+export { progress } from '../src/lib/state/progress.svelte';
 export { QUEUE_TEXT } from '../src/lib/state/queueModel';
 export { keyAction, NAV_TEXT } from '../src/lib/state/nextStep';
 export { toasts } from '../src/lib/state/toasts.svelte';

@@ -122,6 +122,8 @@ export interface RunRecord {
   install?: boolean;
   /** QC/Preprocess: the data was restored to before this step (label), not just left unchanged */
   restored?: string;
+  /** when it ended (ms since epoch; a History entry's time), for the step strip's "Ran 4 min ago"; absent when unknown */
+  at?: number;
 }
 
 /** A run that did not change the data (Cancel, Stop, or an error). Shown in History & tables; never replayed or exported. */
@@ -169,6 +171,9 @@ export interface Job {
   part: string;
   /** 0..1 when known (install bytes, progress events, tqdm "NN%|"), else null */
   progress: number | null;
+  /** the phase sclab reports (a progress event's label: "computing neighbors"), '' none: the step strip's
+   *  "Running · computing neighbors · 1:23" */
+  stage: string;
   /** installing: what ("scrublet") */
   install: string;
   restore: Restore | null;
@@ -203,6 +208,8 @@ export interface DatasetJob {
   cancel: boolean;
   /** load: the dataset Cancel and Stop go back to ('' none) */
   back?: string;
+  /** switch and load: the dataset being opened (the top-bar chip's "Opening pbmc-12k") */
+  name?: string;
   /** backend (the backend switch, backendSwitch.svelte.ts): Cancel calls this instead of interrupting Python (it aborts
    *  a transfer and interrupts whichever backend runs), and shows always, with this note ("pbmc stays in the browser") */
   onCancel?: () => void;
@@ -304,7 +311,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', part: '', progress: null, install: '', restore: null, export: null, load: null, dataset: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', part: '', progress: null, stage: '', install: '', restore: null, export: null, load: null, dataset: null });
 
 class InstallError extends Error {
   constructor(
@@ -664,18 +671,22 @@ class Steps {
       if (!key) return;
       const status = h.status as string | undefined;
       const time = this.runInfo[i]?.secs;
+      const when = h.time ? Date.parse(h.time) : NaN;
+      const at = Number.isNaN(when) ? {} : { at: when };
       const rec: RunRecord =
         status === 'failed'
-          ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' } }
+          ? { st: 'failed', error: { type: 'Error', message: h.error ?? 'Failed' }, ...at }
           : status === 'cancelled'
-            ? { st: 'cancelled' }
-            : { st: 'ok', ...(time != null ? { time } : {}) };
+            ? { st: 'cancelled', ...at }
+            : { st: 'ok', ...(time != null ? { time } : {}), ...at };
       events.push({ pos: i, key, rec });
     });
     for (const a of this.attempts) {
       const key = this.keyOf(a);
       if (!key) continue;
-      const rec: RunRecord = a.status === 'failed' ? { st: 'failed', error: { type: 'Error', message: a.error ?? 'Failed' } } : { st: 'cancelled' };
+      const when = Date.parse(a.time);
+      const ran = { time: a.secs, ...(Number.isNaN(when) ? {} : { at: when }) };
+      const rec: RunRecord = a.status === 'failed' ? { st: 'failed', error: { type: 'Error', message: a.error ?? 'Failed' }, ...ran } : { st: 'cancelled', ...ran };
       events.push({ pos: a.at - 0.5, key, rec }); // an attempt sits before the entry at its index
     }
     const out: Record<string, RunRecord> = {};
@@ -1298,6 +1309,7 @@ class Steps {
         const pct = [...e.text.matchAll(/(\d{1,3})%\|/g)].pop();
         if (pct) this.job.progress = Math.min(100, Number(pct[1])) / 100;
       } else if (e.type === 'progress') {
+        if (e.label) this.job.stage = e.label;
         // a step's own progress (Guided Pseudotime's Open fit: "Fitting path · 2 of 3", one per initialisation)
         if (e.total) {
           this.job.lastLine = `${e.label} · ${e.done ?? 0} of ${e.total}`;
@@ -1320,7 +1332,7 @@ class Steps {
         if (this.job.phase !== 'saving' && this.job.phase !== 'running') throw new BackendError({ type: 'Cancelled', message: 'Canceled' });
       }
       ctx.snapId = this.snapId; // the latest restore point, from before this step or earlier
-      Object.assign(this.job, { phase: 'running', progress: null, lastLine: '' });
+      Object.assign(this.job, { phase: 'running', progress: null, lastLine: '', stage: '' });
       ctx.started = true;
       const params = { ...(this.params(name) ?? {}), ...overrides };
       // "Keep only HVGs" is shown off while no HVG method is selected (the value is kept for when one is): sclab refuses
@@ -1366,7 +1378,7 @@ class Steps {
         // an action that asked for a plot (a plugin's violins): shown, whatever the user did to the plot before
         plots.showStepPlot(embeddingsBefore, schema?.name ?? name, null, { requested: res.plot, columnsBefore, action: true });
       }
-      if (!quiet) this.runs[name] = { st: 'ok', time: secs };
+      if (!quiet) this.runs[name] = { st: 'ok', time: secs, at: Date.now() };
       if (!action) this.ranWith[name] = this.settingsSig(name);
       if (!quiet || PREVIEWS[action]) this.changed = true;
       this.endJob();
@@ -1396,13 +1408,14 @@ class Steps {
       }
       if (e instanceof InstallError) {
         const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(e.info.message);
-        this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true };
+        this.runs[name] = { st: 'failed', error: { type: e.info.type, message: `Can't install ${e.label} · ${why}` }, install: true, at: Date.now() };
         log.event(`${label} · install of ${e.label} failed · ${why}`);
         this.endJob();
         return false;
       }
       const cancelled = info.type === 'Cancelled' || info.type === 'KeyboardInterrupt';
-      const record: RunRecord = cancelled ? { st: 'cancelled' } : { st: 'failed', error: info };
+      const ranFor = { time: (Date.now() - started) / 1000, at: Date.now() };
+      const record: RunRecord = cancelled ? { st: 'cancelled', ...ranFor } : { st: 'failed', error: info, ...ranFor };
       const errText = `${info.type}: ${firstLine(info.message)}`;
       log.event(`${label} · ${cancelled ? 'canceled' : `failed · ${errText}`}`);
       if (preview) {

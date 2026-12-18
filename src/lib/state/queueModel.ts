@@ -169,11 +169,11 @@ export const QUEUE_TEXT = {
   removeToo: 'Remove them too',
   notRun: (why: string) => `Not run · ${why}`,
   failed: (label: string) => `${label} failed`,
+  /** Cancel and Stop: one word */
   stopped: (label: string) => `${label} was stopped`,
-  canceled: (label: string) => `${label} was canceled`,
   missing: (name: string) => `${name} missing`,
-  tooWide: (key: string, have: number, asked: number) => `${key} has ${have} ${/pca/i.test(key) ? 'PCs' : 'columns'} · ${asked} asked`,
+  tooWide: (key: string, have: number, asked: number) => `${key} has ${have} ${/pca/i.test(key) ? 'PCs' : 'dimensions'} · ${asked} asked`,
   dropped: (n: number, kept: boolean) => `${n === 1 ? '1 queued step was' : `${n} queued steps were`} dropped${kept ? ' · their settings are kept' : ''}`,
   notRunTray: (n: number) => `${n} not run`,
-  waitQueue: 'Wait for the queue',
+  waitQueue: 'Wait for the queue to finish',
 } as const;

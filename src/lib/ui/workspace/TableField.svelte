@@ -9,11 +9,12 @@
      column, dataset key or target changes (table.preview); or "Can't read annotations.csv · <reason>". No rows preview
      (the user's decision). A big table takes seconds per phase: a status line "Downloading table · 12 of 34 MB", then
      "Reading table · …" (the preview, then the panel's own read until its Columns list arrives), with Cancel while
-     downloading or previewing. A built-in resource (sclab dev76 `resources`, the picker's "Built-in" section) is
+     downloading or previewing: in the step header's strip (docs/contracts/progress-strip.md), with its bar. A built-in resource (sclab dev76 `resources`, the picker's "Built-in" section) is
      fetched into the backend's cache, then taken as a library file is (its cached file previewed, then set). -->
 <script lang="ts">
   import { fmtCount, MB } from '../../nb';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
+  import { progress as jobs } from '../../state/progress.svelte';
   import type { BackendEvent, LibraryFile, ResourceChoice, TablePreview } from '../../backend';
   import { fmtInt, fmtMB } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -242,6 +243,15 @@
     return `${fmtInt(p.matched)} of ${fmtInt(p.total)}\u00a0${p.noun} matched${miss ? ` · ${fmtInt(miss)} not in table` : ''}`;
   });
 
+  // the status line and its Cancel show in the step's strip (StepStrip)
+  $effect(() => {
+    const key = step;
+    const f = status
+      ? { text: status, progress: phase?.total && phase.done != null ? phase.done / phase.total : null, cancel: canCancel, onCancel: cancel }
+      : null;
+    untrack(() => jobs.setFile(key, f));
+    return () => untrack(() => jobs.setFile(key, null));
+  });
   onDestroy(() => {
     clearTimeout(timer);
     ui.tableFetching = false;
@@ -257,12 +267,6 @@
     <span class="picked"><Icon name="file-text" size={16} /><span class="mono">{fetching.name}</span></span>
   {/if}
   {#if whereLine}<span class="where mono">{whereLine}</span>{/if}
-  {#if status}
-    <div class="dling">
-      <span class="st" role="status"><Icon name="loader-circle" size={16} spin style="color:var(--sc-run)" />{status}</span>
-      {#if canCancel}<button type="button" class="btn" data-sc="btn-secondary" onclick={cancel}>Cancel</button>{/if}
-    </div>
-  {/if}
   {#if field.status === 'missing' || field.status === 'changed'}
     <!-- the picker says it: missing, or changed with Use current -->
   {:else if error}
@@ -312,19 +316,6 @@
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
     overflow-wrap: anywhere;
-  }
-  .dling {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sc-s-2);
-    font-size: var(--sc-fs-sm);
-    color: var(--sc-run-ink);
-  }
-  .dling .st {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--sc-s-2);
   }
   .pv {
     display: flex;
