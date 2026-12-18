@@ -148,6 +148,23 @@ export class LabelIndex {
     return out;
   }
 
+  /** The gene a typed name means: its id (any case), else the gene whose symbol or other id it is (any case; the first
+   *  one when a symbol repeats); null when none. */
+  find(text: string): string | null {
+    const t = text.trim();
+    if (this.at.has(t)) return t;
+    const u = t.toUpperCase();
+    if (!this.upper) {
+      this.upper = new Map();
+      const v = this.v;
+      for (let i = this.n - 1; i >= 0; i--) {
+        for (const x of [v.alt?.[i], v.names?.[i], v.ids[i]]) if (x) this.upper.set(x.toUpperCase(), v.ids[i]);
+      }
+    }
+    return this.upper.get(u) ?? null;
+  }
+  private upper: Map<string, string> | null = null;
+
   /** a symbol another gene of the dataset has too */
   dup(symbol: string | undefined): boolean {
     return !!symbol && (this.symCount.get(symbol) ?? 0) > 1;

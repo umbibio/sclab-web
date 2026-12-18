@@ -51,6 +51,7 @@ import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { viewerMode } from '../viewer/mode';
 import { viewerPins } from '../viewer/pins';
+import { geneLabels } from './geneLabels.svelte';
 
 export const DPI_MIN = 50;
 export const DPI_MAX = 1200;
@@ -334,7 +335,7 @@ function genesCanvas(r: GenesByGroup | GenesTrend, f: GenesFig, w: number, h: nu
   cv.height = Math.max(1, Math.round(h * scale));
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
-  drawGenesFigure(ctx, th, readTheme(el).bg, m, f, r.layer_label, w, h, scale);
+  drawGenesFigure(ctx, th, readTheme(el).bg, m, { ...f, label: geneLabels.short(f.gene) }, r.layer_label, w, h, scale);
   return cv;
 }
 
@@ -501,14 +502,14 @@ class Views {
   summary(v: ViewItem): string {
     if (v.kind === 'snapshot') return 'Snapshot · PNG only';
     const f = genesFigOf(v.spec);
-    if (f) return genesSummary(f, xKind(dataset.summary, f.x), defaultLayer(dataset.summary));
+    if (f) return genesSummary(f, xKind(dataset.summary, f.x), defaultLayer(dataset.summary), (g) => geneLabels.short(g));
     const c = controlsOf(v.spec);
     const d = c.n_dimensions;
     if (d === '1D') {
       const dist = distOf(c);
-      return `${basisName(c.data_key)} · 1D · ${varName(c.data_key, dist.v, widthOf(dataset.summary, c.data_key)) || 'none'}${dist.group ? ` by ${dist.group}` : ''}`;
+      return `${basisName(c.data_key)} · 1D · ${varName(c.data_key, dist.v, widthOf(dataset.summary, c.data_key), (g) => geneLabels.short(g)) || 'none'}${dist.group ? ` by ${dist.group}` : ''}`;
     }
-    const color = c.gene?.gene ?? c.color;
+    const color = c.gene?.gene ? geneLabels.short(c.gene.gene) : c.color;
     return `${basisName(c.data_key)} · ${d} · ${color || 'none'}`;
   }
 

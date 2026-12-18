@@ -62,6 +62,11 @@ class GeneLabels {
     return !this.symbols && geneMono(this.label(id));
   }
 
+  /** mono where a gene was always shown in monospace: as before for symbol var_names, else only an id */
+  keepMono(id: string): boolean {
+    return this.symbols || this.mono(id);
+  }
+
   /** "SAG1 · TGME49_233460", the description on a second line */
   tip(id: string): string {
     return id ? geneTip(this.label(id)) : '';
@@ -70,6 +75,11 @@ class GeneLabels {
   /** History params: "SAG1 (TGME49_233460)" */
   hist(id: string): string {
     return geneHistory(this.label(id));
+  }
+
+  /** The gene a typed name means (an id, a symbol or the other id, any case); the text itself when none is known. */
+  resolve(text: string): string {
+    return this.index?.find(text) ?? text.trim();
   }
 
   /** whether any gene has a description (CSV) */

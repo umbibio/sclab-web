@@ -61,6 +61,9 @@ export interface Values {
   dropped: number;
   /** the axis title: "PC1", "total_counts", "CD3E · log1p" (the scale's suffix is added where shown) */
   label: string;
+  /** a gene's values: the gene (its id) and the layer's name, so the title can name the gene by its symbol */
+  gene?: string;
+  layerLabel?: string;
 }
 
 /** A color request: an obs column or a gene in a layer (null: the default layer). */
@@ -244,7 +247,8 @@ class PlotData {
       if (c.kind !== 'numeric') throw new Error(`column '${'column' in r ? r.column : ''}' is not numeric`);
       const t = transform(c.values, r.scale);
       const label = 'gene' in r ? `${r.gene} · ${c.layer_label ?? c.layer ?? 'X'}` : r.column;
-      return { values: t.values, scale: r.scale, raw: c.values, dropped: t.dropped, label };
+      const lay = c.layer_label ?? c.layer ?? 'X';
+      return { values: t.values, scale: r.scale, raw: c.values, dropped: t.dropped, label, ...('gene' in r ? { gene: r.gene, layerLabel: lay } : {}) };
     });
   }
 

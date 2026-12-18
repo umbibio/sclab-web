@@ -39,9 +39,10 @@ export function stripColor(
   return { enc, legend: enc.legend.kind === 'none' ? null : enc };
 }
 
-/** The hover card's color row of cell i: the column (or gene) and the cell's category with its swatch, or its value. */
-export function colorRowOf(c: PlotColor, i: number): ReadoutRow {
-  const label = c.kind === 'numeric' && c.gene ? c.gene : (c.column ?? '');
+/** The hover card's color row of cell i: the column (or gene: `show` names it, by its symbol) and the cell's category
+ *  with its swatch, or its value. */
+export function colorRowOf(c: PlotColor, i: number, show: (gene: string) => string = (g) => g): ReadoutRow {
+  const label = c.kind === 'numeric' && c.gene ? show(c.gene) : (c.column ?? '');
   if (c.kind === 'categorical') {
     const k = c.codes[i];
     if (k === c.na_code || k >= c.categories.length) return { label, value: NA_VALUE, swatch: 'var(--sc-plot-na)' };
@@ -53,7 +54,13 @@ export function colorRowOf(c: PlotColor, i: number): ReadoutRow {
 
 /** A strip point's card rows: the group ("leiden  3"), the value in its own units ("total_counts  1,234"), then the
  *  color row (`color`: a column or a gene; null with Color by Group or None: no row). */
-export function stripRows(i: number, group: { name: string; color: Categorical }, value: { name: string; raw: ArrayLike<number> }, color: PlotColor | null): ReadoutRow[] {
+export function stripRows(
+  i: number,
+  group: { name: string; color: Categorical },
+  value: { name: string; raw: ArrayLike<number> },
+  color: PlotColor | null,
+  show: (gene: string) => string = (g) => g,
+): ReadoutRow[] {
   const g = group.color;
   const k = g.codes[i];
   const v = value.raw[i];
@@ -61,6 +68,6 @@ export function stripRows(i: number, group: { name: string; color: Categorical }
     { label: group.name, value: k === g.na_code || k >= g.categories.length ? NA_VALUE : g.categories[k] },
     { label: value.name, value: Number.isFinite(v) ? fmtCell(v) : NA_VALUE },
   ];
-  if (color) rows.push(colorRowOf(color, i));
+  if (color) rows.push(colorRowOf(color, i, show));
   return rows;
 }

@@ -30,6 +30,7 @@
   import { plots } from '../../state/plots.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import type { IconName } from '../icons';
 
   let { count = Infinity, lead = true }: { count?: number; lead?: boolean } = $props();
@@ -293,7 +294,7 @@
 {#snippet check(on: boolean)}<span class="ck">{#if on}<Icon name="check" size={14} />{/if}</span>{/snippet}
 
 <div class="gss" class:dragging={!!drag?.on} bind:this={wrap} role="group" aria-label="Shortcuts">
-  {#if lead && gene && shown.length}<span class="lead" data-gss-lead="1"><span class="mono">{gene}</span> by</span>{/if}
+  {#if lead && gene && shown.length}<span class="lead" data-gss-lead="1"><span class:mono={geneLabels.keepMono(gene)} title={geneLabels.tip(gene)}>{geneLabels.short(gene)}</span> by</span>{/if}
   {#each shown as sc, i (sc.id)}
     {@const miss = geneShortcuts.missing(sc)}
     {@const on = geneShortcuts.pressed(sc)}

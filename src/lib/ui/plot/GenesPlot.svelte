@@ -64,7 +64,9 @@
   import { views } from '../../state/views.svelte';
   import { viewLinks } from '../../state/viewLinks.svelte';
   import { VIEW_LINK_TEXT } from '../../state/viewLink';
+  import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
+  import GeneHitText from '../common/GeneHitText.svelte';
 
   let { tab }: { tab: GenesTab } = $props();
 
@@ -102,7 +104,7 @@
         hitIdx = 0;
         const go = qQueued && r.length;
         qQueued = false;
-        if (go) pickGene(r[0].gene);
+        if (go) pickGene(r[0].id);
       },
       () => {
         if (n === qSeq) qQueued = false;
@@ -139,7 +141,7 @@
     } else if (e.key === 'Enter' && q.trim()) {
       e.preventDefault();
       if (hitsFor === q) {
-        if (hits[hitIdx]) pickGene(hits[hitIdx].gene);
+        if (hits[hitIdx]) pickGene(hits[hitIdx].id);
       } else {
         qQueued = true;
         if (qWaiting) {
@@ -345,7 +347,7 @@
     const actx = sizeCanvas(axCv, AXIS_W, H);
     if (!ctx || !actx) return;
     const Ys = yScale(m, G);
-    axisLabels = drawAxis(actx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
+    axisLabels = drawAxis(actx, th, G, Ys, `${geneLabels.short(tab.gene)} · ${ok?.layer_label ?? layer}`, tab.x);
     if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, o, h);
     else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, o, tab.x, h);
     drawn = { m, G, Ys };
@@ -389,8 +391,8 @@
   });
 
   const ariaLabel = $derived.by(() => {
-    if (okCat) return `${strip ? 'Strip plot of ' : 'Violin plot of '}${tab.gene} (${okCat.layer_label}) by ${tab.x}${okCat.split_by ? ` split by ${okCat.split_by}` : ''}, ${okCat.groups.length} groups, with % expressing per group`;
-    if (okNum) return `${tab.gene} (${okNum.layer_label}) along ${tab.x}, ${okNum.bins.n.length} bins${okNum.fit ? ` with a ${fitName(tab.o.fit)} fit` : ''}, with % expressing per bin`;
+    if (okCat) return `${strip ? 'Strip plot of ' : 'Violin plot of '}${geneLabels.short(tab.gene)} (${okCat.layer_label}) by ${tab.x}${okCat.split_by ? ` split by ${okCat.split_by}` : ''}, ${okCat.groups.length} groups, with % expressing per group`;
+    if (okNum) return `${geneLabels.short(tab.gene)} (${okNum.layer_label}) along ${tab.x}, ${okNum.bins.n.length} bins${okNum.fit ? ` with a ${fitName(tab.o.fit)} fit` : ''}, with % expressing per bin`;
     return '';
   });
 
@@ -445,7 +447,7 @@
     leg.paint(ctx);
     ctx.translate(0, leg.top);
     const Ys = yScale(m, G);
-    drawAxis(ctx, th, G, Ys, `${tab.gene} · ${ok?.layer_label ?? layer}`, tab.x);
+    drawAxis(ctx, th, G, Ys, `${geneLabels.short(tab.gene)} · ${ok?.layer_label ?? layer}`, tab.x);
     ctx.translate(AXIS_W, 0);
     if (m.kind === 'cat' && G.kind === 'cat') drawCat(ctx, th, m, G, Ys, tab.o, -1);
     else if (m.kind === 'num' && G.kind === 'num') drawNum(ctx, th, m, G, Ys, tab.o, tab.x, -1);
@@ -468,7 +470,7 @@
       mc.font = font;
       return mc.measureText(text).width;
     };
-    const f = { gene: tab.gene, layer: tab.layer, x: tab.x, split: tab.split, o: tab.o };
+    const f = { gene: tab.gene, label: geneLabels.short(tab.gene), layer: tab.layer, x: tab.x, split: tab.split, o: tab.o };
     const svg = genesSvg(th, readTheme(area ?? document.documentElement).bg, drawn.m, drawn.G, f, ok?.layer_label ?? layer, scroller.clientHeight, measure);
     saveText(`${fileName()}.svg`, svg, 'image/svg+xml');
   }
@@ -491,8 +493,8 @@
       <span class="genebox">
         {#if tab.gene}
           <span class="chip">
-            <span class="chiptext mono">{tab.gene}</span>
-            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {tab.gene}" title="Clear" onclick={() => set({ gene: '' })}><Icon name="x" size={14} /></button>
+            <span class="chiptext" class:mono={geneLabels.keepMono(tab.gene)} title={geneLabels.tip(tab.gene)}>{geneLabels.short(tab.gene)}</span>
+            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(tab.gene)}" title="Clear" onclick={() => set({ gene: '' })}><Icon name="x" size={14} /></button>
           </span>
         {:else}
           <Icon name="search" size={14} style="flex:0 0 auto;margin-left:var(--sc-s-2);color:var(--sc-muted)" />
@@ -510,8 +512,8 @@
           />
           {#if q.trim()}
             <div class="sugg" role="listbox" aria-label="Genes">
-              {#each hits as h, i (h.gene)}
-                <button type="button" data-sc="row" role="option" aria-selected={i === hitIdx} class="sugrow mono" class:on={i === hitIdx} onpointerdown={(e) => e.preventDefault()} onclick={() => pickGene(h.gene)}>{h.gene}</button>
+              {#each hits as h, i (h.id)}
+                <button type="button" data-sc="row" role="option" aria-selected={i === hitIdx} class="sugrow" class:on={i === hitIdx} onpointerdown={(e) => e.preventDefault()} onclick={() => pickGene(h.id)}><GeneHitText hit={h} /></button>
               {:else}
                 <span class="none">No match</span>
               {/each}
@@ -565,13 +567,13 @@
 
   <div class="cap">
     {#if tab.gene && tab.x}
-      <strong class="capgene mono">{tab.gene}</strong>
+      <strong class="capgene" class:mono={geneLabels.keepMono(tab.gene)} title={geneLabels.tip(tab.gene)}>{geneLabels.short(tab.gene)}</strong>
       <span>{kind === 'num' ? 'along' : 'by'}</span>
       <strong class="capx mono">{tab.x}</strong>
       {#if okCat?.split_by}<span>×</span><strong class="capx mono">{okCat.split_by}</strong>{/if}
       <span><span class="num">{nCells.toLocaleString('en-US')}</span>&nbsp;{onSel ? 'cells · selection' : 'cells'}</span>
       {#each notes as n (n)}<span class="note"><Icon name="info" size={14} />{n}</span>{/each}
-      <button type="button" data-sc="link" class="emb" title="Color the cell plot by {tab.gene}" onclick={() => plots.genesShowEmb(tab.gene, tab.layer)}>
+      <button type="button" data-sc="link" class="emb" title="Color the cell plot by {geneLabels.short(tab.gene)}" onclick={() => plots.genesShowEmb(tab.gene, tab.layer)}>
         <Icon name="chart-scatter" size={14} />Show on embedding
       </button>
     {/if}
@@ -812,8 +814,8 @@
     z-index: 20;
     top: calc(100% + 4px);
     left: -1px;
-    width: 168px;
-    max-height: 240px;
+    width: 280px;
+    max-height: 320px;
     overflow: auto;
     box-sizing: border-box;
     padding: var(--sc-s-1);

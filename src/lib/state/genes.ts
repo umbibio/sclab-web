@@ -133,11 +133,12 @@ export function xKind(s: DatasetSummary | null, x: string): 'cat' | 'num' | '' {
 
 /** The tab's name: "CD3E · by leiden", "CD3E · by leiden × condition", "GNLY · along pseudotime", "CD3E" (X to choose),
  *  "Gene plot" (no gene). */
-export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat' | 'num' | ''): string {
+export function genesName(t: Pick<GenesSpec, 'gene' | 'x' | 'split'>, kind: 'cat' | 'num' | '', show: (gene: string) => string = (g) => g): string {
   if (!t.gene) return 'Gene plot';
-  if (!t.x) return t.gene;
-  if (kind === 'num') return `${t.gene} · along ${t.x}`;
-  return `${t.gene} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
+  const g = show(t.gene);
+  if (!t.x) return g;
+  if (kind === 'num') return `${g} · along ${t.x}`;
+  return `${g} · by ${t.x}${t.split ? ` × ${t.split}` : ''}`;
 }
 
 /** What a Genes tab shows, for a pinned view (Pin: "Same as View 3" until it differs): gene, layer, X, Split by and the
@@ -147,10 +148,10 @@ export const genesState = (t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split' |
 
 /** A pinned Genes view's summary: "Genes · CD3E by leiden", "Genes · CD3E by leiden × condition", "Genes · GNLY along
  *  pseudotime", with " · counts" for a layer other than the default. */
-export function genesSummary(t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split'>, kind: 'cat' | 'num' | '', defLayer: string): string {
+export function genesSummary(t: Pick<GenesSpec, 'gene' | 'layer' | 'x' | 'split'>, kind: 'cat' | 'num' | '', defLayer: string, show: (gene: string) => string = (g) => g): string {
   const lay = t.layer && t.layer !== defLayer ? ` · ${t.layer}` : '';
-  if (!t.x) return `Genes · ${t.gene}${lay}`;
-  return `Genes · ${t.gene}${kind === 'num' ? ' along ' : ' by '}${t.x}${t.split ? ` × ${t.split}` : ''}${lay}`;
+  if (!t.x) return `Genes · ${show(t.gene)}${lay}`;
+  return `Genes · ${show(t.gene)}${kind === 'num' ? ' along ' : ' by '}${t.x}${t.split ? ` × ${t.split}` : ''}${lay}`;
 }
 
 /** The identity of a Genes tab: one tab per gene + X + Split by + layer (opening the same again focuses it). */
