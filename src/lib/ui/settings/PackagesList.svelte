@@ -20,13 +20,8 @@
   const kernel = $derived(runtime.backend.kind === 'kernel');
   /** Browser | Server: both only while a server is connected (and the page isn't the server's own app) */
   const both = $derived(kernel && !kernelUi.local);
-  let pick = $state<'browser' | 'server' | null>(null);
-  const seg = $derived(pick ?? (kernel ? 'server' : 'browser'));
-  // another backend took over: start on the one in use again
-  $effect(() => {
-    void runtime.gen;
-    pick = null;
-  });
+  // picked by hand (packages.view, shared by Settings and the dialog; another backend resets it), else the one in use
+  const seg = $derived(both ? (packages.view ?? 'server') : kernel ? 'server' : 'browser');
   /** the list shown is the backend's in use (installable), else the browser's while a server is in use */
   const live = $derived(seg === 'server' ? kernel : !kernel);
   $effect(() => {
@@ -101,8 +96,8 @@
 <div class="pk">
   {#if both}
     <div role="radiogroup" aria-label="Backend" class="seg">
-      <button type="button" data-sc="seg" role="radio" aria-checked={seg === 'browser'} class:on={seg === 'browser'} onclick={() => (pick = 'browser')}>Browser</button>
-      <button type="button" data-sc="seg" role="radio" aria-checked={seg === 'server'} class:on={seg === 'server'} onclick={() => (pick = 'server')}>Server</button>
+      <button type="button" data-sc="seg" role="radio" aria-checked={seg === 'browser'} class:on={seg === 'browser'} onclick={() => (packages.view = 'browser')}>Browser</button>
+      <button type="button" data-sc="seg" role="radio" aria-checked={seg === 'server'} class:on={seg === 'server'} onclick={() => (packages.view = 'server')}>Server</button>
     </div>
   {/if}
 

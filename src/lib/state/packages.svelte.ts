@@ -147,6 +147,8 @@ class Packages {
   /** The browser's list (Packages' Browser while a kernel is in use): the last `packages.list` of Python in this browser,
    *  else the bundle's features (loadBundle); nothing is installed there once another backend took over. */
   browserFeatures = $state<PackageFeature[] | null>(null);
+  /** Packages' Browser | Server picked by hand (null: the backend in use); back to null when another backend takes over */
+  view = $state<'browser' | 'server' | null>(null);
   private bundleLoad: Promise<void> | null = null;
 
   /** The browser bundle's optional features from its manifest and lock (Python in this browser never ran here). */
@@ -356,6 +358,7 @@ class Packages {
     if (gen !== this.gen) {
       this.gen = gen;
       this.seq++;
+      this.view = null;
       this.info = null;
       this.attempts = {};
       this.runs = {};

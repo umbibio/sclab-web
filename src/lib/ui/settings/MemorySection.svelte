@@ -41,7 +41,7 @@
 
   <div class="usage" class:warn>
     <div class="usage-head">
-      <span class="label">{mp.label}{#if r?.estimate}<span class="muted"> {MEM_TEXT.estimate}</span>{/if}</span>
+      <span class="label">{mp.label}{#if r?.estimate}{' '}<span class="muted">{MEM_TEXT.estimate}</span>{/if}</span>
       <span class="figure">{r ? usageText(used, limit) : '—'}</span>
     </div>
     <span class="track" role="meter" aria-label={mp.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
