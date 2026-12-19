@@ -49,6 +49,7 @@
   import type { DistInput } from '../../plot/dist1dDraw';
   import { encode, fmtValue, withUse } from '../../plot/encode';
   import { colorRowOf, stripColor, stripRows } from '../../plot/stripColor';
+  import { catMedians, dimmedCats, type CatMedian } from '../../plot/catLabels';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
   import { cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
@@ -293,7 +294,9 @@
   const emphasize = $derived(controls.emphasize_values && !orderColor);
   /** a numeric color's scale on the colormap (not the initial order's 0 to 1) */
   const colorTf = $derived<AxisScale>(orderColor ? 'linear' : controls.scale_color);
-  const encBase = $derived(shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene, scale: colorTf }) : null);
+  const encBase = $derived(
+    shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene, scale: colorTf, highOnTop: !isGene || controls.high_on_top !== false }) : null,
+  );
   /** the cell use over the colors: not used (outside Cells, no order) small and grey behind, outside the fit subset faded */
   const encUse = $derived.by(() => {
     const e = encBase;
@@ -328,6 +331,25 @@
     if (e && kdGone && kdGone.length === e.n) return { ...withUse(e, kdGone, null), sel: true };
     if (!e || !unselected || dims !== '2D' || unselected.length !== e.n) return e;
     return { ...withUse(e, unselected, null), sel: true };
+  });
+
+  // ---------------------------------------------------------------- category labels (docs/contracts/plot-tab.md §4)
+
+  /** "Labels on plot": a categorical color's names at the median of its cells (40 categories at most); not over the
+   *  initial order, a gene, 1D or the expression plot */
+  const medians = $derived.by((): CatMedian[] => {
+    const c = shown?.color;
+    if (!controls.labels_on_plot || !shown || orderColor || geneY || is1 || c?.kind !== 'categorical') return [];
+    const p = shown.pos;
+    return catMedians(c.codes, c.categories, c.na_code, p.x, p.y, is3 ? (p.z ?? null) : null);
+  });
+  /** the labels with their dimming: in 2D, a category with no selected cell dims like its points */
+  const catLabels = $derived.by((): (CatMedian & { dim: boolean })[] => {
+    const c = shown?.color;
+    if (!medians.length || c?.kind !== 'categorical') return [];
+    const unused = dims === '2D' && !encUse ? (kdGone ?? unselected) : null;
+    const dim = dimmedCats(c.codes, c.na_code, c.categories.length, unused && unused.length === c.codes.length ? unused : null);
+    return medians.map((m) => ({ ...m, dim: dim[m.k] }));
   });
 
   // ---------------------------------------------------------------- 1D
@@ -820,7 +842,7 @@
     if (dims === '2D') {
       const snap = scatter?.snapshot();
       if (!snap?.theme || !shown || !enc) return;
-      spec = { ...common, rect: snap.rect, view: snap.view, diameter: snap.diameter, opacity: snap.opacity, theme: snap.theme, x: shown.pos.x, y: shown.pos.y, enc, ticks: ticks?.scales ?? null };
+      spec = { ...common, rect: snap.rect, view: snap.view, diameter: snap.diameter, opacity: snap.opacity, theme: snap.theme, x: shown.pos.x, y: shown.pos.y, enc, ticks: ticks?.scales ?? null, labels: snap.labels };
     } else {
       if (kind === 'svg') return;
       const r = raster(DPI / 100);
@@ -918,6 +940,7 @@
           valueName={color ? legendTitle : ''}
           dim={loading}
           {memo}
+          catLabels={catLabels}
         />
       {/if}
     {:else if pos && enc}
@@ -945,6 +968,7 @@
         {outlines}
         axisBands={embedAxes}
         onband={onBand}
+        catLabels={catLabels}
       />
     {/if}
     {#if badge && pointer}
