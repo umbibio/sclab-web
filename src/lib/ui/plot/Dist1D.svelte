@@ -320,6 +320,7 @@
   .wrap.scroll {
     overflow-x: hidden;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .wrap.dim {
     opacity: 0.6;

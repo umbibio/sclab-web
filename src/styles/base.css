@@ -32,6 +32,33 @@ ul {
   list-style: none;
 }
 
+/* ---- Scrollbars: slim and quiet everywhere. A scroll container whose width matters also sets
+   `scrollbar-gutter: stable` (its own rule, or the .scroll-stable utility), so the content, and any header inside
+   it, never shifts sideways when the scrollbar appears. ---- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--sc-line-hover, #babec4) transparent;
+}
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--sc-line-hover, #babec4);
+    border-radius: 4px;
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+.scroll-stable {
+  scrollbar-gutter: stable;
+}
+
 /* ---- Buttons (data-sc: btn-primary, btn-secondary, btn-ghost, btn-danger, btn-icon, top-btn) ---- */
 .btn {
   display: inline-flex;

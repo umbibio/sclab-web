@@ -817,6 +817,7 @@
     width: 280px;
     max-height: 320px;
     overflow: auto;
+    scrollbar-gutter: stable;
     box-sizing: border-box;
     padding: var(--sc-s-1);
     display: flex;

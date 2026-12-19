@@ -202,6 +202,7 @@
     padding: var(--sc-s-3) var(--sc-s-4);
     border-right: 1px solid var(--sc-line);
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   label {
     display: flex;
@@ -246,6 +247,7 @@
     flex: 1 1 auto;
     min-width: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-3) var(--sc-s-4);
     display: flex;
     flex-direction: column;

@@ -200,6 +200,7 @@
     margin: var(--sc-s-1) 0;
     max-height: calc(12 * 1.45em);
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-2);
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);

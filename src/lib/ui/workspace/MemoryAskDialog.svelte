@@ -121,6 +121,7 @@
     padding: 0 var(--sc-s-3);
     max-height: 320px;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .row {
     display: flex;

@@ -382,6 +382,7 @@
     inset: 0;
     z-index: 100;
     overflow: auto;
+    scrollbar-gutter: stable;
     background: var(--sc-scrim);
     display: flex;
     justify-content: center;

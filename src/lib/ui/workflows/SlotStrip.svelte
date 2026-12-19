@@ -438,6 +438,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-1) var(--sc-s-2);
   }
   .head {

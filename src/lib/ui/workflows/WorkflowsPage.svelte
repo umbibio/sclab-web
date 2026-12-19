@@ -334,6 +334,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-2) var(--sc-s-2);
     display: flex;
     flex-direction: column;
@@ -596,6 +597,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-4) var(--sc-s-6) var(--sc-s-6);
     display: flex;
     flex-direction: column;
@@ -645,6 +647,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-3);
     background: var(--sc-surface-2);
     border: 1px solid var(--sc-line-soft);

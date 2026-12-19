@@ -60,6 +60,7 @@
     border-radius: var(--sc-r-sm);
     background: var(--sc-surface-sunk);
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .md :global(blockquote) {
     padding-left: var(--sc-s-3);

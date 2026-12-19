@@ -248,6 +248,7 @@
     flex-direction: column;
     max-height: 176px;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-3) var(--sc-s-2);
   }
   .val {

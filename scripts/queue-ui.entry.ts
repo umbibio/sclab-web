@@ -14,6 +14,7 @@ export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
 export { workflows } from '../src/lib/state/workflows.svelte';
 export { openPending } from '../src/lib/state/session';
+export { popoverPlace } from '../src/lib/ui/common/popover';
 export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { default as TopBar } from '../src/lib/ui/workspace/TopBar.svelte';

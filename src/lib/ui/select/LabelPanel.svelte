@@ -140,6 +140,7 @@
   .menu {
     max-height: 112px;
     overflow: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);
     background: var(--sc-surface);

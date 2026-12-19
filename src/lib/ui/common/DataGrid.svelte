@@ -169,6 +169,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     border-top: 1px solid var(--sc-line-soft);
     /* --grid-bg: set by a host whose tables sit on a themed data surface (the inspector's result tables) */
     background: var(--grid-bg, transparent);

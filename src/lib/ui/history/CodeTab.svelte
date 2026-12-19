@@ -63,6 +63,7 @@
     color: var(--sc-ink);
     white-space: pre;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .cm {
     color: var(--sc-muted);
