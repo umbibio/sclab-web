@@ -4,7 +4,7 @@
 // `name` is the current name (a rename only changes the index); `stored` the name inside the folder. The last removed
 // file waits in `trash` (its folder kept) for Undo (restore) until the next remove or add. Used by the Pyodide worker
 // and, over an in-memory folder, by the mock backend; tests run it over a fake OPFS (scripts/test-files.mjs).
-import { freeName, type FileKind, type FileUse, type LibraryFile } from '../files';
+import { freeName, type FileKind, type FileMeta, type FileUse, type LibraryFile } from '../files';
 
 /** The folder operations the library needs (an OPFS directory: opfsDir; tests: a fake). */
 export interface LibDir {
@@ -95,6 +95,8 @@ interface Entry {
   stored: string;
   /** organism tags (absent: never set) */
   organisms?: string[] | null;
+  /** what it was made from or where it came from (files.ts FileMeta) */
+  meta?: FileMeta;
 }
 
 interface Index {
@@ -164,6 +166,7 @@ export class FileLibrary {
   private out(e: Entry): LibraryFile {
     const out: LibraryFile = { name: e.name, kind: e.kind, size: e.size, sha256: e.sha256, added: e.added, used_by: e.used_by.map((u) => ({ ...u })), path: this.pathOf(e.sha256, e.name) };
     if (Array.isArray(e.organisms)) out.organisms = [...e.organisms];
+    if (e.meta && typeof e.meta === 'object') out.meta = JSON.parse(JSON.stringify(e.meta)) as FileMeta;
     return out;
   }
 
@@ -295,6 +298,19 @@ export class FileLibrary {
       if (!e) throw new LibraryError('FileNotFoundError', 'Not in Files');
       if (organisms == null) delete e.organisms;
       else e.organisms = cleanTags(organisms);
+      await this.write(ix);
+      return { file: this.out(e) };
+    });
+  }
+
+  /** Set a file's meta (FileMeta; null or empty: removed). */
+  setMeta(sha256: string, meta: FileMeta | null): Promise<{ file: LibraryFile }> {
+    return this.serial(async () => {
+      const ix = await this.read();
+      const e = ix.files.find((f) => f.sha256 === sha256);
+      if (!e) throw new LibraryError('FileNotFoundError', 'Not in Files');
+      if (meta && Object.keys(meta).length) e.meta = JSON.parse(JSON.stringify(meta)) as FileMeta;
+      else delete e.meta;
       await this.write(ix);
       return { file: this.out(e) };
     });

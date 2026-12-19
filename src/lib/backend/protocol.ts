@@ -3,9 +3,9 @@
 // kernel comm. Every Python-side method is dispatched by src/py/sclab_web/rpc.py.
 import type { S3Location } from '../storage/s3';
 import type { S3Auth } from '../storage/s3auth';
-import type { FileKind, FilePreview, FileUse, LibraryFile } from '../files';
+import type { FileKind, FileMeta, FilePreview, FileUse, LibraryFile } from '../files';
 
-export type { FileKind, FilePreview, FileUse, LibraryFile } from '../files';
+export type { FileKind, FileMeta, FilePreview, FileUse, LibraryFile } from '../files';
 
 // ---------- data shapes ----------
 
@@ -857,6 +857,51 @@ export interface PanelState {
     default_cluster?: string | null;
     has_neighbors?: boolean;
   };
+  /** Attach gene info (sclab_web.gene_info, docs/contracts/gene-info.md): the table's size, the match of its ID column
+   *  (`matched` of `total` genes; null until an ID column is chosen), the table columns `var` already has, the first 5
+   *  matched genes with the chosen columns; `error`: the table can't be read (the reason says "Can't read …") */
+  gene_info?: GeneInfoPanel | null;
+}
+
+/** Attach gene info's panel extras (rpc gene_info.panel). */
+export interface GeneInfoPanel {
+  name?: string;
+  n_rows?: number;
+  n_columns?: number;
+  total?: number;
+  matched?: number | null;
+  exists?: string[];
+  preview?: { columns: string[]; rows: string[][] } | null;
+  error?: string;
+}
+
+/** gene_table.scan: a GFF3 / GTF file's feature types and, per type, its attributes (filled share, first value). */
+export interface GeneTableScan {
+  name: string;
+  size: number;
+  format: 'gff3' | 'gtf';
+  features: { type: string; count: number }[];
+  default_feature: string;
+  attributes: Record<string, { key: string; filled: number; sample: string }[]>;
+  id_default: Record<string, string | null>;
+}
+
+/** gene_table.preview: the table's first rows; `repeats`: rows whose ID came before (the first kept). */
+export interface GeneTablePreview {
+  header: string[];
+  rows: string[][];
+  n_rows: number;
+  repeats: number;
+  no_id: number;
+}
+
+/** The options of Make gene table (gene_table.preview / make). */
+export interface GeneTableOptions {
+  path: string;
+  feature: string;
+  id_from: string;
+  columns?: string[];
+  location?: boolean;
 }
 
 /** sclab's panel_state `polar_fit`: Polar's closed curve around the cells' mean in its 2 columns. Order 0 is along
@@ -1964,6 +2009,12 @@ export interface Methods {
    *  names, or to obs (var) column `key`. ValueError with the reason when the table can't be read. A .csv/.tsv/.txt
    *  (.gz) is read by chunks: progress events "Reading table" (bytes of the file); Cancel interrupts it. */
   'table.preview': { params: { path: string; on?: string | null; key?: string | null; target?: string | null }; result: TablePreview };
+  // ---- Make gene table (docs/contracts/gene-info.md §2; sclab_web.gene_info): a library GFF3 / GTF (on a kernel also a
+  // server file's contents path). Progress "Reading" in bytes of the file. ValueError with the reason.
+  'gene_table.scan': { params: { path: string }; result: GeneTableScan };
+  'gene_table.preview': { params: GeneTableOptions; result: GeneTablePreview };
+  /** The whole table as TSV text; `name`: "<source>_genes.tsv". */
+  'gene_table.make': { params: GeneTableOptions; result: { text: string; n_rows: number; repeats: number; header: string[]; name: string } };
   // ---- the Files library (src/lib/files.ts): the browser's in OPFS (worker), a kernel's under <root>/.sclab/files
   /** Every file, the newest first; `dir`: where they are kept ("browser", or the folder on the server, e.g.
    *  "data/.sclab/files"); `bytes`: their total size. */
@@ -1992,6 +2043,8 @@ export interface Methods {
   'files.use': { params: { sha256: string; use: FileUse }; result: Record<string, never> };
   /** A file's genome tags (organisms.ts; the field keeps its first name): a list ([] none), or null (never set: the guess shows). */
   'files.set_organisms': { params: { sha256: string; organisms: string[] | null }; result: { file: LibraryFile } };
+  /** A file's meta (files.ts FileMeta: a gene table's source, a hosted table's license and citation); null removes it. */
+  'files.set_meta': { params: { sha256: string; meta: FileMeta | null }; result: { file: LibraryFile } };
   /** A file's first bytes as text (at most 64 KB): the organism guess. */
   'files.head': { params: { sha256: string; bytes?: number }; result: { text: string } };
   /** Remove every file (Settings › Storage, "Clear browser files"); the browser's library only. */

@@ -1,0 +1,235 @@
+"""Gene info (docs/contracts/gene-info.md): Make gene table from GFF3 / GTF (feature counts, attribute fill, repeats,
+location, URL-escaped GFF3, quoted GTF, gzip) and the step Attach gene info (overlap, ID options, Replace / Keep both /
+Skip, unmatched genes empty, History, replay, code, the toast, Citations of a hosted table). Synthetic data, made-up
+IDs (XYZ_000001...)."""
+
+from __future__ import annotations
+
+import gzip
+
+import anndata as ad
+import numpy as np
+import pandas as pd
+import pytest
+import scipy.sparse as sp
+
+from sclab_web import gene_info, rpc
+
+N, G = 40, 30
+GENES = [f"XYZ_{i:06d}" for i in range(G)]
+
+
+def call(method, **kw):
+    return rpc.HANDLERS[method](**kw)
+
+
+def gff3_text() -> str:
+    lines = ["##gff-version 3", "##sequence-region chr1 1 100000"]
+    for i, g in enumerate(GENES[:20]):
+        attrs = f"ID={g};Name=Gn{i}"
+        if i % 4:  # 15 of 20 have a description (75%), URL-escaped
+            attrs += f";description=protein%20{i}%2C%20putative"
+        if i == 3:
+            attrs += ";Note=only%3Bone"
+        lines.append(f"chr1\tsyn\tgene\t{i * 1000 + 1}\t{i * 1000 + 900}\t.\t{'+-'[i % 2]}\t.\t{attrs}")
+        lines.append(f"chr1\tsyn\tmRNA\t{i * 1000 + 1}\t{i * 1000 + 900}\t.\t+\t.\tID={g}-t1;Parent={g}")
+        lines.append(f"chr1\tsyn\tmRNA\t{i * 1000 + 1}\t{i * 1000 + 800}\t.\t+\t.\tID={g}-t2;Parent={g}")
+    # a repeated gene ID (the first row is kept)
+    lines.append(f"chr2\tsyn\tgene\t1\t50\t.\t+\t.\tID={GENES[0]};Name=Dup")
+    lines += ["##FASTA", ">chr1", "ACGT"]
+    return "\n".join(lines) + "\n"
+
+
+def gtf_text() -> str:
+    lines = ["#!genome-build SYN1"]
+    for i, g in enumerate(GENES[:10]):
+        lines.append(f'chr1\tsyn\tgene\t{i * 100 + 1}\t{i * 100 + 90}\t.\t+\t.\tgene_id "{g}.2"; gene_name "Gn{i}"; '
+                     f'gene_biotype "protein_coding"; tag "a"; tag "b";')
+        lines.append(f'chr1\tsyn\texon\t{i * 100 + 1}\t{i * 100 + 40}\t.\t+\t.\tgene_id "{g}.2"; transcript_id "{g}-t1";')
+    return "\n".join(lines) + "\n"
+
+
+@pytest.fixture()
+def files(tmp_path):
+    (tmp_path / "syn.gff3").write_text(gff3_text())
+    with gzip.open(tmp_path / "syn.gtf.gz", "wt") as f:
+        f.write(gtf_text())
+    gene_info._SCAN.clear()
+    gene_info._ROWS.clear()
+    return tmp_path
+
+
+# ---------------------------------------------------------------- GFF3 / GTF
+
+
+def test_scan_gff3(files):
+    s = call("gene_table.scan", path=str(files / "syn.gff3"))
+    assert s["format"] == "gff3" and s["name"] == "syn.gff3"
+    assert s["features"] == [{"type": "mRNA", "count": 40}, {"type": "gene", "count": 21}]
+    assert s["default_feature"] == "gene" and s["id_default"]["gene"] == "ID"
+    attrs = {a["key"]: a for a in s["attributes"]["gene"]}
+    assert attrs["ID"]["filled"] == 1.0 and attrs["ID"]["sample"] == "XYZ_000000"
+    assert attrs["Name"]["filled"] == 1.0
+    assert attrs["description"]["filled"] == pytest.approx(15 / 21)
+    assert attrs["description"]["sample"] == "protein 1, putative"  # URL-escaped
+    assert attrs["Note"]["sample"] == "only;one"
+    assert [a["key"] for a in s["attributes"]["mRNA"]] == ["ID", "Parent"]
+
+
+def test_scan_gtf_gz(files):
+    s = call("gene_table.scan", path=str(files / "syn.gtf.gz"))
+    assert s["format"] == "gtf"
+    assert {f["type"]: f["count"] for f in s["features"]} == {"gene": 10, "exon": 10}
+    attrs = {a["key"]: a for a in s["attributes"]["gene"]}
+    assert s["id_default"]["gene"] == "gene_id"
+    assert attrs["gene_id"]["sample"] == "XYZ_000000.2" and attrs["gene_name"]["sample"] == "Gn0"
+    assert attrs["tag"]["sample"] == "a,b"  # a repeated key's values joined
+
+
+def test_preview_repeats_and_location(files):
+    p = call("gene_table.preview", path=str(files / "syn.gff3"), feature="gene", id_from="ID",
+             columns=["Name", "description"], location=True)
+    assert p["header"] == ["ID", "Name", "description", "seqid", "start", "end", "strand"]
+    assert p["n_rows"] == 20 and p["repeats"] == 1 and len(p["rows"]) == 5
+    assert p["rows"][0] == ["XYZ_000000", "Gn0", "", "chr1", "1", "900", "+"]  # first row kept, not "Dup"
+    assert p["rows"][1][2] == "protein 1, putative"
+    # mRNA: repeats by Parent
+    m = call("gene_table.preview", path=str(files / "syn.gff3"), feature="mRNA", id_from="Parent", columns=["ID"])
+    assert m["n_rows"] == 20 and m["repeats"] == 20 and m["header"] == ["Parent", "ID"]
+
+
+def test_make_tsv(files):
+    r = call("gene_table.make", path=str(files / "syn.gtf.gz"), feature="gene", id_from="gene_id",
+             columns=["gene_name", "gene_id"], location=False)
+    assert r["name"] == "syn_genes.tsv" and r["n_rows"] == 10 and r["repeats"] == 0
+    lines = r["text"].splitlines()
+    assert lines[0] == "gene_id\tgene_name" and lines[1] == "XYZ_000000.2\tGn0" and len(lines) == 11
+    assert gene_info.default_name("toxo.gff") == "toxo_genes.tsv"
+    assert gene_info.default_name("ToxoDB-68_TgondiiME49.gff.gz") == "ToxoDB-68_TgondiiME49_genes.tsv"
+
+
+def test_unreadable(files):
+    (files / "bad.gff").write_text("not a gff\n")
+    with pytest.raises(ValueError, match="No features"):
+        call("gene_table.scan", path=str(files / "bad.gff"))
+    with pytest.raises(ValueError, match="No such file"):
+        call("gene_table.scan", path=str(files / "none.gff"))
+
+
+# ---------------------------------------------------------------- Attach gene info
+
+
+@pytest.fixture()
+def opened(files):
+    rng = np.random.default_rng(0)
+    c = rng.poisson(1.0, (N, G)).astype(np.float32)
+    var = pd.DataFrame(index=GENES)
+    var["Name"] = [f"old{i}" for i in range(G)]  # exists: Replace / Keep both / Skip
+    a = ad.AnnData(sp.csr_matrix(c), obs=pd.DataFrame(index=[f"c{i}" for i in range(N)]), var=var)
+    a.layers["counts"] = sp.csr_matrix(c)
+    path = files / "syn.h5ad"
+    a.write_h5ad(path)
+    call("dataset.open", path=str(path), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"}, analyze="X")
+    t = call("gene_table.make", path=str(files / "syn.gff3"), feature="gene", id_from="ID",
+             columns=["Name", "description"], location=False)
+    (files / "syn_genes.tsv").write_text(t["text"])
+    # an ID column that matches nothing, and one that matches some genes with versions
+    pd.DataFrame({"other": ["a", "b"], "gid": [f"{GENES[0]}.3", f"{GENES[1]}.1"], "x": ["1", "2"]}).to_csv(
+        files / "versions.csv", index=False)
+    yield files
+    rpc.S.__init__()
+
+
+def base(d, **kw):
+    return {"path": str(d / "syn_genes.tsv"), **kw}
+
+
+def test_panel(opened):
+    st = call("step.panel_state", step=gene_info.STEP, params=base(opened))
+    p = st["params"]
+    assert st["reason"] is None
+    assert p["id_column"]["value"] == "ID"
+    assert p["id_column"]["options"][0] == ["ID · 20 matched", "ID"]
+    assert ["Name · 0 matched", "Name"] in p["id_column"]["options"]
+    assert p["match_on"]["options"][0] == ["Gene IDs", None] and ["Name", "Name"] in p["match_on"]["options"]
+    assert p["match_on"]["value"] is None
+    assert list(p["columns"]["value"]) == ["Name", "description"]
+    assert p["if_exists"]["value"] == "replace"
+    gi = st["gene_info"]
+    assert gi["matched"] == 20 and gi["total"] == G and gi["exists"] == ["Name"]
+    assert gi["preview"]["columns"] == ["ID", "Name", "description"]
+    assert gi["preview"]["rows"][0] == ["XYZ_000000", "Gn0", ""] and len(gi["preview"]["rows"]) == 5
+
+
+def test_reasons(opened):
+    assert call("step.panel_state", step=gene_info.STEP, params={})["reason"] == gene_info.NO_TABLE
+    st = call("step.panel_state", step=gene_info.STEP, params=base(opened, id_column="Name"))
+    assert st["reason"] == "No genes matched · check the ID column"
+    st = call("step.panel_state", step=gene_info.STEP, params=base(opened, id_column="ID", columns=[]))
+    assert st["reason"] == gene_info.NO_COLUMNS
+    (opened / "broken.csv").write_bytes(b"\xff\xfe\x00")
+    st = call("step.panel_state", step=gene_info.STEP, params={"path": str(opened / "broken.csv")})
+    assert st["reason"].startswith("Can't read broken.csv · ")
+
+
+def test_versions_stripped(opened):
+    st = call("step.panel_state", step=gene_info.STEP, params={"path": str(opened / "versions.csv")})
+    assert st["params"]["id_column"]["value"] == "gid"
+    assert st["gene_info"]["matched"] == 2
+
+
+@pytest.mark.parametrize("mode,names", [
+    ("replace", {"Name": "Gn1", "description": "protein 1, putative"}),
+    ("keep_both", {"Name": "old1", "Name_2": "Gn1", "description": "protein 1, putative"}),
+    ("skip", {"Name": "old1", "description": "protein 1, putative"}),
+])
+def test_run_modes(opened, mode, names):
+    r = call("step.run", step=gene_info.STEP, params=base(opened, if_exists=mode))
+    var = rpc.S.adata.var
+    for col, want in names.items():
+        assert var.loc[GENES[1], col] == want, (mode, col)
+    # unmatched genes (20 of 30 in the table) get empty values
+    assert var.loc[GENES[25], "description"] is None or pd.isna(var.loc[GENES[25], "description"])
+    p = r["entry"]["params"]
+    assert p["matched"] == 20 and p["total"] == G
+    want_added = {"replace": ["Name", "description"], "keep_both": ["Name_2", "description"], "skip": ["description"]}[mode]
+    assert p["added"] == want_added
+    assert p["path_file"] == "syn_genes.tsv" and len(p["path_sha256"]) == 64
+    assert r["done"] == f"Attached {len(want_added)} column{'s' if len(want_added) > 1 else ''} to 20 genes"
+    assert r["entry"]["step"] == "Attach gene info"
+
+
+def test_match_on_names_column(opened):
+    t = pd.DataFrame({"sym": [f"old{i}" for i in range(5)], "note": list("abcde")})
+    t.to_csv(opened / "by_name.tsv", sep="\t", index=False)
+    st = call("step.panel_state", step=gene_info.STEP, params={"path": str(opened / "by_name.tsv"), "match_on": "Name"})
+    assert st["params"]["id_column"]["value"] == "sym" and st["gene_info"]["matched"] == 5
+    call("step.run", step=gene_info.STEP, params={"path": str(opened / "by_name.tsv"), "match_on": "Name"})
+    assert rpc.S.adata.var.loc[GENES[2], "note"] == "c"
+
+
+def test_replay_and_code(opened):
+    call("step.run", step=gene_info.STEP, params=base(opened, if_exists="keep_both"))
+    hist = call("dataset.summary")["history"]
+    entry = [h for h in hist if h["step"] == "Attach gene info"][-1]
+    code = call("session.code")["code"]
+    assert "gene_info = pd.read_csv(" in code and "adata.var['Name_2'] = gene_info['Name'].reindex(keys)" in code
+    # a fresh open of the file, then the History replayed
+    call("dataset.open", path=str(opened / "syn.h5ad"), name="syn.h5ad", roles={"X": "lognorm", "counts": "counts"},
+         analyze="X")
+    assert "Name_2" not in rpc.S.adata.var
+    call("session.replay", entries=[entry])
+    var = rpc.S.adata.var
+    assert var.loc[GENES[1], "Name_2"] == "Gn1" and var.loc[GENES[1], "Name"] == "old1"
+    assert var.loc[GENES[1], "description"] == "protein 1, putative"
+
+
+def test_hosted_citation(opened):
+    src = {"id": "syn-1", "name": "SynDB 1 · SYN1", "source": "SynDB", "license": "CC BY 4.0",
+           "citation": "Synthetic Gene Database, release 1 (2026).", "url": "http://localhost/syn.tsv"}
+    call("step.run", step=gene_info.STEP, params=base(opened, source=src))
+    lst = call("citations.list")
+    data = [e for e in lst["entries"] if e["section"] == "data"]
+    assert len(data) == 1 and data[0]["text"] == src["citation"] and data[0]["year"] == 2026
+    assert data[0]["used_by"][0]["step"] == "Attach gene info"
+    assert "Synthetic Gene Database" in call("citations.export", format="bibtex")

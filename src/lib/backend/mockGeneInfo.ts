@@ -1,0 +1,278 @@
+// The mock's gene info (docs/contracts/gene-info.md), as sclab_web.gene_info does it: Make gene table's GFF3 / GTF
+// reading (scan, preview, make; plain text only, no gzip) and the step Attach gene info (its panel extras and its run).
+// Pure: the mock passes the file texts and its var frame.
+import type { GeneInfoPanel, GeneTableOptions, GeneTablePreview, GeneTableScan, PanelState } from './protocol';
+
+// ---------------------------------------------------------------- GFF3 / GTF
+
+const GTF_ATTR = /\s*([^\s;]+)\s+(?:"([^"]*)"|([^;]*?))\s*(?:;|$)/g;
+const unquote = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
+
+export function parseAttributes(text: string, gff3: boolean): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (gff3) {
+    for (const item of text.split(';')) {
+      const at = item.indexOf('=');
+      if (at <= 0) continue;
+      const key = unquote(item.slice(0, at).trim());
+      if (key) out[key] = unquote(item.slice(at + 1).trim());
+    }
+    return out;
+  }
+  for (const m of text.matchAll(GTF_ATTR)) {
+    if (!m[1]) continue;
+    const v = m[2] ?? m[3] ?? '';
+    out[m[1]] = m[1] in out ? `${out[m[1]]},${v}` : v;
+  }
+  return out;
+}
+
+const isGff3 = (attrs: string) => attrs.split(';', 1)[0].includes('=');
+
+interface Rec {
+  type: string;
+  seqid: string;
+  start: string;
+  end: string;
+  strand: string;
+  attrs: string;
+}
+
+function* records(text: string): Generator<Rec> {
+  for (const line of text.split(/\r?\n/)) {
+    if (!line || line[0] === '#') {
+      if (line.startsWith('##FASTA')) return;
+      continue;
+    }
+    const c = line.split('\t');
+    if (c.length < 9) continue;
+    yield { type: c[2], seqid: c[0], start: c[3], end: c[4], strand: c[6], attrs: c[8] };
+  }
+}
+
+export const NO_FEATURES = 'No features · is it a GFF or GTF file?';
+const ID_PREF = ['ID', 'gene_id', 'locus_tag', 'Name', 'gene_name', 'transcript_id'];
+export const LOCATION = ['seqid', 'start', 'end', 'strand'];
+
+export function gffScan(name: string, text: string): GeneTableScan {
+  if (/\.gz$/i.test(name)) throw new Error('gzip is not read by the mock');
+  const counts = new Map<string, number>();
+  const filled = new Map<string, Map<string, number>>();
+  const sample = new Map<string, Map<string, string>>();
+  let gff3: boolean | null = null;
+  for (const r of records(text)) {
+    gff3 ??= isGff3(r.attrs);
+    counts.set(r.type, (counts.get(r.type) ?? 0) + 1);
+    if (!filled.has(r.type)) [filled.set(r.type, new Map()), sample.set(r.type, new Map())];
+    const f = filled.get(r.type)!;
+    const s = sample.get(r.type)!;
+    for (const [k, v] of Object.entries(parseAttributes(r.attrs, gff3))) {
+      if (v === '') continue;
+      f.set(k, (f.get(k) ?? 0) + 1);
+      if (!s.has(k)) s.set(k, v);
+    }
+  }
+  if (!counts.size) throw new Error(NO_FEATURES);
+  const features = [...counts].map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count);
+  const attributes: GeneTableScan['attributes'] = {};
+  const id_default: GeneTableScan['id_default'] = {};
+  for (const [t, n] of counts) {
+    attributes[t] = [...filled.get(t)!].map(([key, k]) => ({ key, filled: k / n, sample: sample.get(t)!.get(key) ?? '' }));
+    const full = new Set(attributes[t].filter((a) => a.filled >= 0.99).map((a) => a.key));
+    id_default[t] = ID_PREF.find((k) => full.has(k)) ?? [...attributes[t]].sort((a, b) => b.filled - a.filled)[0]?.key ?? null;
+  }
+  return { name, size: new TextEncoder().encode(text).length, format: gff3 ? 'gff3' : 'gtf', features, default_feature: counts.has('gene') ? 'gene' : features[0].type, attributes, id_default };
+}
+
+const clean = (v: unknown) => (v == null ? '' : String(v).replace(/[\t\r\n]/g, ' '));
+
+export function gffTable(text: string, o: Omit<GeneTableOptions, 'path'>): { header: string[]; rows: string[][]; repeats: number; no_id: number } {
+  if (!o.id_from) throw new Error('Choose an ID column');
+  const cols = [...new Set(o.columns ?? [])].filter((c) => c !== o.id_from);
+  const header = [o.id_from, ...cols, ...(o.location ? LOCATION : [])];
+  const rows: string[][] = [];
+  const seen = new Set<string>();
+  let repeats = 0;
+  let noId = 0;
+  let gff3: boolean | null = null;
+  for (const r of records(text)) {
+    gff3 ??= isGff3(r.attrs);
+    if (r.type !== o.feature) continue;
+    const a = parseAttributes(r.attrs, gff3);
+    const id = a[o.id_from];
+    if (!id) {
+      noId++;
+      continue;
+    }
+    if (seen.has(id)) {
+      repeats++;
+      continue;
+    }
+    seen.add(id);
+    rows.push([id, ...cols.map((c) => a[c] ?? ''), ...(o.location ? [r.seqid, r.start, r.end, r.strand] : [])].map(clean));
+  }
+  return { header, rows, repeats, no_id: noId };
+}
+
+export function gffPreview(text: string, o: Omit<GeneTableOptions, 'path'>): GeneTablePreview {
+  const t = gffTable(text, o);
+  return { header: t.header, rows: t.rows.slice(0, 5), n_rows: t.rows.length, repeats: t.repeats, no_id: t.no_id };
+}
+
+export const defaultTableName = (source: string) => `${source.replace(/\.gz$/i, '').replace(/\.(gff3?|gtf)$/i, '') || 'genes'}_genes.tsv`;
+
+export function gffMake(name: string, text: string, o: Omit<GeneTableOptions, 'path'>) {
+  const t = gffTable(text, o);
+  return { text: [t.header.map(clean).join('\t'), ...t.rows.map((r) => r.join('\t'))].join('\n') + '\n', n_rows: t.rows.length, repeats: t.repeats, header: t.header, name: defaultTableName(name) };
+}
+
+// ---------------------------------------------------------------- Attach gene info
+
+export const GENE_INFO_STEP = 'attach_gene_info';
+export const GENE_INFO_TITLE = 'Attach gene info';
+export const NO_MATCH = 'No genes matched · check the ID column';
+export const NO_TABLE = 'Choose a table file';
+export const NO_COLUMNS = 'Choose columns to attach';
+
+/** A table's text as the mock reads it: header and rows (.csv by commas, .tsv/.txt by tabs). */
+export function readGeneTable(path: string, text: string): { columns: string[]; rows: string[][] } {
+  if (!/\.(csv|tsv|txt)$/i.test(path)) throw new Error(/\.gz$/i.test(path) ? 'gzip is not read by the mock' : 'use a .csv, .tsv, .txt or .xlsx file');
+  const sep = /\.csv$/i.test(path) ? ',' : '\t';
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) throw new Error('No columns to parse from file');
+  const cells = (l: string) => l.split(sep).map((c) => c.trim().replace(/^"|"$/g, ''));
+  return { columns: cells(lines[0]), rows: lines.slice(1).map(cells) };
+}
+
+const VERSION = /\.\d+(_PAR_Y)?$/;
+const strip = (s: string) => s.replace(VERSION, '$1');
+
+/** Positions in `ids` of each key (-1: none): as given, then versions stripped when that matches more; a repeated ID
+ *  takes its first row. */
+export function matchIds(keys: readonly (string | null)[], ids: readonly (string | null | undefined)[]): { pos: number[]; strip: boolean } {
+  let best = { pos: keys.map(() => -1), strip: false, hits: 0 };
+  for (const s of [false, true]) {
+    const at = new Map<string, number>();
+    ids.forEach((v, i) => {
+      if (v == null || v === '') return;
+      const k = s ? strip(v) : v;
+      if (!at.has(k)) at.set(k, i);
+    });
+    const pos = keys.map((k) => (k == null ? -1 : (at.get(s ? strip(k) : k) ?? -1)));
+    const hits = pos.filter((p) => p >= 0).length;
+    if (hits > best.hits) best = { pos, strip: s, hits };
+  }
+  return { pos: best.pos, strip: best.strip };
+}
+
+/** The var frame as the step reads and writes it. */
+export interface GeneInfoVar {
+  index: string[];
+  cols: { name: string; kind: string; dtype: string; values: (string | number | null)[] }[];
+}
+
+const textCol = (c: GeneInfoVar['cols'][number]) => c.kind === 'text' && c.dtype !== 'bool';
+
+/** "Match on": Gene IDs, then the var's names columns (text, mostly filled with values other than the id). */
+export function matchOnOptions(v: GeneInfoVar): [string, unknown][] {
+  const n = v.index.length || 1;
+  const names = v.cols.filter((c) => {
+    if (!textCol(c)) return false;
+    const has = c.values.filter((x) => x != null && x !== '').length;
+    const differs = c.values.filter((x, i) => x != null && x !== '' && String(x) !== v.index[i]).length;
+    return has / n > 0.5 && differs / n > 0.5;
+  });
+  return [['Gene IDs', null], ...names.map((c): [string, unknown] => [c.name, c.name])];
+}
+
+const keysOf = (v: GeneInfoVar, on: unknown): (string | null)[] => {
+  const c = typeof on === 'string' ? v.cols.find((x) => x.name === on) : undefined;
+  return c ? c.values.map((x) => (x == null || x === '' ? null : String(x))) : [...v.index];
+};
+
+/** The panel as rpc leaves it (sclab_web.gene_info: options, defaults, reason, extras). `text`: the table's, undefined
+ *  when the mock has none at that path. */
+export function geneInfoPanel(panel: PanelState, values: Record<string, unknown>, text: string | undefined, v: GeneInfoVar): PanelState {
+  const ps = panel.params;
+  const path = typeof values.path === 'string' ? values.path : '';
+  ps.match_on = { ...ps.match_on, options: matchOnOptions(v), value: typeof values.match_on === 'string' && v.cols.some((c) => c.name === values.match_on) ? values.match_on : null };
+  ps.if_exists = { ...ps.if_exists, options: [['Replace', 'replace'], ['Keep both', 'keep_both'], ['Skip', 'skip']], value: ['replace', 'keep_both', 'skip'].includes(String(values.if_exists)) ? values.if_exists : 'replace' };
+  const name = path.split('/').pop() ?? path;
+  if (!path) {
+    ps.id_column = { ...ps.id_column, options: [], value: null };
+    ps.columns = { ...ps.columns, options: [], value: [] };
+    return { ...panel, reason: NO_TABLE, gene_info: null, tool: '' };
+  }
+  let t: { columns: string[]; rows: string[][] };
+  try {
+    if (text === undefined) throw new Error('No such file or directory');
+    t = readGeneTable(path, text);
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    ps.id_column = { ...ps.id_column, options: [], value: null };
+    ps.columns = { ...ps.columns, options: [], value: [] };
+    return { ...panel, reason: `Can't read ${name} · ${error}`, gene_info: { error, name }, tool: '' };
+  }
+  const keys = keysOf(v, ps.match_on.value);
+  const counts = t.columns.map((c, j) => matchIds(keys, t.rows.map((r) => r[j])).pos.filter((p) => p >= 0).length);
+  const best = counts.reduce((b, n, i) => (n > counts[b] ? i : b), 0);
+  const idc = typeof values.id_column === 'string' && t.columns.includes(values.id_column) ? values.id_column : t.columns[best];
+  ps.id_column = { ...ps.id_column, options: t.columns.map((c, j): [string, unknown] => [`${c} · ${counts[j].toLocaleString('en-US')} matched`, c]), value: idc };
+  const others = t.columns.filter((c) => c !== idc);
+  const chosen = Array.isArray(values.columns) ? others.filter((c) => (values.columns as unknown[]).includes(c)) : others;
+  ps.columns = { ...ps.columns, options: others.map((c): [string, unknown] => [c, c]), value: chosen };
+  const j = t.columns.indexOf(idc);
+  const { pos } = matchIds(keys, t.rows.map((r) => r[j]));
+  const matched = pos.filter((p) => p >= 0).length;
+  const rows: string[][] = [];
+  for (let i = 0; i < pos.length && rows.length < 5; i++) if (pos[i] >= 0) rows.push([v.index[i], ...chosen.map((c) => t.rows[pos[i]][t.columns.indexOf(c)] ?? '')]);
+  const info: GeneInfoPanel = { name, n_rows: t.rows.length, n_columns: t.columns.length, total: v.index.length, matched, exists: others.filter((c) => v.cols.some((x) => x.name === c)), preview: { columns: [idc, ...chosen], rows } };
+  const reason = !matched ? NO_MATCH : !chosen.length ? NO_COLUMNS : null;
+  return { ...panel, reason, gene_info: info, tool: '' };
+}
+
+/** Run: the columns written into `v` (Replace / Keep both "_2" / Skip; unmatched genes null); the recorded params. */
+export function geneInfoRun(values: Record<string, unknown>, text: string, v: GeneInfoVar): Record<string, unknown> {
+  const path = String(values.path);
+  const t = readGeneTable(path, text);
+  const idc = String(values.id_column);
+  const j = t.columns.indexOf(idc);
+  const { pos, strip: stripped } = matchIds(keysOf(v, values.match_on), t.rows.map((r) => r[j]));
+  const matched = pos.filter((p) => p >= 0).length;
+  if (!matched) throw new Error(NO_MATCH);
+  const added: string[] = [];
+  const from: string[] = [];
+  const taken = new Set(v.cols.map((c) => c.name));
+  for (const c of (values.columns as string[]) ?? []) {
+    let target = c;
+    if (taken.has(c)) {
+      if (values.if_exists === 'skip') continue;
+      if (values.if_exists === 'keep_both') {
+        let n = 2;
+        while (taken.has(`${c}_${n}`)) n++;
+        target = `${c}_${n}`;
+      }
+    }
+    taken.add(target);
+    const k = t.columns.indexOf(c);
+    const col = { name: target, kind: 'text', dtype: 'object', values: pos.map((p) => (p >= 0 ? (t.rows[p][k] || null) : null)) };
+    v.cols = [...v.cols.filter((x) => x.name !== target), col];
+    added.push(target);
+    from.push(c);
+  }
+  return { ...values, columns: [...((values.columns as string[]) ?? [])], matched, total: v.index.length, added, added_from: from, strip_version: stripped };
+}
+
+/** The run's toast: "Attached 3 columns to 18,204 genes". */
+export function geneInfoDone(p: Record<string, unknown>): string | null {
+  const added = p.added;
+  const matched = p.matched;
+  if (!Array.isArray(added) || typeof matched !== 'number') return null;
+  return `Attached ${added.length.toLocaleString('en-US')} column${added.length === 1 ? '' : 's'} to ${matched.toLocaleString('en-US')} gene${matched === 1 ? '' : 's'}`;
+}

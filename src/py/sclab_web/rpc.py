@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, expression
+from . import citations, expression, gene_info
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -131,6 +131,7 @@ def _new_session(adata, workflow=None, lazy: bool = False):
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
+    gene_info.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -2437,6 +2438,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     out = {"summary": summary(), "entry": entry, "plot": plot}
     if step == "sctype" and (done := sctype_done(entry)):
         out["done"] = done
+    elif step == gene_info.STEP and (done := gene_info.done(entry)):
+        out["done"] = done
     return out
 
 
@@ -4705,6 +4708,54 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
     return out
 
 
+# ---------------------------------------------------------------- Make gene table (docs/contracts/gene-info.md §2)
+# A GFF3 / GTF file of Files (or, on a kernel, of the server's files) made into a gene table: file-level, no History.
+# The table comes back as TSV text; the app saves it to Files (files.add) with its source in the file's meta.
+
+
+def _gff_progress(path: str):
+    import os
+
+    return _load_progress("Reading", os.path.getsize(path))
+
+
+@method("gene_table.scan")
+def gene_table_scan(path: str):
+    """A GFF3 / GTF file's feature types (counts) and attributes per type (fill, a sample): gene_info.scan. Progress
+    "Reading" in bytes of the file. ValueError with the reason when it can't be read."""
+    from . import files
+
+    path = files.localize(path)
+    try:
+        return gene_info.scan(path, _gff_progress(path))
+    except (OSError, UnicodeError, ValueError) as e:
+        raise ValueError(_table_error(e, path)) from None
+
+
+@method("gene_table.preview")
+def gene_table_preview(path: str, feature: str, id_from: str, columns: list | None = None, location: bool = False):
+    """The first rows of the gene table of ``feature`` (gene_info.preview): header, rows, n_rows, repeats."""
+    from . import files
+
+    path = files.localize(path)
+    try:
+        return gene_info.preview(path, feature, id_from, columns or [], bool(location), _gff_progress(path))
+    except (OSError, UnicodeError, ValueError) as e:
+        raise ValueError(_table_error(e, path)) from None
+
+
+@method("gene_table.make")
+def gene_table_make(path: str, feature: str, id_from: str, columns: list | None = None, location: bool = False):
+    """The whole gene table as TSV text (gene_info.make): ``{text, n_rows, repeats, header, name}``."""
+    from . import files
+
+    path = files.localize(path)
+    try:
+        return gene_info.make(path, feature, id_from, columns or [], bool(location), _gff_progress(path))
+    except (OSError, UnicodeError, ValueError) as e:
+        raise ValueError(_table_error(e, path)) from None
+
+
 def _adapt_panel(step: str, state: dict) -> dict:
     """App wording and options for the panels of Gene Expression and Attach Metadata; Preprocess's batch count."""
     p = state.get("params") or {}
@@ -4732,6 +4783,8 @@ def _adapt_panel(step: str, state: dict) -> dict:
             state["reason"] = "Choose a key column"
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
+    elif step == gene_info.STEP and S.adata is not None:
+        gene_info.panel(_session(), state)
     elif step == expression.ROLES_STEP and S.adata is not None:
         state["layer_roles"] = expression.roles_panel(expression.find_step(_session(), step))
     elif step == expression.TRANSFORM_STEP and S.adata is not None:
