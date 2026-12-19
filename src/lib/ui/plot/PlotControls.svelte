@@ -91,8 +91,8 @@
   }
   /** "Labels on plot" is off over 40 categories ('' = on) */
   const labelsWhy = $derived(c?.color ? labelsOff(nValues(s, c.color)) : '');
-  /** "More options": collapsed to start; its header counts what differs from the default */
-  let moreOpen = $state(false);
+  /** "More options": collapsed to start (plots.moreOpen); its header counts what differs from the default */
+  const moreOpen = $derived(plots.moreOpen);
   const axisOpts = $derived.by(() => {
     if (!c) return [];
     if (meta) return numericColumns(s).map((v) => ({ v, label: v }));
@@ -609,7 +609,7 @@
     {/if}
 
     <div class="more" role="group" aria-label={T.more}>
-      <button type="button" class="morebtn" aria-expanded={moreOpen} onclick={() => (moreOpen = !moreOpen)}>
+      <button type="button" class="morebtn" aria-expanded={moreOpen} onclick={() => (plots.moreOpen = !plots.moreOpen)}>
         <Icon name={moreOpen ? 'chevron-down' : 'chevron-right'} size={14} />
         {moreLabel(moreN)}
       </button>

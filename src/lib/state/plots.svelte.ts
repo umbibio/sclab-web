@@ -602,6 +602,8 @@ class Plots {
   mainHighlight = $state<number[]>([]);
   /** The Plot tab's sides as each cell plot last left them (plotTab.ts), by MAIN or tab id; for the session only. */
   sides = $state<Record<string, SideMemory>>({});
+  /** The Plot tab's "More options" open (collapsed to start; kept while the inspector switches tabs). */
+  moreOpen = $state(false);
   /** The period of a cyclic pseudotime column (null: not cyclic); set by the pseudotime store. */
   periodOf: (column: string) => number | null = () => null;
   private seq = 0;
