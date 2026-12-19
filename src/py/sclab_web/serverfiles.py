@@ -15,6 +15,9 @@ fingerprints up to 64 MB cached in ``<root>/.sclab/fingerprints.json``, for the 
   keyed by contents path (a list, ``[]`` meaning none; no key: never set, the app shows its guess). Moves, renames and
   deletes carry the keys along (a folder's whole subtree). Tags made outside the app's moves (a file moved in a shell)
   are left behind: harmless, the file shows its guess again.
+- ``server_files.notes`` / ``server_files.set_notes``: a file's notes (the Files page's "Notes") in the sidecar
+  ``<root>/.sclab/notes.json`` (``{"version": 1, "files": {"data/markers.csv": "Barcodes from run 2"}}``), keyed and
+  carried like the tags; empty notes remove the key.
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from . import rpc
 from .files import clean_tags, free_name
 
 SIDECAR = ".sclab/organisms.json"
+NOTES = ".sclab/notes.json"
+NOTES_MAX = 10_000  # characters kept of a file's notes
 TRASH = ".sclab/trash"
 FINGERPRINTS = ".sclab/fingerprints.json"
 TEMP_DIR = "sclab-web-tmp"  # the backend switch's temp folder (kernel.TEMP_DIR): not listed
@@ -86,6 +91,16 @@ def _tags(root: str) -> dict:
 
 def _save_tags(root: str, tags: dict) -> None:
     _write_json(_sidecar(root), {"version": 1, "files": tags})
+
+
+def _notes(root: str) -> dict:
+    v = _read_json(os.path.join(os.path.abspath(root), NOTES), {})
+    files = v.get("files")
+    return {str(k): t for k, t in files.items() if isinstance(t, str) and t} if isinstance(files, dict) else {}
+
+
+def _save_notes(root: str, notes: dict) -> None:
+    _write_json(os.path.join(os.path.abspath(root), NOTES), {"version": 1, "files": notes})
 
 
 def tags_of(root: str, path: str) -> list | None:
@@ -212,6 +227,22 @@ class ServerFiles:
         _save_tags(self.root, tags)
         return {}
 
+    # ------------------------------------------------------------ notes
+
+    def notes(self) -> dict:
+        return {"notes": _notes(self.root)}
+
+    def set_notes(self, path: str, notes: str | None) -> dict:
+        rel, _ = self._existing(path)
+        text = str(notes or "").strip()[:NOTES_MAX]
+        all_notes = _notes(self.root)
+        if text:
+            all_notes[rel] = text
+        else:
+            all_notes.pop(rel, None)
+        _save_notes(self.root, all_notes)
+        return {}
+
     # ------------------------------------------------------------ move, rename
 
     def move(self, path: str, dir: str = "") -> dict:
@@ -254,6 +285,9 @@ class ServerFiles:
         tags = _tags(self.root)
         if any(_under(k, old) for k in tags):
             _save_tags(self.root, _carry(tags, old, new))
+        notes = _notes(self.root)
+        if any(_under(k, old) for k in notes):
+            _save_notes(self.root, _carry(notes, old, new))
 
     # ------------------------------------------------------------ delete, undo
 
@@ -275,7 +309,11 @@ class ServerFiles:
         kept = {k: t for k, t in tags.items() if _under(k, rel)}
         if kept:
             _save_tags(self.root, {k: t for k, t in tags.items() if not _under(k, rel)})
-        _write_json(os.path.join(self._trash, "index.json"), {token: {"path": rel, "tags": kept}})
+        notes = _notes(self.root)
+        kept_notes = {k: t for k, t in notes.items() if _under(k, rel)}
+        if kept_notes:
+            _save_notes(self.root, {k: t for k, t in notes.items() if not _under(k, rel)})
+        _write_json(os.path.join(self._trash, "index.json"), {token: {"path": rel, "tags": kept, "notes": kept_notes}})
         return {"token": token}
 
     def restore(self, token: str) -> dict:
@@ -292,6 +330,9 @@ class ServerFiles:
         kept = e.get("tags") if isinstance(e.get("tags"), dict) else {}
         if kept:
             _save_tags(self.root, {**_tags(self.root), **{k: clean_tags(t) for k, t in kept.items()}})
+        kept_notes = e.get("notes") if isinstance(e.get("notes"), dict) else {}
+        if kept_notes:
+            _save_notes(self.root, {**_notes(self.root), **{k: t for k, t in kept_notes.items() if isinstance(t, str) and t}})
         self._purge()
         return {"path": rel}
 
@@ -303,6 +344,8 @@ def install(root: Callable[[], str], inside_root: Callable[[str], str]) -> Serve
     H["server_files.list"] = lambda max_files=LIST_MAX: sf.list(int(max_files))
     H["server_files.tags"] = lambda: sf.tags()
     H["server_files.set_tags"] = lambda path, organisms=None: sf.set_tags(path, organisms)
+    H["server_files.notes"] = lambda: sf.notes()
+    H["server_files.set_notes"] = lambda path, notes=None: sf.set_notes(path, notes)
     H["server_files.move"] = lambda path, dir="": sf.move(path, dir)
     H["server_files.rename"] = lambda path, name: sf.rename(path, name)
     H["server_files.remove"] = lambda path: sf.remove(path)

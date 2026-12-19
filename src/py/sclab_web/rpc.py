@@ -331,6 +331,43 @@ def dataset_unload(ids: list):
     return {"unloaded": gone, "bytes": n}
 
 
+@method("dataset.duplicate")
+def dataset_duplicate(name: str, id: str | None = None, workflow: str | None = None):
+    """Kernel only (several datasets in memory): a deep copy of live dataset ``id`` (None: the active one) as a new live
+    dataset named ``name``: its AnnData with the History it carries (``uns``), the layer roles recorded with it, what
+    the generated code reads and its barcode cap. ``workflow``: the app's (None: the source's). The active dataset stays
+    active and untouched. Returns ``{id, name, bytes}``. A dataset in view only (its matrix not loaded): ValueError. The
+    browser holds one dataset at a time: the app copies its browser copy instead (snapshot.save / snapshot.copy)."""
+    if not S.multi:
+        raise RuntimeError("Duplicate needs a Jupyter kernel · the browser holds one dataset at a time")
+    key = id or S.active
+    if key not in S.datasets:
+        raise LookupError(f"{key} is not in memory")
+    src = S.datasets[key]
+    if src.session is None or src.session.adata is None:
+        raise RuntimeError("No dataset is open")
+    if src.store is not None:
+        raise ValueError(_LOAD_FIRST)
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("Name required")
+    adata = src.session.adata.copy()  # deep: X, layers, obs, var, obsm, uns (the History) are the copy's own
+    new = Live()
+    new.name, new.source, new.max_barcodes = name, src.source, src.max_barcodes
+    prev_live, prev_active = S.live, S.active
+    S.live = new  # _new_session builds on the active slot: the copy's, for the moment
+    try:
+        _new_session(adata, workflow if workflow is not None else src.session.workflow)
+    except BaseException:
+        S.live, S.active = prev_live, prev_active
+        raise
+    S.seq += 1
+    new_key = f"{S.tag}-{S.seq}"
+    S.datasets[new_key] = new
+    S.live, S.active = prev_live, prev_active
+    return {"id": new_key, "name": name, "bytes": _slot_bytes(new)}
+
+
 async def dispatch_to(name: str, params_json: str, out_path: str) -> int:
     """dispatch, with the reply written to ``out_path`` (UTF-8) instead of returned; returns its length.
     The host reads replies this way: Pyodide 314.0.7 copies a str, bytes or buffer that lies above 2 GB of the
