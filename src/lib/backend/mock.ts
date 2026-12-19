@@ -203,17 +203,19 @@ function mockObs(): MockFrame {
 
 /** Gene labels' layout (docs/contracts/gene-names.md; tests): `false` var_names are symbols with a gene_ids column (10x);
  *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
- *  from 20 has none, every 3rd from 16 has no description). Set before the dataset opens. */
-export const mockGeneLayout = { ids: false };
+ *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
+ *  (IDs without names: the gene info offer). Set before the dataset opens. */
+export const mockGeneLayout = { ids: false, names: true };
 const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
 const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
 const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
 const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
 /** Switch the layout (and the summary's var columns). */
-export function setMockGeneLayout(ids: boolean) {
+export function setMockGeneLayout(ids: boolean, names = true) {
   mockGeneLayout.ids = ids;
-  MOCK_SUMMARY.var_columns = [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
+  mockGeneLayout.names = names;
+  MOCK_SUMMARY.var_columns = ids && !names ? MOCK_ID_COLS.filter((c) => c !== 'symbol' && c !== 'description') : [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
 }
 
@@ -1416,11 +1418,13 @@ export class MockBackend implements Backend {
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
   private varIds = false;
+  private varNames = true;
   /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
   private vf(): MockFrame {
-    if (!this.varFrame || this.varIds !== mockGeneLayout.ids) {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names) {
       this.varFrame = mockVar();
       this.varIds = mockGeneLayout.ids;
+      this.varNames = mockGeneLayout.names;
     }
     return this.varFrame;
   }

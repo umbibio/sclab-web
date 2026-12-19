@@ -17,6 +17,7 @@
   import Icon from '../Icon.svelte';
   import ColumnsPanel from './ColumnsPanel.svelte';
   import GeneLabelsBar from './GeneLabelsBar.svelte';
+  import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
   import { viewerMode } from '../../viewer/mode';
   import { pickEntity } from '../results/actions';
 
@@ -126,7 +127,7 @@
 
 <div class="wrap">
 <div class="pane">
-  {#if frame === 'var' && !viewerMode.on}<GeneLabelsBar />{/if}
+  {#if frame === 'var' && !viewerMode.on}<GeneLabelsBar /><GeneInfoNote />{/if}
   <DataGrid
     bind:scroller
     label={unit}
