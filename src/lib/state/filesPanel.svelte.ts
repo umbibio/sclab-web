@@ -42,6 +42,8 @@ import {
 } from '../filesView';
 import { cleanTag, GENOME_PRESETS, ORGANISMS, organismOf, PRESET_GENOMES, type Guess } from '../organisms';
 import { dataset } from './dataset.svelte';
+import { geneInfoUi, type MakeSource } from './geneInfo.svelte';
+import { GENE_TABLE_TEXT } from './geneTable.svelte';
 import { browserFiles, localLibrary, pageFiles, type Files } from './files.svelte';
 import { leftPanel } from './leftPanel.svelte';
 import { genomeOrgs, guessable, orgFilter, orgGuesses } from './organism.svelte';
@@ -513,6 +515,7 @@ class FilesPanel {
     return [
       { label: P.rename, run: () => this.startRename(it, group) },
       { label: P.organisms, run: () => this.openOrganisms(it) },
+      ...(makeSourceOf(it) ? [{ label: GENE_TABLE_TEXT.menu, run: () => this.makeTable(it) }] : []),
       ...(toServer ? [{ label: P.copyTo('server'), run: () => void this.copyToServer(it) }] : []),
       ...(toBrowser ? [{ label: P.copyTo('browser'), run: () => void this.copyToBrowser(it) }] : []),
       ...(!it.server?.store || it.browser ? [{ label: P.download, run: () => void this.download(it, group) }] : []),
@@ -525,6 +528,13 @@ class FilesPanel {
     this.actions(it, group)
       .find((a) => a.label === label)
       ?.run();
+  }
+
+  /** "Make gene table…" (a GFF / GTF the backend can read): the dialog on it */
+  makeTable(it: FileItem) {
+    this.menu = null;
+    const src = makeSourceOf(it);
+    if (src) geneInfoUi.openMake(src);
   }
 
   startRename(it: FileItem, group?: string) {
@@ -915,5 +925,28 @@ class FilesPanel {
 }
 
 export const filesPanel = new FilesPanel();
+
+// ---------------------------------------------------------------- Make gene table's sources
+
+/** A GFF / GTF by its name (.gff, .gff3, .gtf, and their .gz) */
+export const isGffName = (name: string) => /\.(gff3?|gtf)(\.gz)?$/i.test(name);
+
+/** A Files row as Make gene table's source: a GFF / GTF the backend reads (this browser's copy, the backend's library
+ *  when it runs here; a kernel's server file by its contents path); null for other files. The tags copied are the
+ *  confirmed ones. */
+export function makeSourceOf(it: FileItem): MakeSource | null {
+  if (!isGffName(it.name)) return null;
+  const tags = it.guess ? [] : [...it.tags];
+  const kernel = runtime.isKernel;
+  const lib = it.browser && !kernel ? it.browser : null;
+  if (lib) return { path: lib.path, name: lib.name, sha256: lib.sha256, tags };
+  if (kernel && it.server && !it.server.store) return { path: it.server.path, name: it.server.name, sha256: it.server.sha256, tags, server: true };
+  return null;
+}
+
+/** Make gene table opened without a file: the GFF / GTF files it can read */
+export function makeSources(): MakeSource[] {
+  return filesPanel.items.map((it) => makeSourceOf(it)).filter((s): s is MakeSource => !!s);
+}
 
 export type { Guess };
