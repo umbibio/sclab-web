@@ -401,6 +401,8 @@ export const localCall: Caller = (async (method: string, p: any) => {
         return await l.use(p.sha256, p.use);
       case 'files.set_organisms':
         return await l.setOrganisms(p.sha256, p.organisms ?? null);
+      case 'files.set_meta':
+        return await l.setMeta(p.sha256, p.meta ?? null);
       case 'files.head':
         return await l.head(p.sha256, p.bytes);
       case 'files.clear':
