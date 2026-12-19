@@ -160,6 +160,7 @@
     min-height: 0;
     max-height: 320px;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-1) var(--sc-s-1);
   }
   .item {

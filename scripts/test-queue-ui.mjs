@@ -6,7 +6,7 @@
 // header's Previous / Next, "Run, then <next>", and the keys.
 //
 //   node scripts/test-queue-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,7 +36,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, datasets, steps, queue, QUEUE_TEXT, keyAction, NAV_TEXT, toasts, ui, openPending, MOCK_SUMMARY, progress } = U;
+const { popoverPlace, render, runtime, dataset, datasets, steps, queue, QUEUE_TEXT, keyAction, NAV_TEXT, toasts, ui, openPending, MOCK_SUMMARY, progress } = U;
 const { StepPanel, TopBar, JobTray, StepChip, StepCatalog, SelectPanel } = U;
 
 let n = 0;
@@ -183,6 +183,18 @@ eq(queue.move(0, 2), 'UMAP needs Neighbors first', 'tray: Neighbors after UMAP i
 eq([queue.move(2, 1), queue.keys], ['', [NB, CL, UMAP]], 'tray: Cluster before UMAP (both need Neighbors) moves');
 queue.move(2, 1);
 eq(queue.keys, [NB, UMAP, CL], 'tray: and back');
+// the ⋯ menu is a popover outside the tray's scroll area: portaled, fixed to the button, flips above, closes on scroll
+{
+  const src = readFileSync(join(root, 'src/lib/ui/workspace/JobTray.svelte'), 'utf8');
+  ok(/class="menu"[^>]*data-tray-menu[^>]*use:portal/.test(src), 'tray menu: rendered through the portal action, outside the scroller');
+  ok(!src.includes('more-wrap') && /\.menu \{[^}]*position: fixed/.test(src), 'tray menu: fixed, not in the tray flow');
+  ok(src.includes('closeOnScroll') && src.includes('onpointerdown={docDown}'), 'tray menu: closes on scroll and on a click outside');
+  ok(readFileSync(join(root, 'src/lib/ui/workspace/TopBar.svelte'), 'utf8').includes('[data-tray-menu]'), 'tray menu: a click in it does not close the tray');
+  const btn = (top) => ({ left: 700, right: 722, top, bottom: top + 22 });
+  eq(popoverPlace(btn(100), 1400, 900, 220, 56), 'left:502px;max-height:766px;top:126px;', 'popover: below the button when there is room, right edges aligned');
+  eq(popoverPlace(btn(860), 1400, 900, 220, 56), 'left:502px;max-height:848px;bottom:44px;', 'popover: above the button when there is no room below');
+  eq(popoverPlace({ left: 0, right: 10, top: 100, bottom: 122 }, 1400, 900, 220, 56).startsWith('left:8px;'), true, 'popover: kept 8 px inside the viewport');
+}
 // marks
 h = html(StepChip, { item: steps.item(UMAP), num: '5' });
 ok(/title="UMAP · Queued · 3rd"/.test(h), 'row: a queued chip\'s tooltip "Queued · 3rd"');

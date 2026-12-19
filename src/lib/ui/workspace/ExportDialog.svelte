@@ -250,6 +250,7 @@
     align-items: flex-start;
     justify-content: center;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 72px 0 var(--sc-s-6);
     box-sizing: border-box;
     background: var(--sc-scrim);
@@ -460,6 +461,7 @@
   .blist {
     max-height: 132px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .frow {
     display: flex;

@@ -238,6 +238,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     font-family: var(--sc-font-mono);
     font-size: var(--sc-fs-sm);
     white-space: pre-wrap;

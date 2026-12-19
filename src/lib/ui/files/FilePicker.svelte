@@ -376,6 +376,7 @@
     padding: 0;
     max-height: 240px;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .opt {
     display: flex;

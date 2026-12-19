@@ -14,6 +14,7 @@
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { closeOnScroll, popoverPlace, portal } from '../common/popover';
   import Icon from '../Icon.svelte';
   import JobCard from './JobCard.svelte';
 
@@ -22,6 +23,8 @@
   let from = $state(-1);
   let over = $state(-1);
   let menu = $state('');
+  let menuStyle = $state('');
+  const MENU_W = 220;
   let refused = $state<{ key: string; text: string } | null>(null);
   let refusedT: ReturnType<typeof setTimeout> | undefined;
 
@@ -49,11 +52,31 @@
     const j = i + (e.key === 'ArrowUp' ? -1 : 1);
     if (j >= 0 && j < queue.keys.length) moveTo(i, j);
   }
+  /** The ⋯ menu is a popover at the end of <body> (the tray scrolls, so a menu in its flow needed a scroll to be seen):
+   *  fixed to the button, above it when there's no room below; scrolling or a click outside closes it. */
+  function toggleMenu(key: string, e: MouseEvent) {
+    if (menu === key) {
+      menu = '';
+      return;
+    }
+    menuStyle = popoverPlace((e.currentTarget as HTMLElement).getBoundingClientRect(), window.innerWidth, window.innerHeight, MENU_W, 56);
+    menu = key;
+  }
+  $effect(() => {
+    if (!menu) return;
+    return closeOnScroll('[data-tray-menu]', () => (menu = ''));
+  });
+  function docDown(e: PointerEvent) {
+    if (menu && !(e.target as Element | null)?.closest?.('[data-tray-menu], [data-tray-more]')) menu = '';
+  }
   function open(key: string) {
     ui.section = 'analyze';
     steps.pick(key);
   }
 </script>
+
+<svelte:document onpointerdown={docDown} />
+<svelte:window onresize={() => (menu = '')} />
 
 <div class="tray" role="dialog" aria-label="Job queue" data-tray>
   {#if queue.keys.length}
@@ -105,23 +128,21 @@
             <span>{QUEUE_TEXT.card(pos, steps.label(key))}</span>
             {#if queue.after(key)}<span class="after">{QUEUE_TEXT.after(queue.after(key))}</span>{/if}
           </button>
-          <span class="more-wrap">
-            <button type="button" class="ico" aria-label="More" aria-haspopup="menu" aria-expanded={menu === key} onclick={() => (menu = menu === key ? '' : key)}
-              ><Icon name="ellipsis" size={14} /></button
-            >
-            {#if menu === key}
-              <div class="menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onclick={() => {
-                    menu = '';
-                    queue.removeFrom(key);
-                  }}>{QUEUE_TEXT.removeLater}</button
-                >
-              </div>
-            {/if}
-          </span>
+          <button type="button" class="ico" data-tray-more aria-label="More" aria-haspopup="menu" aria-expanded={menu === key} onclick={(e) => toggleMenu(key, e)}
+            ><Icon name="ellipsis" size={14} /></button
+          >
+          {#if menu === key}
+            <div class="menu" role="menu" data-tray-menu style={menuStyle} use:portal>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  menu = '';
+                  queue.removeFrom(key);
+                }}>{QUEUE_TEXT.removeLater}</button
+              >
+            </div>
+          {/if}
           <button type="button" class="ico" aria-label={QUEUE_TEXT.remove} title={QUEUE_TEXT.remove} onclick={() => queue.remove(key)}><Icon name="x" size={14} /></button>
           {#if no}<span class="refused" role="status">{no}</span>{/if}
         </li>
@@ -154,6 +175,7 @@
     width: 340px;
     max-height: 70vh;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-2);
@@ -265,15 +287,12 @@
     color: var(--sc-ink);
     text-decoration: underline;
   }
-  .more-wrap {
-    position: relative;
-  }
   .menu {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 4px);
-    z-index: 2;
-    min-width: 200px;
+    position: fixed;
+    z-index: 90;
+    width: 220px;
+    overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-1);
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);

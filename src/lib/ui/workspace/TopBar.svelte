@@ -132,7 +132,7 @@
   // the switcher closes on a click outside it (and outside the dataset button) or Escape
   function onDown(e: PointerEvent) {
     if (kmenu && !(e.target as HTMLElement | null)?.closest?.('[data-kmenu-wrap]')) kmenu = false;
-    if (progress.tray && !(e.target as HTMLElement | null)?.closest?.('[data-tray-wrap], [data-see-jobs]')) progress.closeTray();
+    if (progress.tray && !(e.target as HTMLElement | null)?.closest?.('[data-tray-wrap], [data-see-jobs], [data-tray-menu]')) progress.closeTray();
     if (datasets.menu && !(e.target as HTMLElement | null)?.closest?.('[data-ds-wrap]')) datasets.closeMenu();
   }
   function onKey(e: KeyboardEvent) {

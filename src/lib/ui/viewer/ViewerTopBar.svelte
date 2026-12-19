@@ -116,6 +116,7 @@
     min-width: 200px;
     max-height: 60vh;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-1) 0;
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);
