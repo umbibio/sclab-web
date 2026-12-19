@@ -117,7 +117,7 @@ def test_caches_measured_and_cleared(opened, snaps):
 
 
 def test_kernel_report(opened, snaps, monkeypatch):
-    monkeypatch.setattr(rpc.State, "environment", "kernel")
+    monkeypatch.setattr(rpc.S, "environment", "kernel")
     from sclab_web import kernel
 
     monkeypatch.setattr(kernel, "memory_info", lambda: {"type": "memory", "used": 5_000_000_000, "limit": 64_000_000_000, "source": "cgroup"})
@@ -127,7 +127,7 @@ def test_kernel_report(opened, snaps, monkeypatch):
 
 
 def test_kernel_report_estimate_without_psutil(opened, snaps, monkeypatch):
-    monkeypatch.setattr(rpc.State, "environment", "kernel")
+    monkeypatch.setattr(rpc.S, "environment", "kernel")
     from sclab_web import kernel
 
     monkeypatch.setattr(kernel, "memory_info", lambda: None)
@@ -139,7 +139,7 @@ def test_kernel_report_estimate_without_psutil(opened, snaps, monkeypatch):
 def test_kernel_real_memory_info(opened, snaps, monkeypatch):
     """The real measure: this process's RSS, a limit above it."""
     pytest.importorskip("psutil")
-    monkeypatch.setattr(rpc.State, "environment", "kernel")
+    monkeypatch.setattr(rpc.S, "environment", "kernel")
     r = call("memory.report")
     assert r["estimate"] is False
     assert 0 < r["used"] < r["limit"]

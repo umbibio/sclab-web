@@ -5536,25 +5536,12 @@ def _frame_bytes(x) -> int:
         return 0
 
 
-def _attach_table_bytes() -> int:
-    """The tables sclab's Attach Metadata step parsed for its panel (``_cache``: version, table, text columns)."""
-    steps = getattr(getattr(S.session, "processor", None), "steps", None) or {}
-    n = 0
-    for step in steps.values():
-        cache = getattr(step, "_cache", None)
-        if isinstance(cache, tuple) and len(cache) >= 2:
-            n += _frame_bytes(cache[1])
-            if len(cache) >= 3 and isinstance(cache[2], dict):
-                n += sum(_frame_bytes(v) for v in cache[2].values() if v is not None)
-    return n
-
-
 def _cache_bytes() -> int:
     """The module's caches of the active dataset: per-cell totals (dot plot), the lower-cased index of the last table
-    searched, the table Attach Metadata parsed."""
+    searched. (The table sclab's Attach Metadata parsed for its panel is freed by Clear but not measured: sclab has no
+    public size for it.)"""
     n = sum(int(getattr(v, "nbytes", 0)) for v in _TOTALS.values())
-    n += sum(_frame_bytes(text) for _, text in _index_text.values())
-    return n + _attach_table_bytes()
+    return n + sum(_frame_bytes(text) for _, text in _index_text.values())
 
 
 def _process_memory() -> dict:
