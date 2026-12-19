@@ -95,6 +95,7 @@
     "test:files-view": "node scripts/test-files-view.mjs",
     "test:files-panel-ui": "node scripts/test-files-panel-ui.mjs",
     "test:pages": "node scripts/test-pages.mjs",
+    "test:pages-ui": "node scripts/test-pages-ui.mjs",
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",

@@ -1,0 +1,637 @@
+// The Datasets and Files pages (docs/contracts/datasets-files-pages.md) with the mock backend, a fake server and
+// synthetic files only, rendered to HTML (SSR) between store calls:
+//   0. the nav (Analyze · Datasets · Files · History & tables · Workflows · Settings) in the left panel and the rail,
+//      the sections' expand buttons ("Open Datasets page", "Open Files page"), "All files →";
+//   1. Datasets: empty ("No datasets open", Open…), the memory line ("x of 4.3 GB", Memory settings), the columns, the
+//      current row ("Open"), Saved ("Never", amber "Unsaved changes", "Just now"), Steps, Restore points, Location, the
+//      details panel (source, "Fingerprint 3f2a…9c1d", Opened, Genomes…, the last 3 History entries, Open History, the
+//      actions, the same in the ⋯ menu), Rename in place, genome tags, Duplicate (at once; over 80 % the ask "Duplicate
+//      pbmc-12k? · uses about … · … after"; a non-current one's browser copy; the toast; a dataset not loaded: off),
+//      switching to the copy (same History), Close of another row;
+//   2. Files: empty ("No files yet · drop them here or use Add files"), the toolbar (Filter files, Group by and its
+//      options, the chips and their menus, "Genome: ME49 ×", the column menu, Add files), the table (sticky header,
+//      sort marks, kind names, group rows with counts, collapse, virtualized), "No files match · Clear filters", the
+//      details for one (rename in place with its errors, Genome, Organism, Notes, Made from, License, Fingerprint,
+//      Locations with sizes, Used by, Download / Make gene table… / Use in Attach Metadata / Use in Attach gene info /
+//      Delete), bulk ("3 selected", Set genome…, copies, Download, Delete with its confirm, Clear selection), "3 files"
+//      panel, drop (to this browser; with a server, asked), notes and renames on server files, the view remembered
+//      apart from the panel's;
+//   3. the glossary: restore point, fingerprint.
+//
+//   node scripts/test-pages-ui.mjs
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { webcrypto } from 'node:crypto';
+import { build } from 'vite';
+import { svelte } from '@sveltejs/vite-plugin-svelte';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'pages-ui-'));
+await build({
+  configFile: false,
+  root,
+  logLevel: 'warn',
+  publicDir: false,
+  plugins: [svelte()],
+  define: { __APP_VERSION__: JSON.stringify('0.1.0-dev.42') },
+  ssr: { noExternal: true },
+  build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/pages-ui.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'ui.js' } } },
+});
+
+globalThis.location = { protocol: 'http:', search: '?backend=mock', origin: 'http://localhost:5173', href: 'http://localhost:5173/?backend=mock' };
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
+const saved = [];
+globalThis.document = {
+  getElementById: () => null,
+  querySelector: () => null,
+  createElement: () => ({
+    click() {},
+    remove() {},
+    set download(v) {
+      saved.push(v);
+    },
+    set href(v) {},
+  }),
+  body: { appendChild() {} },
+};
+globalThis.URL.createObjectURL ??= () => 'blob:x';
+globalThis.URL.revokeObjectURL ??= () => {};
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+
+const U = await import(pathToFileURL(join(out, 'ui.js')).href);
+const { render, dataset, datasets, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, datasetsPage: dp, memoryPage, leftPanel, NAV_TEXT, DS_TEXT, FP_TEXT, glossaryEntry, sizeText, usageText } = U;
+const { LeftPanel, FilesPanel, Rail, DatasetsPage, FilesPage } = U;
+
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+};
+const ok = (cond, what) => eq(!!cond, true, what);
+const until = async (cond, what, ms = 15000) => {
+  for (let t = 0; t < ms; t += 10) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`timed out: ${what} · toasts ${JSON.stringify(toasts.msgs.slice(-3).map((m) => m.text))}`);
+};
+const html = (C, props = {}) => render(C, { props }).body.replace(/ class="svelte-[a-z0-9]+"/g, '').replace(/ svelte-[a-z0-9]+/g, '').replace(/class="svelte-[a-z0-9]+ /g, 'class="').replace(/<!--[\s\S]*?-->/g, '');
+const text = (h) => h.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ');
+const has = (h, s, what) => ok(h.includes(s), `${what} (expected ${JSON.stringify(s)})`);
+const hasnt = (h, s, what) => ok(!h.includes(s), `${what} (unexpected ${JSON.stringify(s)})`);
+const lastToast = () => toasts.msgs.at(-1)?.text;
+const NB = '\u00a0';
+const section = (name) => console.log(`ok ${name}`);
+const order = (t, words, what) => {
+  let at = -1;
+  for (const w of words) {
+    const i = t.indexOf(w, at + 1);
+    ok(i > at, `${what}: "${w}" after the one before`);
+    at = i;
+  }
+};
+const add = async (name, body, kind, meta) => {
+  const f = (await files.call('files.add', { file: new Blob([body]), name, kind })).file;
+  if (meta) await files.call('files.set_meta', { sha256: f.sha256, meta });
+  return f;
+};
+const pitem = (name) => pg.items.find((p) => p.it.name === name);
+const mock = runtime.backend;
+
+await runtime.boot();
+
+// ================================================================ 0. the nav
+{
+  let h = html(LeftPanel);
+  order(text(h), ['Analyze', 'Datasets', 'Files', 'History & tables', 'Workflows'], 'the left panel: the pages in order');
+  ok(text(h).lastIndexOf('Settings') > text(h).indexOf('Workflows'), 'Settings after them');
+  has(h, `aria-label="${NAV_TEXT.openDatasets}"`, 'Datasets section: its expand button');
+  has(h, 'title="Open Datasets page"', 'its tooltip');
+  has(h, 'title="Open Files page"', 'Files section: its expand button');
+  has(h, 'data-panel-page="datasets"', 'the button marked');
+  has(h, '>All files →<', 'the end of Files: All files →');
+  leftPanel.setOpen(false);
+  h = html(Rail);
+  order(text(h), ['Analyze', 'Datasets', 'Files', 'History & tables', 'Workflows', 'Settings'], 'the rail: the pages in order, Settings last');
+  leftPanel.setOpen(true);
+  ui.goto('datasets');
+  eq(ui.section, 'datasets', 'the Datasets page');
+  ui.goto('files');
+  eq(ui.section, 'files', 'the Files page');
+  section('nav');
+}
+
+// ================================================================ 2a. Files: empty, then files
+{
+  await pg.refresh();
+  let h = html(FilesPage);
+  has(h, '>Files<', 'the title');
+  has(h, 'No files yet · drop them here or use Add files', 'empty');
+  // a drop with no server: straight into this browser
+  pg.drop([new File(['barcode,leiden\nAAACCTGAGAAACCAT-1,0\n'], 'meta.csv')]);
+  eq(pg.dropAsk, null, 'no server: no ask');
+  await until(() => fp.browser.list.some((f) => f.name === 'meta.csv'), 'the dropped file added');
+  await pg.refresh();
+  h = html(FilesPage);
+  hasnt(h, 'No files yet', 'not empty any more');
+
+  const gff = await add('toxo.gff', '##gff-version 3\nchr1\tsrc\tgene\t1\t100\t.\t+\t.\tID=TGME49_200010;Name=g1\n', 'other');
+  await add('mouse_markers_for_clusters.csv', 'cell_type,gene\nT,Cd3e\n', 'markers');
+  await add('TGME49_genes.tsv', 'ID\tName\nTGME49_200010\tg1\n', 'gene_table', { source: { name: 'toxo.gff', sha256: gff.sha256, feature: 'gene', id_from: 'ID', columns: [], location: false } });
+  await add('sets.gmt', 'SET\tna\tCD3E\n', 'gene_sets', { hosted: { id: 'h', name: 'sets', source: 'MSigDB', release: '1', genome: 'GRCh38', organism: 'human', license: 'CC BY 4.0', citation: 'Liberzon 2015', url: '' } });
+  await pg.refresh();
+  await fp.setTags(pitem('toxo.gff').it, ['ME49']);
+  await fp.setTags(pitem('TGME49_genes.tsv').it, ['ME49']);
+  h = html(FilesPage);
+  const t = text(h);
+  // the toolbar
+  has(h, 'placeholder="Filter files"', 'Filter files');
+  has(t, 'Group by', 'Group by');
+  for (const g of ["What it's for", 'Kind', 'Genome', 'Organism', 'Step', 'Location', 'None']) has(h.replace(/&#39;/g, "'"), `>${g}</option>`, `Group by option ${g}`);
+  has(h, 'value="purpose"', "What it's for is the default");
+  for (const c of ['Genome', 'Kind', 'Location', 'Used by']) has(h, `data-chip="${c === 'Used by' ? 'usedBy' : c.toLowerCase()}"`, `chip ${c}`);
+  has(t, 'Add files', 'Add files');
+  has(h, 'data-sc="btn-primary" data-fp-add', 'Add files: the primary button');
+  hasnt(h, 'aria-haspopup="menu" aria-expanded="false" data-fp-add', 'no server: no menu');
+  has(t, 'Columns', 'the column menu');
+  // the table
+  order(t, ['Name', 'Kind', 'Genome', 'Size', 'Location', 'Used by', 'Modified'], 'the columns');
+  has(h, 'role="columnheader" aria-sort="ascending"', 'sorted by name');
+  has(h, 'class="tr thead"', 'the header row (sticky)');
+  for (const k of ['Table', 'Markers', 'Gene table', 'Gene set', 'Other']) has(t, k, `kind name ${k}`);
+  has(h, 'data-fp-group="cells"', 'a group row');
+  has(t, 'Cell metadata 1', 'group header with its count');
+  has(h, '>mouse_markers_for_clus</span><span class="nb">ters.csv<', 'middle truncation');
+  has(h, '">ME49</span>', 'a genome tag');
+  // sort
+  pg.sortBy('size');
+  has(html(FilesPage), 'aria-sort="descending"><button type="button" class="sort" data-sort="size"', 'by size: largest first');
+  pg.sortBy('name');
+  eq(pg.sort, { key: 'name', desc: false }, 'another column: name ascending');
+  pg.sortBy('name');
+  eq(pg.sort, { key: 'name', desc: true }, 'a second click: descending');
+  pg.sortBy('name');
+  // filter, no match
+  pg.setText('TGME49');
+  eq(pg.rows.filter((r) => r.type === 'file').map((r) => r.p.it.name), ['TGME49_genes.tsv'], 'the filter field: by name');
+  pg.setText('zzz');
+  h = html(FilesPage);
+  has(h, 'data-fp-nomatch', 'no match');
+  has(text(h), 'No files match · Clear filters', '"No files match · Clear filters"');
+  pg.clearFilters();
+  // chips
+  pg.openMenu('genome');
+  h = html(FilesPage);
+  has(h, 'role="menu" aria-label="Genome"', 'the Genome menu');
+  has(h, '>Any<', 'Any');
+  has(h, '>ME49<', 'ME49 in the menu');
+  pg.setChip('genome', 'ME49');
+  h = html(FilesPage);
+  has(h, '>Genome: ME49<', 'active chip: "Genome: ME49"');
+  has(h, 'aria-label="Clear Genome"', 'its ×');
+  has(h, '>×<', 'the ×');
+  eq(pg.rows.filter((r) => r.type === 'file').map((r) => r.p.it.name).sort(), ['TGME49_genes.tsv', 'toxo.gff'].sort(), 'filtered by genome');
+  pg.setChip('genome', null);
+  pg.setChip('kind', 'annotation');
+  has(html(FilesPage), '>Kind: Gene annotation (GFF/GTF)<', 'Kind chip');
+  pg.setChip('kind', null);
+  // group by, collapse
+  pg.setGroupBy('kind');
+  h = html(FilesPage);
+  has(text(h), 'Gene annotation (GFF/GTF) 1', 'Group by Kind: groups by kind name');
+  pg.toggleGroup('kind:annotation');
+  h = html(FilesPage);
+  has(h, 'aria-expanded="false" aria-label="Expand Gene annotation (GFF/GTF)"', 'collapsed group');
+  hasnt(h, `data-fp-row="sha:${gff.sha256}"`, 'its rows hidden');
+  // remembered, apart from the panel's
+  const savedView = JSON.parse(store.get('sclab.filesPage'));
+  eq([savedView.groupBy, savedView.collapsed.kind], ['kind', ['kind:annotation']], 'remembered');
+  pg.groupBy = 'purpose';
+  pg.reload();
+  eq(pg.groupBy, 'kind', 'read back');
+  ok(fp.view !== undefined && store.get('sclab.filesPage') !== store.get('sclab.filesView'), "the panel's view is kept apart");
+  pg.toggleGroup('kind:annotation');
+  pg.setGroupBy('purpose');
+  // columns
+  pg.openMenu('cols');
+  h = html(FilesPage);
+  for (const c of ['Organism', 'Made from', 'License', 'Fingerprint', 'Notes']) has(h, `</span>${c}</button>`, `column menu: ${c}`);
+  pg.toggleCol('madeFrom');
+  pg.toggleCol('license');
+  pg.menu = null;
+  h = html(FilesPage);
+  has(text(h), 'Made from', 'an added column');
+  ok(text(h).includes('CC BY 4.0'), 'License column');
+  pg.toggleCol('madeFrom');
+  pg.toggleCol('license');
+  section('Files: toolbar, table');
+}
+
+// ================================================================ 2b. Files: details for one
+{
+  const p = pitem('TGME49_genes.tsv');
+  pg.open(p.it.key);
+  let h = html(FilesPage);
+  has(h, 'data-fp-details', 'the details panel');
+  has(h, 'data-fp-name', 'the name (editable in place)');
+  has(text(h), 'Kind Gene table', 'Kind');
+  has(h, '>ME49<', 'Genome: tags');
+  has(h, 'data-fp-genomes', 'Genomes…');
+  has(text(h), 'Organism toxoplasma', 'Organism (derived)');
+  has(h, 'placeholder="What this file is for"', 'Notes');
+  has(text(h), 'Made from toxo.gff · Make gene table', 'Made from');
+  has(h, 'data-fp-made-from=""><button', 'Made from: a link to the source');
+  has(text(h), `Fingerprint ${p.it.sha256.slice(0, 4)}…${p.it.sha256.slice(-4)}`, 'Fingerprint');
+  has(h, 'data-fp-loc="browser"', 'Locations');
+  has(text(h), 'This browser · ', 'with its size');
+  has(text(h), 'Used by Not used', 'Used by: none');
+  has(text(h), 'Use in Attach gene info', 'gene table: Use in Attach gene info');
+  ok(text(h).includes('Download') && text(h).includes('Delete'), 'Download, Delete');
+  // Made from's link: the source's details
+  pg.open(pitem('toxo.gff').it.key);
+  h = html(FilesPage);
+  has(text(h), 'Make gene table…', 'GFF: Make gene table…');
+  hasnt(text(h), 'Use in', 'GFF: no Use in');
+  const sets = pitem('sets.gmt');
+  pg.open(sets.it.key);
+  h = html(FilesPage);
+  has(text(h), 'License: CC BY 4.0', 'License');
+  has(text(h), 'Citation Liberzon 2015', 'citation');
+  // notes: saved with the file, found by the filter
+  await pg.setNotes(pitem('meta.csv'), 'Barcodes from run 2');
+  eq(fp.browser.list.find((f) => f.name === 'meta.csv').meta.notes, 'Barcodes from run 2', 'notes saved in the meta');
+  pg.setText('run 2');
+  eq(pg.rows.filter((r) => r.type === 'file').map((r) => r.p.it.name), ['meta.csv'], 'the filter field: by notes');
+  pg.clearFilters();
+  await pg.setNotes(pitem('meta.csv'), '');
+  eq(fp.browser.list.find((f) => f.name === 'meta.csv').meta?.notes, undefined, 'cleared');
+  await pg.setNotes(pitem('meta.csv'), 'Barcodes from run 2');
+  // rename in place
+  const m = pitem('meta.csv');
+  pg.open(m.it.key);
+  pg.startName(m);
+  pg.naming.text = '  ';
+  eq(await pg.commitName(), false, 'blank: refused');
+  has(html(FilesPage), '>Name required<', 'Name required');
+  pg.naming.text = 'sets.gmt';
+  eq(await pg.commitName(), false, 'taken: refused');
+  has(html(FilesPage), '>Name already used<', 'Name already used');
+  pg.naming.text = 'meta_run2.csv';
+  eq(await pg.commitName(), true, 'renamed');
+  ok(pitem('meta_run2.csv'), 'the new name');
+  eq(pitem('meta_run2.csv').notes, 'Barcodes from run 2', 'notes kept');
+  // Use in Attach Metadata: needs a dataset
+  pg.open(pitem('meta_run2.csv').it.key);
+  h = html(FilesPage);
+  has(h, 'title="Open a dataset first"', 'Use in Attach Metadata: off without a dataset');
+  has(text(h), 'Use in Attach Metadata', 'table: Use in Attach Metadata');
+  section('Files: details');
+}
+
+// ================================================================ 2c. Files: bulk, several, delete
+{
+  pg.toggleCheck(pitem('meta_run2.csv').it.key);
+  pg.toggleCheck(pitem('sets.gmt').it.key);
+  pg.toggleCheck(pitem('mouse_markers_for_clusters.csv').it.key);
+  let h = html(FilesPage);
+  has(h, 'data-fp-bulk', 'the bulk bar replaces the toolbar');
+  hasnt(h, 'data-fp-toolbar', 'no toolbar');
+  const t = text(h);
+  order(t, ['3 selected', 'Set genome…', 'Copy to this browser', 'Download', 'Delete', 'Clear selection'], 'bulk actions');
+  hasnt(t, 'Copy to server', 'no server: no Copy to server');
+  has(h, 'data-fp-details-many', 'the panel for several');
+  has(h, `3${NB}files`, '"3 files"');
+  has(h, 'data-fp-genomes-all', 'Genome editable for all');
+  const total = pg.selected.reduce((s, p) => s + p.it.size, 0);
+  has(h, `data-fp-total="">${FP_TEXT.totalSize(total)}<`, 'the total size');
+  // Set genome… for all
+  pg.setGenomeAll();
+  ok(pg.orgDialog, 'Set genome…: the Genomes dialog');
+  has(html(FilesPage), 'data-org-dialog', 'shown on the page');
+  pg.orgDialog.toggle('GRCm39');
+  await pg.orgDialog.save();
+  await until(() => pg.selected.every((p) => p.it.tags.includes('GRCm39')), 'tags on all three');
+  // delete: asks first, names only this browser
+  pg.askDelete();
+  eq(pg.delAsk.line, `Delete 3${NB}files? · they're removed from this browser`, 'the confirm: only this browser');
+  has(html(FilesPage), 'data-fp-delete', 'the confirm shown');
+  pg.cancelDelete();
+  eq(pg.delAsk, null, 'canceled');
+  pg.clearSelection();
+  eq(pg.checked, [], 'Clear selection');
+  hasnt(html(FilesPage), 'data-fp-bulk', 'the toolbar back');
+  // the header checkbox
+  pg.toggleAll();
+  eq(pg.checked.length, pg.items.length, 'select all');
+  pg.toggleAll();
+  eq(pg.checked.length, 0, 'none');
+  section('Files: bulk');
+}
+
+// ================================================================ 2d. Files: virtualized
+{
+  for (let i = 0; i < 60; i++) await add(`t${String(i).padStart(2, '0')}.csv`, `a,b\n${i},1\n`, 'table');
+  await pg.refresh();
+  pg.viewH = 200;
+  pg.scrollTop = 0;
+  let rows = (html(FilesPage).match(/data-fp-row=/g) ?? []).length;
+  ok(rows > 0 && rows < pg.rows.length, `only the rows in view are drawn (${rows} of ${pg.rows.length})`);
+  pg.scrollTop = 40 * 36;
+  const h = html(FilesPage);
+  ok(h.includes('data-fp-row') && !h.includes('>meta_run2.csv<'.slice(0, 0) + 'data-fp-group="cells"'), 'scrolled: the first group row out of view');
+  pg.scrollTop = 0;
+  pg.viewH = 720;
+  // delete them all (bulk): confirm
+  for (const p of pg.items.filter((p) => /^t\d\d\.csv$/.test(p.it.name))) pg.toggleCheck(p.it.key);
+  pg.askDelete();
+  await pg.confirmDelete();
+  eq(lastToast(), `Deleted 60${NB}files`, 'deleted: the toast');
+  ok(!pg.items.some((p) => /^t\d\d\.csv$/.test(p.it.name)), 'gone');
+  section('Files: virtualized');
+}
+
+// ================================================================ 2e. Files: a server
+class FakeServer {
+  root = '~/sclab-data';
+  files = new Map();
+  dirs = new Set(['data']);
+  tagMap = {};
+  noteMap = {};
+  trash = new Map();
+  async sha(blob) {
+    const b = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+    return [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }
+  async list() {
+    const out = [];
+    for (const [path, f] of this.files) out.push({ path, name: path.split('/').pop(), size: f.blob.size, modified: f.modified, sha256: await this.sha(f.blob), store: false });
+    return { dirs: [...this.dirs].map((p) => ({ path: p, name: p.split('/').pop(), modified: '' })), files: out };
+  }
+  async upload(path, blob, o = {}) {
+    o.onProgress?.(blob.size, blob.size);
+    this.files.set(path, { blob, modified: new Date().toISOString() });
+  }
+  async download(path, o = {}) {
+    const f = this.files.get(path);
+    o.onProgress?.(f.blob.size, f.blob.size);
+    return f.blob;
+  }
+  async head(path, bytes) {
+    return await this.files.get(path).blob.slice(0, bytes).text();
+  }
+  async move(path, dir) {
+    const name = path.split('/').pop();
+    const to = dir ? `${dir}/${name}` : name;
+    this.files.set(to, this.files.get(path));
+    this.files.delete(path);
+    return { path: to, name };
+  }
+  async rename(path, name) {
+    const to = path.includes('/') ? `${path.slice(0, path.lastIndexOf('/'))}/${name}` : name;
+    this.files.set(to, this.files.get(path));
+    this.files.delete(path);
+    if (this.noteMap[path]) {
+      this.noteMap[to] = this.noteMap[path];
+      delete this.noteMap[path];
+    }
+    return { path: to, name };
+  }
+  async remove(path) {
+    const token = `t${this.trash.size}`;
+    this.trash.set(token, [path, this.files.get(path)]);
+    this.files.delete(path);
+    return { token };
+  }
+  async restore(token) {
+    const [path, f] = this.trash.get(token);
+    this.files.set(path, f);
+    return { path };
+  }
+  async tags() {
+    return { ...this.tagMap };
+  }
+  async setTags(path, organisms) {
+    if (organisms == null) delete this.tagMap[path];
+    else this.tagMap[path] = organisms;
+  }
+  async notes() {
+    return { ...this.noteMap };
+  }
+  async setNotes(path, notes) {
+    if (!notes) delete this.noteMap[path];
+    else this.noteMap[path] = notes;
+  }
+}
+
+{
+  const srv = new FakeServer();
+  srv.files.set('data/atlas.csv', { blob: new Blob(['barcode,x\nAAACCTGAGAAACCAT-1,1\n']), modified: '2026-12-01T12:00:00Z' });
+  srv.noteMap['data/atlas.csv'] = 'From the core';
+  fp.serverOverride = srv;
+  await fp.syncServer(true);
+  await pg.refresh();
+  let h = html(FilesPage);
+  has(h, 'aria-haspopup="menu" aria-expanded="false" data-fp-add', 'with a server: Add files has a menu');
+  pg.openMenu('add');
+  h = html(FilesPage);
+  has(h, 'data-fp-add-menu', 'the menu');
+  order(text(h), ['To this browser', 'To server'], 'To this browser / To server');
+  pg.menu = null;
+  const atlas = pitem('atlas.csv');
+  eq(atlas.notes, 'From the core', "a server file's notes");
+  has(html(FilesPage), 'data-loc="server"', 'server icon');
+  // notes on a server file go to its sidecar
+  await pg.setNotes(atlas, 'From the core · run 3');
+  eq(srv.noteMap['data/atlas.csv'], 'From the core · run 3', 'server notes saved');
+  // rename a server file: through the server; its notes follow
+  pg.open(atlas.it.key);
+  pg.startName(atlas);
+  pg.naming.text = 'atlas_v2.csv';
+  eq(await pg.commitName(), true, 'server file renamed');
+  ok(srv.files.has('data/atlas_v2.csv'), 'on the server');
+  eq(pitem('atlas_v2.csv').notes, 'From the core · run 3', 'notes followed');
+  // bulk with a server: both copies offered; delete names both locations
+  pg.toggleCheck(pitem('atlas_v2.csv').it.key);
+  pg.toggleCheck(pitem('sets.gmt').it.key);
+  h = html(FilesPage);
+  ok(text(h).includes('Copy to server') && text(h).includes('Copy to this browser'), 'bulk: both copies');
+  pg.askDelete();
+  eq(pg.delAsk.line, `Delete 2${NB}files? · they're removed from this browser and the server`, 'delete: both locations named');
+  pg.cancelDelete();
+  pg.copyToServer();
+  await until(() => srv.files.has('sets.gmt'), 'copied to the server (copy, not move)');
+  ok(fp.browser.list.some((f) => f.name === 'sets.gmt'), 'still in this browser');
+  pg.clearSelection();
+  // a drop with a server: asked where
+  pg.drop([new File(['a\n1\n'], 'dropped.csv')]);
+  ok(pg.dropAsk, 'with a server: asked');
+  h = html(FilesPage);
+  has(h, 'data-fp-drop-ask', 'the ask');
+  has(h, `Add 1${NB}file`, 'its title');
+  order(text(h), ['Cancel', 'To server', 'To this browser'], 'its buttons');
+  pg.dropTo('server');
+  await until(() => srv.files.has('dropped.csv'), 'dropped to the server');
+  fp.serverOverride = null;
+  await fp.syncServer(true);
+  await pg.refresh();
+  section('Files: a server');
+}
+
+// ================================================================ 1. Datasets
+{
+  ui.goto('datasets');
+  let h = html(DatasetsPage);
+  has(h, '>Datasets<', 'the title');
+  has(text(h), 'No datasets open', 'empty');
+  has(text(h), 'Open…', 'Open…');
+
+  await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc-12k.h5ad' });
+  await openPending(null);
+  await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
+  const A = datasets.current;
+  eq(A.name, 'pbmc-12k', 'opened');
+  await memoryPage.refresh();
+  h = html(DatasetsPage);
+  const t = text(h);
+  ok(/\d\.\d of 4\.\d\u00a0GB|\d\.\d of 4\.\d GB/.test(t), `the memory line "x of 4.y GB" · ${t.slice(0, 80)}`);
+  has(t, 'Memory settings', 'Memory settings');
+  order(t, ['Name', 'Cells × genes', 'Memory', 'Genome', 'Steps', 'Restore points', 'Saved', 'Location'], 'the columns');
+  has(h, 'data-ds-open="">Open<', 'the current row: "Open"');
+  has(h, 'data-ds-saved="">Never<', 'Saved: Never');
+  has(h, 'title="In this browser"', 'Location: this browser');
+  dp.openMemory();
+  eq([ui.section, ui.setSec], ['settings', 'memory'], 'Memory settings: Settings › Memory');
+  ui.goto('datasets');
+
+  // a step: Steps, Unsaved changes
+  const run = await runtime.backend.call('step.run', { step: 'qc', params: {} });
+  dataset.summary = run.summary;
+  A.edit = 'Modified';
+  h = html(DatasetsPage);
+  has(h, 'data-ds-saved="" class="amber">Unsaved changes<', 'amber "Unsaved changes"');
+  const histN = dataset.summary.history.filter((e) => !e.status || e.status === 'success').length;
+  ok(histN >= 1, 'History has an entry');
+  // details
+  dp.select(A.id);
+  A.sha256 = '3f2a' + '0'.repeat(56) + '9c1d';
+  h = html(DatasetsPage);
+  has(h, 'data-ds-details', 'the details panel');
+  has(h, 'data-ds-source="">pbmc-12k.h5ad<', 'the source file');
+  has(text(h), 'Fingerprint 3f2a…9c1d', 'the fingerprint');
+  has(text(h), 'Opened ', 'Opened');
+  has(h, 'data-ds-genomes', 'Genomes…');
+  has(h, 'data-ds-recent', 'the last History entries');
+  has(text(h), 'Open History', 'Open History');
+  order(text(h).slice(text(h).indexOf('Open History')), ['Open', 'Rename', 'Save…', 'Export…', 'Duplicate', 'Start over…', 'Close'], 'the actions in order');
+  has(h, 'disabled="" title="Already open"', 'Open: off on the open one');
+  // the ⋯ menu: the same actions
+  dp.toggleMenu(A.id);
+  h = html(DatasetsPage);
+  has(h, `role="menu" aria-label="${DS_TEXT.rowMenu('pbmc-12k')}"`, 'the ⋯ menu');
+  eq((h.match(/role="menuitem"/g) ?? []).length, 7, 'its seven actions');
+  dp.menu = null;
+  // Open History
+  await dp.openHistory(A.id);
+  eq([ui.section, ui.secTab], ['data', 'history'], 'Open History: History & tables › History');
+  ui.goto('datasets');
+  // genomes: like file tags
+  dp.editGenomes(A.id);
+  has(html(DatasetsPage), 'data-org-dialog', 'Genomes…: the dialog');
+  dp.orgDialog.toggle('GRCh38');
+  await dp.orgDialog.save();
+  eq(A.genomes?.includes('GRCh38'), true, 'the genome set');
+  has(html(DatasetsPage), '>GRCh38<', 'shown');
+  // rename in place
+  dp.rename(A.id);
+  h = html(DatasetsPage);
+  has(h, 'name="dataset-page-rename"', 'Rename: the name in place');
+  datasets.rename = null;
+
+  // Duplicate, under 80 %: at once
+  mock.live = 0.35e9;
+  await dp.duplicate(A.id);
+  eq(dp.ask, null, 'under 80 %: no ask');
+  const C = datasets.list.find((d) => d.name === 'pbmc-12k copy');
+  ok(C, 'a new row "pbmc-12k copy"');
+  eq(lastToast(), 'Duplicated as pbmc-12k copy', 'the toast');
+  eq(datasets.currentId, A.id, 'the current one stays current');
+  eq([C.copy != null, C.copyHist, C.hist], [true, histN, histN], 'its browser copy holds the History');
+  eq(C.genomes, ['GRCh38'], 'its genome tags too');
+  eq(dp.restorePoints(C), 1, 'Restore points: its browser copy');
+  h = html(DatasetsPage);
+  has(h, `data-ds-row="${C.id}"`, 'its row');
+  eq(dp.sel, C.id, 'selected');
+  has(h, 'title="Not in memory"', 'not in memory: Memory "—"');
+
+  // over 80 %: asks
+  mock.live = 3.3e9;
+  await memoryPage.refresh();
+  await dp.duplicate(A.id);
+  ok(dp.ask, 'over 80 %: asks');
+  const rep = memoryPage.report;
+  const bytes = dp.memory(A);
+  eq(dp.ask.line, `Duplicate pbmc-12k? · uses about ${sizeText(bytes)} · ${usageText(rep.used + bytes, rep.limit)} after`, 'the ask line');
+  ok(/^Duplicate pbmc-12k\? · uses about [\d.]+\u00a0GB · [\d.]+ of [\d.]+\u00a0GB after$/.test(dp.ask.line), `its shape · ${dp.ask.line}`);
+  has(html(DatasetsPage), 'data-ds-ask', 'shown');
+  dp.cancelDuplicate();
+  eq(datasets.list.length, 2, 'canceled: nothing made');
+  await dp.duplicate(A.id);
+  await dp.confirmDuplicate();
+  ok(datasets.list.some((d) => d.name === 'pbmc-12k copy 2'), 'confirmed: "pbmc-12k copy 2"');
+  mock.live = 0.35e9;
+
+  // a non-current dataset's browser copy
+  await dp.duplicate(C.id);
+  const CC = datasets.list.find((d) => d.name === 'pbmc-12k copy copy');
+  ok(CC && CC.copy != null, "another one's browser copy copied");
+  eq(CC.copyHist, C.copyHist, 'its History count');
+
+  // not loaded: off
+  const X = { ...JSON.parse(JSON.stringify(C)), id: 'dX', name: 'bladder', copy: null, live: null, source: { kind: 'url', url: 'http://example.test/bladder.h5ad' } };
+  datasets.list = [...datasets.list, X];
+  const xr = datasets.list.find((d) => d.id === 'dX');
+  eq(datasets.dupBlock(xr), 'Load into memory first', 'not loaded: Duplicate off with its tooltip');
+  dp.select('dX');
+  has(html(DatasetsPage), 'disabled="" title="Load into memory first">Duplicate<', 'shown off');
+  has(text(html(DatasetsPage)), '—', 'Memory "—"');
+  // Close of another row: it leaves the list
+  dp.act(xr, 'Close');
+  await until(() => !datasets.list.some((d) => d.id === 'dX'), 'closed');
+
+  // switching to the copy: the same History
+  const before = dataset.summary.history.map((e) => e.step);
+  datasets.pick(C.id);
+  await until(() => datasets.currentId === C.id && !steps.busy, 'switched to the copy');
+  eq(dataset.summary.history.map((e) => e.step), before, 'the copy has the same History');
+  has(html(DatasetsPage), `data-ds-row="${C.id}"`, 'its row');
+  section('Datasets');
+}
+
+// ================================================================ 2f. Files: Use in Attach Metadata (a dataset open)
+{
+  await pg.refresh();
+  const m = pitem('meta_run2.csv');
+  pg.open(m.it.key);
+  ui.goto('files');
+  eq(pg.useBlock(m), '', 'a dataset open: on');
+  await pg.useIn(m);
+  const key = steps.items.find((i) => i.step.name === 'attach_metadata').key;
+  eq([ui.section, steps.sel], ['analyze', key], 'Attach Metadata opened');
+  eq(steps.values[key]?.path, m.it.browser.path, 'with the file picked');
+  section('Files: Use in');
+}
+
+// ================================================================ 3. the glossary
+{
+  eq(glossaryEntry('restore point').meaning, 'A saved copy of the data before a step · lets you go back to it', 'restore point');
+  eq(glossaryEntry('fingerprint').meaning, "A short code computed from a file's contents · tells copies and changed files apart", 'fingerprint');
+  section('glossary');
+}
+
+console.log(`${n} checks passed`);
+process.exit(0);

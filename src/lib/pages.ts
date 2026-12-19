@@ -69,6 +69,7 @@ export const DS_TEXT = {
   dupNotLoaded: 'Load into memory first',
   dupViewOnly: 'View only · load the data first',
   openFirst: 'Open it first', // invented (Start over… of a dataset that isn't the open one)
+  alreadyOpen: 'Already open', // invented (Open on the current row)
 };
 
 /** The Saved column: "2 h ago" (exported then), amber "Unsaved changes" (changed since), or "Never". */
@@ -454,7 +455,7 @@ export const nextSort = (s: Sort, key: SortKey): Sort => (s.key === key ? { key,
 
 // ---------------------------------------------------------------- Files page: the rows
 
-export type PageRow = { type: 'group'; id: string; label: string; count: number; collapsed: boolean } | { type: 'file'; id: string; group: string; p: PageItem };
+export type PageRow = { type: 'group'; id: string; group: string; label: string; count: number; collapsed: boolean } | { type: 'file'; id: string; group: string; p: PageItem };
 
 /** What the table draws, in order: each group's header row (with its count; not for None), then its files unless
  *  collapsed. Filtered and sorted first. */
@@ -471,7 +472,7 @@ export function pageRows(
   const rows: PageRow[] = [];
   for (const g of groups) {
     const collapsed = o.groupBy !== 'none' && shut.has(g.id);
-    if (o.groupBy !== 'none') rows.push({ type: 'group', id: `g:${g.id}`, label: g.label, count: g.items.length, collapsed });
+    if (o.groupBy !== 'none') rows.push({ type: 'group', id: `g:${g.id}`, group: g.id, label: g.label, count: g.items.length, collapsed });
     if (!collapsed) for (const p of g.items) rows.push({ type: 'file', id: `${g.id}|${p.it.key}`, group: g.id, p });
   }
   return rows;

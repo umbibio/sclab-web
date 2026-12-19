@@ -471,7 +471,7 @@ class Datasets {
     plotData.reset();
     views.reset();
     ui.setViewOnly(false);
-    ui.section = ui.section === 'settings' ? 'settings' : 'analyze';
+    if (ui.section === 'data') ui.section = 'analyze';
     const names = await this.syncLive();
     if (how === 'attach') toasts.push('success', KERNELS_TEXT.attached(names));
   }

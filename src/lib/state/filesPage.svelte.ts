@@ -100,6 +100,8 @@ class FilesPage {
   dropAsk = $state.raw<File[] | null>(null);
   /** the delete confirm: the items and the line */
   delAsk = $state.raw<{ keys: string[]; line: string } | null>(null);
+  /** Genomes… for one file or several (this page's own: the panel may be open beside it) */
+  orgDialog = $state.raw<OrgDialog | null>(null);
   /** the virtualized table: where it is scrolled to, how tall it is */
   scrollTop = $state(0);
   viewH = $state(720);
@@ -417,9 +419,9 @@ class FilesPage {
     return !!makeSourceOf(p.it);
   }
 
-  /** a file's genome tags (the details panel's chips editor) */
-  async setTags(p: PageItem, tags: string[] | null) {
-    await filesPanel.setTags(p.it, tags);
+  /** a file's genome tags: the Genomes… dialog (the details panel's Edit) */
+  editGenomes(p: PageItem) {
+    this.setGenomeAll([p]);
   }
 
   // ------------------------------------------------------------ several files (bulk)
@@ -429,17 +431,17 @@ class FilesPage {
     this.menu = null;
     if (!list.length) return;
     const common = list[0].it.tags.filter((t) => list.every((p) => p.it.tags.includes(t)));
-    const stand: FileItem = { ...list[0].it, name: FP_TEXT.nFiles(list.length), tags: common, guess: null };
+    const stand: FileItem = list.length === 1 ? list[0].it : { ...list[0].it, name: FP_TEXT.nFiles(list.length), tags: common, guess: null };
     const d: OrgDialog = new OrgDialog(
       stand,
       async (tags) => {
         for (const p of list) await filesPanel.setTags(p.it, tags);
       },
       () => {
-        if (filesPanel.orgDialog === d) filesPanel.orgDialog = null;
+        if (this.orgDialog === d) this.orgDialog = null;
       },
     );
-    filesPanel.orgDialog = d;
+    this.orgDialog = d;
   }
 
   copyToServer(list: PageItem[] = this.selected) {

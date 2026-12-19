@@ -8,10 +8,11 @@ import { duplicateCheck, DS_TEXT, savedState } from '../pages';
 import { clock } from './clock.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets, LIVE_TEXT, type DsRecord } from './datasets.svelte';
+import type { FileItem } from '../filesView';
+import { OrgDialog } from './filesPanel.svelte';
 import { memoryPage } from './memoryPage.svelte';
 import { datasetOrg } from './organism.svelte';
 import { runtime } from './runtime.svelte';
-import { s3save } from './s3save.svelte';
 import { startOver } from './startOver.svelte';
 import { steps } from './steps.svelte';
 import { ui } from './ui.svelte';
@@ -31,6 +32,8 @@ class DatasetsPage {
   sel = $state<string | null>(null);
   /** the row whose ⋯ menu is open */
   menu = $state<string | null>(null);
+  /** Genomes… for a dataset (the file tags' dialog) */
+  orgDialog = $state.raw<OrgDialog | null>(null);
   /** Duplicate's memory ask: "Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after" */
   ask = $state<{ id: string; line: string } | null>(null);
   private hashing = new Set<string>();
@@ -98,6 +101,24 @@ class DatasetsPage {
     if (r) r.genomes = tags ? [...tags] : null;
   }
 
+  /** Genome(s), editable like a file's tags: the Genomes… dialog on the dataset (the guess as dashed chips) */
+  editGenomes(id: string) {
+    const r = datasets.rec(id);
+    if (!r) return;
+    this.menu = null;
+    const g = this.genomes(r);
+    // a stand-in item: the dialog edits tags and shows a name; the guess (any non-null) makes its chips dashed
+    const stand: FileItem = { key: `ds:${r.id}`, name: r.name, kind: 'reference', size: null, sha256: null, locations: [], browser: null, server: null, folder: null, tags: g.tags, guess: g.guess ? [] : null, steps: [], used: [], usedHere: false };
+    const d: OrgDialog = new OrgDialog(
+      stand,
+      async (tags) => this.setGenomes(id, tags),
+      () => {
+        if (this.orgDialog === d) this.orgDialog = null;
+      },
+    );
+    this.orgDialog = d;
+  }
+
   /** the last 3 History entries (the latest first) */
   recent(r: DsRecord): HistoryEntry[] {
     const h = this.isCurrent(r) ? (dataset.summary?.history ?? []).slice(-3) : (r.recent ?? []);
@@ -153,12 +174,12 @@ class DatasetsPage {
     const live = !cur && datasets.isLive(r);
     const parked = datasets.isParked(r);
     return [
-      { label: DS_TEXT.actOpen, dis: cur ? DS_TEXT.open : parked ? LIVE_TEXT.parkedTip : block, run: () => this.open(r.id) },
+      { label: DS_TEXT.actOpen, dis: cur ? DS_TEXT.alreadyOpen : parked ? LIVE_TEXT.parkedTip : block, run: () => this.open(r.id) },
       { label: DS_TEXT.actRename, dis: '', run: () => this.rename(r.id) },
       {
         label: DS_TEXT.actSave,
         dis: live ? block : cur ? steps.exportH5adBlock : r.copy == null ? DS_TEXT.dupNotLoaded : block || steps.exportCopyBlock,
-        run: () => (live ? void datasets.openExport(r.id) : s3save.open(r.id)),
+        run: () => void datasets.openExport(r.id),
       },
       {
         label: DS_TEXT.actExport,
@@ -167,8 +188,9 @@ class DatasetsPage {
       },
       { label: DS_TEXT.actDuplicate, dis: datasets.dupBlock(r), run: () => void this.duplicate(r.id) },
       { label: DS_TEXT.actStartOver, dis: cur ? startOver.block : DS_TEXT.openFirst, run: () => void startOver.open() },
-      // the current one closes (nothing open after); another one frees its memory or browser copy (Settings › Memory's Close)
-      { label: DS_TEXT.actClose, dis: cur ? block : datasets.unloadBlock(r), run: () => (cur ? void datasets.close(r.id) : datasets.unload(r.id)) },
+      // the current one: the switcher's Close (nothing open after); another one leaves the list (the switcher's Remove,
+      // with Undo)
+      { label: DS_TEXT.actClose, dis: cur ? block : datasets.removeBlock() || (parked ? LIVE_TEXT.parkedTip : ''), run: () => (cur ? void datasets.close(r.id) : datasets.remove(r.id)) },
     ];
   }
 

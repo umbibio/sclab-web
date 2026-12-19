@@ -6,7 +6,8 @@ import { results } from './results.svelte';
 import { viewerMode } from '../viewer/mode';
 
 export type Screen = 'picker' | 'boot' | 'workspace';
-export type Section = 'analyze' | 'data' | 'workflows' | 'settings';
+/** The pages (nav order: Analyze · Datasets · Files · History & tables · Workflows · Settings). */
+export type Section = 'analyze' | 'datasets' | 'files' | 'data' | 'workflows' | 'settings';
 /** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
 export type SetSection = 'general' | 'packages' | 'backend' | 'appearance' | 'storage' | 'memory' | 'preview' | 'about';
 export const SET_SECS: [SetSection, string][] = [
