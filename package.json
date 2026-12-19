@@ -49,6 +49,8 @@
     "test:open-close": "node scripts/test-open-close.mjs",
     "test:expression": "node scripts/test-expression.mjs",
     "test:runtime-cache": "node scripts/test-runtime-cache.mjs",
+    "test:memory": "node scripts/test-memory.mjs",
+    "test:memory-ui": "node scripts/test-memory-ui.mjs",
     "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs && node scripts/test-s3-save-state.mjs",
     "test:plugins": "node scripts/test-plugins.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",

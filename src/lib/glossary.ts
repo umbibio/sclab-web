@@ -55,6 +55,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'scType', expansion: 'scType', meaning: 'Cell type scores from a marker gene file', draft: true },
   { term: 'CellTypist', expansion: 'CellTypist', meaning: 'Cell types from a trained model', draft: true },
   { term: 'Ensembl ID', expansion: 'Ensembl gene ID', meaning: 'A stable gene ID (ENSG…) instead of a gene symbol', match: /\bEnsembl IDs?\b/, draft: true },
+  { term: 'Kernel limit', expansion: 'kernel memory limit', meaning: "The kernel's limit · else the machine's memory, shared", draft: true },
   { term: 'barcode', expansion: 'cell barcode', meaning: "The cell's ID from sequencing · names each cell", match: /\b[Bb]arcodes?\b/, draft: true },
 ];
 

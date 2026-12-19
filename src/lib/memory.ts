@@ -1,6 +1,6 @@
 // Settings › Memory (docs/contracts/packages-memory.md §2): the words, sizes and rows of the page, from a memory.report.
 // Pure: no stores, no DOM (unit-tested in node).
-import type { MemoryReport } from './backend/protocol';
+import type { MemoryReport } from './backend/protocol.ts';
 
 const GB = 1e9;
 const MB = 1e6;
@@ -42,11 +42,17 @@ function gbFigure(bytes: number): string {
   return g < 99.95 ? g.toFixed(1) : String(Math.round(g));
 }
 
-/** The bar's text: "2.1 of 4.0 GB"; no limit: "2.1 GB"; nothing measured: "—". */
+/** A limit: "4.0" under 10 GB, whole GB from there ("64") */
+function limitFigure(bytes: number): string {
+  const g = bytes / GB;
+  return g < 9.95 ? g.toFixed(1) : String(Math.round(g));
+}
+
+/** The bar's text: "2.1 of 4.0 GB", "5.2 of 64 GB"; no limit: "2.1 GB"; nothing measured: "—". */
 export function usageText(used: number | null, limit: number | null): string {
   if (used == null) return MEM_TEXT.unknown;
   if (!limit) return `${gbFigure(used)}\u00a0GB`;
-  return `${gbFigure(used)} of ${gbFigure(limit)}\u00a0GB`;
+  return `${gbFigure(used)} of ${limitFigure(limit)}\u00a0GB`;
 }
 
 /** The share of the limit in use, 0..1 (0 when either is unknown). */
@@ -61,7 +67,7 @@ export const nearLimit = (used: number | null, limit: number | null): boolean =>
 /** The Open dialog's Backend line: "Memory limit · 4.0 GB" (the browser), "Kernel limit · 64 GB" (a server; its limit
  *  unknown until connected: "—"). */
 export function limitLine(kernel: boolean, limit: number | null): string {
-  return `${kernel ? 'Kernel limit' : 'Memory limit'} · ${limit ? sizeText(limit) : MEM_TEXT.unknown}`;
+  return `${kernel ? 'Kernel limit' : 'Memory limit'} · ${limit ? `${limitFigure(limit)}\u00a0GB` : MEM_TEXT.unknown}`;
 }
 
 export type MemAction = 'close' | 'keep-latest' | 'clear';

@@ -1,5 +1,6 @@
 <!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Above them, the Backend card (Python in
-     this browser or a Jupyter kernel: KernelConnect, the facts) and the Browser runtime strip (Python boots meanwhile);
+     this browser or a Jupyter kernel: KernelConnect, the memory limit line and
+     "Packages…", which opens the Packages list in a dialog) and the Browser runtime strip (Python boots meanwhile);
      beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel S3 works the same
      (the kernel downloads, this browser signs: Selected data says so). Below them, Example datasets (ExampleDatasets: the deploy's
      demo/demo.json; none without it). Resume session and Import are not built. `embedded` (Picker.dc.html):
@@ -10,8 +11,11 @@
   import { dataset } from '../../state/dataset.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import { picker, type SourceTab } from '../../state/picker.svelte';
-  import { gbText, kernelUi } from '../../state/kernel.svelte';
-  import { gb, WASM_LIMIT } from '../../sizing';
+  import { kernelUi } from '../../state/kernel.svelte';
+  import { WASM_LIMIT } from '../../sizing';
+  import { limitLine } from '../../memory';
+  import GlossaryText from '../common/GlossaryText.svelte';
+  import PackagesDialog from '../settings/PackagesDialog.svelte';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
@@ -54,28 +58,11 @@
   /** Backend card: the segment shown (a kernel in use, else the choice), its facts */
   const local = kernelUi.local;
   const shownBackend = $derived(kernel ? 'kernel' : kernelUi.seg);
-  const facts = $derived.by(() => {
-    if (shownBackend !== 'kernel')
-      return [
-        { label: 'Memory limit', value: `${gb(WASM_LIMIT)} · browser limit` },
-        { label: 'Steps available', value: 'All steps · except scanorama and doubletdetection' },
-        { label: 'Size verdicts', value: `Checked against ${gb(WASM_LIMIT)}` },
-      ];
-    const m = runtime.memory;
-    const limit = m?.limit ?? runtime.env?.memory_limit ?? null;
-    const used = m ? gbText(m.used).replace(/\u00a0GB$/, '') : null;
-    const limitText =
-      kernel && limit
-        ? (m?.source ?? runtime.env?.memory_source) === 'host'
-          ? `${used ?? '–'} of ${gbText(limit)} · shared machine`
-          : `${used ?? '–'} of ${gbText(limit)} · kernel limit`
-        : '';
-    return [
-      { label: 'Memory limit', value: "The kernel's limit · else the machine's memory, shared" },
-      { label: 'Steps available', value: 'All steps · some need a package installed' },
-      { label: 'Size verdicts', value: limitText ? `Checked against kernel memory · ${limitText}` : 'Checked against kernel memory · after connecting' },
-    ];
-  });
+  /** "Memory limit · 4.3 GB" (the browser), "Kernel limit · 64 GB" (a server; "—" until connected) */
+  const limitText = $derived(
+    shownBackend === 'kernel' ? limitLine(true, kernel ? (runtime.memory?.limit ?? runtime.env?.memory_limit ?? null) : null) : limitLine(false, WASM_LIMIT),
+  );
+  let pkgOpen = $state(false);
   function pickBackend(id: 'pyodide' | 'kernel') {
     if (id === 'pyodide') {
       if (kernel) void kernelUi.disconnect();
@@ -134,14 +121,8 @@
           {#if local || shownBackend === 'kernel'}
             <KernelConnect />
           {/if}
-          <dl class="facts">
-            {#each facts as f (f.label)}
-              <div>
-                <dt>{f.label}</dt>
-                <dd>{f.value}</dd>
-              </div>
-            {/each}
-          </dl>
+          <p class="limit"><GlossaryText text={limitText} /></p>
+          <button type="button" class="pk-link" data-sc="link" onclick={() => (pkgOpen = true)}>Packages…</button>
         </section>
         <section class="card runtime" aria-label="Browser runtime">
           <h2 class="panel-title">Browser runtime</h2>
@@ -207,6 +188,9 @@
 
 {#if dataset.pending && !embedded}
   <SizeCheck />
+{/if}
+{#if pkgOpen}
+  <PackagesDialog onclose={() => (pkgOpen = false)} />
 {/if}
 
 <style>
@@ -356,25 +340,20 @@
     color: var(--sc-on-accent);
     border-left-color: var(--sc-ink);
   }
-  .facts {
+  .limit {
     margin: 0;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 0 var(--sc-s-4);
-  }
-  .facts div {
-    padding: var(--sc-s-2) 0;
-    border-top: 1px solid var(--sc-line-soft);
-  }
-  .facts dt {
-    font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
-  }
-  .facts dd {
-    margin: var(--sc-s-1) 0 0;
-    font-size: var(--sc-fs-md);
     line-height: var(--sc-lh-body);
-    color: var(--sc-ink);
+  }
+  .pk-link {
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sc-link);
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    cursor: pointer;
   }
   /* not usable with this backend: it still opens (the panel gives the reason), but reads as disabled */
   .tabs button.off {

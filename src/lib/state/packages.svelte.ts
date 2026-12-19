@@ -14,6 +14,8 @@
 // version was imported already: it takes effect after a kernel restart, status 'restart').
 import { untrack } from 'svelte';
 import type { InstallPlan, InstallRefusal, InstallResult, PackageFeature, PackageList } from '../backend';
+import { LOCK_FILE } from '../backend/pyodide/runtimeCache';
+import { bundleFeatures } from '../packagesView';
 import { log } from './log.svelte';
 import { runtime, toErrorInfo, type ErrorInfo } from './runtime.svelte';
 
@@ -142,12 +144,35 @@ class Packages {
     return this.features.find((f) => f.feature === feature);
   }
 
+  /** The browser's list (Packages' Browser while a kernel is in use): the last `packages.list` of Python in this browser,
+   *  else the bundle's features (loadBundle); nothing is installed there once another backend took over. */
+  browserFeatures = $state<PackageFeature[] | null>(null);
+  private bundleLoad: Promise<void> | null = null;
+
+  /** The browser bundle's optional features from its manifest and lock (Python in this browser never ran here). */
+  loadBundle(): Promise<void> {
+    if (this.browserFeatures || this.bundleLoad) return this.bundleLoad ?? Promise.resolve();
+    const base = new URL(`${import.meta.env.BASE_URL}pyodide/`, document.baseURI).href;
+    this.bundleLoad = (async () => {
+      try {
+        const [m, l] = await Promise.all([fetch(`${base}manifest.json`).then((r) => r.json()), fetch(`${base}${LOCK_FILE}`).then((r) => r.json())]);
+        if (!this.browserFeatures) this.browserFeatures = bundleFeatures(m.optional ?? {}, l.packages ?? {});
+      } catch (e) {
+        log.event(`Packages · browser list failed · ${firstLine(String((e as Error)?.message ?? e))}`);
+      } finally {
+        this.bundleLoad = null;
+      }
+    })();
+    return this.bundleLoad;
+  }
+
   /** Read `packages.list`. A failure keeps the last list (Settings is informational). */
   async refresh(): Promise<void> {
     const seq = ++this.seq;
     try {
       const info = await runtime.backend.call('packages.list', {});
       if (seq === this.seq) this.info = info;
+      if (runtime.backend.kind !== 'kernel') this.browserFeatures = info.features;
     } catch (e) {
       log.event(`Packages · list failed · ${firstLine(toErrorInfo(e).message)}`);
     }
