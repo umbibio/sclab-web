@@ -17,7 +17,8 @@
 // event, console line or Python-visible place; 8 the same-origin
 // profile: /sclab/ with the token carries the profile tag and its assets load; a request without login is redirected.
 // 9 several datasets live: a second open keeps the first, dataset.live / activate (History per dataset), merge of two
-// live datasets read in place (the inputs stay), dataset.unload, Close frees only the active.
+// live datasets read in place (the inputs stay), dataset.unload, Close frees only the active; memory.report (RSS, limit,
+// the datasets) and memory.clear_caches.
 // 10 package installs (when uv is on PATH): a kernel on a throwaway uv venv under the temp dir (.venv-kernel's packages
 // through a .pth, a kernelspec of its own) installs a local wheel (no network) through packages.install: the plan, the
 // manager's output as log events, the result; a PEP 508 refusal; then the package imports in that environment.
@@ -659,6 +660,12 @@ try {
     lv = await b.call('dataset.live', {});
     same([lv.active, lv.datasets.map((d) => d.id)], [idB, [idA, idB, idC]], '9. B is still active, C listed by dataset.live');
     assert(lv.datasets.find((d) => d.id === idC).bytes === sC.bytes, '9. dataset.live reports the size the open returned');
+    // Settings › Memory: the kernel's RSS against its limit, the three datasets with their sizes, B open
+    const mr = await b.call('memory.report', {});
+    assert(mr.environment === 'kernel' && mr.estimate === false && mr.used > 0 && mr.limit > mr.used && (mr.source === 'cgroup' || mr.source === 'host'), `9. memory.report: ${mr.used} of ${mr.limit} bytes (${mr.source})`);
+    same(mr.datasets.map((d) => [d.id, d.active, d.bytes]), lv.datasets.map((d) => [d.id, d.id === idB, d.bytes]), '9. memory.report: the datasets as dataset.live, B active');
+    same([mr.restore.count, typeof mr.caches.bytes], [0, 'number'], '9. memory.report: no restore points in a kernel, caches measured');
+    assert((await b.call('memory.clear_caches', {})).freed >= 0, '9. memory.clear_caches');
     const cur = await b.call('dataset.summary', {});
     assert(cur.live_id === idB && cur.n_obs === N && cur.history.length === 0, '9. the active dataset is unchanged');
     const toC = await b.call('dataset.activate', { id: idC });
