@@ -66,6 +66,8 @@ import type { ExampleMark, LayerKind, LayerRole, LayerRoles } from './protocol';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const GB = 2 ** 30;
+/** calls after which a dataset is open (memory.report) */
+const MEM_OPENS = new Set<string>(['dataset.open', 'dataset.view', 'snapshot.restore', 'merge.create', 'dataset.example', 'dataset.start_over']);
 
 // genes_split: the mock's expression_by_group takes split_by, as sclab 0.5.0.dev62 (the Genes tab's Split by)
 /** Plugins (sclab_web.plugins entry points): the example CellTypist one, loaded, and one that failed on import. */
@@ -2398,7 +2400,70 @@ export class MockBackend implements Backend {
     return { done, base_hist: done, saved_hist: null, unsaved: false };
   }
 
+  // ---------------------------------------------------------------- Settings › Memory (memory.*)
+  /** a dataset is open (memory.report lists it) */
+  private memOpen = false;
+  /** what the caches hold (memory.report; Clear frees it) */
+  memCaches: number | null = 0.1 * 1e9;
+  /** the open dataset's size is unknown (memory.report: null) */
+  memUnknown = false;
+  /** memory.report's `used` is an estimate */
+  memEstimate = false;
+  /** restore points kept besides the latest (memory.report; Keep latest only drops them): [id, bytes] */
+  memRestore: [string, number][] = [];
+
+  private memoryReport() {
+    const datasets = this.liveMode
+      ? (this.liveStash(), [...this.liveKept.entries()].map(([id, k]) => ({ id, name: k.name, bytes: this.liveSize(id), active: id === this.liveActive, lazy: k.lazy })))
+      : this.memOpen
+        ? [{ id: 'mock-1', name: this.name, bytes: this.memUnknown ? null : this.lazy ? this.lazyBytes : 1.1e9, active: true, lazy: this.lazy }]
+        : [];
+    const items = [
+      ...this.memRestore.map(([id, bytes], i) => ({ id, bytes, mtime: i, where: 'storage' as const })),
+      ...[...this.snaps].map((id) => ({ id, bytes: 0.05e9, mtime: 1000, where: 'storage' as const })),
+    ];
+    const bytes = items.reduce((n, e) => n + e.bytes, 0);
+    return {
+      used: this.live,
+      limit: 4 * GB,
+      source: null,
+      estimate: this.memEstimate,
+      environment: this.liveMode ? ('kernel' as const) : ('browser' as const),
+      datasets,
+      restore: { count: items.length, bytes, storage: bytes, items },
+      caches: { bytes: this.memOpen ? this.memCaches : 0 },
+    };
+  }
+
   async call<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
+    if (method === 'memory.report') return this.memoryReport() as ResultOf<M>;
+    if (method === 'memory.drop_restore_points') {
+      const keep = (params as { keep_latest?: boolean }).keep_latest ?? true;
+      const all = [...this.memRestore.map(([, b]) => b), ...[...this.snaps].map(() => 0.05e9)];
+      const dropped = keep && all.length ? all.length - 1 : all.length;
+      const freed = keep ? all.slice(0, -1).reduce((n, b) => n + b, 0) : all.reduce((n, b) => n + b, 0);
+      if (keep && this.snaps.size === 0 && this.memRestore.length) this.memRestore = this.memRestore.slice(-1);
+      else this.memRestore = [];
+      if (!keep) this.snaps.clear();
+      return { dropped, freed } as ResultOf<M>;
+    }
+    if (method === 'memory.clear_caches') {
+      const freed = this.memOpen ? (this.memCaches ?? 0) : 0;
+      this.memCaches = 0;
+      this.live = Math.max(0.2 * GB, this.live - freed);
+      this.emit({ type: 'memory', used: this.used, limit: 4 * GB, live: this.live });
+      return { freed } as ResultOf<M>;
+    }
+    const r = await this.callMem(method, params, opts);
+    if (method === 'dataset.close') this.memOpen = this.liveMode && this.liveKept.size > 0;
+    else if (MEM_OPENS.has(method)) {
+      this.memOpen = true;
+      if (this.memCaches === 0) this.memCaches = 0.1e9; // a new dataset's caches fill again
+    }
+    return r;
+  }
+
+  private async callMem<M extends Method>(method: M, params: ParamsOf<M>, opts?: CallOptions): Promise<ResultOf<M>> {
     if (!this.liveMode) return this.callOne(method, params, opts);
     const p = params as Record<string, any>;
     const withId = (r: unknown) => ({ ...(r as DatasetSummary), live_id: this.liveActive });

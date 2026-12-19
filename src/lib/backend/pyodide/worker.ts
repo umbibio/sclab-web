@@ -9,6 +9,7 @@ import type {
   EnvInfo,
   ParamsOf,
   S3Target,
+  MemoryReport,
   SnapshotInfo,
   SnapshotStatus,
   StagedFile,
@@ -71,7 +72,7 @@ function liveBytes(): number | null {
 }
 /** Calls after which the allocated bytes are measured again: mallinfo walks the heap (about 20 ms with 0.5 GB in
  *  use), too slow for every call; the others keep the last measure. */
-const MEASURE = new Set(['dataset.open', 'dataset.view', 'dataset.load', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete', 'merge.stage', 'merge.create', 'merge.release']);
+const MEASURE = new Set(['dataset.open', 'dataset.view', 'dataset.load', 'snapshot.restore', 'session.replay', 'step.run', 'step.action', 'packages.install', 'result.delete', 'merge.stage', 'merge.create', 'merge.release', 'memory.clear_caches', 'memory.drop_restore_points']);
 let lastLive: number | null = null;
 const memory = (measure = true) => {
   if (!py) return;
@@ -712,6 +713,65 @@ async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<
   return { deleted: n };
 }
 
+// ---------------------------------------------------------------- Settings › Memory
+// Python reports the datasets, its caches and the restore point files in MEMFS (rpc memory.report); the worker adds the
+// total (allocated wasm bytes, else the wasm size: an estimate), WebAssembly's limit and the restore points in OPFS.
+
+/** The restore points in OPFS with their time. */
+async function restoreEntries(): Promise<{ id: string; bytes: number; mtime: number }[]> {
+  if (!navigator.storage?.getDirectory) return [];
+  const out: { id: string; bytes: number; mtime: number }[] = [];
+  for await (const [name, handle] of (await snapDir('restore') as any).entries()) {
+    if (!name.endsWith('.h5ad') || handle.kind !== 'file') continue;
+    const f = await handle.getFile();
+    out.push({ id: name.slice(0, -5), bytes: f.size, mtime: f.lastModified / 1000 });
+  }
+  return out;
+}
+
+async function memoryReport(): Promise<string | { result: unknown }> {
+  const out = await call('memory.report', {});
+  const res = JSON.parse(out);
+  if (!res.ok) return out;
+  const r = res.result as MemoryReport;
+  const live = liveBytes();
+  if (live != null) lastLive = live;
+  r.used = live ?? py._module.HEAPU8.buffer.byteLength;
+  r.estimate = live == null;
+  r.limit = WASM_LIMIT;
+  const stored = (await restoreEntries().catch(() => [])).map((e) => ({ ...e, where: 'storage' as const }));
+  const items = [...r.restore.items.map((e) => ({ ...e, where: 'memory' as const })), ...stored].sort((a, b) => a.mtime - b.mtime);
+  r.restore = { count: items.length, bytes: items.reduce((n, e) => n + e.bytes, 0), storage: stored.reduce((n, e) => n + e.bytes, 0), items };
+  return { result: r };
+}
+
+/** Keep the newest restore point (in OPFS or MEMFS), drop the others; `keepLatest` false: all. */
+async function dropRestorePoints(keepLatest = true): Promise<{ dropped: number; freed: number }> {
+  const rep = JSON.parse(await call('memory.report', {}));
+  if (!rep.ok) throw rep.error;
+  const inMem = (rep.result as MemoryReport).restore.items;
+  const stored = await restoreEntries().catch(() => []);
+  const newestMem = inMem.reduce((m, e) => Math.max(m, e.mtime), -Infinity);
+  const newestStored = stored.reduce((m, e) => Math.max(m, e.mtime), -Infinity);
+  const keepStored = keepLatest && stored.length > 0 && newestStored >= newestMem;
+  const res = JSON.parse(await call('memory.drop_restore_points', { keep_latest: keepLatest && !keepStored }));
+  if (!res.ok) throw res.error;
+  let { dropped, freed } = res.result as { dropped: number; freed: number };
+  const keep = keepStored ? stored.reduce((a, b) => (b.mtime > a.mtime ? b : a)) : null;
+  const dir = stored.length ? await snapDir('restore') : null;
+  for (const e of stored) {
+    if (e === keep || !dir) continue;
+    try {
+      await dir.removeEntry(snapName(e.id));
+      dropped++;
+      freed += e.bytes;
+    } catch {
+      /* gone already */
+    }
+  }
+  return { dropped, freed };
+}
+
 // ---------------------------------------------------------------- start over: the kept columns' files
 // dataset.start_over writes the kept columns to MEMFS (sclab_web.start_over.sidecar_dir, <id>.h5) before it lands; this
 // copy in browser storage outlives a restart of Python (Stop, a crash, a reload) and goes back to MEMFS before a replay
@@ -1051,6 +1111,8 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'snapshot.list') return ok(await snapshotList(params.dir));
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
   if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);
+  if (method === 'memory.report') return memoryReport();
+  if (method === 'memory.drop_restore_points') return ok(await dropRestorePoints(params.keep_latest ?? true));
   if (method === 'merge.stage') return mergeStage(id, params);
   if (method === 'dataset.stage') return ok(await stageDataset(id, params.source));
   if (method === 'table.upload') return ok(await uploadTable(id, params));

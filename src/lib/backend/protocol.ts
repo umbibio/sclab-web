@@ -1010,6 +1010,26 @@ export interface SnapshotInfo {
 /** Where a snapshot lives (OPFS): restore points (only the latest is kept) or the copies of datasets left by a switch. */
 export type SnapshotDir = 'restore' | 'datasets';
 
+/** memory.report (Settings › Memory): what holds memory and what can be freed. Bytes; null when unknown. */
+export interface MemoryReport {
+  /** in use now: the browser's allocated wasm bytes (the worker's measure, else the wasm size: `estimate`), a kernel's
+   *  process RSS (else the sum of the parts: `estimate`) */
+  used: number | null;
+  /** the browser's 4 GB, a kernel's cgroup / spawner limit or the host's memory; null when unknown */
+  limit: number | null;
+  /** a kernel's limit: its own ("cgroup") or the machine's, shared ("host") */
+  source: 'cgroup' | 'host' | null;
+  /** `used` is not measured */
+  estimate: boolean;
+  environment: 'browser' | 'kernel';
+  /** the datasets in memory (`id` as dataset.live gives it); `active`: the open one */
+  datasets: { id: string; name: string | null; bytes: number | null; active: boolean; lazy: boolean }[];
+  /** restore points: in this process's files and (the browser) browser storage; `storage`: the bytes of those in
+   *  browser storage, not in memory */
+  restore: { count: number; bytes: number; storage?: number; items: { id: string; bytes: number; mtime: number; where?: 'memory' | 'storage' }[] };
+  caches: { bytes: number | null };
+}
+
 /** A merge input (merge.preview, merge.create): `key` "current" is the open dataset, a live id (`dataset.live`) a
  *  dataset in a kernel's memory, read where it is; the others were read by merge.stage; `value` is its cells' value in the label column; `name` the dataset's name (rows and messages). */
 export interface MergeInput {
@@ -1571,6 +1591,12 @@ export interface Methods {
   'dataset.activate': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
   /** Kernel only: free live datasets (unknown ids skipped; the active one: then none is active). `bytes`: freed. */
   'dataset.unload': { params: { ids: string[] }; result: { unloaded: string[]; bytes: number } };
+  /** Settings › Memory: what holds memory (MemoryReport). Works without a dataset. */
+  'memory.report': { params: Record<string, never>; result: MemoryReport };
+  /** Drop the restore points but the newest (`keep_latest` false: all). `freed`: bytes. */
+  'memory.drop_restore_points': { params: { keep_latest?: boolean }; result: { dropped: number; freed: number } };
+  /** Free the caches of the open dataset (per-cell totals, a searched table's index, a parsed metadata table). */
+  'memory.clear_caches': { params: Record<string, never>; result: { freed: number } };
   /** kernel only: the app exported the active dataset (its "Saved"); another tab's Running kernels reads it as saved */
   'dataset.mark_saved': { params: Record<string, never>; result: Record<string, never> };
   /** The open dataset's name, what the generated code reads (`source`; null for a merge) and its barcode cap: carried
