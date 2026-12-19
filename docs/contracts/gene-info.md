@@ -66,3 +66,15 @@ Designer's spec (2026-12-18), strings verbatim.
 - The catalog URL comes from config, empty by default. With no catalog configured, the dialog shows the no-match state
   plus the two other choices.
 - Download only on the "Use" click, verify sha256, and save to Files.
+
+## Implementation: sclab functions (sclab 0.5.0.dev80)
+
+`src/py/sclab_web/gene_info.py` is a thin layer over sclab:
+
+- **Attach gene info** (the app's step: its History label, params and replay stay) calls `sclab.tools.annotate.attach_gene_info`. Its `key` is "Match on", `id_column` the ID column, `columns` the checked columns, `on_conflict` "If a column exists" (Replace `replace`, Keep both `keep_both`, Skip `skip`; always passed, default `replace`). The ID column options' counts ("gene_id · 18,204 matched") and the preview rows are the same call with `inplace=False`. The run records `matched`, `total`, `strip_version`, `added` (sclab's `added`) and `added_from` (its `columns`).
+- **Make gene table** reads with `sclab.io.read_gene_annotation` (`feature`, `id_attr` = "ID from", `fields` = the columns, `location`). `attrs["stats"]` gives the feature counts (`features`), the fill rates (`filled`) and the repeats and rows without an ID (`repeated_ids`, `missing_ids`). The samples come from a second read with every attribute as a field.
+  - "gene" is what sclab reads for it: every gene-level type (`gene`, `pseudogene`, `*_gene`). Its count in "Feature type" is their sum.
+  - The scan lists the attributes of the default type; another type's come with `gene_table.scan` `feature` (one more pass; the dialog asks on choosing it).
+  - sclab has no progress hook: "Reading" shows the start and the end.
+  - An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `description`, `seqid`, ...) is read as the ID of a separate pass.
+- sclab's own step Attach Gene Info (name `attach_gene_info`, Processing; GTF / GFF3 only) is taken out of the session's steps (`gene_info.add_steps`): the app's step has the same name. This waits for sclab's step to accept a table (tsv / csv); then the app's wrapper goes and sclab's step is used.
