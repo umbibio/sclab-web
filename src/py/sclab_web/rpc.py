@@ -5498,6 +5498,146 @@ def merge_create(inputs: list, name: str, join: str = "inner", label: str = "sam
     return summary()
 
 
+# ---------------------------------------------------------------- memory (Settings › Memory)
+# What holds memory and what can be freed: the datasets in memory, restore points, the module's caches. The total and
+# the limit: a Jupyter kernel's process RSS against its cgroup / spawner / host limit (kernel.memory_info); in the
+# browser the worker fills them (allocated wasm bytes against WebAssembly's 4 GB) and adds the restore points it keeps
+# in browser storage (OPFS) to the ones found here.
+
+# where restore points leave files in this process (the browser worker's MEMFS staging folder; transient copies, normally
+# gone right after a save or a restore): tests point it elsewhere
+RESTORE_DIRS: list = ["/snap"]
+
+
+def _restore_files() -> list[dict]:
+    """The restore point files in RESTORE_DIRS: [{id, bytes, mtime}], oldest first."""
+    out = []
+    for d in RESTORE_DIRS:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for n in names:
+            path = os.path.join(d, n)
+            if not n.endswith(".h5ad") or not os.path.isfile(path):
+                continue
+            st = os.stat(path)
+            out.append({"id": n[:-5], "bytes": int(st.st_size), "mtime": float(st.st_mtime), "path": path})
+    out.sort(key=lambda f: f["mtime"])
+    return out
+
+
+def _frame_bytes(x) -> int:
+    """A pandas DataFrame's, Series' or Index's memory (deep), 0 for anything else."""
+    try:
+        n = x.memory_usage(deep=True)
+        return int(n.sum()) if hasattr(n, "sum") else int(n)
+    except Exception:  # noqa: BLE001 - not a pandas object
+        return 0
+
+
+def _attach_table_bytes() -> int:
+    """The tables sclab's Attach Metadata step parsed for its panel (``_cache``: version, table, text columns)."""
+    steps = getattr(getattr(S.session, "processor", None), "steps", None) or {}
+    n = 0
+    for step in steps.values():
+        cache = getattr(step, "_cache", None)
+        if isinstance(cache, tuple) and len(cache) >= 2:
+            n += _frame_bytes(cache[1])
+            if len(cache) >= 3 and isinstance(cache[2], dict):
+                n += sum(_frame_bytes(v) for v in cache[2].values() if v is not None)
+    return n
+
+
+def _cache_bytes() -> int:
+    """The module's caches of the active dataset: per-cell totals (dot plot), the lower-cased index of the last table
+    searched, the table Attach Metadata parsed."""
+    n = sum(int(getattr(v, "nbytes", 0)) for v in _TOTALS.values())
+    n += sum(_frame_bytes(text) for _, text in _index_text.values())
+    return n + _attach_table_bytes()
+
+
+def _process_memory() -> dict:
+    """{used, limit, source, estimate}: the kernel's RSS and limit (kernel.memory_info); in the browser all None (the
+    host fills them)."""
+    if not _in_kernel():
+        return {"used": None, "limit": None, "source": None, "estimate": False}
+    try:
+        from .kernel import memory_info
+
+        info = memory_info()
+    except Exception:  # noqa: BLE001 - no psutil, no kernel module
+        info = None
+    if not info:
+        return {"used": None, "limit": None, "source": None, "estimate": True}
+    return {"used": int(info["used"]), "limit": int(info["limit"]), "source": info.get("source"), "estimate": False}
+
+
+@method("memory.report")
+def memory_report():
+    """What memory holds (Settings › Memory): ``used``, ``limit`` (bytes, None when unknown), ``source`` ("cgroup" or
+    "host" in a kernel), ``estimate`` (used is not measured: the sum of the parts), ``environment``; ``datasets``
+    [{id, name, bytes (None when unknown), active, lazy}], ``restore`` {count, bytes, items: [{id, bytes, mtime}]}
+    (files in this process; the browser worker adds those in browser storage), ``caches`` {bytes}."""
+    datasets = []
+    for key, slot in S.datasets.items():
+        if slot.session is None:
+            continue
+        try:
+            size = _slot_bytes(slot)
+        except Exception:  # noqa: BLE001 - a dataset that can't be measured
+            size = None
+        lazy = slot.store is not None and slot.session.bytes_to_load is not None
+        datasets.append({"id": key, "name": slot.name, "bytes": size, "active": key == S.active, "lazy": lazy})
+    files = _restore_files()
+    try:
+        caches = _cache_bytes()
+    except Exception:  # noqa: BLE001
+        caches = None
+    out = {
+        **_process_memory(),
+        "environment": S.environment,
+        "datasets": datasets,
+        "restore": {"count": len(files), "bytes": sum(f["bytes"] for f in files),
+                    "items": [{k: f[k] for k in ("id", "bytes", "mtime")} for f in files]},
+        "caches": {"bytes": caches},
+    }
+    if out["used"] is None and _in_kernel():
+        # no measure: the parts known
+        out["used"] = sum(d["bytes"] or 0 for d in datasets) + (caches or 0)
+    return out
+
+
+@method("memory.drop_restore_points")
+def memory_drop_restore_points(keep_latest: bool = True):
+    """Delete this process's restore point files (RESTORE_DIRS) but the newest (``keep_latest``), or all. Returns
+    ``{dropped, freed}`` (bytes)."""
+    files = _restore_files()
+    drop = files[:-1] if keep_latest else files
+    freed = 0
+    for f in drop:
+        try:
+            os.remove(f["path"])
+        except OSError:
+            continue
+        freed += f["bytes"]
+    return {"dropped": len(drop), "freed": freed}
+
+
+@method("memory.clear_caches")
+def memory_clear_caches():
+    """Free the module's caches (they are computed or read again when needed). Returns ``{freed}`` (bytes)."""
+    try:
+        freed = _cache_bytes()
+    except Exception:  # noqa: BLE001
+        freed = 0
+    _TOTALS.clear()
+    _index_text.clear()
+    _release_table()
+    gc.collect()
+    return {"freed": freed}
+
+
 # ---------------------------------------------------------------- debug
 
 
