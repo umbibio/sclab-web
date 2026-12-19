@@ -23,6 +23,8 @@
     "test:themes": "node scripts/test-themes.mjs",
     "test:plot": "node scripts/test-plot-math.mjs",
     "test:plot-views": "node scripts/test-plot-views.mjs",
+    "test:plot-tab": "node scripts/test-plot-tab.mjs",
+    "test:plot-tab-ui": "node scripts/test-plot-tab-ui.mjs",
     "test:scale": "node scripts/test-scale.mjs",
     "test:select": "node scripts/test-select.mjs",
     "test:select-state": "node scripts/test-select-state.mjs",

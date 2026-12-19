@@ -143,7 +143,7 @@ function plotIn(v: unknown): Partial<PlotControls> | null {
   take(c, v, 'colorscale', (x) => x === null || oneOf(x, COLORMAPS));
   take(c, v, 'marker_size', (x) => isNum(x) && x >= 0.1 && x <= 5);
   take(c, v, 'marker_opacity', (x) => isNum(x) && x >= 0 && x <= 1);
-  for (const k of ['aspect_equal', 'enable_hover_info', 'emphasize_values']) take(c, v, k, isBool);
+  for (const k of ['aspect_equal', 'enable_hover_info', 'emphasize_values', 'labels_on_plot', 'high_on_top']) take(c, v, k, isBool);
   if ('dist' in v) {
     const d = v.dist === null ? null : distIn(v.dist);
     if (d || v.dist === null) c.dist = d;

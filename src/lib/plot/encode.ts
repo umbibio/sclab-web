@@ -3,8 +3,8 @@
 // (slotColors), so a theme change only redraws.
 //
 // Draw order: categorical colors in a stable shuffled order (no category buries another), NA first; highlighted
-// categories last. Numeric colors low to high (high values on top), NA first. Order within a color step is the same
-// shuffle; a counting sort keeps it O(n).
+// categories last. Numeric colors low to high (high values on top; `highOnTop` false: the shuffle), NA first. Order
+// within a color step is the same shuffle; a counting sort keeps it O(n).
 import type { PlotColor } from '../backend';
 import type { Colorscale } from '../state/plots.svelte';
 import { lut, LUT_SIZE, PALETTE_SIZE, withAlpha, type PlotTheme } from './colormaps';
@@ -138,6 +138,8 @@ export interface EncodeOptions {
   gene: boolean;
   /** a numeric color on the colormap: Linear (default), Log or Log (x+1); values the scale leaves out are NA */
   scale?: AxisScale;
+  /** a numeric color: high values drawn on top (default); false: NA first, then the fixed shuffle */
+  highOnTop?: boolean;
 }
 
 export function encode(n: number, color: PlotColor | null, o: EncodeOptions): Encoded {
@@ -205,7 +207,14 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
   // NA (and a gene's zeros) first, then low to high: the NA slot sorts before step 0
   const key = new Uint16Array(n);
   for (let i = 0; i < n; i++) key[i] = slot[i] === NA ? 0 : slot[i] + 1;
-  const order = orderBy(key, LUT_SIZE + 1);
+  const ranked = orderBy(key, LUT_SIZE + 1);
+  let order = ranked;
+  if (o.highOnTop === false) {
+    // NA first, then the shuffle: no value buries another
+    const flat = new Uint16Array(n);
+    for (let i = 0; i < n; i++) flat[i] = key[i] ? 1 : 0;
+    order = orderBy(flat, 2);
+  }
   let size: Uint8Array | null = null;
   if (o.emphasize) {
     // sclab's emphasize: missing or ≤ 0 small, the others by their rank among the positive values
@@ -214,7 +223,7 @@ export function encode(n: number, color: PlotColor | null, o: EncodeOptions): En
     for (let i = 0; i < n; i++) if (values[i] > 0) nPos++;
     let r = 0;
     for (let j = 0; j < n; j++) {
-      const i = order[j];
+      const i = ranked[j];
       if (values[i] > 0) size[i] = 1 + Math.min(SIZE_FACTORS.length - 2, Math.floor(((r++ + 0.5) / nPos) * (SIZE_FACTORS.length - 1)));
     }
   }

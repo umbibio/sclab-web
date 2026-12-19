@@ -16,7 +16,9 @@
      1 3 with the fill. A click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept
      drawn (ink on a halo; dashed when subtracted). With `axisBands` (an embedding in 2D) the left and bottom margins take a
      drag along the axis: a band across the plot, handed over as an axis range (`onband`) with the same modifiers;
-     col-resize / row-resize cursors; no tool needs to be on. -->
+     col-resize / row-resize cursors; no tool needs to be on. `catLabels` ("Labels on plot", plot/catLabels): the
+     category names at their medians, placed at each drawing (nudged, the smaller hidden on overlap, off-plot anchors
+     hidden), over the points and under the overlays; the export reads them as placed (snapshot). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
@@ -31,6 +33,7 @@
   import type { Overlay, Pt } from '../../state/pseudotime.svelte';
   import type { DrawnShape, SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf, type ModKeys } from '../../plot/selKeys';
+  import { drawLabels, labelBoxes, labelFont, placeLabels, type CatMedian, type Placed } from '../../plot/catLabels';
 
   let {
     pos,
@@ -55,6 +58,7 @@
     outlines = [],
     axisBands = false,
     onband = null,
+    catLabels = [],
   }: {
     pos: Positions;
     enc: Encoded;
@@ -91,6 +95,9 @@
     /** the margins take an axis drag (embeddings): the drag's ends in data units of that axis */
     axisBands?: boolean;
     onband?: ((axis: 'x' | 'y', lo: number, hi: number, op: SelOp) => void) | null;
+    /** "Labels on plot": the categories' names at their medians (data units), dimmed when none of their cells is
+     *  selected; placed (nudged, the smaller hidden) at each drawing (plot/catLabels) */
+    catLabels?: (CatMedian & { dim?: boolean })[];
   } = $props();
 
   /** drawing: a vertex every this many px of drag; a stroke ending this close to its start closes */
@@ -279,6 +286,15 @@
     ctx.lineWidth = 1;
     ctx.strokeRect(rect.l + 0.5, rect.t + 0.5, rect.w - 1, rect.h - 1);
     tickLabels = ticks ? drawTicks(ctx, viewTicks(v, rect, ticks.scales), rect, theme, dpr, { l: 0, r: w }) : NO_LABELS;
+    placed = placeCats(ctx);
+    if (placed.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(rect.l, rect.t, rect.w, rect.h);
+      ctx.clip();
+      drawLabels(ctx, placed, theme);
+      ctx.restore();
+    }
     drawOverlays(ctx);
     const i = hoverI;
     if (hoverOn && i >= 0 && i < pos.n) {
@@ -292,6 +308,26 @@
         ctx.stroke();
       }
     }
+  }
+
+  /** the category labels as last placed (canvas CSS px), for the export */
+  let placed: Placed[] = [];
+  /** Place the category labels for the current view: at their medians, nudged, the smaller hidden on overlap. */
+  function placeCats(ctx: CanvasRenderingContext2D): Placed[] {
+    if (!catLabels.length || !theme) return [];
+    ctx.save();
+    ctx.font = labelFont(theme.font);
+    const items = labelBoxes(
+      catLabels,
+      (m) => {
+        const x = sx(m.x);
+        const y = sy(m.y);
+        return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+      },
+      (t) => ctx.measureText(t).width,
+    );
+    ctx.restore();
+    return placeLabels(items, rect);
   }
 
   const sx = (x: number) => rect.l + ((x - view.x0) / (view.x1 - view.x0)) * rect.w;
@@ -561,7 +597,7 @@
 
   // the hover ring and the overlays only
   $effect(() => {
-    void [hoverI, hoverOn, overlays];
+    void [hoverI, hoverOn, overlays, catLabels];
     schedule(false);
   });
 
@@ -858,7 +894,7 @@
 
   /** What an export needs to draw this plot as it is. */
   export function snapshot() {
-    return { view, rect, diameter, opacity, w, h, theme: canvas ? readTheme(canvas) : null };
+    return { view, rect, diameter, opacity, w, h, theme: canvas ? readTheme(canvas) : null, labels: placed };
   }
 
   // ---------------------------------------------------------------- the readout
