@@ -9,7 +9,9 @@
      section first, each row its name, the muted description, the size and "License: …" in small text (the citation as
      its tooltip; a muted "Downloaded" once cached). Choosing one: the field reads "Downloading <name> · 1.2 of 3.4 MB"
      over a thin bar, then the name with a "Built-in" tag; a failed download "Can't download <name> · <detail>" with
-     Retry. State: FileFieldState (state/files.svelte.ts), resources (state/resources.svelte.ts). -->
+     Retry. A field of several kinds can list them in sections, each under its heading (Attach gene info: "Gene info",
+     then "Other tables"; FileFieldState `sections`). State: FileFieldState (state/files.svelte.ts), resources
+     (state/resources.svelte.ts). -->
 <script lang="ts">
   import type { ResourceChoice } from '../../backend';
   import { fmtAdded, FILES_TEXT as T, resourceSize } from '../../files';
@@ -149,20 +151,23 @@
         </ul>
         {#if st.options.length}<div class="div" role="separator"></div>{/if}
       {/if}
-      {#if st.options.length}
-        <ul role="listbox" aria-label={T.choose}>
-          {#each st.options as f (f.sha256)}
-            {@const tags = fileTags(f)}
-            <li role="option" aria-selected={st.file?.sha256 === f.sha256}>
-              <button type="button" class="opt" class:dim={st.isHidden(f)} onclick={() => st.choose(f)}>
-                <span class="nm">{f.name}</span>
-                {#if tags.length}<span class="tag">{tagText(tags)}</span>{/if}
-                <span class="meta">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
-              </button>
-            </li>
-          {/each}
-        </ul>
-      {/if}
+      {#each st.groups as g, gi (gi)}
+        {#if g.files.length}
+          {#if g.label}<div class="sect" id="{id}-group-{gi}">{g.label}</div>{/if}
+          <ul role="listbox" aria-label={g.label ? undefined : T.choose} aria-labelledby={g.label ? `${id}-group-${gi}` : undefined} data-group={g.label || undefined}>
+            {#each g.files as f (f.sha256)}
+              {@const tags = fileTags(f)}
+              <li role="option" aria-selected={st.file?.sha256 === f.sha256}>
+                <button type="button" class="opt" class:dim={st.isHidden(f)} onclick={() => st.choose(f)}>
+                  <span class="nm">{f.name}</span>
+                  {#if tags.length}<span class="tag">{tagText(tags)}</span>{/if}
+                  <span class="meta">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {/each}
       {#if st.hidden.length}
         <button type="button" class="hid link" data-sc="link" data-hidden-link onclick={() => (st.showHidden = !st.showHidden)}>{st.showHidden ? PANEL_TEXT.hide(st.hidden.length) : PANEL_TEXT.hidden(st.hidden.length)}</button>
       {/if}

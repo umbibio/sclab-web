@@ -12,6 +12,7 @@ import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsT
 import { historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
 import { isSctype, sctypeSegments } from '../../state/sctype';
+import { geneInfoSegments, isGeneInfo } from '../../state/geneInfoStep';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
@@ -108,6 +109,7 @@ const plain = (text: string | null): Segment[] | null => (text === null ? null :
 /** A row's params in parts (rowParams as text): the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on
  *  UMAP"; a Keep / Drop slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and
  *  Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else
+ *  Attach gene info ("TGME49_genes.tsv · 3f2a9c1d · 3 columns · 18,204 of 20,113 matched"), else
  *  fmtParams (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's
  *  files, a library file or a run's sclab dev74 file record, as "meta.csv · 3f2a9c1d": historyFiles). */
 export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): Segment[] =>
@@ -116,6 +118,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(startOverText(step, p)) ??
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
+  (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
   fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */

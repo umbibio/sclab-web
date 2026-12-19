@@ -51,6 +51,8 @@ import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy 
 import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 import { QUEUE_TEXT, widthParam } from './queueModel';
+import { GENE_INFO_STEP, namesPickup } from './geneInfoStep';
+import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
@@ -1124,6 +1126,14 @@ class Steps {
     this.timers[name] = setTimeout(() => this.refreshPanel(name), PANEL_DEBOUNCE_MS);
   }
 
+  /** After Attach gene info: its added names / descriptions columns become the gene names setting when that was on
+   *  "None (use IDs)" or auto and auto wouldn't find them (geneInfoStep namesPickup). */
+  private async geneNames(params: Record<string, unknown> | null | undefined) {
+    await geneLabels.refresh();
+    const pick = namesPickup(params, geneLabels.saved, geneLabels.cols);
+    if (pick) await geneLabels.choose(pick).catch(() => {});
+  }
+
   // ---------------------------------------------------------------- Preprocess: Keep only HVGs
 
   /** Preprocess (its first slot in the row, else any) when its panel has "Keep only HVGs" (sclab dev28+). */
@@ -1389,6 +1399,8 @@ class Steps {
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
+      // Attach gene info: the gene names setting on "None (use IDs)" or auto picks up a names / descriptions column it added
+      if (!action && schema?.name === GENE_INFO_STEP) await this.geneNames(res.entry?.params);
       await results.reload();
       tables.prune();
       // after QC or Subsample: the size check of the rest of the pipeline (notice at >= 75% of the limit)

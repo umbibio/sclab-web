@@ -8,7 +8,8 @@
      TableField instead (its match line, no rows). The value is the library path, or null before a file is chosen.
      A param with built-in resources (sclab dev76 `resources`): the picker's "Built-in" section; a chosen one's cached
      file is the value. A gene table, gene set or markers file whose genes are mostly not in the dataset: the amber
-     gene-overlap line (GeneOverlapLine). -->
+     gene-overlap line (GeneOverlapLine). Attach gene info's Table: sections "Gene info" then "Other tables", uploads as
+     gene tables (`sections`, `uploadKind`). -->
 <script lang="ts">
   import type { ResourceChoice } from '../../backend';
   import { FILES_TEXT as T, kindAccepts, kindFor, type FileKind } from '../../files';
@@ -33,6 +34,8 @@
     accept = '',
     takes = undefined,
     resources = [],
+    sections = null,
+    uploadKind = null,
     onchange,
   }: {
     step: string;
@@ -45,6 +48,10 @@
     takes?: (name: string) => boolean;
     /** the param's built-in resources (sclab dev76) */
     resources?: ResourceChoice[];
+    /** the picker's sections, a heading per kind (Attach gene info: "Gene info", "Other tables") */
+    sections?: string[] | null;
+    /** Upload…'s kind, whatever the name says (Attach gene info: a gene table) */
+    uploadKind?: FileKind | null;
     onchange: (path: string) => void;
   } = $props();
 
@@ -55,6 +62,10 @@
   // svelte-ignore state_referenced_locally
   const st = new FileFieldState(kind, (f) => onchange(f.path), takes);
   st.onResource = (p) => onchange(p);
+  // svelte-ignore state_referenced_locally
+  st.sections = sections;
+  // svelte-ignore state_referenced_locally
+  st.uploadKind = uploadKind;
   // the value, or the library, changed: what it names here
   $effect(() => {
     void files.list;
@@ -69,7 +80,7 @@
     busy = true;
     try {
       // of several kinds (scType's Markers): the one the file's name says
-      const k = Array.isArray(kind) ? kindFor(kind, c.name || (c.kind === 'url' ? c.url : c.path)) : kind;
+      const k = uploadKind ?? (Array.isArray(kind) ? kindFor(kind, c.name || (c.kind === 'url' ? c.url : c.path)) : kind);
       const f = c.kind === 'server' ? await files.addServer(c.path, c.name, k) : (await runtime.backend.call('files.add', { url: c.url, ...(c.name ? { name: c.name } : {}), kind: k })).file;
       if (f) {
         void files.load();

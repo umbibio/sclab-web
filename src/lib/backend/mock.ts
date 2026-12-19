@@ -3403,7 +3403,11 @@ export class MockBackend implements Backend {
         const sum = (p.entries as { step: string; params?: unknown }[]).flatMap((e, i) => (hasSummary(e.params) ? [`step ${i + 1} (${e.step}): summarized params (from adata.uns) cannot be replayed`] : []));
         if (sum.length) throw valueError(`Cannot replay the loaded history here, nothing was applied:\n${sum.join('\n')}`);
         this.dev76.replayCheck(p.entries);
-        for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
+        for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {
+          await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
+          // Attach gene info writes its columns again (its recorded params)
+          if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_STEP) this.attachGeneInfo({ ...e.params });
+        }
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       }
