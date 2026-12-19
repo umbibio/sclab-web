@@ -158,6 +158,7 @@
     display: flex;
     flex-direction: column;
     overflow: auto;
+    scrollbar-gutter: stable;
     background: var(--sc-surface);
     font-variant-numeric: tabular-nums;
   }

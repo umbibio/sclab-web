@@ -197,6 +197,7 @@
     align-items: flex-start;
     justify-content: center;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-6) 0;
     box-sizing: border-box;
     background: var(--sc-scrim);

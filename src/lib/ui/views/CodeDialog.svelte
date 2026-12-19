@@ -155,6 +155,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-4);
     display: flex;
     flex-direction: column;
@@ -166,6 +167,7 @@
     box-sizing: border-box;
     max-height: 320px;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-3);
     background: var(--sc-surface-2);
     border: 1px solid var(--sc-line-soft);

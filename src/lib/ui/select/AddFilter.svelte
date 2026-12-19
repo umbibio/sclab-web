@@ -149,6 +149,7 @@
   .rows {
     max-height: 240px;
     overflow: auto;
+    scrollbar-gutter: stable;
     border-top: 1px solid var(--sc-line-soft);
   }
   .head {

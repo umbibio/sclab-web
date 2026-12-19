@@ -162,6 +162,7 @@
     width: 280px;
     max-height: 420px;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     padding: var(--sc-s-1);
