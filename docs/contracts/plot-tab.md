@@ -28,3 +28,19 @@ Designer spec, 2026-12-18. Strings verbatim.
 - 3D: labels float at the median position, with no collision handling.
 
 Keep the existing controls' behaviour; this is a reorganisation plus labels. Keep old saved views and view links loading: map old fields to the new structure, and add the label flag with default off.
+
+## As built (2026-12-18)
+
+- Saved views: `web.labels` and `web.high_on_top` in the view spec (older views: labels off, high values on top).
+  View links: `labels_on_plot` and `high_on_top` in the plot controls (missing: the same defaults; link version 1).
+- "More options" counts marker size, emphasize (not in 1D), opacity, equal aspect and hover info against a fresh
+  plot's; its header uses the Preprocess panel's words ("More options · 2 set").
+- Remembered sides are per cell plot (the main plot or a colored tab) for the session, not saved with views.
+- The Gene side with no gene yet keeps the plot on its column; Layer, Color scale, Colormap and "Draw high values on
+  top" wait (disabled) until a gene is picked. A column picked elsewhere (a table click) returns to Metadata.
+- "Draw high values on top" applies to gene colors; off draws them in the fixed shuffled order (NA first).
+- Labels dim (the "not selected" grey at 70%) only in 2D, where the points dim; the Views tab's PNG of a pinned view
+  carries them too.
+- Invented: "No embedding yet" (the Embedding side's tooltip without an embedding).
+- Not built: Palette, outline and background (no such controls existed; the reorganisation keeps the existing ones:
+  marker size, emphasize, opacity, equal aspect, hover info).

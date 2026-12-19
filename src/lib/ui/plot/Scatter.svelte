@@ -16,7 +16,9 @@
      1 3 with the fill. A click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept
      drawn (ink on a halo; dashed when subtracted). With `axisBands` (an embedding in 2D) the left and bottom margins take a
      drag along the axis: a band across the plot, handed over as an axis range (`onband`) with the same modifiers;
-     col-resize / row-resize cursors; no tool needs to be on. -->
+     col-resize / row-resize cursors; no tool needs to be on. `catLabels` ("Labels on plot", plot/catLabels): the
+     category names at their medians, placed at each drawing (nudged, the smaller hidden on overlap, off-plot anchors
+     hidden), over the points and under the overlays; the export reads them as placed (snapshot). -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
