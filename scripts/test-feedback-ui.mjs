@@ -302,7 +302,7 @@ ui.screen = 'workspace';
   ok(glossaryTitle(glossaryEntry('HVG')).startsWith('HVG · highly variable genes · '), 'as one line: the meaning after " · "');
   eq(firstTerm('Run UMAP')?.term, 'UMAP', 'firstTerm');
   // the final list (Mockups, docs/contracts/glossary.md): these are final text, the rest of the registry is marked draft
-  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx'];
+  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute'];
   eq(GLOSSARY.filter((e) => !e.draft).map((e) => e.term), FINAL, 'the final terms, in the final file\'s order');
   ok(GLOSSARY.filter((e) => e.draft).every((e) => !FINAL.includes(e.term)), 'only the unlisted rows are drafts');
   eq(new Set(GLOSSARY.map((e) => e.term)).size, GLOSSARY.length, 'terms are unique');

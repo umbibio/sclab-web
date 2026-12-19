@@ -63,6 +63,9 @@ headers and controls show the tooltip on hover without an underline.
 | h5ad | AnnData file | One file with the matrix, cell and gene tables | final | open, export, picker hints |
 | Zarr | Zarr folder | AnnData stored as a folder of chunks | final | open, export, picker hints |
 | mtx | 10x matrix folder | Matrix, barcodes and features files from Cell Ranger | final | open, export, picker hints |
+| GFF/GTF | gene annotation file | Gene positions and attributes for a genome | final | Make gene table, Attach gene info "From GFF/GTF…" (gene-info.md §4) |
+| feature type | feature type | The kind of record, such as gene or mRNA | final | Make gene table "Feature type" (gene-info.md §4) |
+| attribute | attribute | A named field on each record, such as ID or Name | final | Make gene table "ID from", "Columns" (gene-info.md §4) |
 
 Notes:
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).

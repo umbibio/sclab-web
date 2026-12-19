@@ -26,6 +26,7 @@
   import ServerSetupDialog from './lib/ui/settings/ServerSetupDialog.svelte';
   import KernelOfferDialog from './lib/ui/settings/KernelOfferDialog.svelte';
   import ReloadDialog from './lib/ui/workspace/ReloadDialog.svelte';
+  import GeneInfoDialogs from './lib/ui/geneinfo/GeneInfoDialogs.svelte';
   import { appVersion } from './lib/state/appVersion.svelte';
   import HintHost from './lib/ui/common/HintHost.svelte';
   import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
@@ -79,6 +80,8 @@
 <!-- Running kernels: Attach / Take over / Shut down confirms; "Attach to a running kernel?" on start -->
 <KernelConfirmDialog />
 <KernelOfferDialog />
+<!-- Make gene table, Add gene info (docs/contracts/gene-info.md) -->
+<GeneInfoDialogs />
 <!-- the new-version notice's "Reload now?" -->
 <ReloadDialog />
 <!-- first-visit hints (state/tips.svelte.ts) -->

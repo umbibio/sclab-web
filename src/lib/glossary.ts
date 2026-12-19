@@ -40,6 +40,10 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'h5ad', expansion: 'AnnData file', meaning: 'One file with the matrix, cell and gene tables' },
   { term: 'Zarr', expansion: 'Zarr folder', meaning: 'AnnData stored as a folder of chunks', match: /\b[Zz]arr\b/ },
   { term: 'mtx', expansion: '10x matrix folder', meaning: 'Matrix, barcodes and features files from Cell Ranger' },
+  // docs/contracts/gene-info.md §4 (final)
+  { term: 'GFF/GTF', expansion: 'gene annotation file', meaning: 'Gene positions and attributes for a genome', match: /\bGFF\/GTF\b/ },
+  { term: 'feature type', expansion: 'feature type', meaning: 'The kind of record, such as gene or mRNA', match: /\b[Ff]eature type\b/ },
+  { term: 'attribute', expansion: 'attribute', meaning: 'A named field on each record, such as ID or Name', match: /\b[Aa]ttributes?\b/ },
   // not in the final list: the draft texts (docs/contracts/glossary.md)
   { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
   { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },
