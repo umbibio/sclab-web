@@ -175,6 +175,7 @@
     min-width: 0;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .src {
     overflow-wrap: anywhere;
@@ -207,6 +208,7 @@
     border-radius: var(--sc-r-md);
     max-height: 180px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .pickrow {
     width: 100%;
