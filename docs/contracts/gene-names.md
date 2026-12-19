@@ -35,7 +35,7 @@ Unique symbols stay short.
 ## 5) Which columns
 
 - Auto-detect:
-  - names: symbol, gene_symbols, gene_symbol, gene_name, feature_name, gene_names;
+  - names: symbol, gene_symbols, gene_symbol, gene_name, feature_name, gene_names, Name, name, gene (GFF-derived tables);
   - descriptions: description, gene_description, product.
 - A column counts only if most of its values are filled and differ from the ids.
 - The user can change it per dataset in the Genes table header (Data › Genes):

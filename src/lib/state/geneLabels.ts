@@ -58,7 +58,7 @@ export function geneIdKind(names: readonly string[]): { kind: GeneIdKind; share:
 // ---------------------------------------------------------------- which columns
 
 /** Names (symbols) columns, descriptions columns and other-id columns, in the order auto-detection tries them. */
-export const NAME_COLS = ['symbol', 'gene_symbols', 'gene_symbol', 'gene_name', 'feature_name', 'gene_names'];
+export const NAME_COLS = ['symbol', 'gene_symbols', 'gene_symbol', 'gene_name', 'feature_name', 'gene_names', 'Name', 'name', 'gene'];
 export const DESC_COLS = ['description', 'gene_description', 'product'];
 export const ID_COLS = ['gene_ids', 'gene_id', 'ensembl_id', 'ensembl', 'gene_ids-0', 'feature_id'];
 
