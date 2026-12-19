@@ -25,6 +25,7 @@
     spin = 0,
     dim = false,
     memo,
+    catLabels = [],
     onhover,
     oncamera,
     onframe,
@@ -51,6 +52,8 @@
     dim?: boolean;
     /** where the camera outlives this component: `camKey` the viewKey it belongs to (ZOOM_PENDING: the next data) */
     memo?: { camKey: string; cam: unknown };
+    /** "Labels on plot": the categories' names at their medians (data units, with z), floating */
+    catLabels?: { k: number; text: string; count: number; x: number; y: number; z?: number; dim?: boolean }[];
     /** the cell under the pointer, -1 when none; `at`: its position in CSS px */
     onhover?: (index: number, at: { x: number; y: number } | null) => void;
     /** the camera moved (to save views) */
@@ -186,6 +189,10 @@
 
   $effect(() => {
     if (r) r.hoverEnabled = hoverOn;
+  });
+
+  $effect(() => {
+    r?.setLabels(catLabels);
   });
 
   $effect(() => {

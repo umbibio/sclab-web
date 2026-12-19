@@ -7,6 +7,7 @@ import { factorsOf, slotColors, type Encoded } from './encode';
 import { buildAtlas, drawPoints, svgPoints, type Rect, type View } from './render';
 import { viewTicks } from './ticks';
 import type { AxisScale } from './scale';
+import { drawLabels, svgLabels, type Placed } from './catLabels';
 
 export interface FigureSpec {
   /** figure size, CSS px */
@@ -39,6 +40,8 @@ export interface FigureSpec {
   capMid?: string;
   /** 1D and 3D: the plot as drawn at the export scale (`w` × `h` CSS px at the box), instead of the points */
   raster?: { canvas: HTMLCanvasElement; w: number; h: number };
+  /** "Labels on plot": the category labels as placed on screen (CSS px in the scatter's box; plot/catLabels) */
+  labels?: Placed[];
 }
 
 /** "UMAP · CD3E" -> "UMAP_CD3E" (LayoutB fileSafe). */
@@ -115,6 +118,14 @@ function drawFigure(ctx: CanvasRenderingContext2D, s: FigureSpec, scale: number)
   ctx.lineWidth = 1;
   ctx.strokeRect(r.l + 0.5, r.t + 0.5, r.w - 1, r.h - 1);
   if (s.ticks) drawTicks(ctx, viewTicks(s.view, r, s.ticks), r, t, scale, { l: s.box.l, r: s.w });
+  if (s.labels?.length) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(r.l, r.t, r.w, r.h);
+    ctx.clip();
+    drawLabels(ctx, s.labels, t, s.box.l, s.box.t);
+    ctx.restore();
+  }
   axisTitles(ctx, s);
   legend(ctx, s);
 }
@@ -218,7 +229,8 @@ export async function savePng(name: string, s: FigureSpec, dpi: number) {
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-export function saveSvg(name: string, s: FigureSpec) {
+/** The figure as SVG text (points as circles, labels as text). */
+export function figureSvg(s: FigureSpec): string {
   const t = s.theme;
   const r: Rect = { l: s.box.l + s.rect.l, t: s.box.t + s.rect.t, w: s.rect.w, h: s.rect.h };
   const font = esc(t.font);
@@ -231,6 +243,7 @@ export function saveSvg(name: string, s: FigureSpec) {
   );
   out.push(`<defs><clipPath id="plot"><rect x="${r.l}" y="${r.t}" width="${r.w}" height="${r.h}"/></clipPath></defs>`);
   out.push(`<g clip-path="url(#plot)">${svgPoints(s.x, s.y, s.enc, slotColors(s.enc, t), s.view, r, s.diameter, s.opacity)}</g>`);
+  if (s.labels?.length) out.push(`<g clip-path="url(#plot)">${svgLabels(s.labels, t, s.box.l, s.box.t)}</g>`);
   out.push(`<rect x="${r.l + 0.5}" y="${r.t + 0.5}" width="${r.w - 1}" height="${r.h - 1}" fill="none" stroke="${t.frame}"/>`);
   if (s.ticks) out.push(svgTicks(viewTicks(s.view, r, s.ticks), r, t, { l: s.box.l, r: s.w }));
   out.push(`<text x="${s.w / 2}" y="${s.h - 6}" text-anchor="middle" font-family="${font}" font-size="12" fill="${t.axis}">${esc(s.xLabel)}</text>`);
@@ -266,5 +279,9 @@ export function saveSvg(name: string, s: FigureSpec) {
     }
   }
   out.push('</svg>');
-  saveText(`${name}.svg`, out.join('\n'), 'image/svg+xml');
+  return out.join('\n');
+}
+
+export function saveSvg(name: string, s: FigureSpec) {
+  saveText(`${name}.svg`, figureSvg(s), 'image/svg+xml');
 }

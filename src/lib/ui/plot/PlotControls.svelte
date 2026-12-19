@@ -1,16 +1,21 @@
-<!-- Inspector Plot tab (PlotControls.dc.html): the controls of the cell plot in view (the main plot or a colored tab;
-     each keeps its own). Axes: Data (Metadata or an embedding; a change resets the axes), Dimensions (1D | 2D | 3D; 3D
-     needs an embedding with 3 components, the reason under the switch), X and Y (components of the embedding, or
-     numeric obs columns), in 3D X, Y and Z (picking another axis's component swaps the two), in 1D the Variable (a
-     component, a numeric obs column or a gene: search, then a removable chip with its layer). Color: the obs column, or
-     a gene (search, then a removable chip; the column shows "gene"), its layer and the color scale. 1D instead:
-     Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips: Color by under the switch,
-     "Group (leiden)", "None", then the 2D color list with a gene search, a numeric one with its Color scale and
-     Colormap; violins: Split by under the switch, None then the other categorical columns, over 8 values off). Size:
-     marker size, emphasize.
-     Appearance: opacity, equal aspect, hover info. Not built: Size column, Density contours, Plot size.
-     Scales (Mockups 2026-12-15): under each metadata axis "X scale" / "Y scale", under a numeric color "Color scale",
-     in 1D "Scale" for a column or a gene (Linear | Log | Log (x+1)); none for embeddings.
+<!-- Inspector Plot tab (docs/contracts/plot-tab.md §3; earlier PlotControls.dc.html): the controls of the cell plot in
+     view (the main plot or a colored tab; each keeps its own). Sections: Axes, Color (in 1D: Distribution), then
+     "More options" (collapsed; "More options · 2 set" when anything inside differs from the default).
+     Axes: segmented "Embedding | Metadata" (Embedding off without one: "No embedding yet"), Dimensions (1D | 2D | 3D;
+     3D needs an embedding with 3 components, the reason under the switch). Embedding: Basis, then X and Y (in 3D X, Y
+     and Z; picking another axis's component swaps the two); no scales. Metadata: X and Y columns, each with its
+     Linear | Log | Log (x+1) beside it. 1D: the Variable (a component, a numeric obs column or a gene: search, then a
+     removable chip with its layer).
+     Color: segmented "Metadata | Gene". Metadata: Column (with "None"); a category: the "Labels on plot" switch (off
+     over 40 categories, "40 categories at most"); a number: Color scale and Colormap. Gene: the gene search (then a
+     removable chip), Layer, Color scale, Colormap and "Draw high values on top" (off until a gene is picked).
+     Each side remembers its last values (plotTab.ts), so switching back restores them.
+     1D instead of Color: Distribution (Group by; Histogram | Density with Bins, or grouped Violin | Strip; strips:
+     Color by under the switch, "Group (leiden)", "None", then the 2D color list with a gene search, a numeric one with
+     its Color scale and Colormap; violins: Split by under the switch, None then the other categorical columns, over 8
+     values off).
+     More options: Size (marker size, emphasize; not in 1D) and Appearance (opacity, equal aspect, hover info). Not
+     built: Palette, outline and background (no such controls yet), Size column, Density contours, Plot size.
      Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode).
      At the top, the "Presets" menu (sclab dev76 plot presets: PresetsMenu), hidden when none applies. -->
 <script lang="ts">
@@ -48,16 +53,46 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { geneSearch as geneFinder, type GeneHit } from '../../state/geneSearch.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import { nValues } from '../../state/genes';
+  import { LABELS_TEXT, labelsOff } from '../../plot/catLabels';
+  import { axesSideOf, colorSideOf, moreLabel, moreSetCount, PLOT_TAB_TEXT as T, withAxesSide, withColorSide, type AxesSide, type ColorSide } from '../../state/plotTab';
 
   const c = $derived(plots.shownControls);
   const s = $derived(dataset.summary);
   const meta = $derived(c?.data_key === 'metadata');
   const emb = $derived(embeddings(s));
-  const dataOpts = $derived.by(() => {
-    const opts = [{ v: 'metadata', label: 'Metadata' }, ...emb.map((o) => ({ v: o.key, label: basisName(o.key) }))];
-    if (c && !opts.some((o) => o.v === c.data_key)) opts.push({ v: c.data_key, label: basisName(c.data_key) });
+  /** the Embedding side's Basis: the embeddings (and the one shown, if it is gone) */
+  const basisOpts = $derived.by(() => {
+    const opts = emb.map((o) => ({ v: o.key, label: basisName(o.key) }));
+    if (c && !meta && !opts.some((o) => o.v === c.data_key)) opts.push({ v: c.data_key, label: basisName(c.data_key) });
     return opts;
   });
+  const AXES_SIDES: [AxesSide, string][] = [['embedding', T.embedding], ['metadata', T.metadata]];
+  const COLOR_SIDES: [ColorSide, string][] = [['metadata', T.metadata], ['gene', T.gene]];
+  /** each side remembers its last values (plotTab.ts): the memory of the plot in view */
+  const sides = $derived(plots.shownSides);
+  const axesSide = $derived(c ? axesSideOf(c) : 'embedding');
+  const colorSide = $derived(c ? colorSideOf(c, sides) : 'metadata');
+  function pickAxes(side: AxesSide) {
+    if (!c) return;
+    const r = withAxesSide(c, side, sides, s);
+    plots.setSides(r.mem, r.controls);
+  }
+  function pickColor(side: ColorSide) {
+    if (!c) return;
+    const r = withColorSide(c, side, sides);
+    plots.setSides(r.mem, r.controls);
+  }
+  /** × on the gene chip: the plot goes back to its column, the Gene side stays with its search */
+  function clearGene() {
+    if (!c) return;
+    plots.setSides({ ...sides, geneSide: { color: c.color } });
+    plots.clearGene();
+  }
+  /** "Labels on plot" is off over 40 categories ('' = on) */
+  const labelsWhy = $derived(c?.color ? labelsOff(nValues(s, c.color)) : '');
+  /** "More options": collapsed to start (plots.moreOpen); its header counts what differs from the default */
+  const moreOpen = $derived(plots.moreOpen);
   const axisOpts = $derived.by(() => {
     if (!c) return [];
     if (meta) return numericColumns(s).map((v) => ({ v, label: v }));
@@ -172,6 +207,7 @@
   onDestroy(() => clearTimeout(searchT));
 
   const fmtX = (v: number) => `×${v.toFixed(1)}`;
+  const moreN = $derived(c ? moreSetCount(c, dims) : 0);
   /** 1D: the variable's scale (a component has none) */
   const distScale = $derived(dist && varParts(dist.v)?.t !== 'comp' ? scaleOfDist(dist) : null);
   /** strips: the Color by */
@@ -186,15 +222,40 @@
   const stripMap = $derived<Colorscale>(dist?.colormap ?? (stripGene ? 'Oryel' : 'viridis'));
 </script>
 
-{#snippet scaleSeg(label: string, name: string, value: AxisScale, pick: (v: AxisScale) => void)}
-  <div class="scalefield">
-    <span class="slab" id="pc-{name}">{label}</span>
-    <div class="seg sm" role="radiogroup" aria-labelledby="pc-{name}">
-      {#each SCALES as v (v)}
-        <button type="button" role="radio" data-sc="seg" aria-checked={value === v} class:on={value === v} onclick={() => pick(v)}>{SCALE_LABEL[v]}</button>
-      {/each}
-    </div>
+{#snippet scaleSeg(label: string, name: string, value: AxisScale, pick: (v: AxisScale) => void, off = false, beside = false)}
+  <div class="scalefield" class:beside-seg={beside}>
+    {#if beside}
+      <div class="seg sm" role="radiogroup" aria-label={label} data-scale={name}>
+        {#each SCALES as v (v)}
+          <button type="button" role="radio" data-sc="seg" aria-checked={value === v} class:on={value === v} onclick={() => pick(v)}>{SCALE_LABEL[v]}</button>
+        {/each}
+      </div>
+    {:else}
+      <span class="slab" id="pc-{name}">{label}</span>
+      <div class="seg sm" role="radiogroup" aria-labelledby="pc-{name}" data-scale={name}>
+        {#each SCALES as v (v)}
+          <button type="button" role="radio" data-sc="seg" aria-checked={value === v} class:on={value === v} disabled={off} onclick={() => pick(v)}>{SCALE_LABEL[v]}</button>
+        {/each}
+      </div>
+    {/if}
   </div>
+{/snippet}
+
+{#snippet colormap(off = false)}
+  <label class="lab"
+    >{COLORMAP_FIELD}
+    <select
+      name="plot-scale"
+      class="field"
+      data-sc="field"
+      value={scale}
+      disabled={off || !continuous}
+      title={off ? 'For genes' : continuous ? undefined : 'For numbers and genes'}
+      onchange={(e) => setScale(e.currentTarget.value as Colorscale)}
+    >
+      {#each COLORSCALES as v (v)}<option value={v}>{v}</option>{/each}
+    </select>
+  </label>
 {/snippet}
 
 {#snippet geneSearch(which: 'var' | 'color' = 'var')}
@@ -254,13 +315,24 @@
     <PresetsMenu />
 
     <fieldset>
-      <legend>Axes</legend>
-      <label class="lab"
-        >Data
-        <select name="plot-data" class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
-          {#each dataOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-        </select>
-      </label>
+      <legend>{T.axes}</legend>
+      <div class="seg two-seg" role="radiogroup" aria-label={T.axes}>
+        {#each AXES_SIDES as [v, label] (v)}
+          {@const off = v === 'embedding' && !emb.length && meta}
+          <button
+            type="button"
+            role="radio"
+            data-sc="seg"
+            data-side={v}
+            aria-checked={axesSide === v}
+            aria-disabled={off}
+            title={off ? T.noEmbedding : undefined}
+            class:on={axesSide === v}
+            class:off
+            onclick={() => !off && pickAxes(v)}>{label}</button
+          >
+        {/each}
+      </div>
       <div class="seg" role="radiogroup" aria-label="Dimensions">
         {#each DIMS as d (d)}
           {@const off = d === '3D' && !!d3Why}
@@ -279,6 +351,14 @@
         {/each}
       </div>
       {#if d3Why}<span class="why" id="pc-dim3-why">{d3Why}</span>{/if}
+      {#if !meta}
+        <label class="lab"
+          >{T.basis}
+          <select name="plot-data" class="field" data-sc="field" value={c.data_key} onchange={(e) => plots.update({ data_key: e.currentTarget.value })}>
+            {#each basisOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+          </select>
+        </label>
+      {/if}
       {#if dims === '3D'}
         <div class="three">
           {#each ['X axis', 'Y axis', 'Z axis'] as label, i (label)}
@@ -326,21 +406,27 @@
           {@render geneSearch()}
         {/if}
       {:else if meta}
-        <!-- metadata: each axis field with its scale under it -->
-        <label class="lab"
-          >X axis
-          <select name="plot-axis-1" class="field" data-sc="field" value={c.selected_axes_1} onchange={(e) => plots.update({ selected_axes_1: e.currentTarget.value })}>
-            {#each withCurrent(axisOpts, c.selected_axes_1) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-          </select>
-        </label>
-        {@render scaleSeg(SCALE_FIELD.x, 'scale-x', c.scale_1, (v) => plots.update({ scale_1: v }))}
-        <label class="lab"
-          >Y axis
-          <select name="plot-axis-2" class="field" data-sc="field" value={c.selected_axes_2} onchange={(e) => plots.update({ selected_axes_2: e.currentTarget.value })}>
-            {#each withCurrent(axisOpts, c.selected_axes_2) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
-          </select>
-        </label>
-        {@render scaleSeg(SCALE_FIELD.y, 'scale-y', c.scale_2, (v) => plots.update({ scale_2: v }))}
+        <!-- metadata: each column with its scale beside it -->
+        {#each [1, 2] as const as k (k)}
+          {@const key = k === 1 ? c.selected_axes_1 : c.selected_axes_2}
+          {@const sc = k === 1 ? c.scale_1 : c.scale_2}
+          <div class="lab">
+            <span id="pc-axis-{k}-l">{k === 1 ? 'X axis' : 'Y axis'}</span>
+            <div class="beside">
+              <select
+                aria-labelledby="pc-axis-{k}-l"
+                name="plot-axis-{k}"
+                class="field"
+                data-sc="field"
+                value={key}
+                onchange={(e) => plots.update(k === 1 ? { selected_axes_1: e.currentTarget.value } : { selected_axes_2: e.currentTarget.value })}
+              >
+                {#each withCurrent(axisOpts, key) as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
+              </select>
+              {@render scaleSeg(k === 1 ? SCALE_FIELD.x : SCALE_FIELD.y, k === 1 ? 'scale-x' : 'scale-y', sc, (v) => plots.update(k === 1 ? { scale_1: v } : { scale_2: v }), false, true)}
+            </div>
+          </div>
+        {/each}
       {:else}
       <div class="two">
         <label class="lab"
@@ -440,38 +526,53 @@
     </fieldset>
     {:else}
     <fieldset>
-      <legend>Color</legend>
-      <label class="lab"
-        >Column
-        <select
-          name="plot-color"
-          class="field"
-          data-sc="field"
-          value={c.gene ? '\u0000gene' : (c.color ?? '')}
-          onchange={(e) => {
-            const v = e.currentTarget.value;
-            if (v !== '\u0000gene') plots.update({ color: v || null, gene: null });
-          }}
-        >
-          {#if c.gene}<option value={'\u0000gene'}>gene</option>{/if}
-          <option value="">none</option>
-          {#each columns as col (col)}<option value={col}>{col}</option>{/each}
-        </select>
-      </label>
-      {#if c.gene}
-        <div class="lab" role="group" aria-label="Gene">
-          Gene
-          <span class="chip">
-            <span class="chiptext" class:mono={geneLabels.keepMono(c.gene.gene)} title={geneLabels.tip(c.gene.gene)}>{geneLabels.short(c.gene.gene)}</span>
-            <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(c.gene.gene)}" title="Clear" onclick={() => plots.clearGene()}>
-              <Icon name="x" size={14} />
-            </button>
-          </span>
-        </div>
+      <legend>{T.color}</legend>
+      <div class="seg two-seg" role="radiogroup" aria-label={T.color}>
+        {#each COLOR_SIDES as [v, label] (v)}
+          <button type="button" role="radio" data-sc="seg" data-side={v} aria-checked={colorSide === v} class:on={colorSide === v} onclick={() => pickColor(v)}>{label}</button>
+        {/each}
+      </div>
+      {#if colorSide === 'metadata'}
+        <label class="lab"
+          >{T.column}
+          <select name="plot-color" class="field" data-sc="field" value={c.color ?? ''} onchange={(e) => plots.update({ color: e.currentTarget.value || null, gene: null })}>
+            <option value="">{T.none}</option>
+            {#each columns as col (col)}<option value={col}>{col}</option>{/each}
+          </select>
+        </label>
+        {#if c.color && colorKind && !continuous}
+          <button
+            type="button"
+            role="switch"
+            class="sw"
+            class:on={c.labels_on_plot && !labelsWhy}
+            aria-checked={c.labels_on_plot && !labelsWhy}
+            aria-disabled={!!labelsWhy}
+            title={labelsWhy || undefined}
+            data-labels-switch
+            onclick={() => !labelsWhy && plots.update({ labels_on_plot: !c.labels_on_plot })}
+          >
+            <span class="track" aria-hidden="true"><span class="knob"></span></span>
+            <span class="swl">{LABELS_TEXT.field}</span>
+          </button>
+        {:else if continuous}
+          {@render scaleSeg(SCALE_FIELD.color, 'scale-color', c.scale_color, (v) => plots.update({ scale_color: v }))}
+          {@render colormap()}
+        {/if}
       {:else}
-        {@render geneSearch()}
-      {/if}
-      <div class="two">
+        {#if c.gene}
+          <div class="lab" role="group" aria-label="Gene">
+            Gene
+            <span class="chip">
+              <span class="chiptext" class:mono={geneLabels.keepMono(c.gene.gene)} title={geneLabels.tip(c.gene.gene)}>{geneLabels.short(c.gene.gene)}</span>
+              <button type="button" data-sc="btn-icon" class="chipx" aria-label="Clear gene {geneLabels.short(c.gene.gene)}" title="Clear" onclick={clearGene}>
+                <Icon name="x" size={14} />
+              </button>
+            </span>
+          </div>
+        {:else}
+          {@render geneSearch()}
+        {/if}
         <label class="lab"
           >Layer
           <select
@@ -486,53 +587,60 @@
             {#each layerOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
           </select>
         </label>
-        <label class="lab"
-          >{COLORMAP_FIELD}
-          <select
-            name="plot-scale"
-            class="field"
-            data-sc="field"
-            value={scale}
-            disabled={!continuous}
-            title={continuous ? undefined : 'For numbers and genes'}
-            onchange={(e) => setScale(e.currentTarget.value as Colorscale)}
-          >
-            {#each COLORSCALES as v (v)}<option value={v}>{v}</option>{/each}
-          </select>
-        </label>
-      </div>
-      {#if continuous}
-        {@render scaleSeg(SCALE_FIELD.color, 'scale-color', c.scale_color, (v) => plots.update({ scale_color: v }))}
+        {@render scaleSeg(SCALE_FIELD.color, 'scale-color', c.scale_color, (v) => plots.update({ scale_color: v }), !c.gene)}
+        {@render colormap(!c.gene)}
+        <button
+          type="button"
+          role="switch"
+          class="sw"
+          class:on={c.high_on_top}
+          aria-checked={c.high_on_top}
+          aria-disabled={!c.gene}
+          title={c.gene ? undefined : 'For genes'}
+          data-high-switch
+          onclick={() => c.gene && plots.update({ high_on_top: !c.high_on_top })}
+        >
+          <span class="track" aria-hidden="true"><span class="knob"></span></span>
+          <span class="swl">{T.highOnTop}</span>
+        </button>
       {/if}
     </fieldset>
 
     {/if}
 
-    {#if dims !== '1D'}
-    <fieldset>
-      <legend>Size</legend>
-      <label class="row"
-        ><span class="rl">Marker size</span>
-        <input name="plot-marker-size" type="range" min="0.1" max="5" step="0.1" value={c.marker_size} oninput={(e) => plots.update({ marker_size: Number(e.currentTarget.value) })} />
-        <span class="val mono">{fmtX(c.marker_size)}</span></label
-      >
-      <label class="check"
-        ><input name="plot-emphasize" type="checkbox" checked={c.emphasize_values} disabled={!continuous} title={continuous ? undefined : 'For numbers and genes'} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
-        cells</label
-      >
-    </fieldset>
-    {/if}
+    <div class="more" role="group" aria-label={T.more}>
+      <button type="button" class="morebtn" aria-expanded={moreOpen} onclick={() => (plots.moreOpen = !plots.moreOpen)}>
+        <Icon name={moreOpen ? 'chevron-down' : 'chevron-right'} size={14} />
+        {moreLabel(moreN)}
+      </button>
+      {#if moreOpen}
+        {#if dims !== '1D'}
+        <fieldset>
+          <legend>{T.size}</legend>
+          <label class="row"
+            ><span class="rl">Marker size</span>
+            <input name="plot-marker-size" type="range" min="0.1" max="5" step="0.1" value={c.marker_size} oninput={(e) => plots.update({ marker_size: Number(e.currentTarget.value) })} />
+            <span class="val mono">{fmtX(c.marker_size)}</span></label
+          >
+          <label class="check"
+            ><input name="plot-emphasize" type="checkbox" checked={c.emphasize_values} disabled={!continuous} title={continuous ? undefined : 'For numbers and genes'} onchange={(e) => plots.update({ emphasize_values: e.currentTarget.checked })} /> Emphasize expressing
+            cells</label
+          >
+        </fieldset>
+        {/if}
 
-    <fieldset>
-      <legend>Appearance</legend>
-      <label class="row"
-        ><span class="rl">Opacity</span>
-        <input name="plot-opacity" type="range" min="0" max="1" step="0.05" value={c.marker_opacity} oninput={(e) => plots.update({ marker_opacity: Number(e.currentTarget.value) })} />
-        <span class="val mono">{c.marker_opacity.toFixed(2).replace(/0$/, '')}</span></label
-      >
-      <label class="check"><input name="plot-equal-aspect" type="checkbox" checked={c.aspect_equal} onchange={(e) => plots.update({ aspect_equal: e.currentTarget.checked })} /> Equal aspect</label>
-      <label class="check"><input name="plot-hover-info" type="checkbox" checked={c.enable_hover_info} onchange={(e) => plots.update({ enable_hover_info: e.currentTarget.checked })} /> Hover info</label>
-    </fieldset>
+        <fieldset>
+          <legend>{T.appearance}</legend>
+          <label class="row"
+            ><span class="rl">Opacity</span>
+            <input name="plot-opacity" type="range" min="0" max="1" step="0.05" value={c.marker_opacity} oninput={(e) => plots.update({ marker_opacity: Number(e.currentTarget.value) })} />
+            <span class="val mono">{c.marker_opacity.toFixed(2).replace(/0$/, '')}</span></label
+          >
+          <label class="check"><input name="plot-equal-aspect" type="checkbox" checked={c.aspect_equal} onchange={(e) => plots.update({ aspect_equal: e.currentTarget.checked })} /> Equal aspect</label>
+          <label class="check"><input name="plot-hover-info" type="checkbox" checked={c.enable_hover_info} onchange={(e) => plots.update({ enable_hover_info: e.currentTarget.checked })} /> Hover info</label>
+        </fieldset>
+      {/if}
+    </div>
     </fieldset>
   </form>
 {/if}
@@ -775,6 +883,105 @@
     min-width: 36px;
     text-align: right;
     font-size: var(--sc-fs-sm);
+    color: var(--sc-ink);
+  }
+  /* a metadata axis: the column, its scale beside it */
+  .beside {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-width: 0;
+  }
+  .beside select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .scalefield.beside-seg {
+    flex: 0 0 auto;
+    margin-top: 0;
+  }
+  .seg.sm button:disabled {
+    background: var(--sc-surface-2, var(--sc-surface-sunk));
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .beside-seg .seg.sm {
+    grid-template-columns: auto auto auto;
+  }
+  .beside-seg .seg.sm button {
+    padding: 0 var(--sc-s-2);
+  }
+  /* switches (Settings › General's) */
+  .sw {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-row);
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: var(--sc-ink-2);
+    cursor: pointer;
+  }
+  .sw[aria-disabled='true'] {
+    color: var(--sc-faint);
+    cursor: not-allowed;
+  }
+  .swl {
+    font-weight: var(--sc-fw-medium);
+  }
+  .track {
+    position: relative;
+    display: block;
+    flex: 0 0 auto;
+    width: 26px;
+    height: 16px;
+    box-sizing: border-box;
+    border-radius: 3px;
+    border: 1px solid var(--sc-field, var(--sc-line-strong));
+    background: var(--sc-surface);
+  }
+  .knob {
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: var(--sc-field, var(--sc-line-strong));
+  }
+  .sw.on .track {
+    border-color: var(--sc-ink);
+    background: var(--sc-ink);
+  }
+  .sw.on .knob {
+    left: 12px;
+    background: var(--sc-surface);
+  }
+  /* "More options" (as the Preprocess panel's): collapsed, then Size and Appearance */
+  .more {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-4);
+  }
+  .morebtn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    align-self: flex-start;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    font-size: var(--sc-fs-md);
+    font-weight: var(--sc-fw-semibold);
+    line-height: var(--sc-lh-tight);
+    color: var(--sc-ink);
+    cursor: pointer;
+  }
+  .morebtn:hover {
     color: var(--sc-ink);
   }
   .check {

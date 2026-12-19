@@ -29,7 +29,8 @@ https://<app address>/#v=1&view=<payload>
 `data_key` (the basis: an obsm key or `metadata`), `selected_axes_1`–`_3`, `scale_1`, `scale_2`, `n_dimensions` (`1D`,
 `2D`, `3D`), `dist` (the 1D settings: variable, layer, histogram or density, bins, Group by, violin or strip, scale,
 strip color, Split by), `color`, `gene` (`{gene, layer, colorscale}`), `colorscale`, `scale_color`, `marker_size`,
-`marker_opacity`, `aspect_equal`, `enable_hover_info`, `emphasize_values`. The zoom and the camera are not included.
+`marker_opacity`, `aspect_equal`, `enable_hover_info`, `emphasize_values`, `labels_on_plot` ("Labels on plot"; off when
+missing), `high_on_top` ("Draw high values on top"; on when missing). The zoom and the camera are not included.
 
 `s` for `genes`: `gene`, `layer` (null: the default), `x` ('' : X to choose), `split` ('' : none), `cells` (`all` or
 `selection`), `o` (the display options that differ from the defaults; `fit` and `period` always).

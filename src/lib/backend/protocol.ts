@@ -1381,6 +1381,10 @@ export interface ViewSpec {
     };
     /** the scales of the metadata axes and of a numeric color ("linear", "log", "log1p"); missing on older views */
     scales?: { x?: string; y?: string; color?: string };
+    /** a categorical color's names on the plot (Plot tab "Labels on plot"); missing on older views: off */
+    labels?: boolean;
+    /** a gene color draws high values on top ("Draw high values on top"); missing on older views: on */
+    high_on_top?: boolean;
     /** 3D: the camera (yaw, pitch, distance, target in the plot's normalized units) */
     camera?: { yaw: number; pitch: number; dist: number; target: [number, number, number] };
   };
