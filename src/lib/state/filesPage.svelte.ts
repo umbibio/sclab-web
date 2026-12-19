@@ -1,0 +1,523 @@
+// The Files page (docs/contracts/datasets-files-pages.md §2): every file of the Files panel (state/filesPanel.svelte.ts:
+// this browser's library and, with a kernel, the server's files, merged by fingerprint) as a table with a filter field,
+// filter chips, Group by, sortable columns and a column menu; rows checked for bulk actions; a details panel for one
+// file (rename in place, genome tags, notes, what it was made from, where it is, who used it, actions by kind) or for
+// several (their genome, their size). The pure model: src/lib/pages.ts.
+//
+// Reused: the panel's files, copies (Copy to server / to this browser), downloads, genome tags (filesPanel.setTags),
+// the Genomes… dialog, Make gene table. Notes live with the file's metadata: a library file's meta (files.set_meta,
+// `notes`), a server file's sidecar <root>/.sclab/notes.json (server_files.set_notes); renames through files.rename and
+// server_files.rename. Remembered per browser, apart from the panel's: Group by, filters, sort, columns, collapsed
+// groups (sclab.filesPage).
+import type { FileKind } from '../files';
+import type { FileItem, Location } from '../filesView';
+import {
+  anyFilter,
+  DEFAULT_PAGE_GROUP,
+  DEFAULT_SORT,
+  EXTRA_COLS,
+  FP_TEXT,
+  NO_FILTERS,
+  nextSort,
+  PAGE_GROUP_BYS,
+  pageItem,
+  pageRows,
+  type ChipKey,
+  type ExtraCol,
+  type PageFilters,
+  type PageGroupBy,
+  type PageItem,
+  type PageRow,
+  type Sort,
+  type SortKey,
+} from '../pages';
+import { datasets } from './datasets.svelte';
+import { files } from './files.svelte';
+import { filesPanel, makeSourceOf, OrgDialog } from './filesPanel.svelte';
+import { GENE_INFO_STEP, geneInfoUi } from './geneInfo.svelte';
+import { genomeOrgs } from './organism.svelte';
+import { runtime, toErrorInfo } from './runtime.svelte';
+import { steps } from './steps.svelte';
+import { toasts } from './toasts.svelte';
+import { ui } from './ui.svelte';
+
+const KEY = 'sclab.filesPage';
+const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
+export const ATTACH_STEP = 'attach_metadata';
+/** the table's row height (px): every row, group headers too (the virtualized window counts on it) */
+export const ROW_H = 36;
+
+interface Saved {
+  groupBy: PageGroupBy;
+  filters: PageFilters;
+  sort: Sort;
+  cols: ExtraCol[];
+  collapsed: Partial<Record<PageGroupBy, string[]>>;
+}
+
+function readSaved(): Saved {
+  const base: Saved = { groupBy: DEFAULT_PAGE_GROUP, filters: { ...NO_FILTERS }, sort: { ...DEFAULT_SORT }, cols: [], collapsed: {} };
+  try {
+    const v = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? 'null');
+    if (!v || typeof v !== 'object') return base;
+    const str = (x: unknown) => (typeof x === 'string' && x ? x : null);
+    const f = v.filters && typeof v.filters === 'object' ? v.filters : {};
+    const filters: PageFilters = { text: typeof f.text === 'string' ? f.text : '', genome: str(f.genome), kind: str(f.kind) as PageFilters['kind'], location: f.location === 'browser' || f.location === 'server' ? f.location : null, usedBy: str(f.usedBy) };
+    const sort: Sort = v.sort && typeof v.sort.key === 'string' ? { key: v.sort.key as SortKey, desc: !!v.sort.desc } : base.sort;
+    const collapsed: Saved['collapsed'] = {};
+    for (const k of PAGE_GROUP_BYS) if (Array.isArray(v.collapsed?.[k])) collapsed[k] = v.collapsed[k].filter((x: unknown) => typeof x === 'string');
+    return {
+      groupBy: PAGE_GROUP_BYS.includes(v.groupBy) ? v.groupBy : base.groupBy,
+      filters,
+      sort,
+      cols: Array.isArray(v.cols) ? EXTRA_COLS.filter((c) => v.cols.includes(c)) : [],
+      collapsed,
+    };
+  } catch {
+    return base;
+  }
+}
+
+export type PageMenu = ChipKey | 'group' | 'add' | 'cols' | null;
+
+class FilesPage {
+  groupBy = $state<PageGroupBy>(DEFAULT_PAGE_GROUP);
+  filters = $state<PageFilters>({ ...NO_FILTERS });
+  sort = $state<Sort>({ ...DEFAULT_SORT });
+  cols = $state<ExtraCol[]>([]);
+  collapsed = $state<Partial<Record<PageGroupBy, string[]>>>({});
+  /** the menu open: a chip's, Group by, Add files, the column menu */
+  menu = $state<PageMenu>(null);
+  /** the rows checked (bulk), by item key */
+  checked = $state<string[]>([]);
+  /** the row clicked (its details, when none is checked) */
+  focus = $state<string | null>(null);
+  /** the name in edit (details panel): its text and error */
+  naming = $state<{ key: string; text: string; error: string } | null>(null);
+  /** server notes by contents path */
+  srvNotes = $state.raw<Record<string, string>>({});
+  /** files dropped with a server connected: where they go */
+  dropAsk = $state.raw<File[] | null>(null);
+  /** the delete confirm: the items and the line */
+  delAsk = $state.raw<{ keys: string[]; line: string } | null>(null);
+  /** the virtualized table: where it is scrolled to, how tall it is */
+  scrollTop = $state(0);
+  viewH = $state(720);
+  private notesFor: unknown = null;
+
+  constructor() {
+    this.reload();
+  }
+
+  /** read the remembered view again (tests) */
+  reload() {
+    const v = readSaved();
+    this.groupBy = v.groupBy;
+    this.filters = v.filters;
+    this.sort = v.sort;
+    this.cols = v.cols;
+    this.collapsed = v.collapsed;
+  }
+
+  private save() {
+    try {
+      globalThis.localStorage?.setItem(KEY, JSON.stringify({ groupBy: this.groupBy, filters: this.filters, sort: this.sort, cols: this.cols, collapsed: this.collapsed }));
+    } catch {
+      /* for this page only */
+    }
+  }
+
+  // ------------------------------------------------------------ the files
+
+  /** Load both sides and the server's notes (the page shows, the backend changed). */
+  async refresh() {
+    await filesPanel.refresh();
+    await this.loadNotes(true);
+  }
+
+  async loadNotes(force = false) {
+    const s = filesPanel.server;
+    if (s !== this.notesFor) force = true;
+    this.notesFor = s;
+    if (!force) return;
+    if (!s?.notes) {
+      this.srvNotes = {};
+      return;
+    }
+    try {
+      this.srvNotes = await s.notes();
+    } catch {
+      this.srvNotes = {};
+    }
+  }
+
+  notesOf(it: FileItem): string {
+    return it.browser?.meta?.notes ?? (it.server ? (this.srvNotes[it.server.path] ?? '') : '');
+  }
+
+  get items(): PageItem[] {
+    return filesPanel.items.map((it) => pageItem(it, this.notesOf(it), genomeOrgs.map));
+  }
+
+  get rows(): PageRow[] {
+    return pageRows(this.items, { filters: this.filters, groupBy: this.groupBy, sort: this.sort, collapsed: this.collapsed[this.groupBy] ?? [], orgMap: genomeOrgs.map, steps: filesPanel.stepList });
+  }
+
+  item(key: string): PageItem | null {
+    return this.items.find((p) => p.it.key === key) ?? null;
+  }
+
+  /** no file anywhere: "No files yet · drop them here or use Add files" */
+  get empty(): boolean {
+    return filesPanel.empty;
+  }
+
+  /** files, none passing the filters: "No files match · Clear filters" */
+  get noMatch(): boolean {
+    return !this.empty && this.items.length > 0 && !this.rows.some((r) => r.type === 'file') && anyFilter(this.filters);
+  }
+
+  // ------------------------------------------------------------ view controls
+
+  setGroupBy(g: PageGroupBy) {
+    this.groupBy = g;
+    this.menu = null;
+    this.save();
+  }
+
+  setText(text: string) {
+    this.filters = { ...this.filters, text };
+    this.save();
+  }
+
+  setChip(k: ChipKey, v: string | null) {
+    this.filters = { ...this.filters, [k]: v };
+    this.menu = null;
+    this.save();
+  }
+
+  clearFilters() {
+    this.filters = { ...NO_FILTERS };
+    this.menu = null;
+    this.save();
+  }
+
+  sortBy(key: SortKey) {
+    this.sort = nextSort(this.sort, key);
+    this.save();
+  }
+
+  toggleCol(c: ExtraCol) {
+    this.cols = this.cols.includes(c) ? this.cols.filter((x) => x !== c) : EXTRA_COLS.filter((x) => x === c || this.cols.includes(x));
+    this.save();
+  }
+
+  isCollapsed(group: string): boolean {
+    return (this.collapsed[this.groupBy] ?? []).includes(group);
+  }
+
+  toggleGroup(group: string) {
+    const cur = this.collapsed[this.groupBy] ?? [];
+    this.collapsed = { ...this.collapsed, [this.groupBy]: cur.includes(group) ? cur.filter((g) => g !== group) : [...cur, group] };
+    this.save();
+  }
+
+  openMenu(m: PageMenu) {
+    this.menu = this.menu === m ? null : m;
+  }
+
+  // ------------------------------------------------------------ selection
+
+  isChecked(key: string): boolean {
+    return this.checked.includes(key);
+  }
+
+  toggleCheck(key: string) {
+    this.checked = this.isChecked(key) ? this.checked.filter((k) => k !== key) : [...this.checked, key];
+    this.naming = null;
+  }
+
+  /** the header checkbox: every file shown, or none */
+  get allChecked(): boolean {
+    const shown = this.shownKeys;
+    return shown.length > 0 && shown.every((k) => this.checked.includes(k));
+  }
+
+  get shownKeys(): string[] {
+    return [...new Set(this.rows.flatMap((r) => (r.type === 'file' ? [r.p.it.key] : [])))];
+  }
+
+  toggleAll() {
+    this.checked = this.allChecked ? [] : this.shownKeys;
+  }
+
+  clearSelection() {
+    this.checked = [];
+  }
+
+  /** a row's click: its details */
+  open(key: string) {
+    this.focus = key;
+    this.naming = null;
+  }
+
+  /** the checked files that still exist */
+  get selected(): PageItem[] {
+    const items = this.items;
+    return this.checked.map((k) => items.find((p) => p.it.key === k)).filter((p): p is PageItem => !!p);
+  }
+
+  /** the details panel: one file (exactly one checked, else the row clicked), several, or none */
+  get panel(): { one: PageItem } | { many: PageItem[] } | null {
+    const sel = this.selected;
+    if (sel.length > 1) return { many: sel };
+    if (sel.length === 1) return { one: sel[0] };
+    const f = this.focus ? this.item(this.focus) : null;
+    return f ? { one: f } : null;
+  }
+
+  /** the bulk bar's copies make sense for some checked file */
+  get canCopyToServer(): boolean {
+    return !!filesPanel.server && this.selected.some((p) => p.it.browser && !p.it.server);
+  }
+
+  get canCopyToBrowser(): boolean {
+    return this.selected.some((p) => p.it.server && !p.it.browser && !p.it.server.store);
+  }
+
+  // ------------------------------------------------------------ one file
+
+  startName(p: PageItem) {
+    this.naming = { key: p.it.key, text: p.it.name, error: '' };
+  }
+
+  cancelName() {
+    this.naming = null;
+  }
+
+  /** The name, in place: every copy renamed (this browser's library, the server's file through server_files.rename);
+   *  "Name required", "Name already used" stay until fixed or canceled. */
+  async commitName(): Promise<boolean> {
+    const n = this.naming;
+    const p = n && this.item(n.key);
+    if (!n || !p) return false;
+    const name = n.text.trim();
+    if (!name) {
+      this.naming = { ...n, error: 'Name required' };
+      return false;
+    }
+    if (name === p.it.name) {
+      this.naming = null;
+      return true;
+    }
+    const fp = filesPanel;
+    try {
+      if (p.it.browser) {
+        if (fp.browser.list.some((x) => x.sha256 !== p.it.browser!.sha256 && x.name === name)) throw new Error('Name already used');
+        await fp.browser.call('files.rename', { sha256: p.it.browser.sha256, name });
+        await fp.browser.load();
+      }
+      if (p.it.server && fp.server) {
+        const r = await fp.server.rename(p.it.server.path, name);
+        // a server file known by its path: its key follows the new one
+        const old = `srv:${p.it.server.path}`;
+        const key = `srv:${r.path}`;
+        if (this.focus === old) this.focus = key;
+        this.checked = this.checked.map((k) => (k === old ? key : k));
+        await fp.loadServer();
+        // the notes went with it (the sidecar)
+        await this.loadNotes(true);
+      }
+      this.naming = null;
+      return true;
+    } catch (e) {
+      this.naming = { ...n, error: firstLine(e) };
+      return false;
+    }
+  }
+
+  /** Notes: saved with each copy's metadata ('' none). */
+  async setNotes(p: PageItem, text: string) {
+    const t = text.trim();
+    if (t === p.notes) return;
+    const fp = filesPanel;
+    try {
+      const f = p.it.browser;
+      if (f) {
+        const meta = { ...(f.meta ?? {}) };
+        if (t) meta.notes = t;
+        else delete meta.notes;
+        await fp.browser.call('files.set_meta', { sha256: f.sha256, meta: Object.keys(meta).length ? meta : null });
+        await fp.browser.load();
+      }
+      const s = fp.server;
+      if (p.it.server && s?.setNotes) {
+        await s.setNotes(p.it.server.path, t || null);
+        await this.loadNotes(true);
+      }
+    } catch (e) {
+      toasts.push('error', `Can't save notes · ${firstLine(e)}`); // invented
+    }
+  }
+
+  /** the step a file goes to ("Use in Attach Metadata" for tables, "Use in Attach gene info" for gene tables) */
+  useStep(p: PageItem): { label: string; step: string } | null {
+    if (p.kind === 'table') return { label: FP_TEXT.useAttach, step: ATTACH_STEP };
+    if (p.kind === 'gene_table') return { label: FP_TEXT.useGeneInfo, step: GENE_INFO_STEP };
+    return null;
+  }
+
+  /** why "Use in …" is off ('' on) */
+  useBlock(p: PageItem): string {
+    const u = this.useStep(p);
+    if (!u) return '';
+    if (datasets.none) return FP_TEXT.openDatasetFirst;
+    if (!steps.items.some((i) => i.step.name === u.step)) return FP_TEXT.noStep;
+    return '';
+  }
+
+  /** "Use in Attach Metadata" / "Use in Attach gene info": the file in the backend's library (a kernel takes a server
+   *  file or this browser's copy into its own), then the step opens with it picked. */
+  async useIn(p: PageItem) {
+    const u = this.useStep(p);
+    if (!u || this.useBlock(p)) return;
+    const it = p.it;
+    const kind: FileKind = it.kind;
+    let path: string | null = null;
+    try {
+      if (!runtime.isKernel) path = it.browser?.path ?? null;
+      else if (it.server && !it.server.store) path = (await files.addServer(it.server.path, it.name, kind))?.path ?? null;
+      else if (it.browser) {
+        const blob = await filesPanel.browserBlob(it.browser);
+        path = (await files.call('files.add', { file: new File([blob], it.name), name: it.name, kind })).file.path;
+        void files.load();
+      }
+    } catch (e) {
+      toasts.push('error', `Can't use ${it.name} · ${firstLine(e)}`); // invented
+      return;
+    }
+    if (!path) return;
+    if (u.step === GENE_INFO_STEP) {
+      geneInfoUi.openAttach(path, it.browser?.meta?.hosted ?? null);
+      return;
+    }
+    const key = steps.items.find((i) => i.step.name === ATTACH_STEP)?.key;
+    if (!key) return;
+    steps.setValue(key, 'path', path);
+    ui.section = 'analyze';
+    steps.pick(key);
+  }
+
+  /** "Make gene table…" (a GFF / GTF) */
+  makeTable(p: PageItem) {
+    if (makeSourceOf(p.it)) filesPanel.makeTable(p.it);
+  }
+
+  canMakeTable(p: PageItem): boolean {
+    return !!makeSourceOf(p.it);
+  }
+
+  /** a file's genome tags (the details panel's chips editor) */
+  async setTags(p: PageItem, tags: string[] | null) {
+    await filesPanel.setTags(p.it, tags);
+  }
+
+  // ------------------------------------------------------------ several files (bulk)
+
+  /** "Set genome…" (bulk, or the several-files panel): the Genomes… dialog for all of them (their common tags) */
+  setGenomeAll(list: PageItem[] = this.selected) {
+    this.menu = null;
+    if (!list.length) return;
+    const common = list[0].it.tags.filter((t) => list.every((p) => p.it.tags.includes(t)));
+    const stand: FileItem = { ...list[0].it, name: FP_TEXT.nFiles(list.length), tags: common, guess: null };
+    const d: OrgDialog = new OrgDialog(
+      stand,
+      async (tags) => {
+        for (const p of list) await filesPanel.setTags(p.it, tags);
+      },
+      () => {
+        if (filesPanel.orgDialog === d) filesPanel.orgDialog = null;
+      },
+    );
+    filesPanel.orgDialog = d;
+  }
+
+  copyToServer(list: PageItem[] = this.selected) {
+    for (const p of list) if (p.it.browser && !p.it.server) filesPanel.copyToServer(p.it);
+  }
+
+  copyToBrowser(list: PageItem[] = this.selected) {
+    for (const p of list) if (p.it.server && !p.it.browser && !p.it.server.store) filesPanel.copyToBrowser(p.it);
+  }
+
+  async download(list: PageItem[] = this.selected) {
+    for (const p of list) await filesPanel.download(p.it);
+  }
+
+  /** Delete: asks first, naming only the locations involved ("Delete 3 files? · they're removed from this browser and
+   *  the server"). */
+  askDelete(list: PageItem[] = this.selected) {
+    if (!list.length) return;
+    const locs: Location[] = (['browser', 'server'] as Location[]).filter((l) => list.some((p) => p.it.locations.includes(l)));
+    this.delAsk = { keys: list.map((p) => p.it.key), line: FP_TEXT.deleteConfirm(list.length, locs) };
+  }
+
+  cancelDelete() {
+    this.delAsk = null;
+  }
+
+  /** Every copy of each: this browser's library (forced: History's uses keep its name and fingerprint), the server's
+   *  file (into its trash). */
+  async confirmDelete() {
+    const a = this.delAsk;
+    this.delAsk = null;
+    if (!a) return;
+    const fp = filesPanel;
+    const items = a.keys.map((k) => this.item(k)).filter((p): p is PageItem => !!p);
+    let n = 0;
+    for (const p of items) {
+      try {
+        if (p.it.browser) await fp.browser.call('files.remove', { sha256: p.it.browser.sha256, force: true });
+        if (p.it.server && fp.server) await fp.server.remove(p.it.server.path);
+        n++;
+      } catch (e) {
+        toasts.push('error', `Can't delete ${p.it.name} · ${firstLine(e)}`);
+      }
+    }
+    await fp.browser.load();
+    if (fp.server) await fp.loadServer();
+    this.checked = this.checked.filter((k) => !a.keys.includes(k));
+    if (this.focus && a.keys.includes(this.focus)) this.focus = null;
+    if (n) toasts.push('success', FP_TEXT.deleted(n));
+  }
+
+  // ------------------------------------------------------------ adding
+
+  /** "Add files": to this browser (several at once, kinds detected), or to the server */
+  add(list: File[], to: Location = 'browser') {
+    this.menu = null;
+    if (!list.length) return;
+    if (to === 'server') filesPanel.add(list, 'server');
+    else void filesPanel.addToBrowser(list);
+  }
+
+  /** files dropped anywhere on the page: to this browser, or asked where with a server */
+  drop(list: File[]) {
+    if (!list.length) return;
+    if (filesPanel.server) this.dropAsk = list;
+    else this.add(list, 'browser');
+  }
+
+  dropTo(to: Location) {
+    const l = this.dropAsk;
+    this.dropAsk = null;
+    if (l) this.add(l, to);
+  }
+
+  cancelDrop() {
+    this.dropAsk = null;
+  }
+
+}
+
+export const filesPage = new FilesPage();

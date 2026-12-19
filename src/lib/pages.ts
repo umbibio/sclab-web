@@ -68,6 +68,7 @@ export const DS_TEXT = {
   /** Duplicate off: the reasons (invented) */
   dupNotLoaded: 'Load into memory first',
   dupViewOnly: 'View only · load the data first',
+  openFirst: 'Open it first', // invented (Start over… of a dataset that isn't the open one)
 };
 
 /** The Saved column: "2 h ago" (exported then), amber "Unsaved changes" (changed since), or "Never". */
@@ -260,6 +261,8 @@ export const FP_TEXT = {
   makeTable: 'Make gene table…',
   useAttach: 'Use in Attach Metadata',
   useGeneInfo: 'Use in Attach gene info',
+  openDatasetFirst: 'Open a dataset first', // invented (Use in … with no dataset)
+  noStep: 'No such step here', // invented (Use in … without the step)
   rename: 'Rename', // invented (the name's in-place field)
   nFiles: (n: number) => fmtCount(n, 'file'),
   totalSize: (bytes: number) => fmtSize(bytes),

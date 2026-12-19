@@ -2206,6 +2206,13 @@ class Steps {
   }
 
   /** Dataset `id` closed (or read from its source as a new one): its earlier History goes. */
+  /** Duplicate: dataset `to` gets a copy of `from`'s History before a start over (not its restore point: the backend
+   *  keeps one; the copy restores those rows by replay). */
+  copyBefore(from: string, to: string) {
+    const g = this.befores[from];
+    if (g) this.befores[to] = { ...($state.snapshot(g) as BeforeGroup), snapId: null };
+  }
+
   dropBefore(id: string | null) {
     if (id && this.befores[id]) delete this.befores[id];
   }

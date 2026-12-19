@@ -71,6 +71,9 @@ export interface ServerStore {
   restore(token: string): Promise<{ path: string }>;
   tags(): Promise<Record<string, string[]>>;
   setTags(path: string, organisms: string[] | null): Promise<void>;
+  /** the Files page's notes (the sidecar <root>/.sclab/notes.json); absent: none kept */
+  notes?(): Promise<Record<string, string>>;
+  setNotes?(path: string, notes: string | null): Promise<void>;
 }
 
 /** "/home/ana/sclab-data" with home "/home/ana" → "~/sclab-data"; elsewhere as it is. */
@@ -107,6 +110,10 @@ export function kernelServer(b: KernelBackend): ServerStore {
     tags: async () => (await b.call('server_files.tags', {})).tags,
     setTags: async (path, organisms) => {
       await b.call('server_files.set_tags', { path, organisms });
+    },
+    notes: async () => (await b.call('server_files.notes', {})).notes,
+    setNotes: async (path, notes) => {
+      await b.call('server_files.set_notes', { path, notes });
     },
   };
   kernelStores.set(b, s);
@@ -701,7 +708,7 @@ class FilesPanel {
   }
 
   /** A library file's contents: this page's library hands its OPFS file (read in slices); a backend's reads it whole. */
-  private async browserBlob(f: LibraryFile): Promise<Blob> {
+  async browserBlob(f: LibraryFile): Promise<Blob> {
     if (this.browser === pageFiles) return (await (await localLibrary()).blob(f.sha256)).blob;
     const r = await this.browser.call('files.read', { sha256: f.sha256 });
     return new Blob([r.bytes as Uint8Array<ArrayBuffer>]);
