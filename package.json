@@ -19,6 +19,7 @@
     "smoke:umap-grid": "node scripts/smoke-umap-grid.mjs",
     "smoke:queue": "node scripts/smoke-queue.mjs",
     "smoke:start-over": "node scripts/smoke-start-over.mjs",
+    "smoke:duplicate": "node scripts/smoke-duplicate.mjs",
     "smoke:gene-labels": "node scripts/smoke-gene-labels.mjs",
     "smoke:gene-info": "node scripts/smoke-gene-info.mjs",
     "test:themes": "node scripts/test-themes.mjs",
