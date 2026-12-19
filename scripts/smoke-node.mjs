@@ -130,6 +130,35 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     if (JSON.stringify(keysBefore) !== JSON.stringify(keysAfter)) throw new Error(`export round trip differs:\n${JSON.stringify(keysBefore)}\n${JSON.stringify(keysAfter)}`);
     if (reopened.history.length !== back.history.length) throw new Error('export round trip lost history');
     console.log(`export round trip ok: ${reopened.n_obs} x ${reopened.n_vars}, history ${reopened.history.map((h) => h.step).join(' → ')}, keys equal`);
+    // Settings › Memory (mirrors the worker's memoryReport: Python's report, the allocated bytes as the total, 4 GiB):
+    // sane sizes, restore points in MEMFS (the two above plus three more) and Keep latest only, Clear caches
+    {
+      const rep = await call('memory.report');
+      const used = live();
+      const ds = rep.datasets;
+      if (rep.environment !== 'browser' || rep.used !== null || rep.limit !== null) throw new Error(`memory.report: the worker fills used/limit: ${JSON.stringify(rep)}`);
+      if (ds.length !== 1 || !ds[0].active || !(ds[0].bytes > 0) || !(ds[0].bytes < used)) throw new Error(`memory.report datasets: ${JSON.stringify(ds)} (allocated ${used})`);
+      if (!(used < 4 * 2 ** 30)) throw new Error(`allocated ${used} over the limit`);
+      if (rep.restore.count !== 2) throw new Error(`restore points before: ${JSON.stringify(rep.restore)}`);
+      for (const i of [1, 2, 3]) {
+        await new Promise((r) => setTimeout(r, 20));
+        await call('snapshot.write', { path: `/snap/before-${i}.h5ad` });
+      }
+      const r5 = (await call('memory.report')).restore;
+      if (r5.count !== 5 || !(r5.bytes > 0)) throw new Error(`restore points: ${JSON.stringify(r5)}`);
+      const drop = await call('memory.drop_restore_points', { keep_latest: true });
+      const r1 = (await call('memory.report')).restore;
+      if (drop.dropped !== 4 || !(drop.freed > 0) || r1.count !== 1 || r1.items[0].id !== 'before-3' || drop.freed + r1.bytes !== r5.bytes)
+        throw new Error(`Keep latest only: ${JSON.stringify(drop)} then ${JSON.stringify(r1)}`);
+      await call('obs.table', { query: 'a', limit: 10 });
+      const c = (await call('memory.report')).caches.bytes;
+      const cleared = await call('memory.clear_caches');
+      const c0 = (await call('memory.report')).caches.bytes;
+      if (!(c > 0) || cleared.freed !== c || c0 !== 0) throw new Error(`caches: ${c} -> clear ${JSON.stringify(cleared)} -> ${c0}`);
+      const other = used - ds[0].bytes - c;
+      lap(`memory.report: allocated ${MBs(used)} of 4096 MB · ${ds[0].name} ${MBs(ds[0].bytes)} · caches ${MBs(c)} · other ${MBs(other)} · restore points 5 -> 1 (freed ${MBs(drop.freed)})`);
+      py.FS.unlink('/snap/before-3.h5ad');
+    }
     // replay: reopen the source, replay the history recorded so far
     const hist = back.history;
     await call('dataset.open', { path, name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
