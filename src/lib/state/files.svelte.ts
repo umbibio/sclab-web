@@ -401,6 +401,8 @@ export const localCall: Caller = (async (method: string, p: any) => {
         return await l.use(p.sha256, p.use);
       case 'files.set_organisms':
         return await l.setOrganisms(p.sha256, p.organisms ?? null);
+      case 'files.set_meta':
+        return await l.setMeta(p.sha256, p.meta ?? null);
       case 'files.head':
         return await l.head(p.sha256, p.bytes);
       case 'files.clear':
@@ -674,6 +676,19 @@ export class FileFieldState {
   /** the picker shows the files the active genomes hide (dimmed): "3 hidden" ↔ "Hide 3" */
   showHidden = $state(false);
 
+  /** the picker's sections, one per kind in order, each with its heading (Attach gene info: "Gene info", then the other
+   *  tables); null: one list */
+  sections: string[] | null = null;
+  /** Upload…'s kind (Attach gene info: a gene table, whatever the name says); null: by the name (kindFor) */
+  uploadKind: FileKind | null = null;
+
+  /** the options by section (`sections`): heading and files, empty ones left out */
+  get groups(): { label: string; files: LibraryFile[] }[] {
+    const opts = this.options;
+    if (!this.sections) return [{ label: '', files: opts }];
+    return this.kinds.map((k, i) => ({ label: this.sections?.[i] ?? '', files: opts.filter((f) => f.kind === k) })).filter((g) => g.files.length);
+  }
+
   /** the files of its kinds the search keeps, before the organism filter */
   private matching(): LibraryFile[] {
     const q = this.searchable ? this.query.trim().toLowerCase() : '';
@@ -720,7 +735,7 @@ export class FileFieldState {
    *  kindFor); the new file is chosen. */
   upload(file: Blob & { name?: string }) {
     this.open = false;
-    files.openAdd(file, kindFor(this.kinds, file.name ?? ''), (f) => {
+    files.openAdd(file, this.uploadKind ?? kindFor(this.kinds, file.name ?? ''), (f) => {
       this.resource = null;
       this.pick(f);
     });

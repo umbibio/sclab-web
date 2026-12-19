@@ -1,0 +1,129 @@
+// Gene info on the real backend (Pyodide, the self-hosted bundle, the worker's reply path; docs/contracts/gene-info.md):
+// a synthetic GFF3 whose gene IDs are the dataset's var_names (gene0, gene1, ...) is scanned, previewed and made into a
+// gene table (gene_table.*); the table, saved as the browser library keeps it (/files/<sha256>/<name>), is attached with
+// Attach gene info (panel_state, run, Keep both), then the History is replayed on the reopened dataset. Then a gzipped
+// GTF with versioned IDs ("gene0.1") is made and attached (matched by the IDs without versions).
+//
+//   node scripts/smoke-gene-info.mjs path/to/data.h5ad     (var_names gene0..geneN, e.g. synthetic_3k.h5ad)
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { rpcReply } from './pyfiles.mjs';
+
+const data = process.argv[2];
+if (!data) throw new Error('usage: node scripts/smoke-gene-info.mjs path/to/data.h5ad');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const lock = JSON.parse(readFileSync(base + 'sclab-lock.json', 'utf8'));
+const py = await loadPyodide({ indexURL: base, lockFileContents: lock, packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+const pydir = join(root, 'src/py/sclab_web');
+for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(pydir, f), 'utf8'));
+await py.runPythonAsync('import sclab, sclab_web');
+
+const call = async (method, params = {}) => {
+  const res = JSON.parse(await rpcReply(py, method, params));
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}\n${res.error.traceback ?? ''}`);
+  return res.result;
+};
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+  console.log(`ok ${what}`);
+};
+/** a file as the browser library holds it (the worker mounts /files/<sha256>/<name>) */
+const libFile = (name, bytes) => {
+  const sha = createHash('sha256').update(bytes).digest('hex');
+  py.FS.mkdirTree(`/files/${sha}`);
+  py.FS.writeFile(`/files/${sha}/${name}`, bytes);
+  return `/files/${sha}/${name}`;
+};
+
+py.FS.mkdirTree('/data');
+py.FS.writeFile('/data/src.h5ad', readFileSync(data));
+await call('packages.offer', { optional: manifest.optional ?? {} });
+const info = await call('dataset.inspect', { path: '/data/src.h5ad' });
+const open = () => call('dataset.open', { path: '/data/src.h5ad', name: basename(data), max_barcodes: info.can_cap_barcodes ? 50_000 : null });
+const s = await open();
+const genes = (await call('var.table', { limit: s.n_vars, columns: [] })).rows.map((r) => String(r[0]));
+console.log(`opened ${s.n_obs} x ${s.n_vars}, var_names ${genes.slice(0, 3).join(', ')}, ...`);
+
+// ---------------------------------------------------------------- Make gene table (GFF3)
+const sym = (i) => (i % 10 === 9 ? null : `SYM${i}`);
+const gff = ['##gff-version 3'];
+genes.forEach((g, i) => {
+  const name = sym(i);
+  gff.push(`chr1\tsynth\tgene\t${1000 + i * 100}\t${1080 + i * 100}\t.\t+\t.\tID=${g}${name ? `;Name=${name}` : ''};description=synthetic%20protein%20${i}`);
+  gff.push(`chr1\tsynth\tmRNA\t${1000 + i * 100}\t${1080 + i * 100}\t.\t+\t.\tID=${g}-t1;Parent=${g}`);
+});
+gff.push(`chr2\tsynth\tgene\t1\t50\t.\t-\t.\tID=${genes[0]};Name=REPEAT`); // a repeated ID: the first row is kept
+const gffPath = libFile('synth.gff3', new TextEncoder().encode(gff.join('\n') + '\n'));
+const scan = await call('gene_table.scan', { path: gffPath });
+eq([scan.format, scan.default_feature, scan.id_default.gene], ['gff3', 'gene', 'ID'], 'scan: GFF3, gene, ID');
+eq(scan.features.find((f) => f.type === 'gene').count, genes.length + 1, 'scan: gene count');
+const fill = Object.fromEntries(scan.attributes.gene.map((a) => [a.key, Math.round(a.filled * 100)]));
+eq([fill.ID, fill.Name, fill.description], [100, 90, 100], 'scan: attribute fill');
+const opts = { path: gffPath, feature: 'gene', id_from: 'ID', columns: ['Name', 'description'], location: false };
+const pv = await call('gene_table.preview', opts);
+eq([pv.header, pv.rows.length, pv.n_rows, pv.repeats], [['ID', 'Name', 'description'], 5, genes.length, 1], 'preview: 5 rows, 1 repeat');
+eq(pv.rows[0], [genes[0], 'SYM0', 'synthetic protein 0'], 'preview: the first row kept, attributes decoded');
+const made = await call('gene_table.make', opts);
+eq([made.name, made.n_rows, made.repeats], ['synth_genes.tsv', genes.length, 1], 'make: synth_genes.tsv');
+const tsv = new TextEncoder().encode(made.text);
+const table = libFile(made.name, tsv);
+
+// ---------------------------------------------------------------- Attach gene info
+const STEP = 'attach_gene_info';
+eq((await call('steps.list')).some((x) => x.name === STEP), true, 'the step is listed');
+const ps = await call('step.panel_state', { step: STEP, params: { path: table } });
+eq([ps.reason, ps.gene_info.matched, ps.gene_info.total], [null, genes.length, genes.length], 'panel: every gene matched');
+eq(ps.params.id_column.options[0][0], `ID · ${genes.length.toLocaleString('en-US')} matched`, 'panel: ID column option label');
+eq(ps.params.columns.value, ['Name', 'description'], 'panel: all columns checked');
+eq(ps.params.if_exists.value, 'replace', 'panel: Replace by default');
+eq(ps.gene_info.preview.rows.length, 5, 'panel: preview of 5 matched rows');
+const run = await call('step.run', { step: STEP, params: { path: table } });
+eq(run.entry.status, 'success', 'run: success');
+eq(run.done, `Attached 2 columns to ${genes.length.toLocaleString('en-US')} genes`, 'run: the toast');
+const rec = run.entry.params;
+eq([rec.path_file, rec.path_sha256?.length, rec.matched, rec.total, rec.added], ['synth_genes.tsv', 64, genes.length, genes.length, ['Name', 'description']], 'History records the file and counts');
+const vt = await call('var.table', { limit: 10, columns: ['Name', 'description'] });
+eq([vt.rows[0], vt.rows[9][1]], [[genes[0], 'SYM0', 'synthetic protein 0'], null], 'var: Name, description (gene 9 has no name)');
+const ps2 = await call('step.panel_state', { step: STEP, params: { path: table, if_exists: 'keep_both' } });
+eq(ps2.gene_info.exists, ['Name', 'description'], 'panel: existing columns tagged');
+const kb = await call('step.run', { step: STEP, params: { path: table, if_exists: 'keep_both', columns: ['Name'] } });
+eq(kb.entry.params.added, ['Name_2'], 'Keep both adds Name_2');
+const hist = kb.summary.history;
+const code = (await call('session.code')).code;
+eq(code.includes('reindex') && code.includes("adata.var['Name_2']"), true, 'session code writes the columns');
+
+// ---------------------------------------------------------------- replay
+await open();
+const rep = await call('session.replay', { entries: hist });
+eq(rep.history.map((h) => h.step).filter((x) => x === 'Attach gene info').length, 2, 'replay: both runs (History keeps the step title)');
+eq(['Name', 'description', 'Name_2'].every((c) => rep.var_columns.includes(c)), true, 'replay: the var columns');
+const vr = await call('var.table', { limit: 1, columns: ['Name', 'Name_2'] });
+eq(vr.rows[0], [genes[0], 'SYM0', 'SYM0'], 'replay: the values');
+
+// ---------------------------------------------------------------- GTF.gz with versioned IDs
+const gtf = genes.map((g, i) => `chr1\tsynth\tgene\t${1 + i * 10}\t${8 + i * 10}\t.\t-\t.\tgene_id "${g}.1"; gene_name "G${i}"; tag "a"; tag "b";`);
+const gz = libFile('synth.gtf.gz', gzipSync(Buffer.from(gtf.join('\n') + '\n')));
+const scan2 = await call('gene_table.scan', { path: gz });
+eq([scan2.format, scan2.id_default.gene], ['gtf', 'gene_id'], 'GTF.gz: scanned, gene_id');
+const made2 = await call('gene_table.make', { path: gz, feature: 'gene', id_from: 'gene_id', columns: ['gene_name', 'tag'], location: true });
+eq([made2.name, made2.header], ['synth_genes.tsv', ['gene_id', 'gene_name', 'tag', 'seqid', 'start', 'end', 'strand']], 'GTF.gz: header with Location');
+const t2 = libFile('synth_gtf_genes.tsv', new TextEncoder().encode(made2.text));
+const ps3 = await call('step.panel_state', { step: STEP, params: { path: t2 } });
+eq([ps3.params.id_column.value, ps3.gene_info.matched], ['gene_id', genes.length], 'versioned IDs match without versions');
+const r3 = await call('step.run', { step: STEP, params: { path: t2, columns: ['gene_name', 'tag', 'strand'] } });
+const v3 = await call('var.table', { limit: 1, columns: ['gene_name', 'tag', 'strand'] });
+eq([r3.entry.params.strip_version, v3.rows[0]], [true, [genes[0], 'G0', 'a,b', '-']], 'GTF attributes attached (repeated tag joined)');
+console.log(`\n${n} checks passed\nSMOKE OK`);

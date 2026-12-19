@@ -113,6 +113,16 @@ export interface LibraryFile {
   /** organism tags the user set (Organisms…, a confirmed suggestion); [] means none (no suggestion shown); absent:
    *  never set (the guess, organisms.ts, is shown as a suggestion) */
   organisms?: string[] | null;
+  /** what it was made from or where it came from (docs/contracts/gene-info.md): absent for an ordinary upload */
+  meta?: FileMeta;
+}
+
+/** A file's meta (files.set_meta). `source`: a gene table made from a GFF / GTF (Make gene table: the file's name and
+ *  fingerprint, the options). `hosted`: a hosted gene table (Add gene info: its catalog entry's name, license, citation),
+ *  shown like a built-in resource's. */
+export interface FileMeta {
+  source?: { name: string; sha256: string | null; feature: string; id_from: string; columns: string[]; location: boolean };
+  hosted?: { id: string; name: string; source: string; release: string; genome: string; organism: string; license: string; citation: string; url: string };
 }
 
 /** files.read_preview */

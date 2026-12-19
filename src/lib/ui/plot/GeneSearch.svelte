@@ -14,6 +14,8 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
+  import { geneOffer } from '../../state/geneOffer.svelte';
 
   let { width = GS_W }: { width?: number } = $props();
 
@@ -30,7 +32,7 @@
 
   const qt = $derived(q.trim());
   const rows = $derived<GeneHit[]>(qt ? hits : geneSearch.recent.map((g) => geneSearch.row(g)));
-  const menu = $derived(open && (rows.length > 0 || !!qt));
+  const menu = $derived(open && (rows.length > 0 || !!qt || geneOffer.show));
   const cur = $derived(Math.min(idx, Math.max(0, rows.length - 1)));
 
   /** the query the hits are for (they lag the field by the debounce and the search) */
@@ -175,6 +177,7 @@
         </button>
       {/each}
       {#if qt && !rows.length}<div class="none" role="status">No gene '{qt}'</div>{/if}
+      <GeneInfoNote footer onopen={() => (open = false)} />
     </div>
   {/if}
 </div>

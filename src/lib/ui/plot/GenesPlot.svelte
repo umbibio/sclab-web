@@ -67,6 +67,7 @@
   import { geneLabels } from '../../state/geneLabels.svelte';
   import Icon from '../Icon.svelte';
   import GeneHitText from '../common/GeneHitText.svelte';
+  import GeneInfoNote from '../geneinfo/GeneInfoNote.svelte';
 
   let { tab }: { tab: GenesTab } = $props();
 
@@ -487,6 +488,7 @@
 <svelte:document onpointerdown={docDown} />
 
 <div class="gp">
+  <GeneInfoNote />
   <div class="ctl" role="toolbar" aria-label="Gene plot">
     <div class="grp" role="group" aria-label="Gene">
       <span class="lbl">Gene</span>

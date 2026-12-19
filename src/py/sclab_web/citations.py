@@ -417,6 +417,11 @@ def listing(adata) -> dict:
             "legacy": c["legacy"],
         })
     steps = {(u["parent"], u["index"]) for e in entries for u in e["used_by"]}
+    from . import gene_info
+
+    refs = gene_info.data_refs(adata)  # hosted gene tables (Attach gene info's source)
+    entries[0:0] = refs
+    steps |= {(u["parent"], u["index"]) for e in refs for u in e["used_by"]}
     if ex := example(adata):
         entries.insert(0, _data_entry(ex))
     return {"entries": entries, "count": len(entries), "steps": len(steps)}
@@ -427,6 +432,9 @@ def export(adata, format: str) -> str:
         raise ValueError(f"format must be one of {FORMATS}, got {format!r}")
     from sclab import citation
 
+    from . import gene_info
+
     ex = example(adata)
     data = [_data_entry(ex)[format]] if ex else []
+    data += [r[format] for r in gene_info.data_refs(adata)]
     return "\n\n".join(data + [citation(c["key"], format=format) for c in collect(adata)]) + "\n"

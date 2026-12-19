@@ -218,6 +218,8 @@ class KernelLibrary:
         out = {**{k: e[k] for k in keys}, "used_by": [dict(u) for u in e.get("used_by") or []], "path": self.path(e)}
         if isinstance(e.get("organisms"), list):
             out["organisms"] = list(e["organisms"])
+        if isinstance(e.get("meta"), dict):
+            out["meta"] = dict(e["meta"])
         return out
 
     def _purge(self, ix: dict) -> None:
@@ -352,6 +354,19 @@ class KernelLibrary:
         self._write(ix)
         return {"file": self._out(e)}
 
+    def set_meta(self, sha256: str, meta: dict | None) -> dict:
+        """A file's meta (docs/contracts/gene-info.md): what it was made from (``source``: a gene table's GFF / GTF, its
+        fingerprint and options) or where it came from (``hosted``: a hosted table's name, license, citation); None
+        removes it."""
+        ix = self._read()
+        e = self._find(ix, sha256)
+        if isinstance(meta, dict) and meta:
+            e["meta"] = json.loads(json.dumps(meta))
+        else:
+            e.pop("meta", None)
+        self._write(ix)
+        return {"file": self._out(e)}
+
     def head(self, sha256: str, n: int = HEAD_BYTES) -> dict:
         """A file's first bytes as text (the app's organism guess)."""
         e = self._find(self._read(), sha256)
@@ -419,4 +434,5 @@ def install_kernel(root: Callable[[], str], temp_abs: Callable[[str], str], insi
     H["files.locate"] = lambda sha256: lib.locate(sha256)
     H["files.use"] = lambda sha256, use: lib.use(sha256, use or {})
     H["files.set_organisms"] = lambda sha256, organisms=None: lib.set_organisms(sha256, organisms)
+    H["files.set_meta"] = lambda sha256, meta=None: lib.set_meta(sha256, meta)
     H["files.head"] = lambda sha256, bytes=HEAD_BYTES: lib.head(sha256, bytes)

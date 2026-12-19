@@ -11,11 +11,12 @@
      …"; a click opens its details, ⋯ its menu. Files dropped from the desktop land in this browser. State:
      filesPanel (state/filesPanel.svelte.ts), the model filesView.ts. -->
 <script lang="ts">
-  import { fmtAdded, FILES_TEXT as T, KIND_LABEL, PANEL_TEXT as P, type FileKind } from '../../files';
+  import { fmtAdded, FILES_TEXT as T, KIND_LABEL, PANEL_TEXT as P, sha8, type FileKind } from '../../files';
   import { lastUsedText, rowTip, usedByText, VIEW_TEXT as V, GROUP_BYS, type FileItem, type ViewRow, type ViewGroup } from '../../filesView';
   import { activeLabel, menuGroups, ORG_TEXT, tagText, tagTip } from '../../organisms';
   import { fmtSize } from '../../state/clock.svelte';
   import { filesPanel as fp } from '../../state/filesPanel.svelte';
+  import { GENE_TABLE_TEXT as GT } from '../../state/geneTable.svelte';
   import { leftPanel } from '../../state/leftPanel.svelte';
   import { genomeOrgs, orgFilter } from '../../state/organism.svelte';
   import { runtime } from '../../state/runtime.svelte';
@@ -282,6 +283,7 @@
     </div>
     {#if isRenaming(g, r) && fp.renaming?.error}<span class="err" role="alert">{fp.renaming.error}</span>{/if}
     {#if fp.details === r.id}
+      {@const meta = it.browser?.meta}
       <div class="details" role="dialog" aria-label={it.name} data-file-details>
         <div class="dname mono">{it.name}</div>
         <dl>
@@ -290,7 +292,17 @@
           {#if it.browser}<dt>{T.colAdded}</dt><dd>{fmtAdded(it.browser.added)}</dd>{/if}
           {#if it.server}<dt>{P.path}</dt><dd class="mono">{it.server.path}</dd>{/if}
           {#if it.tags.length}<dt>{ORG_TEXT.groupByGenome}</dt><dd>{it.tags.join(', ')}{it.guess ? ` · ${ORG_TEXT.suggested.toLowerCase()}` : ''}</dd>{/if}
+          {#if meta?.source}
+            <dt>{GT.madeFrom}</dt>
+            <dd data-file-source>
+              <span class="mono">{meta.source.name}</span>{#if meta.source.sha256}<span class="mut mono fp8" title={T.historyShaTip(meta.source.sha256)}>{sha8(meta.source.sha256)}</span>{/if}
+              <span class="sub">{GT.sourceOpts(meta.source)}</span>
+            </dd>
+          {/if}
+          {#if meta?.hosted}<dt>{GT.hostedFrom}</dt><dd data-file-hosted>{GT.hostedName(meta.hosted)}</dd>{/if}
         </dl>
+        {#if meta?.hosted?.license}<p class="mut" data-file-license>{T.license(meta.hosted.license)}</p>{/if}
+        {#if meta?.hosted?.citation}<p class="mut cite" data-file-citation>{meta.hosted.citation}</p>{/if}
         {#if usedByText(it)}<p class="mut">{usedByText(it)}</p>{/if}
         {#if lastUsedText(it)}<p class="mut">{lastUsedText(it)}</p>{/if}
         {#if it.sha256}<p class="mut mono" title={T.historyShaTip(it.sha256)}>{T.shaTip(it.sha256)}</p>{/if}
@@ -817,6 +829,16 @@
   }
   .details p {
     margin: 2px 0 0;
+  }
+  .fp8 {
+    margin-left: 6px;
+  }
+  .sub {
+    display: block;
+    color: var(--sc-ink-2);
+  }
+  .cite {
+    font-style: italic;
   }
   .mut {
     color: var(--sc-muted);

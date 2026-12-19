@@ -1332,6 +1332,8 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["dataset.view"] = _rooted(rpc.dataset_view)
     rpc.HANDLERS["dataset.inspect"] = _rooted(rpc.dataset_inspect)
     rpc.HANDLERS["table.preview"] = _table_guard(rpc.table_preview, direct=True)
+    for name in ("gene_table.scan", "gene_table.preview", "gene_table.make"):  # a library or server GFF / GTF
+        rpc.HANDLERS[name] = _table_guard(getattr(rpc, name.replace(".", "_")), direct=True)
     for name, fn in (("step.panel_state", rpc.step_panel_state), ("step.run", rpc.step_run), ("step.action", rpc.step_action)):
         rpc.HANDLERS[name] = _table_guard(fn)
     rpc.HANDLERS["session.replay"] = _replay_guard(rpc.session_replay)

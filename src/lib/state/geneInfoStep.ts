@@ -1,0 +1,77 @@
+// Attach gene info's panel and History (docs/contracts/gene-info.md §1): its strings, the match line, the gene names it
+// picks up after a run, the History row's params. Pure; the panel is ui/workspace/GeneInfoFields.svelte.
+import { fileSegments, type HistoryFile, type Segment } from '../files';
+import { DESC_COLS, NAME_COLS, type LabelChoice, type LabelCols } from './geneLabels';
+
+export const GENE_INFO_STEP = 'attach_gene_info';
+
+const n = (x: number) => x.toLocaleString('en-US');
+const plural = (k: number, one: string) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
+
+/** The panel's strings (spec verbatim; `// invented` where the spec has none). */
+export const GI_TEXT = {
+  table: 'Table',
+  fromGff: 'From GFF/GTF…',
+  idColumn: 'ID column',
+  matchOn: 'Match on',
+  geneIds: 'Gene IDs',
+  columns: 'Columns',
+  exists: 'exists',
+  ifExists: 'If a column exists',
+  ifExistsOptions: [
+    ['Replace', 'replace'],
+    ['Keep both', 'keep_both'],
+    ['Skip', 'skip'],
+  ] as [string, string][],
+  preview: 'Preview',
+  /** the picker's sections: the Files group "Gene info" first, then other tables */
+  groupGeneInfo: 'Gene info',
+  groupTables: 'Other tables', // invented
+  matched: (matched: number, total: number) => `${n(matched)} of ${n(total)} genes matched`,
+  checkId: ' · check the ID column',
+  noMatch: 'No genes matched · check the ID column',
+  noRows: 'No matched rows', // invented
+} as const;
+
+/** The match line under the ID column: "18,204 of 20,113 genes matched", amber below half with "· check the ID column".
+ *  None for no match (Run is blocked with "No genes matched · check the ID column") or before a table is read. */
+export function matchLine(matched: number | null | undefined, total: number | null | undefined): { text: string; warn: boolean } | null {
+  if (typeof matched !== 'number' || typeof total !== 'number' || !matched || !total) return null;
+  const warn = matched / total < 0.5;
+  return { text: GI_TEXT.matched(matched, total) + (warn ? GI_TEXT.checkId : ''), warn };
+}
+
+/** names columns the gene names setting picks up after a run: sclab's auto-detected ones and a table's usual names */
+const NAME_SET = new Set([...NAME_COLS, 'name', 'gene'].map((c) => c.toLowerCase()));
+const DESC_SET = new Set(DESC_COLS.map((c) => c.toLowerCase()));
+
+/** After a run (its recorded `added`, from table columns `added_from`): the gene names setting to save when it was on
+ *  "None (use IDs)" (`saved.names` null) or auto (`saved` null) and the run added a names or descriptions column; null
+ *  when nothing changes (a column chosen by hand, nothing added, or auto already finds the added columns). */
+export function namesPickup(p: Record<string, unknown> | null | undefined, saved: LabelChoice | null, cols: LabelCols): { names: string | null; descs: string | null } | null {
+  if (saved && typeof saved.names === 'string') return null;
+  const added = Array.isArray(p?.added) ? (p.added as unknown[]).map(String) : [];
+  const from = Array.isArray(p?.added_from) ? (p.added_from as unknown[]).map(String) : added;
+  const find = (set: Set<string>) => {
+    const i = added.findIndex((_, j) => set.has((from[j] ?? added[j]).toLowerCase()));
+    return i >= 0 ? added[i] : null;
+  };
+  const names = find(NAME_SET);
+  const descs = find(DESC_SET);
+  if (!names && !descs) return null;
+  // auto: sclab's own names finds these as they are
+  if (!saved && (!names || NAME_COLS.includes(names)) && (!descs || DESC_COLS.includes(descs))) return null;
+  return { names: names ?? (saved?.names === null ? null : cols.names), descs: descs ?? cols.descs };
+}
+
+/** History's params: "TGME49_genes.tsv · 3f2a9c1d · 3 columns · 18,204 of 20,113 matched" (the table as its name and
+ *  fingerprint; the columns it added; its match). */
+export function geneInfoSegments(p: Record<string, unknown>, file: HistoryFile | null): Segment[] {
+  const name = typeof p.path_file === 'string' ? p.path_file : String(p.path ?? '').split('/').pop() ?? '';
+  const k = Array.isArray(p.added) ? p.added.length : Array.isArray(p.columns) ? p.columns.length : null;
+  const rest = [k == null ? '' : plural(k, 'column'), typeof p.matched === 'number' && typeof p.total === 'number' ? `${n(p.matched)} of ${n(p.total)} matched` : ''].filter(Boolean);
+  return [...(file ? fileSegments(file) : [{ text: name, mono: true }]), ...(rest.length ? [{ text: ` · ${rest.join(' · ')}` }] : [])];
+}
+
+/** A History entry's step is Attach gene info (sclab records the description, "Attach gene info") */
+export const isGeneInfo = (step: string) => step.trim().toLowerCase().replace(/[\s-]+/g, '_') === GENE_INFO_STEP;

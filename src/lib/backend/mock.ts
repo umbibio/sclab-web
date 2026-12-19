@@ -46,6 +46,7 @@ import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockCellsExport } from './mockCellsExport';
+import { GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan } from './mockGeneInfo';
 import {
   defaultAnalyze,
   exactNote,
@@ -204,17 +205,19 @@ function mockObs(): MockFrame {
 
 /** Gene labels' layout (docs/contracts/gene-names.md; tests): `false` var_names are symbols with a gene_ids column (10x);
  *  `true` var_names are locus-tag ids with `symbol` and `description` columns (gene 15 repeats CD3E's symbol, every 7th
- *  from 20 has none, every 3rd from 16 has no description). Set before the dataset opens. */
-export const mockGeneLayout = { ids: false };
+ *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
+ *  (IDs without names: the gene info offer). Set before the dataset opens. */
+export const mockGeneLayout = { ids: false, names: true };
 const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
 const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
 const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
 const MOCK_ID_COLS = ['symbol', 'description', 'highly_variable', 'means'];
 const MOCK_SYMBOL_COLS = ['gene_ids', 'highly_variable', 'means'];
 /** Switch the layout (and the summary's var columns). */
-export function setMockGeneLayout(ids: boolean) {
+export function setMockGeneLayout(ids: boolean, names = true) {
   mockGeneLayout.ids = ids;
-  MOCK_SUMMARY.var_columns = [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
+  mockGeneLayout.names = names;
+  MOCK_SUMMARY.var_columns = ids && !names ? MOCK_ID_COLS.filter((c) => c !== 'symbol' && c !== 'description') : [...(ids ? MOCK_ID_COLS : MOCK_SYMBOL_COLS)];
   BASE_VAR.splice(0, BASE_VAR.length, ...MOCK_SUMMARY.var_columns);
 }
 
@@ -344,7 +347,7 @@ const MOCK_COLORSCALES = ['Aggrnyl', 'Blues', 'Cividis', 'Inferno', 'Magma', 'Or
 /** sclab's reason for a step that reads X while a Zarr opened lazily is not loaded */
 const LOAD_FIRST = 'Load the data into memory first';
 /** The steps sclab runs on a Zarr not loaded yet (lazy_ok, dev31); the others give LOAD_FIRST. */
-const LAZY_OK = new Set(['neighbors', 'umap', 'cluster', 'transfer_metadata', 'guided_pseudotime', 'attach_metadata', 'gene_expression', 'combine_doublets']);
+const LAZY_OK = new Set(['neighbors', 'umap', 'cluster', 'transfer_metadata', 'guided_pseudotime', 'attach_metadata', GENE_INFO_STEP, 'gene_expression', 'combine_doublets']);
 
 /** Cells of the mock's files with no X or no counts layer (the designer's example: 6,505 of 8,057 exact). */
 const EXPR_CELLS = 8_057;
@@ -524,6 +527,16 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'key', label: 'Dataset key', options: { source: 'dynamic' } }),
       P({ type: 'Choice', name: 'columns', label: 'Columns', multiple: true, options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
       P({ type: 'Bool', name: 'overwrite', label: 'Overwrite', default: false }),
+    ] }),
+  // sclab_web.gene_info (docs/contracts/gene-info.md): a gene table's columns attached to var
+  STEP({ name: GENE_INFO_STEP, description: GENE_INFO_TITLE, label: GENE_INFO_TITLE, short_label: 'Gene info', category: 'processing', order: 6, run_label: GENE_INFO_TITLE,
+    params: [
+      P({ type: 'File', name: 'path', label: 'Table', default: null, accept: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz'], kind: 'gene_table', record_as: null, what: 'File' }),
+      P({ type: 'Choice', name: 'id_column', label: 'ID column', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'match_on', label: 'Match on', options: { source: 'dynamic' }, default: null }),
+      P({ type: 'Choice', name: 'columns', label: 'Columns', multiple: true, options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
+      P({ type: 'Choice', name: 'if_exists', label: 'If a column exists', options: { source: 'dynamic' }, default: 'replace' }),
+      P({ type: 'Data', name: 'source', label: 'Source', default: null }),
     ] }),
   STEP({ name: 'gene_expression', description: 'Gene Expression', label: 'Gene expression', short_label: 'Expression', order: 1000, run_label: 'Plot expression',
     params: [
@@ -1147,6 +1160,8 @@ export class MockBackend implements Backend {
     this.kdEdits.clear(); // sclab's set_workflow forgets the Keep / Drop slots' edits
     return warnings;
   }
+  /** tests: how long a gene_table.* call takes */
+  gffMs = 30;
   /** features installed with packages.install (lost on Stop, like the Python process) */
   private installed = new Set<string>();
   /** DE results by uns key (web-side registry, kind "de") */
@@ -1246,6 +1261,7 @@ export class MockBackend implements Backend {
     }
     // the steps that need counts while there is no Raw counts layer (rpc's reason, after sclab's own)
     if (NEEDS_COUNTS_STEPS.has(step) && this.noCounts()) return { ...panel, reason: NEEDS_COUNTS };
+    if (step === GENE_INFO_STEP) return geneInfoPanel(panel, values, this.tables.get(String(values.path ?? '')), this.vf());
     if (step !== 'attach_metadata') return panel;
     const path = String(values.path ?? '');
     const target = values.target === 'var' ? 'var' : 'obs';
@@ -1387,15 +1403,30 @@ export class MockBackend implements Backend {
     }
   }
 
+  /** Attach gene info's run (mockGeneInfo): the var columns written; the recorded params */
+  private attachGeneInfo(values: Record<string, unknown>): Record<string, unknown> {
+    const text = this.tables.get(String(values.path));
+    if (text === undefined) throw valueError('No such file or directory');
+    const v = this.vf();
+    const out = geneInfoRun(values, text, v as never);
+    MOCK_SUMMARY.var_columns = v.cols.map((c) => c.name);
+    this.geneInfoDirty = true;
+    return out;
+  }
+  /** var columns Attach gene info added (dropped on open) */
+  private geneInfoDirty = false;
+
   /** synthetic adata.obs / adata.var, built on first use */
   private obsFrame: MockFrame | null = null;
   private varFrame: MockFrame | null = null;
   private varIds = false;
+  private varNames = true;
   /** adata.var, built on first use (again after setMockGeneLayout switched the layout) */
   private vf(): MockFrame {
-    if (!this.varFrame || this.varIds !== mockGeneLayout.ids) {
+    if (!this.varFrame || this.varIds !== mockGeneLayout.ids || this.varNames !== mockGeneLayout.names) {
       this.varFrame = mockVar();
       this.varIds = mockGeneLayout.ids;
+      this.varNames = mockGeneLayout.names;
     }
     return this.varFrame;
   }
@@ -1777,6 +1808,11 @@ export class MockBackend implements Backend {
 
   /** the next open: back to the file's cells and columns */
   private resetSelectionEdits() {
+    if (this.geneInfoDirty) {
+      MOCK_SUMMARY.var_columns = [...BASE_VAR];
+      this.varFrame = null;
+      this.geneInfoDirty = false;
+    }
     if (this.columns.dirty) {
       MOCK_SUMMARY.obs = JSON.parse(JSON.stringify(BASE_OBS));
       MOCK_SUMMARY.var_columns = [...BASE_VAR];
@@ -2588,6 +2624,8 @@ export class MockBackend implements Backend {
           return await l.use(p.sha256, p.use);
         case 'files.set_organisms':
           return await l.setOrganisms(p.sha256, p.organisms ?? null);
+        case 'files.set_meta':
+          return await l.setMeta(p.sha256, p.meta ?? null);
         case 'files.head':
           return await l.head(p.sha256, p.bytes);
         case 'files.clear':
@@ -2626,7 +2664,7 @@ export class MockBackend implements Backend {
     const p = params as Record<string, any>;
     let result: unknown;
     if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
-    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay') await this.libTables(params);
+    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.')) await this.libTables(params);
     if (method === 'resources.get') this.cancelled = false;
     const d76 = await this.dev76.call(method, p, opts);
     if (d76) return d76.result as ResultOf<M>;
@@ -2940,7 +2978,7 @@ export class MockBackend implements Backend {
         if (this.rolesPending() && p.step !== ROLES_STEP) throw valueError(SET_ROLES_FIRST);
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
         // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
-        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
+        const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === GENE_INFO_STEP || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
         await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         // tests: a step that fails (sclab records the failed run; rpc raises StepFailed)
         if (this.failSteps.has(p.step)) throw new BackendError({ type: 'StepFailed', message: `RuntimeError: ${p.step} failed (mock)` });
@@ -2958,6 +2996,7 @@ export class MockBackend implements Backend {
           if (panel.reason) throw valueError(panel.reason);
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
           if (p.step === 'attach_metadata') this.attach(params);
+          if (p.step === GENE_INFO_STEP) params = this.attachGeneInfo(params);
           if (p.step === ROLES_STEP) params = this.rolesRun(params);
           if (p.step === TRANSFORM_STEP) params = this.transformRun(params);
           // the plugin records its resolved params and whether it normalized the counts
@@ -2992,6 +3031,7 @@ export class MockBackend implements Backend {
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
         result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry, plot: this.runPlot(p.step, p.slot) };
+        if (p.step === GENE_INFO_STEP && params) (result as { done?: string | null }).done = geneInfoDone(params);
         break;
       case 'results.list':
         result = [...this.results.values()].map((r) => r.info);
@@ -3076,6 +3116,23 @@ export class MockBackend implements Backend {
         await sleep(40);
         result = frameTable(this.vf(), 'gene', 'gene', p);
         break;
+      // Make gene table (mockGeneInfo: plain-text GFF3 / GTF of the library)
+      case 'gene_table.scan':
+      case 'gene_table.preview':
+      case 'gene_table.make': {
+        const text = this.tables.get(String(p.path));
+        const name = String(p.path).split('/').pop() ?? String(p.path);
+        opts?.onEvent?.({ type: 'progress', label: 'Reading', done: 0, total: text?.length ?? 0 });
+        await sleep(this.gffMs);
+        try {
+          if (text === undefined) throw new Error('No such file or directory');
+          result = method === 'gene_table.scan' ? gffScan(name, text) : method === 'gene_table.preview' ? gffPreview(text, p as never) : gffMake(name, text, p as never);
+        } catch (e) {
+          throw valueError(e instanceof Error ? e.message : String(e));
+        }
+        opts?.onEvent?.({ type: 'progress', label: 'Reading', done: text.length, total: text.length });
+        break;
+      }
       case 'var.label_info': {
         await sleep(20);
         const f = this.vf();
@@ -3411,7 +3468,11 @@ export class MockBackend implements Backend {
         const sum = (p.entries as { step: string; params?: unknown }[]).flatMap((e, i) => (hasSummary(e.params) ? [`step ${i + 1} (${e.step}): summarized params (from adata.uns) cannot be replayed`] : []));
         if (sum.length) throw valueError(`Cannot replay the loaded history here, nothing was applied:\n${sum.join('\n')}`);
         this.dev76.replayCheck(p.entries);
-        for (const [i, e] of (p.entries as { step: string }[]).entries()) await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
+        for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {
+          await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
+          // Attach gene info writes its columns again (its recorded params)
+          if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_STEP) this.attachGeneInfo({ ...e.params });
+        }
         result = { ...MOCK_SUMMARY, name: this.name };
         break;
       }

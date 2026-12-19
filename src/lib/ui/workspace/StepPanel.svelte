@@ -4,7 +4,7 @@
      needing an extra package"); a step with a size model shows its memory/time line above Run ("Per-step size check").
      After QC, the size check's notice sits on the QC panel and the next step's ("Size check after QC", SizeNotice).
      Guided Pseudotime: its three sections, Cells · Order · Fit with Start at its end (PseudotimeSections), instead of the
-     generic fields; its actions (PseudotimeActions). Doublet Detection: its "Combine calls" area below the actions
+     generic fields; its actions (PseudotimeActions). Attach gene info: its fields (GeneInfoFields). Doublet Detection: its "Combine calls" area below the actions
      (CombineCalls). A Keep / Drop slot (sclab's filter_rows in a workflow): its filters to edit (KeepDropFilters; an
      older sclab without `columns`: muted lines), the count ("Keeps 71 of 300 cells", live while editing; once it ran
      "Kept 71 of 300 cells" until the next edit), Show on plot (keepDropPreview) and the button with sclab's run_label
@@ -45,6 +45,8 @@
   import { glossaryScope } from '../../state/glossary.svelte';
   import PseudotimeActions from './PseudotimeActions.svelte';
   import PseudotimeSections from './PseudotimeSections.svelte';
+  import GeneInfoFields from './GeneInfoFields.svelte';
+  import { GENE_INFO_STEP } from '../../state/geneInfoStep';
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
   import StepStrip from './StepStrip.svelte';
@@ -472,6 +474,8 @@
       {:else}
         {#if gp}
           <PseudotimeSections key={name} />
+        {:else if schema?.name === GENE_INFO_STEP}
+          <GeneInfoFields key={name} {panel} values={vals} locked={ctlOff} />
         {:else if kdView}
           <div class="kd" role="group" aria-label="Filters">
             {#if kdCols}

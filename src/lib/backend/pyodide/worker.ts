@@ -502,7 +502,7 @@ let library: FileLibrary | null = null;
 /** sha256 -> the name mounted under /files/<sha256>/ */
 const mounted = new Map<string, string>();
 /** the calls whose params may name a library file */
-const LOCALIZE = new Set(['step.panel_state', 'step.run', 'step.action', 'table.preview', 'session.replay']);
+const LOCALIZE = new Set(['step.panel_state', 'step.run', 'step.action', 'table.preview', 'session.replay', 'gene_table.scan', 'gene_table.preview', 'gene_table.make']);
 
 async function lib(): Promise<FileLibrary> {
   if (library) return library;
@@ -563,6 +563,8 @@ async function filesCall(id: number, method: string, p: any): Promise<unknown> {
       return l.use(p.sha256, p.use);
     case 'files.set_organisms':
       return l.setOrganisms(p.sha256, p.organisms ?? null);
+    case 'files.set_meta':
+      return l.setMeta(p.sha256, p.meta ?? null);
     case 'files.head':
       return l.head(p.sha256, p.bytes);
     case 'files.clear':
