@@ -220,6 +220,9 @@ export function controlsOf(spec: ViewSpec): PlotControls {
     emphasize_values: c.emphasize_values !== false,
     colorscale: colormapOf(spec.web?.colorscale),
     scale_color: scaleOf(sc.color),
+    // older views have neither: labels off, high values on top
+    labels_on_plot: spec.web?.labels === true,
+    high_on_top: spec.web?.high_on_top !== false,
   };
 }
 
@@ -272,6 +275,8 @@ export function specOf(p: PinState, base: { id: string; name: string; created: s
       size: [Math.round(p.size[0]), Math.round(p.size[1])],
       colorscale: c.colorscale,
       scales: { x: c.scale_1, y: c.scale_2, color: c.scale_color },
+      labels: c.labels_on_plot,
+      high_on_top: c.high_on_top,
       ...(dist && { dist }),
       ...(dims === '3D' && p.camera && { camera: cameraToJSON(p.camera) }),
     },
@@ -289,7 +294,7 @@ export function stateKey(c: PlotControls, zoom: View | null, cam: CameraState | 
   const d0 = dims === '1D' ? distOf(c) : null;
   const d = d0 && { ...d0, scale: scaleOfDist(d0) };
   const a3 = dims === '3D' ? c.selected_axes_3 : '';
-  return JSON.stringify([c.data_key, dims, c.selected_axes_1, c.selected_axes_2, a3, c.scale_1, c.scale_2, c.color, g, d, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, c.scale_color, z, k]);
+  return JSON.stringify([c.data_key, dims, c.selected_axes_1, c.selected_axes_2, a3, c.scale_1, c.scale_2, c.color, g, d, c.marker_size, c.marker_opacity, c.aspect_equal, c.enable_hover_info, c.emphasize_values, c.colorscale, c.scale_color, !!c.labels_on_plot, c.high_on_top !== false, z, k]);
 }
 
 /** Whether a plot tab still shows the state `base` (a `stateKey`): the same controls, and the same zoom and camera up to

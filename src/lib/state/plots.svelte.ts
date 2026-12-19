@@ -15,6 +15,7 @@ import { groupLabel } from './resultKinds';
 import { openPlot, requestedControls, stepPlot, type PlotSpec } from './workflowPlot';
 import { catColumns, dataSig, genesKey, genesName, nValues, OPTS_DEF, splitOff, scTarget, trendFit, xKind, type GenesOpts, type GenesSpec, type Shortcut } from './genes';
 import { geneLabels } from './geneLabels.svelte';
+import type { SideMemory } from './plotTab';
 
 export const MAIN = 'main';
 
@@ -107,6 +108,10 @@ export interface PlotControls {
   colorscale: Colorscale | null;
   /** web only: how a numeric color (a column or a gene) maps onto the colormap: Linear, Log or Log (x+1) */
   scale_color: AxisScale;
+  /** web only: a categorical color's names on the plot (docs/contracts/plot-tab.md §4); off by default */
+  labels_on_plot: boolean;
+  /** web only: a gene color draws its high values on top (else in the fixed shuffled order); on by default */
+  high_on_top: boolean;
 }
 
 /** A scatter tab colored by a gene or an obs column ("UMAP · CD3E", "UMAP · leiden"). */
@@ -496,16 +501,21 @@ export function freshControls(dataKey = 'metadata', axes: [string, string] = [''
     emphasize_values: true,
     colorscale: null,
     scale_color: 'linear',
+    labels_on_plot: false,
+    high_on_top: true,
   };
 }
 
 /** Controls kept from before the scales (a stored dataset record): log_axes_1 / log_axes_2 as Log, else Linear; the
- *  color Linear; the 1D plot as it showed (distWithScale). */
+ *  color Linear; the 1D plot as it showed (distWithScale); from before the Plot tab's labels: labels off, high values
+ *  on top. */
 export function withScales(c: PlotControls): PlotControls {
   const o = c as PlotControls & { log_axes_1?: unknown; log_axes_2?: unknown };
   const meta = c.data_key === 'metadata';
   return {
     ...c,
+    labels_on_plot: o.labels_on_plot === true,
+    high_on_top: o.high_on_top !== false,
     dist: c.dist ? distWithScale(c.dist) : c.dist,
     scale_1: meta ? scaleOf(c.scale_1, o.log_axes_1 ? 'log' : 'linear') : 'linear',
     scale_2: meta ? scaleOf(c.scale_2, o.log_axes_2 ? 'log' : 'linear') : 'linear',
@@ -590,6 +600,10 @@ class Plots {
   handEdited = $state(false);
   /** categories highlighted on the main plot */
   mainHighlight = $state<number[]>([]);
+  /** The Plot tab's sides as each cell plot last left them (plotTab.ts), by MAIN or tab id; for the session only. */
+  sides = $state<Record<string, SideMemory>>({});
+  /** The Plot tab's "More options" open (collapsed to start; kept while the inspector switches tabs). */
+  moreOpen = $state(false);
   /** The period of a cyclic pseudotime column (null: not cyclic); set by the pseudotime store. */
   periodOf: (column: string) => number | null = () => null;
   private seq = 0;
@@ -1185,6 +1199,22 @@ class Plots {
     } else if (!cur) this.setMain(next);
   }
 
+  /** The Plot tab's memory of the cell plot in view ({} for none or a result figure). */
+  get shownSides(): SideMemory {
+    const id = this.shownId;
+    return (id && this.sides[id]) || {};
+  }
+
+  /** The Plot tab switched a side (plotTab.ts withAxesSide, withColorSide): its memory, then the controls it shows
+   *  (unchanged controls: only the memory). */
+  setSides(mem: SideMemory, next: PlotControls | null = null) {
+    const id = this.shownId;
+    const base = this.shownBase();
+    if (!id || !base) return;
+    this.sides = { ...this.sides, [id]: mem };
+    if (next && next !== base) this.commit(next);
+  }
+
   /** Dimensions of the cell plot in view (the Dimensions switch). */
   setDims(d: Dims) {
     const base = this.shownBase();
@@ -1242,6 +1272,10 @@ class Plots {
     const i = this.tabs.findIndex((t) => t.id === id);
     if (i < 0) return;
     this.tabs = this.tabs.filter((t) => t.id !== id);
+    if (this.sides[id]) {
+      const { [id]: _gone, ...rest } = this.sides;
+      this.sides = rest;
+    }
     if (this.current === id) this.current = i > 0 ? this.tabs[i - 1].id : MAIN;
   }
 
@@ -1274,6 +1308,7 @@ class Plots {
     this.followColor = true;
     this.handEdited = false;
     this.mainHighlight = [];
+    this.sides = {};
   }
 }
 

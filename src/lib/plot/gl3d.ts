@@ -8,6 +8,7 @@
 // demand (one rAF per change), not continuously.
 import type { PlotTheme } from './colormaps';
 import { SIZE_FACTORS, slotColors, type Encoded } from './encode';
+import { drawLabels, LABEL_BOX_H, labelFont, type Placed } from './catLabels';
 import {
   type CameraState,
   FAR,
@@ -190,6 +191,8 @@ export class Scatter3D {
   private posDirty = false;
   private attrDirty = false;
   private norm: Normalization | null = null;
+  /** "Labels on plot": the categories' names at their medians (data units), floating, no collision handling */
+  private cats: { k: number; text: string; count: number; x: number; y: number; z: number; dim: boolean }[] = [];
   private radius = 0.87;
 
   // view
@@ -315,6 +318,12 @@ export class Scatter3D {
       const home = homeCamera(this.radius, this.w / this.h);
       this.go(first ? home : { ...this.cam, dist: home.dist, target: home.target }, fit === 'ease');
     }
+    this.render();
+  }
+
+  /** The category labels (data units; [] for none): drawn over the points at their projected medians. */
+  setLabels(list: { k: number; text: string; count: number; x: number; y: number; z?: number; dim?: boolean }[]) {
+    this.cats = list.filter((l) => l.z !== undefined).map((l) => ({ k: l.k, text: l.text, count: l.count, x: l.x, y: l.y, z: l.z!, dim: !!l.dim }));
     this.render();
   }
 
@@ -532,6 +541,19 @@ export class Scatter3D {
         ctx.lineWidth = width;
         ctx.stroke();
       }
+    }
+    if (this.cats.length && this.norm) {
+      // category labels float at their medians: no collision handling in 3D
+      const { center: c, scale: k } = this.norm;
+      const vp = viewProj(this.cam, this.w, this.h);
+      ctx.font = labelFont(st.theme.font);
+      const placed: Placed[] = [];
+      for (const l of this.cats) {
+        const q = project(vp, [(l.x - c[0]) * k[0], (l.y - c[1]) * k[1], (l.z - c[2]) * k[2]], this.w, this.h, nearOf(this.cam.dist));
+        if (!q || !Number.isFinite(q.x) || !Number.isFinite(q.y)) continue;
+        placed.push({ k: l.k, text: l.text, count: l.count, x: q.x, y: q.y, w: ctx.measureText(l.text).width, h: LABEL_BOX_H, dim: l.dim, shown: true });
+      }
+      drawLabels(ctx, placed, st.theme);
     }
     // the origin leaves room for a label on any side: the axis (30) plus the widest label
     ctx.font = `${st.theme.fsSm}px ${st.theme.font}`;

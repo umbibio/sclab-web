@@ -18,6 +18,7 @@ import { stripColor } from './stripColor';
 import type { AxisScale } from './scale';
 import { scaleSuffix } from './scaleText';
 import { autoMarkerSize, buildAtlas, drawPoints, equalize, fitView, type Rect, type View } from './render';
+import { catMedians, labelBoxes, labelFont, placeLabels, type Placed } from './catLabels';
 
 export const THUMB_W = 288;
 export const THUMB_H = 176;
@@ -32,7 +33,7 @@ const PAD = 10;
 export function encodeView(c: PlotControls, pos: Positions, color: PlotColor | null): Encoded {
   const isGene = color?.kind === 'numeric' && !!color.gene;
   const colorscale = isGene ? (c.gene?.colorscale ?? 'Oryel') : (c.colorscale ?? 'viridis');
-  return encode(pos.n, color, { highlight: [], colorscale, emphasize: c.emphasize_values, gene: isGene, scale: c.scale_color });
+  return encode(pos.n, color, { highlight: [], colorscale, emphasize: c.emphasize_values, gene: isGene, scale: c.scale_color, highOnTop: !isGene || c.high_on_top !== false });
 }
 
 /** The data window shown: the saved zoom, else the whole data. */
@@ -107,12 +108,14 @@ export function viewFigure(
   const boxW = w - BOX.l - BOX.r;
   const boxH = h - BOX.t - BOX.b;
   const rect: Rect = { l: PAD, t: PAD, w: Math.max(10, boxW - 2 * PAD - (lw ? lw + 8 : 0)), h: Math.max(10, boxH - 2 * PAD) };
+  const view = windowOf(c, pos, rect, zoom);
   return {
+    labels: viewLabels(c, pos, color, view, rect, theme),
     w,
     h,
     box: { l: BOX.l, t: BOX.t },
     rect,
-    view: windowOf(c, pos, rect, zoom),
+    view,
     diameter: autoMarkerSize(pos.n, rect.w, rect.h) * c.marker_size,
     opacity: c.marker_opacity,
     theme,
@@ -129,6 +132,19 @@ export function viewFigure(
     vmin,
     vmax,
   };
+}
+
+/** A view's category labels ("Labels on plot") placed as the plot places them; none when off. */
+function viewLabels(c: PlotControls, pos: Positions, color: PlotColor | null, v: View, rect: Rect, theme: PlotTheme): Placed[] {
+  if (!c.labels_on_plot || color?.kind !== 'categorical') return [];
+  const meds = catMedians(color.codes, color.categories, color.na_code, pos.x, pos.y);
+  if (!meds.length) return [];
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return [];
+  ctx.font = labelFont(theme.font);
+  const sx = (x: number) => rect.l + ((x - v.x0) / (v.x1 - v.x0)) * rect.w;
+  const sy = (y: number) => rect.t + rect.h - ((y - v.y0) / (v.y1 - v.y0)) * rect.h;
+  return placeLabels(labelBoxes(meds, (m) => ({ x: sx(m.x), y: sy(m.y) }), (t) => ctx.measureText(t).width), rect);
 }
 
 type Categorical = Extract<PlotColor, { kind: 'categorical' }>;
