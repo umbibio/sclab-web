@@ -272,6 +272,7 @@
     padding: 24px 0;
     box-sizing: border-box;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     background: var(--sc-scrim);
     cursor: default;
     text-align: left;
@@ -340,6 +341,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     display: grid;
     grid-template-columns: 300px minmax(0, 1fr);
     gap: var(--sc-s-4);

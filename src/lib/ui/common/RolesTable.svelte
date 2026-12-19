@@ -161,6 +161,7 @@
   .wrap.scroll {
     max-height: calc(7 * 36px);
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   table {
     width: 100%;

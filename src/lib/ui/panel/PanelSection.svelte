@@ -46,6 +46,7 @@
     max-height: 40%;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     border-top: 1px solid var(--sc-rail-line, var(--sc-line-soft));
   }
   .sec.grow {

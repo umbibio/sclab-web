@@ -85,6 +85,7 @@
     gap: 2px;
     border-right: 1px solid var(--sc-line-soft);
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   nav h2 {
     margin: 0 0 var(--sc-s-3) var(--sc-s-2);
@@ -117,6 +118,7 @@
     min-width: 0;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     box-sizing: border-box;
     padding: var(--sc-s-6) 32px 48px;
   }

@@ -99,6 +99,7 @@
     flex: 0 0 260px;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     gap: 2px;

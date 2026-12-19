@@ -135,6 +135,7 @@
     margin: var(--sc-s-2) var(--sc-s-3) var(--sc-s-3);
     padding: var(--sc-s-3);
     overflow: auto;
+    scrollbar-gutter: stable;
     background: var(--sc-surface);
     border: 1px solid var(--sc-line-soft);
     border-radius: var(--sc-r-md);

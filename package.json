@@ -37,6 +37,7 @@
     "test:next-step": "node scripts/test-next-step.mjs",
     "test:queue-model": "node scripts/test-queue-model.mjs",
     "test:queue-ui": "node scripts/test-queue-ui.mjs",
+    "test:scrollbars": "node scripts/test-scrollbars.mjs",
     "test:progress-strip": "node scripts/test-progress-strip-ui.mjs",
     "test:plot-effects": "node scripts/test-plot-effects.mjs",
     "test:genes": "node scripts/test-genes.mjs",

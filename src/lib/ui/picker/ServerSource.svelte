@@ -228,6 +228,7 @@
   .body {
     max-height: 620px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .row {
     align-items: center;

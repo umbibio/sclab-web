@@ -68,6 +68,7 @@
   .body {
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-4) var(--sc-s-4);
   }
 </style>

@@ -1543,6 +1543,7 @@
   .legend.cat {
     max-height: calc(100% - 108px);
     overflow: auto;
+    scrollbar-gutter: stable;
     box-sizing: border-box;
     background: var(--sc-surface);
     border: 1px solid var(--sc-line);

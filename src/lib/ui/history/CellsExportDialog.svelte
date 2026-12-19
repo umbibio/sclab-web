@@ -129,6 +129,7 @@
     align-items: flex-start;
     justify-content: center;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 72px 0 var(--sc-s-6);
     box-sizing: border-box;
     background: var(--sc-scrim);
@@ -192,6 +193,7 @@
   .list {
     max-height: 200px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-md);
   }

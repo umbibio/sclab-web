@@ -506,6 +506,7 @@
   .mscroll {
     max-height: 320px;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
   }

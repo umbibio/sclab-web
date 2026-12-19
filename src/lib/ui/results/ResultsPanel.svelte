@@ -116,6 +116,7 @@
     right: var(--sc-s-3);
     max-height: 360px;
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     padding: var(--sc-s-1);
