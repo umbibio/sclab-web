@@ -44,6 +44,9 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'GFF/GTF', expansion: 'gene annotation file', meaning: 'Gene positions and attributes for a genome', match: /\bGFF\/GTF\b/ },
   { term: 'feature type', expansion: 'feature type', meaning: 'The kind of record, such as gene or mRNA', match: /\b[Ff]eature type\b/ },
   { term: 'attribute', expansion: 'attribute', meaning: 'A named field on each record, such as ID or Name', match: /\b[Aa]ttributes?\b/ },
+  // docs/contracts/datasets-files-pages.md §3 (final)
+  { term: 'restore point', expansion: 'restore point', meaning: 'A saved copy of the data before a step · lets you go back to it', match: /\b[Rr]estore points?\b/ },
+  { term: 'fingerprint', expansion: 'fingerprint', meaning: "A short code computed from a file's contents · tells copies and changed files apart", match: /\b[Ff]ingerprints?\b/ },
   // not in the final list: the draft texts (docs/contracts/glossary.md)
   { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
   { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },

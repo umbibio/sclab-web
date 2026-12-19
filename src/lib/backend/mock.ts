@@ -2515,6 +2515,17 @@ export class MockBackend implements Backend {
         this.liveRestore(p.id);
         return withId(this.summary()) as ResultOf<M>;
       }
+      case 'dataset.duplicate': {
+        const from = (p.id as string | null | undefined) ?? this.liveActive;
+        this.liveStash();
+        const k = from ? this.liveKept.get(from) : undefined;
+        if (!from || !k) throw new BackendError({ type: 'LookupError', message: `${from} is not in memory` });
+        await this.work(600, 'Duplicating', opts);
+        const id = `k${++this.liveSeq}`;
+        this.liveKept.set(id, { ...JSON.parse(JSON.stringify(k)), name: p.name });
+        if (this.liveBytes.has(from)) this.liveBytes.set(id, this.liveBytes.get(from)!);
+        return { id, name: p.name, bytes: this.liveSize(id) } as ResultOf<M>;
+      }
       case 'dataset.unload': {
         const gone: string[] = [];
         let bytes = 0;
@@ -3347,6 +3358,14 @@ export class MockBackend implements Backend {
         this.snaps.add(p.id);
         result = { id: p.id, bytes: 0.35 * GB, seconds: 1.5 };
         break;
+      case 'snapshot.copy': {
+        const src = this.dsSnaps.get(p.from);
+        if (!src) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.from}` });
+        await this.work(600, 'Copying browser copy', opts);
+        this.dsSnaps.set(p.to, JSON.parse(JSON.stringify(src)));
+        result = { id: p.to, bytes: 0.4 * GB, seconds: 0.6 };
+        break;
+      }
       case 'snapshot.restore':
         if (p.dir === 'datasets') {
           const s = this.dsSnaps.get(p.id);

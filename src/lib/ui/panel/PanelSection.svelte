@@ -1,5 +1,5 @@
 <!-- A section of the left panel (spec 2026-12-17): a header that collapses it (chevron, name, muted count; `actions` on
-     the right) and its content. The section scrolls on its own; the header sticks while it does. -->
+     the right, then `expand`: a small icon button that opens the section's page, "Open Datasets page") and its content. The section scrolls on its own; the header sticks while it does. -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import Icon from '../Icon.svelte';
@@ -13,6 +13,7 @@
     actions,
     children,
     grow = false,
+    expand,
   }: {
     id: string;
     title: string;
@@ -23,6 +24,8 @@
     children: Snippet;
     /** takes the rest of the panel (Files); else its content height up to 40 % (Datasets) */
     grow?: boolean;
+    /** the section's page (docs/contracts/datasets-files-pages.md §0): its tooltip and what opens it */
+    expand?: { label: string; run: () => void };
   } = $props();
 </script>
 
@@ -34,6 +37,11 @@
       {#if count != null}<span class="count">{count}</span>{/if}
     </button>
     {#if actions && !collapsed}<span class="acts">{@render actions()}</span>{/if}
+    {#if expand}
+      <button type="button" class="exp" data-sc="btn-icon" aria-label={expand.label} title={expand.label} data-panel-page={id} onclick={expand.run}>
+        <Icon name="maximize-2" size={12} />
+      </button>
+    {/if}
   </div>
   {#if !collapsed}
     <div class="body" id="lp-{id}-body">{@render children()}</div>
@@ -101,5 +109,18 @@
   }
   .body {
     padding: 0 0 var(--sc-s-2);
+  }
+  .exp {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: var(--sc-muted);
+  }
+  .exp:hover {
+    color: var(--sc-ink);
   }
 </style>

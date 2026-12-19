@@ -1,0 +1,71 @@
+# Datasets and Files pages (designer spec, 2026-12-19)
+
+**SPEC (strings verbatim)**
+
+0) Navigation
+- Page nav order: Analyze · Datasets · Files · History & tables · Workflows · Settings. Page titles: "Datasets", "Files".
+- Each left panel section header gets a small expand icon button on the right, tooltip "Open Datasets page" / "Open Files page".
+- The end of the Files section also gets a quiet link "All files →".
+- The left panel stays the quick switcher.
+
+1) Datasets page
+- Top line: the memory bar summary, "2.1 of 4.0 GB", with the link "Memory settings". Per-dataset memory shows in the table. Settings › Memory keeps the full breakdown. No duplicated actions except Close.
+- Table, one row per dataset held. Columns:
+  - Name, with an accent tag "Open" on the current one
+  - Cells × genes
+  - Memory
+  - Genome (tags)
+  - Steps (the History count)
+  - Restore points
+  - Saved: "2 h ago", or amber "Unsaved changes", or "Never"
+  - Location (browser or server icon)
+- Clicking a row selects it and shows a details panel on the right (320 px):
+  - Source file name and "Fingerprint 3f2a…9c1d"
+  - Opened time
+  - Genome(s), editable like file tags
+  - The last 3 History entries, with "Open History"
+  - Actions: "Open" (switch), "Rename", "Save…", "Export…", "Duplicate", "Start over…", "Close"
+- The same actions are in each row's ⋯ menu.
+- Duplicate: makes "pbmc-12k copy" in memory, with History and restore points. If it would push memory over 80%, it confirms first: "Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after". Toast "Duplicated as pbmc-12k copy".
+- Empty: "No datasets open", with an "Open…" button.
+
+2) Files page
+- Toolbar:
+  - a filter field "Filter files" (matches name, notes, tags);
+  - "Group by" select: What it's for (default), Kind, Genome, Organism, Step, Location, None;
+  - filter chips with menus: "Genome", "Kind", "Location", "Used by". An active chip shows its value, e.g. "Genome: ME49 ×";
+  - "Add files" (primary). With a server connected it's a menu: "To this browser" / "To server".
+- Table, sticky header, sortable columns, virtualized rows so hundreds of files scroll smoothly. Group headers are collapsible section rows with counts.
+  - Columns: checkbox, Name (kind icon, middle-truncated), Kind, Genome (tags), Size, Location (icons), Used by ("Attach Metadata +1"), Modified.
+  - Column menu adds: Organism, Made from, License, Fingerprint, Notes.
+  - Kind names: "Dataset (.h5ad)", "10x matrix", "Gene annotation (GFF/GTF)", "Table", "Gene table", "Gene set", "Markers", "Model", "Workflow", "Other".
+- Bulk: with rows checked, the toolbar is replaced by "3 selected", then "Set genome…", "Copy to server", "Copy to this browser", "Download", "Delete", "Clear selection".
+  - Copy, not move, as decided for drag. To move, the user copies, then deletes.
+  - Delete confirm: "Delete 3 files? · they're removed from this browser and the server", naming only the locations involved.
+- Details panel (right, 320 px) when exactly one row is selected:
+  - The name, editable in place.
+  - Kind.
+  - Genome tags (the chips editor). Organism is shown read-only, derived from the genome.
+  - "Notes": a textarea, placeholder "What this file is for".
+  - "Made from toxo.gff · Make gene table", with a link to the source file.
+  - License and citation (resources).
+  - Fingerprint.
+  - Locations, each with its size.
+  - "Used by": a list of History entries, each linking to History.
+  - Actions by kind:
+    - "Download".
+    - "Make gene table…" for GFF/GTF.
+    - "Use in Attach Metadata" (tables) / "Use in Attach gene info" (gene tables), which open the step with the file picked.
+    - "Delete".
+- Several rows checked: the panel shows "3 files" with Genome editable for all, and the total size.
+- Empty: "No files yet · drop them here or use Add files". Dropping files anywhere on the page adds them (to this browser, or asks which when a server is connected).
+- No match: "No files match · Clear filters".
+- The page's Group by and filters are remembered separately from the left panel's.
+
+3) Glossary additions
+- "restore point": "A saved copy of the data before a step · lets you go back to it".
+- "fingerprint": "A short code computed from a file's contents · tells copies and changed files apart".
+
+**Notes**
+- Notes and renames persist wherever file metadata lives today; reuse it.
+- Rename on server files goes through serverfiles.

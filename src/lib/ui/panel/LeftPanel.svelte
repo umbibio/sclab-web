@@ -1,5 +1,6 @@
-<!-- The left panel (spec 2026-12-17, "Files in the left panel"). Expanded (260 px): the workspace's sections as compact
-     rows with the collapse button, then Datasets (its content height, up to 40 %) and Files (the rest, scrolling on its
+<!-- The left panel (spec 2026-12-17, "Files in the left panel"). Expanded (260 px): the workspace's pages as compact
+     rows (Analyze · Datasets · Files · History & tables · Workflows; docs/contracts/datasets-files-pages.md §0) with the
+     collapse button, then Datasets (its content height, up to 40 %) and Files (the rest, scrolling on its
      own), each collapsing on its sticky header; Settings and the version pinned at the bottom. Collapsed: the rail
      (Rail.svelte), whose Files icon opens the panel with Files expanded. Open and collapsed states are remembered per
      browser (state/leftPanel.svelte.ts). -->
@@ -9,6 +10,7 @@
   import { leftPanel } from '../../state/leftPanel.svelte';
   import { ui, type Section } from '../../state/ui.svelte';
   import { PANEL_TEXT as P } from '../../files';
+  import { NAV_TEXT } from '../../pages';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import Rail from '../workspace/Rail.svelte';
@@ -17,9 +19,11 @@
   import PanelSection from './PanelSection.svelte';
 
   const ITEMS: [Section, string, IconName][] = [
-    ['analyze', 'Analyze', 'chart-scatter'],
-    ['data', 'History & tables', 'history'],
-    ['workflows', 'Workflows', 'workflow'],
+    ['analyze', NAV_TEXT.analyze, 'chart-scatter'],
+    ['datasets', NAV_TEXT.datasets, 'database'],
+    ['files', NAV_TEXT.files, 'files'],
+    ['data', NAV_TEXT.data, 'history'],
+    ['workflows', NAV_TEXT.workflows, 'workflow'],
   ];
   const off = (id: Section) => id === 'data' && datasets.none;
 </script>
@@ -52,7 +56,14 @@
         <Icon name="panel-left-close" size={16} />
       </button>
     </div>
-    <PanelSection id="datasets" title={P.datasets} count={datasets.list.length} collapsed={leftPanel.collapsed.datasets} ontoggle={() => leftPanel.toggle('datasets')}>
+    <PanelSection
+      id="datasets"
+      title={P.datasets}
+      count={datasets.list.length}
+      collapsed={leftPanel.collapsed.datasets}
+      ontoggle={() => leftPanel.toggle('datasets')}
+      expand={{ label: NAV_TEXT.openDatasets, run: () => ui.goto('datasets') }}
+    >
       <DatasetsList />
     </PanelSection>
     <FilesPanel />

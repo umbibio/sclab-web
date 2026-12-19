@@ -42,6 +42,8 @@
   import TopBar from './TopBar.svelte';
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
+  import DatasetsPage from '../datasets/DatasetsPage.svelte';
+  import FilesPage from '../files/FilesPage.svelte';
   import UmapExplorer from '../debug/UmapExplorer.svelte';
   import { debugFlags } from '../../state/debugFlags.svelte';
   import { umapGrid } from '../../state/umapGrid.svelte';
@@ -92,6 +94,12 @@
         </div>
       {:else if section === 'data'}
         <DataPage />
+        <Toasts page />
+      {:else if section === 'datasets'}
+        <DatasetsPage />
+        <Toasts page />
+      {:else if section === 'files'}
+        <FilesPage />
         <Toasts page />
       {:else if section === 'workflows'}
         <WorkflowsPage />

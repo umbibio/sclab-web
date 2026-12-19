@@ -123,6 +123,8 @@ export interface LibraryFile {
 export interface FileMeta {
   source?: { name: string; sha256: string | null; feature: string; id_from: string; columns: string[]; location: boolean };
   hosted?: { id: string; name: string; source: string; release: string; genome: string; organism: string; license: string; citation: string; url: string };
+  /** the Files page's Notes ("What this file is for"); absent: none */
+  notes?: string;
 }
 
 /** files.read_preview */

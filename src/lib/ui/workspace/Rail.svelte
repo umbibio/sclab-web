@@ -1,6 +1,6 @@
-<!-- Left rail (LayoutB.dc.html): Analyze, History & tables, Workflows, Settings. The left panel collapsed
-     (LeftPanel.svelte; spec 2026-12-17): its expand button on top, and a Files icon that opens the panel with Files
-     expanded; Settings at the bottom. With no dataset, History & tables is
+<!-- Left rail (LayoutB.dc.html): the pages, Analyze · Datasets · Files · History & tables · Workflows, then Settings
+     (docs/contracts/datasets-files-pages.md §0). The left panel collapsed (LeftPanel.svelte; spec 2026-12-17): its
+     expand button on top; Settings at the bottom. With no dataset, History & tables is
      disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
      footer: the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
      Settings › About. -->
@@ -10,13 +10,16 @@
   import { ui, type Section } from '../../state/ui.svelte';
   import { leftPanel } from '../../state/leftPanel.svelte';
   import { PANEL_TEXT } from '../../files';
+  import { NAV_TEXT } from '../../pages';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
 
   const ITEMS: [Section, string, IconName][] = [
-    ['analyze', 'Analyze', 'chart-scatter'],
-    ['data', 'History & tables', 'history'],
-    ['workflows', 'Workflows', 'workflow'],
+    ['analyze', NAV_TEXT.analyze, 'chart-scatter'],
+    ['datasets', NAV_TEXT.datasets, 'database'],
+    ['files', NAV_TEXT.files, 'files'],
+    ['data', NAV_TEXT.data, 'history'],
+    ['workflows', NAV_TEXT.workflows, 'workflow'],
   ];
   const off = (id: Section) => id === 'data' && datasets.none;
 </script>
@@ -45,10 +48,6 @@
     <Icon name="panel-left-open" size={18} />
   </button>
   {#each ITEMS as [id, label, icon] (id)}{@render item(id, label, icon)}{/each}
-  <button type="button" data-sc="btn-ghost" title={PANEL_TEXT.files} data-rail-files onclick={() => leftPanel.openFiles()}>
-    <Icon name="files" size={20} />
-    <span>{PANEL_TEXT.files}</span>
-  </button>
   {@render item('settings', 'Settings', 'settings-2', 'bottom')}
   <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => appVersion.openAbout()}>{appVersion.label}</button>
 </nav>

@@ -701,6 +701,27 @@ async function snapshotList(which: SnapDir = 'restore'): Promise<SnapshotInfo[]>
   return out;
 }
 
+/** snapshot.copy: a snapshot (a dataset's browser copy) copied under another id in the same folder (Duplicate of a dataset
+ *  that isn't the open one); JS only, Python's memory untouched. */
+async function snapshotCopy(from: string, to: string, which: SnapDir = 'datasets'): Promise<SnapshotInfo> {
+  const t0 = performance.now();
+  const data = await snapshotBytes(from, which);
+  const est = await navigator.storage.estimate();
+  if (est.quota != null && est.usage != null && est.quota - est.usage < data.byteLength * 1.1)
+    throw { type: 'QuotaExceeded', message: `Browser copy needs ${data.byteLength} bytes; ${est.quota - est.usage} free` };
+  const fh = await (await snapDir(which)).getFileHandle(snapName(to), { create: true });
+  const h = await (fh as any).createSyncAccessHandle();
+  try {
+    h.truncate(0);
+    const n = h.write(data, { at: 0 });
+    h.flush();
+    if (n !== data.byteLength) throw { type: 'QuotaExceeded', message: `Short write: ${n} of ${data.byteLength} bytes` };
+  } finally {
+    h.close();
+  }
+  return { id: to, bytes: data.byteLength, seconds: +((performance.now() - t0) / 1000).toFixed(2) };
+}
+
 async function snapshotDelete(id?: string, which: SnapDir = 'restore'): Promise<{ deleted: number }> {
   const dir = await snapDir(which);
   if (id) {
@@ -1112,6 +1133,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   }
   if (method === 'snapshot.list') return ok(await snapshotList(params.dir));
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
+  if (method === 'snapshot.copy') return ok(await snapshotCopy(params.from, params.to, params.dir));
   if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);
   if (method === 'memory.report') return memoryReport();
   if (method === 'memory.drop_restore_points') return ok(await dropRestorePoints(params.keep_latest ?? true));

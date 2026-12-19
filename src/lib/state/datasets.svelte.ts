@@ -24,6 +24,8 @@ import { sizePair } from '../nb';
 import { KC_NA } from './kernelLock.svelte';
 import { KERNELS_TEXT } from './kernelsText';
 import { dataset, plainSource, sameSource, sourceName } from './dataset.svelte';
+import { datasetOrg } from './organism.svelte';
+import { copyName, DS_TEXT } from '../pages';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, withScales, type PlotControls } from './plots.svelte';
@@ -86,6 +88,16 @@ export interface DsRecord {
   lost?: boolean;
   /** the layer roles it was opened with (`summary.expression.open`): a read of its source sends them again */
   expression?: ExpressionChoice;
+  /** the Datasets page (docs/contracts/datasets-files-pages.md): when it was opened here and last exported (ms since
+   *  epoch; null: never), its genome tags (null: never set, the guess shows) and the guess when last current, its
+   *  History count and last entries when last current, its source file's fingerprint once known */
+  openedAt?: number;
+  savedAt?: number | null;
+  genomes?: string[] | null;
+  guessed?: string[];
+  hist?: number;
+  recent?: HistoryEntry[];
+  sha256?: string | null;
 }
 
 /** "Not enough kernel memory": the other live datasets to unload before `run` goes on (an open, a load, a merge's
@@ -431,6 +443,8 @@ class Datasets {
       parents: null,
       plot: null,
       live: d.id,
+      openedAt: Date.now(),
+      hist: done,
     };
     this.list = [...this.list, r];
     log.event(`Kernel · ${r.name} · in the kernel`);
@@ -457,7 +471,7 @@ class Datasets {
     plotData.reset();
     views.reset();
     ui.setViewOnly(false);
-    ui.section = ui.section === 'settings' ? 'settings' : 'analyze';
+    if (ui.section === 'data') ui.section = 'analyze';
     const names = await this.syncLive();
     if (how === 'attach') toasts.push('success', KERNELS_TEXT.attached(names));
   }
@@ -664,6 +678,8 @@ class Datasets {
       plot: null,
       live: s.live_id ?? null,
       expression: reopenChoice(s.expression),
+      openedAt: Date.now(),
+      savedAt: null,
     };
     this.list = old ? this.list.map((d) => (d.id === old.id ? r : d)) : [...this.list, r];
     this.currentId = r.id;
@@ -717,6 +733,10 @@ class Datasets {
   private async capture(r: DsRecord) {
     const s = dataset.summary;
     if (s) r.shape = [s.n_obs, s.n_vars];
+    // what the Datasets page shows of it while not current
+    r.hist = doneLen(s?.history);
+    r.recent = $state.snapshot(s?.history ?? []).slice(-3) as HistoryEntry[];
+    r.guessed = [...datasetOrg.genomes];
     r.edit = this.editOf(r);
     r.plot = { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited };
     if (this.noStore) r.live = dataset.summary?.live_id ?? r.live;
@@ -1242,6 +1262,7 @@ class Datasets {
       name: r.name,
       done: () => {
         r.savedHist = hist;
+        r.savedAt = Date.now();
         if (r.edit === 'Modified') r.edit = 'Saved';
       },
     };
@@ -1250,7 +1271,7 @@ class Datasets {
   /** The current dataset was exported: Saved. */
   private markSaved() {
     const r = this.current;
-    if (r) r.savedHist = doneLen(dataset.summary?.history);
+    if (r) Object.assign(r, { savedHist: doneLen(dataset.summary?.history), savedAt: Date.now() });
     // the kernel keeps it too: another tab's Running kernels reads it as saved
     if (r && this.noStore) void runtime.backend.call('dataset.mark_saved', {}).catch(() => {});
   }
@@ -1406,6 +1427,85 @@ class Datasets {
       else void this.toNone();
     }
     if (liveId) void runtime.backend.call('dataset.unload', { ids: [liveId] }).catch(() => {});
+  }
+
+  // ---------------------------------------------------------------- duplicate (the Datasets page)
+
+  /** Why Duplicate is off for `r` ('' = on). The copy needs the data: in memory (the current one, or live in a kernel)
+   *  or in browser storage; a dataset in view only, or Not loaded, can't. */
+  dupBlock(r: DsRecord): string {
+    if (this.block) return this.block;
+    if (this.isParked(r)) return LIVE_TEXT.parkedTip;
+    if (r.id === this.currentId) return dataset.lazy || dataset.rolesPending ? DS_TEXT.dupViewOnly : '';
+    if (this.noStore) return this.isLive(r) ? (r.lazy ? DS_TEXT.dupViewOnly : '') : DS_TEXT.dupNotLoaded;
+    return r.copy != null ? '' : DS_TEXT.dupNotLoaded;
+  }
+
+  /**
+   * Duplicate (docs/contracts/datasets-files-pages.md §1): "pbmc-12k copy", its data and History (they travel in the
+   * data), a new row after it; the current dataset stays current. A kernel deep-copies it in memory under a new live id
+   * (dataset.duplicate); the browser holds one dataset at a time, so the copy goes to browser storage: the current
+   * dataset written there (snapshot.save), another one's browser copy copied (snapshot.copy). Its restore point is its
+   * browser copy, as for any dataset switched to (the backend keeps one restore point, the current dataset's). The job
+   * "Duplicating dataset" (no Cancel). Toast "Duplicated as pbmc-12k copy". Returns the new record, null when nothing
+   * was made.
+   */
+  async duplicate(id: string): Promise<DsRecord | null> {
+    const r = this.rec(id);
+    if (!r || this.dupBlock(r)) return null;
+    this.closeMenu();
+    const name = copyName(r.name, this.list.map((d) => d.name));
+    const cur = r.id === this.currentId;
+    if (cur) await this.measure(r);
+    const t = steps.beginDatasetJob({ kind: 'switch', title: 'Duplicating dataset', cancel: false, name }, DS_TEXT.duplicating(r.name));
+    const nid = `d${++this.seq}`;
+    const s = dataset.summary;
+    const plot: PlotState | null = cur ? { main: $state.snapshot(plots.main) as PlotControls, followData: plots.followData, followColor: plots.followColor, handEdited: plots.handEdited } : r.plot ? ($state.snapshot(r.plot) as PlotState) : null;
+    const copy: DsRecord = {
+      ...($state.snapshot(r) as DsRecord),
+      id: nid,
+      name,
+      shape: this.shapeOf(r),
+      copy: null,
+      copyHist: 0,
+      savedHist: null,
+      savedAt: null,
+      edit: this.editOf(r) === 'Modified' ? 'Modified' : '',
+      plot,
+      live: null,
+      lost: false,
+      openedAt: Date.now(),
+      hist: cur ? doneLen(s?.history) : r.hist,
+      recent: cur ? ($state.snapshot(s?.history ?? []).slice(-3) as HistoryEntry[]) : r.recent,
+      guessed: cur ? [...datasetOrg.genomes] : r.guessed,
+    };
+    try {
+      if (this.noStore) {
+        const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
+        Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
+      } else if (cur) {
+        const info = await runtime.backend.call('snapshot.save', { id: `ds-${nid}`, dir: COPY_DIR });
+        Object.assign(copy, { copy: info.bytes, copyHist: doneLen(s?.history) });
+      } else {
+        const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: `ds-${nid}`, dir: COPY_DIR });
+        Object.assign(copy, { copy: info.bytes, copyHist: r.copyHist });
+      }
+    } catch (e) {
+      if (steps.datasetJobIs(t)) steps.endDatasetJob();
+      const err = toErrorInfo(e);
+      if (err.type !== 'Stopped') toasts.push('error', DS_TEXT.cantDuplicate(r.name, firstLine(err.message) || err.type), { label: 'Open log', run: () => ui.openLog('errors') });
+      return null;
+    }
+    // the dataset History & tables shows before a start over goes with it too
+    steps.copyBefore(r.id, nid);
+    const at = this.list.findIndex((d) => d.id === r.id);
+    const l = [...this.list];
+    l.splice(at < 0 ? l.length : at + 1, 0, copy);
+    this.list = l;
+    if (steps.datasetJobIs(t)) steps.endDatasetJob();
+    log.event(`Duplicated ${r.name} as ${name}`);
+    toasts.push('success', DS_TEXT.duplicated(name));
+    return this.rec(nid) ?? null;
   }
 
   // ---------------------------------------------------------------- merge
@@ -1599,6 +1699,8 @@ class Datasets {
         parents: recs.map((d) => ({ id: d.id, name: d.name })),
         plot: null,
         live: summary.live_id ?? null,
+        openedAt: Date.now(),
+        savedAt: null,
       };
       this.list = [...this.list, r];
       r = this.list[this.list.length - 1]; // the list's own (reactive) record

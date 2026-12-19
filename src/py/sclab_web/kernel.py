@@ -1129,7 +1129,8 @@ def _track(method: str) -> None:
     for key, slot in S.datasets.items():
         m = _MARKS.get(key)
         if m is None or m[0] is not slot:
-            _MARKS[key] = [slot, -1 if method == "merge.create" else _done(slot), None]
+            # a merge, a duplicate: unsaved until exported
+            _MARKS[key] = [slot, -1 if method in ("merge.create", "dataset.duplicate") else _done(slot), None]
 
 
 @rpc.method("dataset.mark_saved")

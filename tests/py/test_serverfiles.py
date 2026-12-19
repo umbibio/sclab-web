@@ -211,3 +211,36 @@ def test_handlers_on_a_kernel(kroot, comm):
     assert ok(comm.call("server_files.restore", {"token": tok})) == {"path": "data/sub/m.csv"}
     r = comm.call("server_files.remove", {"path": "../outside"})
     assert r["ok"] is False and r["error"]["type"] == "ValueError"
+
+
+def test_notes_sidecar_carried_by_rename_move_delete_undo(sf):
+    """server_files.notes / set_notes (the Files page's Notes): a sidecar keyed by contents path, carried like the tags."""
+    S, root = sf
+    assert S.notes() == {"notes": {}}
+    S.set_notes("markers.csv", "  Barcodes from run 2  ")
+    notes = lambda: json.loads((root / ".sclab" / "notes.json").read_text())["files"]  # noqa: E731
+    assert notes() == {"markers.csv": "Barcodes from run 2"}
+    assert S.notes() == {"notes": {"markers.csv": "Barcodes from run 2"}}
+    # rename and move carry them
+    S.rename("markers.csv", "m.csv")
+    assert notes() == {"m.csv": "Barcodes from run 2"}
+    S.move("m.csv", "tables/deep")
+    assert notes() == {"tables/deep/m.csv": "Barcodes from run 2"}
+    # a folder's subtree too
+    S.rename("tables/deep", "deeper")
+    assert notes() == {"tables/deeper/m.csv": "Barcodes from run 2"}
+    # delete takes them to the trash, Undo brings them back
+    tok = S.remove("tables/deeper/m.csv")["token"]
+    assert notes() == {}
+    S.restore(tok)
+    assert notes() == {"tables/deeper/m.csv": "Barcodes from run 2"}
+    # empty notes remove the key; a missing file or a hidden path is refused
+    S.set_notes("tables/deeper/m.csv", "")
+    assert notes() == {}
+    with pytest.raises(FileNotFoundError):
+        S.set_notes("nope.csv", "x")
+    with pytest.raises(ValueError):
+        S.set_notes(".sclab/notes.json", "x")
+    # long notes are cut
+    S.set_notes("tables/markers.csv", "x" * (serverfiles.NOTES_MAX + 5))
+    assert len(notes()["tables/markers.csv"]) == serverfiles.NOTES_MAX

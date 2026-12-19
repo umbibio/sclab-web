@@ -79,6 +79,7 @@ const UNSUPPORTED: Partial<Record<Method, string>> = {
   'snapshot.save': 'browser storage',
   'snapshot.restore': 'browser storage',
   'snapshot.export': 'browser storage',
+  'snapshot.copy': 'browser storage',
 };
 
 /** A Save to S3 from the kernel: its temp .h5ad on the kernel, and a failed upload's state for s3.resume. */

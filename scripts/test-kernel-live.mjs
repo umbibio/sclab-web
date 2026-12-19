@@ -147,6 +147,25 @@ try {
   eq(dataset.summary.history.length, aHist, "pbmc's History as left (QC included)");
   eq([datasets.editOf(A), datasets.editOf(B)], ['Modified', ''], 'edit states kept per dataset');
 
+  // ---- Duplicate (docs/contracts/datasets-files-pages.md §1): a deep copy in the kernel, a new live row, pbmc stays current
+  kcalls.length = 0;
+  const D = await datasets.duplicate(A.id);
+  ok(D && D.name === 'pbmc copy' && D.live && D.live !== A.live, 'Duplicate: "pbmc copy", live under its own id');
+  ok(kcalls.includes('dataset.duplicate') && !kcalls.some((m) => ['dataset.open', 'snapshot.save', 'dataset.activate'].includes(m)), 'dataset.duplicate only: nothing read, written or switched');
+  eq(lastToast(), 'Duplicated as pbmc copy', 'toast: Duplicated as pbmc copy');
+  eq([datasets.currentId, datasets.list.indexOf(D)], [A.id, datasets.list.indexOf(A) + 1], 'pbmc stays current; the copy right after it');
+  eq((await live()).sort(), ['bladder', 'pbmc', 'pbmc copy'], 'the kernel holds the copy too');
+  datasets.pick(D.id);
+  await until(() => datasets.currentId === D.id && !steps.busy, 'switched to the copy');
+  eq(dataset.summary.history.length, aHist, "the copy has pbmc's History");
+  datasets.pick(A.id);
+  await until(() => datasets.currentId === A.id && !steps.busy && lastToast() === 'Switched to pbmc', 'back to pbmc');
+  D.edit = '';
+  datasets.remove(D.id);
+  await until(() => !datasets.list.includes(D), 'the copy removed');
+  await sleep(50);
+  eq((await live()).sort(), ['bladder', 'pbmc'], 'the kernel freed the copy');
+
   // ---- Unload: the current one can't; a clean one at once; a Modified one asks
   eq(datasets.unloadBlock(A), 'Current dataset', 'Unload: not the current one');
   datasets.unload(B.id);

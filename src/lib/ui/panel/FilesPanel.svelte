@@ -20,6 +20,8 @@
   import { leftPanel } from '../../state/leftPanel.svelte';
   import { genomeOrgs, orgFilter } from '../../state/organism.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { ui } from '../../state/ui.svelte';
+  import { NAV_TEXT } from '../../pages';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
   import PanelSection from './PanelSection.svelte';
@@ -339,7 +341,16 @@
   </div>
 {/snippet}
 
-<PanelSection id="files" title={P.files} count={fp.items.length} collapsed={leftPanel.collapsed.files} ontoggle={() => leftPanel.toggle('files')} {actions} grow>
+<PanelSection
+  id="files"
+  title={P.files}
+  count={fp.items.length}
+  collapsed={leftPanel.collapsed.files}
+  ontoggle={() => leftPanel.toggle('files')}
+  {actions}
+  grow
+  expand={{ label: NAV_TEXT.openFiles, run: () => ui.goto('files') }}
+>
   <input bind:this={input} type="file" name="files-panel-add" multiple hidden onchange={pick} />
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="files" class:deskover={deskOver} ondragover={deskDrag} ondragleave={() => (deskOver = false)} ondrop={deskDrop} data-files-body>
@@ -415,6 +426,7 @@
       </div>
     {/each}
     {#if server && fp.srvStatus === 'error'}<p class="err" role="alert">{fp.srvError}</p>{/if}
+    <button type="button" class="all link" data-sc="link" data-all-files onclick={() => ui.goto('files')}>{NAV_TEXT.allFiles}</button>
   </div>
 </PanelSection>
 
@@ -639,6 +651,15 @@
     color: var(--sc-link, var(--sc-accent-ink));
     font: inherit;
     cursor: pointer;
+  }
+  .all {
+    display: block;
+    margin: 6px 6px 2px;
+    font-size: 12px;
+    color: var(--sc-muted);
+  }
+  .all:hover {
+    color: var(--sc-link, var(--sc-accent-ink));
   }
   .ghead {
     position: sticky;

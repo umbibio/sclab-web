@@ -66,6 +66,8 @@ headers and controls show the tooltip on hover without an underline.
 | GFF/GTF | gene annotation file | Gene positions and attributes for a genome | final | Make gene table, Attach gene info "From GFF/GTF…" (gene-info.md §4) |
 | feature type | feature type | The kind of record, such as gene or mRNA | final | Make gene table "Feature type" (gene-info.md §4) |
 | attribute | attribute | A named field on each record, such as ID or Name | final | Make gene table "ID from", "Columns" (gene-info.md §4) |
+| restore point | restore point | A saved copy of the data before a step · lets you go back to it | final | Datasets page "Restore points" (datasets-files-pages.md §3) |
+| fingerprint | fingerprint | A short code computed from a file's contents · tells copies and changed files apart | final | Datasets and Files pages "Fingerprint" (datasets-files-pages.md §3) |
 
 Notes:
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).

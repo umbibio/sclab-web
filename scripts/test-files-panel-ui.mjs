@@ -1,7 +1,7 @@
 // The left panel's Files (and Datasets) with the mock backend and a fake server (synthetic files only), rendered to
 // HTML (SSR) between store calls:
-//   1. layout: Datasets, Files, Settings at the bottom; collapsible sections remembered; the rail when collapsed (its
-//      Files icon opens the panel with Files expanded); Settings › Files gone, Storage keeps Clear browser files;
+//   1. layout: Datasets, Files, Settings at the bottom; collapsible sections remembered; the rail when collapsed (the
+//      pages, Files among them); Show in Files opens the panel with Files expanded; Settings › Files gone, Storage keeps Clear browser files;
 //   2. Files: empty state, groups by what it's for, rows (kind icon tooltips, middle-truncated names, sizes, suggested
 //      genome tags and their tooltip, confirming one), the View menu (Group by, Show, Reset view, the dot, remembered),
 //      the genome button and menu (organism sub-headers), "N hidden" / "Hide N" with dimmed rows, the Filtered line;
@@ -116,12 +116,12 @@ await runtime.boot();
   leftPanel.setOpen(false);
   h = html(LeftPanel);
   has(h, 'data-rail', 'collapsed: the rail');
-  has(h, 'data-rail-files', 'the rail: a Files icon');
+  has(h, '>Files</span>', 'the rail: the Files page (docs/contracts/datasets-files-pages.md §0)');
   has(h, 'aria-label="Expand panel"', 'the rail: expand');
-  ok(h.indexOf('data-rail-files') < h.indexOf('>Settings</span>'), 'the rail: Files before Settings');
+  ok(h.indexOf('>Files</span>') < h.indexOf('>Settings</span>'), 'the rail: Files before Settings');
   leftPanel.toggle('files');
   leftPanel.openFiles();
-  eq([leftPanel.open, leftPanel.collapsed.files], [true, false], "the rail's Files icon: the panel open, Files expanded");
+  eq([leftPanel.open, leftPanel.collapsed.files], [true, false], 'openFiles: the panel open, Files expanded');
   // Settings › Files is gone; Storage keeps the numbers and Clear browser files
   eq(SET_SECS.map(([id]) => id).includes('files'), false, 'Settings: no Files section');
   ui.goto('settings');

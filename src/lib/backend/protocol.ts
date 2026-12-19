@@ -1640,6 +1640,9 @@ export interface Methods {
   'dataset.activate': { params: { id: string; workflow?: string | null }; result: DatasetSummary };
   /** Kernel only: free live datasets (unknown ids skipped; the active one: then none is active). `bytes`: freed. */
   'dataset.unload': { params: { ids: string[] }; result: { unloaded: string[]; bytes: number } };
+  /** Kernel only (several datasets in memory): a deep copy of live dataset `id` (none: the active one) as a new live
+   *  dataset named `name`, with the History it carries; the active one stays active. */
+  'dataset.duplicate': { params: { name: string; id?: string | null; workflow?: string | null }; result: { id: string; name: string; bytes: number } };
   /** Settings › Memory: what holds memory (MemoryReport). Works without a dataset. */
   'memory.report': { params: Record<string, never>; result: MemoryReport };
   /** Drop the restore points but the newest (`keep_latest` false: all). `freed`: bytes. */
@@ -1980,6 +1983,9 @@ export interface Methods {
   'dataset.close': { params: Record<string, never>; result: Record<string, never> };
   'dataset.rename': { params: { name: string }; result: DatasetSummary };
   'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
+  /** Copy snapshot `from` (a dataset's browser copy) to `to` in the same folder (Duplicate of a dataset that isn't the
+   *  open one). Browser only. */
+  'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir }; result: SnapshotInfo };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
   /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset
@@ -2095,6 +2101,10 @@ export interface Methods {
   'server_files.tags': { params: Record<string, never>; result: { tags: Record<string, string[]> } };
   /** Set a server file's tags (null: never set, the guess shows; [] none). */
   'server_files.set_tags': { params: { path: string; organisms: string[] | null }; result: Record<string, never> };
+  /** Notes of server files, by contents path (the sidecar <root>/.sclab/notes.json). */
+  'server_files.notes': { params: Record<string, never>; result: { notes: Record<string, string> } };
+  /** Set a server file's notes ('' or null: none). */
+  'server_files.set_notes': { params: { path: string; notes: string | null }; result: Record<string, never> };
   /** Move a file or folder into folder `dir` ('' the root): a name taken there gets a free one ("markers (2).csv");
    *  its tags follow. */
   'server_files.move': { params: { path: string; dir: string }; result: { path: string; name: string } };
