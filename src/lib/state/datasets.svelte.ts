@@ -597,6 +597,7 @@ class Datasets {
 
   closeDialog() {
     this.dialog = null;
+    this.unloadAfter = null;
   }
 
   /** The load ask's Load (with a kernel: its memory checked first). */
@@ -1268,10 +1269,15 @@ class Datasets {
     return '';
   }
 
-  /** Unload drops the browser copy (the row turns Not loaded); a Modified copy asks first. */
-  unload(id: string) {
+  /** Unload from Settings › Memory (its Close): told the bytes freed instead of the usual toast; null: none pending. */
+  private unloadAfter: ((freed: number) => void) | null = null;
+
+  /** Unload drops the browser copy (the row turns Not loaded); a Modified copy asks first. `after`: called with the
+   *  bytes freed once unloaded (instead of the toast), never if the ask is canceled. */
+  unload(id: string, after?: (freed: number) => void) {
     const r = this.rec(id);
     if (!r || this.unloadBlock(r)) return;
+    this.unloadAfter = after ?? null;
     this.rowMenu = '';
     if (r.edit === 'Modified') {
       this.closeMenu();
@@ -1284,11 +1290,14 @@ class Datasets {
   async doUnload(id: string) {
     const r = this.rec(id);
     this.dialog = null;
+    const after = this.unloadAfter;
+    this.unloadAfter = null;
     if (!r || this.unloadBlock(r)) return;
     if (this.noStore) {
       try {
         const freed = await this.unloadLive([r]);
-        toasts.push('info', LIVE_TEXT.unloaded(r.name, freed));
+        if (after) after(freed);
+        else toasts.push('info', LIVE_TEXT.unloaded(r.name, freed));
       } catch (e) {
         toasts.push('error', `Can't unload ${r.name} · ${firstLine(toErrorInfo(e).message)}`);
       }
@@ -1304,7 +1313,8 @@ class Datasets {
     } catch {
       /* gone already */
     }
-    toasts.push('info', `Cleared ${r.name} from browser storage · ${gb(freed)} freed`);
+    if (after) after(freed);
+    else toasts.push('info', `Cleared ${r.name} from browser storage · ${gb(freed)} freed`);
   }
 
   /** The unload ask's Export…: export the copy (the row turns Saved), close the dialog. */
