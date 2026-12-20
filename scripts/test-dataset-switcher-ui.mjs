@@ -147,7 +147,7 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   const dis = (r) => Object.fromEntries(dp.actions(r).map((a) => [a.label, a.dis]));
   const pd = dis(P);
   eq([pd.Duplicate, pd['Save…'], pd['Export…'], pd['Start over…'], pd['Load and open'], pd.Rename, pd.Remove], ['Load it first', 'Load it first', 'Load it first', 'Load it first', '', '', ''], 'Not loaded: Duplicate, Save, Export, Start over off, "Load it first"');
-  eq(pd.Unload, 'Not loaded', 'Unload off: nothing stored');
+  eq(pd.Unload, 'Already unloaded', 'Unload off: nothing stored');
   eq([dis(K).Open, dis(K).Unload, dis(K).Remove], ['Already open', '', ''], 'the current one: Unload and Remove on');
   ok(dp.actions(K).find((a) => a.label === 'Remove').danger, 'Remove: danger');
   // the details panel
@@ -162,7 +162,7 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   let h = html(DatasetsPage);
   has(h, 'data-sc="btn-primary" data-ds-primary="">Load<', 'Load shown as the primary');
   eq((h.match(/disabled="" title="Load it first"/g) ?? []).length, 4, 'four off with "Load it first"');
-  has(h, '<div class="quiet" data-ds-quiet=""><button type="button" class="link" data-sc="link" disabled="" title="Not loaded">Unload</button><button type="button" class="link danger" data-sc="link">Remove</button></div>', 'quiet text buttons at the bottom: Unload, then Remove (danger)');
+  has(h, '<div class="quiet" data-ds-quiet=""><button type="button" class="link" data-sc="link" disabled="" title="Already unloaded">Unload</button><button type="button" class="link danger" data-sc="link">Remove</button></div>', 'quiet text buttons at the bottom: Unload, then Remove (danger)');
   ok(text(h).includes(`${P.name} `) && /<td class="num" title="Not in memory">—<\/td>/.test(h), 'Memory "—"');
   dp.toggleMenu(P.id);
   h = html(DatasetsPage);
@@ -195,7 +195,7 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   eq(Object.keys(datasets.merge.sel).filter((id) => datasets.merge.sel[id]).sort(), [P.id, B.id].sort(), 'Merge datasets…: the merge flow with those preselected (a Not loaded one too)');
   datasets.closeMerge();
   dp.toggleCheck(B.id);
-  eq(dp.bulkBlock.unload, 'Not loaded', 'bulk Unload of only Not loaded rows: off');
+  eq(dp.bulkBlock.unload, 'Already unloaded', 'bulk Unload of only Not loaded rows: off');
   dp.clearSelection();
   has(html(DatasetsPage), 'data-ds-memory', 'Clear selection: the memory line again');
   section('Datasets page');
@@ -380,10 +380,9 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   datasets.toggleMenu();
   datasets.pick(Z.id);
   await until(() => datasets.dialog?.kind === 'gone', 'the source-gone ask');
-  eq([datasets.askView.title, datasets.askView.line, datasets.menu], ["Can't load gone", "the original file isn't available", false], '"Can\'t load gone · the original file isn\'t available"');
+  eq([datasets.askView.title, datasets.askView.line, datasets.menu], ["Can't load gone", "the original file isn't available · Remove also drops its History", false], '"Can\'t load gone · the original file isn\'t available"');
   const h = html(DatasetDialog);
-  order(text(h), ["Can't load gone", "the original file isn't available", 'Remove', 'Open…'], 'Remove and Open…');
-  hasnt(text(h), 'Cancel', 'no Cancel (the close button, Escape)');
+  order(text(h), ["Can't load gone", "the original file isn't available · Remove also drops its History", 'Cancel', 'Remove', 'Open…'], 'Cancel, Remove and Open…');
   datasets.goneOpen();
   eq([datasets.dialog, datasets.loaderOpen], [null, true], 'Open…: the loader');
   datasets.loaderOpen = false;

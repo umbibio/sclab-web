@@ -155,6 +155,7 @@ export const DS_ACT_TEXT = {
   remove: 'Remove',
   open: 'Open…',
   notLoaded: 'Not loaded',
+  alreadyUnloaded: 'Already unloaded',
   saved: 'Saved',
   unsaved: 'Unsaved changes',
   unloadTitle: (name: string) => `Unload ${name}?`,
@@ -176,7 +177,7 @@ export const DS_ACT_TEXT = {
   switched: (name: string) => ` · switched to ${name}`,
   removed: (name: string) => `Removed ${name}`,
   removedN: (n: number) => `Removed ${n} datasets`,
-  gone: (name: string) => `Can't load ${name} · the original file isn't available`,
+  gone: (name: string) => `Can't load ${name} · the original file isn't available · Remove also drops its History`,
   loading: (name: string) => `Loading ${name}`,
 };
 
@@ -1338,7 +1339,7 @@ class Datasets {
   unloadBlock(r: DsRecord): string {
     if (r.id === this.currentId) return this.block;
     if (this.isParked(r)) return KC_NA;
-    if (!this.isLoaded(r)) return DS_ACT_TEXT.notLoaded;
+    if (!this.isLoaded(r)) return DS_ACT_TEXT.alreadyUnloaded;
     return '';
   }
 

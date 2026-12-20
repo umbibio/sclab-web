@@ -174,7 +174,7 @@ try {
   await until(() => !datasets.isLive(B), 'bladder unloaded');
   eq(lastToast(), 'Unloaded bladder · 1.1\u00a0GB freed', 'toast: Unloaded bladder · 1.1 GB freed');
   eq(await live(), ['pbmc'], 'the kernel freed it');
-  eq([datasets.unloadBlock(B), datasets.notLoaded(B), datasets.rowLine(B)], ['Not loaded', true, { shape: '', status: 'Not loaded', amber: false }], 'Unload of a row not in memory: disabled; the row says Not loaded');
+  eq([datasets.unloadBlock(B), datasets.notLoaded(B), datasets.rowLine(B)], ['Already unloaded', true, { shape: '', status: 'Not loaded', amber: false }], 'Unload of a row not in memory: disabled; the row says Not loaded');
 
   // bladder again: Not loaded, the size check passes, it loads from its source at once
   datasets.pick(B.id);
@@ -229,7 +229,7 @@ try {
     fake.handlers['dataset.open'] = () => ({ error: { type: 'FileNotFoundError', message: 'data/cells.h5ad' } });
     datasets.pick(C.id);
     await until(() => datasets.dialog?.kind === 'gone' && !steps.busy, 'the source-gone ask');
-    eq([datasets.askView.title, datasets.askView.line, datasets.currentId], ["Can't load cells", "the original file isn't available", B.id], 'source gone: the ask; bladder stays current');
+    eq([datasets.askView.title, datasets.askView.line, datasets.currentId], ["Can't load cells", "the original file isn't available · Remove also drops its History", B.id], 'source gone: the ask; bladder stays current');
     fake.handlers['dataset.open'] = openIt;
     datasets.closeDialog();
     datasets.pick(C.id);

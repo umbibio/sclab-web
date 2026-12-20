@@ -56,7 +56,8 @@ the "it has no source file · it leaves the list" wording.
 5) Clicking a Not loaded dataset (switcher or page)
 - Run the existing size check. If it passes, load directly: chip "Loading pbmc-12k", then switch.
 - If it warns, show the size check dialog as on first open.
-- Source gone: "Can't load pbmc-12k · the original file isn't available", with "Remove" and "Open…".
+- Source gone: "Can't load pbmc-12k · the original file isn't available · Remove also drops its History", with "Cancel", "Remove" (no second confirm) and "Open…" (review 2026-12-20).
+- Unload on a Not loaded row is disabled with the tooltip "Already unloaded" (review 2026-12-20).
 
 6) Current-dataset actions keep their current places: Save in the top bar, Start over in the dataset area and History.
 

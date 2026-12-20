@@ -38,6 +38,7 @@
       {#if view.note}<p class="note">{view.note}</p>{/if}
       <div class="foot">
         {#if view.kind === 'gone'}
+          <button type="button" class="btn" data-sc="btn-secondary" onclick={() => datasets.closeDialog()}>{T.cancel}</button>
           <button type="button" class="btn" data-sc="btn-danger" onclick={() => void datasets.doRemove()}>{T.remove}</button>
           <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.goneOpen()}>{T.open}</button>
         {:else}
