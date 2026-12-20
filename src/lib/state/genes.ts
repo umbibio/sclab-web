@@ -340,9 +340,6 @@ export function scTarget(sc: Shortcut): { x: string; split: string; mark: GenesM
   return sc.kind === 'trend' ? { x: sc.col, split: '', mark: null } : { x: sc.col, split: sc.split, mark: sc.kind === 'strip' ? 'strip' : 'violin' };
 }
 
-/** "Mac" platforms say ⌘ for Ctrl+click (Ctrl+click is a right click there). */
-export const modKey = (platform: string) => (/Mac|iPhone|iPad/.test(platform) ? '⌘' : 'Ctrl');
-
 /** A shortcut body's tooltip: a missing column; else "Violin of CD3E by leiden · Ctrl+click opens a new tab" (the kind
  *  name, the columns as the button shows them). */
 export function scTitle(sc: Shortcut, missing: string, gene: string, mod: string): string {
