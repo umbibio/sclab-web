@@ -308,12 +308,16 @@ eq(presetsBtn(pc()), 'Presets', 'presets: back to "Presets" after an edit');
 plots.update({ selected_axes_1: 'total_counts' });
 applied.act.run();
 eq([JSON.stringify(plots.mainControls) === before, presetsBtn(pc())], [true, 'Presets'], 'presets: Undo puts the plot back');
-// Ctrl/⌘-click: a new tab, the plot in view unchanged, no toast
+// Mod+click (Ctrl here, ⌘ on a Mac): a new tab, the plot in view unchanged, no toast
 const toasts0 = toasts.items.length;
 eq(plotPresets.pick('umap_clusters', { ctrlKey: true }), true, 'presets: Ctrl-click');
 eq([plots.tabs.length, plots.current !== MAIN, plots.shownControls.color, JSON.stringify(plots.mainControls) === before], [tabs0 + 1, true, 'leiden', true], 'presets: Ctrl-click opens it in a new tab');
-eq(plotPresets.pick('qc_metrics', { metaKey: true }), true, 'presets: ⌘-click');
-eq(plots.tabs.length, tabs0 + 2, 'presets: ⌘-click opens a new tab too');
+// Mod is ⌘ on a Mac (one Mod+click rule; a Mac never takes Ctrl+click)
+const nav0 = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+Object.defineProperty(globalThis, 'navigator', { value: { platform: 'MacIntel', userAgent: 'node' }, configurable: true });
+eq(plotPresets.pick('qc_metrics', { metaKey: true }), true, 'presets: ⌘-click on a Mac');
+if (nav0) Object.defineProperty(globalThis, 'navigator', nav0);
+eq(plots.tabs.length, tabs0 + 2, 'presets: ⌘-click on a Mac opens a new tab too');
 eq(toasts.items.length, toasts0, 'presets: no "Applied" toast for a new tab');
 eq(presetsBtn(pc()), 'QC metrics', 'presets: the new tab matches its preset');
 eq(JSON.stringify(views.items), views0, 'presets: nothing saved as a View');
