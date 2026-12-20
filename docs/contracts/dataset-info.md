@@ -76,3 +76,57 @@ dataset info · title, license, 3 sample fields". No restore point. It replays.
 - "development stage": "The donor's age or stage".
 - "batch columns": "Cell columns that mark technical batches".
 - "CELLxGENE": "A public single-cell data portal and its metadata standard".
+
+## As built (sclab 0.5.0.dev83)
+
+Strings, UI and flows above are as specced, except where noted here.
+
+**The record is sclab's.** The app writes only through sclab's step "Edit Dataset Info" (name `dataset_info`, params
+`{"info": {...}}`), run as a basic step (`steps.runBasic`, so a job with a History entry and **no restore point**: only
+the steps in `RESTORE_POINT`, `state/steps.svelte.ts`, take one). History, replay and "Code"
+(`sclab.dataset_info.write(adata, {...})`) are sclab's. `steps.list` leaves the step out, so it is not a step panel.
+- Reads: `dataset_info.get` (`src/py/sclab_web/dataset_info.py`): `Session.dataset_info()` plus `suggest` (each
+  suggested genome with its evidence, the organism with its name), `row_columns`, `by` and `samples`. `dataset_info.samples`
+  (`by`, `columns`): per row its key (as sclab's maps match it) and cell count, per field its value, `{"mixed": k,
+  "missing": m}`, or null (pandas groupby; a row with some cells empty is Mixed). Both are kernel files too.
+- The editor is driven by `fields()`; a field with `values` (Tissue type, Suspension type) edits with a select.
+- sclab's `write` checks types and mappings (`ValueError`, nothing written) but not ontology ID syntax; malformed IDs
+  are saved and flagged (amber in the editor, "invalid" in `check()`).
+
+**Per-sample editing.** A save writes each field as `{"from": <row column>, "map": {row: value}}` with the values read
+plus the edit (Mixed and empty rows are not in the map). Because an unmapped row becomes empty, a save that would clear
+another row's Mixed values asks first with an invented "Clear Tissue in s2 (Mixed)?"; editing a Mixed row asks the
+spec's "Set Tissue for all 2,140 cells in s1?". Copy from column… writes `{"from": <column>}` when the column is one
+value per row with distinct values or varies within a row, otherwise a map from the row column. An ontology-looking
+pasted value goes to the `_ontology_term_id` column.
+- **The `batch` field**: `batch` is both a cell column the dataset may already have and an optional Samples column. It is
+  read like any field: when the existing column is not constant within a row the row shows Mixed, and the same confirm
+  covers overwriting it.
+
+**History bursts.** sclab's History cannot amend an entry, and merging saves into one entry would not replay exactly
+(each save is computed against the columns as they were). So every save is its own History entry and replays as it
+ran; the History view merges consecutive successful "Edit Dataset Info" entries less than 5 min apart, with no other
+step between, into one row "Edit dataset info · title, license, 3 sample fields" (`historyRows.ts`, `bursts` in
+`src/lib/datasetInfo.ts`). A refused save leaves no entry.
+
+**Genome tags.** The Datasets table's Genome column and its chips read and write `genome` in the record (the
+annotation release of an existing assembly is kept). Session tags set before are moved into `genome` on the first edit
+when the record has none. A dataset that is not current shows what its record had when it was last current
+(`DsRecord.infoBrief`).
+
+**Checklist.** 15 items, as the list in §5 (the chip example says "of 14"). An item is done when `check()` says
+present, except: organism (ID or label), genome assembly (any genome), annotation release (every genome has one),
+pipeline (a name), "DOI or an accession", and the per-sample items, which need every row filled (label or ID) when
+there is a row column. The Export dialog's line is the current dataset's (another's from its record); Review closes the
+dialog and opens the Info page.
+
+**About.** About this dataset (viewer) shows the record's title and description when the configuration has none, the
+organism and genome, the DOI (unless the citation has one), the accessions and the license.
+
+**Invented strings**: "Citation or URL" (Reference placeholder), "License name" (Other… field), "Add contributor",
+"Remove", "None" (empty select), "Clear <field> in <rows> (Mixed)?", "Apply" (Set all… / Copy from column… forms),
+"No cell column to make rows of", "Edit dataset info" (the History row; the step's own name is "Edit Dataset Info"),
+"N sample fields", and the Ontology ID placeholders per field other than Tissue (e.g. EFO:0009922, PATO:0000461,
+NCBITaxon:9606, CL:0000236).
+
+**Not built**: a "Fill feature_name from symbol" action (not in the spec). The lookup button (room kept).
