@@ -25,7 +25,6 @@ export const MOCK_INFO_FIELDS: InfoField[] = [
   {"name": "condition", "location": "obs", "label": "Condition", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "timepoint", "location": "obs", "label": "Timepoint", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "replicate", "location": "obs", "label": "Replicate", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
-  {"name": "batch", "location": "obs", "label": "Batch", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "feature_is_filtered", "location": "var", "label": "Filtered from X", "help": "True for the genes zeroed in X but kept in raw.X; all False without raw", "type": "bool", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": "required", "label_of": null},
   {"name": "feature_name", "location": "var", "label": "Gene name", "help": "The gene symbol", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": "added", "label_of": null},
   {"name": "feature_biotype", "location": "var", "label": "Feature biotype", "help": "", "type": "str", "ontology": [], "special": [], "values": ["gene", "spike-in"], "multi": false, "cellxgene": "added", "label_of": null},
@@ -42,5 +41,5 @@ export const MOCK_INFO_FIELDS: InfoField[] = [
   {"name": "publication_doi", "location": "sclab", "label": "Publication DOI", "help": "e.g. 10.1126/science.abl4896", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "license", "location": "sclab", "label": "License", "help": "e.g. CC-BY-4.0", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "contributors", "location": "sclab", "label": "Contributors", "help": "Names, or {\"name\", \"role\", \"orcid\"} dicts", "type": "list", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
-  {"name": "contact", "location": "sclab", "label": "Contact", "help": "Who to contact about the dataset", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
+  {"name": "contact", "location": "sclab", "label": "Contact", "help": "Who to contact about the dataset", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null}
 ];

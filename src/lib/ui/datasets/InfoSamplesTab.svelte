@@ -1,6 +1,6 @@
 <!-- The Info page's Samples tab (docs/contracts/dataset-info.md §3): "One row per: sample_id ▾" (any categorical cell
      column), "Columns ▾" (Assay, Tissue, Disease, Sex, Donor, Condition by default; Tissue type, Development stage,
-     Self-reported ethnicity (human only), Suspension type, Timepoint, Replicate, Batch from the menu), "Cell type from:
+     Self-reported ethnicity (human only), Suspension type, Timepoint, Replicate from the menu), "Cell type from:
      leiden_named ▾", then the table: the row value and its cell count, one column per field. Spreadsheet-like: click to
      edit (the popover: label, Ontology ID), Tab / Enter move, paste a TSV block, Ctrl/⌘+D fills down; a header's menu
      has "Set all…" and "Copy from column…". A field that varies within a row shows "Mixed" (muted, italic); editing it

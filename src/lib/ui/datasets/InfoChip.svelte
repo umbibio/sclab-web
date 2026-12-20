@@ -9,6 +9,8 @@
 
   let { items = null, id = 'info-check' }: { items?: CheckItem[] | null; id?: string } = $props();
   const list = $derived(items ?? dsInfo.items);
+  // sclab's own hint (check()'s message for Batch columns); not an item, so the count stays
+  const hint = $derived(items ? null : dsInfo.batchHint);
   const done = $derived(doneCount(list));
   const total = $derived(list.length);
   const full = $derived(total > 0 && done === total);
@@ -47,6 +49,7 @@
             </button>
           </li>
         {/each}
+        {#if hint}<li class="hint" data-info-hint>{hint}</li>{/if}
       </ul>
     {/if}
   </span>
@@ -114,6 +117,12 @@
   }
   .lbl {
     flex: 1 1 auto;
+  }
+  .hint {
+    padding: 4px var(--sc-s-2);
+    color: var(--sc-muted);
+    font-size: 12px;
+    max-width: 280px;
   }
   .miss {
     color: var(--sc-muted);
