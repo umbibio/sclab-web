@@ -2047,7 +2047,8 @@ export interface Methods {
   'table.preview': { params: { path: string; on?: string | null; key?: string | null; target?: string | null }; result: TablePreview };
   // ---- Make gene table (docs/contracts/gene-info.md §2; sclab_web.gene_info): a library GFF3 / GTF (on a kernel also a
   // server file's contents path). Progress "Reading" in bytes of the file. ValueError with the reason.
-  'gene_table.scan': { params: { path: string }; result: GeneTableScan };
+  /** `attributes` has the default feature's; another type's come with `feature` (a pass over the file each). */
+  'gene_table.scan': { params: { path: string; feature?: string }; result: GeneTableScan };
   'gene_table.preview': { params: GeneTableOptions; result: GeneTablePreview };
   /** The whole table as TSV text; `name`: "<source>_genes.tsv". */
   'gene_table.make': { params: GeneTableOptions; result: { text: string; n_rows: number; repeats: number; header: string[]; name: string } };

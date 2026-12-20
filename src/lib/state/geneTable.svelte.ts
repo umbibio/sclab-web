@@ -180,9 +180,42 @@ export class MakeGeneTable {
     void this.start();
   }
 
-  /** Feature type: its default ID, its columns filled in over half the rows */
+  /** Feature type: its default ID, its columns filled in over half the rows. A type the scan has no attributes for yet
+   *  (a real backend reads them per type) is asked for first. */
   setFeature(type: string, refresh = true) {
     this.feature = type;
+    if (this.scan && !this.scan.attributes[type]) {
+      void this.loadAttributes(type, refresh);
+      return;
+    }
+    this.applyFeature(type, refresh);
+  }
+
+  private async loadAttributes(type: string, refresh: boolean) {
+    const src = this.source;
+    if (!src) return;
+    const k = ++this.seq;
+    clearTimeout(this.timer);
+    this.error = '';
+    this.preview = null;
+    this.busy = 'scan';
+    this.progress = null;
+    try {
+      const s = await runtime.backend.call('gene_table.scan', { path: src.path, feature: type }, { onEvent: this.onEvent });
+      if (k !== this.seq) return;
+      this.scan = s;
+      this.applyFeature(type, false);
+      if (refresh) await this.runPreview(k);
+      else this.busy = null;
+    } catch (e) {
+      if (k === this.seq) {
+        this.fail(e);
+        this.busy = null;
+      }
+    }
+  }
+
+  private applyFeature(type: string, refresh: boolean) {
     const attrs = this.scan?.attributes[type] ?? [];
     this.idFrom = this.scan?.id_default[type] ?? attrs[0]?.key ?? '';
     this.columns = attrs.filter((a) => a.key !== this.idFrom && a.filled > 0.5).map((a) => a.key);

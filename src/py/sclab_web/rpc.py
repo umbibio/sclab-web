@@ -4757,14 +4757,15 @@ def _gff_progress(path: str):
 
 
 @method("gene_table.scan")
-def gene_table_scan(path: str):
-    """A GFF3 / GTF file's feature types (counts) and attributes per type (fill, a sample): gene_info.scan. Progress
-    "Reading" in bytes of the file. ValueError with the reason when it can't be read."""
+def gene_table_scan(path: str, feature: str | None = None):
+    """A GFF3 / GTF file's feature types (counts) and attributes of the default type and of ``feature`` (fill, a
+    sample): gene_info.scan. Progress "Reading" in bytes of the file. ValueError with the reason when it can't be
+    read."""
     from . import files
 
     path = files.localize(path)
     try:
-        return gene_info.scan(path, _gff_progress(path))
+        return gene_info.scan(path, _gff_progress(path), feature)
     except (OSError, UnicodeError, ValueError) as e:
         raise ValueError(_table_error(e, path)) from None
 

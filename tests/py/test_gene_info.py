@@ -55,7 +55,7 @@ def files(tmp_path):
     with gzip.open(tmp_path / "syn.gtf.gz", "wt") as f:
         f.write(gtf_text())
     gene_info._SCAN.clear()
-    gene_info._ROWS.clear()
+    gene_info._TABLE.clear()
     return tmp_path
 
 
@@ -73,7 +73,10 @@ def test_scan_gff3(files):
     assert attrs["description"]["filled"] == pytest.approx(15 / 21)
     assert attrs["description"]["sample"] == "protein 1, putative"  # URL-escaped
     assert attrs["Note"]["sample"] == "only;one"
-    assert [a["key"] for a in s["attributes"]["mRNA"]] == ["ID", "Parent"]
+    assert list(s["attributes"]) == ["gene"]  # another type's attributes: a pass of their own, asked for
+    s = call("gene_table.scan", path=str(files / "syn.gff3"), feature="mRNA")
+    assert [a["key"] for a in s["attributes"]["mRNA"]] == ["ID", "Parent"] and s["id_default"]["mRNA"] == "ID"
+    assert [a["key"] for a in s["attributes"]["gene"]] == [a["key"] for a in attrs.values()]  # the earlier ones kept
 
 
 def test_scan_gtf_gz(files):
@@ -96,6 +99,36 @@ def test_preview_repeats_and_location(files):
     # mRNA: repeats by Parent
     m = call("gene_table.preview", path=str(files / "syn.gff3"), feature="mRNA", id_from="Parent", columns=["ID"])
     assert m["n_rows"] == 20 and m["repeats"] == 20 and m["header"] == ["Parent", "ID"]
+
+
+def test_attributes_named_like_sclabs_columns(files):
+    """sclab's own columns (symbol, biotype, description, gene_id, location) can't be asked for as fields: read as ids."""
+    t = call("gene_table.preview", path=str(files / "syn.gtf.gz"), feature="gene", id_from="gene_name",
+             columns=["gene_id", "gene_biotype"], location=True)
+    assert t["header"] == ["gene_name", "gene_id", "gene_biotype", "seqid", "start", "end", "strand"]
+    assert t["rows"][0] == ["Gn0", "XYZ_000000.2", "protein_coding", "chr1", "1", "90", "+"]
+    d = call("gene_table.make", path=str(files / "syn.gff3"), feature="gene", id_from="Name",
+             columns=["description", "ID"], location=False)
+    lines = d["text"].splitlines()
+    assert lines[0] == "Name\tdescription\tID" and lines[2] == "Gn1\tprotein 1, putative\tXYZ_000001"
+    s = call("gene_table.scan", path=str(files / "syn.gff3"))
+    assert {a["key"]: a["sample"] for a in s["attributes"]["gene"]}["description"] == "protein 1, putative"
+
+
+def test_gene_level_types_and_no_gene_rows(files):
+    lines = ["##gff-version 3"]
+    lines += [f"chr1\tsyn\t{t}\t1\t9\t.\t+\t.\tID=g{i}" for i, t in enumerate(["ncRNA_gene", "pseudogene", "gene"])]
+    lines.append("chr1\tsyn\tmRNA\t1\t9\t.\t+\t.\tID=t1;Parent=g0")
+    (files / "mixed.gff3").write_text("\n".join(lines) + "\n")
+    s = call("gene_table.scan", path=str(files / "mixed.gff3"))
+    assert s["default_feature"] == "gene" and {f["type"]: f["count"] for f in s["features"]}["gene"] == 3
+    assert call("gene_table.preview", path=str(files / "mixed.gff3"), feature="gene", id_from="ID")["n_rows"] == 3
+    assert call("gene_table.preview", path=str(files / "mixed.gff3"), feature="pseudogene", id_from="ID")["n_rows"] == 1
+    (files / "tx.gff3").write_text("##gff-version 3\n" + "\n".join(
+        f"chr1\tsyn\tmRNA\t1\t9\t.\t+\t.\tID=t{i}" for i in range(3)) + "\n")
+    s = call("gene_table.scan", path=str(files / "tx.gff3"))
+    assert s["default_feature"] == "mRNA" and s["features"] == [{"type": "mRNA", "count": 3}]
+    assert [a["key"] for a in s["attributes"]["mRNA"]] == ["ID"]
 
 
 def test_make_tsv(files):
@@ -142,6 +175,13 @@ def opened(files):
 
 def base(d, **kw):
     return {"path": str(d / "syn_genes.tsv"), **kw}
+
+
+def test_one_attach_gene_info_step(opened):
+    """sclab's own Attach Gene Info (GTF / GFF3 only, the same name) is left out: one step, the app's."""
+    sts = [st for st in call("steps.list") if st["name"] == gene_info.STEP]
+    assert [st["description"] for st in sts] == [gene_info.TITLE]
+    assert [d for d, st in rpc._session().processor.steps.items() if getattr(st, "name", None) == gene_info.STEP] == [gene_info.TITLE]
 
 
 def test_panel(opened):

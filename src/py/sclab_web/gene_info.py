@@ -7,9 +7,11 @@
   the repeats, :func:`make` the whole table as TSV text (the app saves it to Files). GFF3 attributes are ``key=value``
   pairs, URL-escaped (decoded here); GTF attributes ``key "value";`` (a repeated key's values joined with ","). The
   format is told by the attribute column, not the file name.
-  sclab has ``sclab.io.read_gene_annotation`` (fixed columns: symbol, biotype, description; its own id rules); the
-  dialog needs any attribute as the ID and as a column, with fill rates and repeats, so the reading is done here
-  (to upstream: an attribute scan and a reader taking the ID attribute and columns).
+  The reading is sclab's ``sclab.io.read_gene_annotation`` (``feature``, ``id_attr`` for the ID, ``fields`` for the
+  columns, ``location``); its ``attrs["stats"]`` give the feature counts, the fill rates and the repeated / missing
+  IDs. It has no progress hook ("Reading" shows the start and the end) and ``"gene"`` is every gene-level type
+  there (gene, pseudogene, ``*_gene``). An attribute named like one of its own columns (``gene_id``, ``symbol``,
+  ``biotype``, ``description``, ``seqid``, ...) is read as the ID of another pass.
 - Attach gene info (a step: History, replay, code): a gene table's columns added to ``var``. Its rows are matched on
   the table's ID column to the gene ids (var_names) or a names column of ``var`` ("Match on"); ids are compared as
   given and with versions stripped (``ENSG….12``) on both sides, the match covering more genes wins; a repeated ID
@@ -17,8 +19,9 @@
   ("If a column exists"). Unmatched genes get empty values (None). The run records ``matched``, ``total``, ``added``
   (the var columns written) and ``strip_version``. ``source``: a hosted table's name, license and citation, set by
   the app when such a table is picked; its citation is listed in Citations (:func:`data_refs`).
-  sclab's ``attach_gene_info`` matches on the index or a ``symbol`` column, whichever covers more, and refuses an
-  existing column: the user's ID column, match column and the three modes are done here (to upstream).
+  The match and the writing are sclab's ``sclab.tools.annotate.attach_gene_info`` (``key`` = "Match on",
+  ``id_column``, ``columns``, ``on_conflict`` = "If a column exists", always passed). The step stays the app's until
+  sclab's own Attach Gene Info (GTF / GFF3 only) accepts a table; that one is left out of the session's steps.
 
 Pure Python plus numpy / pandas; no JS / Pyodide imports (runs in the browser and in a kernel).
 """
@@ -26,10 +29,8 @@ Pure Python plus numpy / pandas; no JS / Pyodide imports (runs in the browser an
 from __future__ import annotations
 
 import gzip
-import io
 import os
 import re
-from urllib.parse import unquote
 
 STEP = "attach_gene_info"
 TITLE = "Attach gene info"
@@ -53,68 +54,17 @@ _ID_PREF = ("ID", "gene_id", "locus_tag", "Name", "gene_name", "transcript_id")
 #: the rows a preview shows
 PREVIEW_ROWS = 5
 
-_GTF_ATTR = re.compile(r'\s*([^\s;]+)\s+(?:"([^"]*)"|([^;]*?))\s*(?:;|$)')
-_VERSION = re.compile(r"\.\d+(_PAR_Y)?$")  # GENCODE: ENSG….15_PAR_Y
+
+# ---------------------------------------------------------------- GFF3 / GTF (sclab.io.read_gene_annotation)
+
+#: the columns read_gene_annotation makes itself: an attribute of one of these names can't be asked as a ``field``
+#: (the names would repeat), so its values come from a read with it as the id
+_FIXED = frozenset({"gene_id", "gene_id_version", "symbol", "biotype", "description", *LOCATION})
 
 
-# ---------------------------------------------------------------- GFF3 / GTF
-
-
-def parse_attributes(text: str, gff3: bool) -> dict:
-    """The attribute column of a GFF3 (``key=value;``, URL-escaped) or GTF (``key "value";``) line, as a dict of
-    text. GTF: a repeated key's values joined with ","."""
-    attrs: dict[str, str] = {}
-    if gff3:
-        for item in text.split(";"):
-            key, sep, value = item.strip().partition("=")
-            if sep and key:
-                attrs[unquote(key.strip())] = unquote(value.strip())
-        return attrs
-    for m in _GTF_ATTR.finditer(text):
-        key = m.group(1)
-        value = m.group(2) if m.group(2) is not None else m.group(3)
-        attrs[key] = f"{attrs[key]},{value}" if key in attrs else value
-    return attrs
-
-
-def _is_gff3(attr_text: str) -> bool:
-    return "=" in attr_text.split(";", 1)[0]
-
-
-class _Reader:
-    """A GFF3 / GTF file's lines (gzip by its magic bytes), the bytes of the file read so far in ``done``."""
-
-    def __init__(self, path: str):
-        self.size = os.path.getsize(path)
-        self.raw = open(path, "rb")  # noqa: SIM115 - closed in close()
-        gz = self.raw.read(2) == b"\x1f\x8b"
-        self.raw.seek(0)
-        stream = gzip.GzipFile(fileobj=self.raw) if gz else self.raw
-        self.text = io.TextIOWrapper(stream, encoding="utf-8", errors="replace", newline="")
-
-    @property
-    def done(self) -> int:
-        return self.raw.tell()
-
-    def records(self, progress=None, every: int = 20_000):
-        """``(type, seqid, start, end, strand, attribute text)`` per data line; stops at ``##FASTA``."""
-        for i, line in enumerate(self.text):
-            if progress is not None and i % every == 0:
-                progress(self.done, self.size)
-            if not line or line[0] == "#":
-                if line.startswith("##FASTA"):
-                    break
-                continue
-            cols = line.rstrip("\r\n").split("\t")
-            if len(cols) < 9:
-                continue
-            yield cols[2], cols[0], cols[3], cols[4], cols[6], cols[8]
-        if progress is not None:
-            progress(self.size, self.size)
-
-    def close(self):
-        self.text.close()
-        self.raw.close()
+def _is_gene_level(ftype: str) -> bool:
+    """What read_gene_annotation keeps for ``feature="gene"``."""
+    return ftype == "gene" or ftype == "pseudogene" or ftype.endswith("_gene")
 
 
 def _version(path: str) -> tuple:
@@ -122,57 +72,139 @@ def _version(path: str) -> tuple:
     return (os.path.abspath(path), st.st_size, st.st_mtime_ns)
 
 
+def _lines(path: str):
+    """A GFF3 / GTF file's lines (gzip by its magic bytes)."""
+    with open(path, "rb") as f:
+        gz = f.read(2) == b"\x1f\x8b"
+    with (gzip.open if gz else open)(path, "rt", encoding="utf-8", errors="replace") as lines:
+        yield from lines
+
+
+def _feature_counts(path: str) -> dict[str, int]:
+    """The rows per feature type (third column), for a file without gene rows (read_gene_annotation raised)."""
+    counts: dict[str, int] = {}
+    for line in _lines(path):
+        if line.startswith("##FASTA"):
+            break
+        if line[:1] == "#":
+            continue
+        cols = line.split("\t", 3)
+        if len(cols) >= 4:
+            counts[cols[2]] = counts.get(cols[2], 0) + 1
+    return counts
+
+
+def _format(path: str) -> str:
+    """"gff3" or "gtf": told by the attribute column of the first data line, not the file name."""
+    for line in _lines(path):
+        if line[:1] == "#":
+            continue
+        cols = line.split("\t")
+        if len(cols) >= 9:
+            return "gff3" if "=" in cols[8].split(";", 1)[0] else "gtf"
+    return "gtf"
+
+
+def _read(path: str, progress, feature: str, **kw):
+    """sclab's read_gene_annotation. It has no progress hook: "Reading" reports the start and the end (to upstream)."""
+    from sclab.io import read_gene_annotation
+
+    size = os.path.getsize(path)
+    if progress is not None:
+        progress(0, size)
+    df = read_gene_annotation(path, feature=feature, **kw)
+    if progress is not None:
+        progress(size, size)
+    return df
+
+
+def _read_attrs(path: str, progress, feature: str, names, id_attr: str | None = None, location: bool = False):
+    """The ``feature`` rows' attributes ``names``: ``(ids (the ``id_attr`` values, None where missing), {name: values
+    (None where missing)}, location (a DataFrame of seqid, start, end, strand, or None), stats)``. An attribute
+    named like one of sclab's own columns is read as the id of another pass."""
+    import numpy as np
+
+    plain = [n for n in names if n not in _FIXED]
+    df = _read(path, progress, feature, id_attr=id_attr, fields=plain, location=location)
+    n, n_f = df.shape[1], len(plain)
+    cols = {c: df.iloc[:, n - n_f + i].to_numpy(dtype=object) for i, c in enumerate(plain)}
+    loc = df.iloc[:, n - n_f - len(LOCATION) : n - n_f] if location else None
+    for c in names:
+        if c in _FIXED:
+            cols[c] = np.asarray(_read(path, progress, feature, id_attr=c, location=False).index.to_numpy(dtype=object))
+    return df.index.to_numpy(dtype=object), {c: cols[c] for c in names}, loc, df.attrs["stats"]
+
+
+def _empty(v) -> bool:
+    return v is None or (isinstance(v, float) and v != v) or v == ""
+
+
 _SCAN: dict = {}  # the last scan: {"key", "out"}
-_ROWS: dict = {}  # the last feature's rows: {"key", "rows"}
-_ROWS_MAX = 500_000  # more rows than this are read again for each preview instead of kept
+_TABLE: dict = {}  # the last table: {"key", "out"}
+_ROWS_MAX = 500_000  # a table of more rows than this is read again for each preview instead of kept
 
 
-def scan(path: str, progress=None) -> dict:
-    """A GFF3 / GTF file's feature types and their attributes (one pass; kept for the same file version).
+def scan(path: str, progress=None, feature: str | None = None) -> dict:
+    """A GFF3 / GTF file's feature types and their attributes (kept for the same file version).
 
     Returns ``{"name", "size", "format" ("gff3" or "gtf"), "features": [{"type", "count"}] (most rows first),
-    "default_feature" ("gene" when there is one, else the most common), "attributes": {type: [{"key", "filled" (the
-    share of the type's rows with a value), "sample" (the first value)}]} (in the order first seen), "id_default":
-    {type: key}}``. ValueError (NO_FEATURES) without a data line."""
+    "default_feature" ("gene" when the file has gene-level rows, else the most common type), "attributes": {type:
+    [{"key", "filled" (the share of the type's rows with a value), "sample" (the first value)}]} (in the order first
+    seen), "id_default": {type: key}}``. ``attributes`` has the default feature and every ``feature`` asked for so far
+    (each costs a pass over the file; ``feature``: read that type's too). ``"gene"`` is every gene-level type, as
+    sclab reads it. ValueError (NO_FEATURES) without a data line."""
     key = _version(path)
-    if _SCAN.get("key") == key:
-        return _SCAN["out"]
-    counts: dict[str, int] = {}
-    filled: dict[str, dict[str, int]] = {}
-    sample: dict[str, dict[str, str]] = {}
-    gff3 = None
-    r = _Reader(path)
+    if _SCAN.get("key") != key:
+        _SCAN.clear()
+        _SCAN.update(key=key, out=_scan_base(path, progress))
+    out = _SCAN["out"]
+    want = feature or out["default_feature"]
+    if want not in out["attributes"]:
+        _scan_attributes(path, progress, want, out)
+    return out
+
+
+def _scan_base(path: str, progress) -> dict:
+    stats = None
     try:
-        for ftype, _seqid, _start, _end, _strand, attr_text in r.records(progress):
-            if gff3 is None:
-                gff3 = _is_gff3(attr_text)
-            counts[ftype] = counts.get(ftype, 0) + 1
-            f, s = filled.setdefault(ftype, {}), sample.setdefault(ftype, {})
-            for k, v in parse_attributes(attr_text, gff3).items():
-                if v == "":
-                    continue
-                f[k] = f.get(k, 0) + 1
-                s.setdefault(k, v)
-    finally:
-        r.close()
-    if not counts:
-        raise ValueError(NO_FEATURES)
-    features = sorted(({"type": t, "count": n} for t, n in counts.items()), key=lambda x: -x["count"])
-    attributes = {
-        t: [{"key": k, "filled": n / counts[t], "sample": sample[t][k]} for k, n in filled[t].items()]
-        for t in counts
-    }
+        default = "gene"
+        stats = _read(path, progress, default, location=False).attrs["stats"]
+    except ValueError:  # no gene rows: the most common type
+        counts = _feature_counts(path)
+        if not counts:
+            raise ValueError(NO_FEATURES) from None
+        default = max(counts, key=lambda t: counts[t])
+    counts = dict(stats["features"]) if stats else counts
+    gene_rows = sum(n for t, n in counts.items() if _is_gene_level(t))
+    features = {t: n for t, n in counts.items() if t != "gene"}
+    if gene_rows:
+        features["gene"] = gene_rows
     out = {
         "name": os.path.basename(path),
         "size": int(os.path.getsize(path)),
-        "format": "gff3" if gff3 else "gtf",
-        "features": features,
-        "default_feature": "gene" if "gene" in counts else features[0]["type"],
-        "attributes": attributes,
-        "id_default": {t: _id_default(a) for t, a in attributes.items()},
+        "format": _format(path),
+        "features": [{"type": t, "count": n} for t, n in sorted(features.items(), key=lambda x: -x[1])],
+        "default_feature": default,
+        "attributes": {},
+        "id_default": {},
     }
-    _SCAN.update(key=key, out=out)
+    _scan_attributes(path, progress, default, out, stats)
     return out
+
+
+def _scan_attributes(path: str, progress, feature: str, out: dict, stats: dict | None = None) -> None:
+    """``feature``'s attributes into ``out``: the fill rates from sclab's stats, the samples from a read of them."""
+    if stats is None:
+        stats = _read(path, progress, feature, location=False).attrs["stats"]
+    keys = list(stats["filled"])
+    sample = {}
+    if keys:
+        _, values, _, _ = _read_attrs(path, progress, feature, keys)
+        for k, v in values.items():
+            sample[k] = next((str(x) for x in v if not _empty(x)), "")
+    attrs = [{"key": k, "filled": stats["filled"][k], "sample": sample.get(k, "")} for k in keys]
+    out["attributes"][feature] = attrs
+    out["id_default"][feature] = _id_default(attrs)
 
 
 def _id_default(attrs: list[dict]) -> str | None:
@@ -183,55 +215,36 @@ def _id_default(attrs: list[dict]) -> str | None:
     return max(attrs, key=lambda a: a["filled"])["key"] if attrs else None
 
 
-def _rows(path: str, feature: str, progress=None) -> list:
-    """The rows of ``feature``: ``(seqid, start, end, strand, attrs)``; kept for the next call on the same file
-    version and feature (up to _ROWS_MAX)."""
-    key = (*_version(path), feature)
-    if _ROWS.get("key") == key:
-        return _ROWS["rows"]
-    rows, gff3 = [], None
-    r = _Reader(path)
-    try:
-        for ftype, seqid, start, end, strand, attr_text in r.records(progress):
-            if gff3 is None:
-                gff3 = _is_gff3(attr_text)
-            if ftype == feature:
-                rows.append((seqid, start, end, strand, parse_attributes(attr_text, gff3)))
-    finally:
-        r.close()
-    _ROWS.clear()
-    if len(rows) <= _ROWS_MAX:
-        _ROWS.update(key=key, rows=rows)
-    return rows
-
-
 def _clean_cell(v) -> str:
-    return "" if v is None else str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+    return "" if _empty(v) else str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ")
 
 
 def table(path: str, feature: str, id_from: str, columns=(), location: bool = False, progress=None) -> dict:
     """The gene table of ``feature``'s rows: ``{"header", "rows" (lists of text, "" when not filled), "repeats" (rows
     whose ID came before: the first row is kept), "no_id" (rows without the ID attribute, left out)}``. The header:
-    ``id_from``, ``columns`` (other attributes; the ID itself left out), then LOCATION when ``location``."""
+    ``id_from``, ``columns`` (other attributes; the ID itself left out), then LOCATION when ``location``. Read with
+    read_gene_annotation (``id_attr``, ``fields``, ``location``); ``repeats`` and ``no_id`` are its stats."""
+    import pandas as pd
+
     if not id_from:
         raise ValueError(NO_ID)
     columns = [c for c in dict.fromkeys(columns or ()) if c != id_from]
-    header = [id_from, *columns, *(LOCATION if location else ())]
-    out, seen, repeats, no_id = [], set(), 0, 0
-    for seqid, start, end, strand, attrs in _rows(path, feature, progress):
-        gid = attrs.get(id_from)
-        if not gid:
-            no_id += 1
-            continue
-        if gid in seen:
-            repeats += 1
-            continue
-        seen.add(gid)
-        row = [gid, *(attrs.get(c, "") for c in columns)]
-        if location:
-            row += [seqid, start, end, strand]
-        out.append([_clean_cell(v) for v in row])
-    return {"header": header, "rows": out, "repeats": repeats, "no_id": no_id}
+    key = (*_version(path), feature, id_from, tuple(columns), bool(location))
+    if _TABLE.get("key") == key:
+        return _TABLE["out"]
+    ids, values, loc, stats = _read_attrs(path, progress, feature, columns, id_attr=id_from, location=location)
+    index = pd.Index(ids)
+    first = (index.notna() & ~index.duplicated()) & (index != "")
+    arrays = [ids, *(values[c] for c in columns)]
+    if location:
+        arrays += [loc.iloc[:, i].to_numpy(dtype=object) for i in range(len(LOCATION))]
+    rows = [[_clean_cell(v) for v in r] for r in zip(*(a[first] for a in arrays))]
+    out = {"header": [id_from, *columns, *(LOCATION if location else ())], "rows": rows,
+           "repeats": int(stats["repeated_ids"]), "no_id": int(stats["missing_ids"])}
+    _TABLE.clear()
+    if len(rows) <= _ROWS_MAX:
+        _TABLE.update(key=key, out=out)
+    return out
 
 
 def preview(path: str, feature: str, id_from: str, columns=(), location: bool = False, progress=None) -> dict:
@@ -257,48 +270,7 @@ def default_name(source: str) -> str:
     return f"{base or 'genes'}_genes.tsv"
 
 
-# ---------------------------------------------------------------- matching
-
-
-def _strip(values):
-    import pandas as pd
-
-    return pd.Index(pd.Index(values).astype(str).str.replace(_VERSION, r"\1", regex=True))
-
-
-def match(keys, ids) -> tuple:
-    """Positions in ``ids`` (a table's ID column) of each of ``keys`` (the genes), -1 where none: ``(positions,
-    strip_version)``. A repeated ID takes its first row; missing IDs match nothing. As given, then with versions
-    stripped on both sides; the second only when it matches more."""
-    import numpy as np
-    import pandas as pd
-
-    ids = pd.Series(ids, dtype=object).reset_index(drop=True)
-    keys = pd.Index(pd.Series(keys, dtype=object).astype(str))
-    ok = ids.notna() & (ids.astype(str) != "")
-    best = (np.full(len(keys), -1, dtype=np.int64), False, 0)
-    for strip in (False, True):
-        k = _strip(ids.astype(str)) if strip else pd.Index(ids.astype(str))
-        n = _strip(keys) if strip else keys
-        first = (~k.duplicated()) & ok.to_numpy()
-        if not first.any():
-            continue
-        where = np.flatnonzero(first)
-        pos = k[first].get_indexer(n)
-        pos = np.where(pos >= 0, where[np.clip(pos, 0, None)], -1)
-        hits = int((pos >= 0).sum())
-        if hits > best[2]:
-            best = (pos, strip, hits)
-    return best[0], best[1]
-
-
-def _keys(adata, match_on: str | None):
-    """The genes as matched: var_names, or var column ``match_on`` as text."""
-    var = adata.var
-    if match_on and match_on in var.columns:
-        s = var[match_on]
-        return [None if (x is None or (isinstance(x, float) and x != x)) else str(x) for x in s.tolist()]
-    return [str(x) for x in var.index]
+# ---------------------------------------------------------------- attaching (sclab.tools.annotate.attach_gene_info)
 
 
 def _text_var_columns(adata) -> list[str]:
@@ -339,57 +311,57 @@ def read_gene_table(path: str):
     return t.apply(lambda s: s.map(lambda v: None if v is None or (isinstance(v, float) and v != v) else str(v)))
 
 
-def free_column(name: str, taken) -> str:
-    """``name`` + "_2" (then "_3", ...): Keep both's name for a column ``var`` already has."""
-    taken = set(taken)
-    n = 2
-    while f"{name}_{n}" in taken:
-        n += 1
-    return f"{name}_{n}"
+def _text_table(table):
+    """``table`` with missing cells None (not NaN), as a gene table's are."""
+    t = table.astype(object)
+    return t.where(table.notna(), None)
 
 
-def plan(var_columns, columns, if_exists: str) -> list[tuple[str, str]]:
-    """``(table column, var column)`` for each column to write, after "If a column exists"."""
-    taken = set(map(str, var_columns))
-    out = []
-    for c in columns:
-        target = str(c)
-        if target in taken:
-            if if_exists == "skip":
-                continue
-            if if_exists == "keep_both":
-                target = free_column(target, taken)
-        taken.add(target)
-        out.append((c, target))
-    return out
+def _key(adata, match_on: str | None) -> str | None:
+    """sclab's ``key``: the var column ``match_on`` when ``adata.var`` has it, else None (the gene ids, var_names)."""
+    return match_on if match_on and match_on in adata.var.columns else None
+
+
+def matched(adata, table, id_column: str, match_on: str | None = None) -> int:
+    """How many genes ``table``'s ``id_column`` matches (sclab's attach_gene_info, nothing written)."""
+    from sclab.tools.annotate import attach_gene_info
+
+    return int(attach_gene_info(adata, table, key=_key(adata, match_on), id_column=id_column, columns=(),
+                                inplace=False)["matched"])
 
 
 def attach(adata, table, id_column: str, match_on: str | None = None, columns=None, if_exists: str = "replace") -> dict:
-    """Attach ``table``'s ``columns`` (all but the ID by default) to ``adata.var`` (see the module doc). Returns
-    ``{"matched", "total", "added" (var columns written), "added_from" (their table columns), "strip_version"}``;
-    nothing is written when no gene matched."""
-    import numpy as np
+    """Attach ``table``'s ``columns`` (all but the ID by default) to ``adata.var`` with sclab's attach_gene_info (see
+    the module doc; ``match_on`` is its ``key``, ``if_exists`` its ``on_conflict``). Returns ``{"matched", "total",
+    "added" (var columns written), "added_from" (their table columns), "strip_version"}``; nothing is written when no
+    gene matched."""
+    from sclab.tools.annotate import attach_gene_info
 
     if id_column not in table.columns:
         raise ValueError(f"No column {id_column!r} in the table")
     if columns is None:
         columns = [c for c in table.columns if c != id_column]
     columns = [c for c in columns if c in table.columns and c != id_column]
-    pos, strip = match(_keys(adata, match_on), table[id_column].to_numpy(dtype=object))
-    hit = pos >= 0
-    out = {"matched": int(hit.sum()), "total": int(adata.n_vars), "added": [], "added_from": [],
-           "strip_version": bool(strip)}
-    if not out["matched"]:
-        return out
-    for c, target in plan(adata.var.columns, columns, if_exists):
-        src = table[c].to_numpy(dtype=object)
-        values = src[np.where(hit, pos, 0)].astype(object)
-        values[~hit] = None
-        values[[v is not None and isinstance(v, float) and v != v for v in values]] = None
-        adata.var[target] = values
-        out["added"].append(target)
-        out["added_from"].append(str(c))
-    return out
+    s = attach_gene_info(adata, _text_table(table), key=_key(adata, match_on), id_column=id_column, columns=columns,
+                         on_conflict=if_exists)
+    return {"matched": int(s["matched"]), "total": int(s["total"]), "added": list(s["added"]),
+            "added_from": [str(c) for c in s["columns"]], "strip_version": bool(s["strip_version"])}
+
+
+def preview_rows(adata, table, id_column: str, columns, match_on: str | None = None) -> tuple[int, list[list[str]]]:
+    """``(matched genes, the first PREVIEW_ROWS of them: [gene id, *the columns' values])`` (nothing written)."""
+    from sclab.tools.annotate import attach_gene_info
+
+    s = attach_gene_info(adata, _text_table(table), key=_key(adata, match_on), id_column=id_column,
+                         columns=[id_column, *columns], on_conflict="replace", inplace=False)
+    if not s["matched"]:
+        return 0, []
+    new = s["var"]
+    hit = new[id_column].notna().to_numpy()
+    rows = []
+    for i in [int(i) for i in hit.nonzero()[0][:PREVIEW_ROWS]]:
+        rows.append([str(adata.var_names[i]), *("" if _empty(new[c].iloc[i]) else str(new[c].iloc[i]) for c in columns)])
+    return int(s["matched"]), rows
 
 
 # ---------------------------------------------------------------- the step
@@ -416,9 +388,8 @@ def _step_class():
             return []
         key = (step.table_cache[0], params.get("match_on"), step.data_key())
         if step.id_counts[0] != key:
-            keys = _keys(step.parent.dataset.adata, params.get("match_on"))
-            step.id_counts = (key, [(str(c), int((match(keys, t[c].to_numpy(dtype=object))[0] >= 0).sum()))
-                                  for c in t.columns])
+            adata = step.parent.dataset.adata
+            step.id_counts = (key, [(str(c), matched(adata, t, c, params.get("match_on"))) for c in t.columns])
         return step.id_counts[1]
 
     def _id_options(step, params):
@@ -500,14 +471,7 @@ def _step_class():
                    "preview": None}
             if idc not in t.columns:
                 return out
-            keys = _keys(adata, params.get("match_on"))
-            pos, _ = match(keys, t[idc].to_numpy(dtype=object))
-            hit = pos >= 0
-            out["matched"] = int(hit.sum())
-            rows = []
-            for i in [int(i) for i in hit.nonzero()[0][:PREVIEW_ROWS]]:
-                rec = t.iloc[int(pos[i])]
-                rows.append([str(adata.var_names[i]), *("" if rec[c] is None or rec[c] != rec[c] else str(rec[c]) for c in cols)])
+            out["matched"], rows = preview_rows(adata, t, idc, cols, params.get("match_on"))
             out["preview"] = {"columns": [idc, *cols], "rows": rows}
             return out
 
@@ -617,9 +581,14 @@ def step_class():
 
 
 def add_steps(session) -> None:
-    """The step Attach gene info in a Session (under Processing, next to Attach Metadata)."""
+    """The step Attach gene info in a Session (under Processing, next to Attach Metadata). sclab's own Attach Gene
+    Info (same ``name``, takes a GTF / GFF3, not a table) is taken out of the session's steps: the app has this one."""
+    steps = session.processor.steps
+    for description, st in list(steps.items()):
+        if getattr(st, "name", None) == STEP and description != TITLE:
+            del steps[description]
     cls = step_class()
-    if cls.description not in session.processor.steps:
+    if cls.description not in steps:
         session.processor.add_steps({"Processing": [cls]})
 
 
