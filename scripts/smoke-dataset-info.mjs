@@ -60,7 +60,7 @@ const open = (path = '/data/src.h5ad') => call('dataset.open', { path, name: bas
 const s0 = await open();
 console.log(`opened ${s0.n_obs} x ${s0.n_vars}`);
 
-const COLS = ['assay', 'tissue', 'tissue_ontology_term_id', 'disease', 'disease_ontology_term_id', 'sex', 'sex_ontology_term_id', 'donor_id', 'condition', 'batch', 'cell_type'];
+const COLS = ['assay', 'tissue', 'tissue_ontology_term_id', 'disease', 'disease_ontology_term_id', 'sex', 'sex_ontology_term_id', 'donor_id', 'condition', 'cell_type'];
 const get = (by) => call('dataset_info.get', { by, columns: COLS });
 const count = (g) => D.doneCount(D.checklist(g, g.samples));
 
@@ -69,7 +69,7 @@ eq((await call('steps.list')).some((x) => x.name === 'dataset_info'), false, 'Ed
 let g = await get();
 const by = g.by;
 eq([by !== null, g.row_columns.includes(by)], [true, true], `a row column found (${by})`);
-eq(Object.keys(g.info).filter((k) => !['cell_type', 'batch'].includes(k)), [], 'nothing written yet (only columns already there)');
+eq(Object.keys(g.info).filter((k) => !['cell_type'].includes(k)), [], 'nothing written yet (only columns already there)');
 const rows = g.samples.rows;
 eq(rows.reduce((a, r) => a + r.n, 0) + g.samples.missing, s0.n_obs, 'the rows\' cells add up');
 const c0 = count(g);
@@ -133,9 +133,14 @@ eq(typeof other, 'string', `a column to copy from (${other})`);
     eq(after[mi], 'treated', 'the Mixed row set');
   }
 }
-// the batch field: an existing batch column is read per row (Mixed when it varies)
-const bs = (await call('dataset_info.samples', { by, columns: ['batch'] })).values.batch;
-eq(bs.length, rows.length, 'batch read per row');
+// no batch field: batches are marked by batch_condition only (a write of one is refused); sclab hints at an obs "batch"
+// column in the batch_condition check, never anything else
+eq(g.fields.some((f) => f.name === 'batch'), false, 'batch is not a field');
+const refused = await fails('step.run', { step: 'dataset_info', params: { info: { batch: 'b1' } } });
+eq(refused && /batch/.test(refused.message), true, 'a batch write is refused');
+const HINT = "the 'batch' column looks like one; add it to batch_condition";
+const bc = (await get(by)).checklist.find((c) => c.field === 'batch_condition');
+eq(bc.message === '' || bc.message === HINT, true, 'batch_condition check: no message, or sclab\'s hint');
 
 // ---------------------------------------------------------------- History, code
 const hist = last.summary.history;

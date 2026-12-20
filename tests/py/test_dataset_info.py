@@ -25,7 +25,7 @@ def opened(tmp_path):
     c = rng.poisson(1.0, (N, G)).astype(np.float32)
     obs = pd.DataFrame(index=[f"c{i}" for i in range(N)])
     obs["sample_id"] = pd.Categorical(["s1"] * 20 + ["s2"] * 25 + ["s3"] * 15, categories=["s1", "s2", "s3", "s4"])
-    # batch varies inside s2 (the batch field's collision: Mixed)
+    # batch varies inside s2 (Mixed in the Samples table); sclab hints at it for batch_condition
     obs["batch"] = pd.Categorical(["b1"] * 20 + ["b1"] * 10 + ["b2"] * 15 + ["b2"] * 15)
     obs["treatment"] = pd.Categorical(["ctrl"] * 20 + ["drug"] * 25 + ["drug"] * 15)
     obs["plate"] = [1] * 30 + [2] * 30  # numbers: not a row column
@@ -53,6 +53,15 @@ def test_get(opened):
     assert d["suggested"].get("organism_ontology_term_id") == "NCBITaxon:9606"
     assert d["suggest"]["organism"] == {"id": "NCBITaxon:9606", "label": "Homo sapiens", "evidence": "ENSG prefix"}
     assert all(i["status"] == "missing" for i in d["checklist"] if i["field"] == "title")
+    # no batch field (dev84): batches are marked by batch_condition only; sclab's hint rides on its check message
+    assert "batch" not in names
+    bc = next(i for i in d["checklist"] if i["field"] == "batch_condition")
+    assert bc["status"] == "missing" and bc["message"] == "the 'batch' column looks like one; add it to batch_condition"
+    with pytest.raises(Exception, match="batch"):
+        call("step.run", step=dataset_info.STEP, params={"info": {"batch": "b1"}})
+    call("step.run", step=dataset_info.STEP, params={"info": {"batch_condition": ["batch"]}})
+    bc = next(i for i in call("dataset_info.get")["checklist"] if i["field"] == "batch_condition")
+    assert bc["status"] == "present" and bc["message"] == ""
     # a row column asked for; an unknown one falls back to the automatic one
     assert call("dataset_info.get", by="treatment")["by"] == "treatment"
     assert call("dataset_info.get", by="plate")["by"] == "sample_id"

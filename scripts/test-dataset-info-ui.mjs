@@ -268,18 +268,19 @@ const rec = datasets.current;
   // the Columns menu: human data offers Self-reported ethnicity
   di.colsMenu = true;
   h = page();
-  for (const c of ['Tissue type', 'Development stage', 'Self-reported ethnicity', 'Suspension type', 'Timepoint', 'Replicate', 'Batch']) has(h, `>${c}</button>`, `menu: ${c}`);
+  for (const c of ['Tissue type', 'Development stage', 'Self-reported ethnicity', 'Suspension type', 'Timepoint', 'Replicate']) has(h, `>${c}</button>`, `menu: ${c}`);
+  hasnt(h, '>Batch</button>', 'menu: no Batch (marked by Batch columns only)');
   await di.save({ organism_ontology_term_id: 'NCBITaxon:10090', organism: 'Mus musculus' });
   await settle();
   hasnt(page(), '>Self-reported ethnicity</button>', 'not human: no Self-reported ethnicity');
   await di.save({ organism_ontology_term_id: 'NCBITaxon:9606', organism: 'Homo sapiens' });
   await settle();
   di.toggleCol('tissue_type');
-  di.toggleCol('batch');
+  di.toggleCol('timepoint');
   di.colsMenu = false;
   h = page();
   has(h, 'data-info-col="tissue_type"', 'Tissue type shown');
-  eq(di.cols.map((c) => c.name), ['assay', 'tissue', 'disease', 'sex', 'donor_id', 'condition', 'tissue_type', 'batch'], 'in the menu\'s order');
+  eq(di.cols.map((c) => c.name), ['assay', 'tissue', 'disease', 'sex', 'donor_id', 'condition', 'tissue_type', 'timepoint'], 'in the menu\'s order');
 
   // a cell: the popover (label, Ontology ID); Enter commits and moves down
   const k0 = rows[0].key;
@@ -394,15 +395,16 @@ const rec = datasets.current;
   eq(lastInfo(), { donor_id: { from: 'stage', map: { [k0]: 'd1' } } }, 'confirmed: the row set (the other Mixed rows cleared, as the confirm said)');
   eq(di.samples.values.donor_id[0], 'd1', 'read back');
 
-  // the batch field: an existing batch column that varies within a row is Mixed too
-  await di.save({ batch: { from: 'leiden' } });
+  // a column that varies within a row is Mixed in any field, and its confirm covers it
+  await di.save({ timepoint: { from: 'leiden' } });
   await settle();
-  ok(di.samples.values.batch.every((v) => v && typeof v === 'object'), 'batch: Mixed');
-  di.openCell(1, 'batch');
-  di.setPop('label', 'b1');
+  ok(di.samples.values.timepoint.every((v) => v && typeof v === 'object'), 'timepoint: Mixed');
+  di.openCell(1, 'timepoint');
+  di.setPop('label', 't1');
   await di.commitPop();
-  ok(di.ask?.text.startsWith(`Set Batch for all ${rows[1].n.toLocaleString('en-US')} cells in ${rows[1].key}?`), 'batch: the confirm covers it');
+  ok(di.ask?.text.startsWith(`Set Timepoint for all ${rows[1].n.toLocaleString('en-US')} cells in ${rows[1].key}?`), 'timepoint: the confirm covers it');
   di.cancelAsk();
+  eq(di.fields.some((f) => f.name === 'batch'), false, 'batch is not a field (batch_condition marks batches)');
 
   // Cell type from
   await di.setCellTypeFrom('leiden');
@@ -420,6 +422,17 @@ const rec = datasets.current;
   has(text(h), 'Missing', '"Missing" on the missing ones');
   has(h, 'data-info-item="description" data-done="false"', 'Description missing');
   has(h, 'data-info-item="title" data-done="true"', 'Title done');
+  hasnt(h, 'data-info-hint', 'no hint while Batch columns is set');
+  // sclab's own hint for an unset batch_condition (check()'s message), under the list and at Batch columns; not an item
+  const HINT = "the 'batch' column looks like one; add it to batch_condition";
+  const checks0 = di.data.checklist;
+  di.data.checklist = checks0.map((c) => (c.field === 'batch_condition' ? { ...c, status: 'missing', message: HINT } : c));
+  h = page();
+  has(h, 'data-info-hint', 'the checklist has the hint row');
+  has(text(h), HINT, 'the hint is sclab\'s message');
+  eq(di.items.length, 15, 'the hint is not an item');
+  di.data.checklist = checks0;
+  hasnt(page(), 'data-info-hint', 'the hint goes with the message');
   const desc = di.items.find((i) => i.key === 'description');
   di.jump(desc);
   eq([di.tab, di.focus, di.checkOpen], ['dataset', 'description', false], 'an item jumps to its field');
