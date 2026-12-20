@@ -6,6 +6,7 @@
      'CD3F'". Arrows move, Enter chooses, Escape closes and clears; a press outside closes. Choosing uses the plain-click
      rule (plots.pickGene: color the cell plot; on a Genes tab change its gene; on a figure go to the main plot). -->
 <script lang="ts">
+  import { withKeys } from '../../util/shortcuts';
   import { onDestroy } from 'svelte';
   import { geneSearch, type GeneHit } from '../../state/geneSearch.svelte';
   import { plots } from '../../state/plots.svelte';
@@ -166,7 +167,7 @@
       onfocus={() => (open = true)}
       onkeydown={key}
     />
-    {#if !gene && !q && !open}<kbd title="Press / to search genes">/</kbd>{/if}
+    {#if !gene && !q && !open}<kbd title={withKeys('Search genes', 'geneSearch')}>/</kbd>{/if}
   </div>
   {#if menu}
     <div id="gs-list" class="menu" role="listbox" aria-label="Genes">

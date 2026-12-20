@@ -310,3 +310,17 @@ export function gizmoAxes(c: CameraState): { x: number; y: number; depth: number
   const { right, up, fwd } = basis(c);
   return [0, 1, 2].map((i) => ({ x: right[i], y: -up[i], depth: fwd[i] }));
 }
+
+/** What a drag does (keyboard shortcuts 2026-12-20: no Mod+drag zoom): the middle button zooms (drag up: closer), the
+ *  right button or Shift pans, anything else rotates. Ctrl / ⌘ change nothing. */
+export function dragMode(e: { button: number; shiftKey: boolean }): 'zoom' | 'pan' | 'orbit' {
+  return e.button === 1 ? 'zoom' : e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+}
+
+/** The zoom factor of a wheel event (null: no zoom step). A trackpad pinch arrives as a wheel event with ctrlKey and
+ *  small deltas, so it zooms with a stronger factor; a sideways or sub-pixel wheel does nothing. */
+export function wheelZoom(e: { deltaY: number; deltaMode: number; ctrlKey: boolean }): number | null {
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  if (Math.abs(dy) < (e.ctrlKey ? 0.01 : 0.5)) return null;
+  return Math.exp(Math.max(-1, Math.min(1, dy * (e.ctrlKey ? 0.01 : 0.0015))));
+}

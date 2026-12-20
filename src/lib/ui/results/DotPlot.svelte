@@ -6,6 +6,7 @@
      legend beside it when `legend`. Hover shows the numbers; a click on a dot or a gene acts like a table click
      (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl. -->
 <script lang="ts">
+  import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
   import type { DotPlotData } from '../../backend';
   import { cellCenter, dotLayout, dotMatrix, dotTarget, dotTheme, drawDot, DOT_PITCH, LEGEND_H, LEGEND_W, legendLabel, legendTicks, SIZE_STEPS, type DotDraw, type DotTheme } from '../../plot/dotFigure';
@@ -227,7 +228,7 @@
     const { x, y } = local(e);
     const t = dotTarget(L, x, y);
     if (!t) return;
-    const newTab = e.ctrlKey || e.metaKey;
+    const newTab = isModClick(e);
     if (t.kind === 'cell') onpick(shown.genes[t.gi], newTab);
     else if (t.kind === 'gene') onpick(t.name, newTab);
     else ongroup(shown.groupby, t.name, newTab);

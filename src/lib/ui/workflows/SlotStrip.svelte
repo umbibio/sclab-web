@@ -1,6 +1,7 @@
 <!-- Slot strip (WorkflowEditor.dc.html): the workflow's slots in order as compact chips (number, label, a condition
-     mark, an issue dot), wrapping. Click selects (and focuses) a chip; drag reorders (the page also moves the selected
-     slot with Alt+←/→). Add step opens a catalog of the installed steps and inserts after the selected slot. -->
+     mark, an issue dot), wrapping. Click selects (and focuses) a chip; drag reorders, or the keyboard (util/reorder: a
+     chip focused, Space picks it up, ← → move it, Space or Enter drops it, Esc cancels; a polite live region says each
+     step). Add step opens a catalog of the installed steps and inserts after the selected slot. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { editor } from '../../state/editor.svelte';
@@ -55,6 +56,20 @@
   let d0: { from: number; x: number; y: number; on: boolean } | null = null;
   let justDragged = false;
   const dragging = $derived(!!drag && drag.to !== drag.from && drag.to !== drag.from + 1);
+  /** a keyboard grab's drop mark: before chip `kslot` (-1: none) */
+  const kslot = $derived(editor.kbd.slot);
+
+  async function chipKey(e: KeyboardEvent, i: number) {
+    const was = editor.kbd.grab;
+    if (!editor.reorderKey(i, e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (was && !editor.kbd.grab && was.to !== was.from) {
+      // dropped: the slot and the focus follow it
+      await editor.idle();
+      void focusChip(was.to);
+    }
+  }
 
   function dropIndex(x: number, y: number) {
     const bs = ol?.querySelectorAll('[data-slot]') ?? [];
@@ -212,7 +227,7 @@
     {#each chips as c (c.i)}
       <li data-i={c.i}>
         {#if c.i > 0}<span class="conn" class:rowstart={rowStarts.includes(c.i)} aria-hidden="true"></span>{/if}
-        {#if dragging && drag!.to === c.i}<span class="drop" class:first={c.i === 0} aria-hidden="true"></span>{/if}
+        {#if (dragging && drag!.to === c.i) || kslot === c.i}<span class="drop" class:first={c.i === 0} aria-hidden="true"></span>{/if}
         <button
           type="button"
           data-sc="pipe"
@@ -220,11 +235,14 @@
           class:on={c.i === sel}
           class:missing={c.missing}
           class:grab={canEdit}
-          class:dragged={!!drag && dragging && drag.from === c.i}
+          class:dragged={(!!drag && dragging && drag.from === c.i) || editor.kbd.id === String(c.i)}
           aria-pressed={c.i === sel}
           aria-label={c.aria}
           title={c.tip}
           onclick={(e) => pick(c.i, e)}
+          onkeydown={(e) => chipKey(e, c.i)}
+          onkeyup={(e) => e.key === ' ' && canEdit && e.preventDefault()}
+          onblur={() => editor.kbd.blur(String(c.i), { count: chips.length, label: c.label })}
         >
           <span class="num">{c.i + 1}</span>
           <span class="lbl">{c.label}</span>
@@ -233,8 +251,10 @@
         </button>
       </li>
     {/each}
-    {#if dragging && drag!.to === chips.length}<li class="endmark" aria-hidden="true"><span class="drop"></span></li>{/if}
+    {#if (dragging && drag!.to === chips.length) || kslot === chips.length}<li class="endmark" aria-hidden="true"><span class="drop"></span></li>{/if}
   </ol>
+  <!-- the keyboard reorder's messages ("UMAP, position 2 of 4") -->
+  <div class="visually-hidden" role="status" aria-live="polite" data-reorder-live>{editor.kbd.live}</div>
   {#if editable}
     <span class="cat" data-ed-cat="1">
       <button

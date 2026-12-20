@@ -11,6 +11,7 @@ import { exportLockText, steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { tomlFileName, workflows } from './workflows.svelte';
+import { KeyReorder } from './keyReorder.svelte';
 
 export interface EditorRow {
   id: string;
@@ -40,6 +41,8 @@ class Editor {
   editId = $state('');
   /** the selected slot (index) of the open workflow */
   sel = $state(0);
+  /** the keyboard reorder of the slot strip (a chip focused: Space, ← →, Space or Enter; Esc cancels) */
+  readonly kbd = new KeyReorder('x');
   tab = $state<EditorTab>('edit');
   /** the saved version of each workflow opened here, and the TOML it was read from */
   private base = $state.raw<Record<string, CheckedDraft>>({});
@@ -227,6 +230,11 @@ class Editor {
     this.drafts = next;
   }
 
+  /** Resolves once the edits asked for so far are applied. */
+  idle(): Promise<unknown> {
+    return this.chain;
+  }
+
   /** Apply edits to the open draft (one after another, each on the result of the last); then select `sel`. */
   edit(ops: DraftOp[], sel?: number): Promise<unknown> {
     const id = this.editId;
@@ -298,6 +306,16 @@ class Editor {
     if (this.readOnly || this.locked || i === j || i < 0 || j < 0 || i >= n || j >= n) return false;
     await this.edit([{ op: 'move', slot: i, index: j }], j);
     return true;
+  }
+
+  /** A key on slot chip `i` for the keyboard reorder: true if it was the pattern's (the caller prevents its default).
+   *  The drop moves the slot (one edit). */
+  reorderKey(i: number, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; repeat?: boolean }): boolean {
+    const n = this.draft?.steps.length ?? 0;
+    if (this.readOnly || this.locked || i < 0 || i >= n) return false;
+    return !!this.kbd.onKey(String(i), e, { index: i, count: n, label: this.slotLabel(i) }, (from, to) => {
+      void this.move(from, to);
+    });
   }
 
   discard() {

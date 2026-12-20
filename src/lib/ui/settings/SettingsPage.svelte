@@ -1,6 +1,6 @@
-<!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (General, Packages, Backend, Appearance, Storage, Memory, About) and one
+<!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (General, Packages, Backend, Appearance, Keyboard, Storage, Memory, About) and one
      section at a time, content at most 880 px. Reached from the rail's Settings item, the top bar's Settings button and
-     the step panel's "Packages" link. Built: General (tips), Packages, Backend (where Python runs), Appearance (themes), Storage (S3 connections), Files (the library steps read), Preview features, Memory (what holds memory, what
+     the step panel's "Packages" link. Built: General (tips), Packages, Backend (where Python runs), Appearance (themes), Keyboard (the shortcuts list), Storage (S3 connections), Files (the library steps read), Preview features, Memory (what holds memory, what
      frees it), About. -->
 <script lang="ts">
   import { SET_SECS, ui, type SetSection } from '../../state/ui.svelte';
@@ -8,6 +8,7 @@
   import AppearanceSection from './AppearanceSection.svelte';
   import BackendSection from './BackendSection.svelte';
   import GeneralSection from './GeneralSection.svelte';
+  import KeyboardSection from './KeyboardSection.svelte';
   import MemorySection from './MemorySection.svelte';
   import PackagesSection from './PackagesSection.svelte';
   import PreviewSection from './PreviewSection.svelte';
@@ -52,6 +53,8 @@
         <BackendSection />
       {:else if ui.setSec === 'appearance'}
         <AppearanceSection />
+      {:else if ui.setSec === 'keyboard'}
+        <KeyboardSection />
       {:else if ui.setSec === 'storage'}
         <StorageSection />
       {:else if ui.setSec === 'memory'}

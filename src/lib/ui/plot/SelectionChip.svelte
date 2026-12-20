@@ -4,6 +4,7 @@
      shows nothing; user 2026-12-09) and × Clear selection. Locked look (surface-2, line-soft) while a Guided Pseudotime path is drawn. A
      click opens the Select tab. -->
 <script lang="ts">
+  import { withKeys } from '../../util/shortcuts';
   import { tick } from 'svelte';
   import { fmtCount } from '../../nb';
   import { pseudotime } from '../../state/pseudotime.svelte';
@@ -53,7 +54,7 @@
     {/if}
   </button>
   {#if sel}
-    <button type="button" data-sc="btn-icon" class="x" aria-label="Clear selection" title="Clear selection · Escape" onclick={() => selection.clear()}>
+    <button type="button" data-sc="btn-icon" class="x" aria-label="Clear selection" title={withKeys('Clear selection', 'close')} onclick={() => selection.clear()}>
       <Icon name="x" size={14} />
     </button>
   {/if}

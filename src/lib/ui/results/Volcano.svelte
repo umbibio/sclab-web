@@ -3,6 +3,7 @@
      |logFC| 1 and the adj. p cut-off (LayoutB). Hover shows the gene (and rings it in the table, and the other way round);
      a click acts like a table click (`onpick`, true = Cmd/Ctrl); dragging draws a box (`onbrush`) that filters the table. -->
 <script lang="ts">
+  import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
   import { results, type Brush, type VolcanoData } from '../../state/results.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -278,7 +279,7 @@
       return;
     }
     if (!hover || !shown) return;
-    onpick(shown.genes[hover.i], e.ctrlKey || e.metaKey);
+    onpick(shown.genes[hover.i], isModClick(e));
   }
 
   const tip = $derived.by(() => {

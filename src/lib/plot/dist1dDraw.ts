@@ -108,7 +108,7 @@ export interface DistOptions {
   hist: 'hist' | 'density';
   bins: string;
   gkind: 'violin' | 'strip';
-  /** category codes highlighted from the legend (others grey) */
+  /** category codes highlighted from the legend (others grey): the groups, or with Split by the levels */
   highlight: number[];
   /** the selected range or the one being dragged (plotted units) */
   band: [number, number] | null;
@@ -468,7 +468,8 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
   groups.forEach((g, q) => {
     const row = rows[Math.floor(q / per)];
     const cx = gx0 + ((q % per) + 0.5) * slot;
-    const dim = hl.size > 0 && !hl.has(g.code);
+    // with Split by the highlight is the legend's levels (below), not the groups
+    const dim = !sp && hl.size > 0 && !hl.has(g.code);
     const col = dim ? t.na : t.cat[g.code % t.cat.length];
     const Y = (v: number) => YR(row, v);
     if (o.gkind === 'strip') {
@@ -508,11 +509,12 @@ function drawGroups(ctx: CanvasRenderingContext2D, m: DistModel, groups: GroupSt
         const u = sp.units[k];
         const l = u.code % sp.nS;
         const p = splitPlace(l, sp.nS, slot);
-        violin(u, usel ? usel[k] : null, cx + p.dx, p.hw, p.side, t.cat[l % t.cat.length], false, Y);
+        const ld = hl.size > 0 && !hl.has(l);
+        violin(u, usel ? usel[k] : null, cx + p.dx, p.hw, p.side, ld ? t.na : t.cat[l % t.cat.length], ld, Y);
       }
     } else violin(g, gsel ? gsel[q] : null, cx, slot * 0.42, 0, col, dim, Y);
     // the group's label under its slot, bold while highlighted
-    ctx.font = font(t, hl.has(g.code));
+    ctx.font = font(t, !sp && hl.has(g.code));
     ctx.fillStyle = dim ? t.axis : t.ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';

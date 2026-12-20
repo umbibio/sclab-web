@@ -5,7 +5,8 @@
 // pointer badge's glyph and the live message after a release.
 import { fmtCount } from '../nb.ts';
 import { isMac, keyLabel } from '../util/keys.ts';
-import type { SelOp } from './select';
+import type { PlotColor } from '../backend/protocol';
+import { catPick, type CatsShape, type SelOp } from './select.ts';
 
 /** modifiers count once the pointer moved this far from where it went down */
 export const MOD_MOVE_PX = 4;
@@ -17,13 +18,30 @@ export interface ModKeys {
   metaKey: boolean;
 }
 
-/** The op the keys held ask for (`mac`: ⌘ intersects, Ctrl does nothing). */
-export function opOf(e: ModKeys, mac = isMac()): SelOp {
+/** The op the keys held ask for (`mac`: ⌘ intersects, Ctrl does nothing); with no modifier, the toolbar's selection
+ *  mode (`mode`, Replace by default): keys held override it. */
+export function opOf(e: ModKeys, mac = isMac(), mode: SelOp = 'set'): SelOp {
   if (e.altKey) return 'sub';
   if (mac ? e.metaKey : e.ctrlKey) return 'and';
   if (e.shiftKey) return 'add';
-  return 'set';
+  return mode;
 }
+
+/** The plot toolbar's selection mode menu (the Alt-free way to combine): its choices in order. One selection action
+ *  (a drag, a 1D range, a group label or legend click) takes it, then it goes back to Replace. */
+export const SEL_MODES: readonly { op: SelOp; label: string }[] = [
+  { op: 'set', label: 'Replace' },
+  { op: 'add', label: 'Add' },
+  { op: 'sub', label: 'Remove' },
+  { op: 'and', label: 'Overlap' },
+];
+export const SEL_MODE_TEXT = {
+  /** the toolbar button's name */
+  button: 'Selection mode',
+  /** its tooltip: "Mode: Add · next drag only" */
+  tip: (op: SelOp) => (op === 'set' ? 'Selection mode' : `Mode: ${modeLabel(op)} · next drag only`),
+} as const;
+export const modeLabel = (op: SelOp): string => SEL_MODES.find((m) => m.op === op)?.label ?? 'Replace';
 
 /** The hint line while nothing is held (with a selection tool on, and on 1D plots). */
 export const hintIdle = (mac = isMac()) => `Drag to select · ${keyLabel('shift', mac)} add · ${keyLabel('alt', mac)} subtract · ${keyLabel('mod', mac)} intersect`;
@@ -49,4 +67,18 @@ export function liveText(op: SelOp, before: number, after: number): string {
   if (op === 'sub') return `Removed ${fmtCount(Math.max(0, before - after), 'cell')} · ${sel}`;
   if (op === 'and') return `Kept ${fmtCount(after, 'cell')} · ${sel}`;
   return '';
+}
+
+/** A categorical legend row clicked (with or without Split by; keyboard shortcuts 2026-12-20): category `code` of
+ *  `column` (its codes `c`), combined as a drag would (Shift adds, Alt removes, Mod keeps the overlap; no modifier:
+ *  the selection mode, Replace by default). null: no such category. */
+export function legendPick(
+  column: string,
+  c: Extract<PlotColor, { kind: 'categorical' }>,
+  code: number,
+  e: ModKeys,
+  o: { mac?: boolean; mode?: SelOp; bool?: boolean } = {},
+): { op: SelOp; shape: CatsShape; cells: Uint8Array } | null {
+  const p = catPick(column, c, code, o.bool);
+  return p ? { op: opOf(e, o.mac ?? isMac(), o.mode ?? 'set'), ...p } : null;
 }

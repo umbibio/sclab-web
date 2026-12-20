@@ -108,7 +108,7 @@ h = panelOf(CL);
 eq(navBtn(h, 'next'), ['Last step', true], 'nav: last step: Next disabled, "Last step"');
 eq(thenBtn(h), null, 'then: hidden on the last step (only Run)');
 eq(runBtn(h)?.[0], 'Run', 'Run: idle reads Run');
-eq(runBtn(h)?.[2], 'Ctrl+Enter', 'Run: its key in the tooltip');
+eq(runBtn(h)?.[2], 'Run · Ctrl+Enter', 'Run: "Run · Ctrl+Enter" (label · keys, from the shortcuts list)');
 h = panelOf(PCA);
 eq(thenBtn(h)?.[0], 'Next · Neighbors', 'then: done with unchanged settings: plain "Next · Neighbors"');
 steps.setValue(PCA, 'n_comps', 40);
@@ -126,13 +126,14 @@ eq([navBtn(h, 'prev'), navBtn(h, 'next'), thenBtn(h), runBtn(h)?.[0]], [null, nu
 // ================================================================ keys
 const k = (key, o = {}) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 eq(keyAction(k('Enter', { ctrlKey: true }), true), 'primary', 'keys: Ctrl+Enter runs or queues, also in a field');
-eq(keyAction(k('Enter', { metaKey: true }), false), 'primary', 'keys: ⌘+Enter too');
+eq(keyAction(k('Enter', { metaKey: true }), false, true), 'primary', 'keys: ⌘+Enter on a Mac');
+eq(keyAction(k('Enter', { metaKey: true }), false), null, 'keys: not ⌘ (the Windows key) elsewhere');
 eq(keyAction(k('Enter', { ctrlKey: true, shiftKey: true }), true), 'then', 'keys: Ctrl+Shift+Enter: run or queue, then next');
 eq(keyAction(k('Enter', { shiftKey: true }), false), null, 'keys: no plain Shift+Enter');
 eq(keyAction(k('Enter'), false), null, 'keys: no plain Enter');
 eq([keyAction(k('['), false), keyAction(k(']'), false)], ['prev', 'next'], 'keys: [ and ] outside a field');
 eq([keyAction(k('['), true), keyAction(k(']'), true)], [null, null], 'keys: [ and ] type in a field');
-eq([NAV_TEXT.runKeys('⌘+'), NAV_TEXT.thenKeys('⌘+')], ['⌘+Enter', '⌘+Shift+Enter'], 'keys: the Mac form');
+eq([NAV_TEXT.runKeys(true), NAV_TEXT.thenKeys(true)], ['⌘↵', '⇧⌘↵'], 'keys: the Mac form');
 
 // ================================================================ queue PCA → Neighbors (on the promised X_pca) → UMAP → Cluster
 mock.runMs = 2500;
@@ -183,6 +184,35 @@ eq(queue.move(0, 2), 'UMAP needs Neighbors first', 'tray: Neighbors after UMAP i
 eq([queue.move(2, 1), queue.keys], ['', [NB, CL, UMAP]], 'tray: Cluster before UMAP (both need Neighbors) moves');
 queue.move(2, 1);
 eq(queue.keys, [NB, UMAP, CL], 'tray: and back');
+// the keyboard reorder on a handle (util/reorder; replaces plain ↑↓): Space picks up, ↑↓ move, Space / Enter drops,
+// Esc cancels; each step said in the tray's live region
+{
+  const K = (key, o = {}) => ({ key, ...o });
+  eq(queue.reorderKey(CL, K('ArrowUp')), false, 'keys: ↑ alone does nothing any more (focus, Space first)');
+  eq(queue.keys, [NB, UMAP, CL], 'keys: unchanged');
+  eq([queue.reorderKey(CL, K(' ')), queue.kbd.live, queue.kbd.grab], [true, 'Picked up · Cluster, position 3 of 3', { from: 2, to: 2 }], 'keys: Space picks Cluster up');
+  eq([queue.reorderKey(CL, K('ArrowUp')), queue.kbd.live], [true, 'Cluster, position 2 of 3'], 'keys: ↑ "Cluster, position 2 of 3"');
+  h = html(JobTray);
+  ok(/class="qcard[^"]*\bover\b[^"]*"[^>]*data-queued="[^"]*umap/.test(h) && /class="qcard[^"]*\bdragging\b[^"]*"[^>]*data-queued="[^"]*cluster/.test(h), 'keys: the tray marks where it lands (as a drag)');
+  ok(h.includes('data-reorder-live') && text(h).includes('Cluster, position 2 of 3'), 'keys: the tray\'s live region says it');
+  eq(queue.keys, [NB, UMAP, CL], 'keys: nothing moved before the drop');
+  eq([queue.reorderKey(CL, K('Enter')), queue.keys, queue.kbd.live, queue.kbd.grab], [true, [NB, CL, UMAP], 'Dropped · Cluster, position 2 of 3', null], 'keys: Enter drops');
+  queue.reorderKey(CL, K(' '));
+  queue.reorderKey(CL, K('ArrowDown'));
+  eq([queue.reorderKey(CL, K('Escape')), queue.keys, queue.kbd.live], [true, [NB, CL, UMAP], 'Move canceled · Cluster, position 2 of 3'], 'keys: Esc cancels, the order as it was');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  eq([queue.reorderKey(UMAP, K(' ')), queue.keys, queue.kbd.live], [true, [NB, CL, UMAP], 'UMAP needs Neighbors first'], 'keys: a refused drop says why, nothing moves');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.kbd.blur(UMAP, { count: 3, label: 'UMAP' });
+  eq([queue.kbd.grab, queue.kbd.live], [null, 'Move canceled · UMAP, position 3 of 3'], 'keys: focus leaving the handle cancels');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.reorderKey(UMAP, K(' '));
+  eq(queue.keys, [NB, UMAP, CL], 'keys: and back');
+}
 // the ⋯ menu is a popover outside the tray's scroll area: portaled, fixed to the button, flips above, closes on scroll
 {
   const src = readFileSync(join(root, 'src/lib/ui/workspace/JobTray.svelte'), 'utf8');

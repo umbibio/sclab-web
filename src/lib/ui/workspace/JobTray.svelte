@@ -1,12 +1,16 @@
 <!-- Job tray (designer spec 2026-12-17, the step queue): opened from the top bar's job button ("PCA · 2 queued"). The
      running job's card on top (JobCard: Cancel, Stop and its confirm), then the queued steps numbered ("2 · UMAP", muted
-     "after Neighbors"), each with a drag handle to reorder (arrow keys on the handle too), × to remove and a ⋯ menu with
+     "after Neighbors"), each with a drag handle to reorder (from the keyboard, util/reorder: the handle focused, Space
+     picks it up, ↑ ↓ move it, Space or Enter drops it, Esc cancels; a polite live region says each step), × to remove
+     and a ⋯ menu with
      "Remove this and later steps". A drop that would put a step before what it needs is refused: the card stays, with
      "UMAP needs Neighbors first". Header: "Clear queue" (no confirm; the settings stay in the panels). Steps the queue
      didn't run stay, dimmed, with their reason, "Run again" (queues or runs it) and ×. It holds every job's full card
      (docs/contracts/progress-strip.md): steps, exports, S3 and server saves, loads, switches and merges, restoring, and
      a failed S3 save's error mode; and the latest step failure ("PCA failed", its first line; opens the step, ×). -->
 <script lang="ts">
+  import { keysText } from '../../util/shortcuts';
+  import { tick } from 'svelte';
   import { nb } from '../../nb';
   import { progress } from '../../state/progress.svelte';
   import { queue } from '../../state/queue.svelte';
@@ -46,12 +50,19 @@
     if (from >= 0 && from !== j) moveTo(from, j);
     from = over = -1;
   }
-  function gripKey(e: KeyboardEvent, i: number) {
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+  function gripKey(e: KeyboardEvent, key: string) {
+    const was = queue.kbd.grab;
+    if (!queue.reorderKey(key, e)) return;
     e.preventDefault();
-    const j = i + (e.key === 'ArrowUp' ? -1 : 1);
-    if (j >= 0 && j < queue.keys.length) moveTo(i, j);
+    e.stopPropagation();
+    if (was && !queue.kbd.grab) {
+      // dropped: a refusal marks the card; focus follows the step to its place
+      const i = queue.keys.indexOf(key);
+      if (i === was.from && was.to !== was.from) refuse(key, queue.kbd.live);
+      void tick().then(() => document.querySelector<HTMLElement>(`[data-queued="${CSS.escape(key)}"] .grip`)?.focus());
+    }
   }
+  const kg = $derived(queue.kbd.grab);
   /** The ⋯ menu is a popover at the end of <body> (the tray scrolls, so a menu in its flow needed a scroll to be seen):
    *  fixed to the button, above it when there's no room below; scrolling or a click outside closes it. */
   function toggleMenu(key: string, e: MouseEvent) {
@@ -95,6 +106,8 @@
       <button type="button" class="ico" aria-label="Dismiss" onclick={() => progress.dismissFailure()}><Icon name="x" size={14} /></button>
     </div>
   {/if}
+  <!-- the keyboard reorder's messages ("UMAP, position 2 of 4") -->
+  <div class="visually-hidden" role="status" aria-live="polite" data-reorder-live>{queue.kbd.live}</div>
   {#if queue.keys.length}
     <ol class="list">
       {#each queue.keys as key, i (key)}
@@ -102,8 +115,8 @@
         {@const no = refused?.key === key ? refused.text : ''}
         <li
           class="qcard"
-          class:over={over === i && from !== i}
-          class:dragging={from === i}
+          class:over={(over === i && from !== i) || (!!kg && kg.to === i && kg.from !== i)}
+          class:dragging={from === i || kg?.from === i}
           data-queued={key}
           draggable="true"
           title={no || undefined}
@@ -121,7 +134,14 @@
           }}
           ondragend={() => (from = over = -1)}
         >
-          <span class="grip" role="button" tabindex="0" aria-label="Reorder {steps.label(key)}" title="Drag to reorder" onkeydown={(e) => gripKey(e, i)}
+          <span
+            class="grip"
+            role="button"
+            tabindex="0"
+            aria-label="Reorder {steps.label(key)}"
+            title={`Drag or ${keysText('Space, then ↑ ↓')} to reorder`}
+            onkeydown={(e) => gripKey(e, key)}
+            onblur={() => queue.kbd.blur(key, { count: queue.keys.length, label: steps.label(key) })}
             ><Icon name="grip-vertical" size={14} /></span
           >
           <button type="button" class="name" onclick={() => open(key)}>

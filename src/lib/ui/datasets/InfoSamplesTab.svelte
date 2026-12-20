@@ -8,6 +8,7 @@
      UBERON:0002048"). State: state/datasetInfo.svelte.ts. -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { isModClick } from '../../util/keys';
   import { fmtInt } from '../../state/clock.svelte';
   import { idPlaceholder, INFO_TEXT as T, isMixed } from '../../datasetInfo';
   import { dsInfo } from '../../state/datasetInfo.svelte';
@@ -37,7 +38,7 @@
 
   function onKey(e: KeyboardEvent) {
     if (dsInfo.pop) return; // the popover handles its keys
-    const o = { shift: e.shiftKey, mod: e.ctrlKey || e.metaKey };
+    const o = { shift: e.shiftKey, mod: isModClick(e) };
     // decided here, synchronously: a preventDefault after the async work would come too late (Tab would move focus,
     // Mod+D bookmark the page); the work itself runs after
     if (dsInfo.handles(e.key, o)) {
