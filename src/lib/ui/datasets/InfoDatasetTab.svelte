@@ -9,6 +9,8 @@
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import Icon from '../Icon.svelte';
   import OntologyPopover from './OntologyPopover.svelte';
+  import { firstTerm } from '../../glossary';
+  import { glossaryHover } from '../../state/glossary.svelte';
 
   const sg = $derived(dsInfo.suggestion);
   const orgId = $derived(String(dsInfo.info.organism_ontology_term_id ?? ''));
@@ -30,7 +32,7 @@
 {#snippet text(name: string, label: string, key: string, opts: { area?: boolean; placeholder?: string; type?: string } = {})}
   <div class="row" data-info-field={name}>
     <label class="lab" for="info-{name}">
-      <span>{label}</span>
+      <span use:glossaryHover={firstTerm(label)}>{label}</span>
       <code class="key">{key}</code>
     </label>
     <div class="val">
@@ -92,7 +94,7 @@
     {@render text('publication_doi', T.doi, 'publication_doi')}
     <div class="row" data-info-field="accessions">
       <span class="lab">
-        <span>{T.accessions}</span>
+        <span use:glossaryHover={firstTerm(T.accessions)}>{T.accessions}</span>
         <code class="key">accessions</code>
       </span>
       <div class="val rows" data-info-accessions>
@@ -156,7 +158,7 @@
     <h3>{T.secDefaults}</h3>
     <div class="row" data-info-field="batch_condition">
       <span class="lab">
-        <span>{T.batchColumns}</span>
+        <span use:glossaryHover={firstTerm(T.batchColumns)}>{T.batchColumns}</span>
         <code class="key">batch_condition</code>
       </span>
       <div class="val checks" role="group" aria-label={T.batchColumns} data-info-batch>

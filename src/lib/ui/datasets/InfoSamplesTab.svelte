@@ -14,6 +14,8 @@
   import { dataset } from '../../state/dataset.svelte';
   import Icon from '../Icon.svelte';
   import OntologyPopover from './OntologyPopover.svelte';
+  import { firstTerm } from '../../glossary';
+  import { glossaryHover } from '../../state/glossary.svelte';
 
   const s = $derived(dsInfo.samples);
   const cols = $derived(dsInfo.cols);
@@ -120,7 +122,7 @@
             {#each cols as c (c.name)}
               <th scope="col" data-info-col={c.name} data-info-head>
                 <span class="hd">
-                  <span>{c.label}</span>
+                  <span use:glossaryHover={firstTerm(c.label)}>{c.label}</span>
                   <button type="button" class="hm" data-sc="btn-icon" aria-haspopup="menu" aria-expanded={dsInfo.headMenu === c.name} aria-label="{c.label} ▾" onclick={() => dsInfo.toggleHead(c.name)}><Icon name="chevron-down" size={12} /></button>
                 </span>
                 {#if dsInfo.headMenu === c.name}

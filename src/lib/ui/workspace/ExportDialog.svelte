@@ -7,7 +7,9 @@
      card shows it once the file is written. With a kernel: Destination "Server files | Download | S3", Server files first
      and the default: the same folder browser on the Jupyter server's folders (breadcrumb from "Server", New folder made
      on the server), File name, Format, the path under the Jupyter root with "about N" on the right, the same overwrite
-     warning and Replace confirm (state/serverSave.svelte.ts). State: state/s3save.svelte.ts. -->
+     warning and Replace confirm (state/serverSave.svelte.ts). Last, a muted line "Dataset info · 6 of 15 · Review"
+     (docs/contracts/dataset-info.md §5; the current dataset's checklist, or another one's when last current; Review
+     opens its Info page). State: state/s3save.svelte.ts. -->
 <script lang="ts">
   import { baseName } from '../../download';
   import { datasets } from '../../state/datasets.svelte';
@@ -17,6 +19,9 @@
   import Icon from '../Icon.svelte';
   import GlossaryText from '../common/GlossaryText.svelte';
   import { glossaryScope } from '../../state/glossary.svelte';
+  import { INFO_TEXT as IT } from '../../datasetInfo';
+  import { datasetsPage } from '../../state/datasetsPage.svelte';
+  import { dsInfo } from '../../state/datasetInfo.svelte';
 
   // glossary terms underlined once in this dialog (file types)
   glossaryScope();
@@ -39,6 +44,16 @@
   const hit = $derived(sv ? sv.hit : f.hit);
   const canSave = $derived(!block && (sv ? sv.ready : f.writable) && !f.nameError);
   const saveTitle = $derived(block || (sv ? (!sv.ready ? 'Choose a folder' : f.nameError) : !f.writable ? 'Choose a writable bucket' : f.nameError) || undefined);
+
+  // the dataset info checklist's line: the current dataset's (read if not yet), another one's from its record
+  $effect(() => {
+    if (current) void dsInfo.ensure();
+  });
+  const info = $derived(d ? datasetsPage.infoOf(d) : null);
+  function review() {
+    s3save.close();
+    void dsInfo.openPage(f.id);
+  }
 
   let dlg = $state<HTMLDivElement | null>(null);
   $effect(() => dlg?.focus());
@@ -212,6 +227,11 @@
             </div>
           {/if}
         {/if}
+        {#if info}
+          <p class="infoline" data-export-info>
+            {IT.exportLine(info.done, info.total)} · <button type="button" class="lnk" data-sc="link" data-export-review onclick={review}>{IT.review}</button>
+          </p>
+        {/if}
       </div>
       <div class="foot">
         <button type="button" class="btn" data-sc="btn-secondary" onclick={() => s3save.close()}>Cancel</button>
@@ -242,6 +262,19 @@
 </div>
 
 <style>
+  .infoline {
+    margin: 0;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  .lnk {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sc-link, var(--sc-accent-ink));
+    font: inherit;
+    cursor: pointer;
+  }
   .scrim {
     position: fixed;
     inset: 0;

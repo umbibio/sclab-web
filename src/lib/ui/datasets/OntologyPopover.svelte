@@ -5,6 +5,8 @@
 <script lang="ts">
   import { INFO_TEXT as T } from '../../datasetInfo';
   import { dsInfo } from '../../state/datasetInfo.svelte';
+  import { glossaryEntry } from '../../glossary';
+  import { glossaryHover } from '../../state/glossary.svelte';
 
   let { label, values = [], placeholder = T.ontologyPlaceholder }: { label: string; values?: string[]; placeholder?: string } = $props();
   const p = $derived(dsInfo.pop);
@@ -40,7 +42,7 @@
     {/if}
     {#if p.term}
       <label class="idl">
-        <span class="muted">{T.ontologyId}</span>
+        <span class="muted" use:glossaryHover={glossaryEntry('ontology ID')}>{T.ontologyId}</span>
         <span class="idrow">
           <input class="field mono" data-sc="field" name="info-pop-id" spellcheck="false" {placeholder} value={p.id} aria-invalid={dsInfo.popBad} oninput={(e) => dsInfo.setPop('id', e.currentTarget.value)} onkeydown={key} />
           <!-- room for a lookup button (later) -->

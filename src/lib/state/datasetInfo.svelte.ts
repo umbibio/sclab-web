@@ -455,9 +455,11 @@ class DatasetInfoState {
   }
   /** a Samples cell: its label and ontology ID (a plain field: the value only) */
   openCell(row: number, colName: string) {
-    const col = this.cols.find((c) => c.name === colName);
+    const cols = this.cols;
+    const j = cols.findIndex((c) => c.name === colName);
+    const col = cols[j];
     if (!col || !this.samples) return;
-    this.active = { row, col: this.cols.indexOf(col) };
+    this.active = { row, col: j };
     this.selTo = null;
     this.pop = { row, col: col.name, term: col.term, label: this.cellText(row, col.name), id: col.term ? this.cellText(row, col.term) : '' };
   }
