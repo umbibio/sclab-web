@@ -4,6 +4,8 @@ import { fileSegments, type HistoryFile, type Segment } from '../files';
 import { DESC_COLS, NAME_COLS, type LabelChoice, type LabelCols } from './geneLabels';
 
 export const GENE_INFO_STEP = 'attach_gene_info';
+/** the description this app's earlier step recorded (dev.50 and before); sclab's is "Attach Gene Info" */
+export const GENE_INFO_LEGACY = 'Attach gene info';
 
 const n = (x: number) => x.toLocaleString('en-US');
 const plural = (k: number, one: string) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;

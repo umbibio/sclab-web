@@ -56,7 +56,7 @@
           kind={['gene_table', 'table']}
           sections={[T.groupGeneInfo, T.groupTables]}
           uploadKind="gene_table"
-          accept={ff.accept}
+          accept={ff.accept.split(',').filter((a) => !GFF.test(a)).join(',')}
           {takes}
           value={values.path}
           {locked}

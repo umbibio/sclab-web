@@ -297,6 +297,13 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   await runtime.backend.call('session.replay', { entries: [entry] });
   ok(['Name', 'product', 'symbol'].every((c) => MOCK_SUMMARY.var_columns.includes(c)), 'replay writes the columns again');
   eq((await varVals('Name'))[3], 'gn3', 'replayed values');
+  // an entry of the app's earlier step (dev.50): "Attach gene info", match_on / if_exists: still the same step in History
+  const old = { ...entry, step: 'Attach gene info', params: (({ key: k, on_conflict: c, ...rest }) => ({ ...rest, match_on: k ?? null, if_exists: c ?? 'replace', source: null, added_from: rest.added }))(entry.params) };
+  await open('toxo.h5ad');
+  await runtime.backend.call('session.replay', { entries: [old] });
+  ok(['Name', 'product', 'symbol'].every((c) => MOCK_SUMMARY.var_columns.includes(c)), 'a dev.50 entry replays');
+  eq(steps.historyLabel('Attach gene info'), 'Attach gene info', 'a dev.50 entry: its label');
+  eq(steps.historyLabel(entry.step), 'Attach gene info', 'sclab\'s description: the label "Attach gene info"');
   section('replay');
 }
 

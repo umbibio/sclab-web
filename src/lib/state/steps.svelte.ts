@@ -51,7 +51,7 @@ import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy 
 import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
 import { QUEUE_TEXT, widthParam } from './queueModel';
-import { GENE_INFO_STEP, namesPickup } from './geneInfoStep';
+import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
 
@@ -470,9 +470,15 @@ class Steps {
     return !ui.viewOnly && this.status(key) === 'ok' && this.exprByItem.has(key);
   }
 
+  /** The step a History entry records (its name or description); this app's earlier Attach gene info (dev.50 and before:
+   *  description "Attach gene info") is sclab's Attach Gene Info. */
+  private schemaOf(step: string): StepSchema | undefined {
+    return this.list.find((x) => x.name === step || x.description === step) ?? (step === GENE_INFO_LEGACY ? this.list.find((x) => x.name === GENE_INFO_STEP) : undefined);
+  }
+
   /** The last run (state/lastRun): the item of the latest successful History entry that ran a step. */
   private lastRunOf = $derived.by<LastRun | null>(() =>
-    lastRun(dataset.summary?.history ?? [], (h) => (this.list.some((x) => x.name === h.step || x.description === h.step) ? (this.keyOf(h) ?? null) : undefined)),
+    lastRun(dataset.summary?.history ?? [], (h) => (this.schemaOf(h.step) ? (this.keyOf(h) ?? null) : undefined)),
   );
 
   /** Tooltip part "Last run · 14:03" when `key` is the last run's item (not in view only), else ''. */
@@ -617,7 +623,7 @@ class Steps {
         t += known;
         return;
       }
-      const s = this.list.find((x) => x.description === h.step || x.name === h.step);
+      const s = this.schemaOf(h.step);
       t += (s && this.estimate(s.name)?.seconds) || REPLAY_STEP_SECONDS;
     });
     return t;
@@ -654,7 +660,7 @@ class Steps {
    *  sclab), else the slot's label in the active workflow, else the step's. */
   historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
     if (slotLabel) return slotLabel;
-    const s = this.list.find((x) => x.description === step || x.name === step);
+    const s = this.schemaOf(step);
     if (!s) return step;
     if (!slot && s.name === KEEP_DROP_STEP) return step; // the selection controls' Keep / Drop: not a slot's
     if (!slot) return this.item(s.name)?.label ?? s.label;
@@ -698,7 +704,7 @@ class Steps {
 
   /** The item a history entry belongs to: its slot, else the step's first slot (or the step). */
   private keyOf(h: { step: string; slot?: string | null }): string | undefined {
-    const s = this.list.find((x) => x.name === h.step || x.description === h.step);
+    const s = this.schemaOf(h.step);
     if (!s) return undefined;
     if (!h.slot && s.name === KEEP_DROP_STEP) return undefined; // the selection controls' Keep / Drop: no slot's run
     if (!h.slot) return s.name;
