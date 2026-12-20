@@ -171,8 +171,11 @@ export class MockDatasetInfo {
       return item('present');
     }
     const m = f.location === 'uns' ? this.uns : f.location === 'var' ? this.varFields : f.location === 'sclab' ? this.record : null;
-    if (!m?.has(f.name)) return item('missing');
+    // sclab's hint: batch_condition unset (or empty) while obs has a "batch" column
+    const batchHint = f.name === 'batch_condition' && this.col('batch') ? "the 'batch' column looks like one; add it to batch_condition" : '';
+    if (!m?.has(f.name)) return item('missing', batchHint);
     const v = m.get(f.name);
+    if (batchHint && Array.isArray(v) && !v.length) return item('missing', batchHint);
     if (f.name === 'batch_condition' && Array.isArray(v)) {
       const absent = v.filter((c) => !this.col(String(c)));
       if (absent.length) return item('invalid', `no obs columns ${JSON.stringify(absent)}`);

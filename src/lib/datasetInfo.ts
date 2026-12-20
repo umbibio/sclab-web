@@ -118,7 +118,7 @@ export interface SampleColumn {
 /** The default columns (spec §3): Assay, Tissue, Disease, Sex, Donor, Condition. */
 export const DEFAULT_SAMPLE_COLS = ['assay', 'tissue', 'disease', 'sex', 'donor_id', 'condition'];
 /** The Columns menu's others, in the spec's order. */
-export const MORE_SAMPLE_COLS = ['tissue_type', 'development_stage', 'self_reported_ethnicity', 'suspension_type', 'timepoint', 'replicate', 'batch'];
+export const MORE_SAMPLE_COLS = ['tissue_type', 'development_stage', 'self_reported_ethnicity', 'suspension_type', 'timepoint', 'replicate'];
 /** The designer's labels where they differ from sclab's field table. */
 const LABELS: Record<string, string> = { donor_id: 'Donor' };
 
@@ -244,6 +244,11 @@ export function checklist(d: Pick<DatasetInfoData, 'info' | 'checklist'>, sample
   ];
 }
 
+/** sclab's hint under the checklist: check()'s message for batch_condition when it is not set (an obs column "batch" that
+ *  looks like one), else null. */
+export const batchHint = (checks: readonly InfoCheck[]): string | null =>
+  checks.find((c) => c.field === 'batch_condition' && c.status !== 'present' && c.message)?.message ?? null;
+
 export const doneCount = (items: readonly CheckItem[]) => items.filter((i) => i.done).length;
 /** The chip: "Ready to publish · 6 of 15", or "Ready to publish" when complete. */
 export const chipText = (items: readonly CheckItem[]) => countText(doneCount(items), items.length);
@@ -337,7 +342,7 @@ export function entryFields(params: Record<string, unknown> | null | undefined):
   return { dataset, samples };
 }
 /** The obs / var fields of sclab's table (a constant is per cell too). */
-const SAMPLE_FIELDS = new Set(['assay', 'tissue', 'tissue_type', 'disease', 'development_stage', 'sex', 'self_reported_ethnicity', 'cell_type', 'donor_id', 'suspension_type', 'is_primary_data', 'sample_id', 'condition', 'timepoint', 'replicate', 'batch', 'feature_is_filtered', 'feature_name', 'feature_biotype', 'feature_reference']);
+const SAMPLE_FIELDS = new Set(['assay', 'tissue', 'tissue_type', 'disease', 'development_stage', 'sex', 'self_reported_ethnicity', 'cell_type', 'donor_id', 'suspension_type', 'is_primary_data', 'sample_id', 'condition', 'timepoint', 'replicate', 'feature_is_filtered', 'feature_name', 'feature_biotype', 'feature_reference']);
 
 /** "title, license, 3 sample fields" (the fields of a burst, in order of first save). */
 export function burstText(entries: readonly { params?: Record<string, unknown> | null }[]): string {

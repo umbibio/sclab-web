@@ -7,6 +7,7 @@
 // Pure rules (checklist, maps, Mixed, checks, TSV, bursts): src/lib/datasetInfo.ts.
 import type { DatasetInfoData, DatasetSummary, InfoSamples, SampleValue } from '../backend';
 import {
+  batchHint,
   checklist,
   chipText,
   copySpec,
@@ -186,6 +187,10 @@ class DatasetInfoState {
 
   get items(): CheckItem[] {
     return this.data ? checklist(this.data, this.data.samples) : [];
+  }
+  /** sclab's hint for Batch columns (check()'s message), when there is one */
+  get batchHint(): string | null {
+    return this.data ? batchHint(this.data.checklist) : null;
   }
   get chip(): string {
     return chipText(this.items);
