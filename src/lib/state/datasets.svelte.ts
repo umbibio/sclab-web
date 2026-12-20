@@ -21,6 +21,7 @@ import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, Hist
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit, type Level } from '../sizing';
+import { sizeText } from '../memory';
 import { setCurrentName, setLiveOthers } from './kernelRestart.svelte';
 import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
@@ -170,8 +171,8 @@ export const DS_ACT_TEXT = {
   noSourceN: (n: number) => (n === 1 ? '1 has no source file and leaves the list' : `${n} have no source file and leave the list`),
   /** a merge came from it (kept from the earlier Remove ask) */
   kids: (names: string[]) => `${names.map((k) => `“${k}”`).join(', ')} ${names.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`,
-  unloaded: (name: string, bytes: number) => `Unloaded ${name} · ${gb(bytes)} freed`,
-  unloadedN: (n: number, bytes: number) => `Unloaded ${n} datasets · ${gb(bytes)} freed`,
+  unloaded: (name: string, bytes: number) => `Unloaded ${name} · ${sizeText(bytes)} freed`,
+  unloadedN: (n: number, bytes: number) => `Unloaded ${n} datasets · ${sizeText(bytes)} freed`,
   unloadedGone: (name: string) => `Unloaded ${name} · removed from the list`,
   switched: (name: string) => ` · switched to ${name}`,
   removed: (name: string) => `Removed ${name}`,
@@ -891,6 +892,7 @@ class Datasets {
     }
     if (summary.name !== r.name) summary = await runtime.backend.call('dataset.rename', { name: r.name });
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
+    if (from === 'source') r.baseHist = doneLen(summary.history); // as its source holds it: clean
     dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape, openObs: r.openObs });
     this.currentId = r.id;
     this.lastId = null;

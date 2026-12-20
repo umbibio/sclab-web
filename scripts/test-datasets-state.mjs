@@ -1,8 +1,8 @@
 // The dataset switcher's state (datasets.svelte.ts) in node against the mock backend: Vite bundles it with the Svelte
 // plugin (runes compile), then two datasets open, merge, and the switcher's flows run through the objects the
 // components use. No DOM, no Python. Checks: a merge's parents are the app's own record (dataset ids and names, not
-// the label values), loading a not-loaded dataset is the "Loading dataset" job with Cancel and Stop back to the dataset
-// left, Export… of a dataset in browser storage is the .h5ad export job on its copy (snapshot.export), Stop is off for a
+// the label values), Remove of a merge's parent says so, loading a not-loaded dataset (a click: the size check
+// passes) is the "Loading dataset" job (chip "Loading pbmc-12k") with Cancel and Stop back to the dataset left, Export… of a dataset in browser storage is the .h5ad export job on its copy (snapshot.export), Stop is off for a
 // merged dataset only without a restore point.
 //
 //   node scripts/test-datasets-state.mjs
@@ -91,7 +91,8 @@ await datasets.commitRename();
 eq(datasets.kids(a.id).map((d) => d.name), ['merged'], 'remove check after a rename of the parent');
 eq(datasets.mergedFrom(m), 'Merged from pbmc-12k, bladder', 'tooltip: parents by their names now');
 datasets.remove(a.id);
-eq(datasets.dialog, { kind: 'remove', id: a.id }, 'removing a parent asks');
+eq(datasets.dialog, { kind: 'remove', ids: [a.id] }, 'Remove asks');
+eq(datasets.askView.note, "“merged” uses this dataset · its history can't replay without it", 'removing a parent says so');
 datasets.closeDialog();
 
 // ---------- Stop for a merged dataset: its browser copy is the restore point ----------
@@ -99,11 +100,11 @@ eq([m.copy != null, steps.restorePointAt], [true, dataset.summary.history.length
 
 // ---------- Not loaded: the Loading dataset job; Stop and Cancel go back ----------
 eq(datasets.rec(a.id).copy, null, 'pbmc not loaded');
+eq(datasets.sizeLevel(datasets.rec(a.id)), 'ok', 'the size check passes');
 datasets.pick(a.id);
-eq(datasets.dialog, { kind: 'load', id: a.id }, 'load ask');
-datasets.confirmLoad();
+eq(datasets.dialog, null, 'no ask: it loads at once');
 await until(() => steps.job.dataset?.kind === 'load', 'loading job (merged saved first)', 15000);
-eq([steps.job.dataset.title, steps.job.dataset.cancel, steps.job.dataset.back], ['Loading dataset', true, 'merged'], 'Loading dataset job, Cancel, back to merged');
+eq([steps.job.dataset.title, steps.job.dataset.cancel, steps.job.dataset.back, steps.job.dataset.chip], ['Loading dataset', true, 'merged', 'Loading pbmc-12k'], 'Loading dataset job, Cancel, back to merged, chip');
 eq(steps.stopBlock, '', 'Stop available while loading');
 await new Promise((r) => setTimeout(r, 200));
 await steps.stop();
@@ -111,7 +112,6 @@ await until(() => !steps.busy, 'stop done', 15000);
 eq([datasets.current?.name, lastToast()], ['merged', 'Loading stopped · back to merged'], 'Stop: back to merged');
 
 datasets.pick(a.id);
-datasets.confirmLoad();
 await until(() => steps.job.dataset?.kind === 'load' && steps.job.phase === 'running', 'loading job again');
 await new Promise((r) => setTimeout(r, 200));
 steps.cancel();
@@ -119,7 +119,6 @@ await until(() => !steps.busy, 'cancel done', 15000);
 eq([datasets.current?.name, lastToast()], ['merged', 'Loading canceled · back to merged'], 'Cancel: back to merged');
 
 datasets.pick(a.id);
-datasets.confirmLoad();
 await until(() => !steps.busy && datasets.current?.id === a.id, 'load pbmc', 15000);
 eq(lastToast(), 'Switched to pbmc-12k', 'loaded');
 
