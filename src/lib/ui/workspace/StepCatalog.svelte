@@ -1,6 +1,7 @@
 <!-- All steps catalog (LayoutB.dc.html): search, then the active workflow's slots under its name (numbered like the
      chips; a slot whose condition fails is unnumbered and dashed, with the reason), then the other steps by sclab's
-     category (Processing, Analysis, ...); a download icon on steps installed on demand. Arrow keys move the
+     category (Processing, Analysis, ...); a download icon on steps installed on demand; last, under Help, "Keyboard
+     shortcuts" (opens the "?" dialog). Arrow keys move the
      highlight, Enter opens the step, Esc closes. Navigation only: any step runs any number of times. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
@@ -12,6 +13,11 @@
   import { mb, steps, type CatalogRow } from '../../state/steps.svelte';
   import { queue } from '../../state/queue.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
+  import { openShortcuts } from '../../state/shortcuts.svelte';
+  import { KEYS, keysText, SHORTCUTS_TEXT } from '../../util/shortcuts';
+
+  /** the row that opens the keyboard shortcuts (not a step) */
+  const KEYS_ROW = '\u0000shortcuts';
 
   let {
     focusOnMount,
@@ -40,13 +46,22 @@
       !q || i.label.toLowerCase().includes(q) || i.short.toLowerCase().includes(q) || i.step.label.toLowerCase().includes(q);
     return steps.catalog.map((g) => ({ ...g, rows: g.rows.filter(match) })).filter((g) => g.rows.length);
   });
-  const flat = $derived(groups.flatMap((g) => g.rows.map((r) => r.key)));
+  const keysRow = $derived.by(() => {
+    const q = ui.catQuery.trim().toLowerCase();
+    return !q || SHORTCUTS_TEXT.title.toLowerCase().includes(q) || SHORTCUTS_TEXT.catalogGroup.toLowerCase().includes(q);
+  });
+  const flat = $derived([...groups.flatMap((g) => g.rows.map((r) => r.key)), ...(keysRow ? [KEYS_ROW] : [])]);
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
 
   /** A Zarr in view only: a step asks to load first (too large: rows disabled). Every step for now (steps.needsLoad). */
   const lazy = $derived(ui.viewOnly ? dataset.lazy : null);
 
   function pick(name: string) {
+    if (name === KEYS_ROW) {
+      ui.closeCatalog();
+      openShortcuts();
+      return;
+    }
     if (lazy && steps.needsLoad(name)) {
       if (!lazy.tooLarge) steps.askLoad({ open: name });
       return;
@@ -136,6 +151,15 @@
         {/each}
       </div>
     {/each}
+    {#if keysRow}
+      <div role="group" aria-label={SHORTCUTS_TEXT.catalogGroup} class="group">
+        <span class="head">{SHORTCUTS_TEXT.catalogGroup}</span>
+        <button type="button" data-sc="row" data-catalog-keys class:hi={flat[hi] === KEYS_ROW} title="{SHORTCUTS_TEXT.title} · {keysText(KEYS.help)}" onclick={() => pick(KEYS_ROW)}>
+          <span class="lbl">{SHORTCUTS_TEXT.title}</span>
+          <kbd>{keysText(KEYS.help)}</kbd>
+        </button>
+      </div>
+    {/if}
     {#if !flat.length}
       <p class="empty">No steps match</p>
     {/if}
@@ -274,6 +298,18 @@
     font-size: var(--sc-fs-sm);
     color: var(--sc-muted);
     white-space: nowrap;
+  }
+  kbd {
+    flex: 0 0 auto;
+    min-width: 18px;
+    padding: 0 4px;
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    font-family: var(--sc-font-mono);
+    font-size: 11px;
+    line-height: 16px;
+    text-align: center;
+    color: var(--sc-muted);
   }
   .empty {
     padding: var(--sc-s-3) var(--sc-s-2);

@@ -16,6 +16,7 @@ import {
   type Vec3,
   DIST_MAX,
   DIST_MIN,
+  dragMode,
   eyeOf,
   gizmoAxes,
   homeCamera,
@@ -30,6 +31,7 @@ import {
   sameCamera,
   sizeScale,
   viewProj,
+  wheelZoom,
   zoom,
 } from './camera3d';
 
@@ -621,8 +623,8 @@ export class Scatter3D {
   private onDown = (e: PointerEvent) => {
     this.cv.setPointerCapture(e.pointerId);
     this.pointers.set(e.pointerId, this.local(e));
-    // Ctrl/⌘- or middle-drag zooms (drag up: closer), as Plotly's 3D zoom drag
-    this.mode = e.button === 1 || e.ctrlKey || e.metaKey ? 'zoom' : e.button === 2 || e.shiftKey ? 'pan' : 'orbit';
+    // middle-drag zooms (drag up: closer), right- or Shift+drag pans (no Mod+drag zoom: the wheel and a pinch zoom)
+    this.mode = dragMode(e);
     if (e.button === 1) e.preventDefault();
     this.dragging = true;
     this.moved = false;
@@ -674,11 +676,12 @@ export class Scatter3D {
 
   private onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-    if (Math.abs(dy) < 0.5) return;
+    // the wheel, or a trackpad pinch (a wheel event with ctrlKey)
+    const f = wheelZoom(e);
+    if (f == null) return;
     this.stopAnim();
     this.framed = false;
-    this.cam = zoom(this.cam, Math.exp(Math.max(-1, Math.min(1, dy * 0.0015))));
+    this.cam = zoom(this.cam, f);
     this.clearHover();
     this.render();
   };

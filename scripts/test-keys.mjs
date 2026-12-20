@@ -3,6 +3,10 @@
 // on a button), the Mod+K guard StepRow and ViewCatalog share, and Escape in the Select tab's Label panel (a lasso drag
 // goes first). Plus source checks that the fixes stay wired: one detector, the grid's synchronous preventDefault, the
 // Scatter's drag flag, one Mod+K guard.
+// The keyboard shortcuts list (src/lib/util/shortcuts.ts, docs/contracts/keyboard-shortcuts.md): its groups and rows,
+// the keys on a Mac and elsewhere, the filter and the tooltip hints; the ? key; the one Mod+click rule (opens / intersects,
+// never Ctrl on a Mac); the legend's click with the modifiers and the selection mode; the 3D drag (no Mod+drag zoom) and
+// the pinch; the keyboard reorder pattern and its messages (util/reorder.ts). Source checks keep the surfaces wired.
 // Synthetic data only. Node strips the TypeScript types itself.
 //
 //   node scripts/test-keys.mjs
@@ -10,9 +14,12 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isCatalogToggle, isInteractiveTarget, isMac, isTypingTarget, keyLabel, labelEscape, modLabel, pathKey } from '../src/lib/util/keys.ts';
-import { modKey } from '../src/lib/state/nextStep.ts';
-import { hintIdle, opOf } from '../src/lib/plot/selKeys.ts';
+import { isCatalogToggle, isHelpKey, isInteractiveTarget, isMac, isModClick, isTypingTarget, keyLabel, labelEscape, modLabel, pathKey } from '../src/lib/util/keys.ts';
+import { filterShortcuts, KEYS, keyParts, keysText, SHORTCUT_GROUPS, SHORTCUTS_TEXT, withKeys } from '../src/lib/util/shortcuts.ts';
+import { grabSlot, REORDER_TEXT, reorderBlur, reorderKey } from '../src/lib/util/reorder.ts';
+import { dragMode, wheelZoom } from '../src/lib/plot/camera3d.ts';
+import { NAV_TEXT } from '../src/lib/state/nextStep.ts';
+import { hintIdle, legendPick, modeLabel, opOf, SEL_MODE_TEXT, SEL_MODES } from '../src/lib/plot/selKeys.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 let n = 0;
@@ -32,7 +39,7 @@ eq(isMac({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/12
 eq(isMac(undefined), false, 'no navigator: not a Mac');
 eq([isMac({ platform: 'MacIntel' }), isMac({ platform: 'Linux x86_64' })].map((m) => modLabel(m)), ['⌘', 'Ctrl'], 'modLabel');
 eq([true, false].map((m) => [keyLabel('mod', m), keyLabel('alt', m), keyLabel('shift', m)].join(' ')), ['⌘ ⌥ ⇧', 'Ctrl Alt Shift'], 'key labels');
-eq([modKey('MacIntel'), modKey('Linux x86_64'), modKey('Win32')], ['⌘+', 'Ctrl+', 'Ctrl+'], 'the step panel\'s Run tooltips use it');
+eq([NAV_TEXT.runKeys(isMac({ platform: 'MacIntel' })), NAV_TEXT.runKeys(isMac({ platform: 'Win32' }))], ['⌘↵', 'Ctrl+Enter'], 'the step panel\'s Run tooltips use it');
 eq([hintIdle(true), hintIdle(false)], ['Drag to select · ⇧ add · ⌥ subtract · ⌘ intersect', 'Drag to select · Shift add · Alt subtract · Ctrl intersect'], 'the selection hint uses it');
 eq([opOf({ shiftKey: false, altKey: false, ctrlKey: false, metaKey: true }, true), opOf({ shiftKey: false, altKey: false, ctrlKey: true, metaKey: false }, false)], ['and', 'and'], 'intersect: ⌘ on a Mac, Ctrl elsewhere');
 
@@ -67,7 +74,9 @@ eq(pathKey(key('a'), 5), null, 'other keys');
 // ---- Mod+K, StepRow and ViewCatalog's one guard
 const k = (o = {}) => ({ key: 'k', ctrlKey: true, target: plot, ...o });
 eq(isCatalogToggle(k()), true, 'Ctrl+K');
-eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true, key: 'K' })), true, 'Cmd+K');
+eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true, key: 'K' }), true), true, 'Cmd+K on a Mac');
+eq(isCatalogToggle(k(), true), false, 'Ctrl+K on a Mac: not Mod');
+eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true })), false, 'the Windows key + K elsewhere: not Mod');
 eq(isCatalogToggle(k({ ctrlKey: false })), false, 'K alone');
 eq(isCatalogToggle(k({ repeat: true })), false, 'not a repeat');
 eq(isCatalogToggle(k({ shiftKey: true })), false, 'not with Shift');
@@ -86,6 +95,115 @@ eq(labelEscape({ key: 'Escape' }, { ...open, catOpen: true }), false, 'the catal
 eq(labelEscape({ key: 'Escape' }, { ...open, dialog: true }), false, 'a dialog takes it');
 eq(labelEscape({ key: 'Enter' }, open), false, 'other keys');
 
+// ---- the shortcuts list: the spec's groups and rows, in order, verbatim
+const spec = readFileSync(join(root, 'docs/contracts/keyboard-shortcuts.md'), 'utf8');
+const specGroups = [...spec.split('\n## ').slice(1)].map((b) => {
+  const [head, ...lines] = b.split('\n');
+  const rows = lines.filter((l) => l.startsWith('| ') && !l.startsWith('| Action') && !l.startsWith('| ---')).map((l) => l.slice(2, -2).split(' | '));
+  return { head, rows };
+}).filter((g) => g.rows.length);
+eq(SHORTCUT_GROUPS.map((g) => (g.note ? `${g.title} (${g.note})` : g.title)), specGroups.map((g) => g.head), 'groups: the spec\'s, in order, with their notes');
+eq(SHORTCUT_GROUPS.map((g) => g.rows.map((r) => [r.action, r.keys])), specGroups.map((g) => g.rows), 'rows: the spec\'s actions and keys, in order, verbatim');
+eq(SHORTCUT_GROUPS.find((g) => g.id === 'selection').foot, 'Note: the modifier can change during a drag.', 'Selection: its note');
+eq(SHORTCUTS_TEXT.foot, "Shortcuts don't work while typing in a field, except in the Sample editor", 'the footer line');
+const row = (action) => SHORTCUT_GROUPS.flatMap((g) => g.rows).find((r) => r.action === action).keys;
+// Mac: ⌘ ⌥ ⇧ ⌃ ↵, no "+" between keys; elsewhere Ctrl+Shift+Enter; a modifier with the mouse "Shift + drag"
+eq([true, false].map((m) => keysText(row('Run or queue this step'), m)), ['⌘↵', 'Ctrl+Enter'], 'keys: Mod+Enter');
+eq([true, false].map((m) => keysText(row('Run or queue, then open the next step'), m)), ['⇧⌘↵', 'Ctrl+Shift+Enter'], 'keys: Mod+Shift+Enter');
+eq([true, false].map((m) => keysText(row('Open the step catalog'), m)), ['⌘K', 'Ctrl+K'], 'keys: Mod+K');
+eq([true, false].map((m) => keysText(row('Add to the selection'), m)), ['⇧ + drag · ⇧ + click', 'Shift + drag · Shift + click'], 'keys: mouse with a modifier');
+eq([true, false].map((m) => keysText(row('Remove from the selection'), m)), ['⌥ + drag · ⌥ + click', 'Alt + drag · Alt + click'], 'keys: Alt');
+eq([true, false].map((m) => keysText(row('Keep only the overlap'), m)), ['⌘ + drag · ⌘ + click', 'Ctrl + drag · Ctrl + click'], 'keys: Mod with the mouse');
+eq([true, false].map((m) => keysText(row('Choose'), m)), ['↵', 'Enter'], 'keys: Enter');
+eq(keysText(row('Previous step / next step'), true), '[ / ]', 'keys: [ and ], the "/" between them a separator');
+eq(keysText(row('Search genes'), false), '/', 'keys: the / key itself');
+eq(keyParts(row('Move a queued step'), false), [{ k: 'Space' }, { t: ', then ' }, { k: '↑' }, { t: ' ' }, { k: '↓' }, { t: ', then ' }, { k: 'Space' }], 'parts: chips and the text between them');
+eq(keyParts(row("Select a category's cells"), true).filter((p) => 'k' in p).map((p) => p.k), ['Click', '⇧', '⌥', '⌘'], 'parts: the modifiers inside a note are chips too');
+const allMac = SHORTCUT_GROUPS.flatMap((g) => g.rows.map((r) => keysText(r.keys, true))).join(' ');
+ok(!/Ctrl|\bMod\b|Enter\b/.test(allMac), 'Mac: no Ctrl (never Ctrl+click), no "Mod", Enter as ↵');
+ok(/⌘ \+ click/.test(allMac) && !/⌃/.test(allMac), 'Mac: Mod+click is ⌘ + click');
+const allPc = SHORTCUT_GROUPS.flatMap((g) => g.rows.map((r) => keysText(r.keys, false))).join(' ');
+ok(!/[⌘⌥⇧⌃↵]|\bMod\b/.test(allPc), 'elsewhere: words, no Mac symbols, no "Mod"');
+// the filter: actions and keys as drawn
+eq(filterShortcuts('zoom', false).map((g) => [g.id, g.rows.map((r) => r.action)]), [['plot', ['Zoom', '3D: zoom']]], 'filter: an action');
+eq(filterShortcuts('⌘K', true).flatMap((g) => g.rows.map((r) => r.action)), ['Open the step catalog'], 'filter: keys as drawn on a Mac');
+eq(filterShortcuts('ctrl+k', false).flatMap((g) => g.rows.map((r) => r.action)), ['Open the step catalog'], 'filter: keys as drawn elsewhere');
+eq(filterShortcuts('workflows', false).map((g) => g.id), ['workflows'], 'filter: a group\'s name keeps its rows');
+eq(filterShortcuts('nothing like this', false), [], 'filter: no match (the dialog says "No shortcuts match")');
+eq(filterShortcuts('  ', false).length, SHORTCUT_GROUPS.length, 'filter: empty shows all');
+// tooltip hints: label · keys, from the same data
+eq([withKeys('Run', 'run', true), withKeys('Run', 'run', false)], ['Run · ⌘↵', 'Run · Ctrl+Enter'], 'hint: "Run · ⌘↵"');
+eq([withKeys('Clear selection', 'close', true), withKeys('Search genes', 'geneSearch', false)], ['Clear selection · Esc', 'Search genes · /'], 'hint: Esc, /');
+eq(KEYS.help, row('Show keyboard shortcuts'), 'the hints and the list share the keys');
+
+// ---- the ? key: not while typing, not with Ctrl / ⌘ / Alt
+eq(isHelpKey({ key: '?', shiftKey: true, target: plot }), true, '? opens the list');
+eq(isHelpKey({ key: '?', shiftKey: true, target: button }), true, '? on a button too');
+eq(isHelpKey({ key: '?', target: input }), false, '? in a field types');
+eq([isHelpKey({ key: '?', ctrlKey: true, target: plot }), isHelpKey({ key: '?', metaKey: true, target: plot }), isHelpKey({ key: '?', altKey: true, target: plot })], [false, false, false], '? with Ctrl / ⌘ / Alt: not ours');
+eq([isHelpKey({ key: '?', repeat: true, target: plot }), isHelpKey({ key: '/', target: plot }), isHelpKey({ key: '?', defaultPrevented: true, target: plot })], [false, false, false], 'a repeat, /, a key taken: no');
+
+// ---- one Mod+click rule: ⌘ on a Mac (Ctrl+click is a right click there), Ctrl elsewhere
+eq([isModClick({ metaKey: true }, true), isModClick({ ctrlKey: true }, true)], [true, false], 'Mac: ⌘+click, never Ctrl+click');
+eq([isModClick({ ctrlKey: true }, false), isModClick({ metaKey: true }, false)], [true, false], 'elsewhere: Ctrl+click');
+const none = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+eq([opOf({ ...none, ctrlKey: true }, true), opOf({ ...none, metaKey: true }, false)], ['set', 'set'], 'intersect: no Ctrl on a Mac, no ⌘ elsewhere');
+
+// ---- the legend: a click selects the category's cells, Shift adds, Alt removes, Mod keeps the overlap
+const leiden = { kind: 'categorical', column: 'leiden', codes: Uint8Array.from([0, 1, 1, 2, 0, 1]), categories: ['0', '1', '2'], counts: [2, 3, 1], na_code: 255, n_na: 0 };
+const lp = (o, mac = false, mode) => legendPick('leiden', leiden, 1, { ...none, ...o }, { mac, mode });
+eq(Array.from(lp({}).cells), [0, 1, 1, 0, 0, 1], 'legend: the category\'s cells');
+eq([lp({}).shape.type, lp({}).shape.column, lp({}).shape.values], ['cats', 'leiden', ['1']], 'legend: as a category of the column (as code: isin)');
+eq([lp({}).op, lp({ shiftKey: true }).op, lp({ altKey: true }).op, lp({ ctrlKey: true }).op], ['set', 'add', 'sub', 'and'], 'legend: click / Shift / Alt / Ctrl elsewhere');
+eq([lp({ metaKey: true }, true).op, lp({ ctrlKey: true }, true).op], ['and', 'set'], 'legend on a Mac: ⌘ keeps the overlap, Ctrl does nothing');
+eq(legendPick('leiden', leiden, 7, none), null, 'legend: no such category');
+
+// ---- the selection mode menu: Replace / Add / Remove / Overlap, the keys still override
+eq(SEL_MODES.map((m) => [m.op, m.label]), [['set', 'Replace'], ['add', 'Add'], ['sub', 'Remove'], ['and', 'Overlap']], 'mode menu: its choices');
+eq(['set', 'add', 'sub', 'and'].map((m) => opOf(none, false, m)), ['set', 'add', 'sub', 'and'], 'mode: no key held, the mode');
+eq([opOf({ ...none, altKey: true }, false, 'add'), opOf({ ...none, shiftKey: true }, false, 'sub'), opOf({ ...none, ctrlKey: true }, false, 'add')], ['sub', 'add', 'and'], 'mode: the keys override it');
+eq([lp({}, false, 'sub').op, lp({ shiftKey: true }, false, 'sub').op], ['sub', 'add'], 'mode: the legend takes it too');
+eq([SEL_MODE_TEXT.tip('set'), SEL_MODE_TEXT.tip('and'), modeLabel('sub')], ['Selection mode', 'Selection mode · Overlap · next selection only', 'Remove'], 'mode: tooltip and label');
+
+// ---- 3D: no Mod+drag zoom; zoom is the wheel, middle-drag, a pinch (a ctrlKey wheel)
+const btn = (button, o = {}) => ({ button, shiftKey: false, ctrlKey: false, metaKey: false, ...o });
+eq([dragMode(btn(0)), dragMode(btn(0, { ctrlKey: true })), dragMode(btn(0, { metaKey: true }))], ['orbit', 'orbit', 'orbit'], '3D: Ctrl / ⌘+drag rotates (no zoom)');
+eq([dragMode(btn(1)), dragMode(btn(2)), dragMode(btn(0, { shiftKey: true }))], ['zoom', 'pan', 'pan'], '3D: middle-drag zooms, right- or Shift+drag pans');
+const wz = (deltaY, ctrlKey = false, deltaMode = 0) => wheelZoom({ deltaY, deltaMode, ctrlKey });
+ok(wz(100) > 1 && wz(-100) < 1, '3D: the wheel zooms (down: out)');
+ok(wz(4, true) > 1 && wz(-4, true) < 1 && Math.abs(Math.log(wz(4, true))) > Math.abs(Math.log(wz(4))), '3D: a pinch (ctrlKey wheel) zooms, stronger per delta');
+eq([wz(0.2), wz(0)], [null, null], '3D: a sub-pixel wheel is no zoom step');
+
+// ---- keyboard reorder: focus, Space picks up, arrows move, Space / Enter drops, Esc cancels; announced
+const K = (key, o = {}) => ({ key, ...o });
+const at = (index, axis = 'x') => ({ index, count: 4, axis, label: 'UMAP' });
+let r = reorderKey(null, K(' '), at(1));
+eq([r.kind, r.grab, r.say], ['pickup', { from: 1, to: 1 }, 'Picked up · UMAP, position 2 of 4'], 'Space picks up');
+eq(reorderKey(null, K('ArrowRight'), at(1)), null, 'an arrow without a grab: not ours (no Alt+arrow move)');
+eq(reorderKey(null, K('ArrowRight', { altKey: true }), at(1)), null, 'Alt+→: nothing any more');
+eq(reorderKey(null, K(' ', { shiftKey: true }), at(1)), null, 'Shift+Space: not a pick-up');
+eq(reorderKey(null, K(' '), { ...at(0), count: 1 }), null, 'one item: nothing to move');
+r = reorderKey(r.grab, K('ArrowRight'), at(1));
+eq([r.kind, r.grab, r.say], ['move', { from: 1, to: 2 }, 'UMAP, position 3 of 4'], '→ moves: "UMAP, position 3 of 4"');
+r = reorderKey(r.grab, K('ArrowRight'), at(1));
+eq([r.grab, r.say], [{ from: 1, to: 3 }, 'UMAP, position 4 of 4'], '→ again');
+const end = reorderKey(r.grab, K('ArrowRight'), at(1));
+eq([end.kind, end.grab, end.say], ['hold', { from: 1, to: 3 }, ''], 'at the end: stays, nothing said');
+eq(reorderKey(r.grab, K('ArrowDown'), at(1)).kind, 'hold', 'the other axis is held while picked up (no menu, no scroll)');
+eq(grabSlot(r.grab), 4, 'the drop mark: after the last');
+eq([grabSlot({ from: 2, to: 0 }), grabSlot({ from: 1, to: 1 }), grabSlot(null)], [0, -1, -1], 'the drop mark: before, none');
+const dr = reorderKey(r.grab, K(' '), at(1));
+eq([dr.kind, dr.grab, dr.from, dr.to, dr.say], ['drop', null, 1, 3, 'Dropped · UMAP, position 4 of 4'], 'Space drops');
+eq(reorderKey({ from: 1, to: 0 }, K('Enter'), at(1)).say, 'Dropped · UMAP, position 1 of 4', 'Enter drops too');
+const cx = reorderKey({ from: 1, to: 3 }, K('Escape'), at(1));
+eq([cx.kind, cx.grab, cx.say], ['cancel', null, 'Move cancelled · UMAP, position 2 of 4'], 'Esc cancels: back where it was');
+eq(reorderBlur({ from: 1, to: 3 }, { count: 4, label: 'UMAP' }).say, 'Move cancelled · UMAP, position 2 of 4', 'focus leaving cancels');
+eq(reorderBlur(null, { count: 4, label: 'UMAP' }), null, 'focus leaving with nothing picked up: nothing');
+const y = reorderKey({ from: 2, to: 2 }, K('ArrowUp'), at(2, 'y'));
+eq([y.kind, y.grab], ['move', { from: 2, to: 1 }], 'a vertical list (the queue): ↑ ↓');
+eq(reorderKey({ from: 0, to: 0 }, K(' '), at(2)).kind, 'pickup', 'another item\'s Space: that grab goes, this one is picked up');
+eq(REORDER_TEXT.move('Neighbors', 1, 3), 'Neighbors, position 1 of 3', 'the move message');
+
 // ---- source checks: the fixes stay wired
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
@@ -99,5 +217,18 @@ ok(!/async function onKey/.test(onKey) && !/await/.test(onKey) && /dsInfo\.handl
 ok(/setSel\(/.test(read('src/lib/ui/plot/Scatter.svelte')) && /selection\.dragging/.test(read('src/lib/ui/select/SelectPanel.svelte')), 'Scatter sets the drag flag, the Label panel reads it');
 ok(!/e\.key === 'k'/.test(read('src/lib/ui/workspace/StepRow.svelte')) && !/e\.key === 'k'/.test(read('src/lib/ui/workspace/ViewCatalog.svelte')), 'Mod+K: one guard');
 ok(/pathKey\(/.test(read('src/lib/ui/plot/CellPlot.svelte')), 'CellPlot drawing keys come from pathKey');
+
+// the Mod+click rule on every surface: one helper, no ctrlKey || metaKey on a click
+for (const f of ['src/lib/ui/history/FrameTab.svelte', 'src/lib/ui/results/ResultTable.svelte', 'src/lib/ui/results/Volcano.svelte', 'src/lib/ui/results/DotPlot.svelte', 'src/lib/ui/plot/GeneShortcuts.svelte', 'src/lib/state/plotPresets.svelte.ts'])
+  ok(/isModClick\(/.test(read(f)) && !/ctrlKey \|\| e\.metaKey|metaKey \|\| e\.ctrlKey/.test(read(f)), `${f}: a click that opens takes Mod (isModClick)`);
+for (const f of ['src/lib/ui/plot/Dist1D.svelte', 'src/lib/ui/results/ResultView.svelte']) ok(/opOf\(/.test(read(f)), `${f}: a click that selects takes the modifiers (opOf)`);
+const cp = read('src/lib/ui/plot/CellPlot.svelte');
+ok(/legendPick\(/.test(cp) && /onpointerenter=\{\(\) => \(hoverCat = it\.k\)\}/.test(cp) && !/toggleHighlight/.test(cp + read('src/lib/state/plots.svelte.ts')), 'legend: hover highlights, click selects; the old Mod+click highlight is gone');
+ok(!/Click: highlight|\+click: add|\+click: toggle/.test(cp), 'legend: the old tooltip text is gone');
+ok(/this\.mode = dragMode\(e\)/.test(read('src/lib/plot/gl3d.ts')) && /wheelZoom\(e\)/.test(read('src/lib/plot/gl3d.ts')), '3D: the drag and wheel come from dragMode / wheelZoom');
+ok(!/\+drag or scroll to zoom/.test(cp), '3D hint: no Mod+drag zoom');
+ok(!/altKey/.test(read('src/lib/ui/workflows/WorkflowsPage.svelte')) && !/e\.altKey \|\| \(e\.key/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'no Alt+←/→ reorder');
+ok(!/ArrowUp' && e\.key !== 'ArrowDown/.test(read('src/lib/ui/workspace/JobTray.svelte')) && /queue\.reorderKey\(/.test(read('src/lib/ui/workspace/JobTray.svelte')), 'the queue handle: the shared reorder, not plain ↑↓');
+ok(/editor\.reorderKey\(/.test(read('src/lib/ui/workflows/SlotStrip.svelte')) && /geneShortcuts\.reorderKey\(/.test(read('src/lib/ui/plot/GeneShortcuts.svelte')), 'slots and gene shortcuts: the shared reorder');
 
 console.log(`test-keys: ${n} checks passed`);

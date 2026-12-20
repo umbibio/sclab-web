@@ -20,6 +20,7 @@
      category names at their medians, placed at each drawing (nudged, the smaller hidden on overlap, off-plot anchors
      hidden), over the points and under the overlays; the export reads them as placed (snapshot). -->
 <script lang="ts">
+  import { selMode } from '../../state/selMode.svelte';
   import { onDestroy } from 'svelte';
   import { drawTicks, TICK_MARGIN } from '../../plot/axes';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
@@ -720,7 +721,7 @@
     if (sel) {
       if (!sel.moved && Math.hypot(p.x - sel.at.x0, p.y - sel.at.y0) < MOD_MOVE_PX) return;
       sel.moved = true;
-      sel.op = opOf(e);
+      sel.op = opOf(e, undefined, selMode.mode);
       if (sel.kind === 'box') {
         const d = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
         sel.pts[1] = sel.band === 'x' ? [d[0], FAR] : sel.band === 'y' ? [FAR, d[1]] : dataAt(p.x, p.y);
@@ -815,10 +816,10 @@
         const p = local(e);
         const b = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
         const k = d.band === 'x' ? 0 : 1;
-        onband?.(d.band, Math.min(d.pts[0][k], b[k]), Math.max(d.pts[0][k], b[k]), opOf(e));
+        onband?.(d.band, Math.min(d.pts[0][k], b[k]), Math.max(d.pts[0][k], b[k]), opOf(e, undefined, selMode.mode));
       } else if (e?.type === 'pointerup' && d.moved) {
         const p = local(e);
-        d.op = opOf(e);
+        d.op = opOf(e, undefined, selMode.mode);
         if (d.kind === 'box') {
           const b = dataAt(p.x, p.y);
           const a = d.pts[0];
@@ -877,7 +878,7 @@
   /** a modifier pressed or released mid-drag changes how the shape combines */
   function modKey(e: KeyboardEvent) {
     if (!sel?.moved) return;
-    const op = opOf(e as ModKeys);
+    const op = opOf(e as ModKeys, undefined, selMode.mode);
     if (op === sel.op) return;
     sel.op = op;
     schedule(false);

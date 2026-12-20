@@ -1,6 +1,7 @@
 // "Next · <step>" in the step panel's Run row (HANDOFF "Next step button"). Pure: the next slot of the selected
 // workflow's row, which button is primary, and the truncated name. Next only navigates (a guide, not a gate).
-import { isMac, modLabel } from '../util/keys.ts';
+import { isMac } from '../util/keys.ts';
+import { KEYS, keysText } from '../util/shortcuts.ts';
 
 /** the part of a step item the rule reads (StepItem in steps.svelte.ts) */
 export interface NextItem {
@@ -46,18 +47,15 @@ export function prevItem<T extends NextItem>(row: readonly T[], sel: string): T 
   return at > 0 ? row[at - 1] : null;
 }
 
-/** The modifier as the tooltips show it: "⌘+" on a Mac, "Ctrl+" elsewhere ("⌘+Enter", "Ctrl+Enter"). */
-export function modKey(platform?: string): string {
-  return `${modLabel(platform === undefined ? isMac() : isMac({ platform }))}+`;
-}
 
 export const NAV_TEXT = {
-  prev: (label: string) => `Previous: ${label} · [`,
-  next: (label: string) => `Next: ${label} · ]`,
+  prev: (label: string) => `Previous: ${label} · ${KEYS.prev}`,
+  next: (label: string) => `Next: ${label} · ${KEYS.next}`,
   first: 'First step',
   last: 'Last step',
-  runKeys: (mod: string) => `${mod}Enter`,
-  thenKeys: (mod: string) => `${mod}Shift+Enter`,
+  /** the keys as the shortcuts list draws them: "⌘↵" / "Ctrl+Enter", "⇧⌘↵" / "Ctrl+Shift+Enter" */
+  runKeys: (mac = isMac()) => keysText(KEYS.run, mac),
+  thenKeys: (mac = isMac()) => keysText(KEYS.runThen, mac),
 } as const;
 
 /** The header's chevrons: shown for a step in the row; each disabled at its end with its tooltip. */
@@ -71,20 +69,21 @@ export function navButtons<T extends NextItem>(row: readonly T[], sel: string): 
 /** The button beside Run: null on the last step and outside the row. Plain navigation ("Next · PCA") once this step is
  *  done with unchanged settings; else "Run, then PCA" (idle) or "Queue, then PCA" (busy): it runs or queues this step,
  *  then opens the next one (never runs it). */
-export function thenButton(next: NextItem | null, o: { done: boolean; changed: boolean; queue: boolean; mod: string }): { label: string; tip: string; run: boolean } | null {
+export function thenButton(next: NextItem | null, o: { done: boolean; changed: boolean; queue: boolean; mac?: boolean }): { label: string; tip: string; run: boolean } | null {
   if (!next) return null;
   const name = nextName(next.label);
-  const keys = NAV_TEXT.thenKeys(o.mod);
+  const keys = NAV_TEXT.thenKeys(o.mac);
   if (o.done && !o.changed) return { label: `Next · ${name}`, tip: nextTip(next.label), run: false };
   return o.queue
     ? { label: `Queue, then ${name}`, tip: `Queues this step and opens ${next.label} · ${keys}`, run: true }
     : { label: `Run, then ${name}`, tip: `Runs this step and opens ${next.label} · ${keys}`, run: true };
 }
 
-/** What a key press in the step tab does: Ctrl/⌘+Enter Run or Queue (`primary`), Ctrl/⌘+Shift+Enter Run or Queue, then
+/** What a key press in the step tab does (`mac`: ⌘ is Mod, Ctrl does nothing): Ctrl/⌘+Enter Run or Queue (`primary`), Ctrl/⌘+Shift+Enter Run or Queue, then
  *  the next step (`then`); "[" and "]" Previous and Next when focus isn't in a field. No plain Shift+Enter. */
-export function keyAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, inField: boolean): 'primary' | 'then' | 'prev' | 'next' | null {
-  const mod = e.ctrlKey || e.metaKey;
+export function keyAction(e: { key: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }, inField: boolean, mac = isMac()): 'primary' | 'then' | 'prev' | 'next' | null {
+  // Mod: ⌘ on a Mac, Ctrl elsewhere
+  const mod = mac ? e.metaKey : e.ctrlKey;
   if (e.key === 'Enter') return mod && !e.altKey ? (e.shiftKey ? 'then' : 'primary') : null;
   if ((e.key === '[' || e.key === ']') && !mod && !e.altKey && !inField) return e.key === '[' ? 'prev' : 'next';
   return null;

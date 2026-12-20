@@ -161,6 +161,24 @@ eq(geneShortcuts.pick('s1', 'violin', 'split', 'stage'), null, 'Split by stage (
 eq(geneShortcuts.pick('s1', 'violin', 'split', 'condition'), 's1', 'Split by condition');
 eq(geneShortcuts.move('s3', 0), true, 'moved');
 eq([ids(geneShortcuts.list), geneShortcuts.live], [['s3', 's1', 's2'], 'Moved to position 1 of 3'], 'the live message');
+// the keyboard reorder on a body (util/reorder; Alt+←/→ is gone): Space, ← →, Space / Enter, Esc cancels
+{
+  const K = (key, o = {}) => ({ key, ...o });
+  eq(geneShortcuts.reorderKey('s1', K('ArrowLeft', { altKey: true })), false, 'keys: Alt+← moves nothing any more');
+  eq(geneShortcuts.reorderKey('s1', K('ArrowRight')), false, 'keys: an arrow before Space is not ours');
+  eq([geneShortcuts.reorderKey('s1', K(' ')), geneShortcuts.live], [true, 'Picked up · Violins by leiden × condition, position 2 of 3'], 'keys: Space picks it up');
+  eq([geneShortcuts.reorderKey('s1', K('ArrowRight')), geneShortcuts.live, geneShortcuts.kbd.slot], [true, 'Violins by leiden × condition, position 3 of 3', 3], 'keys: → "…, position 3 of 3"; the drop mark after the last');
+  eq(geneShortcuts.reorderKey('s1', K('ArrowDown')), true, 'keys: ↓ held while picked up (no menu)');
+  eq(ids(geneShortcuts.list), ['s3', 's1', 's2'], 'keys: nothing moved yet');
+  eq([geneShortcuts.reorderKey('s1', K(' ')), ids(geneShortcuts.list), geneShortcuts.live], [true, ['s3', 's2', 's1'], 'Dropped · Violins by leiden × condition, position 3 of 3'], 'keys: Space drops it there');
+  geneShortcuts.reorderKey('s1', K(' '));
+  geneShortcuts.reorderKey('s1', K('ArrowLeft'));
+  geneShortcuts.reorderKey('s1', K('ArrowLeft'));
+  eq([geneShortcuts.reorderKey('s1', K('Escape')), ids(geneShortcuts.list), geneShortcuts.live], [true, ['s3', 's2', 's1'], 'Move cancelled · Violins by leiden × condition, position 3 of 3'], 'keys: Esc cancels');
+  geneShortcuts.reorderKey('s1', K(' '));
+  geneShortcuts.reorderKey('s1', K('ArrowLeft'));
+  eq([geneShortcuts.reorderKey('s1', K('Enter')), ids(geneShortcuts.list)], [true, ['s3', 's1', 's2']], 'keys: Enter drops; back as it was');
+}
 geneShortcuts.remove('s2');
 eq([ids(geneShortcuts.list), geneShortcuts.live, JSON.parse(saved.get('sclab.geneShortcuts')).map((x) => x.id)], [['s3', 's1'], 'Shortcut removed', ['s3', 's1']], 'removed and saved');
 geneShortcuts.pick('s1', 'violin', 'split', '');

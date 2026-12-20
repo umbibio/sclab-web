@@ -19,7 +19,9 @@
   import { exportLockText, hasHvgMethod, mb, PREVIEWS, steps } from '../../state/steps.svelte';
   import { isMoreOption, moreIsSet, moreLabel, PREPROCESS_TEXT } from '../../state/preprocessPanel';
   import { packages } from '../../state/packages.svelte';
-  import { keyAction, modKey, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
+  import { keyAction, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
+  import { withKeys } from '../../util/shortcuts';
+  import { isMac } from '../../util/keys';
   import { queue } from '../../state/queue.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { ranLine } from '../../state/ranmarks';
@@ -176,10 +178,7 @@
   const queuedHere = $derived(queue.isQueued(name) || (queue.starting === name && !mine));
   const mode = $derived<'run' | 'queue' | 'queued'>(genesStep ? 'run' : queuedHere ? 'queued' : queue.open ? 'queue' : 'run');
   const canPrimary = $derived(mode === 'queue' ? queue.canQueue(name) : mode === 'run' ? canRun && !gpBlock : false);
-  const mod = modKey();
-  const runTip = $derived(
-    hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mod)}` : `${NAV_TEXT.runKeys(mod)}`),
-  );
+  const mac = isMac();
   /** Run (or Queue) this step */
   function primary(): boolean {
     if (!canPrimary || mine) return false;
@@ -192,7 +191,7 @@
    *  Run stays primary. */
   const next = $derived(nextItem(steps.row, name, ui.viewOnly));
   const then = $derived(
-    mine || mode === 'queued' ? thenButton(next, { done: true, changed: false, queue: false, mod }) : thenButton(next, { done: st === 'ok' && !ranOn, changed: steps.settingsChanged(name), queue: mode !== 'run', mod }),
+    mine || mode === 'queued' ? thenButton(next, { done: true, changed: false, queue: false, mac }) : thenButton(next, { done: st === 'ok' && !ranOn, changed: steps.settingsChanged(name), queue: mode !== 'run', mac }),
   );
   const thenOff = $derived(!!then?.run && !canPrimary);
   function runThen() {
@@ -291,6 +290,10 @@
   const sizeLine = $derived([memLine, slow].filter(Boolean).join(' · '));
   const offer = $derived(steps.installOffer(name));
   const runLabel = $derived(genesStep ? 'Open in Genes tab' : offer ? 'Install and run' : (kd ? panel?.run_label : null) || schema?.run_label || 'Run');
+  /** "Run · ⌘↵" (the shortcuts list's keys); while a step runs "Runs after PCA · ⌘↵" */
+  const runTip = $derived(
+    hostLocked || gpBlock || (mode === 'queue' ? `${QUEUE_TEXT.runsAfter(queue.last)} · ${NAV_TEXT.runKeys(mac)}` : withKeys(runLabel, 'run', mac)),
+  );
   /** "Needs scrublet + 7 packages · 12.6 MB": the packages the install adds beyond the feature's own (Packages list) */
   const offerLine = $derived.by(() => {
     if (!offer) return '';

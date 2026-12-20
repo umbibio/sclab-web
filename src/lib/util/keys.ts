@@ -52,10 +52,10 @@ export function pathKey(e: KeyEv, vertices: number, min = 3): 'abandon' | 'finis
   return null;
 }
 
-/** Ctrl/⌘+K, the step catalog's toggle (StepRow and the view-only ViewCatalog share it): not a repeat or with Shift, and
- *  not while typing in a field other than the catalog's own search. */
-export function isCatalogToggle(e: KeyEv): boolean {
-  if (!(e.ctrlKey || e.metaKey) || (e.key !== 'k' && e.key !== 'K')) return false;
+/** Mod+K (⌘ on a Mac, Ctrl elsewhere), the step catalog's toggle (StepRow and the view-only ViewCatalog share it): not a
+ *  repeat or with Shift, and not while typing in a field other than the catalog's own search. */
+export function isCatalogToggle(e: KeyEv, mac = isMac()): boolean {
+  if (!(mac ? e.metaKey : e.ctrlKey) || (e.key !== 'k' && e.key !== 'K')) return false;
   if (e.repeat || e.shiftKey) return false;
   const t = e.target as { closest?: (sel: string) => unknown; getAttribute?: (n: string) => string | null } | null | undefined;
   return !isTypingTarget(e.target) || t?.getAttribute?.('data-catalog-input') != null;
@@ -66,3 +66,13 @@ export function isCatalogToggle(e: KeyEv): boolean {
 export function labelEscape(e: { key: string; defaultPrevented?: boolean }, o: { labelOpen: boolean; dragging: boolean; catOpen: boolean; dialog: boolean }): boolean {
   return e.key === 'Escape' && o.labelOpen && !e.defaultPrevented && !o.catOpen && !o.dialog && !o.dragging;
 }
+
+/** "?" opens the keyboard shortcuts: Shift is how most layouts type it; not with Ctrl / ⌘ / Alt, not a repeat, not
+ *  while typing in a field, not when another handler took the key. */
+export function isHelpKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
+  if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  return !isTypingTarget(e.target);
+}
+
+/** A Mod+click: ⌘ on a Mac, Ctrl elsewhere. A Mac never takes Ctrl+click (it is the right click there). */
+export const isModClick = (e: { ctrlKey?: boolean; metaKey?: boolean }, mac = isMac()): boolean => !!(mac ? e.metaKey : e.ctrlKey);

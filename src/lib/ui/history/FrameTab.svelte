@@ -4,6 +4,7 @@
      Cells: a click on a value colors the current plot tab by its column (Cmd/Ctrl+click: plot tab). Fetches
      again when the view or the dataset changes; while a step runs, Python is busy: the last page stays. -->
 <script lang="ts">
+  import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { dataset } from '../../state/dataset.svelte';
@@ -140,9 +141,9 @@
     full
     dim={loading && !!shown}
     entity={frame === 'var' ? 0 : -1}
-    onrow={(v, e) => pickEntity('gene', v, e.ctrlKey || e.metaKey, 'data')}
+    onrow={(v, e) => pickEntity('gene', v, isModClick(e), 'data')}
     selected={plots.shownColor?.gene ?? null}
-    oncell={(c, e) => pickEntity('obs', c.name, e.ctrlKey || e.metaKey, 'data')}
+    oncell={(c, e) => pickEntity('obs', c.name, isModClick(e), 'data')}
     {message}
     danger={!!error}
   />
