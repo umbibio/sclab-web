@@ -1,4 +1,4 @@
-// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev83), for the mock backend (docs/contracts/dataset-info.md).
+// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev84), for the mock backend (docs/contracts/dataset-info.md).
 // Generated: .venv-kernel/bin/python -c "import json; from sclab.dataset_info import fields; print(json.dumps(fields()))"
 import type { InfoField } from './protocol';
 
