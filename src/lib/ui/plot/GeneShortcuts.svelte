@@ -9,6 +9,7 @@
      Drag a body (4 px) or Alt+Arrow to reorder; a polite live region says what changed. Before the first body a lead-in
      "CD3E by" (the gene, mono, then " by" muted; `lead`); `count` says how many bodies show (PlotArea's plotRowFit). -->
 <script lang="ts">
+  import { isModClick } from '../../util/keys';
   import { onDestroy, tick } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { geneShortcuts } from '../../state/geneShortcuts.svelte';
@@ -275,7 +276,7 @@
   });
   function fire(e: MouseEvent, sc: Shortcut) {
     if (swallow) return;
-    geneShortcuts.go(sc, e.ctrlKey || e.metaKey);
+    geneShortcuts.go(sc, isModClick(e));
   }
   function bodyKey(e: KeyboardEvent, sc: Shortcut) {
     if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
@@ -406,7 +407,7 @@
               onclick={(e) => {
                 if (miss) return;
                 close();
-                geneShortcuts.go(sc, e.ctrlKey || e.metaKey);
+                geneShortcuts.go(sc, isModClick(e));
               }}>{@render kindIcon(sc.kind)}<span class="ell">{scLabel(sc)}</span></button
             >
             <button type="button" data-sc="btn-ghost" class="hedit" tabindex="-1" aria-label="Edit shortcut: {scLabel(sc)}" title="Change this shortcut" onclick={() => editHidden(sc.id)}

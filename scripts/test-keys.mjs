@@ -67,7 +67,9 @@ eq(pathKey(key('a'), 5), null, 'other keys');
 // ---- Mod+K, StepRow and ViewCatalog's one guard
 const k = (o = {}) => ({ key: 'k', ctrlKey: true, target: plot, ...o });
 eq(isCatalogToggle(k()), true, 'Ctrl+K');
-eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true, key: 'K' })), true, 'Cmd+K');
+eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true, key: 'K' }), true), true, 'Cmd+K on a Mac');
+eq(isCatalogToggle(k(), true), false, 'Ctrl+K on a Mac: not Mod');
+eq(isCatalogToggle(k({ ctrlKey: false, metaKey: true })), false, 'the Windows key + K elsewhere: not Mod');
 eq(isCatalogToggle(k({ ctrlKey: false })), false, 'K alone');
 eq(isCatalogToggle(k({ repeat: true })), false, 'not a repeat');
 eq(isCatalogToggle(k({ shiftKey: true })), false, 'not with Shift');

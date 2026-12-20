@@ -11,6 +11,7 @@
      and pill only. Touch:
      press and hold 400 ms shows the same, release hides it. -->
 <script lang="ts">
+  import { selMode } from '../../state/selMode.svelte';
   import { readTheme, type PlotTheme } from '../../plot/colormaps';
   import { splitRows } from '../../plot/split';
   import { binAt, distHeight, distModel, drawDist, groupAt, pointAt, pointXY, rowValueAt, selectedCounts, slotAt, unitAt, valueAt, type DistGeometry, type DistInput } from '../../plot/dist1dDraw';
@@ -205,10 +206,10 @@
     if (e.type !== 'pointerup') return;
     if (c && geo) {
       const p = local(e);
-      if (Math.hypot(p.x - c.x, p.y - c.y) < MOD_MOVE_PX && groupAt(geo, p.x, p.y) === c.code) oncat?.(c.code, opOf(e));
+      if (Math.hypot(p.x - c.x, p.y - c.y) < MOD_MOVE_PX && groupAt(geo, p.x, p.y) === c.code) oncat?.(c.code, opOf(e, undefined, selMode.mode));
       return;
     }
-    if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b), opOf(e));
+    if (d?.moved && d.a !== d.b) onrange?.(Math.min(d.a, d.b), Math.max(d.a, d.b), opOf(e, undefined, selMode.mode));
   }
 
   // ---------------------------------------------------------------- the readout

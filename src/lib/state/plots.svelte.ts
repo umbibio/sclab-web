@@ -1248,15 +1248,6 @@ class Plots {
     return cur?.kind === 'color' ? cur.highlight : this.mainHighlight;
   }
 
-  /** Legend click: highlight category `k` alone (again: none); `add` (Cmd/Ctrl) toggles it in the highlight. */
-  toggleHighlight(k: number, add: boolean) {
-    const h = this.highlight;
-    const next = add ? (h.includes(k) ? h.filter((x) => x !== k) : [...h, k]) : h.length === 1 && h[0] === k ? [] : [k];
-    const cur = this.active;
-    if (cur?.kind === 'color') cur.highlight = next;
-    else this.mainHighlight = next;
-  }
-
   /** Remove the gene: the plot goes back to its color column. */
   clearGene() {
     this.update({ gene: null });

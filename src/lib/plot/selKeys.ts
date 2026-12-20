@@ -17,13 +17,30 @@ export interface ModKeys {
   metaKey: boolean;
 }
 
-/** The op the keys held ask for (`mac`: ⌘ intersects, Ctrl does nothing). */
-export function opOf(e: ModKeys, mac = isMac()): SelOp {
+/** The op the keys held ask for (`mac`: ⌘ intersects, Ctrl does nothing); with no modifier, the toolbar's selection
+ *  mode (`mode`, Replace by default): keys held override it. */
+export function opOf(e: ModKeys, mac = isMac(), mode: SelOp = 'set'): SelOp {
   if (e.altKey) return 'sub';
   if (mac ? e.metaKey : e.ctrlKey) return 'and';
   if (e.shiftKey) return 'add';
-  return 'set';
+  return mode;
 }
+
+/** The plot toolbar's selection mode menu (the Alt-free way to combine): its choices in order. One selection action
+ *  (a drag, a 1D range, a group label or legend click) takes it, then it goes back to Replace. */
+export const SEL_MODES: readonly { op: SelOp; label: string }[] = [
+  { op: 'set', label: 'Replace' },
+  { op: 'add', label: 'Add' },
+  { op: 'sub', label: 'Remove' },
+  { op: 'and', label: 'Overlap' },
+];
+export const SEL_MODE_TEXT = {
+  /** the toolbar button's name */
+  button: 'Selection mode',
+  /** its tooltip: "Selection mode · Add · next selection only" */
+  tip: (op: SelOp) => (op === 'set' ? 'Selection mode' : `Selection mode · ${modeLabel(op)} · next selection only`),
+} as const;
+export const modeLabel = (op: SelOp): string => SEL_MODES.find((m) => m.op === op)?.label ?? 'Replace';
 
 /** The hint line while nothing is held (with a selection tool on, and on 1D plots). */
 export const hintIdle = (mac = isMac()) => `Drag to select · ${keyLabel('shift', mac)} add · ${keyLabel('alt', mac)} subtract · ${keyLabel('mod', mac)} intersect`;

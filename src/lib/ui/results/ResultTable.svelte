@@ -3,6 +3,7 @@
      volcano the group's rows are fetched once and filtered, searched, sorted and paged here (the server has no gene list). A row whose column has an entity type ("gene")
      is a button: click colors the cell plot in view by it (plots.pick), Cmd/Ctrl+click opens a plot tab. -->
 <script lang="ts">
+  import { isModClick } from '../../util/keys';
   import type { ResultInfo, ResultTable } from '../../backend';
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
@@ -269,7 +270,7 @@
     {full}
     dim={loading && !!shown}
     entity={gridEnt}
-    onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, e.ctrlKey || e.metaKey, e)}
+    onrow={(v, e) => onentity(entity(cols[entCol].name)!, v, isModClick(e), e)}
     selected={geneRows ? selectedGene : null}
     hover={geneRows ? results.hoverGene : null}
     onhover={(g) => geneRows && (results.hoverGene = g)}

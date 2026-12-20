@@ -1,5 +1,5 @@
 <!-- The cell scatter in 3D (WebGL2, see plot/gl3d.ts): the same encoded colors as Scatter, an orbit camera (drag turns,
-     shift- or right-drag pans, Ctrl/⌘- or middle-drag, the wheel or a pinch zooms, double-click frames the data again), the hover tooltip and
+     shift- or right-drag pans, middle-drag, the wheel or a pinch zooms (no Mod+drag zoom), double-click frames the data again), the hover tooltip and
      an axis gizmo in the corner. Without WebGL2 a quiet message instead. `memo` keeps the camera while the tab is
      hidden (and brings a pinned view's): null while it shows the framing of the data. -->
 <script lang="ts">

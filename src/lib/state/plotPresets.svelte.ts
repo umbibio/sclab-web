@@ -5,6 +5,7 @@
 // matches it. Presets are not saved Views: applying one saves nothing. The list reloads with the results (results.reload).
 import type { PlotPreset } from '../backend';
 import { log } from './log.svelte';
+import { isModClick } from '../util/keys';
 import { plots, type PlotSnapshot } from './plots.svelte';
 import { runtime } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
@@ -88,11 +89,11 @@ class PlotPresets {
     return true;
   }
 
-  /** A click on a preset in the menu: Cmd/Ctrl opens it in a new tab (as the gene shortcuts do), else it replaces the
+  /** A click on a preset in the menu: Mod (⌘ on a Mac, Ctrl elsewhere; never Ctrl on a Mac) opens it in a new tab (as the gene shortcuts do), else it replaces the
    *  plot in view's settings. */
   pick(name: string, e: { ctrlKey?: boolean; metaKey?: boolean } = {}): boolean {
     this.menu = false;
-    return this.apply(name, { newTab: !!(e.ctrlKey || e.metaKey) });
+    return this.apply(name, { newTab: isModClick(e) });
   }
 
   /** Undo the last apply (in place): the plot as it was. False when there is nothing to undo or its tab is gone. */

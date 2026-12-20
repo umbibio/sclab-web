@@ -91,6 +91,8 @@ import {
   PanelLeftOpen,
   Laptop,
   Server,
+  Keyboard,
+  Combine,
 } from 'lucide-static';
 
 // The Genes tab's marks (LayoutB.dc.html shortcuts; not in Lucide): a violin outline, a strip (dots in three columns),
@@ -187,6 +189,8 @@ const RAW = {
   split: Split,
   square: Square,
   'square-dashed': SquareDashed,
+  keyboard: Keyboard,
+  combine: Combine,
   tags: Tags,
   'toggle-left': ToggleLeft,
   'trash-2': Trash2,

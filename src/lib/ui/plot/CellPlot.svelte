@@ -1,7 +1,7 @@
 <!-- A cell plot (Plot.dc.html): caption "<data> colored by <color> · N cells", the toolbar (Lasso select, Box select,
      Pan, Reset view, Pin: a new view, or on a changed restored tab Update or New view; Save menu: PNG at the Views dpi or
-     SVG), axis titles, the scatter and the legend (categories with counts, a click highlights one, Cmd/Ctrl+click adds;
-     or a color bar with min and max).
+     SVG), axis titles, the scatter and the legend (categories with counts: hover highlights one, a click selects its
+     cells with the modifiers as a drag; or a color bar with min and max).
      Fetches positions and colors for its controls (plotData caches them per dataset state); while a step runs it
      keeps what it shows and fetches once Python is free. Not built: Focus (no focus mode yet).
      `geneY`: the Gene Expression step's plot ("CD3E vs total_counts", see plots.exprControls): the gene on y, not
@@ -16,7 +16,10 @@
      stay. While one is held over a plot that takes a selection: a badge by the pointer ("+", "−", "∩") and the hint
      pill reads "Add to selection" etc. (idle: "Drag to select · Shift add · Alt subtract · Ctrl intersect"). Subtract or
      intersect with nothing selected does nothing ("No selection to change" for a moment). After a release a live region
-     says "Added 340 cells · 2,680 selected". 3D has no selection, so no modifiers (Ctrl/⌘+drag zooms there).
+     says "Added 340 cells · 2,680 selected". 3D has no selection drag, so no modifiers there (zoom: the wheel,
+     middle-drag or a pinch). The toolbar's selection mode menu (Replace / Add / Remove / Overlap, state/selMode) sets
+     the op of the next drag, 1D range, group label or legend click when no modifier is held, then goes back to Replace;
+     the toolbar names the mode meanwhile.
      Dimensions (controls.n_dimensions): 2D the scatter; 3D three components of an embedding (WebGL, Scatter3D: drag
      rotates, Shift+drag pans, the wheel zooms; Lasso and Box select "2D only"); 1D one variable's distribution
      (Dist1D: histogram or density, or violins or strips grouped by a column, its groups the legend; dragging along the
@@ -26,6 +29,9 @@
      (same category colors and draw order; the legend or color bar on the right); hover: barcode, group, value, color.
      Violins take a Split by (dist.split): the levels in the category colors with their legend on the right; a click on
      a legend row selects that level (with the modifiers); hover: group, level, n, median.
+     Legend (keyboard shortcuts decision 2026-12-20, with or without Split by): hovering (or focusing) a row highlights
+     its category (the others grey); a click selects its cells (the column the legend shows), Shift adds, Alt removes,
+     Mod (⌘ on Mac, Ctrl elsewhere) keeps the overlap, as a drag.
      The caption line under the axes (designer 2026-12-15): on the left, muted, how to use 1D, 3D and the 2D selection
      tools ("Drag to select · …"); on the right the notes of values a scale leaves out ("120 cells ≤ 0 not shown · use
      Log (x+1)", "120 cells ≤ 0 shown as NA"); short of room the hint truncates first.
@@ -58,7 +64,8 @@
   import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { BADGE, HINT_HELD, hintIdle, liveText, NO_SEL_TO_CHANGE, opOf, type ModKeys } from '../../plot/selKeys';
+  import { BADGE, HINT_HELD, hintIdle, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
+  import { selMode } from '../../state/selMode.svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import {
     colorRequest,
@@ -90,8 +97,8 @@
   import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import type { View } from '../../plot/render';
   import { readTheme } from '../../plot/colormaps';
-  import { modLabel, pathKey } from '../../util/keys';
-  import { withKeys } from '../../util/shortcuts';
+  import { pathKey } from '../../util/keys';
+  import { keysText, withKeys } from '../../util/shortcuts';
   import Icon from '../Icon.svelte';
   import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
@@ -296,8 +303,12 @@
   const emphasize = $derived(controls.emphasize_values && !orderColor);
   /** a numeric color's scale on the colormap (not the initial order's 0 to 1) */
   const colorTf = $derived<AxisScale>(orderColor ? 'linear' : controls.scale_color);
+  /** the legend row under the pointer (or focused): its category highlighted while there */
+  let hoverCat = $state<number | null>(null);
+  /** the highlight drawn: the hovered legend row, else the tab's (a dot plot's group label) */
+  const hl = $derived(hoverCat != null ? [hoverCat] : highlight);
   const encBase = $derived(
-    shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : highlight, colorscale: scale, emphasize, gene: isGene, scale: colorTf, highOnTop: !isGene || controls.high_on_top !== false }) : null,
+    shown ? encode(shown.pos.n, color, { highlight: orderColor ? [] : hl, colorscale: scale, emphasize, gene: isGene, scale: colorTf, highOnTop: !isGene || controls.high_on_top !== false }) : null,
   );
   /** the cell use over the colors: not used (outside Cells, no order) small and grey behind, outside the fit subset faded */
   const encUse = $derived.by(() => {
@@ -372,7 +383,7 @@
       : null,
   );
   /** 1D grouped: the groups as a categorical legend (category colors, highlight as in 2D) */
-  const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight, colorscale: 'viridis', emphasize: false, gene: false }) : null);
+  const genc = $derived(shown1?.group ? encode(shown1.group.codes.length, shown1.group, { highlight: hl, colorscale: 'viridis', emphasize: false, gene: false }) : null);
   /** strips: what colors the points ('group', 'none', 'obs:<column>', 'gene:<gene>') */
   const strip = $derived(grouped && dist.gkind === 'strip');
   const stripBy = $derived(stripColorOf(dist));
@@ -382,7 +393,7 @@
   /** strips: the points' colors and draw order (encoded as the 2D plot encodes its color) and their legend */
   const sc = $derived(
     strip && shown1?.group
-      ? stripColor(shown1.values.values.length, stripBy, shown1.group, scolor, { highlight, colormap: dist.colormap ?? null, scale: dist.color_scale ?? null })
+      ? stripColor(shown1.values.values.length, stripBy, shown1.group, scolor, { highlight: hl, colormap: dist.colormap ?? null, scale: dist.color_scale ?? null })
       : null,
   );
   const senc = $derived(sc?.enc ?? null);
@@ -429,9 +440,40 @@
     const g = level ? splitC : shown1?.group;
     const column = level ? dist.split : dist.group;
     if (!g || !column) return;
+    pickCat(column, g, code, op);
+  }
+
+  /** Category `code` of `column` (its codes `g`) combined with the selection by `op` (as code: isin). */
+  function pickCat(column: string, g: Extract<PlotColor, { kind: 'categorical' }>, code: number, op: SelOp) {
     const bool = dataset.summary?.obs.find((o) => o.name === column)?.kind === 'bool';
     const p = catPick(column, g, code, bool);
     if (p) applied(selection.apply({ op, shape: p.shape, on: column, exact: true }, p.cells), op);
+    else selMode.done();
+  }
+
+  /** What the categorical legend shows: the column and its codes (a click selects its categories), null when it isn't an
+   *  obs column's categories (a strip's group colors, the initial order). */
+  const legendCats = $derived.by((): { column: string; g: Extract<PlotColor, { kind: 'categorical' }> } | null => {
+    if (is1) {
+      if (strip) return stripBy.startsWith('obs:') && scolor?.kind === 'categorical' ? { column: stripBy.slice(4), g: scolor } : null;
+      if (splitC && dist.split) return { column: dist.split, g: splitC };
+      return shown1?.group && dist.group ? { column: dist.group, g: shown1.group } : null;
+    }
+    const c = color;
+    return !orderColor && c?.kind === 'categorical' && c.column ? { column: c.column, g: c } : null;
+  });
+  // another legend: no row is under the pointer any more
+  $effect(() => {
+    void legendTitle;
+    hoverCat = null;
+  });
+
+  /** A legend row clicked: its category's cells, combined as a drag (Shift adds, Alt removes, Mod keeps the overlap;
+   *  no modifier: the selection mode). */
+  function legendPick(code: number, e: MouseEvent) {
+    const l = legendCats;
+    if (!l) return;
+    pickCat(l.column, l.g, code, opOf(e, undefined, selMode.mode));
   }
 
   /** The tooltip over a group's label: "Select leiden = 3", with " · 412 of 1,180 selected" once part of the group is in */
@@ -583,17 +625,23 @@
 
   // ---------------------------------------------------------------- toolbar
 
-  let menu = $state<'' | 'save' | 'pin'>('');
+  let menu = $state<'' | 'save' | 'pin' | 'mode'>('');
+  /** the selection mode menu's keys beside each choice (the modifier that does the same) */
+  const MODE_KEYS: Record<SelOp, string> = { set: '', add: 'Shift', sub: 'Alt', and: 'Mod' };
 
   // ---- Lasso and Box select (2D): a toggle each; while one is on, a drag draws it instead of panning (it stays on
   // for the next shape). Off while a path is being drawn.
   let tool = $state<'lasso' | 'box' | null>(null);
   const selOff = $derived(is3 || drawing || !has);
   const selTool = $derived(dims === '2D' && !drawing ? tool : null);
-  // the 3D zoom drag's key: ⌘ on Apple platforms, else Ctrl
-  const zoomKey = modLabel();
   const toolTip = (name: string, key: string) =>
-    is3 ? `${name} · 2D only` : drawing ? `${name} · off while drawing` : tool === key ? `${name} · Shift+drag adds · Alt+drag subtracts · ${zoomKey}+drag intersects` : name;
+    is3
+      ? `${name} · 2D only`
+      : drawing
+        ? `${name} · off while drawing`
+        : tool === key
+          ? `${name} · ${keysText('Shift+drag')} adds · ${keysText('Alt+drag')} subtracts · ${keysText('Mod+drag')} intersects`
+          : name;
 
   /** A lasso or box drawn on the scatter: its cells on the positions shown, as an sclab filter_rows shape. */
   /** the selection's box / lasso shapes drawn on this plot (same embedding and axes, or the same obs columns): kept as
@@ -705,8 +753,10 @@
   });
   /** the plot takes a selection now: 2D with Lasso or Box on, or 1D */
   const accepts = $derived(has && !drawing && ((dims === '2D' && !!selTool) || is1));
-  const hintLine = $derived(noSel ? NO_SEL_TO_CHANGE : heldOp !== 'set' ? HINT_HELD[heldOp] : hintIdle());
-  const badge = $derived(accepts && pointer && heldOp !== 'set' ? BADGE[heldOp] : '');
+  /** the op a selection action takes now: the keys held, else the toolbar's mode */
+  const effOp = $derived<SelOp>(heldOp !== 'set' ? heldOp : selMode.mode);
+  const hintLine = $derived(noSel ? NO_SEL_TO_CHANGE : effOp !== 'set' ? HINT_HELD[effOp] : hintIdle());
+  const badge = $derived(accepts && pointer && effOp !== 'set' ? BADGE[effOp] : '');
 
   function keys(e: ModKeys) {
     heldOp = opOf(e);
@@ -721,6 +771,8 @@
   /** after selection.apply: the live message, or "No selection to change" (nothing to subtract from or intersect
    *  with); true if it applied */
   function applied(r: Applied | null, op: SelOp): boolean {
+    // the selection mode is for one action
+    selMode.done();
     if (!r) {
       if (op === 'sub' || op === 'and') {
         noSel = true;
@@ -910,7 +962,7 @@
           hist={dist.hist}
           bins={dist.bins}
           gkind={dist.gkind}
-          highlight={strip || splitC ? [] : highlight}
+          highlight={strip ? [] : splitC ? (hoverCat != null ? [hoverCat] : []) : hl}
           color={strip ? senc : null}
           pointRows={strip ? pointRows : null}
           {barcode}
@@ -1011,6 +1063,48 @@
         <Icon name="square-dashed" size={16} />
       </button>
     {/if}
+    <!-- the selection mode (the Alt-free way to combine): the next selection action only, then Replace -->
+    <span class="menuwrap" data-plot-menu="1">
+      <button
+        type="button"
+        data-sc="btn-icon"
+        class="tb"
+        class:text={selMode.mode !== 'set'}
+        class:on={selMode.mode !== 'set'}
+        class:open={menu === 'mode'}
+        data-sel-mode={selMode.mode}
+        aria-label={selMode.mode === 'set' ? SEL_MODE_TEXT.button : `${SEL_MODE_TEXT.button} · ${modeLabel(selMode.mode)}`}
+        aria-haspopup="menu"
+        aria-expanded={menu === 'mode'}
+        title={SEL_MODE_TEXT.tip(selMode.mode)}
+        disabled={!has || drawing}
+        onclick={() => (menu = menu === 'mode' ? '' : 'mode')}
+      >
+        <Icon name="combine" size={16} />{#if selMode.mode !== 'set'}{modeLabel(selMode.mode)}{/if}
+      </button>
+      {#if menu === 'mode'}
+        <div class="menu" role="menu" aria-label={SEL_MODE_TEXT.button}>
+          {#each SEL_MODES as m (m.op)}
+            <button
+              type="button"
+              data-sc="row"
+              role="menuitemradio"
+              aria-checked={selMode.mode === m.op}
+              class="item mode"
+              data-sel-mode-item={m.op}
+              onclick={() => {
+                menu = '';
+                selMode.set(m.op);
+              }}
+            >
+              <span class="ck">{#if selMode.mode === m.op}<Icon name="check" size={14} />{/if}</span>
+              <span class="ml">{m.label}</span>
+              {#if MODE_KEYS[m.op]}<kbd>{keysText(MODE_KEYS[m.op])}</kbd>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </span>
     <button
       type="button"
       data-sc="btn-icon"
@@ -1135,7 +1229,7 @@
           <Icon name={is3 ? 'rotate-3d' : is1 ? (grouped ? 'move-vertical' : 'move-horizontal') : selTool === 'box' ? 'square-dashed' : 'lasso'} size={14} />
           {#if is3}
             <span class="phead">Drag to rotate</span>
-            <span>Shift+drag to pan · {zoomKey}+drag or scroll to zoom</span>
+            <span>{keysText('Shift+drag')} to pan · scroll or middle-drag to zoom</span>
           {:else}
             {#if is1}
               {#if range}
@@ -1146,7 +1240,7 @@
                 <span class="phead">No selection</span>
               {/if}
             {/if}
-            <span class:held={noSel || heldOp !== 'set'}>{hintLine}</span>
+            <span class:held={noSel || effOp !== 'set'}>{hintLine}</span>
             {#if is1 && selCur}
               <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title={withKeys('Clear selection', 'close')} onclick={clearSelection}>
                 <Icon name="x" size={14} />
@@ -1173,9 +1267,14 @@
           data-sc="btn-ghost"
           class="lrow"
           class:off={!it.on}
-          aria-pressed={splitC ? undefined : legend.highlighted && it.on}
-          title={splitC ? pickTip(dist.split ?? '', it.label) : legend.highlighted && it.on ? `Click: show all · ${modLabel()}+click: toggle` : `Click: highlight · ${modLabel()}+click: add`}
-          onclick={(e) => (splitC ? setCat(it.k, opOf(e), true) : plots.toggleHighlight(it.k, e.ctrlKey || e.metaKey))}
+          data-legend-cat={it.k}
+          disabled={!legendCats}
+          title={legendCats ? pickTip(legendCats.column, it.label) : undefined}
+          onpointerenter={() => (hoverCat = it.k)}
+          onpointerleave={() => hoverCat === it.k && (hoverCat = null)}
+          onfocus={() => (hoverCat = it.k)}
+          onblur={() => hoverCat === it.k && (hoverCat = null)}
+          onclick={(e) => legendPick(it.k, e)}
         >
           <span class="sw" aria-hidden="true" style="background:{it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)'}"></span>
           <span class="llabel">{it.label}</span>
@@ -1511,6 +1610,23 @@
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+  .item.mode {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+  }
+  .item.mode .ck {
+    flex: 0 0 14px;
+    display: inline-flex;
+  }
+  .item.mode .ml {
+    flex: 1 1 auto;
+  }
+  .item.mode kbd {
+    font-family: var(--sc-font-mono);
+    font-size: 11px;
+    color: var(--sc-muted);
   }
   .item[aria-disabled='true'] {
     color: var(--sc-faint);

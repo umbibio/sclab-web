@@ -52,10 +52,10 @@ export function pathKey(e: KeyEv, vertices: number, min = 3): 'abandon' | 'finis
   return null;
 }
 
-/** Ctrl/⌘+K, the step catalog's toggle (StepRow and the view-only ViewCatalog share it): not a repeat or with Shift, and
- *  not while typing in a field other than the catalog's own search. */
-export function isCatalogToggle(e: KeyEv): boolean {
-  if (!(e.ctrlKey || e.metaKey) || (e.key !== 'k' && e.key !== 'K')) return false;
+/** Mod+K (⌘ on a Mac, Ctrl elsewhere), the step catalog's toggle (StepRow and the view-only ViewCatalog share it): not a
+ *  repeat or with Shift, and not while typing in a field other than the catalog's own search. */
+export function isCatalogToggle(e: KeyEv, mac = isMac()): boolean {
+  if (!(mac ? e.metaKey : e.ctrlKey) || (e.key !== 'k' && e.key !== 'K')) return false;
   if (e.repeat || e.shiftKey) return false;
   const t = e.target as { closest?: (sel: string) => unknown; getAttribute?: (n: string) => string | null } | null | undefined;
   return !isTypingTarget(e.target) || t?.getAttribute?.('data-catalog-input') != null;
