@@ -5,7 +5,8 @@
 // pointer badge's glyph and the live message after a release.
 import { fmtCount } from '../nb.ts';
 import { isMac, keyLabel } from '../util/keys.ts';
-import type { SelOp } from './select';
+import type { PlotColor } from '../backend/protocol';
+import { catPick, type CatsShape, type SelOp } from './select.ts';
 
 /** modifiers count once the pointer moved this far from where it went down */
 export const MOD_MOVE_PX = 4;
@@ -66,4 +67,18 @@ export function liveText(op: SelOp, before: number, after: number): string {
   if (op === 'sub') return `Removed ${fmtCount(Math.max(0, before - after), 'cell')} · ${sel}`;
   if (op === 'and') return `Kept ${fmtCount(after, 'cell')} · ${sel}`;
   return '';
+}
+
+/** A categorical legend row clicked (with or without Split by; keyboard shortcuts 2026-12-20): category `code` of
+ *  `column` (its codes `c`), combined as a drag would (Shift adds, Alt removes, Mod keeps the overlap; no modifier:
+ *  the selection mode, Replace by default). null: no such category. */
+export function legendPick(
+  column: string,
+  c: Extract<PlotColor, { kind: 'categorical' }>,
+  code: number,
+  e: ModKeys,
+  o: { mac?: boolean; mode?: SelOp; bool?: boolean } = {},
+): { op: SelOp; shape: CatsShape; cells: Uint8Array } | null {
+  const p = catPick(column, c, code, o.bool);
+  return p ? { op: opOf(e, o.mac ?? isMac(), o.mode ?? 'set'), ...p } : null;
 }

@@ -64,7 +64,7 @@
   import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
   import type { ReadoutRow } from './HoverReadout.svelte';
   import { runtime } from '../../state/runtime.svelte';
-  import { BADGE, HINT_HELD, hintIdle, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
+  import { BADGE, HINT_HELD, hintIdle, legendPick, liveText, modeLabel, NO_SEL_TO_CHANGE, opOf, SEL_MODE_TEXT, SEL_MODES, type ModKeys } from '../../plot/selKeys';
   import { selMode } from '../../state/selMode.svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import {
@@ -470,10 +470,13 @@
 
   /** A legend row clicked: its category's cells, combined as a drag (Shift adds, Alt removes, Mod keeps the overlap;
    *  no modifier: the selection mode). */
-  function legendPick(code: number, e: MouseEvent) {
+  function legendClick(code: number, e: MouseEvent) {
     const l = legendCats;
     if (!l) return;
-    pickCat(l.column, l.g, code, opOf(e, undefined, selMode.mode));
+    const bool = dataset.summary?.obs.find((o) => o.name === l.column)?.kind === 'bool';
+    const p = legendPick(l.column, l.g, code, e, { mode: selMode.mode, bool });
+    if (p) applied(selection.apply({ op: p.op, shape: p.shape, on: l.column, exact: true }, p.cells), p.op);
+    else selMode.done();
   }
 
   /** The tooltip over a group's label: "Select leiden = 3", with " · 412 of 1,180 selected" once part of the group is in */
@@ -1274,7 +1277,7 @@
           onpointerleave={() => hoverCat === it.k && (hoverCat = null)}
           onfocus={() => (hoverCat = it.k)}
           onblur={() => hoverCat === it.k && (hoverCat = null)}
-          onclick={(e) => legendPick(it.k, e)}
+          onclick={(e) => legendClick(it.k, e)}
         >
           <span class="sw" aria-hidden="true" style="background:{it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)'}"></span>
           <span class="llabel">{it.label}</span>
