@@ -1,4 +1,4 @@
-// Entry for scripts/test-gene-table-ui.mjs: Make gene table (its state, the dialog), the Files panel's ⋯ menu item and
+// Entry for scripts/test-gene-table-ui.mjs: Make gene table (its state, the dialog), the Files page's Make gene table… button and
 // details lines, with the mock backend, bundled for node as a server (SSR) build so the components render to HTML with
 // the same stores.
 export { render } from 'svelte/server';
@@ -9,10 +9,12 @@ export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
 export { openPending } from '../src/lib/state/session';
 export { files } from '../src/lib/state/files.svelte';
+export { filesPage } from '../src/lib/state/filesPage.svelte';
 export { filesPanel, isGffName, makeSourceOf, makeSources } from '../src/lib/state/filesPanel.svelte';
 export { geneInfoUi } from '../src/lib/state/geneInfo.svelte';
 export { geneTable, GENE_TABLE_TEXT, GENE_TABLE_LIMITS, defaultTableName } from '../src/lib/state/geneTable.svelte';
 export { FILES_TEXT } from '../src/lib/files';
-export { default as FilesPanel } from '../src/lib/ui/panel/FilesPanel.svelte';
+export { FP_TEXT } from '../src/lib/pages';
+export { default as FilesPage } from '../src/lib/ui/files/FilesPage.svelte';
 export { default as MakeGeneTableDialog } from '../src/lib/ui/geneinfo/MakeGeneTableDialog.svelte';
 export { default as GeneInfoDialogs } from '../src/lib/ui/geneinfo/GeneInfoDialogs.svelte';
