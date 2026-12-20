@@ -37,7 +37,7 @@ metadata.
 ## 2. Registering a step
 
 Subclass `sclab.dataset.processor.step.ProcessorStepBase` and register it with
-`sclab.methods.register_step(category, ...)` (`register_sclab_method` is its deprecated old name):
+`sclab.methods.register_step(category, ...)`:
 
 ```python
 from sclab.dataset.processor import schema
