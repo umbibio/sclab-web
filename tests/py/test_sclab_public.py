@@ -60,8 +60,6 @@ ALLOWED = {
     "only)",
     "rpc.py: sclab.preprocess._add_metadata.match_metadata": "Attach Metadata preview: match a table's key column "
     "to obs/var names (matched counts, suggested key) without adding columns",
-    "rpc.py: sclab.preprocess._add_metadata.read_table": "Attach Metadata preview: read a table (or one column) "
-    "as the step reads it",
     "rpc.py: ._registry": "sclab.resources._registry: the Resource (sha256, filename) of a registered name",
     "rpc.py: ._path": "sclab.resources._path: where a resource's file is or goes in the cache, without downloading "
     "(cached flag; the Pyodide worker fetches the file itself and moves it there, resources.get needs JSPI)",

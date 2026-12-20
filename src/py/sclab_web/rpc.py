@@ -4698,7 +4698,8 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
     import os
 
     import pandas as pd
-    from sclab.preprocess._add_metadata import match_metadata, read_table
+    from sclab.io import read_table
+    from sclab.preprocess._add_metadata import match_metadata
 
     adata = _adata()
     target = "var" if target == "var" else "obs"
