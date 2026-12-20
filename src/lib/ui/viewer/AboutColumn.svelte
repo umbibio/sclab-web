@@ -1,7 +1,10 @@
 <!-- The viewer's left column (url-args-viewer-ui.md §3; ~280 px, collapsible), in place of the pipeline: "About this
      dataset" (title, cells × genes, the description as safe markdown, the full citation with its DOI link and Copy
      citation), "Data" (the configuration's download and repository links, and Code: the generated script, read only),
-     "Figures" (curated views; a click opens one in a new plot tab); the footer "Made with sclab · v<version>". -->
+     "Figures" (curated views; a click opens one in a new plot tab); the footer "Made with sclab · v<version>". About this
+     dataset also shows the dataset's own info (docs/contracts/dataset-info.md, read from the data once open): its title
+     and description where the configuration has none, the organism and genome, the DOI (unless the citation has one),
+     the accessions and the license. -->
 <script lang="ts">
   import { appVersion } from '../../state/appVersion.svelte';
   import { viewLinks } from '../../state/viewLinks.svelte';
@@ -10,9 +13,20 @@
   import { viewerMode } from '../../viewer/mode';
   import { viewer, VIEWER_TEXT as T } from '../../viewer/viewer.svelte';
   import Icon from '../Icon.svelte';
+  import { aboutLines } from '../../datasetInfo';
+  import { dataset } from '../../state/dataset.svelte';
+  import { dsInfo } from '../../state/datasetInfo.svelte';
 
+  // the dataset's own info, once it is open
+  $effect(() => {
+    void dataset.summary;
+    void dsInfo.ensure();
+  });
+  const info = $derived(dsInfo.data ? dsInfo.info : {});
+  const about = $derived(aboutLines(info));
   const ds = $derived(viewer.ds);
-  const desc = $derived(ds ? renderMarkdown(ds.description_md) : '');
+  const title = $derived(ds?.title || (typeof info.title === 'string' ? info.title : ''));
+  const desc = $derived(renderMarkdown(ds?.description_md || (typeof info.description === 'string' ? info.description : '')));
 </script>
 
 {#if ds}
@@ -25,9 +39,17 @@
     </div>
     <div class="scroll">
       <section class="about">
-        <h3 class="title">{ds.title}</h3>
+        <h3 class="title">{title}</h3>
         <p class="muted shape">{T.shape(ds)}</p>
         {#if desc}<div class="md" data-md>{@html desc}</div>{/if}
+        {#if about.organism || about.genome || (about.doi && !ds.citation.doi) || about.accessions.length || about.license}
+          <ul class="facts" data-about-info>
+            {#if about.organism || about.genome}<li data-about-organism>{[about.organism, about.genome].filter(Boolean).join(' · ')}</li>{/if}
+            {#if about.doi && !ds.citation.doi}<li><a href={doiUrl(about.doi)} target="_blank" rel="noopener noreferrer" data-about-doi>{about.doi}</a></li>{/if}
+            {#if about.accessions.length}<li data-about-accessions>{about.accessions.join(' · ')}</li>{/if}
+            {#if about.license}<li data-about-license>{about.license}</li>{/if}
+          </ul>
+        {/if}
         <p class="cite" data-full-cite>
           {ds.citation.full}
           {#if ds.citation.doi}
@@ -76,6 +98,16 @@
 {/if}
 
 <style>
+  .facts {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
   .left {
     flex: 0 0 280px;
     width: 280px;

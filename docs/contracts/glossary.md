@@ -68,6 +68,15 @@ headers and controls show the tooltip on hover without an underline.
 | attribute | attribute | A named field on each record, such as ID or Name | final | Make gene table "ID from", "Columns" (gene-info.md §4) |
 | restore point | restore point | A saved copy of the data before a step · lets you go back to it | final | Datasets page "Restore points" (datasets-files-pages.md §3) |
 | fingerprint | fingerprint | A short code computed from a file's contents · tells copies and changed files apart | final | Datasets and Files pages "Fingerprint" (datasets-files-pages.md §3) |
+| ontology ID | ontology ID | A standard ID for a term, such as UBERON:0002048 for lung | final | Info page "Ontology ID" (dataset-info.md §7) |
+| accession | accession | The ID of a dataset in a public archive, such as GEO or SRA | final | Info page "Accessions" (dataset-info.md §7) |
+| annotation release | annotation release | The version of the gene annotation used, such as Ensembl 116 | final | Info page "Annotation release" (dataset-info.md §7) |
+| assay | assay | The method used to measure the cells, such as 10x 3' v3 | final | Info page Samples "Assay" (dataset-info.md §7) |
+| suspension type | suspension type | Whole cells or nuclei | final | Info page Samples "Suspension type" (dataset-info.md §7) |
+| donor | donor | The individual the sample came from | final | Info page Samples "Donor" (dataset-info.md §7) |
+| development stage | development stage | The donor's age or stage | final | Info page Samples "Development stage" (dataset-info.md §7) |
+| batch columns | batch columns | Cell columns that mark technical batches | final | Info page "Batch columns" (dataset-info.md §7) |
+| CELLxGENE | CELLxGENE | A public single-cell data portal and its metadata standard | final | Info page (dataset-info.md §7) |
 
 Notes:
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).

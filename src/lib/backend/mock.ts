@@ -46,6 +46,7 @@ import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockCellsExport } from './mockCellsExport';
+import { MockDatasetInfo } from './mockDatasetInfo';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
@@ -997,6 +998,21 @@ export class MockBackend implements Backend {
   private summary(): DatasetSummary {
     return this.dev76.summary({ ...MOCK_SUMMARY, name: this.name, lazy: this.lazy, ...(this.lazy ? { load_bytes: this.lazyBytes } : {}), ...this.exprSummary(), ...this.exampleSummary() });
   }
+  /** sclab.dataset_info on the synthetic obs (mockDatasetInfo.ts): the Datasets page's Info editor */
+  readonly dsInfo = new MockDatasetInfo({
+    frame: () => (this.obsFrame ??= mockObs()),
+    setObs: (name, values) => {
+      const obs = (this.obsFrame ??= mockObs());
+      obs.cols = obs.cols.filter((c) => c.name !== name);
+      MOCK_SUMMARY.obs = MOCK_SUMMARY.obs.filter((c) => c.name !== name);
+      if (!values) return;
+      const cats = [...new Set(values.filter((v): v is string | number => v != null).map(String))].sort();
+      const at = new Map(cats.map((c, k) => [c, k]));
+      obs.cols.push({ name, kind: 'text', dtype: 'category', values, rank: values.map((v) => (v == null ? -1 : (at.get(String(v)) ?? -1))) });
+      MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs, { name, kind: 'categorical', dtype: 'category', n_categories: cats.length }];
+    },
+    obsm: () => MOCK_SUMMARY.obsm.map((o) => o.key),
+  });
   /** sclab dev76: R methods, the counts caveat, results viewers, resources, plot presets (mockDev76.ts) */
   readonly dev76 = new MockDev76({
     history: () => MOCK_SUMMARY.history,
@@ -1807,6 +1823,7 @@ export class MockBackend implements Backend {
 
   /** the next open: back to the file's cells and columns */
   private resetSelectionEdits() {
+    this.dsInfo.reset();
     if (this.geneInfoDirty) {
       MOCK_SUMMARY.var_columns = [...BASE_VAR];
       this.varFrame = null;
@@ -2962,6 +2979,18 @@ export class MockBackend implements Backend {
         break;
       }
       case 'step.run':
+        // Edit Dataset Info (sclab's step, run by the Datasets page's Info editor): ValueError before anything changes
+        if (p.step === 'dataset_info') {
+          await sleep(40);
+          const info = (p.params?.info ?? null) as Record<string, unknown> | null;
+          if (!info || !Object.keys(info).length) throw valueError('Set the dataset info fields to save');
+          this.dsInfo.write(info);
+          const shape: [number, number] = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
+          const entry: HistoryEntry = { step: 'Edit Dataset Info', params: { info: JSON.parse(JSON.stringify(info)) }, status: 'success', time: new Date().toISOString(), shape_before: shape, shape_after: shape };
+          MOCK_SUMMARY.history.push(entry);
+          result = { summary: this.summary(), entry, plot: null };
+          break;
+        }
         // the Columns panel's basic steps
         if ((COLUMN_STEPS as readonly string[]).includes(p.step)) {
           result = await this.columnStep(p as never, opts);
@@ -3099,6 +3128,14 @@ export class MockBackend implements Backend {
       case 'selection.count':
         await sleep(30);
         result = this.selCount(p as ParamsOf<'selection.count'>);
+        break;
+      case 'dataset_info.get':
+        await sleep(30);
+        result = this.dsInfo.get(p.by ?? null, p.columns ?? []);
+        break;
+      case 'dataset_info.samples':
+        await sleep(20);
+        result = this.dsInfo.samples(p.by, p.columns ?? []);
         break;
       case 'selection.store': {
         await sleep(30);
@@ -3490,6 +3527,8 @@ export class MockBackend implements Backend {
           await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
           // Attach gene info writes its columns again (its recorded params)
           if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
+          // Edit Dataset Info writes its fields again
+          if (e.step === 'Edit Dataset Info') this.dsInfo.write((e.params?.info ?? {}) as Record<string, unknown>);
         }
         result = { ...MOCK_SUMMARY, name: this.name };
         break;

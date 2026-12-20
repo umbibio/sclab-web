@@ -2,8 +2,10 @@
      settings), a table of the datasets held (Name with "Open" on the current one, Cells × genes, Memory, Genome, Steps,
      Restore points, Saved, Location), a row's ⋯ menu, and the selected row's details on the right (320 px): source file
      and fingerprint, opened, genomes (Genomes…), the last 3 History entries with Open History, the actions. Duplicate
-     asks first over 80 % of the memory limit. No dataset: "No datasets open" with Open…. State:
-     state/datasetsPage.svelte.ts; the actions are the switcher's (state/datasets.svelte.ts). -->
+     asks first over 80 % of the memory limit. No dataset: "No datasets open" with Open…. The details panel's "Dataset
+     info" (title, the checklist chip, "Edit…") opens the Info sub-page (docs/contracts/dataset-info.md; DatasetInfoPage)
+     in the page's place. State: state/datasetsPage.svelte.ts; the actions are the switcher's
+     (state/datasets.svelte.ts). -->
 <script lang="ts">
   import { MEM_REFRESH_MS, nearLimit, sizeText, usageShare, usageText } from '../../memory';
   import { fmtInt } from '../../state/clock.svelte';
@@ -15,6 +17,11 @@
   import { glossaryEntry } from '../../glossary';
   import { glossaryHover } from '../../state/glossary.svelte';
   import GenomesDialog from '../panel/GenomesDialog.svelte';
+  import { countText, INFO_TEXT as IT } from '../../datasetInfo';
+  import { dataset } from '../../state/dataset.svelte';
+  import { dsInfo } from '../../state/datasetInfo.svelte';
+  import DatasetInfoPage from './DatasetInfoPage.svelte';
+  import InfoChip from './InfoChip.svelte';
   import Icon from '../Icon.svelte';
 
   const r = $derived(mp.report);
@@ -32,6 +39,12 @@
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void mp.refresh();
     }, MEM_REFRESH_MS);
     return () => clearInterval(timer);
+  });
+
+  // the current dataset's info (the Genome column, the details panel): read again whenever the dataset changes
+  $effect(() => {
+    void dataset.summary;
+    void dsInfo.ensure();
   });
 
   let askBtn = $state<HTMLButtonElement | null>(null);
@@ -89,6 +102,9 @@
   {/if}
 {/snippet}
 
+{#if dsInfo.page && datasets.current}
+  <DatasetInfoPage />
+{:else}
 <div class="root" data-datasets-page>
   <header class="head">
     <h1>{T.title}</h1>
@@ -182,6 +198,7 @@
         {@const src = dp.sourceName(sel)}
         {@const recent = dp.recent(sel)}
         {@const g = dp.genomes(sel)}
+        {@const di = dp.infoOf(sel)}
         <aside class="details" aria-label={sel.name} data-ds-details>
           {#if datasets.rename?.id === sel.id}
             <input
@@ -212,6 +229,14 @@
               <button type="button" class="link" data-sc="link" data-ds-genomes onclick={() => dp.editGenomes(sel.id)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
+          <div class="field" data-ds-info>
+            <span class="lbl">{IT.section}</span>
+            {#if di?.title}<span class="ititle" data-ds-info-title>{di.title}</span>{/if}
+            <span class="chips">
+              {#if dp.isCurrent(sel)}<InfoChip />{:else if di}<span class="chip-static" data-ds-info-chip>{countText(di.done, di.total)}</span>{/if}
+              <button type="button" class="link" data-sc="link" data-ds-info-edit onclick={() => void dp.editInfo(sel.id)}>{IT.edit}</button>
+            </span>
+          </div>
           <div class="field">
             <span class="lbl">{T.colSteps}</span>
             {#if recent.length}
@@ -233,6 +258,8 @@
     </div>
   {/if}
 </div>
+
+{/if}
 
 {#if dp.orgDialog}<GenomesDialog d={dp.orgDialog} />{/if}
 
@@ -501,6 +528,15 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px;
+  }
+  .ititle {
+    overflow-wrap: anywhere;
+  }
+  .chip-static {
+    padding: 2px 8px;
+    border: 1px solid var(--sc-line);
+    border-radius: 999px;
+    font-size: 12px;
   }
   .hist {
     margin: 0;

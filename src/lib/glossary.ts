@@ -47,6 +47,16 @@ export const GLOSSARY: GlossaryEntry[] = [
   // docs/contracts/datasets-files-pages.md §3 (final)
   { term: 'restore point', expansion: 'restore point', meaning: 'A saved copy of the data before a step · lets you go back to it', match: /\b[Rr]estore points?\b/ },
   { term: 'fingerprint', expansion: 'fingerprint', meaning: "A short code computed from a file's contents · tells copies and changed files apart", match: /\b[Ff]ingerprints?\b/ },
+  // docs/contracts/dataset-info.md §7 (final)
+  { term: 'ontology ID', expansion: 'ontology ID', meaning: 'A standard ID for a term, such as UBERON:0002048 for lung', match: /\b[Oo]ntology IDs?\b/ },
+  { term: 'accession', expansion: 'accession', meaning: 'The ID of a dataset in a public archive, such as GEO or SRA', match: /\b[Aa]ccessions?\b/ },
+  { term: 'annotation release', expansion: 'annotation release', meaning: 'The version of the gene annotation used, such as Ensembl 116', match: /\b[Aa]nnotation release\b/ },
+  { term: 'assay', expansion: 'assay', meaning: "The method used to measure the cells, such as 10x 3' v3", match: /\b[Aa]ssays?\b/ },
+  { term: 'suspension type', expansion: 'suspension type', meaning: 'Whole cells or nuclei', match: /\b[Ss]uspension type\b/ },
+  { term: 'donor', expansion: 'donor', meaning: 'The individual the sample came from', match: /\b[Dd]onors?\b/ },
+  { term: 'development stage', expansion: 'development stage', meaning: "The donor's age or stage", match: /\b[Dd]evelopment stage\b/ },
+  { term: 'batch columns', expansion: 'batch columns', meaning: 'Cell columns that mark technical batches', match: /\b[Bb]atch columns\b/ },
+  { term: 'CELLxGENE', expansion: 'CELLxGENE', meaning: 'A public single-cell data portal and its metadata standard', match: /\bCELLxGENE\b/ },
   // not in the final list: the draft texts (docs/contracts/glossary.md)
   { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
   { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },

@@ -544,7 +544,8 @@ class FakeServer {
   has(html(DatasetsPage), 'data-org-dialog', 'Genomes…: the dialog');
   dp.orgDialog.toggle('GRCh38');
   await dp.orgDialog.save();
-  eq(A.genomes?.includes('GRCh38'), true, 'the genome set');
+  // the open dataset's genomes are its dataset info's `genome` (docs/contracts/dataset-info.md)
+  eq(dp.genomes(A).tags.includes('GRCh38'), true, 'the genome set (in dataset info)');
   has(html(DatasetsPage), '>GRCh38<', 'shown');
   // rename in place
   dp.rename(A.id);
@@ -560,8 +561,9 @@ class FakeServer {
   ok(C, 'a new row "pbmc-12k copy"');
   eq(lastToast(), 'Duplicated as pbmc-12k copy', 'the toast');
   eq(datasets.currentId, A.id, 'the current one stays current');
-  eq([C.copy != null, C.copyHist, C.hist], [true, histN, histN], 'its browser copy holds the History');
-  eq(C.genomes, ['GRCh38'], 'its genome tags too');
+  // (+1: Genomes… saved the genome through Edit Dataset Info)
+  eq([C.copy != null, C.copyHist, C.hist], [true, histN + 1, histN + 1], 'its browser copy holds the History');
+  eq(dp.genomes(C).tags, ['GRCh38'], 'its genome too (its dataset info, as copied)');
   eq(dp.restorePoints(C), 1, 'Restore points: its browser copy');
   h = html(DatasetsPage);
   has(h, `data-ds-row="${C.id}"`, 'its row');
