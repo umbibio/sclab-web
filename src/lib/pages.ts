@@ -18,9 +18,6 @@ export const NAV_TEXT = {
   data: 'History & tables',
   workflows: 'Workflows',
   settings: 'Settings',
-  openDatasets: 'Open Datasets page',
-  openFiles: 'Open Files page',
-  allFiles: 'All files →',
 };
 
 // ---------------------------------------------------------------- Datasets page
@@ -257,6 +254,7 @@ export const FP_TEXT = {
   citation: 'Citation', // invented (label)
   fingerprint: (sha: string) => `Fingerprint ${shortSha(sha)}`,
   locations: 'Locations', // invented (label)
+  folder: 'Folder', // invented (a server file's folder, in the details: moves it)
   usedBy: 'Used by',
   notUsedYet: 'Not used', // as Files
   makeTable: 'Make gene table…',

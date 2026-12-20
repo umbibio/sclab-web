@@ -1,5 +1,5 @@
-// The Files section of the left panel (designer's specs 2026-12-17: "Files in the left panel and organism tags" and the
-// grouping spec). Its files come from two places: this browser's library (storage/library.ts in OPFS: through the
+// The Files library's two sides (state for the Files page, state/filesPage.svelte.ts; the left panel that once showed it
+// is gone, 2026-12-20). Its files come from two places: this browser's library (storage/library.ts in OPFS: through the
 // Pyodide worker, or read on this page while a kernel is the backend, files.svelte.ts pageFiles) and, with a kernel
 // connected, the server's files under its root (server_files.list: the tree with fingerprints; uploads through the
 // contents API, downloads through dataset.read_file; moves, renames, deletes and tags through server_files.*,
@@ -16,37 +16,25 @@
 // path (server_files.set_tags), chosen over an app-side store so they stay with the files for every browser that
 // connects; moves, renames and deletes made here carry them. A free-text genome's organism is remembered per browser
 // (genomeOrgs).
-//
-// Remembered per browser (sclab.filesView): Group by, the collapsed groups per grouping, the Show checkboxes.
 import { KernelBackend } from '../backend/kernel/client';
 import type { TransferOptions } from '../backend/kernel/contents';
 import { saveBlob } from '../download';
-import { detectKind, fileParamField, FILES_TEXT as T, freeName, libRef, PANEL_TEXT as P, refsIn, type FileKind, type LibraryFile } from '../files';
+import { detectKind, fileParamField, FILES_TEXT as T, freeName, PANEL_TEXT as P, refsIn, type FileKind, type LibraryFile } from '../files';
 import {
-  buildView,
-  DEFAULT_GROUP,
-  DEFAULT_SHOW,
   folderOf,
-  GROUP_BYS,
-  isDefaultView,
   mergeItems,
   srvGuessKey,
   type FileItem,
-  type FilesView,
-  type GroupBy,
   type Location,
   type ServerFile,
   type ServerFolder,
-  type ShowOpts,
   type StepUse,
 } from '../filesView';
 import { cleanTag, GENOME_PRESETS, ORGANISMS, organismOf, PRESET_GENOMES, type Guess } from '../organisms';
 import { dataset } from './dataset.svelte';
 import { geneInfoUi, type MakeSource } from './geneInfo.svelte';
-import { GENE_TABLE_TEXT } from './geneTable.svelte';
 import { browserFiles, localLibrary, pageFiles, type Files } from './files.svelte';
-import { leftPanel } from './leftPanel.svelte';
-import { genomeOrgs, guessable, orgFilter, orgGuesses } from './organism.svelte';
+import { genomeOrgs, guessable, orgGuesses } from './organism.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -57,7 +45,7 @@ const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 
 // ---------------------------------------------------------------- the server's files
 
-/** What the Files panel needs of a server (a kernel's: kernelServer; tests: a fake). */
+/** What the Files page needs of a server (a kernel's: kernelServer; tests: a fake). */
 export interface ServerStore {
   /** the root as shown: "~/sclab-data" */
   readonly root: string;
@@ -88,7 +76,7 @@ export function rootLabel(root: string | null | undefined, home: string | null |
 
 const kernelStores = new WeakMap<KernelBackend, ServerStore>();
 
-/** A kernel's server as the Files panel's store. */
+/** A kernel's server as the Files page's store. */
 export function kernelServer(b: KernelBackend): ServerStore {
   const known = kernelStores.get(b);
   if (known) return known;
@@ -225,34 +213,6 @@ export class OrgDialog {
   }
 }
 
-// ---------------------------------------------------------------- remembered view
-
-const VIEW_KEY = 'sclab.filesView';
-
-interface SavedView {
-  groupBy: GroupBy;
-  show: ShowOpts;
-  collapsed: Partial<Record<GroupBy, string[]>>;
-}
-
-function readView(): SavedView {
-  const base: SavedView = { groupBy: DEFAULT_GROUP, show: { ...DEFAULT_SHOW }, collapsed: {} };
-  try {
-    const v = JSON.parse(globalThis.localStorage?.getItem(VIEW_KEY) ?? 'null');
-    if (!v || typeof v !== 'object') return base;
-    const g = GROUP_BYS.includes(v.groupBy) ? (v.groupBy as GroupBy) : base.groupBy;
-    const s = v.show && typeof v.show === 'object' ? v.show : {};
-    const show = { browser: s.browser !== false, server: s.server !== false, usedHere: s.usedHere === true };
-    const collapsed: SavedView['collapsed'] = {};
-    for (const k of GROUP_BYS) if (Array.isArray(v.collapsed?.[k])) collapsed[k] = v.collapsed[k].filter((x: unknown) => typeof x === 'string');
-    return { groupBy: g, show, collapsed };
-  } catch {
-    return base;
-  }
-}
-
-const HIGHLIGHT_MS = 1600;
-
 /** The steps whose File params take each kind (steps.list; Attach Metadata's table too). */
 export function stepUses(list: readonly { name: string; label: string; params: { type: string; [k: string]: unknown }[]; sub?: unknown }[]): StepUse[] {
   const out: StepUse[] = [];
@@ -276,53 +236,8 @@ class FilesPanel {
   srvError = $state('');
   private srvFor: ServerStore | null = null;
 
-  // the view (remembered)
-  groupBy = $state<GroupBy>(DEFAULT_GROUP);
-  show = $state<ShowOpts>({ ...DEFAULT_SHOW });
-  collapsed = $state<Partial<Record<GroupBy, string[]>>>({});
-  viewMenu = $state(false);
-  addMenu = $state(false);
-  /** groups showing what the active genomes hide (dimmed), by group id */
-  showHidden = $state<Record<string, boolean>>({});
-  /** Location: open server folders */
-  opened = $state.raw<string[]>([]);
-
-  /** the row whose ⋯ menu is open, whose details show */
-  menu = $state<string | null>(null);
-  details = $state<string | null>(null);
-  /** a file in rename (the row id), its text and error */
-  renaming = $state<{ row: string; key: string; text: string; error: string } | null>(null);
-  orgDialog = $state.raw<OrgDialog | null>(null);
   transfers = $state<Transfer[]>([]);
-  /** the item a drag carries; the drop target under the pointer */
-  drag = $state.raw<{ key: string; row: string } | null>(null);
-  over = $state<string | null>(null);
-  /** an item hovered: its other copies (Step, Organism) light up */
-  hoverKey = $state<string | null>(null);
-  /** the item flashed (Show in Files, a copy done) */
-  highlight = $state<string | null>(null);
-  private flashTimer: ReturnType<typeof setTimeout> | undefined;
   private seq = 0;
-
-  constructor() {
-    this.reloadView();
-  }
-
-  /** read the remembered view again (tests) */
-  reloadView() {
-    const v = readView();
-    this.groupBy = v.groupBy;
-    this.show = v.show;
-    this.collapsed = v.collapsed;
-  }
-
-  private saveView() {
-    try {
-      globalThis.localStorage?.setItem(VIEW_KEY, JSON.stringify({ groupBy: this.groupBy, show: this.show, collapsed: this.collapsed }));
-    } catch {
-      /* for this page only */
-    }
-  }
 
   /** "This browser" */
   get browser(): Files {
@@ -334,10 +249,6 @@ class FilesPanel {
     if (this.serverOverride) return this.serverOverride;
     const b = runtime.backend;
     return b instanceof KernelBackend && runtime.status === 'ready' ? kernelServer(b) : null;
-  }
-
-  get serverRoot(): string {
-    return this.server?.root ?? '';
   }
 
   // ------------------------------------------------------------ loading
@@ -357,7 +268,6 @@ class FilesPanel {
       this.srvFiles = [];
       this.srvDirs = [];
       this.srvTags = {};
-      this.opened = [];
       this.srvStatus = 'idle';
       force = true;
     }
@@ -419,183 +329,22 @@ class FilesPanel {
     });
   }
 
-  get view(): FilesView {
-    return buildView(this.items, {
-      groupBy: this.groupBy,
-      show: this.show,
-      server: !!this.server,
-      active: orgFilter.active,
-      organisms: genomeOrgs.map,
-      showHidden: this.showHidden,
-      steps: this.stepList,
-      folders: this.srvDirs,
-      opened: this.opened,
-    });
-  }
-
   /** the item of a key */
   item(key: string): FileItem | null {
     return this.items.find((i) => i.key === key) ?? null;
   }
 
-  /** "1.2 GB" after "This browser" (Location) */
-  get browserBytes(): number {
-    return this.browser.list.reduce((s, f) => s + f.size, 0);
-  }
-
-  /** the tags in use (the organism menu lists them after the presets) */
-  get tagsInUse(): string[] {
-    return [...new Set(this.items.flatMap((i) => i.tags))];
-  }
-
-  /** nothing at all, by side ("No files · drop them here or use +") */
+  /** nothing at all, by side ("No files · drop them here or use Add files") */
   get empty(): boolean {
     return this.browser.loaded && !this.browser.list.length && (!this.server || (this.srvStatus === 'ok' && !this.srvFiles.length));
   }
 
-  // ------------------------------------------------------------ view controls
-
-  setGroupBy(g: GroupBy) {
-    this.groupBy = g;
-    this.saveView();
-  }
-
-  toggleShow(k: keyof ShowOpts) {
-    this.show = { ...this.show, [k]: !this.show[k] };
-    this.saveView();
-  }
-
-  /** "Reset view", the filtered line's "Reset" */
-  resetView() {
-    this.groupBy = DEFAULT_GROUP;
-    this.show = { ...DEFAULT_SHOW };
-    this.viewMenu = false;
-    this.saveView();
-  }
-
-  /** the View button's dot */
-  get changed(): boolean {
-    return !isDefaultView(this.groupBy, this.show, !!this.server);
-  }
-
-  isCollapsed(group: string): boolean {
-    return (this.collapsed[this.groupBy] ?? []).includes(group);
-  }
-
-  toggleGroup(group: string) {
-    const cur = this.collapsed[this.groupBy] ?? [];
-    this.collapsed = { ...this.collapsed, [this.groupBy]: cur.includes(group) ? cur.filter((g) => g !== group) : [...cur, group] };
-    this.saveView();
-  }
-
-  toggleHidden(group: string) {
-    this.showHidden = { ...this.showHidden, [group]: !this.showHidden[group] };
-  }
-
-  toggleFolder(path: string) {
-    this.opened = this.opened.includes(path) ? this.opened.filter((p) => p !== path) : [...this.opened, path];
-  }
-
-  // ------------------------------------------------------------ row actions
-
-  /** the side an action on a row works on: its group's (Location), else this browser's copy when there is one */
-  side(it: FileItem, group?: string): Location {
-    if (group === 'server' && it.server) return 'server';
-    if (group === 'browser' && it.browser) return 'browser';
-    return it.browser ? 'browser' : 'server';
-  }
-
-  openMenu(row: string | null) {
-    this.menu = this.menu === row ? null : row;
-  }
-
-  /** a row's click: its details (again: closed) */
-  toggleDetails(row: string) {
-    this.menu = null;
-    this.details = this.details === row ? null : row;
-  }
-
-  /** the ⋯ menu of a row */
-  actions(it: FileItem, group?: string): { label: string; danger?: boolean; run: () => void }[] {
-    const toServer = !!it.browser && !it.server && !!this.server;
-    const toBrowser = !!it.server && !it.browser && !it.server.store;
-    return [
-      { label: P.rename, run: () => this.startRename(it, group) },
-      { label: P.organisms, run: () => this.openOrganisms(it) },
-      ...(makeSourceOf(it) ? [{ label: GENE_TABLE_TEXT.menu, run: () => this.makeTable(it) }] : []),
-      ...(toServer ? [{ label: P.copyTo('server'), run: () => void this.copyToServer(it) }] : []),
-      ...(toBrowser ? [{ label: P.copyTo('browser'), run: () => void this.copyToBrowser(it) }] : []),
-      ...(!it.server?.store || it.browser ? [{ label: P.download, run: () => void this.download(it, group) }] : []),
-      { label: P.delete, danger: true, run: () => void this.remove(it, group) },
-    ];
-  }
-
-  act(it: FileItem, label: string, group?: string) {
-    this.menu = null;
-    this.actions(it, group)
-      .find((a) => a.label === label)
-      ?.run();
-  }
+  // ------------------------------------------------------------ file actions
 
   /** "Make gene table…" (a GFF / GTF the backend can read): the dialog on it */
   makeTable(it: FileItem) {
-    this.menu = null;
     const src = makeSourceOf(it);
     if (src) geneInfoUi.openMake(src);
-  }
-
-  startRename(it: FileItem, group?: string) {
-    this.menu = null;
-    this.renaming = { row: `${group ?? ''}|${it.key}`, key: it.key, text: it.name, error: '' };
-    this.renameSide = this.side(it, group);
-  }
-  private renameSide: Location = 'browser';
-
-  cancelRename() {
-    this.renaming = null;
-  }
-
-  /** Enter: "Name required", "Name already used" stay on the row until fixed or canceled. */
-  async commitRename(): Promise<boolean> {
-    const rn = this.renaming;
-    const it = rn && this.item(rn.key);
-    if (!rn || !it) return false;
-    const name = rn.text.trim();
-    if (!name) {
-      this.renaming = { ...rn, error: T.nameRequired };
-      return false;
-    }
-    if (name === it.name) {
-      this.renaming = null;
-      return true;
-    }
-    try {
-      if (this.renameSide === 'browser' && it.browser) {
-        if (this.browser.list.some((x) => x.sha256 !== it.browser!.sha256 && x.name === name)) throw new Error(T.nameUsed);
-        await this.browser.call('files.rename', { sha256: it.browser.sha256, name });
-        await this.browser.load();
-      } else if (it.server && this.server) {
-        await this.server.rename(it.server.path, name);
-        await this.loadServer();
-      }
-      this.renaming = null;
-      return true;
-    } catch (e) {
-      this.renaming = { ...rn, error: firstLine(e) };
-      return false;
-    }
-  }
-
-  openOrganisms(it: FileItem) {
-    this.menu = null;
-    const d: OrgDialog = new OrgDialog(
-      it,
-      (tags) => this.setTags(it, tags),
-      () => {
-        if (this.orgDialog === d) this.orgDialog = null;
-      },
-    );
-    this.orgDialog = d;
   }
 
   /** Write a file's tags on each side it is on (null: never set). */
@@ -612,45 +361,15 @@ class FilesPanel {
     }
   }
 
-  /** a suggested tag clicked: confirmed as it is */
-  confirmGuess(it: FileItem) {
-    if (it.guess) void this.setTags(it, [...it.tags]);
-  }
-
-  async download(it: FileItem, group?: string) {
-    this.menu = null;
-    if (this.side(it, group) === 'browser' && it.browser) return this.browser.download(it.browser);
+  /** a file's copy: this browser's when there is one, else the server's */
+  async download(it: FileItem) {
+    if (it.browser) return this.browser.download(it.browser);
     const s = this.server;
     if (!s || !it.server) return;
     try {
       saveBlob(it.name, await s.download(it.server.path));
     } catch (e) {
       toasts.push('error', T.cantDo(`download ${it.name}`, firstLine(e)));
-    }
-  }
-
-  /** Delete: a library file as Settings › Files did (a used one asks first, else at once with Undo); a server file at
-   *  once into the server's trash, Undo. A file on both sides: the copy of the row's side. */
-  async remove(it: FileItem, group?: string) {
-    this.menu = null;
-    this.details = null;
-    if (this.side(it, group) === 'browser' && it.browser) return this.browser.remove(it.browser);
-    const s = this.server;
-    if (!s || !it.server) return;
-    const path = it.server.path;
-    try {
-      const { token } = await s.remove(path);
-      await this.loadServer();
-      toasts.push('success', T.deleted(it.name), {
-        label: T.undo,
-        run: () =>
-          void s
-            .restore(token)
-            .then(() => this.loadServer())
-            .catch((e) => toasts.push('error', T.cantDo(`restore ${it.name}`, firstLine(e)))),
-      });
-    } catch (e) {
-      toasts.push('error', T.cantDo(`delete ${it.name}`, firstLine(e)));
     }
   }
 
@@ -738,7 +457,6 @@ class FilesPanel {
 
   /** "Copy to server": uploaded in chunks to the root (a name taken: a free one), its tags along. */
   copyToServer(it: FileItem, dir = ''): Transfer | null {
-    this.menu = null;
     const f = it.browser;
     if (!f || !this.server) return null;
     return this.startTransfer('server', f.name, async (t) => {
@@ -747,14 +465,12 @@ class FilesPanel {
       if (Array.isArray(f.organisms)) await this.server!.setTags(path, f.organisms).catch(() => {});
       await this.loadServer();
       toasts.push('success', P.copied(path.split('/').pop()!, 'server'));
-      this.flash(it.key);
     });
   }
 
   /** "Copy to this browser": downloaded in pieces, added to the library (a name taken there: a free one; the same
    *  contents: "Already in Files as …"), its tags along. */
   copyToBrowser(it: FileItem): Transfer | null {
-    this.menu = null;
     const sf = it.server;
     if (!sf || sf.store || !this.server) return null;
     const tags = this.srvTags[sf.path];
@@ -778,156 +494,45 @@ class FilesPanel {
       void orgGuesses.ensureLibrary(store, store.list);
       if (added.existing) toasts.push('info', T.already(added.file.name));
       else toasts.push('success', P.copied(added.file.name, 'browser'));
-      this.flash(`sha:${added.file.sha256}`);
     });
   }
 
-  /** A server file into a server folder (Location: a drop on a folder). */
+  /** A server file into a server folder (the Files page's Folder select). */
   async moveServer(it: FileItem, dir: string) {
     const s = this.server;
     const sf = it.server;
     if (!s || !sf || folderOf(sf.path) === dir) return;
     try {
       await s.move(sf.path, dir);
-      if (dir && !this.opened.includes(dir)) this.opened = [...this.opened, dir];
       await this.loadServer();
-      this.flash(it.key);
     } catch (e) {
       toasts.push('error', T.cantDo(`move ${it.name}`, firstLine(e)));
     }
   }
 
-  // ------------------------------------------------------------ drag and drop
-
-  startDrag(it: FileItem, row: string) {
-    this.drag = { key: it.key, row };
-    this.menu = null;
-  }
-
-  endDrag() {
-    this.drag = null;
-    this.over = null;
-  }
-
-  /** While a row is dragged: the drop targets that make sense, at the top of the section. */
-  get dropTargets(): Location[] {
-    const it = this.drag && this.item(this.drag.key);
-    if (!it) return [];
-    const out: Location[] = [];
-    if (it.server && !it.browser && !it.server.store) out.push('browser');
-    if (it.browser && !it.server && this.server) out.push('server');
-    return out;
-  }
-
-  /** a server folder takes the dragged file (it is on the server, elsewhere) */
-  canMoveInto(dir: string): boolean {
-    const it = this.drag && this.item(this.drag.key);
-    return !!it?.server && folderOf(it.server.path) !== dir;
-  }
-
-  /** A drop on a target ("Copy to server" / "Copy to this browser") or a server folder. */
-  async drop(target: { copy: Location } | { folder: string }) {
-    const it = this.drag && this.item(this.drag.key);
-    this.endDrag();
-    if (!it) return;
-    if ('copy' in target) {
-      if (target.copy === 'server') this.copyToServer(it);
-      else this.copyToBrowser(it);
-    } else if (it.server) await this.moveServer(it, target.folder);
-  }
-
-  /** Files from the desktop (anywhere in the section): into this browser. */
-  async dropFiles(list: File[]) {
-    await this.addToBrowser(list);
-  }
-
   /** Several files at once into this browser's library (kind detected; a taken name: a free one). */
   async addToBrowser(list: File[]) {
     const store = this.browser;
-    let last = '';
     for (const f of list) {
       try {
         const head = guessable(f.name) ? await f.slice(0, 64 * 1024).text() : '';
         const r = await store.call('files.add', { file: f, name: f.name, kind: detectKind(f.name, head) });
         if (r.existing) toasts.push('info', T.already(r.file.name));
-        last = `sha:${r.file.sha256}`;
       } catch (e) {
         toasts.push('error', T.cantAdd(f.name, firstLine(e)));
       }
     }
     await store.load();
     void orgGuesses.ensureLibrary(store, store.list);
-    if (last) this.flash(last);
   }
 
-  /** "+" (or "Add to this browser"): one file through Add file, several at once. */
-  add(list: File[], to: Location = 'browser') {
-    this.addMenu = false;
-    if (to === 'server') {
-      for (const f of list)
-        this.startTransfer('server', f.name, async (t) => {
-          await this.upload(t, f, f.name, '');
-          await this.loadServer();
-        });
-      return;
-    }
-    if (list.length === 1) this.browser.openAdd(list[0], null, (f) => this.flash(`sha:${f.sha256}`));
-    else if (list.length) void this.addToBrowser(list);
-  }
-
-  // ------------------------------------------------------------ Show in Files
-
-  flash(key: string) {
-    this.highlight = key;
-    clearTimeout(this.flashTimer);
-    this.flashTimer = setTimeout(() => {
-      if (this.highlight === key) this.highlight = null;
-    }, HIGHLIGHT_MS);
-  }
-
-  /** "Show in Files" (a file picker): the panel open, Files expanded, the file (a library file by fingerprint or its
-   *  path, a server file by path; else by name) scrolled to and flashed; its group expanded, a hiding filter lifted
-   *  for it (the organism one shows it dimmed). */
-  async reveal(t: { sha256?: string | null; path?: string | null; name?: string | null } = {}) {
-    leftPanel.openFiles();
-    await this.refresh();
-    const sha = t.sha256 ?? libRef(t.path)?.sha256 ?? null;
-    const items = this.items;
-    const it =
-      (sha && items.find((i) => i.sha256 === sha)) ||
-      (t.path && items.find((i) => i.server?.path === t.path)) ||
-      (t.name && items.find((i) => i.name === t.name)) ||
-      null;
-    if (!it) return;
-    // every row, the ones the active organisms hide too
-    const everything = () =>
-      buildView(this.items, {
-        groupBy: this.groupBy,
-        show: this.show,
-        server: !!this.server,
-        active: orgFilter.active,
-        organisms: genomeOrgs.map,
-        showHidden: new Proxy({}, { get: () => true }),
-        steps: this.stepList,
-        folders: this.srvDirs,
-        opened: this.opened,
+  /** "To server": each file uploaded to the server's root (progress rows on the Files page). */
+  addToServer(list: File[]) {
+    for (const f of list)
+      this.startTransfer('server', f.name, async (t) => {
+        await this.upload(t, f, f.name, '');
+        await this.loadServer();
       });
-    const has = (g: { rows: { item: FileItem | null }[] }) => g.rows.some((r) => r.item?.key === it.key);
-    // the Show filters hide it: back to the default view
-    if (!everything().groups.some(has)) this.resetView();
-    const g = everything().groups.find(has);
-    if (g) {
-      if (this.isCollapsed(g.id)) this.toggleGroup(g.id);
-      if (g.rows.find((r) => r.item?.key === it.key)?.hidden) this.showHidden = { ...this.showHidden, [g.id]: true };
-    }
-    if (this.groupBy === 'location' && it.folder) {
-      const segs = it.folder.split('/').filter(Boolean);
-      for (let i = 1; i <= segs.length; i++) {
-        const d = segs.slice(0, i).join('/');
-        if (!this.opened.includes(d)) this.opened = [...this.opened, d];
-      }
-    }
-    this.flash(it.key);
   }
 }
 

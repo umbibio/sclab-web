@@ -4,9 +4,8 @@
 
 0) Navigation
 - Page nav order: Analyze · Datasets · Files · History & tables · Workflows · Settings. Page titles: "Datasets", "Files".
-- Each left panel section header gets a small expand icon button on the right, tooltip "Open Datasets page" / "Open Files page".
-- The end of the Files section also gets a quiet link "All files →".
-- The left panel stays the quick switcher.
+- ~~Each left panel section header gets a small expand icon button "Open Datasets page" / "Open Files page"; the Files section ends with "All files →"; the left panel stays the quick switcher.~~ Superseded, see the as-built note.
+- **As built (order changed by the user 2026-12-20: analysis first; left panel removed):** the left rail is page buttons only, no expand button. Order: Analyze · History & tables · Workflows, a thin divider, Datasets · Files, then Settings and the version at the bottom. The collapsible left panel (its Datasets and Files sections, the expand icons, "All files →") is gone. What lived only there moved to the pages: the copy progress rows (Uploading … · x of y MB, ×, "Can't copy …" with Retry) sit under the Files toolbar; a server file's Folder select in the details moves it between server folders; "Show in Files" (file pickers) opens the Files page with that file selected and scrolled to; the Datasets page header has "Open…" and refreshes the open dataset's guessed genome. The Genomes dialog was already on the Files page (Set genome…, the details' Genomes…).
 
 1) Datasets page
 - Top line: the memory bar summary, "2.1 of 4.0 GB", with the link "Memory settings". Per-dataset memory shows in the table. Settings › Memory keeps the full breakdown. No duplicated actions except Close.
@@ -60,7 +59,7 @@
 - Several rows checked: the panel shows "3 files" with Genome editable for all, and the total size.
 - Empty: "No files yet · drop them here or use Add files". Dropping files anywhere on the page adds them (to this browser, or asks which when a server is connected).
 - No match: "No files match · Clear filters".
-- The page's Group by and filters are remembered separately from the left panel's.
+- The page's Group by and filters are remembered per browser (the old left panel's view settings are gone).
 
 3) Glossary additions
 - "restore point": "A saved copy of the data before a step · lets you go back to it".
