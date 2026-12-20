@@ -23,7 +23,6 @@ import { baseName } from '../download';
 import { BASELINE, estimate, gb, memoryLimit, type Level } from '../sizing';
 import { sizeText } from '../memory';
 import { setCurrentName, setLiveOthers } from './kernelRestart.svelte';
-import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
 import { sizePair } from '../nb';
@@ -345,12 +344,6 @@ class Datasets {
     if (steps.busy || steps.queueHold) return 'Unavailable while a step runs · stop it or wait'; // the step queue too
     if (runtime.status !== 'ready') return 'Python not ready';
     return '';
-  }
-
-  /** Seconds a not-loaded dataset takes to load from its source (its first read, else the size at the usual rate). */
-  loadSeconds(r: DsRecord): number {
-    if (r.openSecs) return r.openSecs;
-    return r.bytes / (r.source?.kind === 'url' ? LOAD_URL_BYTES_PER_SECOND : LOAD_LOCAL_BYTES_PER_SECOND);
   }
 
   // ---------------------------------------------------------------- menu

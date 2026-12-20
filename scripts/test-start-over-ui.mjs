@@ -183,7 +183,7 @@ for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK
   eq(f.droppedLine, `1,240 dropped cells come back · kept columns are empty for them`, 'the dropped cells line');
   has(h, `data-so="dropped">${f.droppedLine}</p>`, 'it shows');
   has(h, `<p class="hint note" data-so="note">${T.note}</p>`, 'the muted note');
-  eq(T.note, 'You can go back from History until you close the dataset', 'verbatim');
+  eq(T.note, 'You can go back from History until you unload the dataset', 'verbatim');
   ok(/data-sc="btn-secondary"[^>]*>Cancel<\/button> <button type="button" class="btn" data-sc="btn-primary"[^>]*>Start over<\/button>/.test(h), 'Cancel, then the primary Start over (not danger)');
   hasnt(h, 'btn-danger', 'no danger button');
 
