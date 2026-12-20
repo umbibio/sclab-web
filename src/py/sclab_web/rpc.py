@@ -131,7 +131,6 @@ def _new_session(adata, workflow=None, lazy: bool = False):
         S.session = Session(adata, source=S.source, max_barcodes=S.max_barcodes, **kw)
     S.session._web_no_raw = bool(no_raw)
     expression.add_steps(S.session)
-    gene_info.add_steps(S.session)
 
 
 @contextlib.contextmanager
@@ -2054,6 +2053,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     again (see _unset)."""
     if unset:
         _unset(step, slot, unset)
+    if step == gene_info.STEP and S.adata is not None:
+        params = gene_info.prepare(S.adata, params)  # Replace by default, the ID column explicit
     if slot is None:
         state = _session().panel_state(step, params)
     else:
@@ -2455,6 +2456,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     if label is not None and S.progress is not None:
         kw["progress"] = _step_progress(label)
     session = _session()
+    if step == gene_info.STEP and S.adata is not None:
+        params = gene_info.prepare(S.adata, params)
     if expression.pending(S.adata) and step != expression.ROLES_STEP:
         raise ValueError(expression.SET_ROLES_FIRST)
     if S.adata is not None and _lazy_store() is None and expression.may_need_counts(session, step):
@@ -2604,6 +2607,8 @@ def session_replay(entries: list):
     entries = [resource_local(_file_renamed(e)) for e in entries]
     if not _starts_with(entries, done):
         entries = list(done) + list(entries)
+    # the earlier Attach gene info (this app's own step, before sclab's): its entries to apply as sclab's
+    entries = entries[: len(done)] + [resource_local(_file_renamed(gene_info.legacy(e))) for e in entries[len(done):]]
     t0 = time.perf_counter()
     if any(e.get("step") == _START_OVER for e in entries[len(done):]):
         _replay_start_over(session, entries[len(done):])
@@ -2660,6 +2665,8 @@ def file_params(step: Any) -> list:
     kind = getattr(schema, "File", None)
     if kind is None or S.session is None or not isinstance(step, str) or not step:
         return []
+    if step == gene_info.LEGACY_TITLE:  # this app's earlier step, replayed as sclab's (gene_info.legacy)
+        step = gene_info.TITLE
     try:
         st = expression.find_step(S.session, step)
     except Exception:  # noqa: BLE001 - not a step here: the call itself says so
@@ -2690,9 +2697,11 @@ def _starts_with(entries: list, done: list) -> bool:
 
 
 @method("citations.list")
-def citations_list():
-    """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``."""
-    return citations.listing(_adata())
+def citations_list(hosted: dict | None = None):
+    """The references of the open dataset for the Citations tab (sclab_web.citations): ``{entries, count, steps}``.
+    ``hosted``: the app's hosted gene tables by file fingerprint ({sha256: {id, name, source, license, citation, url}},
+    from Files): the ones Attach gene info read are listed under Data."""
+    return citations.listing(_adata(), hosted)
 
 
 @method("dataset.example")
@@ -2705,9 +2714,9 @@ def dataset_example(id: str, name: str, source: str, source_url: str, license: s
 
 
 @method("citations.export")
-def citations_export(format: str = "bibtex"):
-    """All of them as one ``bibtex``, ``ris`` or ``text`` string, in the tab's order."""
-    return citations.export(_adata(), format)
+def citations_export(format: str = "bibtex", hosted: dict | None = None):
+    """All of them as one ``bibtex``, ``ris`` or ``text`` string, in the tab's order (``hosted`` as citations.list)."""
+    return citations.export(_adata(), format, hosted)
 
 
 @method("session.code")
@@ -4642,7 +4651,9 @@ def _table_sep(path: str) -> str | None:
 # it until clear_cache(): freed with the session, and by table.release.
 
 def _release_table() -> None:
-    """Free the table the Attach Metadata step parsed for its panel (it is read again when needed)."""
+    """Free the table the Attach Metadata step parsed for its panel (it is read again when needed), and Attach Gene
+    Info's."""
+    gene_info.clear_cache()
     steps = getattr(getattr(S.session, "processor", None), "steps", None) or {}  # keyed by the step's display name
     for step in steps.values():
         clear = getattr(step, "clear_cache", None)
@@ -4687,7 +4698,8 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
     import os
 
     import pandas as pd
-    from sclab.preprocess._add_metadata import match_metadata, read_table
+    from sclab.io import read_table
+    from sclab.preprocess._add_metadata import match_metadata
 
     adata = _adata()
     target = "var" if target == "var" else "obs"
@@ -4757,14 +4769,15 @@ def _gff_progress(path: str):
 
 
 @method("gene_table.scan")
-def gene_table_scan(path: str):
-    """A GFF3 / GTF file's feature types (counts) and attributes per type (fill, a sample): gene_info.scan. Progress
-    "Reading" in bytes of the file. ValueError with the reason when it can't be read."""
+def gene_table_scan(path: str, feature: str | None = None):
+    """A GFF3 / GTF file's feature types (counts) and attributes of the default type and of ``feature`` (fill, a
+    sample): gene_info.scan. Progress "Reading" in bytes of the file. ValueError with the reason when it can't be
+    read."""
     from . import files
 
     path = files.localize(path)
     try:
-        return gene_info.scan(path, _gff_progress(path))
+        return gene_info.scan(path, _gff_progress(path), feature)
     except (OSError, UnicodeError, ValueError) as e:
         raise ValueError(_table_error(e, path)) from None
 
@@ -4821,7 +4834,7 @@ def _adapt_panel(step: str, state: dict) -> dict:
         elif reason.startswith(("No cells match", "No genes match")):
             state["reason"] = reason.split(":")[0] + " · choose another dataset key"
     elif step == gene_info.STEP and S.adata is not None:
-        gene_info.panel(_session(), state)
+        gene_info.adapt(S.adata, state)
     elif step == expression.ROLES_STEP and S.adata is not None:
         state["layer_roles"] = expression.roles_panel(expression.find_step(_session(), step))
     elif step == expression.TRANSFORM_STEP and S.adata is not None:

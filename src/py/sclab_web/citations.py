@@ -394,7 +394,7 @@ def _dedupe(items: list[dict]) -> list[dict]:
     return out
 
 
-def listing(adata) -> dict:
+def listing(adata, hosted: dict | None = None) -> dict:
     from sclab import citation
 
     entries = []
@@ -419,7 +419,7 @@ def listing(adata) -> dict:
     steps = {(u["parent"], u["index"]) for e in entries for u in e["used_by"]}
     from . import gene_info
 
-    refs = gene_info.data_refs(adata)  # hosted gene tables (Attach gene info's source)
+    refs = gene_info.data_refs(adata, hosted)  # hosted gene tables (by file fingerprint)
     entries[0:0] = refs
     steps |= {(u["parent"], u["index"]) for e in refs for u in e["used_by"]}
     if ex := example(adata):
@@ -427,7 +427,7 @@ def listing(adata) -> dict:
     return {"entries": entries, "count": len(entries), "steps": len(steps)}
 
 
-def export(adata, format: str) -> str:
+def export(adata, format: str, hosted: dict | None = None) -> str:
     if format not in FORMATS:
         raise ValueError(f"format must be one of {FORMATS}, got {format!r}")
     from sclab import citation
@@ -436,5 +436,5 @@ def export(adata, format: str) -> str:
 
     ex = example(adata)
     data = [_data_entry(ex)[format]] if ex else []
-    data += [r[format] for r in gene_info.data_refs(adata)]
+    data += [r[format] for r in gene_info.data_refs(adata, hosted)]
     return "\n\n".join(data + [citation(c["key"], format=format) for c in collect(adata)]) + "\n"

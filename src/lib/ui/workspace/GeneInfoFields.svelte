@@ -8,14 +8,14 @@
      table read and matched by Python (panel_state's `gene_info`, sclab_web.gene_info); strings: state/geneInfoStep.ts. -->
 <script lang="ts">
   import type { PanelState, ParamSchema } from '../../backend';
-  import { fileParamField, libRef } from '../../files';
-  import { files } from '../../state/files.svelte';
+  import { fileParamField } from '../../files';
   import { geneInfoUi } from '../../state/geneInfo.svelte';
   import { GI_TEXT as T, matchLine } from '../../state/geneInfoStep';
   import { steps } from '../../state/steps.svelte';
   import FileField from '../files/FileField.svelte';
   import ParamField from './ParamField.svelte';
 
+  const GFF = /\.(gff3?|gtf)(\.gz)?$/i;
   let { key, panel, values, locked }: { key: string; panel: PanelState; values: Record<string, unknown>; locked: boolean } = $props();
 
   const schema = $derived(steps.schema(key));
@@ -26,19 +26,20 @@
   const ok = $derived(!!info && !info.error && typeof info.total === 'number');
   const ps = $derived(panel.params);
   const line = $derived(ok ? matchLine(info?.matched, info?.total) : null);
-  const matchOpts = $derived(ps.match_on?.options ?? []);
+  const matchOpts = $derived(ps.key?.options ?? []);
   const colOpts = $derived((ps.columns?.options ?? []).map(([l, v]) => [l, String(v)] as [string, string]));
   const chosen = $derived(new Set(Array.isArray(ps.columns?.value) ? (ps.columns.value as unknown[]).map(String) : []));
   const exists = $derived(new Set(info?.exists ?? []));
-  const ifExists = $derived(String(ps.if_exists?.value ?? 'replace'));
+  const ifExists = $derived(String(ps.on_conflict?.value ?? 'replace'));
   const pv = $derived(info?.preview ?? null);
 
-  /** a table chosen: a hosted table's source with it (Citations), the ID column and columns back to their defaults */
+  /** a table chosen: the ID column and columns back to their defaults (a hosted table's citation is found by its
+   *  file's fingerprint, Citations) */
   function pick(path: string) {
-    const r = libRef(path);
-    const f = r ? files.bySha.get(r.sha256) : undefined;
-    geneInfoUi.pickTable(path, f?.meta?.hosted ?? null);
+    geneInfoUi.pickTable(path);
   }
+  /** the picker takes tables here: a GFF / GTF goes through "From GFF/GTF…" (Make gene table) */
+  const takes = (name: string) => !GFF.test(name) && (ff?.takes(name) ?? true);
   function toggle(c: string, on: boolean) {
     steps.setValue(key, 'columns', colOpts.map(([, v]) => v).filter((v) => (v === c ? on : chosen.has(v))));
   }
@@ -55,8 +56,8 @@
           kind={['gene_table', 'table']}
           sections={[T.groupGeneInfo, T.groupTables]}
           uploadKind="gene_table"
-          accept={ff.accept}
-          takes={ff.takes}
+          accept={ff.accept.split(',').filter((a) => !GFF.test(a)).join(',')}
+          {takes}
           value={values.path}
           {locked}
           onchange={pick}
@@ -68,12 +69,12 @@
 
   {#if ok}
     {@const idP = param('id_column')}
-    {@const onP = param('match_on')}
+    {@const onP = param('key')}
     {#if idP && ps.id_column}
       <ParamField step={key} p={idP} ps={{ ...ps.id_column, label: T.idColumn }} value={values.id_column} {locked} onchange={(v) => steps.setValue(key, 'id_column', v)} />
     {/if}
-    {#if onP && ps.match_on && matchOpts.length > 1}
-      <ParamField step={key} p={onP} ps={{ ...ps.match_on, label: T.matchOn }} value={values.match_on ?? null} {locked} onchange={(v) => steps.setValue(key, 'match_on', v)} />
+    {#if onP && ps.key && matchOpts.length > 1}
+      <ParamField step={key} p={onP} ps={{ ...ps.key, label: T.matchOn }} value={values.key ?? null} {locked} onchange={(v) => steps.setValue(key, 'key', v)} />
     {/if}
     {#if line}<p class="match" class:warn={line.warn} data-gi="match">{line.text}</p>{/if}
 
@@ -96,7 +97,7 @@
       <span class="lbl" id="p-{key}-gi-if-exists">{T.ifExists}</span>
       <div class="seg" role="radiogroup" aria-labelledby="p-{key}-gi-if-exists" data-gi="if-exists">
         {#each T.ifExistsOptions as [l, v] (v)}
-          <button type="button" role="radio" data-sc="seg" class:on={ifExists === v} aria-checked={ifExists === v} disabled={locked} onclick={() => steps.setValue(key, 'if_exists', v)}>{l}</button>
+          <button type="button" role="radio" data-sc="seg" class:on={ifExists === v} aria-checked={ifExists === v} disabled={locked} onclick={() => steps.setValue(key, 'on_conflict', v)}>{l}</button>
         {/each}
       </div>
     </div>

@@ -1,7 +1,6 @@
 // Gene info's shared UI state (docs/contracts/gene-info.md): the Make gene table and Add gene info dialogs (opened from
 // Files, Attach gene info's "From GFF/GTF…", the IDs note's "Add gene info…"), and opening Attach gene info with a table
 // picked. The dialogs: ui/geneinfo/GeneInfoDialogs.svelte (mounted once in App.svelte).
-import type { FileMeta } from '../files';
 import { steps } from './steps.svelte';
 import { ui } from './ui.svelte';
 
@@ -48,33 +47,27 @@ class GeneInfoUi {
     return steps.items.find((i) => i.step.name === GENE_INFO_STEP)?.key ?? '';
   }
 
-  /** Set Attach gene info's table to library path `path` (its hosted `source` when it is a hosted table, else none);
-   *  the ID column and the columns follow their defaults again (the new table's best ID column, all its columns). */
-  pickTable(path: string, hosted: FileMeta['hosted'] | null = null) {
+  /** Set Attach gene info's table to library path `path`; the ID column and the columns follow their defaults again
+   *  (the new table's best ID column, all its columns). */
+  pickTable(path: string) {
     const k = this.key;
     if (!k) return;
     steps.unsetValue(k, 'id_column');
     steps.unsetValue(k, 'columns');
-    steps.setValue(k, 'source', hosted ? sourceOf(hosted) : null);
     steps.setValue(k, 'path', path);
   }
 
   /** Open Attach gene info's panel; with `path`, that table picked. false: no such step here. */
-  openAttach(path?: string, hosted: FileMeta['hosted'] | null = null): boolean {
+  openAttach(path?: string): boolean {
     const k = this.key;
     if (!k) return false;
-    if (path) this.pickTable(path, hosted);
+    if (path) this.pickTable(path);
     this.make = null;
     this.add = false;
     ui.section = 'analyze';
     steps.pick(k);
     return true;
   }
-}
-
-/** The step's `source` param (recorded in History; Citations lists its citation) from a hosted table's meta. */
-export function sourceOf(h: NonNullable<FileMeta['hosted']>): Record<string, string> {
-  return { id: h.id, name: h.name, source: h.source, release: h.release, genome: h.genome, license: h.license, citation: h.citation, url: h.url };
 }
 
 export const geneInfoUi = new GeneInfoUi();

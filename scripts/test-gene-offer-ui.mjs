@@ -2,7 +2,7 @@
 // genes are IDs without names (Data › Genes, the Genes tab, the gene search footer), none with names or symbols, its ×
 // for that dataset only; Add gene info with no catalog (the no-match line and the two other choices) and with a
 // fixture catalog on a local 127.0.0.1 server (rows ranked, under 50% not listed, the row text; "Use" downloads with
-// progress, saves a gene_table with meta.hosted and the genome tag, opens Attach gene info with it picked and `source`
+// progress, saves a gene_table with meta.hosted and the genome tag, opens Attach gene info with it picked; its citation is found by the file's fingerprint
 // set; a sha256 mismatch: one error line, nothing saved). All ids made up (the mock's).
 //
 //   node scripts/test-gene-offer-ui.mjs
@@ -227,8 +227,9 @@ try {
   ok(k, 'mock lists Attach gene info');
   eq([ui.section, steps.sel], ['analyze', k], 'Attach gene info opens');
   eq(steps.values[k]?.path, f.path, 'with the table picked');
-  eq(steps.values[k]?.source?.id, 'syn-all', 'and its source set (Citations)');
-  eq(steps.values[k]?.source?.citation, 'SynDB (made up)', 'the source carries the citation');
+  eq(steps.values[k]?.source, undefined, 'no source param: sclab\'s step carries none');
+  eq(U.hostedSources(files.list)[f.sha256]?.citation, 'SynDB (made up)', 'its citation goes to Citations by the file fingerprint (hosted sources)');
+  eq(U.hostedSources(files.list)[f.sha256]?.id, 'syn-all', 'with its id');
   section('Use: download, save, Attach gene info');
 
   // the other choices

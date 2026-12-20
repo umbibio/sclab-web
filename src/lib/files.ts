@@ -65,6 +65,7 @@ const KIND_HINT: Record<string, FileKind> = {
   dataset: 'reference',
   gene_table: 'gene_table',
   genes: 'gene_table',
+  annotation: 'gene_table', // sclab's Attach Gene Info: a GFF / GTF or a gene table
 };
 export function fileParamField(p: { kind?: unknown; accept?: unknown; [field: string]: unknown }): FileParamField {
   const suffixes = (Array.isArray(p.accept) ? p.accept : []).filter((x): x is string => typeof x === 'string' && x.startsWith('.')).map((x) => x.toLowerCase());

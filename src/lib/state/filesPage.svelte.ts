@@ -400,7 +400,7 @@ class FilesPage {
     }
     if (!path) return;
     if (u.step === GENE_INFO_STEP) {
-      geneInfoUi.openAttach(path, it.browser?.meta?.hosted ?? null);
+      geneInfoUi.openAttach(path);
       return;
     }
     const key = steps.items.find((i) => i.step.name === ATTACH_STEP)?.key;

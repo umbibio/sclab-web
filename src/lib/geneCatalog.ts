@@ -302,6 +302,17 @@ export function hostedMeta(e: CatalogEntry) {
   return { id: e.id, name: rowTitle(e), source: e.source, release: e.release, genome: e.genome, organism: e.organism, license: e.license, citation: e.citation, url: e.url };
 }
 
+/** The hosted tables' sources by file fingerprint, for Citations (`citations.list` `hosted`): the Files library's
+ *  tables with a hosted meta that has a citation. The run's `path_sha256` tells which one Attach gene info read. */
+export function hostedSources(list: Iterable<{ sha256: string; meta?: { hosted?: ReturnType<typeof hostedMeta> } | null }>): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const f of list) {
+    const h = f.meta?.hosted;
+    if (h?.citation) out[f.sha256] = { id: h.id, name: h.name, source: h.source, release: h.release, genome: h.genome, license: h.license, citation: h.citation, url: h.url };
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- fetch
 
 /** The configured catalog's entries ([] when none is configured: nothing is fetched). */

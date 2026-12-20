@@ -66,3 +66,24 @@ Designer's spec (2026-12-18), strings verbatim.
 - The catalog URL comes from config, empty by default. With no catalog configured, the dialog shows the no-match state
   plus the two other choices.
 - Download only on the "Use" click, verify sha256, and save to Files.
+
+## As built (sclab 0.5.0.dev82)
+
+`src/py/sclab_web/gene_info.py` is a thin layer over sclab. Strings, UI and flows above are as specced; this is what sits under them.
+
+**Attach gene info is sclab's own step Attach Gene Info** (name `attach_gene_info`, description "Attach Gene Info", Processing, order 6, right after Attach Metadata). The app has no step of its own: one entry in the catalog, and History, replay, "Code" and `outputs` are sclab's.
+- Params: `path` (a GFF/GTF or a table: csv, tsv, txt, xlsx, `.gz`; the app's picker takes tables, a GFF/GTF goes through "From GFF/GTF…"), `key` ("Match on"), `id_column`, `columns`, `on_conflict` ("If a column exists": Replace `replace`, Keep both `keep_both`, Skip `skip`). `feature`, `id_attr` and `fields` are GFF-only and hidden for a table.
+- The app passes `on_conflict` `replace` unless the user chose, and always an explicit `id_column` (the table column that matches most genes, as the panel shows it; ties: the first), so History records both. sclab's own "auto (best match)" (`id_column` None) is not offered. `key` is only a `var` column the dataset has; "Match on" lists "Gene IDs" and the dataset's names columns.
+- A run records the params plus `path_file`, `path_sha256`, `path_size` and `matched`, `total`, `added`, `strip_version`. A replay refuses a changed or missing file ("... is missing or changed (sha256 differs)"). The History label, the toast ("Attached 3 columns to 18,204 genes") and the gene names pickup read `added` (and `columns`, to map a Keep both `Name_2` back to `Name`; sclab records no `added_from`).
+- The panel (`gene_info.adapt`, after sclab's `panel_state`) words sclab's: the ID column options with their overlap, "Match on", "If a column exists", Columns without the ID column, the reasons ("Choose a table file", "Can't read <file> · <detail>", "No genes matched · check the ID column", "Choose columns to attach"), and `gene_info`: the match, the "exists" columns and the preview. Overlaps and preview rows are dry runs of `sclab.tools.annotate.attach_gene_info(..., inplace=False)` on the table read with `sclab.io.read_table` (all text, kept for the same file version).
+- sclab's panel message after a run ("8 of 10 genes matched on 'ensembl'; added: ...") is not shown: the panel has its own match line.
+
+**Earlier History entries.** dev.50 and before recorded the app's own step: description "Attach gene info", params `match_on`, `if_exists`, `added_from`, a hosted table's `source`. They still display (History matches the step name case-insensitively) and replay: `gene_info.legacy` maps one to sclab's entry (`Attach Gene Info`, `match_on` to `key`, `if_exists` to `on_conflict`, `source` and `added_from` dropped) in `session.replay`, for the entries still to apply.
+
+**A hosted table's citation** was the step's hidden `source` param; sclab's step has none. It is found by the table's file fingerprint: `citations.list` and `citations.export` take `hosted` ({sha256: {id, name, source, license, citation, url, ...}}, built by the app from Files' `hosted` meta); Data lists the ones an Attach Gene Info run read (its `path_sha256`). An earlier entry's own `source` still counts.
+
+**Make gene table** reads with `sclab.io.read_gene_annotation` (`feature`, `id_attr` = "ID from", `fields` = the columns, `location`). `attrs["stats"]` gives the feature counts (`features`), the fill rates (`filled`) and the repeats and rows without an ID (`repeated_ids`, `missing_ids`). The samples come from a second read with every attribute as a field.
+- "gene" is what sclab reads for it: every gene-level type (`gene`, `pseudogene`, `*_gene`). Its count in "Feature type" is their sum.
+- The scan lists the attributes of the default type; another type's come with `gene_table.scan` `feature` (one more pass; the dialog asks on choosing it).
+- sclab has no progress hook: "Reading" shows the start and the end.
+- An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `description`, `seqid`, ...) is read as the ID of a separate pass.

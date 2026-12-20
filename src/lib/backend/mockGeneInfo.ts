@@ -135,7 +135,11 @@ export function gffMake(name: string, text: string, o: Omit<GeneTableOptions, 'p
 // ---------------------------------------------------------------- Attach gene info
 
 export const GENE_INFO_STEP = 'attach_gene_info';
-export const GENE_INFO_TITLE = 'Attach gene info';
+/** sclab's description of the step (History's `step`); the label is "Attach gene info" */
+export const GENE_INFO_TITLE = 'Attach Gene Info';
+export const GENE_INFO_LABEL = 'Attach gene info';
+/** the description of this app's earlier step (dev.50 and before) */
+export const GENE_INFO_LEGACY = 'Attach gene info';
 export const NO_MATCH = 'No genes matched · check the ID column';
 export const NO_TABLE = 'Choose a table file';
 export const NO_COLUMNS = 'Choose columns to attach';
@@ -201,8 +205,8 @@ const keysOf = (v: GeneInfoVar, on: unknown): (string | null)[] => {
 export function geneInfoPanel(panel: PanelState, values: Record<string, unknown>, text: string | undefined, v: GeneInfoVar): PanelState {
   const ps = panel.params;
   const path = typeof values.path === 'string' ? values.path : '';
-  ps.match_on = { ...ps.match_on, options: matchOnOptions(v), value: typeof values.match_on === 'string' && v.cols.some((c) => c.name === values.match_on) ? values.match_on : null };
-  ps.if_exists = { ...ps.if_exists, options: [['Replace', 'replace'], ['Keep both', 'keep_both'], ['Skip', 'skip']], value: ['replace', 'keep_both', 'skip'].includes(String(values.if_exists)) ? values.if_exists : 'replace' };
+  ps.key = { ...ps.key, options: matchOnOptions(v), value: typeof values.key === 'string' && v.cols.some((c) => c.name === values.key) ? values.key : null };
+  ps.on_conflict = { ...ps.on_conflict, options: [['Replace', 'replace'], ['Keep both', 'keep_both'], ['Skip', 'skip']], value: ['replace', 'keep_both', 'skip'].includes(String(values.on_conflict)) ? values.on_conflict : 'replace' };
   const name = path.split('/').pop() ?? path;
   if (!path) {
     ps.id_column = { ...ps.id_column, options: [], value: null };
@@ -219,7 +223,7 @@ export function geneInfoPanel(panel: PanelState, values: Record<string, unknown>
     ps.columns = { ...ps.columns, options: [], value: [] };
     return { ...panel, reason: `Can't read ${name} · ${error}`, gene_info: { error, name }, tool: '' };
   }
-  const keys = keysOf(v, ps.match_on.value);
+  const keys = keysOf(v, ps.key.value);
   const counts = t.columns.map((c, j) => matchIds(keys, t.rows.map((r) => r[j])).pos.filter((p) => p >= 0).length);
   const best = counts.reduce((b, n, i) => (n > counts[b] ? i : b), 0);
   const idc = typeof values.id_column === 'string' && t.columns.includes(values.id_column) ? values.id_column : t.columns[best];
@@ -243,17 +247,16 @@ export function geneInfoRun(values: Record<string, unknown>, text: string, v: Ge
   const t = readGeneTable(path, text);
   const idc = String(values.id_column);
   const j = t.columns.indexOf(idc);
-  const { pos, strip: stripped } = matchIds(keysOf(v, values.match_on), t.rows.map((r) => r[j]));
+  const { pos, strip: stripped } = matchIds(keysOf(v, values.key), t.rows.map((r) => r[j]));
   const matched = pos.filter((p) => p >= 0).length;
   if (!matched) throw new Error(NO_MATCH);
   const added: string[] = [];
-  const from: string[] = [];
   const taken = new Set(v.cols.map((c) => c.name));
   for (const c of (values.columns as string[]) ?? []) {
     let target = c;
     if (taken.has(c)) {
-      if (values.if_exists === 'skip') continue;
-      if (values.if_exists === 'keep_both') {
+      if (values.on_conflict === 'skip') continue;
+      if (values.on_conflict === 'keep_both') {
         let n = 2;
         while (taken.has(`${c}_${n}`)) n++;
         target = `${c}_${n}`;
@@ -264,9 +267,8 @@ export function geneInfoRun(values: Record<string, unknown>, text: string, v: Ge
     const col = { name: target, kind: 'text', dtype: 'object', values: pos.map((p) => (p >= 0 ? (t.rows[p][k] || null) : null)) };
     v.cols = [...v.cols.filter((x) => x.name !== target), col];
     added.push(target);
-    from.push(c);
   }
-  return { ...values, columns: [...((values.columns as string[]) ?? [])], matched, total: v.index.length, added, added_from: from, strip_version: stripped };
+  return { ...values, columns: [...((values.columns as string[]) ?? [])], matched, total: v.index.length, added, strip_version: stripped };
 }
 
 /** The run's toast: "Attached 3 columns to 18,204 genes". */
@@ -275,4 +277,11 @@ export function geneInfoDone(p: Record<string, unknown>): string | null {
   const matched = p.matched;
   if (!Array.isArray(added) || typeof matched !== 'number') return null;
   return `Attached ${added.length.toLocaleString('en-US')} column${added.length === 1 ? '' : 's'} to ${matched.toLocaleString('en-US')} gene${matched === 1 ? '' : 's'}`;
+}
+
+/** An entry of this app's earlier step as sclab's step records it (sclab_web.gene_info.legacy): `match_on` is `key`,
+ *  `if_exists` is `on_conflict`; `source` and `added_from` are gone. */
+export function legacyGeneInfo(p: Record<string, unknown>): Record<string, unknown> {
+  const { match_on, if_exists, source: _source, added_from: _from, ...rest } = p;
+  return { ...rest, key: rest.key ?? match_on ?? null, on_conflict: rest.on_conflict ?? if_exists ?? 'replace' };
 }

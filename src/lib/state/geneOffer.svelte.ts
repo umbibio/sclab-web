@@ -100,7 +100,7 @@ class GeneOffer {
       await files.call('files.set_organisms', { sha256: sha, organisms: [e.genome] });
       await files.load();
       const f = files.list.find((x) => x.sha256 === sha) ?? r.file;
-      if (!geneInfoUi.openAttach(f.path, hosted)) this.error = T.noStep;
+      if (!geneInfoUi.openAttach(f.path)) this.error = T.noStep;
     } catch (err) {
       this.error = FILES_TEXT.cantDownload(e.file, firstLine(err));
     } finally {
