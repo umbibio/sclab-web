@@ -14,6 +14,7 @@ import { steps, type RunEnd } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { dimN } from './umapDims';
+import { KeyReorder } from './keyReorder.svelte';
 
 /** sessionStorage: how many steps were queued, for the toast after a reload. */
 const DROPPED_KEY = 'sclab-web.queue.dropped';
@@ -36,6 +37,8 @@ const session = (): Storage | null => {
 class StepQueue {
   /** queued, not started, in order */
   keys = $state<string[]>([]);
+  /** the keyboard reorder of the cards (a handle focused: Space, ↑ ↓, Space or Enter; Esc cancels) */
+  readonly kbd = new KeyReorder('y');
   /** taken off the queue: being re-checked, then running ('' none) */
   starting = $state('');
   /** steps the queue didn't run, with why (the tray's dimmed cards, the panels' amber line), oldest first */
@@ -237,6 +240,14 @@ class StepQueue {
     if (why) return why;
     this.keys = moved(this.keys, from, to);
     return '';
+  }
+
+  /** A key on the handle of queued step `key` for the keyboard reorder: true if it was the pattern's (the caller
+   *  prevents its default). A drop that would put a step before what it needs is refused and says why. */
+  reorderKey(key: string, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; repeat?: boolean }): boolean {
+    const i = this.keys.indexOf(key);
+    if (i < 0) return false;
+    return !!this.kbd.onKey(key, e, { index: i, count: this.keys.length, label: steps.label(key) }, (from, to) => this.move(from, to));
   }
 
   /** A not-run card's ×. */

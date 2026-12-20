@@ -3,19 +3,22 @@
      right of its header (user, 2026-12-17; was a primary "New workflow" right of the title); Import… below; none at all: "No workflows yet" with the same button
      centred), and the open workflow: name and
      description, Discard changes, Delete (custom, not in use), Export .toml, Duplicate to edit (built-in), the error
-     count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). Alt+←/→ moves the selected slot from
-     anywhere on the page outside text fields (a focused chip: that chip). Python runs one call at a time, so the page
-     is locked while a step runs. -->
+     count and Save; Edit (slot strip and slot panel) or TOML (preview, Copy). The slot strip reorders from the
+     keyboard (a chip focused: Space, ← →, Space). Python runs one call at a time, so the page is locked while a step
+     runs. -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { untrack } from 'svelte';
   import { editor } from '../../state/editor.svelte';
   import { NEW_WF_TEXT, tomlFileName, WF_TEXT } from '../../state/workflows.svelte';
+  import { keysText } from '../../util/shortcuts';
+
+  /** the slot strip's hint: the keys as the shortcuts list draws them */
+  const WF_REORDER_HINT = `Drag or ${keysText('Space, then ← →')} to reorder`;
   import Icon from '../Icon.svelte';
   import SlotPanel from './SlotPanel.svelte';
   import SlotStrip from './SlotStrip.svelte';
 
-  let strip = $state<ReturnType<typeof SlotStrip>>();
   let file: HTMLInputElement;
   let copied = $state('');
 
@@ -97,28 +100,7 @@
     }
   }
 
-  // ---- Alt+←/→: move the selected slot (a focused chip: that one); text fields keep their own arrow keys ----
-  const NON_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'range']);
-  function textLike(t: EventTarget | null) {
-    const el = t as HTMLElement | null;
-    if (!el?.tagName) return false;
-    if (el.isContentEditable) return true;
-    const tag = el.tagName.toUpperCase();
-    if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-    return tag === 'INPUT' && !NON_TEXT.has(((el as HTMLInputElement).type || 'text').toLowerCase());
-  }
-  async function onKey(e: KeyboardEvent) {
-    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-    if (e.defaultPrevented || textLike(e.target) || !d || ro || editor.locked || d.steps.length < 2) return;
-    e.preventDefault();
-    const chip = (e.target as HTMLElement | null)?.closest?.<HTMLElement>('[data-slot]');
-    const i = chip ? Number(chip.dataset.slot) : sel;
-    const j = i + (e.key === 'ArrowLeft' ? -1 : 1);
-    if (await editor.move(i, j)) void strip?.focusChip(j);
-  }
 </script>
-
-<svelte:window onkeydown={onKey} />
 
 {#snippet newBtn()}
   <button type="button" class="btn btn-sm" data-sc="btn-primary" disabled={editor.locked} title={editor.locked ? editor.lockText : undefined} onclick={() => editor.newWorkflow()}>
@@ -269,9 +251,9 @@
           <div class="stripblock">
             <div class="striphead">
               <h3>Steps</h3>
-              {#if editable}<span class="hint">{editor.locked ? editor.lockText : 'Drag or Alt+←/→ to reorder'}</span>{/if}
+              {#if editable}<span class="hint">{editor.locked ? editor.lockText : WF_REORDER_HINT}</span>{/if}
             </div>
-            <SlotStrip bind:this={strip} />
+            <SlotStrip />
             {#each stripNotes as q, k (k)}
               <span class="errtext" class:warn={q.level !== 'error'} role={q.level === 'error' ? 'alert' : 'status'}>{q.message}</span>
             {/each}

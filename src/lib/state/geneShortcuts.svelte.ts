@@ -3,9 +3,10 @@
 // tab has a gene. A body opens (or, on a Genes tab, switches to) a Genes tab; the edit menu changes the kind and the
 // columns and plots at once (`edit`: the body's action with the new settings, in place on a Genes tab, never a new tab;
 // Violin / Strip picks wait 200 ms so quick picks plot the last one only); + adds, Remove deletes (and does not plot),
-// drag or Alt+Arrow reorders. The list logic lives in genes.ts (scPick, scMove, ...).
+// a drag or the keyboard (util/reorder: Space, ← →, Space) reorders. The list logic lives in genes.ts (scPick, scMove, ...).
 import { dataset } from './dataset.svelte';
-import { nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
+import { nValues, scLabel, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
+import { KeyReorder } from './keyReorder.svelte';
 import { plots } from './plots.svelte';
 import { isMac, modLabel } from '../util/keys';
 import { geneLabels } from './geneLabels.svelte';
@@ -20,8 +21,10 @@ const store = () => {
 
 class GeneShortcuts {
   list = $state<Shortcut[]>(scLoad(store()));
-  /** the polite live region's message ("Shortcut added", "Moved to position 2 of 4") */
+  /** the polite live region's message ("Shortcut added", "Moved to position 2 of 4", "Violins by leiden, position 2 of 4") */
   live = $state('');
+  /** the keyboard reorder (a body focused: Space picks it up, ← → move it, Space or Enter drops it, Esc cancels) */
+  readonly kbd = new KeyReorder('x', (t) => (this.live = t));
 
   private set(list: Shortcut[], live = '') {
     this.list = list;
@@ -93,6 +96,16 @@ class GeneShortcuts {
     if (!out) return false;
     this.set(out, `Moved to position ${to + 1} of ${out.length}`);
     return true;
+  }
+
+  /** A key on shortcut `id`'s body for the keyboard reorder: true if it was the pattern's (the caller prevents its
+   *  default). The drop moves the shortcut. */
+  reorderKey(id: string, e: { key: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; repeat?: boolean }): boolean {
+    const i = this.list.findIndex((x) => x.id === id);
+    if (i < 0) return false;
+    return !!this.kbd.onKey(id, e, { index: i, count: this.list.length, label: scLabel(this.list[i]) }, (_from, to) => {
+      this.move(id, to);
+    });
   }
 
   /** The first column of `sc` the open data lacks ('' when all are there). */

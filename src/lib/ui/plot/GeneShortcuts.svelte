@@ -6,7 +6,8 @@
      Trend: the numbers (applies and closes). Every choice also plots, as a body click with the new settings (in place
      on a Genes tab, else its Genes tab; never a new tab; Violin / Strip picks wait 200 ms, the last one plots, the
      menu stays open over the loading plot); Remove does not. + adds (6 at most); trailing shortcuts fold into "+N" when `count` is short.
-     Drag a body (4 px) or Alt+Arrow to reorder; a polite live region says what changed. Before the first body a lead-in
+     Drag a body (4 px) to reorder, or from the keyboard (util/reorder): Space picks it up, ← → move it, Space or Enter
+     drops it, Esc cancels; ↓ on a body opens its menu; a polite live region says what changed. Before the first body a lead-in
      "CD3E by" (the gene, mono, then " by" muted; `lead`); `count` says how many bodies show (PlotArea's plotRowFit). -->
 <script lang="ts">
   import { isModClick } from '../../util/keys';
@@ -238,7 +239,7 @@
     if (menu && wrap && !wrap.contains(e.target as Node)) close();
   }
 
-  // ---------------------------------------------------------------- bodies: open, drag, Alt+Arrow
+  // ---------------------------------------------------------------- bodies: open, drag, keyboard reorder
   let drag = $state<{ id: string; x0: number; to: number; on: boolean } | null>(null);
   let swallow = false;
   function bodyDown(e: PointerEvent, sc: Shortcut) {
@@ -270,7 +271,8 @@
     if (to != null) geneShortcuts.move(d.id, to);
   }
   const dropAt = $derived.by(() => {
-    if (!drag?.on) return -1;
+    // a keyboard grab: where it would land
+    if (!drag?.on) return geneShortcuts.kbd.slot;
     const i = list.findIndex((x) => x.id === drag!.id);
     return drag.to === i || drag.to === i + 1 ? -1 : drag.to;
   });
@@ -279,11 +281,16 @@
     geneShortcuts.go(sc, isModClick(e));
   }
   function bodyKey(e: KeyboardEvent, sc: Shortcut) {
-    if (!e.altKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
-    e.preventDefault();
-    const i = list.findIndex((x) => x.id === sc.id);
-    if (geneShortcuts.move(sc.id, i + (e.key === 'ArrowRight' ? 1 : -1)))
-      void tick().then(() => wrap?.querySelector<HTMLElement>(`[data-gss-body="${CSS.escape(sc.id)}"]`)?.focus());
+    const r = geneShortcuts.reorderKey(sc.id, e);
+    if (r) {
+      e.preventDefault();
+      e.stopPropagation();
+      // dropped: focus follows the shortcut to its place
+      if (!geneShortcuts.kbd.grab) void tick().then(() => wrap?.querySelector<HTMLElement>(`[data-gss-body="${CSS.escape(sc.id)}"]`)?.focus());
+      return;
+    }
+    // ↓ on a body opens its menu (as on its chevron)
+    if (e.key === 'ArrowDown' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) editKey(e, () => void openMenu({ anchor: sc.id, target: sc.id, sub: '', how: 'click', q: '' }));
   }
 
   onDestroy(clearT);
@@ -300,7 +307,7 @@
     {@const miss = geneShortcuts.missing(sc)}
     {@const on = geneShortcuts.pressed(sc)}
     {@const open = !!menu && anchor === sc.id}
-    <span class="item" class:dim={drag?.on && drag.id === sc.id} class:on={on || open} data-gss-item={sc.id} data-gss-anchor={sc.id}>
+    <span class="item" class:dim={(drag?.on && drag.id === sc.id) || geneShortcuts.kbd.id === sc.id} class:on={on || open} data-gss-item={sc.id} data-gss-anchor={sc.id}>
       {#if dropAt === i}<span class="drop" aria-hidden="true"></span>{/if}
       <button
         type="button"
@@ -316,6 +323,8 @@
         title={geneShortcuts.title(sc)}
         onclick={(e) => fire(e, sc)}
         onkeydown={(e) => bodyKey(e, sc)}
+        onkeyup={(e) => e.key === ' ' && e.preventDefault()}
+        onblur={() => geneShortcuts.kbd.blur(sc.id, { count: list.length, label: scLabel(sc) })}
         onpointerdown={(e) => bodyDown(e, sc)}
         onpointermove={bodyMove}
         onpointerup={bodyUp}
