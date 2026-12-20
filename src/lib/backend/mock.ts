@@ -46,7 +46,7 @@ import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockCellsExport } from './mockCellsExport';
-import { GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan } from './mockGeneInfo';
+import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
   exactNote,
@@ -528,15 +528,14 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'columns', label: 'Columns', multiple: true, options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
       P({ type: 'Bool', name: 'overwrite', label: 'Overwrite', default: false }),
     ] }),
-  // sclab_web.gene_info (docs/contracts/gene-info.md): a gene table's columns attached to var
-  STEP({ name: GENE_INFO_STEP, description: GENE_INFO_TITLE, label: GENE_INFO_TITLE, short_label: 'Gene info', category: 'processing', order: 6, run_label: GENE_INFO_TITLE,
+  // sclab's Attach Gene Info (docs/contracts/gene-info.md; sclab_web.gene_info words its panel): a gene table's columns attached to var
+  STEP({ name: GENE_INFO_STEP, description: GENE_INFO_TITLE, label: GENE_INFO_LABEL, short_label: 'Gene info', category: 'processing', order: 6, run_label: GENE_INFO_LABEL,
     params: [
-      P({ type: 'File', name: 'path', label: 'Table', default: null, accept: ['.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz'], kind: 'gene_table', record_as: null, what: 'File' }),
-      P({ type: 'Choice', name: 'id_column', label: 'ID column', options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
-      P({ type: 'Choice', name: 'match_on', label: 'Match on', options: { source: 'dynamic' }, default: null }),
+      P({ type: 'File', name: 'path', label: 'Annotation', default: null, accept: ['.gtf', '.gtf.gz', '.gff', '.gff.gz', '.gff3', '.gff3.gz', '.csv', '.tsv', '.txt', '.xlsx', '.csv.gz', '.tsv.gz', '.txt.gz'], kind: 'annotation', record_as: null, what: 'Annotation' }),
       P({ type: 'Choice', name: 'columns', label: 'Columns', multiple: true, options: { source: 'dynamic' }, default: { source: 'dynamic' } }),
-      P({ type: 'Choice', name: 'if_exists', label: 'If a column exists', options: { source: 'dynamic' }, default: 'replace' }),
-      P({ type: 'Data', name: 'source', label: 'Source', default: null }),
+      P({ type: 'Choice', name: 'key', label: 'Match on', options: { source: 'dynamic' }, default: null }),
+      P({ type: 'Choice', name: 'id_column', label: 'ID column', options: { source: 'dynamic' }, default: null }),
+      P({ type: 'Choice', name: 'on_conflict', label: 'If a column exists', options: ['error', 'replace', 'keep_both', 'skip'], default: 'error' }),
     ] }),
   STEP({ name: 'gene_expression', description: 'Gene Expression', label: 'Gene expression', short_label: 'Expression', order: 1000, run_label: 'Plot expression',
     params: [
@@ -3490,7 +3489,7 @@ export class MockBackend implements Backend {
         for (const [i, e] of (p.entries as { step: string; params?: Record<string, unknown> }[]).entries()) {
           await this.work(600, `Replaying ${i + 1}/${p.entries.length} · ${e.step}`, opts);
           // Attach gene info writes its columns again (its recorded params)
-          if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_STEP) this.attachGeneInfo({ ...e.params });
+          if (e.step === GENE_INFO_TITLE || e.step === GENE_INFO_LEGACY || e.step === GENE_INFO_STEP) this.attachGeneInfo(e.step === GENE_INFO_LEGACY ? legacyGeneInfo(e.params ?? {}) : { ...e.params });
         }
         result = { ...MOCK_SUMMARY, name: this.name };
         break;

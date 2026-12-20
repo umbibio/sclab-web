@@ -45,13 +45,16 @@ export function matchLine(matched: number | null | undefined, total: number | nu
 const NAME_SET = new Set([...NAME_COLS, 'name', 'gene'].map((c) => c.toLowerCase()));
 const DESC_SET = new Set(DESC_COLS.map((c) => c.toLowerCase()));
 
-/** After a run (its recorded `added`, from table columns `added_from`): the gene names setting to save when it was on
- *  "None (use IDs)" (`saved.names` null) or auto (`saved` null) and the run added a names or descriptions column; null
- *  when nothing changes (a column chosen by hand, nothing added, or auto already finds the added columns). */
+/** After a run (its recorded `added`; the table columns they came from: the recorded `columns`, a Keep both "_2" name
+ *  mapped back to its column; an earlier entry's `added_from`): the gene names setting to save when it was on "None (use
+ *  IDs)" (`saved.names` null) or auto (`saved` null) and the run added a names or descriptions column; null when nothing
+ *  changes (a column chosen by hand, nothing added, or auto already finds the added columns). */
 export function namesPickup(p: Record<string, unknown> | null | undefined, saved: LabelChoice | null, cols: LabelCols): { names: string | null; descs: string | null } | null {
   if (saved && typeof saved.names === 'string') return null;
   const added = Array.isArray(p?.added) ? (p.added as unknown[]).map(String) : [];
-  const from = Array.isArray(p?.added_from) ? (p.added_from as unknown[]).map(String) : added;
+  const table = Array.isArray(p?.columns) ? (p.columns as unknown[]).map(String) : [];
+  const origin = (a: string) => table.find((c) => c === a) ?? table.find((c) => a.startsWith(`${c}_`) && /^\d+$/.test(a.slice(c.length + 1))) ?? a;
+  const from = Array.isArray(p?.added_from) ? (p.added_from as unknown[]).map(String) : added.map(origin);
   const find = (set: Set<string>) => {
     const i = added.findIndex((_, j) => set.has((from[j] ?? added[j]).toLowerCase()));
     return i >= 0 ? added[i] : null;

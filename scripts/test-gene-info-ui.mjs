@@ -104,12 +104,13 @@ const N = dataset.summary.n_vars;
   eq(namesPickup({ added: ['Name', 'product'], added_from: ['Name', 'product'] }, { names: null, descs: null }, cols), { names: 'Name', descs: 'product' }, '"None (use IDs)": the new names and descriptions');
   eq(namesPickup({ added: ['gene_name'] }, { names: null }, cols), { names: 'gene_name', descs: 'description' }, '"None (use IDs)": the names, descriptions kept');
   eq(namesPickup({ added: ['Name_2'], added_from: ['Name'] }, null, cols), { names: 'Name_2', descs: 'description' }, 'auto: a names column auto would miss (Keep both suffix)');
+  eq(namesPickup({ added: ['Name_2'], columns: ['Name', 'product'] }, null, cols), { names: 'Name_2', descs: 'description' }, 'sclab records no added_from: the Keep both name maps back to its column');
   eq(namesPickup({ added: ['Name'] }, null, cols), null, 'auto: Name is found by auto as it is');
   eq(namesPickup({ added: ['symbol', 'description'] }, null, cols), null, 'auto: a known names column needs nothing');
   eq(namesPickup({ added: ['Name_2'], added_from: ['Name'] }, null, cols), { names: 'Name_2', descs: 'description' }, 'Keep both: the "_2" column');
   eq(namesPickup({ added: ['Name'] }, { names: 'symbol' }, cols), null, 'a names column chosen by hand stays');
   eq(namesPickup({ added: ['chrom'] }, { names: null }, cols), null, 'no names or descriptions added: nothing');
-  ok(isGeneInfo('Attach gene info') && isGeneInfo('attach_gene_info') && !isGeneInfo('Attach Metadata'), 'History step: the description or the name');
+  ok(isGeneInfo('Attach gene info') && isGeneInfo('Attach Gene Info') && isGeneInfo('attach_gene_info') && !isGeneInfo('Attach Metadata'), 'History step: the description or the name');
   section('match line, names pickup');
 }
 
@@ -190,7 +191,7 @@ await pickTable(fBig);
   has(h, `ID · ${fmt(M)} matched</option>`, 'ID column option text');
   has(h, 'class="lbl">Match on', 'Match on: the dataset has a names column');
   has(h, '>Gene IDs</option>', 'Match on: Gene IDs');
-  eq(p.params.match_on.value, null, 'Match on: Gene IDs by default');
+  eq(p.params.key.value, null, 'Match on: Gene IDs by default');
   has(h, `<p class="match" data-gi="match">${fmt(M)} of ${fmt(N)} genes matched</p>`, 'the match line');
   for (const c of ['Name', 'product', 'symbol']) has(h, `name="p-${key}-columns-${c}" data-sc="check" checked`, `Columns: ${c} checked`);
   hasnt(h, `columns-ID"`, 'Columns: not the ID');
@@ -251,8 +252,8 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   await until(() => info()?.exists?.length === 3, 'every column exists now');
   const h = fields();
   eq((h.match(/data-gi="exists"/g) ?? []).length, 3, 'every column "exists"');
-  steps.setValue(key, 'if_exists', 'keep_both');
-  await until(() => panel().params.if_exists.value === 'keep_both', 'Keep both');
+  steps.setValue(key, 'on_conflict', 'keep_both');
+  await until(() => panel().params.on_conflict.value === 'keep_both', 'Keep both');
   has(fields(), 'aria-checked="true" class="on">Keep both</button>', 'Keep both on');
   ok(await steps.run(key), 'ran with Keep both');
   ok(['Name_2', 'product_2', 'symbol_2'].every((c) => MOCK_SUMMARY.var_columns.includes(c)), 'Keep both adds "_2"');
@@ -261,8 +262,8 @@ const varVals = async (col) => (await runtime.backend.call('var.labels', { names
   eq(rowParams('Attach gene info', dataset.summary.history.at(-1).params).split(' · ').slice(2).join(' · '), `3 columns · ${fmt(M)} of ${fmt(N)} matched`, 'History: Keep both');
 
   const cols = MOCK_SUMMARY.var_columns.length;
-  steps.setValue(key, 'if_exists', 'skip');
-  await until(() => panel().params.if_exists.value === 'skip', 'Skip');
+  steps.setValue(key, 'on_conflict', 'skip');
+  await until(() => panel().params.on_conflict.value === 'skip', 'Skip');
   const before = toasts.items.length;
   ok(await steps.run(key), 'ran with Skip');
   eq(MOCK_SUMMARY.var_columns.length, cols, 'Skip: no column written');

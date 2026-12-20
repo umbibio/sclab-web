@@ -3,7 +3,9 @@
 // Download .bib / .ris, and the History rows' "References: Wolf 2018 · Wolock 2019" links back to an entry.
 import { baseName, saveText } from '../download';
 import type { CitationEntry, CitationList, CitationUse } from '../backend';
+import { hostedSources } from '../geneCatalog';
 import { dataset } from './dataset.svelte';
+import { files } from './files.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -98,7 +100,7 @@ class Citations {
   async load(): Promise<CitationList | null> {
     const n = ++this.seq;
     try {
-      const r = await runtime.backend.call('citations.list', {});
+      const r = await runtime.backend.call('citations.list', { hosted: hostedSources(files.list) });
       if (n === this.seq) {
         this.list = r;
         this.error = null;
@@ -151,7 +153,7 @@ class Citations {
   async download(ext: 'bib' | 'ris'): Promise<string | null> {
     const f = FORMATS[ext];
     try {
-      const text = await runtime.backend.call('citations.export', { format: f.format });
+      const text = await runtime.backend.call('citations.export', { format: f.format, hosted: hostedSources(files.list) });
       const name = CIT.file(dataset.summary?.name, ext);
       saveText(name, text, f.mime);
       return name;

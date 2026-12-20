@@ -88,7 +88,7 @@ const ps = await call('step.panel_state', { step: STEP, params: { path: table } 
 eq([ps.reason, ps.gene_info.matched, ps.gene_info.total], [null, genes.length, genes.length], 'panel: every gene matched');
 eq(ps.params.id_column.options[0][0], `ID · ${genes.length.toLocaleString('en-US')} matched`, 'panel: ID column option label');
 eq(ps.params.columns.value, ['Name', 'description'], 'panel: all columns checked');
-eq(ps.params.if_exists.value, 'replace', 'panel: Replace by default');
+eq(ps.params.on_conflict.value, 'replace', 'panel: Replace by default');
 eq(ps.gene_info.preview.rows.length, 5, 'panel: preview of 5 matched rows');
 const run = await call('step.run', { step: STEP, params: { path: table } });
 eq(run.entry.status, 'success', 'run: success');
@@ -97,21 +97,30 @@ const rec = run.entry.params;
 eq([rec.path_file, rec.path_sha256?.length, rec.matched, rec.total, rec.added], ['synth_genes.tsv', 64, genes.length, genes.length, ['Name', 'description']], 'History records the file and counts');
 const vt = await call('var.table', { limit: 10, columns: ['Name', 'description'] });
 eq([vt.rows[0], vt.rows[9][1]], [[genes[0], 'SYM0', 'synthetic protein 0'], null], 'var: Name, description (gene 9 has no name)');
-const ps2 = await call('step.panel_state', { step: STEP, params: { path: table, if_exists: 'keep_both' } });
+const ps2 = await call('step.panel_state', { step: STEP, params: { path: table, on_conflict: 'keep_both' } });
 eq(ps2.gene_info.exists, ['Name', 'description'], 'panel: existing columns tagged');
-const kb = await call('step.run', { step: STEP, params: { path: table, if_exists: 'keep_both', columns: ['Name'] } });
+const kb = await call('step.run', { step: STEP, params: { path: table, on_conflict: 'keep_both', columns: ['Name'] } });
 eq(kb.entry.params.added, ['Name_2'], 'Keep both adds Name_2');
 const hist = kb.summary.history;
 const code = (await call('session.code')).code;
-eq(code.includes('reindex') && code.includes("adata.var['Name_2']"), true, 'session code writes the columns');
+eq(code.includes('sclab.io.read_table(') && code.includes('attach_gene_info(') && code.includes('keep_both'), true, 'session code: sclab\'s read_table and attach_gene_info');
 
 // ---------------------------------------------------------------- replay
 await open();
 const rep = await call('session.replay', { entries: hist });
-eq(rep.history.map((h) => h.step).filter((x) => x === 'Attach gene info').length, 2, 'replay: both runs (History keeps the step title)');
+eq(rep.history.map((h) => h.step).filter((x) => x === 'Attach Gene Info').length, 2, 'replay: both runs (sclab\'s description)');
 eq(['Name', 'description', 'Name_2'].every((c) => rep.var_columns.includes(c)), true, 'replay: the var columns');
 const vr = await call('var.table', { limit: 1, columns: ['Name', 'Name_2'] });
 eq(vr.rows[0], [genes[0], 'SYM0', 'SYM0'], 'replay: the values');
+
+// ---------------------------------------------------------------- an entry of the app's earlier step (dev.50)
+await open();
+const sha = createHash('sha256').update(tsv).digest('hex');
+const dev50 = { step: 'Attach gene info', status: 'success', params: { path: table, id_column: 'ID', match_on: null, columns: ['Name', 'description'], if_exists: 'replace', source: null, path_file: 'synth_genes.tsv', path_sha256: sha, path_size: tsv.length, matched: genes.length, total: genes.length, added: ['Name', 'description'], added_from: ['Name', 'description'], strip_version: false } };
+const rep50 = await call('session.replay', { entries: [dev50] });
+eq(rep50.history.map((h) => h.step), ['Attach Gene Info'], 'dev.50 entry: replayed as sclab\'s step');
+const v50 = await call('var.table', { limit: 1, columns: ['Name', 'description'] });
+eq(v50.rows[0], [genes[0], 'SYM0', 'synthetic protein 0'], 'dev.50 entry: the values');
 
 // ---------------------------------------------------------------- GTF.gz with versioned IDs
 const gtf = genes.map((g, i) => `chr1\tsynth\tgene\t${1 + i * 10}\t${8 + i * 10}\t.\t-\t.\tgene_id "${g}.1"; gene_name "G${i}"; tag "a"; tag "b";`);

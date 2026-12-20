@@ -11,7 +11,7 @@ export { files } from '../src/lib/state/files.svelte';
 export { geneLabels } from '../src/lib/state/geneLabels.svelte';
 export { geneInfoUi, GENE_INFO_STEP } from '../src/lib/state/geneInfo.svelte';
 export { geneOffer } from '../src/lib/state/geneOffer.svelte';
-export { setGeneCatalogUrl, GENE_OFFER_TEXT } from '../src/lib/geneCatalog';
+export { setGeneCatalogUrl, GENE_OFFER_TEXT, hostedSources } from '../src/lib/geneCatalog';
 export { setMockGeneLayout } from '../src/lib/backend/mock';
 export { default as GeneInfoNote } from '../src/lib/ui/geneinfo/GeneInfoNote.svelte';
 export { default as AddGeneInfoDialog } from '../src/lib/ui/geneinfo/AddGeneInfoDialog.svelte';

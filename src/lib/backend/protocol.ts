@@ -1760,8 +1760,9 @@ export interface Methods {
    *  `keep`'s obs columns joined on by barcode, the History entry "Started over"; then it takes the open dataset's place
    *  (a kernel: the same id). A failure leaves the open dataset as it was. */
   'dataset.start_over': { params: { path: string; keep: string[]; max_barcodes?: number | null; workflow?: string | null } & ExpressionChoice; result: DatasetSummary };
-  /** The open dataset's references for the Citations tab (sclab_web.citations). */
-  'citations.list': { params: Record<string, never>; result: CitationList };
+  /** The open dataset's references for the Citations tab (sclab_web.citations). `hosted`: the Files library's hosted gene
+   *  tables by file fingerprint (sha256), whose citation Data lists when Attach gene info read the file. */
+  'citations.list': { params: { hosted?: Record<string, Record<string, string>> }; result: CitationList };
   /** Mark the open dataset as the deploy's example (kept in its uns: the summary's `example`, the Citations tab's Data
    *  reference); again replaces the mark. */
   'dataset.example': { params: ExampleMark; result: { example: ExampleMark } };
@@ -1790,7 +1791,7 @@ export interface Methods {
   /** sclab dev76 plot presets that apply to the open dataset now */
   'plot.presets': { params: Record<string, never>; result: PlotPreset[] };
   /** All of them as one string, in the tab's order, entries separated by a blank line. */
-  'citations.export': { params: { format: 'bibtex' | 'ris' | 'text' }; result: string };
+  'citations.export': { params: { format: 'bibtex' | 'ris' | 'text'; hosted?: Record<string, Record<string, string>> }; result: string };
   /** Download and load a feature's packages (progress events "Installing <feature>"), then
    *  rebuild the session so its steps become available: call steps.list again. Fails with
    *  type "InstallFailed" (offline, or the packages don't import). Stays installed until Stop. */
