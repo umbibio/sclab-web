@@ -99,6 +99,7 @@
     "test:files-panel-ui": "node scripts/test-files-panel-ui.mjs",
     "test:pages": "node scripts/test-pages.mjs",
     "test:pages-ui": "node scripts/test-pages-ui.mjs",
+    "test:dataset-switcher-ui": "node scripts/test-dataset-switcher-ui.mjs",
     "test:dataset-info": "node scripts/test-dataset-info.mjs",
     "test:dataset-info-ui": "node scripts/test-dataset-info-ui.mjs",
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
