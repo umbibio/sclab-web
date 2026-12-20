@@ -2,7 +2,7 @@
      divider, Datasets · Files, then Settings and the version at the bottom (docs/contracts/datasets-files-pages.md §0;
      order changed by the user 2026-12-20, the left panel removed). With no dataset, History & tables is
      disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
-     footer: the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
+     footer: a keyboard icon ("Keyboard shortcuts · ?", opens the shortcuts dialog), then the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
      Settings › About. -->
 <script lang="ts">
   import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
@@ -11,6 +11,8 @@
   import { NAV_TEXT } from '../../pages';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
+  import { openShortcuts } from '../../state/shortcuts.svelte';
+  import { KEYS, SHORTCUTS_TEXT, withKeys } from '../../util/shortcuts';
 
   /** the rail's order (the user, 2026-12-20): analysis first, a divider, then the data pages */
   const RAIL_GROUPS: [Section, string, IconName][][] = [
@@ -54,6 +56,9 @@
     {#each group as [id, label, icon] (id)}{@render item(id, label, icon)}{/each}
   {/each}
   {@render item('settings', 'Settings', 'settings-2', 'bottom')}
+  <button type="button" class="keys" data-rail-keys aria-label={SHORTCUTS_TEXT.title} aria-keyshortcuts={KEYS.help} title={withKeys(SHORTCUTS_TEXT.title, 'help')} onclick={openShortcuts}>
+    <Icon name="keyboard" size={20} />
+  </button>
   <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => appVersion.openAbout()}>{appVersion.label}</button>
 </nav>
 
@@ -99,6 +104,14 @@
   }
   button.bottom {
     margin-top: auto;
+  }
+  button.keys {
+    min-height: 0;
+    padding: var(--sc-s-1);
+    color: var(--sc-muted);
+  }
+  button.keys:hover {
+    color: var(--sc-ink);
   }
   button.ver {
     min-height: 0;

@@ -23,3 +23,4 @@ export { default as CellPlot } from '../src/lib/ui/plot/CellPlot.svelte';
 export { default as SelectionChip } from '../src/lib/ui/plot/SelectionChip.svelte';
 export { default as SlotStrip } from '../src/lib/ui/workflows/SlotStrip.svelte';
 export { default as WorkflowsPage } from '../src/lib/ui/workflows/WorkflowsPage.svelte';
+export { default as Rail } from '../src/lib/ui/workspace/Rail.svelte';
