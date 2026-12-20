@@ -1,7 +1,7 @@
 // Settings › Memory (docs/contracts/packages-memory.md §2): the backend's memory.report, read when the page opens and
-// every 10 s while it is visible (MemorySection drives the timer), and its actions: Close a dataset held in memory (the
-// switcher's Unload with its unsaved ask), Keep latest only (restore points; asked first), Clear (caches; at once).
-// Each action toasts "Freed 0.3 GB" and reads the report again.
+// every 10 s while it is visible (MemorySection drives the timer), and its actions: Unload a dataset held in memory (the
+// Datasets page's Unload with its asks and toast), Keep latest only (restore points; asked first), Clear (caches; at
+// once). Keep latest only and Clear toast "Freed 0.3 GB"; each action reads the report again.
 import type { MemoryReport } from '../backend';
 import { dropConfirm, MEM_TEXT, memRows, type MemRow } from '../memory';
 import { datasets } from './datasets.svelte';
@@ -61,17 +61,17 @@ class MemoryPage {
     return datasets.list.find((d) => datasets.liveOf(d) === id) ?? (this.report?.datasets.find((d) => d.id === id)?.active ? datasets.current : undefined);
   }
 
-  /** why Close is off for a dataset ('' = on): the switcher's Unload rule */
-  closeBlock(id: string): string {
+  /** why Unload is off for a dataset ('' = on): the Datasets page's rule */
+  unloadBlock(id: string): string {
     const r = this.recOf(id);
     return r ? datasets.unloadBlock(r) : 'Not in this session';
   }
 
-  /** Close: the switcher's Unload (a Modified dataset asks first), then "Freed …". */
-  close(id: string) {
+  /** Unload: the Datasets page's (unsaved changes or no source ask first; "Unloaded … · … freed"). */
+  unload(id: string) {
     const r = this.recOf(id);
     if (!r || datasets.unloadBlock(r)) return;
-    datasets.unload(r.id, (freed) => this.freed(freed));
+    void datasets.unload(r.id)?.then(() => this.refresh());
   }
 
   /** Keep latest only's line (the confirm). */

@@ -1,8 +1,10 @@
 <!-- The Datasets page (docs/contracts/datasets-files-pages.md §1): the memory line on top ("2.1 of 4.0 GB", Memory
      settings), a table of the datasets held (Name with "Open" on the current one, Cells × genes, Memory, Genome, Steps,
      Restore points, Saved, Location), a row's ⋯ menu, and the selected row's details on the right (320 px): source file
-     and fingerprint, opened, genomes (Genomes…), the last 3 History entries with Open History, the actions. Duplicate
-     asks first over 80 % of the memory limit. No dataset: "No datasets open" with Open…. The details panel's "Dataset
+     and fingerprint, opened, genomes (Genomes…), the last 3 History entries with Open History, the actions (primary
+     Open or Load, then Save…, Export…, Duplicate, Start over…, and the quiet Unload and Remove; docs/contracts/
+     dataset-switcher.md §2). A checkbox column: with rows checked the bulk bar ("2 selected", Merge datasets…, Unload,
+     Remove, Clear selection) replaces the memory line. Duplicate asks first over 80 % of the memory limit. No dataset: "No datasets open" with Open…. The details panel's "Dataset
      info" (title, the checklist chip, "Edit…") opens the Info sub-page (docs/contracts/dataset-info.md; DatasetInfoPage)
      in the page's place. State: state/datasetsPage.svelte.ts; the actions are the switcher's
      (state/datasets.svelte.ts). -->
@@ -31,6 +33,8 @@
   const warn = $derived(nearLimit(used, limit));
   const list = $derived(datasets.list);
   const sel = $derived(dp.selected);
+  const nChecked = $derived(dp.checkedRecs.length);
+  const bb = $derived(dp.bulkBlock);
 
   // the memory figures: on open, then every 10 s while the page is visible
   $effect(() => {
@@ -108,13 +112,23 @@
 <div class="root" data-datasets-page>
   <header class="head">
     <h1>{T.title}</h1>
-    <div class="mem" class:warn data-ds-memory>
-      <span class="figure">{r ? usageText(used, limit) : '—'}</span>
-      <span class="track" role="meter" aria-label={mp.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-        <span class="bar" style="width:{pct}%"></span>
-      </span>
-      <button type="button" class="link" data-sc="link" data-ds-memory-settings onclick={() => dp.openMemory()}>{T.memorySettings}</button>
-    </div>
+    {#if nChecked}
+      <div class="bulk" role="toolbar" aria-label={T.selected(nChecked)} data-ds-bulk>
+        <span class="count">{T.selected(nChecked)}</span>
+        <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={!!bb.merge} title={bb.merge || undefined} onclick={() => dp.bulkMerge()}>{T.merge}</button>
+        <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={!!bb.unload} title={bb.unload || undefined} onclick={() => dp.bulkUnload()}>{T.actUnload}</button>
+        <button type="button" class="btn btn-sm danger" data-sc="btn-ghost" disabled={!!bb.remove} title={bb.remove || undefined} onclick={() => dp.bulkRemove()}>{T.actRemove}</button>
+        <button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => dp.clearSelection()}>{T.clearSelection}</button>
+      </div>
+    {:else}
+      <div class="mem" class:warn data-ds-memory>
+        <span class="figure">{r ? usageText(used, limit) : '—'}</span>
+        <span class="track" role="meter" aria-label={mp.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <span class="bar" style="width:{pct}%"></span>
+        </span>
+        <button type="button" class="link" data-sc="link" data-ds-memory-settings onclick={() => dp.openMemory()}>{T.memorySettings}</button>
+      </div>
+    {/if}
   </header>
 
   {#if dp.ask}
@@ -138,6 +152,16 @@
         <table class="tbl">
           <thead>
             <tr>
+              <th scope="col" class="c-check">
+                <input
+                  type="checkbox"
+                  name="datasets-page-check-all"
+                  checked={dp.allChecked}
+                  indeterminate={nChecked > 0 && !dp.allChecked}
+                  aria-label={T.selectAll}
+                  onchange={() => dp.toggleAll()}
+                />
+              </th>
               <th scope="col" class="c-name">{T.colName}</th>
               <th scope="col" class="num">{T.colShape}</th>
               <th scope="col" class="num">{T.colMemory}</th>
@@ -155,6 +179,16 @@
               {@const saved = dp.saved(d)}
               {@const shape = datasets.shapeOf(d)}
               <tr class:on={dp.sel === d.id} aria-selected={dp.sel === d.id} data-ds-row={d.id} onclick={() => dp.select(d.id)}>
+                <td class="c-check">
+                  <input
+                    type="checkbox"
+                    name="datasets-page-check"
+                    checked={dp.checked.includes(d.id)}
+                    aria-label={T.select(d.name)}
+                    onclick={(e) => e.stopPropagation()}
+                    onchange={() => dp.toggleCheck(d.id)}
+                  />
+                </td>
                 <td class="c-name">
                   <span class="name">{d.name}</span>
                   {#if cur}<span class="open-tag" data-ds-open>{T.open}</span>{/if}
@@ -181,8 +215,14 @@
                   </button>
                   {#if dp.menu === d.id}
                     <div class="menu" role="menu" aria-label={T.rowMenu(d.name)}>
-                      {#each dp.actions(d) as a (a.label)}
-                        <button type="button" role="menuitem" disabled={!!a.dis} title={a.dis || undefined} onclick={(e) => (e.stopPropagation(), dp.act(d, a.label))}>{a.label}</button>
+                      {#each dp.menuItems(d) as a, i (i)}
+                        {#if a === 'sep'}
+                          <span role="separator" class="msep"></span>
+                        {:else}
+                          <button type="button" role="menuitem" class:danger={a.danger} disabled={!!a.dis} title={a.dis || undefined} onclick={(e) => (e.stopPropagation(), dp.act(d, a.label))}
+                            >{a.label}</button
+                          >
+                        {/if}
                       {/each}
                     </div>
                   {/if}
@@ -199,6 +239,7 @@
         {@const recent = dp.recent(sel)}
         {@const g = dp.genomes(sel)}
         {@const di = dp.infoOf(sel)}
+        {@const da = dp.details(sel)}
         <aside class="details" aria-label={sel.name} data-ds-details>
           {#if datasets.rename?.id === sel.id}
             <input
@@ -249,8 +290,17 @@
             <button type="button" class="link" data-sc="link" data-ds-open-history onclick={() => void dp.openHistory(sel.id)}>{T.openHistory}</button>
           </div>
           <div class="acts" data-ds-actions>
-            {#each dp.actions(sel) as a (a.label)}
-              <button type="button" class="btn btn-sm" data-sc="btn-ghost" disabled={!!a.dis} title={a.dis || undefined} onclick={() => dp.act(sel, a.label)}>{a.label}</button>
+            {#if da.primary}
+              {@const p = da.primary}
+              <button type="button" class="btn btn-sm" data-sc="btn-primary" data-ds-primary disabled={!!p.dis} title={p.dis || undefined} onclick={() => !p.dis && p.run()}>{p.label}</button>
+            {/if}
+            {#each da.secondary as a (a.label)}
+              <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!!a.dis} title={a.dis || undefined} onclick={() => dp.act(sel, a.label)}>{a.label}</button>
+            {/each}
+          </div>
+          <div class="quiet" data-ds-quiet>
+            {#each da.quiet as a (a.label)}
+              <button type="button" class="link" class:danger={a.danger} data-sc="link" disabled={!!a.dis} title={a.dis || undefined} onclick={() => dp.act(sel, a.label)}>{a.label}</button>
             {/each}
           </div>
         </aside>
@@ -468,6 +518,43 @@
     background: var(--sc-hover, var(--sc-surface-2));
   }
   .menu button:disabled {
+    color: var(--sc-muted);
+    cursor: default;
+  }
+  .menu button.danger:not(:disabled),
+  .link.danger:not(:disabled),
+  .bulk .danger:not(:disabled) {
+    color: var(--sc-danger-ink, var(--sc-danger));
+  }
+  .msep {
+    display: block;
+    height: 1px;
+    margin: var(--sc-s-1) 0;
+    background: var(--sc-line-soft);
+  }
+  .bulk {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: 32px;
+    font-size: var(--sc-fs-sm);
+  }
+  .count {
+    font-weight: var(--sc-fw-medium);
+    margin-right: var(--sc-s-2);
+  }
+  .c-check {
+    width: 28px;
+    padding-right: 0;
+  }
+  .quiet {
+    margin-top: auto;
+    display: flex;
+    gap: var(--sc-s-4);
+    padding-top: var(--sc-s-2);
+  }
+  .link:disabled {
     color: var(--sc-muted);
     cursor: default;
   }

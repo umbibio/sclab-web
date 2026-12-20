@@ -470,6 +470,11 @@ class S3Save {
       steps.endS3Save(id);
       if (copy) copy.done();
       else for (const h of steps.exportedHooks) h();
+      // a dataset without a source (a merge): the saved .h5ad is its source now
+      if (spec.fmt === 'h5ad') {
+        const dir = { ...spec.conn, prefix: spec.folder };
+        datasets.savedAs(spec.dsId, { kind: 'url', url: objectUrl(dir, `${spec.folder}${spec.file}`), name: spec.file, s3: dir });
+      }
       s3conn.touch(spec.conn);
       log.event(`S3 save · ${path} · done · ${((Date.now() - started) / 1000).toFixed(1)}\u00a0s · ${fmtSize(res.bytes)}${res.files > 1 ? ` · ${res.files} files` : ''}`);
       toasts.push('success', `Saved to ${path}`, { label: 'Open in S3', run: () => this.openInS3(spec) });

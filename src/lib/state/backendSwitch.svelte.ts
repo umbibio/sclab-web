@@ -249,7 +249,7 @@ class BackendSwitch {
     if (!l || l.to !== to) return;
     const toWhere = isKernel(to) ? 'Jupyter kernel' : 'the browser';
     if (l.kind === 'bare') {
-      await datasets.discard(l.id, true);
+      await datasets.discard(l.id);
       toasts.push('success', `Switched to ${toWhere} · ${l.name} closed`);
       return;
     }
