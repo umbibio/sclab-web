@@ -1,6 +1,6 @@
 // Make gene table (docs/contracts/gene-info.md §2) with the mock backend, rendered to HTML (SSR) between store calls.
 // Synthetic GFF3 / GTF text with made-up IDs (XYZ_…):
-//   1. Files: "Make gene table…" in the ⋯ menu of .gff / .gff3 / .gtf rows (and .gz), not of others;
+//   1. Files page: "Make gene table…" for .gff / .gff3 / .gtf files (and .gz), not for others;
 //   2. the dialog: the source in monospace, Feature type with counts, ID from with a sample, the amber repeats line,
 //      Columns with fill % (checked over 50%, the ID left out), Location off, the first 5 rows, "<source>_genes.tsv";
 //      the preview again on each change (the latest wins);
