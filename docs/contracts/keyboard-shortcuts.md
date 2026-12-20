@@ -78,3 +78,37 @@ Note: the modifier can change during a drag.
 | Move a slot or step | Space, then ← →, then Space |
 
 Left out of the list (standard behavior): typing to search in the catalog, wheel scrolling of the step row.
+
+---
+
+## Decisions (designer, 2026-12-20) and as built
+
+The list above is the designer's, verbatim. `src/lib/util/shortcuts.ts` holds it as data (one source): the "?" dialog,
+the Ctrl K catalog's "Keyboard shortcuts" (under "Help"), Settings › Keyboard, the rail footer's keyboard icon
+("Keyboard shortcuts · ?") and the tooltip hints ("Run · ⌘↵", "Clear selection · Esc") all read it.
+
+- **Display.** Mac: ⌘ ⌥ ⇧ ⌃ ↵, no "+" between keys, Apple's order (Mod+Shift+Enter → "⇧⌘↵"). Elsewhere:
+  "Ctrl+Shift+Enter". A modifier with the mouse (or a spelled-out key): "Shift + drag", "⇧ + drag". Dialog: 680 px,
+  "Filter shortcuts" (actions, group names and keys; "No shortcuts match"), groups in two columns, footer "Shortcuts
+  don't work while typing in a field, except in the Sample editor". Esc closes; "?" opens it outside fields.
+- **One Mod+click rule.** Mod = ⌘ on Mac, Ctrl elsewhere; a Mac never takes Ctrl+click. Where a click opens something
+  (gene rows, column rows, gene shortcuts, presets, volcano and dot plot genes, dot plot group labels), Mod+click opens
+  it in a new tab. Where a click selects cells (result category rows, 1D group labels, legend items), Mod+click keeps
+  the overlap.
+- **Legend** (with or without Split by): hover (or focus) highlights a category; a click selects its cells; Shift adds,
+  Alt removes, Mod keeps the overlap, as a drag. The old "Mod+click adds / toggles" highlight and its tooltip are gone;
+  the tooltip is "Select leiden = 3".
+- **3D zoom:** the wheel, middle-drag, a trackpad pinch (a wheel event with ctrlKey). No Mod+drag zoom.
+- **Keyboard reorder** (gene shortcuts, queued steps, Workflows slots; Alt+←/→ and the handle's plain ↑↓ are gone):
+  focus the item, Space picks it up, the arrows along the list move it (the list marks where it lands), Space or Enter
+  drops it, Esc (or focus leaving) cancels. A polite live region says each step: "Picked up · UMAP, position 2 of 4",
+  "UMAP, position 3 of 4", "Dropped · UMAP, position 3 of 4", "Move cancelled · UMAP, position 2 of 4"; a refused queue
+  drop says why ("UMAP needs Neighbors first"). ↓ on a gene shortcut opens its menu.
+- **Selection mode menu** (plot toolbar, the Alt-free way): "Replace / Add / Remove / Overlap". It sets the op of the
+  next drag, 1D range, group label or legend click, then goes back to Replace; modifier keys still override. While not
+  Replace the toolbar button reads the mode ("Add"); tooltip "Selection mode · Add · next selection only".
+- **Mod+Enter, Mod+K:** ⌘ on Mac, Ctrl elsewhere (Ctrl does nothing on a Mac).
+
+Invented here (please review): the catalog group "Help"; the reorder messages above; the mode tooltip "… · next
+selection only"; the mode menu's key hints (⇧ / ⌥ / ⌘ beside Add / Remove / Overlap); the Workflows strip hint "Drag or
+Space, then ← → to reorder"; the combine icon on the mode button.
