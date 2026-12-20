@@ -212,6 +212,8 @@ export interface DatasetJob {
   back?: string;
   /** switch and load: the dataset being opened (the top-bar chip's "Opening pbmc-12k") */
   name?: string;
+  /** the top-bar chip's text instead ("Loading pbmc-12k": a Not loaded dataset clicked) */
+  chip?: string;
   /** backend (the backend switch, backendSwitch.svelte.ts): Cancel calls this instead of interrupting Python (it aborts
    *  a transfer and interrupts whichever backend runs), and shows always, with this note ("pbmc stays in the browser") */
   onCancel?: () => void;

@@ -7,7 +7,7 @@
 // backendSwitch (cancel stays, switch takes over without a toast of its own); Remember on this device on and off; the
 // token is never in app state, a toast, the log, the bug report or the URL; the connection's states drive the top bar,
 // the toasts (disconnected + Retry, reconnected, restarted + Reopen) and the locks (Run, step actions, Keep/Drop/Label);
-// the v1 limits' gating (switcher, Close note, Unload, size-check wording, boot screen causes, packages list reset).
+// the v1 limits' gating (switcher, Unload, size-check wording, boot screen causes, packages list reset).
 //
 //   node scripts/test-kernel-ui.mjs
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ for (const m of ['log', 'info', 'warn', 'error', 'debug']) {
 const S = await import(pathToFileURL(join(out, 'state.js')).href);
 const { backendFactories, MockBackend, KernelBackend, KERNEL_FILES, MIN_SCLAB, runtime, backendSwitch, kernelUi, installCommand, failureOf } = S;
 const { readRemembered, REMEMBER_KEY, KC_NA, hostLock, backendButton, KERNEL_DISCONNECTED, REOPEN_FIRST } = S;
-const { dataset, datasets, CLOSE_TEXT, steps, selectRun, packages, toasts, log, openPending, bugReport, verdict, headline, kernelCauses, stripModel } = S;
+const { dataset, datasets, steps, selectRun, packages, toasts, log, openPending, bugReport, verdict, headline, kernelCauses, stripModel } = S;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -244,7 +244,7 @@ try {
   ok(packages.info !== infoBefore, 'the packages list of the browser is gone after the switch (read again from the kernel)');
 
   // ---- the v1 limits with no dataset
-  eq([datasets.noStore, datasets.unloadBlock({ id: 'x', copy: 1, source: { kind: 'url', url: 'u' }, live: null })], [true, 'Not in kernel memory'], 'switcher: no storage, Unload of a dataset not in kernel memory disabled with the reason');
+  eq([datasets.noStore, datasets.unloadBlock({ id: 'x', copy: 1, source: { kind: 'url', url: 'u' }, live: null })], [true, 'Already unloaded'], 'no storage: Unload of a dataset not in kernel memory disabled, "Already unloaded"');
   const v = verdict({ format: 'h5ad', bytes: 1e9, n_obs: 100000, n_vars: 30000, matrices: [{ name: 'X', nnz: 5e7 }] }, null, null, false, { used: 3.1e9 });
   eq([v.head, v.items.find((i) => i.name === 'Full pipeline')?.text.includes('kernel uses 3.1'), v.memValue.endsWith('of 17.2\u00a0GB')], ['Fits this kernel', true, true], 'size check: against the kernel');
   eq(verdict({ format: 'h5ad', bytes: 1e9, n_obs: 100000, n_vars: 30000, matrices: [{ name: 'X', nnz: 5e7 }] }, null).head, 'Fits this browser', 'size check without a kernel host: the browser wording');
@@ -434,9 +434,6 @@ try {
     eq(runtime.conn.state, 'connected', 'no dataset: connected after the restart');
     for (const m of ['packages.list', 'packages.plan', 'packages.install']) delete fake.handlers[m];
   }
-
-  // ---- Close of a modified dataset with a kernel: the no-storage note
-  eq(CLOSE_TEXT.noKernelStorage, 'No dataset storage with a Jupyter kernel', 'Close note with a kernel');
 
   // ---- Disconnect: back to the browser (no dataset: at once)
   await until(() => !steps.busy, 'idle');

@@ -71,7 +71,8 @@
       const what = job.dataset.kind === 'load' ? LOAD_LABEL : 'Merge';
       if (job.phase === 'cancelling') return `${what} canceling…`;
       if (job.phase === 'native') return `${what} not interruptible`;
-      // switching or opening: "Opening pbmc-12k"
+      // switching or opening: "Opening pbmc-12k"; a Not loaded dataset: "Loading pbmc-12k"
+      if (job.dataset.chip) return job.dataset.chip;
       if (job.dataset.name && (job.dataset.kind === 'switch' || job.dataset.kind === 'load')) return STRIP_TEXT.opening(job.dataset.name);
       return `${job.dataset.title} · ${elapsed}`;
     }
@@ -148,9 +149,7 @@
     }
     if (!datasets.menu || e.key !== 'Escape') return;
     e.preventDefault();
-    if (datasets.rename) datasets.rename = null;
-    else if (datasets.rowMenu) datasets.rowMenu = '';
-    else datasets.closeMenu();
+    datasets.closeMenu();
   }
 
   async function toggleFs() {

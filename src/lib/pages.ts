@@ -48,7 +48,18 @@ export const DS_TEXT = {
   actExport: 'Export…',
   actDuplicate: 'Duplicate',
   actStartOver: 'Start over…',
-  actClose: 'Close',
+  // docs/contracts/dataset-switcher.md §2
+  actLoadOpen: 'Load and open',
+  actLoad: 'Load',
+  actUnload: 'Unload',
+  actRemove: 'Remove',
+  loadFirst: 'Load it first',
+  selected: (n: number) => `${n} selected`,
+  merge: 'Merge datasets…',
+  mergeTwo: 'Select 2 or more',
+  clearSelection: 'Clear selection',
+  selectAll: 'Select all', // invented (the header checkbox; as the Files page's)
+  select: (name: string) => `Select ${name}`, // invented (a row's checkbox; as the Files page's)
   rowMenu: (name: string) => `Actions for ${name}`, // invented (the ⋯ button's accessible name)
   copyName: (name: string) => `${name} copy`,
   /** "Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after" */

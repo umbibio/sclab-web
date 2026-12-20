@@ -7,6 +7,7 @@
 // interrupts the write); done: "Saved to data/pbmc/pbmc-12k.h5ad", the dataset marked Saved (steps.exportedHooks).
 import type { DatasetSource } from '../backend/protocol';
 import { fmtSize } from './clock.svelte';
+import { datasets } from './datasets.svelte';
 import { log } from './log.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { kernelFiles, ServerListing } from './serverFiles.svelte';
@@ -195,6 +196,12 @@ class ServerSave {
       if (!steps.serverSaveIs(id)) return;
       steps.endServerSave(id);
       for (const h of steps.exportedHooks) h();
+      // a dataset without a source (a merge, one adopted from the kernel): the saved .h5ad is its source now
+      if (spec.fmt === 'h5ad') {
+        const dir = res.path.split('/').slice(0, -1).join('/');
+        const host = kernelFiles()?.host ?? '';
+        datasets.savedAs(spec.dsId, { kind: 'server', path: res.path, name: res.path.split('/').pop() || spec.file, where: `${host}/${dir ? `${dir}/` : ''}`, bytes: res.bytes });
+      }
       log.event(`Server save · ${res.path} · done · ${((Date.now() - started) / 1000).toFixed(1)} s · ${fmtSize(res.bytes)}`);
       toasts.push('success', `Saved to ${res.path}`);
     } catch (e) {

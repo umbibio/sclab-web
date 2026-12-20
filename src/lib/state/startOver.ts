@@ -21,7 +21,7 @@ export const SO_TEXT = {
   noMatch: 'No matching columns',
   keeps: (n: number) => `Keeps ${fmtCount(n, 'column')}`,
   dropped: (n: number) => `${fmtInt(n)} dropped ${n === 1 ? 'cell comes' : 'cells come'} back · kept columns are empty for them`,
-  note: 'You can go back from History until you close the dataset',
+  note: 'You can go back from History until you unload the dataset',
   cancel: 'Cancel',
   run: 'Start over',
   job: 'Starting over',

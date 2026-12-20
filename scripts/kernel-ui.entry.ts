@@ -10,7 +10,7 @@ export { backendSwitch } from '../src/lib/state/backendSwitch.svelte';
 export { kernelUi, installCommand, failureOf, readRemembered, REMEMBER_KEY, KC_NA } from '../src/lib/state/kernel.svelte';
 export { hostLock, backendButton, KERNEL_DISCONNECTED, REOPEN_FIRST } from '../src/lib/state/kernelLock.svelte';
 export { dataset } from '../src/lib/state/dataset.svelte';
-export { datasets, CLOSE_TEXT } from '../src/lib/state/datasets.svelte';
+export { datasets } from '../src/lib/state/datasets.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
 export { selectRun } from '../src/lib/state/selectRun.svelte';
 export { packages, refusalText, targetLine, manifestLine } from '../src/lib/state/packages.svelte';

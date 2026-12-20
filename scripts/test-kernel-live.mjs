@@ -3,7 +3,8 @@
 // scripts/fake-jupyter.mjs, whose comm answers come from MockBackend in its live mode (a kernel's registry of datasets).
 // No DOM, no Python. Checks: opens add (both live, "In kernel · 1.1 GB"), a live row switches at once (dataset.activate,
 // no stage, no open, toast "Switched to …"), each dataset keeps its History, Unload (clean at once with its toast;
-// Modified asks "Unload …?"), a Not loaded row loads again from its source, "Not enough kernel memory" before an open
+// Modified asks "Unload …?"), Remove (always asks; the current one switches to the next loaded), a Not loaded row
+// loads again from its source (its source gone: the ask), "Not enough kernel memory" before an open
 // (the checklist, the primary's label, Unload and open), the size check counting the live datasets, the merge of live
 // datasets (checked by default, nothing staged, the inputs stay live), the switch to the browser (the confirm's notes and
 // Export… link, the kernel kept and detached, the rows In kernel and disabled), back to the kernel (reattached, the rows
@@ -132,7 +133,7 @@ try {
 
   await openServer('bladder.h5ad');
   await until(() => datasets.current?.name === 'bladder' && !steps.busy, 'bladder open');
-  const B = datasets.current;
+  let B = datasets.current;
   eq(await live(), ['pbmc', 'bladder'], 'the kernel holds both');
   eq([datasets.isLive(A), datasets.isLive(B), A.edit], [true, true, 'Modified'], 'both live; pbmc kept its edit state');
   eq(datasets.liveRecs.map((d) => [d.name, LIVE_TEXT.tag(d.bytes)]), [['pbmc', 'In kernel · 1.1 GB'], ['bladder', 'In kernel · 1.1 GB']], 'rows: In kernel · 1.1 GB, the current one too');
@@ -162,100 +163,76 @@ try {
   await until(() => datasets.currentId === A.id && !steps.busy && lastToast() === 'Switched to pbmc', 'back to pbmc');
   D.edit = '';
   datasets.remove(D.id);
+  eq(datasets.dialog, { kind: 'remove', ids: [D.id] }, 'Remove asks');
+  await datasets.doRemove();
   await until(() => !datasets.list.includes(D), 'the copy removed');
   await sleep(50);
   eq((await live()).sort(), ['bladder', 'pbmc'], 'the kernel freed the copy');
 
-  // ---- Unload: the current one can't; a clean one at once; a Modified one asks
-  eq(datasets.unloadBlock(A), 'Current dataset', 'Unload: not the current one');
+  // ---- Unload (docs/contracts/dataset-switcher.md): a clean one at once; a Modified one asks
   datasets.unload(B.id);
   await until(() => !datasets.isLive(B), 'bladder unloaded');
-  eq(lastToast(), 'Unloaded bladder · 1.1 GB freed', 'toast: Unloaded bladder · 1.1 GB freed');
+  eq(lastToast(), 'Unloaded bladder · 1.1\u00a0GB freed', 'toast: Unloaded bladder · 1.1 GB freed');
   eq(await live(), ['pbmc'], 'the kernel freed it');
-  eq(datasets.unloadBlock(B), LIVE_TEXT.notLive, 'Unload of a row not in memory: disabled');
+  eq([datasets.unloadBlock(B), datasets.notLoaded(B), datasets.rowLine(B)], ['Already unloaded', true, { shape: '', status: 'Not loaded', amber: false }], 'Unload of a row not in memory: disabled; the row says Not loaded');
 
-  // bladder again: Not loaded, the load ask, from its source
+  // bladder again: Not loaded, the size check passes, it loads from its source at once
   datasets.pick(B.id);
-  eq(datasets.dialog, { kind: 'load', id: B.id }, 'Not loaded: the load ask');
-  datasets.confirmLoad();
   await until(() => datasets.currentId === B.id && !steps.busy, 'bladder loaded again');
+  eq(datasets.dialog, null, 'no ask');
   ok(datasets.isLive(B) && datasets.isLive(A), 'both live again');
   datasets.unload(A.id);
-  eq(datasets.dialog, { kind: 'unload', id: A.id }, 'Unload of Modified pbmc: asks first');
+  eq(datasets.dialog, { kind: 'unload', ids: [A.id] }, 'Unload of Modified pbmc: asks first');
   datasets.closeDialog();
   ok(datasets.isLive(A), 'Cancel: pbmc stays');
 
-  // ---- Remove on a live row: a Modified one asks (Cancel / Export… / Remove), a clean one goes at once and Undo reloads it
+  // ---- Remove always asks; unsaved changes add their clause and Save…
   datasets.remove(A.id);
-  eq(datasets.dialog, { kind: 'removeLive', id: A.id }, 'Remove of Modified live pbmc: asks first');
+  eq(datasets.askView, { kind: 'remove', title: 'Remove pbmc?', line: "its History and restore points go too · the file itself isn't touched · unsaved changes are lost", note: '', save: A.id }, 'Remove of Modified pbmc: the ask with Save…');
   datasets.closeDialog();
   ok(datasets.list.includes(A) && datasets.isLive(A), 'Cancel: pbmc stays, live');
   kcalls.length = 0;
   datasets.remove(B.id); // bladder: current, clean
+  eq(datasets.askView.line, "its History and restore points go too · the file itself isn't touched", 'Remove of clean bladder: the ask');
+  await datasets.doRemove();
   await until(() => datasets.currentId === A.id && !steps.busy, 'bladder removed, pbmc current');
-  eq([datasets.dialog, datasets.list.includes(B), lastToast()], [null, false, 'Removed bladder'], 'Remove of a clean live row: at once, toast with Undo');
-  await until(() => kcalls.includes('dataset.unload'), 'the kernel was told to free bladder');
+  eq([datasets.dialog, datasets.list.includes(B), lastToast(), toasts.msgs.at(-1).act ?? null], [null, false, 'Removed bladder · switched to pbmc', null], 'Remove of the current one: switched to the next loaded; no Undo');
+  ok(kcalls.includes('dataset.close'), 'the kernel was told to free bladder');
   eq(await live(), ['pbmc'], 'the kernel freed bladder');
-  kcalls.length = 0;
-  const undoMsg = toasts.msgs.at(-1);
-  eq(undoMsg.act?.label, 'Undo', 'Removed bladder: Undo');
-  toasts.act(undoMsg.id);
-  await until(() => datasets.currentId === B.id && datasets.isLive(B) && !steps.busy, 'Undo: bladder reloaded from its source');
-  ok(datasets.list.includes(B) && kcalls.includes('dataset.open'), 'Undo: back in the list, loaded again from the source (live, not Not loaded)');
-  eq((await live()).sort(), ['bladder', 'pbmc'], 'the kernel holds both again');
+  await openServer('bladder.h5ad');
+  await until(() => datasets.current?.name === 'bladder' && !steps.busy, 'bladder opened again');
+  B = datasets.current;
 
   // ---- not enough kernel memory before an open
   await openServer('cells.h5ad');
   await until(() => datasets.current?.name === 'cells' && !steps.busy, 'cells open');
-  const C = datasets.current;
+  let C = datasets.current;
   datasets.pick(B.id);
   await until(() => datasets.currentId === B.id && !steps.busy && lastToast() === 'Switched to bladder', 'back to bladder');
 
-  // ---- Undo of a Remove on a live row that is not current: restored in the kernel, still not current
+  // ---- Remove of a live row that is not current: freed in the kernel, the current one stays
   {
-    const was = JSON.stringify(dataset.summary);
-    const stepsWas = JSON.stringify(steps.list);
     kcalls.length = 0;
     datasets.remove(C.id);
+    await datasets.doRemove();
     await until(() => !datasets.list.includes(C) && kcalls.includes('dataset.unload'), 'cells removed, the kernel told to free it');
     eq(await live(), ['pbmc', 'bladder'], 'the kernel freed cells');
-    eq([datasets.currentId, datasets.liveRecs.map((d) => d.name)], [B.id, ['pbmc', 'bladder']], 'Remove of a non-current live row: bladder stays current');
-    const undo2 = toasts.msgs.at(-1);
-    eq([undo2.text, undo2.act?.label], ['Removed cells', 'Undo'], 'Removed cells: Undo');
-    kcalls.length = 0;
-    // a slow read: longer than a toast's 4 s, which must stay
-    const openIt = fake.handlers['dataset.open'];
-    fake.handlers['dataset.open'] = async (p) => (await sleep(4300), openIt(p));
-    toasts.act(undo2.id);
-    const restoring = toasts.msgs.at(-1);
-    eq([restoring.text, toasts.shown.includes(restoring.id)], ['Restoring cells', true], 'toast while it reloads: Restoring cells');
-    ok(datasets.list.includes(C) && !datasets.isLive(C), 'back in the list, Not loaded until it is read');
-    await sleep(4200);
-    eq(toasts.shown.includes(restoring.id), true, 'still shown after 4 s: it stays while loading');
-    await until(() => datasets.isLive(C), 'cells live again');
-    fake.handlers['dataset.open'] = openIt;
-    eq(toasts.shown.includes(restoring.id), false, 'the toast closes once it is live');
-    eq([datasets.currentId, JSON.stringify(dataset.summary), JSON.stringify(steps.list)], [B.id, was, stepsWas], 'the current dataset, its summary and steps did not change');
-    ok(kcalls.includes('dataset.open') && !kcalls.includes('dataset.activate'), 'the read added a slot, no activate');
-    eq([(await py.call('dataset.live', {})).active, dataset.summary.live_id], [B.live, B.live], "the kernel's active dataset is still bladder");
-    eq([(await live()).sort(), LIVE_TEXT.tag(C.bytes), toasts.msgs.at(-1).text], [['bladder', 'cells', 'pbmc'], LIVE_TEXT.tag(1.1 * GB), 'Restoring cells'], 'the row tag is In kernel again; no other toast');
-    // switching to it later: its own summary and History
-    datasets.pick(C.id);
-    await until(() => datasets.currentId === C.id && !steps.busy && lastToast() === 'Switched to cells', 'switched to restored cells');
-    eq([dataset.summary.name, dataset.summary.history.length, datasets.editOf(C)], ['cells', 3, ''], 'the restored dataset: its own summary and History (a fresh read: 3 base steps, none of the current dataset)');
+    eq([datasets.currentId, datasets.liveRecs.map((d) => d.name), lastToast()], [B.id, ['pbmc', 'bladder'], 'Removed cells'], 'Remove of a non-current live row: bladder stays current');
+    await openServer('cells.h5ad');
+    await until(() => datasets.current?.name === 'cells' && !steps.busy, 'cells open again');
+    C = datasets.current;
+    // its source gone: the load fails to find it, the ask "Can't load cells · the original file isn't available"
     datasets.pick(B.id);
-    await until(() => datasets.currentId === B.id && !steps.busy && lastToast() === 'Switched to bladder', 'back to bladder again');
-    // a read that fails: the load error toast, the row stays Not loaded, the current dataset untouched
-    kcalls.length = 0;
-    datasets.remove(C.id);
-    await until(() => !datasets.list.includes(C) && kcalls.includes('dataset.unload'), 'cells removed again');
-    fake.handlers['dataset.open'] = () => ({ error: { type: 'OSError', message: 'disk gone' } });
-    toasts.act(toasts.msgs.at(-1).id);
-    await until(() => toasts.msgs.at(-1).kind === 'error', 'restore failed');
-    eq([toasts.msgs.at(-1).text, datasets.isLive(C), datasets.currentId, toasts.shown.some((id) => toasts.msgs.find((m) => m.id === id)?.text === 'Restoring cells')], ["Can't load cells · disk gone", false, B.id, false], 'a failed restore: the load error toast, Not loaded, bladder current, no stuck toast');
-    fake.handlers['dataset.open'] = openIt;
+    await until(() => datasets.currentId === B.id && !steps.busy, 'bladder current');
+    await datasets.unload(C.id);
+    const openIt = fake.handlers['dataset.open'];
+    fake.handlers['dataset.open'] = () => ({ error: { type: 'FileNotFoundError', message: 'data/cells.h5ad' } });
     datasets.pick(C.id);
-    datasets.confirmLoad();
+    await until(() => datasets.dialog?.kind === 'gone' && !steps.busy, 'the source-gone ask');
+    eq([datasets.askView.title, datasets.askView.line, datasets.currentId], ["Can't load cells", "the original file isn't available · Remove also drops its History", B.id], 'source gone: the ask; bladder stays current');
+    fake.handlers['dataset.open'] = openIt;
+    datasets.closeDialog();
+    datasets.pick(C.id);
     await until(() => datasets.currentId === C.id && !steps.busy, 'cells loaded again');
     datasets.pick(B.id);
     await until(() => datasets.currentId === B.id && !steps.busy, 'bladder current once more');

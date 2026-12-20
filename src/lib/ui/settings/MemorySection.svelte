@@ -1,6 +1,6 @@
 <!-- Settings › Memory (docs/contracts/packages-memory.md §2): a bar "2.1 of 4.0 GB" labelled "Browser memory" or "Kernel
      memory" (a muted "· estimate" when not measured), amber over 80 % with "Close to the limit · free memory below".
-     Rows: the open dataset, the other datasets held (Close: the switcher's Unload with its unsaved ask), restore points
+     Rows: the open dataset, the other datasets held (Unload: the Datasets page's, with its asks), restore points
      (Keep latest only, asked first in the row), caches (Clear, at once), Other (the remainder, muted). Unknown sizes "—"
      ("Size unknown"). Read on open and every 10 s while the page is visible (state/memoryPage.svelte.ts). -->
 <script lang="ts">
@@ -63,15 +63,15 @@
             <span role="cell" class="size" title={row.bytes == null ? MEM_TEXT.unknownTip : undefined}>{sizeText(row.bytes)}</span>
             <span role="cell" class="act">
               {#if row.action === 'close' && row.id}
-                {@const block = mp.closeBlock(row.id)}
+                {@const block = mp.unloadBlock(row.id)}
                 <button
                   type="button"
                   class="btn btn-sm"
                   data-sc="btn-secondary"
-                  aria-label="{MEM_TEXT.closeBtn} {row.name}"
+                  aria-label="{MEM_TEXT.unloadBtn} {row.name}"
                   disabled={!!block || mp.busy}
                   title={block || undefined}
-                  onclick={() => mp.close(row.id!)}>{MEM_TEXT.closeBtn}</button
+                  onclick={() => mp.unload(row.id!)}>{MEM_TEXT.unloadBtn}</button
                 >
               {:else if row.action === 'keep-latest'}
                 <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={mp.busy || mp.asking} onclick={() => mp.ask()}>{MEM_TEXT.keepLatest}</button>

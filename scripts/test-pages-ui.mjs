@@ -7,7 +7,7 @@
 //      details panel (source, "Fingerprint 3f2a…9c1d", Opened, Genomes…, the last 3 History entries, Open History, the
 //      actions, the same in the ⋯ menu), Rename in place, genome tags, Duplicate (at once; over 80 % the ask "Duplicate
 //      pbmc-12k? · uses about … · … after"; a non-current one's browser copy; the toast; a dataset not loaded: off),
-//      switching to the copy (same History), Close of another row;
+//      switching to the copy (same History), Remove of another row;
 //   2. Files: empty ("No files yet · drop them here or use Add files"), the toolbar (Filter files, Group by and its
 //      options, the chips and their menus, "Genome: ME49 ×", the column menu, Add files), the table (sticky header,
 //      sort marks, kind names, group rows with counts, collapse, virtualized), "No files match · Clear filters", the
@@ -680,13 +680,17 @@ class FakeServer {
   has(h, 'data-ds-genomes', 'Genomes…');
   has(h, 'data-ds-recent', 'the last History entries');
   has(text(h), 'Open History', 'Open History');
-  order(text(h).slice(text(h).indexOf('Open History')), ['Open', 'Rename', 'Save…', 'Export…', 'Duplicate', 'Start over…', 'Close'], 'the actions in order');
-  has(h, 'disabled="" title="Already open"', 'Open: off on the open one');
-  // the ⋯ menu: the same actions
+  // the details: no primary on the open one; Save…, Export…, Duplicate, Start over…; quiet Unload, Remove
+  hasnt(h, 'data-ds-primary', 'no Open on the open one');
+  order(text(h).slice(text(h).indexOf('Open History')), ['Save…', 'Export…', 'Duplicate', 'Start over…', 'Unload', 'Remove'], 'the actions in order');
+  has(h, 'data-ds-quiet', 'Unload and Remove as quiet text buttons');
+  // the ⋯ menu (docs/contracts/dataset-switcher.md §2)
   dp.toggleMenu(A.id);
   h = html(DatasetsPage);
   has(h, `role="menu" aria-label="${DS_TEXT.rowMenu('pbmc-12k')}"`, 'the ⋯ menu');
-  eq((h.match(/role="menuitem"/g) ?? []).length, 7, 'its seven actions');
+  eq((h.match(/role="menuitem"/g) ?? []).length, 8, 'its eight actions');
+  eq((h.match(/role="separator" class="msep"/g) ?? []).length, 3, 'three dividers');
+  has(h, 'disabled="" title="Already open">Open<', 'Open: off on the open one');
   dp.menu = null;
   // Open History
   await dp.openHistory(A.id);
@@ -750,13 +754,15 @@ class FakeServer {
   const X = { ...JSON.parse(JSON.stringify(C)), id: 'dX', name: 'bladder', copy: null, live: null, source: { kind: 'url', url: 'http://example.test/bladder.h5ad' } };
   datasets.list = [...datasets.list, X];
   const xr = datasets.list.find((d) => d.id === 'dX');
-  eq(datasets.dupBlock(xr), 'Load into memory first', 'not loaded: Duplicate off with its tooltip');
   dp.select('dX');
-  has(html(DatasetsPage), 'disabled="" title="Load into memory first">Duplicate<', 'shown off');
+  has(html(DatasetsPage), 'disabled="" title="Load it first">Duplicate<', 'not loaded: Duplicate off, "Load it first"');
   has(text(html(DatasetsPage)), '—', 'Memory "—"');
-  // Close of another row: it leaves the list
-  dp.act(xr, 'Close');
-  await until(() => !datasets.list.some((d) => d.id === 'dX'), 'closed');
+  // Remove of another row: asks, then it leaves the list
+  dp.act(xr, 'Remove');
+  eq(datasets.dialog, { kind: 'remove', ids: ['dX'] }, 'Remove asks');
+  await datasets.doRemove();
+  await until(() => !datasets.list.some((d) => d.id === 'dX'), 'removed');
+  eq(lastToast(), 'Removed bladder', 'the toast, no Undo');
 
   // switching to the copy: the same History
   const before = dataset.summary.history.map((e) => e.step);
