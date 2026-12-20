@@ -227,6 +227,23 @@ const tabs0 = plots.tabs.length;
 eq(plotPresets.apply('umap_clusters', { newTab: true }), true, 'presets: Cmd/Ctrl opens it in a new tab');
 eq([plots.tabs.length, plots.current !== MAIN, plots.shownControls.color, JSON.stringify(plots.mainControls) === before], [tabs0 + 1, true, 'leiden', true], 'presets: the new tab colored by leiden, the main plot as it was');
 eq(plotPresets.label, 'UMAP by cluster', 'presets: the label follows the tab in view');
+// one Mod+click rule (keyboard shortcuts 2026-12-20): Ctrl elsewhere, ⌘ on a Mac, never Ctrl+click on a Mac
+const setPlatform = (platform) => Object.defineProperty(globalThis, 'navigator', { value: { platform, userAgent: 'node' }, configurable: true });
+const nav0 = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+const pickTabs = (e) => {
+  plots.reset();
+  plots.focus(MAIN);
+  const t0 = plots.tabs.length;
+  plotPresets.pick('umap_clusters', e);
+  return plots.tabs.length - t0;
+};
+plots.focus(MAIN);
+setPlatform('Linux x86_64');
+eq([pickTabs({ ctrlKey: true }), pickTabs({ metaKey: true }), pickTabs({})], [1, 0, 0], 'presets elsewhere: Ctrl+click a new tab; ⌘ (the Windows key) or a plain click apply in place');
+plots.focus(MAIN);
+setPlatform('MacIntel');
+eq([pickTabs({ metaKey: true }), pickTabs({ ctrlKey: true }), pickTabs({})], [1, 0, 0], 'presets on a Mac: ⌘+click a new tab; Ctrl+click (a right click there) does not');
+if (nav0) Object.defineProperty(globalThis, 'navigator', nav0);
 d76.noPresets = true;
 await results.reload();
 eq([plotPresets.list.length, plotPresets.label], [0, 'Presets'], 'presets: none apply: the list empty');

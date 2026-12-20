@@ -184,6 +184,35 @@ eq(queue.move(0, 2), 'UMAP needs Neighbors first', 'tray: Neighbors after UMAP i
 eq([queue.move(2, 1), queue.keys], ['', [NB, CL, UMAP]], 'tray: Cluster before UMAP (both need Neighbors) moves');
 queue.move(2, 1);
 eq(queue.keys, [NB, UMAP, CL], 'tray: and back');
+// the keyboard reorder on a handle (util/reorder; replaces plain ↑↓): Space picks up, ↑↓ move, Space / Enter drops,
+// Esc cancels; each step said in the tray's live region
+{
+  const K = (key, o = {}) => ({ key, ...o });
+  eq(queue.reorderKey(CL, K('ArrowUp')), false, 'keys: ↑ alone does nothing any more (focus, Space first)');
+  eq(queue.keys, [NB, UMAP, CL], 'keys: unchanged');
+  eq([queue.reorderKey(CL, K(' ')), queue.kbd.live, queue.kbd.grab], [true, 'Picked up · Cluster, position 3 of 3', { from: 2, to: 2 }], 'keys: Space picks Cluster up');
+  eq([queue.reorderKey(CL, K('ArrowUp')), queue.kbd.live], [true, 'Cluster, position 2 of 3'], 'keys: ↑ "Cluster, position 2 of 3"');
+  h = html(JobTray);
+  ok(/class="qcard[^"]*\bover\b[^"]*"[^>]*data-queued="[^"]*umap/.test(h) && /class="qcard[^"]*\bdragging\b[^"]*"[^>]*data-queued="[^"]*cluster/.test(h), 'keys: the tray marks where it lands (as a drag)');
+  ok(h.includes('data-reorder-live') && text(h).includes('Cluster, position 2 of 3'), 'keys: the tray\'s live region says it');
+  eq(queue.keys, [NB, UMAP, CL], 'keys: nothing moved before the drop');
+  eq([queue.reorderKey(CL, K('Enter')), queue.keys, queue.kbd.live, queue.kbd.grab], [true, [NB, CL, UMAP], 'Dropped · Cluster, position 2 of 3', null], 'keys: Enter drops');
+  queue.reorderKey(CL, K(' '));
+  queue.reorderKey(CL, K('ArrowDown'));
+  eq([queue.reorderKey(CL, K('Escape')), queue.keys, queue.kbd.live], [true, [NB, CL, UMAP], 'Move cancelled · Cluster, position 2 of 3'], 'keys: Esc cancels, the order as it was');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  eq([queue.reorderKey(UMAP, K(' ')), queue.keys, queue.kbd.live], [true, [NB, CL, UMAP], 'UMAP needs Neighbors first'], 'keys: a refused drop says why, nothing moves');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.kbd.blur(UMAP, { count: 3, label: 'UMAP' });
+  eq([queue.kbd.grab, queue.kbd.live], [null, 'Move cancelled · UMAP, position 3 of 3'], 'keys: focus leaving the handle cancels');
+  queue.reorderKey(UMAP, K(' '));
+  queue.reorderKey(UMAP, K('ArrowUp'));
+  queue.reorderKey(UMAP, K(' '));
+  eq(queue.keys, [NB, UMAP, CL], 'keys: and back');
+}
 // the ⋯ menu is a popover outside the tray's scroll area: portaled, fixed to the button, flips above, closes on scroll
 {
   const src = readFileSync(join(root, 'src/lib/ui/workspace/JobTray.svelte'), 'utf8');
