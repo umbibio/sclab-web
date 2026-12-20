@@ -12,6 +12,7 @@ export { startOver, StartOverForm } from '../src/lib/state/startOver.svelte';
 export { SO_TEXT, SO_FILTER_ABOVE, STARTED_OVER, startOverText } from '../src/lib/state/startOver';
 export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { default as StartOverDialog } from '../src/lib/ui/workspace/StartOverDialog.svelte';
-export { default as DatasetMenu } from '../src/lib/ui/workspace/DatasetMenu.svelte';
+export { datasetsPage } from '../src/lib/state/datasetsPage.svelte';
+export { default as DatasetsPage } from '../src/lib/ui/datasets/DatasetsPage.svelte';
 export { default as HistoryTab } from '../src/lib/ui/history/HistoryTab.svelte';
 export { default as DataPage } from '../src/lib/ui/history/DataPage.svelte';

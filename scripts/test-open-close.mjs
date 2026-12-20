@@ -2,9 +2,11 @@
 // the mock backend: Vite bundles the stores with the Svelte plugin (runes), then the flows the components drive run
 // through the same objects. No DOM, no Python. Checks: Open dataset… with one open (loader on, Back keeps the current
 // one, the size check's Cancel changes nothing, Open is the job "Opening dataset", a taken name gets " (2)", a
-// modified dataset is written to browser storage first, Cancel of the job goes back); the No-dataset state (nothing
-// current, loader on, a row loads, Open works); Close (clean at once; modified asks: Cancel, Keep in browser, Discard
-// changes for a sourced and a merged dataset; no browser storage); reopening a file whose entry is Not loaded (same entry and name) or In browser (a new " (2)").
+// modified dataset is written to browser storage first, Cancel of the job goes back); Unload of the current dataset
+// (docs/contracts/dataset-switcher.md: clean at once and the next loaded one becomes current; unsaved changes ask;
+// none left: the No-dataset state; a merged one leaves the list); the No-dataset state (nothing current, loader on, a
+// Not loaded row loads at once, Open works); reopening a file whose entry is Not loaded (same entry and name) or In
+// browser (a new " (2)"); Remove of several and of the only dataset.
 //
 //   node scripts/test-open-close.mjs
 import { mkdtempSync } from 'node:fs';
@@ -29,7 +31,7 @@ globalThis.location = { protocol: 'http:', search: '?backend=mock' };
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) };
 globalThis.document = { createElement: () => ({ click() {}, remove() {}, set download(v) {} }), body: { appendChild() {} } };
-const { datasets, dataset, runtime, steps, toasts, ui, openPending, CLOSE_TEXT, OPEN_TITLE } = await import(pathToFileURL(join(out, 'state.js')).href);
+const { datasets, dataset, runtime, steps, toasts, ui, openPending, sizeText, OPEN_TITLE } = await import(pathToFileURL(join(out, 'state.js')).href);
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -124,12 +126,26 @@ await c;
 await until(() => !steps.busy, 'cancel done');
 eq([names(), datasets.current?.name, lastToast(), dataset.pending, datasets.loaderOpen], [['pbmc', 'pbmc (2)', 'bladder'], 'bladder', 'Opening canceled · back to bladder', null, false], 'Cancel: back to bladder, no kidney record');
 
-// ---------- Close: a clean dataset closes at once ----------
+// ---------- Unload of the current dataset: the next loaded one becomes current ----------
 const bladder = datasets.current;
-eq(datasets.editOf(bladder), '', 'bladder is clean');
+const pbmc2 = datasets.list.find((d) => d.name === 'pbmc (2)');
+eq([datasets.editOf(bladder), pbmc2.copy != null], ['', true], 'bladder is clean, pbmc (2) in browser storage');
 calls.length = 0;
-await datasets.close(bladder.id);
-eq([datasets.dialog, steps.job.phase, datasets.currentId, calls.includes('snapshot.save'), calls.includes('dataset.close'), lastToast()], [null, 'idle', null, false, true, 'Closed bladder'], 'clean close: at once, no dialog, no job, Python freed');
+await datasets.unload(bladder.id);
+eq([datasets.dialog, datasets.currentId, bladder.copy, datasets.notLoaded(bladder), calls.includes('snapshot.save'), calls.includes('dataset.close')], [null, pbmc2.id, null, true, false, true], 'clean: no ask, freed, Not loaded, the next loaded one (pbmc (2)) is current');
+eq(lastToast(), `Unloaded bladder · ${sizeText(bladder.bytes)} freed · switched to pbmc (2)`, 'toast: freed, switched to');
+
+// ---------- Unload with unsaved changes asks; none left: the empty state ----------
+eq(datasets.editOf(pbmc2), 'Modified', 'pbmc (2) has unsaved changes');
+datasets.unload(pbmc2.id);
+eq([datasets.dialog, datasets.askView], [{ kind: 'unload', ids: [pbmc2.id] }, { kind: 'unload', title: 'Unload pbmc (2)?', line: 'unsaved changes are lost', note: '', save: pbmc2.id }], 'the ask: Cancel / Save… / Unload');
+datasets.closeDialog();
+eq([datasets.currentId, datasets.dialog], [pbmc2.id, null], 'Cancel: nothing changes');
+datasets.unload(pbmc2.id);
+calls.length = 0;
+await datasets.doUnload();
+eq([datasets.none, pbmc2.copy, pbmc2.edit, datasets.notLoaded(pbmc2), calls.includes('snapshot.delete'), calls.includes('snapshot.save')], [true, null, '', true, true, false], 'Unload: the copy deleted, nothing saved, Not loaded');
+eq(/^Unloaded pbmc \(2\) · .+ freed$/.test(lastToast()), true, 'toast "Unloaded pbmc (2) · … freed"');
 
 // ---------- the No-dataset state ----------
 eq([datasets.none, datasets.loader, dataset.summary, dataset.pending, ui.section, ui.viewOnly, steps.list.length], [true, true, null, null, 'analyze', false, 0], 'No dataset: nothing open, the loader shows, stores reset');
@@ -137,67 +153,48 @@ eq([datasets.loaderOpen, datasets.backLink], [false, null], 'no Back link withou
 datasets.loaderOpen = true; // a leftover flag in the No-dataset state shows no Back link either
 eq(datasets.backLink, null, 'No dataset: no Back link even with loaderOpen set');
 datasets.loaderOpen = false;
-// a row loads it: job "Loading dataset", toast "Loaded <name>"
-const pbmc2 = datasets.list.find((d) => d.name === 'pbmc (2)');
+// a Not loaded row loads at once (the size check passes): job "Loading dataset", toast "Loaded <name>"
 datasets.pick(pbmc2.id);
 await until(() => !steps.busy && datasets.currentId === pbmc2.id, 'load from none');
-eq([lastToast(), datasets.none], ['Loaded pbmc (2)', false], 'a row loads from No dataset');
-pbmc2.baseHist = doneHist();
-eq(datasets.editOf(pbmc2), '', 'pbmc (2) is clean now');
-await datasets.close(pbmc2.id);
+eq([lastToast(), datasets.none, datasets.editOf(pbmc2)], ['Loaded pbmc (2)', false, ''], 'a row loads from No dataset, clean from its source');
+await datasets.unload(pbmc2.id);
 eq(datasets.none, true, 'No dataset again');
 // Open from No dataset: the loader's size check, one job
 await openFromLoader('http://example.test/liver.h5ad');
 eq([datasets.current?.name, lastToast(), datasets.none], ['liver', 'Opened liver', false], 'Open from No dataset');
 
-// ---------- Close: a modified dataset asks ----------
+// Reopening the file of a Not loaded entry (no browser copy) loads into that entry: same row, same name, History from the source
 const liver = datasets.current;
 liver.baseHist = -1;
-await datasets.close(liver.id);
-eq(datasets.dialog, { kind: 'close', id: liver.id, storage: true }, 'modified: the dialog, browser storage available');
-eq(CLOSE_TEXT.title('liver'), 'Close liver?', 'dialog title');
-datasets.closeDialog();
-eq([datasets.currentId === liver.id, datasets.none], [true, false], 'Cancel: nothing changes');
-// Keep in browser: the job "Closing dataset", then none; the row is In browser and stays Modified
-calls.length = 0;
-await datasets.close(liver.id);
-const k = datasets.keepClosed(liver.id);
-eq([steps.job.dataset?.title, steps.job.lastLine], [CLOSE_TEXT.job, 'Saving liver to browser storage'], 'Keep in browser: the job Closing dataset');
-await k;
-eq([datasets.none, liver.copy != null, liver.edit, lastToast(), steps.job.phase, calls.includes('snapshot.save')], [true, true, 'Modified', 'Closed liver', 'idle', true], 'Keep in browser: written, closed, In browser · Modified');
-// reload it from its copy, modify, Discard changes: no job, the older copy is cleared too, the row turns Not loaded
-datasets.pick(liver.id);
-await until(() => datasets.currentId === liver.id && !steps.busy, 'liver from its copy');
-liver.baseHist = -1;
-calls.length = 0;
-await datasets.close(liver.id);
-await datasets.discard(liver.id);
-eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver'), lastToast()], [true, null, '', true, true, 'Closed liver · changes discarded'], 'Discard (sourced): Not loaded, copy cleared, toast');
-eq([calls.includes('snapshot.save'), calls.includes('snapshot.delete'), steps.job.phase], [false, true, 'idle'], 'Discard: no save, no job, the copy deleted');
-
-// Reopening the file of a Not loaded entry (no browser copy) loads into that entry: same row, same name, History from the source
+datasets.unload(liver.id);
+await datasets.doUnload();
+eq([datasets.none, liver.copy, liver.edit, liver.source != null, names().includes('liver')], [true, null, '', true, true], 'Unload (sourced, unsaved): Not loaded');
 const namesBefore = names();
 await openFromLoader('http://example.test/liver.h5ad');
 const liver1 = datasets.current;
-eq([liver1.id, names(), lastToast(), datasets.none], [liver.id, namesBefore, 'Opened liver', false], 'reopen after Discard: the same entry, no (2)');
+eq([liver1.id, names(), lastToast(), datasets.none], [liver.id, namesBefore, 'Opened liver', false], 'reopen after Unload: the same entry, no (2)');
 eq([liver1.baseHist, liver1.copy, liver1.edit, doneHist()], [liver1.baseHist, null, '', liver1.baseHist], 'reopen: a fresh History from the source, clean');
-// with a copy in the browser (kept, Modified) the same file gets a new entry
+// with a copy in the browser (Modified, left for another open) the same file gets a new entry
 liver1.baseHist = -1;
-await datasets.close(liver1.id);
-await datasets.keepClosed(liver1.id);
-eq([liver1.copy != null, liver1.edit], [true, 'Modified'], 'liver kept in browser, Modified');
+await openFromLoader('http://example.test/kidney.h5ad');
+eq([liver1.copy != null, liver1.edit], [true, 'Modified'], 'liver written to browser storage, Modified');
 eq(datasets.reusableFor({ kind: 'url', url: 'http://example.test/liver.h5ad' }), null, 'a browser copy is never replaced');
 await openFromLoader('http://example.test/liver.h5ad');
-eq([datasets.current.name, names(), liver1.copy != null, liver1.edit], ['liver (2)', [...namesBefore, 'liver (2)'], true, 'Modified'], 'reopen with a browser copy: a new entry liver (2), the copy stays');
+eq([datasets.current.name, liver1.copy != null, liver1.edit], ['liver (2)', true, 'Modified'], 'reopen with a browser copy: a new entry liver (2), the copy stays');
 // a clean current dataset opened again stays a new entry too (it is loaded, not Not loaded)
 await openFromLoader('http://example.test/liver.h5ad');
-eq([datasets.current.name, names().length], ['liver (3)', namesBefore.length + 2], 'the current dataset opened again: another entry');
-await datasets.close(datasets.currentId);
-const l3 = datasets.list.find((d) => d.name === 'liver (3)');
-const l2 = datasets.list.find((d) => d.name === 'liver (2)');
-datasets.list = datasets.list.filter((d) => d !== l3 && d !== l2);
+eq(datasets.current.name, 'liver (3)', 'the current dataset opened again: another entry');
+// Remove (asks), several at once: they leave the list; the current one switches to the next loaded (liver, in storage)
+const extra = datasets.list.filter((d) => ['liver (2)', 'liver (3)', 'kidney'].includes(d.name)).map((d) => d.id);
+datasets.remove(extra);
+eq(datasets.askView, { kind: 'remove', title: 'Remove 3 datasets?', line: "their History and restore points go too · the files aren't touched", note: '', save: null }, 'bulk Remove: the ask');
+await datasets.doRemove();
+eq([names().some((x) => /liver \(|kidney/.test(x)), datasets.current?.name, lastToast()], [false, 'liver', 'Removed 3 datasets · switched to liver'], 'removed; switched to liver');
+eq(toasts.msgs[toasts.msgs.length - 1].act ?? null, null, 'no Undo on the toast');
+liver1.baseHist = doneHist();
+await datasets.unload(liver1.id);
 
-// ---------- Discard of a merged dataset removes it ----------
+// ---------- Unload of a merged dataset (no source) removes it ----------
 datasets.pick(pbmc2.id);
 await until(() => datasets.currentId === pbmc2.id && !steps.busy, 'pbmc (2) again');
 const [a] = datasets.list;
@@ -211,35 +208,22 @@ await until(() => !steps.busy && datasets.current?.name === 'merged', 'merge');
 const merged = datasets.current;
 eq([merged.source, datasets.editOf(merged)], [null, 'Modified'], 'merged: no source, Modified');
 const before = names().length;
-await datasets.close(merged.id);
-eq(datasets.dialog?.kind, 'close', 'merged: the dialog (the no-source line shows for a record without a source)');
+datasets.unload(merged.id);
+eq(datasets.askView, { kind: 'unload', title: 'Unload merged?', line: 'it has no source file, so it leaves the list · save it first to keep it', note: '', save: merged.id }, 'merged: the no-source ask, Save… offered');
 calls.length = 0;
-await datasets.discard(merged.id);
-eq([names().length, names().includes('merged'), datasets.none, lastToast(), calls.includes('snapshot.save')], [before - 1, false, true, 'Closed merged · changes discarded', false], 'Discard (merged): removed from the list, no Undo, nothing saved');
-eq(toasts.msgs[toasts.msgs.length - 1].act ?? null, null, 'no Undo on the toast');
+await datasets.doUnload();
+eq([names().length, names().includes('merged'), calls.includes('snapshot.save')], [before - 1, false, false], 'Unload (merged): removed from the list, nothing saved');
+eq([lastToast(), datasets.none], ['Unloaded merged · removed from the list', true], 'toast "Unloaded merged · removed from the list"; none loaded: No dataset');
 
-// ---------- No browser storage ----------
-datasets.pick(pbmc2.id);
-await until(() => datasets.currentId === pbmc2.id && !steps.busy, 'pbmc (2) once more');
-datasets.current.baseHist = -1;
-storage = false;
-await datasets.close(pbmc2.id);
-eq(datasets.dialog, { kind: 'close', id: pbmc2.id, storage: false }, 'no browser storage: the dialog says so (Export… replaces Keep in browser)');
-await datasets.keepClosed(pbmc2.id); // not offered, but must not lose the dataset
-eq([datasets.currentId === pbmc2.id, steps.job.phase, toasts.msgs[toasts.msgs.length - 1].kind], [true, 'idle', 'error'], 'saving without storage fails: still open');
-await datasets.discard(pbmc2.id);
-eq(datasets.none, true, 'Discard works without storage');
-storage = true;
-
-// ---------- Close of the only dataset lands on No dataset ----------
+// ---------- Remove of the only dataset lands on No dataset, an empty list ----------
 datasets.list = datasets.list.slice(0, 1);
 datasets.pick(datasets.list[0].id);
-eq(datasets.dialog?.kind, 'load', 'a Not loaded row asks first, from No dataset too');
-datasets.confirmLoad();
+eq(datasets.dialog, null, 'a Not loaded row loads at once, from No dataset too');
 await until(() => !steps.busy && datasets.current, 'last dataset');
-eq(datasets.removeBlock(), 'Only dataset', 'one dataset left');
-await datasets.close(datasets.currentId);
-eq([datasets.none, datasets.loader, datasets.list.length], [true, true, 1], 'closing the only dataset: No dataset, the record stays');
+eq(datasets.removeBlock(datasets.current), '', 'the only dataset can go');
+datasets.remove(datasets.currentId);
+await datasets.doRemove();
+eq([datasets.none, datasets.loader, datasets.list.length], [true, true, 0], 'removing the only dataset: No dataset, an empty list');
 
 // ---------- with a Jupyter kernel the job's line names the phase ----------
 // "Reading on the kernel · name · size" while the kernel reads (the size check's own phase title); a remote folder's
@@ -281,5 +265,5 @@ eq(lines.some((l) => /^Reading on the kernel · ileum · \d+\u00a0MB$/.test(l)),
   eq([dataset.summary.open_warnings?.length, dataset.summary.roles_pending], [1, true], 'the summary carries it; view only');
 }
 
-console.log(`ok · ${n} checks on Open dataset…, No dataset and Close (mock backend)`);
+console.log(`ok · ${n} checks on Open dataset…, No dataset and Unload (mock backend)`);
 process.exit(0);

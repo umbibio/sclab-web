@@ -1,6 +1,8 @@
 // The Datasets page (docs/contracts/datasets-files-pages.md §1): a table of the datasets held (the switcher's records,
-// state/datasets.svelte.ts) with what each holds and costs, a details panel for the selected row, and the switcher's
-// actions in one place (Open, Rename, Save…, Export…, Duplicate, Start over…, Close). The memory figures come from
+// state/datasets.svelte.ts) with what each holds and costs, a details panel for the selected row, and the dataset
+// actions in one place (docs/contracts/dataset-switcher.md §2: the ⋯ menu Open / Load and open, Rename, Duplicate,
+// Save…, Export…, Start over…, Unload, Remove; the details panel's primary, secondary and quiet buttons; a Not loaded
+// row's "Load it first"; the bulk bar for checked rows: Merge datasets…, Unload, Remove). The memory figures come from
 // memory.report (Settings › Memory's, state/memoryPage.svelte.ts). New here: Duplicate's memory ask and the genome tags
 // of a dataset: the dataset info's `genome` (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts) for the
 // current one; another one's as it was when last current; tags set before dataset info (kept on the record for the
@@ -28,7 +30,12 @@ export interface DsAction {
   /** why it is off ('' on) */
   dis: string;
   run: () => void;
+  /** Remove: the danger color */
+  danger?: boolean;
 }
+
+/** The ⋯ menu: actions and dividers. */
+export type DsMenuItem = DsAction | 'sep';
 
 class DatasetsPage {
   /** the selected row (its details panel) */
@@ -39,6 +46,8 @@ class DatasetsPage {
   orgDialog = $state.raw<OrgDialog | null>(null);
   /** Duplicate's memory ask: "Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after" */
   ask = $state<{ id: string; line: string } | null>(null);
+  /** the checked rows (the bulk bar) */
+  checked = $state<string[]>([]);
   private hashing = new Set<string>();
 
   get selected(): DsRecord | null {
@@ -196,37 +205,99 @@ class DatasetsPage {
 
   // ------------------------------------------------------------ actions
 
-  /** The actions of a row (the details panel's buttons, the ⋯ menu): the switcher's, in the spec's order. */
+  /** The ⋯ menu of a row, in the spec's order: Open (Load and open), Rename, Duplicate · Save…, Export… · Start over… ·
+   *  Unload, Remove. A Not loaded row: Duplicate, Save, Export and Start over off ("Load it first"). */
+  menuItems(r: DsRecord): DsMenuItem[] {
+    const a = this.acts(r);
+    return [a.open, a.rename, a.duplicate, 'sep', a.save, a.export, 'sep', a.startOver, 'sep', a.unload, a.remove];
+  }
+
+  /** The details panel's buttons: the primary (Open, hidden on the current row; Load for a Not loaded one), the
+   *  secondary ones (Save…, Export…, Duplicate, Start over…), the quiet text buttons at the bottom (Unload, Remove). */
+  details(r: DsRecord): { primary: DsAction | null; secondary: DsAction[]; quiet: DsAction[] } {
+    const a = this.acts(r);
+    const primary = this.isCurrent(r) ? null : datasets.notLoaded(r) ? { ...a.open, label: DS_TEXT.actLoad } : a.open;
+    return { primary, secondary: [a.save, a.export, a.duplicate, a.startOver], quiet: [a.unload, a.remove] };
+  }
+
+  /** Every action of a row (act() finds one by its label). */
   actions(r: DsRecord): DsAction[] {
+    return this.menuItems(r).filter((x): x is DsAction => x !== 'sep');
+  }
+
+  private acts(r: DsRecord) {
     const cur = this.isCurrent(r);
     const block = datasets.block;
     const live = !cur && datasets.isLive(r);
     const parked = datasets.isParked(r);
-    return [
-      { label: DS_TEXT.actOpen, dis: cur ? DS_TEXT.alreadyOpen : parked ? LIVE_TEXT.parkedTip : block, run: () => this.open(r.id) },
-      { label: DS_TEXT.actRename, dis: '', run: () => this.rename(r.id) },
-      {
-        label: DS_TEXT.actSave,
-        dis: live ? block : cur ? steps.exportH5adBlock : r.copy == null ? DS_TEXT.dupNotLoaded : block || steps.exportCopyBlock,
-        run: () => void datasets.openExport(r.id),
-      },
-      {
-        label: DS_TEXT.actExport,
-        dis: live ? block : cur ? steps.exportH5adBlock : r.copy == null ? DS_TEXT.dupNotLoaded : block || steps.exportCopyBlock,
-        run: () => void datasets.exportRow(r.id),
-      },
-      { label: DS_TEXT.actDuplicate, dis: datasets.dupBlock(r), run: () => void this.duplicate(r.id) },
-      { label: DS_TEXT.actStartOver, dis: cur ? startOver.block : DS_TEXT.openFirst, run: () => void startOver.open() },
-      // the current one: the switcher's Close (nothing open after); another one leaves the list (the switcher's Remove,
-      // with Undo)
-      { label: DS_TEXT.actClose, dis: cur ? block : datasets.removeBlock() || (parked ? LIVE_TEXT.parkedTip : ''), run: () => (cur ? void datasets.close(r.id) : datasets.remove(r.id)) },
-    ];
+    const nl = datasets.notLoaded(r);
+    const saveDis = nl ? DS_TEXT.loadFirst : live ? block : cur ? steps.exportH5adBlock : r.copy == null ? DS_TEXT.dupNotLoaded : block || steps.exportCopyBlock;
+    return {
+      open: { label: nl ? DS_TEXT.actLoadOpen : DS_TEXT.actOpen, dis: cur ? DS_TEXT.alreadyOpen : parked ? LIVE_TEXT.parkedTip : block, run: () => this.open(r.id) },
+      rename: { label: DS_TEXT.actRename, dis: '', run: () => this.rename(r.id) },
+      duplicate: { label: DS_TEXT.actDuplicate, dis: nl ? DS_TEXT.loadFirst : datasets.dupBlock(r), run: () => void this.duplicate(r.id) },
+      save: { label: DS_TEXT.actSave, dis: saveDis, run: () => void datasets.openExport(r.id) },
+      export: { label: DS_TEXT.actExport, dis: saveDis, run: () => void datasets.exportRow(r.id) },
+      startOver: { label: DS_TEXT.actStartOver, dis: nl ? DS_TEXT.loadFirst : cur ? startOver.block : DS_TEXT.openFirst, run: () => void startOver.open() },
+      unload: { label: DS_TEXT.actUnload, dis: datasets.unloadBlock(r), run: () => void datasets.unload(r.id) },
+      remove: { label: DS_TEXT.actRemove, dis: datasets.removeBlock(r), run: () => datasets.remove(r.id), danger: true },
+    } satisfies Record<string, DsAction>;
   }
 
   act(r: DsRecord, label: string) {
     this.menu = null;
-    const a = this.actions(r).find((x) => x.label === label);
+    const a = this.actions(r).find((x) => x.label === label) ?? (label === DS_TEXT.actLoad ? this.details(r).primary : null);
     if (a && !a.dis) a.run();
+  }
+
+  // ------------------------------------------------------------ bulk (checked rows)
+
+  /** the checked rows still listed, in list order */
+  get checkedRecs(): DsRecord[] {
+    return datasets.list.filter((d) => this.checked.includes(d.id));
+  }
+
+  get allChecked(): boolean {
+    return datasets.list.length > 0 && this.checkedRecs.length === datasets.list.length;
+  }
+
+  toggleCheck(id: string) {
+    this.checked = this.checked.includes(id) ? this.checked.filter((x) => x !== id) : [...this.checked, id];
+  }
+
+  /** the header checkbox: all, or none when all are checked */
+  toggleAll() {
+    this.checked = this.allChecked ? [] : datasets.list.map((d) => d.id);
+  }
+
+  clearSelection() {
+    this.checked = [];
+  }
+
+  /** Why each bulk action is off ('' on). */
+  get bulkBlock(): { merge: string; unload: string; remove: string } {
+    const rows = this.checkedRecs;
+    return {
+      merge: rows.length < 2 ? DS_TEXT.mergeTwo : datasets.mergeBlock,
+      unload: rows.some((d) => !datasets.unloadBlock(d)) ? '' : (rows.map((d) => datasets.unloadBlock(d))[0] ?? ''),
+      remove: rows.some((d) => !datasets.removeBlock(d)) ? '' : (rows.map((d) => datasets.removeBlock(d))[0] ?? ''),
+    };
+  }
+
+  /** Merge datasets… with the checked rows preselected (the merge reads Not loaded ones). */
+  bulkMerge() {
+    if (this.bulkBlock.merge) return;
+    datasets.openMerge(this.checkedRecs.map((d) => d.id));
+  }
+
+  bulkUnload() {
+    if (this.bulkBlock.unload) return;
+    void datasets.unload(this.checkedRecs.map((d) => d.id));
+  }
+
+  bulkRemove() {
+    if (this.bulkBlock.remove) return;
+    datasets.remove(this.checkedRecs.map((d) => d.id));
   }
 
   open(id: string) {

@@ -11,13 +11,18 @@
 // minus the live datasets), "Not enough kernel memory" offers to unload others first. Leaving the kernel for the browser
 // moves the current dataset only: the others stay in the kernel (detached, not shut down) and show "In kernel" until the
 // kernel is back; a kernel that restarted or is gone loses them (Not loaded).
+//
+// Unload and Remove (docs/contracts/dataset-switcher.md): Unload drops what is stored (browser copy, kernel memory, the
+// current one's memory) and the row turns Not loaded, reloading from its source (one without a source leaves the list);
+// Remove takes rows off the list with their History. Either on the current one switches to the next loaded dataset.
+// Clicking a Not loaded row runs the size check (loadNotLoaded).
 import { viewerMode } from '../viewer/mode';
 import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
-import { BASELINE, estimate, gb, memoryLimit } from '../sizing';
+import { BASELINE, estimate, gb, memoryLimit, type Level } from '../sizing';
+import { sizeText } from '../memory';
 import { setCurrentName, setLiveOthers } from './kernelRestart.svelte';
-import { LOAD_LOCAL_BYTES_PER_SECOND, LOAD_URL_BYTES_PER_SECOND } from '../timings';
 import { code } from './code.svelte';
 import { fmtInt, fmtSize } from './clock.svelte';
 import { sizePair } from '../nb';
@@ -138,24 +143,51 @@ export interface MergeForm {
   lowMedian: { key: string; value: number } | null;
 }
 
-/** `close`: Close of a modified dataset asks first; `storage`: whether browser storage can take it (Keep in browser). */
-export type DsDialog = { kind: 'load' | 'unload' | 'remove' | 'removeLive'; id: string } | { kind: 'close'; id: string; storage: boolean } | null;
+/** The asks of Unload and Remove (one dataset or several: the Datasets page's bulk bar) and a Not loaded dataset whose
+ *  source is gone (docs/contracts/dataset-switcher.md). */
+export type DsDialog = { kind: 'unload' | 'remove'; ids: string[] } | { kind: 'gone'; id: string } | null;
 
-/** Close's words in one place (the button labels may still change after the design review). */
-export const CLOSE_TEXT = {
+/** Unload's and Remove's words (docs/contracts/dataset-switcher.md, verbatim unless marked invented). */
+export const DS_ACT_TEXT = {
   cancel: 'Cancel',
-  discard: 'Discard changes',
-  keep: 'Keep in browser',
-  export: 'Export…',
-  title: (name: string) => `Close ${name}?`,
-  line: 'Changes since the last export',
-  noStorage: 'No browser storage',
-  noKernelStorage: 'No dataset storage with a Jupyter kernel',
-  noSource: 'No source · discarding removes it from the list',
-  job: 'Closing dataset',
-  closed: (name: string) => `Closed ${name}`,
-  discarded: (name: string) => `Closed ${name} · changes discarded`,
+  save: 'Save…',
+  unload: 'Unload',
+  remove: 'Remove',
+  open: 'Open…',
+  notLoaded: 'Not loaded',
+  saved: 'Saved',
+  unsaved: 'Unsaved changes',
+  unloadTitle: (name: string) => `Unload ${name}?`,
+  unloadTitleN: (n: number) => `Unload ${n} datasets?`,
+  removeTitle: (name: string) => `Remove ${name}?`,
+  removeTitleN: (n: number) => `Remove ${n} datasets?`,
+  lost: 'unsaved changes are lost',
+  noSource: 'it has no source file, so it leaves the list · save it first to keep it',
+  removeLine: "its History and restore points go too · the file itself isn't touched",
+  removeLineN: "their History and restore points go too · the files aren't touched",
+  unsavedN: (n: number) => `${n} ${n === 1 ? 'has' : 'have'} unsaved changes`,
+  theyreLost: "they're lost",
+  noSourceN: (n: number) => (n === 1 ? '1 has no source file and leaves the list' : `${n} have no source file and leave the list`),
+  /** a merge came from it (kept from the earlier Remove ask) */
+  kids: (names: string[]) => `${names.map((k) => `“${k}”`).join(', ')} ${names.length > 1 ? 'use' : 'uses'} this dataset · its history can't replay without it`,
+  unloaded: (name: string, bytes: number) => `Unloaded ${name} · ${sizeText(bytes)} freed`,
+  unloadedN: (n: number, bytes: number) => `Unloaded ${n} datasets · ${sizeText(bytes)} freed`,
+  unloadedGone: (name: string) => `Unloaded ${name} · removed from the list`,
+  switched: (name: string) => ` · switched to ${name}`,
+  removed: (name: string) => `Removed ${name}`,
+  removedN: (n: number) => `Removed ${n} datasets`,
+  gone: (name: string) => `Can't load ${name} · the original file isn't available`,
+  loading: (name: string) => `Loading ${name}`,
 };
+
+/** The ask on screen: its title, the line under it, a note, and whether it offers Save… (one dataset to save). */
+export interface DsAskView {
+  kind: 'unload' | 'remove' | 'gone';
+  title: string;
+  line: string;
+  note: string;
+  save: string | null;
+}
 
 /** The words of datasets live in a Jupyter kernel's memory (design 2026-12-10; sizes decimal, NBSP from gb). */
 export const LIVE_TEXT = {
@@ -194,6 +226,9 @@ const copyId = (r: DsRecord) => `ds-${r.id}`;
 const doneLen = (h: HistoryEntry[] | undefined) => (h ?? []).filter((e) => !e.status || e.status === 'success').length;
 const firstLine = (s: string) => s.split('\n')[0];
 const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt';
+/** A read that failed because its source isn't there (a file moved or deleted, a URL gone). */
+const isGone = (e: { type: string; message: string }) =>
+  /^(FileNotFoundError|NotFoundError|NotReadableError)$/.test(e.type) || /\b404\b|not found|no such file/i.test(e.message);
 
 /** Rename and merge names (LayoutB dsNameErr): not empty, no "/", not used (case-insensitive). */
 export function nameError(name: string, list: DsRecord[], exceptId = ''): string {
@@ -225,9 +260,8 @@ class Datasets {
   list = $state<DsRecord[]>([]);
   /** the dataset in memory; null before the first open, or after leaving one for an open that failed */
   currentId = $state<string | null>(null);
-  /** the switcher menu, its row menu (a dataset id) and the row being renamed */
+  /** the switcher menu and the row being renamed (the Datasets page) */
   menu = $state(false);
-  rowMenu = $state('');
   rename = $state<{ id: string; text: string } | null>(null);
   dialog = $state<DsDialog>(null);
   merge = $state<MergeForm | null>(null);
@@ -238,8 +272,6 @@ class Datasets {
   /** "Not enough kernel memory" */
   memAsk = $state<MemAsk | null>(null);
   private seq = 0;
-  /** rows being read into the kernel's memory in the background (Undo of a Remove): ignored by a pick or a switch */
-  private restoring = new Set<string>();
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
 
@@ -291,17 +323,27 @@ class Datasets {
     return r.id === this.currentId && s ? [s.n_obs, s.n_vars] : r.shape;
   }
 
+  /** A switcher row's second line: "8,057 × 18,210 · Saved", "… · Unsaved changes" (amber), "Not loaded"; a row kept
+   *  in a kernel left: "… · In kernel". */
+  rowLine(r: DsRecord): { shape: string; status: string; amber: boolean } {
+    if (this.notLoaded(r)) return { shape: '', status: DS_ACT_TEXT.notLoaded, amber: false };
+    const [n, g] = this.shapeOf(r);
+    const shape = `${fmtInt(n)} × ${fmtInt(g)}`;
+    if (this.isParked(r)) return { shape, status: LIVE_TEXT.parked, amber: false };
+    const unsaved = this.editOf(r) === 'Modified';
+    return { shape, status: unsaved ? DS_ACT_TEXT.unsaved : DS_ACT_TEXT.saved, amber: unsaved };
+  }
+
+  /** Where a row lives (the switcher's and the Datasets page's location icon): a kernel's memory or this browser. */
+  where(r: DsRecord): 'server' | 'browser' {
+    return this.noStore || this.isParked(r) ? 'server' : 'browser';
+  }
+
   /** The switcher can't change datasets now: why ('' = it can). */
   get block(): string {
     if (steps.busy || steps.queueHold) return 'Unavailable while a step runs · stop it or wait'; // the step queue too
     if (runtime.status !== 'ready') return 'Python not ready';
     return '';
-  }
-
-  /** Seconds a not-loaded dataset takes to load from its source (its first read, else the size at the usual rate). */
-  loadSeconds(r: DsRecord): number {
-    if (r.openSecs) return r.openSecs;
-    return r.bytes / (r.source?.kind === 'url' ? LOAD_URL_BYTES_PER_SECOND : LOAD_LOCAL_BYTES_PER_SECOND);
   }
 
   // ---------------------------------------------------------------- menu
@@ -318,13 +360,13 @@ class Datasets {
 
   closeMenu() {
     this.menu = false;
-    this.rowMenu = '';
     this.rename = null;
   }
 
-  toggleRowMenu(id: string) {
-    this.rowMenu = this.rowMenu === id ? '' : id;
-    this.rename = null;
+  /** Manage datasets… (the switcher's footer): the Datasets page. */
+  manage() {
+    this.closeMenu();
+    ui.goto('datasets');
   }
 
   /** A Jupyter kernel keeps no browser copies to load from or write to; its datasets stay live in its memory. */
@@ -405,8 +447,7 @@ class Datasets {
         this.dropLive(r, true);
       }
     }
-    // a dataset being restored in the background has no record id yet
-    const orphans = this.restoring.size ? [] : res.datasets.filter((d) => !known.has(d.id));
+    const orphans = res.datasets.filter((d) => !known.has(d.id));
     const adopted = orphans.map((d) => this.adoptLive(d));
     if (adopted.length && !this.current && !dataset.summary && !steps.busy) {
       const last = adopted.find((r) => r.live === res.active) ?? adopted[adopted.length - 1];
@@ -585,9 +626,21 @@ class Datasets {
     return res.bytes || rows.reduce((x, d) => x + d.bytes, 0);
   }
 
-  /** A row: the current one closes the menu, a live one (kernel) switches at once, one kept in a kernel left is not
-   *  available, a not-loaded one asks to load first, else the switch runs. With a kernel every other row loads from its
-   *  source. */
+  /** Loaded: in memory (the current one; live in the kernel) or in browser storage. */
+  isLoaded(r: DsRecord): boolean {
+    if (r.id === this.currentId) return true;
+    if (this.noStore) return this.isLive(r);
+    return r.copy != null && !this.isParked(r);
+  }
+
+  /** Not loaded: it loads from its source again (a row kept in a kernel left is neither). */
+  notLoaded(r: DsRecord): boolean {
+    return !this.isLoaded(r) && !this.isParked(r);
+  }
+
+  /** A row (the switcher, the Datasets page's Open): the current one closes the menu, a live one (kernel) switches at
+   *  once, one kept in a kernel left is not available, one in browser storage switches; a Not loaded one runs the size
+   *  check (loadNotLoaded). */
   pick(id: string) {
     const r = this.rec(id);
     if (!r || this.block) return;
@@ -595,37 +648,88 @@ class Datasets {
       this.closeMenu();
       return;
     }
-    if (this.isParked(r) || this.restoring.has(id)) return;
+    if (this.isParked(r)) return;
     if (this.isLive(r)) {
       void this.activate(id);
       return;
     }
-    if (r.copy == null || this.noStore) {
-      if (!r.source) {
-        toasts.push('error', `Can't load ${r.name} · not in browser storage`);
-        return;
-      }
-      this.closeMenu();
-      this.dialog = { kind: 'load', id };
+    if (r.copy != null && !this.noStore) {
+      void this.switchTo(id, false);
       return;
     }
-    void this.switchTo(id, false);
+    this.closeMenu();
+    void this.loadNotLoaded(id);
+  }
+
+  /** Its size check without reading anything: the first read's estimate (dataset.inspect's headers), else the size it
+   *  had in memory; null: nothing known (the full size check runs). A Zarr opens in view only (no check). */
+  sizeLevel(r: DsRecord): Level | null {
+    if (r.lazy) return 'ok';
+    if (r.info) return estimate(r.info, r.maxBarcodes).level;
+    if (!r.bytes) return null;
+    const max = memoryLimit();
+    return r.bytes > max ? 'over' : r.bytes >= 0.75 * max ? 'warn' : 'ok';
+  }
+
+  /** Its source can be read: a local file (or a folder's first file) still there; a URL or a server file is tried by the
+   *  load itself (a failure to find it asks as here). */
+  async sourceThere(r: DsRecord): Promise<boolean> {
+    const s = r.source;
+    if (!s) return false;
+    const probe = async (f: File) => void (await f.slice(0, 1).arrayBuffer());
+    try {
+      if (s.kind === 'file') await probe(s.file);
+      else if (s.kind === 'dir' && s.files[0]) await probe(s.files[0].file);
+      else if (s.kind === 'mtx') {
+        const f = s.files.find((x) => x.file)?.file;
+        if (f) await probe(f);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * A Not loaded dataset clicked (the switcher, the Datasets page): its source gone asks "Can't load pbmc-12k · the
+   * original file isn't available" (Remove, Open…); the size check passes: it loads at once (chip "Loading pbmc-12k"),
+   * then is the current one (a kernel short of memory asks to unload others first); it warns (or nothing is known): the
+   * size check dialog as on first open (the loader; its Open loads into this row: reusableFor).
+   */
+  async loadNotLoaded(id: string): Promise<void> {
+    const r = this.rec(id);
+    if (!r || this.block || !this.notLoaded(r)) return;
+    if (!(await this.sourceThere(r))) {
+      this.dialog = { kind: 'gone', id };
+      return;
+    }
+    const level = this.sizeLevel(r);
+    if (level !== 'ok') {
+      this.add();
+      try {
+        await dataset.prepare(r.source!);
+      } catch (e) {
+        if (isGone(toErrorInfo(e))) {
+          dataset.error = null;
+          this.loaderOpen = false;
+          this.dialog = { kind: 'gone', id };
+        }
+      }
+      return;
+    }
+    const go = () => void this.switchTo(id, true);
+    if (this.askMemory(r.name, r.bytes, 'open', go)) return;
+    go();
   }
 
   closeDialog() {
     this.dialog = null;
-    this.unloadAfter = null;
   }
 
-  /** The load ask's Load (with a kernel: its memory checked first). */
-  confirmLoad() {
-    const d = this.dialog;
+  /** The source-gone ask's Open…: the loader. */
+  goneOpen() {
     this.dialog = null;
-    if (d?.kind !== 'load') return;
-    const r = this.rec(d.id);
-    const go = () => void this.switchTo(d.id, true);
-    if (r && this.askMemory(r.name, r.bytes, 'open', go)) return;
-    go();
+    this.add();
   }
 
   // ---------------------------------------------------------------- open, leave, enter
@@ -781,6 +885,7 @@ class Datasets {
     }
     if (summary.name !== r.name) summary = await runtime.backend.call('dataset.rename', { name: r.name });
     if (summary.live_id !== undefined) Object.assign(r, { live: summary.live_id ?? null, lost: false });
+    if (from === 'source') r.baseHist = doneLen(summary.history); // as its source holds it: clean
     dataset.adopt({ source: r.source, info: r.info, maxBarcodes: r.maxBarcodes, summary, openHistLen: r.openHistLen, openSecs: r.openSecs, openShape: r.openShape, openObs: r.openObs });
     this.currentId = r.id;
     this.lastId = null;
@@ -851,13 +956,14 @@ class Datasets {
    * current one written to browser storage first when it changed ("Saving <name> to browser storage"). From its source
    * (`fromSource`, after the load ask; or no copy): that save, if any, as the switch job, then the job "Loading dataset"
    * with Cancel and Stop, both back to the dataset left ("Loading cancelled · back to X", "Loading stopped · back to
-   * X"). Toast "Switched to <name>".
+   * X"). Toast "Switched to <name>" (not when `quiet`: the caller says it). A source that isn't there any more asks
+   * "Can't load pbmc-12k · the original file isn't available" instead of the error toast.
    */
-  async switchTo(id: string, fromSource: boolean) {
+  async switchTo(id: string, fromSource: boolean, quiet = false) {
     const r = this.rec(id);
-    if (!r || this.block || id === this.currentId || this.restoring.has(id)) return;
+    if (!r || this.block || id === this.currentId) return;
     if (this.isLive(r)) {
-      await this.activate(id);
+      await this.activate(id, quiet);
       return;
     }
     const from = fromSource || r.copy == null ? 'source' : 'copy';
@@ -868,7 +974,8 @@ class Datasets {
     views.autosave();
     const save = !!prev && this.mustWrite(prev);
     const load = from === 'source';
-    const beginLoad = () => steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '', name: r.name }, loading(), () => this.stopLoad(prev));
+    const beginLoad = () =>
+      steps.beginDatasetJob({ kind: 'load', title: LOAD_TITLE, cancel: true, back: prev?.name ?? '', name: r.name, chip: DS_ACT_TEXT.loading(r.name) }, loading(), () => this.stopLoad(prev));
     let t =
       load && !save
         ? beginLoad()
@@ -893,7 +1000,7 @@ class Datasets {
       if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
       log.event(`${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
-      toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
+      if (!quiet) toasts.push('success', `${prev ? 'Switched to' : 'Loaded'} ${r.name}`);
     } catch (e) {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
@@ -914,39 +1021,8 @@ class Datasets {
       if (!steps.datasetJobIs(t)) return;
       steps.endDatasetJob();
       if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
+      else if (load && isGone(err) && this.list.includes(r)) this.dialog = { kind: 'gone', id: r.id };
       else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
-    }
-  }
-
-  /** Undo of a Remove on a live row that was not current: read from its source into the kernel's memory again, still not
-   *  current (the current dataset, its summary, plots and steps are not touched; Undo doesn't move the user). Sticky toast
-   *  "Restoring <name>" meanwhile, then the row is In kernel again. A failure: the load error toast, the row Not loaded.
-   *  Nothing happens when the app is busy or the row is already coming back. */
-  private async restoreLive(r: DsRecord): Promise<void> {
-    if (this.block || this.restoring.has(r.id) || !this.list.includes(r) || this.isLive(r)) return;
-    this.restoring.add(r.id);
-    const toast = toasts.push('info', `Restoring ${r.name}`, null, undefined, true);
-    try {
-      const summary = await this.readSource(r, false);
-      const id = summary.live_id;
-      if (!id) throw new Error('no live id');
-      if (this.list.includes(r) && !this.isLive(r)) {
-        Object.assign(r, { live: id, lost: false });
-        if (summary.bytes) r.bytes = summary.bytes;
-        log.event(`Restored ${r.name}`);
-      } else {
-        // removed again meanwhile (or loaded another way): the copy just read is freed
-        await runtime.backend.call('dataset.unload', { ids: [id] }).catch(() => {});
-      }
-    } catch (e) {
-      const err = toErrorInfo(e);
-      if (err.type !== 'Stopped') {
-        log.event(`Restore ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
-        toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
-      }
-    } finally {
-      this.restoring.delete(r.id);
-      toasts.close(toast, true);
     }
   }
 
@@ -1116,58 +1192,18 @@ class Datasets {
     dataset.pending = null; // the staged file went with Python
   }
 
-  // ---------------------------------------------------------------- close
+  // ---------------------------------------------------------------- leave without a dataset
 
-  /**
-   * Close (the current row's ⋯; HANDOFF "Close and Open dataset…"): no dataset stays loaded. A clean dataset closes at
-   * once; a modified one asks first (CLOSE_TEXT: Keep in browser, Discard changes; Export… when browser storage is
-   * off). Disabled while a step runs.
-   */
-  async close(id: string): Promise<void> {
-    const r = this.rec(id);
-    if (!r || id !== this.currentId || this.block) return;
-    this.closeMenu();
-    if (this.editOf(r) === 'Modified') {
-      const st = this.noStore ? null : await runtime.backend.call('snapshot.status', {}).catch(() => null);
-      this.dialog = { kind: 'close', id, storage: !!st?.available };
-      return;
-    }
-    await this.keepClosed(id);
-  }
-
-  /** "Keep in browser", or Close of a clean dataset: the switch rule (written to browser storage when it must be: the
-   *  job "Closing dataset"), then nothing is loaded. Toast "Closed <name>". */
-  async keepClosed(id: string): Promise<void> {
-    this.dialog = null;
-    const r = this.rec(id);
-    if (!r || id !== this.currentId || this.block) return;
-    views.autosave();
-    if (this.mustWrite(r)) steps.beginDatasetJob({ kind: 'switch', title: CLOSE_TEXT.job, cancel: false }, `Saving ${r.name} to browser storage`);
-    try {
-      await this.leave();
-    } catch (e) {
-      steps.endDatasetJob();
-      toasts.push('error', firstLine(toErrorInfo(e).message), { label: 'Open log', run: () => ui.openLog('errors') });
-      return;
-    }
-    await this.toNone();
-    r.live = null; // a kernel freed it (dataset.close)
-    steps.endDatasetJob();
-    log.event(`Closed ${r.name}`);
-    toasts.push('info', CLOSE_TEXT.closed(r.name));
-  }
-
-  /** "Discard changes": closes at once, no job, nothing written. The browser copy (an older one too) is cleared: a
-   *  dataset with a source turns Not loaded (it reloads from there); one without (a merge) leaves the list. */
-  async discard(id: string, quiet = false): Promise<void> {
+  /** The backend switch without the dataset (backendSwitch "bare"): the current one closes at once, nothing written.
+   *  Its browser copy is cleared: one with a source turns Not loaded, one without (a merge) leaves the list. */
+  async discard(id: string): Promise<void> {
     this.dialog = null;
     const r = this.rec(id);
     if (!r || id !== this.currentId || this.block) return;
     const hadCopy = r.copy != null;
     steps.dropBefore(id); // its History before a start over goes with it
-    r.live = null; // a kernel frees it (dataset.close)
     if (r.source) {
-      Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null });
+      this.toNotLoaded(r);
       this.lastId = r.id;
     } else {
       this.list = this.list.filter((d) => d.id !== id);
@@ -1176,16 +1212,16 @@ class Datasets {
     this.currentId = null;
     await this.toNone();
     if (hadCopy) await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR }).catch(() => {});
-    log.event(`Closed ${r.name} · changes discarded`);
-    if (!quiet) toasts.push('info', CLOSE_TEXT.discarded(r.name));
+    log.event(`Unloaded ${r.name}`);
   }
 
   /**
    * The clean "no dataset open" state: Python's dataset is freed, the workspace stores are reset, Analyze shows the
-   * loader, the top bar reads "No dataset". Close lands here; the dataset left is the caller's business (written to
-   * browser storage or discarded before). Keeps a running dataset job (the caller ends it).
+   * loader, the top bar reads "No dataset". Unload and Remove of the current dataset land here (then switch to the next
+   * loaded one, if any); the dataset left is the caller's business. Keeps a running dataset job (the caller ends it).
+   * `stay`: the page in view stays (the Datasets page, Settings), else Analyze.
    */
-  async toNone(): Promise<void> {
+  async toNone(stay = false): Promise<void> {
     steps.dropBefore(this.currentId); // closed: its History before a start over goes
     this.currentId = null;
     this.loaderOpen = false;
@@ -1202,15 +1238,14 @@ class Datasets {
     plotData.reset();
     views.reset();
     ui.setViewOnly(false);
-    ui.section = 'analyze';
+    if (!stay || ui.section === 'data') ui.section = 'analyze';
   }
 
-  // ---------------------------------------------------------------- rename, export, unload, remove
+  // ---------------------------------------------------------------- rename, export, save
 
   startRename(id: string) {
     const r = this.rec(id);
     if (!r) return;
-    this.rowMenu = '';
     this.rename = { id, text: r.name };
   }
 
@@ -1241,7 +1276,6 @@ class Datasets {
   async exportRow(id: string) {
     const r = this.rec(id);
     if (!r) return;
-    this.rowMenu = '';
     if (id !== this.currentId && this.isLive(r) && !(await this.activate(id))) return;
     if (id === this.currentId) {
       this.closeMenu();
@@ -1279,73 +1313,209 @@ class Datasets {
     if (r && this.noStore) void runtime.backend.call('dataset.mark_saved', {}).catch(() => {});
   }
 
-  /** Why Unload is disabled for `r` ('' = enabled). A kernel: Unload frees its memory. */
-  unloadBlock(r: DsRecord): string {
-    if (r.id === this.currentId) return 'Current dataset';
-    if (this.noStore) {
-      if (!this.isLive(r)) return LIVE_TEXT.notLive;
-      if (!r.source) return 'No source · export to keep it';
-      return '';
+  /**
+   * A dataset without a source (a merge, one adopted from a kernel) was saved where it can be read again (S3, the
+   * Jupyter server; a download can't be): the saved file is its source now, holding its History as saved, so Unload
+   * keeps it listed as Not loaded and it reloads clean from there. Call after the export hooks (Saved). A dataset with a
+   * source keeps its own.
+   */
+  savedAs(id: string, src: DatasetSource) {
+    const r = this.rec(id);
+    if (!r || r.source) return;
+    const cur = id === this.currentId;
+    const done = r.savedHist ?? (cur ? doneLen(dataset.summary?.history) : r.copyHist);
+    Object.assign(r, { source: src, info: null, lazy: false, sha256: undefined, openSecs: null, baseHist: done });
+    if (cur) {
+      r.openHistLen = dataset.summary?.history.length ?? r.openHistLen;
+      dataset.source = src;
     }
+    log.event(`${r.name} · its source is ${sourceName(src)}`);
+  }
+
+  // ---------------------------------------------------------------- unload, remove
+
+  /** Why Unload is off for `r` ('' = on): Not loaded already, kept in a kernel left, the current one while a step runs. */
+  unloadBlock(r: DsRecord): string {
+    if (r.id === this.currentId) return this.block;
     if (this.isParked(r)) return KC_NA;
-    if (r.copy == null) return 'Not in browser storage';
-    if (!r.source) return 'No source · export to keep it';
+    if (!this.isLoaded(r)) return DS_ACT_TEXT.notLoaded;
     return '';
   }
 
-  /** Unload from Settings › Memory (its Close): told the bytes freed instead of the usual toast; null: none pending. */
-  private unloadAfter: ((freed: number) => void) | null = null;
-
-  /** Unload drops the browser copy (the row turns Not loaded); a Modified copy asks first. `after`: called with the
-   *  bytes freed once unloaded (instead of the toast), never if the ask is canceled. */
-  unload(id: string, after?: (freed: number) => void) {
-    const r = this.rec(id);
-    if (!r || this.unloadBlock(r)) return;
-    this.unloadAfter = after ?? null;
-    this.rowMenu = '';
-    if (r.edit === 'Modified') {
-      this.closeMenu();
-      this.dialog = { kind: 'unload', id };
-      return;
-    }
-    void this.doUnload(id);
+  /** Why Remove is off for `r` ('' = on): the current one while a step runs. */
+  removeBlock(r: DsRecord): string {
+    return r.id === this.currentId ? this.block : '';
   }
 
-  async doUnload(id: string) {
-    const r = this.rec(id);
-    this.dialog = null;
-    const after = this.unloadAfter;
-    this.unloadAfter = null;
-    if (!r || this.unloadBlock(r)) return;
-    if (this.noStore) {
-      try {
-        const freed = await this.unloadLive([r]);
-        if (after) after(freed);
-        else toasts.push('info', LIVE_TEXT.unloaded(r.name, freed));
-      } catch (e) {
-        toasts.push('error', `Can't unload ${r.name} · ${firstLine(toErrorInfo(e).message)}`);
-      }
-      return;
+  /** The rows of `ids` an action takes, in list order. */
+  private rows(ids: string[], off: (r: DsRecord) => string): DsRecord[] {
+    return this.list.filter((d) => ids.includes(d.id) && !off(d));
+  }
+
+  /** The next loaded dataset after `from` (list order, around the end), not one of `skip`: the current one after an
+   *  Unload or a Remove of it. */
+  private nextLoaded(from: DsRecord, skip: string[]): DsRecord | undefined {
+    const at = this.list.indexOf(from);
+    const order = [...this.list.slice(at + 1), ...this.list.slice(0, Math.max(0, at))];
+    return order.find((d) => !skip.includes(d.id) && d.id !== from.id && this.isLoaded(d));
+  }
+
+  /** Not loaded: nothing stored, nothing in memory; it reloads from its source (History from there). */
+  private toNotLoaded(r: DsRecord) {
+    Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null, live: null, lost: false });
+  }
+
+  /**
+   * Unload (the Datasets page, Settings › Memory; one or several): the stored copy goes (browser storage, or the kernel's
+   * memory; the current one's memory), unsaved changes with it; it reloads from its source. One without a source leaves
+   * the list. Unsaved changes or no source ask first (Cancel / Save… / Unload); else at once (its promise; null: asked
+   * or nothing to unload).
+   */
+  unload(ids: string | string[]): Promise<void> | null {
+    const rows = this.rows(typeof ids === 'string' ? [ids] : ids, (d) => this.unloadBlock(d));
+    if (!rows.length) return null;
+    this.closeMenu();
+    if (rows.some((d) => !d.source || this.editOf(d) === 'Modified')) {
+      this.dialog = { kind: 'unload', ids: rows.map((d) => d.id) };
+      return null;
     }
-    const freed = r.copy ?? 0;
-    r.copy = null;
-    r.copyHist = 0;
-    r.savedHist = null;
-    r.edit = '';
+    return this.doUnload(rows.map((d) => d.id));
+  }
+
+  /**
+   * Unload confirmed (or asked for none): the others first, then the current one (its memory freed; the next loaded
+   * dataset becomes current, else the empty state). Toast "Unloaded pbmc-12k · 1.4 GB freed" (" · switched to Bladder"),
+   * "Unloaded merged-1 · removed from the list", "Unloaded 3 datasets · 2.1 GB freed".
+   */
+  async doUnload(ids?: string[]): Promise<void> {
+    const d = this.dialog;
+    this.dialog = null;
+    const rows = this.rows(ids ?? (d?.kind === 'unload' ? d.ids : []), (x) => this.unloadBlock(x));
+    if (!rows.length) return;
+    const cur = rows.find((x) => x.id === this.currentId);
+    const next = cur ? this.nextLoaded(cur, rows.map((x) => x.id)) : undefined;
+    const others = rows.filter((x) => x !== cur);
+    let freed = 0;
     try {
-      await runtime.backend.call('snapshot.delete', { id: copyId(r), dir: COPY_DIR });
-    } catch {
-      /* gone already */
+      if (this.noStore) {
+        const live = others.filter((x) => this.isLive(x));
+        if (live.length) freed += await this.unloadLive(live);
+      } else {
+        for (const x of others) {
+          freed += x.copy ?? 0;
+          await runtime.backend.call('snapshot.delete', { id: copyId(x), dir: COPY_DIR }).catch(() => {});
+        }
+      }
+    } catch (e) {
+      toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+      return;
     }
-    if (after) after(freed);
-    else toasts.push('info', `Cleared ${r.name} from browser storage · ${gb(freed)} freed`);
+    if (cur) {
+      views.autosave();
+      await this.measure(cur);
+      freed += cur.bytes + (this.noStore ? 0 : (cur.copy ?? 0));
+      if (cur.copy != null) await runtime.backend.call('snapshot.delete', { id: copyId(cur), dir: COPY_DIR }).catch(() => {});
+      steps.dropBefore(cur.id);
+      await this.toNone(true);
+      this.lastId = null;
+    }
+    for (const x of rows) {
+      this.toNotLoaded(x);
+      log.event(`Unloaded ${x.name}`);
+    }
+    const gone = rows.filter((x) => !x.source);
+    if (gone.length) this.list = this.list.filter((x) => !gone.includes(x));
+    let text = rows.length > 1 ? DS_ACT_TEXT.unloadedN(rows.length, freed) : gone.length ? DS_ACT_TEXT.unloadedGone(rows[0].name) : DS_ACT_TEXT.unloaded(rows[0].name, freed);
+    if (next) {
+      await this.switchTo(next.id, false, true);
+      if (this.currentId === next.id) text += DS_ACT_TEXT.switched(next.name);
+    }
+    toasts.push('info', text);
   }
 
-  /** The unload ask's Export…: export the copy (the row turns Saved), close the dialog. */
-  async exportThenClose(id: string) {
+  /** Remove (one or several): always asks. */
+  remove(ids: string | string[]) {
+    const rows = this.rows(typeof ids === 'string' ? [ids] : ids, (d) => this.removeBlock(d));
+    if (!rows.length) return;
+    this.closeMenu();
+    this.dialog = { kind: 'remove', ids: rows.map((d) => d.id) };
+  }
+
+  /**
+   * Remove confirmed (or the source-gone ask's Remove): the rows leave the list with their History and restore points
+   * (browser copies deleted, kernel memory freed); the files are not touched. The current one: the next loaded dataset
+   * becomes current, else the empty state. Toast "Removed pbmc-12k" (" · switched to Bladder"), "Removed 3 datasets".
+   * No Undo.
+   */
+  async doRemove(ids?: string[]): Promise<void> {
+    const d = this.dialog;
     this.dialog = null;
-    if (this.noStore) return this.openExport(id); // a kernel: the Export dialog on it (current first)
-    await this.exportRow(id);
+    const want = ids ?? (d?.kind === 'remove' ? d.ids : d?.kind === 'gone' ? [d.id] : []);
+    const rows = this.rows(want, (x) => this.removeBlock(x));
+    if (!rows.length) return;
+    const cur = rows.find((x) => x.id === this.currentId);
+    const next = cur ? this.nextLoaded(cur, rows.map((x) => x.id)) : undefined;
+    const live = this.noStore ? rows.filter((x) => x !== cur).map((x) => this.liveOf(x)).filter((x): x is string => !!x) : [];
+    if (cur) views.autosave();
+    this.list = this.list.filter((x) => !rows.includes(x));
+    for (const x of rows) {
+      steps.dropBefore(x.id); // its History before a start over goes with it
+      if (x.copy != null) void runtime.backend.call('snapshot.delete', { id: copyId(x), dir: COPY_DIR }).catch(() => {});
+      log.event(`Removed ${x.name}`);
+    }
+    if (live.length) void runtime.backend.call('dataset.unload', { ids: live }).catch(() => {});
+    if (cur) {
+      await this.toNone(true);
+      this.lastId = null;
+    }
+    let text = rows.length > 1 ? DS_ACT_TEXT.removedN(rows.length) : DS_ACT_TEXT.removed(rows[0].name);
+    if (next) {
+      await this.switchTo(next.id, false, true);
+      if (this.currentId === next.id) text += DS_ACT_TEXT.switched(next.name);
+    }
+    toasts.push('info', text);
+  }
+
+  /** The ask's Save…: the Save dialog on that dataset (a live one becomes current first); the ask closes. */
+  async saveFromAsk(id: string) {
+    this.dialog = null;
+    await this.openExport(id);
+  }
+
+  /** The ask on screen (DatasetDialog): Unload's and Remove's variants, the source-gone ask. */
+  get askView(): DsAskView | null {
+    const d = this.dialog;
+    if (!d) return null;
+    const T = DS_ACT_TEXT;
+    if (d.kind === 'gone') {
+      const r = this.rec(d.id);
+      if (!r) return null;
+      const [title, ...rest] = T.gone(r.name).split(' · ');
+      return { kind: 'gone', title, line: rest.join(' · '), note: '', save: null };
+    }
+    const rows = this.list.filter((x) => d.ids.includes(x.id));
+    if (!rows.length) return null;
+    const unsaved = (x: DsRecord) => this.editOf(x) === 'Modified';
+    if (rows.length === 1) {
+      const r = rows[0];
+      if (d.kind === 'unload') {
+        return { kind: 'unload', title: T.unloadTitle(r.name), line: r.source ? T.lost : T.noSource, note: '', save: r.id };
+      }
+      const kids = this.kids(r.id).map((k) => k.name);
+      return {
+        kind: 'remove',
+        title: T.removeTitle(r.name),
+        line: unsaved(r) ? `${T.removeLine} · ${T.lost}` : T.removeLine,
+        note: kids.length ? T.kids(kids) : '',
+        save: unsaved(r) ? r.id : null,
+      };
+    }
+    if (d.kind === 'remove') return { kind: 'remove', title: T.removeTitleN(rows.length), line: T.removeLineN, note: '', save: null };
+    // several to unload: only the clauses that apply
+    const u = rows.filter((x) => x.source && unsaved(x)).length;
+    const g = rows.filter((x) => !x.source).length;
+    const parts = [...(u ? [T.unsavedN(u)] : []), ...(g ? [T.noSourceN(g)] : []), ...(u && !g ? [T.theyreLost] : [])];
+    return { kind: 'unload', title: T.unloadTitleN(rows.length), line: parts.join(' · '), note: '', save: null };
   }
 
   /** Datasets merged from `id` (the app's record of each merge, never the label values). */
@@ -1357,79 +1527,6 @@ class Datasets {
   mergedFrom(r: DsRecord | undefined): string {
     if (!r?.parents) return '';
     return `Merged from ${r.parents.map((p) => this.rec(p.id)?.name ?? p.name).join(', ')}`;
-  }
-
-  removeBlock(): string {
-    return this.list.length < 2 ? 'Only dataset' : '';
-  }
-
-  /** Remove: asks only when a merge came from it; otherwise at once, with Undo. */
-  remove(id: string) {
-    if (!this.rec(id) || this.removeBlock()) return;
-    this.rowMenu = '';
-    if (this.kids(id).length) {
-      this.closeMenu();
-      this.dialog = { kind: 'remove', id };
-      return;
-    }
-    if (this.removeAsks(this.rec(id)!)) {
-      this.closeMenu();
-      this.dialog = { kind: 'removeLive', id };
-      return;
-    }
-    void this.doRemove(id);
-  }
-
-  /** A Modified dataset live in a kernel asks before it is removed (its changes are lost, Undo reloads the source). */
-  private removeAsks(r: DsRecord): boolean {
-    return this.isLive(r) && this.editOf(r) === 'Modified';
-  }
-
-  async doRemove(id: string) {
-    const was = this.dialog;
-    this.dialog = null;
-    const r = this.rec(id);
-    if (!r || this.removeBlock() || (id === this.currentId && this.block)) return;
-    // the merge ask was answered: a Modified live dataset asks next
-    if (was?.kind === 'remove' && this.removeAsks(r)) {
-      this.dialog = { kind: 'removeLive', id };
-      return;
-    }
-    const at = this.list.indexOf(r);
-    const wasCurrent = id === this.currentId;
-    if (wasCurrent) await this.capture(r);
-    // a kernel frees it (Undo reloads it from its source)
-    const liveId = this.noStore ? this.liveOf(r) : null;
-    if (liveId) this.dropLive(r);
-    this.list = this.list.filter((d) => d.id !== id);
-    // its browser copy stays until this page closes (Undo brings it back); the next page clears it
-    steps.dropBefore(r.id); // its History before a start over goes with it (Undo doesn't bring it back)
-    const undo = {
-      label: 'Undo',
-      run: () => {
-        if (this.list.some((d) => d.id === r.id)) return;
-        const l = [...this.list];
-        l.splice(Math.min(at, l.length), 0, r);
-        this.list = l;
-        // it was live in the kernel: Undo loads it again from its source (no source or a busy app: it stays Not loaded);
-        // a row that was not current comes back in the kernel's memory still not current, the current one stays
-        if (liveId && r.source && this.noStore) {
-          const go = () => void (wasCurrent ? this.switchTo(r.id, true) : this.restoreLive(r));
-          if (!this.askMemory(r.name, r.bytes, 'open', go)) go();
-        }
-      },
-    };
-    toasts.push('info', `Removed ${r.name}`, undo);
-    if (wasCurrent) {
-      // the current one goes: the next dataset becomes current (one in browser storage first), without saving this one;
-      // Undo brings back what it has: its copy, else its source
-      if (r.copy == null) r.edit = '';
-      this.currentId = null;
-      const next = this.list.find((d) => this.isLive(d)) ?? this.list.find((d) => d.copy != null) ?? this.list.find((d) => d.source && !this.isParked(d));
-      if (next) void this.switchTo(next.id, next.copy == null);
-      else void this.toNone();
-    }
-    if (liveId) void runtime.backend.call('dataset.unload', { ids: [liveId] }).catch(() => {});
   }
 
   // ---------------------------------------------------------------- duplicate (the Datasets page)
@@ -1518,13 +1615,13 @@ class Datasets {
   }
 
   /** Merge datasets…: the current dataset and those in browser storage (a kernel: those in its memory) are checked (else
-   *  the first two). */
-  openMerge() {
+   *  the first two); `ids` (the Datasets page's checked rows): those (Not loaded ones are read by the preview). */
+  openMerge(ids?: string[]) {
     if (this.mergeBlock) return;
     this.closeMenu();
-    const ready = this.list.filter((d) => d.id === this.currentId || (this.noStore ? this.isLive(d) : d.copy != null));
+    const ready = ids ? this.list.filter((d) => ids.includes(d.id)) : this.list.filter((d) => d.id === this.currentId || (this.noStore ? this.isLive(d) : d.copy != null));
     const sel: Record<string, boolean> = {};
-    for (const d of ready.length >= 2 ? ready : this.list.slice(0, 2)) sel[d.id] = true;
+    for (const d of ready.length >= 2 || ids ? ready : this.list.slice(0, 2)) sel[d.id] = true;
     const vals: Record<string, string> = {};
     for (const d of this.list) vals[d.id] = d.name;
     this.merge = { sel, vals, label: 'sample', join: 'inner', equal: false, name: 'merged', preview: null, mem: null, previewKey: '', busy: '', error: '', lowMedian: null };

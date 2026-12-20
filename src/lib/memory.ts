@@ -21,7 +21,7 @@ export const MEM_TEXT = {
   restore: (n: number) => `Restore points · ${n}`,
   caches: 'Caches',
   other: 'Other',
-  closeBtn: 'Close',
+  unloadBtn: 'Unload',
   keepLatest: 'Keep latest only',
   clear: 'Clear',
   dropTitle: (n: number) => `Drop ${n} restore point${n === 1 ? '' : 's'}?`,
@@ -85,7 +85,7 @@ export interface MemRow {
 }
 
 /**
- * The page's rows, in order: the open dataset ("pbmc-12k (open)"), the other datasets held (Close), the restore points
+ * The page's rows, in order: the open dataset ("pbmc-12k (open)"), the other datasets held (Unload), the restore points
  * (Keep latest only, from two), the caches (Clear, when they hold anything), Other (the remainder of `used` after the
  * rows in memory; restore points in browser storage aren't). `nameOf`: the app's name for a dataset id (its record),
  * else the report's.

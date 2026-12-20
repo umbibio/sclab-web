@@ -7,7 +7,7 @@
 // first; the server's Install asks first; Browser: the browser's list, not installable); Settings › Memory (Browser or
 // Kernel memory, "2.1 of 4.3 GB", "· estimate", amber and "Close to the limit · free memory below" over 80 %, the rows:
 // open dataset, Restore points with Keep latest only and its confirm, Caches with Clear, Other muted, "—" with "Size
-// unknown"; "Freed …" toasts; another dataset held in a kernel with Close through the unsaved ask), one read at a time.
+// unknown"; "Freed …" toasts; another dataset held in a kernel with Unload through the unsaved ask), one read at a time.
 //
 //   node scripts/test-memory-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -235,7 +235,7 @@ runtime.memory = { used: 5e9, limit: 64e9, source: 'cgroup' };
   eq(pkgRows(html(PackagesSection)), g, 'Settings follows the same pick');
   packages.view = null;
 }
-// Memory: Kernel memory, another dataset held: Close with the unsaved ask, "Freed 0.5 GB"
+// Memory: Kernel memory, another dataset held: Unload with the unsaved ask, "Unloaded Bladder · 0.5 GB freed"
 {
   const cur = datasets.current;
   const other = { ...JSON.parse(JSON.stringify(cur)), id: 'ds-bladder', name: 'Bladder', live: 'k-2', edit: 'Modified', bytes: 0.5e9, source: { kind: 'url', url: 'http://example.test/bladder.h5ad' } };
@@ -249,16 +249,16 @@ runtime.memory = { used: 5e9, limit: 64e9, source: 'cgroup' };
   const h = html(MemorySection);
   has(text(h), 'Kernel memory', 'kernel label');
   has(text(h), '2.6 of 64 GB', 'kernel: RSS of its limit');
-  eq(memRows().slice(0, 2), [[`${cur.name} (open)`, '1.4 GB', '', '', false], ['Bladder', '0.5 GB', '', 'Close', false]], 'the open dataset, the other held with Close');
+  eq(memRows().slice(0, 2), [[`${cur.name} (open)`, '1.4 GB', '', '', false], ['Bladder', '0.5 GB', '', 'Unload', false]], 'the open dataset, the other held with Unload');
   hasNot(text(h), 'Restore points', 'no restore points: no row');
-  memoryPage.close('k-2');
-  eq(datasets.dialog, { kind: 'unload', id: 'ds-bladder' }, 'Modified: the existing unsaved ask');
-  has(text(html(DatasetDialog)), 'Unload Bladder?', 'the ask');
+  memoryPage.unload('k-2');
+  eq(datasets.dialog, { kind: 'unload', ids: ['ds-bladder'] }, 'Modified: the unsaved ask');
+  has(text(html(DatasetDialog)), 'Unload Bladder? unsaved changes are lost', 'the ask');
   datasets.closeDialog();
   eq(datasets.dialog, null, 'Cancel');
-  memoryPage.close('k-2');
-  await datasets.doUnload('ds-bladder');
-  eq(lastToast(), 'Freed 0.5 GB', 'toast after Close');
+  memoryPage.unload('k-2');
+  await datasets.doUnload();
+  eq(lastToast(), 'Unloaded Bladder · 0.5 GB freed', 'toast after Unload');
   eq(datasets.rec('ds-bladder')?.live ?? null, null, 'Bladder no longer in memory');
 }
 
