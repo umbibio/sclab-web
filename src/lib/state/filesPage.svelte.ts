@@ -9,8 +9,8 @@
 // `notes`), a server file's sidecar <root>/.sclab/notes.json (server_files.set_notes); renames through files.rename and
 // server_files.rename. Remembered per browser, apart from the panel's: Group by, filters, sort, columns, collapsed
 // groups (sclab.filesPage).
-import type { FileKind } from '../files';
-import type { FileItem, Location } from '../filesView';
+import { libRef, type FileKind } from '../files';
+import { folderOf, type FileItem, type Location } from '../filesView';
 import {
   anyFilter,
   DEFAULT_PAGE_GROUP,
@@ -43,6 +43,7 @@ import { ui } from './ui.svelte';
 
 const KEY = 'sclab.filesPage';
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
+const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 export const ATTACH_STEP = 'attach_metadata';
 /** the table's row height (px): every row, group headers too (the virtualized window counts on it) */
 export const ROW_H = 36;
@@ -102,6 +103,8 @@ class FilesPage {
   delAsk = $state.raw<{ keys: string[]; line: string } | null>(null);
   /** Genomes… for one file or several (this page's own: the panel may be open beside it) */
   orgDialog = $state.raw<OrgDialog | null>(null);
+  /** Show in Files: the row to scroll into view (the table's element does it); the count makes a repeat count */
+  scrollTo = $state<{ key: string; n: number } | null>(null);
   /** the virtualized table: where it is scrolled to, how tall it is */
   scrollTop = $state(0);
   viewH = $state(720);
@@ -263,6 +266,28 @@ class FilesPage {
     this.naming = null;
   }
 
+  /** "Show in Files" (a file picker): the Files page with the file selected. Found by fingerprint (a library file's or
+   *  its path), by server path, else by name; the filters that hide it lifted, its group expanded, the row scrolled to. */
+  async reveal(t: { sha256?: string | null; path?: string | null; name?: string | null } = {}) {
+    ui.goto('files');
+    await this.refresh();
+    const sha = t.sha256 ?? libRef(t.path)?.sha256 ?? null;
+    const items = this.items;
+    const p =
+      (sha && items.find((i) => i.it.sha256 === sha)) || (t.path && items.find((i) => i.it.server?.path === t.path)) || (t.name && items.find((i) => i.it.name === t.name)) || null;
+    if (!p) return;
+    this.checked = [];
+    this.open(p.it.key);
+    const shown = () => this.rows.some((r) => r.type === 'file' && r.p.it.key === p.it.key);
+    if (!shown() && anyFilter(this.filters)) this.clearFilters();
+    // a collapsed group holds it: expanded (one at a time, until the row shows)
+    for (const r of this.rows) {
+      if (shown()) break;
+      if (r.type === 'group' && r.collapsed) this.toggleGroup(r.group);
+    }
+    this.scrollTo = { key: p.it.key, n: (this.scrollTo?.n ?? 0) + 1 };
+  }
+
   /** the checked files that still exist */
   get selected(): PageItem[] {
     const items = this.items;
@@ -419,6 +444,28 @@ class FilesPage {
     return !!makeSourceOf(p.it);
   }
 
+  /** the server's folders for the details panel's Folder select: the root, then each folder by path */
+  get folders(): { path: string; label: string }[] {
+    const s = filesPanel.server;
+    if (!s) return [];
+    return [{ path: '', label: s.root }, ...filesPanel.srvDirs.map((d) => ({ path: d.path, label: `${s.root}/${d.path}` })).sort((a, b) => a.path.localeCompare(b.path))];
+  }
+
+  /** a server file into another server folder (the Folder select; the drop on a folder of the old panel) */
+  async moveTo(p: PageItem, dir: string) {
+    const sf = p.it.server;
+    if (!sf || sf.store || folderOf(sf.path) === dir) return;
+    const old = p.it.key;
+    await filesPanel.moveServer(p.it, dir);
+    // a server-only file known by its path: its key follows the new one
+    if (old.startsWith('srv:')) {
+      const key = `srv:${joinPath(dir, sf.name)}`;
+      if (this.focus === old) this.focus = key;
+      this.checked = this.checked.map((k) => (k === old ? key : k));
+    }
+    await this.loadNotes(true);
+  }
+
   /** a file's genome tags: the Genomes… dialog (the details panel's Edit) */
   editGenomes(p: PageItem) {
     this.setGenomeAll([p]);
@@ -499,7 +546,7 @@ class FilesPage {
   add(list: File[], to: Location = 'browser') {
     this.menu = null;
     if (!list.length) return;
-    if (to === 'server') filesPanel.add(list, 'server');
+    if (to === 'server') filesPanel.addToServer(list);
     else void filesPanel.addToBrowser(list);
   }
 

@@ -18,7 +18,7 @@
   import { fmtSize } from '../../state/clock.svelte';
   import type { FileFieldState } from '../../state/files.svelte';
   import { fileTags } from '../../state/files.svelte';
-  import { filesPanel } from '../../state/filesPanel.svelte';
+  import { filesPage } from '../../state/filesPage.svelte';
   import { PANEL_TEXT } from '../../files';
   import { tagText } from '../../organisms';
   import { resources as resStore } from '../../state/resources.svelte';
@@ -199,7 +199,7 @@
           data-sc="link"
           onclick={() => {
             st.open = false;
-            void filesPanel.reveal({ sha256: st.file?.sha256 ?? null });
+            void filesPage.reveal({ sha256: st.file?.sha256 ?? null });
           }}>{T.manage}</button
         >
       </div>
