@@ -41,8 +41,8 @@ globalThis.URL.revokeObjectURL ??= () => {};
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, isGffName, makeSourceOf, geneInfoUi, geneTable, GENE_TABLE_TEXT: G, GENE_TABLE_LIMITS, defaultTableName, FILES_TEXT: T } = U;
-const { FilesPanel, MakeGeneTableDialog, GeneInfoDialogs } = U;
+const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, isGffName, makeSourceOf, geneInfoUi, geneTable, GENE_TABLE_TEXT: G, GENE_TABLE_LIMITS, defaultTableName, FILES_TEXT: T, FP_TEXT } = U;
+const { FilesPage, MakeGeneTableDialog, GeneInfoDialogs } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -67,8 +67,8 @@ const text = (h) => h.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]+>/g, '').re
 const section = (name) => console.log(`ok ${name}`);
 const add = async (name, body, kind = 'other') => (await files.call('files.add', { file: new Blob([body]), name, kind })).file;
 const item = (name) => fp.items.find((i) => i.name === name);
-const rowId = (name) => fp.view.groups.flatMap((g) => g.rows).find((r) => r.item?.name === name)?.id;
-const labels = (name) => fp.actions(item(name)).map((a) => a.label);
+const pitem = (name) => pg.items.find((p) => p.it.name === name);
+const canMake = (name) => pg.canMakeTable(pitem(name));
 const dialog = () => html(MakeGeneTableDialog, { source: geneInfoUi.make?.source ?? null, fromAttach: !!geneInfoUi.make?.fromAttach });
 const cur = () => geneTable.of(geneInfoUi.make);
 const settled = async (d, what) => {
@@ -113,24 +113,25 @@ runtime.backend.gffMs = 5;
   await add('broken.gff', 'not a gff\n');
   await add('notes.csv', 'gene,value\nXYZ_000001,1\n', 'table');
   await fp.refresh();
-  for (const nm of ['toy.gff3', 'toy.gtf', 'toy.gff.gz', 'plain.gff', 'broken.gff']) ok(labels(nm).includes(G.menu), `⋯ menu: Make gene table… on ${nm}`);
-  ok(!labels('notes.csv').includes(G.menu), '⋯ menu: not on a .csv');
+  for (const nm of ['toy.gff3', 'toy.gtf', 'toy.gff.gz', 'plain.gff', 'broken.gff']) ok(canMake(nm), `Files page: Make gene table… on ${nm}`);
+  ok(!canMake('notes.csv'), 'Files page: not on a .csv');
   eq(G.menu, 'Make gene table…', 'the menu label');
   eq([isGffName('a.GTF.gz'), isGffName('a.gff3.gz'), isGffName('a.gtf.txt')], [true, true, false], 'GFF/GTF names');
-  // the rendered menu
-  fp.openMenu(rowId('toy.gff3'));
-  let h = html(FilesPanel);
-  ok(new RegExp(`role="menuitem"[^>]*>${G.menu}</button>`).test(h), 'the ⋯ menu shows it');
-  fp.openMenu(rowId('notes.csv'));
-  h = html(FilesPanel);
-  hasnt(h, `>${G.menu}</button>`, "a .csv's menu: not there");
-  fp.openMenu(null);
-  // the item opens the dialog on the file (the library path, its fingerprint, its confirmed tags)
-  fp.act(item('toy.gff3'), G.menu);
+  // the rendered details: the button on a GFF, none on a .csv
+  await pg.refresh();
+  pg.open(item('toy.gff3').key);
+  let h = html(FilesPage);
+  has(h, `>${G.menu}</button>`, 'the details show it');
+  pg.open(item('notes.csv').key);
+  h = html(FilesPage);
+  hasnt(h, `>${G.menu}</button>`, "a .csv's details: not there");
+  pg.focus = null;
+  // the button opens the dialog on the file (the library path, its fingerprint, its confirmed tags)
+  pg.makeTable(pitem('toy.gff3'));
   const src = geneInfoUi.make?.source;
   eq([src?.name, src?.sha256, src?.tags, src?.path, geneInfoUi.make?.fromAttach], ['toy.gff3', toy.sha256, ['ToyGenome1'], toy.path, false], 'opens Make gene table on the file');
   eq(makeSourceOf(item('notes.csv')), null, 'no source for other files');
-  section('Files menu');
+  section('Files page: Make gene table…');
 }
 
 // ================================================================ 2. the dialog
@@ -223,33 +224,33 @@ runtime.backend.gffMs = 5;
   eq(table.trim().split('\n').length, 7, 'one row per ID (the repeat dropped)');
   // the details popover: the source
   await fp.refresh();
-  fp.toggleDetails(rowId('toy_genes.tsv'));
-  let h = html(FilesPanel);
-  has(h, 'data-file-details', 'the details popover');
-  const src = h.slice(h.indexOf('data-file-source'), h.indexOf('</dd>', h.indexOf('data-file-source')));
-  has(src, '<span class="mono">toy.gff3</span>', 'source: its name in mono');
-  has(src, `<span class="mut mono fp8" title="${T.historyShaTip(toy.sha256)}">${toy.sha256.slice(0, 8)}</span>`, 'source: its 8-char fingerprint, muted');
-  has(text(src), 'gene · ID from ID · Name', 'source: feature, ID, columns');
-  has(text(h), 'Made from', 'the label');
+  await pg.refresh();
+  pg.open(item('toy_genes.tsv').key);
+  let h = html(FilesPage);
+  has(h, 'data-fp-details', 'the details panel');
+  has(text(h.slice(h.indexOf('data-fp-made-from'))), 'Made from toy.gff3 · Make gene table', 'source: Made from its name');
+  has(text(h.slice(h.indexOf('data-fp-source-opts'))), 'gene · ID from ID · Name', 'source: feature, ID, columns');
+  has(h, 'data-fp-fingerprint', 'the fingerprint');
   eq(G.sourceOpts({ name: 'x', sha256: null, feature: 'gene', id_from: 'ID', columns: ['Name', 'description'], location: true }), 'gene · ID from ID · Name, description · Location', 'source line with Location');
-  fp.details = null;
+  pg.focus = null;
   // a hosted table: license and citation as built-in resources
   const hosted = await add('ToyDB-1_X1_genes.tsv', 'ID\tName\nXYZ_000001\tabcA\n', 'gene_table');
   await files.call('files.set_meta', { sha256: hosted.sha256, meta: { hosted: { id: 'toy-1-x', name: 'ToyDB 1 · X1', source: 'ToyDB', release: '1', genome: 'X1', organism: 'Toy', license: 'CC BY 4.0', citation: 'Toy et al. 2026, A made-up gene table.', url: 'https://example.test/x.tsv' } } });
   await fp.refresh();
-  fp.toggleDetails(rowId('ToyDB-1_X1_genes.tsv'));
-  h = html(FilesPanel);
-  has(h, 'data-file-hosted>ToyDB 1 · X1<', 'hosted: its name');
-  has(h, `data-file-license>${T.license('CC BY 4.0')}<`, 'hosted: License: CC BY 4.0');
-  has(h, 'data-file-citation>Toy et al. 2026, A made-up gene table.<', 'hosted: the citation');
-  hasnt(h, 'data-file-source', 'hosted: no source line');
-  fp.details = null;
+  await pg.refresh();
+  pg.open(item('ToyDB-1_X1_genes.tsv').key);
+  h = html(FilesPage);
+  has(text(h.slice(h.indexOf('data-fp-hosted'))), 'ToyDB 1 · X1', 'hosted: its name');
+  has(text(h), FP_TEXT.license('CC BY 4.0'), 'hosted: License: CC BY 4.0');
+  has(text(h), 'Toy et al. 2026, A made-up gene table.', 'hosted: the citation');
+  hasnt(h, 'data-fp-made-from', 'hosted: no source line');
+  pg.focus = null;
   section('Save table, details');
 }
 
 // ================================================================ 4. GTF, errors, Reading, the picker, Cancel
 {
-  fp.act(item('toy.gtf'), G.menu);
+  pg.makeTable(pitem('toy.gtf'));
   let d = cur();
   await until(() => d.preview && !d.busy, 'GTF previewed');
   let h = dialog();
@@ -263,7 +264,7 @@ runtime.backend.gffMs = 5;
   eq(geneInfoUi.make, null, 'Cancel closes');
 
   // errors: an unreadable file, the first line
-  fp.act(item('broken.gff'), G.menu);
+  pg.makeTable(pitem('broken.gff'));
   d = cur();
   await until(() => d.error, 'error');
   h = dialog();
@@ -272,7 +273,7 @@ runtime.backend.gffMs = 5;
   ok(!d.canSave, 'no Save');
   eq(G.cantRead('toxo.gff', 'x'), "Can't read toxo.gff · x", 'the spec line');
   d.close();
-  fp.act(item('toy.gff.gz'), G.menu);
+  pg.makeTable(pitem('toy.gff.gz'));
   d = cur();
   await until(() => d.error, 'gz error (mock)');
   eq(d.error, "Can't read toy.gff.gz · gzip is not read by the mock", '.gz: opened; the mock says why');
@@ -282,7 +283,7 @@ runtime.backend.gffMs = 5;
   eq(G.reading(120e6, 340e6), `Reading 120 of 340${NB}MB`, 'Reading: the spec line');
   GENE_TABLE_LIMITS.reading = 0;
   runtime.backend.gffMs = 300;
-  fp.act(item('plain.gff'), G.menu);
+  pg.makeTable(pitem('plain.gff'));
   d = cur();
   await until(() => d.reading, 'reading');
   h = dialog();
@@ -318,7 +319,7 @@ runtime.backend.gffMs = 5;
   await openPending(null);
   await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
   await until(() => geneInfoUi.key, 'Attach gene info listed');
-  fp.act(item('plain.gff'), G.menu);
+  pg.makeTable(pitem('plain.gff'));
   let d = cur();
   await until(() => d.preview && !d.busy, 'previewed');
   const h = dialog();

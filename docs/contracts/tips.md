@@ -30,7 +30,7 @@ Pages: `picker`, `workspace:analyze`, `workspace:data` (History & tables), `work
 | 17 | `code-tab` | workspace:data | `#sectab-code` (History & tables, Code tab) | The Python that reproduces this analysis |  |
 | 18 | `result-click` | workspace:analyze | `[data-tip="volcano"]` (a DE result's volcano) | Click a gene to color the plot by it |  |
 | 19 | `merge` | workspace:analyze | `[data-tip="merge"]` (dataset menu, "Merge datasets…"; shows while the menu is open) | Combine datasets · each cell keeps its sample label |  |
-| 20 | `files-library` | workspace:analyze | `[data-panel-section="files"] [aria-controls="lp-files-body"]` (the left panel's Files header) | Files that steps can use · add once, reuse anywhere |  |
+| 20 | `files-library` | workspace:analyze | `[data-rail] [data-nav="files"]` (the rail's Files button; the left panel was removed 2026-12-20) | Files that steps can use · add once, reuse anywhere |  |
 
 Notes:
 - Targets written `[data-tip="…"]` are attributes added to the element for the tip; the others are existing selectors.

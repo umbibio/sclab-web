@@ -7,7 +7,7 @@
      use Add files"; none passing the filters: "No files match · Clear filters". State: state/filesPage.svelte.ts. -->
 <script lang="ts">
   import { fmtSize } from '../../nb';
-  import { shortSha } from '../../files';
+  import { PANEL_TEXT as P, shortSha } from '../../files';
   import { tagText, tagTip, ORG_TEXT } from '../../organisms';
   import {
     CHIPS,
@@ -33,11 +33,13 @@
   import { filesPanel as fp } from '../../state/filesPanel.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { folderOf } from '../../filesView';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
+  import { GENE_TABLE_TEXT as GT } from '../../state/geneTable.svelte';
   import { glossaryEntry } from '../../glossary';
   import { glossaryHover } from '../../state/glossary.svelte';
-  import GenomesDialog from '../panel/GenomesDialog.svelte';
+  import GenomesDialog from './GenomesDialog.svelte';
 
   const KIND_ICON: Record<PageKind, IconName> = {
     dataset: 'database',
@@ -83,6 +85,20 @@
   let delBtn = $state<HTMLButtonElement | null>(null);
   $effect(() => delBtn?.focus());
 
+  // Show in Files: the row scrolled into view (the table is virtualized: by its place in the rows)
+  let gridEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const t = pg.scrollTo;
+    if (!t || !gridEl) return;
+    const i = pg.rows.findIndex((r) => r.type === 'file' && r.p.it.key === t.key);
+    if (i < 0) return;
+    const top = i * ROW_H;
+    const el = gridEl;
+    queueMicrotask(() => {
+      if (top < el.scrollTop || top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = Math.max(0, top - el.clientHeight / 3);
+    });
+  });
+
   function choose(to: 'browser' | 'server') {
     addTo = to;
     pg.menu = null;
@@ -96,13 +112,12 @@
   }
   const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
   function dragOver(e: DragEvent) {
-    if (fp.drag || !hasFiles(e)) return;
+    if (!hasFiles(e)) return;
     e.preventDefault();
     over = true;
   }
   function drop(e: DragEvent) {
     over = false;
-    if (fp.drag) return;
     const list = [...(e.dataTransfer?.files ?? [])];
     if (!list.length) return;
     e.preventDefault();
@@ -281,13 +296,29 @@
       </div>
     {/if}
     <input name="files-page-add" bind:this={input} type="file" multiple hidden onchange={picked} />
+    {#each fp.transfers as t (t.id)}
+      <div class="xfer" class:bad={t.status === 'error'} data-transfer={t.to}>
+        <div class="xline">
+          <span class="xtxt" role={t.status === 'error' ? 'alert' : 'status'}>{fp.line(t)}</span>
+          {#if t.status === 'error'}
+            <button type="button" class="link" data-sc="link" onclick={() => fp.retry(t)}>{P.retry}</button>
+            <button type="button" class="xbtn" data-sc="btn-icon" aria-label={P.dismiss} title={P.dismiss} onclick={() => fp.dismiss(t)}><Icon name="x" size={12} /></button>
+          {:else}
+            <button type="button" class="xbtn" data-sc="btn-icon" aria-label={P.cancelCopy(t.name)} title={P.cancelCopy(t.name)} onclick={() => fp.cancel(t)}><Icon name="x" size={12} /></button>
+          {/if}
+        </div>
+        {#if t.status === 'running'}
+          <span class="pbar" aria-hidden="true"><span class="fill" class:sweep={!t.total} style={t.total ? `width:${Math.min(100, (100 * t.done) / t.total)}%` : undefined}></span></span>
+        {/if}
+      </div>
+    {/each}
   </header>
 
   {#if pg.empty}
     <div class="empty" role="status" data-fp-empty>{T.empty}</div>
   {:else}
     <div class="body">
-      <div class="scroll" role="grid" aria-label={T.title} aria-rowcount={rows.length} bind:clientHeight={pg.viewH} onscroll={(e) => (pg.scrollTop = e.currentTarget.scrollTop)}>
+      <div class="scroll" bind:this={gridEl} role="grid" aria-label={T.title} aria-rowcount={rows.length} bind:clientHeight={pg.viewH} onscroll={(e) => (pg.scrollTop = e.currentTarget.scrollTop)}>
         <div class="tr thead" role="row" style="grid-template-columns:{grid}">
           <span class="th c-check" role="columnheader">
             <input type="checkbox" name="files-page-check-all" checked={pg.allChecked} aria-label={T.selectAll} onchange={() => pg.toggleAll()} />
@@ -360,6 +391,8 @@
               {/if}
             </div>
           {/if}
+          {#if meta?.source}<div class="field"><span class="mut" data-fp-source-opts>{GT.sourceOpts(meta.source)}</span></div>{/if}
+          {#if meta?.hosted}<div class="field" data-fp-hosted><span class="lbl">{GT.hostedFrom}</span><span>{GT.hostedName(meta.hosted)}</span></div>{/if}
           {#if p.license}<div class="field"><span>{T.license(p.license)}</span></div>{/if}
           {#if meta?.hosted?.citation}<div class="field"><span class="lbl">{T.citation}</span><span class="mut">{meta.hosted.citation}</span></div>{/if}
           {#if p.it.sha256}<div class="field"><span class="mono mut" use:glossaryHover={glossaryEntry('fingerprint')} data-fp-fingerprint>{T.fingerprint(p.it.sha256)}</span></div>{/if}
@@ -384,6 +417,14 @@
               <span class="mut">{T.notUsedYet}</span>
             {/if}
           </div>
+          {#if p.it.server && !p.it.server.store && pg.folders.length > 1}
+            <label class="field">
+              <span class="lbl">{T.folder}</span>
+              <select data-sc="field" name="files-page-folder" data-fp-folder value={folderOf(p.it.server.path)} onchange={(e) => void pg.moveTo(p, e.currentTarget.value)}>
+                {#each pg.folders as f (f.path)}<option value={f.path}>{f.label}</option>{/each}
+              </select>
+            </label>
+          {/if}
           <div class="acts" data-fp-actions>
             <button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => void pg.download([p])}>{T.download}</button>
             {#if pg.canMakeTable(p)}<button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => pg.makeTable(p)}>{T.makeTable}</button>{/if}
@@ -440,6 +481,61 @@
 {#if pg.orgDialog}<GenomesDialog d={pg.orgDialog} />{/if}
 
 <style>
+  .xfer {
+    padding: 4px 6px;
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-2);
+    font-size: 12px;
+  }
+  .xline {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .xtxt {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .xfer.bad .xtxt {
+    color: var(--sc-danger);
+    white-space: normal;
+  }
+  .xbtn {
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+  .xfer .pbar {
+    display: block;
+    height: 2px;
+    margin-top: 3px;
+    background: var(--sc-line-soft);
+    overflow: hidden;
+  }
+  .fill {
+    display: block;
+    height: 100%;
+    background: var(--sc-accent);
+  }
+  .fill.sweep {
+    width: 30%;
+    animation: sweep 1.2s linear infinite;
+  }
+  @keyframes sweep {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(340%);
+    }
+  }
   .root {
     flex: 1 1 auto;
     min-height: 0;

@@ -1,6 +1,6 @@
-<!-- Left rail (LayoutB.dc.html): the pages, Analyze · Datasets · Files · History & tables · Workflows, then Settings
-     (docs/contracts/datasets-files-pages.md §0). The left panel collapsed (LeftPanel.svelte; spec 2026-12-17): its
-     expand button on top; Settings at the bottom. With no dataset, History & tables is
+<!-- Left rail (LayoutB.dc.html): page buttons only. Analysis first: Analyze · History & tables · Workflows, a thin
+     divider, Datasets · Files, then Settings and the version at the bottom (docs/contracts/datasets-files-pages.md §0;
+     order changed by the user 2026-12-20, the left panel removed). With no dataset, History & tables is
      disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
      footer: the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
      Settings › About. -->
@@ -8,19 +8,23 @@
   import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
   import { datasets } from '../../state/datasets.svelte';
   import { ui, type Section } from '../../state/ui.svelte';
-  import { leftPanel } from '../../state/leftPanel.svelte';
-  import { PANEL_TEXT } from '../../files';
   import { NAV_TEXT } from '../../pages';
   import Icon from '../Icon.svelte';
   import type { IconName } from '../icons';
 
-  const ITEMS: [Section, string, IconName][] = [
-    ['analyze', NAV_TEXT.analyze, 'chart-scatter'],
-    ['datasets', NAV_TEXT.datasets, 'database'],
-    ['files', NAV_TEXT.files, 'files'],
-    ['data', NAV_TEXT.data, 'history'],
-    ['workflows', NAV_TEXT.workflows, 'workflow'],
+  /** the rail's order (the user, 2026-12-20): analysis first, a divider, then the data pages */
+  const RAIL_GROUPS: [Section, string, IconName][][] = [
+    [
+      ['analyze', NAV_TEXT.analyze, 'chart-scatter'],
+      ['data', NAV_TEXT.data, 'history'],
+      ['workflows', NAV_TEXT.workflows, 'workflow'],
+    ],
+    [
+      ['datasets', NAV_TEXT.datasets, 'database'],
+      ['files', NAV_TEXT.files, 'files'],
+    ],
   ];
+
   const off = (id: Section) => id === 'data' && datasets.none;
 </script>
 
@@ -28,6 +32,7 @@
   <button
     type="button"
     class={cls}
+    data-nav={id}
     data-sc={ui.section === id ? undefined : 'btn-ghost'}
     title={off(id) ? `${label} · no dataset loaded` : label}
     aria-current={ui.section === id ? 'page' : undefined}
@@ -44,10 +49,10 @@
 {/snippet}
 
 <nav aria-label="Workspace sections" data-rail="1">
-  <button type="button" class="tog" data-sc="btn-ghost" aria-label={PANEL_TEXT.panelExpand} title={PANEL_TEXT.panelExpand} data-panel-expand onclick={() => leftPanel.setOpen(true)}>
-    <Icon name="panel-left-open" size={18} />
-  </button>
-  {#each ITEMS as [id, label, icon] (id)}{@render item(id, label, icon)}{/each}
+  {#each RAIL_GROUPS as group, i (i)}
+    {#if i > 0}<span class="divider" role="separator" data-rail-divider></span>{/if}
+    {#each group as [id, label, icon] (id)}{@render item(id, label, icon)}{/each}
+  {/each}
   {@render item('settings', 'Settings', 'settings-2', 'bottom')}
   <button type="button" class="ver" data-version title={VERSION_TEXT.labelTip} onclick={() => appVersion.openAbout()}>{appVersion.label}</button>
 </nav>
@@ -86,9 +91,11 @@
     cursor: not-allowed;
   }
   /* the footer under the last item: the version, monospace 11 px muted; wraps after "-" in the 72 px rail */
-  button.tog {
-    min-height: 0;
-    padding: var(--sc-s-1);
+  .divider {
+    flex: 0 0 auto;
+    height: 1px;
+    margin: var(--sc-s-1) var(--sc-s-2);
+    background: var(--sc-rail-line, var(--sc-line-soft));
   }
   button.bottom {
     margin-top: auto;
