@@ -12,9 +12,8 @@
   const pos = $derived(!s ? '' : below ? `top:${s.at.bottom + GAP}px` : `bottom:${window.innerHeight - s.at.top + GAP}px`);
   const left = $derived(s ? Math.max(8, Math.min(s.at.left, (typeof window === 'undefined' ? 1e9 : window.innerWidth) - 288)) : 0);
 
-  function key(e: KeyboardEvent) {
-    if (e.key === 'Escape' && glossaryTip.shown) glossaryTip.hide();
-  }
+  // window, bubble phase: after every other handler, so an Escape they took (a menu, a dialog, a drag) stays theirs
+  const key = (e: KeyboardEvent) => glossaryTip.onEscape(e);
 </script>
 
 <svelte:window onkeydown={key} onscrollcapture={() => glossaryTip.shown && glossaryTip.hide()} />

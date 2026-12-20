@@ -322,6 +322,20 @@ const rec = datasets.current;
   eq(info.tissue_ontology_term_id.map[rows[2].key], 'UBERON:0002107', 'an ID: the term');
   eq(info.tissue.map[rows[3].key], 'kidney', 'a label: the label');
 
+  // the grid decides synchronously which keys it takes (the component calls preventDefault from that, before any await)
+  di.focusCell(0, 0);
+  eq(['Tab', 'Enter', 'Escape', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'].map((k) => di.handles(k)), Array(7).fill(true), 'handles: Tab, Enter, Escape, arrows');
+  eq([di.handles('d', { mod: true }), di.handles('D', { mod: true }), di.handles('d'), di.handles('a'), di.handles('a', { mod: true }), di.handles('F2')], [true, true, false, false, false, false], 'handles: Mod+D, not a plain letter or other keys');
+  const hp = di.handles('Tab');
+  const pending = di.key('Tab');
+  eq([hp, di.handles('Tab')], [true, true], 'handles answers at once, with the async work still pending');
+  await pending;
+  di.focusCell(0, 0);
+  di.openCell(0, 'tissue');
+  eq([di.handles('ArrowDown'), di.handles('ArrowLeft'), di.handles('Tab'), di.handles('Enter'), di.handles('Escape')], [false, false, true, true, true], 'with the popover open: arrows stay the field\'s');
+  eq(await di.key('ArrowDown'), false, 'key: an unhandled key returns false and does nothing');
+  di.cancelPop();
+
   // fill down: one cell takes the one above; a block takes its first row
   di.focusCell(4, 0);
   await di.key('d', { mod: true });

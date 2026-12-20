@@ -7,7 +7,7 @@
 import { dataset } from './dataset.svelte';
 import { nValues, scLoad, scMatches, scMissing, scMove, scPick, scSave, scTitle, type Shortcut, type ShortcutKind } from './genes';
 import { plots } from './plots.svelte';
-import { isMacPlatform } from './tips.svelte';
+import { isMac, modLabel } from '../util/keys';
 import { geneLabels } from './geneLabels.svelte';
 
 const store = () => {
@@ -107,8 +107,8 @@ class GeneShortcuts {
   }
 
   /** A body's tooltip: "Violin of CD3E by leiden · Ctrl+click opens a new tab" (⌘ on a Mac, as the tips detect it). */
-  title(sc: Shortcut, mac = isMacPlatform()): string {
-    return scTitle(sc, this.missing(sc), geneLabels.short(plots.geneNow), mac ? '⌘' : 'Ctrl');
+  title(sc: Shortcut, mac = isMac()): string {
+    return scTitle(sc, this.missing(sc), geneLabels.short(plots.geneNow), modLabel(mac));
   }
 
   /** A body's click (`newTab`: Cmd/Ctrl). A shortcut with a missing column does nothing. */

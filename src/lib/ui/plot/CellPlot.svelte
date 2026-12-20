@@ -90,6 +90,7 @@
   import { VIEW_LINK_TEXT } from '../../state/viewLink';
   import type { View } from '../../plot/render';
   import { readTheme } from '../../plot/colormaps';
+  import { modLabel, pathKey } from '../../util/keys';
   import Icon from '../Icon.svelte';
   import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
@@ -589,7 +590,7 @@
   const selOff = $derived(is3 || drawing || !has);
   const selTool = $derived(dims === '2D' && !drawing ? tool : null);
   // the 3D zoom drag's key: ⌘ on Apple platforms, else Ctrl
-  const zoomKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  const zoomKey = modLabel();
   const toolTip = (name: string, key: string) =>
     is3 ? `${name} · 2D only` : drawing ? `${name} · off while drawing` : tool === key ? `${name} · Shift+drag adds · Alt+drag subtracts · ${zoomKey}+drag intersects` : name;
 
@@ -797,12 +798,14 @@
       e.preventDefault();
       return;
     }
-    // drawing a path: Escape abandons, Enter finishes (not while typing in a field)
+    // drawing a path: Escape abandons, a plain Enter finishes (not on a field, button or link; Mod+Enter is the step's
+    // Run and is left alone: no preventDefault, so StepPanel doesn't depend on this handler's order)
     if (drawing) {
-      if (e.key === 'Escape') {
+      const a = pathKey(e, pseudotime.vertices);
+      if (a === 'abandon') {
         e.preventDefault();
         pseudotime.abandon();
-      } else if (e.key === 'Enter' && pseudotime.vertices >= 3) {
+      } else if (a === 'finish') {
         e.preventDefault();
         pseudotime.finish();
       }
@@ -1170,7 +1173,7 @@
           class="lrow"
           class:off={!it.on}
           aria-pressed={splitC ? undefined : legend.highlighted && it.on}
-          title={splitC ? pickTip(dist.split ?? '', it.label) : legend.highlighted && it.on ? 'Click: show all · Cmd/Ctrl+click: toggle' : 'Click: highlight · Cmd/Ctrl+click: add'}
+          title={splitC ? pickTip(dist.split ?? '', it.label) : legend.highlighted && it.on ? `Click: show all · ${modLabel()}+click: toggle` : `Click: highlight · ${modLabel()}+click: add`}
           onclick={(e) => (splitC ? setCat(it.k, opOf(e), true) : plots.toggleHighlight(it.k, e.ctrlKey || e.metaKey))}
         >
           <span class="sw" aria-hidden="true" style="background:{it.on ? `var(--sc-cat-${it.slot + 1})` : 'var(--sc-plot-na)'}"></span>

@@ -97,7 +97,6 @@ eq(G.scLoad(null), G.SC_DEF, 'nothing saved: Violins by leiden, Along pseudotime
   eq([G.scShort(v), G.scLabel(v), G.scLabel(sc('a', 'strip', 'sample')), G.scLabel(sc('a', 'trend', 'pseudotime'))], ['leiden × condition', 'Violins by leiden × condition', 'Strip by sample', 'Along pseudotime'], 'button text: the columns; full label');
   const tab = { x: 'leiden', split: 'condition', o: { mark: 'violin' } };
   eq([G.scMatches(v, tab), G.scMatches(v, { ...tab, o: { mark: 'strip' } }), G.scMatches(v, { ...tab, split: '' }), G.scMatches(sc('t', 'trend', 'leiden'), tab)], [true, false, false, true], 'matching: X, Split by and marks (Trend: X)');
-  eq([G.modKey('MacIntel'), G.modKey('Linux x86_64'), G.modKey('Win32')], ['⌘', 'Ctrl', 'Ctrl'], 'Cmd on a Mac');
   eq(G.scTitle(sc('a', 'violin', 'leiden'), '', 'CD3E', 'Ctrl'), 'Violin of CD3E by leiden · Ctrl+click opens a new tab', 'tooltip: kind, gene, columns');
   eq(G.scTitle(sc('a', 'violin', 'leiden'), '', 'CD3E', '⌘'), 'Violin of CD3E by leiden · ⌘+click opens a new tab', 'tooltip, Mac');
   eq(G.scTitle(v, '', 'CD3E', 'Ctrl'), 'Violin of CD3E by leiden × condition · Ctrl+click opens a new tab', 'tooltip: the columns as the label shows them');

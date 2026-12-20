@@ -43,7 +43,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, runtime, dataset, steps, toasts, ui, SET_SECS, openPending, workflows, NEW_WF_TEXT, editor } = U;
 const { createIdleWatcher, POLL_MS, IDLE_MS } = U;
-const { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, isMacPlatform, SEEN_KEY, OFF_KEY } = U;
+const { tips, TIP_TEXT, TIPS, pickTip, pageKey, tipText, SEEN_KEY, OFF_KEY } = U;
 const { GLOSSARY, splitTerms, glossaryLine, glossaryTitle, firstTerm, glossaryEntry, glossaryTip, GlossaryScope, HOVER_MS, LEAVE_MS, TIP_ID } = U;
 const { PREPROCESS_TEXT, moreLabel, isMoreOption, moreIsSet } = U;
 const { DataGrid, WorkflowsPage, WorkflowPicker, StepPanel, SettingsPage, GeneralSection, Hint, GlossaryText, GlossaryTip } = U;
@@ -147,7 +147,6 @@ ui.screen = 'workspace';
   eq(tipText('Run any step at any time · Ctrl K opens this list', true), 'Run any step at any time · ⌘ K opens this list', 'Mac: Ctrl K');
   eq(tipText('Ctrl K', false), 'Ctrl K', 'elsewhere: Ctrl stays');
   eq(tipText('Controls and Ctrlx', true), 'Controls and Ctrlx', 'Mac: whole word only');
-  ok(isMacPlatform({ platform: 'MacIntel' }) && isMacPlatform({ userAgentData: { platform: 'macOS' }, platform: '' }) && !isMacPlatform({ platform: 'Linux x86_64' }) && !isMacPlatform({ userAgentData: { platform: 'Windows' }, platform: 'MacIntel' }), 'Mac detection');
   // a disabled tip never shows
   eq(pickTip(TIPS.filter((t) => t.id === 'axis-range').map((t) => ({ ...t, disabled: true })), { seen: [], shownOn: new Set(), page: 'workspace:analyze', present: () => true }), null, 'pickTip: a disabled tip is skipped');
   tips.registry = [];
@@ -390,6 +389,16 @@ ui.screen = 'workspace';
   eq(glossaryTip.shown?.entry.term, 'HVG', 'back in before it went: it stays');
   glossaryTip.drop(owner);
   eq(glossaryTip.shown, null, 'drop (blur, Esc): gone at once');
+  // window Escape: closes only an open tooltip, and only when no other handler took the key
+  eq(glossaryTip.onEscape({ key: 'Escape' }), false, 'Escape with nothing shown: nothing to do');
+  glossaryTip.focus(owner, e, at);
+  eq([glossaryTip.onEscape({ key: 'Enter' }), glossaryTip.shown !== null], [false, true], 'another key: stays');
+  eq([glossaryTip.onEscape({ key: 'Escape', defaultPrevented: true }), glossaryTip.shown !== null], [false, true], 'Escape handled elsewhere: stays');
+  eq([glossaryTip.onEscape({ key: 'Escape', defaultPrevented: false }), glossaryTip.shown], [true, null], 'Escape: closes itself');
+  const esc = { key: 'Escape', defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
+  glossaryTip.focus(owner, e, at);
+  glossaryTip.onEscape(esc);
+  eq([esc.defaultPrevented, esc.stopped], [false, undefined], 'it never prevents or stops the event');
   glossaryTip.hover(owner, e, () => at);
   glossaryTip.leave(owner);
   await sleep(HOVER_MS + 50);

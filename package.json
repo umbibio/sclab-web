@@ -1,7 +1,7 @@
 {
   "name": "sclab-web",
   "private": true,
-  "version": "0.1.0-dev.51",
+  "version": "0.1.0-dev.52",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -30,6 +30,7 @@
     "test:plot-tab-ui": "node scripts/test-plot-tab-ui.mjs",
     "test:scale": "node scripts/test-scale.mjs",
     "test:select": "node scripts/test-select.mjs",
+    "test:keys": "node scripts/test-keys.mjs",
     "test:select-state": "node scripts/test-select-state.mjs",
     "test:embed-range": "node scripts/test-embed-range.mjs",
     "test:embed-range-ui": "node scripts/test-embed-range-ui.mjs",

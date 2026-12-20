@@ -5,15 +5,11 @@
 <script lang="ts">
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { isCatalogToggle } from '../../util/keys';
   import StepCatalog from './StepCatalog.svelte';
 
   function onKey(e: KeyboardEvent) {
-    const t = e.target as HTMLElement | null;
-    const tag = t?.tagName?.toLowerCase() ?? '';
-    const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || !!t?.isContentEditable;
-    const inCat = !!t?.getAttribute?.('data-catalog-input');
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
-      if (e.repeat || e.shiftKey || (typing && !inCat)) return;
+    if (isCatalogToggle(e)) {
       if (ui.section !== 'analyze' || steps.job.phase === 'restoring' || steps.loadAsk) return;
       e.preventDefault();
       if (ui.catOpen) ui.closeCatalog();
