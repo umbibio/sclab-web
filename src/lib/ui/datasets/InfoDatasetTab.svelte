@@ -165,6 +165,7 @@
         {#each dsInfo.rowColumns as c (c)}
           <label class="check"><input type="checkbox" name="info-batch-{c}" checked={dsInfo.batchColumns.includes(c)} onchange={() => void dsInfo.toggleBatch(c)} /><span class="mono">{c}</span></label>
         {/each}
+        {#if dsInfo.batchHint}<p class="hint" data-info-hint>{dsInfo.batchHint}</p>{/if}
       </div>
     </div>
     <div class="row" data-info-field="default_embedding">
@@ -219,6 +220,12 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  .hint {
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--sc-muted);
+    font-size: 12px;
   }
   .rel {
     position: relative;

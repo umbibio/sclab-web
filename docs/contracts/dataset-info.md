@@ -35,7 +35,7 @@ per-sample values as `{"from": col, "map": {...}}`, `check()`, `cellxgene_check(
   show or hide fields.
 - Default columns: Assay, Tissue, Disease, Sex, Donor, Condition. The rest come from the menu: tissue_type,
   development_stage, self_reported_ethnicity (only offered when the organism is human), suspension_type, timepoint,
-  replicate, batch.
+  replicate.
 - Table: the first column is the sample value plus its cell count, then one column per field.
   - Spreadsheet-like editing: click to edit, Tab and Enter to move, paste a TSV block, Ctrl/⌘+D to fill down.
 - Column header menu: "Set all…", and "Copy from column…", which maps values from an existing cell column (e.g.
@@ -77,7 +77,7 @@ dataset info · title, license, 3 sample fields". No restore point. It replays.
 - "batch columns": "Cell columns that mark technical batches".
 - "CELLxGENE": "A public single-cell data portal and its metadata standard".
 
-## As built (sclab 0.5.0.dev83)
+## As built (sclab 0.5.0.dev84)
 
 Strings, UI and flows above are as specced, except where noted here.
 
@@ -99,9 +99,14 @@ another row's Mixed values asks first with an invented "Clear Tissue in s2 (Mixe
 spec's "Set Tissue for all 2,140 cells in s1?". Copy from column… writes `{"from": <column>}` when the column is one
 value per row with distinct values or varies within a row, otherwise a map from the row column. An ontology-looking
 pasted value goes to the `_ontology_term_id` column.
-- **The `batch` field**: `batch` is both a cell column the dataset may already have and an optional Samples column. It is
-  read like any field: when the existing column is not constant within a row the row shows Mixed, and the same confirm
-  covers overwriting it.
+- **No `batch` field** (sclab 0.5.0.dev84; user decision 2026-12-20): sclab's optional obs field `batch` is removed
+  (`fields()`, `check()` and `write` no longer know it; `write({"batch": ...})` raises `ValueError`). Batches are marked
+  only by `batch_condition` (the Dataset tab's "Batch columns"), so the Samples Columns menu has no Batch. The row
+  column's automatic pick still falls back to an obs column named `batch` (it is a cell column, not a field), and
+  sclab's own `batch` obs column from merge or integration is untouched. When `batch_condition` is unset or empty and
+  obs has a `batch` column, sclab's `check()` item for `batch_condition` says "the 'batch' column looks like one; add it
+  to batch_condition": the app shows that message as a muted line under the checklist and under Batch columns (not an
+  item, the count stays 15).
 
 **History bursts.** sclab's History cannot amend an entry, and merging saves into one entry would not replay exactly
 (each save is computed against the columns as they were). So every save is its own History entry and replays as it
