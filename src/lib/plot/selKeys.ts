@@ -4,10 +4,8 @@
 // MOD_MOVE_PX (a Ctrl/⌘+click keeps its own meaning). Also the texts the plot shows for them: the hint line, the
 // pointer badge's glyph and the live message after a release.
 import { fmtCount } from '../nb.ts';
+import { isMac, keyLabel } from '../util/keys.ts';
 import type { SelOp } from './select';
-
-/** Apple platforms: ⌘ intersects, the hint names ⇧ ⌥ ⌘ */
-export const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** modifiers count once the pointer moved this far from where it went down */
 export const MOD_MOVE_PX = 4;
@@ -20,7 +18,7 @@ export interface ModKeys {
 }
 
 /** The op the keys held ask for (`mac`: ⌘ intersects, Ctrl does nothing). */
-export function opOf(e: ModKeys, mac = IS_MAC): SelOp {
+export function opOf(e: ModKeys, mac = isMac()): SelOp {
   if (e.altKey) return 'sub';
   if (mac ? e.metaKey : e.ctrlKey) return 'and';
   if (e.shiftKey) return 'add';
@@ -28,7 +26,7 @@ export function opOf(e: ModKeys, mac = IS_MAC): SelOp {
 }
 
 /** The hint line while nothing is held (with a selection tool on, and on 1D plots). */
-export const hintIdle = (mac = IS_MAC) => (mac ? 'Drag to select · ⇧ add · ⌥ subtract · ⌘ intersect' : 'Drag to select · Shift add · Alt subtract · Ctrl intersect');
+export const hintIdle = (mac = isMac()) => `Drag to select · ${keyLabel('shift', mac)} add · ${keyLabel('alt', mac)} subtract · ${keyLabel('mod', mac)} intersect`;
 
 /** The hint line while a modifier is held (ink, medium). */
 export const HINT_HELD: Record<Exclude<SelOp, 'set'>, string> = {

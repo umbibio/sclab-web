@@ -104,6 +104,14 @@ class GlossaryTooltip {
     if (this.shown?.owner === owner) this.hide();
   }
 
+  /** Escape on the window (GlossaryTip): hides the tooltip when one is up and no other handler took the key. Never
+   *  prevents or stops the event. True when it hid. */
+  onEscape(e: { key: string; defaultPrevented?: boolean }): boolean {
+    if (e.key !== 'Escape' || e.defaultPrevented || !this.shown) return false;
+    this.hide();
+    return true;
+  }
+
   hide() {
     clearTimeout(this.timer);
     clearTimeout(this.hideTimer);

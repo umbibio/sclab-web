@@ -8,6 +8,7 @@
 //     (`sclab.tips.off`); Settings › General: "Show tips" switches them back on, "Reset tips" shows them all again.
 // The registry is Mockups' final list (docs/contracts/tips.md): id, target, text, page. "Ctrl" in a text shows as "⌘" on Mac.
 
+import { isMac } from '../util/keys';
 import { dataset } from './dataset.svelte';
 import { runtime } from './runtime.svelte';
 import { steps } from './steps.svelte';
@@ -60,12 +61,8 @@ export const TIPS: TipDef[] = [
   { id: 'files-library', page: 'workspace:analyze', target: '[data-panel-section="files"] [aria-controls="lp-files-body"]', text: 'Files that steps can use · add once, reuse anywhere' },
 ];
 
-/** Apple platforms (userAgentData where there is one, else navigator.platform). */
-export const isMacPlatform = (nav: { userAgentData?: { platform?: string }; platform?: string } | undefined = typeof navigator === 'undefined' ? undefined : navigator): boolean =>
-  /mac|iphone|ipad/i.test(nav?.userAgentData?.platform || nav?.platform || '');
-
 /** A tip's text as shown: "Ctrl" reads "⌘" on Mac. */
-export const tipText = (text: string, mac = isMacPlatform()): string => (mac ? text.replace(/\bCtrl\b/g, '⌘') : text);
+export const tipText = (text: string, mac = isMac()): string => (mac ? text.replace(/\bCtrl\b/g, '⌘') : text);
 
 export const IDLE_MS = 1000;
 export const SEEN_KEY = 'sclab.tips.seen';

@@ -21,6 +21,7 @@
   import FilterCardView from './FilterCardView.svelte';
   import LabelPanel from './LabelPanel.svelte';
   import { viewerMode } from '../../viewer/mode';
+  import { labelEscape } from '../../util/keys';
 
   /** the published viewer: selection only (no Keep, Drop or Label: they write History) */
   const viewer = viewerMode.on;
@@ -56,10 +57,12 @@
 
   const tip = (kind: 'keep' | 'drop' | 'label') => (locked ? '' : selectRun.reason(kind));
 
-  // Escape closes the Label panel first (capture: before the plot's Escape clears the selection)
+  // Escape closes the Label panel first (capture: before the plot's Escape clears the selection), but not while a
+  // shape is being dragged: that Escape drops the drag (the plot's handler); the next one closes the panel
   function winKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !selectRun.label || e.defaultPrevented || ui.catOpen) return;
-    if (document.querySelector('[role="dialog"]')) return;
+    if (e.key !== 'Escape') return;
+    const dialog = !!document.querySelector('[role="dialog"]');
+    if (!labelEscape(e, { labelOpen: !!selectRun.label, dragging: selection.dragging, catOpen: ui.catOpen, dialog })) return;
     e.preventDefault();
     e.stopPropagation();
     selectRun.toggleLabel();

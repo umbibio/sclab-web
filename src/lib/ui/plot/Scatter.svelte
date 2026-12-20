@@ -31,6 +31,7 @@
   import { fmtAxis, fmtCell, inv, type AxisScale } from '../../plot/scale';
   import HoverReadout, { type Pill, type ReadoutRow, type ReadoutTip } from './HoverReadout.svelte';
   import type { Overlay, Pt } from '../../state/pseudotime.svelte';
+  import { selection } from '../../state/selection.svelte';
   import type { DrawnShape, SelOp } from '../../plot/select';
   import { MOD_MOVE_PX, opOf, type ModKeys } from '../../plot/selKeys';
   import { drawLabels, labelBoxes, labelFont, placeLabels, type CatMedian, type Placed } from '../../plot/catLabels';
@@ -628,6 +629,14 @@
   let liveAt = { x: 0, y: 0, x0: 0, y0: 0 };
   /** the lasso or box being dragged: its points in data coordinates (box: the two corners), the last one on screen */
   let sel: { kind: 'lasso' | 'box'; op: SelOp; pts: Pt[]; at: { x: number; y: number; x0: number; y0: number }; moved: boolean; band?: 'x' | 'y' } | null = null;
+  /** every change of `sel`: the Select tab's Escape (SelectPanel) reads selection.dragging to leave the key to the drag */
+  function setSel(v: typeof sel) {
+    sel = v;
+    selection.dragging = !!v;
+  }
+  onDestroy(() => {
+    selection.dragging = false;
+  });
 
   const local = (e: MouseEvent) => {
     const r = canvas!.getBoundingClientRect();
@@ -655,7 +664,7 @@
     }
     if (select) {
       const d = dataAt(p.x, p.y);
-      sel = { kind: select, op: 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
+      setSel({ kind: select, op: 'set', pts: select === 'box' ? [d, d] : [d], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false });
       hoverI = -1;
       pointAt(p.x, p.y);
       canvas!.setPointerCapture(e.pointerId);
@@ -682,7 +691,7 @@
     const p = local(e);
     const d = dataAt(clampTo(p.x, rect.l, rect.l + rect.w), clampTo(p.y, rect.t, rect.t + rect.h));
     const a: Pt = axis === 'x' ? [d[0], -FAR] : [-FAR, d[1]];
-    sel = { kind: 'box', band: axis, op: 'set', pts: [a, [...a] as Pt], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false };
+    setSel({ kind: 'box', band: axis, op: 'set', pts: [a, [...a] as Pt], at: { x: p.x, y: p.y, x0: p.x, y0: p.y }, moved: false });
     hoverI = -1;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -800,7 +809,7 @@
     }
     if (sel) {
       const d = sel;
-      sel = null;
+      setSel(null);
       if (e?.type === 'pointerup' && d.moved && d.band) {
         // an axis drag: its ends along that axis
         const p = local(e);
@@ -877,7 +886,7 @@
   /** Escape: drop the lasso or box being dragged (true if there was one). */
   export function cancelSelect(): boolean {
     if (!sel) return false;
-    sel = null;
+    setSel(null);
     schedule(false);
     return true;
   }

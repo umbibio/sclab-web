@@ -107,6 +107,8 @@ class SelectionStore {
   private described = $state.raw<{ id: number; cols: ObsDescribed[] } | null>(null);
   private describing = 0;
   recent = $state<string[]>([]);
+  /** a lasso or box is being dragged on the plot (Scatter sets it): Escape drops the drag before it closes any panel */
+  dragging = false;
 
   /** The model, if it belongs to the cells shown now (inactive cards included). */
   get live(): SelModel | null {
