@@ -730,6 +730,72 @@ export interface KeepDropColumn {
   max?: number | null;
 }
 
+/** One dataset info field (sclab.dataset_info.fields(), docs/contracts/dataset-info.md): its name and place (an obs / var
+ *  column, a top-level uns key, or a key of sclab's own record), CELLxGENE 7.1.0's role for it, and what it allows. */
+export interface InfoField {
+  name: string;
+  location: 'obs' | 'var' | 'uns' | 'sclab';
+  label: string;
+  help: string;
+  type: string;
+  /** the ontology term prefixes allowed ("CVCL": a Cellosaurus CVCL_xxxx) */
+  ontology: string[];
+  /** other values allowed ("unknown", "na") */
+  special: string[];
+  /** the only values allowed */
+  values: unknown[];
+  /** terms joined by " || " (sorted) */
+  multi: boolean;
+  cellxgene: 'required' | 'optional' | 'added' | null;
+  /** the term id field this field is the label of */
+  label_of: string | null;
+}
+
+/** sclab.dataset_info.check() / cellxgene_check() item */
+export interface InfoCheck {
+  field: string;
+  location: string;
+  status: 'present' | 'missing' | 'partial' | 'invalid';
+  message: string;
+}
+
+/** A Samples row's value of a field column: one value, `{mixed, missing}` when the cells of the row don't share one
+ *  (values, cells without), null when none has one. */
+export type SampleValue = string | number | boolean | null | { mixed: number; missing: number };
+
+/** The Samples tab's rows (dataset_info.samples): each row's key (as sclab's mappings match it) and cell count. */
+export interface InfoSamples {
+  by: string;
+  rows: { key: string; n: number }[];
+  /** cells without a row value */
+  missing: number;
+  values: Record<string, SampleValue[]>;
+}
+
+/** A suggested genome (guess_genomes), with what it came from ("ENSG prefix", "var['genome']") */
+export interface InfoSuggestGenome {
+  assembly: string;
+  annotation: string | null;
+  organism: string | null;
+  evidence: string | null;
+}
+
+/** dataset_info.get: sclab's Session.dataset_info() and the editor's extras. */
+export interface DatasetInfoData {
+  /** sclab.dataset_info.read(): the fields present; a column that is not one value reads as a summary */
+  info: Record<string, unknown>;
+  checklist: InfoCheck[];
+  cellxgene: InfoCheck[];
+  fields: InfoField[];
+  suggested: Record<string, unknown>;
+  suggest: { genomes: InfoSuggestGenome[]; organism: { id: string; label: string | null; evidence: string | null } | null };
+  /** the cell columns a Samples row can be */
+  row_columns: string[];
+  /** the row column (asked for, else sample_id, then batch; null: none) */
+  by: string | null;
+  samples: InfoSamples | null;
+}
+
 export interface StepSchema {
   /** protocol key ("qc") */
   name: string;
@@ -1741,6 +1807,12 @@ export interface Methods {
    *  missing; rename applies all at once: a swap {a: b, b: a} is fine, a merge is not). A refusal is a ValueError raised
    *  before anything changes: nothing is recorded, no failed History entry (sclab 0.5.0.dev57; as filter_rows). */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
+  /** The Datasets page's Info editor (docs/contracts/dataset-info.md): sclab's Session.dataset_info() plus the Samples rows
+   *  of `by` (else sample_id, then batch) with `columns`' values. Edits: step.run of `dataset_info` ({info}). */
+  'dataset_info.get': { params: { by?: string | null; columns?: string[] }; result: DatasetInfoData };
+  /** The Samples tab's rows of row column `by`, `columns`' value per row ("mixed": not one value). ValueError: no such
+   *  row column. */
+  'dataset_info.samples': { params: { by: string; columns?: string[] }; result: InfoSamples };
   /** sclab dev50 Session.store_selection: an arbitrary selection ("as mask", positions in obs order) → its id for filter_rows / apply_label params.mask */
   'selection.store': { params: { indices: number[] }; result: { id: string } };
   /** sclab dev50 Session.selection_count: dry run of filter_rows (reason: "No cells left", "Load the data into memory first", a missing column) */

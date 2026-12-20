@@ -16,6 +16,7 @@ import { geneInfoSegments, isGeneInfo } from '../../state/geneInfoStep';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
+import { burstText, bursts, INFO_STEP, INFO_TEXT, INFO_TITLE } from '../../datasetInfo';
 
 /** A gene param (its name says gene: gene, genes, marker_genes, gene_input): each known gene as "SAG1 (TGME49_233460)"
  *  (docs/contracts/gene-names.md §2); the entry keeps the id. sclab's Gene Expression records its option, the id then
@@ -113,6 +114,7 @@ const plain = (text: string | null): Segment[] | null => (text === null ? null :
  *  fmtParams (Guided Pseudotime's selections as words: "cells_selection=total_counts ≥ 500 + lasso on UMAP"; any step's
  *  files, a library file or a run's sclab dev74 file record, as "meta.csv · 3f2a9c1d": historyFiles). */
 export const rowParamSegments = (step: string, p: Record<string, unknown> | null | undefined, root?: string | null, e?: { slot?: string | null; shape_before?: [number, number] | null }): Segment[] =>
+  plain(step === INFO_TITLE || step === INFO_STEP ? burstText([{ params: p }]) : null) ??
   plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   plain(outsideText(step, p)) ??
   plain(startOverText(step, p)) ??
@@ -148,6 +150,8 @@ export function tablePath(step: string, p: Record<string, unknown> | null | unde
   const base = root.replace(/\/+$/, '');
   return path.startsWith(`${base}/`) ? { ...p, path: path.slice(base.length + 1) } : p;
 }
+
+const isInfo = (e: HistoryEntry | undefined) => !!e && (e.step === INFO_TITLE || e.step === INFO_STEP);
 
 const statusOf = (e: HistoryEntry): RowStatus => {
   const s = e.status as string | undefined;
@@ -208,21 +212,38 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, index: null, step: src.label(a.step, a.slot), ...paramsOf(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, index: null, step: a.step === INFO_STEP ? INFO_TEXT.historyStep : src.label(a.step, a.slot), ...paramsOf(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
   };
+  // Edit Dataset Info: a burst of saves (consecutive, at most 5 min apart) is one row, "Edit dataset info · title,
+  // license, 3 sample fields" (docs/contracts/dataset-info.md §6); the entries stay as they are (replay is exact)
+  const burstOf = new Map<number, number[]>();
+  for (const g of bursts(entries)) if (isInfo(entries[g[0]])) burstOf.set(g[0], g);
+  const inBurst = new Set([...burstOf.values()].flatMap((g) => g.slice(1)));
   entries.forEach((e, i) => {
     emitAttempts(i);
+    if (inBurst.has(i)) return;
     const st = statusOf(e);
+    const g = burstOf.get(i);
+    if (g && st === 'success') {
+      const last = g[g.length - 1];
+      const secs = g.map((j) => matched.get(j)?.secs ?? src.duration(j)).reduce<number | undefined>((a, b) => (b == null ? a : (a ?? 0) + b), undefined);
+      const text = burstText(g.map((j) => entries[j]));
+      push(
+        { id: `e${i}`, index: last, step: INFO_TEXT.historyStep, params: text, parts: [{ text }], status: st, time: secs != null ? fmtSec(secs) : '—', pair: false, rp: g.includes(rpIndex), at: fmtAt(entries[last].time ?? matched.get(last)?.time), error: null },
+        entries[last].shape_after ?? src.shapeAfter(last),
+      );
+      return;
+    }
     const a = matched.get(i);
     const secs = a?.secs ?? src.duration(i);
     push(
       {
         id: `e${i}`,
         index: i,
-        step: src.label(e.step, e.slot, e.slot_label),
+        step: isInfo(e) ? INFO_TEXT.historyStep : src.label(e.step, e.slot, e.slot_label),
         ...paramsOf(e.step, e.params, src.root, e),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',

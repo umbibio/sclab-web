@@ -98,6 +98,9 @@ export interface DsRecord {
   hist?: number;
   recent?: HistoryEntry[];
   sha256?: string | null;
+  /** its dataset info when last current (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts): the title, the
+   *  genome assemblies, the checklist's count */
+  infoBrief?: { title: string; genomes: string[]; done: number; total: number } | null;
 }
 
 /** "Not enough kernel memory": the other live datasets to unload before `run` goes on (an open, a load, a merge's

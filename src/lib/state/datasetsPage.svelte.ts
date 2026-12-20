@@ -2,7 +2,9 @@
 // state/datasets.svelte.ts) with what each holds and costs, a details panel for the selected row, and the switcher's
 // actions in one place (Open, Rename, Save…, Export…, Duplicate, Start over…, Close). The memory figures come from
 // memory.report (Settings › Memory's, state/memoryPage.svelte.ts). New here: Duplicate's memory ask and the genome tags
-// of a dataset (kept on its record for the session: the data isn't changed).
+// of a dataset: the dataset info's `genome` (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts) for the
+// current one; another one's as it was when last current; tags set before dataset info (kept on the record for the
+// session) go into the record on its first edit.
 import type { HistoryEntry } from '../backend';
 import { duplicateCheck, DS_TEXT, savedState } from '../pages';
 import { clock } from './clock.svelte';
@@ -11,6 +13,7 @@ import { datasets, LIVE_TEXT, type DsRecord } from './datasets.svelte';
 import type { FileItem } from '../filesView';
 import { OrgDialog } from './filesPanel.svelte';
 import { memoryPage } from './memoryPage.svelte';
+import { dsInfo } from './datasetInfo.svelte';
 import { datasetOrg } from './organism.svelte';
 import { runtime } from './runtime.svelte';
 import { startOver } from './startOver.svelte';
@@ -91,14 +94,40 @@ class DatasetsPage {
 
   /** its genome tags: the ones set, else the guess (the current one's now, another one's when it was last current) */
   genomes(r: DsRecord): { tags: string[]; guess: boolean } {
+    const info = this.isCurrent(r) ? (dsInfo.data ? dsInfo.genomeTags : []) : (r.infoBrief?.genomes ?? []);
+    if (info.length) return { tags: info, guess: false };
     if (Array.isArray(r.genomes)) return { tags: r.genomes, guess: false };
     const g = this.isCurrent(r) ? datasetOrg.genomes : (r.guessed ?? []);
     return { tags: g, guess: g.length > 0 };
   }
 
-  setGenomes(id: string, tags: string[] | null) {
+  /** The current dataset's: its dataset info's `genome`; another one's: tags for the session (into its record on its
+   *  first dataset info edit). */
+  async setGenomes(id: string, tags: string[] | null) {
     const r = datasets.rec(id);
-    if (r) r.genomes = tags ? [...tags] : null;
+    if (!r) return;
+    if (this.isCurrent(r) && runtime.status === 'ready') {
+      await dsInfo.ensure();
+      await dsInfo.setGenomeTags(tags);
+      return;
+    }
+    r.genomes = tags ? [...tags] : null;
+  }
+
+  /** The details panel's "Dataset info": the title ('' none) and the checklist count (null: not known yet) */
+  infoOf(r: DsRecord): { title: string; done: number; total: number } | null {
+    if (this.isCurrent(r)) {
+      if (!dsInfo.data) return null;
+      const it = dsInfo.items;
+      return { title: typeof dsInfo.info.title === 'string' ? dsInfo.info.title : '', done: it.filter((i) => i.done).length, total: it.length };
+    }
+    return r.infoBrief ?? null;
+  }
+
+  /** "Edit…": the Info page (another dataset becomes current first) */
+  async editInfo(id: string) {
+    this.menu = null;
+    await dsInfo.openPage(id);
   }
 
   /** Genome(s), editable like a file's tags: the Genomes… dialog on the dataset (the guess as dashed chips) */
