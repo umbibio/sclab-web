@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, expression, gene_info
+from . import citations, dataset_info, expression, gene_info
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -1471,7 +1471,8 @@ def steps_list():
     session = _session()
     out = []
     for st in session.steps():
-        if st.get("hidden"):
+        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel
+        if st.get("hidden") or st.get("name") == dataset_info.STEP:
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
         st["unavailable"] = _r_text(st.get("unavailable"))
@@ -2547,6 +2548,22 @@ def step_action(step: str, action: str, params: dict | None = None):
         entry, plot = _ran(session.run_action(step, action, params, **kw))
     _raise_if_failed(entry)
     return {"summary": summary(), "entry": entry, "plot": plot}
+
+
+@method("dataset_info.get")
+def dataset_info_get(by: str | None = None, columns: list | None = None):
+    """The dataset info editor's data (docs/contracts/dataset-info.md; sclab_web.dataset_info.get): sclab's
+    ``Session.dataset_info()`` (info, checklist, cellxgene, fields, suggested) plus ``suggest``, ``row_columns``, ``by``
+    (``by`` if a row column, else sample_id, then batch) and ``samples`` (per row, ``columns``' values or "mixed").
+    Edits go through ``step.run`` of the step ``dataset_info`` (``{"info": {...}}``)."""
+    return dataset_info.get(_session(), by, columns)
+
+
+@method("dataset_info.samples")
+def dataset_info_samples(by: str, columns: list | None = None):
+    """The Samples tab's rows for row column ``by`` (sclab_web.dataset_info.samples): each row's key (as sclab's
+    mappings match it) and cell count, and per column each row's value, ``{"mixed": n, "missing": m}`` or None."""
+    return dataset_info.samples(_session().adata, by, columns)
 
 
 @method("selection.store")
