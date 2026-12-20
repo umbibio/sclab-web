@@ -35,11 +35,15 @@
     });
   });
 
-  async function onKey(e: KeyboardEvent) {
+  function onKey(e: KeyboardEvent) {
     if (dsInfo.pop) return; // the popover handles its keys
-    const handled = await dsInfo.key(e.key, { shift: e.shiftKey, mod: e.ctrlKey || e.metaKey });
-    if (handled) e.preventDefault();
-    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && a) {
+    const o = { shift: e.shiftKey, mod: e.ctrlKey || e.metaKey };
+    // decided here, synchronously: a preventDefault after the async work would come too late (Tab would move focus,
+    // Mod+D bookmark the page); the work itself runs after
+    if (dsInfo.handles(e.key, o)) {
+      e.preventDefault();
+      void dsInfo.key(e.key, o);
+    } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey && a) {
       // typing starts editing the cell with that character
       dsInfo.openCell(a.row, cols[a.col].name);
       dsInfo.setPop('label', e.key);

@@ -645,9 +645,28 @@ class DatasetInfoState {
     this.selTo = null;
   }
 
-  /** a key on the table (the component calls it; tests too): true when handled */
-  async key(k: string, o: { shift?: boolean; mod?: boolean } = {}): Promise<boolean> {
+  /** Whether the grid handles this key. Synchronous: the component decides from it, before any await, whether to
+   *  preventDefault (a call after an await comes too late to cancel the browser's own action). */
+  handles(k: string, o: { mod?: boolean } = {}): boolean {
     if (this.ask) return false;
+    if (o.mod && (k === 'd' || k === 'D')) return true;
+    switch (k) {
+      case 'Tab':
+      case 'Enter':
+      case 'Escape':
+        return true;
+      case 'ArrowDown':
+      case 'ArrowUp':
+      case 'ArrowLeft':
+      case 'ArrowRight':
+        return !this.pop;
+    }
+    return false;
+  }
+
+  /** a key on the table (the component calls it after `handles`; tests too): true when handled */
+  async key(k: string, o: { shift?: boolean; mod?: boolean } = {}): Promise<boolean> {
+    if (!this.handles(k, o)) return false;
     if (o.mod && (k === 'd' || k === 'D')) {
       await this.fillDown();
       return true;
@@ -655,27 +674,25 @@ class DatasetInfoState {
     switch (k) {
       case 'Tab':
         await this.move(0, o.shift ? -1 : 1);
-        return true;
+        break;
       case 'Enter':
         if (this.pop) await this.move(o.shift ? -1 : 1, 0);
         else if (this.active) this.openCell(this.active.row, this.cols[this.active.col].name);
-        return true;
+        break;
       case 'Escape':
         if (this.pop) this.cancelPop();
         else this.selTo = null;
-        return true;
+        break;
       case 'ArrowDown':
       case 'ArrowUp':
-        if (this.pop) return false;
         await this.move(k === 'ArrowDown' ? 1 : -1, 0, !!o.shift);
-        return true;
+        break;
       case 'ArrowLeft':
       case 'ArrowRight':
-        if (this.pop) return false;
         await this.move(0, k === 'ArrowRight' ? 1 : -1);
-        return true;
+        break;
     }
-    return false;
+    return true;
   }
 
   /** Ctrl/⌘+D: the block's first row copied down it (one cell: the row above copied into it). */

@@ -8,6 +8,7 @@
   import { onDestroy, tick } from 'svelte';
   import { steps } from '../../state/steps.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { isCatalogToggle, isTypingTarget } from '../../util/keys';
   import { workflows } from '../../state/workflows.svelte';
   import Icon from '../Icon.svelte';
   import StepCatalog from './StepCatalog.svelte';
@@ -179,12 +180,8 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    const t = e.target as HTMLElement | null;
-    const tag = t?.tagName?.toLowerCase() ?? '';
-    const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || !!t?.isContentEditable;
-    const inCat = !!t?.getAttribute?.('data-catalog-input');
-    if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
-      if (e.repeat || e.shiftKey || (typing && !inCat)) return;
+    const typing = isTypingTarget(e.target);
+    if (isCatalogToggle(e)) {
       if (ui.section !== 'analyze' || ui.viewOnly || steps.job.phase === 'restoring') return;
       e.preventDefault();
       toggle();

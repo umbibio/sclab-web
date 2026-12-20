@@ -1,5 +1,6 @@
 // "Next · <step>" in the step panel's Run row (HANDOFF "Next step button"). Pure: the next slot of the selected
 // workflow's row, which button is primary, and the truncated name. Next only navigates (a guide, not a gate).
+import { isMac, modLabel } from '../util/keys.ts';
 
 /** the part of a step item the rule reads (StepItem in steps.svelte.ts) */
 export interface NextItem {
@@ -46,8 +47,8 @@ export function prevItem<T extends NextItem>(row: readonly T[], sel: string): T 
 }
 
 /** The modifier as the tooltips show it: "⌘+" on a Mac, "Ctrl+" elsewhere ("⌘+Enter", "Ctrl+Enter"). */
-export function modKey(platform = typeof navigator !== 'undefined' ? navigator.platform || navigator.userAgent : ''): string {
-  return /Mac|iPhone|iPad/i.test(platform) ? '⌘+' : 'Ctrl+';
+export function modKey(platform?: string): string {
+  return `${modLabel(platform === undefined ? isMac() : isMac({ platform }))}+`;
 }
 
 export const NAV_TEXT = {
