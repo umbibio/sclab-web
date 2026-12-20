@@ -9,6 +9,7 @@
      (docs/contracts/progress-strip.md): steps, exports, S3 and server saves, loads, switches and merges, restoring, and
      a failed S3 save's error mode; and the latest step failure ("PCA failed", its first line; opens the step, ×). -->
 <script lang="ts">
+  import { keysText } from '../../util/shortcuts';
   import { tick } from 'svelte';
   import { nb } from '../../nb';
   import { progress } from '../../state/progress.svelte';
@@ -138,7 +139,7 @@
             role="button"
             tabindex="0"
             aria-label="Reorder {steps.label(key)}"
-            title="Drag to reorder"
+            title={`Drag or ${keysText('Space, then ↑ ↓')} to reorder`}
             onkeydown={(e) => gripKey(e, key)}
             onblur={() => queue.kbd.blur(key, { count: queue.keys.length, label: steps.label(key) })}
             ><Icon name="grip-vertical" size={14} /></span

@@ -102,13 +102,13 @@ the Ctrl K catalog's "Keyboard shortcuts" (under "Help"), Settings › Keyboard,
 - **Keyboard reorder** (gene shortcuts, queued steps, Workflows slots; Alt+←/→ and the handle's plain ↑↓ are gone):
   focus the item, Space picks it up, the arrows along the list move it (the list marks where it lands), Space or Enter
   drops it, Esc (or focus leaving) cancels. A polite live region says each step: "Picked up · UMAP, position 2 of 4",
-  "UMAP, position 3 of 4", "Dropped · UMAP, position 3 of 4", "Move cancelled · UMAP, position 2 of 4"; a refused queue
+  "UMAP, position 3 of 4", "Dropped · UMAP, position 3 of 4", "Move canceled · UMAP, position 2 of 4"; a refused queue
   drop says why ("UMAP needs Neighbors first"). ↓ on a gene shortcut opens its menu.
 - **Selection mode menu** (plot toolbar, the Alt-free way): "Replace / Add / Remove / Overlap". It sets the op of the
   next drag, 1D range, group label or legend click, then goes back to Replace; modifier keys still override. While not
-  Replace the toolbar button reads the mode ("Add"); tooltip "Selection mode · Add · next selection only".
+  Replace the toolbar button reads the mode ("Add"); tooltip "Mode: Add · next drag only".
 - **Mod+Enter, Mod+K:** ⌘ on Mac, Ctrl elsewhere (Ctrl does nothing on a Mac).
 
 Invented here (please review): the catalog group "Help"; the reorder messages above; the mode tooltip "… · next
 selection only"; the mode menu's key hints (⇧ / ⌥ / ⌘ beside Add / Remove / Overlap); the Workflows strip hint "Drag or
-Space, then ← → to reorder"; the combine icon on the mode button.
+Space, then ← → to reorder" (vertical lists: ↑ ↓, the queue); the combine icon on the mode button.

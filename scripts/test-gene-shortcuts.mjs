@@ -174,7 +174,7 @@ eq([ids(geneShortcuts.list), geneShortcuts.live], [['s3', 's1', 's2'], 'Moved to
   geneShortcuts.reorderKey('s1', K(' '));
   geneShortcuts.reorderKey('s1', K('ArrowLeft'));
   geneShortcuts.reorderKey('s1', K('ArrowLeft'));
-  eq([geneShortcuts.reorderKey('s1', K('Escape')), ids(geneShortcuts.list), geneShortcuts.live], [true, ['s3', 's2', 's1'], 'Move cancelled · Violins by leiden × condition, position 3 of 3'], 'keys: Esc cancels');
+  eq([geneShortcuts.reorderKey('s1', K('Escape')), ids(geneShortcuts.list), geneShortcuts.live], [true, ['s3', 's2', 's1'], 'Move canceled · Violins by leiden × condition, position 3 of 3'], 'keys: Esc cancels');
   geneShortcuts.reorderKey('s1', K(' '));
   geneShortcuts.reorderKey('s1', K('ArrowLeft'));
   eq([geneShortcuts.reorderKey('s1', K('Enter')), ids(geneShortcuts.list)], [true, ['s3', 's1', 's2']], 'keys: Enter drops; back as it was');

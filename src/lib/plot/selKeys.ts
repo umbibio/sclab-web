@@ -38,8 +38,8 @@ export const SEL_MODES: readonly { op: SelOp; label: string }[] = [
 export const SEL_MODE_TEXT = {
   /** the toolbar button's name */
   button: 'Selection mode',
-  /** its tooltip: "Selection mode · Add · next selection only" */
-  tip: (op: SelOp) => (op === 'set' ? 'Selection mode' : `Selection mode · ${modeLabel(op)} · next selection only`),
+  /** its tooltip: "Mode: Add · next drag only" */
+  tip: (op: SelOp) => (op === 'set' ? 'Selection mode' : `Mode: ${modeLabel(op)} · next drag only`),
 } as const;
 export const modeLabel = (op: SelOp): string => SEL_MODES.find((m) => m.op === op)?.label ?? 'Replace';
 

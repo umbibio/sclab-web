@@ -25,7 +25,7 @@ export const REORDER_TEXT = {
   pickup: (label: string, pos: number, n: number) => `Picked up · ${label}, position ${pos} of ${n}`,
   move: (label: string, pos: number, n: number) => `${label}, position ${pos} of ${n}`,
   drop: (label: string, pos: number, n: number) => `Dropped · ${label}, position ${pos} of ${n}`,
-  cancel: (label: string, pos: number, n: number) => `Move cancelled · ${label}, position ${pos} of ${n}`,
+  cancel: (label: string, pos: number, n: number) => `Move canceled · ${label}, position ${pos} of ${n}`,
 } as const;
 
 interface KeyLike {

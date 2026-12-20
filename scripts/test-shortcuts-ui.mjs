@@ -208,7 +208,7 @@ await editor.idle();
 eq(labels()[cnt - 2], name, 'the slot moved');
 editor.reorderKey(cnt - 2, K(' '));
 editor.reorderKey(cnt - 2, K('ArrowRight'));
-eq([editor.reorderKey(cnt - 2, K('Escape')), editor.kbd.live], [true, `Move cancelled · ${name}, position ${cnt - 1} of ${cnt}`], 'Esc cancels');
+eq([editor.reorderKey(cnt - 2, K('Escape')), editor.kbd.live], [true, `Move canceled · ${name}, position ${cnt - 1} of ${cnt}`], 'Esc cancels');
 await editor.idle();
 eq(labels()[cnt - 2], name, 'nothing moved');
 const wp = src('src/lib/ui/workflows/WorkflowsPage.svelte');

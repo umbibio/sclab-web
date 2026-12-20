@@ -163,7 +163,7 @@ eq(SEL_MODES.map((m) => [m.op, m.label]), [['set', 'Replace'], ['add', 'Add'], [
 eq(['set', 'add', 'sub', 'and'].map((m) => opOf(none, false, m)), ['set', 'add', 'sub', 'and'], 'mode: no key held, the mode');
 eq([opOf({ ...none, altKey: true }, false, 'add'), opOf({ ...none, shiftKey: true }, false, 'sub'), opOf({ ...none, ctrlKey: true }, false, 'add')], ['sub', 'add', 'and'], 'mode: the keys override it');
 eq([lp({}, false, 'sub').op, lp({ shiftKey: true }, false, 'sub').op], ['sub', 'add'], 'mode: the legend takes it too');
-eq([SEL_MODE_TEXT.tip('set'), SEL_MODE_TEXT.tip('and'), modeLabel('sub')], ['Selection mode', 'Selection mode · Overlap · next selection only', 'Remove'], 'mode: tooltip and label');
+eq([SEL_MODE_TEXT.tip('set'), SEL_MODE_TEXT.tip('and'), modeLabel('sub')], ['Selection mode', 'Mode: Overlap · next drag only', 'Remove'], 'mode: tooltip and label');
 
 // ---- 3D: no Mod+drag zoom; zoom is the wheel, middle-drag, a pinch (a ctrlKey wheel)
 const btn = (button, o = {}) => ({ button, shiftKey: false, ctrlKey: false, metaKey: false, ...o });
@@ -196,8 +196,8 @@ const dr = reorderKey(r.grab, K(' '), at(1));
 eq([dr.kind, dr.grab, dr.from, dr.to, dr.say], ['drop', null, 1, 3, 'Dropped · UMAP, position 4 of 4'], 'Space drops');
 eq(reorderKey({ from: 1, to: 0 }, K('Enter'), at(1)).say, 'Dropped · UMAP, position 1 of 4', 'Enter drops too');
 const cx = reorderKey({ from: 1, to: 3 }, K('Escape'), at(1));
-eq([cx.kind, cx.grab, cx.say], ['cancel', null, 'Move cancelled · UMAP, position 2 of 4'], 'Esc cancels: back where it was');
-eq(reorderBlur({ from: 1, to: 3 }, { count: 4, label: 'UMAP' }).say, 'Move cancelled · UMAP, position 2 of 4', 'focus leaving cancels');
+eq([cx.kind, cx.grab, cx.say], ['cancel', null, 'Move canceled · UMAP, position 2 of 4'], 'Esc cancels: back where it was');
+eq(reorderBlur({ from: 1, to: 3 }, { count: 4, label: 'UMAP' }).say, 'Move canceled · UMAP, position 2 of 4', 'focus leaving cancels');
 eq(reorderBlur(null, { count: 4, label: 'UMAP' }), null, 'focus leaving with nothing picked up: nothing');
 const y = reorderKey({ from: 2, to: 2 }, K('ArrowUp'), at(2, 'y'));
 eq([y.kind, y.grab], ['move', { from: 2, to: 1 }], 'a vertical list (the queue): ↑ ↓');
