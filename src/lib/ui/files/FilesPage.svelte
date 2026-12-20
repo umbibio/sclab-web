@@ -6,6 +6,7 @@
      Files dropped anywhere on the page are added (with a server: asked where). Empty: "No files yet · drop them here or
      use Add files"; none passing the filters: "No files match · Clear filters". State: state/filesPage.svelte.ts. -->
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { fmtSize } from '../../nb';
   import { PANEL_TEXT as P, shortSha } from '../../files';
   import { tagText, tagTip, ORG_TEXT } from '../../organisms';
@@ -53,6 +54,9 @@
     workflow: 'workflow',
     other: 'file',
   };
+
+  // leaving the page: a delete waiting for its Undo toast runs now (and the toast closes)
+  onDestroy(() => void pg.flushDeletes());
 
   // the page shows, the backend changes: both sides and the server's notes again
   $effect(() => {

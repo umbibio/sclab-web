@@ -40,7 +40,11 @@
   - Kind names: "Dataset (.h5ad)", "10x matrix", "Gene annotation (GFF/GTF)", "Table", "Gene table", "Gene set", "Markers", "Model", "Workflow", "Other".
 - Bulk: with rows checked, the toolbar is replaced by "3 selected", then "Set genome…", "Copy to server", "Copy to this browser", "Download", "Delete", "Clear selection".
   - Copy, not move, as decided for drag. To move, the user copies, then deletes.
-  - Delete confirm: "Delete 3 files? · they're removed from this browser and the server", naming only the locations involved.
+  - Delete, per location (Delete in the bulk bar and in the details panel):
+    - Undo (no confirm): this browser's library, and a server's files (a kernel's) unless its store sets `canUndoDelete: false`. Toast "Deleted markers.csv" with Undo, "Deleted 3 files" for several, 8 s. The files leave every list at once (`filesPanel.hidden`); the delete itself is held back until the toast is gone, so Undo deletes nothing (nothing to restore).
+    - The delete runs when the toast closes for any reason: time up (8 s), x, replaced by newer toasts, another delete (the one before runs first), leaving the Files page, `pagehide` (best effort: the requests are sent, but the page may be gone before they finish, and a kernel connection closes on `pagehide`, so a server delete then may not arrive; the file is back after a reload. A browser-library delete may also be cut off). If one fails: "Can't delete x · reason" and the file shows again.
+    - Confirm, no Undo: a location that can't hold a delete back (a server store with `canUndoDelete: false`, e.g. a remote store with no way to take a delete back). "Delete 3 files? · they're removed from this browser and the server", naming only the locations involved; a list touching such a location confirms as a whole.
+    - Today: browser library and kernel server files take Undo. The Files page has no other location (no S3 or remote store files), so no confirm shows with the current stores.
 - Details panel (right, 320 px) when exactly one row is selected:
   - The name, editable in place.
   - Kind.

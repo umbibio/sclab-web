@@ -13,9 +13,11 @@
 //      sort marks, kind names, group rows with counts, collapse, virtualized), "No files match · Clear filters", the
 //      details for one (rename in place with its errors, Genome, Organism, Notes, Made from, License, Fingerprint,
 //      Locations with sizes, Used by, Download / Make gene table… / Use in Attach Metadata / Use in Attach gene info /
-//      Delete), bulk ("3 selected", Set genome…, copies, Download, Delete with its confirm, Clear selection), "3 files"
+//      Delete), bulk ("3 selected", Set genome…, copies, Download, Delete, Clear selection), "3 files"
 //      panel, drop (to this browser; with a server, asked), notes and renames on server files, the view remembered
 //      apart from the panel's;
+//      Delete: no confirm, the toast "Deleted markers.csv" · Undo (8 s), hidden at once, deleted when the toast is gone
+//      (time up, replaced, another delete, page left, pagehide); a location without Undo keeps its confirm;
 //   3. the glossary: restore point, fingerprint.
 //
 //   node scripts/test-pages-ui.mjs
@@ -61,6 +63,9 @@ globalThis.URL.createObjectURL ??= () => 'blob:x';
 globalThis.URL.revokeObjectURL ??= () => {};
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
+// the page's listeners (pagehide: a delete waiting for its Undo runs)
+const listeners = {};
+globalThis.addEventListener = (t, f) => (listeners[t] ??= []).push(f);
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, datasets, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, datasetsPage: dp, memoryPage, NAV_TEXT, DS_TEXT, FP_TEXT, glossaryEntry, sizeText, usageText } = U;
 const { Rail, DatasetsPage, FilesPage } = U;
@@ -313,12 +318,6 @@ await runtime.boot();
   pg.orgDialog.toggle('GRCm39');
   await pg.orgDialog.save();
   await until(() => pg.selected.every((p) => p.it.tags.includes('GRCm39')), 'tags on all three');
-  // delete: asks first, names only this browser
-  pg.askDelete();
-  eq(pg.delAsk.line, `Delete 3${NB}files? · they're removed from this browser`, 'the confirm: only this browser');
-  has(html(FilesPage), 'data-fp-delete', 'the confirm shown');
-  pg.cancelDelete();
-  eq(pg.delAsk, null, 'canceled');
   pg.clearSelection();
   eq(pg.checked, [], 'Clear selection');
   hasnt(html(FilesPage), 'data-fp-bulk', 'the toolbar back');
@@ -343,12 +342,14 @@ await runtime.boot();
   ok(h.includes('data-fp-row') && !h.includes('>meta_run2.csv<'.slice(0, 0) + 'data-fp-group="cells"'), 'scrolled: the first group row out of view');
   pg.scrollTop = 0;
   pg.viewH = 720;
-  // delete them all (bulk): confirm
+  // delete them all (bulk): no confirm, hidden at once, deleted when the toast is gone
   for (const p of pg.items.filter((p) => /^t\d\d\.csv$/.test(p.it.name))) pg.toggleCheck(p.it.key);
   pg.askDelete();
-  await pg.confirmDelete();
+  eq(pg.delAsk, null, 'this browser: no confirm (Undo instead)');
   eq(lastToast(), `Deleted 60${NB}files`, 'deleted: the toast');
-  ok(!pg.items.some((p) => /^t\d\d\.csv$/.test(p.it.name)), 'gone');
+  ok(!pg.items.some((p) => /^t\d\d\.csv$/.test(p.it.name)), 'gone from the list');
+  await pg.flushDeletes();
+  ok(!fp.browser.list.some((f) => /^t\d\d\.csv$/.test(f.name)), 'and deleted');
   section('Files: virtualized');
 }
 
@@ -458,8 +459,13 @@ class FakeServer {
   h = html(FilesPage);
   ok(text(h).includes('Copy to server') && text(h).includes('Copy to this browser'), 'bulk: both copies');
   pg.askDelete();
-  eq(pg.delAsk.line, `Delete 2${NB}files? · they're removed from this browser and the server`, 'delete: both locations named');
-  pg.cancelDelete();
+  eq(pg.delAsk, null, 'delete: both locations take Undo, no confirm');
+  eq(lastToast(), `Deleted 2${NB}files`, 'the toast');
+  toasts.act(toasts.msgs.at(-1).id);
+  ok(pitem('atlas_v2.csv') && pitem('sets.gmt'), 'Undo: both back');
+  pg.clearSelection();
+  pg.toggleCheck(pitem('atlas_v2.csv').it.key);
+  pg.toggleCheck(pitem('sets.gmt').it.key);
   pg.copyToServer();
   await until(() => srv.files.has('sets.gmt'), 'copied to the server (copy, not move)');
   ok(fp.browser.list.some((f) => f.name === 'sets.gmt'), 'still in this browser');
@@ -477,6 +483,156 @@ class FakeServer {
   await fp.syncServer(true);
   await pg.refresh();
   section('Files: a server');
+}
+
+// ================================================================ 2e2. Files: delete with Undo
+{
+  const { readFileSync } = await import('node:fs');
+  // the 8 s toast timer is ours to fire
+  const timers = [];
+  const realSet = globalThis.setTimeout;
+  globalThis.setTimeout = (cb, ms, ...a) => {
+    if (ms === 8000) {
+      timers.push(cb);
+      return 99999;
+    }
+    return realSet(cb, ms, ...a);
+  };
+  const removed = [];
+  const b = fp.browser;
+  const realCall = b.call.bind(b);
+  b.call = (m, p) => {
+    if (m === 'files.remove') removed.push(p.sha256);
+    return realCall(m, p);
+  };
+  const inLib = (name) => fp.browser.list.some((f) => f.name === name);
+  const act = () => toasts.msgs.at(-1).act;
+  await add('markers.csv', 'gene,cluster\nA,0\n', 'table');
+  await add('a1.csv', 'a,b\n1,2\n', 'table');
+  await add('a2.csv', 'a,b\n3,4\n', 'table');
+  await add('a3.csv', 'a,b\n5,6\n', 'table');
+  await pg.refresh();
+
+  // one file: no confirm, the toast with Undo, hidden at once, not deleted yet
+  pg.askDelete([pitem('markers.csv')]);
+  eq(pg.delAsk, null, 'no confirm');
+  eq(lastToast(), 'Deleted markers.csv', 'the toast, verbatim');
+  eq(act().label, 'Undo', 'with Undo');
+  eq(timers.length, 1, 'for 8 s');
+  ok(!pitem('markers.csv'), 'hidden from the list');
+  ok(!pg.rows.some((r) => r.type === 'file' && r.p.it.name === 'markers.csv'), 'and from the table');
+  ok(inLib('markers.csv'), 'but not deleted yet');
+  eq(removed.length, 0, 'no remove call');
+  // Undo: back, nothing deleted (and the toast's timer end does nothing)
+  toasts.act(toasts.msgs.at(-1).id);
+  ok(pitem('markers.csv'), 'Undo: back in the list');
+  await new Promise((r) => realSet(r, 20));
+  eq(removed.length, 0, 'Undo: nothing deleted');
+  ok(inLib('markers.csv'), 'still in the library');
+
+  // the timeout deletes
+  pg.askDelete([pitem('markers.csv')]);
+  eq(removed.length, 0, 'waiting');
+  timers.at(-1)();
+  await until(() => !inLib('markers.csv'), 'the timeout deleted it');
+  eq(removed.length, 1, 'one remove');
+  ok(!pitem('markers.csv'), 'gone from the list');
+  eq(fp.hidden, [], 'nothing hidden any more');
+  ok(!act(), 'the message keeps no Undo once it ran');
+
+  // bulk: "Deleted 3 files", Undo brings all back
+  for (const n of ['a1.csv', 'a2.csv', 'a3.csv']) pg.toggleCheck(pitem(n).it.key);
+  pg.askDelete();
+  eq(lastToast(), `Deleted 3${NB}files`, 'bulk toast');
+  eq(pg.checked, [], 'no longer checked');
+  ok(!pitem('a1.csv') && !pitem('a2.csv') && !pitem('a3.csv'), 'all hidden');
+  toasts.act(toasts.msgs.at(-1).id);
+  ok(pitem('a1.csv') && pitem('a2.csv') && pitem('a3.csv'), 'bulk Undo: all back');
+  eq(removed.length, 1, 'still only the one remove');
+  // bulk, not undone: all deleted
+  for (const n of ['a1.csv', 'a2.csv', 'a3.csv']) pg.toggleCheck(pitem(n).it.key);
+  pg.askDelete();
+  timers.at(-1)();
+  await until(() => !inLib('a1.csv') && !inLib('a2.csv') && !inLib('a3.csv'), 'bulk deleted');
+  eq(removed.length, 4, 'three more removes');
+
+  // the toast replaced by newer ones: the delete still happens
+  await add('r1.csv', 'r,1\n', 'table');
+  await pg.refresh();
+  pg.askDelete([pitem('r1.csv')]);
+  ok(inLib('r1.csv'), 'waiting');
+  for (let i = 0; i < 3; i++) toasts.push('info', `other ${i}`);
+  await until(() => !inLib('r1.csv'), 'replaced by other toasts: deleted');
+
+  // another delete first runs the one before
+  await add('r2.csv', 'r,2\n', 'table');
+  await add('r3.csv', 'r,3\n', 'table');
+  await pg.refresh();
+  pg.askDelete([pitem('r2.csv')]);
+  pg.askDelete([pitem('r3.csv')]);
+  await until(() => !inLib('r2.csv'), 'a second delete: the first one ran');
+  ok(inLib('r3.csv'), 'the second waits');
+
+  // the page changes (the component is destroyed: SSR runs its onDestroy at the end of a render): deleted at once, the toast closes
+  ok(readFileSync(join(root, 'src/lib/ui/files/FilesPage.svelte'), 'utf8').includes('onDestroy(() => void pg.flushDeletes())'), 'the page flushes on destroy');
+  html(FilesPage);
+  await until(() => !inLib('r3.csv'), 'the page was left: deleted');
+  ok(!inLib('r3.csv'), 'the page changed: deleted');
+  ok(!toasts.items.some((m) => m.text === 'Deleted r3.csv'), 'the toast closed');
+
+  // pagehide: sent at once (best effort)
+  await add('r4.csv', 'r,4\n', 'table');
+  await pg.refresh();
+  pg.askDelete([pitem('r4.csv')]);
+  ok(listeners.pagehide?.length > 0, 'a pagehide listener');
+  for (const f of listeners.pagehide) f();
+  await until(() => !inLib('r4.csv'), 'pagehide: deleted');
+
+  // a location without Undo keeps its confirm
+  const srv = new FakeServer();
+  srv.canUndoDelete = false;
+  srv.files.set('data/remote.csv', { blob: new Blob(['x,y\n1,2\n']), modified: '2026-12-01T12:00:00Z' });
+  fp.serverOverride = srv;
+  await fp.syncServer(true);
+  await pg.refresh();
+  await add('local.csv', 'l,1\n', 'table');
+  await pg.refresh();
+  const nToasts = toasts.msgs.length;
+  pg.askDelete([pitem('remote.csv')]);
+  eq(pg.delAsk?.line, `Delete 1${NB}file? · they're removed from the server`, 'the confirm stays');
+  eq(toasts.msgs.length, nToasts, 'no toast yet');
+  ok(srv.files.has('data/remote.csv'), 'nothing deleted before the confirm');
+  has(html(FilesPage), 'data-fp-delete', 'shown');
+  pg.cancelDelete();
+  eq(pg.delAsk, null, 'canceled');
+  // a list that touches it confirms as a whole
+  pg.askDelete([pitem('remote.csv'), pitem('local.csv')]);
+  eq(pg.delAsk?.line, `Delete 2${NB}files? · they're removed from this browser and the server`, 'mixed: the confirm, both named');
+  await pg.confirmDelete();
+  ok(!srv.files.has('data/remote.csv') && !inLib('local.csv'), 'confirmed: deleted at once');
+  eq(lastToast(), `Deleted 2${NB}files`, 'the toast');
+  ok(!act(), 'without Undo');
+  // a server that takes Undo: held back too
+  const srv2 = new FakeServer();
+  srv2.files.set('data/held.csv', { blob: new Blob(['x,y\n1,2\n']), modified: '2026-12-01T12:00:00Z' });
+  fp.serverOverride = srv2;
+  await fp.syncServer(true);
+  await pg.refresh();
+  pg.askDelete([pitem('held.csv')]);
+  eq(pg.delAsk, null, 'a server with Undo: no confirm');
+  ok(srv2.files.has('data/held.csv'), 'held back');
+  toasts.act(toasts.msgs.at(-1).id);
+  ok(pitem('held.csv') && srv2.files.has('data/held.csv'), 'Undo: nothing deleted');
+  pg.askDelete([pitem('held.csv')]);
+  await pg.flushDeletes();
+  ok(!srv2.files.has('data/held.csv'), 'flush: deleted on the server');
+
+  fp.serverOverride = null;
+  await fp.syncServer(true);
+  await pg.refresh();
+  b.call = realCall;
+  globalThis.setTimeout = realSet;
+  section('Files: delete with Undo');
 }
 
 // ================================================================ 1. Datasets
