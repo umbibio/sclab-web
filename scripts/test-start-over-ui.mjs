@@ -1,9 +1,9 @@
-// Start over (docs/contracts/start-over.md: state/startOver.svelte.ts, StartOverDialog, the dataset menu's and History's
+// Start over (docs/contracts/start-over.md: state/startOver.svelte.ts, StartOverDialog, the Datasets page's and History's
 // Start over…, History's "Started over" row and the group "Before start over") in node on the mock backend: an SSR build,
 // so the components render to HTML with the same stores; no DOM, no Python (tests/py/test_start_over.py covers the
 // re-join and dataset.start_over; scripts/smoke-start-over.mjs the browser's Python).
 // Checks:
-//   - Start over… in the dataset menu (after Close) and as a quiet button in History's header; off with its reason for a
+//   - Start over… on the Datasets page (the current row's details and ⋯) and as a quiet button in History's header; off with its reason for a
 //     merge (no source) and in view only;
 //   - the dialog: title, body with the name and the shape at open, Cell columns Keep some (default) | Clear all, the groups
 //     Yours (checked) and From steps (not), All / None per group, the filter above 12 columns, "Keeps 3 columns", the
@@ -50,7 +50,7 @@ globalThis.document = {
 };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, steps, toasts, dataset, datasets, ui, openPending, startOver, StartOverForm, SO_TEXT: T, SO_FILTER_ABOVE, STARTED_OVER, startOverText, MOCK_SUMMARY, StartOverDialog, DatasetMenu, HistoryTab, DataPage } = U;
+const { render, runtime, steps, toasts, dataset, datasets, ui, openPending, startOver, StartOverForm, SO_TEXT: T, SO_FILTER_ABOVE, STARTED_OVER, startOverText, MOCK_SUMMARY, StartOverDialog, datasetsPage, DatasetsPage, HistoryTab, DataPage } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -132,13 +132,14 @@ fake.columns = COLS;
 // the mock's dataset has them (a label, attached metadata, an edit, a score)
 for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK_SUMMARY.obs.push({ ...MOCK_SUMMARY.obs[0], name: c.name });
 
-// ================================================================ where: the dataset menu, History's header
+// ================================================================ where: the Datasets page, History's header
 {
-  datasets.rowMenu = datasets.currentId;
-  const m = html(DatasetMenu);
-  ok(new RegExp(`role="menuitem" aria-disabled="false"[^>]*>Close</button><button[^>]*role="menuitem" aria-disabled="false"[^>]*>${T.menu}</button>`).test(m), 'the menu: Start over… right after Close');
+  // the Datasets page (docs/contracts/dataset-switcher.md §2, §6): the current row's details and ⋯
+  datasetsPage.select(datasets.currentId);
+  const m = html(DatasetsPage);
+  ok(new RegExp(`<button type="button" class="btn btn-sm" data-sc="btn-secondary">${T.menu}</button>`).test(m), 'the Datasets page: Start over… among the details buttons, on');
+  eq(datasetsPage.menuItems(datasets.current).filter((a) => a !== 'sep').map((a) => a.label).slice(5, 6), [T.menu], 'and in its ⋯ menu');
   eq(T.menu, 'Start over…', 'verbatim');
-  datasets.rowMenu = '';
   ui.secTab = 'history';
   const p = html(DataPage);
   ok(new RegExp(`<button type="button" class="btn so" data-sc="btn-ghost" data-so="history"[^>]*>${T.menu}</button>`).test(p), "History's header: a quiet text button");
@@ -151,7 +152,7 @@ for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK
   dataset.lazy = { bytes: 1, tooLarge: false, seconds: 1 };
   eq(startOver.block, 'Load into memory first', 'view only: off');
   dataset.lazy = null;
-  section('where: the dataset menu and History');
+  section('where: the Datasets page and History');
 }
 
 // ================================================================ the dialog: groups, defaults, summary, dropped cells
