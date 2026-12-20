@@ -1,7 +1,7 @@
 // The Datasets and Files pages (docs/contracts/datasets-files-pages.md) with the mock backend, a fake server and
 // synthetic files only, rendered to HTML (SSR) between store calls:
-//   0. the nav (Analyze · Datasets · Files · History & tables · Workflows · Settings) in the left panel and the rail,
-//      the sections' expand buttons ("Open Datasets page", "Open Files page"), "All files →";
+//   0. the nav: the rail only (Analyze · History & tables · Workflows, a divider, Datasets · Files, Settings, the version;
+//      no expand button; the left panel is gone);
 //   1. Datasets: empty ("No datasets open", Open…), the memory line ("x of 4.3 GB", Memory settings), the columns, the
 //      current row ("Open"), Saved ("Never", amber "Unsaved changes", "Just now"), Steps, Restore points, Location, the
 //      details panel (source, "Fingerprint 3f2a…9c1d", Opened, Genomes…, the last 3 History entries, Open History, the
@@ -62,8 +62,8 @@ globalThis.URL.revokeObjectURL ??= () => {};
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, datasetsPage: dp, memoryPage, leftPanel, NAV_TEXT, DS_TEXT, FP_TEXT, glossaryEntry, sizeText, usageText } = U;
-const { LeftPanel, FilesPanel, Rail, DatasetsPage, FilesPage } = U;
+const { render, dataset, datasets, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, datasetsPage: dp, memoryPage, NAV_TEXT, DS_TEXT, FP_TEXT, glossaryEntry, sizeText, usageText } = U;
+const { Rail, DatasetsPage, FilesPage } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -107,18 +107,16 @@ await runtime.boot();
 
 // ================================================================ 0. the nav
 {
-  let h = html(LeftPanel);
-  order(text(h), ['Analyze', 'Datasets', 'Files', 'History & tables', 'Workflows'], 'the left panel: the pages in order');
-  ok(text(h).lastIndexOf('Settings') > text(h).indexOf('Workflows'), 'Settings after them');
-  has(h, `aria-label="${NAV_TEXT.openDatasets}"`, 'Datasets section: its expand button');
-  has(h, 'title="Open Datasets page"', 'its tooltip');
-  has(h, 'title="Open Files page"', 'Files section: its expand button');
-  has(h, 'data-panel-page="datasets"', 'the button marked');
-  has(h, '>All files →<', 'the end of Files: All files →');
-  leftPanel.setOpen(false);
-  h = html(Rail);
-  order(text(h), ['Analyze', 'Datasets', 'Files', 'History & tables', 'Workflows', 'Settings'], 'the rail: the pages in order, Settings last');
-  leftPanel.setOpen(true);
+  let h = html(Rail);
+  has(h, 'data-rail', 'the rail');
+  order(text(h), ['Analyze', 'History & tables', 'Workflows', 'Datasets', 'Files', 'Settings'], 'the rail: analysis first, then Datasets, Files, Settings last');
+  ok(h.indexOf('data-rail-divider') > h.indexOf('>Workflows<') && h.indexOf('data-rail-divider') < h.indexOf('>Datasets<'), 'a thin divider between Workflows and Datasets');
+  eq(h.split('data-rail-divider').length - 1, 1, 'one divider');
+  ok(h.indexOf('data-version') > h.indexOf('>Settings<'), 'the version under Settings');
+  hasnt(h, 'data-panel-expand', 'no expand button');
+  hasnt(h, 'Expand panel', 'no expand tooltip');
+  has(h, 'data-nav="files"', 'the Files button (the Files tip targets it)');
+  hasnt(h, 'Open Datasets page', 'no expand icons');
   ui.goto('datasets');
   eq(ui.section, 'datasets', 'the Datasets page');
   ui.goto('files');
@@ -208,13 +206,12 @@ await runtime.boot();
   h = html(FilesPage);
   has(h, 'aria-expanded="false" aria-label="Expand Gene annotation (GFF/GTF)"', 'collapsed group');
   hasnt(h, `data-fp-row="sha:${gff.sha256}"`, 'its rows hidden');
-  // remembered, apart from the panel's
+  // remembered per browser
   const savedView = JSON.parse(store.get('sclab.filesPage'));
   eq([savedView.groupBy, savedView.collapsed.kind], ['kind', ['kind:annotation']], 'remembered');
   pg.groupBy = 'purpose';
   pg.reload();
   eq(pg.groupBy, 'kind', 'read back');
-  ok(fp.view !== undefined && store.get('sclab.filesPage') !== store.get('sclab.filesView'), "the panel's view is kept apart");
   pg.toggleGroup('kind:annotation');
   pg.setGroupBy('purpose');
   // columns

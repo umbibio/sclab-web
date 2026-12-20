@@ -33,7 +33,7 @@
   import { startOver } from '../../state/startOver.svelte';
   import ViewCatalog from './ViewCatalog.svelte';
   import PlotArea from './PlotArea.svelte';
-  import LeftPanel from '../panel/LeftPanel.svelte';
+  import Rail from './Rail.svelte';
   import StepRow from './StepRow.svelte';
   import Toasts from './Toasts.svelte';
   import KernelBanner from './KernelBanner.svelte';
@@ -65,7 +65,7 @@
 <div class="root">
   <TopBar />
   <div class="main" class:soft={covered && !openCard} inert={covered} data-covered={covered || undefined}>
-    <LeftPanel />
+    <Rail />
     <div class="content">
       <KernelBanner />
       <!-- a view link waiting for its dataset (none open, or another one) -->

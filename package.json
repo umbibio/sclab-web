@@ -97,7 +97,7 @@
     "test:files": "node scripts/test-files.mjs",
     "test:organisms": "node scripts/test-organisms.mjs",
     "test:files-view": "node scripts/test-files-view.mjs",
-    "test:files-panel-ui": "node scripts/test-files-panel-ui.mjs",
+    "test:files-ui": "node scripts/test-files-ui.mjs",
     "test:pages": "node scripts/test-pages.mjs",
     "test:pages-ui": "node scripts/test-pages-ui.mjs",
     "test:dataset-switcher-ui": "node scripts/test-dataset-switcher-ui.mjs",

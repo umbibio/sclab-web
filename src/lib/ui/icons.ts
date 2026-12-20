@@ -87,8 +87,6 @@ import {
   TableProperties,
   File,
   Files,
-  PanelLeftClose,
-  PanelLeftOpen,
   Laptop,
   Server,
 } from 'lucide-static';
@@ -201,8 +199,6 @@ const RAW = {
   'table-properties': TableProperties,
   file: File,
   files: Files,
-  'panel-left-close': PanelLeftClose,
-  'panel-left-open': PanelLeftOpen,
   laptop: Laptop,
   server: Server,
   x: X,

@@ -18,9 +18,10 @@
   import { memoryPage as mp } from '../../state/memoryPage.svelte';
   import { glossaryEntry } from '../../glossary';
   import { glossaryHover } from '../../state/glossary.svelte';
-  import GenomesDialog from '../panel/GenomesDialog.svelte';
+  import GenomesDialog from '../files/GenomesDialog.svelte';
   import { countText, INFO_TEXT as IT } from '../../datasetInfo';
   import { dataset } from '../../state/dataset.svelte';
+  import { datasetOrg } from '../../state/organism.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import DatasetInfoPage from './DatasetInfoPage.svelte';
   import InfoChip from './InfoChip.svelte';
@@ -37,6 +38,11 @@
   const bb = $derived(dp.bulkBlock);
 
   // the memory figures: on open, then every 10 s while the page is visible
+  // the open dataset's guessed genome (its Genome cell)
+  $effect(() => {
+    void dataset.summary;
+    void datasetOrg.refresh();
+  });
   $effect(() => {
     void mp.refresh();
     const timer = setInterval(() => {
@@ -127,6 +133,7 @@
           <span class="bar" style="width:{pct}%"></span>
         </span>
         <button type="button" class="link" data-sc="link" data-ds-memory-settings onclick={() => dp.openMemory()}>{T.memorySettings}</button>
+        {#if list.length}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-ds-open-more aria-disabled={!!datasets.block} title={datasets.block || undefined} onclick={() => !datasets.block && dp.openLoader()}>{T.openBtn}</button>{/if}
       </div>
     {/if}
   </header>

@@ -366,20 +366,8 @@ export function mbPair(done: number, total: number): string {
   return `${f(done)} of ${f(total)}\u00a0${u}`;
 }
 
-/** The Files panel (spec 2026-12-17, "Files in the left panel"; "invented" where the spec gave none). */
+/** The Files page's copies, the picker's hidden count and Settings › Storage (spec 2026-12-17; "invented" where the spec gave none). */
 export const PANEL_TEXT = {
-  datasets: 'Datasets',
-  files: 'Files',
-  settings: 'Settings',
-  add: 'Add files',
-  browser: 'This browser',
-  server: 'Server',
-  copyTo: (to: 'browser' | 'server') => (to === 'server' ? 'Copy to server' : 'Copy to this browser'),
-  organisms: ORG_TEXT.menuItem,
-  rename: 'Rename',
-  download: 'Download',
-  delete: 'Delete',
-  rowMenu: 'File actions',
   /** "Uploading markers.csv · 340 of 1,200 MB"; the other way "Downloading …" (invented) */
   progress: (to: 'browser' | 'server', name: string, done: number, total: number) => `${to === 'server' ? 'Uploading' : 'Downloading'} ${name}${total ? ` · ${mbPair(done, total)}` : ''}`,
   copied: (name: string, to: 'browser' | 'server') => `Copied ${name} to ${to === 'server' ? 'server' : 'this browser'}`, // "to this browser": invented
@@ -387,18 +375,8 @@ export const PANEL_TEXT = {
   retry: 'Retry',
   cancelCopy: (name: string) => `Cancel copy of ${name}`, // invented (the ×'s accessible name)
   dismiss: 'Dismiss', // invented (an error row's ×)
-  emptyBrowser: 'No files · drop them here or use +',
-  emptyServer: (root: string) => `No files in ${root}`,
   hidden: (n: number) => `${n} hidden`,
   hide: (n: number) => `Hide ${n}`,
-  folder: 'Folder', // invented (a folder's icon tooltip)
-  expand: (name: string) => `Expand ${name}`, // invented (aria)
-  collapse: (name: string) => `Collapse ${name}`, // invented (aria)
-  panelCollapse: 'Collapse panel', // invented
-  panelExpand: 'Expand panel', // invented
-  modified: 'Modified', // invented (a server file's details)
-  path: 'Path', // invented (a server file's details)
-  openDataset: 'Open dataset…',
   clearTitle: 'Clear browser files?', // invented
   clear: 'Clear browser files',
   storageHead: 'Browser files', // invented (Settings › Storage)
