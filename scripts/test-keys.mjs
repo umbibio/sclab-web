@@ -11,7 +11,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCatalogToggle, isInteractiveTarget, isMac, isTypingTarget, keyLabel, labelEscape, modLabel, pathKey } from '../src/lib/util/keys.ts';
-import { modKey } from '../src/lib/state/nextStep.ts';
+import { NAV_TEXT } from '../src/lib/state/nextStep.ts';
 import { hintIdle, opOf } from '../src/lib/plot/selKeys.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -32,7 +32,7 @@ eq(isMac({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Gecko/20100101 Firefox/12
 eq(isMac(undefined), false, 'no navigator: not a Mac');
 eq([isMac({ platform: 'MacIntel' }), isMac({ platform: 'Linux x86_64' })].map((m) => modLabel(m)), ['⌘', 'Ctrl'], 'modLabel');
 eq([true, false].map((m) => [keyLabel('mod', m), keyLabel('alt', m), keyLabel('shift', m)].join(' ')), ['⌘ ⌥ ⇧', 'Ctrl Alt Shift'], 'key labels');
-eq([modKey('MacIntel'), modKey('Linux x86_64'), modKey('Win32')], ['⌘+', 'Ctrl+', 'Ctrl+'], 'the step panel\'s Run tooltips use it');
+eq([NAV_TEXT.runKeys(isMac({ platform: 'MacIntel' })), NAV_TEXT.runKeys(isMac({ platform: 'Win32' }))], ['⌘↵', 'Ctrl+Enter'], 'the step panel\'s Run tooltips use it');
 eq([hintIdle(true), hintIdle(false)], ['Drag to select · ⇧ add · ⌥ subtract · ⌘ intersect', 'Drag to select · Shift add · Alt subtract · Ctrl intersect'], 'the selection hint uses it');
 eq([opOf({ shiftKey: false, altKey: false, ctrlKey: false, metaKey: true }, true), opOf({ shiftKey: false, altKey: false, ctrlKey: true, metaKey: false }, false)], ['and', 'and'], 'intersect: ⌘ on a Mac, Ctrl elsewhere');
 

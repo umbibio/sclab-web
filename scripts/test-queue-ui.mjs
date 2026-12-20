@@ -108,7 +108,7 @@ h = panelOf(CL);
 eq(navBtn(h, 'next'), ['Last step', true], 'nav: last step: Next disabled, "Last step"');
 eq(thenBtn(h), null, 'then: hidden on the last step (only Run)');
 eq(runBtn(h)?.[0], 'Run', 'Run: idle reads Run');
-eq(runBtn(h)?.[2], 'Ctrl+Enter', 'Run: its key in the tooltip');
+eq(runBtn(h)?.[2], 'Run · Ctrl+Enter', 'Run: "Run · Ctrl+Enter" (label · keys, from the shortcuts list)');
 h = panelOf(PCA);
 eq(thenBtn(h)?.[0], 'Next · Neighbors', 'then: done with unchanged settings: plain "Next · Neighbors"');
 steps.setValue(PCA, 'n_comps', 40);
@@ -126,13 +126,14 @@ eq([navBtn(h, 'prev'), navBtn(h, 'next'), thenBtn(h), runBtn(h)?.[0]], [null, nu
 // ================================================================ keys
 const k = (key, o = {}) => ({ key, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...o });
 eq(keyAction(k('Enter', { ctrlKey: true }), true), 'primary', 'keys: Ctrl+Enter runs or queues, also in a field');
-eq(keyAction(k('Enter', { metaKey: true }), false), 'primary', 'keys: ⌘+Enter too');
+eq(keyAction(k('Enter', { metaKey: true }), false, true), 'primary', 'keys: ⌘+Enter on a Mac');
+eq(keyAction(k('Enter', { metaKey: true }), false), null, 'keys: not ⌘ (the Windows key) elsewhere');
 eq(keyAction(k('Enter', { ctrlKey: true, shiftKey: true }), true), 'then', 'keys: Ctrl+Shift+Enter: run or queue, then next');
 eq(keyAction(k('Enter', { shiftKey: true }), false), null, 'keys: no plain Shift+Enter');
 eq(keyAction(k('Enter'), false), null, 'keys: no plain Enter');
 eq([keyAction(k('['), false), keyAction(k(']'), false)], ['prev', 'next'], 'keys: [ and ] outside a field');
 eq([keyAction(k('['), true), keyAction(k(']'), true)], [null, null], 'keys: [ and ] type in a field');
-eq([NAV_TEXT.runKeys('⌘+'), NAV_TEXT.thenKeys('⌘+')], ['⌘+Enter', '⌘+Shift+Enter'], 'keys: the Mac form');
+eq([NAV_TEXT.runKeys(true), NAV_TEXT.thenKeys(true)], ['⌘↵', '⇧⌘↵'], 'keys: the Mac form');
 
 // ================================================================ queue PCA → Neighbors (on the promised X_pca) → UMAP → Cluster
 mock.runMs = 2500;

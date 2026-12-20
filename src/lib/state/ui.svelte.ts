@@ -9,12 +9,13 @@ export type Screen = 'picker' | 'boot' | 'workspace';
 /** The pages (nav order: Analyze · Datasets · Files · History & tables · Workflows · Settings). */
 export type Section = 'analyze' | 'datasets' | 'files' | 'data' | 'workflows' | 'settings';
 /** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
-export type SetSection = 'general' | 'packages' | 'backend' | 'appearance' | 'storage' | 'memory' | 'preview' | 'about';
+export type SetSection = 'general' | 'packages' | 'backend' | 'appearance' | 'keyboard' | 'storage' | 'memory' | 'preview' | 'about';
 export const SET_SECS: [SetSection, string][] = [
   ['general', 'General'],
   ['packages', 'Packages'],
   ['backend', 'Backend'],
   ['appearance', 'Appearance'],
+  ['keyboard', 'Keyboard'],
   ['storage', 'Storage'],
   ['memory', 'Memory'],
   ['preview', 'Preview features'],

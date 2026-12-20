@@ -134,6 +134,8 @@ export const SHORTCUTS_TEXT = {
   none: 'No shortcuts match',
   foot: "Shortcuts don't work while typing in a field, except in the Sample editor",
   close: 'Close',
+  /** the Ctrl K catalog's group that holds "Keyboard shortcuts" */
+  catalogGroup: 'Help',
 } as const;
 
 /** A piece of a keys cell: a key chip (`k`) or muted text between them (`t`). */

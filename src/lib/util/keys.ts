@@ -66,3 +66,13 @@ export function isCatalogToggle(e: KeyEv): boolean {
 export function labelEscape(e: { key: string; defaultPrevented?: boolean }, o: { labelOpen: boolean; dragging: boolean; catOpen: boolean; dialog: boolean }): boolean {
   return e.key === 'Escape' && o.labelOpen && !e.defaultPrevented && !o.catOpen && !o.dialog && !o.dragging;
 }
+
+/** "?" opens the keyboard shortcuts: Shift is how most layouts type it; not with Ctrl / ⌘ / Alt, not a repeat, not
+ *  while typing in a field, not when another handler took the key. */
+export function isHelpKey(e: KeyEv & { defaultPrevented?: boolean }): boolean {
+  if (e.key !== '?' || e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return false;
+  return !isTypingTarget(e.target);
+}
+
+/** A Mod+click: ⌘ on a Mac, Ctrl elsewhere. A Mac never takes Ctrl+click (it is the right click there). */
+export const isModClick = (e: { ctrlKey?: boolean; metaKey?: boolean }, mac = isMac()): boolean => !!(mac ? e.metaKey : e.ctrlKey);

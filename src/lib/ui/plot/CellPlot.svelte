@@ -91,6 +91,7 @@
   import type { View } from '../../plot/render';
   import { readTheme } from '../../plot/colormaps';
   import { modLabel, pathKey } from '../../util/keys';
+  import { withKeys } from '../../util/shortcuts';
   import Icon from '../Icon.svelte';
   import Dist1D from './Dist1D.svelte';
   import Scatter from './Scatter.svelte';
@@ -1109,11 +1110,11 @@
         class="btn btn-sm"
         data-sc="btn-primary"
         disabled={pseudotime.vertices < 3}
-        title={pseudotime.vertices < 3 ? 'Drag on the plot first' : 'Finish · Enter'}
+        title={pseudotime.vertices < 3 ? 'Drag on the plot first' : withKeys('Finish', 'enter')}
         onclick={() => pseudotime.finish()}>Finish</button
       >
       <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!pseudotime.vertices} onclick={() => pseudotime.clear()}>Clear</button>
-      <button type="button" class="btn btn-sm" data-sc="btn-secondary" title="Abandon · Escape" onclick={() => pseudotime.abandon()}>Abandon</button>
+      <button type="button" class="btn btn-sm" data-sc="btn-secondary" title={withKeys('Abandon', 'close')} onclick={() => pseudotime.abandon()}>Abandon</button>
     </div>
   {:else if pathTag}
     <span class="ptag">{pathTag}</span>
@@ -1147,7 +1148,7 @@
             {/if}
             <span class:held={noSel || heldOp !== 'set'}>{hintLine}</span>
             {#if is1 && selCur}
-              <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title="Clear selection · Escape" onclick={clearSelection}>
+              <button type="button" data-sc="btn-icon" class="pillx" aria-label="Clear selection" title={withKeys('Clear selection', 'close')} onclick={clearSelection}>
                 <Icon name="x" size={14} />
               </button>
             {/if}

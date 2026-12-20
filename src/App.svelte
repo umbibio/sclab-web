@@ -30,6 +30,7 @@
   import { appVersion } from './lib/state/appVersion.svelte';
   import HintHost from './lib/ui/common/HintHost.svelte';
   import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
+  import ShortcutsDialog from './lib/ui/common/ShortcutsDialog.svelte';
   import { debugFlags } from './lib/state/debugFlags.svelte';
 
   onMount(() => {
@@ -88,5 +89,7 @@
 <HintHost />
 <!-- the glossary's tooltip (state/glossary.svelte.ts) -->
 <GlossaryTip />
+<!-- "Keyboard shortcuts" (the ? key, the step catalog's item, the rail) -->
+<ShortcutsDialog />
 <!-- ?open's "Open this dataset?", ?server's "Connect to this server?" and their refusals -->
 <UrlArgsDialog />
