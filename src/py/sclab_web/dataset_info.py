@@ -110,11 +110,11 @@ def suggest(adata, suggested: dict) -> dict:
     """The Suggest link's line: ``{"genomes": [{"assembly", "annotation", "organism", "evidence"}], "organism": {"id",
     "label"} | None}`` from ``Session.dataset_info()``'s ``suggested`` (guess_genomes) and the evidence of each guess."""
     try:
-        from sclab._gene_annotation import _TAXIDS, guess_genomes
+        from sclab.tools.annotate import guess_genomes
 
         guessed = guess_genomes(adata)
     except Exception:  # noqa: BLE001 - a suggestion is optional
-        guessed, _TAXIDS = [], {}
+        guessed = []
     evidence = {(g.get("genome"), g.get("organism")): g.get("evidence") for g in guessed}
     by_org = {g.get("organism"): g.get("evidence") for g in guessed}
     genomes = [
@@ -124,7 +124,10 @@ def suggest(adata, suggested: dict) -> dict:
     oid = suggested.get("organism_ontology_term_id")
     organism = None
     if oid:
-        label = _TAXIDS.get(str(oid).split(":")[-1])
+        # sclab suggests the ID only when the guesses agree on one organism: its name is the guesses' (one name), else
+        # none (sclab's taxid table is private)
+        names = {g.get("organism") for g in guessed if g.get("organism")}
+        label = next(iter(names)) if len(names) == 1 else None
         organism = {"id": oid, "label": label, "evidence": by_org.get(label)}
     return {"genomes": genomes, "organism": organism}
 
