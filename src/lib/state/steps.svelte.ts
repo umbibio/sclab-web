@@ -47,6 +47,8 @@ import { tables } from './tables.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { defaultDims, dimN, doneTag, isUmapPair, normDims, UMAP_NONE, UMAP_STEP, umapPart, type UmapDim } from './umapDims';
+import { detMethods } from './detMethods.svelte';
+import { DET_STEP, DET_TEXT, detGroup, isDetPair, swapMethod, type DetMethod } from './doubletMulti';
 import { SCTYPE_NO_CLUSTERS, SCTYPE_STEP, sctypeDefaultCluster, type AnnotateBy } from './sctype';
 import { workflows } from './workflows.svelte';
 import { embeddingReason, KEEP_DROP_STEP, keepDropBlock, keepDropDone } from './keepDrop';
@@ -129,6 +131,8 @@ export interface RunRecord {
   restored?: string;
   /** when it ended (ms since epoch; a History entry's time), for the step strip's "Ran 4 min ago"; absent when unknown */
   at?: number;
+  /** Doublet detection: the method that failed while the others' results stand ("Failed · doubletdetection · ...") */
+  method?: string;
 }
 
 /** A run that did not change the data (Cancel, Stop, or an error). Shown in History & tables; never replayed or exported. */
@@ -172,8 +176,11 @@ export interface Job {
   action: string;
   startedAt: number;
   lastLine: string;
-  /** several runs in one job (UMAP 2D and 3D): the one in progress, "UMAP 2D · 1 of 2"; '' otherwise */
+  /** several runs in one job (UMAP 2D and 3D): the one in progress, "UMAP 2D · 1 of 2"; Doublet detection's methods:
+   *  "scrublet · 1 of 2"; '' otherwise */
   part: string;
+  /** the chip's tail for it ("1 of 2"), '' otherwise (Doublet detection only) */
+  chipPart: string;
   /** 0..1 when known (install bytes, progress events, tqdm "NN%|"), else null */
   progress: number | null;
   /** the phase sclab reports (a progress event's label: "computing neighbors"), '' none: the step strip's
@@ -318,7 +325,7 @@ const lastLine = (text: string) =>
     .filter(Boolean)
     .pop() ?? '';
 
-const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', part: '', progress: null, stage: '', install: '', restore: null, export: null, load: null, dataset: null });
+const idleJob = (): Job => ({ phase: 'idle', step: '', action: '', startedAt: 0, lastLine: '', part: '', chipPart: '', progress: null, stage: '', install: '', restore: null, export: null, load: null, dataset: null });
 
 class InstallError extends Error {
   constructor(
@@ -347,6 +354,20 @@ interface RunCtx {
   onStop?: () => Promise<void>;
   /** a step run's start number (Steps.starts): Stop marks it stopped */
   start?: number;
+}
+
+/** One sclab run of a job of several (UMAP 2D, then 3D; Doublet detection's methods, each independent of the others). */
+interface RunPart {
+  /** "2D", "scrublet" */
+  tag: string;
+  /** the params this run adds to the step's: n_components, or flavor and the options set for that method */
+  over: Record<string, unknown>;
+  /** the job card's / strip's line ("UMAP 2D · 1 of 2", "scrublet · 1 of 2") */
+  line: string;
+  /** the chip's tail ("1 of 2"; Doublet detection only) */
+  chip: string;
+  /** the runs are independent: one failing leaves the others to run (Doublet detection) */
+  independent: boolean;
 }
 
 /** Why Stop can't restore a dataset without a source and without a restore point. */
@@ -400,14 +421,14 @@ class Steps {
 
   /** What decides a run of `key`: the values the user set (and UMAP's Dimensions). */
   private settingsSig(key: string): string {
-    return JSON.stringify([this.params(key) ?? {}, this.isUmap(key) ? this.dims(key) : null]);
+    return JSON.stringify([this.params(key) ?? {}, this.isUmap(key) ? this.dims(key) : null, this.isDetection(key) ? [this.detChecked(key), detMethods.opts[key] ?? {}] : null]);
   }
 
   /** `key`'s settings changed since its last successful run here (without one here: since the dataset was opened). */
   settingsChanged(key: string): boolean {
     const now = this.settingsSig(key);
     const was = this.ranWith[key];
-    return was !== undefined ? was !== now : !!this.touched.get(key)?.size;
+    return was !== undefined ? was !== now : !!this.touched.get(key)?.size || (this.isDetection(key) && detMethods.hasOptions(key));
   }
 
   private seq: Record<string, number> = {};
@@ -734,6 +755,8 @@ class Steps {
     if (!unavailable && it && !it.active) unavailable = whenReason(it.when);
     // a parameter choice whose package the app can install (DE's pseudobulk_deseq2): its message (panel `unavailable`)
     // doesn't block, Install and run does; other reasons still do
+    // Doublet detection: the checked methods' panels decide (none checked, one that can't run, a layer without counts)
+    if (this.isDetection(key)) return { unavailable, blocked: unavailable ? null : this.detBlock(key) };
     if (p?.install) return { unavailable, blocked: p.reason ?? null };
     const none = this.isUmap(key) && !this.dims(key).length ? UMAP_NONE : null; // Dimensions: none checked
     // scType's Clusters with no column to pick: sclab's reason would be the Cells one
@@ -795,10 +818,135 @@ class Steps {
     if (this.runs[key]?.st === 'failed') delete this.runs[key];
   }
 
-  /** History entry `i` is the second run of a UMAP job (drawn as a pair under the first). */
+  /** History entry `i` is a later run of a job of several runs (UMAP 2D, then 3D; Doublet detection's methods): drawn as a
+   *  pair under the one before. */
   paired(i: number): boolean {
     const h = dataset.summary?.history;
-    return !!this.pairs[i] && isUmapPair(h?.[i - 1], h?.[i]);
+    return !!this.pairs[i] && (isUmapPair(h?.[i - 1], h?.[i]) || isDetPair(h ?? [], i, (j) => !!this.pairs[j]));
+  }
+
+  /** The group label of History entry `i`: "Doublet detection · scrublet, doubletdetection" for the entries of a job of
+   *  several methods, '' for any other. */
+  groupOf(i: number): string {
+    const h = dataset.summary?.history ?? [];
+    const g = detGroup(h, i, (j) => !!this.pairs[j]);
+    return g.length ? DET_TEXT.group(this.historyLabel(h[i].step, h[i].slot, h[i].slot_label), g) : '';
+  }
+
+  // ---------------------------------------------------------------- Doublet detection: Methods (doubletMulti.ts)
+
+  /** The sclab runs of a step's job: one per checked UMAP dimension (n_components 2, then 3), one per checked Doublet
+   *  detection method (flavor, with the options set for it); [] for any other step: one ordinary run. */
+  private runPlan(name: string, label: string): RunPart[] {
+    if (this.isUmap(name)) {
+      const dims = this.dims(name);
+      return dims.map((d, i) => ({ tag: d, over: { n_components: dimN(d) }, line: umapPart(label, d, i, dims.length), chip: '', independent: false }));
+    }
+    if (this.isDetection(name)) {
+      const ms = this.detChecked(name);
+      return ms.map((m, i) => ({ tag: m, over: { flavor: m, ...($state.snapshot(detMethods.options(name, m)) as Record<string, unknown>) }, line: DET_TEXT.part(m, i, ms.length), chip: DET_TEXT.chipPart(i, ms.length), independent: true }));
+    }
+    return [];
+  }
+
+  /** The step is Doublet detection (its panel has Methods instead of Flavor). */
+  isDetection(key: string): boolean {
+    return this.schema(key)?.name === DET_STEP;
+  }
+
+  /** The workflow slot's method of an item, when its workflow names one (a recipe's `flavor`). */
+  private detSlotFlavor(key: string): unknown {
+    const it = this.item(key);
+    return it?.slot ? it.step.slots?.find((s) => s.id === it.slot)?.defaults?.flavor : undefined;
+  }
+
+  private get detMemory(): string {
+    return dataset.summary?.name ?? '';
+  }
+
+  /** The checked methods, in run order: the user's, else the last choice for this dataset, else scrublet (the first
+   *  available one without it). */
+  detChecked(key: string): DetMethod[] {
+    return detMethods.checked(key, this.detMemory, this.detSlotFlavor(key));
+  }
+
+  setDetChecked(key: string, v: unknown) {
+    detMethods.set(key, this.detMemory, v);
+    if (this.runs[key]?.st === 'failed') delete this.runs[key]; // a failed run's error stays until an input changes
+  }
+
+  /** An option of one method's section. */
+  setDetOption(key: string, method: string, name: string, value: unknown) {
+    detMethods.setOption(key, method, name, value, (k, p) => this.askDetection(k, p), PANEL_DEBOUNCE_MS);
+    if (this.runs[key]?.st === 'failed') delete this.runs[key];
+  }
+
+  /** The panel for one method: the first checked method's, else the step's own (the panel's tool line, warnings and size
+   *  model, Run's reasons come from what will run). */
+  panelOf(key: string): PanelState | undefined {
+    if (!this.isDetection(key)) return this.panels[key];
+    const lead = this.detChecked(key)[0];
+    return (lead && detMethods.panel(key, lead)) || this.panels[key];
+  }
+
+  /** step.panel_state for a method with only the options the user set for it: the options it didn't set are dropped from
+   *  sclab's memory first, so one method's choices never carry into another's panel or run. */
+  private askDetection(key: string, params: Record<string, unknown>): Promise<PanelState> {
+    const mine = new Set(Object.keys(params));
+    const unset = (this.schema(key)?.params ?? []).map((q) => q.name).filter((n) => n !== 'flavor' && !mine.has(n));
+    return runtime.backend.call('step.panel_state', { ...this.target(key), params, ...(unset.length ? { unset } : {}) });
+  }
+
+  /** Why Run is off for Doublet detection, or null: none checked, else the first checked method's own reason. */
+  private detBlock(key: string): string | null {
+    if (!detMethods.loaded(key)) return this.panels[key]?.reason ?? null;
+    const checked = this.detChecked(key);
+    if (!checked.length) return DET_TEXT.none;
+    for (const m of checked) {
+      const p = detMethods.panel(key, m);
+      if (p?.unavailable ?? p?.reason) return (p.unavailable ?? p.reason) as string;
+    }
+    return null;
+  }
+
+  /** The Install… of a method that is not installed: the confirm (a kernel), the install as a job, the lists again; the
+   *  method is checked once it can run. */
+  async installMethod(key: string, method: string): Promise<boolean> {
+    const offer = detMethods.views(key).find((v) => v.method === method)?.install;
+    if (!offer || this.busy || hostLock() || ui.viewOnly || this.stale || runtime.status !== 'ready') return false;
+    let choice: InstallChoice | undefined;
+    if (runtime.backend.kind === 'kernel') {
+      const c = await packages.confirm(offer.feature);
+      if (!c || this.busy) return false;
+      choice = c;
+    }
+    const label = this.label(key);
+    const ctx: RunCtx = { name: key, label, before: [], snapId: null, started: false, start: ++this.starts };
+    this.ctx = ctx;
+    this.job = { ...idleJob(), phase: 'running', step: key, action: '', startedAt: Date.now() };
+    try {
+      const usable = await this.install(key, offer.feature, offer.label, choice);
+      this.endJob();
+      if (usable) this.setDetChecked(key, [...this.detChecked(key), method]);
+      return usable;
+    } catch (e) {
+      if (this.ctx !== ctx) return false;
+      const info = toErrorInfo(e);
+      this.endJob();
+      if (info.type === 'Stopped') return false;
+      if (isInterrupt(info.type)) {
+        toasts.push('warning', runtime.backend.kind === 'kernel' ? 'Install stopped · the environment may be left partly installed' : `Install of ${offer.label} canceled`);
+        return false;
+      }
+      const why = typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : firstLine(info.message);
+      this.runs[key] = { st: 'failed', error: { type: info.type, message: `Can't install ${offer.label} · ${why}` }, install: true, at: Date.now() };
+      return false;
+    }
+  }
+
+  /** Every method's panel for a Doublet detection item (the checkboxes, the sections' options, what can run here). */
+  loadMethods(key: string): Promise<void> {
+    return detMethods.load(key, (k, p) => this.askDetection(k, p));
   }
 
   reason(name: string): string | null {
@@ -815,9 +963,10 @@ class Steps {
     const cells = dataset.summary?.n_obs;
     const used = runtime.memory ? (runtime.memory.live ?? runtime.memory.used) : undefined;
     if (!s || cells == null || used == null) return null;
-    const p = this.panels[name];
+    const p = this.panelOf(name);
     let e: StepEstimate | null = null;
-    const runs = this.isUmap(name) ? Math.max(1, this.dims(name).length) : 1; // UMAP 2D and 3D: two runs, the time doubles
+    // UMAP 2D and 3D: two runs, the time doubles; Doublet detection's methods likewise
+    const runs = this.isUmap(name) ? Math.max(1, this.dims(name).length) : this.isDetection(name) ? Math.max(1, this.detChecked(name).length) : 1;
     if (p && p.estimate !== undefined) e = p.estimate ? fromSclab(p.estimate, used, runs) : null;
     else for (const k of stepKeys(s)) if ((e = stepEstimate(k, cells, used, runs))) break;
     return e;
@@ -893,6 +1042,13 @@ class Steps {
   changedBySlot(): Record<string, Record<string, unknown>> {
     const out: Record<string, Record<string, unknown>> = {};
     for (const it of this.slotted) {
+      // Doublet detection: a recipe has one method (`flavor`): the first checked one, with its options
+      if (this.isDetection(it.key) && detMethods.loaded(it.key)) {
+        const lead = this.detChecked(it.key)[0];
+        const set = lead ? detMethods.options(it.key, lead) : {};
+        if (lead && detMethods.touched(it.key)) out[it.slot!] = { flavor: lead, ...$state.snapshot(set) };
+        continue;
+      }
       const names = this.touched.get(it.key);
       const vals = this.values[it.key];
       if (!names?.size || !vals) continue;
@@ -1031,6 +1187,7 @@ class Steps {
       this.values[name] = vals;
       for (const f of this.panelHooks) f(name);
       if (schema?.name === SCTYPE_STEP) this.sctypeDefault(name, st);
+      if (schema?.name === DET_STEP) void this.loadMethods(name);
     } catch (e) {
       if (this.seq[name] !== n) return;
       const info = toErrorInfo(e);
@@ -1209,6 +1366,8 @@ class Steps {
   /** What to install before a run: the step's (steps.list, a step not installed) or its current params' (panel_state
    *  `needs`, a method not installed). */
   installOffer(name: string): InstallOffer | null {
+    // Doublet detection: each method's own "Install…" (the Methods group), never a step-wide "Install and run"
+    if (this.isDetection(name)) return this.schema(name)?.install ?? null;
     return this.schema(name)?.install ?? this.panels[name]?.install ?? null;
   }
 
@@ -1327,13 +1486,25 @@ class Steps {
     this.ctx = ctx;
     const started = Date.now();
     this.job = { ...idleJob(), phase: 'running', step: name, action, startedAt: started };
-    // UMAP: one sclab run per checked dimension (n_components 2, then 3), in this job
-    const dims = !action && this.isUmap(name) ? this.dims(name) : [];
+    // UMAP: one sclab run per checked dimension (n_components 2, then 3), in this job; Doublet detection: one per checked
+    // method, the others going on when one fails
+    const plan = !action ? this.runPlan(name, label) : [];
+    const det = plan[0]?.independent === true;
     let landed = 0; // runs of this job that wrote their History entry
-    let part: UmapDim | null = null; // the dimension running
+    let part: RunPart | null = null; // the run in progress
+    // Doublet detection: the methods that failed while others went on (their attempts are written once the job ends)
+    const failures: { part: RunPart; info: ErrorInfo; at: number; secs: number; time: string }[] = [];
+    let lastFailure: unknown = null;
+    let partStart = started; // the run in progress began
+    const flushFailures = () => {
+      for (const f of failures.splice(0)) {
+        this.attempts.push({ at: f.at, step: schema?.description || name, ...this.historySlot(name), params: { ...(this.params(name, true) ?? {}), ...f.part.over }, status: 'failed', secs: f.secs, error: `${f.info.type}: ${firstLine(f.info.message)}`, time: f.time });
+      }
+    };
     let embeddingsBefore: string[] = []; // the plot's choices before the run (showStepPlot)
     let columnsBefore: string[] = [];
     let firstPlot: StepResult['plot'] = null; // the plot the job's first run asked for (sclab dev75 StepResult.plot)
+    let plotRes: StepResult['plot'] = null; // the plot to show after the job: the first run's (Doublet detection: the last one's)
     log.event(`${label} · started`);
     const onEvent = (e: BackendEvent) => {
       if (this.ctx !== ctx) return;
@@ -1384,18 +1555,47 @@ class Steps {
         quiet ||= !recorded(res);
         if (!quiet) this.land(res, (Date.now() - started) / 1000, false, n0);
       } else {
-        for (const [i, d] of (dims.length ? dims : [null]).entries()) {
+        for (const [i, d] of (plan.length ? plan : [null]).entries()) {
           part = d;
-          if (d && dims.length > 1) Object.assign(this.job, { part: umapPart(label, d, i, dims.length), lastLine: '', progress: null });
+          if (d && plan.length > 1) Object.assign(this.job, { part: d.line, chipPart: d.chip, lastLine: '', progress: null });
           const t0 = i ? Date.now() : started; // the first run counts from the job's start, as any step
+          partStart = t0;
           const n0 = dataset.summary?.history.length ?? null;
-          res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...params, n_components: dimN(d) } : params }, { onEvent });
+          try {
+            // Doublet detection: sclab's values for this method are its own (what another method's section set is dropped)
+            if (det && d) await this.askDetection(name, d.over);
+            res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...(det ? {} : params), ...overrides, ...d.over } : params }, { onEvent });
+          } catch (e) {
+            const info = toErrorInfo(e);
+            // a method that failed: the others go on (a cancel, a Stop or an install ends the job)
+            if (!d?.independent || plan.length < 2 || isInterrupt(info.type) || e instanceof InstallError) throw e;
+            failures.push({ part: d, info, at: dataset.summary?.history.length ?? before.length, secs: (Date.now() - t0) / 1000, time: new Date().toISOString() });
+            log.event(`${label} · ${d.tag} failed · ${info.type}: ${firstLine(info.message)}`);
+            lastFailure = e;
+            continue;
+          }
           if (!first) firstPlot = res.plot ?? null;
           first ??= res;
-          this.land(res, (Date.now() - t0) / 1000, i > 0, n0);
+          plotRes = det ? (res.plot ?? null) : firstPlot;
+          this.land(res, (Date.now() - t0) / 1000, landed > 0, n0);
           landed++;
+          // Doublet detection: Stop keeps the methods that finished (the restore replays them) and stops before the rest
+          if (det && d) {
+            ctx.before = (dataset.summary?.history ?? []).map((h) => JSON.parse(JSON.stringify(h)) as HistoryEntry);
+            ctx.label = plan[i + 1] ? DET_TEXT.row(label, plan[i + 1].tag) : label;
+          }
+        }
+        // every method failed: the usual failed state (the last one's error; the earlier attempts are written here)
+        if (!landed && failures.length) {
+          failures.pop(); // the catch below writes this one's attempt
+          flushFailures();
+          throw lastFailure;
         }
       }
+      // Doublet detection with a method failed: the others' results stand; the strip says which one failed
+      const partial = failures.length > 0 ? failures[failures.length - 1] : null;
+      const failedTags = failures.map((f) => f.part.tag);
+      flushFailures();
       const secs = (Date.now() - started) / 1000;
       // the library files it read record this step (Settings → Files, Used by)
       if (!action) {
@@ -1403,15 +1603,16 @@ class Steps {
         void files.noteUse(first!.entry?.params ?? params, { dataset: dataset.summary?.name ?? '', step: tg.step, slot: tg.slot ?? null, label });
       }
       if (!action) {
-        // the main plot follows the first run: 2D when 2D ran (3D alone: 3D); the plot it asked for (its slot's merged
-        // in by sclab) overrides the built-in rule
-        const wrote = first!.entry?.params ?? this.params(name, true);
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, dims.length ? { ...wrote, n_components: dimN(dims[0]) } : wrote, { workflow: workflows.active?.plot, requested: firstPlot, columnsBefore });
+        // the main plot follows the first run: 2D when 2D ran (3D alone: 3D); Doublet detection: the label column of the last
+        // method that finished; the plot it asked for (its slot's merged in by sclab) overrides the built-in rule
+        const wrote = (det ? res.entry?.params : first!.entry?.params) ?? this.params(name, true);
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, plan.length && !det ? { ...wrote, ...plan[0].over } : wrote, { workflow: workflows.active?.plot, requested: plotRes, columnsBefore });
       } else if (res.plot) {
         // an action that asked for a plot (a plugin's violins): shown, whatever the user did to the plot before
         plots.showStepPlot(embeddingsBefore, schema?.name ?? name, null, { requested: res.plot, columnsBefore, action: true });
       }
-      if (!quiet) this.runs[name] = { st: 'ok', time: secs, at: Date.now() };
+      if (partial) this.runs[name] = { st: 'failed', error: partial.info, method: partial.part.tag, time: secs, at: Date.now() };
+      else if (!quiet) this.runs[name] = { st: 'ok', time: secs, at: Date.now() };
       if (!action) {
         // Attach Metadata: the form is ready for the next table (the run's params are in History as recorded)
         if (schema?.name === 'attach_metadata') this.clearTable(name, params.path);
@@ -1422,7 +1623,10 @@ class Steps {
       log.event(`${label} · done · ${fmtSec(secs)}`);
       // a Keep / Drop slot: "Kept 71 of 300 cells"
       const kept = !action && schema?.name === KEEP_DROP_STEP && res.entry ? keepDropDone(res.entry) : '';
-      if (!quiet) toasts.push('success', kept || (!action && res.done) || `${label} done${doneTag(dims)} · ${fmtSec(secs)}`);
+      const ranTags = plan.map((q) => q.tag);
+      if (partial) {
+        toasts.push('error', DET_TEXT.partial(label, failedTags, ranTags.filter((t) => !failedTags.includes(t))), null, failKey(name));
+      } else if (!quiet) toasts.push('success', kept || (!action && res.done) || `${label} done${det ? DET_TEXT.done(ranTags) : doneTag(plan.map((q) => q.tag as UmapDim))} · ${fmtSec(secs)}`);
       // Gene Expression changes no data: its run shows the gene (the main plot, or a "CD3E vs total_counts" tab)
       if (!action && schema?.name === 'gene_expression') plots.showGeneStep(res.entry?.params ?? this.params(name, true) ?? {});
       await this.refreshAll();
@@ -1433,8 +1637,9 @@ class Steps {
       // after QC or Subsample: the size check of the rest of the pipeline (notice at >= 75% of the limit)
       if (!action) void sizeCheck.ran(schema?.name ?? name, name, res.summary.history);
       if (!action) for (const f of this.ranHooks) f(name);
-      return true;
+      return !partial;
     } catch (e) {
+      flushFailures(); // the methods that failed before this one ended the job
       if (this.ctx !== ctx) return false;
       const info = toErrorInfo(e);
       if (info.type === 'Stopped' || this.job.phase === 'restoring') return false; // stop() takes over
@@ -1465,20 +1670,23 @@ class Steps {
         return false;
       }
       this.attempts.push({
-        at: before.length + landed, // after the runs of this job that landed
+        at: det ? (dataset.summary?.history.length ?? before.length) : before.length + landed, // after the runs of this job that landed
         step: schema?.description || name,
         ...this.historySlot(name),
-        params: { ...(this.params(name, true) ?? {}), ...(part ? { n_components: dimN(part) } : {}) }, // what History shows for the attempt
+        params: { ...(this.params(name, true) ?? {}), ...(part?.over ?? {}) }, // what History shows for the attempt
         status: cancelled ? 'cancelled' : 'failed',
-        secs: (Date.now() - started) / 1000,
+        secs: (Date.now() - (det ? partStart : started)) / 1000,
         error: cancelled ? null : errText,
         time: new Date().toISOString(),
       });
-      if (landed && landed < dims.length && !this.restoresAfter(name)) {
-        // UMAP 3D failed or canceled after 2D landed: 2D stays (sclab wrote its entry), the plot follows it
+      if (landed && landed < plan.length && !this.restoresAfter(name)) {
+        // UMAP 3D failed or canceled after 2D landed: 2D stays (sclab wrote its entry), the plot follows it. Doublet detection
+        // canceled in a later method: the methods that finished stay, the rest don't run; the plot follows the last one
         this.runs[name] = record;
-        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, { n_components: dimN(dims[0]) }, { workflow: workflows.active?.plot, requested: firstPlot, columnsBefore });
-        const at = `${label} ${part}`;
+        const lastRan = det ? (dataset.summary?.history ?? []).findLast((h) => h.step === schema?.description && (h.status ?? 'success') === 'success') : null;
+        plots.showStepPlot(embeddingsBefore, schema?.name ?? name, det ? (lastRan?.params ?? null) : plan[0].over, { workflow: workflows.active?.plot, requested: det ? plotRes : firstPlot, columnsBefore });
+        const at = det ? `${label} · ${part?.tag}` : `${label} ${part?.tag}`;
+        const keptTags = det ? plan.slice(0, landed).map((q) => q.tag) : [plan[0].tag];
         try {
           await this.refreshAll();
           await results.reload();
@@ -1487,8 +1695,8 @@ class Steps {
           // panels and results refresh on their next use
         }
         this.endJob();
-        if (cancelled) toasts.push('info', `${at} canceled · ${dims[0]} kept`);
-        else toasts.push('error', `${at} failed · ${dims[0]} kept`, null, failKey(name));
+        if (cancelled) toasts.push('info', `${at} canceled · ${keptTags.join(', ')} kept`);
+        else toasts.push('error', `${at} failed · ${keptTags.join(', ')} kept`, null, failKey(name));
         return false;
       }
       if (!ctx.started || !this.restoresAfter(name)) {
@@ -2348,6 +2556,7 @@ class Steps {
     this.runInfo = {};
     this.pairs = {};
     this.umapDims = {};
+    detMethods.reset();
     this.sctypeBy = {};
     this.ranWith = {};
     this.attempts = [];

@@ -19,6 +19,7 @@
   import { startOver } from '../../state/startOver.svelte';
   import { SO_TEXT } from '../../state/startOver';
   import { isUmapPair } from '../../state/umapDims';
+  import { DET_TEXT, detGroup, isDetPair } from '../../state/doubletMulti';
 
   // library files show their current names: the library of the backend in use
   $effect(() => {
@@ -43,6 +44,7 @@
       duration: (i) => steps.duration(i),
       shapeAfter: (i) => steps.shapeAfter(i),
       paired: (i) => steps.paired(i),
+      group: (i) => steps.groupOf(i),
       root: runtime.backend instanceof KernelBackend ? runtime.backend.root : null,
       restorePointAt: steps.restorePointAt,
     }),
@@ -60,7 +62,11 @@
       label: (s, slot, slotLabel) => steps.historyLabel(s, slot, slotLabel),
       duration: (i) => g.runInfo[i]?.secs,
       shapeAfter: (i) => g.runInfo[i]?.shape,
-      paired: (i) => !!g.pairs[i] && isUmapPair(g.entries[i - 1], g.entries[i]),
+      paired: (i) => !!g.pairs[i] && (isUmapPair(g.entries[i - 1], g.entries[i]) || isDetPair(g.entries, i, (j) => !!g.pairs[j])),
+      group: (i) => {
+        const gr = detGroup(g.entries, i, (j) => !!g.pairs[j]);
+        return gr.length ? DET_TEXT.group(steps.historyLabel(g.entries[i].step, g.entries[i].slot, g.entries[i].slot_label), gr) : '';
+      },
       root: runtime.backend instanceof KernelBackend ? runtime.backend.root : null,
       restorePointAt: g.snapId ? g.snapAt : null,
     });
@@ -97,8 +103,8 @@
       {@const refs = r.index !== null ? (citations.byRow.get(r.index) ?? []) : []}
       <tr id="hist-{r.id}" data-sc="row" class:muted={r.status !== 'success'} class:pair={r.pair} class:hl={r.index !== null && citations.focusRow === r.index}>
         <td class="r n">{r.n}</td>
-        <td class="step">
-          {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
+        <td class="step" title={r.group || undefined}>
+          {#if r.pair}<span class="corner" role="img" aria-label={r.group || 'Same job as the row above'} title={r.group || 'Same job as the row above'}><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
           {#if r.rp}
             <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
           {/if}
@@ -137,8 +143,8 @@
         {#each beforeRows as r (r.id)}
           <tr data-sc="row" class="old" class:muted={r.status !== 'success'} class:pair={r.pair}>
             <td class="r n">{r.n}</td>
-            <td class="step">
-              {#if r.pair}<span class="corner" role="img" aria-label="Same job as the row above" title="Same job as the row above"><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
+            <td class="step" title={r.group || undefined}>
+              {#if r.pair}<span class="corner" role="img" aria-label={r.group || 'Same job as the row above'} title={r.group || 'Same job as the row above'}><Icon name="corner-down-right" size={14} /></span>{/if}{#if r.outside}<span class="outside" role="img" aria-label={LAB.outsideStep}><Icon name="triangle-alert" size={14} /></span>{/if}{r.step}
               {#if r.rp}
                 <span class="rp" role="img" aria-label="Restore point" title="Restore point"><Icon name="archive" size={14} /></span>
               {/if}

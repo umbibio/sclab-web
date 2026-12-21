@@ -171,6 +171,7 @@ eq([citations.focusKey, citations.focusRow], [null, null], 'the highlight fades'
 
 // ---------- more steps: options, a preprint, Guided Pseudotime cites sclab ----------
 await runtime.backend.call('step.run', { step: 'umap', params: {} });
+await runtime.backend.call('packages.install', { feature: 'scrublet' });
 await runtime.backend.call('step.run', { step: 'doublet_detection', params: { flavor: 'scrublet', backend: 'python' } });
 await runtime.backend.call('step.run', { step: 'guided_pseudotime', params: { use_rep: 'X_pca', guide: null, order_method: 'Auto', order_auto: 'Polar', order_rep: 'X_umap', order_dims: [0, 1], cells_key: null, start: 'As drawn', key_added: 'pt' } });
 dataset.summary = await runtime.backend.call('dataset.summary', {});

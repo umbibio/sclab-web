@@ -10,6 +10,7 @@ export { plots, MAIN } from '../src/lib/state/plots.svelte';
 export { dataset } from '../src/lib/state/dataset.svelte';
 export { runtime } from '../src/lib/state/runtime.svelte';
 export { steps } from '../src/lib/state/steps.svelte';
+export { detMethods } from '../src/lib/state/detMethods.svelte';
 export { results } from '../src/lib/state/results.svelte';
 export { toasts } from '../src/lib/state/toasts.svelte';
 export { ui } from '../src/lib/state/ui.svelte';
