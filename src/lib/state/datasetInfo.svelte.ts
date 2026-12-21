@@ -75,7 +75,7 @@ export function genomeTag(g: { assembly?: string | null; id?: unknown } | undefi
 
 /** A tag as a record's genome entry: a registry genome's current name and its `id`; plain text as the assembly. */
 export function genomeRecord(t: string): { assembly: string; id?: string } {
-  const e = genomeById(genomeStore.reg, t);
+  const e = genomeById(genomeStore.reg, tagId(t, genomeStore.reg));
   return e ? { assembly: e.name, id: e.id } : { assembly: t };
 }
 
@@ -829,7 +829,7 @@ class DatasetInfoState {
    *  registry genome is written with its current name and its `id`, the persisted link). */
   async setGenomeTags(tags: string[] | null) {
     const was = genomesOf(this.info);
-    const list = (tags ?? []).map((t) => ({ ...(was.find((g) => genomeTag(g) === t) ?? {}), ...genomeRecord(t) }));
+    const list = (tags ?? []).map((t) => ({ ...(was.find((g) => genomeTag(g) === tagId(t, genomeStore.reg)) ?? {}), ...genomeRecord(t) }));
     await this.save({ genome: list.length ? list : null });
   }
 

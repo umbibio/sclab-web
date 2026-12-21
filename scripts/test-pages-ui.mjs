@@ -244,7 +244,7 @@ await runtime.boot();
   has(text(h), 'Kind Gene table', 'Kind');
   has(h, '>ME49<', 'Genome: tags');
   has(h, 'data-fp-genomes', 'Genomes…');
-  has(text(h), 'Organism toxoplasma', 'Organism (derived)');
+  has(text(h), 'Organism Toxoplasma gondii', 'Organism (derived, the registry organism\'s name)');
   has(h, 'placeholder="What this file is for"', 'Notes');
   has(text(h), 'Made from toxo.gff · Make gene table', 'Made from');
   has(h, 'data-fp-made-from=""><button', 'Made from: a link to the source');
@@ -317,7 +317,7 @@ await runtime.boot();
   has(html(FilesPage), 'data-org-dialog', 'shown on the page');
   pg.orgDialog.toggle('GRCm39');
   await pg.orgDialog.save();
-  await until(() => pg.selected.every((p) => p.it.tags.includes('GRCm39')), 'tags on all three');
+  await until(() => pg.selected.every((p) => p.it.tags.includes('builtin:GRCm39')), 'tags on all three');
   pg.clearSelection();
   eq(pg.checked, [], 'Clear selection');
   hasnt(html(FilesPage), 'data-fp-bulk', 'the toolbar back');
@@ -702,7 +702,7 @@ class FakeServer {
   dp.orgDialog.toggle('GRCh38');
   await dp.orgDialog.save();
   // the open dataset's genomes are its dataset info's `genome` (docs/contracts/dataset-info.md)
-  eq(dp.genomes(A).tags.includes('GRCh38'), true, 'the genome set (in dataset info)');
+  eq(dp.genomes(A).tags.includes('builtin:GRCh38'), true, 'the genome set (in dataset info)');
   has(html(DatasetsPage), '>GRCh38<', 'shown');
   // rename in place
   dp.rename(A.id);
@@ -720,7 +720,7 @@ class FakeServer {
   eq(datasets.currentId, A.id, 'the current one stays current');
   // (+1: Genomes… saved the genome through Edit Dataset Info)
   eq([C.copy != null, C.copyHist, C.hist], [true, histN + 1, histN + 1], 'its browser copy holds the History');
-  eq(dp.genomes(C).tags, ['GRCh38'], 'its genome too (its dataset info, as copied)');
+  eq(dp.genomes(C).tags, ['builtin:GRCh38'], 'its genome too (its dataset info, as copied)');
   eq(dp.restorePoints(C), 1, 'Restore points: its browser copy');
   h = html(DatasetsPage);
   has(h, `data-ds-row="${C.id}"`, 'its row');

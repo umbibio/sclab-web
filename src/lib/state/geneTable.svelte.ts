@@ -305,6 +305,8 @@ export class MakeGeneTable {
       if (filesPanel.browser !== files) void filesPanel.refresh();
       this.busy = null;
       toasts.push('success', G.saved(file.name));
+      // opened from a field that takes the table (the Genomes page's Gene table)
+      geneInfoUi.make?.onMade?.(file.path);
       if (attach) geneInfoUi.openAttach(file.path);
       else {
         if (this.fromAttach) geneInfoUi.pickTable(file.path);

@@ -702,6 +702,8 @@ export const GENOMES_TEXT = {
   date: 'Date',
   url: 'URL',
   geneTable: 'Gene table',
+  /** the gene table field's link: Make gene table, the new table fills the field */
+  fromGffShort: 'From GFF/GTF…',
   // the GFF/GTF dialog
   gffTitle: 'From a GFF/GTF', // invented (its title)
   readFromFile: 'Read from the file:',

@@ -43,6 +43,9 @@
   import SettingsPage from '../settings/SettingsPage.svelte';
   import WorkflowsPage from '../workflows/WorkflowsPage.svelte';
   import DatasetsPage from '../datasets/DatasetsPage.svelte';
+  import GenomesPage from '../genomes/GenomesPage.svelte';
+  import GenomeFormDialog from '../genomes/GenomeFormDialog.svelte';
+  import { genomeForm } from '../../state/genomes.svelte';
   import FilesPage from '../files/FilesPage.svelte';
   import UmapExplorer from '../debug/UmapExplorer.svelte';
   import { debugFlags } from '../../state/debugFlags.svelte';
@@ -101,6 +104,9 @@
       {:else if section === 'files'}
         <FilesPage />
         <Toasts page />
+      {:else if section === 'genomes'}
+        <GenomesPage />
+        <Toasts page />
       {:else if section === 'workflows'}
         <WorkflowsPage />
         <Toasts page />
@@ -126,6 +132,7 @@
   {#if startOver.form}<StartOverDialog form={startOver.form} />{/if}
   {#if datasets.memAsk}<MemoryAskDialog />{/if}
   {#if s3save.form}<ExportDialog form={s3save.form} />{/if}
+  {#if genomeForm.draft}<GenomeFormDialog d={genomeForm.draft} />{/if}
 </div>
 
 <style>

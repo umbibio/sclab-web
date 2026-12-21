@@ -31,7 +31,7 @@ import {
   type StepUse,
 } from '../filesView';
 import { cleanTag, organismOf, type Guess } from '../organisms';
-import { findGenome, genomeById, tagIds } from '../genomes';
+import { findGenome, genomeById, tagId, tagIds } from '../genomes';
 import { dataset } from './dataset.svelte';
 import { geneInfoUi, type MakeSource } from './geneInfo.svelte';
 import { browserFiles, localLibrary, pageFiles, type Files } from './files.svelte';
@@ -181,21 +181,26 @@ export class OrgDialog {
   }
 
   has(tag: string): boolean {
+    tag = tagId(tag, genomeStore.reg);
     return this.chips.some((c) => c.tag === tag);
   }
 
+  /** a genome (its id, or a built-in's name) on or off */
   toggle(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.has(tag) ? this.chips.filter((c) => c.tag !== tag) : [...this.chips, { tag, guessed: false }];
   }
 
   /** a dashed chip clicked: confirmed */
   confirm(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.chips.map((c) => (c.tag === tag ? { tag, guessed: false } : c));
   }
 
   remove(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.chips.filter((c) => c.tag !== tag);
   }
