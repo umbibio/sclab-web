@@ -69,3 +69,72 @@ the "it has no source file · it leaves the list" wording.
   - Once saved, the saved file is its source. It then stays listed as Not loaded like any other, with no confirm when there are no unsaved changes. Check that Save sets the record's source.
   - Bulk: count these in the confirm. "Unload 3 datasets? · 1 has unsaved changes · 1 has no source file and leaves the list". Only include the clauses that apply.
   - Toast for a single one: "Unloaded merged-1 · removed from the list".
+
+## Selected-state redesign (2026-12-20)
+
+Supersedes the details panel layout above (the panel's buttons and quiet links). Duplicate, Start over…, Unload and Remove move from visible buttons and links into the panel's ⋯ menu, in the row menu's order. Designer's spec, verbatim:
+
+### Datasets page, selected-state redesign (designer, 2026-12-20, verbatim)
+
+Root causes found in DatasetsPage.svelte
+- Undefined tokens:
+  - --sc-accent-bg: the selected row falls back to surface-2, the same as the details panel, so the selection doesn't show.
+  - --sc-hover.
+  - --sc-warn-bg: the Duplicate ask bar.
+  - Use tokens that exist: --sc-accent-soft and --sc-surface-2, and the warn soft token from tokens.css.
+- Everything is 12 px (fs-sm), muted, at one weight. Labels, values and links look alike, so nothing has hierarchy.
+- 5 small buttons wrap in 320 px. The destructive pair sits at the bottom as links, far from the other actions.
+
+1) Selected row
+- Background --sc-accent-soft, plus a 2 px accent bar on the left edge (inset box-shadow). Hover on other rows: --sc-surface-2.
+- "Open" tag: 12 px, accent-soft fill with --sc-accent-ink text, radius 3. Not the solid accent with white 11 px text.
+
+2) Table
+- Body text at fs-md (14 px, or 13 px compact). Headers at fs-sm in --sc-ink-2, not muted. Rows 36 px.
+- Tags at 12 px with a --sc-line border and --sc-ink-2 text. Nothing on this page goes below 12 px.
+
+3) Details panel (360 px, background --sc-surface, left border --sc-line-soft, padding 16, sections separated by hairlines with 12 px above and below)
+- Header block:
+  - The name, fs-lg semibold, with a pencil icon button beside it (tooltip "Rename") for inline rename. Then the "Open" tag if current.
+  - Status line, fs-sm, muted: "8,057 × 18,210 · 1.4 GB · Saved 2 h ago". "Unsaved changes" is amber. Not loaded reads "Not loaded".
+- Action bar, right under the header, md buttons (32 px), one row:
+  - Other datasets: "Open" (primary), "Save…", "Export…", then a ⋯ button.
+  - The current dataset: "Save…" (primary while there are unsaved changes, else secondary), "Export…", ⋯.
+  - Not loaded: "Load" (primary), ⋯.
+  - Hide actions that don't apply instead of showing them disabled.
+  - The ⋯ menu: "Duplicate", "Start over…", divider, "Unload", "Remove" (danger).
+  - This departs from the switcher spec: Duplicate, Start over, Unload and Remove move from visible buttons and links into the panel's ⋯. The order is unchanged, so it matches the row menu.
+- Sections. Each has a header row with the label on the left (fs-sm, semibold, --sc-ink-2) and its action on the right as a link:
+  - "Dataset info" · "Edit…". Content: the title at fs-md in ink, or muted "No title". Then the Ready to publish chip.
+  - "Genome" · "Edit". Content: the tags.
+  - "Source". Content: the file name in monospace, 13 px, ink. Then "Fingerprint 3f2a…9c1d" in monospace, 12 px, muted. Then muted "Opened 10:42".
+  - "Recent steps" · "Open History". Content: the last 3 steps at fs-md, each with its time muted on the right. Empty: muted "No steps yet".
+- Panel text sizes: content fs-md, meta fs-sm, labels fs-sm semibold.
+
+4) Row ⋯ menu
+- At least 200 px wide, 32 px items at fs-md, ink text.
+- Disabled items in muted text, with the reason as tooltip.
+- Remove last, after a divider, in --sc-danger-ink.
+
+5) Bulk mode
+- The page header turns into a bar: --sc-accent-soft background, 44 px.
+- Content: "2 selected" (semibold, ink), then sm secondary buttons (not ghost): "Merge datasets…", "Unload", "Remove" (secondary with danger ink). On the right, "Clear selection" as a link.
+- The details panel shows a summary: "2 datasets · 2.1 GB", plus their names. No per-dataset sections.
+
+6) Duplicate ask bar: use the warn soft token, not the missing one, and keep it inside the header area.
+
+7) Dark mode: the same tokens, no hard-coded colors.
+
+Strings
+- New: "Rename" (pencil tooltip), "No title", "No steps yet", "Recent steps", "Source", "2 datasets · 2.1 GB".
+- Everything else stays.
+
+### Review additions (browser check and designer, 2026-12-20)
+
+- Root cause of the bordered boxes: base.css's global `.field` (input style) leaked into the panel's `.field` sections. The panel's sections are `.ds-sec`: no borders, hairline separators only (no fieldset, no legends). No page class may reuse a base.css class (`.field`, `.card`, `.cap`, `.mono`, `.btn`, `.icon-btn`) for another purpose.
+- Hit areas: every text link and icon button at least 24 px tall (links inline-flex, min-height 24 px); checkboxes 16 px inside a 24 px label.
+- The header bar is 44 px in both modes (the table doesn't shift when bulk mode starts); the Duplicate ask sits under the bar, inside the header. Bulk buttons are sm secondary, never ghost.
+- The panel's action bar is one row that never wraps (360 px holds primary, two secondary buttons and the ⋯).
+- Row ⋯: a quiet icon button, no border, 28 px hit area. Shown on row hover, on keyboard focus within the row (:focus-within), on the selected row and while its menu is open; always shown under `@media (hover: none)`.
+- Themes: tokens only, so every Settings › Appearance theme (there is no dark one) gets the page right.
+- Test: scripts/test-css-vars.mjs fails when a var(--x) used in src/lib/ui is defined nowhere (tokens.css, base.css, or its INLINE allowlist).

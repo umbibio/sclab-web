@@ -137,7 +137,10 @@ for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK
   // the Datasets page (docs/contracts/dataset-switcher.md §2, §6): the current row's details and ⋯
   datasetsPage.select(datasets.currentId);
   const m = html(DatasetsPage);
-  ok(new RegExp(`<button type="button" class="btn btn-sm" data-sc="btn-secondary">${T.menu}</button>`).test(m), 'the Datasets page: Start over… among the details buttons, on');
+  eq(datasetsPage.details(datasets.current).menu.filter((a) => a !== 'sep').map((a) => a.label).includes(T.menu), true, 'the Datasets page: Start over… is in the details panel\'s ⋯, on');
+  datasetsPage.toggleMenu(`panel:${datasets.currentId}`);
+  ok(html(DatasetsPage).includes(`role="menuitem">${T.menu}</button>`), 'the ⋯ shows it');
+  datasetsPage.menu = null;
   eq(datasetsPage.menuItems(datasets.current).filter((a) => a !== 'sep').map((a) => a.label).slice(5, 6), [T.menu], 'and in its ⋯ menu');
   eq(T.menu, 'Start over…', 'verbatim');
   ui.secTab = 'history';
