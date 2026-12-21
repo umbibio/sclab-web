@@ -198,8 +198,9 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     console.log(`attach_metadata: ${am.entry.status}, obs + ${am.summary.obs.map((o) => o.name).filter((n) => /^(group|label)/.test(n)).join(', ')}`);
     // Export table (Genes, a search): the table's own search and sort, in Python, the reply through the MEMFS file
     {
-      const first = (await call('var.table', { limit: 1, columns: [] })).rows[0][0];
-      const q = first.slice(0, 2).toLowerCase();
+      // the last 3 characters of a gene in the middle: found in some genes, not all
+      const mid = (await call('var.table', { offset: 100, limit: 1, columns: [] })).rows[0][0];
+      const q = mid.slice(-3).toLowerCase();
       const want = (await call('var.table', { query: q, sort: 'gene', desc: true, limit: 5, columns: [] }));
       const inf = await call('table.export_info', { table: 'var', query: q, scope: null });
       const ex = await call('table.export_csv', { table: 'var', rows: 'shown', query: q, sort: 'gene', desc: true, scope: null, samples: null, columns: [], barcodes: 'merged' });
