@@ -551,7 +551,7 @@ export function sniffAnnotation(name: string, head: string): Sniff {
     if (org && !out.organism) out.organism = org[1].trim();
   }
   const base = name.replace(/^.*[\\/]/, '').replace(/\.gz$/i, '');
-  const vb = /^([A-Za-z]+DB)-(\d+)_([A-Z][a-z]+)([A-Za-z0-9]+?)(?:_[A-Za-z]+)?\.(?:gff3?|gtf)$/i.exec(base);
+  const vb = /^([A-Za-z]+DB)-(\d+)_([A-Z][a-z]+)([A-Z0-9][A-Za-z0-9]*?)(?:_[A-Za-z]+)?\.(?:[Gg][Ff][Ff]3?|[Gg][Tt][Ff])$/.exec(base);
   if (vb) {
     out.release = `${vb[1]} ${vb[2]}`;
     out.build ??= vb[4];
