@@ -55,7 +55,7 @@ credentials.
 
 | header | value | on |
 |---|---|---|
-| `Access-Control-Allow-Origin` | `*`, or the app's origin | every file |
+| `Access-Control-Allow-Origin` | `*` (or the requesting origin, with `Vary: Origin`) | every file |
 | `Cross-Origin-Resource-Policy` | `cross-origin` | every file |
 | `Content-Type` | `text/javascript` | `.mjs` (a module import is refused otherwise) |
 | `Content-Type` | `application/wasm` | `.wasm` (streaming compile) |

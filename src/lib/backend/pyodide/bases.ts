@@ -3,6 +3,10 @@
 //   VITE_SCLAB_ENGINE_URL    the folder of ENGINE_FILES, for this build's Pyodide version
 //   VITE_SCLAB_PACKAGES_URL  one flat folder with every file the lock names
 // manifest.json and sclab-lock.json always come from the build. No imports: vite.config.ts and node scripts read this.
+//
+// An address on another origin is read with CORS requests without credentials (Pyodide's own: import() of the .mjs,
+// default fetch of the wasm, the stdlib and the wheels). Its host must send on every file Access-Control-Allow-Origin
+// and Cross-Origin-Resource-Policy: cross-origin, and Content-Type text/javascript on .mjs, application/wasm on .wasm.
 
 export const ENGINE_URL_VAR = 'VITE_SCLAB_ENGINE_URL';
 export const PACKAGES_URL_VAR = 'VITE_SCLAB_PACKAGES_URL';
