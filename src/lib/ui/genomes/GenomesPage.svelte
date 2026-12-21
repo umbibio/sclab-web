@@ -399,9 +399,9 @@
   .node:hover {
     background: var(--sc-surface-2);
   }
-  /* the selected row: --sc-row-selected once it is a token (test:css-vars refuses it until then) */
+  /* the selected row */
   .node.on {
-    background: var(--sc-accent-4);
+    background: var(--sc-row-selected);
     box-shadow: inset 2px 0 0 var(--sc-accent);
   }
   .nm {

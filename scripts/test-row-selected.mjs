@@ -1,6 +1,6 @@
 // --sc-row-selected: the selected-row background of every selectable table. Per theme the resolved token must keep a
 // visible step from --sc-surface (contrast >= 1.15:1; themes whose accent 4 is too close to the surface override it with
-// accent 5), and the three selectable tables (Datasets, Files, Info > Samples) must use it.
+// accent 5), and the selectable tables (Datasets, Files, Info > Samples, Genomes tree) must use it.
 //
 //   node scripts/test-row-selected.mjs
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -43,8 +43,8 @@ for (const t of THEMES) {
 const css = readFileSync(join(root, 'src/styles/tokens.css'), 'utf8');
 if (!/--sc-row-selected:var\(--sc-accent-4\)/.test(css)) fails.push('tokens.css: --sc-row-selected must default to var(--sc-accent-4)');
 
-// the three tables use the token (selected background) and keep a 2 px inset left bar
-const TABLES = ['src/lib/ui/datasets/DatasetsPage.svelte', 'src/lib/ui/files/FilesPage.svelte', 'src/lib/ui/datasets/InfoSamplesTab.svelte'];
+// the four tables use the token (selected background) and keep a 2 px inset left bar
+const TABLES = ['src/lib/ui/datasets/DatasetsPage.svelte', 'src/lib/ui/files/FilesPage.svelte', 'src/lib/ui/datasets/InfoSamplesTab.svelte', 'src/lib/ui/genomes/GenomesPage.svelte'];
 for (const f of TABLES) {
   const src = readFileSync(join(root, f), 'utf8');
   if (!/var\(--sc-row-selected\)/.test(src)) fails.push(`${f}: does not use var(--sc-row-selected)`);

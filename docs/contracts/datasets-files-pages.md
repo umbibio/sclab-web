@@ -75,4 +75,4 @@
 
 **Selected-row token**
 - `--sc-row-selected` (src/styles/tokens.css, per theme in src/lib/theme/themes.ts) is the background of a selected table row; default `var(--sc-accent-4)`. A theme whose accent 4 is under 1.15:1 against `--sc-surface` overrides it with accent 5 (none do today; `npm run test:row-selected` lists the ratios).
-- Use --sc-row-selected for every selectable table (Datasets, Files, Info > Samples cells), with a 2 px inset accent bar on the left (`box-shadow: inset 2px 0 0 var(--sc-accent)`). Row hover stays `--sc-surface-2`. The bulk bar keeps `--sc-accent-soft`.
+- Use --sc-row-selected for every selectable table (Datasets, Files, Info > Samples cells, Genomes tree), with a 2 px inset accent bar on the left (`box-shadow: inset 2px 0 0 var(--sc-accent)`). Row hover stays `--sc-surface-2`. The bulk bar keeps `--sc-accent-soft`.
