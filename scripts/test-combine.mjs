@@ -129,7 +129,7 @@ eq(doublets.schema?.name, 'combine_doublets', 'its schema comes with Doublet Det
 eq(doublets.schema.params.map((p) => p.name), ['rule', 'methods'], 'rule and methods');
 eq(doublets.schema.actions.map((a) => [a.name, a.style]), [['drop_doublets', 'danger']], 'Drop doublets, danger');
 const ddKey = steps.items.find((i) => i.step.name === 'doublet_detection').key;
-eq(steps.schema(ddKey).params.map((p) => p.name), ['flavor'], 'the mock names Doublet Detection\'s parameter flavor, as sclab');
+eq(steps.schema(ddKey).params.map((p) => p.name), ['flavor', 'backend', 'n_iters', 'override_layer', 'layer'], 'the mock names Doublet Detection\'s parameter flavor, as sclab');
 await until(() => doublets.panel !== null, 'panel');
 eq([doublets.view.off, doublets.view.reason], [true, NO_DETECTION], 'before any detection: disabled');
 eq(doublets.panel.n_doublets, 0, 'no doublets');
@@ -137,7 +137,8 @@ eq(doublets.panel.n_doublets, 0, 'no doublets');
 // a detection run: sclab combines after it, the area follows, the plot is colored by doublet_label
 await runtime.backend.call('packages.install', { feature: 'scrublet' });
 await steps.load();
-steps.setValue(ddKey, 'flavor', 'scrublet'); // the mock records the params it is sent, as sclab records the resolved ones
+await steps.loadMethods(ddKey);
+steps.setDetChecked(ddKey, ['scrublet']); // Doublet detection's Methods (the mock records the params it is sent, as sclab records the resolved ones)
 await steps.run(ddKey);
 await until(() => doublets.view?.methods.some((m) => m.on) && !steps.busy, 'area after the detection run');
 v = doublets.view;
@@ -151,11 +152,11 @@ eq(plots.colorBy?.column, 'scrublet_label', 'after the detection the plot shows 
 eq(v.dropTip, `Removes ${n1.toLocaleString('en-US')}\u00a0cells called doublet`, 'tooltip with the count');
 
 // a second method: its chip enables and is selected, "any of 2"
-steps.setValue(ddKey, 'flavor', 'doubletdetection');
+steps.setDetChecked(ddKey, ['scDblFinder']);
 await steps.run(ddKey);
 await until(() => doublets.view?.methods.filter((m) => m.on).length === 2 && !steps.busy, 'two methods');
 v = doublets.view;
-eq(chips(v).filter((c) => c[1]).map((c) => c[0]), ['scrublet', 'doubletdetection'], 'both run: both checked');
+eq(chips(v).filter((c) => c[1]).map((c) => c[0]), ['scrublet', 'scDblFinder'], 'both run: both checked');
 eq(v.okLine.endsWith('(any of 2\u00a0methods)'), true, 'any of 2\u00a0methods');
 const nAny = doublets.panel.n_doublets;
 
@@ -173,16 +174,16 @@ eq([steps.job.step, doublets.view.off, doublets.view.canCombine, doublets.view.c
 eq(await run, true, 'Combine ran');
 await until(() => doublets.panel?.combined?.rule === 'all' && !steps.busy, 'combined with all');
 const last = dataset.summary.history[dataset.summary.history.length - 1];
-eq([dataset.summary.history.length, last.step, last.params], [hLen + 1, 'Combine Doublet Calls', { rule: 'all', methods: ['scrublet', 'doubletdetection'] }], 'History: one Combine Doublet Calls row with the rule and methods');
+eq([dataset.summary.history.length, last.step, last.params], [hLen + 1, 'Combine Doublet Calls', { rule: 'all', methods: ['scrublet', 'scDblFinder'] }], 'History: one Combine Doublet Calls row with the rule and methods');
 const nAll = doublets.panel.n_doublets;
 eq(nAll <= nAny, true, `all (${nAll}) ≤ any (${nAny})`);
 eq(doublets.view.okLine, `Combined: ${nAll.toLocaleString('en-US')}\u00a0${nAll === 1 ? 'doublet' : 'doublets'} (all of 2\u00a0methods)`, 'success line with the rule');
 eq(plots.colorBy?.column, 'doublet_label', 'Combine colors the plot by doublet_label');
 const rows = historyRows({ entries: dataset.summary.history, attempts: [], load: null, label: (s) => steps.historyLabel(s), duration: () => undefined, shapeAfter: () => undefined, restorePointAt: null });
-eq([rows[rows.length - 1].step, rows[rows.length - 1].params, rows[rows.length - 1].status], ['Combine Doublet Calls', 'rule=all, methods=[scrublet, doubletdetection]', 'success'], 'the History row renders');
+eq([rows[rows.length - 1].step, rows[rows.length - 1].params, rows[rows.length - 1].status], ['Combine Doublet Calls', 'rule=all, methods=[scrublet, scDblFinder]', 'success'], 'the History row renders');
 
 // a method unchecked: Combine with the other one only; none: sclab's reason
-doublets.toggleMethod('doubletdetection', false);
+doublets.toggleMethod('scDblFinder', false);
 await until(() => doublets.view.methods.filter((m) => m.on).length === 1, 'one method checked');
 doublets.toggleMethod('scrublet', false);
 await until(() => doublets.view.reason === 'Choose at least one method', 'no method');

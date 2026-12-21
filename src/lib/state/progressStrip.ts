@@ -2,6 +2,7 @@
 // from its own state only (its run, its place in the queue, its file upload, its last run), never another step's run;
 // and the chip's text. StepStrip.svelte and TopBar.svelte read the stores and pass them here.
 import { fmtAgo } from '../nb';
+import { DET_TEXT } from './doubletMulti';
 import { QUEUE_TEXT } from './queueModel';
 
 export const STRIP_TEXT = {
@@ -18,8 +19,8 @@ export const STRIP_TEXT = {
   copy: 'Copy',
   copied: 'Copied',
   stopped: (clock: string) => (clock ? `Stopped · ${clock}` : 'Stopped'),
-  /** the chip: "PCA · 1:23 · 2 queued" */
-  chip: (label: string, clock: string, queued: number) => `${label} · ${clock}${queued ? ` · ${queued} queued` : ''}`,
+  /** the chip: "PCA · 1:23 · 2 queued"; Doublet detection with several methods: "Doublet detection · 1 of 2 · 1:23" */
+  chip: (label: string, clock: string, queued: number, part = '') => `${label}${part ? ` · ${part}` : ''} · ${clock}${queued ? ` · ${queued} queued` : ''}`,
   opening: (name: string) => `Opening ${name}`,
 } as const;
 
@@ -77,6 +78,8 @@ export interface StripRun {
   at?: number;
   error?: { type: string; message: string; traceback?: string };
   install?: boolean;
+  /** Doublet detection: the method that failed while the others' results stand ("Failed · doubletdetection · ...") */
+  method?: string;
 }
 
 export interface StripInput {
@@ -159,7 +162,8 @@ export function stripView(o: StripInput): StripView {
   if (o.notRun) return view({ state: 'notrun', tone: 'warn', text: QUEUE_TEXT.notRun(o.notRun) });
   const run = o.run;
   if (run?.st === 'failed') {
-    const line = errorLine(run.error, run.install) || 'Failed';
+    const first = errorLine(run.error, run.install) || 'Failed';
+    const line = run.method ? DET_TEXT.failed(run.method, first) : first;
     return view({ state: 'failed', tone: 'danger', text: STRIP_TEXT.failed(line), details: errorFull(run.error, run.install), tip: line });
   }
   if (run?.st === 'cancelled') return view({ state: 'stopped', text: STRIP_TEXT.stopped(run.time != null ? fmtClock(run.time) : '') });

@@ -38,6 +38,8 @@
   import Icon from '../Icon.svelte';
   import KernelInstallCard from '../settings/KernelInstallCard.svelte';
   import CombineCalls from './CombineCalls.svelte';
+  import DetectionMethods from './DetectionMethods.svelte';
+  import { detMethods } from '../../state/detMethods.svelte';
   import GeneField from './GeneField.svelte';
   import GeneXField from './GeneXField.svelte';
   import NeedsLoad from './NeedsLoad.svelte';
@@ -66,7 +68,10 @@
   // glossary terms (HVG, PCA, UMAP, ...) underlined at their first appearance in the step's panel (feedback-2026-12-17 1c)
   glossaryScope(() => name);
   const schema = $derived(steps.schema(name));
-  const panel = $derived(steps.panels[name]);
+  // Doublet detection: the panel of the first checked method (its tool line, warnings and size model); Methods stand for Flavor
+  const panel = $derived(steps.panelOf(name));
+  const det = $derived(steps.isDetection(name));
+  const detTools = $derived(det ? steps.detChecked(name).map((m) => detMethods.panel(name, m)?.tool).filter((t): t is string => !!t) : []);
   /** Attach Metadata: sclab keeps the parsed table (hundreds of MB for a big one) for the panel's refreshes and
    *  doesn't free it after a run; free it when this panel goes away (another step, another inspector tab, collapsed) */
   const attaching = $derived(schema?.name === 'attach_metadata');
@@ -311,6 +316,9 @@
   {@const hvg = hvgField(p)}
   {#if genesStep && p.name === 'colorscale'}
     <!-- the Genes tab has no color scale (HANDOFF "Genes plot tab": Color scale is gone) -->
+  {:else if det}
+    <!-- Doublet detection: Methods (checkboxes, then each checked method's options) stand for Flavor and its options -->
+    {#if p.name === 'flavor'}<DetectionMethods {name} locked={ctlOff} />{/if}
   {:else if umap && p.name === 'n_components'}
     <ParamField step={name} p={dimsParam} ps={dimsState} value={dims} locked={ctlOff} onchange={(v) => steps.setDims(name, v)} />
   {:else if p.type === 'File'}
@@ -639,7 +647,9 @@
 
           {#if schema.name === DETECTION_STEP}<CombineCalls />{/if}
 
-          {#if panel.tool}
+          {#if det}
+            {#each detTools as t (t)}<p class="tool mono">{t}</p>{/each}
+          {:else if panel.tool}
             <p class="tool mono">{panel.tool}</p>
           {/if}
         </div>

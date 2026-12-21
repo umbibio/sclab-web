@@ -14,6 +14,7 @@ import { steps, type RunEnd } from './steps.svelte';
 import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 import { dimN } from './umapDims';
+import { swapMethod } from './doubletMulti';
 import { KeyReorder } from './keyReorder.svelte';
 
 /** sessionStorage: how many steps were queued, for the toast after a reload. */
@@ -82,7 +83,7 @@ class StepQueue {
   /** A step as the model sees it, from its panel and values now (settings stay editable until it starts). */
   qstep(key: string): QStep {
     const it = steps.item(key);
-    const p = steps.panels[key];
+    const p = steps.panelOf(key);
     let outputs: StepOutput[] = p?.outputs ?? [];
     // UMAP runs once per checked dimension: X_2Dumap, X_3Dumap (sclab's names, its outputs for n_components)
     if (steps.isUmap(key) && outputs.length) {
@@ -94,6 +95,13 @@ class StepQueue {
             Object.entries(o.location).map(([s, v]) => [s, Array.isArray(v) ? v.map((x) => x.replace(/^X_\dDumap$/, `X_${n}Dumap`)) : v.replace(/^X_\dDumap$/, `X_${n}Dumap`)]),
           ),
         })),
+      );
+    }
+    // Doublet detection runs once per checked method: its label, score and cluster columns each
+    if (steps.isDetection(key) && outputs.length) {
+      const methods = steps.detChecked(key);
+      outputs = methods.flatMap((m) =>
+        outputs.map((o) => ({ ...o, location: Object.fromEntries(Object.entries(o.location).map(([s, v]) => [s, Array.isArray(v) ? v.map((x) => swapMethod(x, m)) : swapMethod(v, m)])) })),
       );
     }
     const refs: QStep['refs'] = [];
