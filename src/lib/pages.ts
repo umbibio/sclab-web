@@ -54,6 +54,16 @@ export const DS_TEXT = {
   opened: (when: string) => `Opened ${when}`, // invented ("Opened time")
   openHistory: 'Open History',
   noHistory: 'No steps yet', // invented (the details panel, an empty History)
+  // the details panel's sections (docs/contracts/dataset-switcher.md, selected-state redesign)
+  noTitle: 'No title',
+  recentSteps: 'Recent steps',
+  source: 'Source',
+  editGenome: 'Edit', // the Genome section's link
+  notLoaded: 'Not loaded', // the status line of a Not loaded dataset
+  savedAgo: (ago: string) => `Saved ${ago.charAt(0).toLowerCase()}${ago.slice(1)}`, // "Saved 2 h ago"
+  neverSaved: 'Never saved', // invented (the status line, nothing exported yet)
+  /** the bulk summary: "2 datasets · 2.1 GB" (no size when none is in memory) */
+  bulkSummary: (n: number, bytes: number | null) => `${n} datasets${bytes ? ` · ${sizeText(bytes)}` : ''}`,
   // the actions (details panel and ⋯)
   actOpen: 'Open',
   actRename: 'Rename',

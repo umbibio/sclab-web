@@ -608,7 +608,7 @@
   .chip.on {
     padding: 0 0 0 8px;
     border-color: var(--sc-accent);
-    background: var(--sc-accent-bg, var(--sc-surface-2));
+    background: var(--sc-accent-soft);
   }
   .chip-btn,
   .chip-x {
@@ -663,7 +663,7 @@
     cursor: pointer;
   }
   .menu button:hover {
-    background: var(--sc-hover, var(--sc-surface-2));
+    background: var(--sc-surface-2);
   }
   .menu [aria-checked='true'] {
     font-weight: var(--sc-fw-medium);
@@ -732,10 +732,10 @@
     cursor: pointer;
   }
   .file:hover {
-    background: var(--sc-hover, var(--sc-surface-2));
+    background: var(--sc-surface-2);
   }
   .file.on {
-    background: var(--sc-accent-bg, var(--sc-surface-2));
+    background: var(--sc-accent-soft);
   }
   .c-check {
     display: flex;

@@ -1494,7 +1494,7 @@
     color: var(--sc-ink);
     border: 1px solid var(--sc-line);
     border-radius: 999px;
-    box-shadow: var(--sc-shadow-md, 0 2px 8px rgb(0 0 0 / 0.12));
+    box-shadow: var(--sc-shadow-2, 0 2px 8px rgb(0 0 0 / 0.12));
     font-size: var(--sc-fs-sm);
     pointer-events: auto;
   }

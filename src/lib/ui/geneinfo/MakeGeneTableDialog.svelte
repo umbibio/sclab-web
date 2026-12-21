@@ -221,7 +221,7 @@
     cursor: pointer;
   }
   .pickrow:hover {
-    background: var(--sc-hover, var(--sc-accent-soft));
+    background: var(--sc-accent-soft);
   }
   .cols {
     display: flex;

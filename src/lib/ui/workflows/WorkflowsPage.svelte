@@ -353,8 +353,8 @@
     cursor: pointer;
   }
   .gnew:hover:not(:disabled) {
-    color: var(--sc-text);
-    background: var(--sc-hover, rgba(0, 0, 0, 0.05));
+    color: var(--sc-ink);
+    background: var(--sc-surface-2);
   }
   .gnew:disabled {
     opacity: 0.5;

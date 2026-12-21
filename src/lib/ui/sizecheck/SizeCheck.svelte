@@ -746,7 +746,7 @@
     height: 4px;
     border-radius: 2px;
     background: var(--sc-run);
-    transition: width var(--sc-dur-fast, 120ms) linear;
+    transition: width var(--sc-dur-1, 120ms) linear;
   }
   .sweep {
     height: 4px;

@@ -1,7 +1,7 @@
 // The Datasets page (docs/contracts/datasets-files-pages.md §1): a table of the datasets held (the switcher's records,
 // state/datasets.svelte.ts) with what each holds and costs, a details panel for the selected row, and the dataset
 // actions in one place (docs/contracts/dataset-switcher.md §2: the ⋯ menu Open / Load and open, Rename, Duplicate,
-// Save…, Export…, Start over…, Unload, Remove; the details panel's primary, secondary and quiet buttons; a Not loaded
+// Save…, Export…, Start over…, Unload, Remove; the details panel's action bar (primary, secondary) and its ⋯ (Duplicate, Start over…, Unload, Remove); a Not loaded
 // row's "Load it first"; the bulk bar for checked rows: Merge datasets…, Unload, Remove). The memory figures come from
 // memory.report (Settings › Memory's, state/memoryPage.svelte.ts). New here: Duplicate's memory ask and the genome tags
 // of a dataset: the dataset info's `genome` (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts) for the
@@ -11,7 +11,9 @@ import { tagIds } from '../genomes';
 import { genomeStore } from './genomes.svelte';
 import type { HistoryEntry } from '../backend';
 import { duplicateCheck, DS_TEXT, savedState } from '../pages';
-import { clock } from './clock.svelte';
+import { clock, fmtInt } from './clock.svelte';
+import { fmtAgo } from '../nb';
+import { sizeText } from '../memory';
 import { dataset } from './dataset.svelte';
 import { datasets, LIVE_TEXT, type DsRecord } from './datasets.svelte';
 import type { FileItem } from '../filesView';
@@ -215,12 +217,56 @@ class DatasetsPage {
     return [a.open, a.rename, a.duplicate, 'sep', a.save, a.export, 'sep', a.startOver, 'sep', a.unload, a.remove];
   }
 
-  /** The details panel's buttons: the primary (Open, hidden on the current row; Load for a Not loaded one), the
-   *  secondary ones (Save…, Export…, Duplicate, Start over…), the quiet text buttons at the bottom (Unload, Remove). */
-  details(r: DsRecord): { primary: DsAction | null; secondary: DsAction[]; quiet: DsAction[] } {
+  /** The details panel's action bar and ⋯ menu. Actions that don't apply are left out, not shown off: the current one
+   *  has no Open; a Not loaded one has only Load and (Remove in) the ⋯; another loaded one has no Start over…. The bar:
+   *  the primary (Open, Load; the current one's Save… while it has unsaved changes), the secondary (Save…, Export…).
+   *  The ⋯: Duplicate, Start over…, divider, Unload, Remove. An action that applies but is blocked for now stays, off
+   *  with its reason. */
+  details(r: DsRecord): { primary: DsAction | null; secondary: DsAction[]; menu: DsMenuItem[] } {
     const a = this.acts(r);
-    const primary = this.isCurrent(r) ? null : datasets.notLoaded(r) ? { ...a.open, label: DS_TEXT.actLoad } : a.open;
-    return { primary, secondary: [a.save, a.export, a.duplicate, a.startOver], quiet: [a.unload, a.remove] };
+    const cur = this.isCurrent(r);
+    const nl = datasets.notLoaded(r);
+    let primary: DsAction | null = null;
+    let secondary: DsAction[] = [];
+    if (nl) primary = { ...a.open, label: DS_TEXT.actLoad };
+    else if (cur) {
+      if (datasets.editOf(r) === 'Modified') primary = a.save;
+      secondary = [...(primary ? [] : [a.save]), a.export];
+    } else {
+      primary = a.open;
+      secondary = [a.save, a.export];
+    }
+    const top = nl ? [] : [a.duplicate, ...(cur ? [a.startOver] : [])];
+    const bottom = [...(nl ? [] : [a.unload]), a.remove];
+    const menu: DsMenuItem[] = [...top, ...(top.length ? (['sep'] as const) : []), ...bottom];
+    return { primary, secondary, menu };
+  }
+
+  /** The panel's status line, in parts: "8,057 × 18,210" · "1.4 GB" · "Saved 2 h ago" ("Unsaved changes" warns); a
+   *  Not loaded one: "Not loaded". */
+  status(r: DsRecord): { text: string; warn: boolean }[] {
+    if (datasets.notLoaded(r)) return [{ text: DS_TEXT.notLoaded, warn: false }];
+    const out: { text: string; warn: boolean }[] = [];
+    const shape = datasets.shapeOf(r);
+    if (shape) out.push({ text: `${fmtInt(shape[0])} × ${fmtInt(shape[1])}`, warn: false });
+    const mem = this.memory(r);
+    if (mem != null) out.push({ text: sizeText(mem), warn: false });
+    const sv = this.saved(r);
+    out.push(sv.warn ? { text: sv.text, warn: true } : { text: sv.text === DS_TEXT.never ? DS_TEXT.neverSaved : DS_TEXT.savedAgo(sv.text), warn: false });
+    return out;
+  }
+
+  /** A recent step's time, relative ('' unknown) */
+  stepAgo(e: HistoryEntry): string {
+    const t = e.time ? Date.parse(e.time) : NaN;
+    return Number.isNaN(t) ? '' : fmtAgo(clock.now - t);
+  }
+
+  /** The panel's bulk summary: "2 datasets · 2.1 GB" and the names (list order) */
+  get bulkSummary(): { line: string; names: string[] } {
+    const rows = this.checkedRecs;
+    const sizes = rows.map((d) => this.memory(d)).filter((b): b is number => b != null);
+    return { line: DS_TEXT.bulkSummary(rows.length, sizes.length ? sizes.reduce((x, y) => x + y, 0) : null), names: rows.map((d) => d.name) };
   }
 
   /** Every action of a row (act() finds one by its label). */
