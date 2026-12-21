@@ -131,11 +131,12 @@ export class TableExportForm {
   get chosen() {
     return this.info.columns.filter((c) => this.isOn(c));
   }
-  /** "1,204 rows · 12 columns"; nothing to export, or no column: its reason */
+  /** "1,204 rows · 12 columns" (the barcode / gene id column counted: the file's columns); nothing to export, or no
+   *  column chosen: its reason */
   get summary() {
     if (!this.rowCount) return TX_TEXT.noRows;
     if (!this.chosen.length) return TX_TEXT.noCols;
-    return `${fmtCount(this.rowCount, 'row')} · ${fmtCount(this.chosen.length, 'column')}`;
+    return `${fmtCount(this.rowCount, 'row')} · ${fmtCount(this.chosen.length + 1, 'column')}`;
   }
   /** with Original and more than one sample, the label column is on and locked */
   get forced(): string | null {

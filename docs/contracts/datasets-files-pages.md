@@ -60,6 +60,7 @@
     - "Make gene table…" for GFF/GTF.
     - "Use in Attach Metadata" (tables) / "Use in Attach gene info" (gene tables), which open the step with the file picked.
     - "Delete".
+  - After a successful Attach Metadata run the form is ready for the next table: Table, Key column and Columns empty (dataset key, target and Overwrite stay; a failed, canceled or stopped run keeps all); the file stays in Files and History keeps the run's params (`steps.clearTable`, `test:attach-clear`).
 - Several rows checked: the panel shows "3 files" with Genome editable for all, and the total size.
 - Empty: "No files yet · drop them here or use Add files". Dropping files anywhere on the page adds them (to this browser, or asks which when a server is connected).
 - No match: "No files match · Clear filters".
