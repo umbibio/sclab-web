@@ -9,7 +9,7 @@
 // .zarr store as one entry, fingerprints), an upload in 8 MB chunks with progress (Copy to server) and its fingerprint,
 // a canceled upload leaving nothing, a download in pieces with progress (Copy to this browser) byte for byte, the head
 // (the genome guess), move into a folder with a free name, rename refusals, delete and restore, the tag sidecar carried
-// by a move, and the token in no output.
+// by a move, the Genomes page's file (genomes.saved / save / features), and the token in no output.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -182,6 +182,21 @@ try {
   same(existsSync(join(rootDir, 'mouse.csv')), false, 'delete');
   same((await S.restore(token)).path, 'mouse.csv', 'restore (Undo)');
   same((await S.tags())['mouse.csv'], ['GRCm39'], 'restore: the tags back');
+
+  // ---- the Genomes page's file (<root>/.sclab/genomes.json) and the feature probe
+  const gpath = join(rootDir, '.sclab', 'genomes.json');
+  const empty = { version: 1, organisms: [], genomes: [], annotations: [], deleted: {} };
+  same(await b.call('genomes.saved', {}), { doc: empty, path: 'sclab-data/.sclab/genomes.json' }, 'genomes: saved, empty without a file');
+  same(existsSync(gpath), false, 'genomes: no file before a save');
+  const me49 = { id: 'genome:ME49', name: 'ME49', organism: 'organism:tgondii', id_patterns: [{ prefix: 'TGME49_' }], modified: 1000 };
+  same((await b.call('genomes.save', { doc: { version: 1, organisms: [], genomes: [me49], annotations: [] } })).doc.genomes, [me49], 'genomes: save returns the merged document');
+  same(JSON.parse(readFileSync(gpath, 'utf8')).genomes, [me49], 'genomes: the file under <root>/.sclab');
+  same((await b.call('genomes.saved', {})).doc.genomes, [me49], 'genomes: saved returns it');
+  same((await b.call('genomes.save', { doc: { version: 1, organisms: [], genomes: [], annotations: [], deleted: { 'genome:ME49': 2000 } } })).doc, { ...empty, deleted: { 'genome:ME49': 2000 } }, 'genomes: a newer tombstone removes the entry');
+  same((await rejects(b.call('genomes.save', { doc: { version: 2, organisms: [], genomes: [], annotations: [] } }))).message.includes('Not a genomes file'), true, 'genomes: another version refused');
+  const gf = await b.call('genomes.features', {});
+  same(gf.load || gf.count || gf.sniff || gf.available, false, 'genomes: the features are off on this sclab');
+  same(await b.call('genomes.sniff', { name: 'a.gtf', head: 'x' }), { available: false }, 'genomes: sniff not available');
 
   // ---- the token nowhere
   same(printed.filter((x) => x.includes(TOKEN)).length, 0, `the token in none of ${printed.length} console lines`);

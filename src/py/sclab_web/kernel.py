@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any
 
-from . import files, live, rpc, serverfiles, warm
+from . import files, genomes, live, rpc, serverfiles, warm
 from ._version import NPM_VERSION, __version__
 from .pkgmgr import detect_package_manager
 
@@ -1341,6 +1341,7 @@ def register(root: str | None = None) -> None:
     rpc.HANDLERS["resources.get"] = _resources_get
     files.install_kernel(_root, _temp_abs, _inside_root)  # the Files library under <root>/.sclab/files
     serverfiles.install(_root, _inside_root)  # the Files panel's Server group: move, rename, delete, organism tags
+    genomes.install(_root)  # the Genomes page's file <root>/.sclab/genomes.json (genomes.saved / genomes.save)
     if not _atexit_set:
         atexit.register(_cleanup)
         _atexit_set.append(True)

@@ -780,6 +780,19 @@ export interface InfoSuggestGenome {
   evidence: string | null;
 }
 
+/** A gene ID pattern as sclab.genomes takes it (`prefix` or `regex`). */
+export type GenomePatternWire = { prefix?: string; regex?: string; label?: string; strain?: string };
+
+/** The Genomes page's document (sclab.genomes' format plus the app's `modified` per entry and `deleted` tombstones,
+ *  id -> ms since the epoch). */
+export type GenomesFileWire = {
+  version: 1;
+  organisms: Record<string, unknown>[];
+  genomes: Record<string, unknown>[];
+  annotations: Record<string, unknown>[];
+  deleted?: Record<string, number>;
+};
+
 /** dataset_info.get: sclab's Session.dataset_info() and the editor's extras. */
 export interface DatasetInfoData {
   /** sclab.dataset_info.read(): the fields present; a column that is not one value reads as a summary */
@@ -1809,7 +1822,7 @@ export interface Methods {
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   /** The Datasets page's Info editor (docs/contracts/dataset-info.md): sclab's Session.dataset_info() plus the Samples rows
    *  of `by` (else sample_id, then batch) with `columns`' values. Edits: step.run of `dataset_info` ({info}). */
-  'dataset_info.get': { params: { by?: string | null; columns?: string[] }; result: DatasetInfoData };
+  'dataset_info.get': { params: { by?: string | null; columns?: string[]; registry?: GenomesFileWire | null }; result: DatasetInfoData };
   /** The Samples tab's rows of row column `by`, `columns`' value per row ("mixed": not one value). ValueError: no such
    *  row column. */
   'dataset_info.samples': { params: { by: string; columns?: string[] }; result: InfoSamples };
@@ -2187,6 +2200,23 @@ export interface Methods {
   /** Delete a file or folder: it waits in <root>/.sclab/trash for Undo (server_files.restore) until the next delete. */
   'server_files.remove': { params: { path: string }; result: { token: string } };
   'server_files.restore': { params: { token: string }; result: { path: string } };
+  // ---- the Genomes page (docs/contracts/genomes.md; sclab_web/genomes.py). features/count/sniff work in both backends
+  // (available: false when the installed sclab has no sclab.genomes); saved/save are the kernel's file
+  // <root>/.sclab/genomes.json.
+  /** Which parts of sclab.genomes the installed sclab has. */
+  'genomes.features': { params: Record<string, never>; result: { available: boolean; load: boolean; count: boolean; sniff: boolean } };
+  /** How many genes of the open dataset the ID patterns match (`error`: sclab refused them, e.g. a bad regex). */
+  'genomes.count': { params: { patterns: GenomePatternWire[] }; result: { available: boolean; matched?: number; total?: number; error?: string } };
+  /** What an annotation file's head (text, already decompressed) says; `name` is the file's name. */
+  'genomes.sniff': {
+    params: { name: string; head: string };
+    result: { available: boolean; taxon_id?: string | number | null; build?: string | null; id_prefix?: string | null; source?: string | null; organism?: string | null };
+  };
+  /** The server's genomes file (empty document without one) and its path "<root name>/.sclab/genomes.json". */
+  'genomes.saved': { params: Record<string, never>; result: { doc: GenomesFileWire; path: string } };
+  /** Merge the document into the file per entry id (newer `modified` wins, a tie the incoming; `deleted` tombstones);
+   *  ValueError "Not a genomes file · version …" when the version is not 1. */
+  'genomes.save': { params: { doc: GenomesFileWire }; result: { doc: GenomesFileWire } };
 }
 
 export type Method = keyof Methods;
