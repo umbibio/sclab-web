@@ -81,6 +81,23 @@ eq([made.name, made.n_rows, made.repeats], ['synth_genes.tsv', genes.length, 1],
 const tsv = new TextEncoder().encode(made.text);
 const table = libFile(made.name, tsv);
 
+// ---------------------------------------------------------------- Genome and Release (Make gene table's two fields)
+// the header's guess (sniff_annotation: the dashed Genome suggestion), then the table linked as a new release's gene table
+const head = ['##gff-version 3', '#!genome-build SYNTH1', ...gff.slice(1, 5)].join('\n') + '\n';
+const sn = await call('genomes.sniff', { name: 'synth.gff3', head, doc: { version: 1, organisms: [], genomes: [], annotations: [] } });
+eq([sn.available, sn.build, sn.id_prefix], [true, 'SYNTH1', 'gene'], 'sniff: the header build and the ID prefix');
+const doc = {
+  version: 1,
+  organisms: [{ id: 'organism:synth', name: 'Synthetic organism' }],
+  genomes: [{ id: 'genome:SYNTH1', name: 'SYNTH1', organism: 'organism:synth', id_patterns: [{ prefix: 'gene' }] }],
+  annotations: [{ id: 'annotation:synthdb-1', genome: 'genome:SYNTH1', release: 'SynthDB 1', table }],
+};
+const ld = await call('genomes.load', { doc });
+eq(ld.errors, [], 'load: the release linked to the table is accepted');
+const rel = ld.registry.annotations.find((a) => a.id === 'annotation:synthdb-1');
+eq([rel?.genome, rel?.release, rel?.table], ['genome:SYNTH1', 'SynthDB 1', table], "the release carries the made table's path");
+eq(ld.registry.genomes.find((g) => g.id === 'genome:SYNTH1')?.id_patterns.map((p) => p.prefix), ['gene'], 'the genome the header names is in the registry');
+
 // ---------------------------------------------------------------- Attach gene info
 const STEP = 'attach_gene_info';
 eq((await call('steps.list')).some((x) => x.name === STEP), true, 'the step is listed');

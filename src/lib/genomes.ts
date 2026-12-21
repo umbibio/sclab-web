@@ -641,6 +641,14 @@ function mostCommon(xs: string[]): string {
   return [...c.entries()].sort((a, b) => b[1] - a[1])[0][0];
 }
 
+/** The registry genome a GFF/GTF's sniff names (its build, else its gene ID prefix); organism-level genomes are no
+ *  assembly. null: none. */
+export function genomeOfSniff(reg: Registry, s: Pick<Sniff, 'build' | 'id_prefix'>): ResolvedGenome | null {
+  const pick = reg.genomes.filter((g) => !g.organism_level);
+  const byBuild = s.build ? (pick.find((g) => buildMatches(g, s.build!)) ?? pick.find((g) => g.name === s.build)) : null;
+  return byBuild ?? (s.id_prefix ? (pick.find((g) => (g.id_patterns ?? []).some((p) => p.prefix === s.id_prefix)) ?? null) : null);
+}
+
 /** "Read from the file: taxon 5811 · build ME49 · IDs start with TGME49_" (the parts found; '' none). */
 export function sniffLine(s: Pick<Sniff, 'taxon_id' | 'build' | 'id_prefix'>): string {
   const parts = [s.taxon_id != null ? `taxon ${s.taxon_id}` : '', s.build ? `build ${s.build}` : '', s.id_prefix ? `IDs start with ${s.id_prefix}` : ''].filter(Boolean);

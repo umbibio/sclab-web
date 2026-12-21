@@ -1,21 +1,35 @@
 <!-- Make gene table (docs/contracts/gene-info.md §2): the GFF / GTF at the top (monospace; none given: a list of the ones
-     the backend reads), Feature type (with counts), ID from (with a sample; amber repeats line), Columns (fill %, checked
-     over 50%; Location off), the first 5 rows, File name, Cancel / Save table / Save and attach (a dataset open). Large
+     the backend reads), Genome (grouped select, the dashed suggestion) and Release (combo box) for the link to a release,
+     Feature type (with counts), ID from (with a sample; amber repeats line), Columns (fill %, checked
+     over 50%; Location off), the first 5 rows, File name, Cancel / Save table / Save and attach (a dataset open; with a
+     release that has a table: the replace question in the footer). Large
      files: "Reading 120 of 340 MB" with a bar. State: state/geneTable.svelte.ts (one MakeGeneTable per opening). -->
 <script lang="ts">
   import { GENE_TABLE_TEXT as G, geneTable } from '../../state/geneTable.svelte';
   import { geneInfoUi, type MakeSource } from '../../state/geneInfo.svelte';
+  import { genomeForm } from '../../state/genomes.svelte';
   import ProgressBar from '../common/ProgressBar.svelte';
   import Icon from '../Icon.svelte';
 
+  const ADD = '__add-genome__';
   let { source, fromAttach }: { source: MakeSource | null; fromAttach: boolean } = $props();
   const d = $derived(geneTable.of(geneInfoUi.make ?? { source, fromAttach }));
 
+  function pickGenome(e: Event & { currentTarget: HTMLSelectElement }) {
+    const v = e.currentTarget.value;
+    if (v === ADD) {
+      e.currentTarget.value = d.genome;
+      d.addGenome();
+    } else d.setGenome(v);
+  }
+
   function esc(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    // the Add genome… dialog on top closes first, then the replace question
+    if (e.key === 'Escape' && !genomeForm.draft) {
       e.preventDefault();
       e.stopPropagation();
-      d.close();
+      if (d.confirm) d.cancelConfirm();
+      else d.close();
     }
   }
 </script>
@@ -43,6 +57,34 @@
           {:else}
             <span class="mut">{G.noSources}</span>
           {/if}
+        </div>
+      {/if}
+
+      {#if d.source}
+        <div class="row2" data-gt-genome-row>
+          <div class="lbl">
+            <label for="sc-gt-genome">{G.genome}</label>
+            <select id="sc-gt-genome" name="gt-genome" class="field" data-sc="field" value={d.genome} onchange={pickGenome}>
+              <option value="">{G.noGenome}</option>
+              {#each d.genomeGroups as grp (grp.organism)}
+                <optgroup label={grp.organism}>
+                  {#each grp.genomes as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+                </optgroup>
+              {/each}
+              <option value={ADD}>{G.addGenome}</option>
+            </select>
+            {#if d.suggestName}
+              <button type="button" class="sugg" title={G.suggestTip} data-gt-suggest onclick={() => d.setGenome(d.suggest)}>{d.suggestName}</button>
+            {/if}
+          </div>
+          <div class="lbl">
+            <label for="sc-gt-release">{G.release}</label>
+            <input id="sc-gt-release" name="gt-release" class="field" data-sc="field" type="text" list="sc-gt-releases" spellcheck="false" autocomplete="off" disabled={!d.genome} value={d.release} oninput={(e) => d.setRelease(e.currentTarget.value)} />
+            <datalist id="sc-gt-releases">
+              {#each d.releases as a (a.id)}<option value={a.release}></option>{/each}
+            </datalist>
+            <span class="mut">{G.releaseHint}</span>
+          </div>
         </div>
       {/if}
 
@@ -107,15 +149,23 @@
         {#if d.nameError}<span class="err" role="alert">{d.nameError}</span>{/if}
       {/if}
     </div>
-    <div class="dfoot">
-      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => d.close()}>{G.cancel}</button>
-      <button type="button" class="btn" data-sc={d.canAttach ? 'btn-secondary' : 'btn-primary'} disabled={!d.canSave} onclick={() => void d.save(false)} data-gt-save>
-        {#if d.busy === 'make' || d.busy === 'save'}<Icon name="loader-circle" size={16} spin />{/if}{G.save}
-      </button>
-      {#if d.canAttach}
-        <button type="button" class="btn" data-sc="btn-primary" disabled={!d.canSave} onclick={() => void d.save(true)} data-gt-attach>{G.saveAttach}</button>
-      {/if}
-    </div>
+    {#if d.confirm}
+      <div class="dfoot" role="alertdialog" aria-label={G.replaceConfirm(d.confirm.release)} data-gt-confirm>
+        <span class="ask">{G.replaceConfirm(d.confirm.release)}</span>
+        <button type="button" class="btn" data-sc="btn-secondary" data-gt-confirm-cancel onclick={() => d.cancelConfirm()}>{G.cancel}</button>
+        <button type="button" class="btn" data-sc="btn-primary" data-gt-confirm-replace onclick={() => d.confirmReplace()}>{G.replace}</button>
+      </div>
+    {:else}
+      <div class="dfoot">
+        <button type="button" class="btn" data-sc="btn-secondary" onclick={() => d.close()}>{G.cancel}</button>
+        <button type="button" class="btn" data-sc={d.canAttach ? 'btn-secondary' : 'btn-primary'} disabled={!d.canSave} onclick={() => void d.save(false)} data-gt-save>
+          {#if d.busy === 'make' || d.busy === 'save'}<Icon name="loader-circle" size={16} spin />{/if}{G.save}
+        </button>
+        {#if d.canAttach}
+          <button type="button" class="btn" data-sc="btn-primary" disabled={!d.canSave} onclick={() => void d.save(true)} data-gt-attach>{G.saveAttach}</button>
+        {/if}
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -284,6 +334,25 @@
   .err {
     font-size: var(--sc-fs-sm);
     color: var(--sc-danger-ink);
+  }
+  .sugg {
+    align-self: flex-start;
+    padding: 0 var(--sc-s-2);
+    border: 1px dashed var(--sc-line);
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+    cursor: pointer;
+  }
+  .sugg:hover {
+    background: var(--sc-accent-soft);
+  }
+  .ask {
+    flex: 1 1 auto;
+    align-self: center;
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-ink);
   }
   .dfoot {
     display: flex;
