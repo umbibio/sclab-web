@@ -93,12 +93,12 @@ export class RuntimeCache {
   /** no more writes after one failed (quota) */
   private writable = true;
   private stores = new Set<Promise<void>>();
-  /** absolute URL of the bundle folder, ending in '/' */
-  readonly base: string;
+  /** absolute URLs of the folders bundle files come from (bases.ts), each ending in '/' */
+  readonly bases: readonly string[];
   private readonly deps: CacheDeps;
 
-  constructor(base: string, deps: CacheDeps) {
-    this.base = base;
+  constructor(bases: string | readonly string[], deps: CacheDeps) {
+    this.bases = typeof bases === 'string' ? [bases] : [...new Set(bases)];
     this.deps = deps;
   }
 
@@ -111,11 +111,15 @@ export class RuntimeCache {
     for (const p of Object.values(lock.packages)) if (p.sha256) this.hashes.set(p.file_name, p.sha256.toLowerCase());
   }
 
-  /** The bundle file a URL names ('' when it is not directly under the bundle folder). */
+  /** The bundle file a URL names ('' when it is not directly under a bundle folder). The keys name the content, not
+   *  the folder: the same file from another address is the same entry. */
   fileOf(url: string): string {
-    if (!url.startsWith(this.base)) return '';
-    const rest = url.slice(this.base.length).split(/[?#]/)[0];
-    return rest && !rest.includes('/') ? decodeURIComponent(rest) : '';
+    for (const base of this.bases) {
+      if (!url.startsWith(base)) continue;
+      const rest = url.slice(base.length).split(/[?#]/)[0];
+      if (rest && !rest.includes('/')) return decodeURIComponent(rest);
+    }
+    return '';
   }
 
   /** The expected sha256 (hex) of a bundle file, if known. */
