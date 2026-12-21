@@ -735,7 +735,8 @@
     background: var(--sc-surface-2);
   }
   .file.on {
-    background: var(--sc-accent-soft);
+    background: var(--sc-row-selected);
+    box-shadow: inset 2px 0 0 var(--sc-accent);
   }
   .c-check {
     display: flex;
