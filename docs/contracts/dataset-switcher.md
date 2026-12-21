@@ -16,6 +16,7 @@ the "it has no source file · it leaves the list" wording.
   - A small location icon on the right (browser or server).
 - No ⋯ on rows. Click switches. ↑↓ and Enter work.
 - Footer: "Open dataset…", "Merge datasets…", a divider, then "Manage datasets…", which opens the Datasets page.
+- The loader returns to where it was opened: from the Datasets page (Open…, a Load that asks first) it shows over that page, and Back and a canceled or failed open stay there; from anywhere else (top bar, empty state, examples, ?open=) it replaces Analyze. A successful open goes to Analyze from both.
 
 2) Datasets page
 - Row ⋯, in order:

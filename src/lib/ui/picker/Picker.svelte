@@ -73,8 +73,8 @@
   const strip = $derived(stripModel());
   /** the dataset Back returns to: the current one, else the one left for an open that failed */
   const backTo = $derived(datasets.current ?? datasets.rec(datasets.lastId) ?? null);
-  /** embedded: only after Open dataset… with a dataset open (the No-dataset state has nothing to go back to) */
-  const embedBack = $derived(embedded ? datasets.backLink : null);
+  /** embedded: after Open dataset… with a dataset open (the No-dataset state has nothing to go back to), or from the Datasets page */
+  const embedBack = $derived(embedded ? datasets.backTitle : null);
 
   function details(hash = '') {
     ui.bootReturn = 'picker';
@@ -98,7 +98,7 @@
     {#if embedBack}
       <div>
         <button type="button" class="back" data-sc="link" disabled={!!dataset.pending} onclick={() => datasets.back()}>
-          <Icon name="arrow-left" size={16} />Back to {embedBack.name}
+          <Icon name="arrow-left" size={16} />Back to {embedBack}
         </button>
       </div>
     {/if}

@@ -75,7 +75,7 @@
       <ViewLinkBanner />
       <!-- this tab lost its kernel (moved to another tab, shut down): the work dims and takes no input; Settings stays -->
       <div class="held" class:dim={held} inert={held}>
-      {#if section === 'analyze' && datasets.loader}
+      {#if datasets.loaderIn(section)}
         <div class="loader">
           <Picker embedded />
           {#if checking}<SizeCheck embedded />{/if}

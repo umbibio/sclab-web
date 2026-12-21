@@ -350,7 +350,7 @@ class DatasetsPage {
   }
 
   open(id: string) {
-    datasets.pick(id);
+    datasets.pick(id, 'datasets');
   }
 
   rename(id: string) {
@@ -419,7 +419,7 @@ class DatasetsPage {
 
   /** the empty page's Open…: the loader */
   openLoader() {
-    datasets.add();
+    datasets.add('datasets');
   }
 
   /** tests: the backend changed */
