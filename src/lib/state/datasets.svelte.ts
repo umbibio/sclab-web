@@ -275,8 +275,6 @@ class Datasets {
   loaderFrom = $state<'analyze' | 'datasets'>('analyze');
   /** the page the last row click came from (a Not loaded row's size check, its "source gone" ask: their Open… follows) */
   private pickFrom: 'analyze' | 'datasets' = 'analyze';
-  /** the Datasets page selects the row of a dataset opened from its loader (set by the page) */
-  onOpenedFromPage: ((id: string) => void) | null = null;
   /** "Not enough kernel memory" */
   memAsk = $state<MemAsk | null>(null);
   private seq = 0;
@@ -1107,8 +1105,8 @@ class Datasets {
   }
 
   /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
-   *  opens. `from` 'datasets' (the Datasets page): the loader shows over that page instead and everything that ends it
-   *  (Back, a canceled or failed open, a successful one) stays there. */
+   *  opens. `from` 'datasets' (the Datasets page): the loader shows over that page instead and what ends it without
+   *  opening (Back, a canceled or failed open) stays there; a successful open goes to Analyze. */
   add(from: 'analyze' | 'datasets' = 'analyze') {
     if (this.block || viewerMode.on) return; // the viewer opens its own datasets only
     this.closeMenu();
@@ -1146,7 +1144,6 @@ class Datasets {
     const kernel = runtime.backend.kind === 'kernel';
     const reading = () => (kernel ? `Reading on the kernel · ${name} · ${gb(size)}` : loading());
     const prev = this.current;
-    const from = this.loaderOpen ? this.loaderFrom : 'analyze'; // the none state shows the loader without add()
     p.phase = 'reading'; // the size check steps aside for the job
     this.loaderOpen = false;
     views.autosave();
@@ -1179,9 +1176,7 @@ class Datasets {
       await this.prepare(r);
       if (o.keepHvg) await steps.keepOnlyHvgs();
       dataset.pending = null;
-      // opened from the Datasets page: it stays there with the new row selected
-      if (from === 'datasets') this.onOpenedFromPage?.(r.id);
-      else ui.section = 'analyze';
+      ui.section = 'analyze'; // a successful open goes to Analyze, wherever the loader was opened from
       this.loaderFrom = 'analyze';
       steps.endDatasetJob();
       log.event(`Opened ${r.name}`);

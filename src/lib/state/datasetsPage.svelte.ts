@@ -429,6 +429,3 @@ class DatasetsPage {
 }
 
 export const datasetsPage = new DatasetsPage();
-// a dataset opened from this page's loader comes back with its row selected
-datasets.onOpenedFromPage = (id) => datasetsPage.select(id);
-

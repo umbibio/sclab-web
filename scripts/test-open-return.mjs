@@ -1,8 +1,7 @@
 // Where the open-dataset loader returns to (docs/contracts/dataset-switcher.md), mock backend, rendered to HTML (SSR):
-// opened from the Datasets page (Open…) it shows over that page and Back, a canceled or failed open and a successful
-// one all stay on it (the new row selected, its details shown); opened from the top bar (Open dataset…) it replaces
-// Analyze and a successful open goes there (unchanged); a Not loaded row's size check (Load and open) from the
-// Datasets page keeps the page too.
+// opened from the Datasets page (Open…) it shows over that page, Back and a canceled open stay on it, and a successful
+// open goes to Analyze; opened from the top bar (Open dataset…) it replaces Analyze and a successful open goes there
+// too; a Not loaded row's size check (Load and open) from the Datasets page keeps the page until it opens.
 //
 //   node scripts/test-open-return.mjs
 import { mkdtempSync } from 'node:fs';
@@ -55,7 +54,6 @@ const until = async (cond, what, ms = 30000) => {
   throw new Error(`timed out: ${what} · toasts ${JSON.stringify(toasts.msgs.slice(-3).map((m) => m.text))}`);
 };
 const html = (C, props = {}) => render(C, { props }).body.replace(/<!--[\s\S]*?-->/g, '');
-const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ');
 /** what the workspace shows: the loader ("Open data"), the Datasets page (data-datasets), or neither (Analyze) */
 const view = () => {
   const h = html(Workspace);
@@ -103,11 +101,10 @@ await c;
 await until(() => !steps.busy, 'cancel done');
 eq([ui.section, view().page, view().loader, datasets.current?.name, toasts.msgs.at(-1)?.text], ['datasets', true, false, 'pbmc', 'Opening canceled · back to pbmc'], 'canceled open: the Datasets page, pbmc current');
 
-// ---------- a successful open stays on the Datasets page, the new row selected, its details shown ----------
+// ---------- a successful open goes to Analyze, as before ----------
 dp.openLoader();
 await open('http://example.test/bladder.h5ad');
-eq([ui.section, datasets.current?.name, dp.sel, dp.selected?.name, view().page, view().loader], ['datasets', 'bladder', datasets.currentId, 'bladder', true, false], 'opened from the Datasets page: it stays, bladder selected');
-eq(text(html(Workspace)).includes('bladder'), true, 'its details show');
+eq([ui.section, datasets.current?.name, view().page, view().loader], ['analyze', 'bladder', false, false], 'opened from the Datasets page: Analyze');
 
 // ---------- the top bar's Open dataset… replaces Analyze, success goes there (unchanged) ----------
 ui.goto('datasets');
