@@ -1,4 +1,4 @@
-"""Export cells table (sclab_web.cells_export): stripping the merge's "-<sample>" suffix back to each sample's own
+"""Export table, cells and genes (sclab_web.cells_export): stripping the merge's "-<sample>" suffix back to each sample's own
 barcodes (labels with "-", barcodes with "-1", one sample, not kept), and the round trip through the rpc: two
 synthetic copies merged, a column added, the table exported with original barcodes and attached to the original
 dataset with Attach Metadata. Synthetic data only."""
@@ -89,10 +89,10 @@ def test_info_and_csv_not_kept_cases():
     a = _merged(["c0-A", "c1-B"], ["A", "B"])
     i = ce.info(a)
     assert i["merged"] and i["label"] == "sample" and i["original"] is True
-    assert i["samples"] == [{"value": "B", "n": 1}, {"value": "A", "n": 1}]  # the record's keys order
+    assert i["samples"] == [{"value": "B", "n": 1, "shown": 1}, {"value": "A", "n": 1, "shown": 1}]  # the record's keys order
     # no merge record: not merged, all rows, merged barcodes
     b = _merged(["c0-A", "c1-B"], ["A", "B"], record=False)
-    assert ce.info(b) == {"merged": False, "label": None, "samples": [], "original": False, "columns": ["sample", "score"]}
+    assert ce.info(b) == {"merged": False, "label": None, "samples": [], "original": False, "columns": ["sample", "score"], "rows": 2, "shown": 2}
     with pytest.raises(ValueError, match="weren't kept"):
         ce.table_csv(b, None, ["score"], "original")
     # label column dropped since the merge
@@ -151,15 +151,15 @@ def test_round_trip_through_attach_metadata(original, tmp_path):
     assert obs_names_ok(rpc.S.adata.obs_names, names)
     # a column to carry back: different per sample, so a wrong match shows
     obs["mark"] = [f"{lab}:{i}" for i, lab in enumerate(obs["sample"].astype(str))]
-    info = call("cells.export_info")
+    info = call("table.export_info")
     assert info["merged"] and info["label"] == "sample" and info["original"] is True and info["name"] == "merged"
-    assert info["samples"] == [{"value": "s-1", "n": n}, {"value": "B", "n": n}]
+    assert info["samples"] == [{"value": "s-1", "n": n, "shown": n}, {"value": "B", "n": n, "shown": n}]
 
-    one = call("cells.export_csv", samples=["s-1"], columns=["mark"], barcodes="original")
+    one = call("table.export_csv", samples=["s-1"], columns=["mark"], barcodes="original")
     assert one["rows"] == n
     t1 = tmp_path / "s-1_cells.csv"
     t1.write_text(one["text"])
-    every = call("cells.export_csv", samples=None, columns=["mark"], barcodes="original")
+    every = call("table.export_csv", samples=None, columns=["mark"], barcodes="original")
     assert every["rows"] == 2 * n
     table = pd.read_csv(io.StringIO(every["text"]), dtype=str)
     assert list(table.columns) == ["barcode", "sample", "mark"]  # the sample column forced in
@@ -180,3 +180,96 @@ def test_round_trip_through_attach_metadata(original, tmp_path):
 
 def obs_names_ok(merged, names) -> bool:
     return list(merged[: len(names)]) == [f"{x}-s-1" for x in names] and list(merged[len(names):]) == [f"{x}-B" for x in names]
+
+
+# ---------------------------------------------------------------- rows: search, sort, subsets (cells and genes)
+
+
+@pytest.fixture()
+def opened(monkeypatch):
+    """A merged cells table (samples A, B; a text column and a number) and a genes table, open in rpc."""
+    names = [f"c{i}-{s}" for i, s in enumerate("AABBBA")]
+    a = _merged(names, list("AABBBA"))
+    a.obs["kind"] = ["T cell", "B cell", "T cell", "NK", "B cell", "T cell"]
+    a.obs["score"] = [3.0, 1.0, 5.0, 2.0, 4.0, np.nan]
+    var = pd.DataFrame({"symbol": ["CD3E", "MS4A1", "CD3D"], "length": [10, 30, 20]}, index=["g0", "g1", "g2"])
+    a = ad.AnnData(np.zeros((6, 3), dtype=np.float32), obs=a.obs, var=var, uns=a.uns)
+    monkeypatch.setattr(rpc, "_adata", lambda: a)
+    rpc.S.name = "ds"
+    yield a
+    rpc.S.__init__()
+    rpc._index_text.clear()
+
+
+def _lines(t):
+    return t["text"].splitlines()
+
+
+def test_cells_shown_rows_follow_search_and_sort(opened):
+    cols = ["kind", "score"]
+    shown = call("table.export_csv", table="obs", rows="shown", query="t cell", sort="score", desc=True, scope=cols, columns=cols)
+    assert shown["rows"] == 3
+    assert _lines(shown) == ["barcode,kind,score", "c2-B,T cell,5.0", "c0-A,T cell,3.0", "c5-A,T cell,"]  # NaN last
+    every = call("table.export_csv", table="obs", rows="all", query="t cell", sort="score", desc=False, scope=cols, columns=cols)
+    assert every["rows"] == 6  # the search is not applied; the sort is
+    assert [l.split(",")[0] for l in _lines(every)[1:]] == ["c1-A", "c3-B", "c0-A", "c4-B", "c2-B", "c5-A"]
+
+
+def test_cells_search_looks_in_the_visible_columns_only(opened):
+    hit = call("table.export_csv", table="obs", rows="shown", query="nk", scope=["kind"], columns=["kind"])
+    assert hit["rows"] == 1
+    miss = call("table.export_csv", table="obs", rows="shown", query="nk", scope=["score"], columns=["kind"])
+    assert miss["rows"] == 0 and _lines(miss) == ["barcode,kind"]
+
+
+def test_cells_rows_and_samples_combine(opened):
+    # search "t cell": c0-A, c2-B, c5-A; sample B only: c2-B
+    t = call("table.export_csv", table="obs", rows="shown", query="t cell", scope=["kind"], columns=["kind"], samples=["B"])
+    assert _lines(t) == ["barcode,kind", "c2-B,T cell"] and t["rows"] == 1
+    t = call("table.export_csv", table="obs", rows="all", sort="score", scope=["score"], columns=["score"], samples=["B"])
+    assert [l.split(",")[0] for l in _lines(t)[1:]] == ["c3-B", "c4-B", "c2-B"]
+    # the counts the dialog shows: per sample, for the search
+    i = call("table.export_info", table="obs", query="t cell", scope=["kind"])
+    assert (i["rows"], i["shown"]) == (6, 3)
+    assert i["samples"] == [{"value": "B", "n": 3, "shown": 1}, {"value": "A", "n": 3, "shown": 2}]
+    i = call("table.export_info", table="obs")
+    assert (i["rows"], i["shown"]) == (6, 6) and [s["shown"] for s in i["samples"]] == [3, 3]
+
+
+def test_cells_original_barcodes_force_the_sample_only_when_the_rows_span_several(opened):
+    one = call("table.export_csv", table="obs", rows="shown", query="nk", scope=["kind"], columns=["kind"], barcodes="original")
+    assert _lines(one) == ["barcode,kind", "c3,NK"]
+    two = call("table.export_csv", table="obs", rows="shown", query="t cell", scope=["kind"], columns=["kind"], barcodes="original")
+    assert _lines(two)[0] == "barcode,sample,kind"
+
+
+def test_genes_search_sort_and_columns(opened):
+    t = call("table.export_csv", table="var", rows="shown", query="cd3", sort="length", desc=True, scope=["symbol", "length"], columns=["symbol", "length"])
+    assert _lines(t) == ["gene,symbol,length", "g2,CD3D,20", "g0,CD3E,10"] and t["rows"] == 2
+    by_id = call("table.export_csv", table="var", rows="shown", query="g1", scope=["symbol"], columns=["length"])
+    assert _lines(by_id) == ["gene,length", "g1,30"]  # the index is searched too
+    every = call("table.export_csv", table="var", rows="all", query="cd3", sort="gene", desc=True, scope=["symbol"], columns=["symbol"])
+    assert [l.split(",")[0] for l in _lines(every)[1:]] == ["g2", "g1", "g0"]
+    none = call("table.export_csv", table="var", rows="all", columns=[])
+    assert _lines(none) == ["gene", "g0", "g1", "g2"]
+    with pytest.raises(KeyError, match="genes table"):
+        call("table.export_csv", table="var", columns=["nope"])
+
+
+def test_genes_info_has_no_samples(opened):
+    i = call("table.export_info", table="var", query="cd3", scope=["symbol"])
+    assert i["merged"] is False and i["samples"] == [] and i["columns"] == ["symbol", "length"]
+    assert (i["rows"], i["shown"], i["name"]) == (3, 2, "ds")
+
+
+def test_a_column_named_like_the_index(opened):
+    opened.var["gene"] = ["x", "y", "z"]
+    t = call("table.export_csv", table="var", rows="all", columns=["gene"])
+    assert _lines(t) == ["gene,gene_column", "g0,x", "g1,y", "g2,z"]
+
+
+def test_bad_table_and_rows(opened):
+    with pytest.raises(ValueError, match="table"):
+        call("table.export_info", table="x")
+    with pytest.raises(ValueError, match="rows"):
+        call("table.export_csv", rows="some")
