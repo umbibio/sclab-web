@@ -196,6 +196,20 @@ json.dumps({"shape": list(a.shape), "obs": sorted(map(str, a.obs.columns)), "var
     console.log(`attach panel on a repeated column: ${dup.reason}`);
     const am = await call('step.run', { step: 'attach_metadata', params: { path: tpath, on: pv.on } });
     console.log(`attach_metadata: ${am.entry.status}, obs + ${am.summary.obs.map((o) => o.name).filter((n) => /^(group|label)/.test(n)).join(', ')}`);
+    // Export table (Genes, a search): the table's own search and sort, in Python, the reply through the MEMFS file
+    {
+      const first = (await call('var.table', { limit: 1, columns: [] })).rows[0][0];
+      const q = first.slice(0, 2).toLowerCase();
+      const want = (await call('var.table', { query: q, sort: 'gene', desc: true, limit: 5, columns: [] }));
+      const inf = await call('table.export_info', { table: 'var', query: q, scope: null });
+      const ex = await call('table.export_csv', { table: 'var', rows: 'shown', query: q, sort: 'gene', desc: true, scope: null, samples: null, columns: [], barcodes: 'merged' });
+      const all = await call('table.export_csv', { table: 'var', rows: 'all', query: q, sort: 'gene', desc: true, scope: null, samples: null, columns: [], barcodes: 'merged' });
+      const lines = ex.text.trimEnd().split('\n');
+      if (inf.shown !== want.total || ex.rows !== want.total || lines.length !== want.total + 1 || lines[0] !== 'gene') throw new Error(`genes export: ${JSON.stringify({ q, total: want.total, shown: inf.shown, rows: ex.rows, head: lines[0] })}`);
+      if (lines.slice(1, 6).join() !== want.rows.map((r) => r[0]).join()) throw new Error(`genes export order: ${lines.slice(1, 6)} vs ${want.rows.map((r) => r[0])}`);
+      if (all.rows !== inf.rows || !(all.rows > ex.rows)) throw new Error(`genes export all: ${all.rows} of ${inf.rows}`);
+      console.log(`genes export, search "${q}": ${ex.rows} of ${inf.rows} rows, sorted, header "${lines[0]}"`);
+    }
     // Gene Expression: plot only (history, no data change), then the "<gene> vs <column>" plot's coordinates
     const gp = await call('step.panel_state', { step: 'gene_expression' });
     const gene = (await call('var.table', { limit: 1, columns: [] })).rows[0][0];
