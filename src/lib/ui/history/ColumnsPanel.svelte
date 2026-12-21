@@ -6,6 +6,7 @@
      edited; a step sclab lacks is disabled. State: state/columns.svelte.ts. -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { gapSlot, slotAt, slotTarget } from '../../util/reorder';
   import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
   import { BATCH_TIP, DT_OPTS, dtTag, NEED_SCLAB } from '../../state/columns';
@@ -66,7 +67,16 @@
   const okReady = $derived(!okOff && (p.mode !== 'add' || !!addCheck?.ok));
   const okTip = $derived((p.mode === 'add' ? addOff : setOff) || lock);
 
+  // Drag to reorder: the row held (dimmed once the browser has taken its drag image) and the slot it would land in
+  // (0..count, util/reorder); the list opens a gap there, none at a no-op slot. The drop uses the slot shown.
   let dragFrom: number | null = null;
+  let dimFrom = $state<number | null>(null);
+  let dragSlot = $state(-1);
+  const gap = $derived(gapSlot(dimFrom, dragSlot));
+  function dragClear() {
+    dragFrom = dimFrom = null;
+    dragSlot = -1;
+  }
 
   function onOk() {
     if (p.mode === 'add') void columns.applyAdd(frame);
@@ -74,6 +84,8 @@
   }
   const swatch = (i: number) => `background:var(--sc-cat-${(i % 20) + 1})`;
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && dragFrom !== null && dragClear()} />
 
 {#if p.open}
   <aside id="sc-cols-panel" class="panel" aria-label={title}>
@@ -225,7 +237,23 @@
       {#if isCat && (p.mode === 'add' || (edit && edit.prev))}
         <div class="cats">
           <div class="catshead"><span class="label">Categories</span><span class="muted">{shownRows.length}</span></div>
-          <div role="list" aria-label="Categories" class="catlist" bind:this={catListEl}>
+          <div
+            role="list"
+            aria-label="Categories"
+            class="catlist"
+            bind:this={catListEl}
+            ondragover={(e) => dragFrom !== null && e.preventDefault()}
+            ondragleave={(e) => {
+              if (!catListEl?.contains(e.relatedTarget as Node | null)) dragSlot = -1;
+            }}
+            ondrop={(e) => {
+              e.preventDefault();
+              const f = dragFrom;
+              const to = f === null ? -1 : slotTarget(f, dragSlot);
+              dragClear();
+              if (f !== null && to >= 0) columns.moveCat(frame, f, to);
+            }}
+          >
             {#each shownRows as k, i (k.id)}
               {@const err = catErrs[i] ?? ''}
               <div
@@ -233,19 +261,23 @@
                 class="cat"
                 class:first={i === 0}
                 draggable={!lock}
+                class:dragging={dimFrom === i}
+                class:gap-before={gap === i}
+                class:gap-after={gap === shownRows.length && i === shownRows.length - 1}
                 ondragstart={(e) => {
                   dragFrom = i;
                   e.dataTransfer?.setData('text/plain', String(i));
                   if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+                  setTimeout(() => {
+                    if (dragFrom === i) dimFrom = i;
+                  }, 0);
                 }}
-                ondragover={(e) => dragFrom !== null && e.preventDefault()}
-                ondrop={(e) => {
-                  e.preventDefault();
-                  const f = dragFrom;
-                  dragFrom = null;
-                  if (f !== null) columns.moveCat(frame, f, i);
+                ondragover={(e) => {
+                  if (dragFrom === null) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  dragSlot = slotAt(i, e.clientY, { start: r.top, size: r.height });
                 }}
-                ondragend={() => (dragFrom = null)}
+                ondragend={dragClear}
               >
                 <div class="catline">
                   <span class="grip" aria-hidden="true" title="Drag to reorder"><Icon name="grip-vertical" size={14} /></span>
@@ -560,6 +592,39 @@
   }
   .cat.first {
     border-top: 0;
+  }
+  /* the gap where a dragged category would land: the row after the slot gives way (the last row, below it); the
+     accent bar sits in the gap. prefers-reduced-motion: the global rule in tokens.css drops the transition */
+  .cat {
+    position: relative;
+    transition:
+      margin var(--sc-dur-2) var(--sc-ease),
+      opacity var(--sc-dur-1) var(--sc-ease);
+  }
+  .cat.dragging {
+    opacity: 0.45;
+  }
+  .cat.gap-before {
+    margin-top: var(--sc-s-6);
+  }
+  .cat.gap-after {
+    margin-bottom: var(--sc-s-6);
+  }
+  .cat.gap-before::before,
+  .cat.gap-after::after {
+    content: '';
+    position: absolute;
+    left: var(--sc-s-1);
+    right: var(--sc-s-1);
+    height: 2px;
+    border-radius: 1px;
+    background: var(--sc-accent);
+  }
+  .cat.gap-before::before {
+    top: calc(var(--sc-s-6) / -2 - 1px);
+  }
+  .cat.gap-after::after {
+    bottom: calc(var(--sc-s-6) / -2 - 1px);
   }
   .catline {
     display: flex;

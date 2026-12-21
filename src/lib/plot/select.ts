@@ -11,6 +11,7 @@ import { fmtCount } from '../nb.ts';
 import type { PlotColor } from '../backend/protocol';
 import { fwd, inv, type AxisScale } from './scale.ts';
 import { columnLabel, filterRangeText, isEmbedColumn, rangeText } from './embedRange.ts';
+import { countFinite, extent, rangeLabel } from './dist1d.ts';
 
 export type Pt = [number, number];
 /** how a part combines with the selection before it: plain drag replaces, Shift adds (union), Alt subtracts, Ctrl/⌘
@@ -365,6 +366,17 @@ export interface CatsShape {
   bool?: boolean;
   /** "leiden = 3" */
   text: string;
+}
+
+/** A drag along one axis of a 2D plot of obs columns or genes (the margin): a range on that variable, the same shape a
+ *  1D plot's range makes (an obs column: sclab's between, exact; a gene: a mask). `lo` and `hi` in plotted units (log10
+ *  on a log axis), `raw` the variable's values in their own units; the cells are those with the values in the ends
+ *  taken back to the variable's units, as sclab's filter sees them. */
+export function bandRange(a: { column: string | null; name: string; scale: AxisScale; lo: number; hi: number; raw: ArrayLike<number> }): { shape: RangeShape; cells: Uint8Array } {
+  const lo = inv(a.scale, Math.min(a.lo, a.hi));
+  const hi = inv(a.scale, Math.max(a.lo, a.hi));
+  const shape: RangeShape = { type: 'range', column: a.column, lo, hi, text: rangeLabel(a.name, a.lo, a.hi, a.scale), ext: extent(a.raw), nan: countFinite(a.raw) < a.raw.length };
+  return { shape, cells: inRange(a.raw, lo, hi) };
 }
 
 /** A category of `column` picked on a grouped 1D plot (a group's label, a Split by legend row): its shape and cells. */

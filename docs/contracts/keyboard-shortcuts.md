@@ -48,6 +48,8 @@ Order within each group is the display order. Mod = ⌘ on Mac, Ctrl elsewhere. 
 
 Note: the modifier can change during a drag.
 
+Axis ranges: a drag in the bottom or left margin of any 2D plot (embedding, obs columns, gene) selects a range on that axis, with the same modifiers.
+
 ## Tables
 | Action | Keys |
 | --- | --- |
