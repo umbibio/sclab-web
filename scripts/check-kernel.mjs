@@ -499,6 +499,26 @@ try {
     assert(run.entry.status === 'success' && run.entry.params.path === st.path && ['site', 'batch_x'].every((c) => after.includes(c) && !before.includes(c)), `2b. step.run attach_metadata by server path: obs columns site, batch_x appear (${after.length - before.length} new)`);
     const code = (await b.call('session.code', {})).code;
     assert(code.includes(st.path), '2b. the code view reads the table by the absolute path the kernel opened');
+    // Make categorical (sclab dev86 to_categorical, docs/contracts/make-categorical.md): a table with a whole-number column
+    // and a float one; the step result names the first as looking like categories; columns.list flags it; the step turns it
+    // into an unordered categorical in numeric order ("9" before "10"); missing stays missing; the code view says how
+    {
+      writeFileSync(join(rootDir, 'tables', 'groups.csv'), `barcode,cluster,ratio\n${cells.map((c, i) => `${c},${i % 5 === 0 ? '' : i % 12},${(i * 0.37).toFixed(3)}`).join('\n')}\n`);
+      const gp = await b.call('table.server_file', { path: 'tables/groups.csv' });
+      const att = await b.call('step.run', { step: 'attach_metadata', params: { path: gp.path, on: 'barcode' } });
+      assert(att.entry.status === 'success' && JSON.stringify(att.looks_categorical) === '["cluster"]', `2b. step.run attach_metadata: looks_categorical ${JSON.stringify(att.looks_categorical)} (the whole numbers, not the ratio)`);
+      const lst = await b.call('columns.list', { axis: 'obs' });
+      const cl = lst.columns.find((c) => c.name === 'cluster');
+      assert(lst.support.to_categorical === true && cl.looks_categorical === true && cl.n_distinct === 12 && lst.columns.find((c) => c.name === 'ratio').looks_categorical === false, `2b. columns.list: support.to_categorical, cluster ${cl.dtype} with ${cl.n_distinct} distinct values looks categorical, ratio does not`);
+      const mk = await b.call('step.run', { step: 'to_categorical', params: { axis: 'obs', column: 'cluster' } });
+      assert(mk.entry.status === 'success' && mk.entry.step === 'to_categorical' && mk.entry.params.column === 'cluster' && mk.summary.history.at(-1).step === 'to_categorical', '2b. step.run to_categorical: one History entry');
+      const cc = await b.call('columns.categories', { axis: 'obs', column: 'cluster' });
+      assert(JSON.stringify(cc.categories.map((x) => x.name)) === JSON.stringify(Array.from({ length: 12 }, (_, i) => String(i))) && cc.ordered === false && cc.n_missing === Math.ceil(fin.n_obs / 5), `2b. cluster: categories ${cc.categories.map((x) => x.name).join(',')} in numeric order, unordered, ${cc.n_missing} missing stay missing`);
+      assert((await b.call('columns.list', { axis: 'obs' })).columns.find((c) => c.name === 'cluster').dtype === 'category', '2b. columns.list: cluster is category now');
+      const bad = await rejects(b.call('step.run', { step: 'to_categorical', params: { axis: 'obs', column: 'cluster' } }), 'to_categorical of a categorical');
+      assert(bad.type === 'ValueError' && /not numeric/.test(bad.message), `2b. to_categorical of a categorical: ${bad.type}: ${bad.message}`);
+      assert((await b.call('session.code', {})).code.includes('adata.obs["cluster"] = sclab.utils.numeric_to_categorical(adata.obs["cluster"])'), '2b. the code view has numeric_to_categorical');
+    }
     // Choose file with a kernel: uploaded in chunks, kept under .sclab/uploads, "(2)" when the name is taken
     const evs = [];
     const up1 = await b.call('table.upload', { file: new Blob([csv]), name: 'meta.csv' }, { onEvent: (e) => evs.push(e) });
