@@ -43,6 +43,18 @@ export function compareVersions(a: string, b: string): number {
 /** `v` is a valid version above `than`. */
 export const isNewer = (v: string | null | undefined, than: string): boolean => !!v && !!parseSemver(v) && !!parseSemver(than) && compareVersions(v, than) > 0;
 
+/** The live address as configured: a full URL, or a path ("/index.html") on this page's own origin, so one build serves
+ *  as the live address on several hosts (each host's root, its pinned copies under it). '' without one. */
+export function resolveLive(live: string | null | undefined, origin: string): string {
+  if (!live) return '';
+  if (!live.startsWith('/') || live.startsWith('//')) return live;
+  try {
+    return new URL(live, origin).href;
+  } catch {
+    return '';
+  }
+}
+
 /** A page's or deploy's base URL as origin + folder ("https://h/o/r/branch/pages/"): a trailing file name (index.html)
  *  goes, a last segment without a dot is a folder; query and hash go. '' if not a URL. */
 export function baseOf(url: string): string {

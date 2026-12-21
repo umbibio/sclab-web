@@ -2,7 +2,7 @@
 // "v<version>" (" · pinned" on a pinned address) and opens Settings › About; About copies the versions and, on a pinned
 // address, links the live one.
 //
-// Addresses (lib/version.ts addressKind): a build for the git server's pages gets the live address's base URL
+// Addresses (lib/version.ts addressKind): a deployed build gets the live address (a URL, or a path such as "/index.html" on the page's own origin)
 // (VITE_SCLAB_LIVE_URL, from scripts/deploy-pages.mjs). This page is the live address when its own base URL is that one,
 // else pinned (a version's or a deploy's own copy). Without it (dev server, the kernel build, other hosts) the label only.
 //
@@ -12,7 +12,7 @@
 // the browser has unsaved changes (datasets' "Modified": changed since opened or last exported); with a kernel it reloads
 // at once (the tab attaches to its kernel again). A pinned address looks once, for About's "· latest is <v>".
 // Failures are silent.
-import { addressKind, baseOf, isNewer, parseSemver, scheduleChecks, type AddressKind, type ScheduleDeps } from '../version';
+import { addressKind, baseOf, resolveLive, isNewer, parseSemver, scheduleChecks, type AddressKind, type ScheduleDeps } from '../version';
 import type { EnvInfo } from '../backend';
 import { KERNELS_TEXT } from './kernelsText';
 import { datasets } from './datasets.svelte';
@@ -108,7 +108,7 @@ class AppVersion {
   /** Where this page is: `live` (the configured live address), `base` (this page's base URL), `current` (the build's
    *  version). Defaults: the build's. */
   configure(o: { live?: string; base?: string; current?: string }) {
-    this.live = o.live ?? (import.meta.env.VITE_SCLAB_LIVE_URL as string | undefined) ?? '';
+    this.live = resolveLive(o.live ?? (import.meta.env.VITE_SCLAB_LIVE_URL as string | undefined), typeof location === 'undefined' ? '' : location.origin);
     this.liveBase = baseOf(this.live);
     if (!this.liveBase) this.live = '';
     this.kind = addressKind(this.live, o.base ?? ownBase());

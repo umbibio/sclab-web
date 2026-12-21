@@ -67,7 +67,7 @@ const html = (C, props = {}) => render(C, { props }).body.replace(/<!--[^>]*-->/
 
 // ================================================================ 1. units
 // semver order
-const { compareVersions: cmp, isNewer, parseSemver, addressKind, baseOf, scheduleChecks, CHECK_EVERY_MS, HIDDEN_RECHECK_MS } = V;
+const { compareVersions: cmp, isNewer, parseSemver, addressKind, baseOf, resolveLive, scheduleChecks, CHECK_EVERY_MS, HIDDEN_RECHECK_MS } = V;
 const sign = (x) => Math.sign(x);
 eq(sign(cmp('0.1.0-dev.9', '0.1.0-dev.10')), -1, 'semver: 0.1.0-dev.9 < 0.1.0-dev.10 (numbers by value)');
 eq(sign(cmp('0.1.0-dev.10', '0.1.0-dev.9')), 1, 'semver: 0.1.0-dev.10 > 0.1.0-dev.9');
@@ -91,6 +91,13 @@ eq(baseOf(LIVE), 'https://pages.example.test/o/r/branch/pages/', 'baseOf: the fi
 eq(baseOf('https://pages.example.test/o/r/branch/pages'), 'https://pages.example.test/o/r/branch/pages/', 'baseOf: a last segment without a dot is a folder');
 eq(baseOf('https://pages.example.test/o/r/branch/pages/?backend=mock#x'), 'https://pages.example.test/o/r/branch/pages/', 'baseOf: query and hash go');
 eq(baseOf('not a url'), '', 'baseOf: not a URL');
+eq(resolveLive('/index.html', 'https://dev.example.test'), 'https://dev.example.test/index.html', 'resolveLive: a path on this origin');
+eq(resolveLive(LIVE, 'https://other.example.test'), LIVE, 'resolveLive: a full URL as is');
+eq(resolveLive('//evil.example.test/x', 'https://dev.example.test'), '//evil.example.test/x', 'resolveLive: protocol-relative is not a path (baseOf drops it)');
+eq(resolveLive(undefined, 'https://dev.example.test'), '', 'resolveLive: none');
+eq(resolveLive('/index.html', ''), '', 'resolveLive: a path without an origin');
+eq(addressKind(resolveLive('/index.html', 'https://h.example.test'), 'https://h.example.test/v/0.1.0/index.html'), 'pinned', 'a path live: /v/x/ is pinned');
+eq(addressKind(resolveLive('/index.html', 'https://h.example.test'), 'https://h.example.test/'), 'live', 'a path live: the root is live');
 eq(addressKind('', 'http://localhost:5173/'), 'plain', 'address: no live URL (dev server, kernel build) → plain');
 eq(addressKind(undefined, 'https://pages.example.test/o/r/branch/pages/'), 'plain', 'address: undefined live URL → plain');
 eq(addressKind('garbage', 'https://pages.example.test/o/r/branch/pages/'), 'plain', 'address: an unusable live URL → plain');
