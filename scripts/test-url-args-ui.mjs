@@ -352,7 +352,7 @@ await runtime.boot();
     eq(buttons(h), [['btn-secondary', 'Close']], `${what}: Close only (no Open)`);
     eq(viewLinks.hold, true, `${what}: a view link holds while it shows`);
     urlArgs.dismiss();
-    eq([urlArgs.ask, viewLinks.hold, picker.urlText, picker.tab], [null, false, '', 's3'], `${what}: Close drops it, the picker as it was`);
+    eq([urlArgs.ask, viewLinks.hold, picker.urlText, picker.tab], [null, false, '', 'local'], `${what}: Close drops it, the picker as it was`);
     return h;
   };
   let h = await refused('http://data.example.org/atlas.h5ad', 'Only https addresses can be opened', 'http');

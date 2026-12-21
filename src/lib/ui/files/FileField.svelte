@@ -1,7 +1,7 @@
 <!-- A step's file field (Files spec 2026-12-15): the label, the picker (FilePicker: the library's files of `kind`,
      Upload…, Server file… with a kernel, Manage files; missing and changed states) and a "Preview" disclosure, closed by
      default (a table's first 5 rows × 6 columns, a .gmt's set count and first names). The value is the library path
-     (src/lib/files.ts) set on the step's param. Server file… (kernel) / S3 or URL… (browser): the file dialog, the files
+     (src/lib/files.ts) set on the step's param. Server file… (kernel) / URL or S3… (browser): the file dialog, the files
      of the field's kind selectable and the rest greyed out (KIND_FILES), copied into Files as that kind, then chosen.
      StepPanel renders it for any File param (sclab dev74 schema.File, a plugin's too): `kind` and `accept` from the
      param (fileParamField); `takes` limits the picker's files and the dialog's to its suffixes. Attach Metadata uses

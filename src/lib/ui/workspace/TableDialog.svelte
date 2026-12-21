@@ -1,6 +1,6 @@
 <!-- Choose a table (LayoutB.dc.html dialog, Attach Metadata > Browse…): a browser for table files. Top: the Source
-     select in groups (Server: Server files with a kernel, its host the tooltip; S3: the configured buckets, "Other bucket…"; Web: "URL": one field
-     "Table URL", Enter uses it) and a Filter; below, the breadcrumb with a "Dataset folder" tag
+     select in groups (Server: Server files with a kernel, its host the tooltip; Web: "URL": one field
+     "Table URL", Enter uses it; S3: the configured buckets, "Other bucket…"; it opens on Server files with a kernel, else on URL) and a Filter; below, the breadcrumb with a "Dataset folder" tag
      or link, then Name, Size and Modified. Folders open on click; a table file (csv, tsv, txt, gz, xlsx) is selected by
      a click and used by a double click; other files are listed greyed out. Cancel, or Use table (off until a table is
      selected). From a step's file field or Settings → Files (the Files library): `accept` (the files that can be
