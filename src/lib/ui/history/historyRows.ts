@@ -9,6 +9,7 @@ import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
 import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
+import { rowStep } from '../../state/doubletMulti';
 import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsText, type Segment } from '../../files';
 import { historyFile, historyFiles } from '../../state/files.svelte';
 import { OUTSIDE_STEP } from '../../state/labStrings';
@@ -47,8 +48,10 @@ export interface HistRow {
   status: RowStatus;
   time: string;
   shape: string;
-  /** the second run of one job (UMAP 2D, then 3D): drawn as a pair under the row above */
+  /** a later run of one job (UMAP 2D, then 3D; Doublet detection's methods): drawn as a pair under the row above */
   pair: boolean;
+  /** Doublet detection: the label of the job's group ("Doublet detection · scrublet, doubletdetection"), on each of its rows */
+  group?: string;
   /** the latest restore point sits right before this row's step */
   rp: boolean;
   /** end of the run, local time (tooltip of the Time cell) */
@@ -71,8 +74,10 @@ export interface RowSource {
   root?: string | null;
   /** history index the latest restore point sits right before: it holds the state after the last successful row below it */
   restorePointAt: number | null;
-  /** history entry `i` is the second run of a job (UMAP 2D, then 3D) */
+  /** history entry `i` is a later run of a job (UMAP 2D, then 3D; Doublet detection's methods) */
   paired?: (i: number) => boolean;
+  /** history entry `i`'s group label ('' none) */
+  group?: (i: number) => string;
 }
 
 type Shape = [number, number] | null | undefined;
@@ -213,7 +218,7 @@ export function historyRows(src: RowSource): HistRow[] {
     while (pending.length && pending[0].at <= upTo) {
       const a = pending.shift()!;
       push(
-        { id: `a${rows.length}`, index: null, step: a.step === INFO_STEP ? INFO_TEXT.historyStep : src.label(a.step, a.slot), ...paramsOf(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
+        { id: `a${rows.length}`, index: null, step: a.step === INFO_STEP ? INFO_TEXT.historyStep : rowStep(src.label(a.step, a.slot), a.step, a.params), ...paramsOf(a.step, a.params, src.root, a), status: a.status, time: fmtSec(a.secs), pair: false, rp: false, at: fmtAt(a.time), error: a.error },
         null,
       );
     }
@@ -244,11 +249,12 @@ export function historyRows(src: RowSource): HistRow[] {
       {
         id: `e${i}`,
         index: i,
-        step: isInfo(e) ? INFO_TEXT.historyStep : src.label(e.step, e.slot, e.slot_label),
+        step: isInfo(e) ? INFO_TEXT.historyStep : rowStep(src.label(e.step, e.slot, e.slot_label), e.step, e.params),
         ...paramsOf(e.step, e.params, src.root, e),
         status: st,
         time: secs != null ? fmtSec(secs) : '—',
         pair: !!src.paired?.(i) && st === 'success',
+        ...(st === 'success' && src.group?.(i) ? { group: src.group(i) } : {}),
         rp: i === rpIndex,
         at: fmtAt(e.time ?? a?.time),
         error: e.error ?? a?.error ?? null,

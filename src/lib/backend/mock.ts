@@ -17,6 +17,7 @@ import {
   type HistoryEntry,
   type KeepDropColumn,
   type Method,
+  type InstallOffer,
   type PanelState,
   type StepOutput,
   type ParamsOf,
@@ -96,6 +97,7 @@ const MOCK_CORE: PackageVersion[] = [
 const MOCK_FEATURES: { feature: string; bytes: number; packages: PackageVersion[]; used_by: { step: string; title: string }[] }[] = [
   { feature: 'scrublet', bytes: 12_637_394, packages: [pv('scikit-image', '0.26.0'), pv('scrublet', '0.2.3'), pv('imageio', '2.37.3'), pv('networkx', '3.6.1')],
     used_by: [{ step: 'doublet_detection', title: 'Doublet detection' }] },
+  { feature: 'scDblFinder-py', bytes: 1_506_999, packages: [pv('pyscdblfinder', '0.3.2'), pv('igraph', '1.0.0')], used_by: [{ step: 'doublet_detection', title: 'Doublet detection' }] },
   { feature: 'pydeseq2', bytes: 740_819, packages: [pv('pydeseq2', '0.7.0'), pv('formulaic', '1.2.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
   { feature: 'openpyxl', bytes: 268_969, packages: [pv('openpyxl', '3.1.5'), pv('et-xmlfile', '2.0.0')], used_by: [{ step: 'attach_metadata', title: 'Attach metadata' }] },
   { feature: 'pylimma', bytes: 8_557_436, packages: [pv('pylimma', '0.3.0'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
@@ -497,8 +499,14 @@ export const MOCK_STEPS: StepSchema[] = [
       P({ type: 'Choice', name: 'reference_batch', label: 'Reference batch', options: { source: 'ObsValues', param: 'group_key' } }),
     ] }),
   STEP({ name: 'doublet_detection', description: 'Doublet Detection', label: 'Doublet detection', category: 'processing', short_label: 'Doublets', pipeline: false, order: 70, background: false, run_label: 'Run', actions: [],
-    // sclab's `flavor`: every detection method (DOUBLET_FLAVORS); Combine calls lists the same
-    params: [P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'scrublet', options: [...DOUBLET_FLAVORS] })] }),
+    // sclab's `flavor`: every detection method (DOUBLET_FLAVORS); Combine calls lists the same; the method's own options
+    params: [
+      P({ type: 'Choice', name: 'flavor', label: 'Flavor', default: 'scrublet', options: [...DOUBLET_FLAVORS] }),
+      P({ type: 'Choice', name: 'backend', label: 'Backend', default: 'python', options: ['python'] }),
+      P({ type: 'Int', name: 'n_iters', label: 'Iterations', default: 10, min: 1, max: 1000 }),
+      P({ type: 'Bool', name: 'override_layer', label: 'Override layer', default: false }),
+      P({ type: 'Choice', name: 'layer', label: 'Layer', options: { source: 'Layers' }, default: { source: 'CountsLayer' } }),
+    ] }),
   STEP({ name: 'subsample_cells', description: 'Subsample Cells', label: 'Subsample cells', category: 'processing', short_label: 'Subsample', pipeline: false, order: 80, background: false, run_label: 'Run', actions: [],
     params: [
       P({ type: 'Int', name: 'n', label: 'Number of cells', default: 20000, min: 1 }),
@@ -646,6 +654,8 @@ function mockOutputs(step: string, panel: PanelState): { outputs: StepOutput[]; 
       return { outputs: [{ kind: 'embedding', location: { obsm: `X_${v('n_components') ?? 2}Dumap` }, title: `UMAP (${v('n_components') ?? 2}D)` }, { location: { uns: 'umap' } }], inputs: graphIn };
     case 'cluster':
       return { outputs: [{ kind: 'obs_columns', location: { obs: ['leiden'] }, title: `Leiden clusters (resolution ${v('resolution')})` }, { location: { uns: 'leiden' } }], inputs: graphIn };
+    case 'doublet_detection':
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['label', 'score', 'cluster'].map((k) => `${v('flavor')}_${k}`) }, title: `Doublet calls (${v('flavor')})` }], inputs: [] };
     default:
       return { outputs: [], inputs: [] };
   }
@@ -991,6 +1001,30 @@ export class MockBackend implements Backend {
   /** tests: how long a step's run takes (ms; null: 4 s), and steps whose runs fail */
   runMs: number | null = null;
   failSteps = new Set<string>();
+  /** tests: Doublet detection methods whose run fails (StepFailed), the others running */
+  failFlavors = new Set<string>();
+  /** tests: scDblFinder's Python backend (pyscdblfinder, igraph) is installed; false: it offers scDblFinder-py */
+  detPy = true;
+
+  /** Doublet detection's panel as rpc._label_options and sclab give it: the options its method shows, and whether the method
+   *  can run here (scrublet and scDblFinder-py install on demand; doubletdetection needs a Jupyter kernel) */
+  private detState(st: PanelState): PanelState {
+    const flavor = String(st.params.flavor?.value);
+    st.params.backend.visible = flavor === 'scDblFinder';
+    st.params.n_iters.visible = flavor === 'doubletdetection';
+    st.params.layer.enabled = st.params.override_layer.value === true;
+    let install: InstallOffer | null = null;
+    let unavailable: string | null = null;
+    if (flavor === 'scrublet' && !this.installed.has('scrublet')) {
+      install = { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 };
+      unavailable = 'Needs scrublet';
+    } else if (flavor === 'doubletdetection') unavailable = 'doubletdetection · needs a Jupyter kernel';
+    else if (flavor === 'scDblFinder' && !this.detPy && !this.installed.has('scDblFinder-py')) {
+      install = { feature: 'scDblFinder-py', label: 'scDblFinder-py', bytes: 1_506_999 };
+      unavailable = 'Needs pyscdblfinder';
+    }
+    return { ...st, unavailable, install, reason: unavailable ?? st.reason, tool: { scrublet: 'Python · scrublet.Scrublet', doubletdetection: 'Python · doubletdetection.BoostClassifier', scDblFinder: 'Python · pyscdblfinder (scDblFinder port)' }[flavor] ?? null };
+  }
   /** `?backend=mock&hang=1`: Cancel never lands (like Python stuck in native code), so the job card offers Stop */
   private hang = typeof location !== 'undefined' && new URLSearchParams(location.search).has('hang');
   /** `?backend=mock&xlsxfail=1`: result.xlsx fails after its delay */
@@ -1128,13 +1162,8 @@ export class MockBackend implements Backend {
 
   private stepsList(): StepSchema[] {
     // Doublet detection needs scrublet, installed on demand (12 MB) unless already installed
-    const known = MOCK_STEPS.map((st) =>
-      st.name === 'doublet_detection' && !this.installed.has('scrublet')
-        ? { ...st, available: false, unavailable: 'Needs a doublet detection package, e.g. scrublet', install: { feature: 'scrublet', label: 'scrublet', bytes: 12_637_394 }, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] }
-        : st.name === 'doublet_detection'
-          ? { ...st, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] }
-          : st,
-    );
+    // (as sclab: the step is there whichever methods are installed; each method's panel says whether it can run)
+    const known = MOCK_STEPS.map((st) => (st.name === 'doublet_detection' ? { ...st, sub: [{ ...COMBINE_STEP, slots: this.slotInfos(COMBINE_STEP) }] } : st));
     const keepDrop = this.slotsOf(KEEP_DROP_STEP.name).length ? [KEEP_DROP_STEP] : [];
     const missing = [...new Set(this.wf.steps.map((s) => s.step))]
       .filter((n) => !MOCK_STEPS.some((st) => st.name === n) && n !== KEEP_DROP_STEP.name)
@@ -2989,13 +3018,10 @@ export class MockBackend implements Backend {
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
         const deseq = step.name === 'differential_expression' && panel.params.method?.value === 'pseudobulk_deseq2' && !this.installed.has('pydeseq2');
         Object.assign(panel, mockOutputs(step.name, panel));
-        result = this.dev76.panel(
-          step.name,
-          p.params,
-          deseq
-            ? { ...panel, unavailable: panel.unavailable ?? 'Needs pydeseq2', needs: ['pydeseq2'], install: { feature: 'pydeseq2', label: 'pydeseq2', bytes: 740_819 } }
-            : { ...panel, needs: [], install: null },
-        );
+        const state = deseq
+          ? { ...panel, unavailable: panel.unavailable ?? 'Needs pydeseq2', needs: ['pydeseq2'], install: { feature: 'pydeseq2', label: 'pydeseq2', bytes: 740_819 } }
+          : { ...panel, needs: [], install: null };
+        result = this.dev76.panel(step.name, p.params, step.name === 'doublet_detection' ? this.detState(state) : state);
         break;
       }
       case 'step.run':
@@ -3041,6 +3067,12 @@ export class MockBackend implements Backend {
         await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
         // tests: a step that fails (sclab records the failed run; rpc raises StepFailed)
         if (this.failSteps.has(p.step)) throw new BackendError({ type: 'StepFailed', message: `RuntimeError: ${p.step} failed (mock)` });
+        if (p.step === 'doublet_detection') {
+          const flavor = String(p.params?.flavor ?? 'scrublet');
+          const why = this.detState(mockPanel(MOCK_STEPS.find((q) => q.name === p.step)!, { flavor })).unavailable;
+          if (why) throw valueError(why);
+          if (this.failFlavors.has(flavor)) throw new BackendError({ type: 'StepFailed', message: `RuntimeError: ${flavor} failed (mock)\nsecond line` });
+        }
         if (p.step === 'pca') {
           const width = Number(p.params?.n_comps) || 30;
           const at = MOCK_SUMMARY.obsm.findIndex((o) => o.key === 'X_pca');

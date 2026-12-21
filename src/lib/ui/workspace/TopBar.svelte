@@ -91,7 +91,7 @@
     if (job.phase === 'cancelling') return `${name} canceling…`;
     if (job.phase === 'native') return `${name} not interruptible`;
     // "PCA · 1:23 · 2 queued" (saving its restore point too: the run's first part)
-    return STRIP_TEXT.chip(name, elapsed, queue.keys.length);
+    return STRIP_TEXT.chip(name, elapsed, queue.keys.length, job.chipPart);
   });
   /** a failure the chip shows with a danger dot: a step's until the tray is opened, a failed S3 save's until Dismiss */
   const failText = $derived(progress.failText || (s3save.failed ? QUEUE_TEXT.failed(exportLabel({ kind: 's3' })) : ''));

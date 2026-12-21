@@ -41,7 +41,7 @@ globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v
 globalThis.document = { getElementById: () => null, createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } };
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, rMethods, R_TEXT, runtime, dataset, steps, toasts, ui, openPending } = U;
+const { render, rMethods, R_TEXT, runtime, dataset, steps, detMethods, toasts, ui, openPending } = U;
 const { BackendSection, Toasts, NeedsLoad, StepPanel, TopBar, countsCheck, COUNTS_TEXT, ROLES_STEP } = U;
 const { FilePicker, FileFieldState, resources, citations, rowParamSegments, F } = U;
 const { PlotControls, plotPresets, PRESETS_TEXT, plots, MAIN, results, views } = U;
@@ -119,9 +119,14 @@ const ddKey = steps.items.find((i) => i.step.name === 'doublet_detection')?.key;
 ok(ddKey, 'R: Doublet detection in the row');
 steps.pick(ddKey);
 await until(() => !!steps.panels[ddKey], 'doublet panel');
-steps.panels[ddKey] = await mock.call('step.panel_state', { step: 'doublet_detection', params: { backend: 'r' } });
+// (Doublet detection shows the panel of its first checked method: scDblFinder asked for R)
+await steps.loadMethods(ddKey);
+steps.setDetChecked(ddKey, ['scDblFinder']);
+const rPanel = await mock.call('step.panel_state', { step: 'doublet_detection', params: { flavor: 'scDblFinder', backend: 'r' } });
+detMethods.cur = { ...detMethods.cur, [ddKey]: { ...detMethods.cur[ddKey], scDblFinder: rPanel } };
 h = html(StepPanel);
 ok(text(h).includes(R_TEXT.reason) && h.includes('>Settings › Backend</button>'), 'R: the step panel\'s reason with its link');
+detMethods.reset();
 
 // a replay stopped by an R entry on a kernel with R: the card with "Turn on R methods" next to Cancel, no toast
 const toastsBefore = toasts.items.length;
@@ -182,6 +187,7 @@ ok(text(h).includes('Warning: Few cells') && !text(h).includes('Warning: Few cel
 // Preprocess and Doublet detection carry it too; another step doesn't
 for (const st of ['preprocess', 'doublet_detection']) {
   await showPanel(keyOf(st));
+  if (st === 'doublet_detection') await steps.loadMethods(keyOf(st)); // its panels per method, asked again with the data as it is now
   ok(html(StepPanel).includes('data-counts-warning'), `counts: ${st} shows the line`);
 }
 await showPanel(keyOf('pca') ?? keyOf('neighbors'));
