@@ -8,17 +8,16 @@ import { shortSha, type FileKind } from './files';
 import { MEM_WARN, sizeText, usageText } from './memory';
 import { fmtAgo, fmtCount, fmtSize } from './nb';
 import { ORG_TEXT, ORGANISMS, organismOf, PRESET_GENOMES } from './organisms';
-import { organismById, tagId, tagLabel, tagOrganism, type Registry } from './genomes';
+import { findGenome, organismById, tagId, tagLabel, tagOrganism, type Registry } from './genomes';
 
-/** A tag's organism: its registry genome's (with `reg`), else the rules' or the user's free-text choice (a built-in
- *  organism key shown by its registry name). */
+/** A tag's organism. With `reg`: its registry genome's (an id, or plain text naming a genome: "mm10"), else the user's
+ *  free-text choice; other plain text (a deleted entry's name) has none. Without: the rules' or the user's choice. */
 function orgOfTag(t: string, orgMap: Readonly<Record<string, string>>, reg?: Registry): string | null {
-  if (reg) {
-    const o = tagOrganism(t, reg);
-    if (o) return o;
-  }
-  const k = organismOf(t, orgMap);
-  return k && reg ? (organismById(reg, `builtin:${k}`)?.name ?? k) : k;
+  if (!reg) return organismOf(t, orgMap);
+  const o = tagOrganism(t, reg) ?? findGenome(reg, t)?.organism_name;
+  if (o) return o;
+  const k = orgMap[t];
+  return k ? (organismById(reg, `builtin:${k}`)?.name ?? k) : null;
 }
 const label = (t: string, reg?: Registry) => (reg ? tagLabel(t, reg) : t);
 

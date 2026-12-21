@@ -97,6 +97,8 @@
     "test:citations": "node scripts/test-citations.mjs",
     "test:files": "node scripts/test-files.mjs",
     "test:organisms": "node scripts/test-organisms.mjs",
+    "test:genomes": "node scripts/test-genomes.mjs",
+    "test:genomes-ui": "node scripts/test-genomes-ui.mjs",
     "test:files-view": "node scripts/test-files-view.mjs",
     "test:files-ui": "node scripts/test-files-ui.mjs",
     "test:pages": "node scripts/test-pages.mjs",
