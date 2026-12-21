@@ -147,7 +147,7 @@
       <div class="mem" class:warn data-ds-memory>
         <span class="figure">{r ? usageText(used, limit) : '—'}</span>
         <span class="track" role="meter" aria-label={mp.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <span class="bar" style="width:{pct}%"></span>
+          <span class="fill" style="width:{pct}%"></span>
         </span>
         <button type="button" class="link" data-sc="link" data-ds-memory-settings onclick={() => dp.openMemory()}>{T.memorySettings}</button>
         {#if list.length}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-ds-open-more aria-disabled={!!datasets.block} title={datasets.block || undefined} onclick={() => !datasets.block && dp.openLoader()}>{T.openBtn}</button>{/if}
@@ -405,12 +405,12 @@
     background: var(--sc-run-track);
     overflow: hidden;
   }
-  .bar {
+  .track .fill {
     display: block;
     height: 100%;
     background: var(--sc-ok);
   }
-  .warn .bar {
+  .warn .fill {
     background: var(--sc-warn);
   }
   .warn .figure {
