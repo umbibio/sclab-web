@@ -298,7 +298,8 @@
     cursor: cell;
   }
   td.on {
-    background: var(--sc-accent-soft);
+    background: var(--sc-row-selected);
+    box-shadow: inset 2px 0 0 var(--sc-accent);
   }
   td.cur {
     outline: 2px solid var(--sc-accent);
