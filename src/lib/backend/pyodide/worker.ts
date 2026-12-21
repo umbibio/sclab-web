@@ -20,6 +20,7 @@ import { objectUrl } from '../../storage/s3';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
 import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
+import { ENGINE_FILES, runtimeBases } from './bases';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
 import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { PyQueue, warmUp } from './warmup';
@@ -98,9 +99,9 @@ function settleLater() {
 /** The runtime cache under this worker's fetch (installed by the first boot; see runtimeCache.ts). */
 let runtimeCache: RuntimeCache | null = null;
 
-/** Count bytes of every fetch under `base` (boot screen "38 of 54 MB", package installs): `net` from the network,
- *  `cached` read from the runtime cache. */
-function trackFetch(base: string, report: (net: number, cached: number) => void, signal?: AbortSignal) {
+/** Count bytes of every fetch under one of `bases` (boot screen "38 of 54 MB", package installs): `net` from the
+ *  network, `cached` read from the runtime cache. */
+function trackFetch(bases: string[], report: (net: number, cached: number) => void, signal?: AbortSignal) {
   const orig = self.fetch.bind(self);
   let net = 0;
   let cached = 0;
@@ -114,8 +115,9 @@ function trackFetch(base: string, report: (net: number, cached: number) => void,
   };
   self.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    const res = await orig(input, signal && url.startsWith(base) ? { ...init, signal } : init);
-    if (!url.startsWith(base) || !res.body) return res;
+    const tracked = bases.some((b) => url.startsWith(b));
+    const res = await orig(input, signal && tracked ? { ...init, signal } : init);
+    if (!tracked || !res.body) return res;
     const local = !!runtimeCache?.fromCache.has(res);
     const reader = res.body.getReader();
     const stream = new ReadableStream({
@@ -142,7 +144,7 @@ function trackFetch(base: string, report: (net: number, cached: number) => void,
 }
 
 /** Put the runtime cache under fetch, once. Without Cache Storage it passes every request to the network. */
-function useRuntimeCache(abs: string): RuntimeCache {
+function useRuntimeCache(bases: string[]): RuntimeCache {
   if (runtimeCache) return runtimeCache;
   let caches: CacheStorage | null = null;
   try {
@@ -150,7 +152,7 @@ function useRuntimeCache(abs: string): RuntimeCache {
   } catch {
     /* storage blocked (private window) */
   }
-  const rc = new RuntimeCache(abs, { caches, fetch: self.fetch.bind(self), subtle: self.crypto?.subtle ?? null, origin: self.location.origin });
+  const rc = new RuntimeCache(bases, { caches, fetch: self.fetch.bind(self), subtle: self.crypto?.subtle ?? null, origin: self.location.origin });
   self.fetch = rc.fetch;
   return (runtimeCache = rc);
 }
@@ -165,16 +167,22 @@ interface Manifest extends BundleManifest {
 type Lock = BundleLock & { packages: Record<string, { version: string; depends?: string[] }> };
 
 let manifest: Manifest | null = null;
-let baseAbs = '';
+/** Where the package files come from (bases.ts). */
+let packagesUrl = '';
 
 async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> {
-  const abs = new URL(base, self.location.href).href;
-  baseAbs = abs;
-  const rc = useRuntimeCache(abs);
-  manifest = (await (await fetch(abs + 'manifest.json', { cache: 'no-cache' })).json()) as Manifest;
+  // the engine and the package files may come from another address (bases.ts): default fetches and imports, so CORS
+  // without credentials there
+  const { local, engine, packages } = runtimeBases(base, self.location.href, {
+    engine: import.meta.env.VITE_SCLAB_ENGINE_URL,
+    packages: import.meta.env.VITE_SCLAB_PACKAGES_URL,
+  });
+  packagesUrl = packages;
+  const rc = useRuntimeCache([local, engine, packages]);
+  manifest = (await (await fetch(local + 'manifest.json', { cache: 'no-cache' })).json()) as Manifest;
   rc.setManifest(manifest);
   // the lock first: its sha256s key the wheels in the runtime cache. Pyodide gets its contents (no second fetch)
-  const lockRes = await fetch(abs + LOCK_FILE);
+  const lockRes = await fetch(local + LOCK_FILE);
   if (!lockRes.ok) throw new Error(`Could not load ${LOCK_FILE}: HTTP ${lockRes.status}`);
   const lock = (await lockRes.json()) as Lock;
   rc.setLock(lock);
@@ -183,12 +191,13 @@ async function boot(base: string, buffer?: SharedArrayBuffer): Promise<EnvInfo> 
   // (0: all from cache). The two .mjs files are imported, not fetched: the HTTP cache keeps them (ETag, 304)
   const plan = await rc.plan(['pyodide.asm.wasm', 'python_stdlib.zip', ...bootWheels(lock, manifest.packages)]);
   const files = manifest.files ?? {};
-  const unfetched = ['pyodide.mjs', 'pyodide.asm.mjs', LOCK_FILE].reduce((s, n) => s + (files[n]?.bytes ?? 0), 0);
+  const unfetched = [...ENGINE_FILES.filter((f) => f.endsWith('.mjs')), LOCK_FILE].reduce((s, n) => s + (files[n]?.bytes ?? 0), 0);
   const total = plan.missing ? Math.max(0, manifest.total_bytes - unfetched - plan.cached) : 0;
   emit({ type: 'boot', phase: 'download', status: 'running', done: 0, total, cached: plan.cached }, null);
-  const untrack = trackFetch(abs, (net) => emit({ type: 'boot', phase: 'download', status: 'running', done: net, total, cached: plan.cached }, null));
-  const { loadPyodide } = await import(/* @vite-ignore */ abs + 'pyodide.mjs');
-  py = await loadPyodide({ indexURL: abs, lockFileContents: lock, packageBaseUrl: abs });
+  const untrack = trackFetch([engine, packages], (net) => emit({ type: 'boot', phase: 'download', status: 'running', done: net, total, cached: plan.cached }, null));
+  const { loadPyodide, version } = await import(/* @vite-ignore */ engine + 'pyodide.mjs');
+  if (engine !== local && version !== manifest.pyodide) throw new Error(`Pyodide ${version} at the engine address · this build needs ${manifest.pyodide}`);
+  py = await loadPyodide({ indexURL: engine, lockFileContents: lock, packageBaseUrl: packages });
   py.setStdout({ batched: (text: string) => emit({ type: 'log', stream: 'stdout', text }) });
   py.setStderr({ batched: (text: string) => emit({ type: 'log', stream: 'stderr', text }) });
   await py.loadPackage(manifest!.packages, { messageCallback: () => {}, errorCallback: (m: string) => emit({ type: 'log', stream: 'stderr', text: m }, null) });
@@ -889,7 +898,7 @@ async function installFeature(id: number, feature: string): Promise<string> {
   // Cancel (`cancel-install`) aborts the package downloads: loadPackage rejects, nothing more is loaded
   const abort = (installAbort = new AbortController());
   // a feature's wheels already on this device count as progress too (they load at once)
-  const untrack = trackFetch(baseAbs, (net, cached) => emit({ type: 'progress', label, done: net + cached, total: opt.bytes }, id), abort.signal);
+  const untrack = trackFetch([packagesUrl], (net, cached) => emit({ type: 'progress', label, done: net + cached, total: opt.bytes }, id), abort.signal);
   try {
     await py.loadPackage(opt.packages, { messageCallback: () => {}, errorCallback: (m: string) => errors.push(m) });
   } catch (e) {

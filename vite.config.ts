@@ -1,7 +1,9 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, type Plugin, type ResolvedConfig } from 'vite'
+import { assetUrl, BUILD_FILES, ENGINE_URL_VAR, PACKAGES_URL_VAR } from './src/lib/backend/pyodide/bases.ts'
 
 // the app's own version (package.json), shown in Settings > About
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }
@@ -53,12 +55,45 @@ function kernelPage(): Plugin {
   }
 }
 
+// With VITE_SCLAB_ENGINE_URL and VITE_SCLAB_PACKAGES_URL both set (docs/contracts/runtime-assets.md), the app loads the
+// Pyodide engine and the package files from those addresses, and the build leaves them out: dist/pyodide/ keeps only
+// BUILD_FILES. A value that is not an absolute http(s) URL fails the build.
+function externalRuntime(): Plugin {
+  let config: ResolvedConfig
+  let external = false
+  return {
+    name: 'sclab-external-runtime',
+    apply: 'build',
+    configResolved(c) {
+      config = c
+      const urls = [ENGINE_URL_VAR, PACKAGES_URL_VAR].map((name) => assetUrl(c.env[name], name))
+      external = urls.every(Boolean)
+    },
+    buildStart() {
+      const missing = external ? BUILD_FILES.filter((f) => !existsSync(join(config.publicDir, 'pyodide', f))) : []
+      if (missing.length) this.error(`no Pyodide bundle (${missing.join(', ')}): run npm run build:pyodide first`)
+    },
+    closeBundle() {
+      const dir = resolve(config.root, config.build.outDir, 'pyodide')
+      if (!external || !existsSync(dir)) return
+      for (const f of readdirSync(dir)) {
+        if (!(BUILD_FILES as readonly string[]).includes(f)) rmSync(join(dir, f), { recursive: true })
+      }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [svelte(), reachWorker(), ...(kernelBuild ? [kernelPage()] : [])],
+  plugins: [svelte(), reachWorker(), ...(kernelBuild ? [kernelPage()] : [externalRuntime()])],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
-    // the live address (scripts/deploy-pages.mjs sets VITE_SCLAB_LIVE_URL for its build): never in the kernel build
-    ...(kernelBuild && { 'import.meta.env.VITE_SCLAB_LIVE_URL': '""' }),
+    // the live address (scripts/deploy-pages.mjs sets VITE_SCLAB_LIVE_URL for its build) and the runtime addresses:
+    // never in the kernel build
+    ...(kernelBuild && {
+      'import.meta.env.VITE_SCLAB_LIVE_URL': '""',
+      [`import.meta.env.${ENGINE_URL_VAR}`]: '""',
+      [`import.meta.env.${PACKAGES_URL_VAR}`]: '""',
+    }),
   },
   server: { headers: isolation },
   preview: { headers: isolation },
