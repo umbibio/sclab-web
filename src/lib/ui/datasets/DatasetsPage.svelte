@@ -506,7 +506,7 @@
     background: var(--sc-surface-2);
   }
   tbody tr.on {
-    background: var(--sc-accent-soft);
+    background: var(--sc-row-selected);
   }
   tbody tr.on td:first-child {
     box-shadow: inset 2px 0 0 var(--sc-accent);

@@ -32,7 +32,7 @@ export const DEFAULT_THEME = 'indigo-panels';
 
 const THEME_ALIAS: Chrome = { 'ink': '@gray-12', 'ink-2': '@gray-11', 'muted': '@gray-11', 'faint': '@gray-10', 'canvas': '@gray-2', 'surface-2': '@gray-2',
     'surface-sunk': '@gray-3', 'line-soft': '@gray-6', 'line': '@gray-7', 'line-strong': '@gray-7', 'line-hover': '@gray-8', 'field': '@gray-9',
-    'accent': '@accent-9', 'accent-hover': '@accent-10', 'accent-soft': '@accent-3', 'accent-soft-hover': '@accent-4', 'accent-line': '@accent-7', 'accent-ink': '@accent-11',
+    'accent': '@accent-9', 'accent-hover': '@accent-10', 'accent-soft': '@accent-3', 'accent-soft-hover': '@accent-4', 'row-selected': '@accent-4', 'accent-line': '@accent-7', 'accent-ink': '@accent-11',
     'focus': '@accent-9', 'link': '@accent-11', 'link-hover': '@accent-12', 'run-track': '@gray-4', 'top-surface': '@gray-2', 'top-line': '@gray-7',
     'top-ink': '@gray-12', 'top-ink-2': '@gray-11', 'top-muted': '@gray-11', 'top-accent': '@accent-9', 'top-accent-soft': '@accent-3', 'top-accent-ink': '@accent-11' };
 const THEME_CHROME: Chrome = { 'ink-hover': '#2F3339', 'ink-press': '#44484E', 'surface': '#FFFFFF', 'on-accent': '#FFFFFF', 'top-bg': '#FFFFFF', 'top-on-accent': '#FFFFFF',
