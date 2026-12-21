@@ -370,6 +370,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     margin: 0;
     padding: 0 var(--sc-s-2) var(--sc-s-3);
     list-style: none;
@@ -421,6 +422,7 @@
     min-width: 0;
     max-width: 640px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-3);
@@ -458,6 +460,7 @@
     width: min(420px, calc(100vw - 32px));
     max-height: calc(100vh - 64px);
     overflow-y: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-3);

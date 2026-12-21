@@ -74,6 +74,7 @@
   .body {
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
   .foot {
     display: flex;
