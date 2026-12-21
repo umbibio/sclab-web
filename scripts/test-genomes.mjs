@@ -1,9 +1,9 @@
 // The genome registry (src/lib/genomes.ts, docs/contracts/genomes.md), pure, in node (type stripping; synthetic
-// entries only): the built-ins and their fixed ids, new ids, patterns (prefix / regex, the barnyard guard, counts),
+// entries only): the JS fallbacks of sclab.genomes (the bundled presets() snapshot and its ids, new ids, patterns (prefix / regex, the barnyard guard, counts),
 // validation (a bad regex rejected with its entry id), the merge over the built-ins (user wins on the same id,
 // duplicates reported, resolved entries), lookups, tags by id (migration of name tags, renames), the guess with the
 // user's patterns first and the built-in guesses unchanged, the newer-copy merge of two stores, Import / Export, the
-// GFF/GTF sniff, the tree, the strings.
+// GFF/GTF sniff), sclab's guess records read as the app's guesses, the tree, the strings.
 //
 //   node scripts/test-genomes.mjs
 import * as G from '../src/lib/genomes.ts';
@@ -21,24 +21,18 @@ const T = G.GENOMES_TEXT;
 const doc = (parts = {}) => ({ ...G.emptyDoc(), ...parts });
 const ids = (prefix, k, digits = 6) => Array.from({ length: k }, (_, i) => `${prefix}${String(200000 + i).padStart(digits, '0')}`);
 
-// ---------------------------------------------------------------- the built-ins
-eq(
-  G.PRESETS.genomes.map((g) => g.id),
-  ['builtin:GRCh38', 'builtin:GRCh37', 'builtin:GRCm39', 'builtin:GRCm38', 'builtin:mRatBN7.2', 'builtin:GRCz11', 'builtin:BDGP6', 'builtin:WBcel235', 'builtin:R64', 'builtin:ME49', 'builtin:GT1', 'builtin:VEG', 'builtin:3D7'],
-  'built-in genome ids (fixed)',
-);
-eq(
-  G.PRESETS.organisms.map((o) => o.id),
-  ['builtin:human', 'builtin:mouse', 'builtin:rat', 'builtin:zebrafish', 'builtin:fly', 'builtin:worm', 'builtin:yeast', 'builtin:toxoplasma', 'builtin:plasmodium'],
-  'built-in organism ids (fixed)',
-);
-eq(O.PRESET_GENOMES, G.PRESETS.genomes.slice(0, 9).map((g) => g.name), 'the guess rules\' presets are the first built-ins, in order');
-eq(G.PRESETS.genomes.find((g) => g.id === 'builtin:ME49').id_patterns, [{ prefix: 'TGME49_', label: 'ME49 genes', strain: 'ME49' }], 'a strain genome: a prefix pattern');
-const P = G.PRESET_REGISTRY;
+// ---------------------------------------------------------------- the built-ins (sclab's presets(), the bundled snapshot)
+const P = G.PRESETS;
+eq(P.genomes.slice(0, 11).map((g) => g.id), ['builtin:GRCh38', 'builtin:GRCh37', 'builtin:GRCm39', 'builtin:GRCm38', 'builtin:mRatBN7.2', 'builtin:GRCz11', 'builtin:BDGP6', 'builtin:WBcel235', 'builtin:TAIR10', 'builtin:R64', 'builtin:Mmul_10'], "sclab's assemblies first");
+eq([P.organisms.length, P.genomes.length, P.genomes.filter((g) => g.organism_level).length], [25, 36, 16], '25 organisms, 36 genomes, 16 organism-level');
+eq(P.organisms[0], { id: 'builtin:homo-sapiens', name: 'Homo sapiens', taxon_id: '9606', strain: null, source_kind: 'preset' }, "sclab's organism ids, taxon ids as text");
+eq(P.organisms.find((o) => o.id === 'builtin:sus-scrofa').taxon_id, null, 'some built-ins have no taxon id');
+eq(G.genomeById(P, 'builtin:ME49').id_patterns, [{ prefix: 'TGME49_', label: 'TGME49_' }], 'a strain genome: a prefix pattern');
+eq(O.PRESET_GENOMES.filter((g) => !G.genomeById(P, `builtin:${g}`)), [], "the guess rules' presets are sclab's built-ins");
 const grch38 = G.genomeById(P, 'builtin:GRCh38');
-eq([grch38.organism_name, grch38.taxon_id, grch38[G.ORIGIN]], ['Homo sapiens', 9606, 'preset'], 'resolved: organism_name, taxon_id, preset');
-eq([P.errors, P.duplicates, P.replaced], [[], [], []], 'the built-ins: no errors, no duplicates');
-eq(G.ORIGIN, 'origin', 'the preset/user marker key, kept in one place');
+eq([grch38.organism_name, grch38.taxon_id, grch38[G.ORIGIN], grch38.build_regex], ['Homo sapiens', '9606', 'preset', 'GRCh38|hg38'], 'resolved: organism_name, taxon_id, preset');
+eq([P.errors, P.replaced], [[], []], 'the built-ins: no errors');
+eq(G.ORIGIN, 'source_kind', "the preset/user marker key (sclab's)");
 
 // ---------------------------------------------------------------- ids
 eq(G.newId('genomes', 'ME49 (copy)', []), 'genome:ME49-copy', 'a slug of the name');
@@ -52,19 +46,21 @@ eq(G.parsePattern('TGME49_'), { prefix: 'TGME49_' }, 'a prefix stays a prefix');
 eq(G.parsePattern('/^TG(ME49|GT1)_\\d+/'), { regex: '^TG(ME49|GT1)_\\d+' }, '/…/: a regex, slashes stripped');
 eq([G.patternText({ prefix: 'TGME49_' }), G.patternText({ regex: 'a.b' })], ['TGME49_', '/a.b/'], 'shown');
 const pre = G.compilePattern({ prefix: 'TGME49_' });
-eq(['TGME49_200010', 'GRCh38_TGME49_1', 'xTGME49_1', 'TGGT1_1'].map((v) => pre.test(v)), [true, true, false, false], 'a prefix: start-anchored, after a barnyard separator');
+eq(['TGME49_200010', 'GRCh38_TGME49_1', 'xTGME49_1', 'TGGT1_1', 'TGME49_API01'].map((v) => pre.test(v)), [true, true, false, false, false], "a prefix: then a digit (sclab's rule), also after a non-alphanumeric");
 eq(G.compilePattern({ prefix: 'a.b' }).test('axb1'), false, 'a prefix is escaped');
 const rx = G.compilePattern({ regex: 'PF3D7_\\d{7}' });
 eq(['PF3D7_0100100', 'XPF3D7_0100100'].map((v) => rx.test(v)), [true, false], 'a regex gets the guard');
 eq([G.compilePattern({ regex: '(' }), G.compilePattern({ prefix: '' })], [null, null], 'bad regex, empty prefix: nothing');
 ok(G.regexError('(') !== '' && G.regexError('a+') === '', 'regexError');
-eq(G.countMatches([{ prefix: 'TGME49_' }], [...ids('TGME49_', 3), 'GENE1']), { matched: 3, total: 4 }, 'the live count (JS)');
+eq(G.countMatches([{ prefix: 'TGME49_' }], [...ids('TGME49_', 3), 'GENE1', 'TGME49_API01']), { matched: 3, total: 5 }, 'the live count (JS)');
+eq([G.derivedBuildRegex('ME49', ['me-49']), G.derivedBuildRegex('a.b'), G.derivedBuildRegex(' ')], ['^(?:ME49|me-49)$', '^(?:a\\.b)$', ''], 'a build pattern from the name and aliases');
+eq([G.buildMatches({ build_regex: '^(?:ME49)$' }, 'me49'), G.buildMatches({ build_regex: '^(?:ME49)$' }, 'ME49b'), G.buildMatches(grch38, 'GRCh38.p14'), G.buildMatches({ build_regex: null }, 'x')], [true, false, true, false], 'build names: build_regex at the start, any case');
 eq(G.countMatches([], ['a']), { matched: 0, total: 1 }, 'no patterns: none');
 
 // ---------------------------------------------------------------- validation
-const myOrg = { id: 'organism:Tgondii', name: 'Toxoplasma gondii', taxon_id: 5811, modified: 1 };
+const myOrg = { id: 'organism:Tgondii', name: 'Toxoplasma gondii', taxon_id: '5811', modified: 1 };
 const myGen = { id: 'genome:RH88', name: 'RH88', organism: 'organism:Tgondii', aliases: ['RH'], id_patterns: [{ prefix: 'TGRH88_', label: 'RH88 genes' }], modified: 1 };
-const badGen = { id: 'genome:bad', name: 'Bad', organism: 'builtin:toxoplasma', id_patterns: [{ regex: '(' }], modified: 1 };
+const badGen = { id: 'genome:bad', name: 'Bad', organism: 'builtin:toxoplasma-gondii', id_patterns: [{ regex: '(' }], modified: 1 };
 let errs = G.validate(doc({ organisms: [myOrg], genomes: [myGen, badGen] }));
 eq(errs.map((e) => [e.id, e.field, e.index]), [['genome:bad', 'id_patterns', 0]], 'a bad regex rejected with its entry id');
 ok(errs[0].message.startsWith('Not a valid pattern · '), '"Not a valid pattern · <detail>"');
@@ -80,23 +76,26 @@ eq(G.validate(doc({ genomes: [myGen, myGen], organisms: [myOrg] })).map((e) => e
 eq(G.entryErrors('organisms', { id: 'organism:n', name: 'N' }).length, 0, 'an organism without a taxon is fine');
 
 // ---------------------------------------------------------------- merge
-const copy = { id: 'genome:ME49-copy', name: 'ME49 (copy)', organism: 'builtin:toxoplasma', aliases: [], id_patterns: [{ prefix: 'TGME49_', label: 'ME49 genes', strain: 'ME49' }], modified: 2 };
-const over = { id: 'builtin:GT1', name: 'GT1', organism: 'builtin:toxoplasma', aliases: ['GT-1'], id_patterns: [{ prefix: 'TGGT1_' }], modified: 3 };
+const copy = { id: 'genome:ME49-copy', name: 'ME49 (copy)', organism: 'builtin:toxoplasma-gondii', aliases: [], id_patterns: [{ prefix: 'TGME49_' }], modified: 2 };
+const over = { id: 'builtin:GT1', name: 'GT1', organism: 'builtin:toxoplasma-gondii', aliases: ['GT-1'], id_patterns: [{ prefix: 'TGGT1_' }], modified: 3 };
 const ann = { id: 'annotation:ToxoDB-68', genome: 'genome:ME49-copy', release: 'ToxoDB 68', table: 'lib://x', modified: 4 };
-const user = doc({ organisms: [myOrg], genomes: [myGen, badGen, copy, over], annotations: [ann] });
+const same = { id: 'builtin:ME49', name: 'ME49', organism: 'builtin:toxoplasma-gondii', id_patterns: [{ prefix: 'TGME49_' }], source: 'VEuPathDB', modified: 5 };
+const user = doc({ organisms: [myOrg], genomes: [myGen, badGen, copy, over, same], annotations: [ann] });
 const R = G.merge(user);
+eq([R.genomes.find((g) => g.id === 'builtin:ME49')[G.ORIGIN], R.genomes.findIndex((g) => g.id === 'builtin:ME49') > 10], ['preset', true], 'an entry equal to the built-in of its id is that built-in, in its place');
+eq(G.genomeById(R, 'genome:RH88'), { id: 'genome:RH88', name: 'RH88', organism: 'organism:Tgondii', aliases: ['RH'], build_regex: null, id_patterns: [{ prefix: 'TGRH88_', label: 'RH88 genes' }], organism_level: false, source: null, source_kind: 'user', organism_name: 'Toxoplasma gondii', taxon_id: '5811' }, "normalized as sclab's load() returns it");
 eq(R.genomes.slice(0, 3).map((g) => [g.id, g[G.ORIGIN]]), [['genome:RH88', 'user'], ['genome:ME49-copy', 'user'], ['builtin:GT1', 'user']], "the user's first; the bad one left out");
 eq(R.genomes.filter((g) => g.id === 'builtin:GT1').length, 1, 'a user entry with a built-in id overrides it');
 eq(R.replaced, ['builtin:GT1'], 'replaced listed');
 eq(R.errors.map((e) => e.id), ['genome:bad'], 'errors listed');
 eq(R.duplicates, [{ pattern: 'TGME49_', ids: ['genome:ME49-copy', 'builtin:ME49'] }], 'a duplicate pattern reported (the user first)');
 const ra = G.annotationById(R, 'annotation:ToxoDB-68');
-eq([ra.genome_name, ra.organism_id, ra.taxon_id, ra[G.ORIGIN]], ['ME49 (copy)', 'builtin:toxoplasma', 5811, 'user'], 'an annotation resolved');
+eq([ra.genome_name, ra.organism_id, ra.taxon_id, ra[G.ORIGIN]], ['ME49 (copy)', 'builtin:toxoplasma-gondii', '5811', 'user'], 'an annotation resolved');
 eq(G.genomeById(R, 'genome:RH88').organism_name, 'Toxoplasma gondii', 'a user genome resolved');
 eq(G.merge(doc({ genomes: [{ ...myGen, organism: 'organism:gone' }] })).genomes.some((g) => g.id === 'genome:RH88'), false, 'a reference to nothing: left out');
 
 // ---------------------------------------------------------------- lookups, tags by id
-eq([G.findGenome(R, 'rh88')?.id, G.findGenome(R, 'RH')?.id, G.findGenome(R, 'hg19')?.id, G.findGenome(R, 'GRCh38.p14')?.id, G.findGenome(R, 'nope')], ['genome:RH88', 'genome:RH88', 'builtin:GRCh37', 'builtin:GRCh38', null], 'by name, alias, build pattern');
+eq([G.findGenome(R, 'rh88')?.id, G.findGenome(R, 'RH')?.id, G.findGenome(R, 'hg19')?.id, G.findGenome(R, 'GRCh38.p14')?.id, G.findGenome(R, 'nope')], ['genome:RH88', 'genome:RH88', 'builtin:GRCh37', 'builtin:GRCh38', null], 'a typed name: by name, alias, build pattern');
 eq(G.tagIds(['GRCh38', 'ME49', 'mm10', 'TgRH88', 'builtin:GRCm39', 'GRCh38']), ['builtin:GRCh38', 'builtin:ME49', 'mm10', 'TgRH88', 'builtin:GRCm39'], "migration: a built-in's name becomes its id; the rest stays plain text");
 eq([G.tagLabel('builtin:GRCh38'), G.tagLabel('TgRH88'), G.tagOrganism('builtin:ME49'), G.tagOrganism('TgRH88')], ['GRCh38', 'TgRH88', 'Toxoplasma gondii', null], 'labels and organisms; plain text has none');
 const renamed = G.merge(doc({ organisms: [myOrg], genomes: [{ ...myGen, name: 'RH88 v2' }] }));
@@ -119,13 +118,26 @@ eq(O.guessGenes(ids('ENSG', 50, 11), P)[0].genome_id, 'builtin:GRCh38', 'with a 
 eq(O.guessGenes(['mm10___Cd3e', 'mm10___Ms4a1', 'mm10___Lyz2'], P)[0].genome_id, 'builtin:GRCm38', 'an alias resolved');
 // the user's patterns come first; the same prefix: the user copy wins, the built-in isn't reported as well
 const withCopy = G.merge(doc({ genomes: [copy] }));
-eq(O.guessGenes(ids('TGME49_', 30), withCopy), [{ organism: 'Toxoplasma gondii', genome: 'ME49 (copy)', evidence: 'TGME49 gene IDs', confidence: 'high', genome_id: 'genome:ME49-copy' }], 'a user copy with the same prefix wins');
+eq(O.guessGenes(ids('TGME49_', 30), withCopy), [{ organism: 'Toxoplasma gondii', genome: 'ME49 (copy)', evidence: 'TGME49_ gene IDs', confidence: 'high', genome_id: 'genome:ME49-copy' }], 'a user copy with the same prefix wins');
 eq(O.guessTags(O.guessGenes(ids('TGRH88_', 30), R)), ['genome:RH88'], "a user genome's pattern: its id as the tag");
 eq(O.guessGenes(ids('TGRH88_', 30)), null, 'without the registry: nothing');
 eq(O.guessTags(O.guessGenes([...ids('TGRH88_', 20), ...ids('ENSG', 20, 11)], R)), ['genome:RH88', 'builtin:GRCh38'], 'user and built-in together');
-eq(O.guessTags(O.guessAnnotation('x.gtf', '#!genome-build RH88\n', R)), ['genome:RH88'], "a header naming a user genome");
+eq(O.guessTags(O.guessAnnotation('x.gtf', '#!genome-build RH88\n', R)), ['RH88'], 'a header naming a user genome without a build pattern: plain text (build names match through build_regex only)');
+const withBuild = G.merge(doc({ organisms: [myOrg], genomes: [{ ...myGen, build_regex: G.derivedBuildRegex('RH88', ['RH']) }] }));
+eq(O.guessTags(O.guessAnnotation('x.gtf', '#!genome-build rh\n', withBuild)), ['genome:RH88'], 'its build pattern names it');
 eq(O.guessTags(O.guessFile('t.csv', `gene\n${ids('TGRH88_', 10).join('\n')}\n`, R)), ['genome:RH88'], 'a table with user IDs');
 eq(O.guessGenomeColumn(['GRCh38', 'GRCh38', 'mm10'], P).map((g) => g.genome_id), ['builtin:GRCh38', 'builtin:GRCm38'], 'the genome column with ids');
+// sclab's guess_genomes records (genomes.guess) as the app's guesses
+eq(
+  O.fromSclab([{ organism: 'Homo sapiens', genome: null, evidence: 'ENSG prefix', confidence: 'medium', genome_id: 'builtin:homo-sapiens-ensembl' }], P),
+  [{ organism: 'Homo sapiens', genome: 'GRCh38', evidence: 'ENSG gene IDs', confidence: 'medium', assumed: true, genome_id: 'builtin:GRCh38' }],
+  "sclab's organism-level match: the organism's first assembly, assumed",
+);
+eq(O.fromSclab([{ organism: 'Toxoplasma gondii', genome: 'ME49', evidence: 'TGME49_ prefix', confidence: 'medium', genome_id: 'builtin:ME49' }], P)[0].genome_id, 'builtin:ME49', 'a strain: its id');
+eq(O.fromSclab([{ organism: null, genome: 'hs37d5', evidence: "var['genome']", confidence: 'high', genome_id: null }], P), [{ organism: null, genome: 'hs37d5', evidence: 'the genome column', confidence: 'high' }], 'an unknown build: plain text');
+eq(O.fromSclab([{ organism: 'Homo sapiens', genome: null, evidence: 'ENSG prefix', confidence: 'low', genome_id: 'builtin:homo-sapiens-ensembl' }], P, { dropLow: true }), null, 'a file: low left out');
+eq(O.guessInput('a.gff3', '##gff-version 3\n##species https://x?id=5811\n#!genome-build ME49\nc\tV\tgene\t1\t2\t.\t+\t.\tID=TGME49_1;Name=a\n'), { ids: ['TGME49_1'], header: { species: 'https://x?id=5811', 'genome-build': 'ME49' }, kind: 'GFF' }, "what sclab reads of a GFF");
+eq(O.guessInput('a.csv', 'gene,score\nTGME49_1,2\n').ids, ['TGME49_1', '2'], 'of a table: its cells');
 
 // ---------------------------------------------------------------- two stores: the newer copy wins
 const a1 = doc({ genomes: [{ ...myGen, name: 'A', modified: 10 }] });
@@ -138,6 +150,7 @@ const m2 = G.mergeNewer(b1, del);
 eq([m2.genomes.length, m2.deleted], [1, {}], 'a newer entry survives the tombstone, which goes');
 eq(G.mergeNewer(doc(), doc({ deleted: { x: 5 } })).deleted, { x: 5 }, 'tombstones kept');
 eq(G.forSclab(doc({ genomes: [myGen], deleted: { x: 1 } })), { version: 1, organisms: [], genomes: [{ id: 'genome:RH88', name: 'RH88', organism: 'organism:Tgondii', aliases: ['RH'], id_patterns: [{ prefix: 'TGRH88_', label: 'RH88 genes' }] }], annotations: [] }, "for sclab's load(): no modified, no tombstones");
+eq(G.forSclab(doc({ organisms: [{ id: 'o', name: 'O', taxon_id: 5, extra: 1 }], genomes: [{ id: 'g', name: 'G', organism: 'o', id_patterns: [{ prefix: 'A_', strain: 'x' }] }] })), { version: 1, organisms: [{ id: 'o', name: 'O', taxon_id: '5' }], genomes: [{ id: 'g', name: 'G', organism: 'o', id_patterns: [{ prefix: 'A_' }] }], annotations: [] }, 'unknown keys dropped (load() rejects them), a numeric taxon as text');
 let threw = '';
 try {
   G.readDoc({ version: 2 });
@@ -149,11 +162,12 @@ eq(G.readDoc({ version: 1, genomes: [{ id: 'g' }, { name: 'no id' }, 3] }).genom
 
 // ---------------------------------------------------------------- Export / Import
 const ex = G.exportDoc(user, true);
-eq([ex.genomes.length, ex.annotations[0].table, 'modified' in ex.genomes[0], 'deleted' in ex], [4, undefined, false, false], 'Export, only mine: no file links, no stamps');
-eq(G.exportDoc(user, false).genomes.length, 4 + G.PRESETS.genomes.length - 1, 'Export all: the built-ins too (the overridden one once)');
+eq([ex.genomes.length, ex.annotations[0].table, 'modified' in ex.genomes[0], 'deleted' in ex], [5, undefined, false, false], 'Export, only mine: no file links, no stamps');
+eq(G.exportDoc(user, false).genomes.length, 5 + G.PRESETS.genomes.length - 2, 'Export all: the built-ins too (the overridden ones once)');
+eq(Object.keys(G.exportDoc(user, false).genomes.at(-1)), ['id', 'name', 'organism', 'aliases', 'build_regex', 'id_patterns', 'organism_level', 'source'], "a built-in as load() takes it (no derived keys)");
 const file = JSON.stringify({
   version: 1,
-  organisms: [{ ...myOrg, name: 'T. gondii (theirs)' }, { id: 'organism:Pfal', name: 'Plasmodium', taxon_id: 5833 }, G.PRESETS.organisms[0]],
+  organisms: [{ ...myOrg, name: 'T. gondii (theirs)' }, { id: 'organism:Pfal', name: 'Plasmodium', taxon_id: '5833' }, G.PRESETS.organisms[0]],
   genomes: [{ id: 'genome:X', name: 'X', organism: 'organism:Pfal', id_patterns: [{ prefix: 'PFX_' }] }, { id: 'genome:Y', name: 'Y', organism: 'organism:Pfal', id_patterns: [{ regex: '[' }] }],
   annotations: [{ id: 'annotation:a', genome: 'genome:X', release: 'PlasmoDB 68' }],
 });
@@ -178,8 +192,8 @@ ok(threw.startsWith("Can't read sclab-genomes.json · "), "\"Can't read sclab-ge
 
 // ---------------------------------------------------------------- the GFF/GTF sniff
 const gff = ['##gff-version 3', '##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=5811', ...ids('TGME49_', 5).map((id) => `chr1\tVEuPathDB\tprotein_coding_gene\t1\t9\t.\t+\t.\tID=${id};Name=x`)].join('\n');
-eq(G.sniffAnnotation('ToxoDB-68_TgondiiME49.gff', gff), { taxon_id: 5811, build: 'ME49', id_prefix: 'TGME49_', source: 'VEuPathDB', organism: null, release: 'ToxoDB 68' }, 'a VEuPathDB GFF');
-eq(G.sniffLine({ taxon_id: 5811, build: 'ME49', id_prefix: 'TGME49_' }), 'Read from the file: taxon 5811 · build ME49 · IDs start with TGME49_', 'the muted line');
+eq(G.sniffAnnotation('ToxoDB-68_TgondiiME49.gff', gff), { taxon_id: '5811', build: 'ME49', id_prefix: 'TGME49_', source: 'VEuPathDB', organism: null, release: 'ToxoDB 68' }, 'a VEuPathDB GFF');
+eq(G.sniffLine({ taxon_id: '5811', build: 'ME49', id_prefix: 'TGME49_' }), 'Read from the file: taxon 5811 · build ME49 · IDs start with TGME49_', 'the muted line');
 const gtf = ['#!genome-build GRCh38.p14', '#!organism Homo sapiens', ...ids('ENSG', 3, 11).map((id) => `1\tensembl\tgene\t1\t9\t.\t+\t.\tgene_id "${id}"; gene_name "X";`)].join('\n');
 eq(G.sniffAnnotation('Homo_sapiens.GRCh38.116.gtf.gz', gtf), { taxon_id: null, build: 'GRCh38', id_prefix: 'ENSG', source: 'ensembl', organism: 'Homo sapiens', release: null }, 'an Ensembl GTF');
 eq(G.sniffLine({ taxon_id: null, build: null, id_prefix: null }), '', 'nothing read: no line');
@@ -188,11 +202,11 @@ eq(G.sniffLine({ taxon_id: null, build: null, id_prefix: null }), '', 'nothing r
 const tree = G.treeRows(R);
 eq(tree[0], { section: 'organisms', id: 'organism:Tgondii', name: 'Toxoplasma gondii', depth: 0, builtin: false, parent: true }, 'Mine first');
 eq(tree.slice(0, 2).map((r) => r.name), ['Toxoplasma gondii', 'RH88'], 'organism › genome');
-const toxo = tree.findIndex((r) => r.id === 'builtin:toxoplasma');
-eq(tree.slice(toxo, toxo + 7).map((r) => [r.depth, r.name, r.builtin]), [[0, 'Toxoplasma gondii', true], [1, 'GT1', false], [1, 'ME49 (copy)', false], [2, 'ToxoDB 68', false], [1, 'ME49', true], [1, 'VEG', true], [0, 'Plasmodium falciparum', true]], 'Mine first within each level; releases under genomes; Built-in marked');
+const toxo = tree.findIndex((r) => r.id === 'builtin:toxoplasma-gondii');
+eq(tree.slice(toxo, toxo + 6).map((r) => [r.depth, r.name, r.builtin]), [[0, 'Toxoplasma gondii', true], [1, 'GT1', false], [1, 'ME49 (copy)', false], [2, 'ToxoDB 68', false], [1, 'ME49', true], [0, 'Leishmania major', true]], 'Mine first within each level; releases under genomes; Built-in marked');
 eq(G.treeRows(R, 'tgrh88').map((r) => r.name), ['Toxoplasma gondii', 'RH88'], 'the filter: a pattern, with its ancestors');
-eq(G.treeRows(R, '9606').map((r) => r.name), ['Homo sapiens', 'GRCh38', 'GRCh37'], 'the filter: a taxon id');
-eq(G.treeRows(R, '', 'mine').map((r) => [r.depth, r.name, r.builtin]), [[0, 'Toxoplasma gondii', false], [1, 'RH88', false], [0, 'Toxoplasma gondii', true], [1, 'GT1', false], [1, 'ME49 (copy)', false], [2, 'ToxoDB 68', false]], 'Mine: built-in rows only as ancestors');
+eq(G.treeRows(R, '9606').map((r) => r.name), ['Homo sapiens', 'GRCh38', 'GRCh37', 'Homo sapiens (Ensembl)'], 'the filter: a taxon id');
+eq(G.treeRows(R, '', 'mine').map((r) => [r.depth, r.name, r.builtin]), [[0, 'Toxoplasma gondii', false], [1, 'RH88', false], [0, 'Toxoplasma gondii', true], [1, 'GT1', false], [1, 'ME49 (copy)', false], [2, 'ToxoDB 68', false]], 'Mine: built-in rows only as ancestors (the entry equal to the built-in is the built-in)');
 ok(G.treeRows(R, '', 'builtin').every((r) => r.builtin || r.depth === 0), 'Built-in: built-ins');
 eq(G.treeRows(P, '', 'mine'), [], 'no entries of my own');
 
@@ -207,6 +221,7 @@ eq(T.added('ME49', 'ToxoDB 68'), 'Added ME49 · ToxoDB 68', 'the GFF toast');
 eq(T.copyName('ME49'), 'ME49 (copy)', 'Duplicate to edit');
 eq(T.alsoUsedBy('GT1'), 'Also used by GT1', 'a duplicate pattern');
 eq(T.replaces('ME49'), 'Replaces the built-in ME49', 'replaces');
+eq([T.prefixHint, T.speciesWide], ['Then a digit · else use a regex', 'Species-wide IDs'], 'the new strings');
 ok(G.taxonUrl(5811).endsWith('id=5811') && G.taxonUrl('', 'Toxoplasma gondii').includes('term=Toxoplasma%20gondii'), 'Look up ↗');
 
 console.log(`test-genomes: ${n} checks passed`);

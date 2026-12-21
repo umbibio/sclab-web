@@ -3134,7 +3134,7 @@ export class MockBackend implements Backend {
         result = this.dsInfo.get(p.by ?? null, p.columns ?? []);
         break;
       case 'genomes.features':
-        result = { available: false, load: false, count: false, sniff: false };
+        result = { available: false };
         break;
       case 'genomes.count':
       case 'genomes.sniff':

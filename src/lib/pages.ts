@@ -7,7 +7,7 @@ import { purposeOf, VIEW_TEXT, type FileItem, type Location, type UseRecord } fr
 import { shortSha, type FileKind } from './files';
 import { MEM_WARN, sizeText, usageText } from './memory';
 import { fmtAgo, fmtCount, fmtSize } from './nb';
-import { ORG_TEXT, ORGANISMS, organismOf, PRESET_GENOMES } from './organisms';
+import { ORG_TEXT, ORGANISM_IDS, ORGANISMS, organismOf, PRESET_GENOMES } from './organisms';
 import { findGenome, organismById, tagId, tagLabel, tagOrganism, type Registry } from './genomes';
 
 /** A tag's organism. With `reg`: its registry genome's (an id, or plain text naming a genome: "mm10"), else the user's
@@ -17,7 +17,7 @@ function orgOfTag(t: string, orgMap: Readonly<Record<string, string>>, reg?: Reg
   const o = tagOrganism(t, reg) ?? findGenome(reg, t)?.organism_name;
   if (o) return o;
   const k = orgMap[t];
-  return k ? (organismById(reg, `builtin:${k}`)?.name ?? k) : null;
+  return k ? (organismById(reg, ORGANISM_IDS[k] ?? '')?.name ?? k) : null;
 }
 const label = (t: string, reg?: Registry) => (reg ? tagLabel(t, reg) : t);
 
@@ -337,7 +337,7 @@ export function chipOptions(items: readonly PageItem[], k: ChipKey, reg?: Regist
     case 'genome': {
       const tags = [...new Set(items.flatMap((p) => p.it.tags))];
       // the registry's built-ins in order, else the presets'; then the rest by name
-      const order = reg ? reg.genomes.filter((g) => g.id.startsWith('builtin:')).map((g) => g.id) : [...PRESET_GENOMES];
+      const order = reg ? reg.genomes.filter((g) => g.id.startsWith('builtin:') && !g.organism_level).map((g) => g.id) : [...PRESET_GENOMES];
       const rank = (t: string) => (order.includes(t) ? order.indexOf(t) : order.length);
       tags.sort((a, b) => rank(a) - rank(b) || label(a, reg).localeCompare(label(b, reg)));
       return items.some((p) => !p.it.tags.length) ? [...tags, ORG_TEXT.untagged] : tags;

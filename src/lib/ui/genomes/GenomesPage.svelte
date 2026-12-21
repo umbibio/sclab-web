@@ -400,8 +400,8 @@
     background: var(--sc-surface-2);
   }
   .node.on {
-    background: var(--sc-accent-soft);
-    color: var(--sc-accent-ink);
+    background: var(--sc-row-selected, var(--sc-accent-4));
+    box-shadow: inset 2px 0 0 var(--sc-accent);
   }
   .nm {
     min-width: 0;

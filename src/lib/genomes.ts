@@ -1,25 +1,28 @@
-// The genome registry (docs/contracts/genomes.md): organisms › genomes › annotation releases in sclab's `sclab.genomes`
-// format v1, the app's built-ins (PRESETS, fixed `builtin:` ids), validation, the merge of the user's entries over the
-// presets, the resolved entries, gene ID patterns (a prefix or a /regex/), their live count on gene names, the JS sniff
-// of a GFF/GTF head, Import/Export, the per-entry "newer copy wins" merge of two stores (browser, server), and every
-// string of the Genomes page. Pure: no Svelte, no backend (scripts/test-genomes.mjs).
+// The genome registry (docs/contracts/genomes.md) as the app holds it: sclab's `sclab.genomes` format v1 (organisms ›
+// genomes › annotation releases, references by id), its normalized entries (Registry.to_dict(): every key, `source_kind`,
+// the resolved names), gene ID patterns (a prefix followed by a digit, or a /regex/), the per-entry "newer copy wins"
+// merge of two stores (browser, server), Import/Export, the tree and every string of the Genomes page. Pure: no Svelte,
+// no backend (scripts/test-genomes.mjs).
 //
-// When sclab ships sclab.genomes (presets() / load() / count_matches() / sniff_annotation()), PRESETS is replaced by
-// presets(), merge() by load() through the backend, countMatches by count_matches (the app already asks the backend first:
-// state/genomes.svelte.ts) and sniffAnnotation by sniff_annotation. The contract lists exactly what changes.
+// sclab does the work wherever Python runs (state/genomes.svelte.ts: genomes.presets / load / check / count / sniff /
+// guess). The JS here is the fallback where it doesn't (the mock backend, a server with an older sclab, the moment before
+// Python is ready): PRESETS is the build-time snapshot of sclab's presets() (genomePresets.ts), merge() mirrors load(),
+// countMatches mirrors count_matches (JS and Python regexes differ: lookbehind, named groups, inline flags),
+// sniffAnnotation mirrors sniff_annotation (plus the release a VEuPathDB file name gives).
+import { PRESET_DATA } from './genomePresets.ts';
 
 // ---------------------------------------------------------------- the format (v1)
 
-/** The key of the resolved entries' preset/user marker. sclab hasn't named it yet: change it here only. */
-export const ORIGIN = 'origin' as const;
+/** The key of the normalized entries' preset/user marker (sclab's). */
+export const ORIGIN = 'source_kind' as const;
 export type Origin = 'preset' | 'user';
 
-/** A gene ID pattern: a prefix ("TGME49_") or a regex (typed as /…/, stored without the slashes); label, strain optional. */
+/** A gene ID pattern: a prefix ("TGME49_", followed by a digit) or a regex (typed as /…/, stored without the slashes);
+ *  `label` names the evidence (sclab: by default the prefix or regex). */
 export interface IdPattern {
   prefix?: string;
   regex?: string;
-  label?: string;
-  strain?: string;
+  label?: string | null;
 }
 
 /** App-only fields (never sent to sclab): `modified`, ms since the epoch (the newer copy of an entry wins). */
@@ -30,8 +33,8 @@ interface Stamped {
 
 export interface OrganismEntry extends Stamped {
   name: string;
-  /** NCBI Taxonomy id (digits); none allowed (the CELLxGENE check flags it) */
-  taxon_id?: number | null;
+  /** NCBI Taxonomy id (digits, as text); none allowed (the CELLxGENE check flags it) */
+  taxon_id?: string | null;
   strain?: string | null;
 }
 
@@ -40,9 +43,11 @@ export interface GenomeEntry extends Stamped {
   /** an organism's id */
   organism: string;
   aliases?: string[];
-  /** "Build name pattern": matches the genome name in 10x and GFF files */
+  /** "Build name pattern": a build name (10x var 'genome', a GTF/GFF header) matching it at its start, any case */
   build_regex?: string | null;
   id_patterns?: IdPattern[];
+  /** species-wide gene IDs (Ensembl's ENSG…): a match names the organism, no genome */
+  organism_level?: boolean;
   /** Ensembl / NCBI / VEuPathDB / UCSC / Custom */
   source?: string | null;
 }
@@ -63,7 +68,7 @@ export type Section = 'organisms' | 'genomes' | 'annotations';
 export const SECTIONS: Section[] = ['organisms', 'genomes', 'annotations'];
 export type Entry = OrganismEntry | GenomeEntry | AnnotationEntry;
 
-/** A genomes document: the user's entries (or the presets). `deleted`: app-only tombstones, id → ms. */
+/** A genomes document: the user's entries. `deleted`: app-only tombstones, id → ms. */
 export interface GenomesDoc {
   version: 1;
   organisms: OrganismEntry[];
@@ -74,42 +79,94 @@ export interface GenomesDoc {
 
 export const emptyDoc = (): GenomesDoc => ({ version: 1, organisms: [], genomes: [], annotations: [], deleted: {} });
 
+/** Each section's keys, in sclab's order (load() rejects any other). */
+const KEYS: Record<Section, string[]> = {
+  organisms: ['id', 'name', 'taxon_id', 'strain'],
+  genomes: ['id', 'name', 'organism', 'aliases', 'build_regex', 'id_patterns', 'organism_level', 'source'],
+  annotations: ['id', 'genome', 'release', 'date', 'source', 'url', 'table'],
+};
+
+/** An entry as sclab's load() takes it: its section's keys only (app-only and derived ones dropped), a pattern's
+ *  prefix/regex/label only, a numeric taxon id as text. */
+export function toSclab<E extends Entry>(section: Section, e: E): E {
+  const out: Record<string, unknown> = {};
+  for (const k of KEYS[section]) if ((e as unknown as Record<string, unknown>)[k] !== undefined) out[k] = (e as unknown as Record<string, unknown>)[k];
+  if (section === 'organisms' && typeof out.taxon_id === 'number') out.taxon_id = String(out.taxon_id);
+  if (section === 'genomes' && Array.isArray(out.id_patterns)) out.id_patterns = (out.id_patterns as IdPattern[]).map(wirePattern);
+  return out as unknown as E;
+}
+
+/** A pattern as sclab takes it: its prefix or regex, and its label when there is one. */
+export function wirePattern(p: IdPattern): { prefix?: string; regex?: string; label?: string } {
+  const q: { prefix?: string; regex?: string; label?: string } = p.regex != null ? { regex: p.regex } : { prefix: p.prefix ?? '' };
+  if (p.label) q.label = p.label;
+  return q;
+}
+
+/** An entry normalized as load() returns it (every key; `aliases` and `id_patterns` lists, each pattern with a label;
+ *  `organism_level` a bool), without the derived keys. */
+function normalized(section: Section, e: Entry): Record<string, unknown> {
+  const raw = toSclab(section, e) as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of KEYS[section]) out[k] = raw[k] ?? null;
+  if (section === 'genomes') {
+    out.aliases = [...((raw.aliases as string[] | null) ?? [])];
+    out.id_patterns = ((raw.id_patterns as IdPattern[] | null) ?? []).map((p) => (p.regex != null ? { regex: p.regex, label: p.label || p.regex } : { prefix: p.prefix, label: p.label || p.prefix }));
+    out.organism_level = !!raw.organism_level;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- the built-ins
 
-/** The app's built-ins until sclab's presets() (ids fixed forever; the contract lists them). Organisms: scientific
- *  names; their ids keep the app's earlier organism keys. Genomes: the earlier presets in order (per organism the most
- *  recent first), then the strains the gene ID rules name. Patterns only where a prefix names the genome (an Ensembl
- *  prefix names only the organism: the built-in rules in organisms.ts keep those). */
-export const PRESETS: GenomesDoc = {
-  version: 1,
-  organisms: [
-    { id: 'builtin:human', name: 'Homo sapiens', taxon_id: 9606 },
-    { id: 'builtin:mouse', name: 'Mus musculus', taxon_id: 10090 },
-    { id: 'builtin:rat', name: 'Rattus norvegicus', taxon_id: 10116 },
-    { id: 'builtin:zebrafish', name: 'Danio rerio', taxon_id: 7955 },
-    { id: 'builtin:fly', name: 'Drosophila melanogaster', taxon_id: 7227 },
-    { id: 'builtin:worm', name: 'Caenorhabditis elegans', taxon_id: 6239 },
-    { id: 'builtin:yeast', name: 'Saccharomyces cerevisiae', taxon_id: 559292, strain: 'S288C' },
-    { id: 'builtin:toxoplasma', name: 'Toxoplasma gondii', taxon_id: 5811 },
-    { id: 'builtin:plasmodium', name: 'Plasmodium falciparum', taxon_id: 5833 },
-  ],
-  genomes: [
-    { id: 'builtin:GRCh38', name: 'GRCh38', organism: 'builtin:human', aliases: ['hg38'], build_regex: '^(GRCh38|hg38)', source: 'Ensembl' },
-    { id: 'builtin:GRCh37', name: 'GRCh37', organism: 'builtin:human', aliases: ['hg19'], build_regex: '^(GRCh37|hg19)', source: 'Ensembl' },
-    { id: 'builtin:GRCm39', name: 'GRCm39', organism: 'builtin:mouse', aliases: ['mm39'], build_regex: '^(GRCm39|mm39)', source: 'Ensembl' },
-    { id: 'builtin:GRCm38', name: 'GRCm38', organism: 'builtin:mouse', aliases: ['mm10'], build_regex: '^(GRCm38|mm10)', source: 'Ensembl' },
-    { id: 'builtin:mRatBN7.2', name: 'mRatBN7.2', organism: 'builtin:rat', aliases: ['rn7'], build_regex: '^(mRatBN7|rn7)', source: 'Ensembl' },
-    { id: 'builtin:GRCz11', name: 'GRCz11', organism: 'builtin:zebrafish', aliases: ['danRer11'], build_regex: '^(GRCz11|danRer11)', source: 'Ensembl' },
-    { id: 'builtin:BDGP6', name: 'BDGP6', organism: 'builtin:fly', aliases: ['dm6'], build_regex: '^(BDGP6|dm6)', source: 'Ensembl' },
-    { id: 'builtin:WBcel235', name: 'WBcel235', organism: 'builtin:worm', aliases: ['ce11'], build_regex: '^(WBcel235|ce11)', source: 'Ensembl' },
-    { id: 'builtin:R64', name: 'R64', organism: 'builtin:yeast', aliases: ['sacCer3'], build_regex: '^(R64|sacCer3)', source: 'Ensembl' },
-    { id: 'builtin:ME49', name: 'ME49', organism: 'builtin:toxoplasma', aliases: [], id_patterns: [{ prefix: 'TGME49_', label: 'ME49 genes', strain: 'ME49' }], source: 'VEuPathDB' },
-    { id: 'builtin:GT1', name: 'GT1', organism: 'builtin:toxoplasma', aliases: [], id_patterns: [{ prefix: 'TGGT1_', label: 'GT1 genes', strain: 'GT1' }], source: 'VEuPathDB' },
-    { id: 'builtin:VEG', name: 'VEG', organism: 'builtin:toxoplasma', aliases: [], id_patterns: [{ prefix: 'TGVEG_', label: 'VEG genes', strain: 'VEG' }], source: 'VEuPathDB' },
-    { id: 'builtin:3D7', name: '3D7', organism: 'builtin:plasmodium', aliases: [], id_patterns: [{ prefix: 'PF3D7_', label: '3D7 genes', strain: '3D7' }], source: 'VEuPathDB' },
-  ],
-  annotations: [],
-};
+export interface ResolvedOrganism extends OrganismEntry {
+  [ORIGIN]: Origin;
+}
+export interface ResolvedGenome extends GenomeEntry {
+  aliases: string[];
+  id_patterns: IdPattern[];
+  organism_level: boolean;
+  organism_name: string;
+  taxon_id: string | null;
+  [ORIGIN]: Origin;
+}
+export interface ResolvedAnnotation extends AnnotationEntry {
+  genome_name: string;
+  organism_id: string;
+  taxon_id: string | null;
+  [ORIGIN]: Origin;
+}
+
+/** sclab's Registry.to_dict() (users' entries first, then the built-ins they didn't replace; the guessing order) and
+ *  what the app adds: the user's entries load() refused (left out), patterns several genomes use, the built-ins a user
+ *  entry replaces. */
+export interface Registry {
+  organisms: ResolvedOrganism[];
+  genomes: ResolvedGenome[];
+  annotations: ResolvedAnnotation[];
+  /** a pattern several genomes use: its text and their ids (users' first) */
+  duplicates: { pattern: string; ids: string[] }[];
+  /** the user's entries load() refused (bad regex, a reference to nothing, an unknown key); they are left out */
+  errors: EntryError[];
+  /** built-in ids a user entry replaces */
+  replaced: string[];
+}
+
+/** A registry from sclab's to_dict() (genomes.presets / genomes.load) and load's refusals. */
+export function fromWire(w: { organisms: unknown[]; genomes: unknown[]; annotations: unknown[] }, errors: EntryError[] = []): Registry {
+  const organisms = w.organisms as ResolvedOrganism[];
+  const genomes = w.genomes as ResolvedGenome[];
+  const annotations = w.annotations as ResolvedAnnotation[];
+  const replaced = [...organisms, ...genomes, ...annotations].filter((e) => e[ORIGIN] === 'user' && isBuiltinId(e.id)).map((e) => e.id);
+  return { organisms, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
+}
+
+/** The built-ins as load() takes them (derived keys dropped). */
+const rawPresets = (presets: Registry) => ({
+  organisms: presets.organisms.map((e) => toSclab('organisms', e)),
+  genomes: presets.genomes.map((e) => toSclab('genomes', e)),
+  annotations: presets.annotations.map((e) => toSclab('annotations', e)),
+});
 
 export const GENOME_SOURCES = ['Ensembl', 'NCBI', 'VEuPathDB', 'UCSC', 'Custom'] as const;
 
@@ -147,7 +204,7 @@ export function parsePattern(text: string): Pick<IdPattern, 'prefix' | 'regex'> 
   return m ? { regex: m[1] } : { prefix: t };
 }
 
-/** The barnyard guard sclab puts before custom patterns: no letter or digit right before ("GRCh38_TGME49_…" matches). */
+/** sclab's guard before every pattern: no letter or digit right before (barnyard ids "GRCh38_ENSG…" match). */
 const GUARD = '(?<![A-Za-z0-9])';
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -163,26 +220,37 @@ export function regexError(src: string): string {
   }
 }
 
-/** A pattern compiled (JS semantics; sclab's count uses Python's `re`: lookbehind and named groups differ). null: bad
- *  regex or empty prefix. A prefix is escaped and start-anchored, both get the barnyard guard. */
+/** A pattern compiled as sclab matches it (searched anywhere after the guard; a prefix escaped and followed by a digit:
+ *  TGME49_ matches TGME49_200010, not TGME49_API01). JS semantics (sclab uses Python's `re`). null: bad or empty. */
 export function compilePattern(p: IdPattern): RegExp | null {
   if (p.regex != null) {
     if (!p.regex || regexError(p.regex)) return null;
-    return new RegExp(`${GUARD}(?:${p.regex})`);
+    try {
+      return new RegExp(`${GUARD}(?:${p.regex})`);
+    } catch {
+      return null;
+    }
   }
   if (!p.prefix) return null;
-  return new RegExp(`(?:^|${GUARD}(?<=[_.:|-]))${escapeRe(p.prefix)}`);
+  return new RegExp(`${GUARD}${escapeRe(p.prefix)}\\d`);
 }
 
 /** A pattern's key for duplicates: the prefix, or /regex/. */
 const patternKey = (p: IdPattern) => patternText(p);
 
-/** Of `names`, how many any of `patterns` matches (the live count, until sclab's count_matches). */
+/** Of `names`, how many any of `patterns` matches (count_matches' fallback where Python isn't there). */
 export function countMatches(patterns: readonly IdPattern[], names: readonly string[]): { matched: number; total: number } {
   const res = patterns.map(compilePattern).filter((r): r is RegExp => !!r);
   let matched = 0;
   if (res.length) for (const n of names) if (res.some((r) => r.test(n))) matched++;
   return { matched, total: names.length };
+}
+
+/** A genome's build name pattern from its name and aliases, exact and (as sclab matches it) any case: "^(?:ME49|me-49)$".
+ *  A genome saved without one gets it (sclab matches build names only through build_regex). */
+export function derivedBuildRegex(name: string, aliases: readonly string[] = []): string {
+  const names = [name, ...aliases].map((x) => x.trim()).filter(Boolean);
+  return names.length ? `^(?:${names.map(escapeRe).join('|')})$` : '';
 }
 
 // ---------------------------------------------------------------- validation
@@ -191,7 +259,8 @@ export interface EntryError {
   /** the entry's id ('' when it has none) */
   id: string;
   section: Section;
-  /** the field: 'id', 'name', 'taxon_id', 'id_patterns', 'build_regex', 'organism', 'genome', 'release' */
+  /** the field: 'id', 'name', 'taxon_id', 'id_patterns', 'build_regex', 'organism', 'genome', 'release' ('' sclab's
+   *  message about the whole entry) */
   field: string;
   /** for a pattern: its index */
   index?: number;
@@ -237,7 +306,7 @@ export function entryErrors(section: Section, e: Partial<Entry>, known?: { organ
 
 /** A whole document's problems: each entry's, duplicate ids within a section, references to ids neither it nor the
  *  presets have. */
-export function validate(doc: GenomesDoc, presets: GenomesDoc = PRESETS): EntryError[] {
+export function validate(doc: GenomesDoc, presets: Pick<Registry, 'organisms' | 'genomes'> = PRESETS): EntryError[] {
   const known = {
     organisms: new Set([...presets.organisms, ...doc.organisms].map((x) => x.id)),
     genomes: new Set([...presets.genomes, ...doc.genomes].map((x) => x.id)),
@@ -254,67 +323,47 @@ export function validate(doc: GenomesDoc, presets: GenomesDoc = PRESETS): EntryE
   return out;
 }
 
-// ---------------------------------------------------------------- the merged registry
+// ---------------------------------------------------------------- the merged registry (load()'s fallback)
 
-export interface ResolvedOrganism extends OrganismEntry {
-  [ORIGIN]: Origin;
-}
-export interface ResolvedGenome extends GenomeEntry {
-  organism_name: string;
-  taxon_id: number | null;
-  [ORIGIN]: Origin;
-}
-export interface ResolvedAnnotation extends AnnotationEntry {
-  genome_name: string;
-  organism_id: string;
-  taxon_id: number | null;
-  [ORIGIN]: Origin;
-}
-
-export interface Registry {
-  organisms: ResolvedOrganism[];
-  genomes: ResolvedGenome[];
-  annotations: ResolvedAnnotation[];
-  /** a pattern several genomes use: its text and their ids (users' first) */
-  duplicates: { pattern: string; ids: string[] }[];
-  /** the user's entries that load() would refuse (bad regex, a reference to nothing); they are left out */
-  errors: EntryError[];
-  /** preset ids a user entry overrides */
-  replaced: string[];
-}
-
-/** The user's entries merged over the presets (sclab's load()): a user entry with a preset's id overrides it on purpose;
- *  entries load() would refuse are left out (their errors listed); references resolved (organism_name, taxon_id; an
- *  annotation's genome_name, organism_id, taxon_id); each entry marked preset or user (ORIGIN). Users' entries first. */
-export function merge(user: GenomesDoc, presets: GenomesDoc = PRESETS): Registry {
-  const errors = validate(user, presets);
-  const bad = new Set(errors.map((e) => `${e.section}|${e.id}`));
-  const ok = <S extends Section>(s: S) => (user[s] as Entry[]).filter((e) => e.id && !bad.has(`${s}|${e.id}`)) as GenomesDoc[S];
-  const replaced: string[] = [];
-  const pick = <E extends Entry>(s: Section, mine: E[], pre: E[]): [E, Origin][] => {
-    const ids = new Set(mine.map((e) => e.id));
-    for (const p of pre) if (ids.has(p.id)) replaced.push(p.id);
-    return [...mine.map((e) => [e, 'user'] as [E, Origin]), ...pre.filter((p) => !ids.has(p.id)).map((p) => [p, 'preset'] as [E, Origin])];
-  };
-  const organisms: ResolvedOrganism[] = pick('organisms', ok('organisms'), presets.organisms).map(([e, o]) => ({ ...e, [ORIGIN]: o }));
-  const orgById = new Map(organisms.map((o) => [o.id, o]));
-  const genomes: ResolvedGenome[] = pick('genomes', ok('genomes'), presets.genomes)
-    .filter(([g]) => orgById.has(g.organism))
-    .map(([g, o]) => {
-      const org = orgById.get(g.organism)!;
-      return { ...g, organism_name: org.name, taxon_id: org.taxon_id ?? null, [ORIGIN]: o };
-    });
-  const genById = new Map(genomes.map((g) => [g.id, g]));
-  const annotations: ResolvedAnnotation[] = pick('annotations', ok('annotations'), presets.annotations)
-    .filter(([a]) => genById.has(a.genome))
-    .map(([a, o]) => {
-      const g = genById.get(a.genome)!;
-      return { ...a, genome_name: g.name, organism_id: g.organism, taxon_id: g.taxon_id, [ORIGIN]: o };
-    });
+function duplicatesOf(genomes: readonly ResolvedGenome[]): Registry['duplicates'] {
   const byPattern = new Map<string, string[]>();
   for (const g of genomes) for (const p of g.id_patterns ?? []) byPattern.set(patternKey(p), [...new Set([...(byPattern.get(patternKey(p)) ?? []), g.id])]);
-  const duplicates = [...byPattern.entries()].filter(([, ids]) => ids.length > 1).map(([pattern, ids]) => ({ pattern, ids }));
-  return { organisms, genomes, annotations, duplicates, errors, replaced };
+  return [...byPattern.entries()].filter(([, ids]) => ids.length > 1).map(([pattern, ids]) => ({ pattern, ids }));
+}
+
+/** The user's entries merged over the built-ins as sclab's load() does it, where Python isn't there: users' entries
+ *  first (in order), then the built-ins they didn't replace; an entry equal to the built-in of its id is that built-in
+ *  (source_kind "preset", in its place); entries load() would refuse are left out (listed in `errors`); references
+ *  resolved (organism_name, taxon_id; an annotation's genome_name, organism_id, taxon_id). */
+export function merge(user: GenomesDoc, presets: Registry = PRESETS): Registry {
+  const pre = rawPresets(presets);
+  const errors = validate(user, presets);
+  const bad = new Set(errors.map((e) => `${e.section}|${e.id}`));
+  const replaced: string[] = [];
+  const pick = (s: Section): [Record<string, unknown>, Origin][] => {
+    const builtin = new Map((pre[s] as Entry[]).map((e) => [e.id, JSON.stringify(normalized(s, e))]));
+    const mine = (user[s] as Entry[]).filter((e) => e.id && !bad.has(`${s}|${e.id}`)).map((e) => normalized(s, e));
+    const own = mine.filter((e) => builtin.get(e.id as string) !== JSON.stringify(e));
+    const taken = new Set(own.map((e) => e.id as string));
+    for (const id of taken) if (builtin.has(id)) replaced.push(id);
+    return [...own.map((e) => [e, 'user'] as [Record<string, unknown>, Origin]), ...(pre[s] as Entry[]).filter((e) => !taken.has(e.id)).map((e) => [normalized(s, e), 'preset'] as [Record<string, unknown>, Origin])];
+  };
+  const organisms = pick('organisms').map(([e, o]) => ({ ...e, [ORIGIN]: o }) as unknown as ResolvedOrganism);
+  const orgById = new Map(organisms.map((o) => [o.id, o]));
+  const genomes = pick('genomes')
+    .filter(([g]) => orgById.has(g.organism as string))
+    .map(([g, o]) => {
+      const org = orgById.get(g.organism as string)!;
+      return { ...g, [ORIGIN]: o, organism_name: org.name, taxon_id: org.taxon_id ?? null } as unknown as ResolvedGenome;
+    });
+  const genById = new Map(genomes.map((g) => [g.id, g]));
+  const annotations = pick('annotations')
+    .filter(([a]) => genById.has(a.genome as string))
+    .map(([a, o]) => {
+      const g = genById.get(a.genome as string)!;
+      return { ...a, [ORIGIN]: o, genome_name: g.name, organism_id: g.organism, taxon_id: g.taxon_id } as unknown as ResolvedAnnotation;
+    });
+  return { organisms, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
 }
 
 // ---------------------------------------------------------------- lookups
@@ -330,7 +379,19 @@ export function entryById(reg: Registry, id: string): { section: Section; entry:
   return null;
 }
 
-/** The genome a text names: its id; its name; an alias; its build pattern (users' first in each). null: none. */
+/** Whether a build name ("GRCh38.p14", a 10x var 'genome' value) is the genome's: its build_regex at the start, any
+ *  case (sclab's rule). */
+export function buildMatches(g: Pick<GenomeEntry, 'build_regex'>, build: string): boolean {
+  if (!g.build_regex) return false;
+  try {
+    return new RegExp(`^(?:${g.build_regex})`, 'i').test(build);
+  } catch {
+    return false;
+  }
+}
+
+/** The genome a text names (typed in a field): its id; its name; an alias; its build pattern (users' first in each).
+ *  null: none. */
 export function findGenome(reg: Registry, text: string): ResolvedGenome | null {
   const t = text.trim();
   if (!t) return null;
@@ -339,10 +400,7 @@ export function findGenome(reg: Registry, text: string): ResolvedGenome | null {
     reg.genomes.find((g) => g.id === t) ??
     reg.genomes.find((g) => g.name.toLowerCase() === low) ??
     reg.genomes.find((g) => (g.aliases ?? []).some((a) => a.toLowerCase() === low)) ??
-    reg.genomes.find((g) => {
-      if (!g.build_regex || regexError(g.build_regex)) return false;
-      return new RegExp(g.build_regex, 'i').test(t);
-    }) ??
+    reg.genomes.find((g) => buildMatches(g, t)) ??
     null
   );
 }
@@ -351,22 +409,22 @@ export function findGenome(reg: Registry, text: string): ResolvedGenome | null {
 
 /** A stored tag as the app keeps it: an entry's id. A tag equal to a built-in genome's name ("GRCh38", the tags written
  *  before the registry) becomes its id; anything else stays as it is (plain text). */
-export function tagId(tag: string, reg: Registry = PRESET_REGISTRY): string {
+export function tagId(tag: string, reg: Registry = PRESETS): string {
   if (reg.genomes.some((g) => g.id === tag)) return tag;
-  const p = PRESETS.genomes.find((g) => g.name === tag);
+  const p = PRESETS.genomes.find((g) => g.name === tag && !g.organism_level);
   return p ? p.id : tag;
 }
 
 /** Tags normalized (tagId), unique, order kept. */
-export const tagIds = (tags: readonly string[], reg: Registry = PRESET_REGISTRY): string[] => [...new Set(tags.map((t) => tagId(t, reg)))];
+export const tagIds = (tags: readonly string[], reg: Registry = PRESETS): string[] => [...new Set(tags.map((t) => tagId(t, reg)))];
 
 /** A tag as shown: its genome's current name (a rename shows everywhere); plain text as it is. */
-export function tagLabel(tag: string, reg: Registry = PRESET_REGISTRY): string {
+export function tagLabel(tag: string, reg: Registry = PRESETS): string {
   return genomeById(reg, tag)?.name ?? tag;
 }
 
 /** A tag's organism name: its genome's (null: plain text, no organism grouping). */
-export function tagOrganism(tag: string, reg: Registry = PRESET_REGISTRY): string | null {
+export function tagOrganism(tag: string, reg: Registry = PRESETS): string | null {
   return genomeById(reg, tag)?.organism_name ?? null;
 }
 
@@ -386,7 +444,7 @@ export function userRules(reg: Registry): UserRule[] {
     if (g[ORIGIN] === 'user')
       for (const p of g.id_patterns ?? []) {
         const re = compilePattern(p);
-        if (re) out.push({ re, genome: g, label: p.prefix ? p.prefix.replace(/_+$/, '') : patternText(p) });
+        if (re) out.push({ re, genome: g, label: p.label || (p.prefix ? p.prefix.replace(/_+$/, '') : patternText(p)) });
       }
   return out;
 }
@@ -436,21 +494,23 @@ export function readDoc(v: unknown): GenomesDoc {
   return out;
 }
 
-/** The document sclab's load() takes: the v1 sections, app-only fields (`modified`, tombstones) left out. */
+/** The document sclab's load() takes: the v1 sections, each entry its section's keys only (app-only `modified`,
+ *  tombstones and anything else left out). */
 export function forSclab(doc: GenomesDoc): Omit<GenomesDoc, 'deleted'> {
-  const strip = <E extends Entry>(e: E) => {
-    const { modified: _m, ...rest } = e;
-    void _m;
-    return rest as E;
+  return {
+    version: 1,
+    organisms: doc.organisms.map((e) => toSclab('organisms', e)),
+    genomes: doc.genomes.map((e) => toSclab('genomes', e)),
+    annotations: doc.annotations.map((e) => toSclab('annotations', e)),
   };
-  return { version: 1, organisms: doc.organisms.map(strip), genomes: doc.genomes.map(strip), annotations: doc.annotations.map(strip) };
 }
 
 // ---------------------------------------------------------------- Import / Export
 
 /** Export: the user's entries (Only my entries), or all of them with the built-ins; file links left out. */
-export function exportDoc(user: GenomesDoc, onlyMine: boolean, presets: GenomesDoc = PRESETS): Omit<GenomesDoc, 'deleted'> {
+export function exportDoc(user: GenomesDoc, onlyMine: boolean, presetReg: Registry = PRESETS): Omit<GenomesDoc, 'deleted'> {
   const mine = forSclab(user);
+  const presets = rawPresets(presetReg);
   const noLink = (a: AnnotationEntry) => {
     const { table: _t, ...rest } = a;
     void _t;
@@ -479,7 +539,8 @@ const same = (a: Entry, b: Entry) => JSON.stringify({ ...a, modified: 0 }) === J
 
 /** Import's preview: the file's entries (built-ins it repeats unchanged left out), the conflicts with the user's, the
  *  entries load() would refuse. */
-export function planImport(text: string, user: GenomesDoc, presets: GenomesDoc = PRESETS): ImportPlan {
+export function planImport(text: string, user: GenomesDoc, presetReg: Registry = PRESETS): ImportPlan {
+  const presets = rawPresets(presetReg);
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -488,9 +549,9 @@ export function planImport(text: string, user: GenomesDoc, presets: GenomesDoc =
   }
   const doc = readDoc(raw);
   doc.deleted = {};
-  for (const s of SECTIONS) (doc[s] as Entry[]) = (doc[s] as Entry[]).filter((e) => !(presets[s] as Entry[]).some((p) => p.id === e.id && same(p, e)));
+  for (const s of SECTIONS) (doc[s] as Entry[]) = (doc[s] as Entry[]).filter((e) => !(presets[s] as Entry[]).some((p) => p.id === e.id && JSON.stringify(normalized(s, p)) === JSON.stringify(normalized(s, e))));
   const merged: GenomesDoc = { ...doc, organisms: [...user.organisms, ...doc.organisms], genomes: [...user.genomes, ...doc.genomes] };
-  const errors = validate({ ...doc, organisms: merged.organisms.filter((o, i, l) => l.findIndex((x) => x.id === o.id) === i), genomes: merged.genomes.filter((g, i, l) => l.findIndex((x) => x.id === g.id) === i) }, presets).filter((e) =>
+  const errors = validate({ ...doc, organisms: merged.organisms.filter((o, i, l) => l.findIndex((x) => x.id === o.id) === i), genomes: merged.genomes.filter((g, i, l) => l.findIndex((x) => x.id === g.id) === i) }, presetReg).filter((e) =>
     (doc[e.section] as Entry[]).some((x) => x.id === e.id),
   );
   const conflicts: ImportPlan['conflicts'] = [];
@@ -526,7 +587,7 @@ export function applyImport(plan: ImportPlan, user: GenomesDoc, replace: Readonl
 // ---------------------------------------------------------------- the GFF/GTF sniff (until sclab's sniff_annotation)
 
 export interface Sniff {
-  taxon_id: number | null;
+  taxon_id: string | null;
   build: string | null;
   id_prefix: string | null;
   source: string | null;
@@ -546,7 +607,7 @@ export function sniffAnnotation(name: string, head: string): Sniff {
     const b = /^#[#!]\s*genome-(?:build|version)\s+(\S+)/i.exec(l);
     if (b && !out.build) out.build = b[1].replace(/\.p\d+$/, '');
     const sp = /^##species\s+\S*?[?&]id=(\d+)/i.exec(l) ?? /^#[#!]\s*(?:organism-)?taxid\s+(\d+)/i.exec(l);
-    if (sp && out.taxon_id == null) out.taxon_id = Number(sp[1]);
+    if (sp && out.taxon_id == null) out.taxon_id = sp[1];
     const org = /^#[#!]\s*organism\s+(.+)$/i.exec(l);
     if (org && !out.organism) out.organism = org[1].trim();
   }
@@ -679,7 +740,8 @@ export const GENOMES_TEXT = {
   colStarts: 'Starts with',
   colRegex: 'Regex',
   colLabel: 'Label',
-  colStrain: 'Strain',
+  /** the "Starts with" column's hint: a prefix needs a digit after it (sclab's rule) */
+  prefixHint: 'Then a digit · else use a regex', // invented
   /** "8,104 genes" (the row's live count in the current dataset) */
   genes: (n: number) => plural(n, 'gene'),
   useRegex: 'Use a regex',
@@ -696,6 +758,8 @@ export const GENOMES_TEXT = {
   moreOptions: 'More options',
   buildPattern: 'Build name pattern',
   buildHint: 'Matches the genome name in 10x and GFF files',
+  speciesWide: 'Species-wide IDs', // invented (organism_level)
+  speciesWideHint: 'Same IDs in every assembly · guesses name only the organism', // invented
   // annotation form
   genome: 'Genome',
   release: 'Release',
@@ -761,5 +825,6 @@ const T = GENOMES_TEXT;
 export const taxonUrl = (id: string | number | null | undefined, name = '') =>
   id != null && /^\d+$/.test(String(id)) ? `https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=${id}` : `https://www.ncbi.nlm.nih.gov/taxonomy/?term=${encodeURIComponent(name)}`;
 
-/** The built-ins alone (the default of every lookup). */
-export const PRESET_REGISTRY: Registry = merge(emptyDoc());
+/** sclab's built-ins, the build-time snapshot of presets() (the backend's genomes.presets replaces it when it answers;
+ *  the default of every lookup). */
+export const PRESETS: Registry = fromWire(PRESET_DATA);

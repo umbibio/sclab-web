@@ -1,6 +1,6 @@
-"""The Genomes page's Python side (sclab_web/genomes.py): the storage sidecar (round trip, newer wins, tombstones, bad
-version), the feature detection of sclab.genomes (off on a sclab without it; on with a fake module), registry / count /
-sniff over the fake, and the registry pass-through of dataset_info.get. Synthetic data only."""
+"""The Genomes page's Python side (sclab_web/genomes.py, over sclab.genomes): the storage sidecar (round trip, newer
+wins, tombstones, bad version), presets (and the app's bundled snapshot of them), load (refused entries left out with
+sclab's message), check, count, sniff, guess, and the registry of dataset_info.get. Synthetic data only."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ import json
 import os
 import sys
 import tempfile
+import re
 import types
+from pathlib import Path
 
 import anndata as ad
 import numpy as np
@@ -119,177 +121,125 @@ def test_install_handlers(tmp_path):
                 rpc.HANDLERS[k] = v
 
 
-# ---------------------------------------------------------------- sclab.genomes absent (today's pin)
-def has_sclab_genomes() -> bool:
-    try:
-        import sclab.genomes  # noqa: F401
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
-@pytest.mark.skipif(has_sclab_genomes(), reason="this sclab has sclab.genomes")
-def test_features_off_without_sclab_genomes():
-    assert genomes.features() == {"available": False, "load": False, "count": False, "sniff": False}
-    assert genomes.registry(doc(gens=[ent("genome:X", 1)])) is None
-    assert genomes.count([{"prefix": "A"}], make_adata(["A1"])) == {"available": False}
-    assert genomes.sniff("a.gtf", "x") == {"available": False}
-    assert rpc.HANDLERS["genomes.features"]() == {"available": False, "load": False, "count": False, "sniff": False}
-    assert rpc.HANDLERS["genomes.sniff"](name="a.gtf", head="x") == {"available": False}
-    assert rpc.HANDLERS["genomes.count"](patterns=[{"prefix": "A"}]) == {"available": False}
-
-
-# ---------------------------------------------------------------- a fake sclab.genomes
+# ---------------------------------------------------------------- over sclab.genomes
 def make_adata(names):
     return ad.AnnData(np.zeros((2, len(names)), dtype=np.float32), var=pd.DataFrame(index=list(names)))
 
 
-@pytest.fixture()
-def fake(monkeypatch):
-    import sclab
-
-    calls: dict = {"load": [], "count": [], "sniff": []}
-    m = types.ModuleType("sclab.genomes")
-
-    def load(obj):
-        calls["load"].append(obj)
-        return {"registry": obj}
-
-    def count_matches(patterns, var_names):
-        calls["count"].append((patterns, var_names))
-        for p in patterns:
-            if p.get("regex") == "(":
-                raise ValueError("bad regex '(' in pattern")
-        total = len(var_names)
-        matched = sum(1 for v in var_names if any(v.startswith(p.get("prefix", "\0")) for p in patterns))
-        return {"matched": np.int64(matched), "total": np.int64(total)}
-
-    def sniff_annotation(path):
-        calls["sniff"].append((path, open(path, encoding="utf-8").read()))
-        return {"taxon_id": 5811, "build": "ME49", "id_prefix": "TGME49_", "source": None}
-
-    m.load, m.count_matches, m.sniff_annotation = load, count_matches, sniff_annotation
-    monkeypatch.setitem(sys.modules, "sclab.genomes", m)
-    monkeypatch.setattr(sclab, "genomes", m, raising=False)
-    m.calls = calls
-    return m
+TG = {"id": "organism:Tg", "name": "Toxoplasma lab", "taxon_id": "5811", "modified": 3}
+RH = {"id": "genome:RH", "name": "RH", "organism": "organism:Tg", "id_patterns": [{"prefix": "TGRH_"}], "modified": 4}
 
 
-def test_features_on(fake):
-    assert genomes.features() == {"available": True, "load": True, "count": True, "sniff": True}
-    del fake.sniff_annotation
-    assert genomes.features() == {"available": True, "load": True, "count": True, "sniff": False}
+def test_features_and_rpc_methods():
+    assert genomes.features() == {"available": True}
+    assert {"genomes.features", "genomes.presets", "genomes.load", "genomes.check", "genomes.count", "genomes.sniff", "genomes.guess"} <= set(rpc.HANDLERS)
 
 
-def test_registry_cleans_and_needs_entries(fake):
+def test_presets_and_the_apps_snapshot():
+    from sclab import genomes as g
+
+    p = genomes.presets()
+    assert p == g.presets().to_dict() and p["genomes"][0]["id"] == "builtin:GRCh38"
+    # src/lib/genomePresets.ts (npm run build:genome-presets) is the pinned sclab's presets()
+    ts = (Path(__file__).resolve().parents[2] / "src/lib/genomePresets.ts").read_text()
+    snap = json.loads(re.search(r"export const PRESET_DATA = (\{.*\});", ts, re.S).group(1))
+    assert snap == p, "src/lib/genomePresets.ts is stale: npm run build:genome-presets"
+
+
+def test_load_leaves_out_refused_entries():
+    bad = {"id": "genome:Bad", "name": "Bad", "organism": "organism:Tg", "id_patterns": [{"regex": "x("}]}
+    orphan = {"id": "genome:O", "name": "O", "organism": "organism:none"}
+    r = genomes.load(doc(orgs=[TG], gens=[RH, bad, orphan], deleted={"x": 1}))
+    assert [e["id"] for e in r["errors"]] == ["genome:Bad", "genome:O"]
+    assert "invalid regex" in r["errors"][0]["message"] and "unknown organism id" in r["errors"][1]["message"]
+    reg = r["registry"]
+    assert reg["genomes"][0]["id"] == "genome:RH" and reg["genomes"][0]["source_kind"] == "user"
+    assert reg["genomes"][0]["organism_name"] == "Toxoplasma lab" and reg["genomes"][0]["taxon_id"] == "5811"
+    assert reg["organisms"][0]["id"] == "organism:Tg" and "modified" not in reg["organisms"][0]
     assert genomes.registry(None) is None
-    assert genomes.registry(doc(deleted={"genome:X": 5})) is None, "tombstones only: no user entries"
-    d = doc(orgs=[ent("organism:tg", 7, taxon_id=5811)], gens=[ent("genome:ME49", 9)], deleted={"genome:Q": 1})
-    reg = genomes.registry(d)
-    sent = fake.calls["load"][-1]
-    assert reg == {"registry": sent}
-    assert sent == {"version": 1, "organisms": [{"id": "organism:tg", "name": "tg", "taxon_id": 5811}],
-                    "genomes": [{"id": "genome:ME49", "name": "ME49"}], "annotations": []}
-    assert "modified" in d["genomes"][0] and "deleted" in d, "the caller's document is not changed"
+    assert genomes.registry(doc()).genomes[0]["id"] == "builtin:GRCh38"
 
 
-def test_count(fake):
-    a = make_adata(["TGME49_1", "TGME49_2", "ENSG1"])
+def test_check_names_only_this_entry():
+    d = doc(orgs=[TG], gens=[RH, {"id": "genome:Bad", "name": "Bad", "organism": "organism:none"}])
+    ok = genomes.check(d, "genomes", {"id": "genome:New", "name": "New", "organism": "organism:Tg", "id_patterns": [{"prefix": "A_"}]})
+    assert ok == {"error": None, "patterns": [None]}, "another entry's problem isn't this one's"
+    r = genomes.check(d, "genomes", {"id": "genome:New", "name": "New", "organism": "organism:Tg", "id_patterns": [{"prefix": "A_"}, {"regex": "b("}, {"regex": "(?P<n>a)"}]})
+    assert r["patterns"][0] is None and r["patterns"][1].startswith("invalid regex 'b('") and "must not name its groups" in r["patterns"][2]
+    assert "position" not in r["patterns"][1]
+    assert genomes.check(d, "genomes", {"id": "genome:N", "name": "N", "organism": "organism:nope"})["error"] == "unknown organism id 'organism:nope'"
+    assert genomes.check(d, "organisms", {"id": "organism:Tg", "name": "Renamed", "taxon_id": "5811"})["error"] is None, "an edit replaces its entry"
+
+
+def test_count():
+    a = make_adata(["TGME49_1", "TGME49_2", "TGME49_API", "ENSG1"])
     r = genomes.count([{"prefix": "TGME49_"}], a)
-    assert r == {"available": True, "matched": 2, "total": 3} and type(r["matched"]) is int
-    assert fake.calls["count"][-1][1] == ["TGME49_1", "TGME49_2", "ENSG1"]
+    assert r == {"available": True, "matched": 2, "total": 4} and type(r["matched"]) is int
     assert genomes.count([{"prefix": "X"}], None) == {"available": False}
-    assert genomes.count([{"regex": "("}], a) == {"available": True, "error": "bad regex '(' in pattern"}
+    assert genomes.count([{"regex": "("}], a)["error"].startswith("invalid regex '('")
 
 
-def test_count_rpc_uses_open_dataset(fake, monkeypatch):
+def test_count_rpc_uses_open_dataset(monkeypatch):
     monkeypatch.setattr(rpc.S.live, "session", None)
     assert rpc.HANDLERS["genomes.count"](patterns=[{"prefix": "A"}]) == {"available": False}
     monkeypatch.setattr(rpc.S.live, "session", types.SimpleNamespace(adata=make_adata(["A1", "B1"])))
     assert rpc.HANDLERS["genomes.count"](patterns=[{"prefix": "A"}]) == {"available": True, "matched": 1, "total": 2}
 
 
-def test_sniff(fake):
-    r = genomes.sniff("../sub/ToxoDB-68 ME49.gff.gz", "##gff-version 3\nTGME49_1\n")
-    assert r == {"available": True, "taxon_id": 5811, "build": "ME49", "id_prefix": "TGME49_", "source": None}
-    path, text = fake.calls["sniff"][-1]
-    assert text == "##gff-version 3\nTGME49_1\n"
-    assert os.path.basename(path) == "ToxoDB-68_ME49.gff", "basename only, spaces sanitized, .gz removed"
-    assert not os.path.exists(os.path.dirname(path)), "the temp dir is removed"
-    assert os.path.dirname(os.path.dirname(path)) == tempfile.gettempdir()
+GFF = "##gff-version 3\n##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=5811\n" + "".join(
+    f"chr1\tVEuPathDB\tprotein_coding_gene\t1\t9\t.\t+\t.\tID=TGME49_{200010 + i};Name=g\n" for i in range(5)
+)
+
+
+def test_sniff(monkeypatch):
+    seen = []
+    from sclab import genomes as g
+
+    real = g.sniff_annotation
+    monkeypatch.setattr(g, "sniff_annotation", lambda p, registry=None: (seen.append(p), real(p, registry=registry))[1])
+    r = genomes.sniff("../sub/ToxoDB-68 ME49.gff.gz", GFF)
+    assert r == {"available": True, "taxon_id": "5811", "build": None, "id_prefix": "TGME49_", "source": "VEuPathDB", "organism": "Toxoplasma gondii"}
+    assert os.path.basename(seen[-1]) == "ToxoDB-68_ME49.gff", "basename only, spaces sanitized, .gz removed"
+    assert not os.path.exists(os.path.dirname(seen[-1])), "the temp dir is removed"
+    assert os.path.dirname(os.path.dirname(seen[-1])) == tempfile.gettempdir()
+    assert genomes.sniff("a.gff", GFF, doc(orgs=[TG]))["organism"] == "Toxoplasma lab", "the user's organism first"
     assert rpc.HANDLERS["genomes.sniff"](name="x.gtf", head="a\tb\n")["available"] is True
 
 
-# ---------------------------------------------------------------- dataset_info.get pass-through
-class _Session:
-    def __init__(self, adata):
-        self.adata = adata
-
-    def _info(self):
-        return {"info": {}, "checklist": [], "cellxgene": [], "fields": [], "suggested": {}}
-
-
-class WithRegistry(_Session):
-    def __init__(self, adata):
-        super().__init__(adata)
-        self.seen = []
-
-    def dataset_info(self, registry=None):
-        self.seen.append(registry)
-        return self._info()
+def test_guess(monkeypatch):
+    d = doc(orgs=[TG], gens=[RH])
+    g = genomes.guess(d, ids=[f"TGRH_{i}" for i in range(20)])
+    assert g == [{"organism": "Toxoplasma lab", "genome": "RH", "evidence": "TGRH_ prefix", "confidence": "medium", "genome_id": "genome:RH"}]
+    g = genomes.guess(doc(), ids=[f"ENSG{i:011d}" for i in range(20)], header={"genome-build": "GRCh38.p14", "other": "x"})
+    assert g[0]["genome"] == "GRCh38.p14" and g[0]["genome_id"] == "builtin:GRCh38" and g[0]["evidence"] == "#!genome-build"
+    a = make_adata([f"ENSMUSG{i:011d}" for i in range(20)])
+    monkeypatch.setattr(rpc.S.live, "session", types.SimpleNamespace(adata=a))
+    out = rpc.HANDLERS["genomes.guess"](doc=doc())["guesses"]
+    assert out[0]["organism"] == "Mus musculus" and out[0]["genome"] is None and out[0]["genome_id"] == "builtin:mus-musculus-ensembl"
+    assert genomes.guess(doc()) == []
 
 
-class WithoutRegistry(_Session):
-    def dataset_info(self):
-        return self._info()
-
-
-def test_dataset_info_registry_passthrough(fake, monkeypatch):
+def test_dataset_info_registry(monkeypatch):
     seen = []
-
-    def guess_genomes(adata, registry=None):
-        seen.append(registry)
-        return []
-
     import sclab.tools.annotate as annotate
 
-    monkeypatch.setattr(annotate, "guess_genomes", guess_genomes)
+    real = annotate.guess_genomes
+    monkeypatch.setattr(annotate, "guess_genomes", lambda adata, registry=None: (seen.append(registry), real(adata, registry))[1])
+
+    class S:
+        def __init__(self, adata):
+            self.adata, self.seen = adata, []
+
+        def dataset_info(self, registry=None):
+            self.seen.append(registry)
+            return {"info": {}, "checklist": [], "cellxgene": [], "fields": [], "suggested": {}}
+
     a = make_adata(["g1", "g2"])
     a.obs["sample_id"] = ["s1", "s2"]
-    d = doc(gens=[ent("genome:ME49", 9)])
-    s = WithRegistry(a)
-    out = dataset_info.get(s, registry=d)
-    assert s.seen == [{"registry": {"version": 1, "organisms": [], "genomes": [{"id": "genome:ME49", "name": "ME49"}], "annotations": []}}]
-    assert seen == s.seen and out["by"] == "sample_id"
-    # no registry: nothing passed
-    s2 = WithRegistry(a)
+    s = S(a)
+    out = dataset_info.get(s, registry=doc(orgs=[TG], gens=[RH]))
+    assert s.seen[0].genomes[0]["id"] == "genome:RH" and seen[0] is s.seen[0] and out["by"] == "sample_id"
+    s2 = S(a)
     seen.clear()
     dataset_info.get(s2)
-    assert s2.seen == [None] and seen == [None]
-    # a session that doesn't take the keyword: called as before
-    out = dataset_info.get(WithoutRegistry(a), registry=d)
-    assert out["by"] == "sample_id"
-
-
-def test_dataset_info_registry_ignored_by_old_sclab(fake, monkeypatch):
-    seen = []
-
-    def guess_genomes(adata):  # no registry keyword
-        seen.append("called")
-        return []
-
-    import sclab.tools.annotate as annotate
-
-    monkeypatch.setattr(annotate, "guess_genomes", guess_genomes)
-    a = make_adata(["g1"])
-    s = WithRegistry(a)
-    dataset_info.get(s, registry=doc(gens=[ent("genome:ME49", 9)]))
-    assert seen == ["called"] and len(s.seen) == 1
-
-
-def test_accepts_registry():
-    assert genomes.accepts_registry(lambda x, registry=None: 0) is True
-    assert genomes.accepts_registry(lambda x, **kw: 0) is True
-    assert genomes.accepts_registry(lambda x: 0) is False
-    assert genomes.accepts_registry(WithRegistry(None).dataset_info) is True
-    assert genomes.accepts_registry(WithoutRegistry(None).dataset_info) is False
+    assert s2.seen == [None] and seen == [None], "no registry: the built-ins, no ids"

@@ -2562,8 +2562,26 @@ def dataset_info_get(by: str | None = None, columns: list | None = None, registr
 
 @method("genomes.features")
 def genomes_features():
-    """Which parts of ``sclab.genomes`` this sclab has (sclab_web.genomes.features)."""
+    """Whether this sclab has ``sclab.genomes`` (sclab_web.genomes.features)."""
     return genomes.features()
+
+
+@method("genomes.presets")
+def genomes_presets():
+    """sclab's built-in organisms, genomes and annotation releases (``presets().to_dict()``)."""
+    return {"registry": genomes.presets()}
+
+
+@method("genomes.load")
+def genomes_load(doc: dict):
+    """The user's entries merged over the built-ins (sclab_web.genomes.load): ``{"registry", "errors"}``."""
+    return genomes.load(doc)
+
+
+@method("genomes.check")
+def genomes_check(doc: dict, section: str, entry: dict):
+    """One entry's problems as sclab sees them (sclab_web.genomes.check): ``{"error", "patterns"}``."""
+    return genomes.check(doc, section, entry)
 
 
 @method("genomes.count")
@@ -2573,9 +2591,16 @@ def genomes_count(patterns: list):
 
 
 @method("genomes.sniff")
-def genomes_sniff(name: str, head: str):
+def genomes_sniff(name: str, head: str, doc: dict | None = None):
     """The taxon, build and ID prefix an annotation file's head says (sclab_web.genomes.sniff)."""
-    return genomes.sniff(name, head)
+    return genomes.sniff(name, head, doc)
+
+
+@method("genomes.guess")
+def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict | None = None):
+    """``guess_genomes`` with the user's registry: of a file's gene ``ids`` (and GTF/GFF ``header``), else of the open
+    dataset (sclab_web.genomes.guess): ``{"guesses": [...]}``."""
+    return {"guesses": genomes.guess(doc, S.adata if ids is None else None, ids, header)}
 
 
 @method("dataset_info.samples")

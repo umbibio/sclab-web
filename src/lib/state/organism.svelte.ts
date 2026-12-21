@@ -5,7 +5,7 @@
 // first genes: ids, then symbol case; the left panel's Datasets section), and the gene-overlap check of a step's
 // gene-keyed file against the dataset's genes (the step panel's amber line).
 import type { LibraryFile } from '../files';
-import { datasetGeneSet, fileGenes, geneOverlap, guessFile, guessGenes, guessGenomeColumn, guessTags, type Guess } from '../organisms';
+import { datasetGeneSet, fileGenes, fromSclab, geneOverlap, guessFile, guessGenes, guessGenomeColumn, guessInput, guessTags, type Guess } from '../organisms';
 import { dataset } from './dataset.svelte';
 import { genomeStore } from './genomes.svelte';
 import { geneIdColumn } from './genes';
@@ -98,6 +98,21 @@ export const guessable = (name: string) => /\.(csv|tsv|txt|gmt|gmx|gtf|gff3?)$/i
 /** What reads a file's first bytes. */
 export type HeadReader = (bytes: number) => Promise<string>;
 
+/** A file's genomes from its first bytes: sclab's guess_genomes with the user's registry (genomes.guess) where Python
+ *  runs, the JS rules for what it doesn't guess (symbol case) and where it doesn't run. */
+async function guessFileHead(name: string, head: string): Promise<Guess> {
+  await genomeStore.detect();
+  const input = genomeStore.python ? guessInput(name, head) : null;
+  if (input?.ids.length) {
+    const r = await runtime.backend.call('genomes.guess', { doc: genomeStore.forBackend, ids: input.ids, header: input.header }).catch(() => null);
+    // a table's notes column with a few ids says nothing (under 5%: "low")
+    const g = r ? fromSclab(r.guesses, genomeStore.reg, { dropLow: true, kind: input.kind }) : null;
+    if (g) return g;
+    if (r) return guessFile(name, head);
+  }
+  return guessFile(name, head, genomeStore.reg);
+}
+
 /** The guesses so far, by key: `sha:<sha256>` (a library file, any library: content-addressed) or `srv:<path>|<size>|
  *  <modified>` (a server file as listed). null: read, nothing found. */
 class OrgGuesses {
@@ -123,7 +138,7 @@ class OrgGuesses {
     this.reading.add(key);
     let g: Guess = null;
     try {
-      g = guessFile(name, await read(64 * 1024), genomeStore.reg);
+      g = await guessFileHead(name, await read(64 * 1024));
     } catch {
       g = null;
     } finally {
@@ -169,6 +184,18 @@ class DatasetOrganism {
     this.guess = null;
     if (!s || !s.n_vars) return;
     try {
+      // sclab's guess_genomes on the dataset (var 'genome', gene ids), the user's registry first
+      await genomeStore.detect();
+      if (key !== this.key) return;
+      if (genomeStore.python) {
+        const r = await runtime.backend.call('genomes.guess', { doc: genomeStore.forBackend }).catch(() => null);
+        if (key !== this.key) return;
+        const g = r ? fromSclab(r.guesses, genomeStore.reg) : null;
+        if (g) {
+          this.guess = g;
+          return;
+        }
+      }
       // 10x's var 'genome' column ("GRCh38", "mm10"): its values as they are, the most genes first
       if (s.var_columns.includes('genome')) {
         const cats = await runtime.backend.call('columns.categories', { axis: 'var', column: 'genome' }).catch(() => null);

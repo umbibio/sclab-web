@@ -1,12 +1,13 @@
-"""The Genomes page's Python side (docs/contracts/genomes.md): the registry of organisms, genomes and annotation
-releases, over sclab's ``sclab.genomes`` when the installed sclab has it (feature-detected at run time: every function
-here works without it, as "not available").
+"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (sclab 0.5.0.dev85+).
 
-- :func:`features`: which of ``sclab.genomes``' functions exist (``load``, ``count_matches``, ``sniff_annotation``).
-- :func:`registry`: the app's file document as sclab's registry (``sclab.genomes.load``), for the ``registry=`` keyword of
-  ``guess_genomes``, ``dataset_info.check`` and ``Session.dataset_info`` (:func:`accepts_registry`); None without one.
-- :func:`count`: how many of the open dataset's genes a genome's ID patterns match (``count_matches``).
+- :func:`presets`: sclab's built-in entries (``presets().to_dict()``).
+- :func:`load`: the user's entries merged over the built-ins (``load``), entries sclab refuses left out and listed.
+- :func:`registry`: the same as sclab's ``Registry``, for the ``registry=`` keyword of ``guess_genomes``,
+  ``dataset_info.check`` and ``Session.dataset_info``.
+- :func:`check`: one entry's problems as sclab sees them (the form's errors).
+- :func:`count`: how many of the open dataset's genes ID patterns match (``count_matches``).
 - :func:`sniff`: the taxon, build and ID prefix of an annotation's head (``sniff_annotation``).
+- :func:`guess`: ``guess_genomes`` with the user's registry, of the open dataset or of a file's gene ids and header.
 - Storage (kernel only, :func:`saved` / :func:`save`; installed by :func:`install`): the user's entries in the sidecar
   ``<root>/.sclab/genomes.json``::
 
@@ -15,13 +16,11 @@ here works without it, as "not available").
   Every entry is a dict with a string ``id`` and a numeric ``modified`` (ms since the epoch; app-only: stripped before
   sclab sees an entry). ``save`` merges the app's document into the file per entry id: the newer ``modified`` wins (a
   tie: the incoming one); ``deleted`` holds tombstones (the time of the delete): an entry not newer than its tombstone
-  is dropped, a newer one drops the tombstone. Pure Python: imports nothing of sclab at module level.
+  is dropped, a newer one drops the tombstone.
 """
 
 from __future__ import annotations
 
-import importlib
-import inspect
 import json
 import os
 import re
@@ -34,87 +33,120 @@ SECTIONS = ("organisms", "genomes", "annotations")
 VERSION = 1
 
 
-# ---------------------------------------------------------------- sclab.genomes, when there
-def _mod():
-    try:
-        return importlib.import_module("sclab.genomes")
-    except Exception:  # noqa: BLE001 - absent in this sclab (or broken): the features are off
-        return None
+def _g():
+    from sclab import genomes
+
+    return genomes
 
 
 def features() -> dict:
-    """``{"available", "load", "count", "sniff"}``: whether ``sclab.genomes`` imports and has each function."""
-    m = _mod()
-    return {
-        "available": m is not None,
-        "load": callable(getattr(m, "load", None)),
-        "count": callable(getattr(m, "count_matches", None)),
-        "sniff": callable(getattr(m, "sniff_annotation", None)),
-    }
+    """``{"available"}``: whether ``sclab.genomes`` imports (an older sclab on a server: the app's JS fallbacks)."""
+    try:
+        _g()
+        return {"available": True}
+    except Exception:  # noqa: BLE001 - an sclab before dev85
+        return {"available": False}
 
 
-def _entries(doc: Any) -> int:
+def clean(doc: Any) -> dict:
+    """``doc`` as sclab's ``load`` takes it: the v1 sections only, each entry without the app-only ``modified``."""
+    out: dict = {"version": VERSION}
     if not isinstance(doc, dict):
-        return 0
-    return sum(len(doc.get(s) or []) for s in SECTIONS if isinstance(doc.get(s), list))
-
-
-def clean(doc: dict) -> dict:
-    """``doc`` without the app-only keys: the top-level ``deleted`` and each entry's ``modified``."""
-    out = {}
-    for k, v in doc.items():
-        if k == "deleted":
-            continue
-        if k in SECTIONS and isinstance(v, list):
-            v = [{a: b for a, b in e.items() if a != "modified"} if isinstance(e, dict) else e for e in v]
-        out[k] = v
+        return out
+    for s in SECTIONS:
+        v = doc.get(s)
+        if isinstance(v, list):
+            out[s] = [{a: b for a, b in e.items() if a != "modified"} if isinstance(e, dict) else e for e in v]
     return out
 
 
-def registry(doc: dict | None):
-    """sclab's registry for the app's document (``sclab.genomes.load``), None when sclab has no ``load`` or the document
-    has no entries (sclab then uses its presets, as without a registry)."""
-    if not _entries(doc):
-        return None
-    load = getattr(_mod(), "load", None)
-    if not callable(load):
-        return None
-    return load(clean(doc))
+def presets() -> dict:
+    """sclab's built-in entries, normalized (``presets().to_dict()``)."""
+    return _g().presets().to_dict()
 
 
-_ACCEPTS: dict = {}
-
-
-def accepts_registry(fn: Callable) -> bool:
-    """Whether ``fn`` takes a ``registry`` keyword (inspect.signature, cached by the underlying function)."""
-    key = getattr(fn, "__func__", fn)
+def _accepted(doc: dict) -> tuple[dict, list]:
+    """The largest prefix-wise part of ``doc`` sclab's ``load`` accepts: the whole document when it loads, else entry by
+    entry (organisms, genomes, annotations; each kept if the document so far plus it loads). The refused entries:
+    ``[{"section", "id", "message"}]``."""
+    g = _g()
+    doc = clean(doc)
     try:
-        return _ACCEPTS[key]
-    except (KeyError, TypeError):
+        g.load(doc)
+        return doc, []
+    except ValueError:
         pass
+    ok: dict = {"version": VERSION, "organisms": [], "genomes": [], "annotations": []}
+    errors = []
+    for s in SECTIONS:
+        for e in doc.get(s) or []:
+            trial = {**ok, s: [*ok[s], e]}
+            try:
+                g.load(trial)
+            except ValueError as err:
+                eid = e.get("id") if isinstance(e, dict) else None
+                errors.append({"section": s, "id": eid if isinstance(eid, str) else "", "message": str(err)})
+                continue
+            ok = trial
+    return ok, errors
+
+
+def load(doc: Any) -> dict:
+    """``{"registry": load(doc).to_dict(), "errors"}``: the user's entries (the app's document) over the built-ins;
+    entries sclab refuses are left out and listed (``{"section", "id", "message"}``)."""
+    ok, errors = _accepted(doc if isinstance(doc, dict) else {})
+    return {"registry": _g().load(ok).to_dict(), "errors": errors}
+
+
+def registry(doc: Any):
+    """sclab's ``Registry`` of the app's document (refused entries left out); None without a document."""
+    if not isinstance(doc, dict):
+        return None
+    return _g().load(_accepted(doc)[0])
+
+
+_WHERE = re.compile(r"^(?:organisms|genomes|annotations) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
+
+
+def _detail(e: Exception) -> str:
+    """sclab's message without the entry it names (the form shows it beside the field)."""
+    return re.sub(r" at position \d+$", "", _WHERE.sub("", str(e)))
+
+
+def check(doc: Any, section: str, entry: dict) -> dict:
+    """One entry's problems as sclab sees them, for the form: ``{"error": text | None, "patterns": [text | None]}``.
+    ``patterns``: each ID pattern's own (``count_matches`` on no genes: a regex Python can't compile); ``error``: what
+    ``load`` says of the user's entries with ``entry`` in place of the one with its id (or added)."""
+    g = _g()
+    out: dict = {"error": None, "patterns": []}
+    if section == "genomes":
+        for p in entry.get("id_patterns") or []:
+            try:
+                g.count_matches([p], [])
+                out["patterns"].append(None)
+            except ValueError as e:
+                out["patterns"].append(_detail(e))
+    base = clean(doc if isinstance(doc, dict) else {})
+    e = {a: b for a, b in entry.items() if a != "modified"}
+    others = {**base, section: [x for x in base.get(section) or [] if not (isinstance(x, dict) and x.get("id") == e.get("id"))]}
+    ok = _accepted(others)[0]  # the user's other entries that load: only this entry's problem counts
     try:
-        ps = inspect.signature(fn).parameters
-        ok = "registry" in ps or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in ps.values())
-    except (TypeError, ValueError):
-        ok = False
-    try:
-        _ACCEPTS[key] = ok
-    except TypeError:
-        pass
-    return ok
+        g.load({**ok, section: [*ok.get(section, []), e]})
+    except ValueError as err:
+        out["error"] = _detail(err)
+    return out
 
 
 def count(patterns: list, adata) -> dict:
-    """How many genes of ``adata`` the ID ``patterns`` (``{"prefix" | "regex", "label"?, "strain"?}``) match:
-    ``{"available": True, "matched", "total"}``; ``{"available": False}`` without ``count_matches`` or a dataset;
-    ``{"available": True, "error"}`` when sclab refuses the patterns (a bad regex)."""
-    fn = getattr(_mod(), "count_matches", None)
-    if not callable(fn) or adata is None:
+    """How many genes of ``adata`` the ID ``patterns`` (``{"prefix" | "regex", "label"?}``) match:
+    ``{"available": True, "matched", "total"}``; ``{"available": False}`` without a dataset; ``{"available": True,
+    "error"}`` when sclab refuses the patterns (a bad regex)."""
+    if adata is None:
         return {"available": False}
     try:
-        r = fn(patterns, list(adata.var_names))
-    except Exception as e:  # noqa: BLE001 - a bad regex is the user's to fix
-        return {"available": True, "error": str(e)}
+        r = _g().count_matches(patterns, list(adata.var_names))
+    except ValueError as e:  # a bad regex is the user's to fix
+        return {"available": True, "error": _detail(e)}
     return {"available": True, "matched": int(r["matched"]), "total": int(r["total"])}
 
 
@@ -126,22 +158,37 @@ def _safe_name(name: Any) -> str:
     return base or "annotation"
 
 
-def sniff(name: str, head: str) -> dict:
-    """What an annotation file's first lines say (``sclab.genomes.sniff_annotation``): ``{"available": True,
-    "taxon_id", "build", "id_prefix", "source", "organism"?}`` (None values kept), else ``{"available": False}``.
-    ``head`` is text (the app decompresses a .gz); it goes to a temp file named ``name`` without the .gz."""
-    fn = getattr(_mod(), "sniff_annotation", None)
-    if not callable(fn):
-        return {"available": False}
+def sniff(name: str, head: str, doc: Any = None) -> dict:
+    """What an annotation file's first lines say (``sniff_annotation``, the user's registry naming the organism):
+    ``{"available": True, "taxon_id", "build", "id_prefix", "source", "organism"?}``. ``head`` is text (the app
+    decompresses a .gz); it goes to a temp file named ``name`` without the .gz."""
     d = tempfile.mkdtemp(prefix="sclab-genomes-", dir=tempfile.gettempdir())
     try:
         p = os.path.join(d, _safe_name(name))
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(head or "")
-        r = fn(p)
-        return {"available": True, **(dict(r) if r else {})}
+        r = _g().sniff_annotation(p, registry=registry(doc))
+        return {"available": True, **dict(r)}
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def guess(doc: Any, adata=None, ids: list | None = None, header: dict | None = None) -> list:
+    """``guess_genomes`` with the user's registry (records with ``genome_id``): of ``ids`` (a file's gene ids; with
+    ``header``, a GTF/GFF's header items ``{"genome-build" | "genome-version" | "species": text}``), else of ``adata``
+    (the open dataset). [] with neither."""
+    import pandas as pd
+
+    from sclab.tools.annotate import guess_genomes
+
+    reg = registry(doc if isinstance(doc, dict) else {})
+    if ids is not None:
+        var = pd.DataFrame(index=pd.Index([str(i) for i in ids], dtype=object))
+        var.attrs = {k: str(v) for k, v in (header or {}).items() if k in ("genome-build", "genome-version", "species") and v}
+        return guess_genomes(var, reg)
+    if adata is None:
+        return []
+    return guess_genomes(adata, reg)
 
 
 # ---------------------------------------------------------------- storage (kernel)

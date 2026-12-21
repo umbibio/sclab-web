@@ -165,7 +165,7 @@ class DatasetInfoState {
     this.loading = (async () => {
       try {
         const cols = this.readColumns(this.data?.fields);
-        const d = await runtime.backend.call('dataset_info.get', { by: this.by, columns: cols, ...(genomeStore.forBackend ? { registry: genomeStore.forBackend as unknown as GenomesFileWire } : {}) });
+        const d = await runtime.backend.call('dataset_info.get', { by: this.by, columns: cols, registry: genomeStore.forBackend });
         // the columns depend on the fields: the first read names them
         const want = this.readColumns(d.fields);
         const more = want.filter((c) => !cols.includes(c));
@@ -456,8 +456,8 @@ class DatasetInfoState {
   get suggestion() {
     const s = this.data?.suggest;
     const g = s?.genomes[0] ?? null;
-    if (g) return { assembly: g.assembly, annotation: g.annotation, organism: g.organism, evidence: g.evidence, organismId: s?.organism?.id ?? null };
-    if (s?.organism) return { assembly: null, annotation: null, organism: s.organism.label, evidence: s.organism.evidence, organismId: s.organism.id };
+    if (g) return { assembly: g.assembly, annotation: g.annotation, organism: g.organism, evidence: g.evidence, organismId: s?.organism?.id ?? null, id: g.id ?? null };
+    if (s?.organism) return { assembly: null, annotation: null, organism: s.organism.label, evidence: s.organism.evidence, organismId: s.organism.id, id: null };
     return null;
   }
   showSuggest() {
@@ -468,7 +468,8 @@ class DatasetInfoState {
     this.suggesting = false;
     if (!s) return;
     const out: Info = {};
-    if (s.assembly) out.genome = this.genomeWith({ assembly: s.assembly, ...(s.annotation ? { annotation: s.annotation } : {}) });
+    // sclab's suggestion names its registry genome: the persisted link
+    if (s.assembly) out.genome = this.genomeWith({ assembly: s.assembly, ...(s.annotation ? { annotation: s.annotation } : {}), ...(s.id ? { id: s.id } : {}) });
     if (s.organismId && !this.info.organism_ontology_term_id) out.organism_ontology_term_id = s.organismId;
     if (s.organism && !this.info.organism) out.organism = s.organism;
     if (Object.keys(out).length) await this.save(out);

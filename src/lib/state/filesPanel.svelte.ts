@@ -151,7 +151,7 @@ export class OrgDialog {
   /** the registry's genomes (ids) under their organisms (the user's first, then the built-ins) */
   get presets(): { organism: string; genomes: string[] }[] {
     const reg = genomeStore.reg;
-    return reg.organisms.map((o) => ({ organism: o.name, genomes: reg.genomes.filter((g) => g.organism === o.id).map((g) => g.id) })).filter((x) => x.genomes.length);
+    return reg.organisms.map((o) => ({ organism: o.name, genomes: reg.genomes.filter((g) => g.organism === o.id && !g.organism_level).map((g) => g.id) })).filter((x) => x.genomes.length);
   }
 
   /** the free-text chips (no registry genome): each gets an organism select */

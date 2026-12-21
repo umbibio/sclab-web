@@ -1,20 +1,24 @@
 // The genome registry in the app (docs/contracts/genomes.md; rules: src/lib/genomes.ts): the user's entries, kept in
 // this browser (localStorage) and, with a kernel connected, on the server too (<root>/.sclab/genomes.json through
 // genomes.saved / genomes.save; per entry the newer copy wins, deletes as tombstones); the merged registry every tag,
-// picker and guess reads; the live counts of gene ID patterns on the open dataset's genes (sclab's count_matches through
-// genomes.count when the backend has it, else the JS matcher); the GFF/GTF sniff (sniff_annotation through
-// genomes.sniff, else the JS sniff).
+// picker and guess reads (sclab's load() through genomes.load, over its presets() through genomes.presets; until Python
+// answers, or without it, the JS merge over the bundled snapshot); the forms' checks (genomes.check); the live counts of
+// gene ID patterns on the open dataset's genes (count_matches through genomes.count, else the JS matcher); the GFF/GTF
+// sniff (sniff_annotation through genomes.sniff, else the JS sniff).
 import { KernelBackend } from '../backend/kernel/client';
 import type { GenomesFileWire } from '../backend/protocol';
 import {
   countMatches,
+  derivedBuildRegex,
   emptyDoc,
+  fromWire,
   forSclab,
   GENOMES_TEXT as T,
   merge,
   mergeNewer,
   newId,
   patternText,
+  PRESETS,
   readDoc,
   regexError,
   sniffAnnotation,
@@ -28,6 +32,7 @@ import {
   type Registry,
   type Section,
   type Sniff,
+  wirePattern,
 } from '../genomes';
 import { dataset } from './dataset.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
@@ -62,14 +67,17 @@ const sameDoc = (a: GenomesDoc, b: GenomesDoc) => JSON.stringify(a) === JSON.str
 class GenomeStore {
   /** the user's entries (with tombstones) */
   user = $state.raw<GenomesDoc>(readLocal());
-  /** the merged registry: built-ins and the user's */
-  reg: Registry = $derived(merge(this.user));
+  /** sclab's built-ins: the bundled snapshot, then the backend's presets() */
+  presets = $state.raw<Registry>(PRESETS);
+  /** the merged registry, built-ins and the user's: the JS merge at once, sclab's load() when it answers */
+  reg = $state.raw<Registry>(merge(this.user, PRESETS));
+  private loadSeq = 0;
   /** the server copy is in use */
   onServer = $state(false);
   /** tests: a fake server (else the connected kernel's) */
   serverOverride = $state.raw<GenomeServer | null>(null);
-  /** what the backend's sclab has (sclab.genomes): count_matches, sniff_annotation, load */
-  features = $state.raw<{ count: boolean; sniff: boolean; load: boolean }>({ count: false, sniff: false, load: false });
+  /** the backend's sclab has sclab.genomes (the mock and older servers don't: the JS fallbacks) */
+  python = $state(false);
   private featuresFor: unknown = null;
   private syncedFor: GenomeServer | null = null;
 
@@ -106,16 +114,41 @@ class GenomeStore {
     }
   }
 
-  /** What the backend's sclab offers (once per backend). */
-  async detect() {
+  /** Whether the backend's sclab has sclab.genomes, and its presets (once per backend). */
+  detect(): Promise<void> {
     const b = runtime.backend;
-    if (this.featuresFor === b) return;
+    if (this.featuresFor === b && this.detecting) return this.detecting;
     this.featuresFor = b;
+    this.detecting = (async () => {
+      try {
+        this.python = !!(await b.call('genomes.features', {})).available;
+        if (this.python) this.presets = fromWire((await b.call('genomes.presets', {})).registry);
+      } catch {
+        this.python = false;
+      }
+      await this.refresh();
+    })();
+    return this.detecting;
+  }
+  private detecting: Promise<void> | null = null;
+
+  /** The merged registry again: the JS merge now, then sclab's load() (entries it refuses left out, with its message). */
+  async refresh(notify = false) {
+    const seq = ++this.loadSeq;
+    const doc = this.user;
+    this.reg = merge(doc, this.presets);
+    if (notify) for (const f of this.listeners) f();
+    if (!this.python) return;
     try {
-      const f = await b.call('genomes.features', {});
-      this.features = { count: !!f.count, sniff: !!f.sniff, load: !!f.load };
+      const r = await runtime.backend.call('genomes.load', { doc: forSclab(doc) as unknown as GenomesFileWire });
+      if (seq !== this.loadSeq) return;
+      this.reg = fromWire(
+        r.registry,
+        r.errors.map((e) => ({ id: e.id, section: e.section as Section, field: '', message: e.message })),
+      );
+      if (notify) for (const f of this.listeners) f();
     } catch {
-      this.features = { count: false, sniff: false, load: false };
+      /* the JS merge stays */
     }
   }
 
@@ -124,7 +157,7 @@ class GenomeStore {
 
   private setLocal(doc: GenomesDoc) {
     this.user = doc;
-    for (const f of this.listeners) f();
+    void this.refresh(true);
     try {
       globalThis.localStorage?.setItem(KEY, JSON.stringify(doc));
     } catch {
@@ -176,10 +209,9 @@ class GenomeStore {
     return this.write(doc);
   }
 
-  /** The user's entries as sclab's load() takes them (dataset_info.get's registry): null without any. */
-  get forBackend(): ReturnType<typeof forSclab> | null {
-    const d = forSclab(this.user);
-    return d.organisms.length || d.genomes.length || d.annotations.length ? d : null;
+  /** The user's entries as sclab's load() takes them (the registry= of dataset_info.get, genomes.guess, …). */
+  get forBackend(): GenomesFileWire {
+    return forSclab(this.user) as unknown as GenomesFileWire;
   }
 
   /** tests */
@@ -188,6 +220,10 @@ class GenomeStore {
     this.onServer = false;
     this.syncedFor = null;
     this.featuresFor = null;
+    this.detecting = null;
+    this.python = false;
+    this.presets = PRESETS;
+    this.reg = merge(this.user, PRESETS);
   }
 }
 
@@ -243,8 +279,8 @@ class PatternCounts {
     let out: { matched: number; total: number } | null = null;
     try {
       await genomeStore.detect();
-      if (genomeStore.features.count) {
-        const r = await runtime.backend.call('genomes.count', { patterns: patterns as IdPattern[] });
+      if (genomeStore.python) {
+        const r = await runtime.backend.call('genomes.count', { patterns: patterns.map(wirePattern) });
         if (r.available && r.matched != null && r.total != null) out = { matched: r.matched, total: r.total };
       }
       if (!out) out = countMatches(patterns, await this.geneNames());
@@ -294,12 +330,12 @@ export async function sniffFile(file: Blob & { name: string }, bytes = 256 * 102
   if (head.length >= bytes) head = head.slice(0, head.lastIndexOf('\n') + 1);
   const js = sniffAnnotation(file.name, head);
   await genomeStore.detect();
-  if (!genomeStore.features.sniff) return { head, sniff: js };
+  if (!genomeStore.python) return { head, sniff: js };
   try {
-    const r = await runtime.backend.call('genomes.sniff', { name: file.name, head });
+    const r = await runtime.backend.call('genomes.sniff', { name: file.name, head, doc: genomeStore.forBackend });
     if (!r.available) return { head, sniff: js };
-    const taxon = r.taxon_id != null && /^\d+$/.test(String(r.taxon_id)) ? Number(r.taxon_id) : null;
-    return { head, sniff: { taxon_id: taxon ?? js.taxon_id, build: r.build ?? js.build, id_prefix: r.id_prefix ?? js.id_prefix, source: r.source ?? js.source, organism: r.organism ?? js.organism, release: js.release } };
+    // sclab reads the head; a VEuPathDB file name adds the release (and the build it names)
+    return { head, sniff: { taxon_id: r.taxon_id ?? null, build: r.build ?? js.build, id_prefix: r.id_prefix ?? null, source: r.source ?? null, organism: r.organism ?? null, release: js.release } };
   } catch {
     return { head, sniff: js };
   }
@@ -315,18 +351,20 @@ export interface PatternRow {
   mode: 'prefix' | 'regex';
   text: string;
   label: string;
-  strain: string;
 }
 
-const rowOf = (p: IdPattern): PatternRow => ({ mode: p.regex != null ? 'regex' : 'prefix', text: p.regex ?? p.prefix ?? '', label: p.label ?? '', strain: p.strain ?? '' });
+/** A row from a pattern (a label equal to its prefix or regex, sclab's default, shows empty). */
+const rowOf = (p: IdPattern): PatternRow => {
+  const text = p.regex ?? p.prefix ?? '';
+  return { mode: p.regex != null ? 'regex' : 'prefix', text, label: p.label && p.label !== text ? p.label : '' };
+};
 
-/** A pattern row as stored: a regex typed between slashes loses them; empty label / strain left out. */
+/** A pattern row as stored: a regex typed between slashes loses them; an empty label left out. */
 export function rowPattern(r: PatternRow): IdPattern {
   const t = r.text.trim();
   const slashed = /^\/(.*)\/$/s.exec(t);
   const base: IdPattern = r.mode === 'regex' ? { regex: slashed ? slashed[1] : t } : slashed ? { regex: slashed[1] } : { prefix: t };
   if (r.label.trim()) base.label = r.label.trim();
-  if (r.strain.trim()) base.strain = r.strain.trim();
   return base;
 }
 
@@ -346,6 +384,9 @@ export class GenomeDraft {
   source = $state('');
   rows = $state<PatternRow[]>([]);
   build = $state('');
+  /** the build pattern follows the name and aliases (none typed, or the derived one): re-derived on save */
+  buildAuto = $state(true);
+  organismLevel = $state(false);
   genome = $state('');
   release = $state('');
   date = $state('');
@@ -356,6 +397,10 @@ export class GenomeDraft {
   moreOpen = $state(false);
   /** the user tried to save without a name */
   triedEmpty = $state(false);
+  /** sclab's check of the entry (genomes.check; Python only): its error, each pattern's */
+  pyError = $state('');
+  pyPatterns = $state.raw<(string | null)[]>([]);
+  private checkSeq = 0;
 
   constructor(section: Section, entry?: Partial<Entry> & { id?: string }, isNew = !entry?.id) {
     this.section = section;
@@ -370,7 +415,9 @@ export class GenomeDraft {
     this.source = String(e.source ?? '');
     this.rows = Array.isArray(e.id_patterns) ? (e.id_patterns as IdPattern[]).map(rowOf) : [];
     this.build = String(e.build_regex ?? '');
-    this.moreOpen = !!this.build;
+    this.buildAuto = !this.build || this.build === derivedBuildRegex(this.name, this.aliases);
+    this.organismLevel = !!e.organism_level;
+    this.moreOpen = (!!this.build && !this.buildAuto) || this.organismLevel;
     this.genome = String(e.genome ?? '');
     this.release = String(e.release ?? '');
     this.date = String(e.date ?? '');
@@ -383,14 +430,40 @@ export class GenomeDraft {
     return this.taxon.trim() && !/^\d+$/.test(this.taxon.trim()) ? T.digitsOnly : '';
   }
 
-  /** a row's error: "Not a valid pattern · <detail>" ('' fine; an empty row is left out, no error) */
+  /** a row's error: "Not a valid pattern · <detail>" ('' fine; an empty row is left out, no error): sclab's (Python's
+   *  regex) when it has checked, else the browser's */
   rowError(i: number): string {
     const r = this.rows[i];
     if (!r || !r.text.trim()) return '';
     const p = rowPattern(r);
+    const k = this.rowIndexInPatterns(i);
+    const py = k >= 0 ? this.pyPatterns[k] : null;
+    if (py) return T.badPattern(py);
     if (p.regex == null) return '';
     const d = p.regex ? regexError(p.regex) : T.emptyPattern;
     return d ? T.badPattern(d) : '';
+  }
+
+  /** a row's index among the stored patterns (empty rows left out) */
+  private rowIndexInPatterns(i: number): number {
+    if (!this.rows[i]?.text.trim()) return -1;
+    return this.rows.slice(0, i).filter((r) => r.text.trim()).length;
+  }
+
+  /** Ask sclab about the entry as typed (genomes.check; nothing without Python): its patterns' errors, its own. */
+  async recheck(): Promise<void> {
+    if (!genomeStore.python) return;
+    const seq = ++this.checkSeq;
+    const id = this.id || newId(this.section, (this.section === 'annotations' ? this.release : this.name) || 'new', []);
+    try {
+      const r = await runtime.backend.call('genomes.check', { doc: genomeStore.forBackend, section: this.section, entry: this.entry(id) as unknown as Record<string, unknown> });
+      if (seq !== this.checkSeq) return;
+      this.pyPatterns = r.patterns;
+      // the patterns' errors show on their rows
+      this.pyError = r.error && !r.patterns.some((x) => x && r.error!.includes(x)) ? r.error : '';
+    } catch {
+      /* the browser's checks stay */
+    }
   }
 
   /** a row's duplicate: "Also used by GT1" (other genomes with the same pattern) */
@@ -413,7 +486,7 @@ export class GenomeDraft {
   }
 
   get valid(): boolean {
-    if (!this.named || this.taxonError || this.buildError) return false;
+    if (!this.named || this.taxonError || this.buildError || this.pyError) return false;
     if (this.section === 'genomes') return !!this.organism && this.rows.every((_, i) => !this.rowError(i));
     if (this.section === 'annotations') return !!this.genome;
     return true;
@@ -429,13 +502,16 @@ export class GenomeDraft {
     const opt = (v: string) => v.trim() || null;
     if (this.section === 'organisms') {
       const o: OrganismEntry = { id, name: this.name.trim() };
-      if (this.taxon.trim()) o.taxon_id = Number(this.taxon.trim());
+      if (this.taxon.trim()) o.taxon_id = this.taxon.trim();
       if (this.strain.trim()) o.strain = this.strain.trim();
       return o;
     }
     if (this.section === 'genomes') {
       const g: GenomeEntry = { id, name: this.name.trim(), organism: this.organism, aliases: [...this.aliases], id_patterns: this.patterns };
-      if (opt(this.build)) g.build_regex = this.build.trim();
+      // sclab matches build names only through build_regex: none typed, one from the name and aliases
+      const build = this.buildAuto ? derivedBuildRegex(this.name, this.aliases) : this.build.trim();
+      if (build) g.build_regex = build;
+      if (this.organismLevel) g.organism_level = true;
       if (opt(this.source)) g.source = this.source.trim();
       return g;
     }
@@ -444,20 +520,31 @@ export class GenomeDraft {
     return a;
   }
 
-  /** Blur: save when valid and changed (a new entry gets its id now). The id, or null when not saved. */
-  commit(): Promise<string | null> {
+  /** The build pattern field typed in: it no longer follows the name. */
+  setBuild(v: string) {
+    this.build = v;
+    this.buildAuto = !v.trim();
+  }
+
+  /** Blur: save when valid (sclab's check too, with Python) and changed (a new entry gets its id now). The id, or null
+   *  when not saved. */
+  async commit(): Promise<string | null> {
     if (!this.named && !this.isNew) this.triedEmpty = true;
-    if (!this.valid) return Promise.resolve(null);
+    if (!this.valid) return null;
+    await this.recheck();
+    if (!this.valid) return null;
     this.triedEmpty = false;
     if (this.isNew) {
       const taken = [...genomeStore.reg[this.section].map((e) => e.id), ...Object.keys(genomeStore.user.deleted ?? {})];
       this.id = newId(this.section, this.section === 'annotations' ? this.release : this.name, taken);
     }
     const e = this.entry();
+    if (this.section === 'genomes' && this.buildAuto) this.build = (e as GenomeEntry).build_regex ?? '';
     const was = (genomeStore.user[this.section] as Entry[]).find((x) => x.id === e.id);
-    if (!this.isNew && was && stripStamp(was) === stripStamp(e)) return Promise.resolve(e.id);
+    if (!this.isNew && was && stripStamp(was) === stripStamp(e)) return e.id;
     this.isNew = false;
-    return genomeStore.put(this.section, e).then(() => e.id);
+    await genomeStore.put(this.section, e);
+    return e.id;
   }
 
   // aliases (chips)
@@ -475,7 +562,7 @@ export class GenomeDraft {
 
   // pattern rows
   addRow() {
-    this.rows = [...this.rows, { mode: 'prefix', text: '', label: '', strain: '' }];
+    this.rows = [...this.rows, { mode: 'prefix', text: '', label: '' }];
   }
   setRow(i: number, part: Partial<PatternRow>) {
     this.rows = this.rows.map((r, j) => {
@@ -485,6 +572,8 @@ export class GenomeDraft {
       if (part.text != null && n.mode === 'prefix' && /^\/.+\/$/s.test(n.text.trim())) n.mode = 'regex';
       return n;
     });
+    this.pyPatterns = [];
+    void this.recheck();
   }
   /** the row ⋯: "Use a regex" (the prefix escaped into one) / back to a prefix, "Remove" */
   toggleRegex(i: number) {
@@ -497,6 +586,8 @@ export class GenomeDraft {
   removeRow(i: number) {
     this.rowMenu = -1;
     this.rows = this.rows.filter((_, j) => j !== i);
+    this.pyPatterns = [];
+    void this.recheck();
   }
 }
 

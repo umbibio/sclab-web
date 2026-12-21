@@ -72,7 +72,7 @@
     </div>
     {@render text('assembly', T.assembly, 'genome.assembly', { list: 'info-genomes' })}
     <datalist id="info-genomes">
-      {#each genomeStore.reg.genomes as g (g.id)}<option value={g.name}>{g.organism_name}</option>{/each}
+      {#each genomeStore.reg.genomes.filter((x) => !x.organism_level) as g (g.id)}<option value={g.name}>{g.organism_name}</option>{/each}
     </datalist>
     {#if dsInfo.notInGenomes && dsInfo.drafts.assembly === undefined}
       <div class="row sub" data-info-not-in-genomes>

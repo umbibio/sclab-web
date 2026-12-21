@@ -1,7 +1,8 @@
 <!-- An entry's form (docs/contracts/genomes.md §4, replaced): Organism (Name, NCBI taxon ID + "Look up ↗", Strain; no
      taxon: the muted hint), Genome (Organism, Name, Aliases as chips, Source, the Gene ID patterns table: Starts with /
-     Regex, Label, Strain, the live count, ⋯ with "Use a regex" and "Remove"; "Add pattern"; the test line; "More
-     options" with "Build name pattern"), Annotation release (Genome, Release, Date, Source, URL, Gene table with "From
+     Regex, Label, the live count, ⋯ with "Use a regex" and "Remove"; "Then a digit"; "Add pattern"; the test line;
+     "More options" with "Build name pattern" (derived from the name and aliases until typed) and "Species-wide IDs";
+     sclab's own error of the entry), Annotation release (Genome, Release, Date, Source, URL, Gene table with "From
      GFF/GTF…"). The details panel saves on blur (`onsave`); the Add genome… dialog saves on Add. Built-ins: read-only. -->
 <script lang="ts">
   import { GENOME_SOURCES, GENOMES_TEXT as T, taxonUrl } from '../../genomes';
@@ -106,7 +107,6 @@
             <tr>
               <th scope="col">{d.rows.every((r) => r.mode === 'regex') ? T.colRegex : T.colStarts}</th>
               <th scope="col">{T.colLabel}</th>
-              <th scope="col">{T.colStrain}</th>
               <th scope="col" class="num"><span class="sr">{T.genes(0)}</span></th>
               <th scope="col"><span class="sr">{T.rowMenu}</span></th>
             </tr>
@@ -134,7 +134,6 @@
                   />
                 </td>
                 <td><input class="field" data-sc="field" name="genome-pattern-label-{i}" aria-label={T.colLabel} placeholder="ME49 genes" spellcheck="false" autocomplete="off" {readonly} value={r.label} oninput={(e) => d.setRow(i, { label: e.currentTarget.value })} onblur={blur} /></td>
-                <td><input class="field" data-sc="field" name="genome-pattern-strain-{i}" aria-label={T.colStrain} spellcheck="false" autocomplete="off" {readonly} value={r.strain} oninput={(e) => d.setRow(i, { strain: e.currentTarget.value })} onblur={blur} /></td>
                 <td class="num mut" data-gf-count={i}>{c ? T.genes(c.matched) : ''}</td>
                 <td class="rel">
                   {#if !readonly}
@@ -149,13 +148,14 @@
                 </td>
               </tr>
               {#if err}
-                <tr><td colspan="5"><span class="err" role="alert" data-gf-row-error={i}>{err}</span></td></tr>
+                <tr><td colspan="4"><span class="err" role="alert" data-gf-row-error={i}>{err}</span></td></tr>
               {:else if dup}
-                <tr><td colspan="5"><span class="amber" data-gf-row-dup={i}>{dup}</span></td></tr>
+                <tr><td colspan="4"><span class="amber" data-gf-row-dup={i}>{dup}</span></td></tr>
               {/if}
             {/each}
           </tbody>
         </table>
+        {#if d.rows.some((r) => r.mode === 'prefix')}<span class="hint" data-gf-prefix-hint>{T.prefixHint}</span>{/if}
       {/if}
       {#if !readonly}<button type="button" class="link" data-sc="link" data-gf-add-pattern onclick={() => d.addRow()}>{T.addPattern}</button>{/if}
       <span class="hint" data-gf-test>
@@ -164,7 +164,11 @@
     </div>
     <details class="more" open={d.moreOpen} ontoggle={(e) => (d.moreOpen = (e.currentTarget as HTMLDetailsElement).open)} data-gf-more>
       <summary>{T.moreOptions}</summary>
-      {@render text('build', T.buildPattern, d.build, (v) => (d.build = v), { mono: true, error: d.buildError, hint: T.buildHint })}
+      {@render text('build', T.buildPattern, d.build, (v) => d.setBuild(v), { mono: true, error: d.buildError, hint: T.buildHint })}
+      <div class="row" data-gf="organism-level">
+        <label class="check"><input type="checkbox" name="genome-organism-level" disabled={readonly} checked={d.organismLevel} onchange={(e) => ((d.organismLevel = e.currentTarget.checked), blur())} /> {T.speciesWide}</label>
+        <span class="hint">{T.speciesWideHint}</span>
+      </div>
     </details>
   {:else}
     <div class="row" data-gf="genome">
@@ -187,6 +191,7 @@
       {/if}
     </div>
   {/if}
+  {#if d.pyError}<span class="err" role="alert" data-gf-error="entry">{d.pyError}</span>{/if}
 </div>
 
 <style>
@@ -317,6 +322,13 @@
   }
   .menu button:hover {
     background: var(--sc-surface-2);
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: inherit;
+    font-size: var(--sc-fs-sm);
   }
   .more summary {
     color: var(--sc-muted);

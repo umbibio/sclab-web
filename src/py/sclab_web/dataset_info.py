@@ -111,11 +111,11 @@ def samples(adata, by: str, columns: list | None = None) -> dict:
 def suggest(adata, suggested: dict, registry=None) -> dict:
     """The Suggest link's line: ``{"genomes": [{"assembly", "annotation", "organism", "evidence"}], "organism": {"id",
     "label"} | None}`` from ``Session.dataset_info()``'s ``suggested`` (guess_genomes) and the evidence of each guess.
-    ``registry``: sclab's registry (sclab_web.genomes.registry), handed to guess_genomes when it takes one."""
+    ``registry``: sclab's registry (sclab_web.genomes.registry) for guess_genomes (records with ``genome_id``)."""
     try:
         from sclab.tools.annotate import guess_genomes
 
-        guessed = guess_genomes(adata, registry=registry) if registry is not None and genomes_mod.accepts_registry(guess_genomes) else guess_genomes(adata)
+        guessed = guess_genomes(adata, registry)
     except Exception:  # noqa: BLE001 - a suggestion is optional
         guessed = []
     evidence = {(g.get("genome"), g.get("organism")): g.get("evidence") for g in guessed}
@@ -136,15 +136,12 @@ def suggest(adata, suggested: dict, registry=None) -> dict:
 
 
 def get(session, by: str | None = None, columns: list | None = None, registry: dict | None = None) -> dict:
-    """``Session.dataset_info()`` and the editor's extras (module docstring). ``registry``: the Genomes page's document;
-    sclab's registry of it goes to ``Session.dataset_info`` and ``guess_genomes`` where they take one."""
+    """``Session.dataset_info()`` and the editor's extras (module docstring). ``registry``: the Genomes page's document
+    (the user's entries); sclab's registry of it goes to ``Session.dataset_info`` and ``guess_genomes`` (suggestions
+    with the genome's ``"id"``, hints for genomes it doesn't know). None: the built-ins, no ids."""
     adata = session.adata
     reg = genomes_mod.registry(registry)
-    if reg is not None and genomes_mod.accepts_registry(session.dataset_info):
-        out = dict(session.dataset_info(registry=reg))
-    else:
-        reg = None
-        out = dict(session.dataset_info())
+    out = dict(session.dataset_info(registry=reg))
     out["suggest"] = suggest(adata, out.get("suggested") or {}, reg)
     out["row_columns"] = row_columns(adata)
     if by is not None and by not in out["row_columns"]:

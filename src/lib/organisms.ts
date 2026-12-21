@@ -12,11 +12,13 @@
 //   3. symbol case, a weak hint: mostly ALL CAPS human, mostly Capitalized mouse (confidence low, assumed genome).
 // A guess shows as a suggested tag (dashed) until the user confirms or edits it.
 //
-// The genome registry (genomes.ts, docs/contracts/genomes.md): with a registry (`reg`), the user's genomes' gene ID
-// patterns come first (a user copy with a built-in's prefix wins, the built-in isn't reported as well), their build
-// patterns and aliases name genomes in headers, and every guess carries its genome's id (`genome_id`). Without one, the
-// guesses are the built-in rules' alone, unchanged.
-import { findGenome, ORIGIN, userRules, type Registry } from './genomes.ts';
+// Where Python runs, sclab's guess_genomes does the guessing with the user's registry (genomes.guess; its records read
+// here by fromSclab); these rules are the fallback (the mock backend, an older server) and add what sclab doesn't guess
+// (symbol case, genome-prefixed symbols). With a registry (`reg`), the user's genomes' gene ID patterns come first (a
+// user copy with a built-in's prefix wins, the built-in isn't reported as well), build names match genomes through their
+// build_regex only (sclab's rule), and every guess carries its genome's id (`genome_id`). Without one, the guesses are
+// the built-in rules' alone, unchanged.
+import { buildMatches, ORIGIN, userRules, type Registry } from './genomes.ts';
 
 /** The presets of the Genomes… dialog and the filter menu, in this order, each with its organism. Per organism, the first
  *  is the most recent (the one an organism-only guess suggests). */
@@ -50,6 +52,26 @@ const KNOWN: [RegExp, string][] = [
   [/^(ME49|GT1|VEG)$/, 'toxoplasma'],
   [/^3D7$/, 'plasmodium'],
 ];
+
+/** The registry ids of the organisms these rules name (sclab's presets). */
+export const ORGANISM_IDS: Readonly<Record<string, string>> = {
+  human: 'builtin:homo-sapiens',
+  mouse: 'builtin:mus-musculus',
+  rat: 'builtin:rattus-norvegicus',
+  zebrafish: 'builtin:danio-rerio',
+  chicken: 'builtin:gallus-gallus',
+  pig: 'builtin:sus-scrofa',
+  cow: 'builtin:bos-taurus',
+  macaque: 'builtin:macaca-mulatta',
+  dog: 'builtin:canis-lupus-familiaris',
+  frog: 'builtin:xenopus-tropicalis',
+  fly: 'builtin:drosophila-melanogaster',
+  worm: 'builtin:caenorhabditis-elegans',
+  yeast: 'builtin:saccharomyces-cerevisiae-s288c',
+  arabidopsis: 'builtin:arabidopsis-thaliana',
+  toxoplasma: 'builtin:toxoplasma-gondii',
+  plasmodium: 'builtin:plasmodium-falciparum',
+};
 
 /** A genome's organism: the user's choice for a free-text genome (`custom`), a preset's, a known alias's; else null. */
 export function organismOf(genome: string, custom: Readonly<Record<string, string>> = {}): string | null {
@@ -163,14 +185,64 @@ export function guessFromIds(values: readonly string[], reg?: Registry): Guess {
   );
 }
 
-/** With a registry: each guess's genome id (its name, alias or build pattern; a user's first). */
+/** With a registry: each guess's genome id (a genome of that name, else the first whose build_regex matches, sclab's
+ *  rule). */
 function withIds(g: GenomeGuess[], reg?: Registry): GenomeGuess[] {
   if (!reg) return g;
   return g.map((x) => {
     if (x.genome_id || !x.genome) return x;
-    const e = findGenome(reg, x.genome);
+    // a built-in strain the ID rules name ("ME49"): that genome; a build name: build_regex
+    const e = reg.genomes.find((r) => r[ORIGIN] === 'preset' && !r.organism_level && r.name === x.genome) ?? reg.genomes.find((r) => buildMatches(r, x.genome!));
     return e ? { ...x, genome_id: e.id } : x;
   });
+}
+
+/** guess_genomes' records (genomes.guess) as the app's guesses: an organism-level match (genome null) suggests the
+ *  organism's first named genome in the registry (`assumed`); the evidence said as the app says it ("ENSG prefix" →
+ *  "ENSG gene IDs", "var['genome']" → "the genome column", a header item → "the GTF header"). `low` records (under 5%
+ *  of the ids) left out when `dropLow`. null: none. */
+export function fromSclab(records: readonly { organism: string | null; genome: string | null; evidence: string; confidence: GenomeGuess['confidence']; genome_id?: string | null }[], reg: Registry, opts: { dropLow?: boolean; kind?: string } = {}): Guess {
+  const out: GenomeGuess[] = [];
+  for (const r of records) {
+    if (opts.dropLow && r.confidence === 'low') continue;
+    const ev = r.evidence;
+    const evidence = / prefix$/.test(ev) ? ev.replace(/ prefix$/, ' gene IDs') : ev === "var['genome']" ? 'the genome column' : ev.startsWith('#') ? `the ${opts.kind ?? 'GFF'} header` : ev;
+    const entry = r.genome_id ? reg.genomes.find((g) => g.id === r.genome_id) : null;
+    if (r.genome) {
+      out.push({ organism: r.organism, genome: entry && !entry.organism_level ? entry.name : r.genome, evidence, confidence: r.confidence, ...(entry && !entry.organism_level ? { genome_id: entry.id } : {}) });
+      continue;
+    }
+    const orgId = entry?.organism ?? reg.organisms.find((o) => o.name === r.organism)?.id;
+    const latest = orgId ? reg.genomes.find((g) => g.organism === orgId && !g.organism_level) : null;
+    out.push(latest ? { organism: r.organism, genome: latest.name, evidence, confidence: r.confidence, assumed: true, genome_id: latest.id } : { organism: r.organism, genome: null, evidence, confidence: r.confidence });
+  }
+  return out.length ? out : null;
+}
+
+/** What sclab's guess_genomes reads of a file (genomes.guess): its gene ids (a GTF/GFF's first records' gene_id / ID, a
+ *  .gmt's genes, a table's cells) and a GTF/GFF's header items. null: nothing to read (another format, compressed). */
+export function guessInput(name: string, head: string): { ids: string[]; header: Record<string, string>; kind: string } | null {
+  const n = name.toLowerCase();
+  if (!head || /\.(gz|bz2|zip|xz|zst)$/.test(n)) return null;
+  if (/\.(gtf|gff3?)$/.test(n)) {
+    const header: Record<string, string> = {};
+    for (const l of head.split(/\r?\n/)) {
+      if (!l.startsWith('#')) continue;
+      const m = /^#[#!]\s*(genome-build|genome-version|species)\s+(.+)$/i.exec(l);
+      if (m && !(m[1].toLowerCase() in header)) header[m[1].toLowerCase()] = m[2].trim();
+    }
+    const ids = [...head.matchAll(/(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]);
+    return { ids, header, kind: /\.gtf$/.test(n) ? 'GTF' : 'GFF' };
+  }
+  if (isGmt(n)) return { ids: gmtGenes(head), header: {}, kind: '' };
+  if (isTable(n)) {
+    const lines = head.split(/\r?\n/);
+    if (head.length >= 4096) lines.pop(); // the last line may be cut
+    const { header, cols } = columnsOf(lines.join('\n'), n.endsWith('.csv') ? ',' : '\t');
+    const all = cols.flat().filter(Boolean);
+    return { ids: all.length ? all : header, header: {}, kind: '' };
+  }
+  return null;
 }
 
 /** The weak hint from symbol case: of the alphabetic symbols, 80% ALL CAPS ("CD3E", "MT-CO1") suggests human; 80%
@@ -211,8 +283,8 @@ export function guessAnnotation(name: string, head: string, reg?: Registry): Gue
     const build = /^#[#!]\s*genome-(?:build|version)\s+(\S+)/i.exec(l);
     if (build) {
       const genome = build[1].replace(/\.p\d+$/, '');
-      const mine = reg ? findGenome(reg, genome) : null;
-      if (mine && mine[ORIGIN] === 'user') return [{ organism: mine.organism_name, genome: mine.name, evidence, confidence: 'high', genome_id: mine.id }];
+      const mine = reg ? reg.genomes.find((g) => g[ORIGIN] === 'user' && buildMatches(g, build[1])) : null;
+      if (mine) return [{ organism: mine.organism_name, genome: mine.name, evidence, confidence: 'high', genome_id: mine.id }];
       return withIds([{ organism: organismOf(genome), genome, evidence, confidence: 'high' }], reg);
     }
     const sp = /^##species\s+\S*?[?&]id=(\d+)/i.exec(l) ?? /^##species\s+.*?\b(\d{4,7})\b/.exec(l);

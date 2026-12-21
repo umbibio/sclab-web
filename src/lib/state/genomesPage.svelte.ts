@@ -8,6 +8,7 @@ import {
   applyImport,
   entryById,
   exportDoc,
+  buildMatches,
   findGenome,
   GENOMES_TEXT as T,
   newId,
@@ -124,7 +125,7 @@ class GenomesPage {
   get replaces(): string {
     const e = this.entry;
     if (!e || e.entry[ORIGIN] !== 'user') return '';
-    const pre = PRESETS[e.section] as Entry[];
+    const pre = genomeStore.presets[e.section] as unknown as Entry[];
     const nameOf = (x: Entry) => String((x as { name?: string; release?: string }).name ?? (x as { release?: string }).release ?? '');
     const same = pre.find((p) => p.id === e.entry.id) ?? pre.find((p) => nameOf(p).toLowerCase() === nameOf(e.entry as Entry).toLowerCase());
     return same ? T.replaces(nameOf(same)) : '';
@@ -275,7 +276,7 @@ class GenomesPage {
         const d = new GenomeDraft('genomes');
         d.name = g.genomeName;
         d.organism = org;
-        if (g.prefix.trim()) d.rows = [{ mode: 'prefix', text: g.prefix.trim(), label: '', strain: '' }];
+        if (g.prefix.trim()) d.rows = [{ mode: 'prefix', text: g.prefix.trim(), label: '' }];
         genome = (await d.commit()) ?? '';
         if (!genome) return;
         gName = g.genomeName.trim();
@@ -316,7 +317,8 @@ class GenomesPage {
  *  prefix names, a release of that genome with the file's release name; else "New", prefilled. */
 export function gffForm(file: string, s: Sniff): GffForm {
   const reg = genomeStore.reg;
-  const byBuild = s.build ? findGenome(reg, s.build) : null;
+  // a build names a genome through its build_regex (sclab's rule), else by its name
+  const byBuild = s.build ? (reg.genomes.find((g) => buildMatches(g, s.build!)) ?? reg.genomes.find((g) => !g.organism_level && g.name === s.build)) : null;
   const byPrefix = s.id_prefix ? (reg.genomes.find((g) => (g.id_patterns ?? []).some((p) => p.prefix === s.id_prefix)) ?? null) : null;
   const genome = byBuild ?? byPrefix;
   const org =
