@@ -741,7 +741,7 @@ export const GENOMES_TEXT = {
   colRegex: 'Regex',
   colLabel: 'Label',
   /** the "Starts with" column's hint: a prefix needs a digit after it (sclab's rule) */
-  prefixHint: 'Then a digit · else use a regex', // invented
+  prefixHint: 'Followed by a digit · use a regex for other IDs', // invented
   /** "8,104 genes" (the row's live count in the current dataset) */
   genes: (n: number) => plural(n, 'gene'),
   useRegex: 'Use a regex',
@@ -759,7 +759,7 @@ export const GENOMES_TEXT = {
   buildPattern: 'Build name pattern',
   buildHint: 'Matches the genome name in 10x and GFF files',
   speciesWide: 'Species-wide IDs', // invented (organism_level)
-  speciesWideHint: 'Same IDs in every assembly · guesses name only the organism', // invented
+  speciesWideHint: 'Same IDs in every assembly · the guess names the organism, not the assembly', // invented
   // annotation form
   genome: 'Genome',
   release: 'Release',

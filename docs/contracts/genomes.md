@@ -171,7 +171,7 @@ fails while it differs from the pinned sclab's, `smoke:genomes` compares it with
 
 ### Invented strings
 
-"Then a digit · else use a regex" (the Starts with hint), "Species-wide IDs" and "Same IDs in every assembly · guesses
+"Followed by a digit · use a regex for other IDs" (the Starts with hint), "Species-wide IDs" and "Same IDs in every assembly · guesses
 name only the organism" (organism_level, under More options), "Pattern actions" (the row ⋯), "Use a prefix", "Add alias",
 "Remove <alias>", "empty", "Select an entry", "No entries match", "Organism" / "Genome" / "Annotation release" (details
 heading, GFF blocks), "From a GFF/GTF" (dialog title), "Export genomes" / "Export", "Import genomes", "Nothing new to

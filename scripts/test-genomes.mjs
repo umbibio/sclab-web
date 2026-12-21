@@ -221,7 +221,7 @@ eq(T.added('ME49', 'ToxoDB 68'), 'Added ME49 · ToxoDB 68', 'the GFF toast');
 eq(T.copyName('ME49'), 'ME49 (copy)', 'Duplicate to edit');
 eq(T.alsoUsedBy('GT1'), 'Also used by GT1', 'a duplicate pattern');
 eq(T.replaces('ME49'), 'Replaces the built-in ME49', 'replaces');
-eq([T.prefixHint, T.speciesWide], ['Then a digit · else use a regex', 'Species-wide IDs'], 'the new strings');
+eq([T.prefixHint, T.speciesWide], ['Followed by a digit · use a regex for other IDs', 'Species-wide IDs'], 'the new strings');
 ok(G.taxonUrl(5811).endsWith('id=5811') && G.taxonUrl('', 'Toxoplasma gondii').includes('term=Toxoplasma%20gondii'), 'Look up ↗');
 
 console.log(`test-genomes: ${n} checks passed`);
