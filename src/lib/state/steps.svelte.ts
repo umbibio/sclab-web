@@ -60,6 +60,9 @@ const failKey = (step: string) => `step:${step}:error`;
 
 export type StepStatus = 'ready' | 'ok' | 'running' | 'failed' | 'cancelled' | 'unavailable';
 
+/** Attach Metadata's params that come from its table: cleared after a successful run (clearTable) */
+const ATTACH_TABLE_PARAMS = ['path', 'on', 'columns'] as const;
+
 /** How a step's run ended, for the step queue (endHooks): `blocked` when it didn't start (it can't run now). */
 export type RunEnd = 'ok' | 'failed' | 'cancelled' | 'stopped' | 'blocked';
 
@@ -1122,6 +1125,18 @@ class Steps {
     this.timers[name] = setTimeout(() => this.refreshPanel(name), PANEL_DEBOUNCE_MS);
   }
 
+  /** Attach Metadata after a successful run: the Table and what depends on it (its key column and chosen columns) back to
+   *  sclab's defaults. The dataset key, the target and Overwrite stay. This item's values only (another slot keeps its own).
+   *  `ran`: the table the run used; another one chosen meanwhile (for the next run) is kept. */
+  private clearTable(name: string, ran: unknown) {
+    const vals = (this.values[name] ??= {});
+    if (vals.path != null && vals.path !== ran) return;
+    for (const k of ATTACH_TABLE_PARAMS) {
+      this.unsetValue(name, k);
+      vals[k] = k === 'columns' ? [] : null;
+    }
+  }
+
   setValue(name: string, key: string, value: unknown) {
     this.unsets.get(name)?.delete(key);
     (this.values[name] ??= {})[key] = value;
@@ -1397,7 +1412,11 @@ class Steps {
         plots.showStepPlot(embeddingsBefore, schema?.name ?? name, null, { requested: res.plot, columnsBefore, action: true });
       }
       if (!quiet) this.runs[name] = { st: 'ok', time: secs, at: Date.now() };
-      if (!action) this.ranWith[name] = this.settingsSig(name);
+      if (!action) {
+        // Attach Metadata: the form is ready for the next table (the run's params are in History as recorded)
+        if (schema?.name === 'attach_metadata') this.clearTable(name, params.path);
+        this.ranWith[name] = this.settingsSig(name);
+      }
       if (!quiet || PREVIEWS[action]) this.changed = true;
       this.endJob();
       log.event(`${label} · done · ${fmtSec(secs)}`);
