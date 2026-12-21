@@ -14,7 +14,7 @@ export { ui } from '../src/lib/state/ui.svelte';
 export { openPending } from '../src/lib/state/session';
 export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { historyRows } from '../src/lib/ui/history/historyRows';
-export { andMask, countMask, inBox, inRange, toFilterParams, modeOf, maskReason, summaryOf, fullText } from '../src/lib/plot/select';
+export { andMask, bandRange, countMask, inBox, inRange, toFilterParams, modeOf, maskReason, summaryOf, fullText } from '../src/lib/plot/select';
 export * from '../src/lib/plot/embedRange';
 export * from '../src/lib/state/keepDrop';
 export { default as SelectPanel } from '../src/lib/ui/select/SelectPanel.svelte';

@@ -13,6 +13,8 @@
 //   6. Keep selected through sclab's dry run and the job: the filters go as given, History's text "UMAP 1 2.1–5.4";
 //   7. the Keep / Drop slot: embedding dims as ranges (label "UMAP 1", raw key in the tooltip, slider and fields), the out-of-range
 //      field error;
+//   9. an axis-margin drag on a 2D plot of obs columns: a range on that column (Ctrl narrows, Shift adds, Alt removes),
+//      on a log axis the ends taken back to values; a gene on an axis is a mask; an embedding band is unchanged.
 //   8. a missing embedding: the slot's values read-only with "Needs UMAP · run it first" in place of sclab's reason (the
 //      Run reason), the Select card dimmed with "X_umap is gone · rerun UMAP or remove this filter" and not counted; back
 //      when the embedding is back.
@@ -46,7 +48,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, plotData, selection, selectRun, fieldErrors, dataset, runtime, steps, toasts, ui, openPending, MOCK_SUMMARY, historyRows } = U;
 const { SelectPanel, FilterCardView, AddFilter, KeepDropFilters, SelectionChip } = U;
-const { andMask, countMask, inBox, inRange, toFilterParams, modeOf, maskReason, summaryOf } = U;
+const { andMask, bandRange, countMask, inBox, inRange, toFilterParams, modeOf, maskReason, summaryOf } = U;
 const { columnLabel, embedColumn, needsEmbedding, embeddingGone, outOfRange, typedError, controlOf, embeddingReason, filterLine } = U;
 
 let n = 0;
@@ -332,6 +334,85 @@ eq([P.columns[0].min, embeddingReason(P)], [um.x_range[0], null], 'the embedding
 ok(!selection.gone(C0), 'and the card counts again');
 selection.clear();
 section('8 · a missing embedding');
+
+// ---------- 9. an axis-margin drag on a plot of obs columns (or a gene) ----------
+selection.clear();
+const MX = 'total_counts';
+const MY = 'n_genes';
+const meta = await call('plot.coords', { data_key: 'metadata', x: MX, y: MY });
+ok(meta.x_range && meta.y_range, 'the metadata plot has ranges');
+const mx = meta.x_range;
+const q = (f) => mx[0] + f * (mx[1] - mx[0]);
+const count = (v, lo, hi) => {
+  let k = 0;
+  for (let i = 0; i < N; i++) if (v[i] >= lo && v[i] <= hi) k++;
+  return k;
+};
+const raw = { x: meta.x, y: meta.y };
+// what CellPlot's onBand does for a plot of obs columns
+const band = (axis, lo, hi, op, scale = 'linear') => {
+  const b = bandRange({ column: axis === 'x' ? MX : MY, name: axis === 'x' ? MX : MY, scale, lo, hi, raw: axis === 'x' ? raw.x : raw.y });
+  return { b, a: selection.apply({ op, shape: b.shape, on: `${MX} × ${MY}`, exact: true }, b.cells) };
+};
+let r9 = band('x', q(0.2), q(0.6), 'set');
+const want9 = count(meta.x, q(0.2), q(0.6));
+ok(want9 > 0, 'cells in the band');
+eq([r9.a.op, r9.a.after, selection.current.count], ['set', want9, want9], 'a band on the x axis selects the cells in range');
+eq(selection.live.shapes.map((s) => [s.shape.type, s.shape.column, s.shape.lo, s.shape.hi]), [['range', MX, q(0.2), q(0.6)]], 'recorded as a range on the obs column');
+eq([modeOf(selection.current), maskReason(selection.current)], ['code', ''], 'as code (sclab between on the column)');
+eq(toFilterParams(selection.current).filters, { [MX]: { between: [q(0.2), q(0.6)] } }, 'sclab filter: between on the column');
+// Ctrl narrows: the cells in both
+r9 = band('x', q(0.4), q(0.9), 'and');
+eq(selection.current.count, count(meta.x, q(0.4), q(0.6)), 'Ctrl: the overlap of the two ranges');
+// a band on the other axis, Ctrl: both columns
+r9 = band('y', meta.y_range[0], meta.y_range[0] + 0.5 * (meta.y_range[1] - meta.y_range[0]), 'and');
+let both = 0;
+for (let i = 0; i < N; i++) if (meta.x[i] >= q(0.4) && meta.x[i] <= q(0.6) && meta.y[i] >= meta.y_range[0] && meta.y[i] <= meta.y_range[0] + 0.5 * (meta.y_range[1] - meta.y_range[0])) both++;
+eq(selection.current.count, both, 'Ctrl on the y axis: both ranges');
+// Shift adds
+selection.clear();
+band('x', q(0.1), q(0.3), 'set');
+r9 = band('x', q(0.6), q(0.8), 'add');
+eq(selection.current.count, count(meta.x, q(0.1), q(0.3)) + count(meta.x, q(0.6), q(0.8)), 'Shift: the union');
+eq(selection.live.shapes.length, 2, 'two parts');
+// Alt removes
+r9 = band('x', q(0.2), q(0.7), 'sub');
+const keep = [];
+for (let i = 0; i < N; i++) {
+  const v = meta.x[i];
+  const inn = (v >= q(0.1) && v <= q(0.3)) || (v >= q(0.6) && v <= q(0.8));
+  if (inn && !(v >= q(0.2) && v <= q(0.7))) keep.push(i);
+}
+eq(selection.current.count, keep.length, 'Alt: the band taken away');
+// Alt with nothing selected does nothing
+selection.clear();
+eq(band('x', q(0.2), q(0.7), 'sub').a, null, 'Alt with nothing selected: nothing');
+eq(band('x', q(0.2), q(0.7), 'and').a, null, 'Ctrl with nothing selected: nothing');
+// a log axis: the ends are log10 units, the range goes back to values
+selection.clear();
+const pos = [...raw.x].filter((v) => v > 0);
+const lmin = Math.log10(Math.min(...pos));
+const lmax = Math.log10(Math.max(...pos));
+const l0 = lmin + 0.3 * (lmax - lmin);
+const l1 = lmin + 0.7 * (lmax - lmin);
+r9 = band('x', l1, l0, 'set', 'log');
+eq([r9.b.shape.lo, r9.b.shape.hi], [Math.pow(10, l0), Math.pow(10, l1)], 'log axis: ends back in values (either drag direction)');
+eq(selection.current.count, count(meta.x, Math.pow(10, l0), Math.pow(10, l1)), 'log axis: the cells in the values range');
+eq(toFilterParams(selection.current).filters, { [MX]: { between: [Math.pow(10, l0), Math.pow(10, l1)] } }, 'log axis: sclab between in values');
+ok(/total_counts .*–/.test(r9.b.shape.text), `the text names the column: ${r9.b.shape.text}`);
+// a gene on an axis: a mask (no column)
+selection.clear();
+const g = bandRange({ column: null, name: 'CD3E', scale: 'linear', lo: q(0.2), hi: q(0.6), raw: raw.x });
+eq([g.shape.column, countMask(g.cells)], [null, want9], 'a gene band: no column, its cells');
+a = selection.apply({ op: 'set', shape: g.shape, on: 'CD3E vs total_counts', exact: false, why: 'gene on an axis' }, g.cells);
+eq([modeOf(selection.current), maskReason(selection.current)], ['mask', 'gene on an axis'], 'a gene band is recorded as a mask');
+// an embedding band is unchanged: range filters on its coordinates
+selection.clear();
+ok(selection.applyRanges('X_umap', [0, 1], { x: bx8, y: null }, { x: um.x_range, y: um.y_range }, inRange(um.x, bx8[0], bx8[1]), 'set'), 'an embedding band');
+eq(selection.live.cards.map((c) => c.column), [C0], 'embedding band: still a range card on the coordinate');
+eq(selection.live.shapes, [], 'embedding band: no shape');
+selection.clear();
+section('9 · axis bands on obs columns and genes');
 
 console.log(`ok · ${n} checks`);
 process.exit(0);
