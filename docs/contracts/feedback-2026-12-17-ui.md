@@ -24,6 +24,7 @@ Strings verbatim.
 - Underlined terms are keyboard-focusable; tooltip on focus. Term list → Mockups writes expansions and meanings.
 
 ## 2. Export cells table, merged dataset
+Extended to Cells and Genes by table-export.md (Rows, one Export… button, summary line; the old Download CSV is gone).
 - "Samples": checklist with cell counts per sample and "All"; summary "3 of 5 samples · 8,200 cells".
 - "Columns": checklist with "All" / "None"; a filter field above 12 columns. Barcode always included (locked, tooltip
   "Always included").
