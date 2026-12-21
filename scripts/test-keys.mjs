@@ -16,7 +16,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isCatalogToggle, isHelpKey, isInteractiveTarget, isMac, isModClick, isTypingTarget, keyLabel, labelEscape, modLabel, pathKey } from '../src/lib/util/keys.ts';
 import { filterShortcuts, KEYS, keyParts, keysText, SHORTCUT_GROUPS, SHORTCUTS_TEXT, withKeys } from '../src/lib/util/shortcuts.ts';
-import { grabSlot, REORDER_TEXT, reorderBlur, reorderKey } from '../src/lib/util/reorder.ts';
+import { gapSlot, grabSlot, REORDER_TEXT, reorderBlur, reorderKey, slotAt, slotIsNoop, slotTarget } from '../src/lib/util/reorder.ts';
+import { moveRow } from '../src/lib/state/columns.ts';
 import { dragMode, wheelZoom } from '../src/lib/plot/camera3d.ts';
 import { NAV_TEXT } from '../src/lib/state/nextStep.ts';
 import { hintIdle, legendPick, modeLabel, opOf, SEL_MODE_TEXT, SEL_MODES } from '../src/lib/plot/selKeys.ts';
@@ -203,6 +204,36 @@ const y = reorderKey({ from: 2, to: 2 }, K('ArrowUp'), at(2, 'y'));
 eq([y.kind, y.grab], ['move', { from: 2, to: 1 }], 'a vertical list (the queue): ↑ ↓');
 eq(reorderKey({ from: 0, to: 0 }, K(' '), at(2)).kind, 'pickup', 'another item\'s Space: that grab goes, this one is picked up');
 eq(REORDER_TEXT.move('Neighbors', 1, 3), 'Neighbors, position 1 of 3', 'the move message');
+
+// ---- pointer drag reorder (the Columns panel's category list): the slot from the pointer, no-op slots, the drop
+const box = { start: 100, size: 30 };
+eq([slotAt(2, 100, box), slotAt(2, 114, box), slotAt(2, 115, box), slotAt(2, 129, box)], [2, 2, 3, 3], 'drag: above the midpoint, the slot before the row; at or below it, after');
+eq([0, 1, 2, 3, 4].map((s) => slotIsNoop(1, s)), [false, true, true, false, false], 'drag: the item\'s own slot and the one after are no-ops');
+eq([0, 1, 2, 3, 4].map((s) => gapSlot(1, s)), [0, -1, -1, 3, 4], 'drag: no gap at a no-op slot');
+eq([gapSlot(null, 3), gapSlot(1, -1)], [-1, -1], 'drag: no gap with no drag or no target');
+eq([0, 1, 2, 3, 4].map((s) => slotTarget(1, s)), [0, -1, -1, 2, 3], 'drag: the drop index after the move (the slot after the removal)');
+{
+  const rows = ['a', 'b', 'c', 'd'];
+  for (let from = 0; from < rows.length; from++)
+    for (let slot = 0; slot <= rows.length; slot++) {
+      const to = slotTarget(from, slot);
+      const got = to < 0 ? rows : moveRow(rows, from, to);
+      // the gap shows between the rows around `slot`: the item lands exactly there
+      const rest = rows.filter((_, i) => i !== from);
+      const at = slot > from ? slot - 1 : slot;
+      const want = slotIsNoop(from, slot) ? rows : [...rest.slice(0, at), rows[from], ...rest.slice(at)];
+      eq(got, want, `drag: drop of ${from} at slot ${slot} lands where the gap was`);
+    }
+}
+{
+  // source: the panel drops at the slot shown, clears on dragend, leaving the list and Esc
+  const cp = readFileSync(join(root, 'src/lib/ui/history/ColumnsPanel.svelte'), 'utf8');
+  ok(/slotTarget\(f, dragSlot\)/.test(cp) && /moveCat\(frame, f, to\)/.test(cp), 'drag: the drop uses the shown slot');
+  ok(/ondragend=\{dragClear\}/.test(cp), 'drag: dragend clears');
+  ok(/ondragleave=[\s\S]{0,120}dragSlot = -1/.test(cp), 'drag: leaving the list clears the slot');
+  ok(/svelte:window onkeydown=\{[^}]*Escape[^}]*dragClear/.test(cp), 'drag: Esc clears');
+  ok(/\.cat\.dragging \{\s*opacity/.test(cp) && /var\(--sc-dur-2\)/.test(cp), 'drag: the dragged row dims, the gap animates with the tokens');
+}
 
 // ---- source checks: the fixes stay wired
 const read = (p) => readFileSync(join(root, p), 'utf8');
