@@ -110,7 +110,7 @@
     cursor: pointer;
   }
   .item:hover {
-    background: var(--sc-hover, var(--sc-surface-2));
+    background: var(--sc-surface-2);
   }
   .item[data-done='false'] {
     color: var(--sc-muted);

@@ -240,7 +240,7 @@
     cursor: pointer;
   }
   .mi:hover {
-    background: var(--sc-hover, var(--sc-surface-2));
+    background: var(--sc-surface-2);
   }
   .ask {
     display: flex;
@@ -250,7 +250,7 @@
     padding: var(--sc-s-2) var(--sc-s-3);
     border: 1px solid var(--sc-warn);
     border-radius: var(--sc-r-md);
-    background: var(--sc-warn-bg, var(--sc-surface-2));
+    background: var(--sc-warn-soft);
     font-size: var(--sc-fs-sm);
   }
   .acts {
@@ -298,7 +298,7 @@
     cursor: cell;
   }
   td.on {
-    background: var(--sc-accent-bg, var(--sc-surface-2));
+    background: var(--sc-accent-soft);
   }
   td.cur {
     outline: 2px solid var(--sc-accent);
