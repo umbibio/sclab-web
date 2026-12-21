@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** set by a component itself (a style attribute, style:--x, or its own CSS) */
 const INLINE = new Set(['--grid-bg', '--arrow', '--tools-w', '--legend-inset', '--v-line', '--v-fill']);
 /** used but not defined yet (file: what is needed); fix by defining the token or swapping to an existing one */
-const KNOWN_UNDEFINED = new Set(['--sc-chip-ico-warn', '--sc-shadow-1', '--sc-shadow-3', '--sc-shadow-md', '--sc-dur-fast', '--sc-text']);
+const KNOWN_UNDEFINED = new Set([]);
 
 const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 const defined = new Set();
