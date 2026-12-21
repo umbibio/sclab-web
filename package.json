@@ -127,7 +127,7 @@
     "test:feedback-ui": "node scripts/test-feedback-ui.mjs",
     "test:tips-targets": "node scripts/test-tips-targets.mjs",
     "test:plot-row": "node scripts/test-plot-row.mjs",
-    "test:cells-export-ui": "node scripts/test-cells-export-ui.mjs",
+    "test:table-export-ui": "node scripts/test-table-export-ui.mjs",
     "test:start-over-ui": "node scripts/test-start-over-ui.mjs",
     "test:umap-grid": "node scripts/test-umap-grid.mjs",
     "test:url-args": "node scripts/test-url-args.mjs",

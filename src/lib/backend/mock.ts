@@ -45,7 +45,7 @@ import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
 import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
-import { MockCellsExport } from './mockCellsExport';
+import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
@@ -313,8 +313,8 @@ const finiteRange = (v: Float32Array): [number, number] | null => {
   return lo <= hi ? [lo, hi] : null;
 };
 
-/** The obs.table / var.table contract on a mock frame. */
-function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: FrameQuery): FrameTable {
+/** The rows a table shows (positions): its search (the index and the shown text columns), in its sort. */
+function frameRows(f: MockFrame, indexName: string, p: FrameQuery): { shown: MockFrame['cols']; rows: number[] } {
   const shown = p.columns ? f.cols.filter((c) => p.columns!.includes(c.name)) : f.cols;
   let rows = f.index.map((_, i) => i);
   const q = (p.query ?? '').trim().toLowerCase();
@@ -331,12 +331,18 @@ function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: F
       return cmpNull(x, y) * (p.desc ? -1 : 1);
     });
   }
+  return { shown, rows };
+}
+
+/** The obs.table / var.table contract on a mock frame. */
+function frameTable(f: MockFrame, indexName: string, indexKind: ColumnKind, p: FrameQuery): FrameTable {
+  const { shown, rows } = frameRows(f, indexName, p);
   const limit = p.limit ?? 250;
   let off = Math.max(0, p.offset ?? 0);
   if (limit && off >= rows.length) off = Math.max(0, Math.floor((rows.length - 1) / limit) * limit);
   return {
     columns: [{ name: indexName, kind: indexKind, dtype: 'index' }, ...shown.map((c) => ({ name: c.name, kind: c.kind, dtype: c.dtype }))],
-    // limit 0: every row (the CSV export)
+    // limit 0: every row
     rows: (limit ? rows.slice(off, off + limit) : rows).map((i) => [f.index[i], ...shown.map((c) => c.values[i])]),
     total: rows.length,
     offset: off,
@@ -2180,8 +2186,8 @@ export class MockBackend implements Backend {
 
   /** test hooks: `columns.supported` (a sclab without the steps), `batchKeyMock` (sclab's obs batch key) */
   readonly columns = new MockColumns();
-  /** Export cells table (mockCellsExport.ts); test hook `cellsExport.force` */
-  readonly cellsExport = new MockCellsExport();
+  /** Export table (mockTableExport.ts); test hook `tableExport.force` */
+  readonly tableExport = new MockTableExport();
   batchKeyMock: string | null | undefined = undefined;
   /** test hook: Preprocess's n_batches (undefined: from `&batches=1`) */
   nBatchesMock: number | undefined = undefined;
@@ -3229,29 +3235,27 @@ export class MockBackend implements Backend {
         this.geneLabelChoice = p.auto ? null : { names: p.names ?? null, descs: p.descs ?? null };
         result = { ok: true };
         break;
-      case 'cells.export_info':
+      case 'table.export_info': {
         await sleep(30);
-        result = this.cellsExport.info((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, MOCK_SUMMARY.name ?? 'dataset');
+        const obs = p.table === 'obs';
+        const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
+        const q = (p.query ?? '').trim();
+        const hit = q ? frameRows(f, obs ? 'cell' : 'gene', { query: q, columns: p.scope }).rows : null;
+        result = this.tableExport.info(f, MOCK_SUMMARY.history, MOCK_SUMMARY.name ?? 'dataset', p.table, hit);
         break;
-      case 'cells.export_csv':
+      }
+      case 'table.export_csv':
         await sleep(100);
         try {
-          result = this.cellsExport.csv((this.obsFrame ??= mockObs()), MOCK_SUMMARY.history, p as ParamsOf<'cells.export_csv'>);
+          const obs = p.table === 'obs';
+          const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
+          const q = p.rows === 'shown' ? (p.query ?? '').trim() : '';
+          const { rows } = frameRows(f, obs ? 'cell' : 'gene', { query: q || null, sort: p.sort, desc: p.desc, columns: p.scope });
+          result = this.tableExport.csv(f, MOCK_SUMMARY.history, p as ParamsOf<'table.export_csv'>, rows);
         } catch (e) {
           throw new BackendError({ type: 'ValueError', message: (e as Error).message.replace(/^ValueError: /, '') });
         }
         break;
-      case 'obs.csv':
-      case 'var.csv': {
-        await sleep(200);
-        const obs = method === 'obs.csv';
-        const f = obs ? (this.obsFrame ??= mockObs()) : this.vf();
-        const t = frameTable(f, obs ? 'cell' : 'gene', obs ? 'text' : 'gene', { ...p, offset: 0, limit: 0 });
-        const cell = (v: Cell) => (v === null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-        const lines = [t.columns.map((c) => c.name), ...t.rows].map((r) => r.map(cell).join(','));
-        result = { text: lines.join('\n') + '\n', rows: t.total };
-        break;
-      }
       case 'plot.coords': {
         await sleep(30);
         const obs = (this.obsFrame ??= mockObs());

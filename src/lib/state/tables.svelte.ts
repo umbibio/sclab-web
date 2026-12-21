@@ -4,13 +4,10 @@
 // dataset counts as changed whenever `dataset.summary` is replaced: after a step run, a restore or an open.
 // Hidden columns are the user's choice for the session: they outlast dataset refreshes and opens (`reset` keeps them);
 // a column that no longer exists is dropped from the choice (`prune`, after each load).
-import { fmtCount } from '../nb';
 import type { FrameTable } from '../backend';
-import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
 import { PAGE } from './results.svelte';
-import { runtime, toErrorInfo } from './runtime.svelte';
-import { toasts } from './toasts.svelte';
+import { runtime } from './runtime.svelte';
 
 export type Frame = 'obs' | 'var';
 
@@ -25,16 +22,12 @@ export interface FrameView {
 
 const fresh = (): FrameView => ({ sort: null, desc: false, q: '', offset: 0 });
 
-const fmtRows = (n: number) => fmtCount(n, 'row');
-
 class Tables {
   views = $state<Record<Frame, FrameView>>({ obs: fresh(), var: fresh() });
   /** Columns left out of each table (Columns menu), kept for the session. */
   hidden = $state<Record<Frame, string[]>>({ obs: [], var: [] });
   /** The last page each table fetched and the request it answered. */
   last = $state.raw<Record<Frame, (FrameTable & { tag: string }) | null>>({ obs: null, var: null });
-  /** Export in progress, '' when none. */
-  exporting = $state<Frame | ''>('');
 
   private ids = new WeakMap<object, number>();
   private next = 0;
@@ -143,44 +136,6 @@ class Tables {
   reset() {
     this.views = { obs: fresh(), var: fresh() };
     this.last = { obs: null, var: null };
-    this.exporting = '';
-  }
-
-  // ---------------------------------------------------------------- export
-
-  /** Rows the table shows (search included), null until a page came back. */
-  shownRows(f: Frame): number | null {
-    const l = this.last[f];
-    return l ? l.total : null;
-  }
-
-  /** Rows of the frame, unsearched. */
-  allRows(f: Frame): number {
-    const s = dataset.summary;
-    return s ? (f === 'obs' ? s.n_obs : s.n_vars) : 0;
-  }
-
-  /** Download the table as CSV: its columns and sort, and its search unless `all`. Python writes the text in one
-   *  pass (`obs.csv`, `var.csv`). */
-  async exportCsv(f: Frame, all = false) {
-    if (this.exporting) return;
-    this.exporting = f;
-    const v = this.views[f];
-    try {
-      const r = await runtime.backend.call(f === 'obs' ? 'obs.csv' : 'var.csv', {
-        sort: v.sort,
-        desc: v.desc,
-        query: all ? null : v.q.trim() || null,
-        columns: this.shownColumns(f),
-      });
-      saveText(`${baseName(dataset.summary?.name)}.${f}.csv`, r.text, 'text/csv');
-      toasts.push('info', `Exported ${f === 'obs' ? 'cells' : 'genes'} · ${fmtRows(r.rows)}`);
-    } catch (e) {
-      const err = toErrorInfo(e);
-      if (err.type !== 'Stopped') toasts.push('error', `Export failed · ${err.type}: ${err.message.split('\n')[0]}`);
-    } finally {
-      this.exporting = '';
-    }
   }
 }
 

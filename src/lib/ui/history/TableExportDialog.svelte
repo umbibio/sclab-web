@@ -1,16 +1,18 @@
-<!-- Export cells table (docs/contracts/feedback-2026-12-17-ui.md §2), from the Cells tab's Export…: on a merged dataset
-     "Samples" (a checklist with each sample's cells and All; "3 of 5 samples · 8,200 cells"); "Columns" (All / None, a
-     filter field above 12 columns; the barcode first, always included and locked); on a merged dataset "Barcodes"
-     Original | Merged (Original by default, its muted note; not kept for this merge: Original disabled with its
-     tooltip); with Original and more than one sample the sample column is on and locked. The file name follows its
-     default ("<dataset>_cells.csv", "<sample>_cells.csv" for one sample) until edited. Cancel / Download. State:
-     state/cellsExport.svelte.ts. -->
+<!-- Export table (docs/contracts/table-export.md), from the Cells / Genes tab's Export…: "Rows" first (while a search is
+     active Shown | All with their counts, else the muted line "All 8,057 rows"; the table's sort applies to both); on a
+     merged dataset "Samples" (a checklist with each sample's cells and All; "3 of 5 samples · 8,200 cells"); "Columns"
+     (the table's visible ones ticked; All / None, a filter field above 12 columns; the barcode or gene id first, always
+     included and locked); on a merged dataset "Barcodes" Original | Merged (Original by default, its muted note; not kept
+     for this merge: Original disabled with its tooltip); with Original and more than one sample the sample column is on
+     and locked. The file name follows its default until edited. A muted live summary ("1,204 rows · 12 columns"), then
+     Cancel / Export. State: state/tableExport.svelte.ts. -->
 <script lang="ts">
   import { fmtInt } from '../../state/clock.svelte';
-  import { cellsExport, CX_TEXT as T, type CellsExportForm } from '../../state/cellsExport.svelte';
+  import { fmtCount } from '../../nb';
+  import { tableExport, TX_TEXT as T, type TableExportForm } from '../../state/tableExport.svelte';
   import Icon from '../Icon.svelte';
 
-  let { form: f }: { form: CellsExportForm } = $props();
+  let { form: f }: { form: TableExportForm } = $props();
 
   let dlg = $state<HTMLDivElement | null>(null);
   $effect(() => dlg?.focus());
@@ -19,7 +21,7 @@
     if (e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();
-    cellsExport.close();
+    tableExport.close();
   }
 </script>
 
@@ -28,12 +30,26 @@
 <div class="scrim">
   <div bind:this={dlg} class="dlg" role="dialog" aria-modal="true" aria-labelledby="sc-cx-title" tabindex="-1">
     <div class="head">
-      <h2 id="sc-cx-title">{T.title}</h2>
-      <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => cellsExport.close()}>
+      <h2 id="sc-cx-title">{f.title}</h2>
+      <button type="button" data-sc="btn-icon" class="icon-btn" aria-label="Close" title="Close" onclick={() => tableExport.close()}>
         <Icon name="x" size={16} />
       </button>
     </div>
     <div class="body">
+      {#if f.searched}
+        <div class="sec" data-cx="rows">
+          <div role="radiogroup" aria-label={T.rows} class="row">
+            <span class="rlabel">{T.rows}</span>
+            <div class="seg">
+              <button type="button" role="radio" data-sc="seg" aria-checked={f.rowsChoice === 'shown'} class:on={f.rowsChoice === 'shown'} onclick={() => f.setRows('shown')}>{T.shown} · {fmtInt(f.rowsOf('shown'))}</button>
+              <button type="button" role="radio" data-sc="seg" aria-checked={f.rowsChoice === 'all'} class:on={f.rowsChoice === 'all'} onclick={() => f.setRows('all')}>{T.allRows} · {fmtInt(f.rowsOf('all'))}</button>
+            </div>
+          </div>
+        </div>
+      {:else}
+        <p class="hint" data-cx="rows">All {fmtCount(f.rowsOf('all'), 'row')}</p>
+      {/if}
+
       {#if f.hasSamples}
         <div class="sec" role="group" aria-labelledby="sc-cx-samples" data-cx="samples">
           <span id="sc-cx-samples" class="rlabel">{T.samples}</span>
@@ -50,7 +66,7 @@
               </label>
             {/each}
           </div>
-          <p class="hint" role="status" data-cx="summary">{f.summary}</p>
+          <p class="hint" data-cx="samples-summary">{f.samplesSummary}</p>
         </div>
       {/if}
 
@@ -77,7 +93,7 @@
         <div class="list">
           <label class="crow locked" title={T.always}>
             <input type="checkbox" name="cx-col-barcode" checked disabled />
-            <span class="cname mono">{T.barcode}</span>
+            <span class="cname mono">{f.indexName}</span>
             <Icon name="lock" size={12} />
           </label>
           {#each f.shownCols as c (c)}
@@ -112,10 +128,11 @@
         {T.fileName}
         <input name="cx-file" class="field mono" data-sc="field" value={f.fileName} oninput={(e) => f.setName(e.currentTarget.value)} />
       </label>
+      <p class="hint" role="status" data-cx="summary">{f.summary}</p>
     </div>
     <div class="foot">
-      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => cellsExport.close()}>{T.cancel}</button>
-      <button type="button" class="btn" data-sc="btn-primary" disabled={!!f.blocked || f.busy} title={f.blocked || undefined} onclick={() => void cellsExport.download()}>{T.download}</button>
+      <button type="button" class="btn" data-sc="btn-secondary" onclick={() => tableExport.close()}>{T.cancel}</button>
+      <button type="button" class="btn" data-sc="btn-primary" disabled={!!f.blocked || f.busy} title={f.blocked || undefined} onclick={() => void tableExport.download()}>{T.export}</button>
     </div>
   </div>
 </div>
