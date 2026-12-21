@@ -77,7 +77,7 @@ dataset info · title, license, 3 sample fields". No restore point. It replays.
 - "batch columns": "Cell columns that mark technical batches".
 - "CELLxGENE": "A public single-cell data portal and its metadata standard".
 
-## As built (sclab 0.5.0.dev84)
+## As built (sclab 0.5.0.dev85)
 
 Strings, UI and flows above are as specced, except where noted here.
 

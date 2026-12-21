@@ -1,4 +1,4 @@
-// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev84), for the mock backend (docs/contracts/dataset-info.md).
+// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev85), for the mock backend (docs/contracts/dataset-info.md).
 // Generated: .venv-kernel/bin/python -c "import json; from sclab.dataset_info import fields; print(json.dumps(fields()))"
 import type { InfoField } from './protocol';
 
@@ -35,7 +35,7 @@ export const MOCK_INFO_FIELDS: InfoField[] = [
   {"name": "batch_condition", "location": "uns", "label": "Batch condition", "help": "The obs columns that together define the batches", "type": "list[str]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": "optional", "label_of": null},
   {"name": "default_embedding", "location": "uns", "label": "Default embedding", "help": "The obsm key shown first, e.g. X_umap", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": "optional", "label_of": null},
   {"name": "description", "location": "sclab", "label": "Description", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
-  {"name": "genome", "location": "sclab", "label": "Genome", "help": "{\"assembly\": \"GRCh38\", \"annotation\": \"Ensembl 116\"}, a list of them for multi-genome data (each may add \"organism\")", "type": "dict|list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
+  {"name": "genome", "location": "sclab", "label": "Genome", "help": "{\"assembly\": \"GRCh38\", \"annotation\": \"Ensembl 116\"}, a list of them for multi-genome data (each may add \"organism\" and \"id\", a genome registry id: see sclab.genomes)", "type": "dict|list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "pipeline", "location": "sclab", "label": "Processing pipeline", "help": "{\"name\": \"Cell Ranger\", \"version\": \"9.0.1\", \"reference\": \"<DOI or URL>\"}", "type": "dict", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "accessions", "location": "sclab", "label": "Accessions", "help": "[{\"db\": \"GEO\", \"id\": \"GSE123456\"}, {\"db\": \"SRA\", \"id\": \"SRP000001\"}]", "type": "list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "publication_doi", "location": "sclab", "label": "Publication DOI", "help": "e.g. 10.1126/science.abl4896", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
