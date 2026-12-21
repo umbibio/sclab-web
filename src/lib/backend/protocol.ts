@@ -275,17 +275,19 @@ export interface ColumnInfo {
   n_categories?: number;
 }
 
-/** Export cells table (cells.export_info): `merged` when the history starts with sclab's merge entry; `label` its label
- *  column (null when not merged); `samples` the label's values with their cells (the merge's order; merged only);
+/** Export table (table.export_info): `rows` in the table, `shown` of them for its search; cells: `merged` when the history starts with sclab's merge entry; `label` its label
+ *  column (null when not merged); `samples` the label's values with their cells, `shown` of them found by the search (the merge's order; merged only);
  *  `original` whether each sample's own barcodes can be recovered (the merge's "-<sample>" suffix on every cell);
  *  `columns` the obs columns; `name` the dataset's name. */
-export interface CellsExportInfo {
+export interface TableExportInfo {
   merged: boolean;
   label: string | null;
-  samples: { value: string; n: number }[];
+  samples: { value: string; n: number; shown: number }[];
   original: boolean;
   columns: string[];
   name: string;
+  rows: number;
+  shown: number;
 }
 
 export interface ColumnList {
@@ -1952,17 +1954,25 @@ export interface Methods {
   'var.labels': { params: { names: string | null; descs: string | null; alt: string | null }; result: VarLabels };
   /** Keep the choice in the dataset's uns (`auto`: forget it). Display only: no History entry. */
   'var.label_save': { params: { names?: string | null; descs?: string | null; auto?: boolean }; result: { ok: true } };
-  /** Every row of the Cells table as CSV text (searched, sorted, `columns` shown; the index first). */
-  'obs.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
-  /** Every row of the Genes table as CSV text, likewise. */
-  'var.csv': { params: Omit<FrameQuery, 'offset' | 'limit'>; result: { text: string; rows: number } };
-  /** Export cells table: what its dialog shows (sclab_web.cells_export). */
-  'cells.export_info': { params: Record<string, never>; result: CellsExportInfo };
-  /** Export cells table as CSV text: a "barcode" column first (merged names, or `original`: each sample's own; ValueError
-   *  when they weren't kept), then `columns`; the cells of `samples` (null: all); with original barcodes and more than
-   *  one sample the label column is added first if missing. */
-  'cells.export_csv': {
-    params: { samples: string[] | null; columns: string[]; barcodes: 'original' | 'merged' };
+  /** Export table (Cells or Genes; sclab_web.cells_export): what its dialog shows. `query` and `scope` (the table's visible
+   *  columns, null: all) are the table's search, counted in `shown` (and per sample). */
+  'table.export_info': { params: { table: 'obs' | 'var'; query: string | null; scope: string[] | null }; result: TableExportInfo };
+  /** Export table as CSV text: the index first (cells: "barcode", merged names, or `original`: each sample's own; ValueError
+   *  when they weren't kept; genes: "gene"), then `columns`. `rows` "shown": the table's search (`query` looked up in
+   *  `scope`), "all": every row; both in the table's sort. Cells of a merged dataset: only those of `samples` (null:
+   *  all); with original barcodes and more than one sample the label column is added first if missing. */
+  'table.export_csv': {
+    params: {
+      table: 'obs' | 'var';
+      rows: 'shown' | 'all';
+      query: string | null;
+      sort: string | null;
+      desc: boolean;
+      scope: string[] | null;
+      samples: string[] | null;
+      columns: string[];
+      barcodes: 'original' | 'merged';
+    };
     result: { text: string; rows: number };
   };
   /** The whole result as an .xlsx workbook (sclab's excel_bytes: a sheet per contrast, then params). */

@@ -1,6 +1,8 @@
-"""Export cells table (the Cells tab's Export…): the open dataset's cells as CSV, a barcode column first, then the
-chosen obs columns. On a merged dataset, the cells of chosen samples only, with their barcodes as merged or as in each
-sample's own file ("original").
+"""Export table (the Cells and Genes tabs' Export…, docs/contracts/table-export.md): the open dataset's cells as CSV,
+a barcode column first, then the chosen obs columns; or its genes, the gene id first, then the chosen var columns.
+The rows are the table's own: "shown" is its search (looked up in the table's visible columns, ``scope``) in its sort,
+"all" every row in the same sort. On a merged dataset, the cells of chosen samples only, with their barcodes as merged
+or as in each sample's own file ("original").
 
 sclab's merge (``sclab.preprocess.merge_datasets``) stores each cell's name in its own dataset in ``obs["original_barcode"]``
 and starts the history with a ``"merge"`` entry recording ``label``, ``keys`` and ``index_unique``. The originals are
@@ -42,13 +44,37 @@ def merge_record(adata) -> dict | None:
     return params if params.get("label") else None
 
 
-def info(adata) -> dict:
-    """What the dialog shows: merged or not, the label column, the samples with their cells, whether the original
-    barcodes can be recovered, and the obs columns."""
+def _frame(adata, table: str):
+    """(the frame, the index's column name in the CSV) of ``table``: "obs" (cells) or "var" (genes)."""
+    if table == "obs":
+        return adata.obs, BARCODE
+    if table == "var":
+        return adata.var, "gene"
+    raise ValueError(f"table must be 'obs' or 'var', not {table!r}")
+
+
+def _rows(adata, table: str, query=None, sort=None, desc=False, scope=None):
+    """Row positions (numpy, in the table's sort) of the table's search, or None (every row, the data's order):
+    rpc._frame_select, the code the Cells and Genes tables page through. ``scope``: the table's visible columns
+    (None: all); the search looks in them."""
+    df, _ = _frame(adata, table)
+    return rpc._frame_select(table, df, "cell" if table == "obs" else "gene", sort, desc, query, scope)[3]
+
+
+def info(adata, table: str = "obs", query: str | None = None, scope: list | None = None) -> dict:
+    """What the dialog shows: the obs (or var) columns; ``rows`` in the table, ``shown`` of them for its search
+    (``query`` in the ``scope`` columns; every row without one). Cells: merged or not, the label column, the samples with
+    their cells (``n``) and the cells of them the search finds (``shown``), whether the original barcodes can be
+    recovered."""
+    df, _ = _frame(adata, table)
+    columns = [str(c) for c in df.columns]
+    order = _rows(adata, table, query, None, False, scope)
+    out = {"merged": False, "label": None, "samples": [], "original": False, "columns": columns, "rows": int(len(df)),
+           "shown": int(len(df)) if order is None else int(len(order))}
+    if table != "obs":
+        return out
     rec = merge_record(adata)
     label = str(rec["label"]) if rec else None
-    columns = [str(c) for c in adata.obs.columns]
-    out = {"merged": False, "label": None, "samples": [], "original": False, "columns": columns}
     if rec is None or label not in adata.obs.columns:
         # a merge whose label column is gone: still merged (its record says so); the originals only if obs keeps them
         if rec is not None:
@@ -56,55 +82,72 @@ def info(adata) -> dict:
         return out
     col = adata.obs[label]
     counts = col.astype(str).where(col.notna()).value_counts(sort=False)
+    hits = counts
+    if order is not None:
+        sub = col.iloc[order]
+        hits = sub.astype(str).where(sub.notna()).value_counts(sort=False)
     keys = [str(k) for k in (rec.get("keys") or [])]
-    order = keys + [str(v) for v in counts.index if str(v) not in keys]
-    samples = [{"value": v, "n": int(counts.get(v, 0))} for v in order if int(counts.get(v, 0)) > 0]
+    values = keys + [str(v) for v in counts.index if str(v) not in keys]
+    samples = [{"value": v, "n": int(counts.get(v, 0)), "shown": int(hits.get(v, 0))} for v in values if int(counts.get(v, 0)) > 0]
     out.update(merged=True, label=label, samples=samples, original=original_barcodes(adata, label) is not None)
     return out
 
 
-def table_csv(adata, samples: list | None = None, columns: list | None = None, barcodes: str = "merged") -> dict:
-    """The CSV text and its row count (see the module's docstring)."""
+def table_csv(adata, samples: list | None = None, columns: list | None = None, barcodes: str = "merged", *, table: str = "obs",
+              rows: str = "all", query: str | None = None, sort: str | None = None, desc: bool = False,
+              scope: list | None = None) -> dict:
+    """The CSV text and its row count (see the module's docstring). ``rows`` "shown": the table's search (``query``
+    in the ``scope`` columns), "all": every row; both in the table's sort (``sort``, ``desc``). ``samples`` (cells of a
+    merged dataset) limit the rows further."""
     import numpy as np
 
     if barcodes not in ("original", "merged"):
         raise ValueError(f"barcodes must be 'original' or 'merged', not {barcodes!r}")
-    obs = adata.obs
-    rec = merge_record(adata)
-    label = str(rec["label"]) if rec else None
-    cols = [str(c) for c in (columns if columns is not None else obs.columns)]
-    missing = [c for c in cols if c not in obs.columns]
+    if rows not in ("shown", "all"):
+        raise ValueError(f"rows must be 'shown' or 'all', not {rows!r}")
+    df, index_name = _frame(adata, table)
+    names = [str(c) for c in df.columns]
+    cols = [str(c) for c in (columns if columns is not None else names)]
+    missing = [c for c in cols if c not in names]
     if missing:
-        raise KeyError(f"No column {missing[0]!r} in the cells table")
-    names = np.asarray(obs.index.astype(str), dtype=object)
-    if barcodes == "original":
-        orig = original_barcodes(adata, label)
-        if orig is None:
-            raise ValueError("Original barcodes weren't kept for this merge")
-        names = np.asarray(orig, dtype=object)
-    keep = np.ones(len(obs), dtype=bool)
-    if samples is not None and label and label in obs.columns:
-        keep = obs[label].astype(str).isin([str(s) for s in samples]).to_numpy()
-    chosen = obs[label][keep].astype(str).unique() if label and label in obs.columns else []
-    if barcodes == "original" and len(chosen) > 1 and label not in cols:
-        cols = [label, *cols]  # repeated barcodes: the sample tells them apart
-    sub = obs.loc[keep, cols].copy()
-    sub.index = names[keep]
-    sub.index.name = BARCODE
-    if BARCODE in sub.columns:  # an obs column named barcode: the index stays first, the column keeps its values
-        sub = sub.rename(columns={BARCODE: f"{BARCODE}_column"})
-    return {"text": sub.to_csv(index=True, lineterminator="\n"), "rows": int(keep.sum())}
+        raise KeyError(f"No column {missing[0]!r} in the {'cells' if table == 'obs' else 'genes'} table")
+    order = _rows(adata, table, query if rows == "shown" else None, sort, desc, scope)
+    pos = np.arange(len(df)) if order is None else np.asarray(order)
+    ids = np.asarray(df.index.astype(str), dtype=object)
+    if table == "obs":
+        rec = merge_record(adata)
+        label = str(rec["label"]) if rec else None
+        if barcodes == "original":
+            orig = original_barcodes(adata, label)
+            if orig is None:
+                raise ValueError("Original barcodes weren't kept for this merge")
+            ids = np.asarray(orig, dtype=object)
+        if label and label in names:
+            if samples is not None:
+                keep = df[label].astype(str).isin([str(s) for s in samples]).to_numpy()
+                pos = pos[keep[pos]]
+            if barcodes == "original" and label not in cols and len(df[label].iloc[pos].astype(str).unique()) > 1:
+                cols = [label, *cols]  # repeated barcodes: the sample tells them apart
+    at = [names.index(c) for c in cols]
+    sub = df.iloc[pos, at].set_axis(cols, axis=1)
+    sub.index = ids[pos]
+    if index_name in sub.columns:  # a column named like the index: the index stays first, the column keeps its values
+        sub = sub.rename(columns={index_name: f"{index_name}_column"})
+    sub.index.name = index_name
+    return {"text": sub.to_csv(index=True, lineterminator="\n"), "rows": int(len(pos))}
 
 
-@rpc.method("cells.export_info")
-def cells_export_info():
-    """The Export cells table dialog's data (see info)."""
-    out = info(rpc._adata())
+@rpc.method("table.export_info")
+def table_export_info(table: str = "obs", query: str | None = None, scope: list | None = None):
+    """The Export table dialog's data (see info)."""
+    out = info(rpc._adata(), table, query, scope)
     out["name"] = rpc.S.name or "dataset"
     return out
 
 
-@rpc.method("cells.export_csv")
-def cells_export_csv(samples: list | None = None, columns: list | None = None, barcodes: str = "merged"):
-    """The cells of ``samples`` (None: all) with ``columns``, barcodes "original" or "merged", as CSV text."""
-    return table_csv(rpc._adata(), samples, columns, barcodes)
+@rpc.method("table.export_csv")
+def table_export_csv(table: str = "obs", rows: str = "all", query: str | None = None, sort: str | None = None,
+                     desc: bool = False, scope: list | None = None, samples: list | None = None,
+                     columns: list | None = None, barcodes: str = "merged"):
+    """The rows of the Cells (or Genes) table (see table_csv) with ``columns``, as CSV text and its row count."""
+    return table_csv(rpc._adata(), samples, columns, barcodes, table=table, rows=rows, query=query, sort=sort, desc=desc, scope=scope)

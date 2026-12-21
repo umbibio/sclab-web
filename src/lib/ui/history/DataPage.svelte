@@ -1,7 +1,7 @@
 <!-- History & tables (Secondary.dc.html inside LayoutB): a framed panel with a tab strip (History, Code, Cells,
      Genes, Results, Citations, Log). The download group sits at the right of the History tab, after the quiet
      "Start over…" (docs/contracts/start-over.md).
-     Cells and Genes put their search, Columns and Download CSV there instead.
+     Cells and Genes put their search, Columns and Export… there instead.
      The Citations tab's label counts its references ("Citations · 9"). -->
 <script lang="ts">
   import { baseName, saveText } from '../../download';

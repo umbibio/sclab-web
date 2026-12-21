@@ -1,8 +1,9 @@
-// The mock backend's Export cells table (sclab_web.cells_export: cells.export_info, cells.export_csv) on the mock's
-// synthetic obs frame. A dataset is merged when its history starts with a merge entry (its label and keys); the cells
+// The mock backend's Export table (sclab_web.cells_export: table.export_info, table.export_csv) on the mock's
+// synthetic obs and var frames; the caller gives the row positions of the table's search and sort (mock.ts frameRows).
+// Cells: A dataset is merged when its history starts with a merge entry (its label and keys); the cells
 // fall to the samples in blocks, their merged names are "<barcode>-<sample>" (the frame's barcodes are the originals).
 // Test hook `force`: a merge (label, samples with cells, kept) or null (not merged) in place of the history's.
-import type { CellsExportInfo } from './protocol';
+import type { ParamsOf, TableExportInfo } from './protocol';
 import type { MockFrameLike } from './mockColumns';
 
 export interface MockMerge {
@@ -14,11 +15,11 @@ export interface MockMerge {
 
 const csvCell = (v: unknown) => (v == null ? '' : /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
 
-export class MockCellsExport {
+export class MockTableExport {
   /** test hook: a merge, or null (not merged); undefined: from the history */
   force: MockMerge | null | undefined = undefined;
-  /** the last cells.export_csv params (tests) */
-  last: { samples: string[] | null; columns: string[]; barcodes: string } | null = null;
+  /** the last table.export_csv params (tests) */
+  last: ParamsOf<'table.export_csv'> | null = null;
 
   merge(history: { step: string; params?: Record<string, unknown> | null }[], n: number): MockMerge | null {
     if (this.force !== undefined) return this.force;
@@ -38,38 +39,41 @@ export class MockCellsExport {
     return out;
   }
 
-  info(frame: MockFrameLike, history: { step: string; params?: Record<string, unknown> | null }[], name: string): CellsExportInfo {
-    const m = this.merge(history, frame.index.length);
+  /** `hit`: the positions the table's search finds (null: no search, every row) */
+  info(frame: MockFrameLike, history: { step: string; params?: Record<string, unknown> | null }[], name: string, table: 'obs' | 'var', hit: number[] | null): TableExportInfo {
+    const n = frame.index.length;
     const columns = frame.cols.map((c) => c.name);
-    if (!m) return { merged: false, label: null, samples: [], original: false, columns, name };
+    const base = { rows: n, shown: hit ? hit.length : n };
+    const m = table === 'obs' ? this.merge(history, n) : null;
+    if (!m) return { merged: false, label: null, samples: [], original: false, columns, name, ...base };
+    const sample = this.sampleOf(m, n);
     return {
       merged: true,
       label: m.label,
-      samples: m.samples.filter((s) => s.n > 0),
+      samples: m.samples.filter((s) => s.n > 0).map((s) => ({ ...s, shown: (hit ?? sample.map((_, i) => i)).filter((i) => sample[i] === s.value).length })),
       original: m.kept,
       columns: columns.includes(m.label) ? columns : [m.label, ...columns],
       name,
+      ...base,
     };
   }
 
-  csv(
-    frame: MockFrameLike,
-    history: { step: string; params?: Record<string, unknown> | null }[],
-    p: { samples: string[] | null; columns: string[]; barcodes: 'original' | 'merged' },
-  ): { text: string; rows: number } {
-    this.last = { samples: p.samples ? [...p.samples] : null, columns: [...p.columns], barcodes: p.barcodes };
+  /** `pos`: the rows the table's search and sort give (for `rows` "shown"; "all": the sort only, so the caller sends
+   *  the positions of that) */
+  csv(frame: MockFrameLike, history: { step: string; params?: Record<string, unknown> | null }[], p: ParamsOf<'table.export_csv'>, pos: number[]): { text: string; rows: number } {
+    this.last = { ...p, samples: p.samples ? [...p.samples] : null, columns: [...p.columns] };
     const n = frame.index.length;
-    const m = this.merge(history, n);
+    const m = p.table === 'obs' ? this.merge(history, n) : null;
     if (p.barcodes === 'original' && (!m || !m.kept)) throw new Error("ValueError: Original barcodes weren't kept for this merge");
     const sample = m ? this.sampleOf(m, n) : null;
-    const keep = (i: number) => !m || !p.samples || p.samples.includes(sample![i]);
-    const rows = frame.index.map((_, i) => i).filter(keep);
+    const rows = pos.filter((i) => !m || !p.samples || p.samples.includes(sample![i]));
     let cols = [...p.columns];
     const chosen = new Set(rows.map((i) => sample?.[i]));
     if (m && p.barcodes === 'original' && chosen.size > 1 && !cols.includes(m.label)) cols = [m.label, ...cols];
     const value = (c: string, i: number) => (m && c === m.label ? sample![i] : frame.cols.find((x) => x.name === c)?.values[i]);
     const name = (i: number) => (m && p.barcodes === 'merged' ? `${frame.index[i]}-${sample![i]}` : frame.index[i]);
-    const lines = [['barcode', ...cols].map(csvCell).join(','), ...rows.map((i) => [name(i), ...cols.map((c) => value(c, i))].map(csvCell).join(','))];
+    const head = p.table === 'obs' ? 'barcode' : 'gene';
+    const lines = [[head, ...cols].map(csvCell).join(','), ...rows.map((i) => [name(i), ...cols.map((c) => value(c, i))].map(csvCell).join(','))];
     return { text: lines.join('\n') + '\n', rows: rows.length };
   }
 }

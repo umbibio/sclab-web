@@ -3647,15 +3647,6 @@ def _frame_table(table: str, df, index_name: str, index_kind: str, offset, limit
     }
 
 
-def _frame_csv(table: str, df, index_name: str, sort, desc, query, columns) -> dict:
-    """Every row of the table as CSV text (pandas to_csv: one pass, no per-value conversion in
-    Python): the index first, missing values empty, bools True/False, categories as their labels."""
-    index_name, shown, at, order = _frame_select(table, df, index_name, sort, desc, query, columns)
-    sub = df.iloc[:, at] if order is None else df.iloc[order, at]
-    sub = sub.set_axis(shown, axis=1)
-    return {"text": sub.to_csv(index=True, index_label=index_name, lineterminator="\n"), "rows": int(len(sub))}
-
-
 def _adata():
     if S.adata is None:
         raise RuntimeError("No dataset is open")
@@ -3896,18 +3887,6 @@ def var_label_save(names: str | None = None, descs: str | None = None, auto: boo
     else:
         uns["sclab"][_LABELS_UNS] = json.dumps({"names": names, "descs": descs})
     return {"ok": True}
-
-
-@method("obs.csv")
-def obs_csv(sort: str | None = None, desc: bool = False, query: str | None = None, columns: list | None = None):
-    """Every row of the Cells table (searched, sorted, ``columns`` shown) as CSV text."""
-    return _frame_csv("obs", _adata().obs, "cell", sort, desc, query, columns)
-
-
-@method("var.csv")
-def var_csv(sort: str | None = None, desc: bool = False, query: str | None = None, columns: list | None = None):
-    """Every row of the Genes table (searched, sorted, ``columns`` shown) as CSV text."""
-    return _frame_csv("var", _adata().var, "gene", sort, desc, query, columns)
 
 
 # ---------------------------------------------------------------- plot
@@ -5804,6 +5783,6 @@ def debug_sleep(seconds: float):
 
 # the Files library (its preview method; a kernel serves the rest): imported last, it registers with this module
 from . import files  # noqa: E402
-from . import cells_export  # noqa: E402  (Export cells table: cells.export_info, cells.export_csv)
+from . import cells_export  # noqa: E402  (Export table: table.export_info, table.export_csv)
 # the debug UMAP explorer's grid (debug.umap_grid; the app shows it with ?debug=umap): registers with this module
 from . import umapgrid  # noqa: E402,F401
