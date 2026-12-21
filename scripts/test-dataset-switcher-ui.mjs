@@ -227,6 +227,8 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
     const css = src.slice(src.indexOf('<style>'));
     const rule = (sel) => css.match(new RegExp(`(?:^|\\n)  ${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
     ok(/height: 44px/.test(rule('.bar')), 'the header bar is 44 px');
+    eq((css.match(/(?:^|\n)  \.bar \{/g) ?? []).length, 1, 'one .bar rule only (the meter fill once reused .bar: a green 100 % band, the table shifting in bulk mode)');
+    ok(/height: 100%/.test(rule('.track .fill')), 'the memory meter fill has its own class');
     hasnt(h.slice(h.indexOf('<header')), '<h1>', 'bulk: no title, the bar alone');
     ok(/min-height: 24px/.test(rule('.link')) && /inline-flex/.test(rule('.link')), 'text links: a 24 px hit area');
     ok(/width: 28px/.test(rule('.more')) && /height: 28px/.test(rule('.more')) && /border: 0/.test(rule('.more')), 'row ⋯: quiet, borderless, 28 px');
