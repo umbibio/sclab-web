@@ -184,7 +184,27 @@ Python, an entry's own error is sclab's message (its entry prefix removed).
 
 - No Strain column in the pattern table: sclab's patterns have only prefix/regex/label (unknown keys are rejected).
   Strain stays on organisms.
-- Make gene table has no genome picker in this app, so "Add genome…" is at the end of the Genomes… dialog (files and
-  datasets) and in Dataset info's hint only.
+- "Add genome…" ends the Genomes… dialog (files and datasets), Make gene table's Genome select and Dataset info's hint.
 - "From a GFF/GTF…" reads a file from this computer (it isn't added to Files); its release comes from a VEuPathDB file
   name (sclab's sniff has none).
+
+## Make gene table: Genome and Release (designer, 2026-12-21, strings verbatim)
+
+Two fields right under the source file line, before "Feature type".
+
+- "Genome": a select of the Genomes entries grouped by organism, ending with "Add genome…" (the genome form as a dialog; the new genome comes back selected).
+  - Prefilled from the source file's tag. Without a tag, sclab's `sniff_annotation` guess shows as a dashed suggestion, tooltip "Suggested · from the file header"; a click accepts it.
+  - It can stay empty.
+- "Release": a combo box listing the chosen genome's annotation releases. A new name can be typed ("ToxoDB 68"); prefilled from the header or the file name when sniff finds one. Disabled until a genome is chosen. Hint under it: "The table becomes this release's gene table".
+
+On save
+- The table is tagged with the genome.
+- With a Release: the table is linked as that release's gene table (`table` of the annotation entry); a new name creates the release.
+- Toast "Saved TGME49_genes.tsv · linked to ToxoDB 68", or just "Saved TGME49_genes.tsv".
+- The release already has a gene table: confirm first, "ToxoDB 68 already has a gene table · replace the link?" with Cancel / Replace. The old file stays in Files.
+
+As built (`state/geneTable.svelte.ts`, `ui/geneinfo/MakeGeneTableDialog.svelte`; test `test:gene-table`, `smoke:gene-info`)
+- Genome ids are the registry's (`genomeStore.reg`, organism-level genomes left out as in the other pickers); the suggestion is `genomeOfSniff` (build, then ID prefix) on `sniffFile` of the source's head (a library file's `files.head`, a small `.gz` read whole; a server file's plain head; a server `.gz` gets no suggestion).
+- A source tag that names no registry genome (plain text) is still copied to the table when Genome is empty; a registry genome cleared here is not.
+- A built-in release takes the link as the user's entry of its id (a built-in with a table asks like any other).
+- Invented strings: "None" (the empty Genome choice).

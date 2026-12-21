@@ -8,7 +8,10 @@
 //      the details popover's source line; a hosted table's license and citation;
 //   4. GTF attributes; the error line; "Reading … of …" with a bar; no source: the picker; Cancel;
 //   5. Save and attach (only with a dataset open): Attach gene info opened with the table picked; from Attach gene info,
-//      Save table picks it.
+//      Save table picks it;
+//   6. Genome and Release (docs/contracts/gene-info.md, "Genome and Release"): the prefill from the file's tag, the dashed
+//      suggestion from the header and its click, an empty genome, Release disabled / enabled, an existing release vs a new
+//      one, both toasts, the replace confirm (Cancel, Replace), "Add genome…" returning the new genome chosen.
 //
 //   node scripts/test-gene-table-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -41,7 +44,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, isGffName, makeSourceOf, geneInfoUi, geneTable, GENE_TABLE_TEXT: G, GENE_TABLE_LIMITS, defaultTableName, FILES_TEXT: T, FP_TEXT } = U;
+const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: pg, isGffName, makeSourceOf, geneInfoUi, geneTable, genomeStore, genomeForm, GENE_TABLE_TEXT: G, GENE_TABLE_LIMITS, defaultTableName, FILES_TEXT: T, FP_TEXT } = U;
 const { FilesPage, MakeGeneTableDialog, GeneInfoDialogs } = U;
 
 let n = 0;
@@ -351,6 +354,140 @@ runtime.backend.gffMs = 5;
   has(html(GeneInfoDialogs), 'data-make-gene-table', 'GeneInfoDialogs hosts it');
   cur().close();
   section('Save and attach');
+}
+
+
+// ================================================================ 6. Genome and Release
+{
+  const ME49 = 'builtin:ME49';
+  const toxo = (name, tags) => add(name, GFF3.replace(/XYZ_00/g, 'TGME49_00') + `# ${name}\n`).then(async (f) => (tags ? (await files.call('files.set_organisms', { sha256: f.sha256, organisms: tags })).file : f));
+  const reopen = async (name) => {
+    await fp.refresh();
+    await pg.refresh();
+    pg.makeTable(pitem(name));
+    const d = cur();
+    await until(() => d.preview && !d.busy, `${name} previewed`);
+    return d;
+  };
+  const ann = (id) => genomeStore.reg.annotations.find((a) => a.id === id);
+  const savedFiles = () => files.list.filter((f) => f.kind === 'gene_table').length;
+  eq([G.genome, G.release, G.addGenome, G.suggestTip, G.releaseHint, G.replace], ['Genome', 'Release', 'Add genome…', 'Suggested · from the file header', "The table becomes this release's gene table", 'Replace'], 'the spec strings');
+  eq(G.savedLinked('TGME49_genes.tsv', 'ToxoDB 68'), 'Saved TGME49_genes.tsv · linked to ToxoDB 68', 'toast: linked');
+  eq(G.replaceConfirm('ToxoDB 68'), 'ToxoDB 68 already has a gene table · replace the link?', 'the confirm line');
+
+  // prefill from the source's tag; Release enabled (empty); grouped by organism, ending with Add genome…
+  await toxo('tagged.gff3', [ME49]);
+  let d = await reopen('tagged.gff3');
+  eq([d.genome, d.suggest, d.release], [ME49, '', ''], 'the tag prefills Genome');
+  let h = dialog();
+  ok(/<select id="sc-gt-genome"[^>]*>/.test(h), 'Genome select');
+  ok(/<option value="builtin:ME49"[^>]*selected/.test(h), 'Genome: ME49 selected');
+  has(h, '<optgroup label="Toxoplasma gondii">', 'Genome: grouped by organism');
+  const sel = h.slice(h.indexOf('id="sc-gt-genome"'), h.indexOf('</select>', h.indexOf('id="sc-gt-genome"')));
+  ok(/<option value="__add-genome__"[^>]*>Add genome…<\/option>$/.test(sel), 'Genome: ends with Add genome…');
+  ok(h.indexOf('data-gt-genome-row') < h.indexOf('name="gt-feature"'), 'the fields sit before Feature type');
+  hasnt(h, 'data-gt-suggest', 'a tagged file: no suggestion');
+  ok(!/name="gt-release"[^>]*disabled/.test(h), 'Release enabled with a genome');
+  has(text(h), G.releaseHint, 'the hint under Release');
+  d.close();
+
+  // the dashed suggestion from the header (a VEuPathDB file name), clicked to accept; Release prefilled; disabled before
+  await toxo('ToxoDB-68_TgondiiME49.gff', null);
+  d = await reopen('ToxoDB-68_TgondiiME49.gff');
+  await until(() => d.suggest, 'the header guess');
+  eq([d.genome, d.suggest, d.release], ['', ME49, ''], 'no tag: the suggestion, Genome empty');
+  h = dialog();
+  ok(/<button[^>]*class="sugg"[^>]*title="Suggested · from the file header"[^>]*data-gt-suggest[^>]*>ME49<\/button>/.test(h) || /title="Suggested · from the file header"[^>]*>ME49</.test(h), 'the dashed suggestion with its tooltip');
+  ok(/name="gt-release"[^>]*disabled/.test(h), 'Release disabled until a genome is chosen');
+  d.setGenome(d.suggest);
+  eq([d.genome, d.suggest, d.release], [ME49, '', 'ToxoDB 68'], 'accepted: chosen; Release prefilled from the file name');
+  h = dialog();
+  hasnt(h, 'data-gt-suggest', 'accepted: the suggestion is gone');
+  ok(!/name="gt-release"[^>]*disabled/.test(h), 'Release enabled');
+  has(h, 'name="gt-release"', 'Release field');
+  d.setGenome('');
+  eq([d.genome, d.release], ['', ''], 'cleared: Release empties');
+  ok(/name="gt-release"[^>]*disabled/.test(dialog()), 'cleared: Release disabled again');
+  d.close();
+
+  // an empty genome: saved without tag or link
+  await add('lone.gff', GFF3.replace(/XYZ_00/g, 'LONE_00'));
+  d = await reopen('lone.gff');
+  eq([d.genome, d.suggest], ['', ''], 'no tag, no header guess');
+  const releases = genomeStore.reg.annotations.length;
+  let before = toasts.msgs.length;
+  let f = await d.save(false);
+  eq(f?.name, 'lone_genes.tsv', 'saved with no genome');
+  eq(f.organisms ?? [], [], 'untagged');
+  eq(toasts.msgs.at(-1).text, 'Saved lone_genes.tsv', 'toast: Saved <name>');
+  eq(genomeStore.reg.annotations.length, releases, 'no release made');
+
+  // an existing release (any case) vs a new one typed; the toast; the link
+  await genomeStore.put('annotations', { id: 'annotation:toxodb-67', genome: ME49, release: 'ToxoDB 67' });
+  d = await reopen('tagged.gff3');
+  h = dialog();
+  has(bare(h), '<datalist id="sc-gt-releases"><option value="ToxoDB 67"></option></datalist>', "the genome's releases listed");
+  d.setRelease('toxodb 67');
+  eq(d.existingRelease?.id, 'annotation:toxodb-67', 'an existing release picked (any case)');
+  const nAnn = genomeStore.reg.annotations.length;
+  f = await d.save(false);
+  eq(f?.name, 'tagged_genes.tsv', 'saved');
+  eq(f.organisms, [ME49], 'tagged with the genome');
+  eq(ann('annotation:toxodb-67')?.table, f.path, 'linked as the release gene table');
+  eq(genomeStore.reg.annotations.length, nAnn, 'no new release');
+  eq(toasts.msgs.at(-1).text, 'Saved tagged_genes.tsv · linked to ToxoDB 67', 'toast: linked to the existing release (its own name)');
+  const first = f;
+  d = await reopen('tagged.gff3');
+  d.setRelease('ToxoDB 68');
+  eq(d.existingRelease, null, 'a typed new name: no existing release');
+  f = await d.save(false);
+  const made = genomeStore.reg.annotations.find((a) => a.release === 'ToxoDB 68' && a.genome === ME49);
+  ok(made, 'the new release is created');
+  eq(made?.table, f.path, 'and linked');
+  eq(toasts.msgs.at(-1).text, `Saved ${f.name} · linked to ToxoDB 68`, 'toast: linked to the new release');
+
+  // the release already has a gene table: confirm first; Cancel keeps everything, Replace moves the link
+  d = await reopen('tagged.gff3');
+  d.setRelease('ToxoDB 67');
+  d.setLocation(true);
+  await settled(d, 'preview (Location)');
+  const tables = savedFiles();
+  before = toasts.msgs.length;
+  eq(await d.save(false), null, 'confirm: nothing saved yet');
+  eq(d.confirm?.release, 'ToxoDB 67', 'the question names the release');
+  h = dialog();
+  has(h, 'data-gt-confirm', 'the confirm shows');
+  has(text(h), 'ToxoDB 67 already has a gene table · replace the link?', 'the spec line');
+  has(h, 'data-gt-confirm-cancel', 'Cancel');
+  has(h, 'data-gt-confirm-replace', 'Replace');
+  eq([savedFiles(), toasts.msgs.length], [tables, before], 'nothing written, no toast');
+  d.cancelConfirm();
+  eq(d.confirm, null, 'Cancel: the question goes');
+  ok(geneInfoUi.make, 'Cancel: the dialog stays');
+  hasnt(dialog(), 'data-gt-confirm', 'Cancel: the buttons are back');
+  eq(ann('annotation:toxodb-67').table, first.path, 'Cancel: the link is kept');
+  await d.save(false);
+  d.confirmReplace();
+  await until(() => !geneInfoUi.make, 'saved after Replace');
+  const second = files.list.find((x) => x.name === 'tagged_genes.tsv' && x.path !== first.path) ?? files.list.find((x) => x.path === ann('annotation:toxodb-67').table);
+  ok(ann('annotation:toxodb-67').table !== first.path, 'Replace: the link moved to the new table');
+  ok(files.list.some((x) => x.path === first.path), 'Replace: the old file stays in Files');
+  eq(toasts.msgs.at(-1).text, `Saved ${second.name} · linked to ToxoDB 67`, 'Replace: the toast');
+
+  // Add genome…: the new genome comes back chosen
+  d = await reopen('lone.gff');
+  d.addGenome();
+  ok(genomeForm.draft, 'Add genome… opens the genome form');
+  genomeForm.draft.name = 'TOYG1';
+  await genomeForm.add();
+  const newId = genomeStore.reg.genomes.find((g) => g.name === 'TOYG1')?.id;
+  ok(newId, 'the genome is saved');
+  eq([d.genome, genomeForm.draft], [newId, null], 'Add genome…: returned selected');
+  h = dialog();
+  ok(new RegExp(`<option value="${newId}"[^>]*selected`).test(h), 'the select shows it');
+  ok(!/name="gt-release"[^>]*disabled/.test(h), 'Release enabled');
+  d.close();
+  section('Genome and Release');
 }
 
 console.log(`gene table UI: ${n} checks passed`);

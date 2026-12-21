@@ -87,3 +87,24 @@ Designer's spec (2026-12-18), strings verbatim.
 - The scan lists the attributes of the default type; another type's come with `gene_table.scan` `feature` (one more pass; the dialog asks on choosing it).
 - sclab has no progress hook: "Reading" shows the start and the end.
 - An attribute named like one of sclab's own columns (`gene_id`, `symbol`, `biotype`, `description`, `seqid`, ...) is read as the ID of a separate pass.
+
+## Make gene table: Genome and Release (designer, 2026-12-21, strings verbatim)
+
+Two fields right under the source file line, before "Feature type".
+
+- "Genome": a select of the Genomes entries grouped by organism, ending with "Add genome…" (the genome form as a dialog; the new genome comes back selected).
+  - Prefilled from the source file's tag. Without a tag, sclab's `sniff_annotation` guess shows as a dashed suggestion, tooltip "Suggested · from the file header"; a click accepts it.
+  - It can stay empty.
+- "Release": a combo box listing the chosen genome's annotation releases. A new name can be typed ("ToxoDB 68"); prefilled from the header or the file name when sniff finds one. Disabled until a genome is chosen. Hint under it: "The table becomes this release's gene table".
+
+On save
+- The table is tagged with the genome.
+- With a Release: the table is linked as that release's gene table (`table` of the annotation entry); a new name creates the release.
+- Toast "Saved TGME49_genes.tsv · linked to ToxoDB 68", or just "Saved TGME49_genes.tsv".
+- The release already has a gene table: confirm first, "ToxoDB 68 already has a gene table · replace the link?" with Cancel / Replace. The old file stays in Files.
+
+As built (`state/geneTable.svelte.ts`, `ui/geneinfo/MakeGeneTableDialog.svelte`; test `test:gene-table`, `smoke:gene-info`)
+- Genome ids are the registry's (`genomeStore.reg`, organism-level genomes left out as in the other pickers); the suggestion is `genomeOfSniff` (build, then ID prefix) on `sniffFile` of the source's head (a library file's `files.head`, a small `.gz` read whole; a server file's plain head; a server `.gz` gets no suggestion).
+- A source tag that names no registry genome (plain text) is still copied to the table when Genome is empty; a registry genome cleared here is not.
+- A built-in release takes the link as the user's entry of its id (a built-in with a table asks like any other).
+- Invented strings: "None" (the empty Genome choice).

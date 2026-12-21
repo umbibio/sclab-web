@@ -11,6 +11,7 @@ export { openPending } from '../src/lib/state/session';
 export { files } from '../src/lib/state/files.svelte';
 export { filesPage } from '../src/lib/state/filesPage.svelte';
 export { filesPanel, isGffName, makeSourceOf, makeSources } from '../src/lib/state/filesPanel.svelte';
+export { genomeStore, genomeForm } from '../src/lib/state/genomes.svelte';
 export { geneInfoUi } from '../src/lib/state/geneInfo.svelte';
 export { geneTable, GENE_TABLE_TEXT, GENE_TABLE_LIMITS, defaultTableName } from '../src/lib/state/geneTable.svelte';
 export { FILES_TEXT } from '../src/lib/files';
