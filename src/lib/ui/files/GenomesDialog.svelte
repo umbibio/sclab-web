@@ -1,9 +1,13 @@
-<!-- Genomes… (spec 2026-12-17, the genome decision): a file's genome tags as chips. The presets toggle, under their
-     organisms (human: GRCh38, GRCh37; mouse: GRCm39, GRCm38; …); free text adds others (Enter or comma), each with an
-     optional organism (a select, remembered per browser); the guess shows as dashed chips until clicked (confirmed) or
-     removed. Save writes them (filesPanel.setTags: the library's index, the server's sidecar). -->
+<!-- Genomes… (spec 2026-12-17, the genome decision): a file's genome tags as chips. The registry's genomes toggle,
+     under their organisms (Homo sapiens: GRCh38, GRCh37; …; the user's from the Genomes page too), ending with "Add
+     genome…" (the genome form as a dialog, docs/contracts/genomes.md §3); tags are entry ids, shown by their names;
+     free text adds others (Enter or comma; a genome's name or alias: its id), each plain-text one with an optional
+     organism (a select, remembered per browser); the guess shows as dashed chips until clicked (confirmed) or removed.
+     Save writes them (filesPanel.setTags: the library's index, the server's sidecar). -->
 <script lang="ts">
   import { ORGANISMS, ORG_TEXT as O, tagTip } from '../../organisms';
+  import { GENOMES_TEXT } from '../../genomes';
+  import { genomeForm, tagName } from '../../state/genomes.svelte';
   import type { OrgDialog } from '../../state/filesPanel.svelte';
   import Icon from '../Icon.svelte';
 
@@ -21,7 +25,8 @@
     }
   }
   function esc(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    // the Add genome… dialog on top closes first
+    if (e.key === 'Escape' && !genomeForm.draft) {
       e.preventDefault();
       e.stopPropagation();
       d.close();
@@ -41,11 +46,11 @@
       {#each d.chips as c (c.tag)}
         <span class="chip" class:guess={c.guessed}>
           {#if c.guessed}
-            <button type="button" class="ct" title={tagTip([c.tag], d.item.guess?.filter((g) => g.genome === c.tag) ?? null)} aria-label={O.confirm(c.tag)} onclick={() => d.confirm(c.tag)}>{c.tag}</button>
+            <button type="button" class="ct" title={tagTip([tagName(c.tag)], d.item.guess?.filter((g) => (g.genome_id ?? g.genome) === c.tag || g.genome === tagName(c.tag)) ?? null)} aria-label={O.confirm(tagName(c.tag))} onclick={() => d.confirm(c.tag)}>{tagName(c.tag)}</button>
           {:else}
-            <span class="ct">{c.tag}</span>
+            <span class="ct">{tagName(c.tag)}</span>
           {/if}
-          <button type="button" class="x" aria-label={O.remove(c.tag)} title={O.remove(c.tag)} onclick={() => d.remove(c.tag)}><Icon name="x" size={10} /></button>
+          <button type="button" class="x" aria-label={O.remove(tagName(c.tag))} title={O.remove(tagName(c.tag))} onclick={() => d.remove(c.tag)}><Icon name="x" size={10} /></button>
         </span>
       {/each}
       <input bind:this={field} name="organisms-add" aria-label={O.addPlaceholder} placeholder={O.addPlaceholder} spellcheck="false" autocomplete="off" bind:value={d.text} onkeydown={key} />
@@ -69,10 +74,11 @@
         <div class="pgroup">
           <span class="porg">{grp.organism}</span>
           {#each grp.genomes as p (p)}
-            <button type="button" class="pre" aria-pressed={d.has(p)} onclick={() => d.toggle(p)}>{p}</button>
+            <button type="button" class="pre" aria-pressed={d.has(p)} onclick={() => d.toggle(p)}>{tagName(p)}</button>
           {/each}
         </div>
       {/each}
+      <button type="button" class="link add-genome" data-sc="link" data-org-add-genome onclick={() => d.addGenome()}>{GENOMES_TEXT.addGenomeEllipsis}</button>
     </div>
     <div class="foot">
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => d.close()}>{O.cancel}</button>

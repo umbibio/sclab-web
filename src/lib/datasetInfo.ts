@@ -197,7 +197,7 @@ export interface CheckItem {
 const isPresent = (checks: readonly InfoCheck[], name: string) => checks.some((c) => c.field === name && c.status === 'present');
 const has = (v: unknown) => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length);
 /** The genomes of the record as a list. */
-export const genomesOf = (info: Record<string, unknown>): { assembly?: string; annotation?: string | null; organism?: string | null }[] => {
+export const genomesOf = (info: Record<string, unknown>): { assembly?: string; annotation?: string | null; organism?: string | null; id?: string | null }[] => {
   const g = info.genome;
   if (Array.isArray(g)) return g.filter((x) => x && typeof x === 'object');
   return g && typeof g === 'object' ? [g as { assembly?: string }] : [];

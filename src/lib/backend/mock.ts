@@ -3133,6 +3133,13 @@ export class MockBackend implements Backend {
         await sleep(30);
         result = this.dsInfo.get(p.by ?? null, p.columns ?? []);
         break;
+      case 'genomes.features':
+        result = { available: false };
+        break;
+      case 'genomes.count':
+      case 'genomes.sniff':
+        result = { available: false };
+        break;
       case 'dataset_info.samples':
         await sleep(20);
         result = this.dsInfo.samples(p.by, p.columns ?? []);

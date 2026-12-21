@@ -1,0 +1,306 @@
+"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (sclab 0.5.0.dev85+).
+
+- :func:`presets`: sclab's built-in entries (``presets().to_dict()``).
+- :func:`load`: the user's entries merged over the built-ins (``load``), entries sclab refuses left out and listed.
+- :func:`registry`: the same as sclab's ``Registry``, for the ``registry=`` keyword of ``guess_genomes``,
+  ``dataset_info.check`` and ``Session.dataset_info``.
+- :func:`check`: one entry's problems as sclab sees them (the form's errors).
+- :func:`count`: how many of the open dataset's genes ID patterns match (``count_matches``).
+- :func:`sniff`: the taxon, build and ID prefix of an annotation's head (``sniff_annotation``).
+- :func:`guess`: ``guess_genomes`` with the user's registry, of the open dataset or of a file's gene ids and header.
+- Storage (kernel only, :func:`saved` / :func:`save`; installed by :func:`install`): the user's entries in the sidecar
+  ``<root>/.sclab/genomes.json``::
+
+      {"version": 1, "organisms": [...], "genomes": [...], "annotations": [...], "deleted": {"<id>": <ms>}}
+
+  Every entry is a dict with a string ``id`` and a numeric ``modified`` (ms since the epoch; app-only: stripped before
+  sclab sees an entry). ``save`` merges the app's document into the file per entry id: the newer ``modified`` wins (a
+  tie: the incoming one); ``deleted`` holds tombstones (the time of the delete): an entry not newer than its tombstone
+  is dropped, a newer one drops the tombstone.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import tempfile
+from typing import Any, Callable
+
+SIDECAR = ".sclab/genomes.json"
+SECTIONS = ("organisms", "genomes", "annotations")
+VERSION = 1
+
+
+def _g():
+    from sclab import genomes
+
+    return genomes
+
+
+def features() -> dict:
+    """``{"available"}``: whether ``sclab.genomes`` imports (an older sclab on a server: the app's JS fallbacks)."""
+    try:
+        _g()
+        return {"available": True}
+    except Exception:  # noqa: BLE001 - an sclab before dev85
+        return {"available": False}
+
+
+def clean(doc: Any) -> dict:
+    """``doc`` as sclab's ``load`` takes it: the v1 sections only, each entry without the app-only ``modified``."""
+    out: dict = {"version": VERSION}
+    if not isinstance(doc, dict):
+        return out
+    for s in SECTIONS:
+        v = doc.get(s)
+        if isinstance(v, list):
+            out[s] = [{a: b for a, b in e.items() if a != "modified"} if isinstance(e, dict) else e for e in v]
+    return out
+
+
+def presets() -> dict:
+    """sclab's built-in entries, normalized (``presets().to_dict()``)."""
+    return _g().presets().to_dict()
+
+
+def _accepted(doc: dict) -> tuple[dict, list]:
+    """The largest prefix-wise part of ``doc`` sclab's ``load`` accepts: the whole document when it loads, else entry by
+    entry (organisms, genomes, annotations; each kept if the document so far plus it loads). The refused entries:
+    ``[{"section", "id", "message"}]``."""
+    g = _g()
+    doc = clean(doc)
+    try:
+        g.load(doc)
+        return doc, []
+    except ValueError:
+        pass
+    ok: dict = {"version": VERSION, "organisms": [], "genomes": [], "annotations": []}
+    errors = []
+    for s in SECTIONS:
+        for e in doc.get(s) or []:
+            trial = {**ok, s: [*ok[s], e]}
+            try:
+                g.load(trial)
+            except ValueError as err:
+                eid = e.get("id") if isinstance(e, dict) else None
+                errors.append({"section": s, "id": eid if isinstance(eid, str) else "", "message": str(err)})
+                continue
+            ok = trial
+    return ok, errors
+
+
+def load(doc: Any) -> dict:
+    """``{"registry": load(doc).to_dict(), "errors"}``: the user's entries (the app's document) over the built-ins;
+    entries sclab refuses are left out and listed (``{"section", "id", "message"}``)."""
+    ok, errors = _accepted(doc if isinstance(doc, dict) else {})
+    return {"registry": _g().load(ok).to_dict(), "errors": errors}
+
+
+def registry(doc: Any):
+    """sclab's ``Registry`` of the app's document (refused entries left out); None without a document."""
+    if not isinstance(doc, dict):
+        return None
+    return _g().load(_accepted(doc)[0])
+
+
+_WHERE = re.compile(r"^(?:organisms|genomes|annotations) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
+
+
+def _detail(e: Exception) -> str:
+    """sclab's message without the entry it names (the form shows it beside the field)."""
+    return re.sub(r" at position \d+$", "", _WHERE.sub("", str(e)))
+
+
+def check(doc: Any, section: str, entry: dict) -> dict:
+    """One entry's problems as sclab sees them, for the form: ``{"error": text | None, "patterns": [text | None]}``.
+    ``patterns``: each ID pattern's own (``count_matches`` on no genes: a regex Python can't compile); ``error``: what
+    ``load`` says of the user's entries with ``entry`` in place of the one with its id (or added)."""
+    g = _g()
+    out: dict = {"error": None, "patterns": []}
+    if section == "genomes":
+        for p in entry.get("id_patterns") or []:
+            try:
+                g.count_matches([p], [])
+                out["patterns"].append(None)
+            except ValueError as e:
+                out["patterns"].append(_detail(e))
+    base = clean(doc if isinstance(doc, dict) else {})
+    e = {a: b for a, b in entry.items() if a != "modified"}
+    others = {**base, section: [x for x in base.get(section) or [] if not (isinstance(x, dict) and x.get("id") == e.get("id"))]}
+    ok = _accepted(others)[0]  # the user's other entries that load: only this entry's problem counts
+    try:
+        g.load({**ok, section: [*ok.get(section, []), e]})
+    except ValueError as err:
+        out["error"] = _detail(err)
+    return out
+
+
+def count(patterns: list, adata) -> dict:
+    """How many genes of ``adata`` the ID ``patterns`` (``{"prefix" | "regex", "label"?}``) match:
+    ``{"available": True, "matched", "total"}``; ``{"available": False}`` without a dataset; ``{"available": True,
+    "error"}`` when sclab refuses the patterns (a bad regex)."""
+    if adata is None:
+        return {"available": False}
+    try:
+        r = _g().count_matches(patterns, list(adata.var_names))
+    except ValueError as e:  # a bad regex is the user's to fix
+        return {"available": True, "error": _detail(e)}
+    return {"available": True, "matched": int(r["matched"]), "total": int(r["total"])}
+
+
+def _safe_name(name: Any) -> str:
+    base = os.path.basename(str(name or "").replace("\\", "/"))
+    if base.lower().endswith(".gz"):
+        base = base[:-3]
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", base).lstrip(".")
+    return base or "annotation"
+
+
+def sniff(name: str, head: str, doc: Any = None) -> dict:
+    """What an annotation file's first lines say (``sniff_annotation``, the user's registry naming the organism):
+    ``{"available": True, "taxon_id", "build", "id_prefix", "source", "organism"?}``. ``head`` is text (the app
+    decompresses a .gz); it goes to a temp file named ``name`` without the .gz."""
+    d = tempfile.mkdtemp(prefix="sclab-genomes-", dir=tempfile.gettempdir())
+    try:
+        p = os.path.join(d, _safe_name(name))
+        with open(p, "w", encoding="utf-8", newline="") as f:
+            f.write(head or "")
+        r = _g().sniff_annotation(p, registry=registry(doc))
+        return {"available": True, **dict(r)}
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def guess(doc: Any, adata=None, ids: list | None = None, header: dict | None = None) -> list:
+    """``guess_genomes`` with the user's registry (records with ``genome_id``): of ``ids`` (a file's gene ids; with
+    ``header``, a GTF/GFF's header items ``{"genome-build" | "genome-version" | "species": text}``), else of ``adata``
+    (the open dataset). [] with neither."""
+    import pandas as pd
+
+    from sclab.tools.annotate import guess_genomes
+
+    reg = registry(doc if isinstance(doc, dict) else {})
+    if ids is not None:
+        var = pd.DataFrame(index=pd.Index([str(i) for i in ids], dtype=object))
+        var.attrs = {k: str(v) for k, v in (header or {}).items() if k in ("genome-build", "genome-version", "species") and v}
+        return guess_genomes(var, reg)
+    if adata is None:
+        return []
+    return guess_genomes(adata, reg)
+
+
+# ---------------------------------------------------------------- storage (kernel)
+def _read_json(p: str, empty: dict) -> dict:
+    try:
+        with open(p, encoding="utf-8") as f:
+            v = json.load(f)
+        return v if isinstance(v, dict) else dict(empty)
+    except (OSError, ValueError):
+        return dict(empty)
+
+
+def _write_json(p: str, v: dict) -> None:
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = f"{p}.part"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(v, f)
+    os.replace(tmp, p)
+
+
+def _num(v: Any) -> float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def empty_doc() -> dict:
+    return {"version": VERSION, "organisms": [], "genomes": [], "annotations": [], "deleted": {}}
+
+
+def _norm(doc: Any) -> dict:
+    """The document in shape: ``{section: {id: entry}}`` and ``deleted``; entries without a string id (or not dicts)
+    and tombstones without a number are skipped. ``ValueError`` when the version is not 1."""
+    if not isinstance(doc, dict):
+        raise ValueError("Not a genomes file · version None")
+    if doc.get("version") != VERSION:
+        raise ValueError(f"Not a genomes file · version {doc.get('version')}")
+    out: dict = {"deleted": {}}
+    for s in SECTIONS:
+        items = doc.get(s)
+        out[s] = {}
+        for e in items if isinstance(items, list) else []:
+            if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]:
+                out[s][e["id"]] = e
+    dels = doc.get("deleted")
+    for k, v in (dels.items() if isinstance(dels, dict) else []):
+        if _num(v) is not None:
+            out["deleted"][str(k)] = v
+    return out
+
+
+def _mod_of(e: dict) -> float:
+    m = _num(e.get("modified"))
+    return m if m is not None else 0
+
+
+def _emit(n: dict) -> dict:
+    out = {"version": VERSION}
+    for s in SECTIONS:
+        out[s] = [n[s][i] for i in sorted(n[s])]
+    out["deleted"] = {i: n["deleted"][i] for i in sorted(n["deleted"])}
+    return out
+
+
+def merge(current: dict, incoming: dict) -> dict:
+    """``incoming`` merged into ``current`` (module docstring); both documents of version 1."""
+    a, b = _norm(current), _norm(incoming)
+    out: dict = {"deleted": dict(a["deleted"])}
+    for i, ms in b["deleted"].items():
+        out["deleted"][i] = max(ms, out["deleted"].get(i, ms))
+    for s in SECTIONS:
+        m = dict(a[s])
+        for i, e in b[s].items():
+            if i not in m or _mod_of(e) >= _mod_of(m[i]):
+                m[i] = e
+        out[s] = m
+    for i, ms in list(out["deleted"].items()):
+        for s in SECTIONS:
+            e = out[s].get(i)
+            if e is None:
+                continue
+            if _mod_of(e) <= ms:
+                del out[s][i]
+        if any(i in out[s] for s in SECTIONS):
+            del out["deleted"][i]  # an entry newer than the tombstone: the tombstone is spent
+    return _emit(out)
+
+
+def _path(root: str) -> str:
+    return os.path.join(os.path.abspath(root), SIDECAR)
+
+
+def _current(root: str) -> dict:
+    v = _read_json(_path(root), {})
+    return empty_doc() if not v else _emit(_norm(v))
+
+
+def saved(root: str) -> dict:
+    """``{"doc": the file's document (an empty one without a file), "path": "<root's name>/.sclab/genomes.json"}``."""
+    return {"doc": _current(root), "path": f"{os.path.basename(os.path.abspath(root))}/{SIDECAR}"}
+
+
+def save(root: str, doc: dict) -> dict:
+    """Merge ``doc`` into the file (:func:`merge`), write it and return ``{"doc": merged}``. ``ValueError`` when
+    ``doc`` is not a version 1 genomes document."""
+    _norm(doc)
+    merged = merge(_current(root), doc)
+    _write_json(_path(root), merged)
+    return {"doc": merged}
+
+
+def install(root: Callable[[], str]) -> None:
+    """Serve genomes.saved / genomes.save from the kernel's root (sclab_web.kernel.register); Pyodide has no root."""
+    from . import rpc
+
+    rpc.HANDLERS["genomes.saved"] = lambda: saved(root())
+    rpc.HANDLERS["genomes.save"] = lambda doc: save(root(), doc)

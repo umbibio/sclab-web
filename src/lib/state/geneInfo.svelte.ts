@@ -19,14 +19,14 @@ export interface MakeSource {
 
 class GeneInfoUi {
   /** Make gene table: its source, and whether it was opened from Attach gene info (Save and attach then picks it) */
-  make = $state.raw<{ source: MakeSource | null; fromAttach: boolean } | null>(null);
+  make = $state.raw<{ source: MakeSource | null; fromAttach: boolean; onMade?: (path: string) => void } | null>(null);
   /** Add gene info is open */
   add = $state(false);
 
   /** Make gene table on `source` (null: choose a GFF / GTF in the dialog) */
-  openMake(source: MakeSource | null, fromAttach = false) {
+  openMake(source: MakeSource | null, fromAttach = false, onMade?: (path: string) => void) {
     this.add = false;
-    this.make = { source, fromAttach };
+    this.make = { source, fromAttach, ...(onMade ? { onMade } : {}) };
   }
 
   closeMake() {

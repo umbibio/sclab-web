@@ -1,0 +1,95 @@
+// The Genomes page on the real backend (Pyodide, the self-hosted bundle, the worker's reply path;
+// docs/contracts/genomes.md): genomes.features / presets (equal to the bundled snapshot the page renders with first) /
+// load (a refused entry left out with sclab's message; the JS merge agrees on the rest) / check / count (sclab's count on
+// the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids), and
+// dataset_info.get with the user's registry.
+//
+//   node scripts/smoke-genomes.mjs path/to/data.h5ad
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'vite';
+import { rpcReply } from './pyfiles.mjs';
+
+const data = process.argv[2];
+if (!data) throw new Error('usage: node scripts/smoke-genomes.mjs path/to/data.h5ad');
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+const out = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), 'genomes-smoke-'));
+await build({ configFile: false, root, logLevel: 'warn', build: { outDir: out, emptyOutDir: true, minify: false, lib: { entry: join(root, 'src/lib/genomes.ts'), formats: ['es'], fileName: 'genomes' } } });
+const G = await import(pathToFileURL(join(out, 'genomes.js')).href);
+
+const base = join(root, 'public/pyodide') + '/';
+const manifest = JSON.parse(readFileSync(base + 'manifest.json', 'utf8'));
+const { loadPyodide } = await import(pathToFileURL(base + 'pyodide.mjs').href);
+const lock = JSON.parse(readFileSync(base + 'sclab-lock.json', 'utf8'));
+const py = await loadPyodide({ indexURL: base, lockFileContents: lock, packageBaseUrl: base });
+await py.loadPackage(manifest.packages, { messageCallback: () => {} });
+const dir = '/home/pyodide/sclab_web';
+py.FS.mkdirTree(dir);
+const pydir = join(root, 'src/py/sclab_web');
+for (const f of readdirSync(pydir).filter((f) => f.endsWith('.py'))) py.FS.writeFile(`${dir}/${f}`, readFileSync(join(pydir, f), 'utf8'));
+await py.runPythonAsync('import sclab, sclab_web');
+
+const call = async (method, params = {}) => {
+  const res = JSON.parse(await rpcReply(py, method, params));
+  if (!res.ok) throw new Error(`${method}: ${res.error.type}: ${res.error.message}\n${res.error.traceback ?? ''}`);
+  return res.result;
+};
+let n = 0;
+const eq = (got, want, what) => {
+  n++;
+  const a = JSON.stringify(got);
+  const b = JSON.stringify(want);
+  if (a !== b) throw new Error(`FAILED: ${what}\n  got  ${a}\n  want ${b}`);
+  console.log(`ok ${what}`);
+};
+
+// ---------------------------------------------------------------- the registry
+eq(await call('genomes.features'), { available: true }, 'sclab.genomes in Pyodide');
+const presets = (await call('genomes.presets')).registry;
+eq(G.fromWire(presets).genomes.map((g) => g.id), G.PRESETS.genomes.map((g) => g.id), 'presets() equal the bundled snapshot (ids)');
+eq(presets.genomes, G.PRESETS.genomes, 'presets() equal the bundled snapshot (entries)');
+const user = {
+  ...G.emptyDoc(),
+  organisms: [{ id: 'organism:Synth', name: 'Synthetic organism', taxon_id: '99999', modified: 1 }],
+  genomes: [
+    { id: 'genome:SY1', name: 'SY1', organism: 'organism:Synth', aliases: ['sy-1'], build_regex: G.derivedBuildRegex('SY1', ['sy-1']), id_patterns: [{ prefix: 'gene' }], modified: 2 },
+    { id: 'genome:Bad', name: 'Bad', organism: 'organism:Synth', id_patterns: [{ regex: '(?<=a' }], modified: 3 },
+    { id: 'builtin:ME49', name: 'ME49', organism: 'builtin:toxoplasma-gondii', id_patterns: [{ prefix: 'TGME49_' }], source: 'VEuPathDB', modified: 4 },
+  ],
+};
+const loaded = await call('genomes.load', { doc: G.forSclab(user) });
+eq(loaded.errors.map((e) => e.id), ['genome:Bad'], 'load: a regex Python refuses is left out');
+const js = G.merge(user, G.fromWire(presets));
+eq(js.errors.map((e) => e.id), ['genome:Bad'], 'the JS merge refuses it too');
+eq(loaded.registry.genomes.map((g) => [g.id, g.source_kind]), js.genomes.map((g) => [g.id, g.source_kind]), 'load and the JS merge agree (order, source_kind; ME49 equal to the built-in: preset)');
+eq(loaded.registry.genomes[0], js.genomes[0], 'and on the normalized entry');
+const chk = await call('genomes.check', { doc: G.forSclab(user), section: 'genomes', entry: { id: 'genome:N', name: 'N', organism: 'organism:Synth', id_patterns: [{ prefix: 'A_' }, { regex: '(?P<x>a)' }] } });
+eq([chk.patterns[0], /name its groups/.test(chk.patterns[1] ?? '')], [null, true], "check: Python's regex rules (named groups)");
+
+// ---------------------------------------------------------------- on the dataset
+py.FS.mkdirTree('/data');
+py.FS.writeFile('/data/src.h5ad', readFileSync(data));
+await call('packages.offer', { optional: manifest.optional ?? {} });
+const ins = await call('dataset.inspect', { path: '/data/src.h5ad' });
+const s0 = await call('dataset.open', { path: '/data/src.h5ad', name: basename(data), max_barcodes: ins.can_cap_barcodes ? 50_000 : null });
+console.log(`opened ${s0.n_obs} x ${s0.n_vars}`);
+const names = (await call('var.table', { offset: 0, limit: s0.n_vars, columns: [] })).rows.map((r) => String(r[0]));
+for (const p of [[{ prefix: 'gene' }], [{ prefix: 'gene1' }, { prefix: 'gene2' }], [{ regex: '^gene\\d{3}$' }], [{ prefix: 'nope' }]]) {
+  const c = await call('genomes.count', { patterns: p });
+  eq([c.matched, c.total], [G.countMatches(p, names).matched, names.length], `count ${JSON.stringify(p)}: Python and JS agree (${c.matched})`);
+}
+eq((await call('genomes.count', { patterns: [{ regex: '(' }] })).error?.startsWith("invalid regex '('"), true, 'a bad regex: its error');
+const guesses = (await call('genomes.guess', { doc: G.forSclab(user) })).guesses;
+eq(guesses[0]?.genome_id, 'genome:SY1', "guess: the user's genome first, by id");
+const gff = ['##gff-version 3', '##species https://www.ncbi.nlm.nih.gov/Taxonomy/Browser/wwwtax.cgi?id=5811', ...[0, 1, 2].map((i) => `c\tVEuPathDB\tprotein_coding_gene\t1\t9\t.\t+\t.\tID=TGME49_20001${i};Name=g`)].join('\n');
+const sn = await call('genomes.sniff', { name: 'ToxoDB-68_TgondiiME49.gff', head: gff, doc: G.forSclab(user) });
+eq([sn.taxon_id, sn.id_prefix, sn.source, sn.organism], ['5811', 'TGME49_', 'VEuPathDB', 'Toxoplasma gondii'], 'sniff');
+const fileGuess = (await call('genomes.guess', { doc: G.forSclab(user), ids: [0, 1, 2, 3].map((i) => `TGME49_20001${i}`), header: { 'genome-build': 'sy-1' } })).guesses;
+eq(fileGuess.map((g) => g.genome_id), ['genome:SY1', 'builtin:ME49'], "a file's header build (through build_regex) and its ids");
+const info = await call('dataset_info.get', { registry: G.forSclab(user) });
+eq(Array.isArray(info.checklist), true, 'dataset_info.get with the registry');
+console.log(`\n${n} checks passed\nSMOKE OK`);
+process.exit(0);

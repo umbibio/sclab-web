@@ -1,5 +1,5 @@
 <!-- Left rail (LayoutB.dc.html): page buttons only. Analysis first: Analyze · History & tables · Workflows, a thin
-     divider, Datasets · Files, then Settings and the version at the bottom (docs/contracts/datasets-files-pages.md §0;
+     divider, Datasets · Files · Genomes (docs/contracts/genomes.md), then Settings and the version at the bottom (docs/contracts/datasets-files-pages.md §0;
      order changed by the user 2026-12-20, the left panel removed). With no dataset, History & tables is
      disabled ("History & tables · no dataset loaded"); Analyze shows the loader, Workflows and Settings still work. The
      footer: a keyboard icon ("Keyboard shortcuts · ?", opens the shortcuts dialog), then the app's version ("v0.1.0-dev.42", " · pinned" on a pinned address; state/appVersion.svelte.ts), opens
@@ -24,6 +24,7 @@
     [
       ['datasets', NAV_TEXT.datasets, 'database'],
       ['files', NAV_TEXT.files, 'files'],
+      ['genomes', NAV_TEXT.genomes, 'dna'],
     ],
   ];
 

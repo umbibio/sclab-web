@@ -778,7 +778,40 @@ export interface InfoSuggestGenome {
   annotation: string | null;
   organism: string | null;
   evidence: string | null;
+  /** with a registry: the genome entry's id (sclab.genomes) */
+  id?: string | null;
 }
+
+/** A gene ID pattern as sclab.genomes takes it (`prefix` or `regex`, an optional `label`). */
+export type GenomePatternWire = { prefix?: string; regex?: string; label?: string };
+
+/** sclab.genomes' Registry.to_dict(): normalized entries (every key of their section, `source_kind` "preset" | "user",
+ *  genomes with organism_name / taxon_id, annotations with genome_name / organism_id / taxon_id), users' first. */
+export type GenomeRegistryWire = {
+  version: 1;
+  organisms: Record<string, unknown>[];
+  genomes: Record<string, unknown>[];
+  annotations: Record<string, unknown>[];
+};
+
+/** guess_genomes' record (with a registry: `genome_id`). */
+export interface GenomeGuessWire {
+  organism: string | null;
+  genome: string | null;
+  evidence: string;
+  confidence: 'high' | 'medium' | 'low';
+  genome_id?: string | null;
+}
+
+/** The Genomes page's document (sclab.genomes' format plus the app's `modified` per entry and `deleted` tombstones,
+ *  id -> ms since the epoch). */
+export type GenomesFileWire = {
+  version: 1;
+  organisms: Record<string, unknown>[];
+  genomes: Record<string, unknown>[];
+  annotations: Record<string, unknown>[];
+  deleted?: Record<string, number>;
+};
 
 /** dataset_info.get: sclab's Session.dataset_info() and the editor's extras. */
 export interface DatasetInfoData {
@@ -1809,7 +1842,7 @@ export interface Methods {
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   /** The Datasets page's Info editor (docs/contracts/dataset-info.md): sclab's Session.dataset_info() plus the Samples rows
    *  of `by` (else sample_id, then batch) with `columns`' values. Edits: step.run of `dataset_info` ({info}). */
-  'dataset_info.get': { params: { by?: string | null; columns?: string[] }; result: DatasetInfoData };
+  'dataset_info.get': { params: { by?: string | null; columns?: string[]; registry?: GenomesFileWire | null }; result: DatasetInfoData };
   /** The Samples tab's rows of row column `by`, `columns`' value per row ("mixed": not one value). ValueError: no such
    *  row column. */
   'dataset_info.samples': { params: { by: string; columns?: string[] }; result: InfoSamples };
@@ -2187,6 +2220,33 @@ export interface Methods {
   /** Delete a file or folder: it waits in <root>/.sclab/trash for Undo (server_files.restore) until the next delete. */
   'server_files.remove': { params: { path: string }; result: { token: string } };
   'server_files.restore': { params: { token: string }; result: { path: string } };
+  // ---- the Genomes page (docs/contracts/genomes.md; sclab_web/genomes.py over sclab.genomes). `doc`: the user's entries
+  // (the app's document; `modified` and `deleted` ignored). saved/save are the kernel's file <root>/.sclab/genomes.json.
+  /** Whether the backend's sclab has sclab.genomes (the mock: no; the app's JS fallbacks then). */
+  'genomes.features': { params: Record<string, never>; result: { available: boolean } };
+  /** sclab's built-in entries (presets().to_dict()). */
+  'genomes.presets': { params: Record<string, never>; result: { registry: GenomeRegistryWire } };
+  /** load(): the user's entries over the built-ins; entries sclab refuses left out, each with sclab's message. */
+  'genomes.load': { params: { doc: GenomesFileWire }; result: { registry: GenomeRegistryWire; errors: { section: string; id: string; message: string }[] } };
+  /** One entry's problems as sclab sees them: `error` (load's, the user's other entries kept), `patterns` (each ID
+   *  pattern's, null fine). */
+  'genomes.check': { params: { doc: GenomesFileWire; section: string; entry: Record<string, unknown> }; result: { error: string | null; patterns: (string | null)[] } };
+  /** How many genes of the open dataset the ID patterns match (count_matches; `error`: a bad pattern). */
+  'genomes.count': { params: { patterns: GenomePatternWire[] }; result: { available: boolean; matched?: number; total?: number; error?: string } };
+  /** What an annotation file's head (text, already decompressed) says (sniff_annotation; `organism` a name, by the
+   *  user's registry `doc`); `name` is the file's name. */
+  'genomes.sniff': {
+    params: { name: string; head: string; doc?: GenomesFileWire | null };
+    result: { available: boolean; taxon_id?: string | null; build?: string | null; id_prefix?: string | null; source?: string | null; organism?: string | null };
+  };
+  /** guess_genomes with the user's registry: of a file's gene `ids` (a GTF/GFF's `header` items "genome-build",
+   *  "genome-version", "species"), else of the open dataset. */
+  'genomes.guess': { params: { doc: GenomesFileWire; ids?: string[]; header?: Record<string, string> }; result: { guesses: GenomeGuessWire[] } };
+  /** The server's genomes file (empty document without one) and its path "<root name>/.sclab/genomes.json". */
+  'genomes.saved': { params: Record<string, never>; result: { doc: GenomesFileWire; path: string } };
+  /** Merge the document into the file per entry id (newer `modified` wins, a tie the incoming; `deleted` tombstones);
+   *  ValueError "Not a genomes file · version …" when the version is not 1. */
+  'genomes.save': { params: { doc: GenomesFileWire }; result: { doc: GenomesFileWire } };
 }
 
 export type Method = keyof Methods;

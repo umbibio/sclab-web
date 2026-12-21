@@ -67,7 +67,7 @@ Designer's spec (2026-12-18), strings verbatim.
   plus the two other choices.
 - Download only on the "Use" click, verify sha256, and save to Files.
 
-## As built (sclab 0.5.0.dev84)
+## As built (sclab 0.5.0.dev85)
 
 `src/py/sclab_web/gene_info.py` is a thin layer over sclab. Strings, UI and flows above are as specced; this is what sits under them.
 

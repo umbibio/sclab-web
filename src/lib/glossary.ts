@@ -57,6 +57,11 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'development stage', expansion: 'development stage', meaning: "The donor's age or stage", match: /\b[Dd]evelopment stage\b/ },
   { term: 'batch columns', expansion: 'batch columns', meaning: 'Cell columns that mark technical batches', match: /\b[Bb]atch columns\b/ },
   { term: 'CELLxGENE', expansion: 'CELLxGENE', meaning: 'A public single-cell data portal and its metadata standard', match: /\bCELLxGENE\b/ },
+  // docs/contracts/genomes.md §9 (final)
+  { term: 'taxon ID', expansion: 'taxon ID', meaning: "The species' number in NCBI Taxonomy, such as 9606 for human", match: /\b[Tt]axon IDs?\b/ },
+  { term: 'assembly', expansion: 'assembly', meaning: 'A genome sequence version, such as GRCh38', match: /\b[Aa]ssembl(?:y|ies)\b/ },
+  { term: 'strain', expansion: 'strain', meaning: 'A genetic variant within a species, such as ME49', match: /\b[Ss]trains?\b/ },
+  { term: 'gene ID pattern', expansion: 'gene ID pattern', meaning: "How a genome's gene IDs start · used to guess the genome", match: /\b[Gg]ene ID patterns?\b/ },
   // not in the final list: the draft texts (docs/contracts/glossary.md)
   { term: 'Leiden', expansion: 'Leiden clustering', meaning: 'Groups the cells of the neighbor graph into clusters', match: /\bLeidens?\b/, draft: true },
   { term: 'Resolution', expansion: 'clustering resolution', meaning: 'Higher gives more, smaller clusters', draft: true },

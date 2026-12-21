@@ -7,6 +7,8 @@
   import { tick } from 'svelte';
   import { ACCESSION_DBS, idPlaceholder, INFO_TEXT as T, LICENSES, suggestText } from '../../datasetInfo';
   import { dsInfo } from '../../state/datasetInfo.svelte';
+  import { GENOMES_TEXT as GT } from '../../genomes';
+  import { genomeForm, genomeStore } from '../../state/genomes.svelte';
   import Icon from '../Icon.svelte';
   import OntologyPopover from './OntologyPopover.svelte';
   import { firstTerm } from '../../glossary';
@@ -29,7 +31,7 @@
   });
 </script>
 
-{#snippet text(name: string, label: string, key: string, opts: { area?: boolean; placeholder?: string; type?: string } = {})}
+{#snippet text(name: string, label: string, key: string, opts: { area?: boolean; placeholder?: string; type?: string; list?: string } = {})}
   <div class="row" data-info-field={name}>
     <label class="lab" for="info-{name}">
       <span use:glossaryHover={firstTerm(label)}>{label}</span>
@@ -39,7 +41,7 @@
       {#if opts.area}
         <textarea id="info-{name}" class="field" data-sc="field" name="info-{name}" rows="4" value={dsInfo.text(name)} oninput={(e) => dsInfo.type(name, e.currentTarget.value)} onblur={() => void dsInfo.commit(name)}></textarea>
       {:else}
-        <input id="info-{name}" class="field" data-sc="field" name="info-{name}" type={opts.type ?? 'text'} spellcheck="false" placeholder={opts.placeholder} value={dsInfo.text(name)} oninput={(e) => dsInfo.type(name, e.currentTarget.value)} onblur={() => void dsInfo.commit(name)} />
+        <input id="info-{name}" class="field" data-sc="field" name="info-{name}" type={opts.type ?? 'text'} spellcheck="false" placeholder={opts.placeholder} list={opts.list} value={dsInfo.text(name)} oninput={(e) => dsInfo.type(name, e.currentTarget.value)} onblur={() => void dsInfo.commit(name)} />
       {/if}
       {#if name === 'publication_doi' && dsInfo.doiBad}<span class="amber" role="status" data-info-bad-doi>{T.badDoi}</span>{/if}
     </div>
@@ -68,7 +70,18 @@
         {#if dsInfo.pop?.row === null && dsInfo.pop.col === 'organism'}<OntologyPopover label={T.organism} placeholder={idPlaceholder('organism')} />{/if}
       </div>
     </div>
-    {@render text('assembly', T.assembly, 'genome.assembly')}
+    {@render text('assembly', T.assembly, 'genome.assembly', { list: 'info-genomes' })}
+    <datalist id="info-genomes">
+      {#each genomeStore.reg.genomes.filter((x) => !x.organism_level) as g (g.id)}<option value={g.name}>{g.organism_name}</option>{/each}
+    </datalist>
+    {#if dsInfo.notInGenomes && dsInfo.drafts.assembly === undefined}
+      <div class="row sub" data-info-not-in-genomes>
+        <span class="lab"></span>
+        <div class="val">
+          <span class="muted">{GT.notInGenomes} · <button type="button" class="link" data-sc="link" data-info-add-genome onclick={() => genomeForm.open(dsInfo.stored('assembly'), (id) => void dsInfo.linkGenome(id))}>{GT.addGenomeEllipsis}</button></span>
+        </div>
+      </div>
+    {/if}
     <div class="row sub">
       <span class="lab"></span>
       <div class="val">
@@ -289,6 +302,10 @@
     font: inherit;
     font-size: var(--sc-fs-sm);
     cursor: pointer;
+  }
+  .muted {
+    color: var(--sc-muted);
+    font-size: 12px;
   }
   .amber {
     color: var(--sc-warn-ink);

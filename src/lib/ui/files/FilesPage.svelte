@@ -10,6 +10,7 @@
   import { fmtSize } from '../../nb';
   import { PANEL_TEXT as P, shortSha } from '../../files';
   import { tagText, tagTip, ORG_TEXT } from '../../organisms';
+  import { genomeStore, tagName, tagNames } from '../../state/genomes.svelte';
   import {
     CHIPS,
     chipOptions,
@@ -192,7 +193,7 @@
   <span class="ctl" data-fp-menu>
     {#if v}
       <span class="chip on" data-chip={k}>
-        <button type="button" class="chip-btn" aria-haspopup="menu" aria-expanded={pg.menu === k} onclick={() => pg.openMenu(k)}>{T.chipOn(k, chipValueText(k, v))}</button>
+        <button type="button" class="chip-btn" aria-haspopup="menu" aria-expanded={pg.menu === k} onclick={() => pg.openMenu(k)}>{T.chipOn(k, chipValueText(k, v, genomeStore.reg))}</button>
         <button type="button" class="chip-x" aria-label={T.clearChip(k)} title={T.clearChip(k)} onclick={() => pg.setChip(k, null)}>×</button>
       </span>
     {:else}
@@ -204,8 +205,8 @@
       <div class="menu" role="menu" aria-label={T.chip[k]}>
         <div class="mscroll">
           <button type="button" role="menuitemradio" aria-checked={!v} onclick={() => pg.setChip(k, null)}>{T.any}</button>
-          {#each chipOptions(items, k) as o (o)}
-            <button type="button" role="menuitemradio" aria-checked={v === o} onclick={() => pg.setChip(k, o)}>{chipValueText(k, o)}</button>
+          {#each chipOptions(items, k, genomeStore.reg) as o (o)}
+            <button type="button" role="menuitemradio" aria-checked={v === o} onclick={() => pg.setChip(k, o)}>{chipValueText(k, o, genomeStore.reg)}</button>
           {/each}
         </div>
       </div>
@@ -237,7 +238,7 @@
     </span>
     <span class="td mut" role="gridcell">{KIND_NAMES[p.kind]}</span>
     <span class="td" role="gridcell">
-      {#if p.it.tags.length}<span class="tag" class:guess={!!p.it.guess} title={tagTip(p.it.tags, p.it.guess) || undefined}>{tagText(p.it.tags)}</span>{/if}
+      {#if p.it.tags.length}<span class="tag" class:guess={!!p.it.guess} title={tagTip(tagNames(p.it.tags), p.it.guess) || undefined}>{tagText(tagNames(p.it.tags))}</span>{/if}
     </span>
     <span class="td num" role="gridcell">{p.it.size != null ? fmtSize(p.it.size) : ''}</span>
     <span class="td" role="gridcell">{@render locIcons(p)}</span>
@@ -375,7 +376,7 @@
           <div class="field">
             <span class="lbl">{T.genome}</span>
             <span class="chips">
-              {#each p.it.tags as t (t)}<span class="tag" class:guess={!!p.it.guess}>{t}</span>{/each}
+              {#each p.it.tags as t (t)}<span class="tag" class:guess={!!p.it.guess}>{tagName(t)}</span>{/each}
               <button type="button" class="link" data-sc="link" data-fp-genomes onclick={() => pg.editGenomes(p)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
@@ -446,7 +447,7 @@
           <div class="field">
             <span class="lbl">{T.genome}</span>
             <span class="chips">
-              {#each panel.many[0].it.tags.filter((t) => panel.many.every((p) => p.it.tags.includes(t))) as t (t)}<span class="tag">{t}</span>{/each}
+              {#each panel.many[0].it.tags.filter((t) => panel.many.every((p) => p.it.tags.includes(t))) as t (t)}<span class="tag">{tagName(t)}</span>{/each}
               <button type="button" class="link" data-sc="link" data-fp-genomes-all onclick={() => pg.setGenomeAll(panel.many)}>{ORG_TEXT.menuItem}</button>
             </span>
           </div>
