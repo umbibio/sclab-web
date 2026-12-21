@@ -253,7 +253,9 @@ export const FP_TEXT = {
   /** "they're removed from this browser and the server" (only the locations involved) */
   deleteLine: (locs: readonly Location[]) => `they're removed from ${locs.map((l) => (l === 'server' ? 'the server' : 'this browser')).join(' and ')}`,
   deleteConfirm: (n: number, locs: readonly Location[]) => `${FP_TEXT.deleteTitle(n)} · ${FP_TEXT.deleteLine(locs)}`,
-  deleted: (n: number) => `Deleted ${fmtCount(n, 'file')}`, // invented (the bulk delete's toast)
+  /** the delete's toast (Undo, 8 s): "Deleted markers.csv", "Deleted 3 files" */
+  deleted: (n: number, name?: string) => (n === 1 && name ? `Deleted ${name}` : `Deleted ${fmtCount(n, 'file')}`),
+  undo: 'Undo',
   // details
   kind: 'Kind',
   genome: 'Genome', // the chips editor's label

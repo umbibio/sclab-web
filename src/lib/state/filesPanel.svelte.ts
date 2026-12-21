@@ -62,6 +62,8 @@ export interface ServerStore {
   /** the Files page's notes (the sidecar <root>/.sclab/notes.json); absent: none kept */
   notes?(): Promise<Record<string, string>>;
   setNotes?(path: string, notes: string | null): Promise<void>;
+  /** false: a delete here can't be held back and taken back (no Undo, the Files page confirms); absent: it can */
+  canUndoDelete?: boolean;
 }
 
 /** "/home/ana/sclab-data" with home "/home/ana" → "~/sclab-data"; elsewhere as it is. */
@@ -235,6 +237,8 @@ class FilesPanel {
   srvStatus = $state<'idle' | 'loading' | 'ok' | 'error'>('idle');
   srvError = $state('');
   private srvFor: ServerStore | null = null;
+  /** items keys of files whose delete waits for its Undo toast (the Files page): out of every list meanwhile */
+  hidden = $state.raw<string[]>([]);
 
   transfers = $state<Transfer[]>([]);
   private seq = 0;
@@ -318,6 +322,11 @@ class FilesPanel {
 
   /** Every file, both sides merged (filesView.mergeItems). */
   get items(): FileItem[] {
+    const all = this.allItems;
+    return this.hidden.length ? all.filter((i) => !this.hidden.includes(i.key)) : all;
+  }
+
+  private get allItems(): FileItem[] {
     return mergeItems({
       browser: this.browser.list,
       server: this.server ? this.srvFiles : null,
@@ -336,6 +345,7 @@ class FilesPanel {
 
   /** nothing at all, by side ("No files · drop them here or use Add files") */
   get empty(): boolean {
+    if (this.hidden.length) return this.browser.loaded && (!this.server || this.srvStatus === 'ok') && !this.items.length;
     return this.browser.loaded && !this.browser.list.length && (!this.server || (this.srvStatus === 'ok' && !this.srvFiles.length));
   }
 

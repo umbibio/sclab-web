@@ -44,6 +44,8 @@ import { ui } from './ui.svelte';
 const KEY = 'sclab.filesPage';
 const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 const joinPath = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
+/** how long the delete's toast (Undo) stays, ms: the delete runs when it is gone */
+export const UNDO_MS = 8000;
 export const ATTACH_STEP = 'attach_metadata';
 /** the table's row height (px): every row, group headers too (the virtualized window counts on it) */
 export const ROW_H = 36;
@@ -79,6 +81,15 @@ function readSaved(): Saved {
   }
 }
 
+interface PendingDelete {
+  id: number;
+  keys: string[];
+  items: PageItem[];
+  toast: number;
+  /** set when the delete started: Undo is over */
+  ran: Promise<void> | null;
+}
+
 export type PageMenu = ChipKey | 'group' | 'add' | 'cols' | null;
 
 class FilesPage {
@@ -112,6 +123,9 @@ class FilesPage {
 
   constructor() {
     this.reload();
+    // the app unloads: a delete waiting for its toast runs now (best effort, see flushDeletes)
+    const w = globalThis as { addEventListener?: (t: string, f: () => void) => void };
+    w.addEventListener?.('pagehide', () => void this.flushDeletes());
   }
 
   /** read the remembered view again (tests) */
@@ -503,41 +517,113 @@ class FilesPage {
     for (const p of list) await filesPanel.download(p.it);
   }
 
-  /** Delete: asks first, naming only the locations involved ("Delete 3 files? · they're removed from this browser and
-   *  the server"). */
+  /** Delete. Every location involved can take an Undo (browser library, a server that can hold a delete back): no
+   *  confirm; the files leave every list at once, a toast "Deleted markers.csv" · Undo stays 8 s, and the delete runs
+   *  when it is gone (time up, replaced by another toast, another delete, the page left, pagehide). Else it asks first,
+   *  naming only the locations involved ("Delete 3 files? · they're removed from this browser and the server"), no Undo. */
   askDelete(list: PageItem[] = this.selected) {
     if (!list.length) return;
+    if (this.undoable(list)) {
+      this.startDelete(list);
+      return;
+    }
     const locs: Location[] = (['browser', 'server'] as Location[]).filter((l) => list.some((p) => p.it.locations.includes(l)));
     this.delAsk = { keys: list.map((p) => p.it.key), line: FP_TEXT.deleteConfirm(list.length, locs) };
+  }
+
+  /** every location of every file takes an Undo: this browser's library always (the delete is only held back); the
+   *  server unless its store says it can't (`canUndoDelete: false`: a remote store with nothing to hold a delete) */
+  undoable(list: PageItem[]): boolean {
+    const s = filesPanel.server;
+    return !list.some((p) => p.it.server && (!s || s.canUndoDelete === false));
   }
 
   cancelDelete() {
     this.delAsk = null;
   }
 
-  /** Every copy of each: this browser's library (forced: History's uses keep its name and fingerprint), the server's
-   *  file (into its trash). */
+  /** the delete waiting for its toast (at most one: a new delete first runs the one before) */
+  private pending: PendingDelete | null = null;
+  private pendingSeq = 0;
+
+  /** the confirm's Delete (a location without Undo): every copy of each, at once */
   async confirmDelete() {
     const a = this.delAsk;
     this.delAsk = null;
     if (!a) return;
-    const fp = filesPanel;
     const items = a.keys.map((k) => this.item(k)).filter((p): p is PageItem => !!p);
-    let n = 0;
-    for (const p of items) {
-      try {
-        if (p.it.browser) await fp.browser.call('files.remove', { sha256: p.it.browser.sha256, force: true });
-        if (p.it.server && fp.server) await fp.server.remove(p.it.server.path);
-        n++;
-      } catch (e) {
-        toasts.push('error', `Can't delete ${p.it.name} · ${firstLine(e)}`);
-      }
-    }
+    const n = await this.removeAll(items);
+    this.settle(a.keys);
+    if (n) toasts.push('success', FP_TEXT.deleted(n, items.length === 1 ? items[0].it.name : undefined));
+  }
+
+  /** hold the delete back: hide the files, show the toast with Undo */
+  private startDelete(list: PageItem[]) {
+    void this.flushDeletes();
+    const keys = list.map((p) => p.it.key);
+    const d: PendingDelete = { id: ++this.pendingSeq, keys, items: list, toast: 0, ran: null };
+    this.pending = d;
+    filesPanel.hidden = [...new Set([...filesPanel.hidden, ...keys])];
+    this.settle(keys);
+    d.toast = toasts.push('success', FP_TEXT.deleted(list.length, list[0].it.name), { label: FP_TEXT.undo, run: () => this.undoDelete(d.id) }, undefined, false, {
+      ms: UNDO_MS,
+      onClose: () => void this.runDelete(d),
+    });
+  }
+
+  /** Undo: nothing was deleted, the files show again */
+  private undoDelete(id: number) {
+    const d = this.pending;
+    if (!d || d.id !== id || d.ran) return;
+    this.pending = null;
+    filesPanel.hidden = filesPanel.hidden.filter((k) => !d.keys.includes(k));
+  }
+
+  /** a delete waiting for its toast runs now and the toast closes (the Files page left, pagehide, a new delete). On
+   *  pagehide this is best effort: the requests are sent, but the page may be gone before they finish. */
+  flushDeletes(): Promise<void> {
+    const d = this.pending;
+    if (!d) return Promise.resolve();
+    if (d.toast) toasts.close(d.toast, false);
+    return this.runDelete(d);
+  }
+
+  private runDelete(d: PendingDelete): Promise<void> {
+    if (d.ran) return d.ran;
+    if (this.pending === d) this.pending = null;
+    d.ran = (async () => {
+      await this.removeAll(d.items);
+      filesPanel.hidden = filesPanel.hidden.filter((k) => !d.keys.includes(k));
+    })();
+    return d.ran;
+  }
+
+  /** Every copy of each: this browser's library (forced: History's uses keep its name and fingerprint), the server's
+   *  file (into its trash). A failure toasts and the rest go on. Returns how many were deleted. */
+  private async removeAll(items: PageItem[]): Promise<number> {
+    const fp = filesPanel;
+    // the requests go out together (a page being hidden gets them sent before it is gone)
+    const done = await Promise.all(
+      items.map(async (p) => {
+        try {
+          if (p.it.browser) await fp.browser.call('files.remove', { sha256: p.it.browser.sha256, force: true });
+          if (p.it.server && fp.server) await fp.server.remove(p.it.server.path);
+          return true;
+        } catch (e) {
+          toasts.push('error', `Can't delete ${p.it.name} · ${firstLine(e)}`);
+          return false;
+        }
+      }),
+    );
     await fp.browser.load();
     if (fp.server) await fp.loadServer();
-    this.checked = this.checked.filter((k) => !a.keys.includes(k));
-    if (this.focus && a.keys.includes(this.focus)) this.focus = null;
-    if (n) toasts.push('success', FP_TEXT.deleted(n));
+    return done.filter(Boolean).length;
+  }
+
+  /** deleted (or held back): not checked, not in the details */
+  private settle(keys: string[]) {
+    this.checked = this.checked.filter((k) => !keys.includes(k));
+    if (this.focus && keys.includes(this.focus)) this.focus = null;
   }
 
   // ------------------------------------------------------------ adding
