@@ -6,7 +6,7 @@ export const SCLAB_SHA = "9f9a636f49e3af388baff8d97708c744ff33b912";
 /** sclab's version at that commit */
 export const SCLAB_VERSION = "0.5.0.dev86";
 /** where installs fetch sclab from */
-export const SCLAB_GIT = "https://git.mathbiolab.org/umbibio/sclab";
+export const SCLAB_GIT = "https://github.com/umbibio/sclab";
 /** the kernel env's Python */
 export const PYTHON = "3.12";
 

@@ -7,4 +7,4 @@ export const SCLAB_REF = '9f9a636';
 /** the kernel env's Python (uv venv --python) */
 export const PYTHON = '3.12';
 /** where users' installs fetch sclab from (public) */
-export const SCLAB_GIT = 'https://git.mathbiolab.org/umbibio/sclab';
+export const SCLAB_GIT = 'https://github.com/umbibio/sclab';

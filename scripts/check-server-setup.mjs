@@ -7,7 +7,7 @@
 //   CHECK_SERVER_SETUP_ONLY=1|2   one combination
 //
 // Network: astral.sh (uv's installer), github.com (uv itself, uv's Python builds), pypi.org, files.pythonhosted.org,
-// git.mathbiolab.org (sclab at the pinned commit). Run outside the sandbox.
+// github.com (sclab at the pinned commit). Run outside the sandbox.
 //   1 no extras, no JupyterLab: uv not on PATH (the command installs it)
 //   2 sclab[doublets] + JupyterLab: uv on PATH; the install run twice (the second is an update: nothing changes)
 // Both: the constraints file served by a local static server (the app's own base URL, as the pages build serves it);
@@ -170,7 +170,7 @@ async function combination(n, { extras, lab, uvOnPath, ownToken }) {
   const uvExe = uvOnPath ? join(uvDir, 'uv') : join(home, '.local/bin/uv');
   const frozen = spawnSync(uvExe, ['pip', 'freeze', '--python', vpy], { encoding: 'utf8', env }).stdout.split('\n').filter(Boolean);
   const sclabLine = frozen.find((l) => /^sclab\b/.test(l)) ?? '';
-  assert(sclabLine.includes(S.SCLAB_SHA) && sclabLine.includes('git.mathbiolab.org'), `sclab from the pinned commit (${sclabLine})`);
+  assert(sclabLine.includes(S.SCLAB_SHA) && sclabLine.includes('github.com/umbibio/sclab'), `sclab from the pinned commit (${sclabLine})`);
   let compared = 0;
   const off = [];
   for (const l of frozen) {
