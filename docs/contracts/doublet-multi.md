@@ -44,3 +44,5 @@ The note reflects what will run here:
 - The several methods are one job and one queue item.
 - Cancel and Stop keep the methods that finished; the rest do not run.
 - Combine calls is untouched (sclab combines after each detection run, as before).
+
+- Toasts (designer, 2026-12-21): "Doublet detection · doubletdetection failed · scrublet done"; stopped in a later method: "Doublet detection · doubletdetection stopped · scrublet done".

@@ -269,7 +269,7 @@ plots.reset();
   eq(strip(), 'Failed · scrublet · StepFailed: RuntimeError: scrublet failed (mock)', 'first fails: "Failed · scrublet · <first line>"');
   ok(html(StepStrip, { key: dd }).includes('data-strip-details'), 'first fails: Details');
   eq(plots.colorBy?.column, 'scDblFinder_label', 'first fails: the plot colors by the method that finished');
-  eq(toast(), 'Doublet detection · scrublet failed · scDblFinder kept', 'first fails: toast');
+  eq(toast(), 'Doublet detection · scrublet failed · scDblFinder done', 'first fails: toast');
   const at = steps.attempts.slice(na);
   eq(at.map((a) => [a.status, a.params.flavor]), [['failed', 'scrublet']], 'first fails: the failure is an attempt in History');
   eq(ddRows().slice(-2).map((r) => [r.step, r.status, r.pair]), [['Doublet detection · scrublet', 'failed', false], ['Doublet detection · scDblFinder', 'success', false]], 'first fails: History rows: the failed one, then the one that ran (no pair with a failed one)');
@@ -286,7 +286,7 @@ plots.reset();
   eq(hist().slice(h2).filter((e) => e.step === 'Doublet Detection').map((e) => [e.params.flavor, e.status ?? 'success']), [['scrublet', 'success']], 'second fails: scrublet landed');
   eq(strip(), 'Failed · scDblFinder · StepFailed: RuntimeError: scDblFinder failed (mock)', 'second fails: the strip names the method');
   eq(plots.colorBy?.column, 'scrublet_label', 'second fails: the plot colors by scrublet, the last that finished');
-  eq(toast(), 'Doublet detection · scDblFinder failed · scrublet kept', 'second fails: toast');
+  eq(toast(), 'Doublet detection · scDblFinder failed · scrublet done', 'second fails: toast');
 }
 // all fail: the usual failed state
 mock.failFlavors.add('scrublet');
@@ -314,7 +314,7 @@ mock.failFlavors.clear();
   const na = steps.attempts.length;
   eq(await steps.run(dd), false, 'cancel in the second: false');
   eq(hist().slice(h2).filter((e) => e.step === 'Doublet Detection').map((e) => e.params.flavor), ['scrublet'], 'cancel in the second: scrublet stays');
-  eq(toast(), 'Doublet detection · scDblFinder canceled · scrublet kept', 'cancel: toast');
+  eq(toast(), 'Doublet detection · scDblFinder stopped · scrublet done', 'cancel: toast');
   eq(steps.attempts.slice(na).map((a) => [a.status, a.params.flavor]), [['cancelled', 'scDblFinder']], 'cancel: the canceled one is an attempt');
   eq(steps.runs[dd].st, 'cancelled', 'cancel: the step shows canceled');
   eq(plots.colorBy?.column, 'scrublet_label', 'cancel: the plot on what finished');

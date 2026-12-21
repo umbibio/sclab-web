@@ -27,8 +27,12 @@ export const DET_TEXT = {
   failed: (m: string, line: string) => `${m} · ${line}`,
   /** the success toast's tail: "" for one method, " · scrublet and doubletdetection", " · a, b and c" */
   done: (methods: string[]) => (methods.length < 2 ? '' : ` · ${methods.length === 2 ? methods.join(' and ') : `${methods.slice(0, -1).join(', ')} and ${methods[methods.length - 1]}`}`),
-  /** a toast: some failed, the others stay: "Doublet detection · doubletdetection failed · scrublet kept" */
-  partial: (label: string, failed: string[], kept: string[]) => `${label} · ${failed.join(', ')} failed · ${kept.join(', ')} kept`,
+  /** a toast: some failed, the others ran: "Doublet detection · doubletdetection failed · scrublet done" */
+  partial: (label: string, failed: string[], done: string[]) => `${label} · ${failed.join(', ')} failed · ${done.join(', ')} done`,
+  /** a toast: stopped in a later method (`at`: "Doublet detection · doubletdetection"): "… stopped · scrublet done" */
+  stopped: (at: string, done: string[]) => `${at} stopped · ${done.join(', ')} done`,
+  /** a toast: the run failed in a later method: "Doublet detection · doubletdetection failed · scrublet done" */
+  partialAt: (at: string, done: string[]) => `${at} failed · ${done.join(', ')} done`,
   /** History: one entry per method */
   row: (label: string, m: string) => `${label} · ${m}`,
   /** History's group label (a pair or trio) */

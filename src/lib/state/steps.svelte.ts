@@ -1700,7 +1700,11 @@ class Steps {
           // panels and results refresh on their next use
         }
         this.endJob();
-        if (cancelled) toasts.push('info', `${at} canceled · ${keptTags.join(', ')} kept`);
+        // Doublet detection (designer 2026-12-21): "· doubletdetection stopped · scrublet done"; UMAP keeps its wording
+        if (det) {
+          if (cancelled) toasts.push('info', DET_TEXT.stopped(at, keptTags));
+          else toasts.push('error', DET_TEXT.partialAt(at, keptTags), null, failKey(name));
+        } else if (cancelled) toasts.push('info', `${at} canceled · ${keptTags.join(', ')} kept`);
         else toasts.push('error', `${at} failed · ${keptTags.join(', ')} kept`, null, failKey(name));
         return false;
       }
