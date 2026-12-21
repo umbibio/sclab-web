@@ -131,7 +131,8 @@
   <DatasetInfoPage />
 {:else}
 <div class="root" data-datasets-page>
-  <header class="head" class:bulkbar={nChecked > 0}>
+  <header class="head">
+    <div class="bar" class:bulkbar={nChecked > 0}>
     {#if nChecked}
       <div class="bulk" role="toolbar" aria-label={T.selected(nChecked)} data-ds-bulk>
         <span class="count">{T.selected(nChecked)}</span>
@@ -151,6 +152,7 @@
         {#if list.length}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-ds-open-more aria-disabled={!!datasets.block} title={datasets.block || undefined} onclick={() => !datasets.block && dp.openLoader()}>{T.openBtn}</button>{/if}
       </div>
     {/if}
+    </div>
     {#if dp.ask}
       <div class="ask" role="alertdialog" aria-label={dp.ask.line} data-ds-ask>
         <span>{dp.ask.line}</span>
@@ -174,14 +176,16 @@
           <thead>
             <tr>
               <th scope="col" class="c-check">
-                <input
-                  type="checkbox"
-                  name="datasets-page-check-all"
-                  checked={dp.allChecked}
-                  indeterminate={nChecked > 0 && !dp.allChecked}
-                  aria-label={T.selectAll}
-                  onchange={() => dp.toggleAll()}
-                />
+                <label class="chk">
+                  <input
+                    type="checkbox"
+                    name="datasets-page-check-all"
+                    checked={dp.allChecked}
+                    indeterminate={nChecked > 0 && !dp.allChecked}
+                    aria-label={T.selectAll}
+                    onchange={() => dp.toggleAll()}
+                  />
+                </label>
               </th>
               <th scope="col" class="c-name">{T.colName}</th>
               <th scope="col" class="num">{T.colShape}</th>
@@ -199,16 +203,17 @@
               {@const cur = dp.isCurrent(d)}
               {@const saved = dp.saved(d)}
               {@const shape = datasets.shapeOf(d)}
-              <tr class:on={dp.sel === d.id} aria-selected={dp.sel === d.id} data-ds-row={d.id} onclick={() => dp.select(d.id)}>
+              <tr class:on={dp.sel === d.id} aria-selected={dp.sel === d.id} data-ds-row={d.id} onclick={(e) => !(e.target as Element).closest('.c-check') && dp.select(d.id)}>
                 <td class="c-check">
-                  <input
-                    type="checkbox"
-                    name="datasets-page-check"
-                    checked={dp.checked.includes(d.id)}
-                    aria-label={T.select(d.name)}
-                    onclick={(e) => e.stopPropagation()}
-                    onchange={() => dp.toggleCheck(d.id)}
-                  />
+                  <label class="chk">
+                    <input
+                      type="checkbox"
+                      name="datasets-page-check"
+                      checked={dp.checked.includes(d.id)}
+                      aria-label={T.select(d.name)}
+                      onchange={() => dp.toggleCheck(d.id)}
+                    />
+                  </label>
                 </td>
                 <td class="c-name">
                   <span class="name">{d.name}</span>
@@ -309,28 +314,28 @@
               {#if dp.menu === `panel:${sel.id}`}{@render menuList(da.menu, sel, T.rowMenu(sel.name))}{/if}
             </span>
           </div>
-          <section class="sec" data-ds-info>
+          <section class="ds-sec" data-ds-info>
             <div class="sh"><span class="lbl">{IT.section}</span><button type="button" class="link" data-sc="link" data-ds-info-edit onclick={() => void dp.editInfo(sel.id)}>{IT.edit}</button></div>
             {#if di?.title}<span class="ititle" data-ds-info-title>{di.title}</span>{:else}<span class="mut">{T.noTitle}</span>{/if}
             <span class="chips">
               {#if dp.isCurrent(sel)}<InfoChip />{:else if di}<span class="chip-static" data-ds-info-chip>{countText(di.done, di.total)}</span>{/if}
             </span>
           </section>
-          <section class="sec">
+          <section class="ds-sec">
             <div class="sh"><span class="lbl">{T.colGenome}</span><button type="button" class="link" data-sc="link" data-ds-genomes onclick={() => dp.editGenomes(sel.id)}>{T.editGenome}</button></div>
             <span class="chips">
               {#each g.tags as t (t)}<span class="tag" class:guess={g.guess}>{t}</span>{/each}
             </span>
           </section>
           {#if src || fp || opened}
-            <section class="sec">
+            <section class="ds-sec">
               <div class="sh"><span class="lbl">{T.source}</span></div>
               {#if src}<span class="mono src" data-ds-source>{src}</span>{/if}
               {#if fp}<span class="mono mut fp" use:glossaryHover={glossaryEntry('fingerprint')} data-ds-fingerprint>{T.fingerprint(fp)}</span>{/if}
               {#if opened}<span class="mut meta">{opened}</span>{/if}
             </section>
           {/if}
-          <section class="sec">
+          <section class="ds-sec">
             <div class="sh"><span class="lbl">{T.recentSteps}</span><button type="button" class="link" data-sc="link" data-ds-open-history onclick={() => void dp.openHistory(sel.id)}>{T.openHistory}</button></div>
             {#if recent.length}
               <ol class="hist" data-ds-recent>
@@ -361,19 +366,20 @@
     font-variant-numeric: tabular-nums;
   }
   .head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sc-s-3) var(--sc-s-4);
-    padding: var(--sc-s-4) var(--sc-s-5) var(--sc-s-3);
     border-bottom: 1px solid var(--sc-line-soft);
   }
-  /* bulk mode: the header is a 44 px bar */
-  .head.bulkbar {
-    min-height: 44px;
-    padding-top: var(--sc-s-2);
-    padding-bottom: var(--sc-s-2);
+  /* the bar is 44 px in both modes (nothing shifts when bulk mode starts); bulk mode tints it */
+  .bar {
+    box-sizing: border-box;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sc-s-4);
+    padding: 0 var(--sc-s-5);
+    overflow: hidden;
+  }
+  .bar.bulkbar {
     background: var(--sc-accent-soft);
   }
   h1 {
@@ -410,7 +416,10 @@
     color: var(--sc-warn-ink);
   }
   .link {
-    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding: 0 var(--sc-s-1);
     border: 0;
     background: transparent;
     color: var(--sc-link);
@@ -424,7 +433,7 @@
     text-underline-offset: 2px;
   }
   .ask {
-    flex: 1 0 100%;
+    margin: 0 var(--sc-s-5) var(--sc-s-3);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -543,15 +552,33 @@
   }
   .c-more {
     position: relative;
-    width: 32px;
+    width: 36px;
+    padding: 0 var(--sc-s-1);
   }
+  /* quiet icon button, 28 px hit area: shown on row hover, keyboard focus within the row, the selected row, and always
+     on a device without hover */
   .more {
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--sc-ink-2);
+    opacity: 0;
+  }
+  tbody tr:hover .more,
+  tbody tr:focus-within .more,
+  tbody tr.on .more,
+  .more[aria-expanded='true'] {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .more {
+      opacity: 1;
+    }
   }
   .menu {
     position: absolute;
@@ -604,7 +631,7 @@
   .bulk {
     flex: 1 1 auto;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--sc-s-2);
     font-size: var(--sc-fs-md);
@@ -618,8 +645,22 @@
     margin-left: auto;
   }
   .c-check {
-    width: 28px;
-    padding-right: 0;
+    width: 32px;
+    padding: 0 0 0 var(--sc-s-2);
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    cursor: pointer;
+  }
+  .chk input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
   }
   .link:disabled {
     color: var(--sc-muted);
@@ -681,6 +722,7 @@
   }
   .bar-acts {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--sc-s-2);
     padding-bottom: var(--sc-s-3);
@@ -693,7 +735,7 @@
     width: var(--sc-h-md);
     padding: 0;
   }
-  .sec {
+  .ds-sec {
     display: flex;
     flex-direction: column;
     gap: var(--sc-s-1);
@@ -711,9 +753,6 @@
     color: var(--sc-ink-2);
     font-size: var(--sc-fs-sm);
     font-weight: var(--sc-fw-semibold);
-  }
-  .mono {
-    font-family: var(--sc-font-mono, monospace);
   }
   .src {
     color: var(--sc-ink);

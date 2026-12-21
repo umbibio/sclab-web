@@ -128,3 +128,13 @@ Root causes found in DatasetsPage.svelte
 Strings
 - New: "Rename" (pencil tooltip), "No title", "No steps yet", "Recent steps", "Source", "2 datasets · 2.1 GB".
 - Everything else stays.
+
+### Review additions (browser check and designer, 2026-12-20)
+
+- Root cause of the bordered boxes: base.css's global `.field` (input style) leaked into the panel's `.field` sections. The panel's sections are `.ds-sec`: no borders, hairline separators only (no fieldset, no legends). No page class may reuse a base.css class (`.field`, `.card`, `.cap`, `.mono`, `.btn`, `.icon-btn`) for another purpose.
+- Hit areas: every text link and icon button at least 24 px tall (links inline-flex, min-height 24 px); checkboxes 16 px inside a 24 px label.
+- The header bar is 44 px in both modes (the table doesn't shift when bulk mode starts); the Duplicate ask sits under the bar, inside the header. Bulk buttons are sm secondary, never ghost.
+- The panel's action bar is one row that never wraps (360 px holds primary, two secondary buttons and the ⋯).
+- Row ⋯: a quiet icon button, no border, 28 px hit area. Shown on row hover, on keyboard focus within the row (:focus-within), on the selected row and while its menu is open; always shown under `@media (hover: none)`.
+- Themes: tokens only, so every Settings › Appearance theme (there is no dark one) gets the page right.
+- Test: scripts/test-css-vars.mjs fails when a var(--x) used in src/lib/ui is defined nowhere (tokens.css, base.css, or its INLINE allowlist).

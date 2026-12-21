@@ -677,14 +677,35 @@ class FakeServer {
   has(h, 'data-ds-source="">pbmc-12k.h5ad<', 'the source file');
   has(text(h), 'Fingerprint 3f2a…9c1d', 'the fingerprint');
   has(text(h), 'Opened ', 'Opened');
-  has(h, 'data-ds-genomes', 'Genomes…');
+  has(h, 'data-ds-genomes', 'the Genome section\'s Edit');
   has(h, 'data-ds-recent', 'the last History entries');
   has(text(h), 'Open History', 'Open History');
-  // the details: no primary on the open one; Save…, Export…, Duplicate, Start over…; quiet Unload, Remove
-  hasnt(h, 'data-ds-primary', 'no Open on the open one');
-  order(text(h).slice(text(h).indexOf('Open History')), ['Save…', 'Export…', 'Duplicate', 'Start over…', 'Unload', 'Remove'], 'the actions in order');
-  has(h, 'data-ds-quiet', 'Unload and Remove as quiet text buttons');
-  // the ⋯ menu (docs/contracts/dataset-switcher.md §2)
+  // the new strings and layout (selected-state redesign): header, status line, sections in order
+  has(h, 'data-ds-rename="" aria-label="Rename" title="Rename"', 'the pencil: tooltip "Rename"');
+  has(h, '<span class="open-tag">Open</span>', 'the "Open" tag by the name of the current one');
+  {
+    const sd = h.slice(h.indexOf('data-ds-status'), h.indexOf('data-ds-actions'));
+    ok(/\d[\d,]* × \d[\d,]* · [\d.]+ (GB|MB) · Unsaved changes/.test(text(sd)), 'the status line "8,057 × 18,210 · 1.4 GB · Unsaved changes"');
+    has(sd, '<span class="amber">Unsaved changes</span>', 'its "Unsaved changes" amber');
+  }
+  order(text(h.slice(h.indexOf('data-ds-details'))), ['Dataset info', 'Edit…', 'Genome', 'Edit', 'Source', 'Recent steps', 'Open History'], 'the panel sections, each with its link on the right');
+  has(text(h), 'No title', 'Dataset info: muted "No title"');
+  // the action bar: the current one with unsaved changes: Save… primary, Export…, ⋯; nothing disabled, nothing hidden-but-disabled
+  has(h, 'data-sc="btn-primary" data-ds-primary="">Save…<', 'unsaved: Save… is the primary');
+  hasnt(h, 'data-ds-quiet', 'no quiet Unload / Remove links');
+  eq((h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info')).match(/disabled=""/g) ?? []).length, 0, 'the bar: nothing shown disabled');
+  order(text(h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'))), ['Save…', 'Export…'], 'the bar: Save…, Export…');
+  hasnt(text(h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'))), 'Duplicate', 'Duplicate, Start over…, Unload, Remove are in the ⋯, not the bar');
+  // the panel's ⋯: Duplicate, Start over…, divider, Unload, Remove
+  dp.toggleMenu(`panel:${A.id}`);
+  h = html(DatasetsPage);
+  const pm = h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'));
+  order(text(pm), ['Duplicate', 'Start over…', 'Unload', 'Remove'], 'the panel ⋯ in order');
+  eq((pm.match(/role="menuitem"/g) ?? []).length, 4, 'four items');
+  eq((pm.match(/role="separator" class="msep"/g) ?? []).length, 1, 'one divider');
+  has(pm, 'role="menuitem" class="danger">Remove<', 'Remove in danger, last');
+  dp.menu = null;
+  // the row ⋯ menu (docs/contracts/dataset-switcher.md §2)
   dp.toggleMenu(A.id);
   h = html(DatasetsPage);
   has(h, `role="menu" aria-label="${DS_TEXT.rowMenu('pbmc-12k')}"`, 'the ⋯ menu');
@@ -755,7 +776,16 @@ class FakeServer {
   datasets.list = [...datasets.list, X];
   const xr = datasets.list.find((d) => d.id === 'dX');
   dp.select('dX');
-  has(html(DatasetsPage), 'disabled="" title="Load it first">Duplicate<', 'not loaded: Duplicate off, "Load it first"');
+  let hx = html(DatasetsPage);
+  has(hx, 'data-sc="btn-primary" data-ds-primary="">Load<', 'not loaded: Load is the primary');
+  has(hx, 'data-ds-status=""><span>Not loaded</span></div>', 'not loaded: the status line "Not loaded"');
+  const barx = hx.slice(hx.indexOf('data-ds-actions'), hx.indexOf('data-ds-info'));
+  for (const w of ['Save…', 'Export…', 'Duplicate', 'Start over…', 'Unload']) hasnt(text(barx), w, `not loaded: "${w}" hidden, not disabled`);
+  hasnt(barx, 'disabled=""', 'not loaded: nothing disabled in the bar');
+  // the row's ⋯ keeps them, off with "Load it first"
+  dp.toggleMenu('dX');
+  has(html(DatasetsPage), 'disabled="" title="Load it first">Duplicate<', 'not loaded: the row ⋯ keeps Duplicate off, "Load it first"');
+  dp.menu = null;
   has(text(html(DatasetsPage)), '—', 'Memory "—"');
   // Remove of another row: asks, then it leaves the list
   dp.act(xr, 'Remove');

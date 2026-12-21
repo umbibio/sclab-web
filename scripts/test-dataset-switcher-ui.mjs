@@ -18,6 +18,7 @@
 //   node scripts/test-dataset-switcher-ui.mjs
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
@@ -150,20 +151,48 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   eq(pd.Unload, 'Already unloaded', 'Unload off: nothing stored');
   eq([dis(K).Open, dis(K).Unload, dis(K).Remove], ['Already open', '', ''], 'the current one: Unload and Remove on');
   ok(dp.actions(K).find((a) => a.label === 'Remove').danger, 'Remove: danger');
-  // the details panel
+  // the details panel (selected-state redesign): the bar and the ⋯; what doesn't apply is hidden, not disabled
   const det = (r) => {
     const d = dp.details(r);
-    return [d.primary?.label ?? null, d.secondary.map((a) => a.label), d.quiet.map((a) => a.label)];
+    return [d.primary?.label ?? null, d.secondary.map((a) => a.label), d.menu.map((a) => (a === 'sep' ? '—' : a.label))];
   };
-  eq(det(K), [null, ['Save…', 'Export…', 'Duplicate', 'Start over…'], ['Unload', 'Remove']], 'details, current: no primary; the secondary; quiet Unload, Remove');
-  eq(det(B)[0], 'Open', 'details, loaded: primary Open');
-  eq(det(P)[0], 'Load', 'details, Not loaded: primary Load');
+  eq(det(K), [null, ['Save…', 'Export…'], ['Duplicate', 'Start over…', '—', 'Unload', 'Remove']], 'current, clean: no Open; Save… secondary, Export…; ⋯ Duplicate, Start over…, Unload, Remove');
+  const kBase = K.baseHist;
+  K.baseHist = -1;
+  eq(det(K), ['Save…', ['Export…'], ['Duplicate', 'Start over…', '—', 'Unload', 'Remove']], 'current, unsaved changes: Save… is the primary');
+  K.baseHist = kBase;
+  eq(det(B), ['Open', ['Save…', 'Export…'], ['Duplicate', '—', 'Unload', 'Remove']], 'other loaded: Open (primary), Save…, Export…; ⋯ has no Start over…');
+  eq(det(P), ['Load', [], ['Remove']], 'Not loaded: Load, and a ⋯ with only Remove (Duplicate, Start over…, Unload, Save…, Export… hidden)');
+  const dd = (r) => {
+    const d = dp.details(r);
+    return [d.primary, ...d.secondary, ...d.menu].filter((a) => a && a !== 'sep' && a.dis).map((a) => a.label);
+  };
+  eq([dd(K), dd(B), dd(P)], [[], [], []], 'nothing shown disabled in any of the three states');
   dp.select(P.id);
   let h = html(DatasetsPage);
   has(h, 'data-sc="btn-primary" data-ds-primary="">Load<', 'Load shown as the primary');
-  eq((h.match(/disabled="" title="Load it first"/g) ?? []).length, 4, 'four off with "Load it first"');
-  has(h, '<div class="quiet" data-ds-quiet=""><button type="button" class="link" data-sc="link" disabled="" title="Already unloaded">Unload</button><button type="button" class="link danger" data-sc="link">Remove</button></div>', 'quiet text buttons at the bottom: Unload, then Remove (danger)');
+  hasnt(h, 'data-ds-quiet', 'no quiet links any more');
+  hasnt(h, 'Load it first', 'no "Load it first" in the panel');
+  eq((h.match(/data-ds-actions/g) ?? []).length, 1, 'one action bar');
+  hasnt(text(h.slice(h.indexOf('data-ds-actions'))), 'Start over…', 'Not loaded: no Start over… in the panel');
+  eq((h.match(/data-ds-panel-more/g) ?? []).length, 1, 'the panel ⋯');
+  eq(dp.status(P), [{ text: 'Not loaded', warn: false }], 'Not loaded: the status line is just "Not loaded"');
   ok(text(h).includes(`${P.name} `) && /<td class="num" title="Not in memory">—<\/td>/.test(h), 'Memory "—"');
+  // the panel ⋯ opens in place
+  dp.toggleMenu(`panel:${P.id}`);
+  h = html(DatasetsPage);
+  has(h, `role="menu" aria-label="${DS_TEXT.rowMenu(P.name)}"`, 'the panel ⋯ menu');
+  eq((h.match(/role="menuitem"/g) ?? []).length, 1, 'Not loaded: one item');
+  has(h, '<button type="button" role="menuitem" class="danger">Remove</button>', 'Remove in danger');
+  dp.menu = null;
+  dp.select(K.id);
+  dp.toggleMenu(`panel:${K.id}`);
+  h = html(DatasetsPage);
+  eq((h.match(/role="menuitem"/g) ?? []).length, 4, 'current: Duplicate, Start over…, Unload, Remove');
+  eq((h.match(/role="separator" class="msep"/g) ?? []).length, 1, 'one divider (before Unload)');
+  order(text(h), ['Duplicate', 'Start over…', 'Unload', 'Remove'], 'the panel ⋯ order');
+  dp.menu = null;
+  dp.select(P.id);
   dp.toggleMenu(P.id);
   h = html(DatasetsPage);
   has(h, '<button type="button" role="menuitem" class="danger">Remove</button>', 'the ⋯ Remove in danger');
@@ -184,8 +213,41 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   h = html(DatasetsPage);
   order(text(h), ['2 selected', 'Merge datasets…', 'Unload', 'Remove', 'Clear selection'], 'the bar: "2 selected" · Merge datasets… · Unload · Remove · Clear selection');
   eq(dp.bulkBlock, { merge: '', unload: '', remove: '' }, 'two checked: all on');
+  // the bar and the summary panel (selected-state redesign)
+  has(h, 'class="bar bulkbar"', 'the header bar turns into the bulk bar');
+  hasnt(h, '<h1>', 'the title gives way to the bar');
+  has(h, 'data-sc="btn-secondary">Merge datasets…<', 'Merge datasets…: a secondary button, not ghost');
+  has(h, 'class="btn btn-sm danger" data-sc="btn-secondary">Remove<', 'Remove: secondary with danger ink');
+  has(h, 'class="link clear" data-sc="link">Clear selection<', 'Clear selection: a link');
+  hasnt(h, 'btn-ghost', 'no ghost buttons in the bar');
+  has(h, 'data-ds-summary', 'the panel is the summary');
+  // the layout rules from the browser review, read from the page's CSS (no browser here)
+  {
+    const src = readFileSync(join(root, 'src/lib/ui/datasets/DatasetsPage.svelte'), 'utf8');
+    const css = src.slice(src.indexOf('<style>'));
+    const rule = (sel) => css.match(new RegExp(`(?:^|\\n)  ${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    ok(/height: 44px/.test(rule('.bar')), 'the header bar is 44 px');
+    hasnt(h.slice(h.indexOf('<header')), '<h1>', 'bulk: no title, the bar alone');
+    ok(/min-height: 24px/.test(rule('.link')) && /inline-flex/.test(rule('.link')), 'text links: a 24 px hit area');
+    ok(/width: 28px/.test(rule('.more')) && /height: 28px/.test(rule('.more')) && /border: 0/.test(rule('.more')), 'row ⋯: quiet, borderless, 28 px');
+    ok(/opacity: 0/.test(rule('.more')), 'row ⋯ hidden at rest');
+    ok(/tbody tr:hover \.more,\s*tbody tr:focus-within \.more,\s*tbody tr\.on \.more/.test(css), 'row ⋯ shown on hover, focus within and the selected row');
+    ok(/@media \(hover: none\) \{\s*\.more \{\s*opacity: 1/.test(css), 'row ⋯ always shown without hover');
+    ok(/width: 16px/.test(rule('.chk input')) && /width: 24px/.test(rule('.chk')) && /height: 24px/.test(rule('.chk')), 'checkboxes 16 px in a 24 px hit area');
+    ok(/flex-wrap: nowrap/.test(rule('.bar-acts')), 'the panel action bar is one row');
+    hasnt(src.slice(0, src.indexOf('<style>')), 'class="field', 'no panel class collides with base.css .field');
+    hasnt(src.slice(0, src.indexOf('<style>')), '<fieldset', 'no fieldset boxes');
+    ok(/\.ds-sec \{[^}]*border-top: 1px solid var\(--sc-line-soft\)/.test(css) && !/\.ds-sec \{[^}]*border: /.test(css), 'sections: hairline separators only');
+    has(html(DatasetsPage), 'class="chk"', 'a label around each checkbox');
+  }
+  eq(dp.bulkSummary.names, ['pbmc-12k', 'bladder'], 'summary: the names in list order');
+  ok(/^2 datasets( · [\d.]+ (GB|MB))?$/.test(text(h).match(/2 datasets[^a-z]*/)?.[0].trim() ?? ''), `summary line "2 datasets · size" · ${dp.bulkSummary.line}`);
+  has(text(html(DatasetsPage)), 'pbmc-12k bladder', 'the names listed');
+  for (const w of ['Recent steps', 'Dataset info', 'Source', 'Open History']) hasnt(text(h.slice(h.indexOf('data-ds-summary'))), w, `no per-dataset sections: ${w}`);
+  hasnt(h, 'data-ds-actions', 'no action bar in the summary');
   dp.toggleAll();
   eq([dp.checkedRecs.length, dp.allChecked], [3, true], 'the header checkbox: all');
+  ok(/^3 datasets · \d+(\.\d+)?\u00a0(GB|MB)$/.test(dp.bulkSummary.line), `with a loaded one: "3 datasets · 2.1 GB" shape · ${dp.bulkSummary.line}`);
   has(html(DatasetsPage), 'name="datasets-page-check-all" checked=""', 'shown checked');
   dp.toggleAll();
   eq(dp.checkedRecs.length, 0, 'again: none');
@@ -198,6 +260,7 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   eq(dp.bulkBlock.unload, 'Already unloaded', 'bulk Unload of only Not loaded rows: off');
   dp.clearSelection();
   has(html(DatasetsPage), 'data-ds-memory', 'Clear selection: the memory line again');
+  has(html(DatasetsPage), '<div class="bar">', 'not bulk: the same bar, untinted (44 px in both modes)');
   section('Datasets page');
 }
 
