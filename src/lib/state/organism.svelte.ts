@@ -7,6 +7,7 @@
 import type { LibraryFile } from '../files';
 import { datasetGeneSet, fileGenes, geneOverlap, guessFile, guessGenes, guessGenomeColumn, guessTags, type Guess } from '../organisms';
 import { dataset } from './dataset.svelte';
+import { genomeStore } from './genomes.svelte';
 import { geneIdColumn } from './genes';
 import { runtime } from './runtime.svelte';
 
@@ -122,7 +123,7 @@ class OrgGuesses {
     this.reading.add(key);
     let g: Guess = null;
     try {
-      g = guessFile(name, await read(64 * 1024));
+      g = guessFile(name, await read(64 * 1024), genomeStore.reg);
     } catch {
       g = null;
     } finally {
@@ -173,7 +174,7 @@ class DatasetOrganism {
         const cats = await runtime.backend.call('columns.categories', { axis: 'var', column: 'genome' }).catch(() => null);
         if (key !== this.key) return;
         const values = cats ? cats.categories.flatMap((c) => Array<string>(Math.min(c.n, 1000)).fill(c.name)) : [];
-        const g = guessGenomeColumn(values);
+        const g = guessGenomeColumn(values, genomeStore.reg);
         if (g) {
           this.guess = g;
           return;
@@ -188,7 +189,8 @@ class DatasetOrganism {
       const col = (c: string | null) => (c ? page.rows.map((r) => String(r[cols.indexOf(c) + 1] ?? '')) : []);
       const names = page.rows.map((r) => String(r[0] ?? ''));
       const ids = col(idCol);
-      this.guess = guessGenomeColumn(col(genomeCol)) ?? (ids.length ? guessGenes(ids) : null) ?? guessGenes(names);
+      const reg = genomeStore.reg;
+      this.guess = guessGenomeColumn(col(genomeCol), reg) ?? (ids.length ? guessGenes(ids, reg) : null) ?? guessGenes(names, reg);
     } catch {
       if (key === this.key) this.guess = null;
     }
@@ -202,6 +204,13 @@ class DatasetOrganism {
 }
 
 export const datasetOrg = new DatasetOrganism();
+
+// the user's patterns changed: guess again (files when next listed, the dataset now)
+genomeStore.listeners.push(() => {
+  orgGuesses.clear();
+  datasetOrg.reset();
+  void datasetOrg.refresh();
+});
 
 /** Up to this size a step's file is read whole for the overlap check; a bigger one: its first 64 KB. */
 const OVERLAP_READ = 8 * 1024 * 1024;

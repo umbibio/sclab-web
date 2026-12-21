@@ -6,6 +6,7 @@
 // runs at a time, the edits made meanwhile go in the next; while a step runs they wait for it.
 // Pure rules (checklist, maps, Mixed, checks, TSV, bursts): src/lib/datasetInfo.ts.
 import type { DatasetInfoData, DatasetSummary, InfoSamples, SampleValue } from '../backend';
+import type { GenomesFileWire } from '../backend/protocol';
 import {
   batchHint,
   checklist,
@@ -35,6 +36,8 @@ import {
   type RowEdits,
   type SampleColumn,
 } from '../datasetInfo';
+import { findGenome, genomeById, tagId } from '../genomes';
+import { genomeStore } from './genomes.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
 import { runtime } from './runtime.svelte';
@@ -60,6 +63,20 @@ export interface OntologyPop {
 export interface InfoAsk {
   text: string;
   run: () => Promise<void>;
+}
+
+/** A record's genome entry as a tag: its `id` when the registry has it, else a built-in's name as its id, else the
+ *  assembly as written. */
+export function genomeTag(g: { assembly?: string | null; id?: unknown } | undefined): string {
+  if (!g) return '';
+  if (typeof g.id === 'string' && genomeById(genomeStore.reg, g.id)) return g.id;
+  return tagId(String(g.assembly ?? ''), genomeStore.reg);
+}
+
+/** A tag as a record's genome entry: a registry genome's current name and its `id`; plain text as the assembly. */
+export function genomeRecord(t: string): { assembly: string; id?: string } {
+  const e = genomeById(genomeStore.reg, t);
+  return e ? { assembly: e.name, id: e.id } : { assembly: t };
 }
 
 class DatasetInfoState {
@@ -148,7 +165,7 @@ class DatasetInfoState {
     this.loading = (async () => {
       try {
         const cols = this.readColumns(this.data?.fields);
-        const d = await runtime.backend.call('dataset_info.get', { by: this.by, columns: cols });
+        const d = await runtime.backend.call('dataset_info.get', { by: this.by, columns: cols, ...(genomeStore.forBackend ? { registry: genomeStore.forBackend as unknown as GenomesFileWire } : {}) });
         // the columns depend on the fields: the first read names them
         const want = this.readColumns(d.fields);
         const more = want.filter((c) => !cols.includes(c));
@@ -283,7 +300,7 @@ class DatasetInfoState {
   private migrate(info: Info): Info {
     const r = datasets.current;
     if (!r || !Array.isArray(r.genomes) || !r.genomes.length || 'genome' in info || genomesOf(this.info).length) return info;
-    return { ...info, genome: r.genomes.map((assembly) => ({ assembly })) };
+    return { ...info, genome: r.genomes.map((t) => genomeRecord(t)) };
   }
 
   /** "Saved", muted, for a moment after a save */
@@ -322,6 +339,11 @@ class DatasetInfoState {
     this.drafts = rest;
     const v = t.trim();
     if (v === this.stored(name)) return;
+    if (name === 'assembly') {
+      // a registry genome's name or alias: linked by its id; anything else: plain text, the link dropped
+      const e = v ? findGenome(genomeStore.reg, v) : null;
+      return this.save({ genome: this.genomeWith({ assembly: v || null, id: e ? e.id : null }) });
+    }
     if (name === 'assembly' || name === 'annotation') return this.save({ genome: this.genomeWith({ [name]: v || null }) });
     if (name === 'pipeline' || name === 'pipeline_version' || name === 'pipeline_reference') {
       const key = name === 'pipeline' ? 'name' : name === 'pipeline_version' ? 'version' : 'reference';
@@ -335,7 +357,7 @@ class DatasetInfoState {
   }
 
   /** the first genome changed (the others kept), as the record's list */
-  private genomeWith(part: { assembly?: string | null; annotation?: string | null }) {
+  private genomeWith(part: { assembly?: string | null; annotation?: string | null; id?: string | null }) {
     const list = genomesOf(this.info).map((g) => ({ ...g }));
     const first = { ...(list[0] ?? {}), ...part };
     for (const k of Object.keys(first) as (keyof typeof first)[]) if (first[k] == null || first[k] === '') delete first[k];
@@ -796,17 +818,32 @@ class DatasetInfoState {
 
   // ------------------------------------------------------------------ genome tags (the Datasets page)
 
-  /** the record's genome assemblies */
+  /** the record's genomes as tags: a registry genome's id (the entry's `id`, or a built-in's name), else the assembly as
+   *  written (plain text) */
   get genomeTags(): string[] {
     return genomesOf(this.info)
-      .map((g) => String(g.assembly ?? ''))
+      .map((g) => genomeTag(g))
       .filter(Boolean);
   }
-  /** The Genomes… dialog on the current dataset: the record's genome list (each kept assembly keeps its annotation). */
+  /** The Genomes… dialog on the current dataset: the record's genome list (each kept genome keeps its annotation; a
+   *  registry genome is written with its current name and its `id`, the persisted link). */
   async setGenomeTags(tags: string[] | null) {
     const was = genomesOf(this.info);
-    const list = (tags ?? []).map((a) => ({ ...(was.find((g) => g.assembly === a) ?? {}), assembly: a }));
+    const list = (tags ?? []).map((t) => ({ ...(was.find((g) => genomeTag(g) === t) ?? {}), ...genomeRecord(t) }));
     await this.save({ genome: list.length ? list : null });
+  }
+
+  /** Dataset info's genome field: the written assembly isn't a genome of the registry ("Not in Genomes · Add genome…") */
+  get notInGenomes(): boolean {
+    const g = genomesOf(this.info)[0];
+    return !!String(g?.assembly ?? '') && !genomeById(genomeStore.reg, genomeTag(g));
+  }
+
+  /** "Add genome…" from the genome field: the new genome's name written, linked by its id */
+  async linkGenome(id: string) {
+    const e = genomeById(genomeStore.reg, id);
+    if (!e) return;
+    await this.save({ genome: this.genomeWith({ assembly: e.name, id: e.id }) });
   }
 
   /** tests: forget everything (a new dataset) */

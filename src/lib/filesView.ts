@@ -4,6 +4,7 @@
 // the shared words. Pure: no Svelte, no backend (scripts/test-files-view.mjs).
 import { detectKind, type FileKind, type LibraryFile } from './files';
 import { effectiveTags, type Guess } from './organisms';
+import { tagIds, type Registry } from './genomes';
 
 export type Location = 'browser' | 'server';
 
@@ -73,6 +74,8 @@ export interface MergeInput {
   /** the open dataset's name, and the files its History names (fingerprint, step label) */
   dataset?: string | null;
   history?: readonly { sha256: string; label: string }[];
+  /** the genome registry: tags become its ids (a built-in genome's name: its id), guesses too */
+  reg?: Registry;
 }
 
 /** A server file's guess key: its path, size and time (a changed file is read again). */
@@ -109,7 +112,7 @@ export function mergeItems(m: MergeInput): FileItem[] {
     const bTags = it.browser?.organisms;
     const conf = Array.isArray(bTags) ? bTags : it.server ? (m.srvTags?.[it.server.path] ?? null) : null;
     const guess = (it.sha256 ? guessOf(`sha:${it.sha256}`) : null) ?? (it.server ? guessOf(srvGuessKey(it.server)) : null);
-    it.tags = effectiveTags(conf, guess);
+    it.tags = m.reg ? tagIds(effectiveTags(conf, guess), m.reg) : effectiveTags(conf, guess);
     it.guess = conf || !it.tags.length ? null : guess;
     it.steps = steps.filter((s) => s.kinds.includes(it.kind));
     const used: UseRecord[] = (it.browser?.used_by ?? []).map((u) => ({ dataset: u.dataset, label: u.label || u.step }));

@@ -36,6 +36,8 @@ import { files } from './files.svelte';
 import { filesPanel, makeSourceOf, OrgDialog } from './filesPanel.svelte';
 import { GENE_INFO_STEP, geneInfoUi } from './geneInfo.svelte';
 import { genomeOrgs } from './organism.svelte';
+import { genomeStore } from './genomes.svelte';
+import { tagId } from '../genomes';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -175,11 +177,11 @@ class FilesPage {
   }
 
   get items(): PageItem[] {
-    return filesPanel.items.map((it) => pageItem(it, this.notesOf(it), genomeOrgs.map));
+    return filesPanel.items.map((it) => pageItem(it, this.notesOf(it), genomeOrgs.map, genomeStore.reg));
   }
 
   get rows(): PageRow[] {
-    return pageRows(this.items, { filters: this.filters, groupBy: this.groupBy, sort: this.sort, collapsed: this.collapsed[this.groupBy] ?? [], orgMap: genomeOrgs.map, steps: filesPanel.stepList });
+    return pageRows(this.items, { filters: this.filters, groupBy: this.groupBy, sort: this.sort, collapsed: this.collapsed[this.groupBy] ?? [], orgMap: genomeOrgs.map, steps: filesPanel.stepList, reg: genomeStore.reg });
   }
 
   item(key: string): PageItem | null {
@@ -210,6 +212,8 @@ class FilesPage {
   }
 
   setChip(k: ChipKey, v: string | null) {
+    // a genome: its registry id (a built-in's name typed or remembered: its id)
+    if (k === 'genome' && v != null) v = tagId(v, genomeStore.reg);
     this.filters = { ...this.filters, [k]: v };
     this.menu = null;
     this.save();

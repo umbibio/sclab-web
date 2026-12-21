@@ -7,6 +7,8 @@
 // of a dataset: the dataset info's `genome` (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts) for the
 // current one; another one's as it was when last current; tags set before dataset info (kept on the record for the
 // session) go into the record on its first edit.
+import { tagIds } from '../genomes';
+import { genomeStore } from './genomes.svelte';
 import type { HistoryEntry } from '../backend';
 import { duplicateCheck, DS_TEXT, savedState } from '../pages';
 import { clock } from './clock.svelte';
@@ -103,10 +105,11 @@ class DatasetsPage {
 
   /** its genome tags: the ones set, else the guess (the current one's now, another one's when it was last current) */
   genomes(r: DsRecord): { tags: string[]; guess: boolean } {
+    const reg = genomeStore.reg;
     const info = this.isCurrent(r) ? (dsInfo.data ? dsInfo.genomeTags : []) : (r.infoBrief?.genomes ?? []);
-    if (info.length) return { tags: info, guess: false };
-    if (Array.isArray(r.genomes)) return { tags: r.genomes, guess: false };
-    const g = this.isCurrent(r) ? datasetOrg.genomes : (r.guessed ?? []);
+    if (info.length) return { tags: tagIds(info, reg), guess: false };
+    if (Array.isArray(r.genomes)) return { tags: tagIds(r.genomes, reg), guess: false };
+    const g = tagIds(this.isCurrent(r) ? datasetOrg.genomes : (r.guessed ?? []), reg);
     return { tags: g, guess: g.length > 0 };
   }
 

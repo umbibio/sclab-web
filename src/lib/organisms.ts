@@ -11,6 +11,12 @@
 //      is suggested, `assumed` ("Suggested · from ENSG gene IDs · check the assembly");
 //   3. symbol case, a weak hint: mostly ALL CAPS human, mostly Capitalized mouse (confidence low, assumed genome).
 // A guess shows as a suggested tag (dashed) until the user confirms or edits it.
+//
+// The genome registry (genomes.ts, docs/contracts/genomes.md): with a registry (`reg`), the user's genomes' gene ID
+// patterns come first (a user copy with a built-in's prefix wins, the built-in isn't reported as well), their build
+// patterns and aliases name genomes in headers, and every guess carries its genome's id (`genome_id`). Without one, the
+// guesses are the built-in rules' alone, unchanged.
+import { findGenome, ORIGIN, userRules, type Registry } from './genomes.ts';
 
 /** The presets of the Genomes… dialog and the filter menu, in this order, each with its organism. Per organism, the first
  *  is the most recent (the one an organism-only guess suggests). */
@@ -64,6 +70,8 @@ export interface GenomeGuess {
   confidence: 'high' | 'medium' | 'low';
   /** the genome is the organism's most recent preset, not named by the evidence ("· check the assembly") */
   assumed?: boolean;
+  /** with a registry: the genome's entry id (sclab's guess records may gain it too) */
+  genome_id?: string;
 }
 
 /** A guess: one entry per genome (a barnyard: two), most evidence first; null: nothing found. */
@@ -109,20 +117,26 @@ const clean = (raw: unknown) =>
 
 /** The genomes gene IDs (or names with a genome prefix) say: each with at least 10% of the matches and 3 values, when
  *  matches are at least 20% of the values (a table with a few IDs in a notes column says nothing). */
-export function guessFromIds(values: readonly string[]): Guess {
-  // by genome key: a named genome ("GRCh38", "ME49"), else "org:<organism>"
-  const hits = new Map<string, { n: number; organism: string; genome: string | null; via: Set<string> }>();
+export function guessFromIds(values: readonly string[], reg?: Registry): Guess {
+  // by genome key: a named genome ("GRCh38", "ME49"), else "org:<organism>"; a user genome: "id:<its id>"
+  const hits = new Map<string, { n: number; organism: string; genome: string | null; via: Set<string>; id?: string }>();
   let total = 0;
-  const hit = (key: string, organism: string, genome: string | null, how: string) => {
-    const h = hits.get(key) ?? { n: 0, organism, genome, via: new Set<string>() };
+  const hit = (key: string, organism: string, genome: string | null, how: string, id?: string) => {
+    const h = hits.get(key) ?? { n: 0, organism, genome, via: new Set<string>(), ...(id ? { id } : {}) };
     h.n++;
     h.via.add(how);
     hits.set(key, h);
   };
+  const mine = reg ? userRules(reg) : [];
   for (const raw of values) {
     const v = clean(raw);
     if (!v) continue;
     total++;
+    const u = mine.find((r) => r.re.test(v));
+    if (u) {
+      hit(`id:${u.genome.id}`, u.genome.organism_name, u.genome.name, `${u.label} gene IDs`, u.genome.id);
+      continue;
+    }
     const g = GENOME_PREFIX.exec(v);
     const gOrg = g && organismOf(g[1]);
     if (g && gOrg) {
@@ -139,9 +153,23 @@ export function guessFromIds(values: readonly string[]): Guess {
   if (!total || matched < Math.min(3, total) || matched / total < 0.2) return null;
   const kept = [...hits.values()].filter((h) => h.n >= Math.min(3, matched) && h.n / matched >= 0.1).sort((a, b) => b.n - a.n);
   if (!kept.length) return null;
-  return kept.map((h) => {
-    const evidence = [...h.via].join(' and ');
-    return h.genome ? { organism: h.organism, genome: h.genome, evidence, confidence: 'high' as const } : byOrganism(h.organism, evidence, 'medium');
+  return withIds(
+    kept.map((h) => {
+      const evidence = [...h.via].join(' and ');
+      if (h.id) return { organism: h.organism, genome: h.genome, evidence, confidence: 'high' as const, genome_id: h.id };
+      return h.genome ? { organism: h.organism, genome: h.genome, evidence, confidence: 'high' as const } : byOrganism(h.organism, evidence, 'medium');
+    }),
+    reg,
+  );
+}
+
+/** With a registry: each guess's genome id (its name, alias or build pattern; a user's first). */
+function withIds(g: GenomeGuess[], reg?: Registry): GenomeGuess[] {
+  if (!reg) return g;
+  return g.map((x) => {
+    if (x.genome_id || !x.genome) return x;
+    const e = findGenome(reg, x.genome);
+    return e ? { ...x, genome_id: e.id } : x;
   });
 }
 
@@ -168,13 +196,14 @@ export function guessFromSymbols(values: readonly string[]): Guess {
 }
 
 /** A gene list (a dataset's first genes; a table's gene column): IDs first, then symbol case. */
-export function guessGenes(values: readonly string[]): Guess {
-  return guessFromIds(values) ?? guessFromSymbols(values);
+export function guessGenes(values: readonly string[], reg?: Registry): Guess {
+  const g = guessFromIds(values, reg) ?? guessFromSymbols(values);
+  return g && reg ? withIds(g, reg) : g;
 }
 
 /** A GTF/GFF file's header lines (`#!genome-build`, `#!genome-version`, `##species`, `#!organism`): its genome, "from the
  *  GTF header" (or GFF); else the gene_id / ID values of its first records. */
-export function guessAnnotation(name: string, head: string): Guess {
+export function guessAnnotation(name: string, head: string, reg?: Registry): Guess {
   const kind = /\.gtf(\.gz)?$/i.test(name) ? 'GTF' : 'GFF';
   const evidence = `the ${kind} header`;
   for (const l of head.split(/\r?\n/)) {
@@ -182,16 +211,18 @@ export function guessAnnotation(name: string, head: string): Guess {
     const build = /^#[#!]\s*genome-(?:build|version)\s+(\S+)/i.exec(l);
     if (build) {
       const genome = build[1].replace(/\.p\d+$/, '');
-      return [{ organism: organismOf(genome), genome, evidence, confidence: 'high' }];
+      const mine = reg ? findGenome(reg, genome) : null;
+      if (mine && mine[ORIGIN] === 'user') return [{ organism: mine.organism_name, genome: mine.name, evidence, confidence: 'high', genome_id: mine.id }];
+      return withIds([{ organism: organismOf(genome), genome, evidence, confidence: 'high' }], reg);
     }
     const sp = /^##species\s+\S*?[?&]id=(\d+)/i.exec(l) ?? /^##species\s+.*?\b(\d{4,7})\b/.exec(l);
-    if (sp && TAXA[sp[1]]) return [byOrganism(TAXA[sp[1]], evidence, 'medium')];
+    if (sp && TAXA[sp[1]]) return withIds([byOrganism(TAXA[sp[1]], evidence, 'medium')], reg);
     const org = /^#[#!]\s*organism\s+(.+)$/i.exec(l)?.[1]?.toLowerCase() ?? '';
-    if (/homo sapiens/.test(org)) return [byOrganism('human', evidence, 'medium')];
-    if (/mus musculus/.test(org)) return [byOrganism('mouse', evidence, 'medium')];
+    if (/homo sapiens/.test(org)) return withIds([byOrganism('human', evidence, 'medium')], reg);
+    if (/mus musculus/.test(org)) return withIds([byOrganism('mouse', evidence, 'medium')], reg);
   }
   const ids = [...head.matchAll(/(?:gene_id\s+"|\bID=(?:gene:)?|gene_id=)([A-Za-z0-9_.:-]+)/g)].map((m) => m[1]);
-  return guessFromIds(ids);
+  return guessFromIds(ids, reg);
 }
 
 /** The cells of a delimited text's lines (the header first), by column. */
@@ -216,37 +247,41 @@ const isGmt = (n: string) => /\.(gmt|gmx)$/i.test(n);
  *  - a table (.csv, .tsv, .txt): gene ids in any column (all cells), else symbol case in a gene-named column;
  *  - a .gmt: the genes of its sets.
  *  Anything else: null. */
-export function guessFile(name: string, head: string): Guess {
+export function guessFile(name: string, head: string, reg?: Registry): Guess {
   const n = name.toLowerCase();
   if (!head || /\.(gz|bz2|zip|xz|zst)$/.test(n)) return null;
-  if (/\.(gtf|gff3?)$/.test(n)) return guessAnnotation(name, head);
-  if (isGmt(n)) return guessGenes(gmtGenes(head));
+  if (/\.(gtf|gff3?)$/.test(n)) return guessAnnotation(name, head, reg);
+  if (isGmt(n)) return guessGenes(gmtGenes(head), reg);
   if (isTable(n)) {
     const lines = head.split(/\r?\n/);
     if (head.length >= 4096) lines.pop(); // the last line may be cut
     const { header, cols } = columnsOf(lines.join('\n'), n.endsWith('.csv') ? ',' : '\t');
     const all = cols.flat();
-    const ids = guessFromIds(all.length ? all : header);
+    const ids = guessFromIds(all.length ? all : header, reg);
     if (ids) return ids;
     // a gene-named column, or the unnamed first column of a table with gene names as its index
     const gi = header.findIndex((h) => GENE_COL.test(h));
     const genes = gi >= 0 ? cols[gi] : header[0] === '' ? cols[0] : null;
-    return genes ? guessFromSymbols(genes) : null;
+    const sym = genes ? guessFromSymbols(genes) : null;
+    return sym && reg ? withIds(sym, reg) : sym;
   }
   return null;
 }
 
 /** A 10x dataset's var 'genome' column (barnyard references: "GRCh38", "mm10"): its genomes as they are, the most
  *  genes first, with their organisms when known. */
-export function guessGenomeColumn(values: readonly string[]): Guess {
+export function guessGenomeColumn(values: readonly string[], reg?: Registry): Guess {
   const counts = new Map<string, number>();
   for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
   if (!counts.size) return null;
-  return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => ({ organism: organismOf(g), genome: g, evidence: 'the genome column', confidence: 'high' as const }));
+  return withIds(
+    [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([g]) => ({ organism: organismOf(g), genome: g, evidence: 'the genome column', confidence: 'high' as const })),
+    reg,
+  );
 }
 
-/** A guess's tags: its genomes. */
-export const guessTags = (g: Guess | undefined): string[] => [...new Set((g ?? []).map((x) => x.genome).filter((x): x is string => !!x))];
+/** A guess's tags: its genomes (with a registry, their ids). */
+export const guessTags = (g: Guess | undefined): string[] => [...new Set((g ?? []).map((x) => x.genome_id ?? x.genome).filter((x): x is string => !!x))];
 
 // ---------------------------------------------------------------- tags, filter
 
