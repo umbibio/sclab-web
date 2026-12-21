@@ -7,7 +7,19 @@ import { purposeOf, VIEW_TEXT, type FileItem, type Location, type UseRecord } fr
 import { shortSha, type FileKind } from './files';
 import { MEM_WARN, sizeText, usageText } from './memory';
 import { fmtAgo, fmtCount, fmtSize } from './nb';
-import { ORG_TEXT, ORGANISMS, organismOf, PRESET_GENOMES } from './organisms';
+import { ORG_TEXT, ORGANISM_IDS, ORGANISMS, organismOf, PRESET_GENOMES } from './organisms';
+import { findGenome, organismById, tagId, tagLabel, tagOrganism, type Registry } from './genomes';
+
+/** A tag's organism. With `reg`: its registry genome's (an id, or plain text naming a genome: "mm10"), else the user's
+ *  free-text choice; other plain text (a deleted entry's name) has none. Without: the rules' or the user's choice. */
+function orgOfTag(t: string, orgMap: Readonly<Record<string, string>>, reg?: Registry): string | null {
+  if (!reg) return organismOf(t, orgMap);
+  const o = tagOrganism(t, reg) ?? findGenome(reg, t)?.organism_name;
+  if (o) return o;
+  const k = orgMap[t];
+  return k ? (organismById(reg, ORGANISM_IDS[k] ?? '')?.name ?? k) : null;
+}
+const label = (t: string, reg?: Registry) => (reg ? tagLabel(t, reg) : t);
 
 // ---------------------------------------------------------------- navigation
 
@@ -15,6 +27,7 @@ export const NAV_TEXT = {
   analyze: 'Analyze',
   datasets: 'Datasets',
   files: 'Files',
+  genomes: 'Genomes',
   data: 'History & tables',
   workflows: 'Workflows',
   settings: 'Settings',
@@ -174,10 +187,10 @@ export interface PageItem {
   license: string;
 }
 
-export function pageItem(it: FileItem, notes = '', orgMap: Readonly<Record<string, string>> = {}): PageItem {
+export function pageItem(it: FileItem, notes = '', orgMap: Readonly<Record<string, string>> = {}, reg?: Registry): PageItem {
   const times = [it.browser?.added ?? '', it.server?.modified ?? ''].filter((t) => !Number.isNaN(Date.parse(t)));
   const modified = times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? '';
-  const organisms = [...new Set(it.tags.map((t) => organismOf(t, orgMap)).filter((o): o is string => !!o))];
+  const organisms = [...new Set(it.tags.map((t) => orgOfTag(t, orgMap, reg)).filter((o): o is string => !!o))];
   const meta = it.browser?.meta;
   return { it, kind: pageKind(it.name, it.kind), notes, modified, organisms, madeFrom: meta?.source?.name ?? '', license: meta?.hosted?.license ?? '' };
 }
@@ -302,13 +315,13 @@ export const FP_TEXT = {
 
 /** A file passes the filter field and every active chip. The field: any word of it in the name, notes or tags
  *  (case-insensitive). */
-export function matches(p: PageItem, f: PageFilters): boolean {
+export function matches(p: PageItem, f: PageFilters, reg?: Registry): boolean {
   const q = f.text.trim().toLowerCase();
   if (q) {
-    const hay = [p.it.name, p.notes, ...p.it.tags].join('\n').toLowerCase();
+    const hay = [p.it.name, p.notes, ...p.it.tags, ...p.it.tags.map((t) => label(t, reg))].join('\n').toLowerCase();
     if (!q.split(/\s+/).every((w) => hay.includes(w))) return false;
   }
-  if (f.genome != null && (f.genome === ORG_TEXT.untagged ? p.it.tags.length > 0 : !p.it.tags.includes(f.genome))) return false;
+  if (f.genome != null && (f.genome === ORG_TEXT.untagged ? p.it.tags.length > 0 : !p.it.tags.includes(reg ? tagId(f.genome, reg) : f.genome))) return false;
   if (f.kind != null && p.kind !== f.kind) return false;
   if (f.location != null && !p.it.locations.includes(f.location)) return false;
   if (f.usedBy != null && (f.usedBy === FP_TEXT.notUsed ? p.it.used.length > 0 : !p.it.used.some((u) => u.label === f.usedBy))) return false;
@@ -319,12 +332,14 @@ export const anyFilter = (f: PageFilters): boolean => !!f.text.trim() || CHIPS.s
 
 /** The values a chip's menu offers (from the files there are): genomes (presets first, "No genome" last), kinds in
  *  order, locations, the steps that used a file ("Not used" last). */
-export function chipOptions(items: readonly PageItem[], k: ChipKey): string[] {
+export function chipOptions(items: readonly PageItem[], k: ChipKey, reg?: Registry): string[] {
   switch (k) {
     case 'genome': {
       const tags = [...new Set(items.flatMap((p) => p.it.tags))];
-      const rank = (t: string) => (PRESET_GENOMES.includes(t) ? PRESET_GENOMES.indexOf(t) : PRESET_GENOMES.length);
-      tags.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+      // the registry's built-ins in order, else the presets'; then the rest by name
+      const order = reg ? reg.genomes.filter((g) => g.id.startsWith('builtin:') && !g.organism_level).map((g) => g.id) : [...PRESET_GENOMES];
+      const rank = (t: string) => (order.includes(t) ? order.indexOf(t) : order.length);
+      tags.sort((a, b) => rank(a) - rank(b) || label(a, reg).localeCompare(label(b, reg)));
       return items.some((p) => !p.it.tags.length) ? [...tags, ORG_TEXT.untagged] : tags;
     }
     case 'kind':
@@ -339,9 +354,10 @@ export function chipOptions(items: readonly PageItem[], k: ChipKey): string[] {
 }
 
 /** A chip value as shown: a kind's name, a location's ("This browser", "Server"), else as it is. */
-export function chipValueText(k: ChipKey, v: string): string {
+export function chipValueText(k: ChipKey, v: string, reg?: Registry): string {
   if (k === 'kind') return KIND_NAMES[v as PageKind] ?? v;
   if (k === 'location') return v === 'server' ? FP_TEXT.server : FP_TEXT.browser;
+  if (k === 'genome') return label(v, reg);
   return v;
 }
 
@@ -368,7 +384,7 @@ const PURPOSES: [string, string][] = [
 
 /** The groups (empty ones left out); a file in several genomes, organisms, steps or locations shows in each. None: one
  *  group, id "all". */
-export function groupItems(items: readonly PageItem[], by: PageGroupBy, orgMap: Readonly<Record<string, string>> = {}, steps: readonly { name: string; label: string }[] = []): PageGroup[] {
+export function groupItems(items: readonly PageItem[], by: PageGroupBy, orgMap: Readonly<Record<string, string>> = {}, steps: readonly { name: string; label: string }[] = [], reg?: Registry): PageGroup[] {
   const nonEmpty = (gs: PageGroup[]) => gs.filter((g) => g.items.length > 0);
   switch (by) {
     case 'purpose':
@@ -376,13 +392,14 @@ export function groupItems(items: readonly PageItem[], by: PageGroupBy, orgMap: 
     case 'kind':
       return nonEmpty(PAGE_KINDS.map((k) => ({ id: `kind:${k}`, label: KIND_NAMES[k], items: items.filter((p) => p.kind === k) })));
     case 'genome': {
-      const tags = chipOptions(items, 'genome').filter((t) => t !== ORG_TEXT.untagged);
-      return nonEmpty([...tags.map((t) => ({ id: `genome:${t}`, label: t, items: items.filter((p) => p.it.tags.includes(t)) })), { id: 'untagged', label: ORG_TEXT.untagged, items: items.filter((p) => !p.it.tags.length) }]);
+      const tags = chipOptions(items, 'genome', reg).filter((t) => t !== ORG_TEXT.untagged);
+      return nonEmpty([...tags.map((t) => ({ id: `genome:${t}`, label: label(t, reg), items: items.filter((p) => p.it.tags.includes(t)) })), { id: 'untagged', label: ORG_TEXT.untagged, items: items.filter((p) => !p.it.tags.length) }]);
     }
     case 'organism': {
-      const orgOf = (t: string) => organismOf(t, orgMap) ?? ORG_TEXT.otherOrganism;
+      const orgOf = (t: string) => orgOfTag(t, orgMap, reg) ?? ORG_TEXT.otherOrganism;
       const labels = [...new Set(items.flatMap((p) => p.it.tags.map(orgOf)))];
-      const rank = (l: string) => (l === ORG_TEXT.otherOrganism ? ORGANISMS.length + 1 : ORGANISMS.includes(l) ? ORGANISMS.indexOf(l) : ORGANISMS.length);
+      const known = reg ? reg.organisms.filter((o) => o.id.startsWith('builtin:')).map((o) => o.name) : [...ORGANISMS];
+      const rank = (l: string) => (l === ORG_TEXT.otherOrganism ? known.length + 1 : known.includes(l) ? known.indexOf(l) : known.length);
       labels.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
       return nonEmpty([...labels.map((l) => ({ id: `org:${l}`, label: l, items: items.filter((p) => p.it.tags.some((t) => orgOf(t) === l)) })), { id: 'untagged', label: ORG_TEXT.untagged, items: items.filter((p) => !p.it.tags.length) }]);
     }
@@ -427,14 +444,14 @@ export const EXTRA_LABEL: Record<ExtraCol, string> = {
 const text = (s: string) => s.toLowerCase();
 
 /** A row's sort value: text or a number; null sorts last whichever way. */
-function sortValue(p: PageItem, k: SortKey): string | number | null {
+function sortValue(p: PageItem, k: SortKey, reg?: Registry): string | number | null {
   switch (k) {
     case 'name':
       return text(p.it.name);
     case 'kind':
       return PAGE_KINDS.indexOf(p.kind);
     case 'genome':
-      return p.it.tags.length ? text(p.it.tags.join(',')) : null;
+      return p.it.tags.length ? text(p.it.tags.map((t) => label(t, reg)).join(',')) : null;
     case 'size':
       return p.it.size;
     case 'location':
@@ -460,11 +477,11 @@ function sortValue(p: PageItem, k: SortKey): string | number | null {
 }
 
 /** Sorted by `s` (empty values last either way), ties by name. */
-export function sortItems(items: readonly PageItem[], s: Sort): PageItem[] {
+export function sortItems(items: readonly PageItem[], s: Sort, reg?: Registry): PageItem[] {
   const byName = (a: PageItem, b: PageItem) => a.it.name.localeCompare(b.it.name, undefined, { sensitivity: 'base' }) || a.it.key.localeCompare(b.it.key);
   return [...items].sort((a, b) => {
-    const x = sortValue(a, s.key);
-    const y = sortValue(b, s.key);
+    const x = sortValue(a, s.key, reg);
+    const y = sortValue(b, s.key, reg);
     if (x == null || y == null) return x == null && y == null ? byName(a, b) : x == null ? 1 : -1;
     const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
     return (s.desc ? -c : c) || byName(a, b);
@@ -482,13 +499,14 @@ export type PageRow = { type: 'group'; id: string; group: string; label: string;
  *  collapsed. Filtered and sorted first. */
 export function pageRows(
   items: readonly PageItem[],
-  o: { filters: PageFilters; groupBy: PageGroupBy; sort: Sort; collapsed?: readonly string[]; orgMap?: Readonly<Record<string, string>>; steps?: readonly { name: string; label: string }[] },
+  o: { filters: PageFilters; groupBy: PageGroupBy; sort: Sort; collapsed?: readonly string[]; orgMap?: Readonly<Record<string, string>>; steps?: readonly { name: string; label: string }[]; reg?: Registry },
 ): PageRow[] {
   const pass = sortItems(
-    items.filter((p) => matches(p, o.filters)),
+    items.filter((p) => matches(p, o.filters, o.reg)),
     o.sort,
+    o.reg,
   );
-  const groups = groupItems(pass, o.groupBy, o.orgMap, o.steps);
+  const groups = groupItems(pass, o.groupBy, o.orgMap, o.steps, o.reg);
   const shut = new Set(o.collapsed ?? []);
   const rows: PageRow[] = [];
   for (const g of groups) {

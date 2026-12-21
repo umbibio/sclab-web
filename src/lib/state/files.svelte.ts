@@ -31,6 +31,8 @@ import { resources, type ResourceState } from './resources.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { orgFilter, orgGuesses } from './organism.svelte';
+import { genomeStore } from './genomes.svelte';
+import { tagIds } from '../genomes';
 import { effectiveTags, orgVisible } from '../organisms';
 
 export { freeName };
@@ -434,7 +436,7 @@ export function browserFiles(): Files {
 
 /** A library file's tags for the filter and the mismatch line (confirmed, else the guess). */
 export function fileTags(f: LibraryFile): string[] {
-  return effectiveTags(f.organisms, orgGuesses.get(`sha:${f.sha256}`));
+  return tagIds(effectiveTags(f.organisms, orgGuesses.get(`sha:${f.sha256}`)), genomeStore.reg);
 }
 
 /** History params of a file: "markers.csv" and its fingerprint. A library path: the file's current name (from the library
@@ -697,17 +699,17 @@ export class FileFieldState {
 
   /** the files the active genomes hide (Files panel's filter: tagged, none of them active) */
   get hidden(): LibraryFile[] {
-    return this.matching().filter((f) => !orgVisible(fileTags(f), orgFilter.active));
+    return this.matching().filter((f) => !orgVisible(fileTags(f), tagIds(orgFilter.active, genomeStore.reg)));
   }
 
   get options(): LibraryFile[] {
     const all = this.matching();
-    return this.showHidden ? all : all.filter((f) => orgVisible(fileTags(f), orgFilter.active));
+    return this.showHidden ? all : all.filter((f) => orgVisible(fileTags(f), tagIds(orgFilter.active, genomeStore.reg)));
   }
 
   /** a row hidden by the filter, shown dimmed */
   isHidden(f: LibraryFile): boolean {
-    return !orgVisible(fileTags(f), orgFilter.active);
+    return !orgVisible(fileTags(f), tagIds(orgFilter.active, genomeStore.reg));
   }
 
   toggle() {

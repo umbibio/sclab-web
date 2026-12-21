@@ -10,6 +10,7 @@
   import { dataset } from '../../state/dataset.svelte';
   import { files, fileTags } from '../../state/files.svelte';
   import { datasetOrg, geneOverlapCheck, orgGuesses } from '../../state/organism.svelte';
+  import { tagNames } from '../../state/genomes.svelte';
   import Icon from '../Icon.svelte';
 
   let { file }: { file: LibraryFile | null } = $props();
@@ -25,7 +26,7 @@
     void geneOverlapCheck.ensure(files, file);
   });
   const o = $derived(file ? geneOverlapCheck.get(file) : null);
-  const line = $derived(file && o ? overlapLine(o, fileTags(file), datasetOrg.genomes) : '');
+  const line = $derived(file && o ? overlapLine(o, tagNames(fileTags(file)), tagNames(datasetOrg.genomes)) : '');
 </script>
 
 {#if line}

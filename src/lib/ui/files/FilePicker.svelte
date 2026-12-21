@@ -21,6 +21,7 @@
   import { filesPage } from '../../state/filesPage.svelte';
   import { PANEL_TEXT } from '../../files';
   import { tagText } from '../../organisms';
+  import { tagNames } from '../../state/genomes.svelte';
   import { resources as resStore } from '../../state/resources.svelte';
   import { runtime } from '../../state/runtime.svelte';
   import Icon from '../Icon.svelte';
@@ -160,7 +161,7 @@
               <li role="option" aria-selected={st.file?.sha256 === f.sha256}>
                 <button type="button" class="opt" class:dim={st.isHidden(f)} onclick={() => st.choose(f)}>
                   <span class="nm">{f.name}</span>
-                  {#if tags.length}<span class="tag">{tagText(tags)}</span>{/if}
+                  {#if tags.length}<span class="tag">{tagText(tagNames(tags))}</span>{/if}
                   <span class="meta">{fmtSize(f.size)} · {fmtAdded(f.added)}</span>
                 </button>
               </li>

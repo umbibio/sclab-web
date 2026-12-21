@@ -30,11 +30,13 @@ import {
   type ServerFolder,
   type StepUse,
 } from '../filesView';
-import { cleanTag, GENOME_PRESETS, ORGANISMS, organismOf, PRESET_GENOMES, type Guess } from '../organisms';
+import { cleanTag, organismOf, type Guess } from '../organisms';
+import { findGenome, genomeById, tagId, tagIds } from '../genomes';
 import { dataset } from './dataset.svelte';
 import { geneInfoUi, type MakeSource } from './geneInfo.svelte';
 import { browserFiles, localLibrary, pageFiles, type Files } from './files.svelte';
 import { genomeOrgs, guessable, orgGuesses } from './organism.svelte';
+import { genomeForm, genomeStore } from './genomes.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -142,17 +144,30 @@ export class OrgDialog {
     private readonly write: (tags: string[]) => Promise<void>,
     readonly close: () => void,
   ) {
-    this.chips = item.guess ? item.tags.map((t) => ({ tag: t, guessed: true })) : item.tags.map((t) => ({ tag: t, guessed: false }));
+    const tags = tagIds(item.tags, genomeStore.reg);
+    this.chips = item.guess ? tags.map((t) => ({ tag: t, guessed: true })) : tags.map((t) => ({ tag: t, guessed: false }));
   }
 
-  /** the presets under their organisms */
+  /** the registry's genomes (ids) under their organisms (the user's first, then the built-ins) */
   get presets(): { organism: string; genomes: string[] }[] {
-    return ORGANISMS.map((o) => ({ organism: o, genomes: GENOME_PRESETS.filter((p) => p.organism === o).map((p) => p.genome) }));
+    const reg = genomeStore.reg;
+    return reg.organisms.map((o) => ({ organism: o.name, genomes: reg.genomes.filter((g) => g.organism === o.id && !g.organism_level).map((g) => g.id) })).filter((x) => x.genomes.length);
   }
 
-  /** the free-text chips (not presets): each gets an organism select */
+  /** the free-text chips (no registry genome): each gets an organism select */
   get custom(): string[] {
-    return this.chips.map((c) => c.tag).filter((t) => !PRESET_GENOMES.includes(t));
+    return this.chips.map((c) => c.tag).filter((t) => !genomeById(genomeStore.reg, t));
+  }
+
+  /** "Add genome…": the genome form as a dialog; the new genome is tagged here */
+  addGenome() {
+    genomeForm.open(this.text.trim(), (id) => {
+      this.text = '';
+      if (!this.has(id)) {
+        this.changed = true;
+        this.chips = [...this.chips, { tag: id, guessed: false }];
+      }
+    });
   }
 
   /** a free-text genome's organism: chosen here, remembered, or known ("GT1": toxoplasma); '' none */
@@ -166,31 +181,38 @@ export class OrgDialog {
   }
 
   has(tag: string): boolean {
+    tag = tagId(tag, genomeStore.reg);
     return this.chips.some((c) => c.tag === tag);
   }
 
+  /** a genome (its id, or a built-in's name) on or off */
   toggle(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.has(tag) ? this.chips.filter((c) => c.tag !== tag) : [...this.chips, { tag, guessed: false }];
   }
 
   /** a dashed chip clicked: confirmed */
   confirm(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.chips.map((c) => (c.tag === tag ? { tag, guessed: false } : c));
   }
 
   remove(tag: string) {
+    tag = tagId(tag, genomeStore.reg);
     this.changed = true;
     this.chips = this.chips.filter((c) => c.tag !== tag);
   }
 
   /** free text (Enter, comma): one genome or several */
   addText() {
+    // a registry genome's name or alias: its id; anything else plain text
     const parts = this.text
       .split(',')
       .map(cleanTag)
-      .filter((t): t is string => !!t);
+      .filter((t): t is string => !!t)
+      .map((t) => findGenome(genomeStore.reg, t)?.id ?? t);
     for (const t of parts) if (!this.has(t)) this.chips = [...this.chips, { tag: t, guessed: false }];
     if (parts.length) this.changed = true;
     this.text = '';
@@ -260,7 +282,7 @@ class FilesPanel {
   /** Load both sides (the section shows, the backend changed). */
   async refresh() {
     const store = this.browser;
-    await Promise.all([store.load(), this.syncServer(true)]);
+    await Promise.all([store.load(), this.syncServer(true), genomeStore.sync()]);
     void orgGuesses.ensureLibrary(store, store.list);
   }
 
@@ -335,6 +357,7 @@ class FilesPanel {
       steps: this.stepList,
       dataset: dataset.summary?.name ?? null,
       history: this.historyFiles,
+      reg: genomeStore.reg,
     });
   }
 

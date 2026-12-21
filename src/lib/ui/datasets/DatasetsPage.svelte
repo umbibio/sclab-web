@@ -13,6 +13,7 @@
   import { MEM_REFRESH_MS, nearLimit, sizeText, usageShare, usageText } from '../../memory';
   import { fmtInt } from '../../state/clock.svelte';
   import { tagText, tagTip } from '../../organisms';
+  import { tagName, tagNames } from '../../state/genomes.svelte';
   import { DS_TEXT as T } from '../../pages';
   import { datasets, nameError, type DsRecord } from '../../state/datasets.svelte';
   import { datasetsPage as dp, type DsMenuItem } from '../../state/datasetsPage.svelte';
@@ -101,7 +102,7 @@
 {#snippet genomeTags(d: DsRecord)}
   {@const g = dp.genomes(d)}
   {#if g.tags.length}
-    <span class="tag" class:guess={g.guess} title={tagTip(g.tags) || undefined}>{tagText(g.tags)}</span>
+    <span class="tag" class:guess={g.guess} title={tagTip(tagNames(g.tags)) || undefined}>{tagText(tagNames(g.tags))}</span>
   {/if}
 {/snippet}
 
@@ -324,7 +325,7 @@
           <section class="ds-sec">
             <div class="sh"><span class="lbl">{T.colGenome}</span><button type="button" class="link" data-sc="link" data-ds-genomes onclick={() => dp.editGenomes(sel.id)}>{T.editGenome}</button></div>
             <span class="chips">
-              {#each g.tags as t (t)}<span class="tag" class:guess={g.guess}>{t}</span>{/each}
+              {#each g.tags as t (t)}<span class="tag" class:guess={g.guess}>{tagName(t)}</span>{/each}
             </span>
           </section>
           {#if src || fp || opened}

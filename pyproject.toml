@@ -18,7 +18,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = [
-    "sclab>=0.5.0.dev84",
+    "sclab>=0.5.0.dev85",
     "jupyter_server>=2.14",
     "ipykernel>=6.29",
     "psutil>=5.9",

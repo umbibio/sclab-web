@@ -111,14 +111,14 @@ await runtime.boot();
   await fp.refresh();
   await until(() => orgGuesses.has(`sha:${item('mouse_markers_for_clusters.csv').sha256}`), 'the guesses');
   const m = item('mouse_markers_for_clusters.csv');
-  eq([m.tags, !!m.guess], [['GRCm39'], true], 'a suggested genome from ENSMUSG gene IDs');
+  eq([m.tags, !!m.guess], [['builtin:GRCm39'], true], 'a suggested genome from ENSMUSG gene IDs (by its registry id)');
   await pg.refresh();
   let h = html(FilesPage);
   has(h, '>GRCm39<', 'the suggested genome on the page');
   has(h, 'class="tag guess"', 'a suggestion: dashed');
   // confirmed (what the Genomes… dialog's Save writes)
   await fp.setTags(m, [...m.tags]);
-  await until(() => files.list.find((f) => f.name.startsWith('mouse_markers'))?.organisms?.[0] === 'GRCm39', 'confirmed');
+  await until(() => files.list.find((f) => f.name.startsWith('mouse_markers'))?.organisms?.[0] === 'builtin:GRCm39', 'confirmed (stored by id)');
   h = html(FilesPage);
   hasnt(h, 'class="tag guess"', 'confirmed: no longer dashed');
 
@@ -138,7 +138,7 @@ await runtime.boot();
   const d = pg.orgDialog;
   let h = html(GenomesDialog, { d });
   has(h, '>Genomes <', 'title: Genomes');
-  for (const [org, g] of [['human', 'GRCh38'], ['mouse', 'GRCm39'], ['yeast', 'R64']]) {
+  for (const [org, g] of [['Homo sapiens', 'GRCh38'], ['Mus musculus', 'GRCm39'], ['Saccharomyces cerevisiae', 'R64']]) {
     has(h, `>${org}<`, `presets: ${org}`);
     has(h, `>${g}<`, `presets: ${g}`);
   }
@@ -151,7 +151,7 @@ await runtime.boot();
   has(h, 'aria-label="Organism of TgRH88"', 'its organism select');
   d.setOrganism('TgRH88', 'toxoplasma-custom');
   await d.save();
-  eq(fileTags(files.list.find((f) => f.name === 'sets.gmt')), ['GRCh38', 'TgRH88'], 'saved: the tags');
+  eq(fileTags(files.list.find((f) => f.name === 'sets.gmt')), ['builtin:GRCh38', 'TgRH88'], 'saved: the tags (a registry genome by id, free text as typed)');
   eq(genomeOrgs.map.TgRH88, 'toxoplasma-custom', 'its organism remembered');
   eq(pg.orgDialog, null, 'closed');
   // a suggestion: dashed chips
@@ -159,10 +159,10 @@ await runtime.boot();
   await fp.refresh();
   await until(() => item('ens.csv')?.guess, 'guessed');
   pg.editGenomes(pitem('ens.csv'));
-  eq(pg.orgDialog.chips, [{ tag: 'GRCh38', guessed: true }], 'the guess: a dashed chip');
+  eq(pg.orgDialog.chips, [{ tag: 'builtin:GRCh38', guessed: true }], 'the guess: a dashed chip');
   pg.orgDialog.confirm('GRCh38');
   await pg.orgDialog.save();
-  eq(fileTags(files.list.find((f) => f.name === 'ens.csv')), ['GRCh38'], 'a dashed chip confirmed in the dialog');
+  eq(fileTags(files.list.find((f) => f.name === 'ens.csv')), ['builtin:GRCh38'], 'a dashed chip confirmed in the dialog');
   section('Genomes dialog');
 }
 
@@ -267,7 +267,7 @@ class FakeServer {
   pg.copyToServer([pitem('sets.gmt')]);
   await until(() => srv.files.has('sets.gmt') && !fp.transfers.length, 'copied');
   eq(lastToast().text, 'Copied sets.gmt to server', 'toast: Copied … to server');
-  eq(srv.tagMap['sets.gmt'], ['GRCh38', 'TgRH88'], 'tags carried');
+  eq(srv.tagMap['sets.gmt'], ['builtin:GRCh38', 'TgRH88'], 'tags carried');
   await until(() => item('sets.gmt').locations.length === 2, 'both sides now');
   // the same name again: a free name
   await add('clash.gmt', 'A\tna\tCD3E\n', 'gene_sets');

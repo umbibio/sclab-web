@@ -472,11 +472,11 @@ const rec = datasets.current;
   di.closePage();
   h = page();
   has(h, '<span class="tag">GRCh38</span>', 'the Genome column: the record\'s genome, solid');
-  eq(dp.genomes(rec), { tags: ['GRCh38'], guess: false }, 'from dataset info');
+  eq(dp.genomes(rec), { tags: ['builtin:GRCh38'], guess: false }, 'from dataset info (a built-in genome\'s name: its registry id)');
   await dp.setGenomes(rec.id, ['GRCh38', 'GRCm39']);
   await settle();
-  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116' }, { assembly: 'GRCm39' }] }, 'Genomes… writes genome (annotations kept)');
-  eq(rec.infoBrief.genomes, ['GRCh38', 'GRCm39'], 'kept on the record for when it is not current');
+  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', id: 'builtin:GRCh38' }, { assembly: 'GRCm39', id: 'builtin:GRCm39' }] }, 'Genomes… writes genome (annotations kept; a registry genome with its id)');
+  eq(rec.infoBrief.genomes, ['builtin:GRCh38', 'builtin:GRCm39'], 'kept on the record for when it is not current');
 
   // the glossary additions (final text)
   const G = { 'ontology ID': 'A standard ID for a term, such as UBERON:0002048 for lung', accession: 'The ID of a dataset in a public archive, such as GEO or SRA', 'annotation release': 'The version of the gene annotation used, such as Ensembl 116', assay: "The method used to measure the cells, such as 10x 3' v3", 'suspension type': 'Whole cells or nuclei', donor: 'The individual the sample came from', 'development stage': "The donor's age or stage", 'batch columns': 'Cell columns that mark technical batches', CELLxGENE: 'A public single-cell data portal and its metadata standard' };
@@ -491,14 +491,14 @@ const rec = datasets.current;
   await di.ensure();
   eq(di.info, {}, 'a new dataset: no info');
   b.genomes = ['GRCm39'];
-  eq(dp.genomes(b), { tags: ['GRCm39'], guess: false }, 'session tags shown');
+  eq(dp.genomes(b), { tags: ['builtin:GRCm39'], guess: false }, 'session tags shown');
   di.type('title', 'Bladder');
   await di.commit('title');
   await settle();
-  eq(lastInfo(), { title: 'Bladder', genome: [{ assembly: 'GRCm39' }] }, 'the first edit moves them into genome');
-  eq([b.genomes, dp.genomes(b)], [null, { tags: ['GRCm39'], guess: false }], 'now from the record');
+  eq(lastInfo(), { title: 'Bladder', genome: [{ assembly: 'GRCm39', id: 'builtin:GRCm39' }] }, 'the first edit moves them into genome');
+  eq([b.genomes, dp.genomes(b)], [null, { tags: ['builtin:GRCm39'], guess: false }], 'now from the record');
   // the other dataset's row: its info as it was when last current
-  eq(dp.genomes(rec), { tags: ['GRCh38', 'GRCm39'], guess: false }, 'another row: its record when last current');
+  eq(dp.genomes(rec), { tags: ['builtin:GRCh38', 'builtin:GRCm39'], guess: false }, 'another row: its record when last current');
   eq(dp.infoOf(rec).title, 'Synthetic lung atlas', 'its title');
   dp.select(rec.id);
   const h = page();
