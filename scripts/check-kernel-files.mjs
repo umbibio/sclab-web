@@ -9,7 +9,8 @@
 // .zarr store as one entry, fingerprints), an upload in 8 MB chunks with progress (Copy to server) and its fingerprint,
 // a canceled upload leaving nothing, a download in pieces with progress (Copy to this browser) byte for byte, the head
 // (the genome guess), move into a folder with a free name, rename refusals, delete and restore, the tag sidecar carried
-// by a move, the Genomes page's file (genomes.saved / save / features), and the token in no output.
+// by a move, the Genomes page's file (genomes.saved / save) and sclab.genomes on the kernel (features, load, sniff), and
+// the token in no output.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -194,9 +195,10 @@ try {
   same((await b.call('genomes.saved', {})).doc.genomes, [me49], 'genomes: saved returns it');
   same((await b.call('genomes.save', { doc: { version: 1, organisms: [], genomes: [], annotations: [], deleted: { 'genome:ME49': 2000 } } })).doc, { ...empty, deleted: { 'genome:ME49': 2000 } }, 'genomes: a newer tombstone removes the entry');
   same((await rejects(b.call('genomes.save', { doc: { version: 2, organisms: [], genomes: [], annotations: [] } }))).message.includes('Not a genomes file'), true, 'genomes: another version refused');
-  const gf = await b.call('genomes.features', {});
-  same(gf.load || gf.count || gf.sniff || gf.available, false, 'genomes: the features are off on this sclab');
-  same(await b.call('genomes.sniff', { name: 'a.gtf', head: 'x' }), { available: false }, 'genomes: sniff not available');
+  same(await b.call('genomes.features', {}), { available: true }, 'genomes: sclab.genomes on the kernel');
+  const gl = await b.call('genomes.load', { doc: { version: 1, organisms: [], genomes: [{ id: 'genome:X', name: 'X', organism: 'organism:none' }], annotations: [] } });
+  same([gl.errors.map((e) => e.id), gl.registry.genomes[0].id], [['genome:X'], 'builtin:GRCh38'], 'genomes: load leaves a refused entry out');
+  same((await b.call('genomes.sniff', { name: 'a.gtf', head: '#!genome-build GRCh38.p14\n' })).build, 'GRCh38.p14', 'genomes: sniff on the kernel');
 
   // ---- the token nowhere
   same(printed.filter((x) => x.includes(TOKEN)).length, 0, `the token in none of ${printed.length} console lines`);
