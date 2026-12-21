@@ -113,84 +113,78 @@ Elsewhere
 3. presets()/load() return normalized JSON entries, references resolved: genomes carry organism_name and taxon_id; annotations carry genome_name, organism_id, taxon_id; each entry has "source": "preset" | "user".
 4. id_patterns items: {"prefix": "TGME49_"} or {"regex": "..."}, plus optional label and strain. Prefix is escaped and start-anchored with the barnyard guard; regex compiled at load(), a bad one rejected with the entry id. Presets use prefix where enough.
 
-## App implementation (sclab-web, 2026-12-20)
+## App implementation (sclab-web, sclab 0.5.0.dev85)
 
-Built against the v1 shape above before `sclab.genomes` exists. Code: `src/lib/genomes.ts` (pure: format, presets,
-validation, merge, patterns, sniff, Import/Export, strings), `src/lib/state/genomes.svelte.ts` (store, sync, live counts,
-sniff, the forms), `src/lib/state/genomesPage.svelte.ts`, `src/lib/ui/genomes/*`, `src/py/sclab_web/genomes.py`.
-Tests: `test:genomes`, `test:genomes-ui`, `tests/py/test_genomes.py`, `check:kernel-files` (server storage round trip).
+sclab does the work wherever Python runs (Pyodide worker, kernel); the JS in `src/lib/genomes.ts` is only the fallback
+(the mock backend, a server whose sclab predates dev85, the moment before Python answers). Code: `src/lib/genomes.ts`
+(format, JS fallbacks, Import/Export, tree, strings), `src/lib/genomePresets.ts` (generated), `src/lib/state/genomes.svelte.ts`
+(store, sync, RPCs, forms), `src/lib/state/genomesPage.svelte.ts`, `src/lib/ui/genomes/*`, `src/py/sclab_web/genomes.py`.
+Tests: `test:genomes`, `test:genomes-ui`, `tests/py/test_genomes.py`, `smoke:genomes -- data.h5ad` (Pyodide),
+`check:kernel-files`.
 
-### Built-in ids (fixed; the app's presets until sclab's `presets()`)
+### RPCs (sclab_web.genomes)
 
-Organisms (scientific names; the id keeps the app's earlier organism key): `builtin:human` Homo sapiens 9606,
-`builtin:mouse` Mus musculus 10090, `builtin:rat` Rattus norvegicus 10116, `builtin:zebrafish` Danio rerio 7955,
-`builtin:fly` Drosophila melanogaster 7227, `builtin:worm` Caenorhabditis elegans 6239, `builtin:yeast` Saccharomyces
-cerevisiae 559292 (strain S288C), `builtin:toxoplasma` Toxoplasma gondii 5811, `builtin:plasmodium` Plasmodium
-falciparum 5833.
+| Method | sclab |
+|-|-|
+| `genomes.features` → `{available}` | `import sclab.genomes` works |
+| `genomes.presets` → `{registry}` | `presets().to_dict()` |
+| `genomes.load {doc}` → `{registry, errors}` | `load(doc)`; when it raises, entries are added one by one and the refused ones listed with sclab's message (the rest still load) |
+| `genomes.check {doc, section, entry}` → `{error, patterns}` | `count_matches([p], [])` per pattern; `load()` of the user's other entries plus this one |
+| `genomes.count {patterns}` | `count_matches(patterns, adata.var_names)` |
+| `genomes.sniff {name, head, doc}` | `sniff_annotation(temp file, registry=load(doc))` (a path, so gzip detection works; the app decompresses a .gz head) |
+| `genomes.guess {doc, ids?, header?}` | `guess_genomes(var or adata, load(doc))`: a file's gene ids (a DataFrame index, the GTF/GFF header items in `attrs`), else the open dataset |
+| `genomes.saved` / `genomes.save` | kernel only: the sidecar (below) |
 
-Genomes: `builtin:GRCh38` (alias hg38), `builtin:GRCh37` (hg19), `builtin:GRCm39` (mm39), `builtin:GRCm38` (mm10),
-`builtin:mRatBN7.2` (rn7), `builtin:GRCz11` (danRer11), `builtin:BDGP6` (dm6), `builtin:WBcel235` (ce11), `builtin:R64`
-(sacCer3), each with a `build_regex` on its names; `builtin:ME49` {prefix TGME49_}, `builtin:GT1` {prefix TGGT1_},
-`builtin:VEG` {prefix TGVEG_}, `builtin:3D7` {prefix PF3D7_}. No built-in annotation releases. Organism-level ID rules
-(ENSG → human, ENSMUSG → mouse, FBgn, WBGene, …) name no genome, so they stay in `organisms.ts`'s built-in rules, not
-in the registry.
+`doc` is always the user's entries (`forSclab`: section keys only, no `modified`, no tombstones). `dataset_info.get`
+passes `registry=load(doc)` to `Session.dataset_info` and `guess_genomes`; the suggestion's `"id"` is written into the
+genome entry when accepted. No step takes a registry today (the `dataset_info` step's params are `{"info"}` only), so
+there is nothing to trim to "the entries a step used" yet.
 
-User ids: `organism:<slug>`, `genome:<slug>`, `annotation:<slug>` from the name at creation ("ME49 (copy)" →
-`genome:ME49-copy`, "-2" on a clash), never changed by a rename.
+### Presets
+
+The page must render (tree, tag labels, pickers) before Python is ready and in mock mode, so the app bundles a
+build-time snapshot of `presets().to_dict()` (`npm run build:genome-presets` after a pin; `tests/py/test_genomes.py`
+fails while it differs from the pinned sclab's, `smoke:genomes` compares it with Pyodide's). The backend's
+`genomes.presets` replaces it when it answers. sclab's ids throughout (`builtin:homo-sapiens`, `builtin:GRCh38`,
+`builtin:ME49`, …); the marker key is `source_kind`.
 
 ### App-side rules
 
-- Merge: a user entry with a preset's id overrides it; a user entry named like a built-in shows "Replaces the built-in
-  ME49" (both stay; the user's comes first in guessing and name lookups). Entries load() would refuse (bad regex,
-  reference to nothing) are left out and listed.
-- Patterns: `{"prefix"}` kept as typed; `/…/` becomes `{"regex"}` without slashes. JS matching: a prefix is escaped and
-  matches at the start or after a barnyard separator (`_ . : | -`); every pattern gets the guard `(?<![A-Za-z0-9])`.
-  JS and Python regexes differ (lookbehind support, named groups `(?<n>…)` vs `(?P<n>…)`, Unicode classes): the live
-  count goes through `genomes.count` (sclab's `count_matches`, Python `re`) when the backend has it; the JS count is the
-  fallback.
-- Guessing: the user's patterns first; a user copy with a built-in's prefix wins and the built-in isn't reported as well.
-  With a registry every guess carries `genome_id`; without one the built-in guesses are byte-identical to before.
-- Tags by id: file tags and the Datasets page's tags store entry ids. Existing tags equal to a built-in's name
-  ("GRCh38", "ME49") are read as its id (migrated lazily; written as ids on the next save); other text stays plain text.
-  Labels come from the registry (a rename shows everywhere). Delete rewrites the tags of listed files and session tags to
-  the plain name.
-- Dataset info: the `genome` entry keeps `assembly` as written; when it names a registry genome (typed name or alias,
-  Genomes… dialog, Add genome…) the entry also gets `"id"` (the persisted link). Not in Genomes: muted "Not in Genomes ·
-  Add genome…". The h5ad format is otherwise unchanged (sclab only requires `assembly`).
-- Storage: the user's entries in localStorage `sclab.genomes.v1` and, with a kernel, `<root>/.sclab/genomes.json`
-  (`genomes.saved` / `genomes.save`): `{"version": 1, organisms, genomes, annotations, "deleted": {id: ms}}`, each entry
-  with `modified` (ms). Per entry the newer copy wins; deletes are tombstones. `modified` and `deleted` are app-only and
-  stripped before anything goes to sclab.
-- The preset/user marker of resolved entries: key `origin` (`ORIGIN` in genomes.ts, one place) until sclab names it.
-  Note the genome's and annotation's own `source` (Ensembl…, the provider) is a different field.
-- GFF/GTF sniff: JS on the head (a .gz decompressed in the browser), or sclab's `sniff_annotation` through
-  `genomes.sniff` (the head written to a temp file) when the backend has it.
+- The registry the app reads: the JS merge (`merge()`, mirroring `load()`: users first, an entry equal to the built-in of
+  its id is that built-in, refused entries left out) at once, then `genomes.load`'s answer. Duplicated patterns ("Also
+  used by …") and "Replaces the built-in X" (a user entry with a built-in's id or name) are computed in JS on top.
+- Patterns: `{"prefix"}` kept as typed (sclab: then a digit); `/…/` becomes `{"regex"}` without slashes; an empty label
+  is left out (sclab defaults it). The JS fallback mirrors sclab's matching (guard `(?<![A-Za-z0-9])`, search, prefix +
+  `\d`), but JS and Python regexes differ (lookbehind, named groups `(?<n>…)` vs `(?P<n>…)`, inline flags, `\Z`): with
+  Python the form's pattern errors and the counts are sclab's.
+- Build names: sclab matches them through `build_regex` only. A genome saved without one gets `^(?:name|alias…)$`
+  (escaped; follows renames until the user types one), shown in More options.
+- Guessing: file tags and the open dataset's genome go through `genomes.guess` with the user's registry; a match with
+  `genome` null (organism-level) suggests the organism's first assembly in the registry (`assumed`, "check the
+  assembly"); `low` records are dropped for files. When sclab finds nothing, the JS rules still add what sclab doesn't
+  guess (symbol case, genome-prefixed symbols); without Python the JS rules do it all (user patterns first).
+- Pickers (Genomes… dialog, Dataset info's list) leave out organism-level genomes ("Homo sapiens (Ensembl)" is not an
+  assembly); the tree shows them.
+- Tags by id: unchanged (a built-in assembly's name migrates to its id; plain text stays plain text).
+- Storage: unchanged (localStorage `sclab.genomes.v1`; with a kernel `<root>/.sclab/genomes.json`, newer `modified`
+  wins per entry, tombstones). Entries are trimmed to sclab's keys before any RPC (load() rejects unknown keys).
 
 ### Invented strings
 
-"Pattern actions" (the row ⋯), "Use a prefix" (back from regex mode), "Add alias", "Remove <alias>", "empty" (detail),
-"Select an entry", "No entries match", "Organism" / "Genome" / "Annotation release" (details heading, GFF blocks),
-"From a GFF/GTF" (dialog title), "Export genomes" / "Export", "Import genomes", "Nothing new to import", "N entries with
-errors left out", "Deleted <name>", "Add genome" (the dialog's title), "Can't save to the server · <detail>",
-validation: "Id required", "Name required", "Release required", "Organism required", "Genome required", "No such entry ·
-<id>", "Id used twice · <id>", "Not a genomes file", "Not a genomes file · version <n>".
+"Then a digit · else use a regex" (the Starts with hint), "Species-wide IDs" and "Same IDs in every assembly · guesses
+name only the organism" (organism_level, under More options), "Pattern actions" (the row ⋯), "Use a prefix", "Add alias",
+"Remove <alias>", "empty", "Select an entry", "No entries match", "Organism" / "Genome" / "Annotation release" (details
+heading, GFF blocks), "From a GFF/GTF" (dialog title), "Export genomes" / "Export", "Import genomes", "Nothing new to
+import", "N entries with errors left out", "Deleted <name>", "Add genome" (dialog title), "Can't save to the server ·
+<detail>"; validation (JS fallback): "Id required", "Name required", "Release required", "Organism required", "Genome
+required", "No such entry · <id>", "Id used twice · <id>", "Not a genomes file", "Not a genomes file · version <n>". With
+Python, an entry's own error is sclab's message (its entry prefix removed).
 
 ### Deviations
 
-- Make gene table has no genome picker in this app (it copies the source's tags), so "Add genome…" is at the end of
-  the Genomes… dialog (files and datasets) and in Dataset info's hint only.
-- "From a GFF/GTF…" reads a file from this computer (it isn't added to Files).
-- Toxoplasma/Plasmodium strains are built-ins (the spec's "ME49 (copy)" example implies ME49 is one).
-
-### When sclab.genomes lands
-
-1. `PRESETS` in genomes.ts → `sclab.genomes.presets()` (a `genomes.presets` RPC, cached per backend); keep the
-   `builtin:` ids above or map old ids to sclab's.
-2. `merge()` → `load()`: send `forSclab(user)` (already passed as `registry=` to `dataset_info.get`) and use the
-   normalized entries it returns; set `ORIGIN` to sclab's marker key; `validate()` stays for inline form errors.
-3. `countMatches` stays only as the fallback: `genomes.features.count` turns on `genomes.count` automatically.
-4. `sniffAnnotation` likewise (`genomes.features.sniff`).
-5. Guessing: `guess_genomes(registry=)` records with `genome_id` can replace the JS user-pattern pass for datasets
-   (`dataset_info.get`'s suggest already gets the registry when sclab accepts it).
-6. Remove the JS-only rule duplication (strain prefixes in `organisms.ts` ID_RULES vs the presets' `id_patterns`) once
-   presets() carries them.
+- No Strain column in the pattern table: sclab's patterns have only prefix/regex/label (unknown keys are rejected).
+  Strain stays on organisms.
+- Make gene table has no genome picker in this app, so "Add genome…" is at the end of the Genomes… dialog (files and
+  datasets) and in Dataset info's hint only.
+- "From a GFF/GTF…" reads a file from this computer (it isn't added to Files); its release comes from a VEuPathDB file
+  name (sclab's sniff has none).
