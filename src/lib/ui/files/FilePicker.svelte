@@ -1,7 +1,7 @@
 <!-- The file field's control (Files spec 2026-12-15): a select-style button "markers.csv · 24 KB" ("Choose a file" when
      empty); its popover lists the library's files of the field's kind (name, size, date; the newest first; a search above
      8), then a divider, "Upload…" and, with a kernel, "Server file…" (`onserver`; the browser: `onother`, the table
-     dialog's S3 and URL sources), and the footer link "Show in Files" (the left panel's Files, the file flashed). The active organisms hide files tagged
+     dialog's URL and S3 sources), and the footer link "Show in Files" (the left panel's Files, the file flashed). The active organisms hide files tagged
      only others ("3 hidden" at the list's end shows them dimmed; "Hide 3"). Under it, a path History
      recorded that isn't here: amber "markers.csv · missing" with "Upload it again or choose another", or "markers.csv ·
      changed since this step ran" with Use current / Choose another. A file dropped on the field goes to Add file.

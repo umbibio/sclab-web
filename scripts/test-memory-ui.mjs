@@ -95,6 +95,8 @@ await packages.refresh();
   has(text(h), 'Memory limit · 4.3 GB', 'Open dialog: the browser limit');
   has(h, 'Packages…', 'Open dialog: the quiet link');
   for (const gone of ['Steps available', 'Size verdicts', 'Checked against']) hasNot(h, gone, 'Open dialog: no verdicts');
+  // the sources: Local file, URL, S3 (Server files takes Local file's place with a kernel); Local file in view
+  eq([...h.matchAll(/<button[^>]*role="tab"[^>]*id="tab-(\w+)"[^>]*aria-selected="(\w+)"/g)].map((m) => [m[1], m[2]]), [['local', 'true'], ['url', 'false'], ['s3', 'false']], 'Open dialog: tabs Local file, URL, S3, the first in view');
 }
 
 // ================================================================ Packages: the dialog and Settings, the browser
@@ -210,6 +212,7 @@ runtime.memory = { used: 5e9, limit: 64e9, source: 'cgroup' };
 {
   const h = html(Picker);
   has(text(h), 'Kernel limit · 64 GB', 'Open dialog: the kernel limit');
+  eq([...h.matchAll(/role="tab"[^>]*id="tab-(\w+)"/g)].map((m) => m[1]), ['server', 'url', 's3'], 'Open dialog with a kernel: tabs Server files, URL, S3');
   has(h, 'data-term="Kernel limit">Kernel limit</span>', 'Kernel limit is a glossary term');
   runtime.memory = null;
   const saved = runtime.env;

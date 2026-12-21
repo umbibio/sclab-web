@@ -330,7 +330,7 @@ export const FILES_TEXT = {
   fieldValue: (name: string, size: number) => `${name} · ${fmtSize(size)}`,
   choose: 'Choose a file',
   serverFile: 'Server file…',
-  otherSource: 'S3 or URL…', // the browser's way to the table dialog's S3 and URL sources
+  otherSource: 'URL or S3…', // the browser's way to the table dialog's URL and S3 sources
   manage: 'Show in Files',
   preview: 'Preview', // the disclosure's label
   tableSize: (rows: number, cols: number) => `${fmtCount(rows, 'row')} · ${fmtCount(cols, 'column')}`,

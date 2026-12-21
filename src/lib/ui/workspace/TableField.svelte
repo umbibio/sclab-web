@@ -1,6 +1,6 @@
 <!-- Attach Metadata's Table (StepPanel.dc.html, File; Files spec 2026-12-15): the file field's picker (FilePicker: the
-     library's cell tables, Upload… through the Add file dialog with its kind locked, "Server file…" with a kernel or "S3
-     or URL…" in the browser (TableDialog: a table file of the Jupyter server's files, of a bucket, or a pasted URL),
+     library's cell tables, Upload… through the Add file dialog with its kind locked, "Server file…" with a kernel or "URL
+     or S3…" in the browser (TableDialog: a table file of the Jupyter server's files, a pasted URL, or a bucket),
      Manage files; "missing" and "changed" states for a path History recorded). Every table is a library file (Files,
      src/lib/files.ts): the step's `path` is its library path, and an S3 file or a URL is downloaded into the library (the
      field showing its name and the source line "s3 · bucket/dir/" meanwhile; a server file is copied in, "server ·

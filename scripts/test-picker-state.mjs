@@ -50,6 +50,7 @@ const listed = async (prefix) => {
 const fake = await startFakeS3();
 try {
   // ---------- S3 tab ----------
+  eq(picker.tab, 'local', 'picker: opens on the Local file tab');
   picker.tab = 's3';
   s3.epOpen = true;
   s3.epUrl = fake.origin;
@@ -226,13 +227,15 @@ try {
   s3conn.remove(s3conn.list[0]);
   eq([s3conn.list.map((c) => c.bucket).sort(), JSON.parse(store.get('sclab.s3.buckets')).length], [['demo', 'locked'], 2], 'store: Remove, at once, persisted');
 
-  // the table browser, no dataset from S3: starts at the root of the most recently used bucket
+  // the table browser, no dataset from S3, no kernel: opens on URL (the browser has no Local here); sources run Server, Web, S3
   let tb = new TableBrowser(null);
   tb.start();
+  eq([tb.mode, tb.bucket === URL_SOURCE, tb.status, tb.other], ['url', true, 'idle', false], 'browser: no dataset and no kernel opens on URL');
+  eq([tb.options.map((o) => o.value === OTHER ? 'other' : o.value === URL_SOURCE ? 'url' : 'bucket'), tb.options[0].label], [['url', 'bucket', 'bucket', 'other'], 'URL'], 'browser: URL, the configured buckets, then Other bucket…');
+  eq(tb.groups.map((g) => [g.label, g.options.length]), [['Web', 1], ['S3', 3]], 'browser: Source options grouped Web (URL) then S3 (buckets, Other bucket…), no divider, no Server without a kernel');
+  tb.pickBucket(conn.bucketId({ endpoint: fake.origin, bucket: 'demo' }));
   await until(() => tb.status === 'listed', 'table browser: start listing');
-  eq([tb.loc.bucket, tb.loc.prefix, tb.other, tb.bucket === conn.bucketId(tb.loc), tb.atDataset, tb.datasetLink], ['demo', '', false, true, false, false], "browser: starts at the newest bucket's root");
-  eq([tb.options.map((o) => o.value === OTHER ? 'other' : o.value === URL_SOURCE ? 'url' : 'bucket'), tb.options.at(-1).label], [['bucket', 'bucket', 'other', 'url'], 'URL'], 'browser: the configured buckets, Other bucket…, then URL');
-  eq(tb.groups.map((g) => [g.label, g.options.length]), [['S3', 3], ['Web', 1]], 'browser: Source options grouped S3 (buckets, Other bucket…) and Web (URL), no divider, no Server without a kernel');
+  eq([tb.loc.bucket, tb.loc.prefix, tb.other, tb.bucket === conn.bucketId(tb.loc), tb.atDataset, tb.datasetLink], ['demo', '', false, true, false, false], "browser: a bucket opens at its root");
   tb.go('tables/');
   await until(() => tb.status === 'listed' && tb.loc.prefix === 'tables/', 'table browser: tables/');
   eq(
@@ -281,7 +284,7 @@ try {
   tb = new TableBrowser({ endpoint: fake.origin, bucket: 'locked', prefix: '', style: 'path' });
   tb.start();
   await until(() => tb.status === 'error', 'table browser: locked');
-  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['demo', 'locked', 'Other', 'URL'], true], 'browser: the bucket shown joins the select');
+  eq([tb.options.map((o) => o.label.split(' ')[0]), tb.bucket === conn.bucketId(tb.loc)], [['URL', 'demo', 'locked', 'Other'], true], 'browser: the bucket shown joins the select');
   eq([errorPanel(tb.error, tb.loc).title, errorPanel(tb.error, tb.loc).paste], ["Can't list · bucket doesn't allow this site", true], 'browser: a denied listing reads as not allowed');
 
   // the URL source: one field, Use table for a valid address, the address as given
@@ -309,7 +312,9 @@ try {
   for (const c of s3conn.list.slice()) s3conn.remove(c);
   tb = new TableBrowser(null);
   tb.start();
-  eq([tb.other, tb.status, tb.bucket, tb.options.map((o) => o.value)], [true, 'idle', OTHER, [OTHER, URL_SOURCE]], 'browser: no buckets starts at Other bucket…');
+  eq([tb.mode, tb.options.map((o) => o.value)], ['url', [URL_SOURCE, OTHER]], 'browser: no buckets still opens on URL, Other bucket… after it');
+  tb.pickBucket(OTHER);
+  eq([tb.other, tb.status, tb.bucket], [true, 'idle', OTHER], 'browser: Other bucket… shows the form');
   await tb.list();
   eq(tb.formError, 'Enter a bucket name', 'other: List needs a name');
   tb.otName = 'definitely not a bucket!';
