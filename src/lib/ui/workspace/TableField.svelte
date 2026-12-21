@@ -128,6 +128,8 @@
       preview = null;
       error = '';
       answered = '';
+      fromUrl = null;
+      from = null;
       if (!busy) phase = null;
       return;
     }
