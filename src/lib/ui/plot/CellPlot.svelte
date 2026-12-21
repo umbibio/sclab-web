@@ -58,7 +58,7 @@
   import { catMedians, dimmedCats, type CatMedian } from '../../plot/catLabels';
   import { fileSafe, savePng, saveSvg, type FigureSpec } from '../../plot/exportFigure';
   import { extent } from '../../plot/dist1d';
-  import { cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
+  import { bandRange, cellsInShape, drawnToData, inBox, inRange, invertMask, isWholeRange, outlineOn, catPick, pickTip, type DrawnShape, type SelOp } from '../../plot/select';
   import { embedColumn } from '../../plot/embedRange';
   import { inv, type AxisScale } from '../../plot/scale';
   import { colorNaNote, droppedNote, footNotes, scaleSuffix } from '../../plot/scaleText';
@@ -678,6 +678,9 @@
   });
   /** an embedding in 2D: a box or an axis drag there makes range filters on its coordinates */
   const embedAxes = $derived(dims === '2D' && !meta && !geneY && !drawing && !('missing' in creq));
+  /** any 2D plot: an axis drag in the margin selects a range on that axis (the axes are numeric: an obs column, a gene or
+   *  an embedding coordinate; `coordsRequest` leaves categorical columns out) */
+  const bandAxes = $derived(dims === '2D' && !drawing && !('missing' in creq));
 
   function onSelect(d: DrawnShape, op: SelOp) {
     const s = shown;
@@ -722,10 +725,20 @@
   function onBand(axis: 'x' | 'y', lo: number, hi: number, op: SelOp) {
     const s = shown;
     const r = creq;
-    if (!s || 'missing' in r || !embedAxes) return;
+    if (!s || 'missing' in r || !bandAxes) return;
+    const x = axis === 'x';
+    if (!embedAxes) {
+      // obs columns or a gene on the axes: a range on that variable, as a 1D plot's range is recorded (an obs column
+      // between, exact; a gene a mask); all four ops go through the selection as for a box
+      const gene = !x && !!r.gene_y;
+      const name = gene ? geneLabels.short(String(r.y)) : String(x ? r.x : r.y);
+      const raw = s.pos.raw ?? { x: s.pos.x, y: s.pos.y };
+      const b = bandRange({ column: gene ? null : String(x ? r.x : r.y), name, scale: r.scale[x ? 0 : 1], lo, hi, raw: x ? raw.x : raw.y });
+      applied(selection.apply({ op, shape: b.shape, on: title, exact: !gene, why: gene ? 'gene on an axis' : undefined }, b.cells), op);
+      return;
+    }
     const dm: [number, number] = [Number(r.x), Number(r.y)];
     const ext = extOf(s);
-    const x = axis === 'x';
     const cells = inRange(x ? s.pos.x : s.pos.y, lo, hi);
     if (op === 'set' || op === 'and') {
       applied(selection.applyRanges(r.data_key, dm, x ? { x: [lo, hi], y: null } : { x: null, y: [lo, hi] }, ext, cells, op), op);
@@ -1025,7 +1038,7 @@
         select={selTool}
         onselect={onSelect}
         {outlines}
-        axisBands={embedAxes}
+        axisBands={bandAxes}
         onband={onBand}
         catLabels={catLabels}
       />

@@ -1,8 +1,9 @@
 // The "Choose a table" dialog of Attach Metadata (LayoutB.dc.html): a browser that offers table files (csv, tsv, txt,
 // gz, xlsx), on the Jupyter server's files (kernel only: "Server files", first in the Source select; the listing is
-// serverFiles.svelte.ts' ServerListing) or in a bucket. One instance per open dialog. It starts in the folder the open
-// dataset came from (Server files or S3, whichever it was), else, with a kernel, at the server root, else at the root of
-// the most recently used bucket, else at the Other bucket form. The S3 listing is the picker's
+// serverFiles.svelte.ts' ServerListing), at a web address (URL) or in a bucket (S3), in that order, as in the Open data
+// picker (Local first there; this dialog has no Local, Upload… is separate). One instance per open dialog. It starts in
+// the folder the open dataset came from (Server files or S3, whichever it was), else, with a kernel, at the server root,
+// else at the URL field. The S3 listing is the picker's
 // (s3list.svelte.ts); the bucket list is Settings > Storage > S3 connections (s3conn.svelte.ts). A bucket found through
 // Other bucket joins that list, and so does the one a table is taken from. A credentialed bucket's option ends in its
 // key's last four ("…7Q2F"), or "Reconnect · credentials not kept" when its secret is gone (choosing it opens Reconnect).
@@ -16,7 +17,7 @@ import { ServerListing } from './serverFiles.svelte';
 
 /** The Source select's value for "Other bucket…". */
 export const OTHER = '__other';
-/** ... for "Server files", for "URL" (the last option, in the Web group). */
+/** ... for "Server files", for "URL" (in the Web group, between Server and S3). */
 export const SERVER = '__server';
 export const URL_SOURCE = '__url';
 
@@ -53,8 +54,8 @@ export class TableBrowser extends S3Listing {
   /** the selected table file's key, '' for none */
   sel = $state('');
 
-  /** Server files or a bucket is shown */
-  mode = $state<'server' | 's3' | 'url'>('s3');
+  /** Server files, a bucket or the URL field is shown (start() sets the first place) */
+  mode = $state<'server' | 's3' | 'url'>('url');
   /** the URL source's field, and whether it was left (blur or Enter) so that a wrong address is told */
   urlText = $state('');
   urlTouched = $state(false);
@@ -89,8 +90,7 @@ export class TableBrowser extends S3Listing {
     if (!this.origin && this.sv.connected) return void this.openServer('');
     const at = startPlace(this.origin, s3conn.list);
     if (at.kind === 'dataset') void this.openLoc(at.loc);
-    else if (at.kind === 'bucket') void this.openLoc({ endpoint: at.conn.endpoint, bucket: at.conn.bucket, style: at.conn.style, prefix: '' });
-    else this.other = true;
+    else this.mode = 'url';
   }
 
   private openLoc(loc: S3Location) {
@@ -109,8 +109,8 @@ export class TableBrowser extends S3Listing {
     return this.sv.list(path);
   }
 
-  /** The Source select's groups: Server (Server files, a kernel is connected; its title is the host), S3 (the configured
-   *  buckets, the one shown if it is not among them (removed in Settings while open), then Other bucket…), Web (URL). */
+  /** The Source select's groups: Server (Server files, a kernel is connected; its title is the host), Web (URL), S3 (the
+   *  configured buckets, the one shown if it is not among them (removed in Settings while open), then Other bucket…). */
   get groups(): { label: string; options: SourceOption[] }[] {
     const cred = (c: Connection) => (c.auth ? (s3conn.isLost(c) ? ' · Reconnect · credentials not kept' : ` · ${keySuffix(c.auth.keyId)}`) : '');
     const list: SourceOption[] = s3conn.list.map((c) => ({ value: bucketId(c), label: connLabel(c) + cred(c) }));
@@ -118,8 +118,8 @@ export class TableBrowser extends S3Listing {
     if (!this.other && loc && !list.some((o) => o.value === bucketId(loc))) list.push({ value: bucketId(loc), label: connLabel(loc) });
     return [
       ...(this.sv.connected ? [{ label: 'Server', options: [{ value: SERVER, label: 'Server files', title: this.sv.host }] }] : []),
-      { label: 'S3', options: [...list, { value: OTHER, label: 'Other bucket…' }] },
       { label: 'Web', options: [{ value: URL_SOURCE, label: 'URL' }] },
+      { label: 'S3', options: [...list, { value: OTHER, label: 'Other bucket…' }] },
     ];
   }
 

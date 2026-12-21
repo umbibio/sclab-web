@@ -19,6 +19,7 @@ import {
   inBox,
   inPolygon,
   inRange,
+  bandRange,
   invertMask,
   isWholeRange,
   maskReason,
@@ -486,6 +487,21 @@ ok('History text of filter_rows / apply_label entries', () => {
   assert.equal(selectionEntryText('apply_label', { column: 'cell_type', label: '', n: 12 }, bn), 'cell_type cleared · 12\u00a0cells');
   assert.equal(selectionEntryText('filter_rows', { index: ['a'] }, bn), null);
   assert.equal(selectionEntryText('QC', { min_counts: 1 }, bn), null);
+});
+
+ok('bandRange: a drag along one axis of a plot of obs columns or genes', () => {
+  const raw = Float32Array.from([1, 10, 100, 1000, NaN, 50]);
+  // linear: the cells with the values in the ends (either drag direction), an obs column as sclab's between
+  const lin = bandRange({ column: 'total_counts', name: 'total_counts', scale: 'linear', lo: 60, hi: 5, raw });
+  assert.deepEqual([...lin.cells], [0, 1, 0, 0, 0, 1]);
+  assert.deepEqual([lin.shape.type, lin.shape.column, lin.shape.lo, lin.shape.hi, lin.shape.ext, lin.shape.nan], ['range', 'total_counts', 5, 60, [1, 1000], true]);
+  assert.deepEqual(toFilterParams({ key: 'k', total: 6, mask: lin.cells, count: 2, shapes: [{ op: 'set', shape: lin.shape, on: 'x', exact: true }], filters: [] }).filters, { total_counts: { between: [5, 60] } });
+  // log axis: the ends are log10, the range goes back to values
+  const log = bandRange({ column: 'total_counts', name: 'total_counts', scale: 'log', lo: 1, hi: 2, raw });
+  assert.deepEqual([log.shape.lo, log.shape.hi], [10, 100]);
+  assert.deepEqual([...log.cells], [0, 1, 1, 0, 0, 1]);
+  // a gene on the axis: no column (a mask)
+  assert.equal(bandRange({ column: null, name: 'CD3E', scale: 'linear', lo: 0, hi: 2, raw }).shape.column, null);
 });
 
 console.log(`${checks} checks passed`);

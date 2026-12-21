@@ -1,4 +1,4 @@
-<!-- Open data (Picker.dc.html). Sources: S3 (public buckets), URL and Local file. Above them, the Backend card (Python in
+<!-- Open data (Picker.dc.html). Sources: Local file, URL and S3 (public buckets). Above them, the Backend card (Python in
      this browser or a Jupyter kernel: KernelConnect, the memory limit line and
      "Packages…", which opens the Packages list in a dialog) and the Browser runtime strip (Python boots meanwhile);
      beside them Selected data. Open leads to the size check dialog over this page. With a Jupyter kernel S3 works the same
@@ -41,9 +41,9 @@
   /** The source tabs, in order. `off`: listed but not usable with this backend (the panel gives the reason). With a
    *  Jupyter kernel, Server files takes Local file's place (Picker.dc.html). */
   const tabs = $derived<{ id: SourceTab; label: string; off: string }[]>([
-    { id: 's3', label: 'S3', off: '' },
-    { id: 'url', label: 'URL', off: '' },
     kernel ? { id: 'server', label: 'Server files', off: '' } : { id: 'local', label: 'Local file', off: '' },
+    { id: 'url', label: 'URL', off: '' },
+    { id: 's3', label: 'S3', off: '' },
   ]);
   $effect(() => {
     if (kernel && picker.tab === 'local') picker.tab = 'server';

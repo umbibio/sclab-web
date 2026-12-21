@@ -14,7 +14,7 @@
      read from the keys held once the pointer moved 4 px and while it drags, keys pressed mid-drag too). While dragged:
      replace / add accent 1.5 px with an 8% accent fill, subtract ink-2 dashed 4 4 without fill, intersect accent dotted
      1 3 with the fill. A click without a drag hands over nothing. `outlines`: the selection's shapes on this plot, kept
-     drawn (ink on a halo; dashed when subtracted). With `axisBands` (an embedding in 2D) the left and bottom margins take a
+     drawn (ink on a halo; dashed when subtracted). With `axisBands` (any 2D plot; with `ticks` the margins are the tick-label gutters) the left and bottom margins take a
      drag along the axis: a band across the plot, handed over as an axis range (`onband`) with the same modifiers;
      col-resize / row-resize cursors; no tool needs to be on. `catLabels` ("Labels on plot", plot/catLabels): the
      category names at their medians, placed at each drawing (nudged, the smaller hidden on overlap, off-plot anchors
@@ -109,7 +109,7 @@
   const LASSO_STEP_PX = 3;
 
   const PAD = 10;
-  /** the margin an axis drag starts in (embeddings, which draw no tick labels there) */
+  /** the margin an axis drag starts in (embeddings, which draw no tick labels there; a plot with ticks uses TICK_MARGIN) */
   const GUTTER = 16;
   /** a band's far side: past any plot, clipped */
   const FAR = 1e9;
@@ -132,7 +132,7 @@
   /** the hovered cell's barcode once known */
   let code = $state<{ i: number; text: string } | null>(null);
 
-  const gut = $derived(axisBands && !ticks && !ondraw);
+  const gut = $derived(axisBands && !ondraw);
   const padL = $derived(ticks ? TICK_MARGIN.l : gut ? GUTTER : PAD);
   const padB = $derived(ticks ? TICK_MARGIN.b : gut ? GUTTER : PAD);
   const rect = $derived<Rect>({ l: padL, t: PAD, w: Math.max(10, w - padL - PAD - right), h: Math.max(10, h - PAD - padB) });

@@ -284,7 +284,8 @@ const FIVE = [
 // ================================================================ Rows, visible columns, the summary line
 dataset.summary = MOCK_SUMMARY;
 const rowsN = (n) => `${n.toLocaleString('en-US')}${NB}${n === 1 ? 'row' : 'rows'}`;
-const colsN = (n) => `${n}${NB}${n === 1 ? 'column' : 'columns'}`;
+// the summary's column count: the n columns ticked plus the barcode / gene id column (the file's columns)
+const colsN = (n) => `${n + 1}${NB}columns`;
 const summaryOf = (h) => /<p class="hint" role="status" data-cx="summary">([^<]*)<\/p>/.exec(h)?.[1];
 const total = async (table, query) => (await mock.call(table === 'obs' ? 'obs.table' : 'var.table', { query, limit: 1 })).total;
 {
@@ -391,7 +392,7 @@ const total = async (table, query) => (await mock.call(table === 'obs' ? 'obs.ta
   await tableExport.download();
   eq(saved.length, before, 'nothing saved');
   f.cols = [COLS[0]];
-  eq(summaryOf(dialog()), `${rowsN(N0())} · ${colsN(1)}`, 'singular column');
+  eq(summaryOf(dialog()), `${rowsN(N0())} · ${colsN(1)}`, 'one column ticked: 2 columns with the id');
   f.setRows('shown');
   eq(summaryOf(dialog()), T.noRows, 'Shown again: nothing to export beats the columns');
   f.cols = [];

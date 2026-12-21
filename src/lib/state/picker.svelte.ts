@@ -1,4 +1,4 @@
-// Data picker (Picker.dc.html): the S3, URL and Local file sources, URL checks, and the selected dataset.
+// Data picker (Picker.dc.html): the Local file, URL and S3 sources, URL checks, and the selected dataset.
 // URL checks run in the page (no Python needed): scheme, suffix, then one HEAD request for Reachable and CORS (a .zarr:
 // a GET of its consolidated metadata, zarr.json; a folder URL: each 10x mtx file probed by name). A local .zarr or 10x
 // mtx folder is chosen with a folder input or dropped. The S3 listing itself lives in s3.svelte.ts; what it selects
@@ -249,7 +249,8 @@ const AUTO_CHECK_MS = 600;
 const NO_NAMES = (): Record<MtxRole, string> => ({ matrix: '', features: '', barcodes: '' });
 
 class Picker {
-  tab = $state<SourceTab>('s3');
+  /** the source tab in view; Local file first (Server files takes its place with a kernel: Picker.svelte swaps it) */
+  tab = $state<SourceTab>('local');
   urlText = $state('');
   checking = $state(false);
   /** URL (and typed mtx file names) waiting for the automatic check */
