@@ -16,7 +16,7 @@ Extends feedback-2026-12-17-ui.md §2 (Export cells table) to the Genes table. B
 - "Columns": as today. The table's visible columns start ticked, in table order.
 - Cells only: "Barcodes", as today.
 - "File name": defaults "<dataset>_cells.csv" / "<dataset>_genes.csv" ("<sample>_cells.csv" for one sample, as now).
-- A summary line above the buttons, muted and live: "1,204 rows · 12 columns".
+- A summary line above the buttons, muted and live: "1,204 rows · 12 columns". The column count includes the barcode / gene id column, so it matches the file (designer, 2026-12-21).
   - Nothing to export: "No rows to export", with Export disabled. Zero columns: "Choose at least one column".
 - Buttons Cancel / "Export". Toasts "Cells table saved · 1,204 rows" / "Genes table saved · 18,210 rows".
 
