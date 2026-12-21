@@ -270,6 +270,13 @@ class Datasets {
   lastId = $state<string | null>(null);
   /** Open dataset… (the switcher's footer): the loader replaces Analyze, the current dataset stays until the new one opens */
   loaderOpen = $state(false);
+  /** the page the loader was opened from: 'datasets' (the Datasets page's Open…, a Load that asks first) shows it over that
+   *  page and returns there; anything else (the top bar, the empty state, examples, ?open=) shows it in Analyze */
+  loaderFrom = $state<'analyze' | 'datasets'>('analyze');
+  /** the page the last row click came from (a Not loaded row's size check, its "source gone" ask: their Open… follows) */
+  private pickFrom: 'analyze' | 'datasets' = 'analyze';
+  /** the Datasets page selects the row of a dataset opened from its loader (set by the page) */
+  onOpenedFromPage: ((id: string) => void) | null = null;
   /** "Not enough kernel memory" */
   memAsk = $state<MemAsk | null>(null);
   private seq = 0;
@@ -302,6 +309,18 @@ class Datasets {
   /** Analyze shows the loader (the start-screen Picker, embedded) instead of the step row, plot and inspector. */
   get loader(): boolean {
     return this.none || this.loaderOpen;
+  }
+
+  /** The loader shows in this workspace section: Analyze (always, with no dataset or Open dataset…), or over the Datasets page
+   *  when it was opened from there. */
+  loaderIn(section: string): boolean {
+    return section === 'datasets' ? this.loaderOpen && this.loaderFrom === 'datasets' : section === 'analyze' && this.loader;
+  }
+
+  /** The embedded loader's Back link text: "Datasets" when opened from that page (even with no dataset open), else the
+   *  current dataset's name (backLink). */
+  get backTitle(): string | null {
+    return this.loaderOpen && this.loaderFrom === 'datasets' ? 'Datasets' : (this.backLink?.name ?? null);
   }
 
   /** The embedded loader's "Back to <name>" link: only after Open dataset… with a dataset open, never in the No-dataset
@@ -642,9 +661,10 @@ class Datasets {
   /** A row (the switcher, the Datasets page's Open): the current one closes the menu, a live one (kernel) switches at
    *  once, one kept in a kernel left is not available, one in browser storage switches; a Not loaded one runs the size
    *  check (loadNotLoaded). */
-  pick(id: string) {
+  pick(id: string, from: 'analyze' | 'datasets' = 'analyze') {
     const r = this.rec(id);
     if (!r || this.block) return;
+    this.pickFrom = from;
     if (id === this.currentId) {
       this.closeMenu();
       return;
@@ -706,7 +726,7 @@ class Datasets {
     }
     const level = this.sizeLevel(r);
     if (level !== 'ok') {
-      this.add();
+      this.add(this.pickFrom);
       try {
         await dataset.prepare(r.source!);
       } catch (e) {
@@ -730,7 +750,7 @@ class Datasets {
   /** The source-gone ask's Open…: the loader. */
   goneOpen() {
     this.dialog = null;
-    this.add();
+    this.add(this.pickFrom);
   }
 
   // ---------------------------------------------------------------- open, leave, enter
@@ -1072,6 +1092,10 @@ class Datasets {
 
   /** The loader's Back link: the dataset left for an open that failed loads again; else the current one is shown again. */
   back() {
+    if (this.loaderFrom === 'datasets' && this.loaderOpen) {
+      this.loaderOpen = false; // the Datasets page was under it
+      return;
+    }
     if (this.current) {
       this.loaderOpen = false;
       return;
@@ -1083,13 +1107,15 @@ class Datasets {
   }
 
   /** Open dataset… (the switcher's footer): the loader replaces Analyze; the current dataset stays until another one
-   *  opens. */
-  add() {
+   *  opens. `from` 'datasets' (the Datasets page): the loader shows over that page instead and everything that ends it
+   *  (Back, a canceled or failed open, a successful one) stays there. */
+  add(from: 'analyze' | 'datasets' = 'analyze') {
     if (this.block || viewerMode.on) return; // the viewer opens its own datasets only
     this.closeMenu();
     ui.closeCatalog();
     ui.closePeek();
-    ui.section = 'analyze';
+    this.loaderFrom = from;
+    if (from === 'analyze') ui.section = 'analyze';
     this.loaderOpen = true;
   }
 
@@ -1120,6 +1146,7 @@ class Datasets {
     const kernel = runtime.backend.kind === 'kernel';
     const reading = () => (kernel ? `Reading on the kernel · ${name} · ${gb(size)}` : loading());
     const prev = this.current;
+    const from = this.loaderOpen ? this.loaderFrom : 'analyze'; // the none state shows the loader without add()
     p.phase = 'reading'; // the size check steps aside for the job
     this.loaderOpen = false;
     views.autosave();
@@ -1152,7 +1179,10 @@ class Datasets {
       await this.prepare(r);
       if (o.keepHvg) await steps.keepOnlyHvgs();
       dataset.pending = null;
-      ui.section = 'analyze';
+      // opened from the Datasets page: it stays there with the new row selected
+      if (from === 'datasets') this.onOpenedFromPage?.(r.id);
+      else ui.section = 'analyze';
+      this.loaderFrom = 'analyze';
       steps.endDatasetJob();
       log.event(`Opened ${r.name}`);
       toasts.push('success', o.toast ?? `Opened ${r.name}`);
