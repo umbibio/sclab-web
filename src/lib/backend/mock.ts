@@ -654,6 +654,8 @@ function mockOutputs(step: string, panel: PanelState): { outputs: StepOutput[]; 
       return { outputs: [{ kind: 'embedding', location: { obsm: `X_${v('n_components') ?? 2}Dumap` }, title: `UMAP (${v('n_components') ?? 2}D)` }, { location: { uns: 'umap' } }], inputs: graphIn };
     case 'cluster':
       return { outputs: [{ kind: 'obs_columns', location: { obs: ['leiden'] }, title: `Leiden clusters (resolution ${v('resolution')})` }, { location: { uns: 'leiden' } }], inputs: graphIn };
+    case 'doublet_detection':
+      return { outputs: [{ kind: 'obs_columns', location: { obs: ['label', 'score', 'cluster'].map((k) => `${v('flavor')}_${k}`) }, title: `Doublet calls (${v('flavor')})` }], inputs: [] };
     default:
       return { outputs: [], inputs: [] };
   }

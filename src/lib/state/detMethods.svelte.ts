@@ -106,6 +106,16 @@ class DetMethods {
     }
   }
 
+  /** Forget the dataset's remembered choice: the next panel starts from the default (a workflow's method, scrublet). */
+  forget(memKey: string) {
+    delete this.memory[memKey];
+    try {
+      globalThis.localStorage?.setItem(MEMORY_KEY, JSON.stringify(this.memory));
+    } catch {
+      // storage full or off
+    }
+  }
+
   /** The options the user changed for `m`. */
   options(key: string, m: string): Record<string, unknown> {
     return this.opts[key]?.[m] ?? {};

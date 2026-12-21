@@ -870,6 +870,11 @@ class Steps {
     return detMethods.checked(key, this.detMemory, this.detSlotFlavor(key));
   }
 
+  /** Forget the open dataset's remembered methods (the panel starts from its default again). */
+  forgetDetChecked() {
+    detMethods.forget(this.detMemory);
+  }
+
   setDetChecked(key: string, v: unknown) {
     detMethods.set(key, this.detMemory, v);
     if (this.runs[key]?.st === 'failed') delete this.runs[key]; // a failed run's error stays until an input changes
