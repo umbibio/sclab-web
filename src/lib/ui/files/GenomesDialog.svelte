@@ -7,7 +7,7 @@
 <script lang="ts">
   import { ORGANISMS, ORG_TEXT as O, tagTip } from '../../organisms';
   import { GENOMES_TEXT } from '../../genomes';
-  import { tagName } from '../../state/genomes.svelte';
+  import { genomeForm, tagName } from '../../state/genomes.svelte';
   import type { OrgDialog } from '../../state/filesPanel.svelte';
   import Icon from '../Icon.svelte';
 
@@ -25,7 +25,8 @@
     }
   }
   function esc(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    // the Add genome… dialog on top closes first
+    if (e.key === 'Escape' && !genomeForm.draft) {
       e.preventDefault();
       e.stopPropagation();
       d.close();
