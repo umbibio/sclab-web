@@ -3,13 +3,14 @@
      only) and Show or hide; select, then Drop (a confirm follows) or + Add column. Add column: name, type, initial
      value, the category editor for a categorical. Edit categories: rename inline, reorder (drag or arrows), remove (the
      cells become empty), add, Ordered. Locked while a job runs and in view only; the batch key can't be dropped or
-     edited; a step sclab lacks is disabled. State: state/columns.svelte.ts. -->
+     edited; a step sclab lacks is disabled. A number column has Make categorical (a tag icon; whole numbers with 50 or fewer
+     distinct values also carry the tag "looks like categories"). State: state/columns.svelte.ts. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { gapSlot, slotAt, slotTarget } from '../../util/reorder';
   import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
-  import { BATCH_TIP, DT_OPTS, dtTag, NEED_SCLAB } from '../../state/columns';
+  import { BATCH_TIP, DT_OPTS, dtTag, LOOKS_TAG, MAKE_LABEL, NEED_SCLAB } from '../../state/columns';
   import { columns } from '../../state/columns.svelte';
   import { fmtInt } from '../../state/clock.svelte';
   import { steps } from '../../state/steps.svelte';
@@ -27,6 +28,7 @@
   const addOff = $derived(columns.off(frame, 'add_column'));
   const setOff = $derived(columns.off(frame, 'set_categories'));
   const noSclab = $derived(!!list && !list.support.drop_columns && !list.support.add_column && !list.support.set_categories);
+  const makeOff = $derived(columns.makeOff(frame));
   const nHidden = $derived(rows.filter((r) => !r.shown).length);
 
   // the panel follows the dataset: a list again after a step, an open or a restore
@@ -144,6 +146,7 @@
                 <div class="line">
                   <span class="name" class:dim={!c.shown}>{c.name}</span>
                   <span class="tag">{dtTag(c.dtype, c.ordered)}</span>
+                  {#if c.looks}<span class="tag soft" data-looks-categorical>{LOOKS_TAG}</span>{/if}
                 </div>
                 {#if c.by || c.batch}
                   <span class="sub">{[c.by ? `Written by ${c.by}` : '', c.batch ? 'Batch key' : ''].filter(Boolean).join(' · ')}</span>
@@ -158,6 +161,18 @@
                   aria-label="Edit categories of {c.name}"
                   title={batchTip || setOff || 'Edit categories'}
                   onclick={() => void columns.startEdit(frame, c.name)}><Icon name="pen" size={14} /></button
+                >
+              {/if}
+              {#if c.distinct !== null}
+                <button
+                  type="button"
+                  data-sc="btn-icon"
+                  class="ib"
+                  data-make-categorical
+                  disabled={!!makeOff || c.batch}
+                  aria-label="{MAKE_LABEL}: {c.name}"
+                  title={makeOff || batchTip || MAKE_LABEL}
+                  onclick={() => void columns.startMake(frame, c.name)}><Icon name="tag" size={14} /></button
                 >
               {/if}
               <button
@@ -490,6 +505,14 @@
     line-height: 18px;
     font-weight: var(--sc-fw-regular);
     white-space: nowrap;
+  }
+  .tag.soft {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-color: transparent;
+    padding: 0;
   }
   .sub,
   .muted {

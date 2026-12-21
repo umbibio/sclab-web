@@ -273,6 +273,10 @@ export interface ColumnInfo {
   ordered: boolean;
   /** categorical: number of categories */
   n_categories?: number;
+  /** int or float: distinct non-missing values (Make categorical asks first above 200) */
+  n_distinct?: number;
+  /** int or float: whole numbers, 50 or fewer distinct values (sclab dev86 `looks_categorical`; the panel's "looks like categories") */
+  looks_categorical?: boolean;
 }
 
 /** Export table (table.export_info): `rows` in the table, `shown` of them for its search; cells: `merged` when the history starts with sclab's merge entry; `label` its label
@@ -296,7 +300,7 @@ export interface ColumnList {
   /** rows of the frame (cells or genes) */
   total: number;
   batch_key: string | null;
-  support: { drop_columns: boolean; add_column: boolean; set_categories: boolean };
+  support: { drop_columns: boolean; add_column: boolean; set_categories: boolean; to_categorical: boolean };
 }
 
 export interface ColumnCategories {
@@ -1233,6 +1237,9 @@ export interface StepResult {
   /** the plot the run asked for (sclab dev75: the step's requests, then its slot's `plot`; sclab's PLOT_KEYS, as a
    *  slot's `plot`); null or absent: none */
   plot?: Record<string, unknown> | null;
+  /** Attach Metadata to the cells: the obs columns it added that look like categories (sclab dev86 `looks_categorical`),
+   *  for the hint "cluster looks like categories · Make categorical"; absent: none (or an older sclab) */
+  looks_categorical?: string[];
 }
 
 /** Point positions of a scatter (`plot.coords`): one per cell, float32, NaN for missing. */
@@ -1840,7 +1847,9 @@ export interface Methods {
    *  all missing; categories default to [value]); `set_categories {axis, column, categories, ordered, rename?}` (rename
    *  old → new first, then `categories` is the final order: new names added, names left out removed, their cells
    *  missing; rename applies all at once: a swap {a: b, b: a} is fine, a merge is not). A refusal is a ValueError raised
-   *  before anything changes: nothing is recorded, no failed History entry (sclab 0.5.0.dev57; as filter_rows). */
+   *  before anything changes: nothing is recorded, no failed History entry (sclab 0.5.0.dev57; as filter_rows).
+   *  `to_categorical {axis, column}` (sclab 0.5.0.dev86): a number column (int, float, nullable Int) becomes an unordered
+   *  categorical of its values as text in numeric order, missing stays missing; ValueError for bool, categorical, text. */
   'step.run': { params: { step: string; params: Record<string, unknown>; slot?: string }; result: StepResult };
   /** The Datasets page's Info editor (docs/contracts/dataset-info.md): sclab's Session.dataset_info() plus the Samples rows
    *  of `by` (else sample_id, then batch) with `columns`' values. Edits: step.run of `dataset_info` ({info}). */
@@ -1940,7 +1949,8 @@ export interface Methods {
   /** The Columns panel of Cells and Genes (`axis` "obs" | "var"): per column its dtype (add_column's names), whether it is
    *  an ordered categorical and, for categoricals, the number of categories; `batch_key`: sclab's current obs batch key
    *  (blocked for drop_columns and set_categories); `support`: which of sclab's column steps this sclab has (drop_columns,
-   *  add_column, set_categories: the app shows a missing one as unavailable). The index is not a column. */
+   *  add_column, set_categories, to_categorical: the app shows a missing one as unavailable); number columns carry `n_distinct`
+   *  and `looks_categorical`. The index is not a column. */
   'columns.list': { params: { axis: 'obs' | 'var' }; result: ColumnList };
   /** The categories of one categorical column in order, each with its cells (genes) and the cells without one. KeyError
    *  for a missing column, ValueError for a column that is not categorical. */

@@ -126,6 +126,7 @@ const WRITES: Record<string, string[] | ((p: Record<string, unknown>) => string[
   drop_columns: (p) => columnWrites('drop_columns', p),
   add_column: (p) => columnWrites('add_column', p),
   set_categories: (p) => columnWrites('set_categories', p),
+  to_categorical: (p) => columnWrites('to_categorical', p),
 };
 
 const keyHit = (w: string, r: string) => w === '*' || w === r || (w.endsWith('*') && r.startsWith(w.slice(0, -1)));

@@ -3,7 +3,8 @@
 import type { HistoryEntry } from '../../backend';
 import { fmtInt } from '../../state/clock.svelte';
 import { selectionEntryText } from '../../plot/select';
-import { columnEntryText } from '../../state/columns';
+import { columnEntryText, STEP_MAKE } from '../../state/columns';
+import { columns } from '../../state/columns.svelte';
 import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
@@ -118,7 +119,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(step === KEEP_DROP_STEP && e?.slot ? keepDropEntryText(p, e.shape_before?.[0], basisName) : null) ??
   plain(outsideText(step, p)) ??
   plain(startOverText(step, p)) ??
-  plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p) ?? entryText(step, p)) ??
+  plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
   fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));

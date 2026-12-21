@@ -72,7 +72,7 @@ eq(columns.panel('obs').open, true, 'Columns opens the panel');
 eq(columns.rows('obs').map((r) => [r.name, r.dtype]), [
   ['total_counts', 'float'], ['n_genes', 'int'], ['barcode_rank', 'int'], ['qc_score', 'float'], ['leiden', 'category'], ['stage', 'category'], ['is_doublet', 'bool'],
 ], 'obs columns with add_column dtype names');
-eq(columns.list('obs').support, { drop_columns: true, add_column: true, set_categories: true }, 'sclab has the steps');
+eq(columns.list('obs').support, { drop_columns: true, add_column: true, set_categories: true, to_categorical: true }, 'sclab has the steps');
 eq(columns.list('obs').total, N, 'row count');
 eq(columns.rows('obs').filter((r) => r.by).map((r) => [r.name, r.by]), [['total_counts', 'QC'], ['n_genes', 'QC'], ['barcode_rank', 'QC']], 'written by: from what the steps write');
 columns.toggle('var');
@@ -323,7 +323,7 @@ eq([swp.categories.map((c) => c.name), swp.categories.slice(0, 2).map((c) => c.n
 columns.reset();
 
 // ---------- a sclab without the steps: unavailable, not a failure ----------
-backend.columns.supported = { drop_columns: false, add_column: false, set_categories: false };
+backend.columns.supported = { drop_columns: false, add_column: false, set_categories: false, to_categorical: false };
 columns.toggle('obs');
 dataset.summary = { ...dataset.summary };
 await refresh('obs');
@@ -339,7 +339,7 @@ await call('step.run', { step: 'drop_columns', params: { axis: 'obs', columns: [
   () => { throw new Error('should refuse'); },
   (e) => eq([e.type, /No step 'drop_columns'/.test(e.message)], ['KeyError', true], 'a direct run: KeyError as Session.run'),
 );
-backend.columns.supported = { drop_columns: true, add_column: true, set_categories: true };
+backend.columns.supported = { drop_columns: true, add_column: true, set_categories: true, to_categorical: true };
 columns.reset();
 
 // ---------- the lock ----------

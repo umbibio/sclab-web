@@ -1,4 +1,4 @@
-// The mock backend's column editor: sclab's drop_columns, add_column and set_categories (sclab 0.5.0.dev57) and the reads
+// The mock backend's column editor: sclab's drop_columns, add_column, set_categories (sclab 0.5.0.dev57) and to_categorical (dev86) and the reads
 // of the Columns panel (columns.list, columns.categories), on the mock's synthetic obs and var frames.
 // The checks mirror sclab's refusals: a ValueError with the message as Python writes it, raised before anything changes
 // and before anything is recorded (Session.run, as for filter_rows). Here a refusal throws a plain Error; the host
@@ -30,7 +30,7 @@ export interface ColumnsHost {
 }
 
 export type Axis = 'obs' | 'var';
-export const COLUMN_STEPS = ['drop_columns', 'add_column', 'set_categories'] as const;
+export const COLUMN_STEPS = ['drop_columns', 'add_column', 'set_categories', 'to_categorical'] as const;
 export type ColumnStep = (typeof COLUMN_STEPS)[number];
 
 /** A column's dtype as add_column names it, from the mock's dtype text. */
@@ -44,6 +44,17 @@ export function colDtype(c: { dtype: string }): ColDtype {
 }
 
 const key = (axis: Axis, name: string) => `${axis}:${name}`;
+
+/** sclab's `numeric_to_categorical` text of a number: whole numbers without decimals ("1.0" is "1"), else the shortest text. */
+const numText = (x: number) => String(x);
+
+/** The distinct non-missing numbers of a number column, ascending. */
+function distinctNumbers(col: { values: Cell[] }): number[] {
+  return [...new Set(col.values.filter((v): v is number => v !== null && v !== '' && Number.isFinite(Number(v))).map(Number))].sort((a, b) => a - b);
+}
+
+/** sclab's `looks_categorical` (dev86): whole numbers, 1 to 50 distinct values. */
+export const looksCategorical = (nums: number[]) => nums.length >= 1 && nums.length <= 50 && nums.every(Number.isInteger);
 
 /** Python's repr of a value, as sclab's messages show it: 'a', "it's", ['a', 'b'], {'a': 'b'}, None, True, 3. */
 export function pyRepr(v: unknown): string {
@@ -77,7 +88,7 @@ export class MockColumns {
   /** which steps this sclab has (a test or `?backend=mock&columns=0`, a sclab without them, turns them off) */
   supported: Record<ColumnStep, boolean> = (() => {
     const off = typeof location !== 'undefined' && new URLSearchParams(location.search).get('columns') === '0';
-    return { drop_columns: !off, add_column: !off, set_categories: !off };
+    return { drop_columns: !off, add_column: !off, set_categories: !off, to_categorical: !off };
   })();
   /** a step ran: the next open builds the frames again */
   dirty = false;
@@ -103,6 +114,11 @@ export class MockColumns {
         const dtype = colDtype(c);
         const item: ColumnList['columns'][number] = { name: c.name, dtype, ordered: dtype === 'category' && this.ordered.has(key(axis, c.name)) };
         if (dtype === 'category') item.n_categories = this.catsOf(axis, c.name, h).length;
+        else if (dtype === 'int' || dtype === 'float') {
+          const nums = distinctNumbers(c);
+          item.n_distinct = nums.length;
+          item.looks_categorical = looksCategorical(nums);
+        }
         return item;
       }),
     };
@@ -146,6 +162,7 @@ export class MockColumns {
       if (axis === 'obs') h.obs = h.obs.filter((o) => !names.includes(o.name));
       else h.varColumns = h.varColumns.filter((n) => !names.includes(n));
     } else if (step === 'add_column') this.add(axis, q, h, f, find);
+    else if (step === 'to_categorical') this.toCategorical(axis, q, h, find);
     else this.setCategories(axis, q, h, f, find);
     this.dirty = true;
   }
@@ -189,6 +206,28 @@ export class MockColumns {
     f.cols.push(col);
     if (axis === 'obs') h.obs = [...h.obs, info];
     else h.varColumns = [...h.varColumns, name];
+  }
+
+  /** to_categorical: a number column becomes an unordered categorical of its values as text in numeric order; missing stays
+   *  missing; the column keeps its name and position. */
+  private toCategorical(axis: Axis, q: Record<string, any>, h: ColumnsHost, find: (n: string) => MockCol | undefined) {
+    const name = String(q.column ?? '');
+    const col = find(name);
+    if (!col) throw new Error(`unknown column ${pyRepr(name)}`);
+    const dtype = colDtype(col);
+    if (dtype !== 'int' && dtype !== 'float') throw new Error(`column ${pyRepr(name)} is ${col.dtype}, not numeric`);
+    const nums = distinctNumbers(col);
+    const cats = nums.map(numText);
+    if (new Set(cats).size < cats.length) throw new Error(`values of ${pyRepr(name)} would share a text: ${pyRepr(cats)}`);
+    const at = new Map(nums.map((x, i) => [x, i]));
+    const rank = col.values.map((v) => (v === null || v === '' || !Number.isFinite(Number(v)) ? -1 : at.get(Number(v))!));
+    col.values = col.values.map((v, i) => (rank[i] < 0 ? null : cats[rank[i]]));
+    col.rank = rank;
+    col.kind = 'text';
+    col.dtype = 'category';
+    this.cats.set(key(axis, name), cats);
+    this.ordered.delete(key(axis, name));
+    if (axis === 'obs') h.obs = h.obs.map((o) => (o.name === name ? { name, kind: 'categorical', dtype: 'category', n_categories: cats.length } : o));
   }
 
   private setCategories(axis: Axis, q: Record<string, any>, h: ColumnsHost, f: MockFrameLike, find: (n: string) => MockCol | undefined) {
