@@ -84,7 +84,7 @@ const refuse = async (step, params, text, what) => {
 
 // ---------- 1. support, the lists ----------
 const lo = await list('obs');
-same(lo.support, { drop_columns: true, add_column: true, set_categories: true }, '1. support is all true');
+same(lo.support, { drop_columns: true, add_column: true, set_categories: true, to_categorical: true }, '1. support is all true');
 same(lo.axis, 'obs', 'axis');
 assert(lo.total === N && lo.batch_key === 'batch', `obs list: ${lo.total} rows, batch_key ${lo.batch_key}`);
 const lv = await list('var');
@@ -109,7 +109,7 @@ await run('add_column', { axis: 'obs', column: 'flag', dtype: 'bool', value: tru
 same(await find('obs', 'flag'), { name: 'flag', dtype: 'bool', ordered: false }, 'flag is bool');
 same(peek("[str(S.adata.obs['flag'].dtype), bool(S.adata.obs['flag'].all())]"), ['boolean', true], 'flag: dtype boolean, every cell True');
 await run('add_column', { axis: 'obs', column: 'cnt', dtype: 'int', value: 7 }, 'add int');
-same(await find('obs', 'cnt'), { name: 'cnt', dtype: 'int', ordered: false }, 'cnt is int');
+same(await find('obs', 'cnt'), { name: 'cnt', dtype: 'int', ordered: false, n_distinct: 1, looks_categorical: true }, 'cnt is int (one value: it looks like a category)');
 same(peek("[str(S.adata.obs['cnt'].dtype), sorted(set(S.adata.obs['cnt'].tolist()))]"), ['Int64', [7]], 'cnt: dtype Int64, every cell 7');
 await run('add_column', { axis: 'obs', column: 'score', dtype: 'float', value: 2.5 }, 'add float');
 same(peek("[str(S.adata.obs['score'].dtype), sorted(set(S.adata.obs['score'].tolist()))]"), ['float64', [2.5]], 'score: dtype float64, every cell 2.5');
@@ -152,7 +152,7 @@ assert(!tb.columns.some((x) => x.name === 'flag') && tb.columns.some((x) => x.na
 
 // ---------- 3. var ----------
 await run('add_column', { axis: 'var', column: 'n_hits', dtype: 'int', value: 3 }, 'var: add int');
-same(await find('var', 'n_hits'), { name: 'n_hits', dtype: 'int', ordered: false }, 'var: n_hits is int');
+same(await find('var', 'n_hits'), { name: 'n_hits', dtype: 'int', ordered: false, n_distinct: 1, looks_categorical: true }, 'var: n_hits is int');
 same(peek("[len(S.adata.var), sorted(set(S.adata.var['n_hits'].tolist())), 'n_hits' in S.adata.obs]"), [G, [3], false], 'var: n_hits on every gene, not in obs');
 await run('add_column', { axis: 'var', column: 'vgrp', dtype: 'category', value: 'x', categories: ['x', 'y'], ordered: false }, 'var: add category');
 await run('set_categories', { axis: 'var', column: 'vgrp', categories: ['y', 'ex'], ordered: true, rename: { x: 'ex' } }, 'var: set_categories');
@@ -166,9 +166,40 @@ same((await fails('columns.categories', { axis: 'obs', column: 'score' }))?.mess
 const ek = await fails('columns.categories', { axis: 'obs', column: 'nope' });
 same([ek?.type, ek?.message], ['KeyError', `"column 'nope' not in adata.obs"`], 'columns.categories of an unknown column: KeyError');
 
+// ---------- 3b. Make categorical (sclab 0.5.0.dev86 to_categorical) and Attach Metadata's hint ----------
+// a table with whole-number columns (one with missing values: pandas reads it as float), a float and a text column
+py.runPython(`
+import sclab_web.rpc as r
+names = list(r.S.adata.obs_names)
+rows = ['barcode,cluster2,gap,score2,label']
+for i, b in enumerate(names):
+    rows.append(f"{b},{'' if i % 10 == 0 else i % 12},{i % 3},{i * 0.37:.3f},t{i % 4}")
+open('/data/meta_cat.csv', 'w').write('\\n'.join(rows) + '\\n')
+`);
+const attached = await call('step.run', { step: 'attach_metadata', params: { path: '/data/meta_cat.csv', on: 'barcode', key: null, target: 'obs', columns: ['cluster2', 'gap', 'score2', 'label'], overwrite: false } });
+assert(attached.entry.status === 'success', '3b. Attach Metadata ran');
+same(attached.looks_categorical, ['cluster2', 'gap'], '3b. the step result lists the added columns that look like categories (not the float, not the text)');
+const c2 = await find('obs', 'cluster2');
+same([c2.dtype, c2.n_distinct, c2.looks_categorical], ['float', 12, true], '3b. columns.list: cluster2 is float64 (missing values), 12 distinct, looks categorical');
+same([(await find('obs', 'gap')).dtype, (await find('obs', 'gap')).looks_categorical], ['int', true], '3b. gap: int, looks categorical');
+same([(await find('obs', 'score2')).looks_categorical, (await find('obs', 'score2')).n_distinct > 50, (await find('obs', 'label')).looks_categorical], [false, true, undefined], '3b. a float with many values does not; text carries no flag');
+await run('to_categorical', { axis: 'obs', column: 'cluster2' }, '3b. make categorical');
+same(peek("[str(S.adata.obs['cluster2'].dtype), list(S.adata.obs['cluster2'].cat.categories), bool(S.adata.obs['cluster2'].cat.ordered), int(S.adata.obs['cluster2'].isna().sum())]"), ['category', ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'], false, Math.ceil(N / 10)], '3b. categories in numeric order ("9" before "10", no ".0"), unordered, missing stays missing');
+same(peek("list(S.adata.obs.columns).index('cluster2') - list(S.adata.obs.columns).index('gap')"), -1, '3b. the column keeps its position');
+same(await find('obs', 'cluster2'), { name: 'cluster2', dtype: 'category', ordered: false, n_categories: 12 }, '3b. columns.list: categorical now, no flags');
+await run('add_column', { axis: 'var', column: 'vnum', dtype: 'int', value: 3 }, '3b. var: add int');
+await run('to_categorical', { axis: 'var', column: 'vnum' }, '3b. var: make categorical');
+same(peek("list(S.adata.var['vnum'].cat.categories)"), ['3'], '3b. var: one category');
+
 // ---------- 4. sclab's refusals ----------
 // the batch key ('batch', set when the file opened: Session reads a column named batch)
 const REFUSALS = [
+  ['to_categorical', { axis: 'obs', column: 'batch' }, "'batch' is the batch key: clear the batch key first", 'to_categorical: the batch key'],
+  ['to_categorical', { axis: 'obs', column: 'nope' }, "unknown column 'nope'", 'to_categorical: unknown column'],
+  ['to_categorical', { axis: 'rows', column: 'a' }, "axis must be 'obs' or 'var', not 'rows'", 'to_categorical: axis'],
+  ['to_categorical', { axis: 'obs', column: 'grp' }, "column 'grp' is category, not numeric", 'to_categorical: a categorical'],
+  ['to_categorical', { axis: 'obs', column: 'note' }, "column 'note' is string, not numeric", 'to_categorical: text'],
+  ['to_categorical', { axis: 'obs', column: 'celltype' }, "column 'celltype' is category, not numeric", 'to_categorical: an ordered categorical'],
   ['drop_columns', { axis: 'obs', columns: ['celltype', 'batch'] }, "'batch' is the batch key: clear the batch key first", 'drop the batch key'],
   ['set_categories', { axis: 'obs', column: 'batch', categories: ['a'], ordered: false }, "'batch' is the batch key: clear the batch key first", 'set_categories on the batch key'],
   ['drop_columns', { axis: 'obs', columns: ['celltype', 'nope', 'zip'] }, "unknown columns: ['nope', 'zip']", 'drop unknown columns'],
@@ -205,9 +236,9 @@ lap('refusals done');
 
 // ---------- 5. replay of the column entries on the reopened file ----------
 const all = JSON.parse(await py.runPythonAsync('import json, sclab, sclab_web.rpc; json.dumps(sclab.read_step_history(sclab_web.rpc._session().adata), default=str)'));
-const COLUMN_STEPS = ['drop_columns', 'add_column', 'set_categories'];
+const COLUMN_STEPS = ['drop_columns', 'add_column', 'set_categories', 'to_categorical'];
 const colSteps = all.filter((e) => COLUMN_STEPS.includes(e.step));
-same(COLUMN_STEPS.map((s) => colSteps.filter((e) => e.step === s).length), [2, 9, 6], 'History holds the column entries: 2 drops, 9 adds, 6 set_categories (not the refused ones)');
+same(COLUMN_STEPS.map((s) => colSteps.filter((e) => e.step === s).length), [2, 10, 6, 2], 'History holds the column entries: 2 drops, 10 adds, 6 set_categories, 2 to_categorical (not the refused ones)');
 const before = { obs: await colsOf('obs'), var: await colsOf('var'), grp: await count('grp'), cc: await cats('obs', 'celltype') };
 await call('dataset.open', { path, name: basename(data) });
 assert(!(await colsOf('obs')).some((x) => x.name === 'celltype'), 'reopened: the added columns are gone');
@@ -220,6 +251,7 @@ same(await count('grp'), before.grp, 'replay: grp has the same cells in its cate
 same(await cats('obs', 'celltype'), before.cc, 'replay: celltype as before');
 const code = (await call('session.code')).code;
 assert(code.includes('.drop(columns=') && code.includes('cat.set_categories') && code.includes('pd.CategoricalDtype'), 'generated code has the column edits');
+assert(code.includes('adata.obs["cluster2"] = sclab.utils.numeric_to_categorical(adata.obs["cluster2"])'), 'generated code makes cluster2 categorical with sclab.utils.numeric_to_categorical');
 
 // ---------- the mock backend, text for text ----------
 // the real sclab's answers to the same params, then mockColumns.ts (node strips its types) on a frame of the same dtypes
@@ -274,6 +306,8 @@ const mocked = (step, params) => {
 const PARITY = [
   ...REFUSALS.map(([step, params, , what]) => [step, params, what]),
   ...['np_int', 'np_f32', 'np_bool', 'np_obj', 'cnt', 'flag'].map((column) => ['set_categories', { axis: 'obs', column, categories: [], ordered: false }, `set_categories on ${column}`]),
+  // to_categorical's refusals name the same dtypes ("is bool, not numeric"); the ones it accepts are not run here
+  ...['np_bool', 'np_obj', 'flag'].map((column) => ['to_categorical', { axis: 'obs', column }, `to_categorical on ${column}`]),
 ];
 await call('step.run', { step: 'add_column', params: { axis: 'obs', column: 'cnt', dtype: 'int', value: 1 } });
 await call('step.run', { step: 'add_column', params: { axis: 'obs', column: 'flag', dtype: 'bool', value: true } });

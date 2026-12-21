@@ -278,9 +278,9 @@ ok(!pinLine(), 'About: no pinned line without a live address');
 // Copy versions
 h = html(AboutSection);
 ok(/<button[^>]*data-copy-versions[^>]*>Copy versions<\/button>/.test(h), 'About: "Copy versions"');
-const env = { sclab: '0.5.0.dev85', python: '3.13.2', pyodide: '0.29.0' };
-eq(versionLines('0.1.0-dev.42', env, false), ['sclab-web 0.1.0-dev.42', 'sclab 0.5.0.dev85', 'Backend: browser', 'Pyodide 0.29.0', 'Python 3.13.2'], 'Copy versions: browser lines');
-eq(versionLines('0.1.0-dev.42', { sclab: '0.5.0.dev85', python: '3.12.7', pyodide: null }, true), ['sclab-web 0.1.0-dev.42', 'sclab 0.5.0.dev85', 'Backend: kernel · Python 3.12'], 'Copy versions: kernel lines');
+const env = { sclab: '0.5.0.dev86', python: '3.13.2', pyodide: '0.29.0' };
+eq(versionLines('0.1.0-dev.42', env, false), ['sclab-web 0.1.0-dev.42', 'sclab 0.5.0.dev86', 'Backend: browser', 'Pyodide 0.29.0', 'Python 3.13.2'], 'Copy versions: browser lines');
+eq(versionLines('0.1.0-dev.42', { sclab: '0.5.0.dev86', python: '3.12.7', pyodide: null }, true), ['sclab-web 0.1.0-dev.42', 'sclab 0.5.0.dev86', 'Backend: kernel · Python 3.12'], 'Copy versions: kernel lines');
 eq(await A.copyVersions(runtime.env), true, 'Copy versions: copied');
 eq(clip, `sclab-web 0.1.0-dev.42\nsclab ${runtime.env.sclab}\nBackend: browser\nPyodide ${runtime.env.pyodide}\nPython ${runtime.env.python}`, 'Copy versions: plain text, one per line');
 eq([toasts.msgs.at(-1).text, T.copied], ['Versions copied', 'Versions copied'], 'Copy versions: toast "Versions copied"');

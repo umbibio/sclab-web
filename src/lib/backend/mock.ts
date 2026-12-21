@@ -43,7 +43,7 @@ import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from '
 import { countMask, inBox, inPolygon } from '../plot/select';
 import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
-import { COLUMN_STEPS, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
+import { COLUMN_STEPS, looksCategorical, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
@@ -1433,17 +1433,30 @@ export class MockBackend implements Backend {
     return out;
   }
 
-  /** Attach Metadata's run on the mock: the table's columns join obs as categories, the cells' values cycling the
-   *  table's rows (44 cells without one). */
-  private attach(values: Record<string, unknown>) {
+  /** Attach Metadata's run on the mock: the table's columns join obs (a column of numbers as numbers, as pandas reads it;
+   *  the rest as categories), the cells' values cycling the table's rows (44 cells without one). Returns the names added
+   *  that look like categories (sclab's `looks_categorical`: StepResult.looks_categorical). */
+  private attach(values: Record<string, unknown>): string[] {
     const t = this.readTable(String(values.path));
-    if (values.target === 'var') return;
+    if (values.target === 'var') return [];
     const obs = (this.obsFrame ??= mockObs());
+    const looks: string[] = [];
     for (const name of (values.columns as string[]) ?? []) {
       const j = t.columns.indexOf(name);
       let col = name;
       for (let i = 1; !values.overwrite && MOCK_SUMMARY.obs.some((c) => c.name === col); i++) col = `${name}_${i}`;
       const cells = obs.index.map((_, i): Cell => (i < 44 || !t.rows.length ? null : (t.rows[i % t.rows.length][j] ?? null)));
+      const given = cells.filter((v): v is string => v !== null && v !== '');
+      if (given.length && given.every((v) => /^-?\d+(\.\d+)?$/.test(v))) {
+        // numbers: int (whole) or float, "" missing
+        const whole = given.every((v) => /^-?\d+$/.test(v));
+        obs.cols = obs.cols.filter((c) => c.name !== col);
+        obs.cols.push({ name: col, kind: 'number', dtype: whole ? 'Int64' : 'float64', values: cells.map((v) => (v === null || v === '' ? null : Number(v))) });
+        MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'numeric', dtype: whole ? 'Int64' : 'float64' }];
+        this.attached.set(col, []);
+        if (looksCategorical([...new Set(given.map(Number))])) looks.push(col);
+        continue;
+      }
       const cats = [...new Set(cells.filter((v): v is string => v !== null && v !== ''))].sort();
       const at = new Map(cats.map((c, k) => [c, k]));
       obs.cols = obs.cols.filter((c) => c.name !== col);
@@ -1451,6 +1464,7 @@ export class MockBackend implements Backend {
       MOCK_SUMMARY.obs = [...MOCK_SUMMARY.obs.filter((c) => c.name !== col), { name: col, kind: 'categorical', dtype: 'category', n_categories: cats.length }];
       this.attached.set(col, cats);
     }
+    return looks;
   }
 
   /** Attach gene info's run (mockGeneInfo): the var columns written; the recorded params */
@@ -3067,12 +3081,13 @@ export class MockBackend implements Backend {
         }
         const first = this.slotsOf(p.step)[0]?.id;
         let params = p.params;
+        let attachedLooks: string[] = [];
         if (quick || p.step === 'celltypist') {
           const st = MOCK_STEPS.find((s) => s.name === p.step)!;
           const panel = this.adaptMock(st.name, mockPanel(st, p.params), p.params);
           if (panel.reason) throw valueError(panel.reason);
           params = Object.fromEntries(Object.entries(panel.params).map(([k, v]) => [k, v.value]));
-          if (p.step === 'attach_metadata') this.attach(params);
+          if (p.step === 'attach_metadata') attachedLooks = this.attach(params);
           if (p.step === GENE_INFO_STEP) params = this.attachGeneInfo(params);
           if (p.step === ROLES_STEP) params = this.rolesRun(params);
           if (p.step === TRANSFORM_STEP) params = this.transformRun(params);
@@ -3109,6 +3124,7 @@ export class MockBackend implements Backend {
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
         result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry, plot: this.runPlot(p.step, p.slot) };
         if (p.step === GENE_INFO_STEP && params) (result as { done?: string | null }).done = geneInfoDone(params);
+        if (attachedLooks.length) (result as { looks_categorical?: string[] }).looks_categorical = attachedLooks;
         break;
       case 'results.list':
         result = [...this.results.values()].map((r) => r.info);

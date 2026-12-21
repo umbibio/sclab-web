@@ -12,13 +12,17 @@ export type Axis = 'obs' | 'var';
 export const STEP_DROP = 'drop_columns';
 export const STEP_ADD = 'add_column';
 export const STEP_SET = 'set_categories';
-export const COLUMN_STEP_NAMES: readonly string[] = [STEP_DROP, STEP_ADD, STEP_SET];
-export type ColumnStepName = typeof STEP_DROP | typeof STEP_ADD | typeof STEP_SET;
+export const STEP_MAKE = 'to_categorical';
+export const COLUMN_STEP_NAMES: readonly string[] = [STEP_DROP, STEP_ADD, STEP_SET, STEP_MAKE];
+export type ColumnStepName = typeof STEP_DROP | typeof STEP_ADD | typeof STEP_SET | typeof STEP_MAKE;
 
 export const isColumnStep = (step: string) => COLUMN_STEP_NAMES.includes(step);
 
 /** drop_columns(axis, columns) */
 export const dropParams = (axis: Axis, columns: string[]) => ({ axis, columns });
+
+/** to_categorical(axis, column) (sclab 0.5.0.dev86): a number column becomes an unordered categorical, values as text in numeric order */
+export const makeParams = (axis: Axis, column: string) => ({ axis, column });
 
 /** set_categories(axis, column, categories, ordered, rename): `categories` the final order, `rename` old → new (only
  *  when something is renamed) */
@@ -82,6 +86,27 @@ export const lockedWhile = (what: string) => `Locked while ${what || 'a job'} ru
 export const droppedToast = (names: string[]) => `Dropped ${names.length === 1 ? names[0] : `${names.length}${NB}columns`}`;
 export const addedToast = (name: string) => `Added ${name}`;
 export const updatedToast = (name: string) => `Updated ${name} categories`;
+
+// Make categorical (docs/contracts/make-categorical.md)
+export const MAKE_LABEL = 'Make categorical';
+/** the action's tooltips when it is off */
+export const MAKE_BUSY = 'Unavailable while a step runs';
+export const MAKE_VIEW_ONLY = 'Not available in view only';
+/** the small tag beside a number column's type that holds whole numbers, few values */
+export const LOOKS_TAG = 'looks like categories';
+/** more distinct values than this: the confirm asks first */
+export const MAKE_CONFIRM_ABOVE = 200;
+/** "cluster is now categorical · 12 categories" */
+export const madeToast = (name: string, n: number) => `${name} is now categorical · ${n}${NB}${n === 1 ? 'category' : 'categories'}`;
+/** the confirm: "cluster has 1,204 distinct values · make it categorical anyway?" */
+export const makeAsk = (name: string, n: number) => `${name} has ${fmtInt(n)} distinct values · make it categorical anyway?`;
+/** the hint line after Attach Metadata (the action is its inline link) */
+export const hintLine = (name: string) => `${name} looks like categories`;
+/** "+2 more" */
+export const hintMore = (n: number) => `+${n} more`;
+export const HINT_DISMISS = 'Dismiss';
+/** the hint shows this many lines before "+n more" */
+export const HINT_LINES = 3;
 
 export function dropTitle(names: string[]): string {
   return names.length === 1 ? `Drop ${names[0]}?` : `Drop ${names.length}${NB}columns?`;
@@ -204,11 +229,13 @@ const litText = (v: unknown) => (typeof v === 'boolean' ? (v ? 'True' : 'False')
 
 /** The params text of a column step's History row (the mock's): "obs · tmp_flag, leiden" (drop), "obs · celltype ·
  *  categorical · 4 categories · ordered · value=T cells" (add; "obs · score · boolean · empty"), "obs · leiden · 12
- *  categories · 2 renamed · ordered" (set: from the recorded params, which hold the result, not what changed). null for
- *  other steps. */
-export function columnEntryText(step: string, p: Record<string, unknown> | null | undefined): string | null {
+ *  categories · 2 renamed · ordered" (set: from the recorded params, which hold the result, not what changed),
+ *  "cluster · 12 categories" (Make categorical, the label "Make categorical" before it; var: "var · n_hits · ..."; the
+ *  count is not in the params: `made`, what the column has now, else left out). null for other steps. */
+export function columnEntryText(step: string, p: Record<string, unknown> | null | undefined, made?: number | null): string | null {
   if (!p || !isColumnStep(step)) return null;
   const axis = String(p.axis ?? 'obs');
+  if (step === STEP_MAKE) return [...(axis === 'obs' ? [] : [axis]), String(p.column), ...(made == null ? [] : [catCount(made)])].join(' · ');
   if (step === STEP_DROP) return [axis, Array.isArray(p.columns) ? p.columns.join(', ') : summaryLen(p.columns) !== null ? `${summaryLen(p.columns)}${NB}columns` : ''].join(' · ');
   const noValue = p.value === null || p.value === undefined;
   if (step === STEP_ADD) {

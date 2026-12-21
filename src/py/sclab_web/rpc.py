@@ -2442,14 +2442,15 @@ def _plugin_format_label(reader, suffix: str) -> str:
 def step_run(step: str, params: dict | None = None, slot: str | None = None):
     """Run a step (from a workflow slot, if given). Returns the new dataset summary, the
     history entry (its "slot" names the slot unless it is the step's first; a Keep / Drop slot's always; None if the
-    step recorded none) and ``plot``, the plot controls the run asked for (sclab dev75: the step's requests, then its
-    slot's ``plot``; None if none; see _ran). sclab's
+    step recorded none), ``plot``, the plot controls the run asked for (sclab dev75: the step's requests, then its
+    slot's ``plot``; None if none; see _ran) and, after Attach Metadata to the cells, ``looks_categorical``: the obs
+    columns it added that look like categories (sclab's helper; absent when none). sclab's
     filter_rows with a slot runs that Keep / Drop slot (its values as panel_state kept them, over its defaults;
     ValueError with the panel's reason first), without
     one the selection controls' Keep / Drop (``params`` the selection). While view only, sclab
     refuses the steps that need X loaded (ValueError "Load the data into memory first"). Session.run raises ValueError
     before changing or recording anything for a refused filter_rows and for the column edits (drop_columns, add_column,
-    set_categories: "'batch' is the batch key: ...", "unknown columns: [...]", ...): it propagates as it is (dispatch
+    set_categories, to_categorical: "'batch' is the batch key: ...", "unknown columns: [...]", ...): it propagates as it is (dispatch
     answers type "ValueError" with sclab's message) and there is no failed History entry for _raise_if_failed to see."""
     t0 = time.perf_counter()
     kw = {} if slot is None else {"slot": slot}
@@ -2466,6 +2467,7 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         if needs := expression.counts_reason(session, step, state):
             raise ValueError(needs)
     n = len(session.processor.step_history)
+    attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
     with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
         entry, plot = _ran(session.run(step, params, **kw))
     # sclab returns the last new entry; a step that runs another after it (Doublet Detection combines its
@@ -2477,11 +2479,21 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
     _raise_if_failed(entry)
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     out = {"summary": summary(), "entry": entry, "plot": plot}
+    if attach_before is not None and (looks := looks_categorical_columns(S.adata.obs, _attached(attach_before, entry))):
+        out["looks_categorical"] = looks  # Attach Metadata's new obs columns the Columns panel offers to make categorical
     if step == "sctype" and (done := sctype_done(entry)):
         out["done"] = done
     elif step == gene_info.STEP and (done := gene_info.done(entry)):
         out["done"] = done
     return out
+
+
+def _attached(before: set, entry: dict | None) -> set:
+    """The obs columns Attach Metadata wrote: new ones (a name taken gets a suffix), and with Overwrite the table's
+    columns it replaced (``before``: the obs columns before the run)."""
+    p = (entry or {}).get("params") or {}
+    named = {str(c) for c in (p.get("columns") or [])} if p.get("overwrite") and (p.get("target") or "obs") == "obs" else set()
+    return (set(S.adata.obs.columns) - before) | named
 
 
 def _loaded_by_step() -> None:
@@ -3700,9 +3712,9 @@ def obs_describe():
 
 # ---------------------------------------------------------------- Columns panel (Cells and Genes)
 # Reads for the panel. The edits are sclab's basic steps, run through step.run like filter_rows (drop_columns,
-# add_column, set_categories; sclab 0.5.0.dev57): this is the seam, nothing here writes.
+# add_column, set_categories; sclab 0.5.0.dev57, and to_categorical, dev86): this is the seam, nothing here writes.
 
-_COLUMN_STEPS = ("drop_columns", "add_column", "set_categories")
+_COLUMN_STEPS = ("drop_columns", "add_column", "set_categories", "to_categorical")
 
 
 def _column_support() -> dict:
@@ -3734,10 +3746,27 @@ def _frame_of(axis: str):
     return getattr(_adata(), axis)
 
 
+def _looks_categorical(s) -> bool:
+    """sclab's ``utils.looks_categorical`` (dev86: whole numbers, 50 or fewer distinct values); False before it."""
+    try:
+        from sclab.utils import looks_categorical
+    except ImportError:  # an sclab before dev86: no to_categorical either
+        return False
+    return bool(looks_categorical(s))
+
+
+def looks_categorical_columns(df, names=None) -> list[str]:
+    """The columns of ``df`` (those in ``names``, else all) that look like categories, in column order."""
+    keep = None if names is None else {str(n) for n in names}
+    return [str(c) for c in df.columns if (keep is None or str(c) in keep) and _col_dtype(df[c]) in ("int", "float") and _looks_categorical(df[c])]
+
+
 @method("columns.list")
 def columns_list(axis: str):
     """The columns of adata.obs / adata.var for the Columns panel (the index is not one): name, dtype, ordered and the
-    number of categories; the frame's row count; sclab's current obs batch key; which column steps this sclab has."""
+    number of categories; a number column's ``n_distinct`` (its distinct non-missing values: the app asks before more
+    than 200 become categories) and ``looks_categorical`` (sclab's helper: whole numbers, 50 or fewer distinct values);
+    the frame's row count; sclab's current obs batch key; which column steps this sclab has."""
     df = _frame_of(axis)
     cols = []
     for col in df.columns:
@@ -3746,6 +3775,9 @@ def columns_list(axis: str):
         if item["dtype"] == "category":
             item["ordered"] = bool(s.cat.ordered)
             item["n_categories"] = int(len(s.cat.categories))
+        elif item["dtype"] in ("int", "float"):
+            item["n_distinct"] = int(s.nunique(dropna=True))
+            item["looks_categorical"] = _looks_categorical(s)
         cols.append(item)
     key = getattr(_session().processor, "batch_key", None) if axis == "obs" else None
     return {"axis": axis, "columns": cols, "total": int(len(df)), "batch_key": key or None, "support": _column_support()}

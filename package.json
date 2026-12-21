@@ -41,6 +41,7 @@
     "test:combine": "node scripts/test-combine.mjs",
     "test:ranmarks": "node scripts/test-ranmarks.mjs",
     "test:columns": "node scripts/test-columns.mjs",
+    "test:make-categorical": "node scripts/test-make-categorical.mjs",
     "test:messages": "node scripts/test-messages.mjs",
     "test:next-step": "node scripts/test-next-step.mjs",
     "test:queue-model": "node scripts/test-queue-model.mjs",

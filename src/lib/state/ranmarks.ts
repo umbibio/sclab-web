@@ -6,7 +6,7 @@ import { fmtCount } from '../nb.ts';
 import type { HistoryEntry } from '../backend/protocol';
 
 /** steps that select or label cells, and the column editor's (they keep every cell): never marked themselves */
-const SELECTION_STEPS = new Set(['filter_rows', 'apply_label', 'drop_columns', 'add_column', 'set_categories']);
+const SELECTION_STEPS = new Set(['filter_rows', 'apply_label', 'drop_columns', 'add_column', 'set_categories', 'to_categorical']);
 /** hidden steps (the Combine calls area of Doublet Detection): no chip to mark, and not counted in the toast's "N earlier
  *  steps"; Doublet Detection itself is marked */
 const HIDDEN_STEPS = new Set(['Combine Doublet Calls']);

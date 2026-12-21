@@ -35,7 +35,7 @@ import traceback
 GROUP = "sclab_web.plugins"
 
 # the steps every ProcessorCore adds itself (the history's and the codegen's names): a plugin step can't take them
-_RESERVED = {"filter_rows", "apply_label", "drop_columns", "add_column", "set_categories", "load", "merge"}
+_RESERVED = {"filter_rows", "apply_label", "drop_columns", "add_column", "set_categories", "to_categorical", "load", "merge"}
 
 # appended to the reason of a plugin step that is unavailable for a missing package (a sclab Missing, which carries the
 # pip names it needs): the app links the words to Settings → Packages (state/reasonLinks.ts), which lists the command

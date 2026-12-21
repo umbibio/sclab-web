@@ -1,7 +1,7 @@
 // Last-run marker (HANDOFF "Last-run marker"): the item of the latest successful History entry that ran a step. Pure,
 // from History, so it moves on every successful run (steps outside the workflow too) and back when History is
 // shortened (Stop's restore, Undo, a reopened dataset). Failed and canceled runs leave it; load, merge, Keep / Drop and
-// Label (data actions) and the column edits (drop_columns, add_column, set_categories) do not count; neither does the Combine call Doublet Detection runs after each detection (the
+// Label (data actions) and the column edits (drop_columns, add_column, set_categories, to_categorical) do not count; neither does the Combine call Doublet Detection runs after each detection (the
 // dot stays on Doublet Detection). The user's own Combine and Drop doublets (Combine calls area) mark Doublet Detection.
 import type { HistoryEntry } from '../backend/protocol';
 
@@ -10,7 +10,7 @@ import type { HistoryEntry } from '../backend/protocol';
 const COMBINE = 'Combine Doublet Calls';
 /** Doublet Detection's History name (sclab records the step description) */
 const DETECTION = 'Doublet Detection';
-const NOT_RUNS = new Set(['filter_rows', 'apply_label', 'drop_columns', 'add_column', 'set_categories', COMBINE]); // the column edits: state/columns COLUMN_STEP_NAMES
+const NOT_RUNS = new Set(['filter_rows', 'apply_label', 'drop_columns', 'add_column', 'set_categories', 'to_categorical', COMBINE]); // the column edits: state/columns COLUMN_STEP_NAMES
 
 export interface LastRun {
   /** the item key (a slot id, or the step's name outside the workflow) */

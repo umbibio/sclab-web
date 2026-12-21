@@ -1,7 +1,8 @@
 // The Column editor's state (HANDOFF "Column editor"): the Columns panel of Cells and Genes (a list with show or hide,
-// select and Drop, Add column, Edit categories), the drop confirm and the three edits, each run as a job through
-// steps.runBasic (sclab's drop_columns, add_column, set_categories: one History entry each). The names and params of
-// that API are in columns.ts. Where sclab lacks a step the panel says so and disables it (`columns.list` support).
+// select and Drop, Add column, Edit categories, Make categorical), the drop confirm and the four edits, each run as a job
+// through steps.runBasic (sclab's drop_columns, add_column, set_categories, to_categorical: one History entry each). The
+// names and params of that API are in columns.ts. Where sclab lacks a step the panel says so and disables it
+// (`columns.list` support). Make categorical (docs/contracts/make-categorical.md) also has the hint after Attach Metadata.
 import { untrack } from 'svelte';
 import type { ColDtype, ColumnCategories, ColumnList } from '../backend';
 import { runtime, toErrorInfo } from './runtime.svelte';
@@ -22,15 +23,22 @@ import {
   editChanged,
   freshAdd,
   goneText,
+  HINT_LINES,
   HVG_USE,
   LOAD_FIRST,
   lockedWhile,
+  madeToast,
+  MAKE_BUSY,
+  MAKE_CONFIRM_ABOVE,
+  MAKE_VIEW_ONLY,
+  makeParams,
   moveRow,
   NEED_SCLAB,
   resolveRows,
   setParams,
   STEP_ADD,
   STEP_DROP,
+  STEP_MAKE,
   STEP_SET,
   updatedToast,
   writtenBy,
@@ -86,7 +94,20 @@ export interface ColumnRow {
   shown: boolean;
   /** the last shown column can't be hidden */
   lastShown: boolean;
+  /** int or float: whole numbers, 50 or fewer distinct values ("looks like categories") */
+  looks: boolean;
+  /** int or float: distinct values (null: not a number column) */
+  distinct: number | null;
 }
+
+/** The Make categorical confirm: more than 200 distinct values. */
+export interface MakeAsk {
+  axis: Axis;
+  column: string;
+  n: number;
+}
+
+type ColumnStepKey = 'drop_columns' | 'add_column' | 'set_categories' | 'to_categorical';
 
 let rowId = 0;
 export const newRow = (name = '', from: string | null = null): CatRow => ({ id: ++rowId, name, from });
@@ -96,6 +117,10 @@ class ColumnEditor {
   /** `columns.list` of each table, kept until the dataset changes (`id`: tables.dataId() it answered) */
   lists = $state.raw<Record<Axis, (ColumnList & { id: number }) | null>>({ obs: null, var: null });
   ask = $state.raw<DropAsk | null>(null);
+  makeAsk = $state.raw<MakeAsk | null>(null);
+  /** the hint after Attach Metadata: columns dismissed (they belong to run `id`) and the run whose "+n more" was expanded */
+  dismissed = $state.raw<{ id: number; names: string[] }>({ id: 0, names: [] });
+  hintOpen = $state(0);
   /** a column step is in flight (Apply pressed): the panel waits */
   working = $state(false);
 
@@ -143,7 +168,17 @@ class ColumnEditor {
       selected: p.sel.includes(c.name),
       shown: shown.has(c.name),
       lastShown: shown.has(c.name) && shown.size === 1,
+      // a sclab without to_categorical (before dev86): no action, no tag
+      looks: !!c.looks_categorical && !!l.support.to_categorical,
+      distinct: l.support.to_categorical ? (c.n_distinct ?? null) : null,
     }));
+  }
+
+  /** The number of categories of a categorical column now (History's "Make categorical · cluster · 12 categories": the
+   *  step's params don't hold it); null when unknown (a var column before its list is read). */
+  categoryCount(axis: Axis, column: string): number | null {
+    if (axis === 'obs') return dataset.summary?.obs.find((o) => o.name === column)?.n_categories ?? null;
+    return this.lists.var?.columns.find((c) => c.name === column)?.n_categories ?? null;
   }
 
   /** Why edits are off ('' = on): a job runs, view only, not ready. */
@@ -155,14 +190,21 @@ class ColumnEditor {
   }
 
   /** Why a step of sclab is not available ('' = it is): this sclab lacks it. */
-  missing(axis: Axis, step: 'drop_columns' | 'add_column' | 'set_categories'): string {
+  missing(axis: Axis, step: ColumnStepKey): string {
     const l = this.lists[axis];
     return l && !l.support[step] ? NEED_SCLAB : '';
   }
 
   /** The tooltip of a disabled action: the lock, else sclab's lack of the step. */
-  off(axis: Axis, step: 'drop_columns' | 'add_column' | 'set_categories'): string {
+  off(axis: Axis, step: ColumnStepKey): string {
     return this.lock || this.missing(axis, step);
+  }
+
+  /** Why Make categorical is off ('' = on): a step runs, view only, else as the other edits. */
+  makeOff(axis: Axis): string {
+    if (steps.busy) return MAKE_BUSY;
+    if (ui.viewOnly || dataset.lazy) return MAKE_VIEW_ONLY;
+    return this.off(axis, STEP_MAKE);
   }
 
   // ---------------------------------------------------------------- panel
@@ -361,6 +403,81 @@ class ColumnEditor {
     return axis === 'obs' && e && plots.shownColor?.column === e.column ? COLORS_PLOT : '';
   }
 
+  // ---------------------------------------------------------------- Make categorical
+
+  /** Make categorical pressed on a number column: above 200 distinct values the confirm asks first, else it runs. */
+  async startMake(axis: Axis, column: string): Promise<boolean> {
+    const row = this.rows(axis).find((r) => r.name === column);
+    if (!row || row.batch || row.distinct === null || this.makeOff(axis) || this.working) return false;
+    if (row.distinct > MAKE_CONFIRM_ABOVE) {
+      this.makeAsk = { axis, column, n: row.distinct };
+      return false;
+    }
+    return this.runMake(axis, column);
+  }
+
+  closeMakeAsk() {
+    this.makeAsk = null;
+  }
+
+  /** The confirm's "Make categorical". */
+  async confirmMake(): Promise<boolean> {
+    const a = this.makeAsk;
+    this.makeAsk = null;
+    return a ? this.runMake(a.axis, a.column) : false;
+  }
+
+  /** The job "Make categorical", then the toast "cluster is now categorical · 12 categories"; the category editor opens on
+   *  the column. */
+  private async runMake(axis: Axis, column: string): Promise<boolean> {
+    if (this.makeOff(axis) || this.working) return false;
+    this.working = true;
+    try {
+      const ok = await steps.runBasic(STEP_MAKE, makeParams(axis, column), 'Make categorical');
+      if (!ok) return false;
+      let n = 0;
+      try {
+        n = (await runtime.backend.call('columns.categories', { axis, column })).categories.length;
+      } catch {
+        // the toast without the editor's numbers
+      }
+      toasts.push('success', madeToast(column, n));
+      this.panels[axis] = { ...this.panels[axis], open: true, mode: 'list', add: null, edit: null, sel: [] };
+      await this.ensure(axis);
+      await this.startEdit(axis, column);
+      return true;
+    } finally {
+      this.working = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- the hint after Attach Metadata
+
+  /** The hint's list of obs columns is read again when the dataset changed (the panel does the same). */
+  ensureHint() {
+    if (steps.attached.columns.length) void this.ensure('obs');
+  }
+
+  /** The hint's lines: the columns Attach Metadata added that look like categories (and still do: one made categorical
+   *  is gone from it), not dismissed; the first three, or all after "+n more". `more`: how many are folded. */
+  hint(): { lines: string[]; more: number } {
+    const l = this.lists.obs;
+    const at = steps.attached;
+    if (!l || l.id !== tables.dataId() || !l.support.to_categorical) return { lines: [], more: 0 };
+    const off = this.dismissed.id === at.id ? this.dismissed.names : [];
+    const live = at.columns.filter((c) => !off.includes(c) && l.columns.some((x) => x.name === c && x.looks_categorical));
+    return this.hintOpen === at.id || live.length <= HINT_LINES ? { lines: live, more: 0 } : { lines: live.slice(0, HINT_LINES), more: live.length - HINT_LINES };
+  }
+
+  dismissHint(name: string) {
+    const id = steps.attached.id;
+    this.dismissed = { id, names: [...(this.dismissed.id === id ? this.dismissed.names : []), name] };
+  }
+
+  expandHint() {
+    this.hintOpen = steps.attached.id;
+  }
+
   // ---------------------------------------------------------------- Drop
 
   /** Where a column is used: one muted line per use. */
@@ -421,6 +538,9 @@ class ColumnEditor {
     this.panels = { obs: fresh(), var: fresh() };
     this.lists = { obs: null, var: null };
     this.ask = null;
+    this.makeAsk = null;
+    this.hintOpen = 0;
+    steps.attached = { id: steps.attached.id, columns: [] };
   }
 }
 

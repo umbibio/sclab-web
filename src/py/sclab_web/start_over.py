@@ -33,7 +33,7 @@ import pandas as pd
 STEP = "Started over"
 
 #: History steps whose obs columns are the user's own (normalized: lower case, spaces as "_")
-USER_STEPS = {"apply_label", "add_column", "set_categories", "attach_metadata", "changed_outside_the_app", "started_over"}
+USER_STEPS = {"apply_label", "add_column", "set_categories", "to_categorical", "attach_metadata", "changed_outside_the_app", "started_over"}
 
 # the kept columns of this process's start overs, by the History entry's id
 _STASH: dict[str, pd.DataFrame] = {}
@@ -83,7 +83,7 @@ def _written(e: dict) -> list[str]:
     k = _key(e.get("step"))
     if k == "apply_label":
         cols = [p.get("column")]
-    elif k in ("add_column", "set_categories"):
+    elif k in ("add_column", "set_categories", "to_categorical"):
         cols = [p.get("column")] if (p.get("axis") or "obs") == "obs" else []
     elif k == "attach_metadata":
         cols = list(p.get("columns") or []) if (p.get("target") or "obs") == "obs" else []

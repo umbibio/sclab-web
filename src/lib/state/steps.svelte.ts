@@ -56,6 +56,7 @@ import { QUEUE_TEXT, widthParam } from './queueModel';
 import { GENE_INFO_LEGACY, GENE_INFO_STEP, namesPickup } from './geneInfoStep';
 import { geneLabels } from './geneLabels.svelte';
 import { SO_TEXT } from './startOver';
+import { MAKE_LABEL, STEP_MAKE } from './columns';
 
 /** Dedupe key of a step's failure toast: the same failure repeating on the same step replaces the earlier toast. */
 const failKey = (step: string) => `step:${step}:error`;
@@ -389,6 +390,9 @@ class Steps {
   /** The plot the last runBasic asked for (StepResult.plot: sclab dev75, a hidden step's slot `plot` merged in), null:
    *  none */
   basicPlot: StepResult['plot'] = null;
+  /** Attach Metadata's last run: the obs columns it added that look like categories (the Make categorical hint, columns.svelte.ts);
+   *  `id` counts the runs, so a dismissal belongs to one. Emptied when the step runs again. */
+  attached = $state.raw<{ id: number; columns: string[] }>({ id: 0, columns: [] });
   /** A restore failed or the source is gone: the data in Python is not trustworthy until reopened. */
   stale = $state(false);
   /** The "Load into memory" dialog is open (a Zarr in view only), with what follows the load. */
@@ -686,6 +690,7 @@ class Steps {
    *  sclab), else the slot's label in the active workflow, else the step's. */
   historyLabel(step: string, slot?: string | null, slotLabel?: string | null): string {
     if (slotLabel) return slotLabel;
+    if (step === STEP_MAKE) return MAKE_LABEL;
     const s = this.schemaOf(step);
     if (!s) return step;
     if (!slot && s.name === KEEP_DROP_STEP) return step; // the selection controls' Keep / Drop: not a slot's
@@ -1549,6 +1554,7 @@ class Steps {
       if (!action && schema?.name === 'preprocess' && params.subset_hvg === true && !hasHvgMethod(this.values[name])) delete params.subset_hvg;
       embeddingsBefore = embeddings(dataset.summary).map((o) => o.key);
       columnsBefore = colorColumns(dataset.summary);
+      if (!action && schema?.name === 'attach_metadata') this.attached = { id: this.attached.id + 1, columns: [] };
       let res!: StepResult;
       let first: StepResult | null = null; // the first run of a job of several
       // a run or an action that recorded no History entry (a preview, a plot-only action): no run status, no "done"
@@ -1582,6 +1588,7 @@ class Steps {
           if (!first) firstPlot = res.plot ?? null;
           first ??= res;
           plotRes = det ? (res.plot ?? null) : firstPlot;
+          if (schema?.name === 'attach_metadata') this.attached = { id: this.attached.id, columns: res.looks_categorical ?? [] };
           this.land(res, (Date.now() - t0) / 1000, landed > 0, n0);
           landed++;
           // Doublet detection: Stop keeps the methods that finished (the restore replays them) and stops before the rest

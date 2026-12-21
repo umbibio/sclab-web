@@ -54,6 +54,7 @@
   import { GP, pseudotime } from '../../state/pseudotime.svelte';
   import SizeNotice from './SizeNotice.svelte';
   import StepStrip from './StepStrip.svelte';
+  import MakeCategoricalHint from '../history/MakeCategoricalHint.svelte';
   import TableField from './TableField.svelte';
   import FileField from '../files/FileField.svelte';
   import { ANNOTATE_BY, SCTYPE_NOTES, SCTYPE_STEP } from '../../state/sctype';
@@ -445,6 +446,7 @@
         </div>
         <!-- this step's state: its run, its place in the queue, why the queue left it out, its last run -->
         <StepStrip key={name} views={!kd} />
+        {#if attaching}<MakeCategoricalHint />{/if}
         {#if mode === 'queued'}<p class="cap">{QUEUE_TEXT.applies}</p>{/if}
         {#if plugin}<p class="cap">{pluginText(plugin)}</p>{/if}
         {#if ranOn}<p class="cap">{ranLine(ranOn, dataset.summary?.n_obs ?? 0)}</p>{/if}

@@ -20,6 +20,7 @@
   import LoadDialog from './LoadDialog.svelte';
   import KeepDialog from '../select/KeepDialog.svelte';
   import ColumnDropDialog from '../history/ColumnDropDialog.svelte';
+  import MakeCategoricalDialog from '../history/MakeCategoricalDialog.svelte';
   import { columns } from '../../state/columns.svelte';
   import { selectRun } from '../../state/selectRun.svelte';
   import DatasetDialog from './DatasetDialog.svelte';
@@ -126,6 +127,7 @@
   {#if steps.loadAsk && dataset.lazy}<LoadDialog />{/if}
   {#if selectRun.ask}<KeepDialog />{/if}
   {#if columns.ask}<ColumnDropDialog />{/if}
+  {#if columns.makeAsk}<MakeCategoricalDialog />{/if}
   {#if datasets.dialog}<DatasetDialog />{/if}
   {#if backendSwitch.dialog}<BackendSwitchDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
