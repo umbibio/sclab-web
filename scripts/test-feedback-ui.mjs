@@ -300,8 +300,10 @@ ui.screen = 'workspace';
   eq(glossaryLine(glossaryEntry('HVG')), 'HVG · highly variable genes', 'the tooltip line "HVG · highly variable genes"');
   ok(glossaryTitle(glossaryEntry('HVG')).startsWith('HVG · highly variable genes · '), 'as one line: the meaning after " · "');
   eq(firstTerm('Run UMAP')?.term, 'UMAP', 'firstTerm');
+  // the Genomes page's terms (docs/contracts/genomes.md §9)
+  eq([firstTerm('NCBI taxon ID')?.term, firstTerm('Genome assembly')?.term, firstTerm('Strain')?.term, firstTerm('Gene ID patterns')?.term], ['taxon ID', 'assembly', 'strain', 'gene ID pattern'], 'the Genomes terms in their labels');
   // the final list (Mockups, docs/contracts/glossary.md): these are final text, the rest of the registry is marked draft
-  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE'];
+  const FINAL = ['HVG', 'PCA', 'PC', 'UMAP', 'DE', 'QC', 'neighbors', 'adj. p', 'p-value', 'score', '% in group', 'Library size', 'Log1p', 'Scale', 'regress out', 'batch', 'Polar', 'Zero center', 'equalize depth', 'h5ad', 'Zarr', 'mtx', 'GFF/GTF', 'feature type', 'attribute', 'restore point', 'fingerprint', 'ontology ID', 'accession', 'annotation release', 'assay', 'suspension type', 'donor', 'development stage', 'batch columns', 'CELLxGENE', 'taxon ID', 'assembly', 'strain', 'gene ID pattern'];
   eq(GLOSSARY.filter((e) => !e.draft).map((e) => e.term), FINAL, 'the final terms, in the final file\'s order');
   ok(GLOSSARY.filter((e) => e.draft).every((e) => !FINAL.includes(e.term)), 'only the unlisted rows are drafts');
   eq(new Set(GLOSSARY.map((e) => e.term)).size, GLOSSARY.length, 'terms are unique');

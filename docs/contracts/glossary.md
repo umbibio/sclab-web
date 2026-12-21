@@ -77,6 +77,10 @@ headers and controls show the tooltip on hover without an underline.
 | development stage | development stage | The donor's age or stage | final | Info page Samples "Development stage" (dataset-info.md §7) |
 | batch columns | batch columns | Cell columns that mark technical batches | final | Info page "Batch columns" (dataset-info.md §7) |
 | CELLxGENE | CELLxGENE | A public single-cell data portal and its metadata standard | final | Info page (dataset-info.md §7) |
+| taxon ID | taxon ID | The species' number in NCBI Taxonomy, such as 9606 for human | final | Genomes page "NCBI taxon ID" (genomes.md §9) |
+| assembly | assembly | A genome sequence version, such as GRCh38 | final | Info page "Genome assembly" (genomes.md §9) |
+| strain | strain | A genetic variant within a species, such as ME49 | final | Genomes page "Strain" (genomes.md §9) |
+| gene ID pattern | gene ID pattern | How a genome's gene IDs start · used to guess the genome | final | Genomes page "Gene ID patterns" (genomes.md §9) |
 
 Notes:
 - "First appearance per panel": a panel is a step panel or a result (GlossaryScope).
