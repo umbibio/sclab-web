@@ -9,6 +9,9 @@
   import { BROWSERS, browser, browserFeatures, type BrowserId } from '../../state/browser';
   import { PHASES, runtime } from '../../state/runtime.svelte';
   import { ui } from '../../state/ui.svelte';
+  import { troubleshoot } from '../../state/troubleshoot.svelte';
+  import { TROUBLE_TEXT } from '../../troubleshoot';
+  import { viewerMode } from '../../viewer/mode';
   import AppHeader from '../common/AppHeader.svelte';
   import ProgressBar from '../common/ProgressBar.svelte';
   import StatusIcon from '../common/StatusIcon.svelte';
@@ -74,6 +77,9 @@
 <div class="page">
   <AppHeader label={title ?? 'Starting'}>
     <a href="#notices">Third-party notices</a>
+    {#if !viewerMode.on}
+      <button type="button" class="link" data-troubleshoot-link onclick={() => (troubleshoot.panel = true)}>{TROUBLE_TEXT.title}</button>
+    {/if}
   </AppHeader>
 
 

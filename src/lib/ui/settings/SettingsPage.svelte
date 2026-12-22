@@ -1,7 +1,8 @@
-<!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (General, Packages, Backend, Appearance, Keyboard, Storage, Memory, About) and one
+<!-- Settings page (LayoutB.dc.html "Settings"): a 200 px sub-nav (General, Packages, Backend, Appearance, Keyboard, Storage, Memory, Troubleshoot, About) and one
      section at a time, content at most 880 px. Reached from the rail's Settings item, the top bar's Settings button and
      the step panel's "Packages" link. Built: General (tips), Packages, Backend (where Python runs), Appearance (themes), Keyboard (the shortcuts list), Storage (S3 connections), Files (the library steps read), Preview features, Memory (what holds memory, what
-     frees it), About. -->
+     frees it), Troubleshoot (cache
+     and app resets, also on the start page), About. -->
 <script lang="ts">
   import { SET_SECS, ui, type SetSection } from '../../state/ui.svelte';
   import AboutSection from './AboutSection.svelte';
@@ -13,6 +14,7 @@
   import PackagesSection from './PackagesSection.svelte';
   import PreviewSection from './PreviewSection.svelte';
   import StorageSection from './StorageSection.svelte';
+  import TroubleshootSection from './TroubleshootSection.svelte';
 
   const LATER: Partial<Record<SetSection, string>> = {};
   const title = $derived(SET_SECS.find(([id]) => id === ui.setSec)?.[1] ?? '');
@@ -59,6 +61,8 @@
         <StorageSection />
       {:else if ui.setSec === 'memory'}
         <MemorySection />
+      {:else if ui.setSec === 'troubleshoot'}
+        <TroubleshootSection />
       {:else if ui.setSec === 'preview'}
         <PreviewSection />
       {:else if ui.setSec === 'about'}
