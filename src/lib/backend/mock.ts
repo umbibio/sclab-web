@@ -3557,7 +3557,8 @@ export class MockBackend implements Backend {
           ...rows.filter((r) => r.label_replaced).map((r) => `${r.name} already has '${p.label}' · values replaced`),
         ];
         result = { n_obs, n_vars, shared_genes: shared, union_genes: union, join: p.join, label: p.label, equalize_depth: !!p.equalize_depth,
-          min_median_counts: low, max_depth_ratio: maxR, datasets: rows, errors: [], warnings };
+          // a column only the first input has (the label column is replaced, never listed)
+          min_median_counts: low, max_depth_ratio: maxR, datasets: rows, columns_partial: p.label === 'cell_type' ? {} : { cell_type: [vals[0]] }, errors: [], warnings };
         break;
       }
       case 'snapshot.delete': {

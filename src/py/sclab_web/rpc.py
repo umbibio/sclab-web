@@ -5541,7 +5541,8 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
     label column; key "current" is the open dataset, the others come from merge.add_input): sclab's
     merge_preview, per input (cells, genes, ID kind, genes dropped and filled, counts check, median counts and
     genes per cell over the genes kept, depth ratio to the shallowest; with equalize_depth, the medians expected
-    after thinning), the result's shape, and the blocking errors and warnings."""
+    after thinning), the result's shape, the obs columns only some inputs have (``columns_partial``: column ->
+    the ``value`` of each input that has it, in input order), and the blocking errors and warnings."""
     import numpy as np
     import pandas as pd
     from sclab.preprocess import merge_preview as sclab_preview
@@ -5636,6 +5637,8 @@ def merge_preview(inputs: list, join: str = "inner", label: str = "sample", equa
         "min_median_counts": float(low),
         "max_depth_ratio": float(max_ratio),
         "datasets": rows,
+        # sclab keys the inputs by their label value, so its names are the values
+        "columns_partial": {str(c): [str(n) for n in names] for c, names in pv.get("columns_partial", {}).items()},
         "errors": errors,
         "warnings": warnings,
     }

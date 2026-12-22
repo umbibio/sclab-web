@@ -1221,6 +1221,9 @@ export interface MergePreview {
   min_median_counts: number;
   max_depth_ratio: number;
   datasets: MergeRow[];
+  /** obs columns only some inputs have -> the label values of those that have them, in input order; {} when none.
+   *  Both joins keep them (NA for the other inputs' cells) */
+  columns_partial: Record<string, string[]>;
   /** block Create */
   errors: string[];
   warnings: string[];

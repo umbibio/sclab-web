@@ -70,6 +70,7 @@
     "test:expression": "node scripts/test-expression.mjs",
     "test:runtime-cache": "node scripts/test-runtime-cache.mjs",
     "test:runtime-bases": "node scripts/test-runtime-bases.mjs",
+    "test:merge-ui": "node scripts/test-merge-ui.mjs",
     "test:memory": "node scripts/test-memory.mjs",
     "test:memory-ui": "node scripts/test-memory-ui.mjs",
     "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs && node scripts/test-s3-save-state.mjs",

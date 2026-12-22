@@ -177,6 +177,12 @@ max_barcodes); `State.active` is the id every other method acts on (`S.session`,
 - Merge: an input's `key` may be a live id, read where it is (a View-only one: "<name> · Load the data into memory
   first"); `merge.stage` of a dataset that is not live stages it on the server (`merge.add_input`). `merge.create` adds
   the merge as a new live dataset; the live inputs stay.
+- Merge columns (both backends, sclab `merge_datasets`, dev87): either join keeps the union of the obs columns, NA for
+  the cells of an input without one (categorical stays categorical, int → `Int64`, bool → `boolean`, float keeps NaN,
+  mixed types → strings). `merge.preview` → `columns_partial: {column: [value, ...]}`: the columns only some inputs
+  have, each with the label values ("Value in sample") of those that have it, in input order; `{}` when none; never
+  `original_barcode`. The dialog's preview, one muted line each: "cell_type · only in WT · missing for the others";
+  more than 3: the first 3, then "· and N more" (expands the rest).
 
 App (`src/lib/state/datasets.svelte.ts`, `LIVE_TEXT`): a record's `live` is its id in the kernel.
 
