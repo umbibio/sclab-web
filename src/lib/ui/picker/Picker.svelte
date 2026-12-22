@@ -18,6 +18,8 @@
   import PackagesDialog from '../settings/PackagesDialog.svelte';
   import KernelConnect from '../settings/KernelConnect.svelte';
   import { runtime } from '../../state/runtime.svelte';
+  import { troubleshoot } from '../../state/troubleshoot.svelte';
+  import { TROUBLE_TEXT } from '../../troubleshoot';
   import { ui } from '../../state/ui.svelte';
   import AppHeader from '../common/AppHeader.svelte';
   import CompactStrip from '../boot/CompactStrip.svelte';
@@ -91,6 +93,7 @@
       {/if}
       <button type="button" class="link" onclick={() => details()}>Startup details</button>
       <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
+      <button type="button" class="link" data-troubleshoot-link onclick={() => (troubleshoot.panel = true)}>{TROUBLE_TEXT.title}</button>
     </AppHeader>
   {/if}
 

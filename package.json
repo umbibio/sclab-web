@@ -81,6 +81,7 @@
     "test:demo": "node scripts/test-demo.mjs",
     "test:examples": "node scripts/test-examples.mjs",
     "test:version": "node scripts/test-version.mjs",
+    "test:troubleshoot": "node scripts/test-troubleshoot.mjs && node scripts/test-troubleshoot-ui.mjs",
     "bump": "node scripts/bump.mjs",
     "test:heap": "node scripts/test-heap-2gb.mjs",
     "test:hdf5-header": "node scripts/test-hdf5-header.mjs",

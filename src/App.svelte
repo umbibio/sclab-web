@@ -32,6 +32,8 @@
   import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
   import ShortcutsDialog from './lib/ui/common/ShortcutsDialog.svelte';
   import { debugFlags } from './lib/state/debugFlags.svelte';
+  import { troubleshoot } from './lib/state/troubleshoot.svelte';
+  import TroubleshootDialog from './lib/ui/settings/TroubleshootDialog.svelte';
 
   onMount(() => {
     // debug tools (?debug=umap): read once, the address bar cleaned, kept for this tab's session
@@ -61,6 +63,7 @@
   <Workspace />
 {:else if ui.screen === 'boot'}
   <BootScreen />
+  <Toasts page />
 {:else}
   <!-- this tab lost its kernel before opening a dataset: the same banner as the workspace's -->
   <KernelBanner />
@@ -70,6 +73,8 @@
   <Toasts page />
 {/if}
 <S3ConnectDialog />
+<!-- Settings › Troubleshoot over the start page and Startup details -->
+{#if troubleshoot.panel && ui.screen !== 'workspace'}<TroubleshootDialog />{/if}
 <!-- a kernel install's confirm and Restart kernel's (Settings → Packages, a step's Install and run) -->
 <InstallDialog />
 <RestartDialog />
