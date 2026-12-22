@@ -87,10 +87,12 @@ export default defineConfig({
   plugins: [svelte(), reachWorker(), ...(kernelBuild ? [kernelPage()] : [externalRuntime()])],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
-    // the live address (scripts/deploy-pages.mjs sets VITE_SCLAB_LIVE_URL for its build) and the runtime addresses:
-    // never in the kernel build
+    // the live address (scripts/deploy-pages.mjs sets VITE_SCLAB_LIVE_URL for its build), the report page and the
+    // runtime addresses: never in the kernel build
     ...(kernelBuild && {
       'import.meta.env.VITE_SCLAB_LIVE_URL': '""',
+      // the report page of "Report a problem" (docs/contracts/report-problem.md): Copy report only
+      'import.meta.env.VITE_SCLAB_REPORT_URL': '""',
       [`import.meta.env.${ENGINE_URL_VAR}`]: '""',
       [`import.meta.env.${PACKAGES_URL_VAR}`]: '""',
     }),
