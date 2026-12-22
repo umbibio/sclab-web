@@ -23,6 +23,8 @@ await build({
   root,
   logLevel: 'warn',
   publicDir: false,
+  // the report dialog in the step catalog (Help) reads the app version
+  define: { __APP_VERSION__: JSON.stringify('0.1.0-dev.9998') },
   plugins: [svelte()],
   ssr: { noExternal: true },
   build: { outDir: out, emptyOutDir: true, minify: false, ssr: join(root, 'scripts/plugins.entry.ts'), rollupOptions: { output: { format: 'es', entryFileNames: 'state.js' } } },
