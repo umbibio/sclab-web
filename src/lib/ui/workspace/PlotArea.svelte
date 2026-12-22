@@ -30,6 +30,7 @@
   import { pseudotime } from '../../state/pseudotime.svelte';
   import Volcano from '../results/Volcano.svelte';
   import DotPlot from '../results/DotPlot.svelte';
+  import DotRowsMenu from '../results/DotRowsMenu.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { pickGroup } from '../results/actions';
 
@@ -368,6 +369,7 @@
                 {#each GENE_MODES as [v, label] (v)}<option value={v}>{label}</option>{/each}
               </select>
             </label>
+            {#if dotInfo}<span class="rowsctl"><DotRowsMenu info={dotInfo} identity={act.identity} column={act.groupby} /></span>{/if}
             <button type="button" data-sc="chip" class="tchip" class:on={act.swap} aria-pressed={act.swap} onclick={() => (act.swap = !act.swap)}>Swap axes</button>
             <button type="button" data-sc="chip" class="tchip" class:on={act.scale} aria-pressed={act.scale} title="Each gene scaled to 0–1" onclick={() => (act.scale = !act.scale)}>
               Scale per gene
@@ -748,6 +750,10 @@
     width: auto;
     min-width: 128px;
     max-width: 220px;
+  }
+  .rowsctl {
+    display: flex;
+    margin-bottom: 2px;
   }
   .tchip {
     display: inline-flex;

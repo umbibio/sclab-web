@@ -3146,6 +3146,12 @@ export class MockBackend implements Backend {
       case 'results.list':
         result = [...this.results.values()].map((r) => r.info);
         break;
+      case 'result.dot_rows': {
+        const r = this.results.get(p.key);
+        if (r) r.info = { ...r.info, dot_rows: structuredClone(p.rows) };
+        result = { saved: !!r };
+        break;
+      }
       case 'result.table': {
         const r = this.results.get(p.key);
         if (!r) throw new BackendError({ type: 'KeyError', message: `No result ${p.key}` });

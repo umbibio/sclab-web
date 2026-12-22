@@ -13,6 +13,7 @@
   import { expandFigure, pickEntity, pickGroup, selectCategory, type Origin } from './actions';
   import { opOf } from '../../plot/selKeys';
   import DotPlot from './DotPlot.svelte';
+  import DotRowsMenu from './DotRowsMenu.svelte';
   import ResultHeader from './ResultHeader.svelte';
   import ResultTable from './ResultTable.svelte';
   import Volcano from './Volcano.svelte';
@@ -84,6 +85,8 @@
               <strong>{fig.label}</strong>
             {/if}
             <span class="grow" aria-hidden="true"></span>
+            <!-- the inspector's mini plot follows the choice; it is made in the full plot -->
+            {#if full && fig.id === 'dot'}<DotRowsMenu {info} identity={view.identity} column={groupKey} />{/if}
             <button
               type="button"
               data-sc="btn-icon"
@@ -110,7 +113,7 @@
               {/if}
             {/if}
           </div>
-          <div class="canvas" class:full>
+          <div class="canvas" class:full class:captioned={!full && fig.id === 'dot'}>
             {#if fig.id === 'dot'}
               <DotPlot
                 resultKey={info.key}
@@ -120,6 +123,7 @@
                 selected={plots.shownColor?.gene ?? null}
                 onpick={(gene, newTab) => pickEntity('gene', gene, newTab, from)}
                 ongroup={(column, group, newTab) => pickGroup(column, group, newTab, from)}
+                onopen={() => expandFigure('dot', info.key, view.group, view.identity, groupKey, from)}
               />
             {:else}
               <Volcano
@@ -315,6 +319,10 @@
     height: 160px;
     overflow: hidden;
     background: var(--sc-insp-data-bg, transparent);
+  }
+  /* the mini dot plot keeps its 160 px, its caption under it */
+  .canvas.captioned {
+    height: 180px;
   }
   .canvas.full {
     flex: 1 1 0;

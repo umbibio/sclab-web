@@ -4,15 +4,18 @@
      column), with a note when fewer pass, or a list. Group labels the main plot highlights are bold. mini = the result view in the
      inspector (cells fit the space); full = History & tables and the plot tab (22 px cells, the area scrolls), with the
      legend beside it when `legend`. Hover shows the numbers; a click on a dot or a gene acts like a table click
-     (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl. -->
+     (`onpick`), on a group label it highlights the group's cells (`ongroup`); true = Cmd/Ctrl.
+     The groups shown follow the result view's Rows choice (DotRowsMenu). mini: a caption counts them and opens the full
+     plot (`onopen`), and a row's label names its group on hover (labels are thinned when rows are short). -->
 <script lang="ts">
   import { isModClick } from '../../util/keys';
   import { fmtCount } from '../../nb';
   import type { DotPlotData } from '../../backend';
-  import { cellCenter, dotLayout, dotMatrix, dotTarget, dotTheme, drawDot, DOT_PITCH, LEGEND_H, LEGEND_W, legendLabel, legendTicks, SIZE_STEPS, type DotDraw, type DotTheme } from '../../plot/dotFigure';
+  import { cellCenter, dotLayout, dotMatrix, dotTarget, dotTheme, drawDot, labelsHidden, DOT_PITCH, LEGEND_H, LEGEND_W, legendLabel, legendTicks, SIZE_STEPS, type DotDraw, type DotTheme } from '../../plot/dotFigure';
   import { gradient } from '../../plot/colormaps';
+  import { comparedOf, keepGroups, rowsCaption, rowsOf, ROWS_TEXT } from '../../plot/dotRows';
   import { fmtCell, fmtNum } from '../../state/resultKinds';
-  import { dotTag, results, type DotGenes } from '../../state/results.svelte';
+  import { dotGroupsTag, dotTag, results, type DotGenes } from '../../state/results.svelte';
   import { plotData } from '../../state/plotData.svelte';
   import { plots } from '../../state/plots.svelte';
   import { toErrorInfo } from '../../state/runtime.svelte';
@@ -33,6 +36,7 @@
     onpick,
     ongroup,
     onresolved,
+    onopen,
   }: {
     resultKey: string;
     identity: string | null;
@@ -49,6 +53,8 @@
     ongroup: (column: string, group: string, newTab: boolean) => void;
     /** a custom list as the data names it (exact names, once each), and the names it lacks */
     onresolved?: (genes: string[], missing: string[]) => void;
+    /** mini: the caption's "Open" (the full dot plot) */
+    onopen?: () => void;
   } = $props();
 
   const mini = $derived(size === 'mini');
@@ -76,6 +82,7 @@
         if (n !== seq) return;
         data = { ...d, tag: t };
         results.lastDot.set(t, d);
+        results.dotGroups.set(dotGroupsTag(req.key, req.identity, d.groupby), { groups: d.groups, n_cells: d.n_cells });
         loading = false;
         if ('custom' in req.genes) onresolved?.(d.genes, d.missing);
       },
@@ -88,7 +95,16 @@
     );
   });
 
-  const M = $derived(shown ? dotMatrix(shown) : null);
+  /** the Rows choice applied to the numbers */
+  const info = $derived(results.list.find((r) => r.key === resultKey));
+  const rows = $derived.by(() => {
+    if (!shown || !info) return null;
+    return rowsOf(results.view(resultKey)?.rows[shown.groupby], comparedOf(info, shown.groupby), shown.groups);
+  });
+  const vis = $derived(shown && rows ? keepGroups(shown, rows.kept) : shown);
+  /** every group unticked */
+  const none = $derived(!!shown?.groups.length && !vis?.groups.length);
+  const M = $derived(vis && !none ? dotMatrix(vis) : null);
 
   /** Group labels shown bold: the categories the main plot highlights (legend or group-label click) when it is colored by
    *  this plot's group column. The highlight holds category indices; the names come from the plot's colors. */
@@ -136,7 +152,15 @@
   let w = $state(0);
   let h = $state(0);
   let hover = $state<{ gi: number; ci: number } | null>(null);
+  /** mini: the row label under the pointer */
+  let rowTip = $state<{ name: string; top: number } | null>(null);
   let pointer = $state(false);
+  // other rows: what was under the pointer is elsewhere
+  $effect(() => {
+    void vis;
+    hover = null;
+    rowTip = null;
+  });
 
   $effect(() => {
     if (!wrap) return;
@@ -210,44 +234,51 @@
     const { x, y } = local(e);
     const t = dotTarget(L, x, y);
     pointer = !!t;
+    // mini draws the genes on x: a row label is a group
+    rowTip = mini && t?.kind === 'group' ? { name: t.name, top: Math.max(2, Math.round(y - 12)) } : null;
     const next = t?.kind === 'cell' ? { gi: t.gi, ci: t.ci } : null;
     if (next?.gi !== hover?.gi || next?.ci !== hover?.ci) {
       hover = next;
-      if (shown) results.hoverGene = next ? shown.genes[next.gi] : null;
+      if (vis) results.hoverGene = next ? vis.genes[next.gi] : null;
     }
   }
 
   function leave() {
     hover = null;
+    rowTip = null;
     pointer = false;
     if (results.hoverGene !== null) results.hoverGene = null;
   }
 
   function click(e: MouseEvent) {
-    if (!L || !shown) return;
+    if (!L || !vis) return;
     const { x, y } = local(e);
     const t = dotTarget(L, x, y);
     if (!t) return;
     const newTab = isModClick(e);
-    if (t.kind === 'cell') onpick(shown.genes[t.gi], newTab);
+    if (t.kind === 'cell') onpick(vis.genes[t.gi], newTab);
     else if (t.kind === 'gene') onpick(t.name, newTab);
-    else ongroup(shown.groupby, t.name, newTab);
+    else ongroup(vis.groupby, t.name, newTab);
   }
 
   const tip = $derived.by(() => {
-    if (!hover || !shown || !L || !M) return null;
+    if (!hover || !vis || !L || !M || hover.ci >= vis.groups.length) return null;
     const { gi, ci } = hover;
-    const k = gi * shown.groups.length + ci;
+    const k = gi * vis.groups.length + ci;
     const { x, y } = cellCenter(L, gi, ci);
     const flip = x > L.W - 170;
     return {
-      gene: shown.genes[gi],
-      lines: [`${shown.groupby} ${shown.groups[ci]}`, `${fmtCell(shown.fraction[k], 'pct')} expressing`, `${M.unit} ${fmtNum(shown.mean[k])}`],
+      gene: vis.genes[gi],
+      lines: [`${vis.groupby} ${vis.groups[ci]}`, `${fmtCell(vis.fraction[k], 'pct')} expressing`, `${M.unit} ${fmtNum(vis.mean[k])}`],
       style: `${flip ? `right:${Math.round(L.W - x + 12)}px` : `left:${Math.round(x + 12)}px`};top:${Math.max(2, Math.round(y - 12))}px`,
     };
   });
 
   const note = $derived(error || '');
+  const caption = $derived.by(() => {
+    if (!mini || !shown?.groups.length || !rows) return '';
+    return rowsCaption(rows.mode, rows.kept.length, shown.groups.length, !!L && labelsHidden(L, selected, selGroups));
+  });
   const aria = $derived(shown ? `Dot plot, ${fmtCount(shown.genes.length, 'gene')} by ${shown.groupby}` : 'Dot plot');
 </script>
 
@@ -261,11 +292,18 @@
           <strong title={geneLabels.tip(tip.gene)}>{geneLabels.short(tip.gene)}</strong>
           {#each tip.lines as l (l)}<span>{l}</span>{/each}
         </div>
+      {:else if rowTip}
+        <div class="tip" role="tooltip" style="left:{(L?.gx ?? 0) + 4}px;top:{rowTip.top}px">{rowTip.name}</div>
       {/if}
     </div>
-    {#if note}<p class="note danger"><NeedsLoad message={note} /></p>{/if}
+    {#if note}<p class="note danger"><NeedsLoad message={note} /></p>{:else if none}<p class="note">{ROWS_TEXT.none}</p>{/if}
   </div>
   {#if cap}<p class="cap" title={cap.title}>{cap.text}</p>{/if}
+  {#if caption}
+    <p class="cap" data-dot-caption>
+      {caption}{#if onopen}{' · '}<button type="button" data-sc="btn-ghost" class="open" onclick={onopen}>{ROWS_TEXT.open}</button>{/if}
+    </p>
+  {/if}
   </div>
   {#if loading && !error}
     <div class="computing" role="status">
@@ -313,6 +351,15 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .open {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-weight: var(--sc-fw-medium);
+    color: var(--sc-link);
+    cursor: pointer;
   }
   .wrap {
     position: relative;
