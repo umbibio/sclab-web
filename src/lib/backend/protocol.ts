@@ -2120,8 +2120,9 @@ export interface Methods {
   /** Copy snapshot `from` (a dataset's browser copy) to `to` in the same folder (Duplicate of a dataset that isn't the
    *  open one). Browser only. */
   'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
-  /** A dataset copy's record changed without its data: a rename, a new source. Browser only. */
-  'snapshot.annotate': { params: { id: string; name?: string; source?: CopySource | null }; result: Record<string, never> };
+  /** A dataset copy's record changed without its data: a rename, a new source; `meta` writes the record of a copy that has
+   *  none (opened from storage). Browser only. */
+  'snapshot.annotate': { params: { id: string; name?: string; source?: CopySource | null; meta?: CopyMeta }; result: Record<string, never> };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
   /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset

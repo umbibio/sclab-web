@@ -1,5 +1,6 @@
 // MockBackend: no Python. Fakes boot phases, a dataset and step panels shaped exactly like the
 // real protocol, so UI work doesn't wait 30-70 s for Pyodide. Select with ?backend=mock.
+import { makeRecord, type CopyRecord, type StoredCopies } from '../storage/copies';
 import type { Backend, CallOptions } from './backend';
 import {
   BackendError,
@@ -988,6 +989,18 @@ export class MockBackend implements Backend {
   private snaps = new Set<string>();
   /** dataset copies left by a switch (snapshot dir "datasets"): id -> what the dataset was */
   private dsSnaps = new Map<string, DatasetSummary>();
+  /** and their records (storage/copies.ts) */
+  private dsRecords = new Map<string, CopyRecord>();
+
+  /** In place of this origin's storage: the copies above. */
+  async storedCopies(): Promise<StoredCopies> {
+    const copies = [...this.dsSnaps.keys()].map((id) => {
+      const r = this.dsRecords.get(id);
+      return { id, name: r?.name ?? null, n_obs: r?.n_obs ?? null, n_vars: r?.n_vars ?? null, bytes: 0.4 * GB, saved_at: r?.saved_at ?? new Date().toISOString(), ...(r?.source ? { source: r.source } : {}) };
+    });
+    const persisted = (await globalThis.navigator?.storage?.persisted?.().catch(() => null)) ?? null;
+    return { copies, persisted, usage_bytes: copies.length * 0.4 * GB, quota_bytes: 8 * GB };
+  }
   /** merge inputs read so far (merge.stage), by key */
   private mergeIn = new Map<string, { n_obs: number; n_vars: number; name: string }>();
   /** a merged dataset's parents' runs that recorded references (citations.list), empty for a dataset opened */
@@ -3449,6 +3462,8 @@ export class MockBackend implements Backend {
         if (p.dir === 'datasets') {
           await this.work(1200, 'Saving to browser storage', opts);
           this.dsSnaps.set(p.id, this.summary());
+          if (p.meta) this.dsRecords.set(p.id, makeRecord(p.id, p.meta, 0.4 * GB));
+          else this.dsRecords.delete(p.id);
           result = { id: p.id, bytes: 0.4 * GB, seconds: 1.2 };
           break;
         }
@@ -3457,14 +3472,18 @@ export class MockBackend implements Backend {
         this.snaps.add(p.id);
         result = { id: p.id, bytes: 0.35 * GB, seconds: 1.5 };
         break;
-      case 'snapshot.annotate':
+      case 'snapshot.annotate': {
+        const r = this.dsRecords.get(p.id) ?? (p.meta && this.dsSnaps.has(p.id) ? makeRecord(p.id, p.meta, 0.4 * GB) : undefined);
+        if (r) this.dsRecords.set(p.id, { ...r, ...(p.name !== undefined ? { name: p.name } : {}), ...(p.source ? { source: p.source } : {}) });
         result = {};
         break;
+      }
       case 'snapshot.copy': {
         const src = this.dsSnaps.get(p.from);
         if (!src) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.from}` });
         await this.work(600, 'Copying browser copy', opts);
         this.dsSnaps.set(p.to, JSON.parse(JSON.stringify(src)));
+        if (p.meta) this.dsRecords.set(p.to, makeRecord(p.to, p.meta, 0.4 * GB));
         result = { id: p.to, bytes: 0.4 * GB, seconds: 0.6 };
         break;
       }
@@ -3573,6 +3592,8 @@ export class MockBackend implements Backend {
         if (p.dir === 'datasets') {
           const n = p.id ? Number(this.dsSnaps.delete(p.id)) : this.dsSnaps.size;
           if (!p.id) this.dsSnaps.clear();
+          if (p.id) this.dsRecords.delete(p.id);
+          else this.dsRecords.clear();
           result = { deleted: n };
           break;
         }

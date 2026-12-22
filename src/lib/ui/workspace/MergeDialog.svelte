@@ -12,7 +12,6 @@
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { datasets } from '../../state/datasets.svelte';
-  import { BACKING_TEXT } from '../../storage/backing';
   import type { MergeRow } from '../../backend';
   import { gb } from '../../sizing';
   import Icon from '../Icon.svelte';
@@ -74,7 +73,7 @@
   }
 
   function winKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !datasets.dialog) {
       e.preventDefault();
       e.stopPropagation();
       datasets.closeMerge();
@@ -186,9 +185,9 @@
             {:else if m.error}
               <div class="perr" role="alert">
                 <Icon name="circle-alert" size={16} /><span>{m.error}</span>
-                {#if m.locate}
-                  {@const id = m.locate}
-                  <button type="button" class="btn locate" data-sc="btn-secondary" data-ds-locate onclick={() => void datasets.locate(id, () => void datasets.previewMerge())}>{BACKING_TEXT.locate}</button>
+                {#if datasets.mergeFix}
+                  {@const fix = datasets.mergeFix}
+                  <button type="button" class="btn fix" data-sc="btn-secondary" data-ds-fix onclick={fix.run}>{fix.label}</button>
                 {/if}
               </div>
             {:else if tooBig && mem}
@@ -571,7 +570,7 @@
     color: var(--sc-danger-ink);
     font-weight: var(--sc-fw-medium);
   }
-  .locate {
+  .fix {
     margin-left: auto;
     flex: 0 0 auto;
   }

@@ -28,6 +28,8 @@
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import DatasetInfoPage from './DatasetInfoPage.svelte';
   import InfoChip from './InfoChip.svelte';
+  import BrowserCopies from './BrowserCopies.svelte';
+  import { backingTag } from '../../storage/backing';
   import Icon from '../Icon.svelte';
 
   const r = $derived(mp.report);
@@ -170,9 +172,13 @@
   </header>
 
   {#if !list.length}
-    <div class="empty" role="status" data-ds-empty>
-      <span>{T.empty}</span>
-      <button type="button" class="btn" data-sc="btn-primary" onclick={() => dp.openLoader()}>{T.openBtn}</button>
+    <div class="scroll none">
+      <div class="empty" role="status" data-ds-empty>
+        <span>{T.empty}</span>
+        <button type="button" class="btn" data-sc="btn-primary" onclick={() => dp.openLoader()}>{T.openBtn}</button>
+      </div>
+      <!-- a Jupyter kernel reads no browser copy -->
+      {#if !datasets.noStore}<BrowserCopies />{/if}
     </div>
   {:else}
     <div class="body">
@@ -229,7 +235,10 @@
                 <td>{@render genomeTags(d)}</td>
                 <td class="num">{dp.steps(d)}</td>
                 <td class="num">{dp.restorePoints(d)}</td>
-                <td><span class:amber={saved.warn} data-ds-saved>{saved.text}</span></td>
+                <td>
+                  {#if backingTag(datasets.stateOf(d))}<span class="tag gone" data-ds-gone>{backingTag(datasets.stateOf(d))}</span>
+                  {:else}<span class:amber={saved.warn} data-ds-saved>{saved.text}</span>{/if}
+                </td>
                 <td>{@render location(d)}</td>
                 <td class="c-more" data-ds-menu>
                   <button
@@ -250,6 +259,7 @@
             {/each}
           </tbody>
         </table>
+        {#if !datasets.noStore}<BrowserCopies />{/if}
       </div>
 
       {#if nChecked}
@@ -454,8 +464,18 @@
     display: flex;
     gap: var(--sc-s-2);
   }
+  .tag.gone {
+    border-color: var(--sc-warn-line);
+    background: var(--sc-warn-soft);
+    color: var(--sc-warn-ink);
+  }
+  .scroll.none {
+    display: flex;
+    flex-direction: column;
+  }
   .empty {
-    flex: 1 1 auto;
+    flex: 1 0 auto;
+    padding: var(--sc-s-5) 0;
     display: flex;
     flex-direction: column;
     align-items: center;

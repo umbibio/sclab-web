@@ -3,12 +3,13 @@
      file, so it leaves the list · save it first to keep it"), several ("Unload 3 datasets?" · the clauses that apply);
      "Remove pbmc-12k?" · "its History and restore points go too · the file itself isn't touched" (Cancel / Remove; with
      unsaved changes " · unsaved changes are lost" and Save…), several; a Not loaded dataset whose source is gone ("Can't
-     load pbmc-12k" · "the original file isn't available": Remove, Open…; a file or folder on this computer: "source
-     file not found · locate it", a picked file also Locate file…). Escape, the close button or Cancel change
+     load pbmc-12k" · "the original file isn't available": Remove, Open…); "Delete the browser copy of pbmc?" (Cancel /
+     Delete); "This file differs from the original" · "use it anyway?" (Cancel / Use it). Escape, the close button or Cancel change
      nothing. -->
 <script lang="ts">
   import { datasets, DS_ACT_TEXT as T } from '../../state/datasets.svelte';
   import { BACKING_TEXT } from '../../storage/backing';
+  import { BROWSER_TEXT } from '../../storage/copies';
   import Icon from '../Icon.svelte';
 
   const view = $derived(datasets.askView);
@@ -39,16 +40,16 @@
       <p class="body" id="sc-ds-dlg-line">{view.line}</p>
       {#if view.note}<p class="note">{view.note}</p>{/if}
       <div class="foot">
-        {#if view.kind === 'gone'}
+        {#if view.kind === 'differs'}
+          <button type="button" class="btn" data-sc="btn-secondary" bind:this={primary} onclick={() => datasets.closeDialog()}>{T.cancel}</button>
+          <button type="button" class="btn" data-sc="btn-primary" onclick={() => datasets.useDiffering()}>{BACKING_TEXT.useIt}</button>
+        {:else if view.kind === 'delete-copy'}
+          <button type="button" class="btn" data-sc="btn-secondary" bind:this={primary} onclick={() => datasets.closeDialog()}>{T.cancel}</button>
+          <button type="button" class="btn" data-sc="btn-danger" onclick={() => void datasets.deleteStored()}>{BROWSER_TEXT.delete}</button>
+        {:else if view.kind === 'gone'}
           <button type="button" class="btn" data-sc="btn-secondary" onclick={() => datasets.closeDialog()}>{T.cancel}</button>
           <button type="button" class="btn" data-sc="btn-danger" onclick={() => void datasets.doRemove()}>{T.remove}</button>
-          {#if view.locate}
-            {@const id = view.locate}
-            <button type="button" class="btn" data-sc="btn-secondary" onclick={() => datasets.goneOpen()}>{T.open}</button>
-            <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => void datasets.locate(id, () => void datasets.loadNotLoaded(id))}>{BACKING_TEXT.locate}</button>
-          {:else}
-            <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.goneOpen()}>{T.open}</button>
-          {/if}
+          <button type="button" class="btn" data-sc="btn-primary" bind:this={primary} onclick={() => datasets.goneOpen()}>{T.open}</button>
         {:else}
           <button type="button" class="btn" data-sc="btn-secondary" bind:this={primary} onclick={() => datasets.closeDialog()}>{T.cancel}</button>
           {#if view.save}

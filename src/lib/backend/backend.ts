@@ -1,5 +1,6 @@
 // The Backend interface the UI talks to. Implementations: PyodideBackend (Web Worker),
 // MockBackend (no Python, for UI work), KernelBackend (a Jupyter kernel, kernel/client.ts).
+import type { StoredCopies } from '../storage/copies';
 import type { S3Auth } from '../storage/s3auth';
 import type { BackendEvent, EnvInfo, Method, ParamsOf, ResultOf } from './protocol';
 
@@ -12,6 +13,8 @@ export interface CallOptions {
 
 export interface Backend {
   readonly kind: BackendKind;
+  /** The mock's browser copies, in place of this origin's storage (storage/copies.ts listStoredCopies). */
+  storedCopies?(): Promise<StoredCopies>;
   /** Shown in the top bar: "Pyodide" or "Kernel · host:port". */
   readonly label: string;
   /** True when Cancel can interrupt running Python (needs cross-origin isolation). */

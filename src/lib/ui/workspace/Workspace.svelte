@@ -128,9 +128,10 @@
   {#if selectRun.ask}<KeepDialog />{/if}
   {#if columns.ask}<ColumnDropDialog />{/if}
   {#if columns.makeAsk}<MakeCategoricalDialog />{/if}
-  {#if datasets.dialog}<DatasetDialog />{/if}
   {#if backendSwitch.dialog}<BackendSwitchDialog />{/if}
   {#if datasets.merge}<MergeDialog />{/if}
+  <!-- after the merge dialog: "use it anyway?" of its Locate file… sits on top -->
+  {#if datasets.dialog}<DatasetDialog />{/if}
   {#if startOver.form}<StartOverDialog form={startOver.form} />{/if}
   {#if datasets.memAsk}<MemoryAskDialog />{/if}
   {#if s3save.form}<ExportDialog form={s3save.form} />{/if}

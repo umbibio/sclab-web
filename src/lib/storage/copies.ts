@@ -78,10 +78,18 @@ export async function readRecord(dir: FileSystemDirectoryHandle, id: string): Pr
   }
 }
 
-/** A rename, a new source: the record changed in place. Nothing when the copy has none. */
-export async function annotateRecord(dir: FileSystemDirectoryHandle, id: string, patch: { name?: string; source?: CopySource | null }): Promise<void> {
-  const r = await readRecord(dir, id);
-  if (!r) return;
+/** A rename, a new source: the record changed in place. A copy without one gets it from `meta` (opened: it has a name
+ *  now), saved_at the file's; without `meta`, nothing. */
+export async function annotateRecord(dir: FileSystemDirectoryHandle, id: string, patch: { name?: string; source?: CopySource | null }, meta?: CopyMeta): Promise<void> {
+  let r = await readRecord(dir, id);
+  if (!r) {
+    if (!meta) return;
+    const file = await opfsDir(dir)
+      .file(`${copyStem(id)}.h5ad`)
+      .catch(() => null);
+    if (!file) return;
+    r = makeRecord(id, meta, file.size, new Date((file as File).lastModified ?? Date.now()));
+  }
   if (patch.name !== undefined) r.name = patch.name;
   if (patch.source !== undefined) {
     if (patch.source) r.source = { kind: patch.source.kind, label: patch.source.label };
@@ -120,11 +128,11 @@ export async function listCopiesIn(dir: FileSystemDirectoryHandle): Promise<Stor
   return out.sort((a, b) => b.saved_at.localeCompare(a.saved_at));
 }
 
-/** The browser copies stored for this origin, with whether storage is persistent and how full it is. No storage here:
- *  no copies, nulls. Never creates the folder. */
+/** The browser copies stored for this origin, with whether storage is persistent and how full it is. No folder yet: no
+ *  copies (none is created). Throws when storage can't be read. */
 export async function listStoredCopies(storage: StorageManager | undefined = globalThis.navigator?.storage): Promise<StoredCopies> {
+  if (!storage?.getDirectory) throw new Error('not supported by this browser');
   const out: StoredCopies = { copies: [], persisted: null, usage_bytes: null, quota_bytes: null };
-  if (!storage) return out;
   try {
     out.persisted = (await storage.persisted?.()) ?? null;
   } catch {
@@ -137,11 +145,47 @@ export async function listStoredCopies(storage: StorageManager | undefined = glo
   } catch {
     /* not known */
   }
+  const root = await storage.getDirectory();
+  let dir: FileSystemDirectoryHandle;
   try {
-    const dir = await (await storage.getDirectory()).getDirectoryHandle(COPIES_DIR);
-    out.copies = await listCopiesIn(dir);
-  } catch {
-    /* no folder yet, or no OPFS here */
+    dir = await root.getDirectoryHandle(COPIES_DIR);
+  } catch (e) {
+    if ((e as Error)?.name === 'NotFoundError') return out;
+    throw e;
   }
+  out.copies = await listCopiesIn(dir);
   return out;
 }
+
+/** The "In this browser" section's words (designer, verbatim), the usage line's with them. */
+export const BROWSER_TEXT = {
+  head: 'In this browser',
+  colName: 'Name',
+  colShape: 'Cells × genes',
+  colSize: 'Size',
+  colSaved: 'Saved',
+  colStatus: 'Status',
+  unnamed: 'Unnamed dataset',
+  inSession: 'In this session',
+  open: 'Open',
+  more: (name: string) => `More for ${name}`,
+  download: 'Download .h5ad',
+  delete: 'Delete',
+  cancel: 'Cancel',
+  opened: (name: string) => `Opened ${name} from this browser`,
+  deleteTitle: (name: string) => `Delete the browser copy of ${name}?`,
+  freed: (size: string) => `${size} freed`,
+  loses: (name: string) => `${name} in this session loses its copy`,
+  deleted: (size: string) => `Deleted browser copy · ${size} freed`,
+  empty: 'No datasets stored in this browser',
+  readError: (detail: string) => `Can't read browser storage · ${detail}`,
+  retry: 'Retry',
+  count: (n: number) => `${n} ${n === 1 ? 'dataset' : 'datasets'}`,
+  usage: (used: string, quota: string) => `${used} of ${quota}`,
+  kept: 'kept by the browser',
+  keptTip: "The browser won't clear these on its own",
+  atRisk: 'the browser may clear these when space runs low',
+  keep: 'Keep them',
+  granted: 'The browser will keep these',
+  refused: "The browser didn't allow it · download the copies you need",
+};

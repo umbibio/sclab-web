@@ -25,7 +25,6 @@ import { ENGINE_FILES, runtimeBases } from './bases';
 import { bootWheels, LOCK_FILE, RuntimeCache, type BundleLock, type BundleManifest } from './runtimeCache';
 import { FileLibrary, LibraryError, opfsDir } from '../../storage/library';
 import { annotateRecord, COPIES_DIR, copyStem, makeRecord, removeRecord, writeRecord, type CopyMeta } from '../../storage/copies';
-import { BACKING_TEXT } from '../../storage/backing';
 import { PyQueue, warmUp } from './warmup';
 import { mapRefs, pyodidePath, PYODIDE_FILES, refsIn, type FileKind } from '../../files';
 
@@ -385,7 +384,8 @@ async function readLocal(file: File): Promise<Uint8Array> {
   } catch (e) {
     const name = (e as Error)?.name;
     if (name !== 'NotFoundError' && name !== 'NotReadableError') throw e;
-    throw { type: 'SourceMissing', message: BACKING_TEXT.sourceMissing } satisfies BackendErrorInfo;
+    // the browser's own words: the log's details only
+    throw { type: 'SourceMissing', message: 'source file not found', traceback: `${name}: ${(e as Error).message}` } satisfies BackendErrorInfo;
   }
 }
 
@@ -704,7 +704,7 @@ async function snapshotBytes(id: string, which: SnapDir = 'restore'): Promise<Ui
     fh = await (await snapDir(which)).getFileHandle(snapName(id));
   } catch (e) {
     if ((e as Error)?.name !== 'NotFoundError') throw e;
-    throw (which === 'datasets' ? { type: 'CopyLost', message: BACKING_TEXT.copyLost } : { type: 'NotFoundError', message: 'Restore point lost' }) satisfies BackendErrorInfo;
+    throw (which === 'datasets' ? { type: 'CopyLost', message: 'its browser copy is gone' } : { type: 'NotFoundError', message: 'Restore point lost' }) satisfies BackendErrorInfo;
   }
   const h = await (fh as any).createSyncAccessHandle();
   try {
@@ -1188,7 +1188,7 @@ async function route(id: number, method: string, params: any): Promise<string | 
   if (method === 'snapshot.delete') return ok(await snapshotDelete(params.id, params.dir));
   if (method === 'snapshot.copy') return ok(await snapshotCopy(params.from, params.to, params.dir, params.meta));
   if (method === 'snapshot.annotate') {
-    await annotateRecord(await snapDir('datasets'), params.id, { name: params.name, source: params.source });
+    await annotateRecord(await snapDir('datasets'), params.id, { name: params.name, source: params.source }, params.meta);
     return ok({});
   }
   if (method === 'snapshot.export') return snapshotExport(params.id, params.dir);

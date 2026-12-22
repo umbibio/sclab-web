@@ -6,41 +6,43 @@ import type { DatasetSource } from '../backend';
  *  folder can't be read any more (moved, deleted, rewritten). */
 export type Backing = 'ok' | 'copy-lost' | 'source-missing';
 
+/** The designer's words (verbatim). */
 export const BACKING_TEXT = {
-  copyLost: 'Browser copy lost · open the source again',
-  /** a dataset without a source (a merge): nothing to open again */
-  copyLostNoSource: 'Browser copy lost',
-  sourceMissing: 'Source file not found · locate it',
-  locate: 'Locate file…',
+  copyTag: 'Browser copy lost',
+  sourceTag: 'Source file not found',
+  copyStatus: 'Browser copy lost · open the source again',
+  sourceStatus: 'Source file not found · locate it',
+  openSource: 'Open source again',
   open: 'Open…',
-  different: (what: string) => `Different file · ${what}`,
+  locate: 'Locate file…',
+  linked: (file: string) => `Linked ${file}`,
+  differs: 'This file differs from the original · use it anyway?',
+  useIt: 'Use it',
+  loadCopy: (name: string) => `Can't load ${name} · its browser copy is gone`,
+  loadSource: (name: string) => `Can't load ${name} · source file not found`,
+  mergeCopy: (name: string) => `Can't merge · ${name}'s browser copy is gone`,
+  mergeSource: (name: string) => `Can't merge · ${name}'s source file isn't found`,
 };
 
-/** The row's text for a state ('' ok). */
-export function backingText(backing: Backing | undefined, hasSource = true): string {
-  if (backing === 'copy-lost') return hasSource ? BACKING_TEXT.copyLost : BACKING_TEXT.copyLostNoSource;
-  if (backing === 'source-missing') return BACKING_TEXT.sourceMissing;
-  return '';
-}
-
-const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+/** A state's tag in a row and its status line ('' ok). */
+export const backingTag = (b: Backing | undefined) => (b === 'copy-lost' ? BACKING_TEXT.copyTag : b === 'source-missing' ? BACKING_TEXT.sourceTag : '');
+export const backingStatus = (b: Backing | undefined) => (b === 'copy-lost' ? BACKING_TEXT.copyStatus : b === 'source-missing' ? BACKING_TEXT.sourceStatus : '');
 
 /** A read that failed because what it reads is gone or unreadable: the worker's typed errors, a DOMException by name,
  *  or its text alone (one that lost its name on the way). */
 export const isMissing = (e: { type: string; message: string }) =>
   /^(CopyLost|SourceMissing|NotFoundError|NotReadableError)$/.test(e.type) || /requested file or directory could not be found|requested file could not be read/i.test(e.message);
 
-/** A failed load or merge input as the typed error naming the dataset, "Can't load pbmc · browser copy lost · open the
- *  source again" · "Can't merge · pbmc · source file not found · locate it". `from`: what was being read. null: another
- *  kind of failure. */
+/** A failed load or merge input as the typed error naming the dataset (BACKING_TEXT). `from`: what was being read. null:
+ *  another kind of failure. */
 export function backingError(
   e: { type: string; message: string },
-  o: { name: string; from: 'copy' | 'source'; action: 'load' | 'merge'; hasSource?: boolean },
-): { type: 'CopyLost' | 'SourceMissing'; backing: Backing; message: string } | null {
+  o: { name: string; from: 'copy' | 'source'; action: 'load' | 'merge' },
+): { type: 'CopyLost' | 'SourceMissing'; backing: Exclude<Backing, 'ok'>; message: string } | null {
   if (!isMissing(e)) return null;
-  const backing: Backing = o.from === 'copy' ? 'copy-lost' : 'source-missing';
-  const head = o.action === 'merge' ? `Can't merge · ${o.name}` : `Can't load ${o.name}`;
-  return { type: o.from === 'copy' ? 'CopyLost' : 'SourceMissing', backing, message: `${head} · ${lower(backingText(backing, o.hasSource ?? true))}` };
+  const copy = o.from === 'copy';
+  const text = o.action === 'load' ? (copy ? BACKING_TEXT.loadCopy : BACKING_TEXT.loadSource) : copy ? BACKING_TEXT.mergeCopy : BACKING_TEXT.mergeSource;
+  return { type: copy ? 'CopyLost' : 'SourceMissing', backing: copy ? 'copy-lost' : 'source-missing', message: text(o.name) };
 }
 
 /** The files a source holds on this computer (the probe's: a folder's first one; a remote source: none). */
@@ -64,12 +66,23 @@ export async function sourceReadable(s: DatasetSource): Promise<boolean> {
   }
 }
 
-/** "name differs" · "size differs" · "name and size differ"; null: the same name and size. */
-export function fileDiff(was: { name: string; size: number }, now: { name: string; size: number }): string | null {
-  const name = was.name !== now.name;
-  const size = was.size !== now.size;
-  if (name && size) return 'name and size differ';
-  return name ? 'name differs' : size ? 'size differs' : null;
+/** A file up to this size is fingerprinted whole. */
+const WHOLE = 16 * 2 ** 20;
+const PARTS = 16;
+
+/** A short code of a file's contents, to know a re-picked file as the same one: its size and the SHA-256 of the file, or
+ *  of 16 evenly spaced 1 MB parts of a larger one (the first and last among them). null: it can't be read or hashed. */
+export async function fingerprint(file: Blob): Promise<string | null> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) return null;
+  try {
+    const part = 2 ** 20;
+    const data =
+      file.size <= WHOLE ? file : new Blob(Array.from({ length: PARTS }, (_, i) => file.slice(Math.floor((i * (file.size - part)) / (PARTS - 1)), Math.floor((i * (file.size - part)) / (PARTS - 1)) + part)));
+    const d = await crypto.subtle.digest('SHA-256', await data.arrayBuffer());
+    return `${file.size}:${[...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The browser's file dialog; null: closed without a file. Call from a click (it needs the user's gesture). */
