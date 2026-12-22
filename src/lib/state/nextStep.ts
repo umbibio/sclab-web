@@ -67,13 +67,14 @@ export function navButtons<T extends NextItem>(row: readonly T[], sel: string): 
 }
 
 /** The button beside Run: null on the last step and outside the row. Plain navigation ("Next · PCA") once this step is
- *  done with unchanged settings; else "Run, then PCA" (idle) or "Queue, then PCA" (busy): it runs or queues this step,
+ *  done with unchanged settings (its shortcut still runs: see StepPanel's keyThen); else "Run, then PCA" (idle) or "Queue, then PCA" (busy): it runs or queues this step,
  *  then opens the next one (never runs it). */
 export function thenButton(next: NextItem | null, o: { done: boolean; changed: boolean; queue: boolean; mac?: boolean }): { label: string; tip: string; run: boolean } | null {
   if (!next) return null;
   const name = nextName(next.label);
   const keys = NAV_TEXT.thenKeys(o.mac);
-  if (o.done && !o.changed) return { label: `Next · ${name}`, tip: nextTip(next.label), run: false };
+  // the shortcut always runs (a second pass through a workflow): only the click is plain navigation
+  if (o.done && !o.changed) return { label: `Next · ${name}`, tip: `Opens ${next.label} · ${keys} runs this step again first`, run: false };
   return o.queue
     ? { label: `Queue, then ${name}`, tip: `Queues this step and opens ${next.label} · ${keys}`, run: true }
     : { label: `Run, then ${name}`, tip: `Runs this step and opens ${next.label} · ${keys}`, run: true };

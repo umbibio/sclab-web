@@ -149,7 +149,7 @@ ok('beside Run: "Run, then X" idle, "Queue, then X" busy, plain "Next · X" when
   const nx = { key: 'pca', label: 'PCA' };
   assert.deepEqual(thenButton(nx, { done: false, changed: false, queue: false, mac: false }), { label: 'Run, then PCA', tip: 'Runs this step and opens PCA · Ctrl+Shift+Enter', run: true });
   assert.deepEqual(thenButton(nx, { done: true, changed: true, queue: true, mac: true }), { label: 'Queue, then PCA', tip: 'Queues this step and opens PCA · ⇧⌘↵', run: true });
-  assert.deepEqual(thenButton(nx, { done: true, changed: false, queue: true, mac: false }), { label: 'Next · PCA', tip: '', run: false });
+  assert.deepEqual(thenButton(nx, { done: true, changed: false, queue: true, mac: false }), { label: 'Next · PCA', tip: 'Opens PCA · Ctrl+Shift+Enter runs this step again first', run: false });
   assert.equal(thenButton(null, { done: false, changed: false, queue: false, mac: false }), null);
 });
 ok('keys: Ctrl/⌘+Enter, Ctrl/⌘+Shift+Enter, [ and ] outside fields, no plain Shift+Enter', () => {

@@ -23,6 +23,11 @@ Order within each group is the display order. Mod = ⌘ on Mac, Ctrl elsewhere. 
 | Previous step / next step | [ / ] |
 | Move a queued step | Space, then ↑ ↓, then Space |
 
+Mod+Shift+Enter always runs (or queues) the step, also one already run with the same settings, so a second pass
+through a workflow is the same key each time (user decision 2026-12-22). The "Next · PCA" button beside Run only
+navigates; its tooltip says the key runs the step again first. While the step runs or waits in the queue, the key only
+opens the next step.
+
 ## Plot
 | Action | Keys |
 | --- | --- |

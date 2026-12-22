@@ -200,6 +200,15 @@
     mine || mode === 'queued' ? thenButton(next, { done: true, changed: false, queue: false, mac }) : thenButton(next, { done: st === 'ok' && !ranOn, changed: steps.settingsChanged(name), queue: mode !== 'run', mac }),
   );
   const thenOff = $derived(!!then?.run && !canPrimary);
+  /** Ctrl/⌘+Shift+Enter: always run (or queue) this step, then open the next one, also when it already ran with these
+   *  settings (a second pass through the workflow; the "Next · PCA" click only navigates). While this step runs or
+   *  waits in the queue here, it only opens the next one. */
+  function keyThen() {
+    if (!next) return;
+    const to = next.key;
+    if (!mine && mode !== 'queued' && !primary()) return;
+    steps.pick(to);
+  }
   function runThen() {
     if (!then || !next) return;
     const to = next.key;
@@ -219,7 +228,7 @@
     if (a === 'primary' || a === 'then') {
       e.preventDefault();
       if (a === 'primary') primary();
-      else if (then && !thenOff) runThen();
+      else keyThen();
       return;
     }
     const to = a === 'prev' ? nav?.prev.item : nav?.next.item;
