@@ -161,30 +161,30 @@ def test_scrub_urls():
 def test_fetch_presigned_and_errors(root, comm, s3):
     fake, base = s3
     fake.objects["/b/data/p.h5ad"] = os.urandom(3 * 2**20 + 7)
-    st = ok(comm.call("dataset.fetch_url", {"url": signed(base, "/b/data/p.h5ad"), "name": "p.h5ad", "key": "a1b2c3d4"}, timeout=60))
+    st = ok(comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/p.h5ad"), "name": "p.h5ad", "key": "a1b2c3d4"}, timeout=60))
     assert st == {"path": "sclab-web-tmp/a1b2c3d4.h5ad", "name": "p.h5ad", "bytes": len(fake.objects["/b/data/p.h5ad"])}
     assert (root / st["path"]).read_bytes() == fake.objects["/b/data/p.h5ad"]
     assert clean(st)
     # a missing object: the browser path's wording, the URL without its query
-    r = comm.call("dataset.fetch_url", {"url": signed(base, "/b/data/none.h5ad"), "name": "none.h5ad"})
+    r = comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/none.h5ad"), "name": "none.h5ad"})
     assert r["ok"] is False and r["error"]["type"] == "HTTPError"
     assert r["error"]["message"] == f"Could not download {base}/b/data/none.h5ad: HTTP 404"
     assert clean(r)
     # nothing listening: Unreachable names the host and port only
-    r = comm.call("dataset.fetch_url", {"url": f"http://127.0.0.1:9/b/p.h5ad?{SIG}", "name": "p.h5ad"})
+    r = comm.call("dataset.fetch_url", {"trusted": True, "url": f"http://127.0.0.1:9/b/p.h5ad?{SIG}", "name": "p.h5ad"})
     assert r["ok"] is False and r["error"] == {**r["error"], "type": "Unreachable", "message": "The kernel can't reach 127.0.0.1:9"}
     assert clean(r)
     # a connection cut half way: Unreachable, nothing kept
     fake.objects["/b/data/q.h5ad"] = os.urandom(2**20 + 3)
-    r = comm.call("dataset.fetch_url", {"url": signed(base, "/b/data/q.h5ad", "cut=1"), "name": "q.h5ad", "key": "feedbeef"})
+    r = comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/q.h5ad", "cut=1"), "name": "q.h5ad", "key": "feedbeef"})
     assert r["ok"] is False and r["error"]["type"] == "Unreachable", r
     assert clean(r) and not [f for f in os.listdir(root / "sclab-web-tmp") if f.startswith("feedbeef")]
     # expired: LinkExpired, the partial file kept for the next try with the same key
     fake.objects["/b/data/r.h5ad"] = os.urandom(2**20 + 3)
-    r = comm.call("dataset.fetch_url", {"url": signed(base, "/b/data/r.h5ad", "expired=1"), "name": "r.h5ad", "key": "cafebabe"})
+    r = comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/r.h5ad", "expired=1"), "name": "r.h5ad", "key": "cafebabe"})
     assert r["ok"] is False and r["error"]["type"] == "LinkExpired" and r["error"]["message"] == "Download link expired"
     assert clean(r)
-    st = ok(comm.call("dataset.fetch_url", {"url": signed(base, "/b/data/r.h5ad", "expired=1"), "name": "r.h5ad", "key": "cafebabe"}))
+    st = ok(comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/data/r.h5ad", "expired=1"), "name": "r.h5ad", "key": "cafebabe"}))
     assert (root / st["path"]).read_bytes() == fake.objects["/b/data/r.h5ad"]
     assert ok(comm.call("dataset.drop_temp", {"path": st["path"]}))["deleted"] is True
     assert not [f for f in os.listdir(root / "sclab-web-tmp") if f.startswith(("cafebabe", "a1b2c3d4.h5ad.part"))]
@@ -196,7 +196,7 @@ def test_fetch_resumes_a_partial_file(root, comm, s3):
     fake.objects["/b/r.h5ad"] = data
     (root / "sclab-web-tmp").mkdir(exist_ok=True)
     (root / "sclab-web-tmp" / "0badc0de.h5ad.part").write_bytes(data[:1000])
-    st = ok(comm.call("dataset.fetch_url", {"url": signed(base, "/b/r.h5ad"), "name": "r.h5ad", "key": "0badc0de"}))
+    st = ok(comm.call("dataset.fetch_url", {"trusted": True, "url": signed(base, "/b/r.h5ad"), "name": "r.h5ad", "key": "0badc0de"}))
     assert fake.ranges[-1] == "bytes=1000-"
     assert (root / st["path"]).read_bytes() == data
 
@@ -207,13 +207,13 @@ def test_fetch_files_mtx(root, comm, s3):
     for n, b in files.items():
         fake.objects[f"/b/mtx/{n}"] = b
     lst = [{"name": n, "url": signed(base, f"/b/mtx/{n}", "expired=1" if n.startswith("bar") else ""), "bytes": len(b)} for n, b in files.items()]
-    r = comm.call("dataset.fetch_files", {"files": lst, "name": "mtx", "key": "abcdef12"})
+    r = comm.call("dataset.fetch_files", {"trusted": True, "files": lst, "name": "mtx", "key": "abcdef12"})
     # the last file's link expired: the first two are kept
     assert r["ok"] is False and r["error"]["type"] == "LinkExpired" and clean(r)
     got = sorted(os.listdir(root / "sclab-web-tmp" / "abcdef12"))
     assert got == ["features.tsv.gz", "matrix.mtx.gz"]
     n_gets = sum(v for (m, _p), v in fake.counts.items() if m == "GET")
-    st = ok(comm.call("dataset.fetch_files", {"files": lst, "name": "mtx", "key": "abcdef12"}))
+    st = ok(comm.call("dataset.fetch_files", {"trusted": True, "files": lst, "name": "mtx", "key": "abcdef12"}))
     assert sum(v for (m, _p), v in fake.counts.items() if m == "GET") == n_gets + 1  # only the missing file again
     assert st == {"path": "sclab-web-tmp/abcdef12", "name": "mtx", "bytes": sum(len(b) for b in files.values())}
     for n, b in files.items():

@@ -214,14 +214,14 @@ def http_root(tmp_path):
 def test_fetch_url_and_probe(root, comm, http_root):
     served, base = http_root
     (served / "pbmc.h5ad").write_bytes((root / "data/syn.h5ad").read_bytes())
-    pr = ok(comm.call("source.probe", {"url": base + "pbmc.h5ad"}))
+    pr = ok(comm.call("source.probe", {"trusted": True, "url": base + "pbmc.h5ad"}))
     assert pr["ok"] is True and pr["status"] == 200 and pr["bytes"] == (served / "pbmc.h5ad").stat().st_size
-    miss = ok(comm.call("source.probe", {"url": base + "missing.h5ad"}))
+    miss = ok(comm.call("source.probe", {"trusted": True, "url": base + "missing.h5ad"}))
     assert miss["ok"] is False and miss["status"] == 404
-    dead = ok(comm.call("source.probe", {"url": "http://127.0.0.1:9/x.h5ad", "timeout": 1}))
+    dead = ok(comm.call("source.probe", {"trusted": True, "url": "http://127.0.0.1:9/x.h5ad", "timeout": 1}))
     assert dead["ok"] is False and dead["status"] is None and dead["reason"]
 
-    rid = comm.request("dataset.fetch_url", {"url": base + "pbmc.h5ad"})
+    rid = comm.request("dataset.fetch_url", {"trusted": True, "url": base + "pbmc.h5ad"})
     st = ok(comm.reply(rid, timeout=60))
     assert st["name"] == "pbmc.h5ad" and st["path"].startswith("sclab-web-tmp/") and st["bytes"] == (served / "pbmc.h5ad").stat().st_size
     comm.drain(0.3)
@@ -230,7 +230,7 @@ def test_fetch_url_and_probe(root, comm, http_root):
     s = ok(comm.call("dataset.open", {"path": str(root / st["path"]), "name": st["name"]}, timeout=120))
     assert s["n_obs"] == 80
     assert ok(comm.call("dataset.drop_temp", {"path": st["path"]}))["deleted"] is True
-    r = comm.call("dataset.fetch_url", {"url": base + "missing.h5ad"})
+    r = comm.call("dataset.fetch_url", {"trusted": True, "url": base + "missing.h5ad"})
     assert r["ok"] is False
     assert not [f for f in os.listdir(root / "sclab-web-tmp") if f.endswith(".h5ad")]
 
@@ -269,7 +269,7 @@ def test_plugin_dataset_type_server_file_and_url(kernel, root, comm, http_root):
 
         served, base = http_root
         (served / "cells.fakecsv.gz").write_bytes(gzip.compress(csv.encode()))
-        got = ok(comm.call("dataset.fetch_url", {"url": base + "cells.fakecsv.gz"}, timeout=60))
+        got = ok(comm.call("dataset.fetch_url", {"trusted": True, "url": base + "cells.fakecsv.gz"}, timeout=60))
         assert got["name"] == "cells.fakecsv.gz" and got["path"].endswith(".fakecsv.gz")
         assert ok(comm.call("dataset.inspect", {"path": str(root / got["path"])}))["format"] == "plugin"
         s = ok(comm.call("dataset.open", {"path": str(root / got["path"]), "name": got["name"]}, timeout=120))

@@ -615,7 +615,7 @@ export class KernelBackend implements Backend {
     if (method === 'source.probe') {
       const pp = params as ParamsOf<'source.probe'>;
       return signFor(this.s3Auth, pp.url)
-        .then((url) => this.request('source.probe', { ...pp, url }, opts))
+        .then((url) => this.request('source.probe', { ...pp, url, trusted: true }, opts))
         .catch((e) => {
           throw this.clean(e);
         }) as Promise<ResultOf<M>>;
@@ -724,13 +724,14 @@ export class KernelBackend implements Backend {
    *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place), a 10x mtx folder of URLs downloaded into
    *  one folder (dataset.fetch_files). A URL in a credentialed bucket goes presigned (kernel/s3.ts fetchSigned: an
    *  expired link is signed again once). A file or folder from this browser, a .zarr in a credentialed bucket (read in
-   *  place, a request per chunk): Unsupported. */
+   *  place, a request per chunk): Unsupported. URLs here (and source.probe's) are the user's own picks, so `trusted`
+   *  (a local-network source is allowed); a URL that came in a link must not be. */
   private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
     if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
     const rpc = this.request.bind(this) as KernelRpc;
     const sign = (url: string) => signFor(this.s3Auth, url);
     if (source?.kind === 'url') {
-      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: true }, opts) as Promise<StagedFile>;
       if (isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
       const name = source.name ?? urlName(source.url);
       return fetchSigned(rpc, sign, { url: source.url, name }, opts).catch((e) => {

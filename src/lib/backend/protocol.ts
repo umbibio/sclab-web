@@ -1769,13 +1769,15 @@ export interface Methods {
    *  copied; FileNotFoundError when it isn't there. */
   'dataset.server_file': { params: { path: string }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a URL): the kernel downloads it to a temp file (progress "Downloading" in bytes);
-   *  a .zarr URL is read in place. */
-  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null }; result: StagedFile };
+   *  a .zarr URL is read in place. `trusted` (here, dataset.fetch_files and source.probe): the user typed or picked the
+   *  URL in the app, so it may name a private address; without it only public addresses are read, redirects included.
+   *  Never set it for a URL that came in a link. */
+  'dataset.fetch_url': { params: { url: string; name?: string | null; key?: string | null; trusted?: boolean }; result: StagedFile };
   /** Kernel only (`dataset.stage` of a 10x mtx folder of URLs): each file downloaded into one temp folder under the name
    *  sclab reads (progress "Downloading" over all files). URLs (here and in dataset.fetch_url) may be presigned (S3 with
    *  credentials kept in this browser): an expired one fails with type 'LinkExpired' and keeps what was downloaded for
    *  the next call with the same `key` (a hex id chosen by the browser). 'Unreachable': no answer from the host. */
-  'dataset.fetch_files': { params: { files: { name: string; url: string; bytes?: number }[]; name: string; key?: string | null }; result: StagedFile };
+  'dataset.fetch_files': { params: { files: { name: string; url: string; bytes?: number }[]; name: string; key?: string | null; trusted?: boolean }; result: StagedFile };
   /** Kernel only (Save to S3): PUT the temp file `path` to a presigned URL, or parts of it to presigned UploadPart URLs
    *  of a multipart upload the browser started (part n = bytes (n-1)·part_size on). Progress 'Uploading' (`base` + sent,
    *  of `total`). A refused or failed PUT is not thrown: `failed` says why (kind 'expired': the link ran out, the browser
@@ -1801,7 +1803,7 @@ export interface Methods {
   'result.xlsx_temp': { params: { key: string }; result: { path: string; bytes: number; filename: string } };
   /** Kernel only: can the kernel read this URL (HEAD, else a ranged GET; at most `timeout` s)? Never throws for a
    *  network error. */
-  'source.probe': { params: { url: string; timeout?: number }; result: { ok: boolean; status: number | null; bytes: number | null; reason: string } };
+  'source.probe': { params: { url: string; timeout?: number; trusted?: boolean }; result: { ok: boolean; status: number | null; bytes: number | null; reason: string } };
   /** The stored cell masks (`selection.store`) as positions: a replay in the other backend stores them again. */
   'selection.masks': { params: Record<string, never>; result: { masks: Record<string, number[]> } };
   'dataset.summary':{ params: Record<string, never>; result: DatasetSummary };

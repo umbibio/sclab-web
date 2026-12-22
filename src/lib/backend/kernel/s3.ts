@@ -62,9 +62,9 @@ export async function fetchSigned(
   const one = 'url' in src;
   for (let attempt = 0; ; attempt++) {
     try {
-      if (one) return await rpc('dataset.fetch_url', { url: await sign(src.url), name: src.name, key }, opts);
+      if (one) return await rpc('dataset.fetch_url', { url: await sign(src.url), name: src.name, key, trusted: true }, opts);
       const files = await Promise.all(src.files.map(async (f) => ({ name: f.name, url: await sign(f.url), ...(f.bytes ? { bytes: f.bytes } : {}) })));
-      return await rpc('dataset.fetch_files', { files, name: src.name, key }, opts);
+      return await rpc('dataset.fetch_files', { files, name: src.name, key, trusted: true }, opts);
     } catch (e) {
       if (isType(e, 'LinkExpired') && attempt === 0) continue;
       // the kernel keeps a download whose link expired (for the second try): it is not coming

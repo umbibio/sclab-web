@@ -19,9 +19,11 @@ can also load a copy of its own sources under another package name.
 from __future__ import annotations
 
 import contextlib
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import time
 from typing import Any
@@ -516,6 +518,125 @@ def _check_url(url: str) -> None:
         raise ValueError(f"Not an http(s) URL: {_plain(url)}")
 
 
+# ---------------------------------------------------------------- which URLs the kernel reads
+# A URL can come from somebody else (a shared link), and this machine reaches addresses that person can't (the LAN,
+# loopback, a cloud's metadata service). So a URL and every redirect hop are checked, in one of two modes:
+#  - strict (the default): the URL and each hop name a public address.
+#  - trusted (the user typed or picked the URL in the app): any address (a MinIO on the LAN or 127.0.0.1), but a
+#    public URL does not redirect to a private one. Never send ``trusted`` for a URL that came in a link.
+# In both: http(s) only, never from https to http, at most MAX_REDIRECTS hops.
+# DNS rebinding: a name is resolved for the check and again to connect, and may answer differently; so the address
+# actually connected to is checked too, before the request is sent. Through the environment's proxy the proxy resolves
+# the name, so only the first check applies.
+# Not covered: a .zarr URL is read in place by zarr's own HTTP store, which follows redirects itself (strict: refused).
+# The browser backend (pyodide/worker.ts download) needs none of this: its fetch runs as the user's own browser.
+
+MAX_REDIRECTS = 5
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+_PRIVATE = "private address refused"
+_PRIVATE_HOP = "redirect to a private address refused"
+
+
+def _public_address(ip: str) -> bool:
+    """Is ``ip`` an address of the public internet: not private, loopback, link-local (169.254.169.254), shared
+    (100.64/10), multicast, reserved or unspecified. An IPv6 address that carries an IPv4 one is judged by that."""
+    a = ipaddress.ip_address(ip.split("%", 1)[0])
+    if a.version == 6:
+        v4 = a.ipv4_mapped or a.sixtofour or (ipaddress.IPv4Address(a.packed[-4:]) if a in _NAT64 else None)
+        a = v4 or a
+    return a.is_global and not (a.is_multicast or a.is_reserved or a.is_unspecified)
+
+
+def _is_public(url: str) -> bool | None:
+    """Whether every address of ``url``'s host is public; None when the name can't be resolved."""
+    from urllib.parse import urlsplit
+    from urllib.request import Request
+
+    try:
+        u = urlsplit("//" + Request(url).host)  # the host as urllib will connect to it
+        found = socket.getaddrinfo(u.hostname, u.port or 80, type=socket.SOCK_STREAM)
+    except (OSError, ValueError):
+        return None
+    return bool(found) and all(_public_address(i[4][0]) for i in found)
+
+
+def _refused(url: str, reason: str) -> HTTPError:
+    e = HTTPError(f"Could not download {_url_name(url)}: {reason}")
+    e.reason = reason
+    return e
+
+
+def _open(req, timeout: float, trusted: bool):
+    """urlopen of ``req`` with the checks above. Raises HTTPError (refused) or Unreachable, else as urlopen."""
+    from functools import partial
+    from http.client import HTTPConnection, HTTPSConnection
+    from urllib.parse import urlsplit
+    from urllib.request import HTTPHandler, HTTPRedirectHandler, HTTPSHandler, build_opener
+
+    url = req.full_url
+    _check_url(url)
+    public_only = trusted is not True
+    hops = 0
+    origin_public = None  # where a trusted URL itself connected (not through a proxy)
+
+    def require_public(target: str, reason: str) -> None:
+        found = _is_public(target)
+        if found is False:
+            raise _refused(url, reason)
+        if found is None and trusted is not True:
+            raise Unreachable(f"The kernel can't reach {_host(target)}")
+
+    def checked(base, proxied: bool):
+        class Connection(base):
+            def connect(self):
+                nonlocal origin_public
+                super().connect()
+                if proxied:
+                    return
+                public = _public_address(self.sock.getpeername()[0])
+                if public_only and not public:
+                    self.close()
+                    raise _refused(url, _PRIVATE_HOP if hops else _PRIVATE)
+                if not hops:
+                    origin_public = public
+
+        return Connection
+
+    def proxied(r) -> bool:
+        return bool(r.has_proxy() or r._tunnel_host)
+
+    class Plain(HTTPHandler):
+        def http_open(self, r):
+            return self.do_open(checked(HTTPConnection, proxied(r)), r)
+
+    class Secure(HTTPSHandler):
+        def https_open(self, r):
+            return self.do_open(partial(checked(HTTPSConnection, proxied(r)), context=self._context), r)
+
+    class Redirects(HTTPRedirectHandler):
+        max_repeats = max_redirections = MAX_REDIRECTS + 1  # a loop is counted here, not by urllib
+
+        def redirect_request(self, r, fp, code, msg, headers, newurl):
+            nonlocal hops, public_only
+            hops += 1
+            if hops > MAX_REDIRECTS:
+                raise _refused(url, "too many redirects")
+            scheme = urlsplit(newurl).scheme.lower()
+            if scheme not in ("http", "https"):
+                raise _refused(url, "redirect to a non-http(s) URL refused")
+            if scheme == "http" and urlsplit(r.full_url).scheme.lower() == "https":
+                raise _refused(url, "redirect from https to http refused")
+            if not public_only:  # trusted: private is refused only for a URL that is public itself
+                public_only = origin_public if origin_public is not None else _is_public(url) is not False
+            if public_only:
+                require_public(newurl, _PRIVATE_HOP)
+            return super().redirect_request(r, fp, code, msg, headers, newurl)
+
+    if public_only:
+        require_public(url, _PRIVATE)
+    return build_opener(Redirects, Plain, Secure).open(req, timeout=timeout)
+
+
 def _refusal(e) -> tuple[int, str | None, bool]:
     """An error answer's status, S3 code, and whether it says a presigned URL expired."""
     try:
@@ -540,20 +661,20 @@ def _total_of(r, have: int) -> int | None:
     return have + n if n else None
 
 
-def _get(url: str, part: str, on_bytes) -> int:
+def _get(url: str, part: str, on_bytes, trusted: bool = False) -> int:
     """GET ``url`` into ``part``; a partial file already there is continued with a Range request (a server that
     ignores Range sends it whole again). ``on_bytes(have, total)`` per chunk. Returns the size. Raises LinkExpired,
-    HTTPError or Unreachable, with no query string in the message."""
+    HTTPError or Unreachable, with no query string in the message. ``trusted``: see _open."""
     from http.client import HTTPException
     from urllib.error import HTTPError as UrlHTTPError
     from urllib.error import URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
 
     _check_url(url)
     have = os.path.getsize(part) if os.path.exists(part) else 0
     headers = {"User-Agent": "sclab-web", **({"Range": f"bytes={have}-"} if have else {})}
     try:
-        r = urlopen(Request(url, headers=headers), timeout=60)
+        r = _open(Request(url, headers=headers), 60, trusted)
     except UrlHTTPError as e:
         status, _code, expired = _refusal(e)
         if status == 416 and have:
@@ -601,14 +722,17 @@ def _temp_target(key: str | None, suffix: str) -> tuple[str, str]:
 
 
 @rpc.method("dataset.fetch_url")
-def fetch_url(url: str, name: str | None = None, key: str | None = None):
+def fetch_url(url: str, name: str | None = None, key: str | None = None, trusted: bool = False):
     """Download a URL's file to a temp file on the kernel machine (progress "Downloading" in bytes): the staged file
     dataset.open reads. ``url`` may be presigned (S3 with credentials kept in the browser): ``name`` then comes from
     the browser. A .zarr URL is not downloaded: sclab reads it in place (dataset.view). Cancel (KeyboardInterrupt) and
     a failure delete the partial file, except LinkExpired: the browser signs the URL again and calls with the same
-    ``key``, and the download continues where it stopped."""
+    ``key``, and the download continues where it stopped. ``trusted``: the user typed or picked the URL in the app
+    (_open); without it only public addresses are read, and no .zarr (its reads can't be checked)."""
     name = name or _url_name(url)
     if name.lower().endswith(".zarr") or url.rstrip("/").lower().endswith(".zarr"):
+        if trusted is not True:
+            raise _refused(url, "a .zarr is read in place, its redirects unchecked: refused")
         return {"path": url, "name": name, "bytes": 0}
     # a plugin's type keeps its whole suffix (".foo.gz"): sclab picks the reader by it
     found = rpc.plugin_reader(name)
@@ -616,7 +740,7 @@ def fetch_url(url: str, name: str | None = None, key: str | None = None):
     rel, p = _temp_target(key, suffix)
     prog = rpc.S.progress
     try:
-        n = _get(url, p + ".part", lambda have, total: prog is not None and prog("Downloading", have, total))
+        n = _get(url, p + ".part", lambda have, total: prog is not None and prog("Downloading", have, total), trusted)
         os.replace(p + ".part", p)
     except LinkExpired:
         raise
@@ -628,11 +752,11 @@ def fetch_url(url: str, name: str | None = None, key: str | None = None):
 
 
 @rpc.method("dataset.fetch_files")
-def fetch_files(files: list, name: str, key: str | None = None):
+def fetch_files(files: list, name: str, key: str | None = None, trusted: bool = False):
     """Download a folder's files (a 10x mtx folder: ``files`` = ``[{name, url, bytes?}]``, each under the name sclab
     reads) into one temp folder; ``url`` may be presigned. Progress "Downloading" over all files (a total when every
     size is known). ``{path, name, bytes}``. Failures as dataset.fetch_url: LinkExpired keeps the files done and the
-    partial one for the next call with the same ``key``."""
+    partial one for the next call with the same ``key``. ``trusted``: as dataset.fetch_url."""
     rel, d = _temp_target(key, "")
     os.makedirs(d, exist_ok=True)
     sizes = [f.get("bytes") for f in files]
@@ -647,7 +771,7 @@ def fetch_files(files: list, name: str, key: str | None = None):
                 before += os.path.getsize(dest)
                 continue
             base = before
-            n = _get(str(f["url"]), dest + ".part", lambda have, _t: prog is not None and prog("Downloading", base + have, total))
+            n = _get(str(f["url"]), dest + ".part", lambda have, _t: prog is not None and prog("Downloading", base + have, total), trusted)
             os.replace(dest + ".part", dest)
             before += n
     except LinkExpired:
@@ -660,12 +784,13 @@ def fetch_files(files: list, name: str, key: str | None = None):
 
 
 @rpc.method("source.probe")
-def source_probe(url: str, timeout: float = 4.0):
+def source_probe(url: str, timeout: float = 4.0, trusted: bool = False):
     """Can the kernel read ``url`` (plain or presigned)? A HEAD request (a GET of the first byte where HEAD is
-    refused), at most ``timeout`` seconds. ``{ok, status, bytes, reason}``; never raises for a network error."""
+    refused), at most ``timeout`` seconds. ``{ok, status, bytes, reason}``; never raises for a network error or a
+    refused URL. ``trusted``: as dataset.fetch_url."""
     from urllib.error import HTTPError as UrlHTTPError
     from urllib.error import URLError
-    from urllib.request import Request, urlopen
+    from urllib.request import Request
 
     probe = url.rstrip("/") + "/zarr.json" if url.rstrip("/").lower().endswith(".zarr") else url
     attempts = [Request(probe, method="HEAD"), Request(probe, headers={"Range": "bytes=0-0"})]
@@ -673,7 +798,7 @@ def source_probe(url: str, timeout: float = 4.0):
     for i, req in enumerate(attempts):
         req.add_header("User-Agent", "sclab-web")
         try:
-            with urlopen(req, timeout=float(timeout)) as r:
+            with _open(req, float(timeout), trusted) as r:
                 rng = r.headers.get("Content-Range") or ""
                 n = int(rng.rsplit("/", 1)[-1]) if "/" in rng and rng.rsplit("/", 1)[-1].isdigit() else int(r.headers.get("Content-Length") or 0)
                 return {"ok": True, "status": int(r.status), "bytes": n or None, "reason": ""}
@@ -681,7 +806,10 @@ def source_probe(url: str, timeout: float = 4.0):
             if i == 0 and e.code in (403, 405, 501):
                 continue  # HEAD refused (or a URL presigned for GET): try a ranged GET
             return {"ok": False, "status": int(e.code), "bytes": None, "reason": f"HTTP {e.code}"}
-        except (URLError, OSError, ValueError) as e:
+        except HTTPError as e:
+            reason = e.reason
+            break
+        except (URLError, OSError, ValueError, Unreachable) as e:
             reason = scrub_urls(str(getattr(e, "reason", "") or e) or type(e).__name__)
             break
     return {"ok": False, "status": None, "bytes": None, "reason": reason}
