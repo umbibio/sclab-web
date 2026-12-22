@@ -3077,7 +3077,8 @@ def _find_results() -> list[dict]:
             continue
         if "contrast" not in t.columns or "gene" not in t.columns:
             continue
-        p = dict(entry["params"])
+        # read back from a file, lists are arrays
+        p = {k: v.tolist() if hasattr(v, "tolist") else v for k, v in entry["params"].items()}
         rec = (registry or {}).get(key)
         hid = rec.get("history") if rec else None
         if hid is None:
@@ -3477,6 +3478,15 @@ def result_dotplot(key: str, identity: str | None = None, groupby: str | None = 
         at = [uniq.index(g) for g in names]
         mean = df["mean"].to_numpy(dtype=np.float32).reshape(ng, nu).T[at]
         frac = df["fraction"].to_numpy(dtype=np.float32).reshape(ng, nu).T[at]
+    else:  # no gene passes the cut-off: the groups with cells all the same
+        col = pd.Categorical(adata.obs[groupby])
+        codes = col.codes
+        if subset:
+            codes = codes[(adata.obs[cik].astype(str) == str(identity)).to_numpy()]
+        counts = np.bincount(codes[codes >= 0], minlength=len(col.categories))
+        groups = [str(g) for g, n in zip(col.categories, counts) if n]
+        n_cells = [int(n) for n in counts if n]
+        mean = frac = np.zeros((0, len(groups)), dtype=np.float32)
     _BUFFERS.update(mean=np.ascontiguousarray(mean, dtype=np.float32), fraction=np.ascontiguousarray(frac, dtype=np.float32))
     return {"genes": names, "bands": bands, "groupby": groupby, "groups": groups, "n_cells": n_cells,
             "layer": layer, "values": "log2cpm" if cpm else "layer", "missing": missing, "short": short,
