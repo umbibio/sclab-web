@@ -12,7 +12,7 @@
 //      merged · removed from the list"), saved somewhere it can be read again: its source, Not loaded like any other;
 //   4. Remove: always asks, unsaved adds its clause and Save…, several, the current one switches, no Undo;
 //   5. a Not loaded row clicked: the size check passes (loads at once, chip "Loading pbmc-12k"), warns (the size check
-//      dialog, loading into the same row), the source gone ("Can't load gone · the original file isn't available",
+//      dialog, loading into the same row), the source gone ("Can't load gone · source file not found · locate it",
 //      Remove, Open…).
 //
 //   node scripts/test-dataset-switcher-ui.mjs
@@ -445,9 +445,9 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   datasets.toggleMenu();
   datasets.pick(Z.id);
   await until(() => datasets.dialog?.kind === 'gone', 'the source-gone ask');
-  eq([datasets.askView.title, datasets.askView.line, datasets.menu], ["Can't load gone", "the original file isn't available · Remove also drops its History", false], '"Can\'t load gone · the original file isn\'t available"');
+  eq([datasets.askView.title, datasets.askView.line, datasets.menu], ["Can't load gone", "source file not found · locate it · Remove also drops its History", false], '"Can\'t load gone · source file not found · locate it"');
   const h = html(DatasetDialog);
-  order(text(h), ["Can't load gone", "the original file isn't available · Remove also drops its History", 'Cancel', 'Remove', 'Open…'], 'Cancel, Remove and Open…');
+  order(text(h), ["Can't load gone", 'source file not found · locate it · Remove also drops its History', 'Cancel', 'Remove', 'Open…', 'Locate file…'], 'Cancel, Remove, Open… and Locate file…');
   datasets.goneOpen();
   eq([datasets.dialog, datasets.loaderOpen], [null, true], 'Open…: the loader');
   datasets.loaderOpen = false;

@@ -17,6 +17,8 @@
 // Remove takes rows off the list with their History. Either on the current one switches to the next loaded dataset.
 // Clicking a Not loaded row runs the size check (loadNotLoaded).
 import { viewerMode } from '../viewer/mode';
+import { BACKING_TEXT, backingError, backingText, fileDiff, isLocalSource, pickFile, sourceReadable, type Backing } from '../storage/backing';
+import type { CopyMeta } from '../storage/copies';
 import type { DatasetInfo, DatasetSource, DatasetSummary, ExpressionChoice, HistoryEntry, LiveDataset, MergeInput, MergePreview } from '../backend';
 import { choiceParams, reopenChoice } from './expression';
 import { baseName } from '../download';
@@ -34,6 +36,7 @@ import { copyName, DS_TEXT } from '../pages';
 import { log } from './log.svelte';
 import { plotData } from './plotData.svelte';
 import { plots, withScales, type PlotControls } from './plots.svelte';
+import { storagePersist } from './storagePersist.svelte';
 import { results } from './results.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { bytesPair, LOAD_TITLE, steps, type H5adCopy } from './steps.svelte';
@@ -77,6 +80,8 @@ export interface DsRecord {
   /** its browser copy: bytes (null: none) and the history length it holds */
   copy: number | null;
   copyHist: number;
+  /** what it loads from is gone, as last checked (checkBacking, a failed load or merge); absent: ok */
+  backing?: Backing;
   /** history length when clean (-1: never, a merge until exported) and at the last export */
   baseHist: number;
   savedHist: number | null;
@@ -141,6 +146,8 @@ export interface MergeForm {
   error: string;
   /** the last lowest median counts (Equalize depth's hint) and the inputs it was for */
   lowMedian: { key: string; value: number } | null;
+  /** the input whose local file the error is about: "Locate file…" */
+  locate?: string | null;
 }
 
 /** The asks of Unload and Remove (one dataset or several: the Datasets page's bulk bar) and a Not loaded dataset whose
@@ -178,6 +185,8 @@ export const DS_ACT_TEXT = {
   removed: (name: string) => `Removed ${name}`,
   removedN: (n: number) => `Removed ${n} datasets`,
   gone: (name: string) => `Can't load ${name} · the original file isn't available · Remove also drops its History`,
+  /** the same for a file or folder on this computer (BACKING_TEXT.sourceMissing) */
+  goneLocal: (name: string) => `Can't load ${name} · source file not found · locate it · Remove also drops its History`,
   loading: (name: string) => `Loading ${name}`,
 };
 
@@ -188,6 +197,8 @@ export interface DsAskView {
   line: string;
   note: string;
   save: string | null;
+  /** the source-gone ask of a picked file: "Locate file…" */
+  locate?: string | null;
 }
 
 /** The words of datasets live in a Jupyter kernel's memory (design 2026-12-10; sizes decimal, NBSP from gb). */
@@ -229,7 +240,7 @@ const firstLine = (s: string) => s.split('\n')[0];
 const isInterrupt = (t: string) => t === 'Cancelled' || t === 'KeyboardInterrupt';
 /** A read that failed because its source isn't there (a file moved or deleted, a URL gone). */
 const isGone = (e: { type: string; message: string }) =>
-  /^(FileNotFoundError|NotFoundError|NotReadableError)$/.test(e.type) || /\b404\b|not found|no such file/i.test(e.message);
+  /^(SourceMissing|FileNotFoundError|NotFoundError|NotReadableError)$/.test(e.type) || /\b404\b|not found|no such file/i.test(e.message);
 
 /** Rename and merge names (LayoutB dsNameErr): not empty, no "/", not used (case-insensitive). */
 export function nameError(name: string, list: DsRecord[], exceptId = ''): string {
@@ -280,6 +291,10 @@ class Datasets {
   private seq = 0;
   /** merge inputs Python holds (merge.stage), by dataset id */
   private read = new Set<string>();
+  /** browser copies written so far: a check that started before one is out of date */
+  private writes = 0;
+  /** the file dialog of "Locate file…" (tests replace it) */
+  pickFile: () => Promise<File | null> = () => pickFile();
 
   constructor() {
     steps.exportedHooks.push(() => this.markSaved());
@@ -288,6 +303,8 @@ class Datasets {
     setLiveOthers(() => this.liveRecs.filter((d) => d.id !== this.currentId));
     setCurrentName(() => this.current?.name);
     runtime.onBackend = () => void this.syncLive();
+    // a session started, or Python restarted: are the listed datasets' copies and files still there?
+    runtime.onReady(() => void this.checkBacking());
     runtime.onKernelChanged = (how) => this.kernelChanged(how);
   }
 
@@ -344,12 +361,128 @@ class Datasets {
   /** A switcher row's second line: "8,057 × 18,210 · Saved", "… · Unsaved changes" (amber), "Not loaded"; a row kept
    *  in a kernel left: "… · In kernel". */
   rowLine(r: DsRecord): { shape: string; status: string; amber: boolean } {
+    const gone = this.backingLine(r);
+    if (gone) return { shape: '', status: gone, amber: true };
     if (this.notLoaded(r)) return { shape: '', status: DS_ACT_TEXT.notLoaded, amber: false };
     const [n, g] = this.shapeOf(r);
     const shape = `${fmtInt(n)} × ${fmtInt(g)}`;
     if (this.isParked(r)) return { shape, status: LIVE_TEXT.parked, amber: false };
     const unsaved = this.editOf(r) === 'Modified';
     return { shape, status: unsaved ? DS_ACT_TEXT.unsaved : DS_ACT_TEXT.saved, amber: unsaved };
+  }
+
+  // ---------------------------------------------------------------- what a dataset loads from
+
+  /** A row's "Browser copy lost · …" or "Source file not found · …" ('' fine: in memory, or all there). */
+  backingLine(r: DsRecord): string {
+    if (r.id === this.currentId || this.isLive(r) || this.isParked(r)) return '';
+    if (r.backing === 'copy-lost' && this.noStore) return '';
+    return backingText(r.backing, !!r.source);
+  }
+
+  /** Its browser copy is gone (the record still says it had one, so nothing reads its source in its place unasked). */
+  private copyGone(r: DsRecord): boolean {
+    return r.backing === 'copy-lost' && r.id !== this.currentId;
+  }
+
+  /**
+   * Check every listed dataset's backing (a session started or restored, the Datasets page opened): a browser copy still
+   * in storage, a local file still readable. The current one's lost copy is only marked out of date (its data is in
+   * memory: it is written again when it leaves).
+   */
+  async checkBacking(): Promise<void> {
+    const writes = this.writes;
+    let stored: Set<string> | null = null;
+    if (!this.noStore && this.list.some((d) => d.copy != null)) {
+      try {
+        stored = new Set((await runtime.backend.call('snapshot.list', { dir: COPY_DIR })).map((s) => s.id));
+      } catch {
+        /* storage can't be read now: nothing learned */
+      }
+    }
+    const fromSource = (r: DsRecord) => r.id !== this.currentId && r.live == null && (this.noStore || r.copy == null) && isLocalSource(r.source);
+    const probed = await Promise.all(this.list.filter(fromSource).map(async (r) => ({ id: r.id, source: r.source, ok: await sourceReadable(r.source!) })));
+    if (writes !== this.writes) return;
+    for (const r of this.list) {
+      if (r.live != null) continue;
+      const p = probed.find((x) => x.id === r.id && x.source === r.source);
+      if (p && fromSource(r)) this.setBacking(r, p.ok ? 'ok' : 'source-missing');
+      else if (stored && r.copy != null) {
+        const has = stored.has(copyId(r));
+        if (r.id === this.currentId) {
+          if (!has) r.copyHist = -1;
+          this.setBacking(r, 'ok');
+        } else this.setBacking(r, has ? 'ok' : 'copy-lost');
+      }
+    }
+  }
+
+  private setBacking(r: DsRecord, b: Backing) {
+    if ((r.backing ?? 'ok') === b) return;
+    r.backing = b;
+    if (b !== 'ok') log.event(`${r.name} · ${backingText(b, !!r.source)}`);
+  }
+
+  /** A load or a merge input of `r` failed: when what it read is gone, `r` is marked and the error is the typed one that
+   *  names it (storage/backing.ts). null: another failure. */
+  private noteMissing(r: DsRecord, e: { type: string; message: string }, from: 'copy' | 'source', action: 'load' | 'merge' = 'load') {
+    // a URL or a server file keeps its own errors (the source-gone ask)
+    if (from === 'source' && !isLocalSource(r.source)) return null;
+    const x = backingError(e, { name: r.name, from, action, hasSource: !!r.source });
+    if (x) this.setBacking(r, x.backing);
+    return x;
+  }
+
+  /** The error toast of a lost copy or a missing file, with its way out: Open… (the source) or Locate file…. */
+  private missingToast(r: DsRecord, x: { backing: Backing; message: string }) {
+    const act =
+      x.backing === 'copy-lost'
+        ? r.source
+          ? { label: BACKING_TEXT.open, run: () => void this.openAgain(r.id) }
+          : null
+        : r.source?.kind === 'file'
+          ? { label: BACKING_TEXT.locate, run: () => void this.locate(r.id, () => void this.loadNotLoaded(r.id)) }
+          : null;
+    toasts.push('error', x.message, act);
+  }
+
+  /** After "Browser copy lost": the dataset loads from its source again, into its row. */
+  async openAgain(id: string): Promise<void> {
+    const r = this.rec(id);
+    if (!r?.source || this.block || !this.copyGone(r)) return;
+    this.toNotLoaded(r);
+    await this.loadNotLoaded(id);
+  }
+
+  /**
+   * "Locate file…": pick the dataset's source file again. A different name or size warns ("Different file · size
+   * differs"), the picked file is its source all the same; then `retry` (the load or the merge preview that failed).
+   */
+  async locate(id: string, retry?: () => void): Promise<void> {
+    const r = this.rec(id);
+    if (r?.source?.kind !== 'file' || this.block) return;
+    const file = await this.pickFile();
+    if (!file || !this.list.includes(r) || r.source?.kind !== 'file') return;
+    const diff = fileDiff(r.source.file, file);
+    if (diff) toasts.push('warning', BACKING_TEXT.different(diff));
+    const src: DatasetSource = { kind: 'file', file };
+    Object.assign(r, { source: src, sha256: undefined, backing: 'ok' as Backing, ...(diff ? { info: null, openSecs: null } : {}) });
+    if (r.id === this.currentId) dataset.source = src;
+    if (r.copy != null) this.annotate(r, { source: this.copyMeta(r).source });
+    log.event(`${r.name} · its source is ${file.name}`);
+    if (this.dialog?.kind === 'gone' && this.dialog.id === id) this.dialog = null;
+    retry?.();
+  }
+
+  /** What a browser copy's record says of `r` (storage/copies.ts). */
+  private copyMeta(r: DsRecord, name = r.name): CopyMeta {
+    const [n_obs, n_vars] = this.shapeOf(r);
+    return { name, n_obs, n_vars, source: r.source ? { kind: r.source.kind, label: sourceName(r.source) } : null };
+  }
+
+  private annotate(r: DsRecord, patch: { name?: string; source?: CopyMeta['source'] }) {
+    if (this.noStore) return;
+    void runtime.backend.call('snapshot.annotate', { id: copyId(r), ...patch }).catch(() => {});
   }
 
   /** Where a row lives (the switcher's and the Datasets page's location icon): a kernel's memory or this browser. */
@@ -648,7 +781,7 @@ class Datasets {
   isLoaded(r: DsRecord): boolean {
     if (r.id === this.currentId) return true;
     if (this.noStore) return this.isLive(r);
-    return r.copy != null && !this.isParked(r);
+    return r.copy != null && !this.isParked(r) && !this.copyGone(r);
   }
 
   /** Not loaded: it loads from its source again (a row kept in a kernel left is neither). */
@@ -672,6 +805,11 @@ class Datasets {
       void this.activate(id);
       return;
     }
+    if (this.copyGone(r) && !this.noStore) {
+      this.closeMenu();
+      this.missingToast(r, { backing: 'copy-lost', message: backingError({ type: 'CopyLost', message: '' }, { name: r.name, from: 'copy', action: 'load', hasSource: !!r.source })!.message });
+      return;
+    }
     if (r.copy != null && !this.noStore) {
       void this.switchTo(id, false);
       return;
@@ -693,20 +831,7 @@ class Datasets {
   /** Its source can be read: a local file (or a folder's first file) still there; a URL or a server file is tried by the
    *  load itself (a failure to find it asks as here). */
   async sourceThere(r: DsRecord): Promise<boolean> {
-    const s = r.source;
-    if (!s) return false;
-    const probe = async (f: File) => void (await f.slice(0, 1).arrayBuffer());
-    try {
-      if (s.kind === 'file') await probe(s.file);
-      else if (s.kind === 'dir' && s.files[0]) await probe(s.files[0].file);
-      else if (s.kind === 'mtx') {
-        const f = s.files.find((x) => x.file)?.file;
-        if (f) await probe(f);
-      }
-      return true;
-    } catch {
-      return false;
-    }
+    return !!r.source && sourceReadable(r.source);
   }
 
   /**
@@ -719,9 +844,11 @@ class Datasets {
     const r = this.rec(id);
     if (!r || this.block || !this.notLoaded(r)) return;
     if (!(await this.sourceThere(r))) {
+      if (isLocalSource(r.source)) this.setBacking(r, 'source-missing');
       this.dialog = { kind: 'gone', id };
       return;
     }
+    this.setBacking(r, 'ok');
     const level = this.sizeLevel(r);
     if (level !== 'ok') {
       this.add(this.pickFrom);
@@ -729,6 +856,7 @@ class Datasets {
         await dataset.prepare(r.source!);
       } catch (e) {
         if (isGone(toErrorInfo(e))) {
+          this.noteMissing(r, toErrorInfo(e), 'source');
           dataset.error = null;
           this.loaderOpen = false;
           this.dialog = { kind: 'gone', id };
@@ -766,7 +894,7 @@ class Datasets {
    *  current dataset leaves (a clean one turns Not loaded then, and opening it again stays a new entry). */
   reusableFor(src: DatasetSource | undefined): string | null {
     if (!src) return null;
-    return this.list.find((d) => d.id !== this.currentId && d.copy == null && d.live == null && d.source && sameSource(d.source, src))?.id ?? null;
+    return this.list.find((d) => d.id !== this.currentId && (d.copy == null || d.backing === 'copy-lost') && d.live == null && d.source && sameSource(d.source, src))?.id ?? null;
   }
 
   /** The picker opened a new dataset (dataset.summary is it): a record, now the current one. `reuse`: the Not loaded
@@ -841,10 +969,14 @@ class Datasets {
   private async writeCopy(r: DsRecord) {
     const st = await runtime.backend.call('snapshot.status', {});
     if (!st.available) throw new Error(`Can't save ${r.name} · no browser storage · export it first`);
-    const info = await runtime.backend.call('snapshot.save', { id: copyId(r), dir: COPY_DIR });
+    this.writes++;
+    const info = await runtime.backend.call('snapshot.save', { id: copyId(r), dir: COPY_DIR, meta: this.copyMeta(r) });
+    this.writes++;
     r.copy = info.bytes;
     r.copyHist = doneLen(dataset.summary?.history);
+    r.backing = 'ok';
     this.seed(r);
+    void storagePersist.afterSave();
     log.event(`${r.name} · saved to browser storage · ${gb(info.bytes)}`);
   }
 
@@ -909,6 +1041,7 @@ class Datasets {
     this.currentId = r.id;
     this.lastId = null;
     this.loaderOpen = false;
+    r.backing = 'ok';
     await this.prepare(r);
     if (from === 'copy') this.seed(r);
   }
@@ -1024,6 +1157,7 @@ class Datasets {
       const err = toErrorInfo(e);
       if (err.type === 'Stopped' || !steps.datasetJobIs(t)) return; // Stop brings back the dataset left (stopLoad)
       const cancelled = isInterrupt(err.type);
+      const missing = cancelled ? null : this.noteMissing(r, err, from === 'copy' ? 'copy' : 'source');
       log.event(cancelled ? `${LOAD_TITLE} · ${r.name} · canceled` : `Switch to ${r.name} · failed · ${err.type}: ${firstLine(err.message)}`);
       steps.resumeDatasetJob();
       // the dataset left is no longer in Python: bring it back
@@ -1034,6 +1168,7 @@ class Datasets {
           await this.enter(back, this.fromOf(back));
         } catch (e2) {
           if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
+          this.noteMissing(back, toErrorInfo(e2), back.copy != null ? 'copy' : 'source');
           steps.stale = true;
         }
       } else steps.stale = true;
@@ -1041,13 +1176,14 @@ class Datasets {
       steps.endDatasetJob();
       if (cancelled) toasts.push('info', `Loading canceled · ${back ? `back to ${back.name}` : 'nothing loaded'}`);
       else if (load && isGone(err) && this.list.includes(r)) this.dialog = { kind: 'gone', id: r.id };
+      else if (missing) this.missingToast(r, missing);
       else toasts.push('error', `Can't load ${r.name} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
     }
   }
 
   /** The dataset to return to after a load from source stopped, was cancelled or failed: the one left, if it can load. */
   private backTo(prev: DsRecord | undefined, r?: DsRecord): DsRecord | undefined {
-    return prev && prev.id !== r?.id && this.list.includes(prev) && (prev.copy != null || prev.source || this.isLive(prev)) ? prev : undefined;
+    return prev && prev.id !== r?.id && this.list.includes(prev) && !this.copyGone(prev) && (prev.copy != null || prev.source || this.isLive(prev)) ? prev : undefined;
   }
 
   /** Where a dataset comes back from: live in the kernel, its browser copy, else its source. */
@@ -1084,7 +1220,9 @@ class Datasets {
       this.currentId = null;
       steps.stale = true;
       steps.endDatasetJob();
-      toasts.push('error', `Can't load ${back?.name ?? 'dataset'} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
+      const missing = back && this.noteMissing(back, err, fromCopy ? 'copy' : 'source');
+      if (back && missing) this.missingToast(back, missing);
+      else toasts.push('error', `Can't load ${back?.name ?? 'dataset'} · ${firstLine(err.message) || err.type}`, { label: 'Open log', run: () => ui.openLog('errors') });
     }
   }
 
@@ -1195,6 +1333,7 @@ class Datasets {
           await this.enter(back, this.fromOf(back));
         } catch (e2) {
           if (toErrorInfo(e2).type === 'Stopped' || !steps.datasetJobIs(t)) return;
+          this.noteMissing(back, toErrorInfo(e2), back.copy != null ? 'copy' : 'source');
           steps.stale = true;
         }
       } else steps.stale = true;
@@ -1288,6 +1427,7 @@ class Datasets {
     if (nameError(t, this.list, r.id)) return;
     this.rename = null;
     r.name = t;
+    if (r.copy != null) this.annotate(r, { name: t });
     if (r.id === this.currentId && !steps.busy) {
       try {
         dataset.summary = await runtime.backend.call('dataset.rename', { name: t });
@@ -1317,7 +1457,7 @@ class Datasets {
   /** A dataset's browser copy as an export takes it (not the current one: it's in memory); done marks it Saved. */
   copyOf(id: string): H5adCopy | null {
     const r = this.rec(id);
-    if (!r || id === this.currentId || r.copy == null) return null;
+    if (!r || id === this.currentId || r.copy == null || this.copyGone(r)) return null;
     const hist = r.copyHist;
     return {
       id: copyId(r),
@@ -1355,6 +1495,7 @@ class Datasets {
       r.openHistLen = dataset.summary?.history.length ?? r.openHistLen;
       dataset.source = src;
     }
+    if (r.copy != null) this.annotate(r, { source: this.copyMeta(r).source });
     log.event(`${r.name} · its source is ${sourceName(src)}`);
   }
 
@@ -1388,7 +1529,7 @@ class Datasets {
 
   /** Not loaded: nothing stored, nothing in memory; it reloads from its source (History from there). */
   private toNotLoaded(r: DsRecord) {
-    Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null, live: null, lost: false });
+    Object.assign(r, { copy: null, copyHist: 0, savedHist: null, edit: '' as EditState, plot: null, live: null, lost: false, backing: 'ok' as Backing });
   }
 
   /**
@@ -1516,8 +1657,8 @@ class Datasets {
     if (d.kind === 'gone') {
       const r = this.rec(d.id);
       if (!r) return null;
-      const [title, ...rest] = T.gone(r.name).split(' · ');
-      return { kind: 'gone', title, line: rest.join(' · '), note: '', save: null };
+      const [title, ...rest] = (isLocalSource(r.source) ? T.goneLocal(r.name) : T.gone(r.name)).split(' · ');
+      return { kind: 'gone', title, line: rest.join(' · '), note: '', save: null, locate: r.source?.kind === 'file' ? r.id : null };
     }
     const rows = this.list.filter((x) => d.ids.includes(x.id));
     if (!rows.length) return null;
@@ -1564,7 +1705,7 @@ class Datasets {
     if (this.isParked(r)) return LIVE_TEXT.parkedTip;
     if (r.id === this.currentId) return dataset.lazy || dataset.rolesPending ? DS_TEXT.dupViewOnly : '';
     if (this.noStore) return this.isLive(r) ? (r.lazy ? DS_TEXT.dupViewOnly : '') : DS_TEXT.dupNotLoaded;
-    return r.copy != null ? '' : DS_TEXT.dupNotLoaded;
+    return r.copy != null && !this.copyGone(r) ? '' : DS_TEXT.dupNotLoaded;
   }
 
   /**
@@ -1600,6 +1741,7 @@ class Datasets {
       plot,
       live: null,
       lost: false,
+      backing: 'ok',
       openedAt: Date.now(),
       hist: cur ? doneLen(s?.history) : r.hist,
       recent: cur ? ($state.snapshot(s?.history ?? []).slice(-3) as HistoryEntry[]) : r.recent,
@@ -1610,21 +1752,28 @@ class Datasets {
         const res = await runtime.backend.call('dataset.duplicate', { name, id: this.liveOf(r), workflow: workflows.ref });
         Object.assign(copy, { live: res.id, bytes: res.bytes || r.bytes });
       } else if (cur) {
-        const info = await runtime.backend.call('snapshot.save', { id: `ds-${nid}`, dir: COPY_DIR });
+        this.writes++;
+        const info = await runtime.backend.call('snapshot.save', { id: `ds-${nid}`, dir: COPY_DIR, meta: this.copyMeta(r, name) });
         Object.assign(copy, { copy: info.bytes, copyHist: doneLen(s?.history) });
+        void storagePersist.afterSave();
       } else {
-        const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: `ds-${nid}`, dir: COPY_DIR });
+        this.writes++;
+        const info = await runtime.backend.call('snapshot.copy', { from: copyId(r), to: `ds-${nid}`, dir: COPY_DIR, meta: this.copyMeta(r, name) });
         Object.assign(copy, { copy: info.bytes, copyHist: r.copyHist });
+        void storagePersist.afterSave();
       }
     } catch (e) {
       if (steps.datasetJobIs(t)) steps.endDatasetJob();
       const err = toErrorInfo(e);
-      if (err.type !== 'Stopped') toasts.push('error', DS_TEXT.cantDuplicate(r.name, firstLine(err.message) || err.type), { label: 'Open log', run: () => ui.openLog('errors') });
+      const missing = !cur && !this.noStore ? this.noteMissing(r, err, 'copy') : null;
+      if (missing) this.missingToast(r, { backing: missing.backing, message: DS_TEXT.cantDuplicate(r.name, 'browser copy lost') });
+      else if (err.type !== 'Stopped') toasts.push('error', DS_TEXT.cantDuplicate(r.name, firstLine(err.message) || err.type), { label: 'Open log', run: () => ui.openLog('errors') });
       return null;
     }
     // the dataset History & tables shows before a start over goes with it too
     steps.copyBefore(r.id, nid);
     const at = this.list.findIndex((d) => d.id === r.id);
+    this.writes++; // the list gets the new copy now: a check under way doesn't know it
     const l = [...this.list];
     l.splice(at < 0 ? l.length : at + 1, 0, copy);
     this.list = l;
@@ -1645,7 +1794,7 @@ class Datasets {
   openMerge(ids?: string[]) {
     if (this.mergeBlock) return;
     this.closeMenu();
-    const ready = ids ? this.list.filter((d) => ids.includes(d.id)) : this.list.filter((d) => d.id === this.currentId || (this.noStore ? this.isLive(d) : d.copy != null));
+    const ready = ids ? this.list.filter((d) => ids.includes(d.id)) : this.list.filter((d) => d.id === this.currentId || (this.noStore ? this.isLive(d) : d.copy != null && !this.copyGone(d)));
     const sel: Record<string, boolean> = {};
     for (const d of ready.length >= 2 || ids ? ready : this.list.slice(0, 2)) sel[d.id] = true;
     const vals: Record<string, string> = {};
@@ -1670,7 +1819,7 @@ class Datasets {
 
   /** Change a choice: the preview is dropped (previewKey no longer matches). */
   setMerge(patch: Partial<Pick<MergeForm, 'sel' | 'vals' | 'label' | 'join' | 'equal' | 'name'>>) {
-    if (this.merge) Object.assign(this.merge, patch, { error: '' });
+    if (this.merge) Object.assign(this.merge, patch, { error: '', locate: null });
   }
 
   /** The checked datasets, in list order. */
@@ -1738,7 +1887,7 @@ class Datasets {
     const mem = this.noStore
       ? mergeMemory(bytes, m.join, recs.filter((d) => this.isLive(d)).reduce((a, d) => a + d.bytes, 0), this.kernelFree())
       : mergeMemory(bytes, m.join);
-    m.error = '';
+    Object.assign(m, { error: '', locate: null });
     const ids = recs.map((d) => d.id);
     if (mem.tooBig && !memChecked && this.askMemory(m.name.trim() || 'merged', mem.need, 'preview', () => void this.previewMerge(true), ids)) return;
     if (mem.tooBig) {
@@ -1753,11 +1902,20 @@ class Datasets {
         if (this.isParked(d)) throw new Error(`${d.name} · ${LIVE_TEXT.parkedTip}`);
         if (d.copy == null && !d.source) throw new Error(`Can't load ${d.name} · not in browser storage`);
         m.busy = `Reading ${d.name}`;
-        await runtime.backend.call('merge.stage', {
-          key: d.id,
-          name: d.name,
-          ...(d.copy != null ? { snapshot: copyId(d) } : { source: plainSource(d.source!), max_barcodes: d.maxBarcodes }),
-        });
+        const from = d.copy != null ? 'copy' : 'source';
+        try {
+          await runtime.backend.call('merge.stage', {
+            key: d.id,
+            name: d.name,
+            ...(d.copy != null ? { snapshot: copyId(d) } : { source: plainSource(d.source!), max_barcodes: d.maxBarcodes }),
+          });
+        } catch (e) {
+          const missing = this.noteMissing(d, toErrorInfo(e), from, 'merge');
+          if (!missing) throw e;
+          if (this.merge === m && from === 'source' && d.source?.kind === 'file') m.locate = d.id;
+          throw new Error(missing.message);
+        }
+        d.backing = 'ok';
         this.read.add(d.id);
       }
       m.busy = 'Previewing';

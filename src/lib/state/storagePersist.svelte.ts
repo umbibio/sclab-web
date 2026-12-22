@@ -5,18 +5,20 @@
 import { browser } from './browser';
 
 const ASKED = 'sclab.persistAsked';
+/** asked again after the first browser copy in this profile */
+const ASKED_SAVE = 'sclab.persistAskedOnSave';
 
-function askedBefore(): boolean {
+function askedBefore(key = ASKED): boolean {
   try {
-    return localStorage.getItem(ASKED) === '1';
+    return localStorage.getItem(key) === '1';
   } catch {
     return false;
   }
 }
 
-function markAsked() {
+function markAsked(key = ASKED) {
   try {
-    localStorage.setItem(ASKED, '1');
+    localStorage.setItem(key, '1');
   } catch {
     /* storage off: asked again next time */
   }
@@ -43,6 +45,28 @@ class StoragePersist {
       /* not allowed here (opaque origin, storage off) */
     }
   }
+
+  /** After a browser copy was saved: the first time in this profile, ask (Chrome may grant now what it refused at boot;
+   *  Firefox, asked at boot already, isn't prompted again). */
+  async afterSave(): Promise<void> {
+    if (askedBefore(ASKED_SAVE)) return;
+    markAsked(ASKED_SAVE);
+    await this.request();
+  }
 }
 
 export const storagePersist = new StoragePersist();
+
+/** The user asks for persistent storage (a button): navigator.storage.persist() whatever was asked before. The answer;
+ *  null: not available here. */
+export async function requestPersistent(): Promise<boolean | null> {
+  const sm = typeof navigator !== 'undefined' ? navigator.storage : undefined;
+  if (!sm?.persist) return null;
+  try {
+    const ok = (await sm.persisted?.()) || (await sm.persist());
+    markAsked();
+    return (storagePersist.persisted = ok);
+  } catch {
+    return null;
+  }
+}

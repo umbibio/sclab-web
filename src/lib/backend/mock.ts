@@ -3453,6 +3453,9 @@ export class MockBackend implements Backend {
         this.snaps.add(p.id);
         result = { id: p.id, bytes: 0.35 * GB, seconds: 1.5 };
         break;
+      case 'snapshot.annotate':
+        result = {};
+        break;
       case 'snapshot.copy': {
         const src = this.dsSnaps.get(p.from);
         if (!src) throw new BackendError({ type: 'NotFoundError', message: `No copy ${p.from}` });
@@ -3500,6 +3503,7 @@ export class MockBackend implements Backend {
         result = { bytes: this.lazy ? this.lazyBytes : Math.round(1.1 * GB) };
         break;
       case 'merge.stage':
+        if (p.snapshot && !this.dsSnaps.has(p.snapshot)) throw new BackendError({ type: 'CopyLost', message: `No copy ${p.snapshot}` });
         opts?.onEvent?.({ type: 'progress', label: `Reading ${p.name}` });
         await this.work(900, `Reading ${p.name}`, opts);
         this.mergeIn.set(p.key, { n_obs: 4212, n_vars: 20_138, name: p.name });

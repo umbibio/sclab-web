@@ -98,10 +98,12 @@ class DatasetsPage {
    *  one's browser copy (its restore point once it is current again) */
   restorePoints(r: DsRecord): number {
     if (this.isCurrent(r)) return (steps.restorePointAt != null ? 1 : 0) + (steps.beforeOf(r.id)?.snapId ? 1 : 0);
-    return r.copy != null && !datasets.noStore ? 1 : 0;
+    return r.copy != null && !datasets.noStore && r.backing !== 'copy-lost' ? 1 : 0;
   }
 
   saved(r: DsRecord) {
+    const gone = datasets.backingLine(r);
+    if (gone) return { text: gone, warn: true };
     return savedState(datasets.editOf(r), r.savedAt, clock.now);
   }
 
@@ -245,6 +247,8 @@ class DatasetsPage {
   /** The panel's status line, in parts: "8,057 × 18,210" · "1.4 GB" · "Saved 2 h ago" ("Unsaved changes" warns); a
    *  Not loaded one: "Not loaded". */
   status(r: DsRecord): { text: string; warn: boolean }[] {
+    const gone = datasets.backingLine(r);
+    if (gone) return [{ text: gone, warn: true }];
     if (datasets.notLoaded(r)) return [{ text: DS_TEXT.notLoaded, warn: false }];
     const out: { text: string; warn: boolean }[] = [];
     const shape = datasets.shapeOf(r);

@@ -12,6 +12,7 @@
   import { fmtCount } from '../../nb';
   import { fmtInt } from '../../state/clock.svelte';
   import { datasets } from '../../state/datasets.svelte';
+  import { BACKING_TEXT } from '../../storage/backing';
   import type { MergeRow } from '../../backend';
   import { gb } from '../../sizing';
   import Icon from '../Icon.svelte';
@@ -183,7 +184,13 @@
             {#if m.busy}
               <span class="busy" role="status"><Icon name="loader-circle" size={14} spin style="color:var(--sc-run)" />{m.busy}</span>
             {:else if m.error}
-              <div class="perr" role="alert"><Icon name="circle-alert" size={16} /><span>{m.error}</span></div>
+              <div class="perr" role="alert">
+                <Icon name="circle-alert" size={16} /><span>{m.error}</span>
+                {#if m.locate}
+                  {@const id = m.locate}
+                  <button type="button" class="btn locate" data-sc="btn-secondary" data-ds-locate onclick={() => void datasets.locate(id, () => void datasets.previewMerge())}>{BACKING_TEXT.locate}</button>
+                {/if}
+              </div>
             {:else if tooBig && mem}
               <div class="perr" role="alert"><Icon name="circle-alert" size={16} /><span>Likely too large · about {gb(mem.need)} needed · {gb(mem.free)} free</span></div>
             {:else if pv}
@@ -563,6 +570,10 @@
   .perr {
     color: var(--sc-danger-ink);
     font-weight: var(--sc-fw-medium);
+  }
+  .locate {
+    margin-left: auto;
+    flex: 0 0 auto;
   }
   .pwarn {
     color: var(--sc-warn-ink);

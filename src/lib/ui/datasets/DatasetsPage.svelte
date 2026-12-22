@@ -10,6 +10,7 @@
      in the page's place. State: state/datasetsPage.svelte.ts; the actions are the switcher's
      (state/datasets.svelte.ts). -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { MEM_REFRESH_MS, nearLimit, sizeText, usageShare, usageText } from '../../memory';
   import { fmtInt } from '../../state/clock.svelte';
   import { tagText, tagTip } from '../../organisms';
@@ -38,6 +39,9 @@
   const sel = $derived(dp.selected);
   const nChecked = $derived(dp.checkedRecs.length);
   const bb = $derived(dp.bulkBlock);
+
+  // are the listed datasets' browser copies and local files still there?
+  onMount(() => void datasets.checkBacking());
 
   // the memory figures: on open, then every 10 s while the page is visible
   // the open dataset's guessed genome (its Genome cell)
