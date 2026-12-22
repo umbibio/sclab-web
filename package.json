@@ -144,6 +144,7 @@
     "test:url-args-ui": "node scripts/test-url-args-ui.mjs",
     "test:barcode-cap": "node scripts/test-barcode-cap.mjs",
     "test:barcode-cap-ui": "node scripts/test-barcode-cap-ui.mjs",
+    "test:report-problem": "node scripts/test-report-problem.mjs && node scripts/test-report-problem-ui.mjs",
     "time:open": "node scripts/time-open.mjs ."
   },
   "devDependencies": {

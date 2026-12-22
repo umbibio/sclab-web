@@ -31,6 +31,7 @@
   import HintHost from './lib/ui/common/HintHost.svelte';
   import GlossaryTip from './lib/ui/common/GlossaryTip.svelte';
   import ShortcutsDialog from './lib/ui/common/ShortcutsDialog.svelte';
+  import ReportDialog from './lib/ui/common/ReportDialog.svelte';
   import { debugFlags } from './lib/state/debugFlags.svelte';
   import { troubleshoot } from './lib/state/troubleshoot.svelte';
   import TroubleshootDialog from './lib/ui/settings/TroubleshootDialog.svelte';
@@ -98,3 +99,5 @@
 <ShortcutsDialog />
 <!-- ?open's "Open this dataset?", ?server's "Connect to this server?" and their refusals -->
 <UrlArgsDialog />
+<!-- "Report a problem" (the step catalog's item, Settings › About, the start page) -->
+<ReportDialog />

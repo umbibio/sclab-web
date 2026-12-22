@@ -3,7 +3,9 @@
      "Pinned version · Open latest" links the live one (" · latest is <v>" when it is newer; state/appVersion.svelte.ts). -->
 <script lang="ts">
   import { appVersion, VERSION_TEXT } from '../../state/appVersion.svelte';
+  import { REPORT_TEXT } from '../../reportProblem';
   import { packages } from '../../state/packages.svelte';
+  import { reportProblem } from '../../state/reportProblem.svelte';
   import { runtime } from '../../state/runtime.svelte';
 
   const env = $derived(packages.info ?? runtime.env);
@@ -28,8 +30,9 @@
       {VERSION_TEXT.pinned} · <a href={appVersion.live}>{VERSION_TEXT.openLatest}</a>{#if appVersion.newer}{' · '}{VERSION_TEXT.latestIs(appVersion.newer)}{/if}
     </p>
   {/if}
-  <div>
+  <div class="actions">
     <button type="button" class="btn" data-sc="btn-secondary" data-copy-versions onclick={() => appVersion.copyVersions(env)}>{VERSION_TEXT.copy}</button>
+    <button type="button" class="btn" data-sc="btn-secondary" data-report-about onclick={() => reportProblem.show()}>{REPORT_TEXT.title}</button>
   </div>
 </section>
 
@@ -47,6 +50,11 @@
   }
   dl {
     margin: 0;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-2);
   }
   .row {
     display: grid;

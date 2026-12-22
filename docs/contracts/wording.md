@@ -59,3 +59,24 @@ the same.
 | the browser reported the whole file, then read less | `Browser read 6.8 of 8.4 MB · try again or another browser` | `Can't open · …` |
 
 The error's type (`FileIncomplete`) is not shown.
+
+## Report a problem
+
+`docs/contracts/report-problem.md`; the texts are `REPORT_TEXT` in `src/lib/reportProblem.ts`.
+
+| Where | Text |
+| --- | --- |
+| the item, the dialog's title | `Report a problem` |
+| the field and its placeholder | `What happened` · `What you did · what you saw` |
+| the checkbox, the collapsed section | `Include session log` · `Preview` |
+| in Preview | `Logs can name datasets, files and genes · edit before sending` |
+| in Preview | `Title · UMAP fails` and `Also sent · sclab-web 0.1.0 · live · pyodide · Firefox 131 · Linux` |
+| over the size limit | `Over 200 KB · oldest lines cut` |
+| the description holds a secret | `Keys and tokens are cut from the report` |
+| buttons | `Copy report` · `Send report` |
+| copy toasts | `Report copied` · `Can't copy · clipboard blocked` |
+| Send is off | `Send needs 10 characters under What happened` |
+| sending | `Waiting for the report page…` |
+| sent | `Passed to the report page · finish there` (message) · `Report page opened · finish there` (URL) |
+| not sent | `Pop-up blocked · allow pop-ups or Copy report` · `No answer from the report page · Copy report instead` · `Can't reach the report page · Copy report instead` |
+| cooldown | `Sent a moment ago · try again in a minute` |

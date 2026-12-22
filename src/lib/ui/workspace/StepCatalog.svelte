@@ -1,7 +1,7 @@
 <!-- All steps catalog (LayoutB.dc.html): search, then the active workflow's slots under its name (numbered like the
      chips; a slot whose condition fails is unnumbered and dashed, with the reason), then the other steps by sclab's
      category (Processing, Analysis, ...); a download icon on steps installed on demand; last, under Help, "Keyboard
-     shortcuts" (opens the "?" dialog). Arrow keys move the
+     shortcuts" (opens the "?" dialog) and "Report a problem". Arrow keys move the
      highlight, Enter opens the step, Esc closes. Navigation only: any step runs any number of times. -->
 <script lang="ts">
   import { clock } from '../../state/clock.svelte';
@@ -14,10 +14,14 @@
   import { queue } from '../../state/queue.svelte';
   import { QUEUE_TEXT } from '../../state/queueModel';
   import { openShortcuts } from '../../state/shortcuts.svelte';
+  import { REPORT_TEXT } from '../../reportProblem';
+  import { reportProblem } from '../../state/reportProblem.svelte';
   import { KEYS, keysText, SHORTCUTS_TEXT } from '../../util/shortcuts';
 
   /** the row that opens the keyboard shortcuts (not a step) */
   const KEYS_ROW = '\u0000shortcuts';
+  /** the row that opens "Report a problem" (not a step) */
+  const REPORT_ROW = '\u0000report';
 
   let {
     focusOnMount,
@@ -50,7 +54,11 @@
     const q = ui.catQuery.trim().toLowerCase();
     return !q || SHORTCUTS_TEXT.title.toLowerCase().includes(q) || SHORTCUTS_TEXT.catalogGroup.toLowerCase().includes(q);
   });
-  const flat = $derived([...groups.flatMap((g) => g.rows.map((r) => r.key)), ...(keysRow ? [KEYS_ROW] : [])]);
+  const reportRow = $derived.by(() => {
+    const q = ui.catQuery.trim().toLowerCase();
+    return !q || REPORT_TEXT.title.toLowerCase().includes(q) || SHORTCUTS_TEXT.catalogGroup.toLowerCase().includes(q);
+  });
+  const flat = $derived([...groups.flatMap((g) => g.rows.map((r) => r.key)), ...(keysRow ? [KEYS_ROW] : []), ...(reportRow ? [REPORT_ROW] : [])]);
   const hi = $derived(Math.min(ui.catIndex, Math.max(0, flat.length - 1)));
 
   /** A Zarr in view only: a step asks to load first (too large: rows disabled). Every step for now (steps.needsLoad). */
@@ -60,6 +68,11 @@
     if (name === KEYS_ROW) {
       ui.closeCatalog();
       openShortcuts();
+      return;
+    }
+    if (name === REPORT_ROW) {
+      ui.closeCatalog();
+      reportProblem.show();
       return;
     }
     if (lazy && steps.needsLoad(name)) {
@@ -151,13 +164,20 @@
         {/each}
       </div>
     {/each}
-    {#if keysRow}
+    {#if keysRow || reportRow}
       <div role="group" aria-label={SHORTCUTS_TEXT.catalogGroup} class="group">
         <span class="head">{SHORTCUTS_TEXT.catalogGroup}</span>
-        <button type="button" data-sc="row" data-catalog-keys class:hi={flat[hi] === KEYS_ROW} title="{SHORTCUTS_TEXT.title} · {keysText(KEYS.help)}" onclick={() => pick(KEYS_ROW)}>
-          <span class="lbl">{SHORTCUTS_TEXT.title}</span>
-          <kbd>{keysText(KEYS.help)}</kbd>
-        </button>
+        {#if keysRow}
+          <button type="button" data-sc="row" data-catalog-keys class:hi={flat[hi] === KEYS_ROW} title="{SHORTCUTS_TEXT.title} · {keysText(KEYS.help)}" onclick={() => pick(KEYS_ROW)}>
+            <span class="lbl">{SHORTCUTS_TEXT.title}</span>
+            <kbd>{keysText(KEYS.help)}</kbd>
+          </button>
+        {/if}
+        {#if reportRow}
+          <button type="button" data-sc="row" data-catalog-report class:hi={flat[hi] === REPORT_ROW} title={REPORT_TEXT.title} onclick={() => pick(REPORT_ROW)}>
+            <span class="lbl">{REPORT_TEXT.title}</span>
+          </button>
+        {/if}
       </div>
     {/if}
     {#if !flat.length}

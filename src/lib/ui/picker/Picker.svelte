@@ -33,6 +33,8 @@
   import SizeCheck from '../sizecheck/SizeCheck.svelte';
   import Icon from '../Icon.svelte';
   import { glossaryScope } from '../../state/glossary.svelte';
+  import { REPORT_TEXT } from '../../reportProblem';
+  import { reportProblem } from '../../state/reportProblem.svelte';
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
@@ -93,6 +95,7 @@
       {/if}
       <button type="button" class="link" onclick={() => details()}>Startup details</button>
       <button type="button" class="link" onclick={() => details('notices')}>Third-party notices</button>
+      <button type="button" class="link" data-report-link onclick={() => reportProblem.show()}>{REPORT_TEXT.title}</button>
       <button type="button" class="link" data-troubleshoot-link onclick={() => (troubleshoot.panel = true)}>{TROUBLE_TEXT.title}</button>
     </AppHeader>
   {/if}
