@@ -192,6 +192,7 @@
     max-width: calc(100% - 32px);
     max-height: calc(100vh - 128px);
     overflow: auto;
+    scrollbar-gutter: stable;
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
