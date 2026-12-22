@@ -169,6 +169,22 @@ function tOf(M: DotMatrix, gi: number, ci: number, scale: boolean, range: [numbe
   return (v - M.vmin) / (M.vmax - M.vmin);
 }
 
+/** Which row labels are drawn: all, or every `step`th when rows are shorter than a 12 px label (the mini plot); the
+ *  highlighted ones always, and thinned ones that would collide with them give way. */
+export function rowLabelShown(L: DotLayout, selGene: string | null, selGroups: string[]): boolean[] {
+  const step = Math.max(1, Math.ceil(13 / L.py));
+  const isOn = (t: string) => (L.genesOnX ? selGroups.includes(t) : t === selGene);
+  const on = L.rows.flatMap((t, r) => (isOn(t) ? [r] : []));
+  return L.rows.map((_, r) => on.includes(r) || (r % step === 0 && !on.some((q) => q !== r && Math.abs(q - r) < step)));
+}
+
+/** Every `colStep`th column label is drawn. */
+const colStep = (L: DotLayout) => (L.px < 9 ? 2 : 1);
+
+/** The figure leaves some row or column labels out. */
+export const labelsHidden = (L: DotLayout, selGene: string | null, selGroups: string[]) =>
+  rowLabelShown(L, selGene, selGroups).includes(false) || (colStep(L) > 1 && L.cols.length > 1);
+
 /** Draw the figure on `ctx` (w x h CSS px) at `scale` device px per CSS px. `fill`: paint the background first. */
 export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw, fill = false) {
   const { w, h, L, M, theme: C } = p;
@@ -235,20 +251,16 @@ export function drawDot(ctx: CanvasRenderingContext2D, scale: number, p: DotDraw
     ctx.fillStyle = on ? C.ink : C.axis;
   };
   // row labels (left)
-  const step = Math.max(1, Math.ceil(13 / L.py)); // 12 px labels: thin them when rows are shorter (28 groups in the inspector)
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  // highlighted labels always show; thinned ones that would collide with them give way
-  const isOn = (t: string) => (L.genesOnX ? p.selGroups.includes(t) : t === p.selGene);
-  const on = L.rows.flatMap((t, r) => (isOn(t) ? [r] : []));
+  const shownRows = rowLabelShown(L, p.selGene, p.selGroups);
   for (let r = 0; r < L.rows.length; r++) {
-    const show = on.includes(r) || (r % step === 0 && !on.some((q) => q !== r && Math.abs(q - r) < step));
-    if (!show) continue;
+    if (!shownRows[r]) continue;
     lab(L.rows[r], !L.genesOnX);
     ctx.fillText(L.genesOnX ? L.rows[r] : sh(L.rows[r]), L.gx - 6, L.gy + (r + 0.5) * L.py);
   }
   // column labels (below), rotated when they don't fit
-  const cstep = L.px < 9 ? 2 : 1;
+  const cstep = colStep(L);
   const ly = L.gy + gh + 6;
   for (let c = 0; c < L.cols.length; c += cstep) {
     lab(L.cols[c], L.genesOnX);

@@ -74,6 +74,7 @@
     "test:memory": "node scripts/test-memory.mjs",
     "test:memory-ui": "node scripts/test-memory-ui.mjs",
     "test:s3-auth": "node scripts/test-s3-auth.mjs && node scripts/test-s3-creds.mjs && node scripts/test-s3-save-state.mjs",
+    "test:dot-rows": "node scripts/test-dot-rows.mjs",
     "test:plugins": "node scripts/test-plugins.mjs",
     "test:storage": "node scripts/test-storage.mjs && node scripts/test-s3-fake.mjs && node scripts/test-picker-state.mjs",
     "deploy:pages": "node scripts/deploy-pages.mjs",

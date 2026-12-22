@@ -2,7 +2,7 @@
 // page), shared by the compact view (inspector) and the full one (History & tables). The list reloads after each
 // successful step run, restore, or dataset open (steps.load, steps.run). Table pages and volcano points are fetched by
 // the views (`result.table`, `result.volcano`); only the lookup here changes when sclab's registry lands.
-import type { DotPlotData, ResultInfo, ResultTable } from '../backend';
+import type { DotPlotData, DotRows, ResultInfo, ResultTable } from '../backend';
 import { baseName, saveText } from '../download';
 import { dataset } from './dataset.svelte';
 import { plots } from './plots.svelte';
@@ -14,6 +14,7 @@ import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 import { geneLabels } from './geneLabels.svelte';
 import { geneCsvCols, geneCsvVals } from './geneLabels';
+import { viewerMode } from '../viewer/mode';
 
 /** The gene label columns a result table adds after Gene (docs/contracts/gene-names.md §6), by name: ID (names from a
  *  column; shown until hidden) and Description (off until shown). Not the result's own columns. */
@@ -38,6 +39,8 @@ export interface ResultViewState {
   padj: number | null;
   /** the figure shown (the kind's figures: volcano, dot plot) */
   fig: FigureSpec['id'];
+  /** the dot plot's Rows choice by obs column (no entry: all groups); saved in the dataset */
+  rows: Record<string, DotRows>;
 }
 
 /** The genes of a dot plot: the top N per contrast among those passing the result's adj. p cut-off (`padj`; null: no
@@ -47,6 +50,9 @@ export type DotGenes = { top: number; padj: number | null } | { custom: string[]
 /** Identity of a dot plot's numbers (cache and "last shown" key). */
 export const dotTag = (key: string, identity: string | null, groupby: string | null, genes: DotGenes) =>
   [key, identity ?? '', groupby ?? '', 'top' in genes ? `top${genes.top}@${genes.padj ?? 'all'}` : `c:${genes.custom.join(',')}`].join('|');
+
+/** A dot plot's groups (all with cells, before any Rows choice) and their cells: by result, identity and column. */
+export const dotGroupsTag = (key: string, identity: string | null, column: string) => `${key}|${identity ?? ''}|${column}`;
 
 /** A box drawn on the volcano, in data coordinates: logFC from x0 to x1, -log10 adj. p from y0 to y1. */
 export interface Brush {
@@ -115,6 +121,8 @@ class Results {
   lastVolcano = new Map<string, VolcanoData & { tag: string }>();
   /** The last dot plot numbers of each request (dotTag), likewise. */
   lastDot = new Map<string, DotPlotData>();
+  /** The groups each dot plot came with (dotGroupsTag): what the Rows menu lists. */
+  dotGroups = new SvelteMap<string, { groups: string[]; n_cells: number[] }>();
 
   private seq = 0;
   private allCache = new Map<string, Promise<{ columns: string[]; rows: (string | number | null)[][] }>>();
@@ -182,7 +190,9 @@ class Results {
       const padj = kind.padj && kind.hasPValues(r) ? (old ? old.padj : kind.padj[0]) : null;
       // a kind without figures (scType) keeps the first figure id unused
       const fig = old && kind.figures.some((f) => f.id === old.fig) ? old.fig : (kind.figures[0]?.id ?? 'volcano');
-      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj, fig }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig };
+      // the open dataset's Rows choices are the app's (written back below when the data lost them, as after a restore)
+      const rows = old ? old.rows : (r.dot_rows ?? {});
+      views[r.key] = old && group === old.group && identity === old.identity ? Object.assign(old, { padj, fig }) : { group, identity, sort: null, desc: false, q: '', offset: 0, padj, fig, rows };
     }
     this.brushes = {};
     this.allCache.clear();
@@ -196,6 +206,9 @@ class Results {
     this.hidden = hidden;
     this.views = views;
     this.list = list;
+    for (const r of list) {
+      if (r.kind === 'de' && JSON.stringify(this.views[r.key].rows) !== JSON.stringify(r.dot_rows ?? {})) this.saveRows(r.key);
+    }
     this.gen++;
     this.volcanoCache.clear();
     this.dotCache.clear();
@@ -226,6 +239,7 @@ class Results {
     this.lastTable.clear();
     this.lastVolcano.clear();
     this.lastDot.clear();
+    this.dotGroups.clear();
   }
 
   pick(key: string) {
@@ -245,6 +259,27 @@ class Results {
   setFig(key: string, fig: FigureSpec['id']) {
     const v = this.views[key];
     if (v) v.fig = fig;
+  }
+
+  /** The dot plot's Rows choice for `column` (null: all groups), kept in the dataset. */
+  setRows(key: string, column: string, choice: DotRows | null) {
+    const v = this.views[key];
+    if (!v) return;
+    const rows = { ...v.rows };
+    if (choice) rows[column] = choice;
+    else delete rows[column];
+    v.rows = rows;
+    this.saveRows(key);
+  }
+
+  /** Write a result's Rows choices to the dataset (not in the viewer: it writes nothing to the file). */
+  private saveRows(key: string) {
+    const v = this.views[key];
+    if (!v || viewerMode.on) return;
+    runtime.backend.call('result.dot_rows', { key, rows: $state.snapshot(v.rows) }).catch((e) => {
+      const err = toErrorInfo(e);
+      if (err.type !== 'Stopped') toasts.push('error', `Can't save rows · ${firstLine(err.message)}`);
+    });
   }
 
   setIdentity(key: string, identity: string) {

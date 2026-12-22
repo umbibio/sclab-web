@@ -539,7 +539,12 @@ export interface ResultInfo {
   /** table columns (contrast and cell_identity left out) */
   /** "category": a value of the result's label column (scType's cell types): a click selects its cells */
   columns: { name: string; kind: ColumnKind | 'category' }[];
+  /** the dot plot's Rows choice by obs column, as saved in the dataset (`result.dot_rows`); no entry: all groups */
+  dot_rows?: Record<string, DotRows>;
 }
+
+/** Which groups a dot plot shows as rows, when not all: the tested groups and the reference, or a list. */
+export type DotRows = { mode: 'compared' } | { mode: 'custom'; groups: string[] };
 
 /** Dot plot numbers of a DE result (`result.dotplot`, sclab.tools.group_summary). */
 export interface DotPlotData {
@@ -1943,6 +1948,9 @@ export interface Methods {
     params: { key: string; identity?: string | null; groupby?: string | null; top?: number; genes?: string[] | null; max_padj?: number | null };
     result: DotPlotData;
   };
+  /** Keep a DE result's dot plot Rows choice in the dataset (uns["sclab"]["dot_rows"]; no History entry); {}: all
+   *  groups. `saved` false: no such DE result. */
+  'result.dot_rows': { params: { key: string; rows: Record<string, DotRows> }; result: { saved: boolean } };
   'result.delete': { params: { key: string }; result: { deleted: string } };
   /** A page of adata.obs: the cell barcode ("cell"), then the columns. */
   'obs.table': { params: FrameQuery; result: FrameTable };

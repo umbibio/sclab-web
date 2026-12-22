@@ -3066,6 +3066,7 @@ def _find_results() -> list[dict]:
     except Exception:  # noqa: BLE001
         pass
     registry = _registry_tables()
+    dot_rows = _dot_rows()
     keys = list(registry) if registry is not None else list(S.adata.uns.keys())
     for key in keys:
         entry = S.adata.uns.get(key)
@@ -3099,6 +3100,7 @@ def _find_results() -> list[dict]:
         out.append({
             "key": str(key),
             "kind": "de",
+            "dot_rows": dot_rows.get(str(key), {}),
             "name": _de_label(str(key), p, (hist[hid].get("params") or {}) if hid is not None else {}),
             "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
             "history_id": hid,
@@ -3510,10 +3512,54 @@ def result_xlsx_write(key: str, path: str):
     return {"filename": f"{key}.xlsx"}
 
 
+# The dot plot's Rows choice of each DE result, per obs column, kept in uns["sclab"]["dot_rows"] as a JSON string (display
+# only: no History entry), as the pinned views are.
+_DOT_ROWS_UNS = "dot_rows"
+
+
+def _dot_rows() -> dict:
+    """{result key: {obs column: {"mode": "compared"} | {"mode": "custom", "groups": [...]}}}."""
+    store = S.adata.uns.get("sclab") if S.adata is not None else None
+    try:
+        got = json.loads(store.get(_DOT_ROWS_UNS) or "{}") if hasattr(store, "get") else {}
+    except (TypeError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def _keep_dot_rows(key: str, rows: dict):
+    saved = _dot_rows()
+    if not rows and key not in saved:
+        return
+    saved.pop(key, None)
+    if rows:
+        saved[key] = rows
+    uns = _adata().uns
+    if not isinstance(uns.get("sclab"), dict):
+        uns["sclab"] = {}
+    if saved:
+        uns["sclab"][_DOT_ROWS_UNS] = json.dumps(saved)
+    else:
+        uns["sclab"].pop(_DOT_ROWS_UNS, None)
+
+
+@method("result.dot_rows")
+def result_dot_rows(key: str, rows: dict):
+    """Keep result ``key``'s dot plot Rows choice (by obs column; {}: all groups) in the dataset.
+    ``saved`` False when there is no such DE result (deleted meanwhile)."""
+    try:
+        _de_table(key)
+    except KeyError:
+        return {"saved": False}
+    _keep_dot_rows(key, rows)
+    return {"saved": True}
+
+
 @method("result.delete")
 def result_delete(key: str):
     _de_table(key)
     del S.adata.uns[key]
+    _keep_dot_rows(key, {})
     return {"deleted": key}
 
 
