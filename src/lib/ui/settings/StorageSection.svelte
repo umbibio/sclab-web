@@ -18,6 +18,9 @@
   import { maskKey } from '../../storage/s3auth';
   import { endpointHost, type Connection } from '../../storage/s3conn';
   import Icon from '../Icon.svelte';
+  import { browserCopies } from '../../state/browserCopies.svelte';
+  import { BROWSER_TEXT } from '../../storage/copies';
+  import BrowserUsage from '../datasets/BrowserUsage.svelte';
   import { browserFiles } from '../../state/files.svelte';
   import { PANEL_TEXT as P } from '../../files';
   import { toasts } from '../../state/toasts.svelte';
@@ -37,6 +40,11 @@
     const n = await lib.clear();
     if (n) toasts.push('success', P.cleared(n));
   }
+
+  // the datasets stored in this browser: the same line as the Datasets page's
+  $effect(() => {
+    void browserCopies.refresh();
+  });
 
   // the runtime cache's size: read when Settings → Storage shows, and again when a runtime download ends
   const downloading = $derived(runtimeStore.downloading);
@@ -117,6 +125,12 @@
       title={runtimeStore.clearTitle || undefined}
       onclick={() => void runtimeStore.clear()}>Clear</button
     >
+  </div>
+  <h4 id="set-copies">{BROWSER_TEXT.head}</h4>
+  <div class="rt" aria-labelledby="set-copies" role="group">
+    <div class="rt-text">
+      {#if browserCopies.error}<span class="rt-status">{browserCopies.error}</span>{:else}<BrowserUsage />{/if}
+    </div>
   </div>
   <h4 id="set-libfiles">{P.storageHead}</h4>
   <div class="rt" aria-labelledby="set-libfiles" role="group" data-browser-files>

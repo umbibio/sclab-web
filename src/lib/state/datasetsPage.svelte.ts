@@ -98,7 +98,7 @@ class DatasetsPage {
    *  one's browser copy (its restore point once it is current again) */
   restorePoints(r: DsRecord): number {
     if (this.isCurrent(r)) return (steps.restorePointAt != null ? 1 : 0) + (steps.beforeOf(r.id)?.snapId ? 1 : 0);
-    return r.copy != null && !datasets.noStore ? 1 : 0;
+    return r.copy != null && !datasets.noStore && r.backing !== 'copy-lost' ? 1 : 0;
   }
 
   saved(r: DsRecord) {
@@ -228,7 +228,10 @@ class DatasetsPage {
     const nl = datasets.notLoaded(r);
     let primary: DsAction | null = null;
     let secondary: DsAction[] = [];
-    if (nl) primary = { ...a.open, label: DS_TEXT.actLoad };
+    // its copy or file is gone: the panel's action is the way out ("Open source again", "Locate file…", "Open…")
+    const gone = datasets.goneAction(r);
+    if (gone) primary = { label: gone.label, dis: gone.dis, run: gone.run };
+    else if (nl) primary = { ...a.open, label: DS_TEXT.actLoad };
     else if (cur) {
       if (datasets.editOf(r) === 'Modified') primary = a.save;
       secondary = [...(primary ? [] : [a.save]), a.export];
@@ -245,6 +248,8 @@ class DatasetsPage {
   /** The panel's status line, in parts: "8,057 × 18,210" · "1.4 GB" · "Saved 2 h ago" ("Unsaved changes" warns); a
    *  Not loaded one: "Not loaded". */
   status(r: DsRecord): { text: string; warn: boolean }[] {
+    const gone = datasets.goneAction(r);
+    if (gone) return [{ text: gone.status, warn: true }];
     if (datasets.notLoaded(r)) return [{ text: DS_TEXT.notLoaded, warn: false }];
     const out: { text: string; warn: boolean }[] = [];
     const shape = datasets.shapeOf(r);
@@ -295,6 +300,11 @@ class DatasetsPage {
 
   act(r: DsRecord, label: string) {
     this.menu = null;
+    const gone = datasets.goneAction(r);
+    if (gone?.label === label) {
+      if (!gone.dis) gone.run();
+      return;
+    }
     const a = this.actions(r).find((x) => x.label === label) ?? (label === DS_TEXT.actLoad ? this.details(r).primary : null);
     if (a && !a.dis) a.run();
   }

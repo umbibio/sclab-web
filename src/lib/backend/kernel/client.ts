@@ -642,6 +642,7 @@ export class KernelBackend implements Backend {
     if (method === 'snapshot.status') return Promise.resolve(NO_STORAGE as ResultOf<M>);
     if (method === 'snapshot.list') return Promise.resolve([] as ResultOf<M>);
     if (method === 'snapshot.delete') return Promise.resolve({ deleted: 0 } as ResultOf<M>);
+    if (method === 'snapshot.annotate') return Promise.resolve({} as ResultOf<M>);
     return this.request(method, this.wireParams(method, p), opts);
   }
 

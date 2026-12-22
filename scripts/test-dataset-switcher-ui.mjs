@@ -12,8 +12,8 @@
 //      merged · removed from the list"), saved somewhere it can be read again: its source, Not loaded like any other;
 //   4. Remove: always asks, unsaved adds its clause and Save…, several, the current one switches, no Undo;
 //   5. a Not loaded row clicked: the size check passes (loads at once, chip "Loading pbmc-12k"), warns (the size check
-//      dialog, loading into the same row), the source gone ("Can't load gone · the original file isn't available",
-//      Remove, Open…).
+//      dialog, loading into the same row), a picked file gone ("Can't load gone · source file not found", Locate file…),
+//      the source-gone ask (Remove, Open…).
 //
 //   node scripts/test-dataset-switcher-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -439,22 +439,24 @@ eq([datasets.notLoaded(P), B.copy != null, datasets.editOf(B), datasets.currentI
   await until(() => idle() && datasets.current?.name === 'near', 'near opened');
   eq([datasets.currentId, datasets.list.filter((d) => d.name.startsWith('near')).length], [N.id, 1], 'loaded into the same row');
 
-  // the source gone: Can't load · the original file isn't available, Remove and Open…
+  // a picked file gone: "Can't load gone · source file not found" with "Locate file…"
   const gone = { name: 'gone.h5ad', size: 10, lastModified: 0, slice: () => ({ arrayBuffer: () => Promise.reject(new Error('NotFoundError')) }) };
   const Z = stand('gone', { source: { kind: 'file', file: gone }, copy: null, edit: '', info: null, bytes: 1e8 });
   datasets.toggleMenu();
   datasets.pick(Z.id);
-  await until(() => datasets.dialog?.kind === 'gone', 'the source-gone ask');
-  eq([datasets.askView.title, datasets.askView.line, datasets.menu], ["Can't load gone", "the original file isn't available · Remove also drops its History", false], '"Can\'t load gone · the original file isn\'t available"');
-  const h = html(DatasetDialog);
-  order(text(h), ["Can't load gone", "the original file isn't available · Remove also drops its History", 'Cancel', 'Remove', 'Open…'], 'Cancel, Remove and Open…');
+  await until(() => toasts.msgs.at(-1)?.act?.label === 'Locate file…', 'the source-gone error');
+  eq([lastToast(), datasets.dialog, datasets.menu, datasets.stateOf(Z)], ["Can't load gone · source file not found", null, false, 'source-missing'], 'the error names the dataset; its row is marked');
+  // a URL whose load finds nothing keeps the ask: the original file isn't available, Remove and Open…
+  const Y = stand('away', { source: { kind: 'url', url: 'http://example.test/away.h5ad' }, copy: null, edit: '', info: null, bytes: 1e8 });
+  datasets.dialog = { kind: 'gone', id: Y.id };
+  eq([datasets.askView.title, datasets.askView.line], ["Can't load away", "the original file isn't available · Remove also drops its History"], 'the source-gone ask');
+  order(text(html(DatasetDialog)), ["Can't load away", "the original file isn't available · Remove also drops its History", 'Cancel', 'Remove', 'Open…'], 'Cancel, Remove and Open…');
   datasets.goneOpen();
   eq([datasets.dialog, datasets.loaderOpen], [null, true], 'Open…: the loader');
   datasets.loaderOpen = false;
-  datasets.pick(Z.id);
-  await until(() => datasets.dialog?.kind === 'gone', 'asked again');
+  datasets.dialog = { kind: 'gone', id: Y.id };
   await datasets.doRemove();
-  eq([datasets.list.includes(Z), lastToast()], [false, 'Removed gone'], 'Remove: it leaves the list');
+  eq([datasets.list.includes(Y), lastToast()], [false, 'Removed away'], 'Remove: it leaves the list');
   section('Not loaded clicked');
 }
 
