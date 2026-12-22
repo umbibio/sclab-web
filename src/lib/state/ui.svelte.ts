@@ -9,7 +9,7 @@ export type Screen = 'picker' | 'boot' | 'workspace';
 /** The pages (nav order: Analyze · History & tables · Workflows | Datasets · Files · Genomes · Settings). */
 export type Section = 'analyze' | 'datasets' | 'files' | 'genomes' | 'data' | 'workflows' | 'settings';
 /** Sections of the Settings page (LayoutB.dc.html SET_SECS). */
-export type SetSection = 'general' | 'packages' | 'backend' | 'appearance' | 'keyboard' | 'storage' | 'memory' | 'preview' | 'about';
+export type SetSection = 'general' | 'packages' | 'backend' | 'appearance' | 'keyboard' | 'storage' | 'memory' | 'troubleshoot' | 'preview' | 'about';
 export const SET_SECS: [SetSection, string][] = [
   ['general', 'General'],
   ['packages', 'Packages'],
@@ -18,6 +18,7 @@ export const SET_SECS: [SetSection, string][] = [
   ['keyboard', 'Keyboard'],
   ['storage', 'Storage'],
   ['memory', 'Memory'],
+  ['troubleshoot', 'Troubleshoot'],
   ['preview', 'Preview features'],
   ['about', 'About'],
 ];
