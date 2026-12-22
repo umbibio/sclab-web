@@ -240,6 +240,8 @@ try {
   const urlEvs = [];
   eq(await b.call('dataset.stage', { source: { kind: 'url', url: 'http://x/a.h5ad', name: 'a.h5ad' } }, { onEvent: (e) => urlEvs.push(e) }), { path: 'sclab-web-tmp/u.h5ad', name: 'a.h5ad', bytes: 3 }, 'dataset.stage: a URL is dataset.fetch_url');
   eq(urlEvs.map((e) => e.type === 'progress' && e.label), ['Downloading'], "the kernel's download progress");
+  await b.call('dataset.stage', { source: { kind: 'url', url: 'https://x/a.h5ad', name: 'a.h5ad', linked: true } });
+  eq(fake.fetches.map((p) => p.trusted), [true, false], 'a typed URL is trusted, one from a link is not');
   eq(await b.call('dataset.open', { source: srv, max_barcodes: null, workflow: 'standard' }), { received: { path: 'data/pbmc.h5ad', name: 'pbmc.h5ad', max_barcodes: null, workflow: 'standard' } }, 'dataset.open of a server source: staged, then opened');
 
   // package installs run in the kernel: cancelInstall interrupts only while the install is the call it runs

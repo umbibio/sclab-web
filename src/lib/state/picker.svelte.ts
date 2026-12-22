@@ -253,6 +253,8 @@ class Picker {
   /** the source tab in view; Local file first (Server files takes its place with a kernel: Picker.svelte swaps it) */
   tab = $state<SourceTab>('local');
   urlText = $state('');
+  /** the URL a link brought (`?open`, confirmed): its source is `linked` while the URL tab holds that text */
+  linkedUrl = '';
   checking = $state(false);
   /** URL (and typed mtx file names) waiting for the automatic check */
   queued = $state('');
@@ -579,7 +581,7 @@ class Picker {
   get source(): DatasetSource | null {
     if (this.tab === 'url') {
       if (!this.urlOk) return null;
-      if (this.parts.fmt !== 'mtx') return { kind: 'url', url: this.urlText.trim(), name: this.parts.name };
+      if (this.parts.fmt !== 'mtx') return { kind: 'url', url: this.urlText.trim(), name: this.parts.name, ...(this.urlText.trim() === this.linkedUrl ? { linked: true } : {}) };
       const res = this.urlMtx;
       if (!res || probeModel(res).blocked) return null;
       const files: MtxSourceFile[] = stagePlan(res.roles).map(({ from, to }) => ({

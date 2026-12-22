@@ -1608,9 +1608,10 @@ export interface PseudotimeStart {
 /** Where a dataset comes from. `file` is read by the backend's host side (JS) into its FS. `dir`: a local folder (a
  *  .zarr store), its files by path inside it ("X/zarr.json"); the host mounts it read-only, nothing is copied. A .zarr
  *  `url` is read in place, piece by piece, not downloaded. `s3` (url, mtx): the S3 folder it was picked in, kept by the app
- *  (the table browser starts there); never sent to the backend. */
+ *  (the table browser starts there); never sent to the backend. `linked`: the URL came in a link (`?open`), so a kernel reads
+ *  it without `trusted` (public addresses only). */
 export type DatasetSource =
-  | { kind: 'url'; url: string; name?: string; s3?: S3Location }
+  | { kind: 'url'; url: string; name?: string; s3?: S3Location; linked?: boolean }
   | { kind: 'file'; file: File }
   | { kind: 'dir'; name: string; files: { path: string; file: File }[] }
   | { kind: 'mtx'; name: string; where?: string; s3?: S3Location; files: MtxSourceFile[] }

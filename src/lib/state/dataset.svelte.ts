@@ -100,7 +100,7 @@ export const plainSource = (s: DatasetSource): DatasetSource =>
         ? { kind: 'mtx', name: s.name, ...(s.where ? { where: s.where } : {}), files: s.files.map((f) => ({ name: f.name, file: f.file, url: f.url, bytes: f.bytes })) }
         : s.kind === 'server'
           ? { kind: 'server', path: s.path, name: s.name, where: s.where, bytes: s.bytes }
-          : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}) };
+          : { kind: 'url', url: s.url, ...(s.name ? { name: s.name } : {}), ...(s.linked ? { linked: true } : {}) };
 
 /** A Zarr opened in view only (dataset.view): what Load reads, and whether it can (data size decides, not format). */
 export interface Lazy {

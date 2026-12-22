@@ -55,16 +55,16 @@ function tempOf(key: string, name: string | null): string {
 export async function fetchSigned(
   rpc: KernelRpc,
   sign: (url: string) => Promise<string>,
-  src: { url: string; name: string } | { files: { name: string; url: string; bytes?: number }[]; name: string },
+  src: ({ url: string } | { files: { name: string; url: string; bytes?: number }[] }) & { name: string; trusted: boolean },
   opts?: CallOptions,
 ): Promise<StagedFile> {
   const key = newKey();
   const one = 'url' in src;
   for (let attempt = 0; ; attempt++) {
     try {
-      if (one) return await rpc('dataset.fetch_url', { url: await sign(src.url), name: src.name, key, trusted: true }, opts);
+      if (one) return await rpc('dataset.fetch_url', { url: await sign(src.url), name: src.name, key, trusted: src.trusted }, opts);
       const files = await Promise.all(src.files.map(async (f) => ({ name: f.name, url: await sign(f.url), ...(f.bytes ? { bytes: f.bytes } : {}) })));
-      return await rpc('dataset.fetch_files', { files, name: src.name, key, trusted: true }, opts);
+      return await rpc('dataset.fetch_files', { files, name: src.name, key, trusted: src.trusted }, opts);
     } catch (e) {
       if (isType(e, 'LinkExpired') && attempt === 0) continue;
       // the kernel keeps a download whose link expired (for the second try): it is not coming

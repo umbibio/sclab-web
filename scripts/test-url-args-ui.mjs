@@ -422,7 +422,7 @@ await runtime.boot();
   eq([picker.tab, picker.urlText], ['url', 'https://data.example.org/atlas.h5ad'], 'the URL tab with the URL');
   ok(dataset.opening, 'staging (Selected data shows it)');
   await opening;
-  eq([dataset.pending?.phase, dataset.pending?.source], ['check', { kind: 'url', url: 'https://data.example.org/atlas.h5ad', name: 'atlas.h5ad' }], 'the size check takes over');
+  eq([dataset.pending?.phase, dataset.pending?.source], ['check', { kind: 'url', url: 'https://data.example.org/atlas.h5ad', name: 'atlas.h5ad', linked: true }], 'the size check takes over, the source marked as from a link');
   urlArgs.settle();
   eq(viewLinks.hold, true, 'the link still waits during the size check');
   has(html(Picker), 'role="dialog"', 'the size check shows over the picker');
