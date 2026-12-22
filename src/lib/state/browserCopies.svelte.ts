@@ -1,0 +1,107 @@
+// The Datasets page's "In this browser" section and Settings → Storage's line of it: the browser copies read from storage
+// (storage/copies.ts), not the session's list, and whether the browser keeps them. Open and Delete are the session's
+// (state/datasets.svelte.ts); Download is the .h5ad export of the stored copy.
+import { sizeText } from '../memory';
+import { BROWSER_TEXT as T, listStoredCopies, type StoredCopies, type StoredCopy } from '../storage/copies';
+import { datasets } from './datasets.svelte';
+import { runtime, toErrorInfo } from './runtime.svelte';
+import { requestPersistent } from './storagePersist.svelte';
+import { steps } from './steps.svelte';
+import { toasts } from './toasts.svelte';
+
+/** "Dec 20, 14:02" */
+export function savedText(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+}
+
+class BrowserCopies {
+  /** null: not read yet */
+  data = $state.raw<StoredCopies | null>(null);
+  error = $state<string | null>(null);
+  /** the section is open */
+  open = $state(true);
+  /** the row whose ⋯ menu is open */
+  menu = $state<string | null>(null);
+  private seq = 0;
+  /** where the copies are read from: this origin's storage, or the mock's */
+  read: () => Promise<StoredCopies> = () => runtime.backend.storedCopies?.() ?? listStoredCopies();
+
+  async refresh(): Promise<void> {
+    const seq = ++this.seq;
+    try {
+      const data = await this.read();
+      if (seq !== this.seq) return;
+      this.data = data;
+      this.error = null;
+    } catch (e) {
+      if (seq !== this.seq) return;
+      this.data = null;
+      this.error = T.readError(toErrorInfo(e).message);
+    }
+  }
+
+  get copies(): StoredCopy[] {
+    return this.data?.copies ?? [];
+  }
+
+  /** "3 datasets · 2.1 GB of 290 GB" ('' not read) */
+  get usage(): string {
+    const d = this.data;
+    if (!d) return '';
+    const size = d.usage_bytes != null && d.quota_bytes != null ? T.usage(sizeText(d.usage_bytes), sizeText(d.quota_bytes)) : null;
+    return [T.count(d.copies.length), ...(size ? [size] : [])].join(' · ');
+  }
+
+  /** "Keep them": ask the browser to keep this site's storage */
+  async keep(): Promise<void> {
+    const ok = await requestPersistent();
+    if (ok && this.data) this.data = { ...this.data, persisted: true };
+    toasts.push(ok ? 'success' : 'warning', ok ? T.granted : T.refused);
+  }
+
+  name(c: StoredCopy): string {
+    return c.name ?? T.unnamed;
+  }
+
+  toggleMenu(id: string) {
+    this.menu = this.menu === id ? null : id;
+  }
+
+  /** Why Open is off ('' on). */
+  openBlock(c: StoredCopy): string {
+    const used = datasets.sessionOf(c.id);
+    if (used && used.id === datasets.currentId) return 'Already open';
+    return datasets.block;
+  }
+
+  get downloadBlock(): string {
+    return steps.exportCopyBlock;
+  }
+
+  get deleteBlock(): string {
+    return steps.busy || steps.queueHold ? datasets.block : '';
+  }
+
+  openCopy(c: StoredCopy) {
+    this.menu = null;
+    if (!this.openBlock(c)) void datasets.openStored(c);
+  }
+
+  /** "Download .h5ad": the stored copy itself, as Export… of a dataset kept in browser storage. */
+  async download(c: StoredCopy): Promise<void> {
+    this.menu = null;
+    if (this.downloadBlock) return;
+    const used = datasets.sessionOf(c.id);
+    const own = used && datasets.copyOf(used.id);
+    await steps.exportH5ad(own || { id: c.id, dir: 'datasets', name: used?.name ?? c.name ?? 'dataset', done: () => {} });
+    void this.refresh();
+  }
+
+  askDelete(c: StoredCopy) {
+    this.menu = null;
+    if (!this.deleteBlock) datasets.askDeleteCopy(c);
+  }
+}
+
+export const browserCopies = new BrowserCopies();

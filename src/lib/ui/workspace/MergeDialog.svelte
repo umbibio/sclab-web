@@ -73,7 +73,7 @@
   }
 
   function winKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && !datasets.dialog) {
       e.preventDefault();
       e.stopPropagation();
       datasets.closeMerge();
@@ -183,7 +183,13 @@
             {#if m.busy}
               <span class="busy" role="status"><Icon name="loader-circle" size={14} spin style="color:var(--sc-run)" />{m.busy}</span>
             {:else if m.error}
-              <div class="perr" role="alert"><Icon name="circle-alert" size={16} /><span>{m.error}</span></div>
+              <div class="perr" role="alert">
+                <Icon name="circle-alert" size={16} /><span>{m.error}</span>
+                {#if datasets.mergeFix}
+                  {@const fix = datasets.mergeFix}
+                  <button type="button" class="btn fix" data-sc="btn-secondary" data-ds-fix onclick={fix.run}>{fix.label}</button>
+                {/if}
+              </div>
             {:else if tooBig && mem}
               <div class="perr" role="alert"><Icon name="circle-alert" size={16} /><span>Likely too large · about {gb(mem.need)} needed · {gb(mem.free)} free</span></div>
             {:else if pv}
@@ -563,6 +569,10 @@
   .perr {
     color: var(--sc-danger-ink);
     font-weight: var(--sc-fw-medium);
+  }
+  .fix {
+    margin-left: auto;
+    flex: 0 0 auto;
   }
   .pwarn {
     color: var(--sc-warn-ink);

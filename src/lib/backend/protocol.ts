@@ -1,6 +1,7 @@
 // Backend protocol: the request/response/event messages the app exchanges with a Python
 // backend. The same shapes travel over postMessage (Pyodide worker) and, later, a Jupyter
 // kernel comm. Every Python-side method is dispatched by src/py/sclab_web/rpc.py.
+import type { CopyMeta, CopySource } from '../storage/copies';
 import type { S3Location } from '../storage/s3';
 import type { S3Auth } from '../storage/s3auth';
 import type { FileKind, FileMeta, FilePreview, FileUse, LibraryFile } from '../files';
@@ -2103,7 +2104,8 @@ export interface Methods {
   'snapshot.status': { params: Record<string, never>; result: SnapshotStatus };
   /** Write the open dataset to OPFS as restore point `id` (e.g. "before-3-PCA"). Only the latest
    *  is kept: older restore points are deleted once this one is saved. */
-  'snapshot.save': { params: { id: string; dir?: SnapshotDir }; result: SnapshotInfo };
+  /** `meta` (dir "datasets"): what the copy's record says (storage/copies.ts; docs/contracts/browser-storage.md). */
+  'snapshot.save': { params: { id: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
   /** Replace the open dataset with restore point `id`, with `workflow` (the one chosen in the app; see dataset.open). */
   /** A dataset's browser copy (dir "datasets") gives its own `name`, `source` (what the generated code reads; null for a
    *  merge) and `max_barcodes`; a restore point keeps the open dataset's. */
@@ -2117,7 +2119,10 @@ export interface Methods {
   'snapshot.list': { params: { dir?: SnapshotDir }; result: SnapshotInfo[] };
   /** Copy snapshot `from` (a dataset's browser copy) to `to` in the same folder (Duplicate of a dataset that isn't the
    *  open one). Browser only. */
-  'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir }; result: SnapshotInfo };
+  'snapshot.copy': { params: { from: string; to: string; dir?: SnapshotDir; meta?: CopyMeta }; result: SnapshotInfo };
+  /** A dataset copy's record changed without its data: a rename, a new source; `meta` writes the record of a copy that has
+   *  none (opened from storage). Browser only. */
+  'snapshot.annotate': { params: { id: string; name?: string; source?: CopySource | null; meta?: CopyMeta }; result: Record<string, never> };
   /** Delete one restore point, or all with no id. */
   'snapshot.delete': { params: { id?: string; dir?: SnapshotDir }; result: { deleted: number } };
   /** A snapshot (a dataset's browser copy) as a gzip-compressed .h5ad, like dataset.export_h5ad: Export… of a dataset
