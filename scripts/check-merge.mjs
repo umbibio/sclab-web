@@ -65,6 +65,8 @@ counts = a.layers["counts"] if "counts" in a.layers else a.X
 b = ad.AnnData(X=sp.csr_matrix(counts[:900, 40:]) * 3, obs=a.obs.iloc[:900].copy(), var=a.var.iloc[40:].copy())
 b.obs_names = ["B_" + str(n) for n in b.obs_names]
 b.obs["sample"] = "old"
+# columns only B has (the merge keeps them: NA for the other cells)
+b.obs["b_int"] = np.arange(b.n_obs); b.obs["b_bool"] = np.arange(b.n_obs) % 2 == 0; b.obs["b_text"] = ["n%d" % i for i in range(b.n_obs)]
 b.X = b.X.astype(np.float32)
 import os; os.makedirs("/merge", exist_ok=True)
 b.write_h5ad("/merge/b.h5ad")
@@ -108,6 +110,11 @@ assert(pv.min_median_counts === ra.median_counts, 'lowest median counts');
 assert(pv.warnings.some((w) => /^Depth differs \d+\.\d× · Equalize depth thins to [\d,]+ median counts$/.test(w)), 'depth warning');
 assert(pv.warnings.includes("B set already has 'sample' · values replaced") && rb.label_replaced && !ra.label_replaced, 'label column replaced warning');
 assert(pv.warnings.every((w) => !w.endsWith('.')), 'warnings have no trailing period');
+const onlyB = ['b_int', 'b_bool', 'b_text'];
+assert(onlyB.every((c) => JSON.stringify(pv.columns_partial[c]) === '["B"]'), `columns only B has: ${JSON.stringify(pv.columns_partial)}`);
+// A's QC columns too, if B's file lacks them
+assert(Object.entries(pv.columns_partial).every(([c, v]) => onlyB.includes(c) || JSON.stringify(v) === JSON.stringify([A])), 'the others: only A has them');
+assert(!('sample' in pv.columns_partial) && !('original_barcode' in pv.columns_partial), 'label and original_barcode never listed');
 
 pv = await call('merge.preview', { inputs, join: 'outer', label: 'sample', equalize_depth: false });
 assert(pv.n_vars === expect.union, `outer: all genes (${pv.n_vars})`);
@@ -143,6 +150,10 @@ assert(JSON.stringify(hp.parents.map((p) => p.name)) === JSON.stringify([A, 'B']
 assert(hp.parents[0].history_hash && hp.parents[0].history_hash !== hp.parents[1].history_hash, "parents' history hashes recorded");
 const obsSample = m.obs.find((o) => o.name === 'sample');
 assert(obsSample?.kind === 'categorical' && obsSample.n_categories === 2, 'label column: categorical, 2 values');
+const col = (n) => m.obs.find((o) => o.name === n);
+assert(col('b_int')?.dtype === 'Int64' && col('b_bool')?.dtype === 'boolean' && col('b_text')?.kind !== 'numeric', `columns only B has kept: ${JSON.stringify(onlyB.map((n) => col(n)?.dtype))}`);
+const page = await call('obs.table', { offset: 0, limit: 1, columns: onlyB });
+assert(JSON.stringify(page.rows[0].slice(1)) === '[null,null,null]', "A's cells: NA");
 const chk = await pyJson(`
 import json, numpy as np, sclab_web.rpc as r
 a = r.S.adata

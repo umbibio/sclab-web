@@ -3,7 +3,8 @@
      name; must differ). Label column (default sample, becomes the batch key), New name (default merged), Genes (Shared
      genes only | All genes · missing as 0), Equalize depth (binomial thinning to the lowest median counts). Preview runs
      the memory check first (peak = inputs × 1.8 inner, × 2.4 outer, against the memory free after the app's baseline),
-     then reads the inputs not in memory and shows sclab's merge preview per dataset, the memory line and the warnings.
+     then reads the inputs not in memory and shows sclab's merge preview per dataset, the columns only some inputs have
+     (both joins keep them), the memory line and the warnings.
      Any change drops the preview; Create needs one without blocking errors. A Jupyter kernel: the datasets in its memory
      are checked by default and read where they are; the memory line counts the kernel's free memory (its limit minus the
      live datasets), and too little asks to unload others first ("Not enough kernel memory"). -->
@@ -49,6 +50,9 @@
   );
   const sumSub = $derived(pv && m ? `${m.join === 'inner' ? 'Inner join' : 'All genes · missing as 0'} · label column ${pv.label}${m.equal ? ' · depth equalized' : ''}` : '');
   const labelShown = $derived(m?.label.trim() || 'sample');
+  // obs columns only some inputs have: the merge keeps them, the first 3 shown, the rest behind "and N more"
+  const partial = $derived(Object.entries(pv?.columns_partial ?? {}).map(([column, values]) => ({ column, text: `${column} · only in ${values.join(', ')} · missing for the others` })));
+  const PARTIAL_SHOWN = 3;
 
   function toggle(id: string) {
     if (!m) return;
@@ -199,6 +203,17 @@
                   </div>
                 {/each}
               </div>
+              {#if partial.length}
+                <div class="partial" role="group" aria-label="Columns only in some datasets">
+                  {#each partial.slice(0, PARTIAL_SHOWN) as q (q.column)}<span>{q.text}</span>{/each}
+                  {#if partial.length > PARTIAL_SHOWN}
+                    <details>
+                      <summary>· and {partial.length - PARTIAL_SHOWN} more</summary>
+                      {#each partial.slice(PARTIAL_SHOWN) as q (q.column)}<span>{q.text}</span>{/each}
+                    </details>
+                  {/if}
+                </div>
+              {/if}
               {#if mem}
                 <span role="status" class="memline" class:warn={mem.warn}>Memory · peak about {gb(mem.need)} · {gb(mem.free)} free{mem.warn ? ' · may run out of memory' : ''}</span>
               {/if}
@@ -499,6 +514,28 @@
   }
   .gval.warn {
     color: var(--sc-warn-ink);
+  }
+  .partial,
+  .partial details {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .partial {
+    font-size: var(--sc-fs-sm);
+    color: var(--sc-muted);
+    overflow-wrap: anywhere;
+  }
+  .partial summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .partial summary::-webkit-details-marker {
+    display: none;
+  }
+  .partial summary:hover {
+    color: var(--sc-ink);
+    text-decoration: underline;
   }
   .memline {
     font-size: var(--sc-fs-sm);
