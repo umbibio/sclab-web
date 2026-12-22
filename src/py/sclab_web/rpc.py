@@ -3098,7 +3098,7 @@ def _find_results() -> list[dict]:
         out.append({
             "key": str(key),
             "kind": "de",
-            "name": " · ".join(str(x) for x in ("DE", p.get("group_key"), p.get("method")) if x),
+            "name": _de_label(str(key), p, (hist[hid].get("params") or {}) if hid is not None else {}),
             "params": {k: _plain(v) if not isinstance(v, (dict, list)) else v for k, v in p.items() if k != "versions"},
             "history_id": hid,
             # ISO end time of the history entry that wrote it, when known
@@ -3113,6 +3113,22 @@ def _find_results() -> list[dict]:
         })
     out.extend(_sctype_results(hist, {r["key"] for r in out}))
     return out
+
+
+def _de_label(key: str, params: dict, step_params: dict) -> str:
+    """A DE result's label. sclab stores a run under differential_expression[_<name>], numbered _<n> when taken:
+    the user's name (the step's "name" param, else read from the key), else "DE · <group> · <method>"; " · <n>"
+    tells repeated runs apart."""
+    base = "differential_expression"
+    name = str(step_params.get("name") or params.get("name") or "").strip()
+    rest = key[len(base) + 1:] if key.startswith(base + "_") else ""
+    if name and rest.startswith(name):
+        rest = rest[len(name):].lstrip("_")
+    elif not name and rest and not rest.isdigit():
+        name, _, n = rest.rpartition("_")
+        name, rest = (name, n) if name and n.isdigit() else (rest, "")
+    label = name or " · ".join(str(x) for x in ("DE", params.get("group_key"), params.get("method")) if x)
+    return f"{label} · {rest}" if rest.isdigit() else label
 
 
 # scType's results (sclab's registry: kind "obs_columns" of the step "Cell type (scType)"): a table of the labels

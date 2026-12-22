@@ -1500,8 +1500,12 @@ export class MockBackend implements Backend {
   private gp = new MockPseudotime();
 
   /** A synthetic DE result: 8 clusters vs rest, 2,000 genes each, deterministic. */
-  private addDE(historyId: number, groupKey: string) {
-    const key = this.results.size ? `differential_expression_${this.results.size + 1}` : 'differential_expression';
+  private addDE(historyId: number, groupKey: string, name = '') {
+    // like sclab: differential_expression[_<name>], numbered when taken; labelled with the name (rpc _de_label)
+    const base = name ? `differential_expression_${name}` : 'differential_expression';
+    const taken = [...this.results.keys()].filter((k) => k.startsWith(base)).length;
+    const key = taken ? `${base}_${taken + 1}` : base;
+    const label = (name || `DE · ${groupKey} · wilcoxon`) + (taken ? ` · ${taken + 1}` : '');
     const genes = mockGeneLayout.ids
       ? this.vf().index.slice(0, 2000)
       : Array.from({ length: 2000 }, (_, i) => MOCK_GENES[i % MOCK_GENES.length] + (i < MOCK_GENES.length ? '' : `-${Math.floor(i / MOCK_GENES.length)}`));
@@ -1523,7 +1527,7 @@ export class MockBackend implements Backend {
       rows.set(g, list);
     }
     const info: ResultInfo = {
-      key, kind: 'de', name: `DE · ${groupKey} · wilcoxon`, history_id: historyId, time: new Date().toISOString(),
+      key, kind: 'de', name: label, history_id: historyId, time: new Date().toISOString(),
       params: { method: 'wilcoxon', group_key: groupKey, condition_group: groups.map((g) => g.split('_vs_')[0]), reference_group: 'rest', layer: 'counts_normt_log1p' },
       groups: [...groups, '8_vs_rest'], skipped: [{ group: '8_vs_rest', reason: 'too few cells' }], identities: [], n_rows: groups.length * genes.length,
       columns: DE_COLS.map((n) => ({ name: n, kind: n === 'gene' ? 'gene' : 'number' })),
@@ -3119,7 +3123,7 @@ export class MockBackend implements Backend {
           this.live = Math.min(this.live, 1.0 * GB);
           this.subsampled = true;
         }
-        if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden');
+        if (p.step === 'differential_expression') this.addDE(MOCK_SUMMARY.history.length - 1, (p.params?.groupby as string) || 'leiden', String(p.params?.name ?? '').trim());
         entry.shape_after = [MOCK_SUMMARY.n_obs, MOCK_SUMMARY.n_vars];
         if (p.step === 'doublet_detection') this.detected(String(p.params?.flavor ?? 'scrublet'));
         result = { summary: { ...MOCK_SUMMARY, name: this.name, ...this.exprSummary() }, entry, plot: this.runPlot(p.step, p.slot) };
