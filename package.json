@@ -83,6 +83,7 @@
     "test:version": "node scripts/test-version.mjs",
     "bump": "node scripts/bump.mjs",
     "test:heap": "node scripts/test-heap-2gb.mjs",
+    "test:hdf5-header": "node scripts/test-hdf5-header.mjs",
     "kernel:env": "node scripts/kernel-env.mjs",
     "test:py": ".venv-kernel/bin/python -m pytest tests/py",
     "test:kernel": "node scripts/test-kernel.mjs",

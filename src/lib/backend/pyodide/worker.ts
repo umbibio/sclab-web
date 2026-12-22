@@ -17,6 +17,7 @@ import type {
   WireToWorker,
 } from '../protocol';
 import { objectUrl } from '../../storage/s3';
+import { receivedProblem } from '../../storage/hdf5Header';
 import { installSigner, type S3Auth } from '../../storage/s3auth';
 import { memfsSource as memfsSourceOf, walkFiles as walkFilesOf, type MemFS } from '../../storage/memfs';
 import { discard, prune, uploadObject, uploadTree, UploadError, type MultipartState, type TreeState } from '../../storage/s3upload';
@@ -321,6 +322,23 @@ function mountDir(src: Extract<DatasetSource, { kind: 'dir' }>): StagedFile {
   return { path: `${ZARR_ROOT}/${name}`, name: src.name, bytes: src.files.reduce((s, f) => s + f.file.size, 0) };
 }
 
+/** Refuse fewer bytes than an HDF5 file's header says it holds (`fileSize`: what the browser reported for a local
+ *  file, none for a download). Anything else passes. */
+function checkComplete(bytes: Uint8Array, fileSize?: number) {
+  const message = receivedProblem(bytes, bytes.byteLength, fileSize);
+  if (message) throw { type: 'FileIncomplete', message } satisfies BackendErrorInfo;
+}
+
+function concat(chunks: Uint8Array[], length: number): Uint8Array {
+  const bytes = new Uint8Array(length);
+  let at = 0;
+  for (const c of chunks) {
+    bytes.set(c, at);
+    at += c.byteLength;
+  }
+  return bytes;
+}
+
 /** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent. */
 async function download(url: string, progress: (done: number, total: number | undefined) => void): Promise<Uint8Array> {
   const res = await fetch(url);
@@ -330,19 +348,17 @@ async function download(url: string, progress: (done: number, total: number | un
   let done = 0;
   const reader = res.body!.getReader();
   for (;;) {
-    const { done: end, value } = await reader.read();
+    const { done: end, value } = await reader.read().catch((e) => {
+      // a connection cut short: for an HDF5 file say how much arrived, else the browser's own error
+      checkComplete(concat(chunks, done));
+      throw e;
+    });
     if (end) break;
     chunks.push(value);
     done += value.byteLength;
     progress(done, total);
   }
-  const bytes = new Uint8Array(done);
-  let at = 0;
-  for (const c of chunks) {
-    bytes.set(c, at);
-    at += c.byteLength;
-  }
-  return bytes;
+  return concat(chunks, done);
 }
 
 /** Empty `dir` (files and folders): one staged dataset at a time, so MEMFS doesn't keep old ones in the JS heap. */
@@ -402,6 +418,7 @@ async function stageDataset(id: number, src: DatasetSource): Promise<StagedFile>
     name = src.name ?? decodeURIComponent(new URL(src.url, self.location.href).pathname.split('/').pop() || 'dataset');
     bytes = await download(src.url, (done, total) => emit({ type: 'progress', label: 'Downloading', done, total }, id));
   }
+  checkComplete(bytes, src.kind === 'file' ? src.file.size : undefined);
   clearDir('/data');
   const path = `/data/${name.replace(/[/\\]/g, '_')}`;
   py.FS.writeFile(path, bytes);

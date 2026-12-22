@@ -450,6 +450,18 @@ try {
   eq([picker.localMtx, picker.dir.name, picker.source], [null, 'photos', null], 'local: any other folder is kept (the card says no) and gives no source');
   picker.setFile(new File(['x'], 'a.h5ad'));
   eq([picker.localMtx, picker.dir, picker.source.kind], [null, null, 'file'], 'local: a file replaces a folder');
+  // an .h5 shorter than its superblock says (version 2, end of file 9,000,000) is refused; a whole one is not
+  const h5 = new Uint8Array(48);
+  h5.set([0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a, 2, 8, 8]);
+  new DataView(h5.buffer).setUint32(28, 9_000_000, true);
+  picker.setFile(new File([h5, new Uint8Array(5_000_000)], 'cut.h5'));
+  await until(() => picker.fileProblem, 'local: a short .h5 is found');
+  eq(picker.fileProblem, 'File incomplete · 5 of 9\u00a0MB · copy it again from its source', 'local: a short .h5 says so');
+  picker.setFile(new File([h5, new Uint8Array(9_000_000 - 48)], 'whole.h5ad'));
+  eq(picker.fileProblem, '', 'local: the next file starts clean');
+  await new Promise((r) => setTimeout(r, 50));
+  eq(picker.fileProblem, '', 'local: a whole file has no problem');
+  picker.setFile(null);
   picker.setDir(dir('filtered', ['matrix.mtx.gz', 'features.tsv.gz', 'barcodes.tsv.gz']));
   picker.setFile(null);
   eq([picker.localMtx, picker.source], [null, null], 'local: Remove clears a folder');

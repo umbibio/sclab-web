@@ -23,7 +23,7 @@ import uuid
 import warnings
 from typing import Any, Callable
 
-from . import citations, dataset_info, expression, gene_info, genomes
+from . import citations, dataset_info, expression, gene_info, genomes, hdf5_header
 
 HANDLERS: dict[str, Callable[..., Any]] = {}
 
@@ -607,6 +607,7 @@ def dataset_inspect(path: str):
     if os.path.isdir(path):
         return _mtx_inspect(path)
     size = os.path.getsize(path)
+    hdf5_header.check_complete(path)
     info = {"format": "other", "format_label": "", "bytes": size, "n_obs": None, "n_vars": None,
             "matrices": [], "obsm": [], "can_cap_barcodes": False}
     if (found := plugin_reader(path)) is not None:  # sclab dev77: a plugin's type (a .loom is HDF5 too): read in full

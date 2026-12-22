@@ -62,7 +62,8 @@
     if (p?.deferred) return `${fmtInt(p.info.n_obs ?? 0)} × ${fmtInt(p.info.n_vars ?? 0)} · from header`;
     return 'Known after reading';
   }
-  const blocked = $derived(mtx?.model.blocked ?? '');
+  /** why Open is off: a 10x mtx folder's roles, or a local file that is incomplete */
+  const blocked = $derived(mtx?.model.blocked || (picker.tab === 'local' ? picker.fileProblem : ''));
   /** The early warning line for a remote file of `bytes` ('' when it fits or the size is unknown). */
   const earlyOf = (bytes: number | null | undefined) => {
     const w = earlyWarning(bytes);
@@ -292,7 +293,8 @@
   {:else if err}
     <div class="notice danger" role="alert">
       <Icon name="x" size={16} style="color:var(--sc-danger);margin-top:2px" />
-      <span><strong>Can't open</strong> · {err.type}: {err.message}</span>
+      <!-- FileIncomplete's message is the whole sentence (hdf5Header.ts) -->
+      <span><strong>Can't open</strong> · {err.type === 'FileIncomplete' ? '' : `${err.type}: `}{err.message}</span>
     </div>
   {/if}
 
