@@ -44,3 +44,18 @@ History are not affected.
 | Log | the app's messages (Log tab) | console |
 | check | looking at a URL or a file before opening it | probe |
 | file type | `.h5ad`, `.h5`, `.zarr`, mtx | suffix, extension |
+
+## Incomplete files
+
+An HDF5 file (`.h5ad`, 10x `.h5`) says in its header how long it is (`src/lib/storage/hdf5Header.ts`, the kernel's
+`sclab_web/hdf5_header.py`). A shorter one is refused. Sizes are `6.8 of 8.4 MB`, exact bytes when the two would read
+the same.
+
+| When | Text | Where |
+| --- | --- | --- |
+| the chosen local file is short | `File incomplete · 6.8 of 8.4 MB · copy it again from its source` | under Open, which is off |
+| the same, found by the kernel or a later read of the file | the same | `Can't open · …` |
+| a download gave fewer bytes | `File incomplete · 6.8 of 8.4 MB read` | `Can't open · …` |
+| the browser reported the whole file, then read less | `Browser read 6.8 of 8.4 MB · try again or another browser` | `Can't open · …` |
+
+The error's type (`FileIncomplete`) is not shown.

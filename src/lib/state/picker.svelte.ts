@@ -22,6 +22,7 @@ import {
   ROLE_LABEL,
 } from '../storage/mtx';
 import type { S3Location } from '../storage/s3';
+import { HEAD_BYTES, shortOf, shortText } from '../storage/hdf5Header';
 import { fmtSize } from './clock.svelte';
 import { runtime } from './runtime.svelte';
 
@@ -263,6 +264,8 @@ class Picker {
   urlNames = $state<Record<MtxRole, string>>(NO_NAMES());
   urlNamesOpen = $state(false);
   file = $state.raw<File | null>(null);
+  /** a local .h5ad / .h5 shorter than its own header says (checkFile) */
+  private shortFile = $state.raw<{ file: File; text: string } | null>(null);
   /** a local folder that is not a 10x mtx one: a .zarr (the folder is the store), or one to say no to */
   dir = $state.raw<PickedDir | null>(null);
   /** a local 10x mtx folder */
@@ -458,6 +461,25 @@ class Picker {
     this.file = f;
     this.dir = null;
     this.localMtx = null;
+    if (f) void this.checkFile(f);
+  }
+
+  /** Why the chosen local file can't open, '' when it can (or isn't checked). */
+  get fileProblem(): string {
+    return this.shortFile && this.shortFile.file === this.file ? this.shortFile.text : '';
+  }
+
+  /** An .h5ad / 10x .h5 says in its first bytes how long it is: a shorter file is refused before Open. */
+  private async checkFile(f: File) {
+    if (!/\.(h5ad|h5)$/i.test(f.name)) return;
+    let head: Uint8Array;
+    try {
+      head = new Uint8Array(await f.slice(0, HEAD_BYTES).arrayBuffer());
+    } catch {
+      return; // unreadable: Open says why
+    }
+    const need = shortOf(head, f.size);
+    if (need !== null) this.shortFile = { file: f, text: shortText(f.size, need, 'copy') };
   }
 
   /** A picked or dropped folder: a .zarr store, or a folder of 10x mtx files (the picked folder itself if it holds
