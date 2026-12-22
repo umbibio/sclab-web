@@ -5116,11 +5116,11 @@ def _adapt_combine(state: dict) -> None:
     has = "doublet_label" in obs
     state["n_doublets"] = int((obs["doublet_label"] == "doublet").sum()) if has else 0
     params = (uns.get("doublet") or {}).get("params") if has and hasattr(uns.get("doublet"), "get") else None
-    state["combined"] = (
-        {"rule": str(params.get("rule")), "methods": [str(m) for m in params.get("methods") or ()]}
-        if params and params.get("rule")
-        else None
-    )
+    # a dataset read back from .h5ad holds the methods as a numpy array (no truth value): list it, don't test it
+    raw = params.get("methods") if params else None
+    raw = raw.tolist() if hasattr(raw, "tolist") else raw
+    methods = [] if raw is None else [str(raw)] if isinstance(raw, str) else [str(m) for m in raw]
+    state["combined"] = {"rule": str(params.get("rule")), "methods": methods} if params and params.get("rule") else None
 
 
 def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):
