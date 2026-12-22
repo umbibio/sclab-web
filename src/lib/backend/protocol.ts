@@ -521,7 +521,7 @@ export interface ResultInfo {
   /** "sctype": the cell types of a scType label column (no contrasts, identities or cut-off; rows: cell_type, cells,
    *  median_score with saved scores) */
   kind: 'de' | 'sctype';
-  /** "DE · leiden · wilcoxon" */
+  /** the name given to the run ("wt vs ko", " · 2" when repeated), else "DE · leiden · wilcoxon" */
   name: string;
   /** resolved params (method, group_key, condition_group, reference_group, layer, ...) */
   params: Record<string, unknown>;
