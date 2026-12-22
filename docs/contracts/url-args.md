@@ -16,6 +16,8 @@ Otherwise it is checked as the URL tab checks a URL (one HEAD request, without P
 "Can't reach <host> · <why>". A reachable one asks "Open this dataset?" (name, size from Content-Length, host). Open puts
 the URL in the URL tab and goes through its open path: the dataset is staged, then the usual size check decides (too big
 for the browser: the size check says so). Cancel and Close put the URL tab back as it was.
+The source is marked `linked`: a Jupyter kernel reads it without `trusted` (public addresses only, redirects included;
+`kernel-backends.md`).
 
 ## `?server=<address>`
 

@@ -482,7 +482,7 @@ try {
     assert(log.errors.length >= 2 && log.errors.some((e) => e.type === 'LinkExpired') && log.errors.some((e) => e.type === 'Unreachable'), `8. the failures were logged (${log.errors.map((e) => e.type).join(', ')})`);
     // the kernel's own error texts for a failure whose URL was presigned (no app redaction in between)
     const presigned = await presignUrl({ url: objUrl('nope/missing.h5ad'), region: FAKE_S3_REGION, credentials: CREDS, expiresIn: 60 });
-    const e2 = await kb.request('dataset.fetch_url', { url: presigned, name: 'x.h5ad' }).catch((e) => e);
+    const e2 = await kb.request('dataset.fetch_url', { url: presigned, name: 'x.h5ad', trusted: true }).catch((e) => e);
     const pyText = `${e2.type}: ${e2.message}\n${e2.traceback ?? ''}`;
     assert(/HTTP 404/.test(pyText) && !['X-Amz-', 'Signature', ...SECRETS].some((s) => pyText.includes(s)), `8. Python's own error text (traceback included) for a presigned URL: query stripped ("${e2.message.split('\n')[0]}")`);
     assert(kcalls.some((c) => JSON.stringify(c.params).includes('X-Amz-Signature')), '8. (the presigned URLs went to the kernel in call params only)');

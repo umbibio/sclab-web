@@ -463,6 +463,7 @@ export async function startFakeJupyter({ token = '', scenario = 'installed', app
           return;
         }
         case 'dataset.fetch_url':
+          (fake.fetches ??= []).push(p);
           event({ type: 'progress', label: 'Downloading', done: 3, total: 3 });
           return reply({ ok: true, result: { path: 'sclab-web-tmp/u.h5ad', name: p.name ?? 'u.h5ad', bytes: 3 } });
         case 'dataset.open':

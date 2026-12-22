@@ -129,7 +129,7 @@ def call(m, **p):
     return r["result"]
 out = []
 for url, name in json.loads(sys.argv[2]):
-    st = call("dataset.fetch_url", url=url, name=name)
+    st = call("dataset.fetch_url", url=url, name=name, trusted=True)  # as the app: the user picked it
     s = call("dataset.open", path=os.path.join(kernel._root(), st["path"]), name=st["name"])
     out.append({"name": name, "bytes": st["bytes"], "shape": [s["n_obs"], s["n_vars"]]})
     call("dataset.close")

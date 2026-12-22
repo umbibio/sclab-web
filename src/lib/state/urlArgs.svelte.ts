@@ -124,6 +124,7 @@ class UrlArgs {
     this.next();
     this.before = null;
     picker.tab = 'url';
+    picker.linkedUrl = a.url;
     const src = picker.source;
     if (!src || dataset.opening || dataset.pending) {
       this.drop();

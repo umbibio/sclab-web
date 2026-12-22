@@ -339,7 +339,9 @@ function concat(chunks: Uint8Array[], length: number): Uint8Array {
   return bytes;
 }
 
-/** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent. */
+/** GET `url` into memory. `progress(done, total)` is called per chunk; `total` is the Content-Length when sent.
+ *  No URL check here (kernel.py _open has one): the browser follows redirects under its own rules (mixed content, CORS,
+ *  local network access) and what arrives stays in this tab. */
 async function download(url: string, progress: (done: number, total: number | undefined) => void): Promise<Uint8Array> {
   const res = await fetch(url);
   if (!res.ok) throw { type: 'HTTPError', message: `Could not download ${url}: HTTP ${res.status}` } satisfies BackendErrorInfo;

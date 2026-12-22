@@ -250,6 +250,11 @@ As built (`src/lib/state/backendSwitch.svelte.ts`, `src/lib/backend/kernel/conte
   Jupyter server file going to the browser is downloaded, size-checked, replayed.
 - A replay that stops (a step fails, or sclab refuses it: "replayed with other params than recorded") lands on the
   data as it is in the destination; the failed step is a History attempt when it did not run.
+- URLs the kernel reads (`dataset.fetch_url`, `dataset.fetch_files`, `source.probe`): checked on the first request and
+  on every redirect (`kernel.py` `_open`). http(s) only, never https → http, at most 5 redirects. Without `trusted`
+  only public addresses, and no `.zarr` (read in place, redirects unchecked). `trusted: true` (the user typed or
+  picked the URL in the app): private addresses too, but no redirect from a public URL to a private one. A URL that
+  came in a link is never `trusted`. Refused: `HTTPError` "Could not download <name>: <reason>".
 
 ## S3 with a kernel
 

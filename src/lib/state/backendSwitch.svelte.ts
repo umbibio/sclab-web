@@ -425,7 +425,8 @@ class BackendSwitch {
     log.event(`Backend switch · couldn't move ${c.name} · ${reason}`);
     if (reach !== null || !url) return;
     const seq = ++this.probeSeq;
-    const probe = toK ? c.to.call('source.probe', { url, timeout: PROBE_SECONDS }).then((r) => r.ok) : probeHere(url);
+    const trusted = !(src?.kind === 'url' && src.linked);
+    const probe = toK ? c.to.call('source.probe', { url, timeout: PROBE_SECONDS, trusted }).then((r) => r.ok) : probeHere(url);
     void probe
       .catch(() => false)
       .then((ok) => {

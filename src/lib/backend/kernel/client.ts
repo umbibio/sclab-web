@@ -724,22 +724,23 @@ export class KernelBackend implements Backend {
    *  (dataset.fetch_url, progress "Downloading"; a .zarr URL is read in place), a 10x mtx folder of URLs downloaded into
    *  one folder (dataset.fetch_files). A URL in a credentialed bucket goes presigned (kernel/s3.ts fetchSigned: an
    *  expired link is signed again once). A file or folder from this browser, a .zarr in a credentialed bucket (read in
-   *  place, a request per chunk): Unsupported. */
+   *  place, a request per chunk): Unsupported. A URL the user typed or picked goes `trusted` (a local-network source
+   *  is allowed); one that came in a link (`linked`) does not. */
   private stage(source: DatasetSource | undefined, opts?: CallOptions): Promise<StagedFile> {
     if (source?.kind === 'server') return this.request('dataset.server_file', { path: source.path }, opts) as Promise<StagedFile>;
     const rpc = this.request.bind(this) as KernelRpc;
     const sign = (url: string) => signFor(this.s3Auth, url);
     if (source?.kind === 'url') {
-      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null }, opts) as Promise<StagedFile>;
+      if (!authFor(this.s3Auth, source.url)) return this.request('dataset.fetch_url', { url: source.url, name: source.name ?? null, trusted: !source.linked }, opts) as Promise<StagedFile>;
       if (isZarrUrl(source.url)) return Promise.reject(unsupported('.zarr in a bucket with credentials'));
       const name = source.name ?? urlName(source.url);
-      return fetchSigned(rpc, sign, { url: source.url, name }, opts).catch((e) => {
+      return fetchSigned(rpc, sign, { url: source.url, name, trusted: !source.linked }, opts).catch((e) => {
         throw this.clean(e);
       });
     }
     if (source?.kind === 'mtx' && source.files.length && source.files.every((f) => f.url && !f.file)) {
       const files = source.files.map((f) => ({ name: f.name, url: f.url!, ...(f.bytes ? { bytes: f.bytes } : {}) }));
-      return fetchSigned(rpc, sign, { files, name: source.name.replace(/\/+$/, '') }, opts).catch((e) => {
+      return fetchSigned(rpc, sign, { files, name: source.name.replace(/\/+$/, ''), trusted: true }, opts).catch((e) => {
         throw this.clean(e);
       });
     }
