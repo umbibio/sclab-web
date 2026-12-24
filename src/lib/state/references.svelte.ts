@@ -1,35 +1,52 @@
 // The reference library and gene sets in the app (rules: src/lib/references.ts; docs/contracts/genomes.md, "Reference
-// library"). Kept in this browser (localStorage `sclab.references.v1`).
+// library"), over sclab 0.5.0.dev92 through the backend:
+// - references are the genome registry's `references` section (genomeStore: this browser, and the server with a
+//   kernel); sclab's load() checks them (genomes.check / genomes.load); assign_summary splits the open dataset's genes
+//   over a reference's components (genomes.summary); gtf_gene_ids reads an extra's GTF (genomes.gene_ids). The app-side
+//   references of earlier versions (localStorage `sclab.references.v1`) move into the registry once.
+// - gene sets are sclab.gene_sets' JSON, kept by the app: custom sets in localStorage `sclab.references.v1`, GO
+//   collections (MBs) in IndexedDB `sclab-gene-sets`; validate checks each before it is stored, parse_gene_list and
+//   match check a typed list, read_obo + read_gaf + go_collections import a GAF (gene_sets.*).
 //
-// STAND-IN (sclab batch 1): sclab's registry gets a `references` section with `assign_components` and `assign_summary`.
-// This module is the one place to swap: `refs` / `putRef` / `removeRef` become the registry's references section
-// (genomeStore), `check` becomes assign_components, `genes` (a gene table's rows) assign_summary.
-// STAND-IN (sclab batch 2): gene sets (`sets` / `putSet` / `removeSet`) become `sclab.gene_sets`.
-//
-// A gene table read for the checks (each row's ID and name) comes from Files (files.read). Reading an annotation (the
-// assistant's GFF or GTF file, URL) goes the Make gene table way: files.add, gene_table.scan / make, the table to Files.
+// A gene table read for the gene set checks (each row's ID and name) comes from Files (files.read). Reading an annotation
+// (the assistant's GFF or GTF file, URL) goes the Make gene table way: files.add, gene_table.scan / make, the table to
+// Files.
+import type { CallOptions } from '../backend/backend';
 import { libRef } from '../files';
-import { genomeById, type Registry } from '../genomes';
+import type { GenomesFileWire } from '../backend/protocol';
+import { forSclab, genomeById, merge, referenceErrors, referenceForSclab, type GenomesDoc, type Registry } from '../genomes';
 import {
-  checkReference,
+  applyLibraryImport,
+  checkGenes,
   emptyLibrary,
   geneIndexOf,
+  isCollection,
+  isRule,
   migrateRegistry,
+  newRefId,
   readLibrary,
+  readReference,
+  REF_TEXT as T,
   type ExtraFile,
+  type GeneCheck,
   type GeneIndex,
   type GeneSet,
+  type GeneSetCollection,
   type GeneSetItem,
   type LibraryDoc,
+  type LibraryImport,
   type Reference,
+  type SummaryRow,
   type TableInfo,
 } from '../references';
+import { dataset } from './dataset.svelte';
 import { files } from './files.svelte';
 import { defaultTableName } from './geneTable.svelte';
 import { genomeStore } from './genomes.svelte';
-import { runtime } from './runtime.svelte';
+import { runtime, toErrorInfo } from './runtime.svelte';
 
 const KEY = 'sclab.references.v1';
+const firstLine = (e: unknown) => toErrorInfo(e).message.split('\n')[0];
 
 function readStored(): LibraryDoc | null {
   try {
@@ -40,73 +57,161 @@ function readStored(): LibraryDoc | null {
   }
 }
 
-/** A first visit: the registry's user entries (v1 or v2) as references, one component each. */
-function initial(): LibraryDoc {
-  const stored = readStored();
-  if (stored?.migrated) return stored;
-  const doc = stored ?? emptyLibrary();
-  const refs = migrateRegistry(genomeStore.user, genomeStore.reg, doc.references.map((r) => r.id));
-  return { ...doc, references: [...doc.references, ...refs], migrated: true };
+const sameRef = (a: Reference, b: Reference) => JSON.stringify(referenceForSclab(a)) === JSON.stringify(referenceForSclab(b));
+
+/** References to add to the registry, once: the registry's user entries as references (a first visit), and the app-side
+ *  references of earlier versions; one the registry already has (same id, same content) is skipped, one whose id it has
+ *  with other content gets a new id, so nothing is lost. */
+export function toMove(stored: LibraryDoc | null, user: GenomesDoc, reg: Registry): Reference[] {
+  const have = user.references ?? [];
+  const taken = new Set([...have.map((r) => r.id), ...Object.keys(user.deleted ?? {})]);
+  const out: Reference[] = [];
+  const old = stored?.moved ? [] : (stored?.references ?? []);
+  const fromRegistry = stored?.migrated ? [] : migrateRegistry(user, reg, [...taken, ...old.map((r) => r.id)]);
+  for (const r of [...old, ...fromRegistry]) {
+    const same = have.find((x) => x.id === r.id);
+    if (same && sameRef(same, r)) continue;
+    if (taken.has(r.id) || out.some((x) => x.id === r.id)) {
+      const id = newRefId('reference', r.name, [...taken, ...out.map((x) => x.id)]);
+      out.push({ ...structuredClone(r), id });
+    } else out.push(structuredClone(r));
+    taken.add(out.at(-1)!.id);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- GO collections (IndexedDB; this page's memory without it)
+
+const IDB = 'sclab-gene-sets';
+const STORE = 'collections';
+let dbp: Promise<IDBDatabase | null> | null = null;
+
+function db(): Promise<IDBDatabase | null> {
+  dbp ??= new Promise((resolve) => {
+    try {
+      if (typeof indexedDB === 'undefined') return resolve(null);
+      const r = indexedDB.open(IDB, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => resolve(null);
+      r.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return dbp;
+}
+
+async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T> | void): Promise<T | null> {
+  const d = await db();
+  if (!d) return null;
+  return new Promise((resolve, reject) => {
+    const t = d.transaction(STORE, mode);
+    const rq = fn(t.objectStore(STORE));
+    t.oncomplete = () => resolve(rq ? rq.result : null);
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error);
+  });
+}
+
+// ---------------------------------------------------------------- the store
+
+/** An open dataset's assign_summary of a reference: its rows, the dataset's name ('' none); null while asked. */
+export interface RefSummary {
+  dataset: string;
+  rows: SummaryRow[] | null;
+  error: string;
 }
 
 class LibraryStore {
   doc = $state.raw<LibraryDoc>(emptyLibrary());
+  /** the GO collections (IndexedDB) */
+  collections = $state.raw<GeneSetCollection[]>([]);
   /** gene tables read for the checks, by Files path (null: can't be read) */
   indexes = $state.raw<Record<string, GeneIndex | null>>({});
   private loading = new Map<string, Promise<GeneIndex | null>>();
+  private summaries = $state.raw<Record<string, RefSummary>>({});
+  private asked = new Set<string>();
 
   constructor() {
     this.reload();
   }
 
-  private write(doc: LibraryDoc) {
-    this.doc = doc;
+  private write(doc: LibraryDoc): string {
     try {
       globalThis.localStorage?.setItem(KEY, JSON.stringify(doc));
-    } catch {
-      /* no storage: this page only */
+    } catch (e) {
+      if (globalThis.localStorage) return firstLine(e);
     }
+    this.doc = doc;
+    return '';
   }
 
-  // ------------------------------------------------------------ references (STAND-IN, sclab batch 1)
+  // ------------------------------------------------------------ references (the registry's)
 
   get refs(): Reference[] {
-    return this.doc.references;
+    return genomeStore.user.references ?? [];
   }
 
   get(id: string): Reference | null {
-    return this.doc.references.find((r) => r.id === id) ?? null;
+    return this.refs.find((r) => r.id === id) ?? null;
   }
 
-  /** STAND-IN for assign_components' checks: a genome twice, an extra gene id twice (or one of the gene tables' ids). */
-  check(reg: Registry, r: Reference): string[] {
-    const ids = new Set<string>();
-    for (const c of r.components) {
-      const a = c.annotation ? reg.annotations.find((x) => x.id === c.annotation) : null;
-      const ix = a?.table ? this.indexes[a.table] : null;
-      if (ix) for (const id of ix.ids) ids.add(id);
+  /** A reference's problems as sclab's load() sees them, the user's other entries kept (genomes.check; without Python
+   *  the JS mirror): [] fine. */
+  async check(r: Reference): Promise<string[]> {
+    await genomeStore.detect();
+    if (genomeStore.python) {
+      try {
+        const res = await runtime.backend.call('genomes.check', { doc: genomeStore.forBackend, section: 'references', entry: referenceForSclab(r) as unknown as Record<string, unknown> });
+        return res.error ? [res.error] : [];
+      } catch (e) {
+        return [firstLine(e)];
+      }
     }
-    return checkReference(reg, r, ids);
+    const reg = genomeStore.reg;
+    return referenceErrors(r, new Map(reg.genomes.map((g) => [g.id, g])), new Map(reg.annotations.map((a) => [a.id, a]))).map((e) => e.message);
   }
 
   putRef(r: Reference) {
-    const i = this.doc.references.findIndex((x) => x.id === r.id);
-    const references = [...this.doc.references];
-    if (i >= 0) references[i] = r;
-    else references.push(r);
-    this.write({ ...this.doc, references });
+    return genomeStore.putRefs([r]);
   }
 
   /** A reference removed; gene sets of genomes no other reference has go with it. */
   removeRef(id: string) {
-    const references = this.doc.references.filter((r) => r.id !== id);
-    const genomes = new Set(references.flatMap((r) => r.components.map((c) => c.genome)));
-    const gene_sets = this.doc.gene_sets.filter((s) => !s.component || genomes.has(s.component));
-    const set_rules = Object.fromEntries(Object.entries(this.doc.set_rules).filter(([k]) => gene_sets.some((s) => s.id === k)));
-    this.write({ ...this.doc, references, gene_sets, set_rules });
+    const p = genomeStore.removeRef(id);
+    const genomes = new Set(this.refs.flatMap((r) => r.components.map((c) => c.genome)));
+    for (const s of this.sets) if (s.component && !genomes.has(s.component)) void this.removeSet(s.id);
+    return p;
   }
 
-  /** STAND-IN for assign_summary: a gene table's rows and an example ID. */
+  /** The open dataset's genes over the reference's components (sclab's assign_summary), asked once per dataset,
+   *  reference and registry; null: no dataset open. */
+  summary(r: Reference): RefSummary | null {
+    const s = dataset.summary;
+    if (!s) return null;
+    const doc = genomeStore.forBackend;
+    const k = `${s.name}|${s.n_vars}|${s.live_id ?? ''}|${r.id}|${JSON.stringify(doc)}`;
+    const got = this.summaries[k];
+    if (got) return got;
+    if (!this.asked.has(k)) {
+      this.asked.add(k);
+      void (async () => {
+        let out: RefSummary = { dataset: s.name, rows: null, error: '' };
+        try {
+          const res = await runtime.backend.call('genomes.summary', { doc, reference: r.id });
+          if (!res.available) return;
+          out = { dataset: s.name, rows: res.rows ?? null, error: res.error ?? '' };
+        } catch (e) {
+          out = { dataset: s.name, rows: null, error: firstLine(e) };
+        }
+        this.summaries = { ...this.summaries, [k]: out };
+      })();
+    }
+    return { dataset: s.name, rows: null, error: '' };
+  }
+
+  /** A gene table's rows and an example ID (a component's genes without an open dataset). */
   setTable(path: string, info: TableInfo) {
     this.write({ ...this.doc, tables: { ...this.doc.tables, [path]: info } });
   }
@@ -115,14 +220,43 @@ class LibraryStore {
     this.write({ ...this.doc, extra_files: { ...this.doc.extra_files, [id]: f } });
   }
 
-  // ------------------------------------------------------------ gene sets (STAND-IN, sclab batch 2)
-
-  get sets(): GeneSetItem[] {
-    return this.doc.gene_sets;
+  /** An extra's GTF / GFF3 gene ids (sclab's gtf_gene_ids of the file's text). */
+  async gtfGeneIds(text: string): Promise<string[]> {
+    return (await runtime.backend.call('genomes.gene_ids', { text })).ids;
   }
 
-  /** A set or collection stored in sclab's shape; `rule`: a custom set's list as typed (the app's, kept apart). */
-  putSet(s: GeneSetItem, rule?: string[]) {
+  // ------------------------------------------------------------ gene sets (sclab.gene_sets' JSON)
+
+  get sets(): GeneSetItem[] {
+    const ids = new Set(this.collections.map((c) => c.id));
+    return [...this.doc.gene_sets.filter((s) => !ids.has(s.id)), ...this.collections];
+  }
+
+  /** sclab's validate of each item: the first problem, '' fine. */
+  async validate(items: GeneSetItem[]): Promise<string> {
+    if (!items.length) return '';
+    try {
+      const r = await runtime.backend.call('gene_sets.validate', { items: items as unknown as Record<string, unknown>[] });
+      return r.errors.find((e) => !!e) ?? '';
+    } catch (e) {
+      return firstLine(e);
+    }
+  }
+
+  /** A set or collection stored in sclab's shape, checked by sclab's validate first; `rule`: a custom set's list as
+   *  typed (the app's, kept apart). '' stored, else the problem (nothing stored). */
+  async putSet(s: GeneSetItem, rule?: string[]): Promise<string> {
+    const bad = await this.validate([s]);
+    if (bad) return bad;
+    if (isCollection(s)) {
+      try {
+        await idb('readwrite', (st) => st.put(structuredClone(s), s.id));
+      } catch (e) {
+        return firstLine(e);
+      }
+      this.collections = [...this.collections.filter((c) => c.id !== s.id), s];
+      return '';
+    }
     const i = this.doc.gene_sets.findIndex((x) => x.id === s.id);
     const gene_sets = [...this.doc.gene_sets];
     if (i >= 0) gene_sets[i] = s;
@@ -130,7 +264,7 @@ class LibraryStore {
     const set_rules = { ...this.doc.set_rules };
     if (rule) set_rules[s.id] = [...rule];
     else delete set_rules[s.id];
-    this.write({ ...this.doc, gene_sets, set_rules });
+    return this.write({ ...this.doc, gene_sets, set_rules });
   }
 
   /** A set's list as typed (prefix rules kept), else its genes. */
@@ -138,15 +272,85 @@ class LibraryStore {
     return this.doc.set_rules[id] ?? (this.doc.gene_sets.find((s) => s.id === id) as GeneSet | undefined)?.genes ?? [];
   }
 
-  removeSet(id: string) {
+  async removeSet(id: string) {
+    if (this.collections.some((c) => c.id === id)) {
+      this.collections = this.collections.filter((c) => c.id !== id);
+      await idb('readwrite', (st) => st.delete(id)).catch(() => null);
+    }
     const { [id]: _drop, ...set_rules } = this.doc.set_rules;
     void _drop;
     this.write({ ...this.doc, gene_sets: this.doc.gene_sets.filter((s) => s.id !== id), set_rules });
   }
 
-  /** Replace the whole document (Import). */
-  replaceAll(doc: LibraryDoc) {
-    this.write(doc);
+  /** A pasted list's genes (sclab's parse_gene_list). */
+  async parse(text: string): Promise<string[]> {
+    return (await runtime.backend.call('gene_sets.parse', { text })).genes;
+  }
+
+  /** A typed list checked against a gene table: sclab's parse_gene_list, then match of the plain entries against the
+   *  table's IDs and names; "X*" prefix rules expanded by the app. */
+  async checkList(text: string, index: GeneIndex | null): Promise<GeneCheck> {
+    const entries = await this.parse(text);
+    const plain = entries.filter((t) => !isRule(t));
+    const unmatched = index && plain.length ? (await runtime.backend.call('gene_sets.match', { genes: plain, var_names: [...index.ids, ...index.names.filter(Boolean)] })).unmatched : [];
+    return checkGenes(entries, index, unmatched);
+  }
+
+  /** GAF file…: a GAF and go.obo of this computer into Files, then sclab's read_obo + read_gaf + go_collections for
+   *  `component`; the collections BP, MF, CC stored (named as the board's rows). Returns the term count. */
+  async importGo(gaf: Blob & { name: string }, obo: Blob & { name: string }, component: string, opts?: CallOptions): Promise<number> {
+    const g = (await files.call('files.add', { file: gaf, name: gaf.name, kind: 'other' })).file;
+    const o = (await files.call('files.add', { file: obo, name: obo.name, kind: 'other' })).file;
+    void files.load();
+    const r = await runtime.backend.call('gene_sets.go', { gaf: g.path, obo: o.path, component, gaf_name: gaf.name, obo_name: obo.name }, opts);
+    const terms = Object.values(r.terms).reduce((a, n) => a + n, 0);
+    if (!terms) throw new Error(T.noGoTerms);
+    const cols = (r.collections as unknown as GeneSetCollection[]).filter((c) => c.sets.length).map((c) => ({ ...c, name: T.goNames[c.source.kind === 'gaf' ? c.source.namespace : ''] ?? c.name }));
+    const bad = await this.validate(cols);
+    if (bad) throw new Error(bad);
+    for (const c of cols) {
+      const e = await this.putSet(c);
+      if (e) throw new Error(e);
+    }
+    return terms;
+  }
+
+  /** Import's checks by sclab: the file's gene sets (validate) and references (load() of the user's entries with the
+   *  file's registry entries and the reference, as written: genomes.check; without Python the JS mirror). The first
+   *  problem, '' fine. */
+  async importError(plan: LibraryImport): Promise<string> {
+    const bad = await this.validate(plan.raw.gene_sets as GeneSetItem[]);
+    if (bad) return bad;
+    const combined = applyLibraryImport(plan, this.doc, genomeStore.user, 'replace', 0).user;
+    await genomeStore.detect();
+    for (const raw of plan.raw.references) {
+      const r = readReference(raw);
+      if (!r) return T.notLibrary;
+      if (genomeStore.python) {
+        const others = { ...combined, references: (combined.references ?? []).filter((x) => x.id !== r.id) };
+        try {
+          const res = await runtime.backend.call('genomes.check', { doc: forSclab(others) as unknown as GenomesFileWire, section: 'references', entry: raw as Record<string, unknown> });
+          if (res.error) return res.error;
+        } catch (e) {
+          return firstLine(e);
+        }
+      } else {
+        const reg = merge(combined, genomeStore.presets);
+        const errs = referenceErrors(r, new Map(reg.genomes.map((g) => [g.id, g])), new Map(reg.annotations.map((a) => [a.id, a])));
+        if (errs.length) return errs[0].message;
+      }
+    }
+    return '';
+  }
+
+  /** Replace the gene sets and the app's tables (Import): GO collections to IndexedDB. */
+  async replaceAll(doc: LibraryDoc) {
+    const cols = doc.gene_sets.filter(isCollection);
+    for (const c of cols) {
+      await idb('readwrite', (st) => st.put(structuredClone(c), c.id)).catch(() => null);
+    }
+    if (cols.length) this.collections = [...this.collections.filter((c) => !cols.some((x) => x.id === c.id)), ...cols];
+    return this.write({ ...doc, gene_sets: doc.gene_sets.filter((s) => !isCollection(s)) });
   }
 
   // ------------------------------------------------------------ gene tables
@@ -184,13 +388,36 @@ class LibraryStore {
     }
   }
 
-  /** tests: read this browser's copy again (a first visit migrates the registry) */
+  private async loadCollections() {
+    try {
+      const all = await idb('readonly', (st) => st.getAll() as IDBRequest<GeneSetCollection[]>);
+      if (all) this.collections = all;
+    } catch {
+      /* no IndexedDB: this page only */
+    }
+  }
+
+  /** tests: read this browser's copy again. The registry's user entries (a first visit) and the references of earlier
+   *  versions move into the registry's references once. */
   reload() {
     this.indexes = {};
     this.loading.clear();
-    const doc = initial();
-    this.doc = doc;
-    if (!readStored()?.migrated) this.write(doc);
+    this.summaries = {};
+    this.asked.clear();
+    const stored = readStored();
+    const doc = stored ?? emptyLibrary();
+    if (!stored?.migrated || !stored.moved) {
+      const refs = toMove(stored, genomeStore.user, genomeStore.reg);
+      if (refs.length) void genomeStore.putRefs(refs);
+      this.write({ ...doc, migrated: true, moved: true });
+    } else this.doc = doc;
+    void this.loadCollections();
+  }
+
+  /** tests: forget the GO collections (this page and IndexedDB) */
+  async clearCollections() {
+    this.collections = [];
+    await idb('readwrite', (st) => st.clear()).catch(() => null);
   }
 }
 

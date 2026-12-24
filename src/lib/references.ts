@@ -3,41 +3,24 @@
 // sets (QC, enrichment), their summaries, checks, the registry's migration into references, Export / Import, and the
 // page's strings. Pure: no Svelte, no backend (scripts/test-references.mjs).
 //
-// STAND-IN (sclab batch 1): references live app-side in exactly the shape sclab's registry `references` section will
-// take ({"id","name","components":[{"genome","annotation"}],"extras":[{"id","name","flag","genes"}]}); checkReference
-// stands in for `assign_components`, a component's gene count (the gene table's rows) for `assign_summary`.
-// STAND-IN (sclab batch 2): gene sets live app-side in exactly the shape of `sclab.gene_sets` (a set has all six keys
-// {"id","name","kind","component","genes","source"}, component null when none; a collection
-// {"id","name","component"?,"source","sets"}; unknown keys refused: geneSetShapeError stands in for `validate`);
-// parseGeneList and matchGenes mirror `parse_gene_list` and `match`. GO collections (ids "go:BP", "go:BP:<gaf>", set ids
-// GO ids) wait for `read_gaf` / `go_collections`: GAF/OBO import is off.
-import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type Registry, type ResolvedGenome } from './genomes.ts';
+// sclab owns the rules (sclab 0.5.0.dev92; the state layer asks it through the backend): references are the registry's
+// `references` section (src/lib/genomes.ts: ReferenceEntry; sclab's load() checks them, assign_summary splits a
+// dataset's genes over their components, gtf_gene_ids reads an extra's GTF); gene sets are `sclab.gene_sets`' JSON (a set
+// has all six keys {"id","name","kind","component","genes","source"}, component null when none; a collection
+// {"id","name","component"?,"source","sets"}), kept by the app as is and checked by `validate`; gene lists go through
+// `parse_gene_list` and `match`; GO collections (ids "go:BP:<gaf>", set ids GO ids) come from `read_obo` + `read_gaf` +
+// `go_collections`. The mock backend's mirrors: src/lib/backend/mockGeneSets.ts.
+import { forSclab, genomeById, annotationById, organismById, planImport, applyImport, type GenomesDoc, type ReferenceComponent, type ReferenceEntry, type ReferenceExtra, type Registry, type ResolvedGenome } from './genomes.ts';
 
 // ---------------------------------------------------------------- the shapes (sclab's, unchanged)
 
 /** A genome of a reference: a registry genome (assembly) and its annotation release (null: none chosen yet, e.g. a
  *  migrated genome without a release). */
-export interface Component {
-  genome: string;
-  annotation: string | null;
-}
-
-/** Extra sequences (a FASTA, optionally a GTF): their gene ids; `flag` "marker" / "construct" (DE and enrichment mark or
- *  skip these), null for plain extra sequences. */
-export interface Extra {
-  id: string;
-  /** null when left out (sclab: name, flag and genes may be omitted; null, null and []) */
-  name: string | null;
-  flag: 'marker' | 'construct' | null;
-  genes: string[];
-}
-
-export interface Reference {
-  id: string;
-  name: string;
-  components: Component[];
-  extras: Extra[];
-}
+export type Component = ReferenceComponent;
+/** Extra sequences (a FASTA, optionally a GTF): their gene ids; `flag` "marker" / "construct". */
+export type Extra = ReferenceExtra;
+/** A reference: the registry's `references` entry (`modified` the app's stamp). */
+export type Reference = ReferenceEntry;
 
 /** A GO set's source (a collection's has no `term`): the GAF's file name, the OBO's data-version, BP / MF / CC. */
 export type GafSource = { kind: 'gaf'; gaf: string | null; go_release: string | null; namespace: 'BP' | 'MF' | 'CC'; term?: string };
@@ -65,9 +48,10 @@ export interface GeneSetCollection {
 export type GeneSetItem = GeneSet | GeneSetCollection;
 export const isCollection = (x: GeneSetItem): x is GeneSetCollection => Array.isArray((x as GeneSetCollection).sets);
 
-// ---------------------------------------------------------------- the app's document (stand-in storage)
+// ---------------------------------------------------------------- the app's document
 
-/** A gene table's row count and an example ID (STAND-IN for sclab's `assign_summary`), by its Files path. */
+/** A gene table's row count and an example ID, by its Files path: a component's genes without an open dataset (with
+ *  one, sclab's `assign_summary` of its genes), and its Gene IDs column. */
 export interface TableInfo {
   genes: number;
   example: string;
@@ -79,9 +63,11 @@ export interface ExtraFile {
   gtf?: string | null;
 }
 
-/** What the app keeps (localStorage): the references and gene sets in sclab's shapes; `tables`, `extra_files` and
- *  `set_rules` are the app's own (never sent to sclab): `set_rules` keeps a custom set's list as typed (with its "MT-*"
- *  prefix rules, for the rule column and Edit), while the set's `genes` hold what the rules matched.
+/** What the app keeps (localStorage): the gene sets in sclab's JSON (GO collections apart, in IndexedDB:
+ *  state/references.svelte.ts); `tables`, `extra_files` and `set_rules` are the app's own (never sent to sclab):
+ *  `set_rules` keeps a custom set's list as typed (with its "MT-*" prefix rules, for the rule column and Edit), while the
+ *  set's `genes` hold what the rules matched. `references`: the app-side references of 0.1.0-dev.60, moved into the
+ *  registry's `references` section once (`moved`) and kept as they were for earlier versions on this origin.
  *  `migrated`: the registry's user entries were turned into references once. */
 export interface LibraryDoc {
   version: 1;
@@ -91,6 +77,7 @@ export interface LibraryDoc {
   extra_files: Record<string, ExtraFile>;
   set_rules: Record<string, string[]>;
   migrated?: boolean;
+  moved?: boolean;
 }
 
 export const emptyLibrary = (): LibraryDoc => ({ version: 1, references: [], gene_sets: [], tables: {}, extra_files: {}, set_rules: {} });
@@ -98,102 +85,27 @@ export const emptyLibrary = (): LibraryDoc => ({ version: 1, references: [], gen
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
-const SET_KEYS = ['id', 'name', 'kind', 'component', 'genes', 'source'];
-const COLLECTION_KEYS = ['id', 'name', 'component', 'source', 'sets'];
-const GAF_KEYS = ['kind', 'gaf', 'go_release', 'namespace', 'term'];
-const text = (o: Record<string, unknown>, k: string, optional = false) => (optional && o[k] == null) || (typeof o[k] === 'string' && (optional || !!o[k]));
-
-function sourceError(v: unknown, inSet: boolean): string {
-  if (!isObj(v)) return REF_TEXT.notGeneSet;
-  if (v.kind === 'custom') return Object.keys(v).length === 1 ? '' : REF_TEXT.unknownKey(unknownKey(v, ['kind']));
-  if (v.kind !== 'gaf') return REF_TEXT.notGeneSet;
-  const keys = inSet ? GAF_KEYS : GAF_KEYS.filter((k) => k !== 'term');
-  const k = unknownKey(v, keys);
-  if (k) return REF_TEXT.unknownKey(k);
-  const miss = keys.find((x) => !(x in v));
-  if (miss) return REF_TEXT.missingKey(miss);
-  if (!text(v, 'gaf', true) || !text(v, 'go_release', true) || !['BP', 'MF', 'CC'].includes(v.namespace as string)) return REF_TEXT.notGeneSet;
-  return inSet && !text(v, 'term') ? REF_TEXT.notGeneSet : '';
-}
-
-function setError(v: unknown): string {
-  if (!isObj(v)) return REF_TEXT.notGeneSet;
-  const miss = SET_KEYS.find((k) => !(k in v));
-  if (miss) return REF_TEXT.missingKey(miss);
-  const k = unknownKey(v, SET_KEYS);
-  if (k) return REF_TEXT.unknownKey(k);
-  if (!text(v, 'id') || !text(v, 'name') || !text(v, 'component', true) || (v.kind !== 'qc' && v.kind !== 'enrichment')) return REF_TEXT.notGeneSet;
-  if (!Array.isArray(v.genes) || !v.genes.every((g) => typeof g === 'string')) return REF_TEXT.notGeneSet;
-  return sourceError(v.source, true);
-}
-
-/** A gene set's or collection's shape problem as `sclab.gene_sets.validate` refuses it ('' fine): all six keys of a
- *  set (component null when none), a collection's component optional, unknown keys refused, a set id once per
- *  collection. */
-export function geneSetShapeError(v: unknown): string {
-  if (!isObj(v) || !('sets' in v)) return setError(v);
-  const miss = COLLECTION_KEYS.find((k) => k !== 'component' && !(k in v));
-  if (miss) return REF_TEXT.missingKey(miss);
-  const k = unknownKey(v, COLLECTION_KEYS);
-  if (k) return REF_TEXT.unknownKey(k);
-  if (!text(v, 'id') || !text(v, 'name') || !text(v, 'component', true) || !Array.isArray(v.sets)) return REF_TEXT.notGeneSet;
-  const e = sourceError(v.source, false);
-  if (e) return e;
-  const seen = new Set<string>();
-  for (const x of v.sets) {
-    const ex = setError(x);
-    if (ex) return ex;
-    const id = (x as GeneSet).id;
-    if (seen.has(id)) return REF_TEXT.setIdTwice(id);
-    seen.add(id);
-  }
-  return '';
-}
-
-/** A gene set or collection read back (null: refused, see geneSetShapeError). */
-export function readGeneSetItem(v: unknown): GeneSetItem | null {
-  return geneSetShapeError(v) ? null : (structuredClone(v) as GeneSetItem);
-}
-
-const REF_KEYS = ['id', 'name', 'components', 'extras'];
-const COMP_KEYS = ['genome', 'annotation'];
-const EXTRA_KEYS = ['id', 'name', 'flag', 'genes'];
-const unknownKey = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).find((k) => !keys.includes(k)) ?? '';
-
-/** A reference's shape problem as sclab's load() refuses it ('' fine): unknown keys are rejected; extras may leave out
- *  name, flag and genes. */
-export function referenceShapeError(v: unknown): string {
-  if (!isObj(v) || typeof v.id !== 'string' || !v.id) return REF_TEXT.notLibrary;
-  const k = unknownKey(v, REF_KEYS);
-  if (k) return REF_TEXT.unknownKey(k);
-  for (const c of Array.isArray(v.components) ? v.components : []) {
-    if (!isObj(c) || typeof c.genome !== 'string' || !c.genome) return REF_TEXT.notLibrary;
-    const kc = unknownKey(c, COMP_KEYS);
-    if (kc) return REF_TEXT.unknownKey(kc);
-  }
-  for (const x of Array.isArray(v.extras) ? v.extras : []) {
-    if (!isObj(x) || typeof x.id !== 'string' || !x.id) return REF_TEXT.notLibrary;
-    const kx = unknownKey(x, EXTRA_KEYS);
-    if (kx) return REF_TEXT.unknownKey(kx);
-  }
-  return '';
-}
-
-/** A reference read back (null: refused, see referenceShapeError); an extra's missing name, flag, genes: null, null, []. */
+/** A reference read back (null: not one): an extra's missing name, flag, genes become null, null, []. sclab's load()
+ *  checks the rest (the registry: genomes.load, genomes.check). */
 export function readReference(v: unknown): Reference | null {
-  if (referenceShapeError(v)) return null;
-  const o = v as Record<string, unknown>;
-  const components = (Array.isArray(o.components) ? (o.components as Record<string, unknown>[]) : []).map((c) => ({
-    genome: c.genome as string,
+  if (!isObj(v) || typeof v.id !== 'string' || !v.id || !Array.isArray(v.components)) return null;
+  const components = (v.components as unknown[]).filter(isObj).map((c) => ({
+    genome: String(c.genome ?? ''),
     annotation: typeof c.annotation === 'string' && c.annotation ? c.annotation : null,
   }));
-  const extras = (Array.isArray(o.extras) ? (o.extras as Record<string, unknown>[]) : []).map((x) => ({
-    id: x.id as string,
+  const extras = (Array.isArray(v.extras) ? v.extras : []).filter(isObj).map((x) => ({
+    id: String(x.id ?? ''),
     name: typeof x.name === 'string' ? x.name : null,
     flag: (x.flag === 'marker' || x.flag === 'construct' ? x.flag : null) as Extra['flag'],
     genes: strs(x.genes),
   }));
-  return { id: o.id as string, name: typeof o.name === 'string' ? o.name : (o.id as string), components, extras };
+  return { id: v.id, name: typeof v.name === 'string' ? v.name : v.id, components, extras };
+}
+
+/** A gene set or collection read back (null: not an object with an id and a name); sclab's `validate` checks it before
+ *  it is stored (gene_sets.validate). */
+export function readGeneSetItem(v: unknown): GeneSetItem | null {
+  return isObj(v) && typeof v.id === 'string' && !!v.id && typeof v.name === 'string' ? (structuredClone(v) as unknown as GeneSetItem) : null;
 }
 
 /** A stored document read back (anything malformed dropped). */
@@ -206,6 +118,7 @@ export function readLibrary(v: unknown): LibraryDoc {
   if (isObj(v.extra_files)) for (const [k, f] of Object.entries(v.extra_files)) if (isObj(f) && typeof f.fasta === 'string') out.extra_files[k] = { fasta: f.fasta, gtf: typeof f.gtf === 'string' ? f.gtf : null };
   if (isObj(v.set_rules)) for (const [k, r] of Object.entries(v.set_rules)) if (Array.isArray(r)) out.set_rules[k] = strs(r);
   if (v.migrated) out.migrated = true;
+  if (v.moved) out.moved = true;
   return out;
 }
 
@@ -324,7 +237,8 @@ export function refSummary(reg: Registry, r: Reference): string {
   return parts.join(' + ');
 }
 
-/** A component's gene count (STAND-IN for sclab's `assign_summary`: the gene table's row count; null unknown). */
+/** A component's gene count without an open dataset: its gene table's row count (null unknown). With one, the page
+ *  shows sclab's `assign_summary` of the dataset's genes (SummaryRow). */
 export function componentGenes(reg: Registry, c: Component, tables: Record<string, TableInfo>): number | null {
   const t = componentView(reg, c).table;
   return t && tables[t] ? tables[t].genes : null;
@@ -348,45 +262,21 @@ export function refGenes(reg: Registry, r: Reference, tables: Record<string, Tab
   return known ? n : null;
 }
 
-/** STAND-IN (sclab batch 1) for `assign_summary`'s rows: one per component in reference order (genomes, then extras),
- *  then one for the unassigned; n_genes the gene table's rows (an extra's genes), null unknown; fraction of the known
- *  total. */
+/** sclab's `assign_summary` row: a component's genes in the open dataset (`component` null: the genes of none). */
 export interface SummaryRow {
   component: string | null;
   kind: 'genome' | 'extra' | null;
-  n_genes: number | null;
-  fraction: number | null;
+  n_genes: number;
+  fraction: number;
 }
 
-export function assignSummary(reg: Registry, r: Reference, tables: Record<string, TableInfo>): SummaryRow[] {
-  const rows: SummaryRow[] = [
-    ...r.components.map((c) => ({ component: c.genome, kind: 'genome' as const, n_genes: componentGenes(reg, c, tables), fraction: null })),
-    ...r.extras.map((x) => ({ component: x.id, kind: 'extra' as const, n_genes: x.genes.length, fraction: null })),
-    { component: null, kind: null, n_genes: 0, fraction: null },
-  ];
-  const total = rows.reduce((a, x) => a + (x.n_genes ?? 0), 0);
-  return rows.map((x) => ({ ...x, fraction: x.n_genes != null && total ? x.n_genes / total : null }));
-}
-
-// ---------------------------------------------------------------- checks (STAND-IN for sclab's assign_components)
-
-/** A reference's problems: a genome twice; an extra gene id twice (among the extras, or an id of a component's gene
- *  table when `tableIds` gives them). [] fine. */
-export function checkReference(reg: Registry, r: Reference, tableIds?: ReadonlySet<string>): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const c of r.components) {
-    if (seen.has(c.genome)) out.push(REF_TEXT.genomeTwice(genomeById(reg, c.genome)?.name ?? c.genome));
-    seen.add(c.genome);
-  }
-  for (const x of r.extras) if (seen.has(x.id)) out.push(REF_TEXT.extraIsGenome(x.id));
-  const ids = new Set<string>();
-  for (const x of r.extras)
-    for (const g of x.genes) {
-      if (ids.has(g) || tableIds?.has(g)) out.push(REF_TEXT.geneTwice(g));
-      ids.add(g);
-    }
-  return out;
+/** "In pbmc-12k · 12 genes unassigned · 0.03 %" (the line under Components with an open dataset). */
+export function unassignedLine(dataset: string, rows: readonly SummaryRow[]): string {
+  const none = rows.find((r) => r.component == null);
+  const n = none?.n_genes ?? 0;
+  const pct = (none?.fraction ?? 0) * 100;
+  const p = n === 0 ? '0' : pct < 0.01 ? '<0.01' : pct < 1 ? pct.toFixed(2) : pct.toFixed(1);
+  return REF_TEXT.unassigned(dataset, n, p);
 }
 
 // ---------------------------------------------------------------- files
@@ -398,56 +288,7 @@ export function fastaNames(text: string): string[] {
   return out.filter(Boolean);
 }
 
-/** An annotation's gene ids, in order, once each (sclab's gtf_gene_ids): a GTF's every row's gene_id (construct GTFs
- *  often have only exons); a GFF3's gene features' ID=. */
-export function gtfGeneIds(text: string): string[] {
-  const out = new Set<string>();
-  for (const l of text.split(/\r?\n/)) {
-    if (!l || l.startsWith('#')) continue;
-    const c = l.split('\t');
-    if (c.length < 9) continue;
-    const gtf = /gene_id\s+"([^"]+)"/.exec(c[8]);
-    if (gtf) {
-      out.add(gtf[1]);
-      continue;
-    }
-    const gff = c[2] === 'gene' ? /(?:^|;)\s*ID=(?:gene:)?([^;\s]+)/.exec(c[8]) : null;
-    if (gff) out.add(gff[1]);
-  }
-  return [...out];
-}
-
 // ---------------------------------------------------------------- gene sets
-
-/** A gene list as typed or read from a file (mirrors `sclab.gene_sets.parse_gene_list`): split on whitespace, commas,
- *  semicolons or newlines, `#` starts a comment to the end of its line; repeats dropped, the first kept. */
-export function parseGeneList(text: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (const line of String(text ?? '').split(/\r\n|[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]/)) {
-    const body = line.split('#')[0];
-    for (const t of body.split(/[\s,;]+/)) {
-      if (!t || seen.has(t)) continue;
-      seen.add(t);
-      out.push(t);
-    }
-  }
-  return out;
-}
-
-/** A version suffix ("ENSG00000141510.17" → "ENSG00000141510"; GENCODE's "….15_PAR_Y" → "…_PAR_Y"), as sclab strips it. */
-export const stripVersion = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
-
-/** Which `varNames` a gene list names, versions stripped on both sides (mirrors `sclab.gene_sets.match`): `matched` the
- *  varNames entries in their order, `unmatched` the list's genes naming none, in its order. */
-export function matchGenes(genes: readonly string[], varNames: readonly string[]): { matched: string[]; unmatched: string[] } {
-  const g = new Set(genes.map((x) => stripVersion(String(x))));
-  const n = new Set(varNames.map((x) => stripVersion(String(x))));
-  return {
-    matched: varNames.map(String).filter((x) => g.has(stripVersion(x))),
-    unmatched: genes.map(String).filter((x) => !n.has(stripVersion(x))),
-  };
-}
 
 /** A component's gene table read for the checks: each row's ID and name (names '' when the table has none). */
 export interface GeneIndex {
@@ -483,12 +324,13 @@ export interface GeneCheck {
   prefixes: string[];
 }
 
-const isRule = (t: string) => t.endsWith('*') && t.length > 1;
+export const isRule = (t: string) => t.endsWith('*') && t.length > 1;
 
-/** A set's entries checked against its component's gene table: plain entries as `matchGenes` against the table's IDs
- *  and names; "X*" (app-side, sclab has no prefix rules) expands to the genes whose name, or ID, starts with X. No table:
- *  plain entries are kept unchecked, prefix rules can't expand. */
-export function checkGenes(entries: readonly string[], index: GeneIndex | null): GeneCheck {
+/** A set's entries (sclab's `parse_gene_list` of the text) checked against its component's gene table: `unmatched`,
+ *  sclab's `match` of the plain entries against the table's IDs and names; "X*" (the app's, sclab has no prefix rules)
+ *  expands to the genes whose name, or ID, starts with X. No table: plain entries are kept unchecked, prefix rules can't
+ *  expand. */
+export function checkGenes(entries: readonly string[], index: GeneIndex | null, unmatchedPlain: readonly string[] = []): GeneCheck {
   const prefixes = entries.filter(isRule).map((t) => t.slice(0, -1));
   const plain = entries.filter((t) => !isRule(t));
   const out = new Set<string>();
@@ -498,7 +340,7 @@ export function checkGenes(entries: readonly string[], index: GeneIndex | null):
     for (const t of plain) out.add(t);
     return { n: out.size, genes: [...out], kept: [...plain], missing: entries.filter(isRule), prefixes };
   }
-  const unmatched = new Set(matchGenes(plain, [...index.ids, ...index.names.filter(Boolean)]).unmatched);
+  const unmatched = new Set(unmatchedPlain);
   for (const t of entries) {
     if (isRule(t)) {
       const p = t.slice(0, -1);
@@ -580,7 +422,9 @@ export interface LibraryExport {
   set_rules: Record<string, string[]>;
 }
 
-export function exportLibrary(doc: LibraryDoc, refs: readonly Reference[], user: GenomesDoc): LibraryExport {
+/** `refs`: the registry's references to export (without `modified`); `items`: every gene set (the document's and the GO
+ *  collections kept apart). */
+export function exportLibrary(doc: LibraryDoc, refs: readonly Reference[], user: GenomesDoc, items: readonly GeneSetItem[] = doc.gene_sets): LibraryExport {
   const genomes = new Set(refs.flatMap((r) => r.components.map((c) => c.genome)));
   const anns = new Set(refs.flatMap((r) => r.components.map((c) => c.annotation).filter((a): a is string => !!a)));
   const ug = user.genomes.filter((g) => genomes.has(g.id));
@@ -594,11 +438,11 @@ export function exportLibrary(doc: LibraryDoc, refs: readonly Reference[], user:
     annotations: user.annotations.filter((a) => anns.has(a.id)).map(({ table: _t, ...a }) => (void _t, a)),
   };
   const extras = new Set(refs.flatMap((r) => r.extras.map((x) => x.id)));
-  const sets = doc.gene_sets.filter((s) => !!s.component && genomes.has(s.component));
+  const sets = items.filter((s) => !!s.component && genomes.has(s.component));
   return {
     format: 'sclab-genomes',
     version: 1,
-    references: refs.map((r) => structuredClone(r)),
+    references: refs.map(({ modified: _m, ...r }) => (void _m, structuredClone(r))),
     gene_sets: sets.map((s) => structuredClone(s)),
     registry: forSclab(sub),
     extra_files: Object.fromEntries(Object.entries(doc.extra_files).filter(([k]) => extras.has(k))),
@@ -612,21 +456,16 @@ export interface LibraryImport {
   /** ids the library already has */
   dups: string[];
   data: LibraryExport;
+  /** the file's references and gene sets as written, for sclab's checks (genomes.check, gene_sets.validate) */
+  raw: { references: unknown[]; gene_sets: unknown[] };
 }
 
-/** Import's ask: the file's references, those already in the library. A file that isn't one throws
- *  ("Not a genomes file"). */
-export function planLibraryImport(name: string, text: string, doc: LibraryDoc): LibraryImport {
+/** Import's ask: the file's references, those already in the library (`have`: its reference ids). A file that isn't
+ *  one throws ("Not a genomes file"); sclab checks the entries next (state/references.svelte.ts: importError). */
+export function planLibraryImport(name: string, text: string, have: Iterable<string>): LibraryImport {
   const raw = JSON.parse(text) as unknown;
   if (!isObj(raw) || raw.format !== 'sclab-genomes' || !Array.isArray(raw.references)) throw new Error(REF_TEXT.notLibrary);
-  for (const r of raw.references) {
-    const e = referenceShapeError(r);
-    if (e) throw new Error(e);
-  }
-  for (const g of Array.isArray(raw.gene_sets) ? raw.gene_sets : []) {
-    const e = geneSetShapeError(g);
-    if (e) throw new Error(e);
-  }
+  if (raw.references.some((r) => !readReference(r))) throw new Error(REF_TEXT.notLibrary);
   const refs = raw.references.map(readReference).filter((r): r is Reference => !!r);
   const data: LibraryExport = {
     format: 'sclab-genomes',
@@ -637,12 +476,19 @@ export function planLibraryImport(name: string, text: string, doc: LibraryDoc): 
     extra_files: readLibrary({ extra_files: raw.extra_files }).extra_files,
     set_rules: readLibrary({ set_rules: raw.set_rules }).set_rules,
   };
-  const have = new Set(doc.references.map((r) => r.id));
-  return { file: name, refs, dups: refs.filter((r) => have.has(r.id)).map((r) => r.id), data };
+  const ids = new Set(have);
+  return {
+    file: name,
+    refs,
+    dups: refs.filter((r) => ids.has(r.id)).map((r) => r.id),
+    data,
+    raw: { references: [...raw.references], gene_sets: Array.isArray(raw.gene_sets) ? [...raw.gene_sets] : [] },
+  };
 }
 
-/** Import: Skip duplicates (the library's copies stay) or Replace (the file's win); their registry entries added (a
- *  conflict: Replace takes the file's). */
+/** Import: Skip duplicates (the library's copies stay) or Replace (the file's win), into the registry's references
+ *  (`user`, stamped `now`); their registry entries added (a conflict: Replace takes the file's); their gene sets into
+ *  the document (`doc`'s gene_sets: every set, GO collections too). */
 export function applyLibraryImport(
   plan: LibraryImport,
   doc: LibraryDoc,
@@ -652,9 +498,10 @@ export function applyLibraryImport(
 ): { doc: LibraryDoc; user: GenomesDoc; imported: number; skipped: number; replaced: number } {
   const dups = new Set(plan.dups);
   const incoming = plan.refs.filter((r) => mode === 'replace' || !dups.has(r.id));
-  const byId = new Map(incoming.map((r) => [r.id, r]));
-  const references = doc.references.map((r) => byId.get(r.id) ?? r);
-  for (const r of incoming) if (!doc.references.some((x) => x.id === r.id)) references.push(r);
+  const byId = new Map(incoming.map((r) => [r.id, { ...r, modified: now }]));
+  const mine = user.references ?? [];
+  const references = mine.map((r) => byId.get(r.id) ?? r);
+  for (const r of byId.values()) if (!mine.some((x) => x.id === r.id)) references.push(r);
   const genomes = new Set(incoming.flatMap((r) => r.components.map((c) => c.genome)));
   const sets = plan.data.gene_sets.filter((s) => !!s.component && genomes.has(s.component));
   const setIds = new Set(sets.map((s) => s.id));
@@ -673,9 +520,11 @@ export function applyLibraryImport(
   } catch {
     /* no registry part: the references name built-ins only */
   }
+  const deleted = { ...(nextUser.deleted ?? {}) };
+  for (const id of byId.keys()) delete deleted[id];
   return {
-    doc: { ...doc, references, gene_sets, extra_files, set_rules },
-    user: nextUser,
+    doc: { ...doc, gene_sets, extra_files, set_rules },
+    user: { ...nextUser, references, deleted },
     imported: incoming.length,
     skipped: mode === 'skip' ? dups.size : 0,
     replaced: mode === 'replace' ? dups.size : 0,
@@ -745,7 +594,7 @@ export const REF_TEXT = {
   read: 'Read',
   downloadFrom: (src: string) => `Download from ${src}`,
   download: 'Download',
-  /** the Download row while no download source exists (the spec has no such state) */
+  /** the Download row while no download source exists (the spec has no such state; sclab has no annotation URLs yet) */
   needsSclab: 'Needs sclab update', // invented
   reading: 'Reading', // invented (as Make gene table's)
   /** "Gene table · 8,322 genes · IDs like TGME49_200010" */
@@ -796,12 +645,18 @@ export const REF_TEXT = {
   duplicated: (name: string) => `Duplicated as ${name}`,
   copyName: (name: string) => `${name} copy`,
   genomeTwice: (name: string) => `Already in this reference · ${name}`, // invented
-  geneTwice: (id: string) => `Gene ID used twice · ${id}`, // invented
-  extraIsGenome: (id: string) => `Extra id is a genome id · ${id}`, // invented
-  unknownKey: (k: string) => `Unknown key · ${k}`, // invented
-  missingKey: (k: string) => `Missing key · ${k}`, // invented
-  setIdTwice: (id: string) => `Set id used twice · ${id}`, // invented
-  notGeneSet: 'Not a gene set', // invented
+  /** "In pbmc-12k · 12 genes unassigned · 0.03%" (under Components, an open dataset: sclab's assign_summary) */
+  unassigned: (dataset: string, n: number, pct: string) => `In ${dataset} · ${plural(n, 'gene')} unassigned · ${pct}%`, // invented
+  // GAF file… (the spec has the menu item only; invented)
+  gafTitle: 'Import GAF file',
+  gaf: 'GAF file',
+  obo: 'GO ontology',
+  oboHint: 'go.obo or go-basic.obo · from geneontology.org',
+  readingPct: (label: string, pct: number) => `${label} · ${Math.round(pct)}%`,
+  building: 'Building sets',
+  goNames: { BP: 'GO · biological process', MF: 'GO · molecular function', CC: 'GO · cellular component' } as Record<string, string>,
+  addedGo: (terms: number) => `Added GO · ${plural(terms, 'term')}`,
+  noGoTerms: 'No GO sets of 3 or more genes', // invented
   // gene set dialog
   newSetTitle: 'New gene set',
   editSetTitle: 'Edit gene set',

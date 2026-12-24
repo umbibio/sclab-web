@@ -49,6 +49,8 @@ import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } fr
 import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
+import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
+import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
@@ -2773,7 +2775,7 @@ export class MockBackend implements Backend {
     const p = params as Record<string, any>;
     let result: unknown;
     if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
-    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.')) await this.libTables(params);
+    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.') || method === 'gene_sets.go' || method === 'genomes.gene_ids') await this.libTables(params);
     if (method === 'resources.get') this.cancelled = false;
     const d76 = await this.dev76.call(method, p, opts);
     if (d76) return d76.result as ResultOf<M>;
@@ -3233,6 +3235,50 @@ export class MockBackend implements Backend {
       case 'genomes.sniff':
         result = { available: false };
         break;
+      // the reference library and gene sets (mockGeneSets: the JS mirrors of sclab's functions)
+      case 'genomes.summary': {
+        await sleep(20);
+        try {
+          const reg = mergeGenomes(readGenomesDoc(p.doc));
+          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index), total: this.vf().index.length };
+        } catch (e) {
+          result = { available: true, error: e instanceof Error ? e.message : String(e) };
+        }
+        break;
+      }
+      case 'genomes.gene_ids': {
+        const text = typeof p.text === 'string' ? p.text : this.tables.get(String(p.path));
+        if (text === undefined) throw valueError('No such file or directory');
+        result = { ids: gtfGeneIds(text) };
+        break;
+      }
+      case 'gene_sets.validate':
+        result = { errors: (p.items as unknown[]).map((x) => validateGeneSet(x) || null) };
+        break;
+      case 'gene_sets.parse':
+        result = { genes: parseGeneList(String(p.text ?? '')) };
+        break;
+      case 'gene_sets.match':
+        result = matchGenes(p.genes as string[], p.var_names as string[]);
+        break;
+      case 'gene_sets.go': {
+        const gaf = this.tables.get(String(p.gaf));
+        const obo = this.tables.get(String(p.obo));
+        if (gaf === undefined || obo === undefined) throw valueError('No such file or directory');
+        const gafName = p.gaf_name ?? String(p.gaf).split('/').pop();
+        const oboName = p.obo_name ?? String(p.obo).split('/').pop();
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${oboName}`, done: 0, total: obo.length });
+        await sleep(this.gffMs);
+        const onto = readObo(obo);
+        if (!onto.terms.size) throw valueError(`No GO terms in ${oboName}`);
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${oboName}`, done: obo.length, total: obo.length });
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${gafName}`, done: gaf.length, total: gaf.length });
+        const ann = readGaf(gaf, onto);
+        if (!ann.size) throw valueError(`No GO annotations in ${gafName}`);
+        const collections = goCollections(ann, onto, p.component ?? null, gafName);
+        result = { collections, terms: Object.fromEntries(collections.map((c) => [c.source.kind === 'gaf' ? c.source.namespace : '', c.sets.length])), genes: ann.size, go_release: onto.data_version };
+        break;
+      }
       case 'dataset_info.samples':
         await sleep(20);
         result = this.dsInfo.samples(p.by, p.columns ?? []);

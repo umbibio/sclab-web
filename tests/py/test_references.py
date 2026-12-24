@@ -81,6 +81,7 @@ def test_gene_ids_of_a_construct(tmp_path):
     gtf.write_bytes(gzip.compress("\n".join(rows).encode()))
     assert genomes.gene_ids(str(gtf)) == ["tdTomato", "NeoR"]
     assert rpc.HANDLERS["genomes.gene_ids"](path=str(gtf)) == {"ids": ["tdTomato", "NeoR"]}
+    assert rpc.HANDLERS["genomes.gene_ids"](text="\n".join(rows))["ids"] == ["tdTomato", "NeoR"]
     with pytest.raises(ValueError):
         rpc.HANDLERS["genomes.gene_ids"](path=str(tmp_path / "none.gtf"))
 

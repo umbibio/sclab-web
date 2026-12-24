@@ -254,46 +254,53 @@ As built (`state/geneTable.svelte.ts`, `ui/geneinfo/MakeGeneTableDialog.svelte`;
 The Genomes page lists **references**: library entries used for alignment, one or more genomes plus optional extra
 sequences (markers, constructs). Built-in species are not listed; they are the Add genome assistant's suggestions.
 
-Code: `src/lib/references.ts` (pure: shapes, checks, summaries, gene lists, migration, Export / Import, strings
-`REF_TEXT`), `src/lib/state/references.svelte.ts` (the store, reading an annotation into a gene table),
-`src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the dialogs), `src/lib/ui/genomes/GenomesPage.svelte`,
-`AddGenomeAssistant.svelte`, `GeneSetDialog.svelte`, `ExtraSequencesDialog.svelte`. Tests: `test:references` (pure),
-`test:genomes-ui` (rewritten for this page).
+Code: `src/lib/references.ts` (pure: labels, summaries, the gene check, migration, Export / Import, strings `REF_TEXT`),
+`src/lib/state/references.svelte.ts` (the store over sclab's functions, the GO collections, reading an annotation into a
+gene table), `src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the dialogs),
+`src/lib/ui/genomes/GenomesPage.svelte`, `AddGenomeAssistant.svelte`, `GeneSetDialog.svelte`,
+`ExtraSequencesDialog.svelte`, `GafDialog.svelte`; the mock backend's mirrors of sclab: `src/lib/backend/mockGeneSets.ts`.
+Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/test_references.py`.
 
-### Shapes (sclab's, so the swap is one place)
+### Shapes and checks (sclab 0.5.0.dev92)
 
-- Reference (sclab `references`, batch 1): `{"id","name","components":[{"genome","annotation"}],"extras":[{"id","name","flag","genes"}]}`;
-  `flag` is `"marker"`, `"construct"` or null. On load an extra may omit `name`, `flag`, `genes` (null, null, []);
-  unknown keys are refused (`Unknown key · k`). Components are distinct genomes; an extra's id may not be one of its
-  reference's component genome ids; gene ids may not repeat among extras or collide with a component's gene table.
-- Gene set (`sclab.gene_sets`, batch 2): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,
+- Reference: the registry's `references` section (`sclab.genomes`), so it is stored with the registry (this browser's
+  `sclab.genomes.v2`, and `<root>/.sclab/genomes.json` with a kernel), merged per entry (`modified`, tombstones in
+  `deleted`) as the other sections: `{"id","name","components":[{"genome","annotation"}],"extras":[{"id","name","flag","genes"}]}`.
+  `flag` is `"marker"`, `"construct"` or null; an extra may omit `name`, `flag`, `genes`. The section is sent only when
+  it has entries. sclab's `load()` checks it (at least one component, distinct genomes, an annotation of that genome,
+  extra ids unique and not a genome id, a gene id in one extra only): `genomes.check` with `section: "references"`
+  before a change is stored (without Python, the JS mirror `referenceErrors` in `genomes.ts`); a refused entry is
+  listed as the other sections' are.
+- A component's Genes: with a dataset open, `assign_summary(var_names, reference, registry)` of that dataset
+  (`genomes.summary`; the muted line under Components: "In <dataset> · N genes unassigned · p%"); without one, its gene
+  table's row count (cached in `tables`), a reference's Genes adds the extras' genes.
+- An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's
+  sequence names (app-side; sclab has no FASTA reader).
+- Gene set (`sclab.gene_sets`): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,
   `component` a genome id or null; source `{"kind":"custom"}` or `{"kind":"gaf","gaf","go_release","namespace":"BP"|"MF"|"CC","term"}`;
-  a collection `{id,name,component?,source,sets:[…]}` (its source without `term`; GO ids `go:BP` / `go:BP:<gaf>`, set
-  ids GO ids; enrichment). Unknown keys refused (`Unknown key · k`, `Missing key · k`). Gene sets are stored once for
-  the library; a reference shows the sets of its genomes.
-- A custom set's `genes` are what Save matched: entries found in the component's gene table (`match`: IDs or names,
-  versions stripped both ways) as typed, and each `X*` prefix rule expanded to the genes whose name (else ID) starts
-  with X (sclab has no prefix rules). The list as typed is the app's (`set_rules`, by set id; the rule column and
-  Edit read it), never inside the set.
-- Storage: localStorage `sclab.references.v1` `{version:1, references, gene_sets, tables, extra_files, migrated}`;
-  `tables` caches a gene table's row count and an example ID by Files path. This browser only (no server copy yet).
-  The registry entries the assistant writes (species, strain, assembly, release) go to the registry as before.
-
-### Stand-ins (marked `STAND-IN (sclab batch 1)` / `(batch 2)` in the code)
-
-| App now | sclab, to swap to |
-|-|-|
-| `referenceShapeError`, `readReference`, `checkReference` | `references` load / `assign_components` errors |
-| `assignSummary`, `componentGenes` (a component's Genes = its gene table's row count) | `assign_summary` rows `{component, kind, n_genes, fraction}` |
-| `gtfGeneIds` (GTF: every row's gene_id; GFF3: gene features' ID=), `fastaNames` | sclab's readers |
-| `geneSetShapeError` / `readGeneSetItem` | `sclab.gene_sets.validate` |
-| `parseGeneList`, `matchGenes` (mirrors) | `parse_gene_list`, `match` |
+  a collection `{id,name,component?,source,sets:[…]}`. Each item is checked by `validate` before it is stored
+  (`gene_sets.validate`) and stored in sclab's JSON. Gene sets are stored once for the library; a reference shows the
+  sets of its genomes.
+- A custom set's list is read by `parse_gene_list` (`gene_sets.parse`) and its plain entries checked by `match` against
+  the component's gene table's IDs and names (`gene_sets.match`), as the list changes (debounced) and again on Save.
+  `X*` prefix rules are the app's (sclab has none): expanded on Save to the genes whose name (else ID) starts with X.
+  The list as typed is the app's (`set_rules`, by set id; the rule column and Edit read it), never inside the set.
+- GAF file…: the user picks a GAF and go.obo / go-basic.obo on this computer (nothing is downloaded); both go to Files,
+  then `read_obo` + `read_gaf(ontology=)` + `go_collections(component=, gaf_name=)` (`gene_sets.go`, progress events
+  while the files are read: "Reading go-basic.obo · 45%", then "Building sets"). The collections with terms are
+  stored as `go:BP:<gaf>`, `go:MF:<gaf>`, `go:CC:<gaf>`, named as the board's rows ("GO · biological process", …),
+  read-only; toast "Added GO · N terms". The row's rule shows the ontology's `data-version` (sclab keeps no obo name).
+- Storage: the gene sets and the app's caches in localStorage `sclab.references.v1` `{version:1, gene_sets, tables,
+  extra_files, set_rules, migrated, moved}` (`references` there only from earlier versions); GO collections (MBs) in
+  IndexedDB `sclab-gene-sets` (this page's memory where there is none). This browser only.
 
 ### Migration
 
 On the first visit with no stored library, the registry's user entries become references: one per user annotation
 release (on the user's genome or a built-in), plus one per user genome (not organism-level) without a release, with
-`annotation` null. Works for a v1 document (read through `readDoc`) and v2. Done once (`migrated`).
+`annotation` null. Works for a v1 document (read through `readDoc`) and v2. Done once (`migrated`). The app-side
+references of earlier versions (`sclab.references.v1` `references`) move into the registry's section once (`moved`):
+one the registry has unchanged is skipped, one whose id it has with other content gets a new id; the old copy stays.
 
 ### Export / Import
 
@@ -301,13 +308,17 @@ release (on the user's genome or a built-in), plus one per user genome (not orga
 extra_files, set_rules}`: the references, their genomes' gene sets and the user's registry entries they need (file links
 stripped). "Export…" on a reference saves the same for one (`<name>.json`). Import asks with the spec's strings;
 duplicates are references with the same id: Skip duplicates keeps mine, Replace takes the file's; registry entries
-merge as the registry's Import does.
+merge as the registry's Import does. Before the ask, sclab checks the file's gene sets (`validate`) and references
+(`load()` with the file's registry entries); the first problem is the toast "Can't read <file> · <reason>".
 
 ### Invented strings
 
-"Needs sclab update" (the Download row and GAF file…, both off), "Reading", "Use a GCF accession, e.g.
-GCF_000006565.2", "Already in this reference · <genome>", "Gene ID used twice · <id>", "Extra id is a genome id ·
-<id>", "Unknown key · <k>", "Missing key · <k>", "Set id used twice · <id>", "Not a gene set", "No sequences in this file", "Not a genomes file" (as the registry's).
+"Needs sclab update" (the Download row, off), "Reading", "Use a GCF accession, e.g. GCF_000006565.2", the JS
+mirror's "Already in this reference · <genome>", "Gene ID used twice · <id>", "Extra id is a genome id · <id>",
+"Release of another genome · <id>", "Needs a genome" (with Python, sclab's own reasons), "No sequences in this file",
+"Not a genomes file" (as the registry's); the GAF dialog: "Import GAF file", "GAF file", "GO ontology", "go.obo or
+go-basic.obo · from geneontology.org", "Reading <file> · p%", "Building sets", "Added GO · N terms", "No GO sets of 3 or
+more genes"; "In <dataset> · N genes unassigned · p%".
 
 ### Deviations
 
@@ -317,7 +328,8 @@ GCF_000006565.2", "Already in this reference · <genome>", "Gene ID used twice �
   URLs, and the app never fetches on its own. GFF or GTF file and URL + Read work (the backend downloads on Read).
 - Release suggestions come from the registry's annotation releases for that assembly; the presets have none, so a
   built-in assembly shows the Release field only until the user has added one.
-- GAF file… is off ("Needs sclab update") until sclab ships a GAF / OBO reader.
 - Used by counts the datasets tagged with one of the reference's genomes (datasets don't record a reference yet).
-- A component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
+- Without a dataset open, a component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
+- A GO row's rule reads "GAF · <gaf> · terms from <data-version>" (the board: "terms from go-basic.obo").
+- A GO namespace without terms is not stored (no empty row).
 - Organism-only user entries (no assembly) stay in the registry; they cannot be a component.

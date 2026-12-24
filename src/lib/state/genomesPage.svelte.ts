@@ -2,8 +2,9 @@
 // library"): the library (Add genome, ⋯ Import library… / Export library…, the empty state, one row per reference), a
 // reference's detail (its name, ⋯ Duplicate / Export… / Delete, Components with Add genome ▾ and Add extra sequences…,
 // Gene sets QC | Enrichment with New gene set and Import… ▾), the Add genome assistant (Species · Assembly · Release ·
-// Annotation), the gene set and extra sequences dialogs, the confirms. Rules: src/lib/references.ts; the store:
-// state/references.svelte.ts (stand-ins for sclab's references and gene sets); the registry: state/genomes.svelte.ts.
+// Annotation), the gene set, extra sequences and GAF file dialogs, the confirms. Rules: src/lib/references.ts; the
+// store: state/references.svelte.ts (sclab's references and gene sets through the backend); the registry:
+// state/genomes.svelte.ts.
 import { saveText } from '../download';
 import {
   derivedBuildRegex,
@@ -18,10 +19,10 @@ import {
   type Section,
   type StrainEntry,
 } from '../genomes';
+import type { CallOptions } from '../backend/backend';
 import {
   applyLibraryImport,
   autoName,
-  checkGenes,
   compTag,
   COMMON_NAMES,
   componentLabel,
@@ -31,9 +32,7 @@ import {
   fileSlug,
   GCA,
   GCF,
-  gtfGeneIds,
   newRefId,
-  parseGeneList,
   planLibraryImport,
   refGenes,
   refSets,
@@ -345,11 +344,21 @@ export class Assistant {
 
 // ---------------------------------------------------------------- the gene set dialog
 
+const NO_CHECK: GeneCheck = { n: 0, genes: [], kept: [], missing: [], prefixes: [] };
+
+/** New / Edit gene set. The list is checked by sclab (parse_gene_list, match against the component's gene table) as it
+ *  changes; `check` is the latest answer, `checking` while one is asked. */
 export class SetDraft {
   name = $state('');
   kind = $state<'qc' | 'enrichment'>('qc');
   component = $state('');
   text = $state('');
+  check = $state.raw<GeneCheck>(NO_CHECK);
+  checking = $state(false);
+  private seq = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** ms between a keystroke and the check */
+  static delay = 250;
 
   constructor(
     readonly mode: 'new' | 'edit',
@@ -360,10 +369,23 @@ export class SetDraft {
     this.kind = init.kind ?? 'qc';
     this.component = init.component ?? '';
     this.text = init.text ?? '';
+    void this.recheck();
   }
 
-  get entries(): string[] {
-    return parseGeneList(this.text);
+  setText(t: string) {
+    this.text = t;
+    this.schedule();
+  }
+
+  setComponent(c: string) {
+    this.component = c;
+    void this.recheck();
+  }
+
+  private schedule() {
+    this.checking = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => void this.recheck(), SetDraft.delay);
   }
 
   /** the component's gene table: its annotation's table read (null: none, or not read yet) */
@@ -373,15 +395,68 @@ export class SetDraft {
     return c ? componentView(genomeStore.reg, c).table : '';
   }
 
-  get check(): GeneCheck {
+  /** sclab's check of the list now (also what Save waits for). */
+  async recheck(): Promise<GeneCheck> {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const k = ++this.seq;
+    this.checking = true;
     const p = this.tablePath;
-    if (p) void library.loadIndex(p);
-    return checkGenes(this.entries, p ? (library.indexes[p] ?? null) : null);
+    try {
+      const ix = p ? await library.loadIndex(p) : null;
+      const ck = await library.checkList(this.text, ix);
+      if (k === this.seq) this.check = ck;
+    } catch {
+      if (k === this.seq) this.check = NO_CHECK;
+    } finally {
+      if (k === this.seq) this.checking = false;
+    }
+    return this.check;
   }
 
   get ok(): boolean {
-    return !!this.name.trim() && this.check.n > 0;
+    return !!this.name.trim() && this.check.n > 0 && !this.checking;
   }
+}
+
+// ---------------------------------------------------------------- the GAF file dialog
+
+/** GAF file…: a GAF and the GO ontology (go.obo) chosen on this computer (nothing is downloaded), the component; Import
+ *  reads them with sclab (go.obo takes a few seconds: the progress line) and stores GO · biological process, molecular
+ *  function and cellular component. */
+export class GafDraft {
+  gaf = $state.raw<(Blob & { name: string }) | null>(null);
+  obo = $state.raw<(Blob & { name: string }) | null>(null);
+  component = $state('');
+  busy = $state(false);
+  error = $state('');
+  progress = $state.raw<{ label: string; done: number; total: number } | null>(null);
+
+  constructor(component: string) {
+    this.component = component;
+  }
+
+  get ok(): boolean {
+    return !!this.gaf && !!this.obo && !!this.component && !this.busy;
+  }
+
+  /** "Reading go.obo · 45%" */
+  get line(): string {
+    const p = this.progress;
+    if (!this.busy) return '';
+    if (!p || !p.total) return T.reading;
+    return p.done >= p.total && !!this.gaf && p.label.endsWith(this.gaf.name) ? T.building : T.readingPct(p.label, (100 * p.done) / p.total);
+  }
+
+  get pct(): number {
+    const p = this.progress;
+    return p && p.total ? Math.min(100, (100 * p.done) / p.total) : 0;
+  }
+
+  readonly onEvent: NonNullable<CallOptions['onEvent']> = (ev) => {
+    const e = ev as { type: string; label?: string; done?: number; total?: number | null };
+    if (e.type === 'progress' && typeof e.total === 'number') this.progress = { label: e.label ?? '', done: e.done ?? 0, total: e.total };
+  };
 }
 
 // ---------------------------------------------------------------- the extra sequences dialog
@@ -401,8 +476,18 @@ export class ExtraDraft {
     if (!this.name.trim()) this.name = f.name.replace(/\.(fa|fasta|fna)(\.gz)?$/i, '');
   }
 
+  /** the GTF's gene ids: sclab's gtf_gene_ids */
   async pickGtf(f: Blob & { name: string }) {
-    this.gtf = { file: f, ids: gtfGeneIds(await f.text()) };
+    this.busy = true;
+    try {
+      this.gtf = { file: f, ids: await library.gtfGeneIds(await f.text()) };
+      this.error = this.fasta && !this.fasta.names.length ? T.noSequences : '';
+    } catch (e) {
+      this.gtf = null;
+      this.error = T.cantRead(f.name, firstLine(e));
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** the genes: the GTF's gene ids, else the FASTA's sequence names */
@@ -427,6 +512,7 @@ class GenomesPage {
   wiz = $state.raw<Assistant | null>(null);
   gs = $state.raw<SetDraft | null>(null);
   ex = $state.raw<ExtraDraft | null>(null);
+  gafd = $state.raw<GafDraft | null>(null);
   confirm = $state(false);
   importing = $state.raw<LibraryImport | null>(null);
 
@@ -486,6 +572,7 @@ class GenomesPage {
     if (this.menu) this.menu = '';
     else if (this.gs) this.gs = null;
     else if (this.ex) this.ex = null;
+    else if (this.gafd && !this.gafd.busy) this.gafd = null;
     else if (this.confirm) this.confirm = false;
     else if (this.importing) this.importing = null;
     else if (this.wiz) this.wiz = null;
@@ -518,29 +605,35 @@ class GenomesPage {
     }
     if (!c) return;
     if (w.from === 'ref' && r) {
-      if (!this.addComponents([c], [])) return;
-    } else library.putRef({ id: newRefId('reference', name, library.refs.map((r) => r.id)), name, components: [c], extras: [] });
+      if (!(await this.addComponents([c], []))) return;
+    } else await library.putRef({ id: newRefId('reference', name, this.refIds), name, components: [c], extras: [] });
     this.wiz = null;
     toasts.push('success', T.added(name));
   }
 
-  /** Components and extras into the open reference, checked first (a genome twice, a gene id twice): false refused. */
-  private addComponents(cs: Component[], xs: Reference['extras']): boolean {
+  /** the reference ids taken (the registry's and its tombstones) */
+  private get refIds(): string[] {
+    return [...library.refs.map((r) => r.id), ...Object.keys(genomeStore.user.deleted ?? {})];
+  }
+
+  /** Components and extras into the open reference, checked by sclab first (load(): a genome twice, an extra id twice
+   *  or a genome's, a gene id in two extras): false refused. */
+  private async addComponents(cs: Component[], xs: Reference['extras']): Promise<boolean> {
     const r = this.ref;
     if (!r) return false;
     const next: Reference = { ...r, components: [...r.components, ...cs], extras: [...r.extras, ...xs] };
-    const errs = library.check(this.reg, next);
+    const errs = await library.check(next);
     if (errs.length) {
       toasts.push('error', errs[0]);
       return false;
     }
-    library.putRef(next);
+    await library.putRef(next);
     library.loadRef(this.reg, next);
     return true;
   }
 
   /** Add genome ▾ › a library entry: its components (and extras) copied in */
-  addFromLibrary(id: string) {
+  async addFromLibrary(id: string) {
     this.menu = '';
     const o = library.get(id);
     const r = this.ref;
@@ -553,7 +646,7 @@ class GenomesPage {
       if (f) library.setExtraFile(nid, f);
       return { ...x, id: nid, genes: [...x.genes] };
     });
-    if (this.addComponents(o.components.map((c) => ({ ...c })), xs)) toasts.push('success', T.added(o.name));
+    if (await this.addComponents(o.components.map((c) => ({ ...c })), xs)) toasts.push('success', T.added(o.name));
   }
 
   // ------------------------------------------------------------ the reference
@@ -561,7 +654,7 @@ class GenomesPage {
   rename(name: string) {
     const r = this.ref;
     const t = name.trim();
-    if (r && t && t !== r.name) library.putRef({ ...r, name: t });
+    if (r && t && t !== r.name) void library.putRef({ ...r, name: t });
   }
 
   duplicate() {
@@ -569,8 +662,8 @@ class GenomesPage {
     const r = this.ref;
     if (!r) return;
     const name = T.copyName(r.name);
-    const copy: Reference = { ...structuredClone(r), id: newRefId('reference', name, library.refs.map((x) => x.id)), name };
-    library.putRef(copy);
+    const copy: Reference = { ...structuredClone(r), id: newRefId('reference', name, this.refIds), name };
+    void library.putRef(copy);
     this.sel = copy.id;
     toasts.push('success', T.duplicated(name));
   }
@@ -581,7 +674,7 @@ class GenomesPage {
     const r = this.ref;
     if (!r) return;
     const file = `${fileSlug(r.name)}.json`;
-    saveText(file, `${JSON.stringify(exportLibrary(library.doc, [r], genomeStore.user), null, 2)}\n`, 'application/json');
+    saveText(file, `${JSON.stringify(exportLibrary(library.doc, [r], genomeStore.user, library.sets), null, 2)}\n`, 'application/json');
     toasts.push('success', T.exported(file));
   }
 
@@ -594,7 +687,7 @@ class GenomesPage {
     const r = this.ref;
     this.confirm = false;
     if (!r) return;
-    library.removeRef(r.id);
+    void library.removeRef(r.id);
     this.view = 'lib';
     this.sel = '';
     toasts.push('success', T.deleted(r.name));
@@ -618,7 +711,7 @@ class GenomesPage {
       // the sequences kept in Files (sclab aligns with them later)
       const fa = (await files.call('files.add', { file: x.fasta.file, name: x.fasta.file.name, kind: 'reference' })).file;
       const gtf = x.gtf ? (await files.call('files.add', { file: x.gtf.file, name: x.gtf.file.name, kind: 'reference' })).file : null;
-      if (!this.addComponents([], [{ id, name, flag: x.marker ? 'marker' : null, genes: [...x.genes] }])) return;
+      if (!(await this.addComponents([], [{ id, name, flag: x.marker ? 'marker' : null, genes: [...x.genes] }]))) return;
       library.setExtraFile(id, { fasta: fa.name, gtf: gtf?.name ?? null });
       void files.load();
       this.ex = null;
@@ -639,7 +732,7 @@ class GenomesPage {
 
   newSet(init: { name?: string; text?: string } = {}) {
     this.menu = '';
-    this.gs = new SetDraft('new', '', { kind: this.tab, component: this.ref?.components[0]?.genome ?? '', ...init });
+    this.gs = new SetDraft('new', '', { kind: this.tab, component: this.tabComponent(), ...init });
   }
 
   editSet(id: string) {
@@ -658,17 +751,30 @@ class GenomesPage {
       toasts.push('error', T.cantRead(f.name, firstLine(e)));
       return;
     }
-    this.newSet({ name: f.name.replace(/\.[^.]+$/, ''), text: parseGeneList(text).join('\n') });
+    let genes: string[];
+    try {
+      genes = await library.parse(text);
+    } catch (e) {
+      toasts.push('error', T.cantRead(f.name, firstLine(e)));
+      return;
+    }
+    this.newSet({ name: f.name.replace(/\.[^.]+$/, ''), text: genes.join('\n') });
   }
 
-  saveSet() {
+  /** Save / Add: the list checked by sclab once more, the set validated by sclab and stored. */
+  async saveSet() {
     const d = this.gs;
-    if (!d || !d.ok) return;
-    const ck = d.check;
+    if (!d || !d.name.trim()) return;
+    const ck = await d.recheck();
+    if (!d.ok || this.gs !== d) return;
     const name = d.name.trim();
     const id = d.id || newRefId('gene_set', name, library.sets.map((s) => s.id));
     const set: GeneSet = { id, name, kind: d.kind, component: d.component || null, genes: ck.genes, source: { kind: 'custom' } };
-    library.putSet(set, ck.kept);
+    const bad = await library.putSet(set, ck.kept);
+    if (bad) {
+      toasts.push('error', bad);
+      return;
+    }
     this.gs = null;
     this.tab = d.kind;
     toasts.push('success', d.mode === 'edit' ? T.savedSet(name, ck.n) : T.addedSet(name, ck.n));
@@ -677,23 +783,57 @@ class GenomesPage {
   deleteSet() {
     const d = this.gs;
     if (!d || d.mode !== 'edit') return;
-    library.removeSet(d.id);
+    void library.removeSet(d.id);
     this.gs = null;
     toasts.push('success', T.deleted(d.name.trim()));
+  }
+
+  // ------------------------------------------------------------ GAF file…
+
+  openGaf() {
+    this.menu = '';
+    this.gafd = new GafDraft(this.tabComponent());
+  }
+
+  /** the component a new set or GAF import starts with: the reference's first genome */
+  private tabComponent(): string {
+    return this.ref?.components[0]?.genome ?? '';
+  }
+
+  async importGaf() {
+    const d = this.gafd;
+    if (!d || !d.ok || !d.gaf || !d.obo) return;
+    d.busy = true;
+    d.error = '';
+    d.progress = null;
+    try {
+      const terms = await library.importGo(d.gaf, d.obo, d.component, { onEvent: d.onEvent });
+      if (this.gafd === d) this.gafd = null;
+      this.tab = 'enrichment';
+      toasts.push('success', T.addedGo(terms));
+    } catch (e) {
+      d.error = T.cantRead(d.gaf.name, firstLine(e));
+    } finally {
+      d.busy = false;
+    }
   }
 
   // ------------------------------------------------------------ Import / Export library
 
   exportLib() {
     this.menu = '';
-    saveText(T.libraryFile, `${JSON.stringify(exportLibrary(library.doc, library.refs, genomeStore.user), null, 2)}\n`, 'application/json');
+    saveText(T.libraryFile, `${JSON.stringify(exportLibrary(library.doc, library.refs, genomeStore.user, library.sets), null, 2)}\n`, 'application/json');
     toasts.push('success', T.exported(T.libraryFile));
   }
 
+  /** Import library…: the file read, its entries checked by sclab, then the ask. */
   async pickImport(f: Blob & { name: string }) {
     this.menu = '';
     try {
-      this.importing = planLibraryImport(f.name, await f.text(), library.doc);
+      const plan = planLibraryImport(f.name, await f.text(), library.refs.map((r) => r.id));
+      const bad = await library.importError(plan);
+      if (bad) throw new Error(bad);
+      this.importing = plan;
     } catch (e) {
       toasts.push('error', T.cantRead(f.name, firstLine(e)));
     }
@@ -704,7 +844,7 @@ class GenomesPage {
     if (!im) return;
     const r = applyLibraryImport(im, library.doc, genomeStore.user, mode, Date.now());
     this.importing = null;
-    library.replaceAll(r.doc);
+    await library.replaceAll(r.doc);
     if (r.user !== genomeStore.user) await genomeStore.replaceAll(r.user);
     this.view = 'lib';
     toasts.push('success', T.imported(r.imported, r.skipped, r.replaced));
@@ -719,6 +859,7 @@ class GenomesPage {
     this.wiz = null;
     this.gs = null;
     this.ex = null;
+    this.gafd = null;
     this.confirm = false;
     this.importing = null;
   }

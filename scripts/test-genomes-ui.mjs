@@ -6,13 +6,16 @@
 //      the field), Annotation (GFF or GTF file, URL + Read, Download from VEuPathDB / Ensembl disabled), the Gene table
 //      line, the prefilled Name, Add genome (the registry entries written, the row, the toast); Escape's order;
 //   3. the library rows (Name + summary, Genes, Gene sets, Used by), ⋯ Library actions;
-//   4. a reference with two genomes and an extra (Add genome ▾ › From your library, Add extra sequences…), the checks
-//      (a genome twice, a gene id twice), the Components table, the muted line;
+//   4. a reference with two genomes and an extra (Add genome ▾ › From your library, Add extra sequences…, a GTF's
+//      gene ids), the checks (a genome twice, a gene id twice), the Components table, the muted line; the references in
+//      the registry document;
 //   5. gene sets: QC | Enrichment, New gene set (the count, the not-found warning, Save keeps found genes), edit,
-//      delete, Import… ▾ (GAF file… needs sclab, Gene list as text…, Gene list file…);
+//      delete, Import… ▾ (GAF file…: the dialog, the progress line, GO · BP / MF / CC; Gene list as text…, Gene list
+//      file…);
 //   6. Duplicate, Export…, Delete; Export library / Import library (Skip duplicates, Replace, an empty library, errors);
-//   7. migration: a stored v1 and a v2 registry shown as references;
-//   8. "Add genome…" in the Genomes… dialog (files) and Dataset info (the registry's genome form); Used by;
+//   7. migration: a stored v1 and a v2 registry, and the app-side references of earlier versions, into the registry;
+//   8. "Add genome…" in the Genomes… dialog (files) and Dataset info (the registry's genome form); Used by; a
+//      component's genes in the open dataset and the unassigned line (assign_summary);
 //   9. the registry's server copy; the glossary terms.
 //
 //   node scripts/test-genomes-ui.mjs
@@ -85,6 +88,7 @@ const text = (h) => h.replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&
 const has = (h, s, what) => ok(h.includes(s), `${what} (expected ${JSON.stringify(s)})`);
 const hasnt = (h, s, what) => ok(!h.includes(s), `${what} (unexpected ${JSON.stringify(s)})`);
 const lastToast = () => toasts.msgs.at(-1)?.text;
+const bare = (rs) => rs.map(({ modified: _m, ...r }) => r);
 const section = (name) => console.log(`ok ${name}`);
 const page = () => html(GenomesPage);
 const tick = () => new Promise((r) => setTimeout(r, 20));
@@ -289,9 +293,10 @@ let hs;
   p = page();
   has(text(p), 'New genome… From your library', 'Add genome ▾');
   has(text(p), 'T. gondii RH · ToxoDB 68 RH · ToxoDB 68', 'a library entry with its summary');
-  pg.addFromLibrary(toxo);
+  await pg.addFromLibrary(toxo);
   eq([lastToast(), lib.get(hs).components.length], ['Added T. gondii RH · ToxoDB 68', 2], 'its component copied in');
-  pg.addFromLibrary(toxo);
+  ok(gs.user.references.some((r) => r.id === hs && r.components.length === 2 && r.modified > 0), "in the registry document's references, stamped");
+  await pg.addFromLibrary(toxo);
   eq([lastToast(), lib.get(hs).components.length], ['Already in this reference · RHasm', 2], 'a genome twice: refused');
   // New genome… inside a reference: a component only, checked too
   pg.openWizard('ref');
@@ -327,6 +332,15 @@ let hs;
   pg.escape();
   eq(pg.ex, null, 'Escape closes the dialog');
   eq(lib.get(hs).extras, [{ id: 'extra:tdTomato', name: 'tdTomato', flag: 'marker', genes: ['tdTomato'] }], "the extra in sclab's shape");
+  // a GTF: the extra's genes are its gene ids (gtf_gene_ids)
+  pg.openExtra();
+  await pg.ex.pickFasta(new File(['>neo\nAC\n'], 'neo.fa'));
+  await pg.ex.pickGtf(new File(['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "NeoR"; transcript_id "t1";\nc\tx\texon\t20\t29\t.\t+\t.\tgene_id "NeoR2";\n'], 'neo.gtf'));
+  eq([pg.ex.gtf?.ids, pg.ex.error], [['NeoR', 'NeoR2'], ''], "the GTF's gene ids");
+  pg.ex.marker = false;
+  await pg.addExtra();
+  eq([lastToast(), lib.get(hs).extras.at(-1).genes], ['Added neo', ['NeoR', 'NeoR2']], 'an extra sequence from FASTA + GTF');
+  await lib.putRef({ ...lib.get(hs), extras: lib.get(hs).extras.slice(0, 1) });
   await until(() => Object.values(lib.indexes).filter(Boolean).length >= 2, 'both gene tables read');
   has(page(), 'data-ref-line="">12 genes · not used<', 'genes: both tables and the extra');
   eq(U.REF_TEXT.refLine(68210, 2), '68,210 genes · used by 2 datasets', 'the muted line, used');
@@ -352,10 +366,11 @@ let hs;
   eq(opts(p, 'gene-set-component'), ['Homo sapiens · GRCh38', 'Toxoplasma gondii · RH · RHasm'], 'Component');
   ok(/disabled=""[^>]*data-gs-save/.test(p), 'Add off without a name');
   pg.gs.name = 'Mitochondrial';
-  pg.gs.text = 'MT-*';
-  await until(() => pg.gs.check.n === 2, 'the count');
+  pg.gs.setText('MT-*');
+  eq(pg.gs.checking, true, 'checked by sclab as the list changes');
+  await until(() => pg.gs.check.n === 2 && !pg.gs.checking, 'the count');
   has(page(), 'data-gs-count="">2 genes<', 'the count: names start with MT-');
-  pg.saveSet();
+  await pg.saveSet();
   eq(lastToast(), 'Added Mitochondrial · 2 genes', 'the toast');
   has(text(page()), 'Mitochondrial Names start with MT- 2 genes', 'the row');
   const mt = lib.sets.find((s) => s.name === 'Mitochondrial');
@@ -366,11 +381,12 @@ let hs;
   // a list with comments, unknown genes, version suffixes
   pg.newSet({ name: 'Immune' });
   pg.gs.kind = 'enrichment';
-  pg.gs.text = 'ENSG00000000005, CD3E\nNOPE1 # not a gene\n# a comment\nENSG00000000006.99 XYZ2';
+  pg.gs.setText('ENSG00000000005, CD3E\nNOPE1 # not a gene\n# a comment\nENSG00000000006.99 XYZ2');
+  await pg.gs.recheck();
   p = page();
   has(p, 'data-gs-count="">3 genes<', 'found: ids (versions stripped) and names');
   has(p, 'data-gs-warn="">2 genes not in this reference · NOPE1, …<', 'the amber line');
-  pg.saveSet();
+  await pg.saveSet();
   eq([lastToast(), pg.tab], ['Added Immune · 3 genes', 'enrichment'], 'added; the Enrichment tab');
   const imm = lib.sets.find((s) => s.name === 'Immune');
   eq([imm.kind, imm.component, imm.genes, imm.source], ['enrichment', 'builtin:GRCh38', ['ENSG00000000005', 'CD3E', 'ENSG00000000006.99'], { kind: 'custom' }], "kept in sclab.gene_sets' shape, found genes only");
@@ -378,15 +394,16 @@ let hs;
   has(text(p), 'Immune List 3 genes', 'an enrichment row');
   has(text(p), 'Toxoplasma gondii · RH No enrichment sets', 'No enrichment sets');
   pg.newSet({ name: 'None', text: 'NOPE1 NOPE2' });
-  eq(pg.gs.ok, false, '0 genes found: Add off');
+  await pg.gs.recheck();
+  eq([pg.gs.check.missing, pg.gs.ok], [['NOPE1', 'NOPE2'], false], '0 genes found: Add off');
   pg.gs = null;
   // edit, delete
   pg.editSet(imm.id);
   p = page();
   has(text(p), 'Edit gene set', 'Edit gene set');
   has(p, 'data-gs-delete', 'Delete (edit only)');
-  pg.gs.text = 'CD3E';
-  pg.saveSet();
+  pg.gs.setText('CD3E');
+  await pg.saveSet();
   eq(lastToast(), 'Saved Immune · 1 gene', 'Saved');
   pg.editSet(imm.id);
   pg.deleteSet();
@@ -394,15 +411,51 @@ let hs;
   // Import… ▾
   pg.toggleMenu('imp');
   p = page();
-  has(text(p), 'GAF file… Needs sclab update Gene list as text… Gene list file…', 'Import… ▾');
-  ok(/disabled=""[^>]*data-sets-gaf/.test(p), 'GAF file… disabled until sclab ships read_gaf');
-  pg.toggleMenu('imp');
+  has(text(p), 'GAF file… Gene list as text… Gene list file…', 'Import… ▾');
+  ok(!/disabled=""[^>]*data-sets-gaf/.test(p), 'GAF file… on');
+  pg.openGaf();
+  p = page();
+  has(p, 'data-gaf-dialog', 'the GAF dialog');
+  has(text(p), 'Import GAF file Component', 'its title');
+  has(text(p), 'GAF file Choose file… GO ontology Choose file… go.obo or go-basic.obo · from geneontology.org Cancel Import', 'its fields: both files from this computer');
+  eq(opts(p, 'gaf-component'), ['Homo sapiens · GRCh38', 'Toxoplasma gondii · RH · RHasm'], 'Component');
+  ok(/disabled=""[^>]*data-gaf-import/.test(p), 'Import off without the files');
+  const oboText = ['format-version: 1.2', 'data-version: releases/2026-10-01', '', '[Term]', 'id: GO:0008150', 'name: biological_process', 'namespace: biological_process', '', '[Term]', 'id: GO:0000001', 'name: alpha process', 'namespace: biological_process', 'is_a: GO:0008150', '', '[Term]', 'id: GO:0003674', 'name: molecular_function', 'namespace: molecular_function', '', '[Term]', 'id: GO:0000002', 'name: beta function', 'namespace: molecular_function', 'is_a: GO:0003674', ''].join('\n');
+  const gafRow = (gene, go, aspect) => ['SynDB', gene, gene, '', go, 'REF:1', 'IEA', '', aspect, '', '', 'gene', 'taxon:1', '20260101', 'SynDB'].join('\t');
+  const gafText = ['!gaf-version: 2.2', ...['ENSG00000000001', 'ENSG00000000002', 'ENSG00000000003'].flatMap((g) => [gafRow(g, 'GO:0000001', 'P'), gafRow(g, 'GO:0000002', 'F')])].join('\n');
+  pg.gafd.gaf = new File([gafText], 'syn.gaf');
+  pg.gafd.obo = new File([oboText], 'go-basic.obo');
+  eq(pg.gafd.ok, true, 'Import on');
+  const lines = [];
+  const seen = pg.gafd.onEvent;
+  const d0 = pg.gafd;
+  const importing = pg.importGaf();
+  await until(() => d0.busy && d0.progress, 'the progress');
+  lines.push(d0.line);
+  has(page(), 'data-gaf-reading', 'the progress line');
+  await importing;
+  ok(typeof seen === 'function' && /^Reading go-basic\.obo · \d+%$/.test(lines[0]), `the progress line (${lines[0]})`);
+  eq([lastToast(), pg.gafd, pg.tab], ['Added GO · 2 terms', null, 'enrichment'], 'Added GO · N terms; the Enrichment tab');
+  const goCols = lib.collections.map((c) => [c.id, c.name, c.component, c.sets.length]);
+  eq(goCols, [['go:BP:syn.gaf', 'GO · biological process', 'builtin:GRCh38', 1], ['go:MF:syn.gaf', 'GO · molecular function', 'builtin:GRCh38', 1]], 'GO · BP, MF stored for the component (CC: no terms, not stored)');
+  has(text(page()), 'GO · biological process GAF · syn.gaf · terms from releases/2026-10-01 1 term', "a GO row: the GAF, the ontology's data-version");
+  ok(!store.get('sclab.references.v1').includes('go:BP'), 'collections kept out of localStorage');
+  // a GAF without annotations: the reason, the dialog stays
+  pg.openGaf();
+  pg.gafd.gaf = new File(['!gaf-version: 2.2\n'], 'empty.gaf');
+  pg.gafd.obo = new File([oboText], 'go-basic.obo');
+  await pg.importGaf();
+  eq([pg.gafd?.error, pg.gafd?.busy], ["Can't read empty.gaf · No GO annotations in empty.gaf", false], 'an empty GAF: the reason');
+  pg.escape();
+  eq(pg.gafd, null, 'Escape closes it');
+  for (const c of [...lib.collections]) await lib.removeSet(c.id);
+  eq(lib.collections, [], 'removed');
   await pg.pickListFile(new File(['# markers\nTGRH_000001\nTGRH_000002, TGRH_999999\n'], 'rh markers.txt'));
   eq([pg.gs.name, pg.gs.text, pg.gs.mode], ['rh markers', 'TGRH_000001\nTGRH_000002\nTGRH_999999', 'new'], 'Gene list file…: the list in New gene set');
-  pg.gs.component = lib.get(hs).components[1].genome;
-  await until(() => pg.gs.check.n === 2, 'found in the RH table');
+  pg.gs.setComponent(lib.get(hs).components[1].genome);
+  await until(() => pg.gs.check.n === 2 && !pg.gs.checking, 'found in the RH table');
   has(page(), 'data-gs-warn="">1 gene not in this reference · TGRH_999999<', 'one missing');
-  pg.saveSet();
+  await pg.saveSet();
   eq(lastToast(), 'Added rh markers · 2 genes', 'added');
   pg.backToLib();
   eq(pg.rows.find((x) => x.id === hs).sets, '2', 'the library counts the sets');
@@ -448,7 +501,7 @@ let hs;
   await pg.doImport('replace');
   eq([lastToast(), lib.refs[0].name], ['Imported 4 genomes · replaced 4', 'Renamed in the file'], 'Replace');
   // an empty library
-  lib.replaceAll({ ...lib.doc, references: [] });
+  await gs.replaceAll({ ...gs.user, references: [] });
   await pg.pickImport(file());
   has(text(page()), 'Import 4 genomes? From sclab-genomes.json Cancel Import', 'no duplicates: Import');
   await pg.doImport('skip');
@@ -474,8 +527,9 @@ let hs;
   }));
   gs.reload();
   lib.reload();
-  eq(lib.refs, [{ id: 'reference:T.-gondii-RH', name: 'T. gondii RH', components: [{ genome: 'genome:RHv1', annotation: null }], extras: [] }], 'v1: its genome as a reference');
+  eq(bare(lib.refs), [{ id: 'reference:T.-gondii-RH', name: 'T. gondii RH', components: [{ genome: 'genome:RHv1', annotation: null }], extras: [] }], 'v1: its genome as a reference');
   ok(JSON.parse(store.get('sclab.references.v1')).migrated, 'stored, migrated once');
+  ok(JSON.parse(store.get('sclab.genomes.v2')).references.length === 1, "in the registry document's references");
   pg.reset();
   has(text(page()), 'T. gondii RH RH', 'listed');
   hasnt(page(), 'data-genomes-empty', 'not empty');
@@ -494,9 +548,24 @@ let hs;
     ['T. gondii ME49 · ToxoDB 68', [{ genome: 'builtin:ME49', annotation: 'annotation:ToxoDB-68' }]],
     ['T. gondii ME49', [{ genome: 'genome:ME49-copy', annotation: null }]],
   ], 'v2: a release on a built-in and a genome of their own');
-  lib.removeRef(lib.refs[0].id);
+  await lib.removeRef(lib.refs[0].id);
   lib.reload();
   eq(lib.refs.length, 1, 'not migrated again');
+  // the app-side references of earlier versions move into the registry once; an id the registry has with other
+  // content gets a new id, nothing lost
+  const before = store.get('sclab.references.v1');
+  const legacy = { ...JSON.parse(before), moved: undefined, references: [
+    { id: 'reference:old-one', name: 'Old one', components: [{ genome: 'builtin:GRCh38', annotation: null }], extras: [] },
+    { id: lib.refs[0].id, name: 'Same id, other content', components: [{ genome: 'builtin:GRCm39', annotation: null }], extras: [] },
+  ] };
+  delete legacy.moved;
+  store.set('sclab.references.v1', JSON.stringify(legacy));
+  lib.reload();
+  eq(lib.refs.map((r) => r.name), ['T. gondii ME49', 'Old one', 'Same id, other content'], 'moved into the registry');
+  eq(new Set(lib.refs.map((r) => r.id)).size, 3, 'ids distinct');
+  ok(JSON.parse(store.get('sclab.references.v1')).moved, 'moved once');
+  lib.reload();
+  eq(lib.refs.length, 3, 'not moved again');
   store.clear();
   for (const [k, v] of kept) store.set(k, v);
   gs.reload();
@@ -550,6 +619,13 @@ let hs;
   eq(dp.genomes(datasets.current).tags, ['builtin:GRCh38'], 'tagged GRCh38');
   const row = pg.rows.find((x) => x.summary.startsWith('GRCh38'));
   eq([row.used, row.unused], ['1 dataset', false], 'Used by: datasets tagged with its genomes');
+  // with a dataset open: the genes in it per component, the unassigned (assign_summary)
+  pg.openRef(row.id);
+  page();
+  await until(() => /data-ref-unassigned/.test(page()), 'the summary');
+  const rp = page();
+  ok(/data-ref-unassigned="">In [^<]+ · [\d,]+ genes? unassigned · [\d.]+%</.test(rp), `the unassigned line (${text(rp).match(/In \S+ · [^·]+ unassigned · \S+/)?.[0]})`);
+  pg.backToLib();
   section('Add genome… in the pickers, Dataset info, Used by');
 }
 

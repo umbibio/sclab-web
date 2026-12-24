@@ -283,9 +283,10 @@ def summary(doc: Any, reference: str, adata) -> dict:
     return {"available": True, "rows": out, "total": int(adata.n_vars)}
 
 
-def gene_ids(path: str) -> list[str]:
-    """A construct's GTF / GFF3 gene ids, in file order, once each (``gtf_gene_ids``): an extra's ``genes``."""
-    return list(_g().gtf_gene_ids(path))
+def gene_ids(src: str | bytes) -> list[str]:
+    """A construct's GTF / GFF3 gene ids (a path, or the file's bytes), in file order, once each (``gtf_gene_ids``):
+    an extra's ``genes``."""
+    return list(_g().gtf_gene_ids(src))
 
 
 # ---------------------------------------------------------------- gene sets (sclab.gene_sets)

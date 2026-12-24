@@ -2672,13 +2672,13 @@ def genomes_summary(doc: dict, reference: str):
 
 
 @method("genomes.gene_ids")
-def genomes_gene_ids(path: str):
-    """A construct's GTF / GFF3 gene ids (a Files path; sclab_web.genomes.gene_ids: ``gtf_gene_ids``):
-    ``{"ids"}``. ValueError with the reason when it can't be read."""
+def genomes_gene_ids(path: str | None = None, text: str | None = None):
+    """A construct's GTF / GFF3 gene ids (sclab_web.genomes.gene_ids: ``gtf_gene_ids``) of a Files ``path``, or of the
+    file's ``text``: ``{"ids"}``. ValueError with the reason when it can't be read."""
     from . import files
 
     try:
-        return {"ids": genomes.gene_ids(files.localize(path))}
+        return {"ids": genomes.gene_ids(text.encode() if text is not None else files.localize(path))}
     except (OSError, UnicodeError) as e:
         raise ValueError(str(e)) from None
 
