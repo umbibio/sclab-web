@@ -51,6 +51,7 @@ import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
 import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
+import { mockEnrichmentDelete, mockEnrichmentResults, mockEnrichmentTable, mockEnrichmentTop, mockEnrichmentView } from './mockEnrichment';
 import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
@@ -3182,7 +3183,16 @@ export class MockBackend implements Backend {
         if (attachedLooks.length) (result as { looks_categorical?: string[] }).looks_categorical = attachedLooks;
         break;
       case 'results.list':
-        result = [...this.results.values()].map((r) => r.info);
+        result = [...[...this.results.values()].map((r) => r.info), ...mockEnrichmentResults()];
+        break;
+      case 'enrichment.view':
+        result = mockEnrichmentView(p as ParamsOf<'enrichment.view'>);
+        break;
+      case 'enrichment.top':
+        result = mockEnrichmentTop(p as ParamsOf<'enrichment.top'>);
+        break;
+      case 'enrichment.table':
+        result = mockEnrichmentTable(p as ParamsOf<'enrichment.table'>);
         break;
       case 'result.dot_rows': {
         const r = this.results.get(p.key);
@@ -3541,6 +3551,7 @@ export class MockBackend implements Backend {
         break;
       case 'result.delete':
         this.results.delete(p.key);
+        mockEnrichmentDelete(p.key);
         result = { deleted: p.key };
         break;
       case 'snapshot.status':
