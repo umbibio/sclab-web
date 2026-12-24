@@ -358,6 +358,11 @@ let hs;
   pg.saveSet();
   eq(lastToast(), 'Added Mitochondrial · 2 genes', 'the toast');
   has(text(page()), 'Mitochondrial Names start with MT- 2 genes', 'the row');
+  const mt = lib.sets.find((s) => s.name === 'Mitochondrial');
+  eq([Object.keys(mt).sort(), mt.component, mt.genes, lib.doc.set_rules[mt.id]], [['component', 'genes', 'id', 'kind', 'name', 'source'], 'builtin:GRCh38', ['MT-CO1', 'MT-ND1'], ['MT-*']], "sclab.gene_sets' six keys, the rule's genes; the rule as typed kept apart");
+  pg.editSet(mt.id);
+  eq(pg.gs.text, 'MT-*', 'Edit shows the rule as typed');
+  pg.gs = null;
   // a list with comments, unknown genes, version suffixes
   pg.newSet({ name: 'Immune' });
   pg.gs.kind = 'enrichment';

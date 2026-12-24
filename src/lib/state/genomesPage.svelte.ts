@@ -645,7 +645,7 @@ class GenomesPage {
   editSet(id: string) {
     const s = library.sets.find((x) => x.id === id);
     if (!s || 'sets' in s || s.source.kind !== 'custom') return;
-    this.gs = new SetDraft('edit', s.id, { name: s.name, kind: s.kind, component: s.component, text: s.genes.join('\n') });
+    this.gs = new SetDraft('edit', s.id, { name: s.name, kind: s.kind, component: s.component ?? '', text: library.rule(s.id).join('\n') });
   }
 
   /** Gene list file…: read, then the New gene set dialog with its list */
@@ -667,9 +667,8 @@ class GenomesPage {
     const ck = d.check;
     const name = d.name.trim();
     const id = d.id || newRefId('gene_set', name, library.sets.map((s) => s.id));
-    const set: GeneSet = { id, name, kind: d.kind, genes: ck.kept, source: { kind: 'custom' } };
-    if (d.component) set.component = d.component;
-    library.putSet(set);
+    const set: GeneSet = { id, name, kind: d.kind, component: d.component || null, genes: ck.genes, source: { kind: 'custom' } };
+    library.putSet(set, ck.kept);
     this.gs = null;
     this.tab = d.kind;
     toasts.push('success', d.mode === 'edit' ? T.savedSet(name, ck.n) : T.addedSet(name, ck.n));

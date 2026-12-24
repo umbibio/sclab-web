@@ -7,7 +7,7 @@
      are not listed here, only suggested in the assistant. State: state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { collectionRule, componentView, groupTitle, isCollection, checkGenes, refGenes, refSummary, REF_TEXT as T, setRule, setsOf } from '../../references';
+  import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf } from '../../references';
   import { genomesPage as pg } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
   import Icon from '../Icon.svelte';
@@ -43,10 +43,6 @@
       e.preventDefault();
       pg.openRef(id);
     }
-  }
-  /** a set's count: its genes in the component's gene table (prefix rules counted there) */
-  function setCount(genes: string[], table: string): string {
-    return T.genes(checkGenes(genes, table ? (library.indexes[table] ?? null) : null).n);
   }
 </script>
 
@@ -168,14 +164,14 @@
                     <div role="row" class="tr" data-set={s.id}>
                       <span role="cell" class="nm">{s.name}</span>
                       <span role="cell" class="mut sm">{isCollection(s) ? collectionRule(s) : setRule(s.genes)}</span>
-                      <span role="cell" class="num">{isCollection(s) ? T.terms(s.sets.length) : setCount(s.genes, v.table)}</span>
+                      <span role="cell" class="num">{isCollection(s) ? T.terms(s.sets.length) : T.genes(s.genes.length)}</span>
                       <span role="cell"></span>
                     </div>
                   {:else}
                     <div role="row" class="tr click" data-sc="row" tabindex="-1" data-set={s.id} onclick={() => pg.editSet(s.id)} onkeydown={(e) => e.key === 'Enter' && pg.editSet(s.id)}>
                       <span role="cell" class="nm">{s.name}</span>
-                      <span role="cell" class="mut sm">{setRule(s.genes)}</span>
-                      <span role="cell" class="num">{setCount(s.genes, v.table)}</span>
+                      <span role="cell" class="mut sm">{setRule(library.rule(s.id))}</span>
+                      <span role="cell" class="num">{T.genes(s.genes.length)}</span>
                       <span role="cell" class="end"><button type="button" class="icon-btn" data-sc="btn-icon" aria-label={T.edit(s.name)} title="Edit" onclick={(e) => (e.stopPropagation(), pg.editSet(s.id))}><Icon name="pen" size={14} /></button></span>
                     </div>
                   {/if}

@@ -18,6 +18,7 @@ import {
   readLibrary,
   type ExtraFile,
   type GeneIndex,
+  type GeneSet,
   type GeneSetItem,
   type LibraryDoc,
   type Reference,
@@ -101,7 +102,8 @@ class LibraryStore {
     const references = this.doc.references.filter((r) => r.id !== id);
     const genomes = new Set(references.flatMap((r) => r.components.map((c) => c.genome)));
     const gene_sets = this.doc.gene_sets.filter((s) => !s.component || genomes.has(s.component));
-    this.write({ ...this.doc, references, gene_sets });
+    const set_rules = Object.fromEntries(Object.entries(this.doc.set_rules).filter(([k]) => gene_sets.some((s) => s.id === k)));
+    this.write({ ...this.doc, references, gene_sets, set_rules });
   }
 
   /** STAND-IN for assign_summary: a gene table's rows and an example ID. */
@@ -119,16 +121,27 @@ class LibraryStore {
     return this.doc.gene_sets;
   }
 
-  putSet(s: GeneSetItem) {
+  /** A set or collection stored in sclab's shape; `rule`: a custom set's list as typed (the app's, kept apart). */
+  putSet(s: GeneSetItem, rule?: string[]) {
     const i = this.doc.gene_sets.findIndex((x) => x.id === s.id);
     const gene_sets = [...this.doc.gene_sets];
     if (i >= 0) gene_sets[i] = s;
     else gene_sets.push(s);
-    this.write({ ...this.doc, gene_sets });
+    const set_rules = { ...this.doc.set_rules };
+    if (rule) set_rules[s.id] = [...rule];
+    else delete set_rules[s.id];
+    this.write({ ...this.doc, gene_sets, set_rules });
+  }
+
+  /** A set's list as typed (prefix rules kept), else its genes. */
+  rule(id: string): string[] {
+    return this.doc.set_rules[id] ?? (this.doc.gene_sets.find((s) => s.id === id) as GeneSet | undefined)?.genes ?? [];
   }
 
   removeSet(id: string) {
-    this.write({ ...this.doc, gene_sets: this.doc.gene_sets.filter((s) => s.id !== id) });
+    const { [id]: _drop, ...set_rules } = this.doc.set_rules;
+    void _drop;
+    this.write({ ...this.doc, gene_sets: this.doc.gene_sets.filter((s) => s.id !== id), set_rules });
   }
 
   /** Replace the whole document (Import). */

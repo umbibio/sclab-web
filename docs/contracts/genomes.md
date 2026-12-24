@@ -266,9 +266,15 @@ Code: `src/lib/references.ts` (pure: shapes, checks, summaries, gene lists, migr
   `flag` is `"marker"`, `"construct"` or null. On load an extra may omit `name`, `flag`, `genes` (null, null, []);
   unknown keys are refused (`Unknown key · k`). Components are distinct genomes; an extra's id may not be one of its
   reference's component genome ids; gene ids may not repeat among extras or collide with a component's gene table.
-- Gene set (sclab `gene_sets`, batch 2): `{"id","name","kind":"qc"|"enrichment","component"?,"genes":[…],"source":{"kind":"custom"}|{"kind":"gaf","go_release","gaf","namespace"}}`;
-  a collection `{id,name,component?,source,sets:[…]}` (enrichment). `component` is a genome id; gene sets are stored
-  once for the library and a reference shows the sets of its genomes.
+- Gene set (`sclab.gene_sets`, batch 2): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,
+  `component` a genome id or null; source `{"kind":"custom"}` or `{"kind":"gaf","gaf","go_release","namespace":"BP"|"MF"|"CC","term"}`;
+  a collection `{id,name,component?,source,sets:[…]}` (its source without `term`; GO ids `go:BP` / `go:BP:<gaf>`, set
+  ids GO ids; enrichment). Unknown keys refused (`Unknown key · k`, `Missing key · k`). Gene sets are stored once for
+  the library; a reference shows the sets of its genomes.
+- A custom set's `genes` are what Save matched: entries found in the component's gene table (`match`: IDs or names,
+  versions stripped both ways) as typed, and each `X*` prefix rule expanded to the genes whose name (else ID) starts
+  with X (sclab has no prefix rules). The list as typed is the app's (`set_rules`, by set id; the rule column and
+  Edit read it), never inside the set.
 - Storage: localStorage `sclab.references.v1` `{version:1, references, gene_sets, tables, extra_files, migrated}`;
   `tables` caches a gene table's row count and an example ID by Files path. This browser only (no server copy yet).
   The registry entries the assistant writes (species, strain, assembly, release) go to the registry as before.
@@ -280,7 +286,8 @@ Code: `src/lib/references.ts` (pure: shapes, checks, summaries, gene lists, migr
 | `referenceShapeError`, `readReference`, `checkReference` | `references` load / `assign_components` errors |
 | `assignSummary`, `componentGenes` (a component's Genes = its gene table's row count) | `assign_summary` rows `{component, kind, n_genes, fraction}` |
 | `gtfGeneIds` (GTF: every row's gene_id; GFF3: gene features' ID=), `fastaNames` | sclab's readers |
-| gene sets: `readGeneSetItem`, `checkGenes` (found = gene table ID or name, version suffixes stripped both ways; `X*` counts names or IDs starting with X) | `sclab.gene_sets` |
+| `geneSetShapeError` / `readGeneSetItem` | `sclab.gene_sets.validate` |
+| `parseGeneList`, `matchGenes` (mirrors) | `parse_gene_list`, `match` |
 
 ### Migration
 
@@ -291,7 +298,7 @@ release (on the user's genome or a built-in), plus one per user genome (not orga
 ### Export / Import
 
 "Export library…" saves `sclab-genomes.json` `{format:"sclab-genomes", version:1, references, gene_sets, registry,
-extra_files}`: the references, their genomes' gene sets and the user's registry entries they need (file links
+extra_files, set_rules}`: the references, their genomes' gene sets and the user's registry entries they need (file links
 stripped). "Export…" on a reference saves the same for one (`<name>.json`). Import asks with the spec's strings;
 duplicates are references with the same id: Skip duplicates keeps mine, Replace takes the file's; registry entries
 merge as the registry's Import does.
@@ -300,7 +307,7 @@ merge as the registry's Import does.
 
 "Needs sclab update" (the Download row and GAF file…, both off), "Reading", "Use a GCF accession, e.g.
 GCF_000006565.2", "Already in this reference · <genome>", "Gene ID used twice · <id>", "Extra id is a genome id ·
-<id>", "Unknown key · <k>", "No sequences in this file", "Not a genomes file" (as the registry's).
+<id>", "Unknown key · <k>", "Missing key · <k>", "Set id used twice · <id>", "Not a gene set", "No sequences in this file", "Not a genomes file" (as the registry's).
 
 ### Deviations
 
