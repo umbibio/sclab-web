@@ -69,6 +69,7 @@
     "test:datasets": "node scripts/test-datasets-state.mjs",
     "test:browser-storage": "node scripts/test-browser-storage.mjs && node scripts/test-browser-copies-ui.mjs",
     "test:css-vars": "node scripts/test-css-vars.mjs",
+    "test:css-style": "node scripts/test-css-style.mjs",
     "test:row-selected": "node scripts/test-row-selected.mjs",
     "test:form-fields": "node scripts/check-form-fields.mjs",
     "test:open-close": "node scripts/test-open-close.mjs",
