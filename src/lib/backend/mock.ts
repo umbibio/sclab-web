@@ -3330,7 +3330,8 @@ export class MockBackend implements Backend {
         result = {
           content_signature: `cs1:${hex(`${this.contentKey}|${MOCK_SUMMARY.n_obs}|${MOCK_SUMMARY.n_vars}|${done.filter((h) => !['dataset_info', 'Edit Dataset Info'].includes(h.step)).map((h) => h.step).join(',')}`)}`,
           signature_layer: 'counts',
-          history_hash: `sha256:${hex(JSON.stringify(done.map((h) => ({ step: h.step, params: h.params }))))}`,
+          history_hash: hex(JSON.stringify(done.map((h) => ({ step: h.step, params: h.params })))),
+          step: MOCK_SUMMARY.history.length ? MOCK_SUMMARY.history.length - 1 : null,
           n_obs: MOCK_SUMMARY.n_obs,
           n_vars: MOCK_SUMMARY.n_vars,
         };

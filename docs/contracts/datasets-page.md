@@ -58,10 +58,18 @@ reads it on its next load. An entry whose copy is gone is marked "Browser copy l
 
 ## Lineage stand-in (sclab `uns["sclab"]["lineage"]`, `sclab.lineage/1`)
 
-Kept app-side only (never written into `uns`) until sclab ships `peek_sclab`, `split_by_input` and `lineage.to_prov`.
-Shapes in `src/lib/lineage.ts` ("STAND-IN (sclab lineage)"). `cs1`: SHA-256 over `cs1`, n_obs, n_vars, the sorted
-obs_names, the sorted var_names and the count total of layer `counts` (else X; `signature_layer`): an exact integer
-sum when all values are integral, else `repr(math.fsum(...))`.
+sclab 0.5.0.dev95 has `sclab.lineage`; until the app pins it, the record is kept app-side only (never written into
+`uns`). Shapes in `src/lib/lineage.ts` ("STAND-IN (sclab lineage)"), the same as sclab's: activity `load` · `save_as` ·
+`merge` · `split`; `content_history` starts with the creation signature, `step` is a History index (null before
+any); an unhashable source has `id` and `file_sha256` null; a split part has no sources. `cs1` is byte-compatible with
+`sclab.lineage.content_signature` (`tests/py/test_lineage.py::test_cs1_matches_sclab`): sha256 of
+`b"cs1\n<n_obs>\n<n_vars>\n"`, the sorted obs names joined by `\n`, `b"\n\0\n"`, the sorted var names likewise,
+`b"\n\0\n"`, the total of layer `counts` (else X) as ASCII: an exact int when every value is integral, else
+`repr(math.fsum(...))`. `history_hash` is sclab's (`_history.history_hash`).
+
+Swap at the pin: `read_adata(..., file_sha256, file_name)` makes the record on load, `lineage.read` / `refresh` /
+`save_as` replace the builders in `src/lib/lineage.ts`, `peek_sclab` reads a stored file's record, `split_by_input`
+enables Split…; `src/py/sclab_web/lineage.py`'s `signature` goes.
 
 ## Not built
 

@@ -280,7 +280,7 @@ class Records {
       this.signature().then((sig) => {
         if (!sig) return;
         const last = done(s.history).at(-1);
-        this.update(e.id, (x) => (x.lineage = contentChanged(x.lineage, sig, last ? this.label(last) : '')));
+        this.update(e.id, (x) => (x.lineage = contentChanged(x.lineage, sig)));
       }),
     );
   }

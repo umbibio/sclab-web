@@ -179,6 +179,7 @@ records.load();
   eq(e.lineage.schema, 'sclab.lineage/1', 'the lineage schema');
   ok(/^urn:uuid:/.test(e.lineage.id) && /^cs1:[0-9a-f]{64}$/.test(e.lineage.content_signature), 'id and cs1 signature');
   ok(/^[0-9a-f]{64}$/.test(e.lineage.sources[0].file_sha256), 'the file hash');
+  eq([e.lineage.activity.type, e.lineage.content_history.length, e.lineage.content_history[0].content_signature, e.lineage.sources[0].id], ['load', 1, e.lineage.content_signature, `urn:sha256:${e.lineage.sources[0].file_sha256}`], 'sclab shapes: activity load, content_history starts with the creation signature, the source id');
   records.setInfo(e.id, { title: 'PBMC raw' }, false);
   // a new session (a reload): the session dataset is gone, its record stays
   const kept = JSON.parse(JSON.stringify(records.get(e.id)));
@@ -216,6 +217,7 @@ records.load();
   eq(r.name, 'pbmc-12k', 'the session dataset takes the name');
   ok(made.lineage.id !== id0, 'save as: a new id');
   eq([made.lineage.derived_from[0].id, made.lineage.derived_from[0].relation], [id0, 'processed'], 'derived from the old id');
+  eq([made.lineage.activity.type, made.lineage.derived_from[0].cells], ['save_as', null], 'activity save_as');
   eq(records.get(raw.id).name, 'pbmc_raw', 'the raw record stays');
   eq(dp.rowOf(made).line, 'from pbmc_raw · 1 step', 'the line under the name (the info restored: one Edit Dataset Info step)');
   section('6. save as new vs ordinary save');

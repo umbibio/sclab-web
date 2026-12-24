@@ -6,10 +6,11 @@ keep the record ``uns["sclab"]["lineage"]`` (schema ``sclab.lineage/1``). Until 
 (src/lib/lineage.ts) and asks this module for the two hashes; nothing here writes into the dataset. Swap: replace
 :func:`signature` with sclab's and drop this module from the rpc.
 
-``cs1``: SHA-256 over, as UTF-8 lines: ``cs1``, n_obs, n_vars, the sorted obs_names, an empty line, the sorted
-var_names, an empty line, the count total. The count total is read from the ``counts`` layer when it exists, else X
-(``signature_layer``; the layer name is not hashed): the exact integer sum when every value is integral, else
-``repr(math.fsum(float64 values))``.
+``cs1`` (byte-compatible with ``sclab.lineage.content_signature``, sclab 0.5.0.dev95): SHA-256 of
+``b"cs1\n<n_obs>\n<n_vars>\n"``, the sorted obs names joined by ``"\n"``, ``b"\n\0\n"``, the sorted var names
+likewise, ``b"\n\0\n"`` and the count total (ASCII). The total is read from the ``counts`` layer when it exists, else
+X (``signature_layer``; the layer name is not hashed): the exact integer sum when every value is integral, else
+``repr(math.fsum(float64 values))`` (``nan`` when that sum fails).
 """
 
 from __future__ import annotations
@@ -41,9 +42,27 @@ def count_total(adata) -> tuple[str, str]:
     if v.size == 0:
         return layer, "0"
     if bool(np.all(np.isfinite(v))) and bool(np.all(v == np.floor(v))):
-        # exact: integer arithmetic (counts never reach 2**63)
-        return layer, str(int(v.astype(np.int64).sum(dtype=np.int64)))
-    return layer, repr(math.fsum(v.tolist()))
+        # exact: Python ints (no overflow)
+        return layer, str(_int_sum(v))
+    try:
+        return layer, repr(math.fsum(v.tolist()))
+    except (ValueError, OverflowError):  # inf - inf
+        return layer, repr(float("nan"))
+
+
+def _int_sum(v) -> int:
+    """The exact sum of integral float64 values: int64 in chunks that can't overflow, added as Python ints."""
+    import numpy as np
+
+    total = 0
+    step = 1 << 20
+    for i in range(0, v.size, step):
+        c = v[i : i + step]
+        if c.size and float(np.max(np.abs(c))) < 2.0**42:
+            total += int(c.astype(np.int64).sum(dtype=np.int64))
+        else:
+            total += sum(int(x) for x in c.tolist())
+    return total
 
 
 def content_signature(adata) -> tuple[str, str]:
@@ -51,25 +70,31 @@ def content_signature(adata) -> tuple[str, str]:
     layer, total = count_total(adata)
     h = hashlib.sha256()
     h.update(f"cs1\n{adata.n_obs}\n{adata.n_vars}\n".encode())
-    for name in sorted(str(x) for x in adata.obs_names):
-        h.update(name.encode() + b"\n")
-    h.update(b"\n")
-    for name in sorted(str(x) for x in adata.var_names):
-        h.update(name.encode() + b"\n")
-    h.update(b"\n" + total.encode())
+    h.update("\n".join(sorted(str(x) for x in adata.obs_names)).encode())
+    h.update(b"\n\0\n")
+    h.update("\n".join(sorted(str(x) for x in adata.var_names)).encode())
+    h.update(b"\n\0\n")
+    h.update(total.encode())
     return f"cs1:{h.hexdigest()}", layer
 
 
 def history_hash(history: list) -> str:
-    """SHA-256 of the History's successful entries (step and params), as canonical JSON."""
-    rows = [{"step": e.get("step"), "params": e.get("params") or {}} for e in history if not e.get("status") or e.get("status") == "success"]
-    return "sha256:" + hashlib.sha256(json.dumps(rows, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()
+    """The History's hash as sclab's lineage records it (``sclab.dataset.processor._history.history_hash``: sha256 hex
+    of the successful entries' step and params); a fallback of the same idea for an sclab without it."""
+    try:
+        from sclab.dataset.processor._history import history_hash as _hh
+    except ImportError:  # pragma: no cover (sclab < 0.5.0.dev94)
+        rows = [{"step": e.get("step"), "params": e.get("params") or {}} for e in history if not e.get("status") or e.get("status") == "success"]
+        return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
+    return _hh(history)
 
 
 def signature(adata, history: list) -> dict:
-    """The rpc's ``lineage.signature``: ``{content_signature, signature_layer, history_hash, n_obs, n_vars}``."""
+    """The rpc's ``lineage.signature``: ``{content_signature, signature_layer, history_hash, step, n_obs, n_vars}``
+    (``step``: the index of the last History entry, None without one, as sclab's ``content_history``)."""
     cs, layer = content_signature(adata)
     return {"content_signature": cs, "signature_layer": layer, "history_hash": history_hash(history),
+            "step": len(history) - 1 if history else None,
             "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars)}
 
 

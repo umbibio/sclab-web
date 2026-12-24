@@ -46,7 +46,7 @@ def test_signature_survives_a_resave(tmp_path):
     assert s1["content_signature"] == s2["content_signature"]
     assert s1["content_signature"].startswith("cs1:") and len(s1["content_signature"]) == 4 + 64
     assert s1["signature_layer"] == "counts"
-    assert s1["history_hash"].startswith("sha256:")
+    assert len(s1["history_hash"]) == 64
 
 
 def test_signature_changes_with_content():
@@ -94,3 +94,22 @@ def test_table_columns(tmp_path):
     assert cols["score"]["type"] == "number"
     # donor: in the dataset, other values for cells 20..29
     assert cols["donor"]["in_dataset"] and cols["donor"]["differs"]
+
+
+def test_cs1_matches_sclab():
+    """Byte-compatible with sclab.lineage.content_signature (sclab >= 0.5.0.dev95); skipped on an older sclab."""
+    import anndata as ad
+    import numpy as np
+    import pytest
+    import scipy.sparse as sp
+
+    L = pytest.importorskip("sclab.lineage")
+    rng = np.random.default_rng(1)
+    a = ad.AnnData(sp.csr_matrix(rng.poisson(1, (30, 20)).astype(np.float32)))
+    a.obs_names = [f"c{i}" for i in range(30)]
+    a.var_names = [f"g{i}" for i in range(20)]
+    b = a.copy()
+    b.layers["counts"] = b.X.copy()
+    b.X = sp.csr_matrix(np.log1p(b.X.toarray()))
+    for x in (a, b, ad.AnnData(rng.normal(size=(5, 4))), a[::-1].copy()):
+        assert lineage.content_signature(x)[0] == L.content_signature(x)

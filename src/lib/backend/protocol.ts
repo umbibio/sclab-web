@@ -1695,6 +1695,8 @@ export interface LineageSignature {
   content_signature: string;
   signature_layer: 'counts' | 'X';
   history_hash: string;
+  /** the index of the last History entry (null: none) */
+  step: number | null;
   n_obs: number;
   n_vars: number;
 }

@@ -1,5 +1,5 @@
-// STAND-IN (sclab lineage): the dataset lineage record, schema "sclab.lineage/1", as sclab will keep it in
-// uns["sclab"]["lineage"] (a JSON string, like dataset_info). Until sclab has it, the app builds the record here and keeps
+// STAND-IN (sclab lineage): the dataset lineage record, schema "sclab.lineage/1", as sclab keeps it in
+// uns["sclab"]["lineage"] since sclab 0.5.0.dev95 (sclab.lineage; the same shapes and cs1 bytes). Until sclab has it, the app builds the record here and keeps
 // it app-side, in the dataset's entry of the records store (state/records.svelte.ts); nothing is written into uns.
 // Swap: sclab's load / save_as / merge / split return this record (and sclab.io.peek_sclab reads it from a file); the
 // functions below then read it instead of building it, and the rpc's lineage.signature (src/py/sclab_web/lineage.py)
@@ -11,9 +11,9 @@ import { Sha256 } from './storage/sha256';
 
 export const LINEAGE_SCHEMA = 'sclab.lineage/1';
 
-/** A raw file the dataset was read from. `id`: urn:sha256:<file_sha256>. */
+/** A raw file the dataset was read from. `id`: urn:sha256:<file_sha256>; null (and file_sha256 null) when unhashable. */
 export interface LineageSource {
-  id: string;
+  id: string | null;
   file_sha256: string | null;
   file_name: string;
   size: number | null;
@@ -36,15 +36,15 @@ export interface LineageParent {
   name: string | null;
   relation: 'processed' | 'merge_input' | 'split_of';
   /** processed: the History entries of the parent that made this one (indexes) and the History hash at `to` */
-  steps?: { from: number; to: number; history_hash: string | null };
-  cells?: LineageCells;
+  steps: { from: number; to: number; history_hash: string | null } | null;
+  cells: LineageCells | null;
 }
 
 export interface ContentChange {
-  content_signature: string;
+  content_signature: string | null;
   history_hash: string | null;
-  /** the step that changed it ('' unknown) */
-  step: string;
+  /** the index of the History entry after which it was taken (null: before any) */
+  step: number | null;
 }
 
 export interface LineageRecord {
@@ -57,7 +57,7 @@ export interface LineageRecord {
   sources: LineageSource[];
   derived_from: LineageParent[];
   content_history: ContentChange[];
-  activity: { type: 'load' | 'steps' | 'merge' | 'split'; sclab_version: string | null };
+  activity: { type: 'load' | 'save_as' | 'merge' | 'split'; sclab_version: string | null };
 }
 
 /** What lineage.signature answers (the rpc's stand-in; sclab later). */
@@ -67,6 +67,8 @@ export interface Signature {
   history_hash: string;
   n_obs: number;
   n_vars: number;
+  /** the index of the last History entry (null: none) */
+  step?: number | null;
 }
 
 /** A new entry id: urn:uuid:<uuid4>. */
@@ -91,7 +93,8 @@ function base(type: LineageRecord['activity']['type'], sig: Signature | null, ve
     created: now(),
     sources: [],
     derived_from: [],
-    content_history: [],
+    // starts with the signature the record was created with
+    content_history: [{ content_signature: sig?.content_signature ?? null, history_hash: sig?.history_hash ?? null, step: sig?.step ?? null }],
     activity: { type, sclab_version: version },
   };
 }
@@ -99,45 +102,45 @@ function base(type: LineageRecord['activity']['type'], sig: Signature | null, ve
 /** A load. `file`: the raw file's hash and name (the app passes them; null for a source that is not one file). */
 export function onLoad(file: { file_sha256: string | null; file_name: string; size: number | null } | null, sig: Signature | null, version: string | null = null): LineageRecord {
   const r = base('load', sig, version);
-  if (file) r.sources = [{ id: file.file_sha256 ? `urn:sha256:${file.file_sha256}` : `urn:name:${file.file_name}`, ...file, content_signature: sig?.content_signature ?? null, role: 'raw' }];
+  if (file) r.sources = [{ id: file.file_sha256 ? `urn:sha256:${file.file_sha256}` : null, ...file, content_signature: sig?.content_signature ?? null, role: 'raw' }];
   return r;
 }
 
 /** The content changed within the same entry (a step): the id stays, the change is appended. Same content: unchanged. */
-export function contentChanged(rec: LineageRecord, sig: Signature, step = ''): LineageRecord {
+export function contentChanged(rec: LineageRecord, sig: Signature): LineageRecord {
   if (rec.content_signature === sig.content_signature) return rec;
   return {
     ...rec,
     content_signature: sig.content_signature,
     signature_layer: sig.signature_layer,
-    content_history: [...rec.content_history, { content_signature: sig.content_signature, history_hash: sig.history_hash, step }],
-    activity: rec.activity.type === 'load' ? rec.activity : { ...rec.activity, type: 'steps' },
+    content_history: [...rec.content_history, { content_signature: sig.content_signature, history_hash: sig.history_hash, step: sig.step ?? null }],
   };
 }
 
 /** Save as `name`: a new id, derived from the old one ("processed", the History entries `from`..`to`). */
 export function saveAs(rec: LineageRecord, oldName: string, sig: Signature | null, steps: { from: number; to: number }): LineageRecord {
-  const r = base('steps', sig ?? null, rec.activity.sclab_version);
+  const r = base('save_as', sig ?? null, rec.activity.sclab_version);
   r.content_signature = sig?.content_signature ?? rec.content_signature;
   r.signature_layer = sig?.signature_layer ?? rec.signature_layer;
   r.sources = rec.sources.map((s) => ({ ...s }));
-  r.derived_from = [{ id: rec.id, content_signature: rec.content_signature, name: oldName, relation: 'processed', steps: { ...steps, history_hash: sig?.history_hash ?? null } }];
+  r.derived_from = [{ id: rec.id, content_signature: rec.content_signature, name: oldName, relation: 'processed', steps: { ...steps, history_hash: sig?.history_hash ?? null }, cells: null }];
   return r;
 }
 
 /** A merge of `inputs` (each with the label column's value and the barcode suffix it got). */
 export function merged(inputs: { rec: LineageRecord | null; name: string; cells: LineageCells }[], sig: Signature | null): LineageRecord {
   const r = base('merge', sig, null);
-  r.sources = inputs.flatMap((i) => i.rec?.sources ?? []).filter((s, k, all) => all.findIndex((x) => x.id === s.id) === k);
-  r.derived_from = inputs.map((i) => ({ id: i.rec?.id ?? '', content_signature: i.rec?.content_signature ?? null, name: i.name, relation: 'merge_input' as const, cells: { ...i.cells } }));
+  const key = (x: LineageSource) => x.id ?? `${x.file_name}|${x.size}`;
+  r.sources = inputs.flatMap((i) => i.rec?.sources ?? []).filter((s, k, all) => all.findIndex((x) => key(x) === key(s)) === k);
+  r.derived_from = inputs.map((i) => ({ id: i.rec?.id ?? '', content_signature: i.rec?.content_signature ?? null, name: i.name, relation: 'merge_input' as const, steps: null, cells: { ...i.cells } }));
   return r;
 }
 
 /** One output of a split by input: the cells of `cells.value` in label column `cells.label` of `parent`. */
 export function splitOf(parent: LineageRecord, parentName: string, cells: LineageCells, sig: Signature | null): LineageRecord {
   const r = base('split', sig, parent.activity.sclab_version);
-  r.sources = parent.sources.map((s) => ({ ...s }));
-  r.derived_from = [{ id: parent.id, content_signature: parent.content_signature, name: parentName, relation: 'split_of', cells: { ...cells } }];
+  // a split part has no sources: its derived_from leads to them
+  r.derived_from = [{ id: parent.id, content_signature: parent.content_signature, name: parentName, relation: 'split_of', steps: null, cells: { ...cells } }];
   return r;
 }
 
@@ -155,7 +158,7 @@ export const fileHashes = (rec: LineageRecord) => rec.sources.map((s) => s.file_
 /** The signatures a raw file was known by: the source's own, and the record's first content (before any step). */
 export function rawSignatures(rec: LineageRecord): string[] {
   const out = rec.sources.map((s) => s.content_signature).filter((x): x is string => !!x);
-  if (rec.activity.type === 'load' && rec.content_history.length === 0 && rec.content_signature) out.push(rec.content_signature);
+  if (rec.activity.type === 'load' && rec.content_history.length <= 1 && rec.content_signature) out.push(rec.content_signature);
   return [...new Set(out)];
 }
 
