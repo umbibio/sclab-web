@@ -271,9 +271,14 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   extra ids unique and not a genome id, a gene id in one extra only): `genomes.check` with `section: "references"`
   before a change is stored (without Python, the JS mirror `referenceErrors` in `genomes.ts`); a refused entry is
   listed as the other sections' are.
-- A component's Genes: with a dataset open, `assign_summary(var_names, reference, registry)` of that dataset
-  (`genomes.summary`; the muted line under Components: "In <dataset> · N genes unassigned · p%"); without one, its gene
-  table's row count (cached in `tables`), a reference's Genes adds the extras' genes.
+- A component's Genes: its gene table's row count (cached in `tables`), a reference's Genes adds the extras' genes;
+  each extra sequence (gene) is a row of its own, with its marker tag. With a dataset open, the dataset's genes are
+  split over the reference by gene table membership when every component's table is read (`assignByTable`: an extra's
+  genes exactly, else a component whose table has the gene as an ID or a name, versions stripped, as the gene set
+  match); else by `assign_summary(var_names, reference, registry)` (`genomes.summary`), which matches ID patterns only
+  (STAND-IN until sclab assigns by table; rows carry `method: "table" | "pattern"`). That gives the line under Components: "<dataset> · 98% of genes
+  found in this reference" (muted; whole percents, rounded down, the name without its extension), or "<dataset> · 312
+  genes not in this reference" (amber) under 90% found (`FOUND_NOTABLE`; the spec has no threshold).
 - An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's
   sequence names (app-side; sclab has no FASTA reader).
 - Gene set (`sclab.gene_sets`): all six keys `{"id","name","kind":"qc"|"enrichment","component","genes":[…],"source"}`,
@@ -285,6 +290,12 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   the component's gene table's IDs and names (`gene_sets.match`), as the list changes (debounced) and again on Save.
   `X*` prefix rules are the app's (sclab has none): expanded on Save to the genes whose name (else ID) starts with X.
   The list as typed is the app's (`set_rules`, by set id; the rule column and Edit read it), never inside the set.
+  The table is read through Files (`files.read`; the Pyodide worker posts its bytes as bytes, not JSON). A table that
+  can't be read shows "Can't read <table> · <reason>" in amber and is read again on the next check.
+- The assistant's last step offers a built-in species' standard QC sets, ticked: "QC gene sets" · Mitochondrial ·
+  Ribosomal (human `MT-*`, `RPS*` + `RPL*`; mouse `mt-*`, `Rps*` + `Rpl*`; `QC_PRESETS`). Add genome makes the ticked
+  ones from the new gene table by those prefix rules (none when a rule matches nothing, or the genome has a set of that
+  name). T. gondii: none (sclab ships no apicoplast list). Nothing is added outside the assistant.
 - GAF file…: the user picks a GAF and go.obo / go-basic.obo on this computer (nothing is downloaded); both go to Files,
   then `read_obo` + `read_gaf(ontology=)` + `go_collections(component=, gaf_name=)` (`gene_sets.go`, progress events
   while the files are read: "Reading go-basic.obo · 45%", then "Building sets"). The collections with terms are
@@ -313,21 +324,26 @@ merge as the registry's Import does. Before the ask, sclab checks the file's gen
 
 ### Invented strings
 
-"Needs sclab update" (the Download row, off), "Reading", "Use a GCF accession, e.g. GCF_000006565.2", the JS
+"Reading", "Use a GCF accession, e.g. GCF_000006565.2", the JS
 mirror's "Already in this reference · <genome>", "Gene ID used twice · <id>", "Extra id is a genome id · <id>",
 "Release of another genome · <id>", "Needs a genome" (with Python, sclab's own reasons), "No sequences in this file",
 "Not a genomes file" (as the registry's); the GAF dialog: "Import GAF file", "GAF file", "GO ontology", "go.obo or
 go-basic.obo · from geneontology.org", "Reading <file> · p%", "Building sets", "Added GO · N terms", "No GO sets of 3 or
-more genes"; "In <dataset> · N genes unassigned · p%".
+more genes".
 
 ### Deviations
 
 - `sclab-genomes.zip` is `sclab-genomes.json`: the app has no zip support. The gene tables and FASTA / GTF files are
   not inside it (they stay in Files; the file lists the extras' file names).
-- "Download from VEuPathDB / Ensembl" is shown but off ("Needs sclab update"): sclab's presets carry no annotation
+- "Download from VEuPathDB / Ensembl" is hidden until sclab downloads annotations: sclab's presets carry no annotation
   URLs, and the app never fetches on its own. GFF or GTF file and URL + Read work (the backend downloads on Read).
-- Release suggestions come from the registry's annotation releases for that assembly; the presets have none, so a
-  built-in assembly shows the Release field only until the user has added one.
+- Release suggestions: the registry's annotation releases for that assembly, then a VEuPathDB species' current
+  release (`releasePresets`: "ToxoDB 68", "PlasmoDB 68", "TriTrypDB 68"), preselected. Ensembl species get the field
+  only, placeholder "Ensembl 113" (the spec lists Ensembl 113 / 112 as rows); a new species the field only.
+- The built-in T. gondii assemblies show as TGA4 (ME49) and TGGT1 (GT1) (`assemblyName`, display only): sclab's
+  presets name them by their strain.
+- The assistant's species list without a search: the user's species, then the spec's five (`SHORT_LIST`); the picked
+  species stays listed whatever the search.
 - Used by counts the datasets tagged with one of the reference's genomes (datasets don't record a reference yet).
 - Without a dataset open, a component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
 - A GO row's rule reads "GAF · <gaf> · terms from <data-version>" (the board: "terms from go-basic.obo").

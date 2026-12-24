@@ -174,6 +174,42 @@ export const COMMON_NAMES: Record<string, string> = {
   'builtin:drosophila-melanogaster': 'fruit fly',
 };
 
+/** The assistant's species list without a search: the spec's five, in its order (the user's own species first). */
+export const SHORT_LIST = ['builtin:homo-sapiens', 'builtin:mus-musculus', 'builtin:toxoplasma-gondii', 'builtin:plasmodium-falciparum', 'builtin:danio-rerio'];
+
+/** Assembly names the built-ins lack: sclab's presets name VEuPathDB genomes by their strain ("ME49"); the spec shows the
+ *  assembly ("TGA4"). Display only; the registry entry is unchanged. */
+const ASSEMBLY_NAMES: Record<string, string> = { 'builtin:ME49': 'TGA4', 'builtin:GT1': 'TGGT1' };
+export const assemblyName = (g: { id: string; name: string }) => ASSEMBLY_NAMES[g.id] ?? g.name;
+
+/** VEuPathDB's current release (the assistant's preset for a VEuPathDB species: "ToxoDB 68"). */
+export const VEUPATH_RELEASE = 68;
+const VEUPATH_DB: Record<string, string> = {
+  'builtin:toxoplasma-gondii': 'ToxoDB',
+  'builtin:plasmodium-falciparum': 'PlasmoDB',
+  'builtin:plasmodium-berghei': 'PlasmoDB',
+  'builtin:plasmodium-yoelii': 'PlasmoDB',
+  'builtin:plasmodium-vivax': 'PlasmoDB',
+  'builtin:plasmodium-knowlesi': 'PlasmoDB',
+  'builtin:leishmania-major': 'TriTrypDB',
+  'builtin:trypanosoma-brucei': 'TriTrypDB',
+};
+/** A built-in species' release presets ([] none: Ensembl species get the field with an "Ensembl 113" placeholder). */
+export const releasePresets = (organism: string): string[] => (VEUPATH_DB[organism] ? [`${VEUPATH_DB[organism]} ${VEUPATH_RELEASE}`] : []);
+
+/** A built-in species' standard QC gene sets, offered (ticked) on the assistant's last step; made by prefix rules over
+ *  the new gene table. T. gondii: none until sclab ships an apicoplast list. */
+export const QC_PRESETS: Record<string, { name: string; rules: string[] }[]> = {
+  'builtin:homo-sapiens': [
+    { name: 'Mitochondrial', rules: ['MT-*'] },
+    { name: 'Ribosomal', rules: ['RPS*', 'RPL*'] },
+  ],
+  'builtin:mus-musculus': [
+    { name: 'Mitochondrial', rules: ['mt-*'] },
+    { name: 'Ribosomal', rules: ['Rps*', 'Rpl*'] },
+  ],
+};
+
 /** Where a species' annotation downloads from: VEuPathDB (its genomes come from there), Ensembl (it has Ensembl's
  *  species-wide IDs), else ''. */
 export function speciesSource(reg: Registry, organism: string): '' | 'VEuPathDB' | 'Ensembl' {
@@ -214,7 +250,7 @@ export function componentView(reg: Registry, c: Component): ComponentView {
   const a = c.annotation ? annotationById(reg, c.annotation) : null;
   const species = g ? g.organism_name : '';
   const strain = g?.strain_name ?? '';
-  const assembly = g ? g.name : c.genome;
+  const assembly = g ? assemblyName(g) : c.genome;
   const source = g ? speciesSource(reg, g.organism) : '';
   return { genome: c.genome, annotation: c.annotation, species, strain, assembly, release: a?.release ?? '', tag: compTag(strain, assembly, source), table: a?.table ?? '', found: !!g };
 }
@@ -230,8 +266,9 @@ export function refSummary(reg: Registry, r: Reference): string {
     const v = componentView(reg, c);
     return v.release ? `${v.tag} · ${v.release}` : v.tag;
   });
-  const nm = r.extras.filter((x) => x.flag).length;
-  const nx = r.extras.length - nm;
+  // per sequence, as the Components rows
+  const nm = r.extras.reduce((a, x) => a + (x.flag ? x.genes.length : 0), 0);
+  const nx = r.extras.reduce((a, x) => a + (x.flag ? 0 : x.genes.length), 0);
   if (nm) parts.push(plural(nm, 'marker'));
   if (nx) parts.push(plural(nx, 'extra sequence'));
   return parts.join(' + ');
@@ -268,15 +305,43 @@ export interface SummaryRow {
   kind: 'genome' | 'extra' | null;
   n_genes: number;
   fraction: number;
+  /** how the genes were assigned: by the components' gene tables, or by their ID patterns (assign_summary) */
+  method?: 'table' | 'pattern';
 }
 
-/** "In pbmc-12k · 12 genes unassigned · 0.03 %" (the line under Components with an open dataset). */
-export function unassignedLine(dataset: string, rows: readonly SummaryRow[]): string {
-  const none = rows.find((r) => r.component == null);
-  const n = none?.n_genes ?? 0;
-  const pct = (none?.fraction ?? 0) * 100;
-  const p = n === 0 ? '0' : pct < 0.01 ? '<0.01' : pct < 1 ? pct.toFixed(2) : pct.toFixed(1);
-  return REF_TEXT.unassigned(dataset, n, p);
+const unversioned = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
+
+/** The open dataset's genes over a reference by gene table membership, as SummaryRow (assign_summary's order:
+ *  components, extras, then null): an extra's genes exactly, else the first component whose table has the gene as an ID
+ *  or a name; versions stripped on both sides, as the gene set check's match. sclab's assign_summary matches ID patterns
+ *  only, so a symbol-indexed dataset read as all missing (STAND-IN until sclab assign by table). */
+export function assignByTable(names: readonly string[], comps: readonly { id: string; index: GeneIndex }[], extras: readonly { id: string; genes: readonly string[] }[]): SummaryRow[] {
+  const extraOf = new Map<string, string>();
+  for (const x of extras) for (const g of x.genes) if (!extraOf.has(unversioned(g))) extraOf.set(unversioned(g), x.id);
+  const sets = comps.map((c) => ({ id: c.id, has: new Set([...c.index.ids, ...c.index.names.filter(Boolean)].map(unversioned)) }));
+  const counts = new Map<string | null, number>([...comps.map((c) => [c.id, 0] as [string, number]), ...extras.map((x) => [x.id, 0] as [string, number]), [null, 0]]);
+  for (const n of names) {
+    const g = unversioned(String(n));
+    const k = extraOf.get(g) ?? sets.find((c) => c.has.has(g))?.id ?? null;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const genomes = new Set(comps.map((c) => c.id));
+  return [...counts].map(([component, n]) => ({ component, kind: component == null ? null : genomes.has(component) ? 'genome' : 'extra', n_genes: n, fraction: names.length ? n / names.length : 0, method: 'table' }));
+}
+
+/** Under this share of the dataset's genes found, the line turns amber with the count (the spec has no threshold). */
+export const FOUND_NOTABLE = 0.9;
+
+/** The line under Components with an open dataset (sclab's assign_summary): "synthetic_3k · 98% of genes found in this
+ *  reference" (muted), or "synthetic_3k · 312 genes not in this reference" (amber) under 90% found. Whole percents,
+ *  rounded down; the dataset's name without its extension. */
+export function datasetLine(dataset: string, rows: readonly SummaryRow[]): { text: string; warn: boolean } {
+  const name = dataset.replace(/\.(h5ad|h5|zarr|loom|h5mu)$/i, '');
+  const total = rows.reduce((a, r) => a + r.n_genes, 0);
+  const missing = rows.find((r) => r.component == null)?.n_genes ?? 0;
+  const found = total ? (total - missing) / total : 1;
+  if (found < FOUND_NOTABLE) return { text: REF_TEXT.notInDataset(name, missing), warn: true };
+  return { text: REF_TEXT.foundIn(name, Math.floor(found * 100 + 1e-9)), warn: false };
 }
 
 // ---------------------------------------------------------------- files
@@ -594,8 +659,9 @@ export const REF_TEXT = {
   read: 'Read',
   downloadFrom: (src: string) => `Download from ${src}`,
   download: 'Download',
-  /** the Download row while no download source exists (the spec has no such state; sclab has no annotation URLs yet) */
-  needsSclab: 'Needs sclab update', // invented
+  /** the Release field's placeholder: an Ensembl species', else the spec's */
+  releasePlaceholder: (source: string) => (source === 'Ensembl' ? 'Ensembl 113' : 'ToxoDB 66'),
+  qcSets: 'QC gene sets',
   reading: 'Reading', // invented (as Make gene table's)
   /** "Gene table · 8,322 genes · IDs like TGME49_200010" */
   readLine: (n: number, example: string) => `Gene table · ${plural(n, 'gene')}${example ? ` · IDs like ${example}` : ''}`,
@@ -645,8 +711,9 @@ export const REF_TEXT = {
   duplicated: (name: string) => `Duplicated as ${name}`,
   copyName: (name: string) => `${name} copy`,
   genomeTwice: (name: string) => `Already in this reference · ${name}`, // invented
-  /** "In pbmc-12k · 12 genes unassigned · 0.03%" (under Components, an open dataset: sclab's assign_summary) */
-  unassigned: (dataset: string, n: number, pct: string) => `In ${dataset} · ${plural(n, 'gene')} unassigned · ${pct}%`, // invented
+  /** under Components with an open dataset (sclab's assign_summary; Mockups 2026-12-24) */
+  foundIn: (dataset: string, pct: number) => `${dataset} · ${pct}% of genes found in this reference`,
+  notInDataset: (dataset: string, n: number) => `${dataset} · ${plural(n, 'gene')} not in this reference`,
   // GAF file… (the spec has the menu item only; invented)
   gafTitle: 'Import GAF file',
   gaf: 'GAF file',
