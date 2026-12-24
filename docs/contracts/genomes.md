@@ -1,5 +1,9 @@
 # Genomes page (designer's spec, 2026-12-20, verbatim)
 
+> **Replaced on 2026-12-24 by the reference library** (section "Reference library" at the end; spec
+> `layouts/genomes-library-mock.md` in the mockups repo). The registry below (format v2, RPCs, presets, pickers, the
+> genome form) is still what files, datasets and Make gene table use; the page's tree, details and GFF dialog are gone.
+
 Genomes page spec. Your model is right; this is the shape.
 
 1) Name and place
@@ -244,3 +248,69 @@ As built (`state/geneTable.svelte.ts`, `ui/geneinfo/MakeGeneTableDialog.svelte`;
 - A source tag that names no registry genome (plain text) is still copied to the table when Genome is empty; a registry genome cleared here is not.
 - A built-in release takes the link as the user's entry of its id (a built-in with a table asks like any other).
 - Invented strings: "None" (the empty Genome choice).
+
+## Reference library (2026-12-24; spec `layouts/genomes-library-mock.md`, strings verbatim)
+
+The Genomes page lists **references**: library entries used for alignment, one or more genomes plus optional extra
+sequences (markers, constructs). Built-in species are not listed; they are the Add genome assistant's suggestions.
+
+Code: `src/lib/references.ts` (pure: shapes, checks, summaries, gene lists, migration, Export / Import, strings
+`REF_TEXT`), `src/lib/state/references.svelte.ts` (the store, reading an annotation into a gene table),
+`src/lib/state/genomesPage.svelte.ts` (the page, the assistant, the dialogs), `src/lib/ui/genomes/GenomesPage.svelte`,
+`AddGenomeAssistant.svelte`, `GeneSetDialog.svelte`, `ExtraSequencesDialog.svelte`. Tests: `test:references` (pure),
+`test:genomes-ui` (rewritten for this page).
+
+### Shapes (sclab's, so the swap is one place)
+
+- Reference (sclab `references`, batch 1): `{"id","name","components":[{"genome","annotation"}],"extras":[{"id","name","flag","genes"}]}`;
+  `flag` is `"marker"`, `"construct"` or null. On load an extra may omit `name`, `flag`, `genes` (null, null, []);
+  unknown keys are refused (`Unknown key · k`). Components are distinct genomes; an extra's id may not be one of its
+  reference's component genome ids; gene ids may not repeat among extras or collide with a component's gene table.
+- Gene set (sclab `gene_sets`, batch 2): `{"id","name","kind":"qc"|"enrichment","component"?,"genes":[…],"source":{"kind":"custom"}|{"kind":"gaf","go_release","gaf","namespace"}}`;
+  a collection `{id,name,component?,source,sets:[…]}` (enrichment). `component` is a genome id; gene sets are stored
+  once for the library and a reference shows the sets of its genomes.
+- Storage: localStorage `sclab.references.v1` `{version:1, references, gene_sets, tables, extra_files, migrated}`;
+  `tables` caches a gene table's row count and an example ID by Files path. This browser only (no server copy yet).
+  The registry entries the assistant writes (species, strain, assembly, release) go to the registry as before.
+
+### Stand-ins (marked `STAND-IN (sclab batch 1)` / `(batch 2)` in the code)
+
+| App now | sclab, to swap to |
+|-|-|
+| `referenceShapeError`, `readReference`, `checkReference` | `references` load / `assign_components` errors |
+| `assignSummary`, `componentGenes` (a component's Genes = its gene table's row count) | `assign_summary` rows `{component, kind, n_genes, fraction}` |
+| `gtfGeneIds` (GTF: every row's gene_id; GFF3: gene features' ID=), `fastaNames` | sclab's readers |
+| gene sets: `readGeneSetItem`, `checkGenes` (found = gene table ID or name, version suffixes stripped both ways; `X*` counts names or IDs starting with X) | `sclab.gene_sets` |
+
+### Migration
+
+On the first visit with no stored library, the registry's user entries become references: one per user annotation
+release (on the user's genome or a built-in), plus one per user genome (not organism-level) without a release, with
+`annotation` null. Works for a v1 document (read through `readDoc`) and v2. Done once (`migrated`).
+
+### Export / Import
+
+"Export library…" saves `sclab-genomes.json` `{format:"sclab-genomes", version:1, references, gene_sets, registry,
+extra_files}`: the references, their genomes' gene sets and the user's registry entries they need (file links
+stripped). "Export…" on a reference saves the same for one (`<name>.json`). Import asks with the spec's strings;
+duplicates are references with the same id: Skip duplicates keeps mine, Replace takes the file's; registry entries
+merge as the registry's Import does.
+
+### Invented strings
+
+"Needs sclab update" (the Download row and GAF file…, both off), "Reading", "Use a GCF accession, e.g.
+GCF_000006565.2", "Already in this reference · <genome>", "Gene ID used twice · <id>", "Extra id is a genome id ·
+<id>", "Unknown key · <k>", "No sequences in this file", "Not a genomes file" (as the registry's).
+
+### Deviations
+
+- `sclab-genomes.zip` is `sclab-genomes.json`: the app has no zip support. The gene tables and FASTA / GTF files are
+  not inside it (they stay in Files; the file lists the extras' file names).
+- "Download from VEuPathDB / Ensembl" is shown but off ("Needs sclab update"): sclab's presets carry no annotation
+  URLs, and the app never fetches on its own. GFF or GTF file and URL + Read work (the backend downloads on Read).
+- Release suggestions come from the registry's annotation releases for that assembly; the presets have none, so a
+  built-in assembly shows the Release field only until the user has added one.
+- GAF file… is off ("Needs sclab update") until sclab ships a GAF / OBO reader.
+- Used by counts the datasets tagged with one of the reference's genomes (datasets don't record a reference yet).
+- A component's Genes is its gene table's row count; a reference's Genes adds the extras' genes.
+- Organism-only user entries (no assembly) stay in the registry; they cannot be a component.

@@ -95,7 +95,7 @@
               <span role="cell">{v.assembly}</span>
               <span role="cell" class:mut={!v.release}>{v.release || T.dash}</span>
               <span role="cell" class="num">{info ? info.genes.toLocaleString('en-US') : T.dash}</span>
-              <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\d+$/, '')}…` : T.dash}</span>
+              <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\.\d+$/, '').replace(/\d+$/, '')}…` : T.dash}</span>
             </div>
           {/each}
           {#each ref.extras as x (x.id)}

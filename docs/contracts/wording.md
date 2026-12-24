@@ -31,10 +31,12 @@ History are not affected.
 | kernel limit | a kernel's own memory limit | cgroup limit, RSS |
 | browser storage | where the browser keeps datasets and Files | OPFS, MEMFS |
 | Files | the files steps use: this browser's and the server's (the Files page) | library |
-| genome | a file's or dataset's tag: the assembly or strain ("GRCh38", "ME49"), an entry of the Genomes page shown by its name; the organism is only a label to group by | organism (as the tag), species, build, reference |
-| Genomes | the page of organisms › genomes › annotation releases (docs/contracts/genomes.md) | registry, catalog |
-| organism | the Genomes page's species entry: a name ("Toxoplasma gondii"), its NCBI taxon ID, a strain | species, taxon (alone) |
-| annotation release | a genome's gene annotation version ("ToxoDB 68", "Ensembl 116") | annotation version, GTF release |
+| genome | a file's or dataset's tag: the assembly or strain ("GRCh38", "ME49"), shown by its name; the species is only a label to group by | organism (as the tag), build |
+| reference | a Genomes library entry used for alignment: one or more genomes plus optional extra sequences (markers, constructs) | genome bundle, index |
+| Genomes | the page of references (the library), each with its genomes and gene sets (docs/contracts/genomes.md, "Reference library") | registry, catalog |
+| species | the top level of a genome: a name ("Toxoplasma gondii"), its NCBI taxon ID; strains and assemblies under it | organism (except below), taxon (alone) |
+| organism | only the CELLxGENE organism field of Dataset info | species (there) |
+| annotation release | a genome's gene annotation version, written as source and number ("ToxoDB 68", "Ensembl 113") | annotation version, GTF release |
 | gene ID pattern | how a genome's gene IDs start: a prefix ("TGME49_") or a regex written as /…/ | ID rule, regex (alone) |
 | Built-in / Mine | the app's own Genomes entries (read-only) / the user's | preset, default, custom, user entry |
 | fingerprint | a file's content hash, shortened | sha256 |
