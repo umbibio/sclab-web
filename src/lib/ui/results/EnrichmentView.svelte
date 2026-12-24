@@ -16,6 +16,8 @@
     fmtQ,
     genesText,
     listLabels,
+    shortListLabels,
+    shortListParts,
     moreText,
     plural,
     rowId,
@@ -23,6 +25,7 @@
     tableColumns,
     termIdText,
   } from '../../state/enrichment';
+  import { deLabel } from '../../geneSetSteps';
   import { enrichmentViews } from '../../state/enrichmentView.svelte';
   import { tagName } from '../../state/genomes.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
@@ -43,8 +46,13 @@
   const v = $derived(enrichmentViews.shown(key));
   const err = $derived(enrichmentViews.error[key] ?? '');
   const lists = $derived(e ? listLabels(e) : {});
+  const shortLists = $derived(e ? shortListLabels(e) : {});
+  const shortParts = $derived(e ? shortListParts(e) : {});
   const colls = $derived(e ? collLabels(e, tagName) : {});
-  const deName = $derived(e?.de ? (results.list.find((r) => r.key === e.de?.key)?.name ?? null) : null);
+  const deName = $derived.by(() => {
+    const de = e?.de ? results.list.find((r) => r.key === e.de?.key) : undefined;
+    return de ? deLabel(de) : null;
+  });
   const summary = $derived(enrichmentSummary(info, deName));
   const cols = $derived(tableColumns(gsea));
   const empty = $derived(v && e && v.rows.length === 0 ? emptyState(s.sigOnly, v.base, e.alpha) : null);
@@ -256,7 +264,7 @@
         </div>
         {#if s.figOpen && v}
           {#if hasPlot}
-            <EnrichmentFigure view={v} fig={s.fig} labels={lists} />
+            <EnrichmentFigure view={v} fig={s.fig} labels={lists} short={shortLists} />
           {:else}
             <p class="figempty">Nothing to plot · change the filters</p>
           {/if}
@@ -280,6 +288,7 @@
           {#each v?.rows ?? [] as r (rowId(r))}
             {@const id = rowId(r)}
             {@const open = s.open === id}
+            {@const lp = shortParts[r.list]}
             {@const sigTip = r.significant ? 'Significant' : 'Not significant'}
             <div class="rwrap">
               <div
@@ -298,7 +307,9 @@
                   <span class="tid">{termIdText(r.set_id)}</span>
                   {#if r.leaf}<span class="leaf" title="No significant narrower term in this list">leaf</span>{/if}
                 </span>
-                <span class="td text" role="cell" title={lists[r.list] ?? r.list}>{lists[r.list] ?? r.list}</span>
+                <span class="td text listcell" role="cell" title={lists[r.list] ?? r.list}>
+                  {#if lp}<span class="lbase">{lp.base}</span>{#if lp.dir}<span class="ldir">&nbsp;· {lp.dir}</span>{/if}{:else}<span class="lbase">{r.list}</span>{/if}
+                </span>
                 <span class="td num" role="cell" title={gsea ? 'Leading edge of the set' : 'Genes found of the set'}>{genesText(r, gsea)}</span>
                 <span class="td num" role="cell">{effText(r, gsea)}</span>
                 <span class="td num" role="cell">{fmtQ(r.q)}</span>
@@ -316,11 +327,8 @@
                     {/each}
                   </div>
                   <div class="expbtns">
-                    {#if gsea && r.leading_edge.length}
-                      <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => enrichmentViews.copyGenes(r.leading_edge)}>Copy leading edge</button>
-                    {/if}
-                    {#if r.genes.length}
-                      <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => enrichmentViews.copyGenes(r.genes)}>Copy genes</button>
+                    {#if chips(r).length}
+                      <button type="button" class="btn btn-sm" data-sc="btn-secondary" onclick={() => enrichmentViews.copyGenes(chips(r))}>Copy genes</button>
                     {/if}
                   </div>
                 </div>
@@ -693,6 +701,17 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--sc-ink-2);
+  }
+  .listcell {
+    display: flex;
+  }
+  .lbase {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ldir {
+    flex: none;
   }
   .num {
     text-align: right;

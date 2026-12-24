@@ -34,10 +34,11 @@ export const figCaption = (fig: 'dots' | 'bars', nTerms: number) => (fig === 'ba
 /** "6 lists · 2,416 tests · 42 significant" */
 export const enrichmentMeta = (e: EnrichmentInfo) => `${plural(e.lists.length, 'list', 'lists')} · ${plural(e.n_tests, 'test', 'tests')} · ${fmt(e.n_sig)} significant`;
 
-/** A list as the view names it: a DE list "leiden 2 · up" (the DE result's group column and the contrast's group, " vs
- *  <reference>" unless rest, "<identity> · " first per identity, " · up" / " · down" for ORA); a gene list its name. */
-export function listLabel(e: EnrichmentInfo, l: { list: string; direction: 'up' | 'down' | null }): string {
-  if (!e.de) return l.list;
+/** A list as the view names it, in two parts: `base` "leiden 2" (the DE result's group column and the contrast's group,
+ *  " vs <reference>" unless rest, "<identity> · " first per identity unless `noIdent`) and `dir` "up" / "down" (ORA's DE
+ *  lists; else null); a gene list is its name. */
+export function listParts(e: EnrichmentInfo, l: { list: string; direction: 'up' | 'down' | null }, noIdent = false): { base: string; dir: 'up' | 'down' | null } {
+  if (!e.de) return { base: l.list, dir: null };
   const m = /^(.+?): (.+)$/.exec(l.list);
   const [ident, contrast] = m ? [m[1], m[2]] : [null, l.list];
   // "3_vs_rest" -> 3 and rest (resultKinds groupParts; not imported: resultKinds imports this file)
@@ -45,12 +46,34 @@ export function listLabel(e: EnrichmentInfo, l: { list: string; direction: 'up' 
   const g = i < 0 ? { cnd: contrast, ref: 'rest' } : { cnd: contrast.slice(0, i), ref: contrast.slice(i + 4) };
   let base = e.de.group_key ? `${e.de.group_key} ${g.cnd}` : g.cnd;
   if (g.ref !== 'rest') base += ` vs ${g.ref}`;
-  if (ident) base = `${ident} · ${base}`;
-  return l.direction ? `${base} · ${l.direction}` : base;
+  if (ident && !noIdent) base = `${ident} · ${base}`;
+  return { base, dir: l.direction };
+}
+
+/** A list's full label: "leiden 2 · up", "<identity> · leiden 2 · up"; a gene list its name. */
+export function listLabel(e: EnrichmentInfo, l: { list: string; direction: 'up' | 'down' | null }): string {
+  const { base, dir } = listParts(e, l);
+  return dir ? `${base} · ${dir}` : base;
 }
 
 /** Labels of the lists by id. */
 export const listLabels = (e: EnrichmentInfo): Record<string, string> => Object.fromEntries(e.lists.map((l) => [l.id, listLabel(e, l)]));
+
+/** The identity every DE list shares ("<identity>: <contrast>"), else null: the short labels leave it out. */
+function sharedIdent(e: EnrichmentInfo): string | null {
+  if (!e.de || !e.lists.length) return null;
+  const ids = e.lists.map((l) => /^(.+?): /.exec(l.list)?.[1] ?? null);
+  return ids[0] !== null && ids.every((x) => x === ids[0]) ? ids[0] : null;
+}
+
+/** Short labels of the lists by id (the Dots column heads, the table's List column): parts as listParts, without the
+ *  "<identity> · " every list shares. Full labels (listLabels) go in the tooltips. */
+export function shortListParts(e: EnrichmentInfo): Record<string, { base: string; dir: 'up' | 'down' | null }> {
+  const drop = sharedIdent(e) !== null;
+  return Object.fromEntries(e.lists.map((l) => [l.id, listParts(e, l, drop)]));
+}
+export const shortListLabels = (e: EnrichmentInfo): Record<string, string> =>
+  Object.fromEntries(Object.entries(shortListParts(e)).map(([id, p]) => [id, p.dir ? `${p.base} · ${p.dir}` : p.base]));
 
 /** Labels of the collections by id: the short name ("GO BP", a custom collection's name), with " · <genome>" when
  *  another collection has the same short name ("GO BP · GRCh38", "GO BP · ME49"). `genome` names a component. */

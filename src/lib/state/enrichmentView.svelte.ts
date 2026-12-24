@@ -207,5 +207,7 @@ export function openEnrichment(key: string, opts?: { list?: string; expand?: { c
     enrichmentViews.reset(key, { list, open });
   }
   plots.openEnrichment(key, info.name);
+  // the inspector's Results tab follows
+  results.pick(key);
   ui.section = 'analyze';
 }

@@ -229,7 +229,10 @@ export function mockEnrichmentRun(
   const taken = [...store.keys()].filter((k) => k.startsWith(base)).length;
   const key = store.has(base) ? `${base}_${taken + 1}` : base;
   const shorts = [...new Set(colls.map((c) => c.short))].join(' + ');
-  const label = (name || `Enrichment · ${gsea ? 'GSEA' : 'ORA'} · ${shorts}`) + (key !== base ? ` · ${taken + 1}` : '');
+  // a repeated name: "Enrichment · ORA · GO BP (2)" (the rpc's _enrichment_results)
+  const plain = name || `Enrichment · ${gsea ? 'GSEA' : 'ORA'} · ${shorts}`;
+  const repeats = [...store.values()].filter((x) => x.info.name === plain || x.info.name.startsWith(`${plain} (`)).length;
+  const label = repeats ? `${plain} (${repeats + 1})` : plain;
   const nSig = rows.filter((r) => r.significant).length;
   const kept = Object.fromEntries(Object.entries(params).filter(([k]) => k !== 'collections' && k !== 'gene_lists'));
   const used = new Set(rows.map((r) => r.collection));

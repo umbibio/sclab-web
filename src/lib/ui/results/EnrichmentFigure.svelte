@@ -7,13 +7,37 @@
   import { qRampColor, qRampGradient } from '../../plot/colormaps';
   import { dotSize, fmtQ, lq, plural, sizeKeys } from '../../state/enrichment';
 
-  let { view, fig, labels }: { view: EnrichmentView; fig: 'dots' | 'bars'; labels: Record<string, string> } = $props();
+  let { view, fig, labels, short = labels }: { view: EnrichmentView; fig: 'dots' | 'bars'; labels: Record<string, string>; short?: Record<string, string> } = $props();
 
   const label = (id: string) => labels[id] ?? id;
+  const head = (id: string) => short[id] ?? label(id);
   const qMax = $derived(Math.max(1, view.q_max));
   const kMax = $derived(Math.max(1, view.k_max));
   const nLists = $derived(Math.max(1, view.dots.lists.length));
-  const colTpl = $derived(`minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`);
+  // 6 or more lists: fixed 72px columns (--sc-w-col-sm); heads rotate 45° when one is wider than its column, cut at
+  // ROT_MAX with the full label in the tooltip
+  const MANY = 6;
+  const COL = 72;
+  const ROT_MAX = 160;
+  let ctx: CanvasRenderingContext2D | null | undefined;
+  function textW(t: string): number {
+    try {
+      if (ctx === undefined) ctx = document.createElement('canvas').getContext('2d');
+      if (ctx) {
+        ctx.font = `500 12px ${getComputedStyle(document.body).fontFamily}`;
+        return ctx.measureText(t).width;
+      }
+    } catch {
+      ctx = null; // no canvas (server render, tests): the estimate below
+    }
+    return t.length * 7;
+  }
+  const many = $derived(view.dots.lists.length >= MANY);
+  const headW = $derived(many ? Math.max(0, ...view.dots.lists.map((l) => textW(head(l)))) : 0);
+  const rotate = $derived(many && headW > COL - 8);
+  /** the rotated heads' rise (and overhang past the last column) */
+  const rise = $derived(rotate ? Math.ceil(Math.min(ROT_MAX, headW) * Math.SQRT1_2) + 16 : 0);
+  const colTpl = $derived(many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`);
   const dotStyle = (k: number, q: number, sig: boolean) => {
     const d = dotSize(k, kMax);
     return `width:${d}px;height:${d}px;background:${qRampColor(lq(q) / qMax)};${sig ? '' : 'opacity:.35;'}`;
@@ -27,10 +51,12 @@
 
 {#if fig === 'dots'}
   <div class="dots">
-    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q">
-      <div class="headrow" style="grid-template-columns:{colTpl}">
+    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" style={rotate ? `padding-right:${rise}px` : ''}>
+      <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px` : ''}">
         <span></span>
-        {#each view.dots.lists as l (l)}<span class="colhead" title={label(l)}>{label(l)}</span>{/each}
+        {#each view.dots.lists as l (l)}
+          <span class="colhead" title={label(l)}>{#if rotate}<span class="rt">{head(l)}</span>{:else}{head(l)}{/if}</span>
+        {/each}
       </div>
       {#each view.dots.terms as t, i (`${t.collection}|${t.set_id}`)}
         <div class="row" style="grid-template-columns:{colTpl}">
@@ -87,9 +113,11 @@
     scrollbar-gutter: stable;
   }
   .grid {
+    flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     min-width: 0;
+    overflow-x: auto;
   }
   .headrow {
     display: grid;
@@ -105,6 +133,23 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .rot .colhead {
+    position: relative;
+    align-self: stretch;
+    overflow: visible;
+  }
+  .rt {
+    position: absolute;
+    left: 50%;
+    bottom: var(--sc-s-half);
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    transform: rotate(-45deg);
+    transform-origin: 0 100%;
   }
   .row {
     display: grid;

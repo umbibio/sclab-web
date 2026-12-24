@@ -87,6 +87,10 @@ const E = {
 };
 eq(Object.values(U.listLabels(E)), ['leiden 2 · up', 'leiden B vs A', 'T · leiden 3 · down'], 'list labels: group column + group, vs reference, identity, direction');
 eq(U.listLabel({ ...E, de: null }, { list: 'Pasted genes', direction: null }), 'Pasted genes', 'list label: a gene list its name');
+eq(Object.values(U.shortListLabels(E)), Object.values(U.listLabels(E)), 'short labels: an identity not every list shares stays');
+const EI = { ...E, lists: [{ id: 'T: 3_vs_rest|up', list: 'T: 3_vs_rest', direction: 'up' }, { id: 'T: 4_vs_rest|down', list: 'T: 4_vs_rest', direction: 'down' }] };
+eq(Object.values(U.shortListLabels(EI)), ['leiden 3 · up', 'leiden 4 · down'], 'short labels: the identity every list shares left out');
+eq(U.shortListParts(EI)['T: 4_vs_rest|down'], { base: 'leiden 4', dir: 'down' }, 'short parts: base and direction apart');
 eq(Object.values(U.collLabels(E, (id) => id.replace('builtin:', ''))), ['GO BP · GRCh38', 'GO BP · ME49', 'Bradyzoite markers'], 'collection labels: the genome when the short name repeats');
 eq(U.enrichmentMeta(E), '3 lists · 2,416 tests · 42 significant', 'meta');
 eq(U.exportFileName('Enrichment · ORA · GO BP'), 'enrichment_ora_go_bp.tsv', 'export file name');
@@ -121,7 +125,7 @@ eq([r1.key, r1.info.name, r1.nSig, r1.info.enrichment.n_tests, r1.info.enrichmen
 eq(r1.info.enrichment.lists.map((l) => l.id).slice(0, 2), ['2_vs_rest|up', '2_vs_rest|down'], 'run: lists "contrast|direction"');
 eq([Object.keys(r1.info.params).includes('collections'), r1.info.enrichment.has_go, r1.info.enrichment.de], [false, true, { key: DE.key, group_key: 'leiden' }], 'run: params without collections; has GO; the DE result');
 const r1b = mockEnrichmentRun(ORA_P, DE);
-eq([r1b.key, r1b.info.name], ['enrichment_2', 'Enrichment · ORA · GO BP · 2'], 'run again: numbered key and name');
+eq([r1b.key, r1b.info.name], ['enrichment_2', 'Enrichment · ORA · GO BP (2)'], 'run again: numbered key, the name repeated with (2)');
 await mock.call('result.delete', { key: 'enrichment_2' });
 await results.reload();
 eq(results.list.filter((r) => r.kind === 'enrichment').map((r) => r.key), ['enrichment'], 'results.list: the enrichment result merged; the deleted one gone');
@@ -165,6 +169,7 @@ has(h, 'aria-sort="ascending"', 'view: sorted by q ascending');
 const deName = results.list.find((r) => r.key === DE.key)?.name ?? 'DE';
 has(t, `${deName} · both · adjusted p below 0.05 · |log2 fold change| above 1.0 · one-sided · set size 3 or more · q below 0.05`, 'view: summary (the DE result\'s name)');
 has(h, 'title="leiden 2 · up · 12 genes · q ', 'view: dot tooltip');
+has(h, '<span class="rt', 'view: 6 lists, heads wider than a column: rotated');
 has(h, 'title="No significant narrower term in this list"', 'view: leaf tag');
 hasNot(t, 'Show more', 'view: 42 rows, all shown');
 
@@ -202,6 +207,7 @@ eq(enrichmentViews.get('enrichment').q, '', 'Clear filters');
 // the inspector's top term: the full view on that list with the row expanded
 openEnrichment('enrichment', { list: '2_vs_rest|up', expand: { collection: 'go_bp:builtin:GRCh38', set_id: 'GO:0006954' } });
 eq([enrichmentViews.get('enrichment').list, enrichmentViews.get('enrichment').open, enrichmentViews.get('enrichment').sigOnly], ['2_vs_rest|up', '2_vs_rest|up|go_bp:builtin:GRCh38|GO:0006954', true], 'open with a term: list and row');
+eq(results.sel, 'enrichment', 'open: the inspector\'s Results tab follows');
 await enrichmentViews.load('enrichment');
 h = view();
 t = text(h);
@@ -241,7 +247,7 @@ has(h, 'title="Leading-edge genes of the set size"', 'GSEA: header tooltip');
 // ---------------------------------------------------------------- nothing significant (a custom collection only)
 const r3 = mockEnrichmentRun({ method: 'ora', alternative: 'greater', min_size: 3, max_size: 0, alpha: 0.05, name: '', collections: [{ id: 'gene_set:Markers', name: 'Bradyzoite markers' }], gene_lists: { 'Pasted genes': ['CD3E'] } }, null);
 await results.reload();
-eq([r3.key, r3.info.name, r3.nSig, r3.info.enrichment.has_go, r3.info.enrichment.de], ['enrichment_3', 'Enrichment · ORA · Bradyzoite markers · 3', 0, false, null], 'nothing significant: run (numbered: enrichment is taken)');
+eq([r3.key, r3.info.name, r3.nSig, r3.info.enrichment.has_go, r3.info.enrichment.de], ['enrichment_3', 'Enrichment · ORA · Bradyzoite markers', 0, false, null], 'nothing significant: run (key numbered: enrichment is taken; a new name is not)');
 await enrichmentViews.load(r3.key);
 h = clean(render(EnrichmentView, { props: { info: results.list.find((r) => r.key === r3.key) } }).body);
 t = text(h);

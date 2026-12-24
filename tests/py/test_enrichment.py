@@ -278,7 +278,7 @@ def test_names_of_repeated_and_named_runs_and_go(opened):
     enrich(go_collection("MF"), name="mine")
     names = {r["key"]: r["name"] for r in call("results.list") if r["kind"] == "enrichment"}
     assert names == {"enrichment": "Enrichment · ORA · Smoke sets + GO BP",
-                     "enrichment_2": "Enrichment · ORA · Smoke sets + GO BP · 2", "enrichment_mine": "mine"}
+                     "enrichment_2": "Enrichment · ORA · Smoke sets + GO BP (2)", "enrichment_mine": "mine"}
     info = result()["enrichment"]
     assert info["has_go"] and info["collections"][1] == {
         "id": "go:BP:x", "name": "GO BP long", "short": "GO BP", "component": "builtin:GRCh38"}

@@ -4009,7 +4009,8 @@ def _enrichment_result(key: str, entry: dict, table, hist: list) -> dict:
     return {
         "key": key,
         "kind": "enrichment",
-        "name": _run_label("enrichment", key, table_params, step_params, default),
+        # without the key's number: _enrichment_results numbers repeated names "(2)", "(3)"
+        "name": re.sub(r" · \d+$", "", _run_label("enrichment", key, table_params, step_params, default)),
         "params": params,
         "history_id": hid,
         "time": h.get("time"),
@@ -4041,6 +4042,12 @@ def _enrichment_results(hist: list, registry_keys: list) -> list[dict]:
                 out.append(_enrichment_result(key, *found, hist))
         except Exception as e:  # noqa: BLE001 - a malformed table must not hide the other results
             print(f"Could not read the result {key!r}: {type(e).__name__}: {e}", file=sys.stderr)
+    # a name that repeats (a rerun): "Enrichment · ORA · GO BP (2)", in run order
+    seen: dict[str, int] = {}
+    for r in out:
+        seen[r["name"]] = n = seen.get(r["name"], 0) + 1
+        if n > 1:
+            r["name"] = f"{r['name']} ({n})"
     return out
 
 
