@@ -1,136 +1,877 @@
-// The Datasets page (docs/contracts/datasets-files-pages.md §1): a table of the datasets held (the switcher's records,
-// state/datasets.svelte.ts) with what each holds and costs, a details panel for the selected row, and the dataset
-// actions in one place (docs/contracts/dataset-switcher.md §2: the ⋯ menu Open / Load and open, Rename, Duplicate,
-// Save…, Export…, Start over…, Unload, Remove; the details panel's action bar (primary, secondary) and its ⋯ (Duplicate, Start over…, Unload, Remove); a Not loaded
-// row's "Load it first"; the bulk bar for checked rows: Merge datasets…, Unload, Remove). The memory figures come from
-// memory.report (Settings › Memory's, state/memoryPage.svelte.ts). New here: Duplicate's memory ask and the genome tags
-// of a dataset: the dataset info's `genome` (docs/contracts/dataset-info.md; state/datasetInfo.svelte.ts) for the
-// current one; another one's as it was when last current; tags set before dataset info (kept on the record for the
-// session) go into the record on its first edit.
+// The Datasets page (docs/contracts/datasets-page.md; Mockups layouts/datasets-page-mock.md, board
+// project/Datasets.dc.html): one list of every dataset the app knows (the records store, state/records.svelte.ts, with
+// the session's datasets, state/datasets.svelte.ts) in three sections that partition it, Open · Stored · Not stored,
+// and the dataset view (a row click) with the tabs Summary · Info · Samples · History · Storage. Actions are the
+// switcher's (load, switch, unload, remove, duplicate, export) on the session dataset; an entry not in this session is
+// loaded from its browser copy or its source (a raw file is picked again: Open…).
 import { tagIds } from '../genomes';
-import { genomeStore } from './genomes.svelte';
-import type { HistoryEntry } from '../backend';
-import { duplicateCheck, DS_TEXT, savedState } from '../pages';
-import { clock, fmtInt } from './clock.svelte';
-import { fmtAgo } from '../nb';
+import type { DatasetSource, HistoryEntry, TableColumns } from '../backend';
+import { saveBlob } from '../download';
+import { COMMON_NAMES, shortName } from '../references';
 import { sizeText } from '../memory';
+import { pickFile } from '../storage/backing';
+import type { StoredCopy } from '../storage/copies';
+import {
+  chainOf,
+  childrenOf,
+  differsFromRaw,
+  DSP_TEXT as T,
+  exportRecords,
+  infoKey,
+  lineageLine,
+  listCsv,
+  parseRecords,
+  RECORDS_FILE,
+  reloadSource,
+  sectionOf,
+  sourceLine,
+  statusTags,
+  treeOf,
+  whenText,
+  type DatasetEntry,
+  type EntryStatus,
+  type EntryTable,
+  type Section,
+} from '../storage/records';
+import { browserCopies } from './browserCopies.svelte';
 import { dataset } from './dataset.svelte';
-import { datasets, LIVE_TEXT, type DsRecord } from './datasets.svelte';
-import type { FileItem } from '../filesView';
-import { OrgDialog } from './filesPanel.svelte';
-import { memoryPage } from './memoryPage.svelte';
 import { dsInfo } from './datasetInfo.svelte';
+import { copyId, datasets, type DsRecord } from './datasets.svelte';
+import { genomeStore } from './genomes.svelte';
+import { library } from './references.svelte';
 import { datasetOrg } from './organism.svelte';
-import { runtime } from './runtime.svelte';
-import { startOver } from './startOver.svelte';
+import { records } from './records.svelte';
+import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
+import { toasts } from './toasts.svelte';
 import { ui } from './ui.svelte';
 
-/** Source files up to this size get a fingerprint here (read and hashed once). */
-const HASH_MAX = 64 * 2 ** 20;
+export type DsTab = 'summary' | 'info' | 'samples' | 'history' | 'storage';
+export type Seg = 'all' | Section;
+export const TABS: { id: DsTab; label: string }[] = [
+  { id: 'summary', label: T.tabSummary },
+  { id: 'info', label: T.tabInfo },
+  { id: 'samples', label: T.tabSamples },
+  { id: 'history', label: T.tabHistory },
+  { id: 'storage', label: T.tabStorage },
+];
+export const SECTIONS: { id: Section; label: string; empty: string }[] = [
+  { id: 'open', label: T.segOpen, empty: T.noOpen },
+  { id: 'stored', label: T.segStored, empty: T.noStored },
+  { id: 'notStored', label: T.segNotStored, empty: T.allStored },
+];
 
-export interface DsAction {
+/** One row of the list (and the dataset view's header). */
+export interface DsRow {
+  id: string;
+  e: DatasetEntry;
+  /** the session dataset, if any */
+  r: DsRecord | undefined;
+  status: EntryStatus;
+  section: Section;
+  current: boolean;
+  unsaved: boolean;
+  name: string;
+  raw: boolean;
+  line: string;
+  src: string;
+  shape: [number, number] | null;
+  species: { text: string; tip: string; muted: boolean };
+  reference: { text: string; tip: string; muted: boolean };
+  opened: number;
+}
+
+export interface MenuItem {
   label: string;
-  /** why it is off ('' on) */
-  dis: string;
   run: () => void;
-  /** Remove: the danger color */
   danger?: boolean;
 }
 
-/** The ⋯ menu: actions and dividers. */
-export type DsMenuItem = DsAction | 'sep';
+export type Confirm =
+  | { kind: 'remove'; id: string }
+  | { kind: 'delete-copy'; id: string }
+  | { kind: 'import'; records: DatasetEntry[]; existing: number }
+  | null;
+
+/** The column picker (a dialog on Summary). */
+export interface Picker {
+  entry: string;
+  path: string;
+  name: string;
+  /** the dataset is open and current: Attach; else Add on open */
+  open: boolean;
+  data: TableColumns | null;
+  error: string;
+  ticked: string[];
+  replace: string[];
+  /** a choice was saved before (Add on open): 0 ticked is "Clear choice" */
+  had: boolean;
+}
+
+const lc = (s: string) => s.toLowerCase();
 
 class DatasetsPage {
-  /** the selected row (its details panel) */
-  sel = $state<string | null>(null);
-  /** the row whose ⋯ menu is open */
+  /** the dataset shown (its entry id); null: the list */
+  view = $state<string | null>(null);
+  tab = $state<DsTab>('summary');
+  query = $state('');
+  seg = $state<Seg>('all');
+  collapsed = $state<Record<Section, boolean>>({ open: false, stored: false, notStored: false });
+  sort = $state<{ by: 'name' | 'opened'; desc: boolean }>({ by: 'opened', desc: true });
+  /** the open menu: 'list', 'ds', or a row's entry id */
   menu = $state<string | null>(null);
-  /** Genomes… for a dataset (the file tags' dialog) */
-  orgDialog = $state.raw<OrgDialog | null>(null);
-  /** Duplicate's memory ask: "Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after" */
-  ask = $state<{ id: string; line: string } | null>(null);
-  /** the checked rows (the bulk bar) */
-  checked = $state<string[]>([]);
-  private hashing = new Set<string>();
+  confirm = $state<Confirm>(null);
+  picker = $state<Picker | null>(null);
+  /** Summary's lineage tree shown */
+  treeOpen = $state(false);
+  /** Info's checklist popover */
+  checkOpen = $state(false);
 
-  get selected(): DsRecord | null {
-    return this.sel ? (datasets.rec(this.sel) ?? null) : null;
+  constructor() {
+    // the records' copy of the current dataset's info and samples (the Info editor's last read)
+    records.snapshotInfo = () => {
+      const d = dsInfo.data;
+      if (!d || dsInfo.forCurrent === false) return {};
+      return { info: d.info, samples: this.samplesOf() };
+    };
+    // info kept in the records goes into the dataset through sclab's dataset_info step
+    datasets.restoreInfo = async (id, info) => {
+      if (id !== datasets.currentId) return;
+      await dsInfo.ensure();
+      const now = dsInfo.info;
+      const patch = Object.fromEntries(Object.entries(info).filter(([k, v]) => JSON.stringify(now[k] ?? null) !== JSON.stringify(v ?? null)));
+      if (Object.keys(patch).length) await dsInfo.save(patch);
+    };
   }
 
-  select(id: string) {
+  // ------------------------------------------------------------ rows
+
+  /** The session dataset of an entry. */
+  sessionOf(id: string): DsRecord | undefined {
+    return datasets.list.find((d) => d.entry === id);
+  }
+
+  statusOf(e: DatasetEntry, r: DsRecord | undefined): EntryStatus {
+    if (r) {
+      if (datasets.isOpen(r)) return 'open';
+      const st = datasets.stateOf(r);
+      if (st === 'copy-lost') return 'copy-lost';
+      if (st === 'source-missing') return 'source-missing';
+      if (r.copy != null && !e.copyLost) return 'stored';
+      if (r.source || datasets.isParked(r)) return 'available';
+      if (e.copy && !e.copyLost) return 'stored';
+      return 'record';
+    }
+    if (e.copy && !e.copyLost) return 'stored';
+    if (e.copy && e.copyLost) return 'copy-lost';
+    if (e.sourceMissing) return 'source-missing';
+    if (reloadSource(e.source)) return 'available';
+    return 'record';
+  }
+
+  /** "Human + T. gondii" (tooltip with strains: "Homo sapiens + Toxoplasma gondii · RH"); none: Not set. */
+  speciesOf(info: Record<string, unknown> | null): DsRow['species'] {
+    const list = Array.isArray(info?.organisms) ? (info!.organisms as { organism?: string; strain?: string }[]) : [];
+    if (!list.length) return { text: T.notSet, tip: T.noSpecies, muted: true };
+    const reg = genomeStore.reg;
+    const names = list.map((o) => {
+      const org = reg.organisms.find((x) => x.id === o.organism || lc(x.name) === lc(String(o.organism ?? '')));
+      const full = org?.name ?? String(o.organism ?? '');
+      const common = org ? COMMON_NAMES[org.id] : undefined;
+      const strain = o.strain ? (reg.strains.find((s) => s.id === o.strain)?.name ?? o.strain) : '';
+      return { text: common ? common.charAt(0).toUpperCase() + common.slice(1) : shortName(full), tip: strain ? `${full} · ${strain}` : full };
+    });
+    return { text: names.map((n) => n.text).join(' + '), tip: names.map((n) => n.tip).join(' + '), muted: false };
+  }
+
+  referenceOf(info: Record<string, unknown> | null): DsRow['reference'] {
+    const id = typeof info?.reference === 'string' ? info.reference : '';
+    if (!id) return { text: T.notSet, tip: T.noReference, muted: true };
+    const ref = library.get(id);
+    return { text: ref?.name ?? id, tip: ref?.name ?? id, muted: false };
+  }
+
+  /** The info a row shows: the current dataset's as the editor read it, else the entry's copy. */
+  infoFor(e: DatasetEntry, r: DsRecord | undefined): Record<string, unknown> | null {
+    if (r && r.id === datasets.currentId && dsInfo.data && dsInfo.forCurrent !== false) return dsInfo.info;
+    return e.info;
+  }
+
+  rowOf(e: DatasetEntry, r = this.sessionOf(e.id)): DsRow {
+    const status = this.statusOf(e, r);
+    const current = !!r && r.id === datasets.currentId;
+    const info = this.infoFor(e, r);
+    return {
+      id: e.id,
+      e,
+      r,
+      status,
+      section: sectionOf(status),
+      current,
+      unsaved: !!r && datasets.editOf(r) === 'Modified',
+      name: r?.name ?? e.name,
+      raw: e.raw,
+      line: lineageLine(e, records.list),
+      src: sourceLine(e.source),
+      shape: r ? datasets.shapeOf(r) : e.shape,
+      species: this.speciesOf(info),
+      reference: this.referenceOf(info),
+      opened: Math.max(e.openedAt, r?.openedAt ?? 0),
+    };
+  }
+
+  /** Every row: the records' entries (a session dataset not linked yet shows from a stand-in entry). */
+  get rows(): DsRow[] {
+    const out = records.list.map((e) => this.rowOf(e));
+    for (const r of datasets.list) {
+      if (r.entry && records.get(r.entry)) continue;
+      const e = { ...records.blankFor(r) };
+      out.push(this.rowOf(e, r));
+    }
+    return out;
+  }
+
+  private matches(row: DsRow): boolean {
+    const q = lc(this.query.trim());
+    if (!q) return true;
+    return [row.name, row.src, row.species.text, row.species.tip, row.reference.text].some((s) => lc(s).includes(q));
+  }
+
+  private sorted(rows: DsRow[]): DsRow[] {
+    const { by, desc } = this.sort;
+    const k = desc ? -1 : 1;
+    return [...rows].sort((a, b) => (by === 'name' ? k * a.name.localeCompare(b.name) : k * (a.opened - b.opened)) || a.name.localeCompare(b.name));
+  }
+
+  /** The rows the filter keeps. */
+  get filtered(): DsRow[] {
+    return this.rows.filter((r) => this.matches(r));
+  }
+
+  /** Segment counts (follow the filter text). */
+  get counts(): Record<Seg, number> {
+    const f = this.filtered;
+    return { all: f.length, open: f.filter((r) => r.section === 'open').length, stored: f.filter((r) => r.section === 'stored').length, notStored: f.filter((r) => r.section === 'notStored').length };
+  }
+
+  /** The sections shown (all three, or the segment's), each with its rows in the sort. */
+  get sections(): { id: Section; label: string; rows: DsRow[]; n: number; empty: string; expanded: boolean }[] {
+    const f = this.filtered;
+    return SECTIONS.filter((s) => this.seg === 'all' || this.seg === s.id).map((s) => {
+      const rows = this.sorted(f.filter((r) => r.section === s.id));
+      return { id: s.id, label: s.label, rows, n: rows.length, empty: this.query.trim() ? T.noMatches : s.empty, expanded: !this.collapsed[s.id] };
+    });
+  }
+
+  /** Nothing at all: the empty state. */
+  get none(): boolean {
+    return this.rows.length === 0;
+  }
+
+  /** What shows when the filter and segment leave no row: "No datasets match" + Clear filter, or a segment's empty
+   *  text + Show all; '' rows show. */
+  get nothingShown(): { text: string; action: string; run: () => void } | null {
+    if (this.none) return null;
+    const shown = this.sections.reduce((n, s) => n + s.n, 0);
+    if (shown) return null;
+    if (this.query.trim()) return { text: T.noMatch, action: T.clearFilter, run: () => (this.query = '') };
+    const s = SECTIONS.find((x) => x.id === this.seg);
+    return { text: s?.empty ?? T.noMatch, action: T.showAll, run: () => (this.seg = 'all') };
+  }
+
+  toggleSection(id: Section) {
+    this.collapsed = { ...this.collapsed, [id]: !this.collapsed[id] };
+  }
+
+  sortBy(by: 'name' | 'opened') {
+    this.sort = this.sort.by === by ? { by, desc: !this.sort.desc } : { by, desc: by === 'opened' };
+  }
+
+  // ------------------------------------------------------------ storage line
+
+  /** "4 stored · 2.9 GB of 10.9 GB" (every browser copy); at risk: the browser may clear them. */
+  get storage(): { text: string; atRisk: boolean } {
+    const d = browserCopies.data;
+    const n = d?.copies.length ?? records.list.filter((e) => e.copy && !e.copyLost).length;
+    const text = d?.usage_bytes != null && d.quota_bytes != null ? T.storeLine(n, sizeText(d.usage_bytes), sizeText(d.quota_bytes)) : T.storeCount(n);
+    return { text, atRisk: d?.persisted === false };
+  }
+
+  async keep() {
+    await browserCopies.keep();
+  }
+
+  /** Read storage: the copies there (migrated into records when stored before them), the usage line. */
+  async refresh() {
+    if (datasets.noStore) return;
+    await browserCopies.refresh();
+    const d = browserCopies.data;
+    if (d) records.syncCopies(d.copies, (id) => datasets.list.some((r) => r.id === datasets.currentId && r.copy != null && copyId(r) === id));
+  }
+
+  // ------------------------------------------------------------ actions
+
+  /** The one action a row shows, by its status. */
+  action(row: DsRow): { label: string; run: () => void } {
+    const { r, e } = row;
+    switch (row.status) {
+      case 'open':
+        return row.current ? { label: T.analyze, run: () => ui.goto('analyze') } : { label: T.switchTo, run: () => void this.switchTo(row) };
+      case 'stored':
+      case 'available':
+        return { label: T.load, run: () => void this.load(row) };
+      case 'copy-lost':
+        if (r?.source || reloadSource(e.source)) return { label: T.openSource, run: () => void this.openSourceAgain(row) };
+        return { label: T.openFile, run: () => this.openFile(row) };
+      case 'source-missing':
+        return { label: T.locate, run: () => void this.locate(row) };
+      default:
+        return { label: T.openFile, run: () => this.openFile(row) };
+    }
+  }
+
+  /** No data: record only, browser copy lost, source file not found (the banner). */
+  noData(row: DsRow): boolean {
+    return row.status === 'record' || row.status === 'copy-lost' || row.status === 'source-missing';
+  }
+
+  /** The ⋯ menu: Download .h5ad (open or stored), Duplicate (the data is there), Unload (open), Remove from list…. */
+  menuItems(row: DsRow): (MenuItem | 'sep')[] {
+    const hasData = row.status === 'open' || row.status === 'stored';
+    const out: (MenuItem | 'sep')[] = [];
+    if (hasData) out.push({ label: T.download, run: () => void this.download(row) });
+    if (hasData) out.push({ label: T.duplicate, run: () => void this.duplicate(row) });
+    if (row.status === 'open') out.push({ label: T.unload, run: () => void this.unload(row) });
+    out.push('sep', { label: T.removeFromList, run: () => this.askRemove(row), danger: true });
+    return out;
+  }
+
+  get listMenu(): (MenuItem | 'sep')[] {
+    return [
+      { label: T.merge, run: () => datasets.openMerge() },
+      { label: T.exportList, run: () => this.exportList() },
+      'sep',
+      { label: T.exportRecords, run: () => this.exportRecords() },
+      { label: T.importRecords, run: () => void this.importRecords() },
+    ];
+  }
+
+  run(item: MenuItem) {
     this.menu = null;
-    this.sel = id;
+    item.run();
   }
 
   toggleMenu(id: string) {
     this.menu = this.menu === id ? null : id;
   }
 
-  // ------------------------------------------------------------ what a row shows
-
-  isCurrent(r: DsRecord): boolean {
-    return r.id === datasets.currentId;
+  openData() {
+    this.menu = null;
+    datasets.add('datasets');
   }
 
-  /** its size in memory (the report's, else the record's); null: not in memory */
-  memory(r: DsRecord): number | null {
-    const rep = memoryPage.report;
-    const live = datasets.liveOf(r);
-    const inMem = this.isCurrent(r) || datasets.isLive(r);
-    if (!inMem) return null;
-    const d = rep?.datasets.find((x) => (live && x.id === live) || (this.isCurrent(r) && x.active));
-    return d?.bytes ?? r.bytes ?? null;
+  /** A row: the dataset view, on Summary. */
+  show(id: string, tab: DsTab = 'summary') {
+    this.menu = null;
+    this.view = id;
+    this.tab = tab;
+    this.treeOpen = false;
+    this.checkOpen = false;
+    if (tab !== 'summary' || this.sessionOf(id)?.id === datasets.currentId) void dsInfo.ensure();
   }
 
-  /** a kernel's (server icon) or this browser's */
-  location(r: DsRecord): 'browser' | 'server' {
-    return (datasets.noStore && datasets.isLive(r)) || datasets.isParked(r) ? 'server' : 'browser';
+  back() {
+    this.view = null;
+    this.menu = null;
+    this.picker = null;
   }
 
-  /** History entries that changed the data (the current one's now) */
-  steps(r: DsRecord): number {
-    if (this.isCurrent(r)) return (dataset.summary?.history ?? []).filter((e) => !e.status || e.status === 'success').length;
-    return r.hist ?? 0;
+  /** Esc: a menu, the checklist, a dialog, then the dataset view. */
+  escape(): boolean {
+    if (this.menu) this.menu = null;
+    else if (this.checkOpen) this.checkOpen = false;
+    else if (this.picker) this.picker = null;
+    else if (this.confirm) this.confirm = null;
+    else if (this.view) this.back();
+    else return false;
+    return true;
   }
 
-  /** the restore points it can go back to: the current one's (the backend's latest, the one before a start over); another
-   *  one's browser copy (its restore point once it is current again) */
-  restorePoints(r: DsRecord): number {
-    if (this.isCurrent(r)) return (steps.restorePointAt != null ? 1 : 0) + (steps.beforeOf(r.id)?.snapId ? 1 : 0);
-    return r.copy != null && !datasets.noStore && r.backing !== 'copy-lost' ? 1 : 0;
+  async switchTo(row: DsRow) {
+    const r = row.r;
+    if (!r || datasets.block) return;
+    if (datasets.isLive(r)) await datasets.activate(r.id);
+    if (datasets.currentId === r.id) toasts.push('success', T.switched(r.name));
   }
 
-  saved(r: DsRecord) {
-    return savedState(datasets.editOf(r), r.savedAt, clock.now);
+  /** Load: a stored one from its browser copy, one with a source from there (the size check may ask); then the
+   *  columns chosen for it are attached (one Attach Metadata step per table). */
+  async load(row: DsRow) {
+    if (datasets.block) return;
+    const { e } = row;
+    let r = row.r;
+    if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
+    if (r) {
+      datasets.pick(r.id, 'datasets');
+      await this.until(() => datasets.currentId === r!.id || !datasets.block);
+      if (datasets.currentId !== r.id) return;
+    } else {
+      const src = reloadSource(e.source);
+      if (!src) return this.openFile(row);
+      records.expect = e.id;
+      datasets.add('datasets');
+      try {
+        await dataset.prepare(src);
+      } catch {
+        /* the loader shows it */
+      }
+      return;
+    }
+    await this.afterLoad(e.id, () => T.loaded(r!.name));
   }
 
-  /** its genome tags: the ones set, else the guess (the current one's now, another one's when it was last current) */
+  /** The columns chosen before (Add on open) are attached now; the toast says what was loaded. */
+  async afterLoad(id: string, text: () => string) {
+    const e = records.get(id);
+    const pend = e?.pending ?? [];
+    let n = 0;
+    for (const p of pend) {
+      if (await this.attach(id, p.path, p.name, p.columns, p.replace, false)) n += p.columns.length;
+    }
+    if (pend.length) records.update(id, { pending: [] });
+    const name = text();
+    if (!pend.length || !n) toasts.push('success', name);
+    else {
+      const base = this.sessionOf(id)?.name ?? e?.name ?? '';
+      toasts.push('success', pend.length > 1 ? T.loadedAttachedN(base, n, pend.length) : T.loadedAttached(base, n, pend[0].name));
+    }
+  }
+
+  private until(cond: () => boolean, ms = 600000): Promise<void> {
+    return new Promise((resolve) => {
+      const t0 = Date.now();
+      const tick = () => (cond() || Date.now() - t0 > ms ? resolve() : setTimeout(tick, 30));
+      setTimeout(tick, 30);
+    });
+  }
+
+  /** A stored entry not in this session: a session dataset for its browser copy (not read yet). */
+  adopt(e: DatasetEntry): DsRecord | null {
+    if (!e.copy) return null;
+    const c: StoredCopy = { id: e.copy.id, name: e.name, n_obs: e.shape?.[0] ?? null, n_vars: e.shape?.[1] ?? null, bytes: e.copy.bytes, saved_at: e.copy.saved_at, ...(e.source ? { source: { kind: e.source.kind, label: e.source.label } } : {}) };
+    return datasets.listStored(c, e.id);
+  }
+
+  /** "Open source again": a session dataset reads its source; an entry not in this session: the loader on it. */
+  async openSourceAgain(row: DsRow) {
+    if (row.r?.source) return datasets.openSourceAgain(row.r.id);
+    const src = reloadSource(row.e.source);
+    if (!src) return this.openFile(row);
+    records.expect = row.e.id;
+    datasets.add('datasets');
+    await dataset.prepare(src).catch(() => {});
+  }
+
+  /** "Locate file…": pick the source file again (linked, not loaded). */
+  async locate(row: DsRow) {
+    if (row.r) await datasets.locate(row.r.id);
+    else this.openFile(row);
+  }
+
+  /** "Open…" (a record only): the loader; the file opened is linked to this entry ("Loaded x · linked file"). */
+  openFile(row: DsRow) {
+    if (datasets.block) return;
+    records.expect = row.e.id;
+    datasets.add('datasets');
+  }
+
+  async download(row: DsRow) {
+    this.menu = null;
+    const r = row.r ?? this.adopt(row.e) ?? undefined;
+    if (!r) return;
+    await datasets.exportRow(r.id);
+  }
+
+  async duplicate(row: DsRow) {
+    this.menu = null;
+    const r = row.r ?? this.adopt(row.e) ?? undefined;
+    if (!r) return;
+    const made = await datasets.duplicate(r.id);
+    if (made?.entry) records.update(made.entry, { openedAt: Date.now() });
+  }
+
+  async unload(row: DsRow) {
+    this.menu = null;
+    if (row.r) await datasets.unload(row.r.id);
+  }
+
+  askRemove(row: DsRow) {
+    this.menu = null;
+    this.confirm = { kind: 'remove', id: row.id };
+  }
+
+  askDeleteCopy(row: DsRow) {
+    this.confirm = { kind: 'delete-copy', id: row.id };
+  }
+
+  /** The confirm on screen: title, line, its buttons. */
+  get confirmView(): { title: string; line: string; buttons: { label: string; run: () => void; kind: 'secondary' | 'danger' | 'primary' }[] } | null {
+    const c = this.confirm;
+    if (!c) return null;
+    const cancel = { label: T.cancel, run: () => (this.confirm = null), kind: 'secondary' as const };
+    if (c.kind === 'import') {
+      return {
+        title: T.importTitle(c.records.length),
+        line: c.existing ? T.importHere(c.existing) : '',
+        buttons: [cancel, ...(c.existing ? [{ label: T.replace, run: () => this.doImport('replace'), kind: 'secondary' as const }] : []), { label: T.skipExisting, run: () => this.doImport('skip'), kind: 'primary' as const }],
+      };
+    }
+    const row = this.row(c.id);
+    if (!row) return null;
+    if (c.kind === 'remove') {
+      const copy = row.e.copy && !row.e.copyLost ? (row.e.copy.bytes ?? row.r?.copy ?? 0) : (row.r?.copy ?? null);
+      const parts = [copy != null ? T.removeCopy(sizeText(copy)) : T.removeInfo, ...(row.unsaved ? [T.removeUnsaved] : []), row.status === 'source-missing' ? T.sourceMissingAlready : T.sourceStays];
+      return { title: T.removeTitle(row.name), line: parts.join(' · '), buttons: [cancel, { label: T.remove, run: () => void this.doRemove(c.id), kind: 'danger' }] };
+    }
+    if (c.kind === 'delete-copy') {
+      const bytes = row.e.copy?.bytes ?? row.r?.copy ?? 0;
+      const line = [T.freed(sizeText(bytes)), ...(row.status === 'open' ? [T.loses(row.name)] : [])].join(' · ');
+      return { title: T.deleteCopyTitle(row.name), line, buttons: [cancel, { label: T.delete, run: () => void this.doDeleteCopy(c.id), kind: 'danger' }] };
+    }
+    return null;
+  }
+
+  row(id: string | null): DsRow | null {
+    if (!id) return null;
+    const e = records.get(id);
+    if (e) return this.rowOf(e);
+    return this.rows.find((x) => x.id === id) ?? null;
+  }
+
+  /** Remove from list: the entry, its browser copy, the session dataset (the current one: the next open becomes
+   *  current). The source file is not touched. */
+  async doRemove(id: string) {
+    this.confirm = null;
+    const row = this.row(id);
+    if (!row) return;
+    if (this.view === id) this.view = null;
+    if (row.r) {
+      await datasets.doRemove([row.r.id]);
+      records.remove(id);
+      return;
+    }
+    if (row.e.copy) await runtime.backend.call('snapshot.delete', { id: row.e.copy.id, dir: 'datasets' }).catch(() => {});
+    records.remove(id);
+    datasets.stored++;
+    toasts.push('info', T.removed(row.name));
+    void this.refresh();
+  }
+
+  async doDeleteCopy(id: string) {
+    this.confirm = null;
+    const row = this.row(id);
+    const c = row?.e.copy;
+    if (!row || !c) return;
+    const stored: StoredCopy = { id: c.id, name: row.name, n_obs: null, n_vars: null, bytes: c.bytes, saved_at: c.saved_at };
+    if (row.r) {
+      datasets.askDeleteCopy(stored);
+      await datasets.deleteStored();
+    } else {
+      await runtime.backend.call('snapshot.delete', { id: c.id, dir: 'datasets' }).catch(() => {});
+      toasts.push('info', T.deletedCopy(sizeText(c.bytes)));
+    }
+    records.dropCopy(id);
+    void this.refresh();
+  }
+
+  // ------------------------------------------------------------ list ⋯
+
+  exportList() {
+    const rows = this.sorted(this.rows).map((r) => ({ name: r.name, shape: r.shape, species: r.species.muted ? '' : r.species.text, reference: r.reference.muted ? '' : r.reference.text, status: statusTags(r.status, r.unsaved).map((t) => t.label).join(' · '), opened: r.opened }));
+    saveBlob('datasets.csv', new Blob([listCsv(rows)], { type: 'text/csv' }));
+    toasts.push('success', T.exportedList);
+  }
+
+  /** sclab-records.json: every entry, without secrets (no tokens, keys or presigned URLs). */
+  exportText(): string {
+    return exportRecords($state.snapshot(records.list) as DatasetEntry[]);
+  }
+
+  exportRecords() {
+    saveBlob(RECORDS_FILE, new Blob([this.exportText()], { type: 'application/json' }));
+    toasts.push('success', T.exportedRecords(records.list.length));
+  }
+
+  /** the file dialog of Import records… (tests replace it) */
+  pickRecords: () => Promise<File | null> = () => pickFile('.json,application/json');
+
+  async importRecords() {
+    const f = await this.pickRecords();
+    if (!f) return;
+    try {
+      this.importText(await f.text());
+    } catch (e) {
+      toasts.push('error', toErrorInfo(e).message);
+    }
+  }
+
+  importText(text: string) {
+    const p = parseRecords(text, records.list);
+    this.confirm = { kind: 'import', records: p.records, existing: p.existing };
+  }
+
+  doImport(mode: 'replace' | 'skip') {
+    const c = this.confirm;
+    this.confirm = null;
+    if (c?.kind !== 'import') return;
+    const m = records.import(c.records, mode);
+    toasts.push('success', T.imported(m.added + m.replaced, mode === 'replace' ? m.replaced : m.skipped, mode === 'replace' ? 'replaced' : 'skipped'));
+  }
+
+  // ------------------------------------------------------------ the dataset view
+
+  get shown(): DsRow | null {
+    return this.row(this.view);
+  }
+
+  /** The name field: empty reverts ("Name can't be empty"). */
+  async setName(row: DsRow, text: string) {
+    const t = text.trim();
+    if (!t) {
+      toasts.push('error', T.nameEmpty);
+      return false;
+    }
+    if (t === row.name) return true;
+    if (row.r) await datasets.setName(row.r.id, t);
+    records.rename(row.id, t);
+    return true;
+  }
+
+  /** Summary's overview rows: Size, Source, Last opened. */
+  overview(row: DsRow): { label: string; value: string; muted: boolean }[] {
+    const bytes = row.r ? (row.current ? row.r.bytes : row.r.bytes) || row.e.bytes : row.e.bytes;
+    const size = row.shape ? T.sizeLine(row.shape[0], row.shape[1], bytes ? sizeText(bytes) : null) : bytes ? sizeText(bytes) : '—';
+    return [
+      { label: T.size, value: size, muted: false },
+      { label: T.source, value: row.src || '—', muted: !row.src },
+      { label: T.lastOpened, value: whenText(row.opened), muted: false },
+    ];
+  }
+
+  chain(row: DsRow) {
+    return chainOf(row.e, records.list);
+  }
+
+  tree(row: DsRow) {
+    return treeOf(row.e, records.list);
+  }
+
+  /** A merged dataset's inputs: name (a link when listed), its status, its cells. */
+  inputs(row: DsRow): { id: string; name: string; listed: boolean; note: string; cells: number | null }[] {
+    const d = row.e.lineage.derived_from;
+    if (!d.length || d[0].relation !== 'merge_input') return [];
+    return d.map((p) => {
+      const e = records.get(p.id);
+      const r = e ? this.rowOf(e) : null;
+      return { id: p.id, name: e?.name ?? p.name ?? '', listed: !!e, note: r ? statusTags(r.status, false)[0].label : T.notInList, cells: e?.shape?.[0] ?? null };
+    });
+  }
+
+  get isMerged(): boolean {
+    return (this.shown?.e.lineage.derived_from[0]?.relation ?? '') === 'merge_input';
+  }
+
+  /** The tables known to fit this dataset: its own, then its relatives' (parents, children, inputs, the raw source). */
+  attachable(row: DsRow): (EntryTable & { own: boolean })[] {
+    const e = row.e;
+    const rel = new Set<string>([...e.lineage.derived_from.map((p) => p.id), ...childrenOf(records.list, e.id).map((k) => k.id)]);
+    const out: (EntryTable & { own: boolean })[] = e.tables.map((t) => ({ ...t, own: true }));
+    for (const id of rel) for (const t of records.get(id)?.tables ?? []) if (!out.some((x) => x.path === t.path)) out.push({ ...t, own: false });
+    return out;
+  }
+
+  /** "cells match 98% · 4 new columns" (· "attached Dec 21"); unknown: the attach date only. */
+  tableMeta(t: EntryTable): string {
+    const parts: string[] = [];
+    if (t.attached) parts.push(T.attachedOn(new Date(t.attached).toLocaleString('en-US', { month: 'short', day: 'numeric' })));
+    if (t.match) parts.push(t.match.matched ? T.matchMeta(Math.round((100 * t.match.matched) / Math.max(1, t.match.total)), t.match.fresh) : T.noCellsMatch);
+    return parts.join(' · ');
+  }
+
+  /** Open Attach Metadata (an open dataset): it becomes current, the step opens. */
+  async openAttach(row: DsRow) {
+    if (row.r && row.r.id !== datasets.currentId && datasets.isLive(row.r)) await datasets.activate(row.r.id);
+    const key = steps.items.find((i) => i.step.name === 'attach_metadata')?.key;
+    ui.section = 'analyze';
+    if (key) steps.pick(key);
+  }
+
+  // ------------------------------------------------------------ the column picker
+
+  /** Choose columns… / Attach… / Change: the picker, nothing ticked (an earlier Add on open choice: ticked again). */
+  async openPicker(row: DsRow, t: { path: string; name: string }) {
+    const open = row.current;
+    const had = row.e.pending.find((p) => p.path === t.path);
+    this.picker = { entry: row.id, path: t.path, name: t.name, open, data: null, error: '', ticked: had ? [...had.columns] : [], replace: had ? [...had.replace] : [], had: !!had };
+    const known = this.attachable(row).find((x) => x.path === t.path);
+    if (open) {
+      try {
+        const data = await runtime.backend.call('table.columns', { path: t.path });
+        if (this.picker?.path !== t.path) return;
+        this.picker.data = data;
+        const fresh = data.columns.filter((c) => !c.in_dataset).length;
+        records.noteTable(row.id, { path: t.path, name: t.name, ...(known?.own ? { attached: known.attached } : {}), match: { matched: data.matched, total: data.total, fresh }, cols: data });
+      } catch (e) {
+        if (this.picker) this.picker.error = toErrorInfo(e).message;
+      }
+    } else if (known?.cols) this.picker.data = known.cols;
+  }
+
+  /** Columns that can be ticked: not in the dataset, or in it with other values and Replace ticked. */
+  pickable(name: string): boolean {
+    const c = this.picker?.data?.columns.find((x) => x.name === name);
+    return !!c && (!c.in_dataset || this.picker!.replace.includes(name));
+  }
+
+  toggleCol(name: string) {
+    const p = this.picker;
+    if (!p || !this.pickable(name)) return;
+    p.ticked = p.ticked.includes(name) ? p.ticked.filter((x) => x !== name) : [...p.ticked, name];
+  }
+
+  toggleReplace(name: string) {
+    const p = this.picker;
+    if (!p) return;
+    const on = p.replace.includes(name);
+    p.replace = on ? p.replace.filter((x) => x !== name) : [...p.replace, name];
+    p.ticked = on ? p.ticked.filter((x) => x !== name) : [...p.ticked, name];
+  }
+
+  selectNew() {
+    const p = this.picker;
+    if (p?.data) p.ticked = [...new Set([...p.ticked, ...p.data.columns.filter((c) => !c.in_dataset).map((c) => c.name)])];
+  }
+
+  clearPicks() {
+    if (this.picker) {
+      this.picker.ticked = [];
+      this.picker.replace = [];
+    }
+  }
+
+  /** The footer button: "Attach 2 columns" (open) / "Add on open · 2 columns"; 0: off, or "Clear choice". */
+  get pickerGo(): { label: string; off: boolean } | null {
+    const p = this.picker;
+    if (!p) return null;
+    const n = p.ticked.length;
+    if (p.open) return { label: T.attachN(n), off: !n || !p.data?.matched };
+    if (!n && p.had) return { label: T.clearChoice, off: false };
+    return { label: T.addOnOpenN(n), off: !n };
+  }
+
+  async confirmPicker() {
+    const p = this.picker;
+    const go = this.pickerGo;
+    if (!p || !go || go.off) return;
+    this.picker = null;
+    if (!p.open) {
+      records.setPending(p.entry, p.ticked.length ? { path: p.path, name: p.name, columns: [...p.ticked], replace: p.replace.filter((x) => p.ticked.includes(x)) } : null, p.path);
+      return;
+    }
+    await this.attach(p.entry, p.path, p.name, p.ticked, p.replace, true);
+  }
+
+  /** Attach Metadata with the columns chosen (one step; Replace: overwrite). */
+  async attach(entry: string, path: string, name: string, columns: string[], replace: string[], toast: boolean): Promise<boolean> {
+    if (!columns.length) return false;
+    const params = { path, target: 'obs', on: null, key: null, columns: [...columns], overwrite: replace.some((x) => columns.includes(x)) };
+    const ok = await steps.runBasic('attach_metadata', params, 'Attach Metadata');
+    if (!ok) return false;
+    records.noteTable(entry, { path, name, attached: new Date().toISOString() });
+    if (toast) toasts.push('success', T.attached(columns.length, name));
+    return true;
+  }
+
+  /** "Not open": one line per chosen table, "Add on open: cell_type, leiden from lab-pool ·" Change. */
+  pending(row: DsRow) {
+    return row.e.pending.map((p) => ({ text: T.addOnOpen(p.columns, p.name), path: p.path, name: p.name }));
+  }
+
+  // ------------------------------------------------------------ Info, Samples, History, Storage
+
+  /** "Differs from the raw source": the raw record, or null. */
+  differs(row: DsRow) {
+    const info = this.infoFor(row.e, row.r);
+    return differsFromRaw({ ...row.e, info }, records.list);
+  }
+
+  /** Update source: this dataset's description goes into the raw record. */
+  updateSource(row: DsRow) {
+    const raw = this.differs(row);
+    if (!raw) return;
+    const info = this.infoFor(row.e, row.r) ?? {};
+    records.setInfo(raw.id, Object.fromEntries(['title', 'description', 'tissue', 'assay', 'suspension_type', 'donor_id', 'development_stage'].map((k) => [k, info[k] ?? null])), false);
+    records.setKept(row.id, null);
+    toasts.push('success', T.updatedSource(raw.name));
+  }
+
+  keepInfo(row: DsRow) {
+    const raw = this.differs(row);
+    if (raw) records.setKept(row.id, infoKey(raw.info));
+  }
+
+  /** The current dataset's samples as the editor read them: sample_id, strain, cells. */
+  samplesOf(): DatasetEntry['samples'] {
+    const s = dsInfo.samples;
+    if (!s) return { col: null, rows: [] };
+    const strain = s.values.strain ?? [];
+    return { col: s.by, rows: s.rows.map((r, i) => ({ id: r.key, strain: typeof strain[i] === 'string' ? (strain[i] as string) : '', cells: r.n })) };
+  }
+
+  /** The Samples tab's rows: the current dataset's now, another's as last read. */
+  samples(row: DsRow): DatasetEntry['samples'] {
+    if (row.current && dsInfo.data) return this.samplesOf();
+    return row.e.samples;
+  }
+
+  /** History, newest first: the current dataset's now (with the records' events), another's as last open. */
+  history(row: DsRow): { time: string; label: string; details: string }[] {
+    const steps_ = row.current ? (dataset.summary?.history ?? []).filter((h) => !h.status || h.status === 'success').map((h) => ({ time: h.time ?? '', label: steps.historyLabel(h.step, h.slot, h.slot_label), details: historyDetailsOf(h) })) : row.e.history;
+    return [...row.e.events, ...steps_].sort((a, b) => (Date.parse(b.time) || 0) - (Date.parse(a.time) || 0));
+  }
+
+  /** The Storage tab's rows. */
+  storageRows(row: DsRow): { label: string; value: string; note: string; warn: boolean; locate?: boolean }[] {
+    const e = row.e;
+    const copy = e.copy && !e.copyLost ? e.copy : row.r?.copy != null && !e.copyLost ? { bytes: row.r.copy, saved_at: '' } : null;
+    const out: { label: string; value: string; note: string; warn: boolean; locate?: boolean }[] = [];
+    if (row.status === 'copy-lost') out.push({ label: T.browserCopy, value: T.lost, note: '', warn: true });
+    else if (copy) out.push({ label: T.browserCopy, value: sizeText(copy.bytes), note: copy.saved_at ? (row.unsaved ? T.savedUnsaved(whenText(copy.saved_at)) : T.savedOn(whenText(copy.saved_at))) : '', warn: row.unsaved });
+    else out.push({ label: T.browserCopy, value: T.none, note: '', warn: false });
+    const srcNote = row.status === 'source-missing' ? T.notFound : !e.source ? '' : e.source.kind === 'file' || e.source.kind === 'dir' || e.source.kind === 'mtx' ? T.localFile : T.availableShort;
+    out.push({ label: T.source, value: row.src || '—', note: srcNote, warn: row.status === 'source-missing', locate: row.status === 'source-missing' });
+    const bytes = row.r?.bytes || e.bytes;
+    out.push({ label: T.size, value: bytes ? sizeText(bytes) : '—', note: row.current ? T.inMemoryCurrent : row.status === 'open' ? T.inMemory : T.inMemoryWhenLoaded, warn: false });
+    out.push({ label: T.lastOpened, value: whenText(row.opened), note: '', warn: false });
+    return out;
+  }
+
+  // ------------------------------------------------------------ kept for other pages
+
+  /** genome tags of a session dataset (the Genomes page's "Used by") */
   genomes(r: DsRecord): { tags: string[]; guess: boolean } {
     const reg = genomeStore.reg;
-    const info = this.isCurrent(r) ? (dsInfo.data ? dsInfo.genomeTags : []) : (r.infoBrief?.genomes ?? []);
+    const cur = r.id === datasets.currentId;
+    const info = cur ? (dsInfo.data ? dsInfo.genomeTags : []) : (r.infoBrief?.genomes ?? []);
     if (info.length) return { tags: tagIds(info, reg), guess: false };
     if (Array.isArray(r.genomes)) return { tags: tagIds(r.genomes, reg), guess: false };
-    const g = tagIds(this.isCurrent(r) ? datasetOrg.genomes : (r.guessed ?? []), reg);
+    const g = tagIds(cur ? datasetOrg.genomes : (r.guessed ?? []), reg);
     return { tags: g, guess: g.length > 0 };
   }
 
-  /** The current dataset's: its dataset info's `genome`; another one's: tags for the session (into its record on its
-   *  first dataset info edit). */
-  async setGenomes(id: string, tags: string[] | null) {
-    const r = datasets.rec(id);
-    if (!r) return;
-    if (this.isCurrent(r) && runtime.status === 'ready') {
-      await dsInfo.ensure();
-      await dsInfo.setGenomeTags(tags);
-      return;
-    }
-    r.genomes = tags ? [...tags] : null;
-  }
-
-  /** The details panel's "Dataset info": the title ('' none) and the checklist count (null: not known yet) */
+  /** The Export dialog's "Dataset info · 6 of 15" */
   infoOf(r: DsRecord): { title: string; done: number; total: number } | null {
-    if (this.isCurrent(r)) {
+    if (r.id === datasets.currentId) {
       if (!dsInfo.data) return null;
       const it = dsInfo.items;
       return { title: typeof dsInfo.info.title === 'string' ? dsInfo.info.title : '', done: it.filter((i) => i.done).length, total: it.length };
@@ -138,298 +879,12 @@ class DatasetsPage {
     return r.infoBrief ?? null;
   }
 
-  /** "Edit…": the Info page (another dataset becomes current first) */
-  async editInfo(id: string) {
-    this.menu = null;
-    await dsInfo.openPage(id);
-  }
-
-  /** Genome(s), editable like a file's tags: the Genomes… dialog on the dataset (the guess as dashed chips) */
-  editGenomes(id: string) {
-    const r = datasets.rec(id);
-    if (!r) return;
-    this.menu = null;
-    const g = this.genomes(r);
-    // a stand-in item: the dialog edits tags and shows a name; the guess (any non-null) makes its chips dashed
-    const stand: FileItem = { key: `ds:${r.id}`, name: r.name, kind: 'reference', size: null, sha256: null, locations: [], browser: null, server: null, folder: null, tags: g.tags, guess: g.guess ? [] : null, steps: [], used: [], usedHere: false };
-    const d: OrgDialog = new OrgDialog(
-      stand,
-      async (tags) => this.setGenomes(id, tags),
-      () => {
-        if (this.orgDialog === d) this.orgDialog = null;
-      },
-    );
-    this.orgDialog = d;
-  }
-
-  /** the last 3 History entries (the latest first) */
-  recent(r: DsRecord): HistoryEntry[] {
-    const h = this.isCurrent(r) ? (dataset.summary?.history ?? []).slice(-3) : (r.recent ?? []);
-    return [...h].reverse();
-  }
-
-  label(e: HistoryEntry): string {
-    return steps.historyLabel(e.step, e.slot, e.slot_label);
-  }
-
-  /** the source file's name ('' a merge or a dataset adopted from a kernel) */
-  sourceName(r: DsRecord): string {
-    const s = r.source;
-    if (!s) return '';
-    if (s.kind === 'file') return s.file.name;
-    if (s.kind === 'url') return s.name || s.url.split('?')[0].split('/').pop() || s.url;
-    return s.name;
-  }
-
-  /** The source file's fingerprint: known (its record), else computed once for a local file up to 64 MB. */
-  fingerprint(r: DsRecord): string | null {
-    if (r.sha256 !== undefined) return r.sha256;
-    const s = r.source;
-    if (s?.kind !== 'file' || s.file.size > HASH_MAX || this.hashing.has(r.id) || typeof crypto === 'undefined' || !crypto.subtle) return null;
-    this.hashing.add(r.id);
-    void (async () => {
-      try {
-        const d = await crypto.subtle.digest('SHA-256', await s.file.arrayBuffer());
-        const rec = datasets.rec(r.id);
-        if (rec) rec.sha256 = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('');
-      } catch {
-        const rec = datasets.rec(r.id);
-        if (rec) rec.sha256 = null;
-      } finally {
-        this.hashing.delete(r.id);
-      }
-    })();
-    return null;
-  }
-
-  /** "Opened 2 h ago" ('' unknown) */
-  opened(r: DsRecord): string {
-    if (!r.openedAt) return '';
-    return DS_TEXT.opened(new Date(r.openedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }));
-  }
-
-  // ------------------------------------------------------------ actions
-
-  /** The ⋯ menu of a row, in the spec's order: Open (Load and open), Rename, Duplicate · Save…, Export… · Start over… ·
-   *  Unload, Remove. A Not loaded row: Duplicate, Save, Export and Start over off ("Load it first"). */
-  menuItems(r: DsRecord): DsMenuItem[] {
-    const a = this.acts(r);
-    return [a.open, a.rename, a.duplicate, 'sep', a.save, a.export, 'sep', a.startOver, 'sep', a.unload, a.remove];
-  }
-
-  /** The details panel's action bar and ⋯ menu. Actions that don't apply are left out, not shown off: the current one
-   *  has no Open; a Not loaded one has only Load and (Remove in) the ⋯; another loaded one has no Start over…. The bar:
-   *  the primary (Open, Load; the current one's Save… while it has unsaved changes), the secondary (Save…, Export…).
-   *  The ⋯: Duplicate, Start over…, divider, Unload, Remove. An action that applies but is blocked for now stays, off
-   *  with its reason. */
-  details(r: DsRecord): { primary: DsAction | null; secondary: DsAction[]; menu: DsMenuItem[] } {
-    const a = this.acts(r);
-    const cur = this.isCurrent(r);
-    const nl = datasets.notLoaded(r);
-    let primary: DsAction | null = null;
-    let secondary: DsAction[] = [];
-    // its copy or file is gone: the panel's action is the way out ("Open source again", "Locate file…", "Open…")
-    const gone = datasets.goneAction(r);
-    if (gone) primary = { label: gone.label, dis: gone.dis, run: gone.run };
-    else if (nl) primary = { ...a.open, label: DS_TEXT.actLoad };
-    else if (cur) {
-      if (datasets.editOf(r) === 'Modified') primary = a.save;
-      secondary = [...(primary ? [] : [a.save]), a.export];
-    } else {
-      primary = a.open;
-      secondary = [a.save, a.export];
-    }
-    const top = nl ? [] : [a.duplicate, ...(cur ? [a.startOver] : [])];
-    const bottom = [...(nl ? [] : [a.unload]), a.remove];
-    const menu: DsMenuItem[] = [...top, ...(top.length ? (['sep'] as const) : []), ...bottom];
-    return { primary, secondary, menu };
-  }
-
-  /** The panel's status line, in parts: "8,057 × 18,210" · "1.4 GB" · "Saved 2 h ago" ("Unsaved changes" warns); a
-   *  Not loaded one: "Not loaded". */
-  status(r: DsRecord): { text: string; warn: boolean }[] {
-    const gone = datasets.goneAction(r);
-    if (gone) return [{ text: gone.status, warn: true }];
-    if (datasets.notLoaded(r)) return [{ text: DS_TEXT.notLoaded, warn: false }];
-    const out: { text: string; warn: boolean }[] = [];
-    const shape = datasets.shapeOf(r);
-    if (shape) out.push({ text: `${fmtInt(shape[0])} × ${fmtInt(shape[1])}`, warn: false });
-    const mem = this.memory(r);
-    if (mem != null) out.push({ text: sizeText(mem), warn: false });
-    const sv = this.saved(r);
-    out.push(sv.warn ? { text: sv.text, warn: true } : { text: sv.text === DS_TEXT.never ? DS_TEXT.neverSaved : DS_TEXT.savedAgo(sv.text), warn: false });
-    return out;
-  }
-
-  /** A recent step's time, relative ('' unknown) */
-  stepAgo(e: HistoryEntry): string {
-    const t = e.time ? Date.parse(e.time) : NaN;
-    return Number.isNaN(t) ? '' : fmtAgo(clock.now - t);
-  }
-
-  /** The panel's bulk summary: "2 datasets · 2.1 GB" and the names (list order) */
-  get bulkSummary(): { line: string; names: string[] } {
-    const rows = this.checkedRecs;
-    const sizes = rows.map((d) => this.memory(d)).filter((b): b is number => b != null);
-    return { line: DS_TEXT.bulkSummary(rows.length, sizes.length ? sizes.reduce((x, y) => x + y, 0) : null), names: rows.map((d) => d.name) };
-  }
-
-  /** Every action of a row (act() finds one by its label). */
-  actions(r: DsRecord): DsAction[] {
-    return this.menuItems(r).filter((x): x is DsAction => x !== 'sep');
-  }
-
-  private acts(r: DsRecord) {
-    const cur = this.isCurrent(r);
-    const block = datasets.block;
-    const live = !cur && datasets.isLive(r);
-    const parked = datasets.isParked(r);
-    const nl = datasets.notLoaded(r);
-    const saveDis = nl ? DS_TEXT.loadFirst : live ? block : cur ? steps.exportH5adBlock : r.copy == null ? DS_TEXT.dupNotLoaded : block || steps.exportCopyBlock;
-    return {
-      open: { label: nl ? DS_TEXT.actLoadOpen : DS_TEXT.actOpen, dis: cur ? DS_TEXT.alreadyOpen : parked ? LIVE_TEXT.parkedTip : block, run: () => this.open(r.id) },
-      rename: { label: DS_TEXT.actRename, dis: '', run: () => this.rename(r.id) },
-      duplicate: { label: DS_TEXT.actDuplicate, dis: nl ? DS_TEXT.loadFirst : datasets.dupBlock(r), run: () => void this.duplicate(r.id) },
-      save: { label: DS_TEXT.actSave, dis: saveDis, run: () => void datasets.openExport(r.id) },
-      export: { label: DS_TEXT.actExport, dis: saveDis, run: () => void datasets.exportRow(r.id) },
-      startOver: { label: DS_TEXT.actStartOver, dis: nl ? DS_TEXT.loadFirst : cur ? startOver.block : DS_TEXT.openFirst, run: () => void startOver.open() },
-      unload: { label: DS_TEXT.actUnload, dis: datasets.unloadBlock(r), run: () => void datasets.unload(r.id) },
-      remove: { label: DS_TEXT.actRemove, dis: datasets.removeBlock(r), run: () => datasets.remove(r.id), danger: true },
-    } satisfies Record<string, DsAction>;
-  }
-
-  act(r: DsRecord, label: string) {
-    this.menu = null;
-    const gone = datasets.goneAction(r);
-    if (gone?.label === label) {
-      if (!gone.dis) gone.run();
-      return;
-    }
-    const a = this.actions(r).find((x) => x.label === label) ?? (label === DS_TEXT.actLoad ? this.details(r).primary : null);
-    if (a && !a.dis) a.run();
-  }
-
-  // ------------------------------------------------------------ bulk (checked rows)
-
-  /** the checked rows still listed, in list order */
-  get checkedRecs(): DsRecord[] {
-    return datasets.list.filter((d) => this.checked.includes(d.id));
-  }
-
-  get allChecked(): boolean {
-    return datasets.list.length > 0 && this.checkedRecs.length === datasets.list.length;
-  }
-
-  toggleCheck(id: string) {
-    this.checked = this.checked.includes(id) ? this.checked.filter((x) => x !== id) : [...this.checked, id];
-  }
-
-  /** the header checkbox: all, or none when all are checked */
-  toggleAll() {
-    this.checked = this.allChecked ? [] : datasets.list.map((d) => d.id);
-  }
-
-  clearSelection() {
-    this.checked = [];
-  }
-
-  /** Why each bulk action is off ('' on). */
-  get bulkBlock(): { merge: string; unload: string; remove: string } {
-    const rows = this.checkedRecs;
-    return {
-      merge: rows.length < 2 ? DS_TEXT.mergeTwo : datasets.mergeBlock,
-      unload: rows.some((d) => !datasets.unloadBlock(d)) ? '' : (rows.map((d) => datasets.unloadBlock(d))[0] ?? ''),
-      remove: rows.some((d) => !datasets.removeBlock(d)) ? '' : (rows.map((d) => datasets.removeBlock(d))[0] ?? ''),
-    };
-  }
-
-  /** Merge datasets… with the checked rows preselected (the merge reads Not loaded ones). */
-  bulkMerge() {
-    if (this.bulkBlock.merge) return;
-    datasets.openMerge(this.checkedRecs.map((d) => d.id));
-  }
-
-  bulkUnload() {
-    if (this.bulkBlock.unload) return;
-    void datasets.unload(this.checkedRecs.map((d) => d.id));
-  }
-
-  bulkRemove() {
-    if (this.bulkBlock.remove) return;
-    datasets.remove(this.checkedRecs.map((d) => d.id));
-  }
-
-  open(id: string) {
-    datasets.pick(id, 'datasets');
-  }
-
-  rename(id: string) {
-    this.menu = null;
-    this.sel = id;
-    datasets.startRename(id);
-  }
-
-  /** "Open History": History & tables on History (another dataset becomes current first: at once from memory or
-   *  browser storage; one to load from its source asks first, as a switch does). */
-  async openHistory(id: string) {
-    const r = datasets.rec(id);
-    if (!r) return;
-    if (!this.isCurrent(r)) {
-      if (datasets.isLive(r)) await datasets.activate(id);
-      else if (r.copy != null && !datasets.noStore) await datasets.switchTo(id, false);
-      else {
-        datasets.pick(id);
-        return;
-      }
-      if (!this.isCurrent(r)) return;
-    }
-    ui.secTab = 'history';
-    ui.goto('data');
-  }
-
-  /** Duplicate: over 80 % of the memory limit after it, ask first ("Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of
-   *  4.0 GB after"); else at once. */
-  async duplicate(id: string) {
-    const r = datasets.rec(id);
-    if (!r || datasets.dupBlock(r)) return;
-    this.menu = null;
-    await memoryPage.refresh();
-    const rep = memoryPage.report;
-    const bytes = this.memory(r) ?? r.bytes ?? 0;
-    const c = duplicateCheck(rep?.used, rep?.limit, bytes);
-    if (c.ask && c.after != null && rep?.limit) {
-      this.ask = { id, line: DS_TEXT.dupConfirm(r.name, bytes, c.after, rep.limit) };
-      return;
-    }
-    await this.runDuplicate(id);
-  }
-
-  async confirmDuplicate() {
-    const a = this.ask;
-    this.ask = null;
-    if (a) await this.runDuplicate(a.id);
-  }
-
-  cancelDuplicate() {
-    this.ask = null;
-  }
-
-  private async runDuplicate(id: string) {
-    const made = await datasets.duplicate(id);
-    if (made) {
-      this.sel = made.id;
-      void memoryPage.refresh();
-    }
-  }
-
-  /** Memory settings */
-  openMemory() {
-    ui.openSettings('memory');
-  }
-
-  /** the empty page's Open…: the loader */
-  openLoader() {
-    datasets.add('datasets');
+  /** the Export dialog's Review: the dataset's Info tab */
+  openInfo(r: DsRecord | undefined) {
+    const e = r ? records.ensure(r) : undefined;
+    if (!e) return;
+    ui.goto('datasets');
+    this.show(e.id, 'info');
   }
 
   /** tests: the backend changed */
@@ -438,4 +893,10 @@ class DatasetsPage {
   }
 }
 
+/** History details, as the records keep them. */
+function historyDetailsOf(h: HistoryEntry): string {
+  return records.details(h);
+}
+
 export const datasetsPage = new DatasetsPage();
+export type { DatasetSource };

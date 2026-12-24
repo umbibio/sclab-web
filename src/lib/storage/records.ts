@@ -44,6 +44,8 @@ export interface EntryTable {
   attached?: string;
   on?: string;
   match?: { matched: number; total: number; fresh: number } | null;
+  /** its columns as last read against this dataset (the picker of a dataset not open shows them) */
+  cols?: import('../backend').TableColumns;
 }
 
 /** Columns chosen before the dataset is open (Add on open): attached on Load, one Attach Metadata step per table. */
@@ -80,6 +82,8 @@ export interface DatasetEntry {
   infoEdited?: boolean;
   /** "Keep" on Differs from the raw source: the source's info key it was kept against */
   infoKept?: string | null;
+  /** data steps its data had when this entry began (a load, Save as): Save as counts the steps since */
+  loadSteps?: number;
   /** History (data steps) when last open, and the app's own events (Open, recognized, Split) */
   history: HistoryBrief[];
   events: HistoryBrief[];
@@ -326,6 +330,7 @@ export function readEntry(x: unknown): DatasetEntry | null {
     info: e.info && typeof e.info === 'object' ? e.info : null,
     ...(e.infoEdited ? { infoEdited: true } : {}),
     ...(typeof e.infoKept === 'string' ? { infoKept: e.infoKept } : {}),
+    ...(typeof e.loadSteps === 'number' ? { loadSteps: e.loadSteps } : {}),
     history: Array.isArray(e.history) ? e.history : [],
     events: Array.isArray(e.events) ? e.events : [],
     samples: e.samples && Array.isArray(e.samples.rows) ? e.samples : null,

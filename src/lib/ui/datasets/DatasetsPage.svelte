@@ -1,650 +1,304 @@
-<!-- The Datasets page (docs/contracts/datasets-files-pages.md §1): the memory line on top ("2.1 of 4.0 GB", Memory
-     settings), a table of the datasets held (Name with "Open" on the current one, Cells × genes, Memory, Genome, Steps,
-     Restore points, Saved, Location), a row's ⋯ menu, and the selected row's details on the right (360 px; selected-
-     state redesign in docs/contracts/dataset-switcher.md): the name with Rename, the status line, the action bar
-     (Open or Load, Save…, Export…, ⋯ with Duplicate, Start over…, Unload, Remove; what doesn't apply is hidden), then
-     the sections Dataset info, Genome, Source, Recent steps. A checkbox column: with rows checked the header turns
-     into the bulk bar ("2 selected", Merge datasets…, Unload, Remove, Clear selection) and the panel into the summary.
-     Duplicate asks first over 80 % of the memory limit (a bar inside the header). No dataset: "No datasets open" with Open…. The details panel's "Dataset
-     info" (title, the checklist chip, "Edit…") opens the Info sub-page (docs/contracts/dataset-info.md; DatasetInfoPage)
-     in the page's place. State: state/datasetsPage.svelte.ts; the actions are the switcher's
-     (state/datasets.svelte.ts). -->
+<!-- The Datasets page (docs/contracts/datasets-page.md; Mockups board project/Datasets.dc.html): every dataset the app
+     knows in one table with three sections that partition it, Open · Stored · Not stored (collapsible headers with
+     counts), newest Last opened first. Header: Open data… + ⋯ (Merge…, Export list…, Export records…, Import
+     records…). Toolbar: Filter datasets, the segments All · Open · Stored · Not stored, the storage line (Keep them).
+     A row opens the dataset view (DatasetView); on hover or focus it shows one action for its status and ⋯ (Download
+     .h5ad, Duplicate, Unload, Remove from list…). The confirms (Remove from list, Delete browser copy, Import records),
+     the column picker sit over the page. State: state/datasetsPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { MEM_REFRESH_MS, nearLimit, sizeText, usageShare, usageText } from '../../memory';
-  import { fmtInt } from '../../state/clock.svelte';
-  import { tagText, tagTip } from '../../organisms';
-  import { tagName, tagNames } from '../../state/genomes.svelte';
-  import { DS_TEXT as T } from '../../pages';
-  import { datasets, nameError, type DsRecord } from '../../state/datasets.svelte';
-  import { datasetsPage as dp, type DsMenuItem } from '../../state/datasetsPage.svelte';
-  import { memoryPage as mp } from '../../state/memoryPage.svelte';
-  import { glossaryEntry } from '../../glossary';
-  import { glossaryHover } from '../../state/glossary.svelte';
-  import GenomesDialog from '../files/GenomesDialog.svelte';
-  import { countText, INFO_TEXT as IT } from '../../datasetInfo';
+  import { DSP_TEXT as T, statusTags, whenText, type EntryStatus } from '../../storage/records';
+  import { datasets } from '../../state/datasets.svelte';
+  import { datasetsPage as dp, type DsRow, type MenuItem, type Seg } from '../../state/datasetsPage.svelte';
   import { dataset } from '../../state/dataset.svelte';
-  import { datasetOrg } from '../../state/organism.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
-  import DatasetInfoPage from './DatasetInfoPage.svelte';
-  import InfoChip from './InfoChip.svelte';
-  import BrowserCopies from './BrowserCopies.svelte';
-  import { backingTag } from '../../storage/backing';
+  import { fmtInt } from '../../state/clock.svelte';
   import Icon from '../Icon.svelte';
+  import DatasetView from './DatasetView.svelte';
+  import ColumnPicker from './ColumnPicker.svelte';
 
-  const r = $derived(mp.report);
-  const used = $derived(r?.used ?? null);
-  const limit = $derived(r?.limit ?? null);
-  const pct = $derived(Math.round(usageShare(used, limit) * 100));
-  const warn = $derived(nearLimit(used, limit));
-  const list = $derived(datasets.list);
-  const sel = $derived(dp.selected);
-  const nChecked = $derived(dp.checkedRecs.length);
-  const bb = $derived(dp.bulkBlock);
-
-  // are the listed datasets' browser copies and local files still there?
-  onMount(() => void datasets.checkBacking());
-
-  // the memory figures: on open, then every 10 s while the page is visible
-  // the open dataset's guessed genome (its Genome cell)
-  $effect(() => {
-    void dataset.summary;
-    void datasetOrg.refresh();
+  onMount(() => {
+    void datasets.checkBacking();
+    void dp.refresh();
   });
+  // storage changed (a copy written or deleted): read it again
   $effect(() => {
-    void mp.refresh();
-    const timer = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void mp.refresh();
-    }, MEM_REFRESH_MS);
-    return () => clearInterval(timer);
+    void datasets.stored;
+    void dp.refresh();
   });
-
-  // the current dataset's info (the Genome column, the details panel): read again whenever the dataset changes
+  // the current dataset's info (Species, Reference of its row)
   $effect(() => {
     void dataset.summary;
     void dsInfo.ensure();
   });
-
-  let askBtn = $state<HTMLButtonElement | null>(null);
-  $effect(() => askBtn?.focus());
-  let renameEl = $state<HTMLInputElement | null>(null);
+  // the Export dialog's Review (and any other "open the Info page"): the dataset view on Info
   $effect(() => {
-    if (renameEl) {
-      renameEl.focus();
-      renameEl.select();
+    if (dsInfo.page) {
+      dsInfo.page = false;
+      dp.openInfo(datasets.current);
     }
   });
-  const renameErr = $derived(datasets.rename ? nameError(datasets.rename.text.trim(), datasets.list, datasets.rename.id) : '');
 
-  function renameKey(e: KeyboardEvent) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      void datasets.commitRename();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      datasets.rename = null;
-    }
-  }
+  const segs = $derived<{ id: Seg; label: string }[]>([
+    { id: 'all', label: T.segAll },
+    { id: 'open', label: T.segOpen },
+    { id: 'stored', label: T.segStored },
+    { id: 'notStored', label: T.segNotStored },
+  ]);
+  const counts = $derived(dp.counts);
+  const store = $derived(dp.storage);
+  const conf = $derived(dp.confirmView);
+
   function winDown(e: PointerEvent) {
-    if (dp.menu && !(e.target as Element | null)?.closest?.('[data-ds-menu]')) dp.menu = null;
+    if (dp.menu && !(e.target as Element | null)?.closest?.('[data-dsp-menu]')) dp.menu = null;
   }
   function winKey(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
-    if (dp.ask) dp.cancelDuplicate();
-    else if (dp.menu) dp.menu = null;
-    else return;
-    e.preventDefault();
-    e.stopPropagation();
+    if (dp.escape()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
   }
-  const memText = (d: DsRecord) => {
-    const b = dp.memory(d);
-    return b == null ? '—' : sizeText(b);
-  };
+  function rowKey(e: KeyboardEvent, row: DsRow) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+      e.preventDefault();
+      dp.show(row.id);
+    }
+  }
+  const tagClass = (k: string) => `tag tag-${k}`;
+  const warnStatus = (s: EntryStatus) => s === 'copy-lost' || s === 'source-missing';
 </script>
 
 <svelte:window onpointerdown={winDown} onkeydowncapture={winKey} />
 
-{#snippet genomeTags(d: DsRecord)}
-  {@const g = dp.genomes(d)}
-  {#if g.tags.length}
-    <span class="tag" class:guess={g.guess} title={tagTip(tagNames(g.tags)) || undefined}>{tagText(tagNames(g.tags))}</span>
-  {/if}
-{/snippet}
-
-{#snippet location(d: DsRecord)}
-  {#if dp.location(d) === 'server'}
-    <span class="loc" title={T.inKernel} aria-label={T.inKernel} data-loc="server"><Icon name="server" size={14} /></span>
-  {:else}
-    <span class="loc" title={T.inBrowser} aria-label={T.inBrowser} data-loc="browser"><Icon name="laptop" size={14} /></span>
-  {/if}
-{/snippet}
-
-{#snippet menuList(items: DsMenuItem[], d: DsRecord, label: string)}
+{#snippet menuList(items: (MenuItem | 'sep')[], label: string)}
   <div class="menu" role="menu" aria-label={label}>
-    {#each items as a, i (i)}
-      {#if a === 'sep'}
+    {#each items as m, i (i)}
+      {#if m === 'sep'}
         <span role="separator" class="msep"></span>
       {:else}
-        <button type="button" role="menuitem" class:danger={a.danger} disabled={!!a.dis} title={a.dis || undefined} onclick={(e) => (e.stopPropagation(), dp.act(d, a.label))}
-          >{a.label}</button
-        >
+        <button type="button" role="menuitem" class="mitem" class:danger={m.danger} onclick={(e) => (e.stopPropagation(), dp.run(m))}>{m.label}</button>
       {/if}
     {/each}
   </div>
 {/snippet}
 
-{#if dsInfo.page && datasets.current}
-  <DatasetInfoPage />
+{#snippet tags(row: DsRow)}
+  {#each statusTags(row.status, row.unsaved) as t (t.label)}
+    <span class={tagClass(t.kind)}>
+      {#if t.kind === 'unsaved'}<span class="dot" aria-hidden="true"></span>{/if}
+      {#if t.kind === 'warn'}<Icon name="triangle-alert" size={14} />{/if}
+      {t.label}
+    </span>
+  {/each}
+{/snippet}
+
+{#if dp.view && dp.shown}
+  <DatasetView />
 {:else}
-<div class="root" data-datasets-page>
-  <header class="head">
-    <div class="bar" class:bulkbar={nChecked > 0}>
-    {#if nChecked}
-      <div class="bulk" role="toolbar" aria-label={T.selected(nChecked)} data-ds-bulk>
-        <span class="count">{T.selected(nChecked)}</span>
-        <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!!bb.merge} title={bb.merge || undefined} onclick={() => dp.bulkMerge()}>{T.merge}</button>
-        <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={!!bb.unload} title={bb.unload || undefined} onclick={() => dp.bulkUnload()}>{T.actUnload}</button>
-        <button type="button" class="btn btn-sm danger" data-sc="btn-secondary" disabled={!!bb.remove} title={bb.remove || undefined} onclick={() => dp.bulkRemove()}>{T.actRemove}</button>
-        <button type="button" class="link clear" data-sc="link" onclick={() => dp.clearSelection()}>{T.clearSelection}</button>
+  <div class="page" data-datasets-page>
+    <header class="head">
+      <h1>{T.title}</h1>
+      {#if !dp.none}
+        <div class="acts" data-dsp-menu>
+          <button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsp-open-data onclick={() => dp.openData()}>{T.openData}</button>
+          <button type="button" class="more" data-sc="btn-icon" aria-label={T.listActions} title={T.listActions} aria-haspopup="menu" aria-expanded={dp.menu === 'list'} onclick={() => dp.toggleMenu('list')}>
+            <Icon name="ellipsis" size={16} />
+          </button>
+          {#if dp.menu === 'list'}{@render menuList(dp.listMenu, T.listActions)}{/if}
+        </div>
+      {/if}
+    </header>
+
+    {#if dp.none}
+      <div class="empty" role="status" data-dsp-empty>
+        <h2>{T.emptyTitle}</h2>
+        <p>{T.emptyText}</p>
+        <button type="button" class="btn" data-sc="btn-primary" onclick={() => dp.openData()}>{T.openData}</button>
       </div>
     {:else}
-      <h1>{T.title}</h1>
-      <div class="mem" class:warn data-ds-memory>
-        <span class="figure">{r ? usageText(used, limit) : '—'}</span>
-        <span class="track" role="meter" aria-label={mp.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
-          <span class="fill" style="width:{pct}%"></span>
-        </span>
-        <button type="button" class="link" data-sc="link" data-ds-memory-settings onclick={() => dp.openMemory()}>{T.memorySettings}</button>
-        {#if list.length}<button type="button" class="btn btn-sm" data-sc="btn-secondary" data-ds-open-more aria-disabled={!!datasets.block} title={datasets.block || undefined} onclick={() => !datasets.block && dp.openLoader()}>{T.openBtn}</button>{/if}
-      </div>
-    {/if}
-    </div>
-    {#if dp.ask}
-      <div class="ask" role="alertdialog" aria-label={dp.ask.line} data-ds-ask>
-        <span>{dp.ask.line}</span>
-        <span class="ask-acts">
-          <button type="button" class="btn btn-sm" data-sc="btn-ghost" onclick={() => dp.cancelDuplicate()}>{T.cancel}</button>
-          <button type="button" class="btn btn-sm" data-sc="btn-primary" bind:this={askBtn} onclick={() => void dp.confirmDuplicate()}>{T.actDuplicate}</button>
+      <div class="tools">
+        <input class="field filter" data-sc="field" type="search" name="datasets-filter" aria-label={T.filter} placeholder={T.filter} spellcheck="false" autocomplete="off" bind:value={dp.query} />
+        <div class="segs" role="radiogroup" aria-label={T.show}>
+          {#each segs as g (g.id)}
+            <button type="button" role="radio" class="seg" class:on={dp.seg === g.id} aria-checked={dp.seg === g.id} data-dsp-seg={g.id} onclick={() => (dp.seg = g.id)}>
+              {g.label}<span class="num">{counts[g.id]}</span>
+            </button>
+          {/each}
+        </div>
+        <span class="grow"></span>
+        <span class="store" title={store.atRisk ? T.atRiskTip : T.keptTip} data-dsp-store>
+          <span>{store.text}</span>
+          {#if store.atRisk}<span>· {T.atRisk}</span><button type="button" class="link" data-sc="link" onclick={() => void dp.keep()}>{T.keep}</button>{/if}
         </span>
       </div>
-    {/if}
-  </header>
 
-  {#if !list.length}
-    <div class="scroll none">
-      <div class="empty" role="status" data-ds-empty>
-        <span>{T.empty}</span>
-        <button type="button" class="btn" data-sc="btn-primary" onclick={() => dp.openLoader()}>{T.openBtn}</button>
-      </div>
-      <!-- a Jupyter kernel reads no browser copy -->
-      {#if !datasets.noStore}<BrowserCopies />{/if}
-    </div>
-  {:else}
-    <div class="body">
-      <div class="scroll">
-        <table class="tbl">
-          <thead>
-            <tr>
-              <th scope="col" class="c-check">
-                <label class="chk">
-                  <input
-                    type="checkbox"
-                    name="datasets-page-check-all"
-                    checked={dp.allChecked}
-                    indeterminate={nChecked > 0 && !dp.allChecked}
-                    aria-label={T.selectAll}
-                    onchange={() => dp.toggleAll()}
-                  />
-                </label>
-              </th>
-              <th scope="col" class="c-name">{T.colName}</th>
-              <th scope="col" class="num">{T.colShape}</th>
-              <th scope="col" class="num">{T.colMemory}</th>
-              <th scope="col">{T.colGenome}</th>
-              <th scope="col" class="num">{T.colSteps}</th>
-              <th scope="col" class="num"><span use:glossaryHover={glossaryEntry('restore point')}>{T.colRestore}</span></th>
-              <th scope="col">{T.colSaved}</th>
-              <th scope="col">{T.colLocation}</th>
-              <th scope="col" class="c-more"><span class="sr">{T.rowMenu('')}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each list as d (d.id)}
-              {@const cur = dp.isCurrent(d)}
-              {@const saved = dp.saved(d)}
-              {@const shape = datasets.shapeOf(d)}
-              <tr class:on={dp.sel === d.id} aria-selected={dp.sel === d.id} data-ds-row={d.id} onclick={(e) => !(e.target as Element).closest('.c-check') && dp.select(d.id)}>
-                <td class="c-check">
-                  <label class="chk">
-                    <input
-                      type="checkbox"
-                      name="datasets-page-check"
-                      checked={dp.checked.includes(d.id)}
-                      aria-label={T.select(d.name)}
-                      onchange={() => dp.toggleCheck(d.id)}
-                    />
-                  </label>
-                </td>
-                <td class="c-name">
-                  <span class="name">{d.name}</span>
-                  {#if cur}<span class="open-tag" data-ds-open>{T.open}</span>{/if}
-                </td>
-                <td class="num">{shape ? `${fmtInt(shape[0])} × ${fmtInt(shape[1])}` : '—'}</td>
-                <td class="num" title={dp.memory(d) == null ? T.notInMemory : undefined}>{memText(d)}</td>
-                <td>{@render genomeTags(d)}</td>
-                <td class="num">{dp.steps(d)}</td>
-                <td class="num">{dp.restorePoints(d)}</td>
-                <td>
-                  {#if backingTag(datasets.stateOf(d))}<span class="tag gone" data-ds-gone>{backingTag(datasets.stateOf(d))}</span>
-                  {:else}<span class:amber={saved.warn} data-ds-saved>{saved.text}</span>{/if}
-                </td>
-                <td>{@render location(d)}</td>
-                <td class="c-more" data-ds-menu>
-                  <button
-                    type="button"
-                    class="more"
-                    data-sc="btn-icon"
-                    aria-haspopup="menu"
-                    aria-expanded={dp.menu === d.id}
-                    aria-label={T.rowMenu(d.name)}
-                    title={T.rowMenu(d.name)}
-                    onclick={(e) => (e.stopPropagation(), dp.toggleMenu(d.id))}
-                  >
-                    <Icon name="ellipsis" size={14} />
-                  </button>
-                  {#if dp.menu === d.id}{@render menuList(dp.menuItems(d), d, T.rowMenu(d.name))}{/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-        {#if !datasets.noStore}<BrowserCopies />{/if}
-      </div>
-
-      {#if nChecked}
-        {@const sum = dp.bulkSummary}
-        <aside class="details" aria-label={T.selected(nChecked)} data-ds-details data-ds-summary>
-          <div class="sumline" data-ds-summary-line>{sum.line}</div>
-          <ul class="names" data-ds-summary-names>
-            {#each sum.names as n, i (i)}<li>{n}</li>{/each}
-          </ul>
-        </aside>
-      {:else if sel}
-        {@const fp = dp.fingerprint(sel)}
-        {@const src = dp.sourceName(sel)}
-        {@const opened = dp.opened(sel)}
-        {@const recent = dp.recent(sel)}
-        {@const g = dp.genomes(sel)}
-        {@const di = dp.infoOf(sel)}
-        {@const da = dp.details(sel)}
-        {@const st = dp.status(sel)}
-        <aside class="details" aria-label={sel.name} data-ds-details>
-          <div class="hdr">
-            {#if datasets.rename?.id === sel.id}
-              <input
-                bind:this={renameEl}
-                class="rn"
-                data-sc="field"
-                name="dataset-page-rename"
-                aria-label={T.actRename}
-                spellcheck="false"
-                aria-invalid={!!renameErr}
-                bind:value={datasets.rename.text}
-                onkeydown={renameKey}
-                onblur={() => void datasets.commitRename()}
-              />
-              {#if renameErr}<span class="err" role="alert">{renameErr}</span>{/if}
-            {:else}
-              <div class="nameline">
-                <h2 class="dname">{sel.name}</h2>
-                <button type="button" class="icon-btn" data-sc="btn-icon" data-ds-rename aria-label={T.actRename} title={T.actRename} onclick={() => dp.rename(sel.id)}><Icon name="pen" size={14} /></button>
-                {#if dp.isCurrent(sel)}<span class="open-tag">{T.open}</span>{/if}
+      {#if dp.nothingShown}
+        {@const n = dp.nothingShown}
+        <div class="empty" role="status" data-dsp-nothing>
+          <p>{n.text}</p>
+          <button type="button" class="link" data-sc="link" onclick={n.run}>{n.action}</button>
+        </div>
+      {:else}
+        <div class="scroll">
+          <div class="table" role="table" aria-label={T.title}>
+            <div class="tr head-row" role="row">
+              <span class="th" role="columnheader" aria-sort={dp.sort.by === 'name' ? (dp.sort.desc ? 'descending' : 'ascending') : 'none'}>
+                <button type="button" class="thb" onclick={() => dp.sortBy('name')}>{T.colName}{#if dp.sort.by === 'name'}<Icon name={dp.sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}</button>
+              </span>
+              <span class="th num" role="columnheader">{T.colShape}</span>
+              <span class="th" role="columnheader">{T.colSpecies}</span>
+              <span class="th" role="columnheader">{T.colReference}</span>
+              <span class="th" role="columnheader">{T.colStatus}</span>
+              <span class="th" role="columnheader" aria-sort={dp.sort.by === 'opened' ? (dp.sort.desc ? 'descending' : 'ascending') : 'none'}>
+                <button type="button" class="thb" onclick={() => dp.sortBy('opened')}>{T.colOpened}{#if dp.sort.by === 'opened'}<Icon name={dp.sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}</button>
+              </span>
+              <span class="th" role="columnheader"><span class="sr">{T.colActions}</span></span>
+            </div>
+            {#each dp.sections as g (g.id)}
+              <div class="group" role="rowgroup" aria-label={g.label} data-dsp-section={g.id}>
+                <div class="sec" role="row">
+                  <span class="sec-cell" role="cell">
+                    <button type="button" class="sec-btn" aria-expanded={g.expanded} onclick={() => dp.toggleSection(g.id)}>
+                      <span class="chev" class:shut={!g.expanded}><Icon name="chevron-down" size={14} /></span>
+                      <span>{g.label}</span><span class="sec-num">{g.n}</span>
+                    </button>
+                    {#if !g.n}<span class="sec-empty">{g.empty}</span>{/if}
+                  </span>
+                </div>
+                {#if g.expanded}
+                  {#each g.rows as row (row.id)}
+                    {@const act = dp.action(row)}
+                    <div class="tr row" class:menu-open={dp.menu === row.id} role="row" tabindex="0" aria-label={row.name} data-dsp-row={row.id} onclick={() => dp.show(row.id)} onkeydown={(e) => rowKey(e, row)}>
+                      <span class="td name" role="cell">
+                        <span class="name-line"><span class="name-txt" title={row.name}>{row.name}</span>{#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}</span>
+                        {#if row.line}<span class="lin" title={row.line}>{row.line}</span>{/if}
+                        {#if row.src}<span class="sub" title={row.src}>{row.src}</span>{/if}
+                      </span>
+                      <span class="td num" role="cell">{row.shape ? `${fmtInt(row.shape[0])} × ${fmtInt(row.shape[1])}` : '—'}</span>
+                      <span class="td" class:muted={row.species.muted} role="cell" title={row.species.tip}><span class="ell">{row.species.text}</span></span>
+                      <span class="td" class:muted={row.reference.muted} role="cell" title={row.reference.tip}><span class="ell">{row.reference.text}</span></span>
+                      <span class="td tags" class:warn={warnStatus(row.status)} role="cell" data-dsp-status>{@render tags(row)}</span>
+                      <span class="td when" role="cell">{whenText(row.opened)}</span>
+                      <span class="td act" role="cell" data-dsp-menu>
+                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act onclick={(e) => (e.stopPropagation(), act.run())}>{act.label}</button>
+                        <span class="rel">
+                          <button type="button" class="more" data-sc="btn-icon" aria-label={T.rowMenu(row.name)} title={T.moreActions} aria-haspopup="menu" aria-expanded={dp.menu === row.id} onclick={(e) => (e.stopPropagation(), dp.toggleMenu(row.id))}>
+                            <Icon name="ellipsis" size={16} />
+                          </button>
+                          {#if dp.menu === row.id}{@render menuList(dp.menuItems(row), T.rowMenu(row.name))}{/if}
+                        </span>
+                      </span>
+                    </div>
+                  {/each}
+                {/if}
               </div>
-            {/if}
-            <div class="status" data-ds-status>{#each st as p, i (i)}{#if i}{' · '}{/if}<span class:amber={p.warn}>{p.text}</span>{/each}</div>
-          </div>
-          <div class="bar-acts" data-ds-actions>
-            {#if da.primary}
-              {@const p = da.primary}
-              <button type="button" class="btn" data-sc="btn-primary" data-ds-primary disabled={!!p.dis} title={p.dis || undefined} onclick={() => dp.act(sel, p.label)}>{p.label}</button>
-            {/if}
-            {#each da.secondary as a (a.label)}
-              <button type="button" class="btn" data-sc="btn-secondary" disabled={!!a.dis} title={a.dis || undefined} onclick={() => dp.act(sel, a.label)}>{a.label}</button>
             {/each}
-            <span class="pmenu" data-ds-menu>
-              <button
-                type="button"
-                class="btn more-md"
-                data-sc="btn-secondary"
-                data-ds-panel-more
-                aria-haspopup="menu"
-                aria-expanded={dp.menu === `panel:${sel.id}`}
-                aria-label={T.rowMenu(sel.name)}
-                title={T.rowMenu(sel.name)}
-                onclick={(e) => (e.stopPropagation(), dp.toggleMenu(`panel:${sel.id}`))}
-              >
-                <Icon name="ellipsis" size={16} />
-              </button>
-              {#if dp.menu === `panel:${sel.id}`}{@render menuList(da.menu, sel, T.rowMenu(sel.name))}{/if}
-            </span>
           </div>
-          <section class="ds-sec" data-ds-info>
-            <div class="sh"><span class="lbl">{IT.section}</span><button type="button" class="link" data-sc="link" data-ds-info-edit onclick={() => void dp.editInfo(sel.id)}>{IT.edit}</button></div>
-            {#if di?.title}<span class="ititle" data-ds-info-title>{di.title}</span>{:else}<span class="mut">{T.noTitle}</span>{/if}
-            <span class="chips">
-              {#if dp.isCurrent(sel)}<InfoChip />{:else if di}<span class="chip-static" data-ds-info-chip>{countText(di.done, di.total)}</span>{/if}
-            </span>
-          </section>
-          <section class="ds-sec">
-            <div class="sh"><span class="lbl">{T.colGenome}</span><button type="button" class="link" data-sc="link" data-ds-genomes onclick={() => dp.editGenomes(sel.id)}>{T.editGenome}</button></div>
-            <span class="chips">
-              {#each g.tags as t (t)}<span class="tag" class:guess={g.guess}>{tagName(t)}</span>{/each}
-            </span>
-          </section>
-          {#if src || fp || opened}
-            <section class="ds-sec">
-              <div class="sh"><span class="lbl">{T.source}</span></div>
-              {#if src}<span class="mono src" data-ds-source>{src}</span>{/if}
-              {#if fp}<span class="mono mut fp" use:glossaryHover={glossaryEntry('fingerprint')} data-ds-fingerprint>{T.fingerprint(fp)}</span>{/if}
-              {#if opened}<span class="mut meta">{opened}</span>{/if}
-            </section>
-          {/if}
-          <section class="ds-sec">
-            <div class="sh"><span class="lbl">{T.recentSteps}</span><button type="button" class="link" data-sc="link" data-ds-open-history onclick={() => void dp.openHistory(sel.id)}>{T.openHistory}</button></div>
-            {#if recent.length}
-              <ol class="hist" data-ds-recent>
-                {#each recent as e, i (i)}<li><span class="step">{dp.label(e)}</span>{#if dp.stepAgo(e)}<span class="mut when">{dp.stepAgo(e)}</span>{/if}</li>{/each}
-              </ol>
-            {:else}
-              <span class="mut">{T.noHistory}</span>
-            {/if}
-          </section>
-        </aside>
+        </div>
       {/if}
-    </div>
-  {/if}
-</div>
-
+    {/if}
+  </div>
 {/if}
 
-{#if dp.orgDialog}<GenomesDialog d={dp.orgDialog} />{/if}
+{#if conf}
+  <div class="scrim" role="presentation">
+    <div class="dialog" role="alertdialog" aria-modal="true" aria-label={conf.title} data-dsp-confirm>
+      <h2>{conf.title}</h2>
+      {#if conf.line}<p>{conf.line}</p>{/if}
+      <div class="foot">
+        {#each conf.buttons as b (b.label)}
+          <button type="button" class="btn" data-sc={b.kind === 'primary' ? 'btn-primary' : b.kind === 'danger' ? 'btn-danger' : 'btn-secondary'} onclick={b.run}>{b.label}</button>
+        {/each}
+      </div>
+    </div>
+  </div>
+{/if}
+{#if dp.picker}<ColumnPicker />{/if}
 
 <style>
-  .root {
+  .page {
     flex: 1 1 auto;
     min-height: 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     background: var(--sc-surface);
+    color: var(--sc-ink);
     font-size: var(--sc-fs-md);
     font-variant-numeric: tabular-nums;
   }
   .head {
-    border-bottom: 1px solid var(--sc-line-soft);
-  }
-  /* the bar is 44 px in both modes (nothing shifts when bulk mode starts); bulk mode tints it */
-  .bar {
+    flex: 0 0 auto;
     box-sizing: border-box;
-    height: 44px;
+    height: 52px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--sc-s-4);
     padding: 0 var(--sc-s-5);
-    overflow: hidden;
-  }
-  .bar.bulkbar {
-    background: var(--sc-accent-soft);
+    border-bottom: 1px solid var(--sc-line-soft);
   }
   h1 {
     margin: 0;
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
+    line-height: var(--sc-lh-tight);
   }
-  .mem {
+  .acts {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: var(--sc-s-3);
-    font-size: var(--sc-fs-sm);
-  }
-  .figure {
-    color: var(--sc-ink);
-  }
-  .track {
-    display: block;
-    width: 160px;
-    height: 6px;
-    border-radius: 3px;
-    background: var(--sc-run-track);
-    overflow: hidden;
-  }
-  .track .fill {
-    display: block;
-    height: 100%;
-    background: var(--sc-ok);
-  }
-  .warn .fill {
-    background: var(--sc-warn);
-  }
-  .warn .figure {
-    color: var(--sc-warn-ink);
-  }
-  .link {
-    display: inline-flex;
-    align-items: center;
-    min-height: 24px;
-    padding: 0 var(--sc-s-1);
-    border: 0;
-    background: transparent;
-    color: var(--sc-link);
-    font: inherit;
-    font-size: var(--sc-fs-sm);
-    cursor: pointer;
-  }
-  .link:hover:not(:disabled) {
-    color: var(--sc-link-hover);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-  }
-  .ask {
-    margin: 0 var(--sc-s-5) var(--sc-s-3);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--sc-s-3);
-    padding: var(--sc-s-2) var(--sc-s-3);
-    border: 1px solid var(--sc-warn-line);
-    border-radius: var(--sc-r-md);
-    background: var(--sc-warn-soft);
-    color: var(--sc-ink);
-    font-size: var(--sc-fs-sm);
-  }
-  .ask-acts {
-    display: flex;
     gap: var(--sc-s-2);
   }
-  .tag.gone {
-    border-color: var(--sc-warn-line);
-    background: var(--sc-warn-soft);
-    color: var(--sc-warn-ink);
-  }
-  .scroll.none {
-    display: flex;
-    flex-direction: column;
-  }
-  .empty {
-    flex: 1 0 auto;
-    padding: var(--sc-s-5) 0;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--sc-s-3);
-    color: var(--sc-muted);
-  }
-  .body {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-  }
-  .scroll {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: auto;
-    scrollbar-gutter: stable;
-  }
-  .tbl {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--sc-fs-md);
-  }
-  th {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    height: 36px;
-    padding: 0 var(--sc-s-3);
-    border-bottom: 1px solid var(--sc-line);
-    background: var(--sc-surface);
-    color: var(--sc-ink-2);
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-    text-align: left;
-    white-space: nowrap;
-  }
-  td {
-    height: 36px;
-    padding: 0 var(--sc-s-3);
-    border-bottom: 1px solid var(--sc-line-soft);
-    color: var(--sc-ink);
-    white-space: nowrap;
-  }
-  .num {
-    text-align: right;
-  }
-  tbody tr {
-    cursor: pointer;
-  }
-  tbody tr:hover:not(.on) {
-    background: var(--sc-surface-2);
-  }
-  tbody tr.on {
-    background: var(--sc-row-selected);
-  }
-  tbody tr.on td:first-child {
-    box-shadow: inset 2px 0 0 var(--sc-accent);
-  }
-  .c-name {
-    min-width: 180px;
-  }
-  .name {
-    font-weight: var(--sc-fw-medium);
-  }
-  .open-tag {
-    display: inline-block;
-    margin-left: var(--sc-s-2);
-    padding: 0 6px;
-    border-radius: 3px;
-    background: var(--sc-accent-soft);
-    color: var(--sc-accent-ink);
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-    line-height: 18px;
-  }
-  .tag {
-    display: inline-block;
-    max-width: 150px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding: 0 6px;
-    border: 1px solid var(--sc-line);
-    border-radius: 3px;
-    color: var(--sc-ink-2);
-    font-size: var(--sc-fs-sm);
-    line-height: 18px;
-    vertical-align: middle;
-  }
-  .tag.guess {
-    border-style: dashed;
-  }
-  .amber {
-    color: var(--sc-warn-ink);
-  }
-  .loc {
-    display: inline-flex;
-    color: var(--sc-ink-2);
-  }
-  .c-more {
-    position: relative;
-    width: 36px;
-    padding: 0 var(--sc-s-1);
-  }
-  /* quiet icon button, 28 px hit area: shown on row hover, keyboard focus within the row, the selected row, and always
-     on a device without hover */
   .more {
-    width: 28px;
-    height: 28px;
+    flex: 0 0 auto;
+    width: var(--sc-h-sm);
+    height: var(--sc-h-sm);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
     border: 0;
+    border-radius: var(--sc-r-sm);
     background: transparent;
     color: var(--sc-ink-2);
-    opacity: 0;
+    cursor: pointer;
   }
-  tbody tr:hover .more,
-  tbody tr:focus-within .more,
-  tbody tr.on .more,
-  .more[aria-expanded='true'] {
-    opacity: 1;
-  }
-  @media (hover: none) {
-    .more {
-      opacity: 1;
-    }
+  .more:hover {
+    background: var(--sc-surface-2);
+    color: var(--sc-ink);
   }
   .menu {
     position: absolute;
-    top: calc(100% - 4px);
+    top: calc(100% + var(--sc-s-1));
     right: 0;
-    z-index: 30;
-    min-width: 200px;
+    z-index: 20;
+    min-width: 180px;
     display: flex;
     flex-direction: column;
-    padding: var(--sc-s-1);
+    padding: var(--sc-s-1) 0;
     border: 1px solid var(--sc-line);
     border-radius: var(--sc-r-md);
     background: var(--sc-surface);
     box-shadow: var(--sc-shadow-2);
-    font-size: var(--sc-fs-md);
-    font-weight: var(--sc-fw-regular);
   }
-  .pmenu .menu {
-    top: calc(100% + 2px);
-  }
-  .menu button {
-    height: 32px;
+  .mitem {
+    height: var(--sc-h-md);
     padding: 0 var(--sc-s-3);
     border: 0;
-    border-radius: var(--sc-r-sm);
     background: transparent;
     color: var(--sc-ink);
     font: inherit;
+    font-size: var(--sc-fs-md);
     text-align: left;
     white-space: nowrap;
     cursor: pointer;
   }
-  .menu button:hover:not(:disabled) {
+  .mitem:hover {
     background: var(--sc-surface-2);
   }
-  .menu button:disabled {
-    color: var(--sc-muted);
-    cursor: default;
-  }
-  .menu button.danger:not(:disabled),
-  .bulk .danger:not(:disabled) {
+  .mitem.danger {
     color: var(--sc-danger-ink);
   }
   .msep {
@@ -653,195 +307,140 @@
     margin: var(--sc-s-1) 0;
     background: var(--sc-line-soft);
   }
-  .bulk {
-    flex: 1 1 auto;
+  .tools {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    min-height: 48px;
     display: flex;
-    flex-wrap: nowrap;
     align-items: center;
-    gap: var(--sc-s-2);
-    font-size: var(--sc-fs-md);
+    gap: var(--sc-s-3);
+    padding: var(--sc-s-2) var(--sc-s-5);
   }
-  .count {
-    margin-right: var(--sc-s-2);
-    color: var(--sc-ink);
-    font-weight: var(--sc-fw-semibold);
+  .filter {
+    width: 240px;
+    height: var(--sc-h-sm);
+    font-size: var(--sc-fs-sm);
   }
-  .clear {
-    margin-left: auto;
+  .segs {
+    display: flex;
+    flex: 0 0 auto;
+    border: 1px solid var(--sc-line-strong);
+    border-radius: var(--sc-r-md);
+    overflow: hidden;
   }
-  .c-check {
-    width: 32px;
-    padding: 0 0 0 var(--sc-s-2);
-  }
-  .chk {
+  .seg {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    cursor: pointer;
-  }
-  .chk input {
-    width: 16px;
-    height: 16px;
-    margin: 0;
-    cursor: pointer;
-  }
-  .link:disabled {
-    color: var(--sc-muted);
-    cursor: default;
-  }
-  .details {
-    flex: 0 0 360px;
-    width: 360px;
-    min-height: 0;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-    display: flex;
-    flex-direction: column;
-    padding: var(--sc-s-4);
-    border-left: 1px solid var(--sc-line-soft);
+    gap: var(--sc-s-1-5);
+    height: var(--sc-h-sm);
+    padding: 0 var(--sc-s-3);
+    border: 0;
     background: var(--sc-surface);
-    color: var(--sc-ink);
-    font-size: var(--sc-fs-md);
-  }
-  .hdr {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-1);
-    padding-bottom: var(--sc-s-3);
-  }
-  .nameline {
-    display: flex;
-    align-items: center;
-    gap: var(--sc-s-1);
-  }
-  .nameline .open-tag {
-    margin-left: var(--sc-s-1);
-  }
-  .dname {
-    margin: 0;
-    min-width: 0;
-    font-size: var(--sc-fs-lg);
-    font-weight: var(--sc-fw-semibold);
-    overflow-wrap: anywhere;
-  }
-  .icon-btn {
-    width: 28px;
-    height: 28px;
     color: var(--sc-ink-2);
-  }
-  .status {
-    color: var(--sc-muted);
+    font: inherit;
     font-size: var(--sc-fs-sm);
+    cursor: pointer;
   }
-  .status .amber {
-    color: var(--sc-warn-ink);
+  .seg + .seg {
+    border-left: 1px solid var(--sc-line-strong);
   }
-  .rn {
-    width: 100%;
+  .seg.on {
+    background: var(--sc-accent-soft);
+    color: var(--sc-accent-ink);
   }
-  .err {
-    color: var(--sc-danger-ink);
-    font-size: var(--sc-fs-sm);
-  }
-  .bar-acts {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: var(--sc-s-2);
-    padding-bottom: var(--sc-s-3);
-  }
-  .pmenu {
-    position: relative;
-    margin-left: auto;
-  }
-  .more-md {
-    width: var(--sc-h-md);
-    padding: 0;
-  }
-  .ds-sec {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sc-s-1);
-    padding: var(--sc-s-3) 0;
-    border-top: 1px solid var(--sc-line-soft);
-    overflow-wrap: anywhere;
-  }
-  .sh {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--sc-s-2);
-  }
-  .lbl {
-    color: var(--sc-ink-2);
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-semibold);
-  }
-  .src {
-    color: var(--sc-ink);
-    font-size: 13px;
-  }
-  .fp {
-    font-size: var(--sc-fs-sm);
-  }
-  .mut {
+  .num {
     color: var(--sc-muted);
   }
-  .meta {
-    font-size: var(--sc-fs-sm);
+  .grow {
+    flex: 1 1 auto;
   }
-  .chips {
-    display: flex;
+  .store {
+    display: inline-flex;
+    align-items: center;
     flex-wrap: wrap;
-    align-items: center;
-    gap: var(--sc-s-1);
-  }
-  .chips:empty {
-    display: none;
-  }
-  .ititle {
-    color: var(--sc-ink);
-  }
-  .chip-static {
-    padding: 2px 8px;
-    border: 1px solid var(--sc-line);
-    border-radius: 999px;
+    justify-content: flex-end;
+    gap: var(--sc-s-half);
+    color: var(--sc-muted);
     font-size: var(--sc-fs-sm);
+    white-space: nowrap;
   }
-  .hist {
-    margin: 0;
+  .link {
     padding: 0;
-    list-style: none;
+    border: 0;
+    background: transparent;
+    color: var(--sc-link);
+    font: inherit;
+    font-size: inherit;
+    cursor: pointer;
+  }
+  .empty {
     display: flex;
     flex-direction: column;
-    gap: var(--sc-s-1);
+    align-items: center;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-12) var(--sc-s-5);
+    color: var(--sc-muted);
   }
-  .hist li {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: var(--sc-s-3);
-  }
-  .hist .when {
-    flex: 0 0 auto;
-    font-size: var(--sc-fs-sm);
-  }
-  .sumline {
-    padding-bottom: var(--sc-s-3);
+  .empty h2 {
+    margin: 0;
+    color: var(--sc-ink);
     font-size: var(--sc-fs-lg);
     font-weight: var(--sc-fw-semibold);
   }
-  .names {
+  .empty p {
     margin: 0;
-    padding: var(--sc-s-3) 0 0;
-    border-top: 1px solid var(--sc-line-soft);
-    list-style: none;
+  }
+  .scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .table {
     display: flex;
     flex-direction: column;
+    min-width: max-content;
+  }
+  .tr {
+    display: grid;
+    grid-template-columns: minmax(240px, 2.4fr) 132px minmax(120px, 1.2fr) minmax(140px, 1.4fr) minmax(180px, 1.5fr) 112px 160px;
+    align-items: center;
+    column-gap: var(--sc-s-3);
+    box-sizing: border-box;
+    padding: 0 var(--sc-s-5);
+    border-bottom: 1px solid var(--sc-line-soft);
+  }
+  .head-row {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    height: 36px;
+    background: var(--sc-surface);
+    border-top: 1px solid var(--sc-line-soft);
+    border-bottom-color: var(--sc-line);
+  }
+  .th {
+    min-width: 0;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-medium);
+    white-space: nowrap;
+  }
+  .th.num,
+  .td.num {
+    text-align: right;
+    justify-content: flex-end;
+  }
+  .thb {
+    display: inline-flex;
+    align-items: center;
     gap: var(--sc-s-1);
-    overflow-wrap: anywhere;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
   }
   .sr {
     position: absolute;
@@ -849,5 +448,215 @@
     height: 1px;
     overflow: hidden;
     clip: rect(0 0 0 0);
+  }
+  .sec {
+    display: flex;
+    align-items: center;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 var(--sc-s-2);
+    border-bottom: 1px solid var(--sc-line-soft);
+    background: var(--sc-surface-2);
+  }
+  .sec-cell {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-3);
+    padding-left: var(--sc-s-3);
+  }
+  .sec-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1-5);
+    height: var(--sc-h-sm);
+    padding: 0 var(--sc-s-1);
+    border: 0;
+    border-radius: var(--sc-r-sm);
+    background: transparent;
+    color: var(--sc-ink);
+    font: inherit;
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-semibold);
+    cursor: pointer;
+  }
+  .chev {
+    display: inline-flex;
+    transition: transform var(--sc-dur-1) var(--sc-ease);
+  }
+  .chev.shut {
+    transform: rotate(-90deg);
+  }
+  .sec-num {
+    color: var(--sc-muted);
+    font-weight: var(--sc-fw-regular);
+  }
+  .sec-empty {
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  .row {
+    min-height: 56px;
+    cursor: pointer;
+  }
+  .row:hover,
+  .row:focus-visible {
+    background: var(--sc-surface-2);
+  }
+  .row:focus-visible {
+    outline: 2px solid var(--sc-focus);
+    outline-offset: -2px;
+  }
+  .td {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+  }
+  .ell {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .muted {
+    color: var(--sc-muted);
+  }
+  .name {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: var(--sc-s-half);
+    padding: var(--sc-s-2) 0;
+  }
+  .name-line {
+    display: flex;
+    align-items: center;
+    gap: var(--sc-s-1-5);
+    min-width: 0;
+  }
+  .name-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: var(--sc-fw-medium);
+  }
+  .raw {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 var(--sc-s-1);
+    border-radius: var(--sc-r-sm);
+    background: var(--sc-surface-sunk);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+    font-weight: var(--sc-fw-regular);
+  }
+  .lin {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sc-ink-2);
+    font-size: var(--sc-fs-sm);
+  }
+  .sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
+  }
+  .tags {
+    flex-wrap: wrap;
+    gap: var(--sc-s-1-5);
+  }
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    font-size: var(--sc-fs-sm);
+    white-space: nowrap;
+  }
+  .tag-open {
+    height: 20px;
+    padding: 0 var(--sc-s-2);
+    border-radius: var(--sc-r-full);
+    background: var(--sc-accent-soft);
+    color: var(--sc-accent-ink);
+    font-weight: var(--sc-fw-medium);
+  }
+  .tag-unsaved {
+    color: var(--sc-ink-2);
+  }
+  .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--sc-r-full);
+    background: var(--sc-warn);
+  }
+  .tag-stored {
+    height: 20px;
+    padding: 0 var(--sc-s-2);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-full);
+    color: var(--sc-muted);
+  }
+  .tag-muted {
+    color: var(--sc-muted);
+  }
+  .tag-warn {
+    color: var(--sc-warn-ink);
+  }
+  .when {
+    color: var(--sc-ink-2);
+    white-space: nowrap;
+  }
+  .act {
+    justify-content: flex-end;
+    gap: var(--sc-s-1);
+    overflow: visible;
+    visibility: hidden;
+  }
+  .row:hover .act,
+  .row:focus-within .act,
+  .row.menu-open .act {
+    visibility: visible;
+  }
+  .rel {
+    position: relative;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--sc-scrim);
+  }
+  .dialog {
+    width: 480px;
+    max-width: calc(100vw - var(--sc-s-8));
+    display: flex;
+    flex-direction: column;
+    gap: var(--sc-s-2);
+    padding: var(--sc-s-5);
+    border-radius: var(--sc-r-lg);
+    background: var(--sc-surface);
+    box-shadow: var(--sc-shadow-3);
+  }
+  .dialog h2 {
+    margin: 0;
+    font-size: var(--sc-fs-lg);
+    font-weight: var(--sc-fw-semibold);
+  }
+  .dialog p {
+    margin: 0;
+    color: var(--sc-ink-2);
+  }
+  .foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sc-s-2);
+    padding-top: var(--sc-s-3);
   }
 </style>

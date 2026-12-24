@@ -93,6 +93,10 @@ class DatasetInfoState {
   private forSummary: DatasetSummary | null = null;
   private forBy: string | null = null;
   private forId: string | null = null;
+  /** the info read is the current dataset's (not one left since) */
+  get forCurrent(): boolean {
+    return this.forId === datasets.currentId;
+  }
   private loading: Promise<void> | null = null;
   /** the Info sub-page is open (Datasets › name › Info) */
   page = $state(false);

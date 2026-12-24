@@ -128,6 +128,7 @@
     "test:open-return": "node scripts/test-open-return.mjs",
     "test:dataset-info": "node scripts/test-dataset-info.mjs",
     "test:dataset-info-ui": "node scripts/test-dataset-info-ui.mjs",
+    "test:datasets-page-ui": "node scripts/test-datasets-page-ui.mjs",
     "test:keep-drop": "node scripts/test-keep-drop.mjs",
     "test:wf-keep-drop": "node scripts/test-wf-keep-drop.mjs",
     "test:plugin-workflows": "node scripts/test-plugin-workflows.mjs",

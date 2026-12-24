@@ -402,7 +402,7 @@ class Steps {
   /** Called with an item's key when its panel state arrived (Show on plot fetches its mask again for edited filters). */
   panelHooks: ((key: string) => void)[] = [];
   /** Called after the open dataset was exported as .h5ad (the switcher marks it Saved). */
-  exportedHooks: (() => void)[] = [];
+  exportedHooks: ((file?: string) => void)[] = [];
   /** Called when a step's run (not an action) ends, with its item key and how (the step queue: a failed or stopped
    *  step's dependents don't run). After Stop, at once (the restore goes on). */
   endHooks: ((key: string, end: RunEnd) => void)[] = [];
@@ -1907,7 +1907,7 @@ class Steps {
       this.exportBlob = { id, blob };
       saveBlob(file, blob);
       if (copy) copy.done();
-      else for (const h of this.exportedHooks) h();
+      else for (const h of this.exportedHooks) h(file);
       log.event(`${H5AD_LABEL} · ${file} · done · ${fmtSec(secs)} · ${fmtSize(blob.size)}${copy ? ' · from browser storage' : ''}`);
       toasts.push('success', `Export ready: ${file}`, {
         label: 'Download',
