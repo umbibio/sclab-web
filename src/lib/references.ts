@@ -333,14 +333,16 @@ export function assignByTable(names: readonly string[], comps: readonly { id: st
 export const FOUND_NOTABLE = 0.9;
 
 /** The line under Components with an open dataset (sclab's assign_summary): "synthetic_3k · 98% of genes found in this
- *  reference" (muted), or "synthetic_3k · 312 genes not in this reference" (amber) under 90% found. Whole percents,
+ *  reference" (muted), "synthetic_3k · 312 of 18,210 genes not in this reference" (amber) under 90% found, or "synthetic_3k
+ *  · none of 8,799 genes found in this reference · check the gene IDs or the reference" (amber). Whole percents,
  *  rounded down; the dataset's name without its extension. */
 export function datasetLine(dataset: string, rows: readonly SummaryRow[]): { text: string; warn: boolean } {
   const name = dataset.replace(/\.(h5ad|h5|zarr|loom|h5mu)$/i, '');
   const total = rows.reduce((a, r) => a + r.n_genes, 0);
   const missing = rows.find((r) => r.component == null)?.n_genes ?? 0;
   const found = total ? (total - missing) / total : 1;
-  if (found < FOUND_NOTABLE) return { text: REF_TEXT.notInDataset(name, missing), warn: true };
+  if (total && missing === total) return { text: REF_TEXT.noneFound(name, total), warn: true };
+  if (found < FOUND_NOTABLE) return { text: REF_TEXT.notInDataset(name, missing, total), warn: true };
   return { text: REF_TEXT.foundIn(name, Math.floor(found * 100 + 1e-9)), warn: false };
 }
 
@@ -713,7 +715,10 @@ export const REF_TEXT = {
   genomeTwice: (name: string) => `Already in this reference · ${name}`, // invented
   /** under Components with an open dataset (sclab's assign_summary; Mockups 2026-12-24) */
   foundIn: (dataset: string, pct: number) => `${dataset} · ${pct}% of genes found in this reference`,
-  notInDataset: (dataset: string, n: number) => `${dataset} · ${plural(n, 'gene')} not in this reference`,
+  notInDataset: (dataset: string, n: number, total: number) =>
+    `${dataset} · ${n.toLocaleString('en-US')} of ${plural(total, 'gene')} not in this reference`,
+  noneFound: (dataset: string, total: number) =>
+    `${dataset} · none of ${plural(total, 'gene')} found in this reference · check the gene IDs or the reference`,
   // GAF file… (the spec has the menu item only; invented)
   gafTitle: 'Import GAF file',
   gaf: 'GAF file',

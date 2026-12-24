@@ -100,12 +100,12 @@ const un = (n, total) => [{ component: 'genome:SYN1', kind: 'genome', n_genes: t
 eq(
   [R.datasetLine('pbmc-12k.h5ad', rows), R.datasetLine('synthetic_3k.h5ad', un(312, 15600)), R.datasetLine('d', un(12, 40000)), R.datasetLine('d.zarr', un(0, 10)), R.datasetLine('d', un(10, 100)), R.datasetLine('d', un(11, 100))],
   [
-    { text: 'pbmc-12k · 2 genes not in this reference', warn: true },
+    { text: 'pbmc-12k · 2 of 6 genes not in this reference', warn: true },
     { text: 'synthetic_3k · 98% of genes found in this reference', warn: false },
     { text: 'd · 99% of genes found in this reference', warn: false },
     { text: 'd · 100% of genes found in this reference', warn: false },
     { text: 'd · 90% of genes found in this reference', warn: false },
-    { text: 'd · 11 genes not in this reference', warn: true },
+    { text: 'd · 11 of 100 genes not in this reference', warn: true },
   ],
   'the dataset line',
 );
@@ -120,7 +120,8 @@ const ensg = Array.from({ length: 2000 }, (_, i) => `ENSG${String(i + 1).padStar
 const small = { ids: ensg.slice(0, 47).map((x) => `${x}.7`), names: ensg.slice(0, 47).map((_, i) => `S${i}`) };
 const byIds = R.assignByTable(ensg, [{ id: 'builtin:GRCh38', index: small }], [{ id: 'extra:GFP', genes: ['GFP'] }]);
 eq(byIds.map((r) => [r.component, r.n_genes]), [['builtin:GRCh38', 47], ['extra:GFP', 0], [null, 1953]], 'ENSG ids against 47 genes: 47 found (versions stripped), the rest not');
-eq(R.datasetLine('synthetic_3k_ensg.h5ad', byIds), { text: 'synthetic_3k_ensg · 1,953 genes not in this reference', warn: true }, '…amber, not "97% found"');
+eq(R.datasetLine('synthetic_3k_ensg.h5ad', byIds), { text: 'synthetic_3k_ensg · 1,953 of 2,000 genes not in this reference', warn: true }, '…amber, not "97% found"');
+eq(R.datasetLine('x.h5ad', un(8799, 8799)), { text: 'x · none of 8,799 genes found in this reference · check the gene IDs or the reference', warn: true }, 'none found: the hint');
 eq(R.assignByTable(['GFP', 'S1', 'x.2'], [{ id: 'g1', index: small }, { id: 'g2', index: { ids: ['x'], names: [''] } }], [{ id: 'extra:GFP', genes: ['GFP'] }]).map((r) => [r.component, r.n_genes]), [['g1', 1], ['g2', 1], ['extra:GFP', 1], [null, 0]], 'extras exactly, components in order, versions stripped on both sides');
 
 // ---------------------------------------------------------------- load()'s reference checks (the JS fallback; sclab's with Python)
