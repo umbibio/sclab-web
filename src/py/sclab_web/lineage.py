@@ -16,7 +16,6 @@ X (``signature_layer``; the layer name is not hashed): the exact integer sum whe
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 
 SCHEMA = "sclab.lineage/1"
@@ -79,13 +78,10 @@ def content_signature(adata) -> tuple[str, str]:
 
 
 def history_hash(history: list) -> str:
-    """The History's hash as sclab's lineage records it (``sclab.dataset.processor._history.history_hash``: sha256 hex
-    of the successful entries' step and params); a fallback of the same idea for an sclab without it."""
-    try:
-        from sclab.dataset.processor._history import history_hash as _hh
-    except ImportError:  # pragma: no cover (sclab < 0.5.0.dev94)
-        rows = [{"step": e.get("step"), "params": e.get("params") or {}} for e in history if not e.get("status") or e.get("status") == "success"]
-        return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()
+    """The History's hash as sclab's lineage records it (``sclab.history_hash``: sha256 hex of the successful entries'
+    step and params)."""
+    from sclab import history_hash as _hh
+
     return _hh(history)
 
 
