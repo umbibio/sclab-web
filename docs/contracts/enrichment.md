@@ -49,7 +49,7 @@ Then sclab's own.
 - The summary's `gene_set_columns` maps column → id. It comes from `uns["sclab"]["gene_set_scores"]` and covers only the columns still in obs.
 - Labels: "% <set name>", "% Human", "% <extra name>". Elsewhere they show:
   - Color picker: a "Gene sets" optgroup with entries like "% Mitochondrial · pct_counts_gene_set_Mitochondrial"
-  - Columns panel: a muted "gene set" tag, with the label as its tooltip
+  - Columns panel: named by its label ("% Mitochondrial", the column name as tooltip), a muted "gene set" tag on the second line
 
 ## QC: gene set filters
 
@@ -118,11 +118,11 @@ The result's name is the run's Name, or "Enrichment · ORA · GO BP + Bradyzoite
 
 Opening a result (a run, View results, a term in the inspector) also selects it in the inspector's Results tab.
 
-Lists: the Dots column heads and the table's List column leave out the "<identity> · " every list shares; the direction stays visible ("leiden 2 · up"). The full label is the tooltip. With 6 or more lists the columns are 72px; heads rotate 45° when one is wider than its column. The legend has its own column; the grid scrolls sideways.
+Lists: the Dots column heads and the table's List column leave out the "<identity> · " every list shares; the direction stays visible ("leiden 2 · up"). The full label is the tooltip. With 6 or more lists the columns are 72px; heads rotate 45° when one is wider than its column. The legend has its own column. The grid is one scroller: its height counts the head (20 rows show), the head stays on top and the term labels on the left.
 
 Expanded rows show the genes as chips with "Copy genes": ORA the genes found, GSEA the leading edge.
 
-History shows Gene sets' and Enrichment's params short: sets, collections and gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"), the written columns by name, no genome library. The entry keeps them whole.
+History finds the step by name (an entry records sclab's description, "Gene Set Scores", "Enrichment") and shows Gene sets' and Enrichment's params short: sets, collections and gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"), the written columns by name, no genome library. The entry keeps them whole. Any step's value over 2,000 characters shows as "[N items]", "{N keys}" or cut text.
 
 | Method | Returns |
 | --- | --- |

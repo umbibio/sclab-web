@@ -14,3 +14,4 @@ export { enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext } from '../sr
 export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
 export { plots } from '../src/lib/state/plots.svelte';
+export { rowParams } from '../src/lib/ui/history/historyRows';

@@ -8,7 +8,7 @@ import { columns } from '../../state/columns.svelte';
 import { entryText } from '../../state/expression';
 import { gpHistoryParams } from '../../state/gpSelection';
 import { basisName } from '../../state/plots.svelte';
-import { fmtSec, type RunAttempt } from '../../state/steps.svelte';
+import { fmtSec, steps, type RunAttempt } from '../../state/steps.svelte';
 import { rowStep } from '../../state/doubletMulti';
 import { fileSegments, HistoryFile, HistoryResource, resourceSegments, segmentsText, type Segment } from '../../files';
 import { historyFile, historyFiles } from '../../state/files.svelte';
@@ -87,7 +87,25 @@ const key = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, '_');
 const fmtShape = (s: Shape) => (s ? `${fmtInt(s[0])} × ${fmtInt(s[1])}` : '—');
 const fmtAt = (iso: string | null | undefined) => (iso && !Number.isNaN(Date.parse(iso)) ? new Date(iso).toLocaleString() : '');
 
+/** A value History shows raw up to BIG characters; past that: "[1,204 items]", "{12 keys}", or the text cut ("…"). */
+const BIG = 2000;
+function bigValue(v: unknown): string | null {
+  if (Array.isArray(v) && v.length > 200) return `[${fmtInt(v.length)} items]`;
+  if (typeof v === 'string') return v.length > BIG ? `${v.slice(0, 200)}…` : null;
+  if (!v || typeof v !== 'object' || v instanceof HistoryFile || v instanceof HistoryResource) return null;
+  let n = 0;
+  try {
+    n = JSON.stringify(v)?.length ?? 0;
+  } catch {
+    n = Infinity;
+  }
+  if (n <= BIG) return null;
+  return Array.isArray(v) ? `[${fmtInt(v.length)} items]` : `{${fmtInt(Object.keys(v).length)} keys}`;
+}
+
 function fmtValue(v: unknown): string {
+  const big = bigValue(v);
+  if (big !== null) return big;
   if (v === null || v === undefined) return 'None';
   if (typeof v === 'boolean') return v ? 'True' : 'False';
   if (Array.isArray(v)) {
@@ -114,6 +132,14 @@ export const fmtParams = (p: Record<string, unknown> | null | undefined): string
 
 const plain = (text: string | null): Segment[] | null => (text === null ? null : [{ text }]);
 
+/** Gene sets' and Enrichment's params short (geneSetHistoryParams), the step found by its name whatever the entry
+ *  records (sclab: the description, "Gene Set Scores"; the mock's "Gene-set enrichment"). */
+function gsSegments(step: string, p: Record<string, unknown> | null | undefined): Segment[] | null {
+  const name = steps.list.find((x) => x.name === step || x.description === step || x.label === step)?.name ?? step;
+  const short = geneSetHistoryParams(name, p);
+  return short ? fmtParamSegments(short) : null;
+}
+
 /** A row's params in parts (rowParams as text): the selection steps as words ("keep · 2,340 cells · leiden 0–3 + lasso on
  *  UMAP"; a Keep / Drop slot's run, `e` its entry with a slot: "in_bam_qc is true · 71 of 300 cells"), Layer roles and
  *  Transform layer ("analyze with logcounts · raw counts: counts", "counts ← rebuild(logcounts) · 6,558 exact"), else
@@ -128,7 +154,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
-  (geneSetHistoryParams(step, p) ? fmtParamSegments(geneSetHistoryParams(step, p)) : null) ??
+  gsSegments(step, p) ??
   fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */

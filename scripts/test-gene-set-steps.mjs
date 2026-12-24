@@ -35,7 +35,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel } = U;
+const { rowParams, plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -233,6 +233,15 @@ eq(/^Enrichment · (no significant terms|[\d,]+ significant terms?)$/.test(lastT
 await results.reload();
 eq(results.list.some((r) => r.kind === 'enrichment'), true, 'the result listed');
 await until(() => plots.tabs.some((x) => x.kind === 'enrichment'), 'the result opened in a plot tab');
+
+// History: the mock's Enrichment entry (its description "Gene-set enrichment") is summarised by the step's name; any
+// big value is cut whatever the step
+const enEntry = MOCK_SUMMARY.history.findLast((h) => steps.list.find((x) => x.name === 'enrichment')?.description === h.step);
+eq(!!enEntry, true, 'History: the mock records Enrichment under its description');
+const enText = rowParams(enEntry.step, enEntry.params);
+eq([enText.length < 2000, enText.includes('"genes"'), /collections=\[.*\(\d[\d,]* sets?\)/.test(enText)], [true, false, true], `History: Enrichment short (${enText.length} chars)`);
+const big = rowParams('Some step', { table: Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, 'x'.repeat(20)])), ids: Array.from({ length: 500 }, (_, i) => i), note: 'y'.repeat(5000), n: 3 });
+eq(big, `table={300 keys}, ids=[500 items], note=${'y'.repeat(200)}…, n=3`, 'History: big values cut');
 
 console.log(`test-gene-set-steps: ${n} checks passed`);
 process.exit(0);

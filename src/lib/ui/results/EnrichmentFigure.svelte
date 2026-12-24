@@ -37,6 +37,8 @@
   const rotate = $derived(many && headW > COL - 8);
   /** the rotated heads' rise (and overhang past the last column) */
   const rise = $derived(rotate ? Math.ceil(Math.min(ROT_MAX, headW) * Math.SQRT1_2) + 16 : 0);
+  /** the grid's height: 20 rows and a plain head in 340px; the rotated heads' rise and the sideways scrollbar on top */
+  const gridMax = $derived(340 + (rotate ? rise - 20 : 0) + (many ? 16 : 0));
   const colTpl = $derived(many ? `minmax(160px,260px) repeat(${nLists},var(--sc-w-col-sm))` : `minmax(160px,260px) repeat(${nLists},minmax(64px,96px))`);
   const dotStyle = (k: number, q: number, sig: boolean) => {
     const d = dotSize(k, kMax);
@@ -51,9 +53,9 @@
 
 {#if fig === 'dots'}
   <div class="dots">
-    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" style={rotate ? `padding-right:${rise}px` : ''}>
-      <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px` : ''}">
-        <span></span>
+    <div class="grid" role="img" aria-label="Top terms by list · dot size genes found · color −log10 q" style="max-height:{gridMax}px">
+      <div class="headrow" class:rot={rotate} style="grid-template-columns:{colTpl};{rotate ? `height:${rise}px;padding-right:${rise}px` : ''}">
+        <span class="corner"></span>
         {#each view.dots.lists as l (l)}
           <span class="colhead" title={label(l)}>{#if rotate}<span class="rt">{head(l)}</span>{:else}{head(l)}{/if}</span>
         {/each}
@@ -108,21 +110,37 @@
     display: flex;
     align-items: flex-start;
     gap: var(--sc-s-6);
-    max-height: 340px;
-    overflow: auto;
-    scrollbar-gutter: stable;
   }
+  /* the one scroller, both ways: the head stays on top, the term labels on the left, the legend outside */
   .grid {
     flex: 0 1 auto;
     display: flex;
     flex-direction: column;
     min-width: 0;
-    overflow-x: auto;
+    overflow: auto;
+    scrollbar-gutter: stable;
+  }
+  .headrow,
+  .row {
+    width: max-content;
+    min-width: 100%;
+    box-sizing: border-box;
   }
   .headrow {
+    position: sticky;
+    top: 0;
+    z-index: 2;
     display: grid;
     align-items: end;
     padding-bottom: var(--sc-s-1);
+    background: var(--sc-surface);
+  }
+  .corner {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    align-self: stretch;
+    background: var(--sc-surface);
   }
   .colhead {
     padding: 0 var(--sc-s-half);
@@ -157,6 +175,10 @@
     height: 16px;
   }
   .rowlabel {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--sc-surface);
     min-width: 0;
     padding-right: var(--sc-s-2);
     overflow: hidden;
