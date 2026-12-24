@@ -905,7 +905,8 @@ export interface PanelState {
   running: boolean;
   actions: Record<string, { enabled: boolean; tooltip: string }>;
   /** sclab's estimate (dev26+) for a run with these values: peak memory above the current heap and a rough
-   *  single-threaded time; both null for a step without a model. null while the step can't run; absent before dev26. */
+   *  single-threaded time; both null for a step without a model. null while the step can't run; absent before dev26.
+   *  The time of DE's cell-level tests is rpc's own (_de_seconds). */
   estimate?: StepResources | null;
   /** distributions the current params need that aren't installed (dev27+, e.g. ["pydeseq2"] for DE's
    *  pseudobulk_deseq2), [] otherwise */
