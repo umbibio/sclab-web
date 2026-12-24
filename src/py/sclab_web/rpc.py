@@ -2049,7 +2049,7 @@ def _unset(step: str, slot: str | None, names: list) -> None:
 # with a reference group or a cell identity it is far over (25,674 cells, one group vs a reference within 3 identities:
 # 16 s for a 1.4 s run). Ours charges a contrast the cells it reads. Fitted on synthetic data (3k-26k cells, 2k and 6k
 # genes, 670 and 2,000 values per cell, 2-81 contrasts; sclab dev89, one thread): wilcoxon natively within 25 % on runs
-# over 1 s; t-test 0.5 and logreg 2.5 times that; Pyodide 3.5 times native. Pseudobulk keeps sclab's (within about 2x in
+# over 1 s; t-test 0.5 and logreg 2.5 times that; Pyodide 3.5 times native. Pseudobulk keeps sclab's (within about 3x in
 # Pyodide). Memory stays sclab's.
 _DE_TIME_FACTOR = {"wilcoxon": 1.0, "t-test": 0.5, "t-test_overestim_var": 0.5, "logreg": 2.5}
 _DE_WASM_FACTOR = 3.5
