@@ -17,6 +17,8 @@
   import InfoChip from './InfoChip.svelte';
 
   let { row }: { row: DsRow } = $props();
+  /** + Add species: a new row's select, saved once a species is chosen */
+  let adding = $state(false);
 
   // strings of the Info tab (Mockups datasets-page-mock.md, "Info tab")
   const S = {
@@ -137,7 +139,16 @@
             <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => void setSpecies(species.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
           </div>
         {/each}
-        <button type="button" class="link" data-sc="link" onclick={() => void setSpecies([...species, { organism: reg.organisms[0]?.id ?? '', strain: '' }].filter((x) => x.organism))}>{S.addSpecies}</button>
+        {#if adding}
+          <div class="sprow">
+            <select class="field" data-sc="field" name="species-new" aria-label={S.species} value="" onchange={(e) => ((adding = false), void setSpecies([...species, { organism: e.currentTarget.value, strain: '' }].filter((x) => x.organism)))}>
+              <option value="">{S.chooseSpecies}</option>
+              {#each reg.organisms.filter((o) => !species.some((x) => x.organism === o.id)) as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
+            </select>
+          </div>
+        {:else}
+          <button type="button" class="link" data-sc="link" onclick={() => (adding = true)}>{S.addSpecies}</button>
+        {/if}
         <span class="muted small">{S.strainNote}</span>
       </div>
     </div>
