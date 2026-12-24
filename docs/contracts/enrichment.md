@@ -19,7 +19,7 @@ sclab-web-mockups `layouts/enrichment-mock.md` (board `project/Enrichment.dc.htm
 - The QC sets, lists and collections offered are those of the reference's components, grouped as "Human · GRCh38":
   - the genome's common name, else the species shortened ("T. gondii")
   - then the component's tag
-- With no reference, a grey note shows: "This dataset has no reference · set one in Dataset info".
+- With no reference, a grey note shows: "This dataset has no reference" with "Open Genomes" (the app has no Reference field yet; the mock's "set one in Dataset info" waits for it).
 
 ## Gene sets
 
@@ -114,7 +114,15 @@ With no DE result, sclab's own reason shows instead ("Run Differential Expressio
 - collections, with `short`: "GO BP", or the collection's name
 - `has_go`, `de`, `alpha`, `n_tests`, `n_sig`
 
-The result's name is the run's Name, or "Enrichment · ORA · GO BP + Bradyzoite markers". A numbered key gets " · 2".
+The result's name is the run's Name, or "Enrichment · ORA · GO BP + Bradyzoite markers". A rerun adds a result; a name that repeats gets " (2)", " (3)" in run order ("Enrichment · ORA · GO BP (2)"), whatever number the key has.
+
+Opening a result (a run, View results, a term in the inspector) also selects it in the inspector's Results tab.
+
+Lists: the Dots column heads and the table's List column leave out the "<identity> · " every list shares; the direction stays visible ("leiden 2 · up"). The full label is the tooltip. With 6 or more lists the columns are 72px; heads rotate 45° when one is wider than its column. The legend has its own column; the grid scrolls sideways.
+
+Expanded rows show the genes as chips with "Copy genes": ORA the genes found, GSEA the leading edge.
+
+History shows Gene sets' and Enrichment's params short: sets, collections and gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"), the written columns by name, no genome library. The entry keeps them whole.
 
 | Method | Returns |
 | --- | --- |

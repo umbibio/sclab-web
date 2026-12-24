@@ -65,7 +65,7 @@
   const ontoF = $derived(ontoP ? fileParamField(ontoP) : null);
   const noteColl = $derived(
     !ctx
-      ? { text: GS_TEXT.noRef, link: GS_TEXT.noRefLink, onlink: () => void dsInfo.openPage() }
+      ? { text: GS_TEXT.noRef, link: GS_TEXT.openGenomes, onlink: () => ui.goto('genomes') }
       : !collAll.length
         ? { text: T.noColl(ctx.ref.name), link: GS_TEXT.openGenomes, onlink: () => ui.goto('genomes') }
         : null,
@@ -75,7 +75,7 @@
 {#snippet seg(id: string, label: string, opts: [string, string][], cur: string, set: (v: string) => void, off: Record<string, string> = {})}
   <div class="fld">
     <span class="lbl" id={id}>{label}</span>
-    <div class="seg" role="radiogroup" aria-labelledby={id} style="grid-template-columns: repeat({opts.length}, minmax(0, 1fr))">
+    <div class="seg" role="radiogroup" aria-labelledby={id} style="grid-template-columns: repeat({opts.length}, minmax(max-content, 1fr))">
       {#each opts as [v, l] (v)}
         <button
           type="button"
@@ -297,7 +297,7 @@
     color: var(--sc-muted);
   }
   .num {
-    width: calc(var(--sc-w-col-md) + var(--sc-s-6));
+    width: var(--sc-w-col-md);
   }
   .rng {
     flex: 0 0 auto;

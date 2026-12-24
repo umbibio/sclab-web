@@ -1,6 +1,6 @@
 <!-- Gene sets' fields (sclab's gene_set_scores; enrichment-mock.md "Gene sets"; StepPanel renders them instead of the
      generic ones): the muted "Reference · Human + T. gondii", the reference's QC sets grouped by component ("3 of 3"),
-     or the note (no reference: Dataset info; no QC sets: Open Genomes); "Score each genome" with its hint (no reference:
+     or the note (no reference: Open Genomes; no QC sets: Open Genomes); "Score each genome" with its hint (no reference:
      disabled, "Needs a reference"); Layer; Writes, one line per column ("% Mitochondrial · pct_counts_gene_set_…", an
      existing one tagged "replaces"). State: state/geneSetSteps.svelte.ts. -->
 <script lang="ts">
@@ -33,7 +33,7 @@
   const layerP = $derived(steps.schema(key)?.params.find((p: ParamSchema) => p.name === 'layer'));
   const note = $derived(
     !ctx
-      ? { text: T.noRef, link: T.noRefLink, onlink: () => void dsInfo.openPage() }
+      ? { text: T.noRef, link: T.openGenomes, onlink: () => ui.goto('genomes') }
       : !all.length
         ? { text: T.noQc(ctx.ref.name), link: T.openGenomes, onlink: () => ui.goto('genomes') }
         : null,
@@ -105,6 +105,7 @@
   }
   .chk input {
     margin: 0;
+    accent-color: var(--sc-ink);
   }
   .chk .off {
     color: var(--sc-faint);

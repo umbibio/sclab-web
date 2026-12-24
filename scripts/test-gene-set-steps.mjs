@@ -67,6 +67,11 @@ eq(G.writesOf([{ id: 'gene_set:Mito', label: '% Mito' }], [{ id: 'builtin:ME49',
   { id: 'gene_set:Mito', label: '% Mito', col: 'pct_counts_gene_set_Mito', rep: false },
   { id: 'builtin:ME49', label: '% T. gondii', col: 'pct_counts_builtin_ME49', rep: true },
 ], 'Writes: sets then genomes, existing ones replaced');
+eq(G.geneSetHistoryParams('gene_set_scores', { sets: [{ id: 'gene_set:Mito', name: 'Mitochondrial', genes: ['a', 'b'] }], layer: 'counts', registry: { version: 2 }, columns: { pct_counts_gene_set_Mito: 'gene_set:Mito' } }),
+  { sets: ['Mitochondrial (2 genes)'], layer: 'counts', columns: ['pct_counts_gene_set_Mito'] }, 'History: Gene sets by name and count, no library');
+eq(G.geneSetHistoryParams('enrichment', { method: 'ora', collections: [{ id: 'c', name: 'Markers A', sets: [{ id: 's', genes: { __summary__: 'list', len: 60 } }] }], gene_lists: { Mine: ['x'] } }),
+  { method: 'ora', collections: ['Markers A (1 set)'], gene_lists: ['Mine (1 gene)'] }, 'History: Enrichment collections and gene lists by name and count');
+eq(G.geneSetHistoryParams('pca', { n: 1 }), null, 'History: other steps untouched');
 eq([G.probErr('0.05'), G.probErr('0'), G.probErr('1.5'), G.nonnegErr('-1'), G.permErr('10,000'), G.permErr('50'), G.seedErr('1.5')], ['', 'Use a number above 0, up to 1', 'Use a number above 0, up to 1', 'Use 0 or more', '', 'Use a whole number from 100', 'Use a whole number'], 'field errors');
 eq([G.sizeErr('3', ''), G.sizeErr('15', '500'), G.sizeErr('0', ''), G.sizeErr('20', '10'), G.sizeErr('', '')], ['', '', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min', 'Use whole numbers from 1 · max at least min'], 'Set size: an empty max is no maximum');
 eq([G.sizeDefaults('ora'), G.sizeDefaults('gsea')], [{ min: '3', max: '' }, { min: '15', max: '500' }], "sclab's set size defaults");
@@ -100,7 +105,8 @@ steps.sel = GS;
 await until(() => steps.panels[GS], 'gs panel');
 await dsInfo.load();
 let t = panelText();
-has(t, 'This dataset has no reference · set one in Dataset info', 'no reference');
+has(t, 'This dataset has no reference', 'no reference');
+has(t, 'Open Genomes', 'no reference: Open Genomes');
 has(t, 'Nothing · needs a reference', 'Writes');
 eq(steps.reasons(GS).blocked, 'Needs a reference', 'no reference: Run');
 

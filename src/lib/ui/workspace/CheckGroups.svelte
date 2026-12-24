@@ -114,6 +114,7 @@
   .row input {
     flex: 0 0 auto;
     margin: 0;
+    accent-color: var(--sc-ink);
   }
   .name {
     flex: 0 1 auto;

@@ -56,7 +56,7 @@ export function scoredIds(params: Record<string, unknown>): string[] {
 export function gsReason(params: Record<string, unknown>): string | null {
   const sets = Array.isArray(params.sets) ? params.sets.length : 0;
   if (!sets && !params.reference) return 'Choose the gene sets to score';
-  if (params.reference && !params.registry) return 'Choose a genome registry';
+  if (params.reference && !params.registry) return 'Choose a genome library';
   return null;
 }
 

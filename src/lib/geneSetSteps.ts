@@ -11,8 +11,7 @@ export const GS_TEXT = {
   sets: 'Gene sets',
   of: (n: number, m: number) => `${fmt(n)} of ${fmt(m)}`,
   setMeta: (rule: string, n: number) => `${rule} · ${plural(n, 'gene')}`,
-  noRef: 'This dataset has no reference · set one in',
-  noRefLink: 'Dataset info',
+  noRef: 'This dataset has no reference',
   noQc: (ref: string) => `No QC gene sets in ${ref} · add them on the Genomes page`,
   openGenomes: 'Open Genomes',
   genome: 'Score each genome',
@@ -289,3 +288,42 @@ export function violinPath(bins: readonly number[], w = 300, h = 36): string {
 
 /** The axis end as text: "40 %" */
 export const axisEnd = (top: number) => `${fmt(top)}${NB}%`;
+
+// ------------------------------------------------------------ History
+
+/** A gene list's size: an array's length, or sclab's history summary of a long list ({"__summary__": "list", "len": 60}). */
+function geneCount(g: unknown): number | null {
+  if (Array.isArray(g)) return g.length;
+  if (g && typeof g === 'object' && typeof (g as { len?: unknown }).len === 'number') return (g as { len: number }).len;
+  return null;
+}
+const nameOf = (x: Record<string, unknown>) => String(x.name ?? x.id ?? '?');
+const setText = (s: unknown) => {
+  if (!s || typeof s !== 'object') return String(s);
+  const n = geneCount((s as Record<string, unknown>).genes);
+  return n === null ? nameOf(s as Record<string, unknown>) : `${nameOf(s as Record<string, unknown>)} (${plural(n, 'gene')})`;
+};
+const collText = (c: unknown) => {
+  if (!c || typeof c !== 'object') return String(c);
+  const sets = (c as Record<string, unknown>).sets;
+  return Array.isArray(sets) ? `${nameOf(c as Record<string, unknown>)} (${plural(sets.length, 'set')})` : nameOf(c as Record<string, unknown>);
+};
+
+/** Gene sets' and Enrichment's History params as History shows them (the entry keeps them whole): sets, collections and
+ *  gene lists as names and counts ("Mitochondrial (12 genes)", "GO BP (1,204 sets)"), the written columns by name, the
+ *  genome library left out. Other steps: null. */
+export function geneSetHistoryParams(step: string, p: Record<string, unknown> | null | undefined): Record<string, unknown> | null {
+  const k = step.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (!p || (k !== 'gene_set_scores' && k !== 'gene_sets' && k !== 'enrichment')) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(p)) {
+    if (key === 'registry') continue;
+    if (key === 'sets' && Array.isArray(v)) out[key] = v.map(setText);
+    else if (key === 'collections' && Array.isArray(v)) out[key] = v.map(collText);
+    else if (key === 'gene_lists' && Array.isArray(v)) out[key] = v.map(setText);
+    else if (key === 'gene_lists' && v && typeof v === 'object') out[key] = Object.entries(v).map(([n, g]) => setText({ name: n, genes: g }));
+    else if (key === 'columns' && v && typeof v === 'object' && !Array.isArray(v)) out[key] = Object.keys(v);
+    else out[key] = v;
+  }
+  return out;
+}

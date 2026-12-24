@@ -18,6 +18,7 @@ import { geneInfoSegments, isGeneInfo } from '../../state/geneInfoStep';
 import { KEEP_DROP_STEP, keepDropEntryText } from '../../state/keepDrop';
 import { startOverText } from '../../state/startOver';
 import { geneLabels } from '../../state/geneLabels.svelte';
+import { geneSetHistoryParams } from '../../geneSetSteps';
 import { burstText, bursts, INFO_STEP, INFO_TEXT, INFO_TITLE } from '../../datasetInfo';
 
 /** A gene param (its name says gene: gene, genes, marker_genes, gene_input): each known gene as "SAG1 (TGME49_233460)"
@@ -127,6 +128,7 @@ export const rowParamSegments = (step: string, p: Record<string, unknown> | null
   plain(selectionEntryText(step, p, basisName) ?? columnEntryText(step, p, step === STEP_MAKE && p ? columns.categoryCount(p.axis === 'var' ? 'var' : 'obs', String(p.column)) : undefined) ?? entryText(step, p)) ??
   (isSctype(step) && p ? sctypeSegments(p, historyFile(p.markers_path)) : null) ??
   (isGeneInfo(step) && p ? geneInfoSegments(p, historyFile(p.path, undefined, { file: p.path_file, sha256: p.path_sha256 })) : null) ??
+  (geneSetHistoryParams(step, p) ? fmtParamSegments(geneSetHistoryParams(step, p)) : null) ??
   fmtParamSegments(gpHistoryParams(p, basisName) ?? tablePath(step, historyFiles(p), root));
 
 /** A row's params as plain text ("meta.csv · 3f2a9c1d, on=barcode"): copies, exports. */

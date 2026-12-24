@@ -22,7 +22,7 @@
   let { frame }: { frame: Frame } = $props();
 
   const p = $derived(columns.panel(frame));
-  /** Gene Set Scores' columns: the muted "gene set" tag (its label, "% Mitochondrial", as the tooltip) */
+  /** Gene Set Scores' columns: named by their label ("% Mitochondrial", the column in the tooltip), with the muted "gene set" tag */
   const gsCols = $derived<Record<string, string>>(frame === 'obs' ? Object.fromEntries(scoreColumns().map((g) => [g.col, g.label])) : {});
   const lock = $derived(columns.lock);
   const list = $derived(columns.list(frame));
@@ -148,10 +148,10 @@
               />
               <div class="what">
                 <div class="line">
-                  <span class="name" class:dim={!c.shown}>{c.name}</span>
+                  <span class="name" class:dim={!c.shown} title={c.name}>{gsCols[c.name] ?? c.name}</span>
                   <span class="tag">{dtTag(c.dtype, c.ordered)}</span>
                   {#if c.looks}<span class="tag soft" data-looks-categorical>{LOOKS_TAG}</span>{/if}
-                  {#if gsCols[c.name]}<span class="tag" data-gene-set title={gsCols[c.name]}>{GS_TEXT.tag}</span>{/if}
+                  {#if gsCols[c.name]}<span class="tag" data-gene-set>{GS_TEXT.tag}</span>{/if}
                 </div>
                 {#if c.by || c.batch}
                   <span class="sub">{[c.by ? `Written by ${c.by}` : '', c.batch ? 'Batch key' : ''].filter(Boolean).join(' · ')}</span>
