@@ -1,4 +1,4 @@
-// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev90), for the mock backend (docs/contracts/dataset-info.md).
+// sclab.dataset_info.fields() at the pinned sclab (0.5.0.dev92), for the mock backend (docs/contracts/dataset-info.md).
 // Generated: .venv-kernel/bin/python -c "import json; from sclab.dataset_info import fields; print(json.dumps(fields()))"
 import type { InfoField } from './protocol';
 
@@ -37,6 +37,8 @@ export const MOCK_INFO_FIELDS: InfoField[] = [
   {"name": "default_embedding", "location": "uns", "label": "Default embedding", "help": "The obsm key shown first, e.g. X_umap", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": "optional", "label_of": null},
   {"name": "description", "location": "sclab", "label": "Description", "help": "", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "genome", "location": "sclab", "label": "Genome", "help": "The reference the reads were aligned to: {\"assembly\": \"GRCh38\", \"annotation\": \"Ensembl 116\"}, a list of them for multi-genome data (each may add \"organism\", \"accession\", the NCBI assembly accession with its version, e.g. GCA_000001405.15, and \"id\", a genome registry id: see sclab.genomes)", "type": "dict|list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
+  {"name": "organisms", "location": "sclab", "label": "Organisms", "help": "The species in the sample: [{\"organism\": <organism id or name>, \"strain\": <strain id or name, optional>}] (see sclab.genomes); the cells' strain, not the reference's", "type": "list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
+  {"name": "reference", "location": "sclab", "label": "Reference", "help": "The reference the reads were aligned to: a reference id of the genome registry's library (see sclab.genomes)", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "pipeline", "location": "sclab", "label": "Processing pipeline", "help": "{\"name\": \"Cell Ranger\", \"version\": \"9.0.1\", \"reference\": \"<DOI or URL>\"}", "type": "dict", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "accessions", "location": "sclab", "label": "Accessions", "help": "[{\"db\": \"GEO\", \"id\": \"GSE123456\"}, {\"db\": \"SRA\", \"id\": \"SRP000001\"}]", "type": "list[dict]", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
   {"name": "publication_doi", "location": "sclab", "label": "Publication DOI", "help": "e.g. 10.1126/science.abl4896", "type": "str", "ontology": [], "special": [], "values": [], "multi": false, "cellxgene": null, "label_of": null},
