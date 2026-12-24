@@ -212,6 +212,17 @@ function mockObs(): MockFrame {
  *  from 20 has none, every 3rd from 16 has no description); ids with `names: false`: no symbol or description column
  *  (IDs without names: the gene info offer). Set before the dataset opens. */
 export const mockGeneLayout = { ids: false, names: true };
+/** A synthetic GFF3 / GTF of the mock's genes (files.add of an annotation URL): one gene per var name, ID SYNG000001…,
+ *  Name the var name. */
+function mockAnnotation(names: readonly string[], gtf: boolean): string {
+  const id = (i: number) => `SYNG${String(i + 1).padStart(6, '0')}`;
+  const rows = names.map((n, i) =>
+    gtf
+      ? `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tgene_id "${id(i)}"; gene_name "${n}";`
+      : `chr1\tmock\tgene\t${i * 100 + 1}\t${i * 100 + 90}\t.\t+\t.\tID=${id(i)};Name=${n}`,
+  );
+  return `${gtf ? '#!genome-build mock' : '##gff-version 3'}\n${rows.join('\n')}\n`;
+}
 const mockSymbolOf = (i: number) => (i === 15 ? 'CD3E' : i >= 20 && i % 7 === 0 ? null : (MOCK_GENES[i] ?? `Gene${String(i).padStart(5, '0')}`));
 const MOCK_DESCS = ['T-cell surface glycoprotein CD3 epsilon chain', 'T-cell surface glycoprotein CD8 alpha chain', 'membrane spanning 4-domains A1', 'lysozyme', 'natural killer cell granule protein 7'];
 const mockDescOf = (i: number) => (i < MOCK_DESCS.length ? MOCK_DESCS[i] : i >= 16 && i % 3 === 1 ? null : 'hypothetical protein');
@@ -2696,7 +2707,12 @@ export class MockBackend implements Backend {
           let data: Blob;
           let name: string;
           if ('file' in p) [data, name] = [p.file as Blob, p.name as string];
-          else {
+          else if (/\.(gff3?|gtf)(\.gz)?$/i.test(String(p.url).split(/[?#]/)[0])) {
+            // a GFF / GTF URL (the Genomes assistant's Read): a synthetic annotation of the mock's genes, plain text
+            name = p.name ?? String(p.url).split(/[?#]/)[0].split('/').pop()!.replace(/\.gz$/i, '');
+            data = new Blob([mockAnnotation(this.vf().index, /\.gtf$/i.test(name))]);
+            opts?.onEvent?.({ type: 'progress', label: 'Downloading', done: data.size, total: data.size });
+          } else {
             // a URL: a synthetic table of the mock's barcodes, as table.upload's
             name = p.name ?? (String(p.url).split('/').pop() || 'annotations.csv');
             const obs = (this.obsFrame ??= mockObs());

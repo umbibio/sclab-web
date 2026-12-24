@@ -1,4 +1,4 @@
-// Entry for scripts/test-genomes-ui.mjs: the Genomes page (docs/contracts/genomes.md), the rail that reaches it, the
+// Entry for scripts/test-genomes-ui.mjs: the Genomes page, a reference library (docs/contracts/genomes.md), its store, the rail that reaches it, the
 // genome pickers that end with "Add genome…" (the Genomes… dialog, Dataset info's genome field), their stores and the
 // mock backend, bundled for node as a server (SSR) build so the components render to HTML with the same stores.
 export { render } from 'svelte/server';
@@ -17,6 +17,8 @@ export { dsInfo } from '../src/lib/state/datasetInfo.svelte';
 export { geneInfoUi } from '../src/lib/state/geneInfo.svelte';
 export { genomeStore, genomeForm, patternCounts } from '../src/lib/state/genomes.svelte';
 export { genomesPage } from '../src/lib/state/genomesPage.svelte';
+export { library } from '../src/lib/state/references.svelte';
+export { REF_TEXT } from '../src/lib/references';
 export { datasetOrg } from '../src/lib/state/organism.svelte';
 export { GENOMES_TEXT, PRESETS, mergeNewer, emptyDoc } from '../src/lib/genomes';
 export { GLOSSARY, glossaryEntry } from '../src/lib/glossary';
