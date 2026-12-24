@@ -5,7 +5,7 @@ Worker, with no server. Desktop only.
 
 ## Setup
 
-Needs Node >=18.3, enforced by npm (`engine-strict`); the Vite 8 toolchain itself needs 20.19+ or 22.12+.
+Needs Node 20.19+ or 22.12+ (the Vite toolchain's minimum), enforced by npm (`engine-strict`).
 
 ```bash
 npm install
