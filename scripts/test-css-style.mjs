@@ -17,7 +17,12 @@ const ALLOW = 'scripts/css-style-allow.json';
 const TOKEN_FILES = new Set(['src/styles/tokens.css']);
 const BASELINE = 'baseline 2026-12-24 · to fix';
 
-const walk = (d) => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
+/** build output (the kernel's static bundle) is generated, never linted */
+const SKIP_DIRS = new Set(['node_modules', 'static', 'dist']);
+const walk = (d) =>
+  readdirSync(d).flatMap((f) =>
+    statSync(join(d, f)).isDirectory() ? (SKIP_DIRS.has(f) ? [] : walk(join(d, f))) : [join(d, f)],
+  );
 const clean = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim();
 
 // ---- values ----
