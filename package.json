@@ -48,6 +48,7 @@
     "test:make-categorical": "node scripts/test-make-categorical.mjs",
     "test:messages": "node scripts/test-messages.mjs",
     "test:next-step": "node scripts/test-next-step.mjs",
+    "test:qc-guard": "node scripts/test-qc-guard.mjs",
     "test:queue-model": "node scripts/test-queue-model.mjs",
     "test:queue-ui": "node scripts/test-queue-ui.mjs",
     "test:attach-clear": "node scripts/test-attach-clear-ui.mjs",
