@@ -2045,6 +2045,56 @@ def _unset(step: str, slot: str | None, names: list) -> None:
     _session().unset(step, list(names), slot=slot)
 
 
+# ---- the time of a cell-level DE run. sclab's model charges every contrast the whole matrix (and a wilcoxon run 7 s), so
+# with a reference group or a cell identity it is far over (25,674 cells, one group vs a reference within 3 identities:
+# 16 s for a 1.4 s run). Ours charges a contrast the cells it reads. Fitted on synthetic data (3k-26k cells, 2k and 6k
+# genes, 670 and 2,000 values per cell, 2-81 contrasts; sclab dev89, one thread): wilcoxon natively within 25 % on runs
+# over 1 s; t-test 0.5 and logreg 2.5 times that; Pyodide 3.5 times native. Pseudobulk keeps sclab's (within about 2x in
+# Pyodide). Memory stays sclab's.
+_DE_TIME_FACTOR = {"wilcoxon": 1.0, "t-test": 0.5, "t-test_overestim_var": 0.5, "logreg": 2.5}
+_DE_WASM_FACTOR = 3.5
+
+
+def _de_seconds(adata, params: dict) -> float | None:
+    """Seconds a cell-level DE run takes with the panel's values; None: no model (pseudobulk, no Group by yet)."""
+    import numpy as np
+    import pandas as pd
+
+    factor = _DE_TIME_FACTOR.get(params.get("method"))
+    groupby, identity = params.get("groupby"), params.get("cell_identity")
+    if factor is None or adata is None or groupby not in adata.obs or (identity and identity not in adata.obs):
+        return None
+    codes, levels = pd.factorize(adata.obs[groupby])  # no group: -1
+    levels = list(levels)
+    if identity:
+        rows, identities = pd.factorize(adata.obs[identity])
+        n_identities = len(identities)
+    else:
+        rows, n_identities = np.zeros(len(codes), dtype=int), 1
+    keep = (codes >= 0) & (rows >= 0)
+    n_levels = len(levels)
+    cells = np.bincount(rows[keep] * n_levels + codes[keep], minlength=n_identities * n_levels)
+    cells = cells.reshape(n_identities, n_levels)
+    reference = params.get("reference")
+    ref = levels.index(reference) if reference != "rest" and reference in levels else None  # None: the rest
+    groups = params.get("groups")
+    chosen = range(n_levels) if not groups or groups == "all" else [levels.index(g) for g in groups if g in levels]
+    n_cnd = cells[:, [c for c in chosen if c != ref]]
+    n_ref = cells.sum(axis=1, keepdims=True) - n_cnd if ref is None else cells[:, [ref]]
+    run = (n_cnd >= 2) & (n_ref >= 2)  # sclab skips the other contrasts
+    contrasts = int(run.sum())
+    cells_read = int(((n_cnd + n_ref) * run).sum())
+    layer = params.get("layer")
+    matrix = adata.X if layer in (None, "X") else adata.layers.get(layer)
+    if matrix is None:
+        return None
+    nnz = getattr(matrix, "nnz", None)
+    nnz = int(nnz) if nnz is not None else matrix.shape[0] * matrix.shape[1]
+    # per contrast: a pass over the genes and one over the whole matrix; then the values of its cells, ranked
+    seconds = 0.1 + contrasts * (2.5e-5 * adata.n_vars + 3e-9 * nnz) + 1.9e-7 * cells_read * nnz / max(adata.n_obs, 1)
+    return round(seconds * factor * (_DE_WASM_FACTOR if sys.platform == "emscripten" else 1.0), 1)
+
+
 @method("step.panel_state")
 def step_panel_state(step: str, params: dict | None = None, slot: str | None = None, unset: list | None = None):
     """The panel's state; ``install``: the bundled feature that provides what the current params
@@ -2073,6 +2123,10 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     state["r_off"] = R_OFF in (state["reason"] or "") or R_NONE in (state["reason"] or "")
     _counts_panel(state)
     _resource_states(state)
+    if step == "differential_expression" and state.get("estimate"):
+        values = {k: p.get("value") for k, p in (state.get("params") or {}).items()}
+        if (seconds := _de_seconds(S.adata, values)) is not None:
+            state["estimate"] = {**state["estimate"], "seconds_hint": seconds}
     if (roles := _roles_reason(step, state)) is not None:
         state["reason"], reason = roles, None  # view only until the layer roles are set; missing roles
     # a Zarr in view only: sclab says per step whether it needs X loaded first ("Load the data into

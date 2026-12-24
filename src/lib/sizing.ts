@@ -154,12 +154,10 @@ export function estimate(info: DatasetInfo, maxBarcodes: number | null = null, s
  *  Doublet detection (scrublet defaults, sclab dev24 sparse PCA): MCA D0 after QC, PCA,
  *  37,947 cells, 1,003 -> 1,980 MB wasm, 218 s (Pyodide under node, 2090bd2, 2026-12-02).
  *  dev23 was +2,590 MB, 422 s.
- *  Differential expression (wilcoxon, leiden, 27 groups, sclab dev25): MCA D0, 37,947 cells,
- *  262 s; time only (per-gene rank tests: linear in cells, exponent 1). */
-const STEP_MODELS: Record<string, { cells: number; extra_bytes: number; seconds: number; exponent?: number }> = {
+ *  Differential expression has none here: its time follows the contrasts, so rpc computes it (_de_seconds). */
+const STEP_MODELS: Record<string, { cells: number; extra_bytes: number; seconds: number }> = {
   doublet_detection: { cells: 37_947, extra_bytes: (1980 - 1003) * 2 ** 20, seconds: 218 },
   neighbors: { cells: NEIGHBORS_REF[0], extra_bytes: 0, seconds: NEIGHBORS_REF[1] * CLIENT_MARGIN },
-  differential_expression: { cells: 37_947, extra_bytes: 0, seconds: 262, exponent: 1 },
 };
 
 export interface StepEstimate {
@@ -191,7 +189,7 @@ export function stepEstimate(step: string, cells: number, usedBytes: number, run
   const peak = m.extra_bytes ? usedBytes + m.extra_bytes * ratio : null;
   const max = memoryLimit();
   const level: Level = peak == null ? 'ok' : peak > max ? 'over' : peak >= 0.75 * max ? 'warn' : 'ok';
-  const t = m.seconds * ratio ** (m.exponent ?? 2) * runs;
+  const t = m.seconds * ratio ** 2 * runs;
   return { peak_bytes: peak, level, seconds: t >= SLOW_HINT_SECONDS ? t : null };
 }
 
