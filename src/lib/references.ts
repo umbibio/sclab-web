@@ -305,6 +305,28 @@ export interface SummaryRow {
   kind: 'genome' | 'extra' | null;
   n_genes: number;
   fraction: number;
+  /** how the genes were assigned: by the components' gene tables, or by their ID patterns (assign_summary) */
+  method?: 'table' | 'pattern';
+}
+
+const unversioned = (id: string) => id.replace(/\.\d+(_PAR_Y)?$/, '$1');
+
+/** The open dataset's genes over a reference by gene table membership, as SummaryRow (assign_summary's order:
+ *  components, extras, then null): an extra's genes exactly, else the first component whose table has the gene as an ID
+ *  or a name; versions stripped on both sides, as the gene set check's match. sclab's assign_summary matches ID patterns
+ *  only, so a symbol-indexed dataset read as all missing (STAND-IN until sclab assign by table). */
+export function assignByTable(names: readonly string[], comps: readonly { id: string; index: GeneIndex }[], extras: readonly { id: string; genes: readonly string[] }[]): SummaryRow[] {
+  const extraOf = new Map<string, string>();
+  for (const x of extras) for (const g of x.genes) if (!extraOf.has(unversioned(g))) extraOf.set(unversioned(g), x.id);
+  const sets = comps.map((c) => ({ id: c.id, has: new Set([...c.index.ids, ...c.index.names.filter(Boolean)].map(unversioned)) }));
+  const counts = new Map<string | null, number>([...comps.map((c) => [c.id, 0] as [string, number]), ...extras.map((x) => [x.id, 0] as [string, number]), [null, 0]]);
+  for (const n of names) {
+    const g = unversioned(String(n));
+    const k = extraOf.get(g) ?? sets.find((c) => c.has.has(g))?.id ?? null;
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const genomes = new Set(comps.map((c) => c.id));
+  return [...counts].map(([component, n]) => ({ component, kind: component == null ? null : genomes.has(component) ? 'genome' : 'extra', n_genes: n, fraction: names.length ? n / names.length : 0, method: 'table' }));
 }
 
 /** Under this share of the dataset's genes found, the line turns amber with the count (the spec has no threshold). */

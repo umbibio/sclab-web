@@ -109,6 +109,19 @@ eq(
   ],
   'the dataset line',
 );
+// the dataset line by gene table membership (the review's 08s / 08t: assign_summary matches ID patterns only):
+// a symbol-indexed dataset whose names are all in the table; ENSG ids against a 47-gene table
+const symbols = Array.from({ length: 2000 }, (_, i) => `G${i + 1}`);
+const fullTable = { ids: symbols.map((_, i) => `ENSG${String(i + 1).padStart(11, '0')}.3`), names: symbols };
+const byTable = R.assignByTable(symbols, [{ id: 'builtin:GRCh38', index: fullTable }], []);
+eq(byTable.map((r) => [r.component, r.kind, r.n_genes, r.method]), [['builtin:GRCh38', 'genome', 2000, 'table'], [null, null, 0, 'table']], 'symbols: every name in the table (by name)');
+eq(R.datasetLine('synthetic_3k_mt.h5ad', byTable), { text: 'synthetic_3k_mt · 100% of genes found in this reference', warn: false }, '…100% found, not amber');
+const ensg = Array.from({ length: 2000 }, (_, i) => `ENSG${String(i + 1).padStart(11, '0')}`);
+const small = { ids: ensg.slice(0, 47).map((x) => `${x}.7`), names: ensg.slice(0, 47).map((_, i) => `S${i}`) };
+const byIds = R.assignByTable(ensg, [{ id: 'builtin:GRCh38', index: small }], [{ id: 'extra:GFP', genes: ['GFP'] }]);
+eq(byIds.map((r) => [r.component, r.n_genes]), [['builtin:GRCh38', 47], ['extra:GFP', 0], [null, 1953]], 'ENSG ids against 47 genes: 47 found (versions stripped), the rest not');
+eq(R.datasetLine('synthetic_3k_ensg.h5ad', byIds), { text: 'synthetic_3k_ensg · 1,953 genes not in this reference', warn: true }, '…amber, not "97% found"');
+eq(R.assignByTable(['GFP', 'S1', 'x.2'], [{ id: 'g1', index: small }, { id: 'g2', index: { ids: ['x'], names: [''] } }], [{ id: 'extra:GFP', genes: ['GFP'] }]).map((r) => [r.component, r.n_genes]), [['g1', 1], ['g2', 1], ['extra:GFP', 1], [null, 0]], 'extras exactly, components in order, versions stripped on both sides');
 
 // ---------------------------------------------------------------- load()'s reference checks (the JS fallback; sclab's with Python)
 const gmap = new Map(reg.genomes.map((g) => [g.id, g]));

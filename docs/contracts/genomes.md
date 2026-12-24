@@ -272,8 +272,11 @@ Tests: `test:references` (pure, and the mirrors), `test:genomes-ui`, `tests/py/t
   before a change is stored (without Python, the JS mirror `referenceErrors` in `genomes.ts`); a refused entry is
   listed as the other sections' are.
 - A component's Genes: its gene table's row count (cached in `tables`), a reference's Genes adds the extras' genes;
-  each extra sequence (gene) is a row of its own, with its marker tag. With a dataset open, `assign_summary(var_names,
-  reference, registry)` of that dataset (`genomes.summary`) gives the line under Components: "<dataset> · 98% of genes
+  each extra sequence (gene) is a row of its own, with its marker tag. With a dataset open, the dataset's genes are
+  split over the reference by gene table membership when every component's table is read (`assignByTable`: an extra's
+  genes exactly, else a component whose table has the gene as an ID or a name, versions stripped, as the gene set
+  match); else by `assign_summary(var_names, reference, registry)` (`genomes.summary`), which matches ID patterns only
+  (STAND-IN until sclab assigns by table; rows carry `method: "table" | "pattern"`). That gives the line under Components: "<dataset> · 98% of genes
   found in this reference" (muted; whole percents, rounded down, the name without its extension), or "<dataset> · 312
   genes not in this reference" (amber) under 90% found (`FOUND_NOTABLE`; the spec has no threshold).
 - An extra's genes: the GTF / GFF3's gene ids (`gtf_gene_ids` of the file's text: `genomes.gene_ids`), else the FASTA's

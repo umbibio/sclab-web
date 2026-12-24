@@ -697,7 +697,7 @@ let hs;
   eq(dp.genomes(datasets.current).tags, ['builtin:GRCh38'], 'tagged GRCh38');
   const row = pg.rows.find((x) => x.summary.startsWith('GRCh38'));
   eq([row.used, row.unused], ['1 dataset', false], 'Used by: datasets tagged with its genomes');
-  // with a dataset open: the share of its genes found (assign_summary); Genes stay the reference's. The import above
+  // with a dataset open: the share of its genes found (by gene table, else assign_summary); Genes stay the reference's. The import above
   // left the release without its gene table (files aren't exported): given back here
   const humanTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/human_genes.tsv'));
   await gs.put('annotations', { id: 'annotation:Ensembl-113', genome: 'builtin:GRCh38', release: 'Ensembl 113', table: humanTable });
@@ -710,9 +710,27 @@ let hs;
   eq(line[1].includes('warn'), line[2].includes('not in'), 'amber when notable');
   // the Genes column: the reference's genes (as the header's count), not the dataset's (0 here: assign_summary's)
   const sumRows = lib.summary(lib.get(row.id)).rows;
-  eq(sumRows.find((x) => x.component === 'builtin:GRCh38')?.n_genes, 0, "assign_summary: none of the mock's genes in the human table");
+  eq([sumRows.find((x) => x.component === 'builtin:GRCh38')?.n_genes, sumRows[0].method], [0, 'pattern'], "RHasm has no gene table: assign_summary (ID patterns), none of the mock's genes");
   const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
   await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
+  // every component's gene table read: by table membership (IDs and names), not ID patterns
+  const dsName = dataset.summary.name.replace(/\.h5ad$/, '');
+  const rhTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/rh_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:ToxoDB-68', genome: 'genome:RHasm', release: 'ToxoDB 68', table: rhTable });
+  await until(() => lib.summary(lib.get(row.id))?.rows?.[0]?.method === 'table', 'by table');
+  const varNames = (await runtime.backend.call('var.table', { offset: 0, limit: dataset.summary.n_vars, columns: [] })).rows.map((x) => String(x[0]));
+  const inHuman = varNames.filter((x) => ['MT-CO1', 'MT-ND1', 'RPS3', 'RPL5', 'CD3E', 'CD8A'].includes(x));
+  ok(inHuman.length > 0, `some of the mock's gene names are in the human table (${inHuman})`);
+  eq(lib.summary(lib.get(row.id)).rows.map((x) => [x.component, x.n_genes]), [['builtin:GRCh38', inHuman.length], ['genome:RHasm', 0], ['extra:tdTomato', 0], [null, varNames.length - inHuman.length]], 'found by name in the human table (ID patterns: none)');
+  has(page(), `data-ref-dataset="">${dsName} · ${(varNames.length - inHuman.length).toLocaleString('en-US')} genes not in this reference<`, 'the rest not in it, amber');
+  // a reference whose gene table holds the dataset's genes (read from a URL: the mock's own gene names)
+  const cpTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/CpIOWA_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:CryptoDB-68', genome: 'genome:CpIOWA', release: 'CryptoDB 68', table: cpTable });
+  await lib.putRef({ id: 'reference:cp-table', name: 'Cp by table', components: [{ genome: 'genome:CpIOWA', annotation: 'annotation:CryptoDB-68' }], extras: [] });
+  pg.openRef('reference:cp-table');
+  await until(() => /data-ref-dataset/.test(page()), 'its summary');
+  has(page(), `<p class="mut sumline" data-ref-dataset="">${dsName} · 100% of genes found in this reference<`, 'every dataset gene in its table: 100% found, muted');
+  await lib.removeRef('reference:cp-table');
   pg.backToLib();
   section('Add genome… in the pickers, Dataset info, Used by');
 }
