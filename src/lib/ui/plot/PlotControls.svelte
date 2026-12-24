@@ -19,6 +19,8 @@
      Locked while a Guided Pseudotime path is drawn, so the path matches the plot (LayoutB drawing mode).
      At the top, the "Presets" menu (sclab dev76 plot presets: PresetsMenu), hidden when none applies. -->
 <script lang="ts">
+  import { GS_TEXT } from '../../geneSetSteps';
+  import { scoreColumns } from '../../state/geneSetSteps.svelte';
   import { onDestroy } from 'svelte';
   import { dataset } from '../../state/dataset.svelte';
   import { runtime } from '../../state/runtime.svelte';
@@ -120,6 +122,9 @@
   }
   const withCurrent = (opts: { v: string; label: string }[], v: string) => (v && !opts.some((o) => o.v === v) ? [...opts, { v, label: v }] : opts);
 
+  /** Gene Set Scores' columns (enrichment-mock.md "Plot tab"): a "Gene sets" group after the other columns */
+  const gsCols = $derived(scoreColumns().filter((g) => columns.includes(g.col)));
+  const gsLabels = $derived(Object.fromEntries(gsCols.map((g) => [g.col, g.label])));
   const columns = $derived.by(() => {
     const cols = colorColumns(s);
     return c?.color && !cols.includes(c.color) ? [...cols, c.color] : cols;
@@ -537,7 +542,17 @@
           >{T.column}
           <select name="plot-color" class="field" data-sc="field" value={c.color ?? ''} onchange={(e) => plots.update({ color: e.currentTarget.value || null, gene: null })}>
             <option value="">{T.none}</option>
-            {#each columns as col (col)}<option value={col}>{col}</option>{/each}
+            {#if gsCols.length}
+              <!-- Gene sets' columns in their own group, "% Mitochondrial · pct_counts_gene_set_Mitochondrial" -->
+              <optgroup label={GS_TEXT.columnsGroup}>
+                {#each columns.filter((col) => !gsLabels[col]) as col (col)}<option value={col}>{col}</option>{/each}
+              </optgroup>
+              <optgroup label={GS_TEXT.colorGroup}>
+                {#each gsCols as g (g.col)}<option value={g.col}>{g.label} · {g.col}</option>{/each}
+              </optgroup>
+            {:else}
+              {#each columns as col (col)}<option value={col}>{col}</option>{/each}
+            {/if}
           </select>
         </label>
         {#if c.color && colorKind && !continuous}

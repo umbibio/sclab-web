@@ -408,6 +408,12 @@ class Steps {
   endHooks: ((key: string, end: RunEnd) => void)[] = [];
   /** Called when the open dataset's steps are forgotten (reset: Close, another dataset). */
   resetHooks: (() => void)[] = [];
+  /** App-side Run reasons by step name (Gene sets, QC's Filters, Enrichment: docs/contracts/enrichment.md), before
+   *  the panel's own; null: none. */
+  blockers: Record<string, (key: string) => string | null> = {};
+  /** By step name: called before step.run with the item key; its answer adds step.run arguments beside `params`
+   *  (QC's `qc_filters`); it may stage data first (Enrichment's collections, gene_sets.stage). */
+  runExtras: Record<string, (key: string) => Promise<Record<string, unknown>>> = {};
   /** The step queue (state/queue.svelte.ts): steps waiting or starting. The selection's Keep / Drop and Label, the column
    *  edits, step actions and exports wait for the queue (canRunBasic). */
   queueHold = $state(0);
@@ -768,6 +774,8 @@ class Steps {
     const noClusters = s?.name === SCTYPE_STEP && this.annotateBy(key) === 'clusters' && this.clusterKey(key) == null ? SCTYPE_NO_CLUSTERS : null;
     // a Keep / Drop slot that would change nothing ("Nothing to keep · all 71 cells match")
     const nothing = s?.name === KEEP_DROP_STEP ? keepDropBlock(p) : null;
+    const mine = s ? (this.blockers[s.name]?.(key) ?? null) : null;
+    if (mine) return { unavailable, blocked: p?.unavailable ?? mine };
     // a Keep / Drop slot filtering an embedding that isn't there: "Needs UMAP · run it first", not sclab's "Embedding … not found"
     const needs = s?.name === KEEP_DROP_STEP ? embeddingReason(p) : null;
     return { unavailable, blocked: p?.unavailable ?? noClusters ?? needs ?? p?.reason ?? nothing ?? none };
@@ -1575,7 +1583,8 @@ class Steps {
           try {
             // Doublet detection: sclab's values for this method are its own (what another method's section set is dropped)
             if (det && d) await this.askDetection(name, d.over);
-            res = await runtime.backend.call('step.run', { ...this.target(name), params: d ? { ...(det ? {} : params), ...overrides, ...d.over } : params }, { onEvent });
+            const extra = schema && this.runExtras[schema.name] ? await this.runExtras[schema.name](name) : {};
+            res = await runtime.backend.call('step.run', { ...extra, ...this.target(name), params: d ? { ...(det ? {} : params), ...overrides, ...d.over } : params }, { onEvent });
           } catch (e) {
             const info = toErrorInfo(e);
             // a method that failed: the others go on (a cancel, a Stop or an install ends the job)

@@ -7,6 +7,8 @@
      distinct values also carry the tag "looks like categories"). State: state/columns.svelte.ts. -->
 <script lang="ts">
   import { tick } from 'svelte';
+  import { GS_TEXT } from '../../geneSetSteps';
+  import { scoreColumns } from '../../state/geneSetSteps.svelte';
   import { gapSlot, slotAt, slotTarget } from '../../util/reorder';
   import { fmtCount } from '../../nb';
   import type { ColDtype } from '../../backend';
@@ -20,6 +22,8 @@
   let { frame }: { frame: Frame } = $props();
 
   const p = $derived(columns.panel(frame));
+  /** Gene Set Scores' columns: the muted "gene set" tag (its label, "% Mitochondrial", as the tooltip) */
+  const gsCols = $derived<Record<string, string>>(frame === 'obs' ? Object.fromEntries(scoreColumns().map((g) => [g.col, g.label])) : {});
   const lock = $derived(columns.lock);
   const list = $derived(columns.list(frame));
   const rows = $derived(columns.rows(frame));
@@ -147,6 +151,7 @@
                   <span class="name" class:dim={!c.shown}>{c.name}</span>
                   <span class="tag">{dtTag(c.dtype, c.ordered)}</span>
                   {#if c.looks}<span class="tag soft" data-looks-categorical>{LOOKS_TAG}</span>{/if}
+                  {#if gsCols[c.name]}<span class="tag" data-gene-set title={gsCols[c.name]}>{GS_TEXT.tag}</span>{/if}
                 </div>
                 {#if c.by || c.batch}
                   <span class="sub">{[c.by ? `Written by ${c.by}` : '', c.batch ? 'Batch key' : ''].filter(Boolean).join(' · ')}</span>
