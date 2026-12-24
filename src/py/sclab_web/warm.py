@@ -17,6 +17,9 @@ import sys
 import time
 import warnings
 
+#: the step that runs ``sclab.warm_imports("core")`` (not a module name)
+CORE = "warm_imports(core)"
+
 MODULES = (
     "gzip",
     "dateutil",
@@ -31,10 +34,10 @@ MODULES = (
     "pydantic_settings",
     "anndata",
     "sclab.io:read_adata",  # sclab dev76: `import sclab.io` is light, its readers load on first use
-    "sclab.dataset.processor._core",
     "sclab.session",
     "sclab.workflows",
     "sclab.methods",
+    CORE,  # whatever else sclab says building a Session imports
 )
 
 # the last start_in_loop: modules imported, seconds from start to end (None while running)
@@ -42,8 +45,8 @@ STATE: dict = {"started": False, "modules": 0, "seconds": None}
 
 
 def step(name: str) -> float:
-    """Import the module ``name`` quietly, or "module:attribute" (a lazy module's attribute: what it loads); the seconds
-    it took (0 when it failed, or the module ``name`` was imported already)."""
+    """Import the module ``name`` quietly, or "module:attribute" (a lazy module's attribute: what it loads), or
+    :data:`CORE`; the seconds it took (0 when it failed, or the module ``name`` was imported already)."""
     module, _, attr = name.partition(":")
     if name in sys.modules:
         return 0.0
@@ -55,9 +58,12 @@ def step(name: str) -> float:
             contextlib.redirect_stderr(io.StringIO()),
         ):
             warnings.simplefilter("ignore")
-            loaded = importlib.import_module(module)
-            if attr:
-                getattr(loaded, attr)
+            if name == CORE:
+                importlib.import_module("sclab").warm_imports("core")
+            else:
+                loaded = importlib.import_module(module)
+                if attr:
+                    getattr(loaded, attr)
     except (Exception, KeyboardInterrupt):  # noqa: BLE001 - optional or broken: the open reports it
         return 0.0
     return time.perf_counter() - t0

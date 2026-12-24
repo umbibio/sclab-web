@@ -47,9 +47,9 @@ _classes: dict[str, list] = {}  # "<package>:<entry point>" -> the step classes 
 
 def _registered() -> list:
     """Every step class sclab has registered (LazyStep entries unloaded)."""
-    from sclab._methods_registry import get_sclab_methods
+    from sclab.methods import registered_steps
 
-    return [m for methods in get_sclab_methods(load=False).values() for m in methods]
+    return [m for methods in registered_steps(load=False).values() for m in methods]
 
 
 def _unregister(steps: list) -> None:
