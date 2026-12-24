@@ -84,6 +84,7 @@
     gap: var(--sc-s-6);
     max-height: 340px;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .grid {
     display: flex;
@@ -190,6 +191,7 @@
     gap: var(--sc-s-4) var(--sc-s-6);
     max-height: 340px;
     overflow: auto;
+    scrollbar-gutter: stable;
   }
   .panel {
     display: flex;
