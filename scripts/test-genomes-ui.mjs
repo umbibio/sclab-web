@@ -3,8 +3,8 @@
 //   1. the rail (Genomes after Files), the header line ("Saved in this browser", "… and on the server" with a server; the
 //      newer copy of an entry wins both ways), the tree (Filter, All · Mine · Built-in, "Built-in" tags, Mine first),
 //      the empty Mine state, Add ▾ and its items;
-//   2. the forms: Organism (Name, NCBI taxon ID, Look up ↗, Strain, the no-taxon hint, "Use digits only"), saved on blur,
-//      the context buttons; Genome (Organism, Name, Aliases, Source, the pattern table: Starts with / Label / Strain, ⋯
+//   2. the forms: Organism (Name, NCBI taxon ID, Look up ↗, the no-taxon hint, "Use digits only"), saved on blur,
+//      the context buttons; Genome (Organism, Name, Strain, Accession, Aliases, Source, the pattern table: Starts with / Label, ⋯
 //      Use a regex / Remove, Regex and /…/, Add pattern, "Not a valid pattern · …" not saved, "Also used by ME49", "Open a
 //      dataset to test", "Matches … of … genes in …" and row counts with a dataset, More options › Build name pattern);
 //      Annotation release (Genome, Release, Date, Source, URL, Gene table, From GFF/GTF…);
@@ -16,7 +16,8 @@
 //   5. From a GFF/GTF… (the muted line, the three blocks, an existing match selected, "New", "Added ME49 · ToxoDB 68");
 //   6. "Add genome…" at the end of the Genomes… dialog (the genome form as a dialog, the new genome tagged) and Dataset
 //      info's "Not in Genomes · Add genome…" (the written text kept, then linked by id);
-//   7. the glossary terms.
+//   7. the glossary terms;
+//   8. a v1 document stored by an earlier version: read as v2 (organism with a strain → strain), stored as v2.
 //
 //   node scripts/test-genomes-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -138,7 +139,7 @@ let axo = null;
   has(p, '>Look up ↗</a>', 'Look up ↗');
   has(p, 'target="_blank"', 'in a new tab');
   has(p, 'https://www.ncbi.nlm.nih.gov/taxonomy', 'NCBI Taxonomy');
-  has(text(p), 'Strain', 'Strain');
+  hasnt(text(p), 'Strain', 'no Strain: strains are entries of their own (format v2)');
   hasnt(text(p), 'Short label', 'no Short label');
   has(p, 'Without it, the CELLxGENE check flags this organism', 'the no-taxon hint');
   pg.draft.taxon = '58x';
@@ -154,7 +155,7 @@ let axo = null;
   eq(gs.user.organisms.map((o) => [o.id, o.name, o.taxon_id]), [['organism:Toxoplasma-gondii', 'Toxoplasma gondii', '5811']], 'saved on blur, an id from the name');
   eq(pg.selected, 'organism:Toxoplasma-gondii', 'selected');
   ok(typeof gs.user.organisms[0].modified === 'number', 'stamped (the newer copy wins)');
-  ok(JSON.parse(store.get('sclab.genomes.v1')).organisms.length === 1, 'kept in this browser');
+  ok(JSON.parse(store.get('sclab.genomes.v2')).organisms.length === 1, 'kept in this browser');
   p = page();
   has(p, 'data-genomes-ctx="genome"', 'an organism: "Add genome"');
   has(p, '>Add genome</button>', '"Add genome"');
@@ -276,10 +277,22 @@ let axo = null;
   hasnt(p, 'data-genomes-delete', "built-ins can't be deleted");
   has(p, 'readonly', 'read-only fields');
   has(p, 'value="TGME49_"', 'its pattern shown');
+  has(p, 'name="genome-strain"', 'its strain');
+  has(p, '>ME49</option>', 'by name');
+  has(p, 'value="GCA_000006565.2"', 'its accession');
   await pg.duplicate();
   const copy = gs.user.genomes.find((g) => g.name === 'ME49 (copy)');
   eq([copy?.id, pg.selected], ['genome:ME49-copy', 'genome:ME49-copy'], 'the copy "ME49 (copy)", selected');
   eq(gs.reg.genomes.find((g) => g.id === 'genome:ME49-copy')?.source_kind, 'user', 'marked Mine');
+  eq([copy.strain, copy.accession, copy.refseq_accession, 'strain_name' in copy], ['builtin:toxoplasma-gondii-me49', 'GCA_000006565.2', 'GCF_000006565.2', false], 'the copy keeps the strain and accessions, no derived keys');
+  pg.draft.accession = 'GCA_1';
+  has(page(), '>Use an assembly accession · GCA_000001405.15<', 'a malformed accession');
+  await pg.commit();
+  eq(gs.user.genomes.find((g) => g.id === 'genome:ME49-copy').accession, 'GCA_000006565.2', 'not saved');
+  pg.draft.accession = 'GCA_000006565.2';
+  pg.draft.setOrganism('builtin:homo-sapiens');
+  eq(pg.draft.strain, '', "another organism: the strain goes");
+  pg.select('genome:ME49-copy');
   p = page();
   has(p, 'data-genomes-delete', 'the copy: Delete');
   has(p, '>Also used by ME49<', 'its pattern: also used by ME49');
@@ -339,7 +352,7 @@ let axo = null;
   pg.doExport();
   eq(saved.at(-1), 'sclab-genomes.json', 'saved as sclab-genomes.json');
   const exported = JSON.parse(await savedBlob.text());
-  eq([exported.version, exported.organisms.length, exported.genomes.map((g) => g.id).sort(), 'table' in (exported.annotations[0] ?? {})], [1, 1, ['genome:Counted', 'genome:RH88'], false], 'only mine, no file links');
+  eq([exported.version, exported.organisms.length, exported.genomes.map((g) => g.id).sort(), 'table' in (exported.annotations[0] ?? {})], [2, 1, ['genome:Counted', 'genome:RH88'], false], 'only mine, no file links');
 
   const file = new File(
     [
@@ -450,6 +463,44 @@ let axo = null;
   await tick();
   eq([(di.info.genome[0] ?? di.info.genome).id, dp.genomes(datasets.current).tags], ['builtin:GRCh38', ['builtin:GRCh38']], 'a registry name picked: its id');
   section('Add genome… in the pickers, Dataset info');
+}
+
+// ================================================================ 8. a stored v1 document
+{
+  const kept = new Map(store);
+  store.clear();
+  store.set('sclab.genomes.v1', JSON.stringify({
+    version: 1,
+    organisms: [{ id: 'organism:RH', name: 'Toxoplasma gondii', taxon_id: '383379', strain: 'RH', modified: 1 }],
+    genomes: [{ id: 'genome:RHv1', name: 'RH v1', organism: 'organism:RH', id_patterns: [{ prefix: 'TGRH1_' }], modified: 1 }],
+    annotations: [],
+    deleted: {},
+  }));
+  gs.reload();
+  eq([gs.user.version, gs.user.organisms, gs.user.strains.map((s) => [s.id, s.name, s.organism])], [2, [], [['organism:RH', 'RH', 'builtin:toxoplasma-gondii']]], 'v1: the organism with a strain is a strain of the built-in species');
+  eq([gs.reg.errors, gs.reg.genomes.find((g) => g.id === 'genome:RHv1')?.strain_name], [[], 'RH'], 'its genome follows');
+  pg.select('genome:RHv1');
+  has(page(), '<span class="st" data-genomes-strain="">RH</span>', 'the tree shows the strain');
+  pg.draft.source = 'Custom';
+  await pg.commit();
+  const now = JSON.parse(store.get('sclab.genomes.v2'));
+  eq([now.version, now.strains.length, now.genomes[0].strain, now.genomes[0].source], [2, 1, 'organism:RH', 'Custom'], 'stored as v2');
+  eq(JSON.parse(store.get('sclab.genomes.v1')).version, 1, "the v1 document is left as it was");
+  // deleting the organism takes the user's strains under it
+  pg.startNew('organisms');
+  pg.draft.name = 'Gone';
+  await pg.commit();
+  const gone = gs.user.organisms[0].id;
+  await gs.put('strains', { id: 'strain:G1', name: 'G1', organism: gone });
+  pg.select(gone);
+  pg.askDelete();
+  await pg.doDelete();
+  eq([gs.user.strains.map((s) => s.id), gs.reg.errors], [['organism:RH'], []], 'an organism goes with its strains');
+  pg.select('');
+  store.clear();
+  for (const [k, v] of kept) store.set(k, v);
+  gs.reload();
+  section('a stored v1 document');
 }
 
 // ================================================================ 1b. the server copy

@@ -4,6 +4,7 @@
 // field table is sclab's (mockDatasetInfoFields.ts). var fields are kept as constants only.
 import { BackendError, type DatasetInfoData, type InfoCheck, type InfoField, type InfoSamples, type SampleValue } from './protocol';
 import { MOCK_INFO_FIELDS } from './mockDatasetInfoFields';
+import { ACCESSION } from '../genomes';
 
 type Cell = string | number | null;
 export interface InfoFrame {
@@ -69,7 +70,7 @@ export class MockDatasetInfo {
   /** the obs fields written (dropped on the next open) */
   private written = new Set<string>();
   /** the next suggestion (tests) */
-  suggest: DatasetInfoData['suggest'] = { genomes: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', organism: 'Homo sapiens', evidence: 'ENSG prefix' }], organism: { id: 'NCBITaxon:9606', label: 'Homo sapiens', evidence: 'ENSG prefix' } };
+  suggest: DatasetInfoData['suggest'] = { genomes: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', organism: 'Homo sapiens', accession: 'GCA_000001405.15', evidence: 'ENSG prefix' }], organism: { id: 'NCBITaxon:9606', label: 'Homo sapiens', evidence: 'ENSG prefix' } };
 
   constructor(private host: InfoHost) {}
 
@@ -184,6 +185,8 @@ export class MockDatasetInfo {
     } else if (f.name === 'genome') {
       const g = Array.isArray(v) ? v : [v];
       if (!g.every((x) => (x as { assembly?: string })?.assembly)) return item('invalid', 'each genome needs an "assembly"');
+      const bad = (g as { accession?: unknown }[]).find((x) => x.accession != null && !ACCESSION.test(String(x.accession)));
+      if (bad) return item('invalid', `accession '${bad.accession}' is not a versioned NCBI assembly accession (GCA_000001405.15)`);
     } else if (f.name === 'accessions') {
       if (!(v as { db?: string; id?: string }[]).every((a) => a?.db && a?.id)) return item('invalid', 'each accession needs a "db" and an "id"');
     } else if (f.ontology.length || f.values.length) {

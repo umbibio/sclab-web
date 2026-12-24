@@ -119,6 +119,12 @@ annotation release of an existing assembly is kept). Session tags set before are
 when the record has none. A dataset that is not current shows what its record had when it was last current
 (`DsRecord.infoBrief`).
 
+**Strain and accession** (sclab 0.5.0.dev90). The per-sample field `strain` (the cells' strain or line, sclab's own)
+is in the Samples tab's Columns menu. A `genome` entry may carry `accession` (the NCBI assembly accession, versioned;
+malformed: `invalid`): a registry genome picked (by name or alias, Genomes…, Add genome…, Suggest) writes its own,
+another assembly text drops it, and a kept genome keeps the one it had. The cells' strain is never compared with the
+genome's.
+
 **Checklist.** 15 items, as the list in §5 (the chip example says "of 14"). An item is done when `check()` says
 present, except: organism (ID or label), genome assembly (any genome), annotation release (every genome has one),
 pipeline (a name), "DOI or an accession", and the per-sample items, which need every row filled (label or ID) when

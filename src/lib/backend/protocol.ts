@@ -792,16 +792,20 @@ export interface InfoSuggestGenome {
   evidence: string | null;
   /** with a registry: the genome entry's id (sclab.genomes) */
   id?: string | null;
+  /** the registry genome's NCBI assembly accession, when the assembly is its name or alias */
+  accession?: string;
 }
 
 /** A gene ID pattern as sclab.genomes takes it (`prefix` or `regex`, an optional `label`). */
 export type GenomePatternWire = { prefix?: string; regex?: string; label?: string };
 
-/** sclab.genomes' Registry.to_dict(): normalized entries (every key of their section, `source_kind` "preset" | "user",
- *  genomes with organism_name / taxon_id, annotations with genome_name / organism_id / taxon_id), users' first. */
+/** sclab.genomes' Registry.to_dict() (format v2): normalized entries (every key of their section, `source_kind`
+ *  "preset" | "user", strains with organism_name, genomes with organism_name / taxon_id / strain_name / strain_taxon_id,
+ *  annotations with genome_name / organism_id / taxon_id / accession), users' first. */
 export type GenomeRegistryWire = {
-  version: 1;
+  version: 2;
   organisms: Record<string, unknown>[];
+  strains: Record<string, unknown>[];
   genomes: Record<string, unknown>[];
   annotations: Record<string, unknown>[];
 };
@@ -818,8 +822,9 @@ export interface GenomeGuessWire {
 /** The Genomes page's document (sclab.genomes' format plus the app's `modified` per entry and `deleted` tombstones,
  *  id -> ms since the epoch). */
 export type GenomesFileWire = {
-  version: 1;
+  version: 2;
   organisms: Record<string, unknown>[];
+  strains: Record<string, unknown>[];
   genomes: Record<string, unknown>[];
   annotations: Record<string, unknown>[];
   deleted?: Record<string, number>;
@@ -2284,7 +2289,7 @@ export interface Methods {
   /** The server's genomes file (empty document without one) and its path "<root name>/.sclab/genomes.json". */
   'genomes.saved': { params: Record<string, never>; result: { doc: GenomesFileWire; path: string } };
   /** Merge the document into the file per entry id (newer `modified` wins, a tie the incoming; `deleted` tombstones);
-   *  ValueError "Not a genomes file · version …" when the version is not 1. */
+   *  a v1 document or file is migrated; ValueError "Not a genomes file · version …" for any other version. */
   'genomes.save': { params: { doc: GenomesFileWire }; result: { doc: GenomesFileWire } };
 }
 

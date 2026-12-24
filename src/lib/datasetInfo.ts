@@ -118,7 +118,7 @@ export interface SampleColumn {
 /** The default columns (spec §3): Assay, Tissue, Disease, Sex, Donor, Condition. */
 export const DEFAULT_SAMPLE_COLS = ['assay', 'tissue', 'disease', 'sex', 'donor_id', 'condition'];
 /** The Columns menu's others, in the spec's order. */
-export const MORE_SAMPLE_COLS = ['tissue_type', 'development_stage', 'self_reported_ethnicity', 'suspension_type', 'timepoint', 'replicate'];
+export const MORE_SAMPLE_COLS = ['tissue_type', 'development_stage', 'self_reported_ethnicity', 'suspension_type', 'strain', 'timepoint', 'replicate'];
 /** The designer's labels where they differ from sclab's field table. */
 const LABELS: Record<string, string> = { donor_id: 'Donor' };
 
@@ -197,7 +197,7 @@ export interface CheckItem {
 const isPresent = (checks: readonly InfoCheck[], name: string) => checks.some((c) => c.field === name && c.status === 'present');
 const has = (v: unknown) => v != null && v !== '' && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v as object).length);
 /** The genomes of the record as a list. */
-export const genomesOf = (info: Record<string, unknown>): { assembly?: string; annotation?: string | null; organism?: string | null; id?: string | null }[] => {
+export const genomesOf = (info: Record<string, unknown>): { assembly?: string; annotation?: string | null; organism?: string | null; id?: string | null; accession?: string | null }[] => {
   const g = info.genome;
   if (Array.isArray(g)) return g.filter((x) => x && typeof x === 'object');
   return g && typeof g === 'object' ? [g as { assembly?: string }] : [];
@@ -342,7 +342,7 @@ export function entryFields(params: Record<string, unknown> | null | undefined):
   return { dataset, samples };
 }
 /** The obs / var fields of sclab's table (a constant is per cell too). */
-const SAMPLE_FIELDS = new Set(['assay', 'tissue', 'tissue_type', 'disease', 'development_stage', 'sex', 'self_reported_ethnicity', 'cell_type', 'donor_id', 'suspension_type', 'is_primary_data', 'sample_id', 'condition', 'timepoint', 'replicate', 'feature_is_filtered', 'feature_name', 'feature_biotype', 'feature_reference']);
+const SAMPLE_FIELDS = new Set(['assay', 'tissue', 'tissue_type', 'disease', 'development_stage', 'sex', 'self_reported_ethnicity', 'cell_type', 'donor_id', 'suspension_type', 'is_primary_data', 'sample_id', 'strain', 'condition', 'timepoint', 'replicate', 'feature_is_filtered', 'feature_name', 'feature_biotype', 'feature_reference']);
 
 /** "title, license, 3 sample fields" (the fields of a burst, in order of first save). */
 export function burstText(entries: readonly { params?: Record<string, unknown> | null }[]): string {

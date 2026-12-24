@@ -186,17 +186,17 @@ try {
 
   // ---- the Genomes page's file (<root>/.sclab/genomes.json) and the feature probe
   const gpath = join(rootDir, '.sclab', 'genomes.json');
-  const empty = { version: 1, organisms: [], genomes: [], annotations: [], deleted: {} };
+  const empty = { version: 2, organisms: [], strains: [], genomes: [], annotations: [], deleted: {} };
   same(await b.call('genomes.saved', {}), { doc: empty, path: 'sclab-data/.sclab/genomes.json' }, 'genomes: saved, empty without a file');
   same(existsSync(gpath), false, 'genomes: no file before a save');
   const me49 = { id: 'genome:ME49', name: 'ME49', organism: 'organism:tgondii', id_patterns: [{ prefix: 'TGME49_' }], modified: 1000 };
-  same((await b.call('genomes.save', { doc: { version: 1, organisms: [], genomes: [me49], annotations: [] } })).doc.genomes, [me49], 'genomes: save returns the merged document');
+  same((await b.call('genomes.save', { doc: { version: 2, organisms: [], strains: [], genomes: [me49], annotations: [] } })).doc.genomes, [me49], 'genomes: save returns the merged document');
   same(JSON.parse(readFileSync(gpath, 'utf8')).genomes, [me49], 'genomes: the file under <root>/.sclab');
   same((await b.call('genomes.saved', {})).doc.genomes, [me49], 'genomes: saved returns it');
-  same((await b.call('genomes.save', { doc: { version: 1, organisms: [], genomes: [], annotations: [], deleted: { 'genome:ME49': 2000 } } })).doc, { ...empty, deleted: { 'genome:ME49': 2000 } }, 'genomes: a newer tombstone removes the entry');
-  same((await rejects(b.call('genomes.save', { doc: { version: 2, organisms: [], genomes: [], annotations: [] } }))).message.includes('Not a genomes file'), true, 'genomes: another version refused');
+  same((await b.call('genomes.save', { doc: { version: 2, organisms: [], strains: [], genomes: [], annotations: [], deleted: { 'genome:ME49': 2000 } } })).doc, { ...empty, deleted: { 'genome:ME49': 2000 } }, 'genomes: a newer tombstone removes the entry');
+  same((await rejects(b.call('genomes.save', { doc: { version: 3, organisms: [], genomes: [], annotations: [] } }))).message.includes('Not a genomes file'), true, 'genomes: another version refused');
   same(await b.call('genomes.features', {}), { available: true }, 'genomes: sclab.genomes on the kernel');
-  const gl = await b.call('genomes.load', { doc: { version: 1, organisms: [], genomes: [{ id: 'genome:X', name: 'X', organism: 'organism:none' }], annotations: [] } });
+  const gl = await b.call('genomes.load', { doc: { version: 2, organisms: [], strains: [], genomes: [{ id: 'genome:X', name: 'X', organism: 'organism:none' }], annotations: [] } });
   same([gl.errors.map((e) => e.id), gl.registry.genomes[0].id], [['genome:X'], 'builtin:GRCh38'], 'genomes: load leaves a refused entry out');
   same((await b.call('genomes.sniff', { name: 'a.gtf', head: '#!genome-build GRCh38.p14\n' })).build, 'GRCh38.p14', 'genomes: sniff on the kernel');
 

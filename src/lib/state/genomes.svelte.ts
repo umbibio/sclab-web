@@ -8,6 +8,7 @@
 import { KernelBackend } from '../backend/kernel/client';
 import type { GenomesFileWire } from '../backend/protocol';
 import {
+  ACCESSION,
   countMatches,
   derivedBuildRegex,
   emptyDoc,
@@ -38,11 +39,14 @@ import { dataset } from './dataset.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { toasts } from './toasts.svelte';
 
-const KEY = 'sclab.genomes.v1';
+const KEY = 'sclab.genomes.v2';
+/** the format-v1 document of earlier versions: read (and migrated) while there is no v2 one, never written, so an earlier
+ *  version of the app on this origin keeps its own */
+const KEY_V1 = 'sclab.genomes.v1';
 
 function readLocal(): GenomesDoc {
   try {
-    const v = globalThis.localStorage?.getItem(KEY);
+    const v = globalThis.localStorage?.getItem(KEY) ?? globalThis.localStorage?.getItem(KEY_V1);
     return v ? readDoc(JSON.parse(v)) : emptyDoc();
   } catch {
     return emptyDoc();
@@ -377,8 +381,12 @@ export class GenomeDraft {
   isNew = $state(true);
   name = $state('');
   taxon = $state('');
-  strain = $state('');
   organism = $state('');
+  /** a genome's strain (id) and accessions; the paired RefSeq one goes when the accession changes */
+  strain = $state('');
+  accession = $state('');
+  private refseq = '';
+  private accessionWas = '';
   aliases = $state<string[]>([]);
   aliasText = $state('');
   source = $state('');
@@ -409,8 +417,10 @@ export class GenomeDraft {
     this.id = String(e.id ?? '');
     this.name = String(e.name ?? '');
     this.taxon = e.taxon_id != null ? String(e.taxon_id) : '';
-    this.strain = String(e.strain ?? '');
     this.organism = String(e.organism ?? '');
+    this.strain = String(e.strain ?? '');
+    this.accession = this.accessionWas = String(e.accession ?? '');
+    this.refseq = String(e.refseq_accession ?? '');
     this.aliases = Array.isArray(e.aliases) ? [...(e.aliases as string[])] : [];
     this.source = String(e.source ?? '');
     this.rows = Array.isArray(e.id_patterns) ? (e.id_patterns as IdPattern[]).map(rowOf) : [];
@@ -428,6 +438,17 @@ export class GenomeDraft {
   /** the taxon field's error ('' fine) */
   get taxonError(): string {
     return this.taxon.trim() && !/^\d+$/.test(this.taxon.trim()) ? T.digitsOnly : '';
+  }
+
+  /** the accession field's error ('' fine) */
+  get accessionError(): string {
+    return !this.organismLevel && this.accession.trim() && !ACCESSION.test(this.accession.trim()) ? T.badAccession : '';
+  }
+
+  /** the organism chosen: a strain of another one goes */
+  setOrganism(id: string) {
+    this.organism = id;
+    if (this.strain && !genomeStore.reg.strains.some((s) => s.id === this.strain && s.organism === id)) this.strain = '';
   }
 
   /** a row's error: "Not a valid pattern · <detail>" ('' fine; an empty row is left out, no error): sclab's (Python's
@@ -487,7 +508,7 @@ export class GenomeDraft {
 
   get valid(): boolean {
     if (!this.named || this.taxonError || this.buildError || this.pyError) return false;
-    if (this.section === 'genomes') return !!this.organism && this.rows.every((_, i) => !this.rowError(i));
+    if (this.section === 'genomes') return !!this.organism && !this.accessionError && this.rows.every((_, i) => !this.rowError(i));
     if (this.section === 'annotations') return !!this.genome;
     return true;
   }
@@ -503,7 +524,6 @@ export class GenomeDraft {
     if (this.section === 'organisms') {
       const o: OrganismEntry = { id, name: this.name.trim() };
       if (this.taxon.trim()) o.taxon_id = this.taxon.trim();
-      if (this.strain.trim()) o.strain = this.strain.trim();
       return o;
     }
     if (this.section === 'genomes') {
@@ -512,6 +532,12 @@ export class GenomeDraft {
       const build = this.buildAuto ? derivedBuildRegex(this.name, this.aliases) : this.build.trim();
       if (build) g.build_regex = build;
       if (this.organismLevel) g.organism_level = true;
+      else {
+        const accession = this.accession.trim();
+        if (this.strain) g.strain = this.strain;
+        if (accession) g.accession = accession;
+        if (accession && accession === this.accessionWas && this.refseq) g.refseq_accession = this.refseq;
+      }
       if (opt(this.source)) g.source = this.source.trim();
       return g;
     }

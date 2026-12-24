@@ -28,6 +28,7 @@ const KEPT = [
   'sclab.geneShortcuts',
   'sclab.genomes.organisms',
   'sclab.genomes.v1',
+  'sclab.genomes.v2',
   'sclab.persistAsked',
   'sclab.s3.buckets',
   'sclab.s3.recent',
@@ -42,7 +43,7 @@ const OPFS = ['other-app', 'sclab-datasets', 'sclab-files', 'sclab-restore-point
   await clearStored(env.caches);
   eq(env.caches.names(), ['other-cache'], 'engine: its caches go, another app keeps its own');
   eq(Object.keys(tree).sort(), OPFS, 'engine: OPFS untouched');
-  eq(env.local.length, 25, 'engine: localStorage untouched');
+  eq(env.local.length, 26, 'engine: localStorage untouched');
   eq(log, [], 'engine: nothing else, no reload');
 }
 

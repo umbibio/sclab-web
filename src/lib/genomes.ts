@@ -1,6 +1,6 @@
-// The genome registry (docs/contracts/genomes.md) as the app holds it: sclab's `sclab.genomes` format v1 (organisms ›
-// genomes › annotation releases, references by id), its normalized entries (Registry.to_dict(): every key, `source_kind`,
-// the resolved names), gene ID patterns (a prefix followed by a digit, or a /regex/), the per-entry "newer copy wins"
+// The genome registry (docs/contracts/genomes.md) as the app holds it: sclab's `sclab.genomes` format v2 (species
+// ("organisms") › strains › genomes (assemblies) › annotation releases, references by id; a stored v1 is migrated on
+// read), its normalized entries (Registry.to_dict(): every key, `source_kind`, the resolved names), gene ID patterns (a prefix followed by a digit, or a /regex/), the per-entry "newer copy wins"
 // merge of two stores (browser, server), Import/Export, the tree and every string of the Genomes page. Pure: no Svelte,
 // no backend (scripts/test-genomes.mjs).
 //
@@ -11,7 +11,9 @@
 // sniffAnnotation mirrors sniff_annotation (plus the release a VEuPathDB file name gives).
 import { PRESET_DATA } from './genomePresets.ts';
 
-// ---------------------------------------------------------------- the format (v1)
+// ---------------------------------------------------------------- the format (v2)
+
+export const VERSION = 2;
 
 /** The key of the normalized entries' preset/user marker (sclab's). */
 export const ORIGIN = 'source_kind' as const;
@@ -35,13 +37,27 @@ export interface OrganismEntry extends Stamped {
   name: string;
   /** NCBI Taxonomy id (digits, as text); none allowed (the CELLxGENE check flags it) */
   taxon_id?: string | null;
-  strain?: string | null;
+}
+
+export interface StrainEntry extends Stamped {
+  name: string;
+  /** an organism's id */
+  organism: string;
+  /** NCBI Taxonomy id of the strain or isolate, where there is one */
+  taxon_id?: string | null;
+  aliases?: string[];
 }
 
 export interface GenomeEntry extends Stamped {
   name: string;
   /** an organism's id */
   organism: string;
+  /** the id of the strain the assembly was built from (of its organism), not the strain of a sample aligned to it */
+  strain?: string | null;
+  /** NCBI assembly accession with its version ("GCA_000006565.2"; GenBank preferred) */
+  accession?: string | null;
+  /** the paired RefSeq one (GCF_…) */
+  refseq_accession?: string | null;
   aliases?: string[];
   /** "Build name pattern": a build name (10x var 'genome', a GTF/GFF header) matching it at its start, any case */
   build_regex?: string | null;
@@ -64,25 +80,27 @@ export interface AnnotationEntry extends Stamped {
   table?: string | null;
 }
 
-export type Section = 'organisms' | 'genomes' | 'annotations';
-export const SECTIONS: Section[] = ['organisms', 'genomes', 'annotations'];
-export type Entry = OrganismEntry | GenomeEntry | AnnotationEntry;
+export type Section = 'organisms' | 'strains' | 'genomes' | 'annotations';
+export const SECTIONS: Section[] = ['organisms', 'strains', 'genomes', 'annotations'];
+export type Entry = OrganismEntry | StrainEntry | GenomeEntry | AnnotationEntry;
 
 /** A genomes document: the user's entries. `deleted`: app-only tombstones, id → ms. */
 export interface GenomesDoc {
-  version: 1;
+  version: 2;
   organisms: OrganismEntry[];
+  strains: StrainEntry[];
   genomes: GenomeEntry[];
   annotations: AnnotationEntry[];
   deleted?: Record<string, number>;
 }
 
-export const emptyDoc = (): GenomesDoc => ({ version: 1, organisms: [], genomes: [], annotations: [], deleted: {} });
+export const emptyDoc = (): GenomesDoc => ({ version: VERSION, organisms: [], strains: [], genomes: [], annotations: [], deleted: {} });
 
 /** Each section's keys, in sclab's order (load() rejects any other). */
 const KEYS: Record<Section, string[]> = {
-  organisms: ['id', 'name', 'taxon_id', 'strain'],
-  genomes: ['id', 'name', 'organism', 'aliases', 'build_regex', 'id_patterns', 'organism_level', 'source'],
+  organisms: ['id', 'name', 'taxon_id'],
+  strains: ['id', 'name', 'organism', 'taxon_id', 'aliases'],
+  genomes: ['id', 'name', 'organism', 'strain', 'accession', 'refseq_accession', 'aliases', 'build_regex', 'id_patterns', 'organism_level', 'source'],
   annotations: ['id', 'genome', 'release', 'date', 'source', 'url', 'table'],
 };
 
@@ -91,7 +109,7 @@ const KEYS: Record<Section, string[]> = {
 export function toSclab<E extends Entry>(section: Section, e: E): E {
   const out: Record<string, unknown> = {};
   for (const k of KEYS[section]) if ((e as unknown as Record<string, unknown>)[k] !== undefined) out[k] = (e as unknown as Record<string, unknown>)[k];
-  if (section === 'organisms' && typeof out.taxon_id === 'number') out.taxon_id = String(out.taxon_id);
+  if (typeof out.taxon_id === 'number') out.taxon_id = String(out.taxon_id);
   if (section === 'genomes' && Array.isArray(out.id_patterns)) out.id_patterns = (out.id_patterns as IdPattern[]).map(wirePattern);
   return out as unknown as E;
 }
@@ -109,8 +127,8 @@ function normalized(section: Section, e: Entry): Record<string, unknown> {
   const raw = toSclab(section, e) as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of KEYS[section]) out[k] = raw[k] ?? null;
+  if (section === 'strains' || section === 'genomes') out.aliases = [...((raw.aliases as string[] | null) ?? [])];
   if (section === 'genomes') {
-    out.aliases = [...((raw.aliases as string[] | null) ?? [])];
     out.id_patterns = ((raw.id_patterns as IdPattern[] | null) ?? []).map((p) => (p.regex != null ? { regex: p.regex, label: p.label || p.regex } : { prefix: p.prefix, label: p.label || p.prefix }));
     out.organism_level = !!raw.organism_level;
   }
@@ -122,18 +140,26 @@ function normalized(section: Section, e: Entry): Record<string, unknown> {
 export interface ResolvedOrganism extends OrganismEntry {
   [ORIGIN]: Origin;
 }
+export interface ResolvedStrain extends StrainEntry {
+  aliases: string[];
+  organism_name: string;
+  [ORIGIN]: Origin;
+}
 export interface ResolvedGenome extends GenomeEntry {
   aliases: string[];
   id_patterns: IdPattern[];
   organism_level: boolean;
   organism_name: string;
   taxon_id: string | null;
+  strain_name: string | null;
+  strain_taxon_id: string | null;
   [ORIGIN]: Origin;
 }
 export interface ResolvedAnnotation extends AnnotationEntry {
   genome_name: string;
   organism_id: string;
   taxon_id: string | null;
+  accession: string | null;
   [ORIGIN]: Origin;
 }
 
@@ -142,6 +168,7 @@ export interface ResolvedAnnotation extends AnnotationEntry {
  *  entry replaces. */
 export interface Registry {
   organisms: ResolvedOrganism[];
+  strains: ResolvedStrain[];
   genomes: ResolvedGenome[];
   annotations: ResolvedAnnotation[];
   /** a pattern several genomes use: its text and their ids (users' first) */
@@ -153,17 +180,19 @@ export interface Registry {
 }
 
 /** A registry from sclab's to_dict() (genomes.presets / genomes.load) and load's refusals. */
-export function fromWire(w: { organisms: unknown[]; genomes: unknown[]; annotations: unknown[] }, errors: EntryError[] = []): Registry {
+export function fromWire(w: { organisms: unknown[]; strains: unknown[]; genomes: unknown[]; annotations: unknown[] }, errors: EntryError[] = []): Registry {
   const organisms = w.organisms as ResolvedOrganism[];
+  const strains = w.strains as ResolvedStrain[];
   const genomes = w.genomes as ResolvedGenome[];
   const annotations = w.annotations as ResolvedAnnotation[];
-  const replaced = [...organisms, ...genomes, ...annotations].filter((e) => e[ORIGIN] === 'user' && isBuiltinId(e.id)).map((e) => e.id);
-  return { organisms, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
+  const replaced = [...organisms, ...strains, ...genomes, ...annotations].filter((e) => e[ORIGIN] === 'user' && isBuiltinId(e.id)).map((e) => e.id);
+  return { organisms, strains, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
 }
 
 /** The built-ins as load() takes them (derived keys dropped). */
 const rawPresets = (presets: Registry) => ({
   organisms: presets.organisms.map((e) => toSclab('organisms', e)),
+  strains: presets.strains.map((e) => toSclab('strains', e)),
   genomes: presets.genomes.map((e) => toSclab('genomes', e)),
   annotations: presets.annotations.map((e) => toSclab('annotations', e)),
 });
@@ -173,7 +202,7 @@ export const GENOME_SOURCES = ['Ensembl', 'NCBI', 'VEuPathDB', 'UCSC', 'Custom']
 // ---------------------------------------------------------------- ids
 
 /** The id prefix of a user entry per section (sclab: `organism:tgondii-me49`, `genome:ME49`, `annotation:toxodb-68`). */
-export const ID_PREFIX: Record<Section, string> = { organisms: 'organism:', genomes: 'genome:', annotations: 'annotation:' };
+export const ID_PREFIX: Record<Section, string> = { organisms: 'organism:', strains: 'strain:', genomes: 'genome:', annotations: 'annotation:' };
 export const BUILTIN = 'builtin:';
 export const isBuiltinId = (id: string) => id.startsWith(BUILTIN);
 
@@ -259,8 +288,8 @@ export interface EntryError {
   /** the entry's id ('' when it has none) */
   id: string;
   section: Section;
-  /** the field: 'id', 'name', 'taxon_id', 'id_patterns', 'build_regex', 'organism', 'genome', 'release' ('' sclab's
-   *  message about the whole entry) */
+  /** the field: 'id', 'name', 'taxon_id', 'id_patterns', 'build_regex', 'organism', 'strain', 'accession',
+   *  'refseq_accession', 'genome', 'release' ('' sclab's message about the whole entry) */
   field: string;
   /** for a pattern: its index */
   index?: number;
@@ -269,22 +298,45 @@ export interface EntryError {
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
+/** An NCBI assembly accession with its version: GenBank (GCA_) or RefSeq (GCF_). */
+export const ACCESSION = /^GC[AF]_\d{9}\.\d+$/;
+const REFSEQ = /^GCF_\d{9}\.\d+$/;
+
+/** The ids references may name (`strains`: each one's organism). */
+export interface KnownIds {
+  organisms: Set<string>;
+  strains: Map<string, string>;
+  genomes: Set<string>;
+}
+
 /** An entry's problems (the form's inline errors; Import's and load's refusals). `known`: the ids references may name
  *  (the presets' and the user's). */
-export function entryErrors(section: Section, e: Partial<Entry>, known?: { organisms: Set<string>; genomes: Set<string> }): EntryError[] {
+export function entryErrors(section: Section, e: Partial<Entry>, known?: KnownIds): EntryError[] {
   const out: EntryError[] = [];
   const id = str(e.id);
   const err = (field: string, message: string, index?: number) => out.push({ id, section, field, message, ...(index != null ? { index } : {}) });
   if (!id) err('id', T.idRequired);
-  if (section === 'organisms') {
-    const o = e as Partial<OrganismEntry>;
+  if (section === 'organisms' || section === 'strains') {
+    const o = e as Partial<StrainEntry>;
     if (!str(o.name).trim()) err('name', T.nameRequired);
     if (o.taxon_id != null && !/^\d+$/.test(str(o.taxon_id))) err('taxon_id', T.digitsOnly);
+    if (section === 'strains') {
+      if (!str(o.organism)) err('organism', T.organismRequired);
+      else if (known && !known.organisms.has(str(o.organism))) err('organism', T.unknownRef(str(o.organism)));
+    }
   } else if (section === 'genomes') {
     const g = e as Partial<GenomeEntry>;
     if (!str(g.name).trim()) err('name', T.nameRequired);
     if (!str(g.organism)) err('organism', T.organismRequired);
     else if (known && !known.organisms.has(str(g.organism))) err('organism', T.unknownRef(str(g.organism)));
+    if (g.strain && known) {
+      const of = known.strains.get(g.strain);
+      if (of === undefined) err('strain', T.unknownRef(g.strain));
+      else if (of !== g.organism) err('strain', T.otherStrain);
+    }
+    if (g.accession && !ACCESSION.test(g.accession)) err('accession', T.badAccession);
+    if (g.refseq_accession && !REFSEQ.test(g.refseq_accession)) err('refseq_accession', T.badAccession);
+    if (g.organism_level && (g.strain || g.accession || g.refseq_accession)) err('accession', T.levelNoAccession);
     (g.id_patterns ?? []).forEach((p, i) => {
       if (p.regex != null) {
         const d = regexError(p.regex);
@@ -306,9 +358,10 @@ export function entryErrors(section: Section, e: Partial<Entry>, known?: { organ
 
 /** A whole document's problems: each entry's, duplicate ids within a section, references to ids neither it nor the
  *  presets have. */
-export function validate(doc: GenomesDoc, presets: Pick<Registry, 'organisms' | 'genomes'> = PRESETS): EntryError[] {
-  const known = {
+export function validate(doc: GenomesDoc, presets: Pick<Registry, 'organisms' | 'strains' | 'genomes'> = PRESETS): EntryError[] {
+  const known: KnownIds = {
     organisms: new Set([...presets.organisms, ...doc.organisms].map((x) => x.id)),
+    strains: new Map([...presets.strains, ...doc.strains].map((x) => [x.id, x.organism])),
     genomes: new Set([...presets.genomes, ...doc.genomes].map((x) => x.id)),
   };
   const out: EntryError[] = [];
@@ -350,20 +403,25 @@ export function merge(user: GenomesDoc, presets: Registry = PRESETS): Registry {
   };
   const organisms = pick('organisms').map(([e, o]) => ({ ...e, [ORIGIN]: o }) as unknown as ResolvedOrganism);
   const orgById = new Map(organisms.map((o) => [o.id, o]));
+  const strains = pick('strains')
+    .filter(([s]) => orgById.has(s.organism as string))
+    .map(([s, o]) => ({ ...s, [ORIGIN]: o, organism_name: orgById.get(s.organism as string)!.name }) as unknown as ResolvedStrain);
+  const strById = new Map(strains.map((s) => [s.id, s]));
   const genomes = pick('genomes')
-    .filter(([g]) => orgById.has(g.organism as string))
+    .filter(([g]) => orgById.has(g.organism as string) && (!g.strain || strById.get(g.strain as string)?.organism === g.organism))
     .map(([g, o]) => {
       const org = orgById.get(g.organism as string)!;
-      return { ...g, [ORIGIN]: o, organism_name: org.name, taxon_id: org.taxon_id ?? null } as unknown as ResolvedGenome;
+      const s = g.strain ? strById.get(g.strain as string)! : null;
+      return { ...g, [ORIGIN]: o, organism_name: org.name, taxon_id: org.taxon_id ?? null, strain_name: s?.name ?? null, strain_taxon_id: s?.taxon_id ?? null } as unknown as ResolvedGenome;
     });
   const genById = new Map(genomes.map((g) => [g.id, g]));
   const annotations = pick('annotations')
     .filter(([a]) => genById.has(a.genome as string))
     .map(([a, o]) => {
       const g = genById.get(a.genome as string)!;
-      return { ...a, [ORIGIN]: o, genome_name: g.name, organism_id: g.organism, taxon_id: g.taxon_id } as unknown as ResolvedAnnotation;
+      return { ...a, [ORIGIN]: o, genome_name: g.name, organism_id: g.organism, taxon_id: g.taxon_id, accession: g.accession ?? null } as unknown as ResolvedAnnotation;
     });
-  return { organisms, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
+  return { organisms, strains, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
 }
 
 // ---------------------------------------------------------------- lookups
@@ -371,9 +429,10 @@ export function merge(user: GenomesDoc, presets: Registry = PRESETS): Registry {
 export const genomeById = (reg: Registry, id: string) => reg.genomes.find((g) => g.id === id) ?? null;
 export const organismById = (reg: Registry, id: string) => reg.organisms.find((o) => o.id === id) ?? null;
 export const annotationById = (reg: Registry, id: string) => reg.annotations.find((a) => a.id === id) ?? null;
-export function entryById(reg: Registry, id: string): { section: Section; entry: ResolvedOrganism | ResolvedGenome | ResolvedAnnotation } | null {
+type Resolved = ResolvedOrganism | ResolvedStrain | ResolvedGenome | ResolvedAnnotation;
+export function entryById(reg: Registry, id: string): { section: Section; entry: Resolved } | null {
   for (const s of SECTIONS) {
-    const e = (reg[s] as (ResolvedOrganism | ResolvedGenome | ResolvedAnnotation)[]).find((x) => x.id === id);
+    const e = (reg[s] as Resolved[]).find((x) => x.id === id);
     if (e) return { section: s, entry: e };
   }
   return null;
@@ -476,12 +535,60 @@ export function mergeNewer(a: GenomesDoc, b: GenomesDoc): GenomesDoc {
   return out;
 }
 
-/** A stored document read back: the v1 sections (lists of objects with string ids), anything else dropped. A wrong
- *  version or shape throws (Import: "Can't read … · <detail>"). */
+// ---------------------------------------------------------------- format v1
+
+/** taxon ids of built-in organisms in sclab 0.5.0.dev85-dev88 */
+const V1_TAXON_IDS: Record<string, string> = { 'builtin:plasmodium-falciparum': '36329' };
+/** genome keys format v1 did not have */
+const V2_GENOME_KEYS = ['strain', 'accession', 'refseq_accession'];
+
+/** A v1 document's entries in v2, as sclab's load() migrates them: an organism with a `strain` becomes a strain (same id)
+ *  of the organism of its name (else a new `<id>-species` one); a genome on such a strain refers to its organism and the
+ *  strain; a built-in organism or genome stored as is becomes the current built-in (with its strain and accessions). */
+function migrateV1(doc: GenomesDoc, presets: Registry = PRESETS): GenomesDoc {
+  type V1Organism = OrganismEntry & { strain?: string | null };
+  const stamp = (e: Stamped) => (e.modified != null ? { modified: e.modified } : {});
+  const list = doc.organisms as V1Organism[];
+  const species = new Map<string, string>();
+  for (const o of [...list, ...(presets.organisms as V1Organism[])]) if (!o.strain && !species.has(o.name)) species.set(o.name, o.id);
+  const moved = new Map<string, StrainEntry>(presets.strains.map((s) => [s.id, s]));
+  const organisms: OrganismEntry[] = [];
+  const strains = [...doc.strains];
+  for (const { strain, ...o } of list) {
+    if (!strain) {
+      const p = presets.organisms.find((x) => x.id === o.id);
+      const taxon = o.taxon_id == null ? null : String(o.taxon_id);
+      const asIs = p && o.name === p.name && [null, p.taxon_id, V1_TAXON_IDS[p.id]].includes(taxon);
+      organisms.push(asIs ? { ...toSclab('organisms', p), ...stamp(o) } : o);
+      continue;
+    }
+    let organism = species.get(o.name);
+    if (organism === undefined) {
+      organism = `${o.id}-species`;
+      species.set(o.name, organism);
+      organisms.push({ id: organism, name: o.name, ...stamp(o) });
+    }
+    const s: StrainEntry = { id: o.id, name: strain, organism, taxon_id: o.taxon_id ?? null, ...stamp(o) };
+    strains.push(s);
+    moved.set(s.id, s);
+  }
+  const v1Keys = (g: Entry) => JSON.stringify(Object.entries(normalized('genomes', g)).filter(([k]) => !V2_GENOME_KEYS.includes(k)));
+  const genomes = doc.genomes.map((g) => {
+    if (V2_GENOME_KEYS.some((k) => k in g)) return g;
+    const s = moved.get(g.organism);
+    const n = s ? { ...g, organism: s.organism, strain: s.id } : g;
+    const p = presets.genomes.find((x) => x.id === g.id);
+    return p && v1Keys(n) === v1Keys(p) ? { ...toSclab('genomes', p), ...stamp(g) } : n;
+  });
+  return { ...doc, organisms, strains, genomes };
+}
+
+/** A stored document read back: the sections (lists of objects with string ids), anything else dropped; v1 migrated to
+ *  v2. A wrong version or shape throws (Import: "Can't read … · <detail>"). */
 export function readDoc(v: unknown): GenomesDoc {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(T.notGenomes);
   const o = v as Record<string, unknown>;
-  if (o.version !== 1) throw new Error(T.badVersion(o.version));
+  if (o.version !== 1 && o.version !== VERSION) throw new Error(T.badVersion(o.version));
   const out = emptyDoc();
   for (const s of SECTIONS) {
     const list = o[s];
@@ -491,15 +598,16 @@ export function readDoc(v: unknown): GenomesDoc {
   }
   const d = o.deleted;
   if (d && typeof d === 'object' && !Array.isArray(d)) out.deleted = Object.fromEntries(Object.entries(d).filter(([, t]) => typeof t === 'number')) as Record<string, number>;
-  return out;
+  return o.version === 1 ? migrateV1(out) : out;
 }
 
-/** The document sclab's load() takes: the v1 sections, each entry its section's keys only (app-only `modified`,
+/** The document sclab's load() takes: the v2 sections, each entry its section's keys only (app-only `modified`,
  *  tombstones and anything else left out). */
 export function forSclab(doc: GenomesDoc): Omit<GenomesDoc, 'deleted'> {
   return {
-    version: 1,
+    version: VERSION,
     organisms: doc.organisms.map((e) => toSclab('organisms', e)),
+    strains: doc.strains.map((e) => toSclab('strains', e)),
     genomes: doc.genomes.map((e) => toSclab('genomes', e)),
     annotations: doc.annotations.map((e) => toSclab('annotations', e)),
   };
@@ -519,8 +627,9 @@ export function exportDoc(user: GenomesDoc, onlyMine: boolean, presetReg: Regist
   if (onlyMine) return { ...mine, annotations: mine.annotations.map(noLink) };
   const ids = (s: Section) => new Set((mine[s] as Entry[]).map((e) => e.id));
   return {
-    version: 1,
+    version: VERSION,
     organisms: [...mine.organisms, ...presets.organisms.filter((e) => !ids('organisms').has(e.id))],
+    strains: [...mine.strains, ...presets.strains.filter((e) => !ids('strains').has(e.id))],
     genomes: [...mine.genomes, ...presets.genomes.filter((e) => !ids('genomes').has(e.id))],
     annotations: [...mine.annotations, ...presets.annotations.filter((e) => !ids('annotations').has(e.id))].map(noLink),
   };
@@ -550,8 +659,8 @@ export function planImport(text: string, user: GenomesDoc, presetReg: Registry =
   const doc = readDoc(raw);
   doc.deleted = {};
   for (const s of SECTIONS) (doc[s] as Entry[]) = (doc[s] as Entry[]).filter((e) => !(presets[s] as Entry[]).some((p) => p.id === e.id && JSON.stringify(normalized(s, p)) === JSON.stringify(normalized(s, e))));
-  const merged: GenomesDoc = { ...doc, organisms: [...user.organisms, ...doc.organisms], genomes: [...user.genomes, ...doc.genomes] };
-  const errors = validate({ ...doc, organisms: merged.organisms.filter((o, i, l) => l.findIndex((x) => x.id === o.id) === i), genomes: merged.genomes.filter((g, i, l) => l.findIndex((x) => x.id === g.id) === i) }, presetReg).filter((e) =>
+  const byId = <E extends Entry>(xs: E[]) => xs.filter((e, i) => xs.findIndex((x) => x.id === e.id) === i);
+  const errors = validate({ ...doc, organisms: byId([...user.organisms, ...doc.organisms]), strains: byId([...user.strains, ...doc.strains]), genomes: byId([...user.genomes, ...doc.genomes]) }, presetReg).filter((e) =>
     (doc[e.section] as Entry[]).some((x) => x.id === e.id),
   );
   const conflicts: ImportPlan['conflicts'] = [];
@@ -560,14 +669,14 @@ export function planImport(text: string, user: GenomesDoc, presetReg: Registry =
       const mine = (user[s] as Entry[]).find((u) => u.id === e.id);
       if (mine && !same(mine, e)) conflicts.push({ section: s, id: e.id, name: entryName(s, mine) });
     }
-  return { doc, counts: { organisms: doc.organisms.length, genomes: doc.genomes.length, annotations: doc.annotations.length }, conflicts, errors };
+  return { doc, counts: { organisms: doc.organisms.length, strains: doc.strains.length, genomes: doc.genomes.length, annotations: doc.annotations.length }, conflicts, errors };
 }
 
 /** Import: the plan's entries into the user's (a conflict: Replace takes the file's, else mine stays), stamped `now`;
  *  entries with errors left out. Returns the new document and how many entries came in. */
 export function applyImport(plan: ImportPlan, user: GenomesDoc, replace: ReadonlySet<string>, now: number): { doc: GenomesDoc; added: number } {
   const bad = new Set(plan.errors.map((e) => `${e.section}|${e.id}`));
-  const out: GenomesDoc = { ...user, organisms: [...user.organisms], genomes: [...user.genomes], annotations: [...user.annotations], deleted: { ...(user.deleted ?? {}) } };
+  const out: GenomesDoc = { ...user, organisms: [...user.organisms], strains: [...user.strains], genomes: [...user.genomes], annotations: [...user.annotations], deleted: { ...(user.deleted ?? {}) } };
   let added = 0;
   for (const s of SECTIONS)
     for (const e of plan.doc[s] as Entry[]) {
@@ -665,12 +774,14 @@ export interface TreeRow {
   name: string;
   depth: 0 | 1 | 2;
   builtin: boolean;
+  /** a genome's strain, when its name is another one */
+  strain?: string;
   /** has children (organisms: genomes; genomes: releases) */
   parent: boolean;
 }
 
-/** The tree organism › genome › annotation release: Mine first within each level, then built-ins (in preset order; Mine
- *  by name). The filter field matches names, aliases, patterns, taxon ids (a match keeps its ancestors); the chips keep
+/** The tree organism › genome › annotation release (strains are no level: a genome shows its strain): Mine first within each level, then built-ins (in preset order; Mine
+ *  by name). The filter field matches names, aliases, patterns, strains, accessions, taxon ids (a match keeps its ancestors); the chips keep
  *  only Mine or Built-in rows (and the ancestors they need). */
 export function treeRows(reg: Registry, filter = '', chip: Chip = 'all'): TreeRow[] {
   const q = filter.trim().toLowerCase();
@@ -687,10 +798,11 @@ export function treeRows(reg: Registry, filter = '', chip: Chip = 'all'): TreeRo
     for (const g of genomes) {
       const anns = order(reg.annotations.filter((a) => a.genome === g.id));
       const aRows = anns.filter((a) => want(a[ORIGIN]) && (hit(a.release, a.source, a.date) || hit(g.name) || hit(o.name))).map((a) => ({ section: 'annotations' as const, id: a.id, name: a.release, depth: 2 as const, builtin: a[ORIGIN] === 'preset', parent: false }));
-      const gSelf = want(g[ORIGIN]) && (hit(g.name, ...(g.aliases ?? []), ...(g.id_patterns ?? []).map(patternText), g.source) || hit(o.name, o.taxon_id));
-      if (gSelf || aRows.length) sub.push({ section: 'genomes', id: g.id, name: g.name, depth: 1, builtin: g[ORIGIN] === 'preset', parent: anns.length > 0 }, ...aRows);
+      const gSelf = want(g[ORIGIN]) && (hit(g.name, ...(g.aliases ?? []), ...(g.id_patterns ?? []).map(patternText), g.source, g.strain_name, g.accession, g.refseq_accession) || hit(o.name, o.taxon_id));
+      const strain = g.strain_name && g.strain_name !== g.name ? { strain: g.strain_name } : {};
+      if (gSelf || aRows.length) sub.push({ section: 'genomes', id: g.id, name: g.name, depth: 1, builtin: g[ORIGIN] === 'preset', ...strain, parent: anns.length > 0 }, ...aRows);
     }
-    const oSelf = want(o[ORIGIN]) && hit(o.name, o.taxon_id, o.strain);
+    const oSelf = want(o[ORIGIN]) && hit(o.name, o.taxon_id);
     if (oSelf || sub.length) rows.push({ section: 'organisms', id: o.id, name: o.name, depth: 0, builtin: o[ORIGIN] === 'preset', parent: genomes.length > 0 }, ...sub);
   }
   return rows;
@@ -735,11 +847,16 @@ export const GENOMES_TEXT = {
   name: 'Name',
   taxon: 'NCBI taxon ID',
   lookUp: 'Look up ↗',
-  strain: 'Strain',
   noTaxon: 'Without it, the CELLxGENE check flags this organism',
   digitsOnly: 'Use digits only',
   // genome form
   organism: 'Organism',
+  strain: 'Strain',
+  noStrain: 'None', // invented (the empty Strain choice)
+  accession: 'Accession',
+  badAccession: 'Use an assembly accession · GCA_000001405.15', // invented
+  otherStrain: 'Strain of another organism', // invented
+  levelNoAccession: 'Species-wide IDs · no strain or accession', // invented
   aliases: 'Aliases',
   addAlias: 'Add alias', // invented (the chips field's placeholder)
   removeAlias: (a: string) => `Remove ${a}`, // invented
@@ -793,7 +910,7 @@ export const GENOMES_TEXT = {
   // Import
   importTitle: 'Import genomes', // invented
   /** "3 organisms, 5 genomes, 4 releases" */
-  preview: (c: Record<Section, number>) => [plural(c.organisms, 'organism'), plural(c.genomes, 'genome'), plural(c.annotations, 'release')].join(', '),
+  preview: (c: Record<Section, number>) => [plural(c.organisms, 'organism'), c.strains ? plural(c.strains, 'strain') : '', plural(c.genomes, 'genome'), plural(c.annotations, 'release')].filter(Boolean).join(', '),
   keepMine: 'Keep mine',
   replace: 'Replace',
   importBtn: 'Import',

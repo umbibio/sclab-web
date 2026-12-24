@@ -117,6 +117,7 @@ export function fakeEnv({ locked = {}, log = [] } = {}) {
     'sclab-web.workflow:mine': '{}',
     'sclab-web.workflows.order': '["mine"]',
     'sclab.genomes.v1': '{}',
+    'sclab.genomes.v2': '{}',
     'sclab.genomes.organisms': '{}',
     'sclab.geneShortcuts': '[]',
     'sclab.persistAsked': '1',

@@ -47,7 +47,8 @@ export const KEPT_KEYS = [
   'sclab.s3.secrets', // remembered S3 keys
   'sclab-web.workflows', // saved workflows (the blob of earlier builds)
   'sclab-web.workflows.order',
-  'sclab.genomes.v1', // the user's genomes
+  'sclab.genomes.v2', // the user's genomes
+  'sclab.genomes.v1', // the same of earlier versions (registry format v1)
   'sclab.genomes.organisms',
   'sclab.geneShortcuts',
   'sclab.persistAsked', // not asked again (Firefox prompts)

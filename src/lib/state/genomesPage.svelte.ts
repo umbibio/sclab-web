@@ -136,7 +136,13 @@ class GenomesPage {
     const e = this.entry;
     if (!e) return;
     const src = { ...(e.entry as unknown as Record<string, unknown>) };
-    for (const k of ['organism_name', 'taxon_id', 'genome_name', 'organism_id', ORIGIN, 'modified']) if (!(e.section === 'organisms' && k === 'taxon_id')) delete src[k];
+    const derived = {
+      organisms: [],
+      strains: ['organism_name'],
+      genomes: ['organism_name', 'taxon_id', 'strain_name', 'strain_taxon_id'],
+      annotations: ['genome_name', 'organism_id', 'taxon_id', 'accession'],
+    }[e.section];
+    for (const k of [...derived, ORIGIN, 'modified']) delete src[k];
     const nameKey = e.section === 'annotations' ? 'release' : 'name';
     src[nameKey] = T.copyName(String(src[nameKey] ?? ''));
     const taken = [...genomeStore.reg[e.section].map((x) => x.id), ...Object.keys(genomeStore.user.deleted ?? {})];
@@ -170,7 +176,7 @@ class GenomesPage {
     this.confirm = { id: e.entry.id, section: e.section, text: T.deleteConfirm(name, u.files, u.datasets, e.section === 'organisms' ? u.genomes : null) };
   }
 
-  /** Delete: the entry (an organism with its genomes, a genome with its releases); tags on files and datasets become
+  /** Delete: the entry (an organism with its strains and genomes, a genome with its releases); tags on files and datasets become
    *  the plain text of the name. */
   async doDelete() {
     const c = this.confirm;
@@ -181,7 +187,10 @@ class GenomesPage {
     if (!e) return;
     const items: { section: Section; id: string }[] = [{ section: c.section, id: c.id }];
     const genomes = c.section === 'organisms' ? reg.genomes.filter((g) => g.organism === c.id && g[ORIGIN] === 'user') : c.section === 'genomes' ? [e.entry as GenomeEntry] : [];
-    if (c.section === 'organisms') items.push(...genomes.map((g) => ({ section: 'genomes' as const, id: g.id })));
+    if (c.section === 'organisms') {
+      items.push(...genomes.map((g) => ({ section: 'genomes' as const, id: g.id })));
+      items.push(...reg.strains.filter((s) => s.organism === c.id && s[ORIGIN] === 'user').map((s) => ({ section: 'strains' as const, id: s.id })));
+    }
     for (const g of genomes) items.push(...reg.annotations.filter((a) => a.genome === g.id && a[ORIGIN] === 'user').map((a) => ({ section: 'annotations' as const, id: a.id })));
     const plain = new Map(genomes.map((g) => [g.id, g.name]));
     const name = c.section === 'annotations' ? String((e.entry as { release: string }).release) : String((e.entry as { name: string }).name);
@@ -321,9 +330,12 @@ export function gffForm(file: string, s: Sniff): GffForm {
   const byBuild = s.build ? (reg.genomes.find((g) => buildMatches(g, s.build!)) ?? reg.genomes.find((g) => !g.organism_level && g.name === s.build)) : null;
   const byPrefix = s.id_prefix ? (reg.genomes.find((g) => (g.id_patterns ?? []).some((p) => p.prefix === s.id_prefix)) ?? null) : null;
   const genome = byBuild ?? byPrefix;
+  // a taxon id names an organism, or the organism of a strain
+  const strain = s.taxon_id != null ? reg.strains.find((x) => x.taxon_id === s.taxon_id) : null;
   const org =
     (genome && reg.organisms.find((o) => o.id === genome.organism)) ??
     (s.taxon_id != null ? reg.organisms.find((o) => o.taxon_id === s.taxon_id) : null) ??
+    (strain ? reg.organisms.find((o) => o.id === strain.organism) : null) ??
     (s.organism ? reg.organisms.find((o) => o.name.toLowerCase() === s.organism!.toLowerCase()) : null) ??
     null;
   const rel = genome && s.release ? reg.annotations.find((a) => a.genome === genome.id && a.release.toLowerCase() === s.release!.toLowerCase()) : null;

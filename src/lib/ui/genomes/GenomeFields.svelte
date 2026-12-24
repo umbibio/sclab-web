@@ -1,5 +1,5 @@
-<!-- An entry's form (docs/contracts/genomes.md §4, replaced): Organism (Name, NCBI taxon ID + "Look up ↗", Strain; no
-     taxon: the muted hint), Genome (Organism, Name, Aliases as chips, Source, the Gene ID patterns table: Starts with /
+<!-- An entry's form (docs/contracts/genomes.md §4, replaced): Organism (Name, NCBI taxon ID + "Look up ↗"; no
+     taxon: the muted hint), Genome (Organism, Name, Strain, Accession, Aliases as chips, Source, the Gene ID patterns table: Starts with /
      Regex, Label, the live count, ⋯ with "Use a regex" and "Remove"; "Then a digit"; "Add pattern"; the test line;
      "More options" with "Build name pattern" (derived from the name and aliases until typed) and "Species-wide IDs";
      sclab's own error of the entry), Annotation release (Genome, Release, Date, Source, URL, Gene table with "From
@@ -34,9 +34,9 @@
   }
 </script>
 
-{#snippet text(name: string, label: string, value: string, set: (v: string) => void, opts: { mono?: boolean; placeholder?: string; type?: string; error?: string; hint?: string } = {})}
+{#snippet text(name: string, label: string, value: string, set: (v: string) => void, opts: { mono?: boolean; placeholder?: string; type?: string; error?: string; hint?: string; term?: string } = {})}
   <div class="row" data-gf={name}>
-    <label for="{uid}-{name}"><span use:glossaryHover={firstTerm(label)}>{label}</span></label>
+    <label for="{uid}-{name}"><span use:glossaryHover={firstTerm(opts.term ?? label)}>{label}</span></label>
     <input
       id="{uid}-{name}"
       name="genome-{name}"
@@ -68,15 +68,27 @@
       </span>
       {#if d.taxonError}<span class="err" role="alert" data-gf-error="taxon">{d.taxonError}</span>{:else if !d.taxon.trim()}<span class="hint" data-gf-hint="taxon">{T.noTaxon}</span>{/if}
     </div>
-    {@render text('strain', T.strain, d.strain, (v) => (d.strain = v))}
   {:else if d.section === 'genomes'}
     <div class="row" data-gf="organism">
       <label for="{uid}-organism">{T.organism}</label>
-      <select id="{uid}-organism" name="genome-organism" class="field" data-sc="field" disabled={readonly} value={d.organism} onchange={(e) => ((d.organism = e.currentTarget.value), blur())}>
+      <select id="{uid}-organism" name="genome-organism" class="field" data-sc="field" disabled={readonly} value={d.organism} onchange={(e) => (d.setOrganism(e.currentTarget.value), blur())}>
         {#each reg.organisms as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
       </select>
     </div>
     {@render text('name', T.name, d.name, (v) => (d.name = v), { placeholder: 'ME49', error: d.triedEmpty && !d.name.trim() ? T.nameRequired : '' })}
+    {#if !d.organismLevel}
+      {@const strains = reg.strains.filter((s) => s.organism === d.organism)}
+      {#if strains.length || d.strain}
+        <div class="row" data-gf="strain">
+          <label for="{uid}-strain"><span use:glossaryHover={firstTerm(T.strain)}>{T.strain}</span></label>
+          <select id="{uid}-strain" name="genome-strain" class="field" data-sc="field" disabled={readonly} value={d.strain} onchange={(e) => ((d.strain = e.currentTarget.value), blur())}>
+            <option value="">{T.noStrain}</option>
+            {#each strains as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+          </select>
+        </div>
+      {/if}
+      {@render text('accession', T.accession, d.accession, (v) => (d.accession = v), { mono: true, placeholder: readonly ? '' : 'GCA_000001405.15', error: d.accessionError, term: 'assembly' })}
+    {/if}
     <div class="row" data-gf="aliases">
       <label for="{uid}-aliases">{T.aliases}</label>
       <div class="chips" data-sc="field">

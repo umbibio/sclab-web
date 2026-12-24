@@ -113,11 +113,46 @@ Elsewhere
 3. presets()/load() return normalized JSON entries, references resolved: genomes carry organism_name and taxon_id; annotations carry genome_name, organism_id, taxon_id; each entry has "source": "preset" | "user".
 4. id_patterns items: {"prefix": "TGME49_"} or {"regex": "..."}, plus optional label and strain. Prefix is escaped and start-anchored with the barnyard guard; regex compiled at load(), a bad one rejected with the entry id. Presets use prefix where enough.
 
-## App implementation (sclab-web, sclab 0.5.0.dev85)
+## Format v2 (sclab 0.5.0.dev90)
+
+Supersedes the data format and "organism strain" notes above. Hierarchy: species (`organisms`) › `strains` › reference
+assemblies (`genomes`, with an NCBI `accession`) › `annotations` (releases).
+
+```
+{"version": 2,
+ "organisms":   [{"id", "name", "taxon_id"?}],
+ "strains":     [{"id", "name", "organism", "taxon_id"?, "aliases"?}],
+ "genomes":     [{"id", "name", "organism", "strain"?, "accession"?, "refseq_accession"?, "aliases"?, "build_regex"?,
+                  "id_patterns"?, "organism_level"?, "source"?}],
+ "annotations": [{"id", "genome", "release", "date"?, "source"?, "url"?, "table"?}]}
+```
+
+- `accession`: `GC[AF]_` + 9 digits + `.` + version (GenBank preferred); `refseq_accession` the paired `GCF_`. A
+  genome's `strain` is of its organism, and is the strain the assembly was built from (not a sample's). Organism-level
+  genomes have neither strain nor accession.
+- Derived (sclab's output, ignored on input): strains `organism_name`; genomes `organism_name`, `taxon_id`,
+  `strain_name`, `strain_taxon_id`; annotations `genome_name`, `organism_id`, `taxon_id`, `accession`; all `source_kind`.
+- v1 is migrated on read, by `sclab.genomes.load`, the app (`readDoc`: localStorage, server file, Import) and the
+  kernel (`sclab_web.genomes.migrate`, which keeps `modified`): an organism with a `strain` becomes a strain (same id)
+  of the organism of its name (else a new `<id>-species` one); genomes on it refer to that organism and the strain; a
+  built-in organism or genome stored as is is the current built-in. `builtin:saccharomyces-cerevisiae-s288c` is a strain
+  now.
+- Storage: localStorage `sclab.genomes.v2`; `sclab.genomes.v1` is read while there is no v2 document and never written
+  (an earlier version of the app on the same origin keeps its own). The server file `<root>/.sclab/genomes.json` is
+  rewritten as v2 on the next save (earlier versions then refuse it).
+
+Genomes page (kept minimal, a redesign is pending): no Strain field on organisms; a genome's form has "Strain" (the
+organism's strains; shown when there are any) and "Accession" (an error when malformed; the paired RefSeq accession is
+dropped when it changes); neither for species-wide IDs. Strains are no tree level and have no form (they come from the
+built-ins, migration and Import; deleting an organism deletes the user's strains of it); a genome's tree row shows its
+strain when it differs from the genome's name. The filter also matches strain names and accessions. Import's preview
+names strains when the file has any.
+
+## App implementation (sclab-web)
 
 sclab does the work wherever Python runs (Pyodide worker, kernel); the JS in `src/lib/genomes.ts` is only the fallback
 (the mock backend, a server whose sclab predates dev85, the moment before Python answers). Code: `src/lib/genomes.ts`
-(format, JS fallbacks, Import/Export, tree, strings), `src/lib/genomePresets.ts` (generated), `src/lib/state/genomes.svelte.ts`
+(format, v1 migration, JS fallbacks, Import/Export, tree, strings), `src/lib/genomePresets.ts` (generated), `src/lib/state/genomes.svelte.ts`
 (store, sync, RPCs, forms), `src/lib/state/genomesPage.svelte.ts`, `src/lib/ui/genomes/*`, `src/py/sclab_web/genomes.py`.
 Tests: `test:genomes`, `test:genomes-ui`, `tests/py/test_genomes.py`, `smoke:genomes -- data.h5ad` (Pyodide),
 `check:kernel-files`.
@@ -166,7 +201,7 @@ fails while it differs from the pinned sclab's, `smoke:genomes` compares it with
 - Pickers (Genomes… dialog, Dataset info's list) leave out organism-level genomes ("Homo sapiens (Ensembl)" is not an
   assembly); the tree shows them.
 - Tags by id: unchanged (a built-in assembly's name migrates to its id; plain text stays plain text).
-- Storage: unchanged (localStorage `sclab.genomes.v1`; with a kernel `<root>/.sclab/genomes.json`, newer `modified`
+- Storage (localStorage `sclab.genomes.v2`; with a kernel `<root>/.sclab/genomes.json`, newer `modified`
   wins per entry, tombstones). Entries are trimmed to sclab's keys before any RPC (load() rejects unknown keys).
 
 ### Invented strings
@@ -175,7 +210,8 @@ fails while it differs from the pinned sclab's, `smoke:genomes` compares it with
 name only the organism" (organism_level, under More options), "Pattern actions" (the row ⋯), "Use a prefix", "Add alias",
 "Remove <alias>", "empty", "Select an entry", "No entries match", "Organism" / "Genome" / "Annotation release" (details
 heading, GFF blocks), "From a GFF/GTF" (dialog title), "Export genomes" / "Export", "Import genomes", "Nothing new to
-import", "N entries with errors left out", "Deleted <name>", "Add genome" (dialog title), "Can't save to the server ·
+import", "None" (no strain), "Use an assembly accession · GCA_000001405.15", "Strain of another organism", "Species-wide
+IDs · no strain or accession", "N entries with errors left out", "Deleted <name>", "Add genome" (dialog title), "Can't save to the server ·
 <detail>"; validation (JS fallback): "Id required", "Name required", "Release required", "Organism required", "Genome
 required", "No such entry · <id>", "Id used twice · <id>", "Not a genomes file", "Not a genomes file · version <n>". With
 Python, an entry's own error is sclab's message (its entry prefix removed).
@@ -183,7 +219,7 @@ Python, an entry's own error is sclab's message (its entry prefix removed).
 ### Deviations
 
 - No Strain column in the pattern table: sclab's patterns have only prefix/regex/label (unknown keys are rejected).
-  Strain stays on organisms.
+  A genome has its strain (format v2).
 - "Add genome…" ends the Genomes… dialog (files and datasets), Make gene table's Genome select and Dataset info's hint.
 - "From a GFF/GTF…" reads a file from this computer (it isn't added to Files); its release comes from a VEuPathDB file
   name (sclab's sniff has none).

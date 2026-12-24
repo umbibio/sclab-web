@@ -1,5 +1,5 @@
 """The Genomes page's Python side (sclab_web/genomes.py, over sclab.genomes): the storage sidecar (round trip, newer
-wins, tombstones, bad version), presets (and the app's bundled snapshot of them), load (refused entries left out with
+wins, tombstones, bad version, a v1 file migrated as sclab's load() would), presets (and the app's bundled snapshot of them), load (refused entries left out with
 sclab's message), check, count, sniff, guess, and the registry of dataset_info.get. Synthetic data only."""
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ import pytest
 from sclab_web import dataset_info, genomes, rpc
 
 
-def doc(orgs=(), gens=(), anns=(), deleted=None, version=1):
-    return {"version": version, "organisms": list(orgs), "genomes": list(gens), "annotations": list(anns), "deleted": dict(deleted or {})}
+def doc(orgs=(), gens=(), anns=(), deleted=None, version=2, strains=()):
+    return {"version": version, "organisms": list(orgs), "strains": list(strains), "genomes": list(gens), "annotations": list(anns), "deleted": dict(deleted or {})}
 
 
 def ent(id, modified, **kw):
@@ -89,8 +89,8 @@ def test_loose_shape_and_bad_version(tmp_path):
            "annotations": None, "deleted": {"a": 1, "b": "x", "c": True}}
     out = genomes.save(root, bad)["doc"]
     assert out == doc(orgs=[{"id": "organism:ok", "modified": 1}], deleted={"a": 1})
-    with pytest.raises(ValueError, match=r"Not a genomes file · version 2"):
-        genomes.save(root, doc(version=2))
+    with pytest.raises(ValueError, match=r"Not a genomes file · version 3"):
+        genomes.save(root, doc(version=3))
     with pytest.raises(ValueError, match="Not a genomes file"):
         genomes.save(root, {"organisms": []})
     assert genomes.saved(root)["doc"] == out  # unchanged by the refused saves
@@ -101,6 +101,53 @@ def test_loose_shape_and_bad_version(tmp_path):
     # an unreadable file reads as empty
     (tmp_path / ".sclab" / "genomes.json").write_text("{not json")
     assert genomes.saved(root)["doc"] == doc()
+
+
+S288C = "builtin:saccharomyces-cerevisiae-s288c"
+V1 = {
+    "version": 1,
+    "organisms": [
+        {"id": "organism:RH", "name": "Toxoplasma gondii", "taxon_id": "383379", "strain": "RH", "modified": 5},
+        {"id": "organism:lab", "name": "Lab species", "strain": "L1", "modified": 6},
+        {"id": S288C, "name": "Saccharomyces cerevisiae", "taxon_id": "559292", "strain": "S288C", "modified": 7},
+        {"id": "builtin:plasmodium-falciparum", "name": "Plasmodium falciparum", "taxon_id": "36329", "strain": None, "modified": 8},
+    ],
+    "genomes": [
+        {"id": "genome:RHv1", "name": "RH v1", "organism": "organism:RH", "modified": 9},
+        {"id": "genome:L", "name": "L", "organism": "organism:lab", "modified": 10},
+        {"id": "builtin:R64", "name": "R64", "organism": S288C, "aliases": ["sacCer3"], "build_regex": "R64|sacCer3",
+         "id_patterns": [], "organism_level": False, "source": None, "modified": 11},
+        {"id": "genome:yeast", "name": "My yeast", "organism": S288C, "modified": 12},
+    ],
+    "annotations": [],
+}
+
+
+def test_v1_file_is_read_as_v2(tmp_path):
+    from sclab import genomes as g
+
+    (tmp_path / ".sclab").mkdir()
+    (tmp_path / ".sclab" / "genomes.json").write_text(json.dumps(V1))
+    out = genomes.saved(str(tmp_path))["doc"]
+    assert out["version"] == 2
+    assert {s["id"]: (s["name"], s["organism"], s["modified"]) for s in out["strains"]} == {
+        "organism:RH": ("RH", "builtin:toxoplasma-gondii", 5),
+        "organism:lab": ("L1", "organism:lab-species", 6),
+        S288C: ("S288C", "builtin:saccharomyces-cerevisiae", 7),
+    }
+    r64 = next(e for e in out["genomes"] if e["id"] == "builtin:R64")
+    assert r64["accession"] == "GCA_000146045.2" and r64["strain"] == S288C and r64["modified"] == 11
+    # the same registry as sclab's own migration of the v1 entries
+    raw = {s: [{k: v for k, v in e.items() if k != "modified"} for e in V1[s]] for s in ("organisms", "genomes")}
+    theirs = g.load({"version": 1, **raw}).to_dict()
+    ours = g.load(genomes.clean(out)).to_dict()
+    for s in genomes.SECTIONS:
+        assert {e["id"]: e for e in ours[s]} == {e["id"]: e for e in theirs[s]}, s
+    assert genomes.load(V1)["errors"] == []
+    # saving over a v1 file writes v2
+    genomes.save(str(tmp_path), doc(strains=[{"id": "strain:new", "name": "N", "organism": "builtin:homo-sapiens", "modified": 20}]))
+    on_disk = json.loads((tmp_path / ".sclab" / "genomes.json").read_text())
+    assert on_disk["version"] == 2 and len(on_disk["strains"]) == 4 and len(on_disk["genomes"]) == 4
 
 
 def test_rpc_methods_registered():

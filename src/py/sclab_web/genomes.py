@@ -1,4 +1,4 @@
-"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (sclab 0.5.0.dev85+).
+"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (registry format v2, sclab 0.5.0.dev90+).
 
 - :func:`presets`: sclab's built-in entries (``presets().to_dict()``).
 - :func:`load`: the user's entries merged over the built-ins (``load``), entries sclab refuses left out and listed.
@@ -11,7 +11,10 @@
 - Storage (kernel only, :func:`saved` / :func:`save`; installed by :func:`install`): the user's entries in the sidecar
   ``<root>/.sclab/genomes.json``::
 
-      {"version": 1, "organisms": [...], "genomes": [...], "annotations": [...], "deleted": {"<id>": <ms>}}
+      {"version": 2, "organisms": [...], "strains": [...], "genomes": [...], "annotations": [...],
+       "deleted": {"<id>": <ms>}}
+
+  A version 1 document (a file of an earlier version) is read as version 2 (:func:`migrate`).
 
   Every entry is a dict with a string ``id`` and a numeric ``modified`` (ms since the epoch; app-only: stripped before
   sclab sees an entry). ``save`` merges the app's document into the file per entry id: the newer ``modified`` wins (a
@@ -29,8 +32,11 @@ import tempfile
 from typing import Any, Callable
 
 SIDECAR = ".sclab/genomes.json"
-SECTIONS = ("organisms", "genomes", "annotations")
-VERSION = 1
+SECTIONS = ("organisms", "strains", "genomes", "annotations")
+VERSION = 2
+# genome keys format v1 did not have, and sclab's taxon ids of built-in organisms in 0.5.0.dev85-dev88
+_V2_GENOME_KEYS = ("strain", "accession", "refseq_accession")
+_V1_TAXON_IDS = {"builtin:plasmodium-falciparum": "36329"}
 
 
 def _g():
@@ -48,11 +54,64 @@ def features() -> dict:
         return {"available": False}
 
 
+def migrate(lists: dict) -> dict:
+    """A v1 document's ``{section: [entry, ...]}`` (entries are dicts) in format v2, the entries' ``modified`` kept (as
+    the app's ``readDoc`` and sclab's ``load``, which would drop it): an organism with a ``strain`` becomes a strain
+    (same id) of the organism of its name (else a new ``<id>-species`` one); a genome on such a strain refers to its
+    organism and the strain; a built-in organism or genome stored as is becomes the current built-in."""
+    base = _g().presets().to_dict()
+    organisms, strains, genomes = [], list(lists.get("strains") or []), []
+    species: dict = {}  # name: organism id; the document's first, then the built-ins'
+    for o in [*(lists.get("organisms") or []), *base["organisms"]]:
+        if not o.get("strain"):
+            species.setdefault(o.get("name"), o.get("id"))
+    moved = {s["id"]: s for s in base["strains"]}
+    builtin = {o["id"]: o for o in base["organisms"]}
+    preset = {g["id"]: g for g in base["genomes"]}
+    keys = ("id", "name", "organism", "aliases", "build_regex", "id_patterns", "organism_level", "source")
+
+    def stored(entry, names, was):
+        return {k: entry[k] for k in names} | ({"modified": was["modified"]} if "modified" in was else {})
+
+    def v1(g):  # normalized, to compare a stored built-in
+        patterns = [{**p, "label": p.get("label") or p.get("regex") or p.get("prefix")} for p in g.get("id_patterns") or []]
+        out = {k: g.get(k) for k in keys}
+        return out | {"aliases": g.get("aliases") or [], "id_patterns": patterns, "organism_level": bool(g.get("organism_level"))}
+
+    for o in lists.get("organisms") or []:
+        strain, o = o.get("strain"), {k: v for k, v in o.items() if k != "strain"}
+        if not strain:
+            p = builtin.get(o.get("id"))
+            taxon = None if o.get("taxon_id") is None else str(o["taxon_id"])
+            as_is = p and o.get("name") == p["name"] and taxon in (None, p["taxon_id"], _V1_TAXON_IDS.get(p["id"]))
+            organisms.append(stored(p, ("id", "name", "taxon_id"), o) if as_is else o)
+            continue
+        organism = species.get(o.get("name"))
+        if organism is None:
+            organism = species[o.get("name")] = f"{o.get('id')}-species"
+            organisms.append(stored({"id": organism, "name": o.get("name")}, ("id", "name"), o))
+        s = {"id": o.get("id"), "name": strain, "organism": organism, "taxon_id": o.get("taxon_id")}
+        s = stored(s, tuple(s), o)
+        strains.append(s)
+        moved[s["id"]] = s
+    for g in lists.get("genomes") or []:
+        if not any(k in g for k in _V2_GENOME_KEYS):
+            if s := moved.get(g.get("organism")):
+                g = {**g, "organism": s["organism"], "strain": s["id"]}
+            p = preset.get(g.get("id"))
+            if p and v1(g) == v1(p):
+                g = stored(p, keys + _V2_GENOME_KEYS, g)
+        genomes.append(g)
+    return {"organisms": organisms, "strains": strains, "genomes": genomes, "annotations": list(lists.get("annotations") or [])}
+
+
 def clean(doc: Any) -> dict:
-    """``doc`` as sclab's ``load`` takes it: the v1 sections only, each entry without the app-only ``modified``."""
+    """``doc`` as sclab's ``load`` takes it: the v2 sections only, each entry without the app-only ``modified``."""
     out: dict = {"version": VERSION}
     if not isinstance(doc, dict):
         return out
+    if doc.get("version") == 1:
+        doc = migrate({s: [e for e in doc[s] if isinstance(e, dict)] for s in SECTIONS if isinstance(doc.get(s), list)})
     for s in SECTIONS:
         v = doc.get(s)
         if isinstance(v, list):
@@ -67,7 +126,7 @@ def presets() -> dict:
 
 def _accepted(doc: dict) -> tuple[dict, list]:
     """The largest prefix-wise part of ``doc`` sclab's ``load`` accepts: the whole document when it loads, else entry by
-    entry (organisms, genomes, annotations; each kept if the document so far plus it loads). The refused entries:
+    entry (organisms, strains, genomes, annotations; each kept if the document so far plus it loads). The refused entries:
     ``[{"section", "id", "message"}]``."""
     g = _g()
     doc = clean(doc)
@@ -76,7 +135,7 @@ def _accepted(doc: dict) -> tuple[dict, list]:
         return doc, []
     except ValueError:
         pass
-    ok: dict = {"version": VERSION, "organisms": [], "genomes": [], "annotations": []}
+    ok: dict = {"version": VERSION, **{s: [] for s in SECTIONS}}
     errors = []
     for s in SECTIONS:
         for e in doc.get(s) or []:
@@ -105,7 +164,7 @@ def registry(doc: Any):
     return _g().load(_accepted(doc)[0])
 
 
-_WHERE = re.compile(r"^(?:organisms|genomes|annotations) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
+_WHERE = re.compile(r"^(?:organisms|strains|genomes|annotations) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
 
 
 def _detail(e: Exception) -> str:
@@ -214,23 +273,26 @@ def _num(v: Any) -> float | None:
 
 
 def empty_doc() -> dict:
-    return {"version": VERSION, "organisms": [], "genomes": [], "annotations": [], "deleted": {}}
+    return {"version": VERSION, **{s: [] for s in SECTIONS}, "deleted": {}}
 
 
 def _norm(doc: Any) -> dict:
     """The document in shape: ``{section: {id: entry}}`` and ``deleted``; entries without a string id (or not dicts)
-    and tombstones without a number are skipped. ``ValueError`` when the version is not 1."""
+    and tombstones without a number are skipped; v1 migrated. ``ValueError`` when the version is neither 1 nor 2."""
     if not isinstance(doc, dict):
         raise ValueError("Not a genomes file · version None")
-    if doc.get("version") != VERSION:
+    if doc.get("version") not in (1, VERSION):
         raise ValueError(f"Not a genomes file · version {doc.get('version')}")
+    lists = {
+        s: [e for e in doc[s] if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]]
+        for s in SECTIONS
+        if isinstance(doc.get(s), list)
+    }
+    if doc["version"] == 1:
+        lists = migrate(lists)
     out: dict = {"deleted": {}}
     for s in SECTIONS:
-        items = doc.get(s)
-        out[s] = {}
-        for e in items if isinstance(items, list) else []:
-            if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]:
-                out[s][e["id"]] = e
+        out[s] = {e["id"]: e for e in lists.get(s, [])}
     dels = doc.get("deleted")
     for k, v in (dels.items() if isinstance(dels, dict) else []):
         if _num(v) is not None:
@@ -252,7 +314,7 @@ def _emit(n: dict) -> dict:
 
 
 def merge(current: dict, incoming: dict) -> dict:
-    """``incoming`` merged into ``current`` (module docstring); both documents of version 1."""
+    """``incoming`` merged into ``current`` (module docstring)."""
     a, b = _norm(current), _norm(incoming)
     out: dict = {"deleted": dict(a["deleted"])}
     for i, ms in b["deleted"].items():
@@ -291,7 +353,7 @@ def saved(root: str) -> dict:
 
 def save(root: str, doc: dict) -> dict:
     """Merge ``doc`` into the file (:func:`merge`), write it and return ``{"doc": merged}``. ``ValueError`` when
-    ``doc`` is not a version 1 genomes document."""
+    ``doc`` is not a genomes document."""
     _norm(doc)
     merged = merge(_current(root), doc)
     _write_json(_path(root), merged)
