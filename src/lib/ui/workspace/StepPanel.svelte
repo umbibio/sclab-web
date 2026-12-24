@@ -9,7 +9,9 @@
      older sclab without `columns`: muted lines), the count ("Keeps 71 of 300 cells", live while editing; once it ran
      "Kept 71 of 300 cells" until the next edit), Show on plot (keepDropPreview) and the button with sclab's run_label
      (Drop: danger). Under the title row, the step's strip (StepStrip, docs/contracts/progress-strip.md): its own state,
-     the queue's lines and its error with Details; the job card is in the top bar's tray. -->
+     the queue's lines and its error with Details; the job card is in the top bar's tray. QC with filters that would
+     leave no cells: its reason "No cells left · loosen the filters" under Run (Run and "Run, then" off); a "Run, then"
+     whose QC run failed so comes back to QC (state/qcGuard.ts). -->
 <script lang="ts">
   import { fmtCount } from '../../nb';
   import { clock } from '../../state/clock.svelte';
@@ -20,6 +22,7 @@
   import { isMoreOption, moreIsSet, moreLabel, PREPROCESS_TEXT } from '../../state/preprocessPanel';
   import { packages } from '../../state/packages.svelte';
   import { keyAction, NAV_TEXT, navButtons, nextItem, thenButton } from '../../state/nextStep';
+  import { chainBack } from '../../state/qcGuard';
   import { withKeys } from '../../util/shortcuts';
   import { isMac } from '../../util/keys';
   import { queue } from '../../state/queue.svelte';
@@ -132,9 +135,11 @@
       if (keepDropPreview.isOn(key)) keepDropPreview.off();
     };
   });
+  /** the run Run started last (a "Run, then" waits on it for chainBack) */
+  let started: Promise<boolean> | null = null;
   function runStep() {
     if (kd) keepDropPreview.off();
-    void steps.run(name);
+    started = steps.run(name);
   }
   /** Guided Pseudotime: its sections stand for its params; Run waits for a path, for drawing to end and for the
    *  sections' reasons */
@@ -187,10 +192,21 @@
   const mac = isMac();
   /** Run (or Queue) this step */
   function primary(): boolean {
+    started = null;
     if (!canPrimary || mine) return false;
     if (mode === 'queue') queue.add(name);
     else runStep();
     return true;
+  }
+  /** Open `to` after this step's Run (or Queue): back to this step if its run fails with QC's "No cells left" */
+  function advance(to: string) {
+    const from = name;
+    const run = started;
+    steps.pick(to);
+    void run?.then((ok) => {
+      const back = chainBack({ ok, from, to, sel: steps.sel, run: steps.runs[from] });
+      if (back) steps.pick(back);
+    });
   }
   /** The row's slot after this one (none for the last step, a step outside the row, view only) and the button beside Run:
    *  "Run, then PCA" (or Queue, then), plain "Next · PCA" once this step is done with unchanged settings. Secondary;
@@ -206,14 +222,16 @@
   function keyThen() {
     if (!next) return;
     const to = next.key;
+    started = null;
     if (!mine && mode !== 'queued' && !primary()) return;
-    steps.pick(to);
+    advance(to);
   }
   function runThen() {
     if (!then || !next) return;
     const to = next.key;
+    started = null;
     if (then.run && !primary()) return;
-    steps.pick(to);
+    advance(to);
   }
   /** Previous / Next in the header (the row's slots; none for a step outside it) */
   const nav = $derived(navButtons(steps.row, name));

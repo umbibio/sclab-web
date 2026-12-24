@@ -44,6 +44,7 @@ import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from '
 import { countMask, inBox, inPolygon } from '../plot/select';
 import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
+import { QC_NO_CELLS } from '../state/qcGuard';
 import { COLUMN_STEPS, looksCategorical, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
@@ -106,6 +107,15 @@ const MOCK_FEATURES: { feature: string; bytes: number; packages: PackageVersion[
   { feature: 'pylimma', bytes: 8_557_436, packages: [pv('pylimma', '0.3.0'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
   { feature: 'edgepython', bytes: 8_528_261, packages: [pv('edgepython', '0.5.1'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
 ];
+
+/** QC's kept cells on the mock dataset (rpc qc_kept): each cell's total counts spread evenly up to 40,000 and its genes
+ *  up to 6,000, independently; Max rank keeps the top ones. 0 with Min counts above 40,000 or Min genes above 6,000. */
+export function mockQcKept(nObs: number, values: Record<string, unknown>): number {
+  const num = (k: string) => (typeof values[k] === 'number' ? (values[k] as number) : 0);
+  const share = (v: number, max: number) => Math.min(1, Math.max(0, 1 - v / max));
+  const kept = Math.floor(nObs * share(num('min_counts'), 40_000) * share(num('min_genes'), 6_000));
+  return num('max_rank') > 0 ? Math.min(kept, Math.max(0, Math.ceil(num('max_rank')) - 1)) : kept;
+}
 
 /** Cells of the mock dataset as opened (QC and Subsample change them, see `afterQc`). */
 const MOCK_N_OBS = 18518;
@@ -3048,6 +3058,11 @@ export class MockBackend implements Backend {
         panel.reason = needsLoad ? LOAD_FIRST : (unknown ?? panel.reason);
         panel.needs_load = needsLoad || panel.reason === LOAD_FIRST;
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
+        // rpc: QC's kept cells, and its reason when none would be left (after sclab's own)
+        if (step.name === 'qc' && !this.lazy) {
+          panel.qc_kept = mockQcKept(MOCK_SUMMARY.n_obs, Object.fromEntries(Object.entries(panel.params).map(([k, x]) => [k, x.value])));
+          if (panel.qc_kept === 0 && !panel.reason) panel.reason = QC_NO_CELLS;
+        }
         // rpc: the values of sclab's batch key ("Group by" shows above 1)
         if (step.name === 'preprocess') panel.n_batches = this.nBatchesMock ?? (this.batches ? mockSource({ source: 'BatchValues' }, {}, true).length : 0);
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
@@ -3097,6 +3112,11 @@ export class MockBackend implements Backend {
         // rpc refuses every step but Layer roles until the roles are set, and the steps that need counts without them
         if (this.rolesPending() && p.step !== ROLES_STEP) throw valueError(SET_ROLES_FIRST);
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
+        // rpc refuses QC filters that would leave no cells, before anything changes
+        if (p.step === 'qc') {
+          const qc = mockPanel(MOCK_STEPS.find((s) => s.name === 'qc')!, p.params);
+          if (mockQcKept(MOCK_SUMMARY.n_obs, Object.fromEntries(Object.entries(qc.params).map(([k, x]) => [k, x.value]))) === 0) throw valueError(QC_NO_CELLS);
+        }
         // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
         const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === GENE_INFO_STEP || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
         await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);

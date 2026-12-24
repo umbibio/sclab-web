@@ -2129,6 +2129,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     state["r_off"] = R_OFF in (state["reason"] or "") or R_NONE in (state["reason"] or "")
     _counts_panel(state)
     _resource_states(state)
+    if step == "qc":
+        _qc_panel(state)
     if step == "differential_expression" and state.get("estimate"):
         values = {k: p.get("value") for k, p in (state.get("params") or {}).items()}
         if (seconds := _de_seconds(S.adata, values)) is not None:
@@ -2187,6 +2189,79 @@ def _roles_reason(step: str, state: dict) -> str | None:
         return None
     session = _session()
     return expression.counts_reason(session, step, state) or expression.lognorm_reason(session, state)
+
+
+# ---- QC's guard: filters that would leave no cells. sclab's qc() runs them without a word and leaves 0 cells (every
+# later step then fails), so the panel says so (``reason``, which blocks Run and "Run, then") and step.run refuses them.
+# ``qc_kept``: the cells QC would keep, as sclab.preprocess.qc filters them (total counts >= min_counts, then positive
+# genes >= min_genes, then barcode rank < max_rank). The ranks are taken on the totals before the gene filter (min_cells
+# drops genes and changes the totals qc ranks on): the count can be off by a few with Max rank, 0 stays 0.
+
+QC_NO_CELLS = "No cells left · loosen the filters"
+# per matrix: (key, totals, positive genes) of each cell, so a panel refresh doesn't read the matrix again
+_QC_STATS: dict = {}
+
+
+def _qc_stats(x) -> tuple:
+    """Each cell's total counts (as qc sums them) and its positive genes (filter_cells' n_genes) of the counts ``x``."""
+    import numpy as np
+    from scipy import sparse
+
+    key = (id(S.adata), id(x), x.shape, getattr(x, "nnz", None), len(_session().processor.step_history))
+    if _QC_STATS.get("key") == key:
+        return _QC_STATS["totals"], _QC_STATS["genes"]
+    totals = np.asarray(x.sum(axis=1)).ravel()
+    if sparse.issparse(x) and x.format == "csr":
+        pos = x.data[: x.nnz] > 0
+        if pos.all():
+            genes = np.diff(x.indptr)
+        else:  # explicit zeros or negatives: positive values per row
+            c = np.concatenate(([0], np.cumsum(pos, dtype=np.int64)))
+            genes = c[x.indptr[1:]] - c[x.indptr[:-1]]
+        del pos
+    else:
+        genes = np.asarray((x > 0).sum(axis=1)).ravel()
+    _QC_STATS.clear()
+    _QC_STATS.update(key=key, totals=totals, genes=genes)
+    return totals, genes
+
+
+def qc_kept(values: dict) -> int | None:
+    """Cells QC's filters would keep on the open dataset (``values``: QC's params as panel_state resolves them); None
+    without a dataset, while view only, or for a layer that isn't there."""
+    if S.adata is None or _lazy_store() is not None:
+        return None
+    adata = S.adata
+    layer = values.get("layer") or getattr(_session().dataset, "counts_layer", None)
+    x = adata.layers[layer] if layer in adata.layers else adata.X  # qc() takes X when the layer is missing
+    if x is None:
+        return None
+
+    def num(k):
+        v = values.get(k)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    totals, genes = _qc_stats(x)
+    keep = (totals >= num("min_counts")) & (genes >= num("min_genes"))
+    max_rank = num("max_rank")
+    if max_rank > 0 and keep.any():
+        import pandas as pd
+
+        ranks = pd.Series(totals[keep]).rank(ascending=False).to_numpy()
+        return int((ranks < max_rank).sum())
+    return int(keep.sum())
+
+
+def _qc_panel(state: dict) -> None:
+    """QC's panel: ``qc_kept``, and QC_NO_CELLS as its reason when no cell would be left (sclab's own reason first)."""
+    values = {k: p.get("value") for k, p in (state.get("params") or {}).items() if isinstance(p, dict)}
+    try:
+        kept = qc_kept(values)
+    except Exception:  # noqa: BLE001 - the guard must not break the panel
+        kept = None
+    state["qc_kept"] = kept
+    if kept == 0 and not state.get("reason"):
+        state["reason"] = QC_NO_CELLS
 
 
 # sclab's reasons that name the notebook's buttons, in the app's words
@@ -2515,6 +2590,11 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
         if needs := expression.counts_reason(session, step, state):
             raise ValueError(needs)
+    if step == "qc" and S.adata is not None and _lazy_store() is None:
+        # filters that would leave no cells: refused before anything changes (the panel's reason, _qc_panel)
+        state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
+        if qc_kept({k: p.get("value") for k, p in (state.get("params") or {}).items() if isinstance(p, dict)}) == 0:
+            raise ValueError(QC_NO_CELLS)
     n = len(session.processor.step_history)
     attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
     with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
@@ -2526,6 +2606,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
+    if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
+        raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     out = {"summary": summary(), "entry": entry, "plot": plot}
     if attach_before is not None and (looks := looks_categorical_columns(S.adata.obs, _attached(attach_before, entry))):

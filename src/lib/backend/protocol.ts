@@ -965,6 +965,9 @@ export interface PanelState {
   /** Preprocess (rpc): the values of sclab's batch key (processor.batch_values; 0 without one); "Group by" shows only
    *  above 1 */
   n_batches?: number;
+  /** QC (rpc): the cells its filters would keep (null: unknown, view only); at 0 `reason` is "No cells left · loosen
+   *  the filters" (QC_NO_CELLS) and step.run refuses the run */
+  qc_kept?: number | null;
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
