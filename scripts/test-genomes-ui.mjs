@@ -19,7 +19,7 @@
 //   9. the registry's server copy; the glossary terms.
 //
 //   node scripts/test-genomes-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -396,6 +396,27 @@ let hs;
   pg.newSet({ name: 'None', text: 'NOPE1 NOPE2' });
   await pg.gs.recheck();
   eq([pg.gs.check.missing, pg.gs.ok], [['NOPE1', 'NOPE2'], false], '0 genes found: Add off');
+  pg.gs = null;
+  // the review's state 10 (Pyodide): unknown genes passed and "MT-*" was missing, the gene table never read. The
+  // worker answered files.read as JSON, so its bytes came as a plain object; a failed read stayed cached as "no table".
+  const worker = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
+  ok(/if \(method === 'files\.read'\) return \{ result: await filesCall\(/.test(worker) && worker.indexOf("method === 'files.read')") < worker.indexOf("method.startsWith('files.')"), "the worker posts files.read's bytes as bytes, not JSON");
+  lib.indexes = {};
+  const call0 = runtime.backend.call;
+  runtime.backend.call = function (m, p, o) {
+    if (m === 'files.read') return Promise.reject(new Error('NotFoundError: gone'));
+    return call0.call(this, m, p, o);
+  };
+  pg.newSet({ name: 'Markers', text: 'CD3E\nMT-*\nBOGUS_1\nBOGUS_2' });
+  await pg.gs.recheck();
+  p = page();
+  has(p, 'data-gs-table-error="">Can\'t read human_genes.tsv · NotFoundError: gone<', "a table that can't be read: the reason, not a silent pass");
+  runtime.backend.call = call0;
+  await pg.gs.recheck();
+  p = page();
+  eq([pg.gs.check.n, pg.gs.check.missing], [3, ['BOGUS_1', 'BOGUS_2']], 'read on the next check (a failed read is not kept): unknown genes flagged, MT-* expanded');
+  has(p, 'data-gs-warn="">2 genes not in this reference · BOGUS_1, …<', 'the amber line');
+  hasnt(p, 'data-gs-table-error', 'no read error');
   pg.gs = null;
   // edit, delete
   pg.editSet(imm.id);

@@ -6,6 +6,7 @@
 // store: state/references.svelte.ts (sclab's references and gene sets through the backend); the registry:
 // state/genomes.svelte.ts.
 import { saveText } from '../download';
+import { libRef } from '../files';
 import {
   derivedBuildRegex,
   genomeById,
@@ -355,6 +356,8 @@ export class SetDraft {
   text = $state('');
   check = $state.raw<GeneCheck>(NO_CHECK);
   checking = $state(false);
+  /** "Can't read human_genes.tsv · …": the component's gene table couldn't be read ('' read, or none) */
+  tableError = $state('');
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** ms between a keystroke and the check */
@@ -404,8 +407,12 @@ export class SetDraft {
     const p = this.tablePath;
     try {
       const ix = p ? await library.loadIndex(p) : null;
+      const err = p && !ix ? library.indexErrors[p] : '';
       const ck = await library.checkList(this.text, ix);
-      if (k === this.seq) this.check = ck;
+      if (k === this.seq) {
+        this.check = ck;
+        this.tableError = err ? T.cantRead(libRef(p)?.name ?? p, err) : '';
+      }
     } catch {
       if (k === this.seq) this.check = NO_CHECK;
     } finally {

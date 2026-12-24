@@ -127,8 +127,10 @@ class LibraryStore {
   doc = $state.raw<LibraryDoc>(emptyLibrary());
   /** the GO collections (IndexedDB) */
   collections = $state.raw<GeneSetCollection[]>([]);
-  /** gene tables read for the checks, by Files path (null: can't be read) */
+  /** gene tables read for the checks, by Files path (null: not a library file) */
   indexes = $state.raw<Record<string, GeneIndex | null>>({});
+  /** why a gene table couldn't be read, by Files path (read again on the next check) */
+  indexErrors = $state.raw<Record<string, string>>({});
   private loading = new Map<string, Promise<GeneIndex | null>>();
   private summaries = $state.raw<Record<string, RefSummary>>({});
   private asked = new Set<string>();
@@ -355,7 +357,8 @@ class LibraryStore {
 
   // ------------------------------------------------------------ gene tables
 
-  /** A component's gene table read (ids and names), once; its row count kept as the component's gene count. */
+  /** A component's gene table read (ids and names), once; its row count kept as the component's gene count. A read
+   *  that fails is not kept: its reason in indexErrors, and the next call reads again. */
   loadIndex(path: string): Promise<GeneIndex | null> {
     if (!path) return Promise.resolve(null);
     if (path in this.indexes) return Promise.resolve(this.indexes[path]);
@@ -364,12 +367,16 @@ class LibraryStore {
       p = (async () => {
         const ref = libRef(path);
         let ix: GeneIndex | null = null;
+        const { [path]: _was, ...errs } = this.indexErrors;
+        void _was;
         try {
           if (ref) ix = geneIndexOf(new TextDecoder().decode((await files.call('files.read', { sha256: ref.sha256 })).bytes));
-        } catch {
+          this.indexes = { ...this.indexes, [path]: ix };
+          this.indexErrors = errs;
+        } catch (e) {
           ix = null;
+          this.indexErrors = { ...errs, [path]: firstLine(e) };
         }
-        this.indexes = { ...this.indexes, [path]: ix };
         this.loading.delete(path);
         if (ix && !this.doc.tables[path]) this.setTable(path, { genes: ix.ids.length, example: ix.ids[0] ?? '' });
         return ix;
@@ -401,6 +408,7 @@ class LibraryStore {
    *  versions move into the registry's references once. */
   reload() {
     this.indexes = {};
+    this.indexErrors = {};
     this.loading.clear();
     this.summaries = {};
     this.asked.clear();
