@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.1.0-dev.60",
   "type": "module",
+  "engines": {
+    "node": ">=18.3"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

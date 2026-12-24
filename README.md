@@ -5,6 +5,8 @@ Worker, with no server. Desktop only.
 
 ## Setup
 
+Needs Node >=18.3, enforced by npm (`engine-strict`); the Vite 8 toolchain itself needs 20.19+ or 22.12+.
+
 ```bash
 npm install
 npm run build:pyodide   # self-hosted Pyodide + sclab bundle -> public/pyodide/ (~71 MB)
