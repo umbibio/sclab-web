@@ -83,7 +83,8 @@ const two = {
 eq(R.refSummary(reg, two), 'GRCh38 · Ensembl 113 + ME49 · ToxoDB 68 + 2 markers + 1 extra sequence', 'the library row summary');
 eq(R.refSummary(reg, { ...two, extras: [{ id: 'extra:markers', name: 'markers', flag: 'marker', genes: ['GFP', 'NeoR'] }] }), 'GRCh38 · Ensembl 113 + ME49 · ToxoDB 68 + 2 markers', 'one FASTA of two markers: counted per sequence (a row each)');
 const v = R.componentView(reg, two.components[1]);
-eq([v.species, v.strain, v.assembly, v.release, R.groupTitle(v), R.componentLabel(v)], ['Toxoplasma gondii', 'ME49', 'ME49', 'ToxoDB 68', 'Toxoplasma gondii · ME49', 'Toxoplasma gondii · ME49 · ME49'], 'a component as shown');
+eq([v.species, v.strain, v.assembly, v.release, R.groupTitle(v), R.componentLabel(v)], ['Toxoplasma gondii', 'ME49', 'TGA4', 'ToxoDB 68', 'Toxoplasma gondii · ME49', 'Toxoplasma gondii · ME49 · TGA4'], 'a component as shown: the strain, then the assembly (TGA4, not ME49 again)');
+eq([R.releasePresets('builtin:toxoplasma-gondii'), R.releasePresets('builtin:plasmodium-falciparum'), R.releasePresets('builtin:homo-sapiens')], [['ToxoDB 68'], ['PlasmoDB 68'], []], 'release presets: VEuPathDB species, none for Ensembl');
 const tables = { '/files/aa/syn.tsv': { genes: 120, example: 'SYN_0001' } };
 eq(R.refGenes(reg, two, tables), 3, 'genes: no gene table known, the extras only');
 const syn = { id: 'reference:syn', name: 'Syn', components: [{ genome: 'genome:SYN1', annotation: 'annotation:Syn-1' }], extras: [] };

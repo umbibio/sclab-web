@@ -174,6 +174,42 @@ export const COMMON_NAMES: Record<string, string> = {
   'builtin:drosophila-melanogaster': 'fruit fly',
 };
 
+/** The assistant's species list without a search: the spec's five, in its order (the user's own species first). */
+export const SHORT_LIST = ['builtin:homo-sapiens', 'builtin:mus-musculus', 'builtin:toxoplasma-gondii', 'builtin:plasmodium-falciparum', 'builtin:danio-rerio'];
+
+/** Assembly names the built-ins lack: sclab's presets name VEuPathDB genomes by their strain ("ME49"); the spec shows the
+ *  assembly ("TGA4"). Display only; the registry entry is unchanged. */
+const ASSEMBLY_NAMES: Record<string, string> = { 'builtin:ME49': 'TGA4', 'builtin:GT1': 'TGGT1' };
+export const assemblyName = (g: { id: string; name: string }) => ASSEMBLY_NAMES[g.id] ?? g.name;
+
+/** VEuPathDB's current release (the assistant's preset for a VEuPathDB species: "ToxoDB 68"). */
+export const VEUPATH_RELEASE = 68;
+const VEUPATH_DB: Record<string, string> = {
+  'builtin:toxoplasma-gondii': 'ToxoDB',
+  'builtin:plasmodium-falciparum': 'PlasmoDB',
+  'builtin:plasmodium-berghei': 'PlasmoDB',
+  'builtin:plasmodium-yoelii': 'PlasmoDB',
+  'builtin:plasmodium-vivax': 'PlasmoDB',
+  'builtin:plasmodium-knowlesi': 'PlasmoDB',
+  'builtin:leishmania-major': 'TriTrypDB',
+  'builtin:trypanosoma-brucei': 'TriTrypDB',
+};
+/** A built-in species' release presets ([] none: Ensembl species get the field with an "Ensembl 113" placeholder). */
+export const releasePresets = (organism: string): string[] => (VEUPATH_DB[organism] ? [`${VEUPATH_DB[organism]} ${VEUPATH_RELEASE}`] : []);
+
+/** A built-in species' standard QC gene sets, offered (ticked) on the assistant's last step; made by prefix rules over
+ *  the new gene table. T. gondii: none until sclab ships an apicoplast list. */
+export const QC_PRESETS: Record<string, { name: string; rules: string[] }[]> = {
+  'builtin:homo-sapiens': [
+    { name: 'Mitochondrial', rules: ['MT-*'] },
+    { name: 'Ribosomal', rules: ['RPS*', 'RPL*'] },
+  ],
+  'builtin:mus-musculus': [
+    { name: 'Mitochondrial', rules: ['mt-*'] },
+    { name: 'Ribosomal', rules: ['Rps*', 'Rpl*'] },
+  ],
+};
+
 /** Where a species' annotation downloads from: VEuPathDB (its genomes come from there), Ensembl (it has Ensembl's
  *  species-wide IDs), else ''. */
 export function speciesSource(reg: Registry, organism: string): '' | 'VEuPathDB' | 'Ensembl' {
@@ -214,7 +250,7 @@ export function componentView(reg: Registry, c: Component): ComponentView {
   const a = c.annotation ? annotationById(reg, c.annotation) : null;
   const species = g ? g.organism_name : '';
   const strain = g?.strain_name ?? '';
-  const assembly = g ? g.name : c.genome;
+  const assembly = g ? assemblyName(g) : c.genome;
   const source = g ? speciesSource(reg, g.organism) : '';
   return { genome: c.genome, annotation: c.annotation, species, strain, assembly, release: a?.release ?? '', tag: compTag(strain, assembly, source), table: a?.table ?? '', found: !!g };
 }
@@ -601,8 +637,9 @@ export const REF_TEXT = {
   read: 'Read',
   downloadFrom: (src: string) => `Download from ${src}`,
   download: 'Download',
-  /** the Download row while no download source exists (the spec has no such state; sclab has no annotation URLs yet) */
-  needsSclab: 'Needs sclab update', // invented
+  /** the Release field's placeholder: an Ensembl species', else the spec's */
+  releasePlaceholder: (source: string) => (source === 'Ensembl' ? 'Ensembl 113' : 'ToxoDB 66'),
+  qcSets: 'QC gene sets',
   reading: 'Reading', // invented (as Make gene table's)
   /** "Gene table · 8,322 genes · IDs like TGME49_200010" */
   readLine: (n: number, example: string) => `Gene table · ${plural(n, 'gene')}${example ? ` · IDs like ${example}` : ''}`,
