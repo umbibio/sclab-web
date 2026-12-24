@@ -33,6 +33,7 @@
   import DotRowsMenu from '../results/DotRowsMenu.svelte';
   import { geneLabels } from '../../state/geneLabels.svelte';
   import { pickGroup } from '../results/actions';
+  import EnrichmentView from '../results/EnrichmentView.svelte';
 
   /** `compact`: the viewer's embed (one plot tab, no tab strip) */
   let { compact = false }: { compact?: boolean } = $props();
@@ -245,7 +246,7 @@
 
   const all = $derived([
     { id: MAIN, label: plots.mainLabel, tip: plots.mainLabel, main: true },
-    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false })),
+    ...plots.tabs.map((t) => ({ id: t.id, label: plots.label(t), tip: plots.tip(t), main: false, table: t.kind === 'enrichment' })),
   ]);
 
   function onKey(e: KeyboardEvent, i: number) {
@@ -306,7 +307,7 @@
               onkeydown={(e) => onKey(e, i)}
               onauxclick={(e) => aux(e, t.id, t.main)}
             >
-              {#if t.main}<Icon name="chart-scatter" size={16} />{/if}
+              {#if t.main}<Icon name="chart-scatter" size={16} />{:else if 'table' in t && t.table}<Icon name="table" size={16} />{/if}
               <span class="label">{t.label}</span>
             </button>
             {#if !t.main}
@@ -354,6 +355,9 @@
         {:else if pseudotime.startWhy[act.step]}
           <p class="gone">{pseudotime.startWhy[act.step]}</p>
         {/if}
+      {:else if act.kind === 'enrichment'}
+        {@const info = results.list.find((r) => r.key === act.key)}
+        {#if info}{#key act.key}<EnrichmentView {info} />{/key}{/if}
       {:else if act.kind === 'dot'}
         <div class="fig">
           <div class="dotctl">

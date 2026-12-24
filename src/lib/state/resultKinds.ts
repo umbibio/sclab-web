@@ -6,6 +6,7 @@ import type { ResultInfo } from '../backend';
 import type { IconName } from '../ui/icons';
 import { historyFile } from './files.svelte';
 import { SCTYPE_TITLE, sctypeText } from './sctype';
+import { enrichmentSummary } from './enrichment';
 
 export type Block = 'header' | 'selectors' | 'figure' | 'table';
 export type CellFormat = 'text' | 'num' | 'int' | 'p' | 'pct';
@@ -146,7 +147,26 @@ const SCTYPE: KindSpec = {
   },
 };
 
-export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE };
+/** Enrichment (layouts/enrichment-mock.md): its own view (EnrichmentView in a plot tab and History & tables,
+ *  EnrichmentCompact in the inspector); this entry gives the name, icon, summary and code the generic parts use. */
+const ENRICHMENT: KindSpec = {
+  label: 'Enrichment',
+  unit: ['term', 'terms'],
+  icon: 'table',
+  layout: ['header', 'table'],
+  figures: [],
+  searchPlaceholder: 'Filter terms',
+  exportable: true,
+  deletable: true,
+  padj: null,
+  hasPValues: () => false,
+  defaultSort: () => ({ column: 'q', desc: false }),
+  columns: [],
+  summary: (info) => enrichmentSummary(info, null),
+  code: (info) => `df = adata.uns[${q(info.key)}]["table"]\n`,
+};
+
+export const KINDS: Record<ResultInfo['kind'], KindSpec> = { de: DE, sctype: SCTYPE, enrichment: ENRICHMENT };
 
 export const kindOf = (info: ResultInfo): KindSpec => KINDS[info.kind];
 

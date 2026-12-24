@@ -7,6 +7,7 @@
   import { steps } from '../../state/steps.svelte';
   import Icon from '../Icon.svelte';
   import ResultView from './ResultView.svelte';
+  import EnrichmentCompact from './EnrichmentCompact.svelte';
 
   const cur = $derived(results.current);
   /** "Ran on N cells" for a result of a step that ran before a Keep / Drop, else '' */
@@ -69,7 +70,7 @@
     {/if}
   </div>
   <div class="host">
-    {#key cur.key}<ResultView info={cur} size="compact" />{/key}
+    {#key cur.key}{#if cur.kind === 'enrichment'}<EnrichmentCompact info={cur} />{:else}<ResultView info={cur} size="compact" />{/if}{/key}
   </div>
 {/if}
 

@@ -217,8 +217,14 @@ class Results {
     plots.keepOnly((t) => {
       if (t.kind === 'volcano') return list.some((r) => r.key === t.key && testedGroups(r).includes(t.group));
       if (t.kind === 'dot') return list.some((r) => r.key === t.key && (t.identity === null || r.identities.includes(t.identity)));
+      if (t.kind === 'enrichment') return list.some((r) => r.key === t.key && r.kind === 'enrichment');
       return true;
     });
+    // an Enrichment tab is named after its result
+    for (const t of plots.tabs) {
+      const name = t.kind === 'enrichment' ? list.find((r) => r.key === t.key)?.name : undefined;
+      if (t.kind === 'enrichment' && name && t.name !== name) t.name = name;
+    }
   }
 
   reset() {
