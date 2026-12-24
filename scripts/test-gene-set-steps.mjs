@@ -35,7 +35,7 @@ globalThis.document = { getElementById: () => null, createElement: () => ({ clic
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Linux x86_64', userAgent: 'node', onLine: true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel } = U;
+const { plots, render, runtime, dataset, steps, results, toasts, library, dsInfo, openPending, G, enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext, MOCK_SUMMARY, StepPanel } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -226,6 +226,7 @@ eq(await steps.run(EN), true, 'Enrichment run');
 eq(/^Enrichment · (no significant terms|[\d,]+ significant terms?)$/.test(lastToast()), true, `its toast (${lastToast()})`);
 await results.reload();
 eq(results.list.some((r) => r.kind === 'enrichment'), true, 'the result listed');
+await until(() => plots.tabs.some((x) => x.kind === 'enrichment'), 'the result opened in a plot tab');
 
 console.log(`test-gene-set-steps: ${n} checks passed`);
 process.exit(0);

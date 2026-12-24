@@ -26,6 +26,7 @@ import {
 import { genomeById } from '../genomes';
 import { COMMON_NAMES, componentView, isCollection, shortName, type GeneSet, type GeneSetCollection, type Reference } from '../references';
 import { dataset } from './dataset.svelte';
+import { openEnrichment } from './enrichmentView.svelte';
 import { dsInfo } from './datasetInfo.svelte';
 import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
@@ -558,6 +559,14 @@ steps.runExtras[QC_STEP] = async (key) => {
   return Object.keys(f).length ? { qc_filters: f } : {};
 };
 steps.runExtras[EN_STEP] = (key) => enrichUi.beforeRun(key);
+// an Enrichment run opens its result in a plot tab (the newest enrichment result)
+steps.ranHooks.push((key) => {
+  if (steps.item(key)?.step.name !== EN_STEP) return;
+  void results.reload().then(() => {
+    const r = results.list.filter((x) => x.kind === 'enrichment').sort((a, b) => (b.history_id ?? -1) - (a.history_id ?? -1))[0];
+    if (r) openEnrichment(r.key);
+  });
+});
 steps.resetHooks.push(() => {
   qcFilters.reset();
   enrichUi.reset();

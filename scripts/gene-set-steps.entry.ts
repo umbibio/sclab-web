@@ -13,3 +13,4 @@ export * as G from '../src/lib/geneSetSteps';
 export { enrichUi, geneSetsUi, qcFilters, scoreColumns, refContext } from '../src/lib/state/geneSetSteps.svelte';
 export { MOCK_SUMMARY } from '../src/lib/backend/mock';
 export { default as StepPanel } from '../src/lib/ui/workspace/StepPanel.svelte';
+export { plots } from '../src/lib/state/plots.svelte';
