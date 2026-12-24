@@ -318,6 +318,14 @@ records.load();
   eq(dp.pickerGo, { label: 'Clear choice', off: false }, 'Clear choice');
   await dp.confirmPicker();
   eq(byName('pbmc-12k').pending, [], 'cleared');
+  // Load applies the choice: one Attach Metadata step per table
+  records.setPending(byName('pbmc-12k').id, { path: '/files/lab.csv', name: 'lab.csv', columns: ['cell_type'], replace: [] }, '/files/lab.csv');
+  await dp.load(dp.rowOf(byName('pbmc-12k')));
+  await until(() => lastToast() === 'Loaded pbmc-12k · attached 1 column from lab.csv', 'Load with Add on open');
+  await settle();
+  eq(datasets.current.entry, byName('pbmc-12k').id, 'pbmc-12k is current');
+  eq(byName('pbmc-12k').pending, [], 'the choice used');
+  ok(dataset.summary.history.some((h) => /^attach[_ ]metadata$/i.test(h.step) && h.params.columns?.[0] === 'cell_type'), 'attached on load');
   dp.back();
   section('8. attach through the picker, nothing ticked');
 }

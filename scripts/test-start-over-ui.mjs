@@ -132,16 +132,9 @@ fake.columns = COLS;
 // the mock's dataset has them (a label, attached metadata, an edit, a score)
 for (const c of COLS) if (!MOCK_SUMMARY.obs.some((o) => o.name === c.name)) MOCK_SUMMARY.obs.push({ ...MOCK_SUMMARY.obs[0], name: c.name });
 
-// ================================================================ where: the Datasets page, History's header
+// ================================================================ where: History's header
 {
-  // the Datasets page (docs/contracts/dataset-switcher.md §2, §6): the current row's details and ⋯
-  datasetsPage.select(datasets.currentId);
-  const m = html(DatasetsPage);
-  eq(datasetsPage.details(datasets.current).menu.filter((a) => a !== 'sep').map((a) => a.label).includes(T.menu), true, 'the Datasets page: Start over… is in the details panel\'s ⋯, on');
-  datasetsPage.toggleMenu(`panel:${datasets.currentId}`);
-  ok(html(DatasetsPage).includes(`role="menuitem">${T.menu}</button>`), 'the ⋯ shows it');
-  datasetsPage.menu = null;
-  eq(datasetsPage.menuItems(datasets.current).filter((a) => a !== 'sep').map((a) => a.label).slice(5, 6), [T.menu], 'and in its ⋯ menu');
+  // (the Datasets page's ⋯ has no Start over… since 2026-12-24: docs/contracts/datasets-page.md)
   eq(T.menu, 'Start over…', 'verbatim');
   ui.secTab = 'history';
   const p = html(DataPage);

@@ -411,11 +411,8 @@ class DatasetsPage {
     const { e } = row;
     let r = row.r;
     if (!r && e.copy && !e.copyLost) r = this.adopt(e) ?? undefined;
-    if (r) {
-      datasets.pick(r.id, 'datasets');
-      await this.until(() => datasets.currentId === r!.id || !datasets.block);
-      if (datasets.currentId !== r.id) return;
-    } else {
+    if (r) datasets.pick(r.id, 'datasets');
+    else {
       const src = reloadSource(e.source);
       if (!src) return this.openFile(row);
       records.expect = e.id;
@@ -425,26 +422,28 @@ class DatasetsPage {
       } catch {
         /* the loader shows it */
       }
-      return;
     }
-    await this.afterLoad(e.id, () => T.loaded(r!.name));
+    if (e.pending.length) void this.afterLoad(e.id);
   }
 
-  /** The columns chosen before (Add on open) are attached now; the toast says what was loaded. */
-  async afterLoad(id: string, text: () => string) {
+  /** Once the entry is loaded and current: the columns chosen before (Add on open), one Attach Metadata step per
+   *  table, and the toast "Loaded pbmc-12k · attached 2 columns from lab-pool". */
+  async afterLoad(id: string) {
+    await this.until(() => datasets.current?.entry === id && !steps.busy && !dataset.pending && !records.busy);
     const e = records.get(id);
     const pend = e?.pending ?? [];
+    if (datasets.current?.entry !== id || !pend.length) return;
+    records.update(id, { pending: [] });
     let n = 0;
+    const tables: string[] = [];
     for (const p of pend) {
-      if (await this.attach(id, p.path, p.name, p.columns, p.replace, false)) n += p.columns.length;
+      if (await this.attach(id, p.path, p.name, p.columns, p.replace, false)) {
+        n += p.columns.length;
+        tables.push(p.name);
+      }
     }
-    if (pend.length) records.update(id, { pending: [] });
-    const name = text();
-    if (!pend.length || !n) toasts.push('success', name);
-    else {
-      const base = this.sessionOf(id)?.name ?? e?.name ?? '';
-      toasts.push('success', pend.length > 1 ? T.loadedAttachedN(base, n, pend.length) : T.loadedAttached(base, n, pend[0].name));
-    }
+    const name = datasets.current?.name ?? e?.name ?? '';
+    if (n) toasts.push('success', tables.length > 1 ? T.loadedAttachedN(name, n, tables.length) : T.loadedAttached(name, n, tables[0]));
   }
 
   private until(cond: () => boolean, ms = 600000): Promise<void> {

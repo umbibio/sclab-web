@@ -27,4 +27,3 @@ export { default as GenomesPage } from '../src/lib/ui/genomes/GenomesPage.svelte
 export { default as GenomeFormDialog } from '../src/lib/ui/genomes/GenomeFormDialog.svelte';
 export { default as GenomesDialog } from '../src/lib/ui/files/GenomesDialog.svelte';
 export { default as FilesPage } from '../src/lib/ui/files/FilesPage.svelte';
-export { default as InfoDatasetTab } from '../src/lib/ui/datasets/InfoDatasetTab.svelte';

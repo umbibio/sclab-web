@@ -65,7 +65,7 @@ globalThis.addEventListener ??= () => {};
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
 const { render, dataset, runtime, steps, toasts, ui, openPending, files, filesPanel: fp, filesPage: fpg, datasets, datasetsPage: dp, dsInfo: di, genomeStore: gs, genomeForm, genomesPage: pg, library: lib, mergeNewer, emptyDoc, glossaryEntry } = U;
-const { Rail, GenomesPage, GenomeFormDialog, GenomesDialog, FilesPage, InfoDatasetTab } = U;
+const { Rail, GenomesPage, GenomeFormDialog, GenomesDialog, FilesPage } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -605,7 +605,7 @@ let hs;
   await di.commit('assembly');
   await until(() => !steps.busy && !di.saving, 'the save');
   await tick();
-  has(text(html(InfoDatasetTab)), 'Not in Genomes · Add genome…', 'Dataset info: the hint');
+  ok(di.notInGenomes, 'Dataset info: not in Genomes');
   genomeForm.open(di.stored('assembly'), (id) => void di.linkGenome(id), 'builtin:homo-sapiens');
   await genomeForm.add();
   await until(() => !steps.busy && !di.saving && !di.notInGenomes, 'linked');

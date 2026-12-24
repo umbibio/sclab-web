@@ -57,7 +57,8 @@ const html = (C, props = {}) => render(C, { props }).body.replace(/<!--[\s\S]*?-
 /** what the workspace shows: the loader ("Open data"), the Datasets page (data-datasets), or neither (Analyze) */
 const view = () => {
   const h = html(Workspace);
-  return { loader: h.includes('Open data'), page: h.includes('data-datasets'), back: /Back to ([^<]*)</.exec(h.replace(/<!--[\s\S]*?-->/g, ''))?.[1]?.trim() ?? null, details: h.includes('data-ds-open') };
+  const page = h.includes('data-datasets-page');
+  return { loader: !page && h.includes('Open data'), page, back: /Back to ([^<]*)</.exec(h.replace(/<!--[\s\S]*?-->/g, ''))?.[1]?.trim() ?? null, details: h.includes('data-ds-open') };
 };
 const open = async (url) => {
   await dataset.prepare({ kind: 'url', url });
@@ -72,7 +73,7 @@ ui.goto('datasets');
 eq([view().page, view().loader], [true, false], 'the Datasets page shows');
 
 // ---------- Datasets page → Open… → Back: on the Datasets page ----------
-dp.openLoader();
+dp.openData();
 eq([ui.section, datasets.loaderOpen, datasets.loaderFrom], ['datasets', true, 'datasets'], 'Open…: still on Datasets, the loader open from it');
 let v = view();
 eq([v.loader, v.page, v.back], [true, false, 'Datasets'], 'the loader shows over the Datasets page, Back to Datasets');
@@ -82,7 +83,7 @@ v = view();
 eq([v.loader, v.page], [false, true], 'the Datasets page shows again');
 
 // ---------- the size check's Cancel stays in the loader; Back then returns ----------
-dp.openLoader();
+dp.openData();
 await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc3k.h5ad' });
 dataset.pending = null; // SizeCheck Cancel
 eq([view().loader, ui.section], [true, 'datasets'], 'size check Cancel: the loader, over the Datasets page');
@@ -90,7 +91,7 @@ datasets.back();
 eq([view().page, ui.section, datasets.current?.name], [true, 'datasets', 'pbmc'], 'Back: the Datasets page, pbmc still current');
 
 // ---------- a canceled open returns to the Datasets page ----------
-dp.openLoader();
+dp.openData();
 await dataset.prepare({ kind: 'url', url: 'http://example.test/kidney.h5ad' });
 const c = openPending(null);
 await until(() => steps.job.dataset?.kind === 'load' && steps.job.phase === 'running', 'load job running');
@@ -102,7 +103,7 @@ await until(() => !steps.busy, 'cancel done');
 eq([ui.section, view().page, view().loader, datasets.current?.name, toasts.msgs.at(-1)?.text], ['datasets', true, false, 'pbmc', 'Opening canceled · back to pbmc'], 'canceled open: the Datasets page, pbmc current');
 
 // ---------- a successful open goes to Analyze, as before ----------
-dp.openLoader();
+dp.openData();
 await open('http://example.test/bladder.h5ad');
 eq([ui.section, datasets.current?.name, view().page, view().loader], ['analyze', 'bladder', false, false], 'opened from the Datasets page: Analyze');
 
@@ -119,7 +120,7 @@ eq([ui.section, datasets.current?.name, view().loader, view().page], ['analyze',
 
 // ---------- the top bar's Open dataset… while viewing Datasets is still an Analyze loader ----------
 ui.goto('datasets');
-dp.openLoader();
+dp.openData();
 datasets.back();
 datasets.add();
 eq([ui.section, datasets.loaderFrom], ['analyze', 'analyze'], 'a later top bar open is not the Datasets one');
@@ -130,7 +131,7 @@ const nl = datasets.list.find((d) => d.name === 'pbmc');
 await datasets.unload(nl.id);
 ui.goto('datasets');
 datasets.sizeLevel = () => 'warn'; // its size check asks first
-dp.open(nl.id);
+void dp.load(dp.rows.find((r) => r.r === nl));
 await until(() => datasets.loaderOpen, 'the size check loader');
 eq([ui.section, datasets.loaderFrom, view().loader], ['datasets', 'datasets', true], 'Load and open with a size warning: the loader over the Datasets page');
 datasets.back();

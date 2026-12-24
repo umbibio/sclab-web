@@ -127,12 +127,12 @@
       <div class="col">
         {#each species as s, i (i)}
           <div class="sprow">
-            <select class="field" data-sc="field" aria-label={S.species} value={s.organism} onchange={(e) => editSp(i, 'organism', e.currentTarget.value)}>
+            <select class="field" data-sc="field" name="species-{i}" aria-label={S.species} value={s.organism} onchange={(e) => editSp(i, 'organism', e.currentTarget.value)}>
               <option value="">{S.chooseSpecies}</option>
               {#each reg.organisms as o (o.id)}<option value={o.id}>{o.name}</option>{/each}
               {#if s.organism && !reg.organisms.some((o) => o.id === s.organism)}<option value={s.organism}>{s.organism}</option>{/if}
             </select>
-            <input class="field" data-sc="field" type="text" list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={s.strain} onchange={(e) => editSp(i, 'strain', e.currentTarget.value.trim())} />
+            <input class="field" data-sc="field" type="text" name="strain-{i}" list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={s.strain} onchange={(e) => editSp(i, 'strain', e.currentTarget.value.trim())} />
             <datalist id="dsi-strains-{i}">{#each strainsOf(s.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
             <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => void setSpecies(species.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
           </div>
@@ -149,7 +149,7 @@
       <span class="lab">{S.reference}</span>
       <div class="col">
         <div class="sprow">
-          <select class="field wide" data-sc="field" aria-label={S.reference} value={refId} onchange={(e) => void save({ reference: e.currentTarget.value || null })}>
+          <select class="field wide" data-sc="field" name="reference" aria-label={S.reference} value={refId} onchange={(e) => void save({ reference: e.currentTarget.value || null })}>
             <option value="">{S.notSet}</option>
             {#each library.refs as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
           </select>
@@ -213,7 +213,7 @@
         {:else if species.length === 1}
           <span>{orgName(species[0].organism)}</span>
         {:else}
-          <select class="field narrow" data-sc="field" aria-label={S.cxg} value={reg.organisms.find((o) => o.name === cxgOrg)?.id ?? ''} onchange={(e) => setCxg(e.currentTarget.value)}>
+          <select class="field narrow" data-sc="field" name="cxg-organism" aria-label={S.cxg} value={reg.organisms.find((o) => o.name === cxgOrg)?.id ?? ''} onchange={(e) => setCxg(e.currentTarget.value)}>
             <option value="">{S.notSet}</option>
             {#each species as s (s.organism)}<option value={s.organism}>{orgName(s.organism)}</option>{/each}
           </select>

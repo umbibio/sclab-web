@@ -256,7 +256,7 @@ runtime.memory = { used: 5e9, limit: 64e9, source: 'cgroup' };
   hasNot(text(h), 'Restore points', 'no restore points: no row');
   memoryPage.unload('k-2');
   eq(datasets.dialog, { kind: 'unload', ids: ['ds-bladder'] }, 'Modified: the unsaved ask');
-  has(text(html(DatasetDialog)), 'Unload Bladder? unsaved changes are lost', 'the ask');
+  has(text(html(DatasetDialog)), 'Unload Bladder? Unsaved changes are lost', 'the ask');
   datasets.closeDialog();
   eq(datasets.dialog, null, 'Cancel');
   memoryPage.unload('k-2');

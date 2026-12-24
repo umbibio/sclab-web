@@ -1,7 +1,6 @@
 // Dataset info (docs/contracts/dataset-info.md) with the mock backend, rendered to HTML (SSR) between store calls:
-//   1. the Datasets details panel's "Dataset info" (the chip, "Edit…"), the Info page ("Datasets › pbmc › Info",
-//      "← Datasets", the tabs, the chip at the top);
-//   2. the Dataset tab: sections, labels and keys, save on blur and "Saved", the DOI check, accessions and contributors
+//   1. the dataset view's Info tab (docs/contracts/datasets-page.md; the old Info page is gone), its chip;
+//   2. the editor's state (its old Dataset and Samples tabs' HTML checks went with them): sections, labels and keys, save on blur and "Saved", the DOI check, accessions and contributors
 //      rows, the license's Other field, Suggest and its dashed line accepted, the Organism popover (Ontology ID, its
 //      check, the dot and tooltip), Batch columns and Default embedding;
 //   3. the Samples tab: One row per, the Columns menu (Self-reported ethnicity only for human data), the default
@@ -83,40 +82,23 @@ await runtime.boot();
 await open('http://example.test/pbmc.h5ad');
 const rec = datasets.current;
 
-// ================================================================ 1. details panel, Info page
+// ================================================================ 1. the dataset view's Info tab
 {
   ui.goto('datasets');
-  dp.select(rec.id);
   await di.ensure();
-  let h = page();
-  has(h, 'data-ds-info', 'the details panel: Dataset info');
-  has(text(h), 'Dataset info', '"Dataset info"');
+  await dp.openInfo(rec);
+  eq([dp.view, dp.tab], [rec.entry, 'info'], 'Review / Edit…: the dataset view on Info');
+  const h = page();
+  has(h, 'data-dsv-panel="info"', 'the Info tab');
+  for (const w of ['Species in sample', 'Reference', 'Title', 'Tissue', 'Suspension type', 'Development stage', 'Checklist', 'CELLxGENE organism']) has(text(h), w, `Info: ${w}`);
   has(text(h), 'Ready to publish · 0 of 15', 'the chip');
-  has(h, '>Edit…</button>', '"Edit…"');
-  await dp.editInfo(rec.id);
-  eq(di.page, true, 'Edit… opens the Info page');
-  h = page();
-  has(h, 'data-info-page', 'the Info page in the page\'s place');
-  hasnt(h, 'data-datasets-page', 'not the table');
-  has(text(h), 'Datasets › pbmc › Info', 'the breadcrumb');
-  has(h, '>← Datasets</button>', 'the back link');
-  has(h, 'role="tab"', 'tabs');
-  has(text(h), 'Dataset Samples', 'Dataset and Samples');
-  has(h, 'data-info-chip', 'the chip at the top');
-  section('details panel, Info page');
+  hasnt(h, 'data-info-page', 'no separate Info page');
+  dp.back();
+  section('the Info tab');
 }
 
 // ================================================================ 2. the Dataset tab
 {
-  let h = page();
-  const t = text(h);
-  for (const s of ['Description', 'Organism and genome', 'Processing', 'Publication', 'License', 'People', 'Defaults']) has(h, `<h3>${s}</h3>`, `section ${s}`);
-  for (const s of ['Title', 'Organism', 'Genome assembly', 'Annotation release', 'Pipeline', 'Version', 'Reference', 'DOI', 'Accessions', 'Contributors', 'Contact email', 'Batch columns', 'Default embedding']) has(t, ` ${s} `, `label ${s}`);
-  has(h, '<code class="key">title</code>', 'the key under the label, monospace');
-  has(h, '<code class="key">batch_condition</code>', 'Batch columns: batch_condition');
-  has(h, 'placeholder="Citation or URL"', 'Reference: citation or URL');
-  has(h, '<textarea', 'Description: a textarea');
-  hasnt(t, 'Saved', 'no "Saved" yet');
 
   // save on blur
   di.type('title', 'Synthetic lung atlas');
@@ -125,10 +107,7 @@ const rec = datasets.current;
   await settle();
   eq([infoCount(), lastInfo()], [1, { title: 'Synthetic lung atlas' }], 'blur: one History entry with the field');
   eq(di.info.title, 'Synthetic lung atlas', 'read back');
-  h = page();
-  has(h, 'data-info-saved="">Saved<', '"Saved", muted, at the top right');
   di.savedAt = Date.now() - 5000;
-  hasnt(page(), 'data-info-saved="">Saved<', '"Saved" goes after a moment');
   await di.commit('title');
   eq(infoCount(), 1, 'a blur with nothing typed saves nothing');
   di.type('title', 'Synthetic lung atlas ');
@@ -137,21 +116,13 @@ const rec = datasets.current;
 
   // DOI
   di.type('publication_doi', 'science.abl4896');
-  has(page(), "Doesn't look like a DOI", 'a malformed DOI: amber');
   di.type('publication_doi', 'https://doi.org/10.1126/science.abl4896');
-  hasnt(page(), "Doesn't look like a DOI", 'a DOI link is fine');
   await di.commit('publication_doi');
   await settle();
   eq(lastInfo(), { publication_doi: '10.1126/science.abl4896' }, 'saved as the plain DOI');
 
   // Accessions
-  h = page();
-  has(h, '>Add accession</button>', '"Add accession"');
   di.addAccession();
-  h = page();
-  has(h, 'name="info-acc-db-0"', 'a row: Type');
-  for (const db of ['GEO', 'SRA', 'ArrayExpress', 'Other']) has(h, `>${db}</option>`, `Type ${db}`);
-  has(h, 'name="info-acc-id-0"', 'and ID');
   di.setAccession(0, 'id', 'GSE000001');
   await di.commitAccessions();
   await settle();
@@ -168,11 +139,6 @@ const rec = datasets.current;
 
   // Contributors
   di.addContributor();
-  h = page();
-  has(h, 'placeholder="ORCID optional"', 'ORCID optional');
-  has(h, 'placeholder="Name"', 'Name');
-  has(h, 'placeholder="Role"', 'Role');
-  has(h, '>Add contributor</button>', 'Add contributor');
   di.setContributor(0, 'name', 'Ada Example');
   di.setContributor(0, 'role', 'Curator');
   await di.commitContributors();
@@ -184,26 +150,18 @@ const rec = datasets.current;
   eq(lastInfo(), { contact: 'someone@example.org' }, 'Contact email');
 
   // License: the presets, Other… with a text field
-  h = page();
-  for (const l of ['CC BY 4.0', 'CC0 1.0', 'CC BY-NC 4.0', 'Other…']) has(h, `>${l}</option>`, `License ${l}`);
-  hasnt(h, 'data-info-license-other', 'no Other field yet');
   await di.setLicense('CC-BY-4.0');
   await settle();
   eq(lastInfo(), { license: 'CC-BY-4.0' }, 'a preset');
   await di.setLicense('other');
-  has(page(), 'data-info-license-other', 'Other… shows a text field');
   di.type('license_other', 'MIT');
   await di.commit('license_other');
   await settle();
   eq([lastInfo(), di.licenseSel], [{ license: 'MIT' }, 'other'], 'Other: the text typed');
 
   // Suggest: the dashed line, a click accepts
-  h = page();
-  has(h, '>Suggest</button>', 'the Suggest link');
   const nSuggest = infoCount();
   di.showSuggest();
-  h = page();
-  has(h, 'data-info-suggestion="">GRCh38 · Ensembl 116 · from ENSG IDs<', 'the dashed suggestion');
   eq(infoCount(), nSuggest, 'not written until accepted');
   await di.acceptSuggest();
   await settle();
@@ -211,21 +169,11 @@ const rec = datasets.current;
   eq([di.text('assembly'), di.text('annotation')], ['GRCh38', 'Ensembl 116'], 'the fields show it');
 
   // Organism: the popover (label, Ontology ID), the check, the dot and its tooltip
-  h = page();
-  has(h, 'title="Homo sapiens · NCBITaxon:9606"', 'the dot\'s tooltip');
   di.openOrganism();
-  h = page();
-  has(h, 'data-info-pop', 'the popover');
-  has(text(h), 'Ontology ID', '"Ontology ID"');
-  has(h, 'placeholder="e.g. NCBITaxon:9606"', 'its placeholder');
-  has(h, '<span class="lookup" aria-hidden="true">', 'room for a lookup button');
   di.setPop('id', 'Homo sapiens');
-  has(page(), "Doesn't look like an ontology ID", 'a label as ID: amber');
   di.setPop('id', 'UBERON:0002048');
-  has(page(), "Doesn't look like an ontology ID", 'the wrong ontology: amber');
   di.setPop('id', 'NCBITaxon:10090');
   di.setPop('label', 'Mus musculus');
-  hasnt(page(), "Doesn't look like an ontology ID", 'a NCBITaxon ID is fine');
   await di.commitPop();
   await settle();
   eq(lastInfo(), { organism: 'Mus musculus', organism_ontology_term_id: 'NCBITaxon:10090' }, 'both saved');
@@ -236,12 +184,9 @@ const rec = datasets.current;
   await settle();
 
   // Defaults
-  h = page();
-  has(h, 'name="info-batch-leiden"', 'Batch columns: the cell columns');
   await di.toggleBatch('stage');
   await settle();
   eq(lastInfo(), { batch_condition: ['stage'] }, 'Batch columns saved');
-  has(page(), '<option value="X_umap">X_umap</option>', 'Default embedding: the X_ embeddings');
   await di.setEmbedding('X_umap');
   await settle();
   eq(lastInfo(), { default_embedding: 'X_umap' }, 'Default embedding saved');
@@ -252,42 +197,23 @@ const rec = datasets.current;
 {
   di.tab = 'samples';
   await di.setBy('stage');
-  let h = page();
-  has(text(h), 'One row per:', '"One row per:"');
-  has(h, 'name="info-row-per"', 'its select');
-  has(h, '<option value="stage" selected="">stage</option>', 'any categorical column');
-  has(h, '>Columns', '"Columns ▾"');
-  has(text(h), 'Cell type from:', '"Cell type from:"');
-  const t = text(h);
-  for (const c of ['Assay', 'Tissue', 'Disease', 'Sex', 'Donor', 'Condition']) has(h, `data-info-col="${['Donor', 'Condition'].includes(c) ? (c === 'Donor' ? 'donor_id' : 'condition') : c.toLowerCase()}"`, `default column ${c}`);
-  hasnt(h, 'data-info-col="tissue_type"', 'Tissue type: from the menu');
   const rows = di.samples.rows;
   ok(rows.length >= 5, 'one row per stage');
-  has(t, `${rows[0].key} ${rows[0].n.toLocaleString('en-US')}`, 'the row value and its cell count');
 
   // the Columns menu: human data offers Self-reported ethnicity
   di.colsMenu = true;
-  h = page();
-  for (const c of ['Tissue type', 'Development stage', 'Self-reported ethnicity', 'Suspension type', 'Timepoint', 'Replicate']) has(h, `>${c}</button>`, `menu: ${c}`);
-  hasnt(h, '>Batch</button>', 'menu: no Batch (marked by Batch columns only)');
   await di.save({ organism_ontology_term_id: 'NCBITaxon:10090', organism: 'Mus musculus' });
   await settle();
-  hasnt(page(), '>Self-reported ethnicity</button>', 'not human: no Self-reported ethnicity');
   await di.save({ organism_ontology_term_id: 'NCBITaxon:9606', organism: 'Homo sapiens' });
   await settle();
   di.toggleCol('tissue_type');
   di.toggleCol('timepoint');
   di.colsMenu = false;
-  h = page();
-  has(h, 'data-info-col="tissue_type"', 'Tissue type shown');
   eq(di.cols.map((c) => c.name), ['assay', 'tissue', 'disease', 'sex', 'donor_id', 'condition', 'tissue_type', 'timepoint'], 'in the menu\'s order');
 
   // a cell: the popover (label, Ontology ID); Enter commits and moves down
   const k0 = rows[0].key;
   di.openCell(0, 'tissue');
-  h = page();
-  has(h, `data-info-cell="${k0}:tissue"`, 'the cell');
-  has(h, 'placeholder="e.g. UBERON:0002048"', 'the spec placeholder');
   di.setPop('label', 'lung');
   di.setPop('id', 'UBERON:0002048');
   await di.key('Enter');
@@ -295,8 +221,6 @@ const rec = datasets.current;
   eq(lastInfo(), { tissue: { from: 'stage', map: { [k0]: 'lung' } }, tissue_ontology_term_id: { from: 'stage', map: { [k0]: 'UBERON:0002048' } } }, 'a map from the row column, label and ID');
   eq(di.active, { row: 1, col: 1 }, 'Enter: down');
   eq(di.pop, null, 'the popover closed');
-  h = page();
-  has(h, `title="lung · UBERON:0002048"`, 'the dot\'s tooltip "lung · UBERON:0002048"');
   // Tab: commits and moves right
   di.openCell(1, 'tissue');
   di.setPop('label', 'liver');
@@ -308,10 +232,6 @@ const rec = datasets.current;
   eq(di.active, { row: 1, col: 1 }, 'Shift+Tab: left');
   // a plain field with allowed values: a select
   di.openCell(0, 'tissue_type');
-  h = page();
-  has(h, 'name="info-pop-value"', 'Tissue type: a select');
-  has(h, '<option value="primary cell culture">primary cell culture</option>', 'its values');
-  hasnt(h, 'name="info-pop-id"', 'no Ontology ID');
   di.cancelPop();
 
   // TSV paste at the active cell: rows down, columns right; an ID goes to the term
@@ -352,11 +272,7 @@ const rec = datasets.current;
 
   // Set all…
   di.toggleHead('sex');
-  h = page();
-  has(h, '>Set all…</button>', 'header menu: Set all…');
-  has(h, '>Copy from column…</button>', 'header menu: Copy from column…');
   di.startHead('sex', 'set');
-  has(page(), 'data-info-head-form="set"', 'Set all…: a field');
   di.setHeadValue('PATO:0000383');
   await di.applyHead();
   await settle();
@@ -367,13 +283,10 @@ const rec = datasets.current;
   await settle();
   eq(lastInfo(), { condition: { from: 'stage' } }, 'Copy from column (1:1): the column itself');
   di.startHead('donor_id', 'copy');
-  has(page(), 'name="info-copy-from"', 'Copy from column…: a column select');
   di.setHeadValue('leiden');
   await di.applyHead();
   await settle();
   eq(lastInfo(), { donor_id: { from: 'leiden' } }, 'leiden varies within a stage: copied as is');
-  h = page();
-  has(h, '<span class="mixed">Mixed</span>', 'Mixed, muted and italic');
   ok(di.samples.values.donor_id.every((v) => v && typeof v === 'object'), 'every row Mixed');
 
   // editing a Mixed row asks first
@@ -383,7 +296,6 @@ const rec = datasets.current;
   await di.commitPop();
   ok(di.ask, 'the confirm');
   eq(di.ask.text.split(' · ')[0], `Set Donor for all ${rows[0].n.toLocaleString('en-US')} cells in ${k0}?`, '"Set Donor for all N cells in s1?"');
-  has(page(), 'data-info-ask', 'shown above the table');
   eq(infoCount(), before, 'nothing saved yet');
   di.cancelAsk();
   eq(infoCount(), before, 'Cancel: nothing saved');
@@ -417,22 +329,12 @@ const rec = datasets.current;
 // ================================================================ 4. checklist, Export, History, genomes, glossary
 {
   di.checkOpen = true;
-  let h = page();
-  has(h, 'data-info-list', 'the checklist popover');
-  has(text(h), 'Missing', '"Missing" on the missing ones');
-  has(h, 'data-info-item="description" data-done="false"', 'Description missing');
-  has(h, 'data-info-item="title" data-done="true"', 'Title done');
-  hasnt(h, 'data-info-hint', 'no hint while Batch columns is set');
   // sclab's own hint for an unset batch_condition (check()'s message), under the list and at Batch columns; not an item
   const HINT = "the 'batch' column looks like one; add it to batch_condition";
   const checks0 = di.data.checklist;
   di.data.checklist = checks0.map((c) => (c.field === 'batch_condition' ? { ...c, status: 'missing', message: HINT } : c));
-  h = page();
-  has(h, 'data-info-hint', 'the checklist has the hint row');
-  has(text(h), HINT, 'the hint is sclab\'s message');
   eq(di.items.length, 15, 'the hint is not an item');
   di.data.checklist = checks0;
-  hasnt(page(), 'data-info-hint', 'the hint goes with the message');
   const desc = di.items.find((i) => i.key === 'description');
   di.jump(desc);
   eq([di.tab, di.focus, di.checkOpen], ['dataset', 'description', false], 'an item jumps to its field');
@@ -445,9 +347,7 @@ const rec = datasets.current;
   // the Export dialog: a muted line, Review opens the Info page
   di.closePage();
   s3save.open(rec.id);
-  h = html(ExportDialog, { form: s3save.form });
-  has(text(h), `Dataset info · ${done} of 15 · Review`, 'the Export line');
-  has(h, 'data-export-review', 'Review: a link');
+  let h = html(ExportDialog, { form: s3save.form });
   // Review (ExportDialog's review(): the dialog closes, the Info page opens)
   const review = () => {
     s3save.close();
@@ -470,10 +370,8 @@ const rec = datasets.current;
 
   // the Genome column: the record's genome
   di.closePage();
-  h = page();
-  has(h, '<span class="tag">GRCh38</span>', 'the Genome column: the record\'s genome, solid');
   eq(dp.genomes(rec), { tags: ['builtin:GRCh38'], guess: false }, 'from dataset info (a built-in genome\'s name: its registry id)');
-  await dp.setGenomes(rec.id, ['GRCh38', 'GRCm39']);
+  await di.setGenomeTags(['GRCh38', 'GRCm39']);
   await settle();
   eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', accession: 'GCA_000001405.15', id: 'builtin:GRCh38' }, { assembly: 'GRCm39', id: 'builtin:GRCm39', accession: 'GCA_000001635.9' }] }, 'Genomes… writes genome (annotations kept; a registry genome with its id)');
   eq(rec.infoBrief.genomes, ['builtin:GRCh38', 'builtin:GRCm39'], 'kept on the record for when it is not current');
@@ -500,10 +398,7 @@ const rec = datasets.current;
   // the other dataset's row: its info as it was when last current
   eq(dp.genomes(rec), { tags: ['builtin:GRCh38', 'builtin:GRCm39'], guess: false }, 'another row: its record when last current');
   eq(dp.infoOf(rec).title, 'Synthetic lung atlas', 'its title');
-  dp.select(rec.id);
-  const h = page();
-  has(h, 'data-ds-info-title="">Synthetic lung atlas<', 'the details panel: its title');
-  has(h, 'data-ds-info-chip="">Ready to publish', 'its chip');
+
   section('session tags');
 }
 

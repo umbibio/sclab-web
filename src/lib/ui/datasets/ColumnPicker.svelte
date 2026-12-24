@@ -26,14 +26,14 @@
         {#each p.data.columns as c (c.name)}
           {@const on = p.ticked.includes(c.name)}
           <li class="col" data-dsp-col={c.name}>
-            <input type="checkbox" aria-label={c.name} checked={on} disabled={!dp.pickable(c.name)} onchange={() => dp.toggleCol(c.name)} />
+            <input type="checkbox" name="pick-{c.name}" aria-label={c.name} checked={on} disabled={!dp.pickable(c.name)} onchange={() => dp.toggleCol(c.name)} />
             <span class="mono ell" title={c.name}>{c.name}</span>
             <span class="type">{c.type}</span>
             <span class="muted ell grow" title={c.samples.join(', ')}>{c.samples.join(', ')}</span>
             {#if c.in_dataset}
               <span class="muted small">{T.inDataset}</span>
               {#if c.differs}
-                <label class="rep"><input type="checkbox" checked={p.replace.includes(c.name)} onchange={() => dp.toggleReplace(c.name)} />{T.replaceCol}</label>
+                <label class="rep"><input type="checkbox" name="replace-{c.name}" checked={p.replace.includes(c.name)} onchange={() => dp.toggleReplace(c.name)} />{T.replaceCol}</label>
               {/if}
             {/if}
           </li>

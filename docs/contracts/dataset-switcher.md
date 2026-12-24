@@ -1,5 +1,8 @@
 # Dataset switcher, Datasets page, Unload and Remove
 
+> Superseded on the Datasets page (2026-12-24, docs/contracts/datasets-page.md): Unload keeps the last saved browser
+> copy and the dataset becomes Stored; datasets stay in the list as records. The top-bar switcher below is unchanged.
+
 Designer's spec (2026-12-20), saved verbatim. The update at the end replaces
 the "it has no source file · it leaves the list" wording.
 

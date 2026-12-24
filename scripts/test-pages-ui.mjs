@@ -635,171 +635,25 @@ class FakeServer {
   section('Files: delete with Undo');
 }
 
-// ================================================================ 1. Datasets
+// ================================================================ 1. Datasets (the full page: test-datasets-page-ui.mjs)
 {
   ui.goto('datasets');
   let h = html(DatasetsPage);
   has(h, '>Datasets<', 'the title');
-  has(text(h), 'No datasets open', 'empty');
-  has(text(h), 'Open…', 'Open…');
+  has(text(h), 'No datasets yet', 'empty');
+  has(text(h), 'Open data…', 'Open data…');
 
   await dataset.prepare({ kind: 'url', url: 'http://example.test/pbmc-12k.h5ad' });
   await openPending(null);
   await until(() => !dataset.pending && !steps.busy && dataset.summary, 'open');
   const A = datasets.current;
   eq(A.name, 'pbmc-12k', 'opened');
-  await memoryPage.refresh();
   h = html(DatasetsPage);
-  const t = text(h);
-  ok(/\d\.\d of 4\.\d\u00a0GB|\d\.\d of 4\.\d GB/.test(t), `the memory line "x of 4.y GB" · ${t.slice(0, 80)}`);
-  has(t, 'Memory settings', 'Memory settings');
-  order(t, ['Name', 'Cells × genes', 'Memory', 'Genome', 'Steps', 'Restore points', 'Saved', 'Location'], 'the columns');
-  has(h, 'data-ds-open="">Open<', 'the current row: "Open"');
-  has(h, 'data-ds-saved="">Never<', 'Saved: Never');
-  has(h, 'title="In this browser"', 'Location: this browser');
-  dp.openMemory();
-  eq([ui.section, ui.setSec], ['settings', 'memory'], 'Memory settings: Settings › Memory');
-  ui.goto('datasets');
-
-  // a step: Steps, Unsaved changes
-  const run = await runtime.backend.call('step.run', { step: 'qc', params: {} });
-  dataset.summary = run.summary;
-  A.edit = 'Modified';
-  h = html(DatasetsPage);
-  has(h, 'data-ds-saved="" class="amber">Unsaved changes<', 'amber "Unsaved changes"');
-  const histN = dataset.summary.history.filter((e) => !e.status || e.status === 'success').length;
-  ok(histN >= 1, 'History has an entry');
-  // details
-  dp.select(A.id);
-  A.sha256 = '3f2a' + '0'.repeat(56) + '9c1d';
-  h = html(DatasetsPage);
-  has(h, 'data-ds-details', 'the details panel');
-  has(h, 'data-ds-source="">pbmc-12k.h5ad<', 'the source file');
-  has(text(h), 'Fingerprint 3f2a…9c1d', 'the fingerprint');
-  has(text(h), 'Opened ', 'Opened');
-  has(h, 'data-ds-genomes', 'the Genome section\'s Edit');
-  has(h, 'data-ds-recent', 'the last History entries');
-  has(text(h), 'Open History', 'Open History');
-  // the new strings and layout (selected-state redesign): header, status line, sections in order
-  has(h, 'data-ds-rename="" aria-label="Rename" title="Rename"', 'the pencil: tooltip "Rename"');
-  has(h, '<span class="open-tag">Open</span>', 'the "Open" tag by the name of the current one');
-  {
-    const sd = h.slice(h.indexOf('data-ds-status'), h.indexOf('data-ds-actions'));
-    ok(/\d[\d,]* × \d[\d,]* · [\d.]+ (GB|MB) · Unsaved changes/.test(text(sd)), 'the status line "8,057 × 18,210 · 1.4 GB · Unsaved changes"');
-    has(sd, '<span class="amber">Unsaved changes</span>', 'its "Unsaved changes" amber');
-  }
-  order(text(h.slice(h.indexOf('data-ds-details'))), ['Dataset info', 'Edit…', 'Genome', 'Edit', 'Source', 'Recent steps', 'Open History'], 'the panel sections, each with its link on the right');
-  has(text(h), 'No title', 'Dataset info: muted "No title"');
-  // the action bar: the current one with unsaved changes: Save… primary, Export…, ⋯; nothing disabled, nothing hidden-but-disabled
-  has(h, 'data-sc="btn-primary" data-ds-primary="">Save…<', 'unsaved: Save… is the primary');
-  hasnt(h, 'data-ds-quiet', 'no quiet Unload / Remove links');
-  eq((h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info')).match(/disabled=""/g) ?? []).length, 0, 'the bar: nothing shown disabled');
-  order(text(h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'))), ['Save…', 'Export…'], 'the bar: Save…, Export…');
-  hasnt(text(h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'))), 'Duplicate', 'Duplicate, Start over…, Unload, Remove are in the ⋯, not the bar');
-  // the panel's ⋯: Duplicate, Start over…, divider, Unload, Remove
-  dp.toggleMenu(`panel:${A.id}`);
-  h = html(DatasetsPage);
-  const pm = h.slice(h.indexOf('data-ds-actions'), h.indexOf('data-ds-info'));
-  order(text(pm), ['Duplicate', 'Start over…', 'Unload', 'Remove'], 'the panel ⋯ in order');
-  eq((pm.match(/role="menuitem"/g) ?? []).length, 4, 'four items');
-  eq((pm.match(/role="separator" class="msep"/g) ?? []).length, 1, 'one divider');
-  has(pm, 'role="menuitem" class="danger">Remove<', 'Remove in danger, last');
-  dp.menu = null;
-  // the row ⋯ menu (docs/contracts/dataset-switcher.md §2)
-  dp.toggleMenu(A.id);
-  h = html(DatasetsPage);
-  has(h, `role="menu" aria-label="${DS_TEXT.rowMenu('pbmc-12k')}"`, 'the ⋯ menu');
-  eq((h.match(/role="menuitem"/g) ?? []).length, 8, 'its eight actions');
-  eq((h.match(/role="separator" class="msep"/g) ?? []).length, 3, 'three dividers');
-  has(h, 'disabled="" title="Already open">Open<', 'Open: off on the open one');
-  dp.menu = null;
-  // Open History
-  await dp.openHistory(A.id);
-  eq([ui.section, ui.secTab], ['data', 'history'], 'Open History: History & tables › History');
-  ui.goto('datasets');
-  // genomes: like file tags
-  dp.editGenomes(A.id);
-  has(html(DatasetsPage), 'data-org-dialog', 'Genomes…: the dialog');
-  dp.orgDialog.toggle('GRCh38');
-  await dp.orgDialog.save();
-  // the open dataset's genomes are its dataset info's `genome` (docs/contracts/dataset-info.md)
-  eq(dp.genomes(A).tags.includes('builtin:GRCh38'), true, 'the genome set (in dataset info)');
-  has(html(DatasetsPage), '>GRCh38<', 'shown');
-  // rename in place
-  dp.rename(A.id);
-  h = html(DatasetsPage);
-  has(h, 'name="dataset-page-rename"', 'Rename: the name in place');
-  datasets.rename = null;
-
-  // Duplicate, under 80 %: at once
-  mock.live = 0.35e9;
-  await dp.duplicate(A.id);
-  eq(dp.ask, null, 'under 80 %: no ask');
-  const C = datasets.list.find((d) => d.name === 'pbmc-12k copy');
-  ok(C, 'a new row "pbmc-12k copy"');
-  eq(lastToast(), 'Duplicated as pbmc-12k copy', 'the toast');
-  eq(datasets.currentId, A.id, 'the current one stays current');
-  // (+1: Genomes… saved the genome through Edit Dataset Info)
-  eq([C.copy != null, C.copyHist, C.hist], [true, histN + 1, histN + 1], 'its browser copy holds the History');
-  eq(dp.genomes(C).tags, ['builtin:GRCh38'], 'its genome too (its dataset info, as copied)');
-  eq(dp.restorePoints(C), 1, 'Restore points: its browser copy');
-  h = html(DatasetsPage);
-  has(h, `data-ds-row="${C.id}"`, 'its row');
-  eq(dp.sel, C.id, 'selected');
-  has(h, 'title="Not in memory"', 'not in memory: Memory "—"');
-
-  // over 80 %: asks
-  mock.live = 3.3e9;
-  await memoryPage.refresh();
-  await dp.duplicate(A.id);
-  ok(dp.ask, 'over 80 %: asks');
-  const rep = memoryPage.report;
-  const bytes = dp.memory(A);
-  eq(dp.ask.line, `Duplicate pbmc-12k? · uses about ${sizeText(bytes)} · ${usageText(rep.used + bytes, rep.limit)} after`, 'the ask line');
-  ok(/^Duplicate pbmc-12k\? · uses about [\d.]+\u00a0GB · [\d.]+ of [\d.]+\u00a0GB after$/.test(dp.ask.line), `its shape · ${dp.ask.line}`);
-  has(html(DatasetsPage), 'data-ds-ask', 'shown');
-  dp.cancelDuplicate();
-  eq(datasets.list.length, 2, 'canceled: nothing made');
-  await dp.duplicate(A.id);
-  await dp.confirmDuplicate();
-  ok(datasets.list.some((d) => d.name === 'pbmc-12k copy 2'), 'confirmed: "pbmc-12k copy 2"');
-  mock.live = 0.35e9;
-
-  // a non-current dataset's browser copy
-  await dp.duplicate(C.id);
-  const CC = datasets.list.find((d) => d.name === 'pbmc-12k copy copy');
-  ok(CC && CC.copy != null, "another one's browser copy copied");
-  eq(CC.copyHist, C.copyHist, 'its History count');
-
-  // not loaded: off
-  const X = { ...JSON.parse(JSON.stringify(C)), id: 'dX', name: 'bladder', copy: null, live: null, source: { kind: 'url', url: 'http://example.test/bladder.h5ad' } };
-  datasets.list = [...datasets.list, X];
-  const xr = datasets.list.find((d) => d.id === 'dX');
-  dp.select('dX');
-  let hx = html(DatasetsPage);
-  has(hx, 'data-sc="btn-primary" data-ds-primary="">Load<', 'not loaded: Load is the primary');
-  has(hx, 'data-ds-status=""><span>Not loaded</span></div>', 'not loaded: the status line "Not loaded"');
-  const barx = hx.slice(hx.indexOf('data-ds-actions'), hx.indexOf('data-ds-info'));
-  for (const w of ['Save…', 'Export…', 'Duplicate', 'Start over…', 'Unload']) hasnt(text(barx), w, `not loaded: "${w}" hidden, not disabled`);
-  hasnt(barx, 'disabled=""', 'not loaded: nothing disabled in the bar');
-  // the row's ⋯ keeps them, off with "Load it first"
-  dp.toggleMenu('dX');
-  has(html(DatasetsPage), 'disabled="" title="Load it first">Duplicate<', 'not loaded: the row ⋯ keeps Duplicate off, "Load it first"');
-  dp.menu = null;
-  has(text(html(DatasetsPage)), '—', 'Memory "—"');
-  // Remove of another row: asks, then it leaves the list
-  dp.act(xr, 'Remove');
-  eq(datasets.dialog, { kind: 'remove', ids: ['dX'] }, 'Remove asks');
-  await datasets.doRemove();
-  await until(() => !datasets.list.some((d) => d.id === 'dX'), 'removed');
-  eq(lastToast(), 'Removed bladder', 'the toast, no Undo');
-
-  // switching to the copy: the same History
-  const before = dataset.summary.history.map((e) => e.step);
-  datasets.pick(C.id);
-  await until(() => datasets.currentId === C.id && !steps.busy, 'switched to the copy');
-  eq(dataset.summary.history.map((e) => e.step), before, 'the copy has the same History');
-  has(html(DatasetsPage), `data-ds-row="${C.id}"`, 'its row');
+  order(text(h), ['Name', 'Cells × genes', 'Species', 'Reference', 'Status', 'Last opened'], 'the columns');
+  const row = dp.rows.find((r) => r.r === A);
+  eq([row.section, row.current, dp.action(row).label], ['open', true, 'Analyze'], 'the current row: Open, Analyze');
+  has(h, `data-dsp-row="${row.id}"`, 'its row');
+  eq(dp.menuItems(row).filter((m) => m !== 'sep').map((m) => m.label), ['Download .h5ad', 'Duplicate', 'Unload', 'Remove from list…'], 'the row ⋯');
   section('Datasets');
 }
 
