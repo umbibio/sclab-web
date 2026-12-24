@@ -161,7 +161,7 @@
             <span id="gn-wiz-qc">{T.qcSets}</span>
             <div class="checks">
               {#each w.qcSets as q (q.name)}
-                <label class="check"><input type="checkbox" checked={q.on} data-wiz-qc-set={q.name} onchange={() => w.toggleQc(q.name)} /><span>{q.name}</span></label>
+                <label class="check"><input type="checkbox" name="genome-qc-{q.name.toLowerCase()}" checked={q.on} data-wiz-qc-set={q.name} onchange={() => w.toggleQc(q.name)} /><span>{q.name}</span></label>
               {/each}
             </div>
           </div>
