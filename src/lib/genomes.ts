@@ -80,6 +80,30 @@ export interface AnnotationEntry extends Stamped {
   table?: string | null;
 }
 
+/** A genome of a reference: a registry genome (assembly) and its annotation release (null: none chosen yet). */
+export interface ReferenceComponent {
+  genome: string;
+  annotation: string | null;
+}
+
+/** Extra sequences of a reference (a FASTA, optionally a GTF): their gene ids; `flag` "marker" / "construct" (DE and
+ *  enrichment mark or skip these), null for plain extra sequences. */
+export interface ReferenceExtra {
+  id: string;
+  /** null when left out (sclab: name, flag and genes may be omitted; null, null and []) */
+  name: string | null;
+  flag: 'marker' | 'construct' | null;
+  genes: string[];
+}
+
+/** The registry's `references` section (sclab 0.5.0.dev92): what reads were aligned to, a library entry of one or more
+ *  genome components plus extra sequences. No built-ins. */
+export interface ReferenceEntry extends Stamped {
+  name: string;
+  components: ReferenceComponent[];
+  extras: ReferenceExtra[];
+}
+
 export type Section = 'organisms' | 'strains' | 'genomes' | 'annotations';
 export const SECTIONS: Section[] = ['organisms', 'strains', 'genomes', 'annotations'];
 export type Entry = OrganismEntry | StrainEntry | GenomeEntry | AnnotationEntry;
@@ -91,10 +115,12 @@ export interface GenomesDoc {
   strains: StrainEntry[];
   genomes: GenomeEntry[];
   annotations: AnnotationEntry[];
+  /** the reference library (the Genomes page's references); left out (none) by documents of earlier versions */
+  references?: ReferenceEntry[];
   deleted?: Record<string, number>;
 }
 
-export const emptyDoc = (): GenomesDoc => ({ version: VERSION, organisms: [], strains: [], genomes: [], annotations: [], deleted: {} });
+export const emptyDoc = (): GenomesDoc => ({ version: VERSION, organisms: [], strains: [], genomes: [], annotations: [], references: [], deleted: {} });
 
 /** Each section's keys, in sclab's order (load() rejects any other). */
 const KEYS: Record<Section, string[]> = {
@@ -112,6 +138,17 @@ export function toSclab<E extends Entry>(section: Section, e: E): E {
   if (typeof out.taxon_id === 'number') out.taxon_id = String(out.taxon_id);
   if (section === 'genomes' && Array.isArray(out.id_patterns)) out.id_patterns = (out.id_patterns as IdPattern[]).map(wirePattern);
   return out as unknown as E;
+}
+
+/** A reference as sclab's load() takes it: its keys only (no `modified`), each component's genome and annotation, each
+ *  extra's id, name, flag and genes. */
+export function referenceForSclab(r: ReferenceEntry): ReferenceEntry {
+  return {
+    id: r.id,
+    name: r.name,
+    components: r.components.map((c) => ({ genome: c.genome, annotation: c.annotation ?? null })),
+    extras: (r.extras ?? []).map((x) => ({ id: x.id, name: x.name ?? null, flag: x.flag ?? null, genes: [...(x.genes ?? [])] })),
+  };
 }
 
 /** A pattern as sclab takes it: its prefix or regex, and its label when there is one. */
@@ -162,6 +199,14 @@ export interface ResolvedAnnotation extends AnnotationEntry {
   accession: string | null;
   [ORIGIN]: Origin;
 }
+export interface ResolvedReference extends ReferenceEntry {
+  /** its components' distinct organism ids, in order */
+  organisms: string[];
+  strains: string[];
+  /** one per component, null where unknown */
+  accessions: (string | null)[];
+  [ORIGIN]: Origin;
+}
 
 /** sclab's Registry.to_dict() (users' entries first, then the built-ins they didn't replace; the guessing order) and
  *  what the app adds: the user's entries load() refused (left out), patterns several genomes use, the built-ins a user
@@ -171,6 +216,8 @@ export interface Registry {
   strains: ResolvedStrain[];
   genomes: ResolvedGenome[];
   annotations: ResolvedAnnotation[];
+  /** the user's references load() took (none built in) */
+  references: ResolvedReference[];
   /** a pattern several genomes use: its text and their ids (users' first) */
   duplicates: { pattern: string; ids: string[] }[];
   /** the user's entries load() refused (bad regex, a reference to nothing, an unknown key); they are left out */
@@ -180,13 +227,14 @@ export interface Registry {
 }
 
 /** A registry from sclab's to_dict() (genomes.presets / genomes.load) and load's refusals. */
-export function fromWire(w: { organisms: unknown[]; strains: unknown[]; genomes: unknown[]; annotations: unknown[] }, errors: EntryError[] = []): Registry {
+export function fromWire(w: { organisms: unknown[]; strains: unknown[]; genomes: unknown[]; annotations: unknown[]; references?: unknown[] }, errors: EntryError[] = []): Registry {
   const organisms = w.organisms as ResolvedOrganism[];
   const strains = w.strains as ResolvedStrain[];
   const genomes = w.genomes as ResolvedGenome[];
   const annotations = w.annotations as ResolvedAnnotation[];
+  const references = (w.references ?? []) as ResolvedReference[];
   const replaced = [...organisms, ...strains, ...genomes, ...annotations].filter((e) => e[ORIGIN] === 'user' && isBuiltinId(e.id)).map((e) => e.id);
-  return { organisms, strains, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
+  return { organisms, strains, genomes, annotations, references, duplicates: duplicatesOf(genomes), errors, replaced };
 }
 
 /** The built-ins as load() takes them (derived keys dropped). */
@@ -287,7 +335,7 @@ export function derivedBuildRegex(name: string, aliases: readonly string[] = [])
 export interface EntryError {
   /** the entry's id ('' when it has none) */
   id: string;
-  section: Section;
+  section: Section | 'references';
   /** the field: 'id', 'name', 'taxon_id', 'id_patterns', 'build_regex', 'organism', 'strain', 'accession',
    *  'refseq_accession', 'genome', 'release' ('' sclab's message about the whole entry) */
   field: string;
@@ -421,7 +469,60 @@ export function merge(user: GenomesDoc, presets: Registry = PRESETS): Registry {
       const g = genById.get(a.genome as string)!;
       return { ...a, [ORIGIN]: o, genome_name: g.name, organism_id: g.organism, taxon_id: g.taxon_id, accession: g.accession ?? null } as unknown as ResolvedAnnotation;
     });
-  return { organisms, strains, genomes, annotations, duplicates: duplicatesOf(genomes), errors, replaced };
+  const annById = new Map(annotations.map((a) => [a.id, a]));
+  const references: ResolvedReference[] = [];
+  const refIds = new Set<string>();
+  for (const r of user.references ?? []) {
+    const errs = referenceErrors(r, genById, annById);
+    if (!errs.length && refIds.has(r.id)) errs.push({ id: r.id, section: 'references', field: 'id', message: T.duplicateId(r.id) });
+    if (errs.length) {
+      errors.push(...errs);
+      continue;
+    }
+    refIds.add(r.id);
+    const gs = r.components.map((c) => genById.get(c.genome)!);
+    references.push({
+      ...referenceForSclab(r),
+      organisms: [...new Set(gs.map((g) => g.organism))],
+      strains: [...new Set(gs.map((g) => g.strain).filter((x): x is string => !!x))],
+      accessions: gs.map((g) => g.accession ?? null),
+      [ORIGIN]: 'user',
+    });
+  }
+  return { organisms, strains, genomes, annotations, references, duplicates: duplicatesOf(genomes), errors, replaced };
+}
+
+/** A reference's problems as sclab's load() refuses it (the JS fallback): no component, a genome or release it doesn't
+ *  know or of another genome, a genome twice, an extra id twice or a component's genome id, a gene id in two extras. */
+export function referenceErrors(r: ReferenceEntry, genomes: ReadonlyMap<string, { name: string }>, annotations: ReadonlyMap<string, { genome: string }>): EntryError[] {
+  const out: EntryError[] = [];
+  const err = (field: string, message: string) => out.push({ id: r.id, section: 'references', field, message });
+  if (!r.id) err('id', T.idRequired);
+  if (!str(r.name).trim()) err('name', T.nameRequired);
+  if (!r.components?.length) err('components', T.refNoGenome);
+  const seen = new Set<string>();
+  for (const c of r.components ?? []) {
+    if (!genomes.has(c.genome)) err('components', T.unknownRef(c.genome));
+    else if (seen.has(c.genome)) err('components', T.refGenomeTwice(genomes.get(c.genome)!.name));
+    seen.add(c.genome);
+    if (c.annotation) {
+      const a = annotations.get(c.annotation);
+      if (!a) err('components', T.unknownRef(c.annotation));
+      else if (a.genome !== c.genome) err('components', T.refOtherRelease(c.annotation));
+    }
+  }
+  const ids = new Set<string>();
+  const genes = new Set<string>();
+  for (const x of r.extras ?? []) {
+    if (seen.has(x.id)) err('extras', T.refExtraId(x.id));
+    else if (ids.has(x.id)) err('extras', T.refExtraTwice(x.id));
+    ids.add(x.id);
+    for (const g of x.genes ?? []) {
+      if (genes.has(g)) err('extras', T.refGeneTwice(g));
+      genes.add(g);
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- lookups
@@ -531,6 +632,16 @@ export function mergeNewer(a: GenomesDoc, b: GenomesDoc): GenomesDoc {
     }
     (out[s] as Entry[]) = kept;
   }
+  const refs = new Map<string, ReferenceEntry>();
+  for (const e of a.references ?? []) refs.set(e.id, e);
+  for (const e of b.references ?? []) refs.set(e.id, newer(refs.get(e.id), e) as ReferenceEntry);
+  out.references = [];
+  for (const [id, e] of refs) {
+    const t = deleted[id];
+    if (t != null && (e.modified ?? 0) <= t) continue;
+    if (t != null) delete deleted[id];
+    out.references.push(e);
+  }
   out.deleted = deleted;
   return out;
 }
@@ -596,28 +707,36 @@ export function readDoc(v: unknown): GenomesDoc {
     if (!Array.isArray(list)) throw new Error(T.notGenomes);
     (out[s] as Entry[]) = list.filter((e): e is Entry => !!e && typeof e === 'object' && typeof (e as Entry).id === 'string' && !!(e as Entry).id);
   }
+  const refs = o.references;
+  if (refs != null) {
+    if (!Array.isArray(refs)) throw new Error(T.notGenomes);
+    out.references = refs.filter((e): e is ReferenceEntry => !!e && typeof e === 'object' && typeof (e as ReferenceEntry).id === 'string' && !!(e as ReferenceEntry).id && Array.isArray((e as ReferenceEntry).components)).map((e) => ({ ...e, extras: Array.isArray(e.extras) ? e.extras : [] }));
+  }
   const d = o.deleted;
   if (d && typeof d === 'object' && !Array.isArray(d)) out.deleted = Object.fromEntries(Object.entries(d).filter(([, t]) => typeof t === 'number')) as Record<string, number>;
   return o.version === 1 ? migrateV1(out) : out;
 }
 
 /** The document sclab's load() takes: the v2 sections, each entry its section's keys only (app-only `modified`,
- *  tombstones and anything else left out). */
+ *  tombstones and anything else left out); `references` only when there are any. */
 export function forSclab(doc: GenomesDoc): Omit<GenomesDoc, 'deleted'> {
-  return {
+  const out: Omit<GenomesDoc, 'deleted'> = {
     version: VERSION,
     organisms: doc.organisms.map((e) => toSclab('organisms', e)),
     strains: doc.strains.map((e) => toSclab('strains', e)),
     genomes: doc.genomes.map((e) => toSclab('genomes', e)),
     annotations: doc.annotations.map((e) => toSclab('annotations', e)),
   };
+  if (doc.references?.length) out.references = doc.references.map(referenceForSclab);
+  return out;
 }
 
 // ---------------------------------------------------------------- Import / Export
 
 /** Export: the user's entries (Only my entries), or all of them with the built-ins; file links left out. */
 export function exportDoc(user: GenomesDoc, onlyMine: boolean, presetReg: Registry = PRESETS): Omit<GenomesDoc, 'deleted'> {
-  const mine = forSclab(user);
+  const { references: _refs, ...mine } = forSclab(user); // references: the library's Export
+  void _refs;
   const presets = rawPresets(presetReg);
   const noLink = (a: AnnotationEntry) => {
     const { table: _t, ...rest } = a;
@@ -940,6 +1059,13 @@ export const GENOMES_TEXT = {
   genomeRequired: 'Genome required',
   unknownRef: (id: string) => `No such entry · ${id}`,
   duplicateId: (id: string) => `Id used twice · ${id}`,
+  // a reference's (the JS fallback of sclab's load(); with Python, sclab's messages)
+  refNoGenome: 'Needs a genome',
+  refGenomeTwice: (name: string) => `Already in this reference · ${name}`,
+  refOtherRelease: (id: string) => `Release of another genome · ${id}`,
+  refExtraId: (id: string) => `Extra id is a genome id · ${id}`,
+  refExtraTwice: (id: string) => `Extra id used twice · ${id}`,
+  refGeneTwice: (id: string) => `Gene ID used twice · ${id}`,
   notGenomes: 'Not a genomes file',
   badVersion: (v: unknown) => `Not a genomes file · version ${String(v ?? 'missing')}`,
   saveFailed: (detail: string) => `Can't save to the server · ${detail}`, // invented

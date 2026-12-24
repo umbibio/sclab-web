@@ -98,8 +98,10 @@ def test_layer_roles_apply_after_view_only(tmp_path):
     assert a.X is a.layers["lc"]  # a reference, no copy
     assert rpc.S.session.dataset.counts_layer == "c" and rpc.S.store is None
     assert r["entry"]["step"] == expression.ROLES_STEP
-    assert call("step.panel_state", step="qc")["reason"] is None
-    call("step.run", step="qc")
+    # 30 cells of ~12 counts: QC's default Min counts (50) would leave none (its "No cells left" reason)
+    loose = {"min_counts": 0, "min_genes": 0}
+    assert call("step.panel_state", step="qc", params=loose)["reason"] is None
+    call("step.run", step="qc", params=loose)
 
 
 def test_h5ad_view_only_is_sclabs_lazy_read(tmp_path):

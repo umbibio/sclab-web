@@ -44,11 +44,14 @@ import { AUTO_FAILED, GP, GP_STEP, gpReason, MockPseudotime, pathClosed } from '
 import { countMask, inBox, inPolygon } from '../plot/select';
 import { parseEmbedColumn } from '../plot/embedRange';
 import { byGroupCode, genesByGroup, genesTrend, trendCode } from './mockGenes';
+import { QC_NO_CELLS } from '../state/qcGuard';
 import { COLUMN_STEPS, looksCategorical, MockColumns, type Axis, type ColumnStep, type ColumnsHost } from './mockColumns';
 import { mockCitationExport, mockCitations, mockParent, type MockCiteParent } from './mockCitations';
 import { MockDev76 } from './mockDev76';
 import { MockTableExport } from './mockTableExport';
 import { MockDatasetInfo } from './mockDatasetInfo';
+import { assignSummary, goCollections, gtfGeneIds, matchGenes, parseGeneList, readGaf, readObo, validateGeneSet } from './mockGeneSets';
+import { merge as mergeGenomes, readDoc as readGenomesDoc } from '../genomes';
 import { GENE_INFO_LABEL, GENE_INFO_LEGACY, GENE_INFO_STEP, GENE_INFO_TITLE, geneInfoDone, geneInfoPanel, geneInfoRun, gffMake, gffPreview, gffScan, legacyGeneInfo } from './mockGeneInfo';
 import {
   defaultAnalyze,
@@ -104,6 +107,15 @@ const MOCK_FEATURES: { feature: string; bytes: number; packages: PackageVersion[
   { feature: 'pylimma', bytes: 8_557_436, packages: [pv('pylimma', '0.3.0'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
   { feature: 'edgepython', bytes: 8_528_261, packages: [pv('edgepython', '0.5.1'), pv('statsmodels', '0.14.6'), pv('patsy', '1.0.2')], used_by: [{ step: 'differential_expression', title: 'Differential expression' }] },
 ];
+
+/** QC's kept cells on the mock dataset (rpc qc_kept): each cell's total counts spread evenly up to 40,000 and its genes
+ *  up to 6,000, independently; Max rank keeps the top ones. 0 with Min counts above 40,000 or Min genes above 6,000. */
+export function mockQcKept(nObs: number, values: Record<string, unknown>): number {
+  const num = (k: string) => (typeof values[k] === 'number' ? (values[k] as number) : 0);
+  const share = (v: number, max: number) => Math.min(1, Math.max(0, 1 - v / max));
+  const kept = Math.floor(nObs * share(num('min_counts'), 40_000) * share(num('min_genes'), 6_000));
+  return num('max_rank') > 0 ? Math.min(kept, Math.max(0, Math.ceil(num('max_rank')) - 1)) : kept;
+}
 
 /** Cells of the mock dataset as opened (QC and Subsample change them, see `afterQc`). */
 const MOCK_N_OBS = 18518;
@@ -2773,7 +2785,7 @@ export class MockBackend implements Backend {
     const p = params as Record<string, any>;
     let result: unknown;
     if (method.startsWith('files.')) return (await this.filesCall(method, p, opts)) as ResultOf<M>;
-    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.')) await this.libTables(params);
+    if (method === 'table.preview' || method === 'step.panel_state' || method === 'step.run' || method === 'session.replay' || method.startsWith('gene_table.') || method === 'gene_sets.go' || method === 'genomes.gene_ids') await this.libTables(params);
     if (method === 'resources.get') this.cancelled = false;
     const d76 = await this.dev76.call(method, p, opts);
     if (d76) return d76.result as ResultOf<M>;
@@ -3046,6 +3058,11 @@ export class MockBackend implements Backend {
         panel.reason = needsLoad ? LOAD_FIRST : (unknown ?? panel.reason);
         panel.needs_load = needsLoad || panel.reason === LOAD_FIRST;
         if (own === 'preprocess') this.hvgSubset = panel.params.subset_hvg?.value === true;
+        // rpc: QC's kept cells, and its reason when none would be left (after sclab's own)
+        if (step.name === 'qc' && !this.lazy) {
+          panel.qc_kept = mockQcKept(MOCK_SUMMARY.n_obs, Object.fromEntries(Object.entries(panel.params).map(([k, x]) => [k, x.value])));
+          if (panel.qc_kept === 0 && !panel.reason) panel.reason = QC_NO_CELLS;
+        }
         // rpc: the values of sclab's batch key ("Group by" shows above 1)
         if (step.name === 'preprocess') panel.n_batches = this.nBatchesMock ?? (this.batches ? mockSource({ source: 'BatchValues' }, {}, true).length : 0);
         // DE's pseudobulk_deseq2 needs pydeseq2, installed on demand (sclab dev27 panel_state "needs")
@@ -3095,6 +3112,11 @@ export class MockBackend implements Backend {
         // rpc refuses every step but Layer roles until the roles are set, and the steps that need counts without them
         if (this.rolesPending() && p.step !== ROLES_STEP) throw valueError(SET_ROLES_FIRST);
         if (NEEDS_COUNTS_STEPS.has(p.step) && this.noCounts()) throw valueError(NEEDS_COUNTS);
+        // rpc refuses QC filters that would leave no cells, before anything changes
+        if (p.step === 'qc') {
+          const qc = mockPanel(MOCK_STEPS.find((s) => s.name === 'qc')!, p.params);
+          if (mockQcKept(MOCK_SUMMARY.n_obs, Object.fromEntries(Object.entries(qc.params).map(([k, x]) => [k, x.value]))) === 0) throw valueError(QC_NO_CELLS);
+        }
         // Gene Expression (plot only), Attach Metadata and the layer steps are quick; sclab records their resolved values
         const quick = p.step === 'gene_expression' || p.step === 'attach_metadata' || p.step === GENE_INFO_STEP || p.step === ROLES_STEP || p.step === TRANSFORM_STEP;
         await this.work(this.hang ? 20000 : quick ? 300 : (this.runMs ?? 4000), `Running ${MOCK_STEPS.find((s) => s.name === p.step)?.label ?? p.step}`, opts);
@@ -3233,6 +3255,50 @@ export class MockBackend implements Backend {
       case 'genomes.sniff':
         result = { available: false };
         break;
+      // the reference library and gene sets (mockGeneSets: the JS mirrors of sclab's functions)
+      case 'genomes.summary': {
+        await sleep(20);
+        try {
+          const reg = mergeGenomes(readGenomesDoc(p.doc));
+          result = { available: true, rows: assignSummary(reg, String(p.reference), this.vf().index), total: this.vf().index.length };
+        } catch (e) {
+          result = { available: true, error: e instanceof Error ? e.message : String(e) };
+        }
+        break;
+      }
+      case 'genomes.gene_ids': {
+        const text = typeof p.text === 'string' ? p.text : this.tables.get(String(p.path));
+        if (text === undefined) throw valueError('No such file or directory');
+        result = { ids: gtfGeneIds(text) };
+        break;
+      }
+      case 'gene_sets.validate':
+        result = { errors: (p.items as unknown[]).map((x) => validateGeneSet(x) || null) };
+        break;
+      case 'gene_sets.parse':
+        result = { genes: parseGeneList(String(p.text ?? '')) };
+        break;
+      case 'gene_sets.match':
+        result = matchGenes(p.genes as string[], p.var_names as string[]);
+        break;
+      case 'gene_sets.go': {
+        const gaf = this.tables.get(String(p.gaf));
+        const obo = this.tables.get(String(p.obo));
+        if (gaf === undefined || obo === undefined) throw valueError('No such file or directory');
+        const gafName = p.gaf_name ?? String(p.gaf).split('/').pop();
+        const oboName = p.obo_name ?? String(p.obo).split('/').pop();
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${oboName}`, done: 0, total: obo.length });
+        await sleep(this.gffMs);
+        const onto = readObo(obo);
+        if (!onto.terms.size) throw valueError(`No GO terms in ${oboName}`);
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${oboName}`, done: obo.length, total: obo.length });
+        opts?.onEvent?.({ type: 'progress', label: `Reading ${gafName}`, done: gaf.length, total: gaf.length });
+        const ann = readGaf(gaf, onto);
+        if (!ann.size) throw valueError(`No GO annotations in ${gafName}`);
+        const collections = goCollections(ann, onto, p.component ?? null, gafName);
+        result = { collections, terms: Object.fromEntries(collections.map((c) => [c.source.kind === 'gaf' ? c.source.namespace : '', c.sets.length])), genes: ann.size, go_release: onto.data_version };
+        break;
+      }
       case 'dataset_info.samples':
         await sleep(20);
         result = this.dsInfo.samples(p.by, p.columns ?? []);

@@ -1,11 +1,13 @@
 // The reference library's rules (src/lib/references.ts; docs/contracts/genomes.md, "Reference library"), pure, in node
-// (type stripping; synthetic entries only): the stored shapes (sclab's references and gene sets: unknown keys refused,
-// an extra's name / flag / genes optional, a set's six keys, GO collections), labels and summaries, the checks (a genome
-// twice, an extra gene id twice, an extra id equal to a genome id), assign_summary's rows, gene lists (parse_gene_list),
-// match, the gene check (versions stripped, "X*" prefix rules expanded), FASTA / GTF gene ids, the registry's migration (v1 and v2), Export / Import with
-// duplicates.
+// (type stripping; synthetic entries only): the stored shapes (references in the registry document: read, merged,
+// newer wins, tombstones, for sclab; gene sets read back), labels and summaries, the JS fallback of load()'s reference
+// checks (a genome twice, an extra gene id twice, an extra id equal to a genome id), the unassigned line, the gene check
+// (sclab's unmatched, "X*" prefix rules expanded), FASTA names, the registry's migration (v1 and v2), Export / Import
+// with duplicates (into the registry's references); and the mock backend's mirrors of sclab (mockGeneSets.ts:
+// validate, parse_gene_list, match, gtf_gene_ids, assign_summary, read_obo + read_gaf + go_collections).
 //
 //   node scripts/test-references.mjs
+import * as M from '../src/lib/backend/mockGeneSets.ts';
 import * as G from '../src/lib/genomes.ts';
 import * as R from '../src/lib/references.ts';
 
@@ -21,16 +23,26 @@ const doc = (parts = {}) => ({ ...G.emptyDoc(), ...parts });
 
 // ---------------------------------------------------------------- shapes
 eq(R.readReference({ id: 'reference:x', name: 'X', components: [{ genome: 'builtin:GRCh38', annotation: null }], extras: [{ id: 'extra:GFP' }] }).extras, [{ id: 'extra:GFP', name: null, flag: null, genes: [] }], 'an extra may leave out name, flag, genes: null, null, []');
-eq(R.readReference({ id: 'reference:x', name: 'X', components: [], extras: [], color: 1 }), null, 'unknown keys refused (reference)');
-eq(R.referenceShapeError({ id: 'reference:x', name: 'X', components: [{ genome: 'g', annotation: null, x: 1 }] }), 'Unknown key · x', 'unknown keys refused (component)');
-eq(R.referenceShapeError({ id: 'reference:x', name: 'X', extras: [{ id: 'e', seq: 'ACGT' }] }), 'Unknown key · seq', 'unknown keys refused (extra)');
+eq([R.readReference({ id: 'reference:x', name: 'X' }), R.readReference({ name: 'X', components: [] })], [null, null], 'no components or no id: not a reference');
+// references in the registry document (sclab's `references` section)
+const refA = { id: 'reference:a', name: 'A', components: [{ genome: 'builtin:ME49', annotation: null }], extras: [], modified: 5 };
+const rd = G.readDoc({ version: 2, references: [refA, { id: 'reference:no-comps' }, { id: 'reference:b', name: 'B', components: [{ genome: 'builtin:GRCh38', annotation: null }] }] });
+eq([rd.references.map((r) => r.id), rd.references[1].extras], [['reference:a', 'reference:b'], []], 'read back: entries without components dropped, extras default []');
+eq(G.forSclab(rd).references, [{ id: 'reference:a', name: 'A', components: [{ genome: 'builtin:ME49', annotation: null }], extras: [] }, { id: 'reference:b', name: 'B', components: [{ genome: 'builtin:GRCh38', annotation: null }], extras: [] }], "for sclab: the section's keys, no modified");
+eq('references' in G.forSclab(G.emptyDoc()), false, 'no references: no section (older sclab refuses it)');
+const newer = G.mergeNewer({ ...G.emptyDoc(), references: [refA] }, { ...G.emptyDoc(), references: [{ ...refA, name: 'A2', modified: 9 }], deleted: { 'reference:b': 3 } });
+eq(newer.references.map((r) => r.name), ['A2'], 'per reference the newer copy wins');
+eq(G.mergeNewer({ ...G.emptyDoc(), references: [refA] }, { ...G.emptyDoc(), deleted: { 'reference:a': 6 } }).references, [], 'a newer tombstone removes it');
+const mreg = G.merge({ ...G.emptyDoc(), references: [refA, { id: 'reference:bad', name: 'Bad', components: [{ genome: 'genome:none', annotation: null }], extras: [] }] });
+eq([mreg.references.map((r) => [r.id, r.organisms, r.accessions, r.source_kind]), mreg.errors.map((e) => [e.section, e.id, e.message])], [[['reference:a', ['builtin:toxoplasma-gondii'], ['GCA_000006565.2'], 'user']], [['references', 'reference:bad', 'No such entry · genome:none']]], "the JS merge: resolved (organisms, accessions), refused ones listed");
+eq(G.exportDoc({ ...G.emptyDoc(), references: [refA] }, true).references, undefined, "the registry's Export leaves references to the library's");
 const goSet = (term, genes) => ({ id: term, name: term, kind: 'enrichment', component: 'builtin:ME49', genes, source: { kind: 'gaf', gaf: 'ToxoDB 68', go_release: 'go-basic.obo', namespace: 'BP', term } });
 const go = { id: 'go:BP:ToxoDB-68', name: 'GO BP', component: 'builtin:ME49', source: { kind: 'gaf', gaf: 'ToxoDB 68', go_release: 'go-basic.obo', namespace: 'BP' }, sets: [goSet('GO:0006412', ['TGME49_200010', 'TGME49_200020', 'TGME49_200030'])] };
 const mito = { id: 'gene_set:m', name: 'M', kind: 'qc', component: 'g', genes: ['MT-CO1'], source: { kind: 'custom' } };
-const lib = R.readLibrary({ version: 1, references: [{ id: 'reference:a', name: 'A', components: [{ genome: 'g' }], extras: [] }, { bad: 1 }], gene_sets: [mito, go, JSON.parse(JSON.stringify({ ...mito, id: 'x', component: undefined }))], set_rules: { 'gene_set:m': ['MT-*'] } });
-eq([lib.references.length, lib.references[0].components, lib.gene_sets.map((s) => s.id), R.isCollection(lib.gene_sets[1]), lib.set_rules], [1, [{ genome: 'g', annotation: null }], ['gene_set:m', 'go:BP:ToxoDB-68'], true, { 'gene_set:m': ['MT-*'] }], 'a stored document read back, malformed entries dropped; the typed rules apart');
-// gene sets: sclab.gene_sets.validate's rules
-const gse = R.geneSetShapeError;
+const lib = R.readLibrary({ version: 1, references: [{ id: 'reference:a', name: 'A', components: [{ genome: 'g' }], extras: [] }, { bad: 1 }], gene_sets: [mito, go, { id: 'x' }], set_rules: { 'gene_set:m': ['MT-*'] }, migrated: true, moved: true });
+eq([lib.references.length, lib.references[0].components, lib.gene_sets.map((s) => s.id), R.isCollection(lib.gene_sets[1]), lib.set_rules, lib.moved], [1, [{ genome: 'g', annotation: null }], ['gene_set:m', 'go:BP:ToxoDB-68'], true, { 'gene_set:m': ['MT-*'] }, true], 'a stored document read back, malformed entries dropped; the typed rules apart; moved kept');
+// gene sets: the mock's mirror of sclab.gene_sets.validate (the app asks sclab: gene_sets.validate)
+const gse = M.validateGeneSet;
 eq([gse(mito), gse({ ...mito, component: null }), gse(go), gse({ ...go, component: undefined }), gse({ id: 'go:BP', name: 'GO BP', source: go.source, sets: [] })], ['', '', '', '', ''], 'a set (component null allowed), a GO collection (component optional)');
 const { component: _c, ...noComp } = mito;
 eq([gse(noComp), gse({ ...mito, rule: 'MT-*' }), gse({ ...mito, kind: 'other' }), gse({ ...mito, genes: [1] }), gse({ ...mito, source: { kind: 'custom', x: 1 } })], ['Missing key · component', 'Unknown key · rule', 'Not a gene set', 'Not a gene set', 'Unknown key · x'], 'a set: all six keys, no others, kind, genes, source');
@@ -74,33 +86,41 @@ eq([v.species, v.strain, v.assembly, v.release, R.groupTitle(v), R.componentLabe
 const tables = { '/files/aa/syn.tsv': { genes: 120, example: 'SYN_0001' } };
 eq(R.refGenes(reg, two, tables), 3, 'genes: no gene table known, the extras only');
 const syn = { id: 'reference:syn', name: 'Syn', components: [{ genome: 'genome:SYN1', annotation: 'annotation:Syn-1' }], extras: [] };
-eq([R.componentGenes(reg, syn.components[0], tables), R.refGenes(reg, syn, tables)], [120, 120], "a component's genes: its gene table's rows (stand-in for assign_summary)");
-eq(R.assignSummary(reg, { ...syn, extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP', 'GFP2'] }] }, tables), [
-  { component: 'genome:SYN1', kind: 'genome', n_genes: 120, fraction: 120 / 122 },
-  { component: 'extra:GFP', kind: 'extra', n_genes: 2, fraction: 2 / 122 },
-  { component: null, kind: null, n_genes: 0, fraction: 0 },
-], "assign_summary's rows: components in order, then the unassigned");
+eq([R.componentGenes(reg, syn.components[0], tables), R.refGenes(reg, syn, tables)], [120, 120], "a component's genes without a dataset: its gene table's rows");
+// assign_summary (the mock's mirror; the app shows sclab's rows for the open dataset)
+const sreg = G.merge({ ...user, genomes: [{ ...user.genomes[0], id_patterns: [{ prefix: 'SYN_' }] }], references: [two, { ...syn, extras: [{ id: 'extra:GFP', name: 'GFP', flag: 'marker', genes: ['GFP', 'GFP2'] }] }] });
+const rows = M.assignSummary(sreg, 'reference:syn', ['SYN_0001', 'SYN_0002', 'GFP', 'GFP2', 'ENSG00000141510', 'x']);
+eq(rows.map((r) => [r.component, r.kind, r.n_genes]), [['genome:SYN1', 'genome', 2], ['extra:GFP', 'extra', 2], [null, null, 2]], "assign_summary's rows: components in order, extras exactly, then the unassigned");
+eq(M.assignSummary(sreg, 'reference:two', ['ENSG00000141510.5', 'TGME49_200010', 'GFP', 'q']).map((r) => r.n_genes), [1, 1, 1, 0, 0, 1], 'a named assembly (GRCh38) uses its organism-level patterns (ENSG)');
+eq([R.unassignedLine('pbmc-12k', rows), R.unassignedLine('d', [{ component: null, kind: null, n_genes: 12, fraction: 0.0003 }]), R.unassignedLine('d', [{ component: null, kind: null, n_genes: 0, fraction: 0 }])], ['In pbmc-12k · 2 genes unassigned · 33.3%', 'In d · 12 genes unassigned · 0.03%', 'In d · 0 genes unassigned · 0%'], 'the unassigned line');
 
-// ---------------------------------------------------------------- checks (stand-in for assign_components)
-eq(R.checkReference(reg, two), [], 'two genomes and three extras: fine');
-eq(R.checkReference(reg, { ...two, components: [...two.components, { genome: 'builtin:ME49', annotation: null }] }), ['Already in this reference · ME49'], 'a genome twice');
-eq(R.checkReference(reg, { ...two, extras: [...two.extras, { id: 'extra:GFP2', name: 'GFP2', flag: 'marker', genes: ['GFP'] }] }), ['Gene ID used twice · GFP'], 'an extra gene id twice');
-eq(R.checkReference(reg, two, new Set(['NeoR'])), ['Gene ID used twice · NeoR'], "an extra gene id in a component's gene table");
-eq(R.checkReference(reg, { ...two, extras: [{ id: 'builtin:ME49', name: 'x', flag: null, genes: ['X1'] }] }), ['Extra id is a genome id · builtin:ME49'], "an extra's id equal to a component's genome id");
+// ---------------------------------------------------------------- load()'s reference checks (the JS fallback; sclab's with Python)
+const gmap = new Map(reg.genomes.map((g) => [g.id, g]));
+const amap = new Map(reg.annotations.map((a) => [a.id, a]));
+const rerr = (r) => G.referenceErrors(r, gmap, amap).map((e) => e.message);
+eq(rerr(two), [], 'two genomes and three extras: fine');
+eq(rerr({ ...two, components: [...two.components, { genome: 'builtin:ME49', annotation: null }] }), ['Already in this reference · ME49'], 'a genome twice');
+eq(rerr({ ...two, extras: [...two.extras, { id: 'extra:GFP2', name: 'GFP2', flag: 'marker', genes: ['GFP'] }] }), ['Gene ID used twice · GFP'], 'an extra gene id twice');
+eq(rerr({ ...two, extras: [{ id: 'builtin:ME49', name: 'x', flag: null, genes: ['X1'] }] }), ['Extra id is a genome id · builtin:ME49'], "an extra's id equal to a component's genome id");
+eq(rerr({ ...two, components: [{ genome: 'builtin:ME49', annotation: 'annotation:Ensembl-113' }] }), ['Release of another genome · annotation:Ensembl-113'], "a release of another genome");
+eq(rerr({ ...two, components: [] }), ['Needs a genome'], 'no component');
 
 // ---------------------------------------------------------------- files
 eq(R.fastaNames('>tdTomato synthetic\nACGT\n>GFP\nAC\n'), ['tdTomato', 'GFP'], 'FASTA sequence names');
-eq(R.gtfGeneIds(['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t2";', 'c\tx\texon\t30\t39\t.\t+\t.\tgene_id "NeoR";'].join('\n')), ['tdTomato', 'NeoR'], "GTF: every row's gene_id (exons only)");
-eq(R.gtfGeneIds(['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:G1;Name=a', 'c\tx\tmRNA\t1\t9\t.\t+\t.\tID=T1;Parent=gene:G1'].join('\n')), ['G1'], 'GFF3: the gene features’ ID=');
+eq(M.gtfGeneIds(['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t2";', 'c\tx\texon\t30\t39\t.\t+\t.\tgene_id "NeoR";'].join('\n')), ['tdTomato', 'NeoR'], "GTF: every row's gene_id (exons only)");
+eq(M.gtfGeneIds(['##gff-version 3', 'c\tx\tgene\t1\t9\t.\t+\t.\tID=gene:G1;Name=a', 'c\tx\tmRNA\t1\t9\t.\t+\t.\tID=T1;Parent=gene:G1'].join('\n')), ['G1'], 'GFF3: the gene features’ ID=');
 
 // ---------------------------------------------------------------- gene sets
-eq(R.parseGeneList('TGME49_200010, TGME49_200020\n# a comment\nTGME49_200030;TGME49_200010  # tail\r\n\tMT-*'), ['TGME49_200010', 'TGME49_200020', 'TGME49_200030', 'MT-*'], 'parse_gene_list: whitespace, commas, semicolons, newlines; # comments dropped; once each');
-eq(R.matchGenes(['ENSG00000141510.5', 'CD3E', 'NOPE', 'ENSG00000000009'], ['CD3E', 'ENSG00000141510', 'MT-CO1', 'ENSG00000000009.2_PAR_Y']), { matched: ['CD3E', 'ENSG00000141510'], unmatched: ['NOPE', 'ENSG00000000009'] }, 'match: var_names in their order, versions stripped both ways (_PAR_Y kept)');
+eq(M.parseGeneList('TGME49_200010, TGME49_200020\n# a comment\nTGME49_200030;TGME49_200010  # tail\r\n\tMT-*'), ['TGME49_200010', 'TGME49_200020', 'TGME49_200030', 'MT-*'], 'parse_gene_list: whitespace, commas, semicolons, newlines; # comments dropped; once each');
+eq(M.matchGenes(['ENSG00000141510.5', 'CD3E', 'NOPE', 'ENSG00000000009'], ['CD3E', 'ENSG00000141510', 'MT-CO1', 'ENSG00000000009.2_PAR_Y']), { matched: ['CD3E', 'ENSG00000141510'], unmatched: ['NOPE', 'ENSG00000000009'] }, 'match: var_names in their order, versions stripped both ways (_PAR_Y kept)');
 const ix = R.geneIndexOf('ID\tName\tdescription\nENSG00000000001.5\tMT-CO1\tx\nENSG00000000002.3\tMT-ND1\tx\nENSG00000000003\tRPS3\tx\nENSG00000000004\tRPL5\tx\nENSG00000000005\tCD3E\tx\n');
 eq([ix.ids.length, ix.names[0]], [5, 'MT-CO1'], 'a gene table read: ids and names');
-const ck = R.checkGenes(['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'NOPE1', 'RPS*', 'RPL*', 'XYZ*'], ix);
+const listed = ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'NOPE1', 'RPS*', 'RPL*', 'XYZ*'];
+const um = M.matchGenes(listed.filter((t) => !R.isRule(t)), [...ix.ids, ...ix.names]).unmatched;
+eq(um, ['NOPE1'], "match's unmatched: versions stripped, IDs and names");
+const ck = R.checkGenes(listed, ix, um);
 eq([ck.n, ck.genes, ck.kept, ck.missing], [5, ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'RPS3', 'RPL5'], ['ENSG00000000001', 'ENSG00000000003.9', 'CD3E', 'RPS*', 'RPL*'], ['NOPE1', 'XYZ*']], 'found: ids and names, versions stripped; prefix rules expanded to the names they matched; the rules kept apart');
-eq(R.checkGenes(['MT-*', 'MT-CO1'], ix).genes, ['MT-CO1', 'MT-ND1'], 'each gene once');
+eq(R.checkGenes(['MT-*', 'MT-CO1'], ix, []).genes, ['MT-CO1', 'MT-ND1'], 'each gene once');
 eq(R.checkGenes(['A', 'B*'], null), { n: 1, genes: ['A'], kept: ['A'], missing: ['B*'], prefixes: ['B'] }, 'no gene table: plain entries unchecked, prefix rules cannot expand');
 eq([R.setRule(['MT-*']), R.setRule(['RPS*', 'RPL*']), R.setRule(['A', 'B']), R.setRule(['A', 'RPS*'])], ['Names start with MT-', 'Names start with RPS or RPL', 'List', 'List + names starting with RPS'], 'the rule column');
 eq(R.collectionRule(lib.gene_sets[1]), 'GAF · ToxoDB 68 · terms from go-basic.obo', 'a GAF collection');
@@ -133,38 +153,49 @@ const libDoc = { ...R.emptyLibrary(), references: [two, syn], gene_sets: items, 
 const out = R.exportLibrary(libDoc, [two, syn], user);
 eq([out.format, out.references.length, out.gene_sets.map((s) => s.id), out.registry.genomes.map((g) => g.id), out.registry.annotations.map((a) => 'table' in a), Object.keys(out.extra_files), out.set_rules], ['sclab-genomes', 2, ['a', 'b', 'go:BP:ToxoDB-68', 'c'], ['genome:SYN1'], [false, false, false], ['extra:GFP'], { a: ['MT-*'] }], 'export: the references, their sets (rules as typed apart), the registry entries they need (no file links)');
 const fresh = { ...R.emptyLibrary() };
-const p0 = R.planLibraryImport('sclab-genomes.json', JSON.stringify(out), fresh);
-eq([p0.refs.length, p0.dups], [2, []], 'into an empty library: no duplicates');
+const p0 = R.planLibraryImport('sclab-genomes.json', JSON.stringify(out), []);
+eq([p0.refs.length, p0.dups, p0.raw.references.length, p0.raw.gene_sets.length], [2, [], 2, 4], 'into an empty library: no duplicates; the entries as written kept for sclab');
 eq([T.importAsk(2), T.fromFile('sclab-genomes.json')], ['Import 2 genomes?', 'From sclab-genomes.json'], 'the ask');
 const a0 = R.applyLibraryImport(p0, fresh, G.emptyDoc(), 'skip', 5);
-eq([a0.imported, a0.doc.references.length, a0.doc.gene_sets.length, a0.doc.set_rules, a0.user.genomes.map((g) => g.id), a0.user.organisms.length, T.imported(a0.imported, a0.skipped, a0.replaced)], [2, 2, 4, { a: ['MT-*'] }, ['genome:SYN1'], 1, 'Imported 2 genomes'], 'imported with their sets and registry entries');
+eq([a0.imported, a0.user.references.map((r) => [r.id, r.modified]), a0.doc.gene_sets.length, a0.doc.set_rules, a0.user.genomes.map((g) => g.id), a0.user.organisms.length, T.imported(a0.imported, a0.skipped, a0.replaced)], [2, [['reference:two', 5], ['reference:syn', 5]], 4, { a: ['MT-*'] }, ['genome:SYN1'], 1, 'Imported 2 genomes'], "imported into the registry's references (stamped) with their sets and registry entries");
 const third = { id: 'reference:third', name: 'Third', components: [{ genome: 'builtin:GRCm39', annotation: null }], extras: [] };
 const file2 = JSON.stringify({ ...out, references: [...out.references.map((r) => (r.id === 'reference:syn' ? { ...r, name: 'Syn (theirs)' } : r)), third] });
-const mine = { ...libDoc, references: [two, { ...syn }] };
-const p1 = R.planLibraryImport('sclab-genomes.json', file2, mine);
+const mineUser = { ...user, references: [two, { ...syn }], deleted: { 'reference:third': 2 } };
+const p1 = R.planLibraryImport('sclab-genomes.json', file2, mineUser.references.map((r) => r.id));
 eq([p1.refs.length, p1.dups, T.alreadyIn(p1.dups.length)], [3, ['reference:two', 'reference:syn'], '2 already in your library'], 'duplicates found by id');
-const skip = R.applyLibraryImport(p1, mine, user, 'skip', 6);
-eq([skip.doc.references.map((r) => r.name), T.imported(skip.imported, skip.skipped, skip.replaced)], [['Human + T. gondii', 'Syn', 'Third'], 'Imported 1 genome · skipped 2'], 'Skip duplicates: mine stay');
-const rep = R.applyLibraryImport(p1, mine, user, 'replace', 6);
-eq([rep.doc.references.map((r) => r.name), T.imported(rep.imported, rep.skipped, rep.replaced)], [['Human + T. gondii', 'Syn (theirs)', 'Third'], 'Imported 3 genomes · replaced 2'], 'Replace: the file’s win');
+const skip = R.applyLibraryImport(p1, libDoc, mineUser, 'skip', 6);
+eq([skip.user.references.map((r) => r.name), 'reference:third' in skip.user.deleted, T.imported(skip.imported, skip.skipped, skip.replaced)], [['Human + T. gondii', 'Syn', 'Third'], false, 'Imported 1 genome · skipped 2'], 'Skip duplicates: mine stay; an imported id comes back from its tombstone');
+const rep = R.applyLibraryImport(p1, libDoc, mineUser, 'replace', 6);
+eq([rep.user.references.map((r) => r.name), T.imported(rep.imported, rep.skipped, rep.replaced)], [['Human + T. gondii', 'Syn (theirs)', 'Third'], 'Imported 3 genomes · replaced 2'], 'Replace: the file’s win');
 let err = '';
 try {
-  R.planLibraryImport('x.json', '{"version": 2, "organisms": []}', fresh);
+  R.planLibraryImport('x.json', '{"version": 2, "organisms": []}', []);
 } catch (e) {
   err = e.message;
 }
 eq(err, 'Not a genomes file', 'a registry file is no library');
+err = '';
 try {
-  R.planLibraryImport('x.json', JSON.stringify({ ...out, references: [{ ...two, color: 'red' }] }), fresh);
+  R.planLibraryImport('x.json', JSON.stringify({ ...out, references: [{ id: 'reference:x', name: 'X' }] }), []);
 } catch (e) {
   err = e.message;
 }
-eq(err, 'Unknown key · color', 'unknown keys refused on Import');
-try {
-  R.planLibraryImport('x.json', JSON.stringify({ ...out, gene_sets: [noComp] }), fresh);
-} catch (e) {
-  err = e.message;
-}
-eq(err, 'Missing key · component', "a gene set not in sclab's shape refused on Import");
+eq(err, 'Not a genomes file', 'a reference without components refused');
+// sclab checks the rest on Import (gene_sets.validate; genomes.check with section references): the mock's mirror here
+eq(M.validateGeneSet(noComp), 'Missing key · component', "a gene set not in sclab's shape");
+
+// ---------------------------------------------------------------- GO: read_obo + read_gaf + go_collections (the mock's mirror)
+const obo = ['format-version: 1.2', 'data-version: releases/2026-10-01', '', '[Term]', 'id: GO:0008150', 'name: biological_process', 'namespace: biological_process', '', '[Term]', 'id: GO:0000001', 'name: alpha process', 'namespace: biological_process', 'is_a: GO:0008150 ! biological_process', '', '[Term]', 'id: GO:0000002', 'name: beta function', 'namespace: molecular_function', '', '[Term]', 'id: GO:0000003', 'name: gone', 'namespace: biological_process', 'is_obsolete: true', 'replaced_by: GO:0000001', ''].join('\n');
+const onto = M.readObo(obo);
+eq([onto.terms.size, onto.data_version], [4, 'releases/2026-10-01'], 'read_obo: the terms; the release');
+const gafRow = (gene, q, go, aspect) => ['SynDB', gene, gene.toLowerCase(), q, go, 'REF:1', 'IEA', '', aspect, '', '', 'gene', 'taxon:1', '20260101', 'SynDB'].join('\t');
+const gaf = ['!gaf-version: 2.2', gafRow('SYN_0001', '', 'GO:0000001', 'P'), gafRow('SYN_0002', '', 'GO:0000001', 'P'), gafRow('SYN_0003', 'NOT', 'GO:0000001', 'P'), gafRow('SYN_0004', '', 'GO:0000003', 'P'), gafRow('SYN_0001', '', 'GO:0000002', 'F')].join('\n');
+const ann = M.readGaf(gaf, onto);
+eq([...ann.keys()], ['SYN_0001', 'SYN_0002', 'SYN_0004'], 'read_gaf: NOT rows dropped');
+eq([...ann.get('SYN_0004')], ['GO:0000001'], "an obsolete term becomes its replaced_by");
+const cols = M.goCollections(ann, onto, 'genome:SYN1', 'syn.gaf');
+eq(cols.map((c) => [c.id, c.component, c.sets.length, c.source.namespace]), [['go:BP:syn.gaf', 'genome:SYN1', 1, 'BP'], ['go:MF:syn.gaf', 'genome:SYN1', 0, 'MF'], ['go:CC:syn.gaf', 'genome:SYN1', 0, 'CC']], 'go_collections: BP, MF, CC (ids go:<ns>:<gaf>); roots and sets under 3 genes left out');
+eq([cols[0].sets[0].id, cols[0].sets[0].genes, cols[0].sets[0].source.term, M.validateGeneSet(cols[0])], ['GO:0000001', ['SYN_0001', 'SYN_0002', 'SYN_0004'], 'GO:0000001', ''], "a term's set; the collection in sclab's shape");
+eq([T.goNames.BP, T.addedGo(2), T.readingPct('Reading go.obo', 44.6)], ['GO · biological process', 'Added GO · 2 terms', 'Reading go.obo · 45%'], "the board's names, the toast, the progress line");
 
 console.log(`test-references: ${n} checks passed`);

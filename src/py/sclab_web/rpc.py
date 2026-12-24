@@ -1476,8 +1476,9 @@ def steps_list():
     session = _session()
     out = []
     for st in session.steps():
-        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel
-        if st.get("hidden") or st.get("name") == dataset_info.STEP:
+        # Edit Dataset Info: the Datasets page's Info editor runs it (docs/contracts/dataset-info.md), not a step panel;
+        # steps without an app panel yet (_UNRELEASED)
+        if st.get("hidden") or st.get("name") == dataset_info.STEP or st.get("name") in _UNRELEASED:
             continue
         st["install"] = None if st.get("available") else _install_for(st.get("needs"))
         st["unavailable"] = _r_text(st.get("unavailable"))
@@ -1492,10 +1493,15 @@ def steps_list():
         return out
     _slot_plots(session, out)
     # hidden steps shown inside another step's panel (combine_doublets) are installed, not missing
-    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs}
+    listed = {st["name"] for st in out} | {sub for subs in _SUBSTEPS.values() for sub in subs} | _UNRELEASED
     out += _missing_steps(session, listed)
     # stable sort: the steps the workflow does not list keep sclab's order
     return sorted(out, key=lambda st: st["slots"][0]["index"] if st["slots"] else float("inf"))
+
+
+# sclab steps the app has no panel for yet (waiting for mocks): left out of the step list, as the Info editor's step.
+# Gene Set Scores (sclab 0.5.0.dev92) and Enrichment (0.5.0.dev93): their panels wait for the mocks' review.
+_UNRELEASED = frozenset({"gene_set_scores", "enrichment", "gene_set_enrichment"})
 
 
 # Hidden steps (sclab: shown inside another step's panel; Session.steps() leaves them out), by the step whose
@@ -2123,6 +2129,8 @@ def step_panel_state(step: str, params: dict | None = None, slot: str | None = N
     state["r_off"] = R_OFF in (state["reason"] or "") or R_NONE in (state["reason"] or "")
     _counts_panel(state)
     _resource_states(state)
+    if step == "qc":
+        _qc_panel(state)
     if step == "differential_expression" and state.get("estimate"):
         values = {k: p.get("value") for k, p in (state.get("params") or {}).items()}
         if (seconds := _de_seconds(S.adata, values)) is not None:
@@ -2181,6 +2189,79 @@ def _roles_reason(step: str, state: dict) -> str | None:
         return None
     session = _session()
     return expression.counts_reason(session, step, state) or expression.lognorm_reason(session, state)
+
+
+# ---- QC's guard: filters that would leave no cells. sclab's qc() runs them without a word and leaves 0 cells (every
+# later step then fails), so the panel says so (``reason``, which blocks Run and "Run, then") and step.run refuses them.
+# ``qc_kept``: the cells QC would keep, as sclab.preprocess.qc filters them (total counts >= min_counts, then positive
+# genes >= min_genes, then barcode rank < max_rank). The ranks are taken on the totals before the gene filter (min_cells
+# drops genes and changes the totals qc ranks on): the count can be off by a few with Max rank, 0 stays 0.
+
+QC_NO_CELLS = "No cells left · loosen the filters"
+# per matrix: (key, totals, positive genes) of each cell, so a panel refresh doesn't read the matrix again
+_QC_STATS: dict = {}
+
+
+def _qc_stats(x) -> tuple:
+    """Each cell's total counts (as qc sums them) and its positive genes (filter_cells' n_genes) of the counts ``x``."""
+    import numpy as np
+    from scipy import sparse
+
+    key = (id(S.adata), id(x), x.shape, getattr(x, "nnz", None), len(_session().processor.step_history))
+    if _QC_STATS.get("key") == key:
+        return _QC_STATS["totals"], _QC_STATS["genes"]
+    totals = np.asarray(x.sum(axis=1)).ravel()
+    if sparse.issparse(x) and x.format == "csr":
+        pos = x.data[: x.nnz] > 0
+        if pos.all():
+            genes = np.diff(x.indptr)
+        else:  # explicit zeros or negatives: positive values per row
+            c = np.concatenate(([0], np.cumsum(pos, dtype=np.int64)))
+            genes = c[x.indptr[1:]] - c[x.indptr[:-1]]
+        del pos
+    else:
+        genes = np.asarray((x > 0).sum(axis=1)).ravel()
+    _QC_STATS.clear()
+    _QC_STATS.update(key=key, totals=totals, genes=genes)
+    return totals, genes
+
+
+def qc_kept(values: dict) -> int | None:
+    """Cells QC's filters would keep on the open dataset (``values``: QC's params as panel_state resolves them); None
+    without a dataset, while view only, or for a layer that isn't there."""
+    if S.adata is None or _lazy_store() is not None:
+        return None
+    adata = S.adata
+    layer = values.get("layer") or getattr(_session().dataset, "counts_layer", None)
+    x = adata.layers[layer] if layer in adata.layers else adata.X  # qc() takes X when the layer is missing
+    if x is None:
+        return None
+
+    def num(k):
+        v = values.get(k)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 0
+
+    totals, genes = _qc_stats(x)
+    keep = (totals >= num("min_counts")) & (genes >= num("min_genes"))
+    max_rank = num("max_rank")
+    if max_rank > 0 and keep.any():
+        import pandas as pd
+
+        ranks = pd.Series(totals[keep]).rank(ascending=False).to_numpy()
+        return int((ranks < max_rank).sum())
+    return int(keep.sum())
+
+
+def _qc_panel(state: dict) -> None:
+    """QC's panel: ``qc_kept``, and QC_NO_CELLS as its reason when no cell would be left (sclab's own reason first)."""
+    values = {k: p.get("value") for k, p in (state.get("params") or {}).items() if isinstance(p, dict)}
+    try:
+        kept = qc_kept(values)
+    except Exception:  # noqa: BLE001 - the guard must not break the panel
+        kept = None
+    state["qc_kept"] = kept
+    if kept == 0 and not state.get("reason"):
+        state["reason"] = QC_NO_CELLS
 
 
 # sclab's reasons that name the notebook's buttons, in the app's words
@@ -2509,6 +2590,11 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
         if needs := expression.counts_reason(session, step, state):
             raise ValueError(needs)
+    if step == "qc" and S.adata is not None and _lazy_store() is None:
+        # filters that would leave no cells: refused before anything changes (the panel's reason, _qc_panel)
+        state = session.panel_state(step, params, **({"slot": slot} if slot is not None else {}))
+        if qc_kept({k: p.get("value") for k, p in (state.get("params") or {}).items() if isinstance(p, dict)}) == 0:
+            raise ValueError(QC_NO_CELLS)
     n = len(session.processor.step_history)
     attach_before = set(S.adata.obs.columns) if step == "attach_metadata" and S.adata is not None else None
     with citations.tracking(session):  # which references this step recorded (the Citations tab's Used by)
@@ -2520,6 +2606,8 @@ def step_run(step: str, params: dict | None = None, slot: str | None = None):
         entry = dict(history[n])
     _loaded_by_step()
     _raise_if_failed(entry)
+    if step == "qc" and S.adata is not None and S.adata.n_obs == 0:
+        raise ValueError(QC_NO_CELLS)  # left no cells after all: failed, the app restores the data from before it
     print(f"{step} done in {time.perf_counter() - t0:.1f} s")
     out = {"summary": summary(), "entry": entry, "plot": plot}
     if attach_before is not None and (looks := looks_categorical_columns(S.adata.obs, _attached(attach_before, entry))):
@@ -2656,6 +2744,65 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
     """``guess_genomes`` with the user's registry: of a file's gene ``ids`` (and GTF/GFF ``header``), else of the open
     dataset (sclab_web.genomes.guess): ``{"guesses": [...]}``."""
     return {"guesses": genomes.guess(doc, S.adata if ids is None else None, ids, header)}
+
+
+@method("genomes.summary")
+def genomes_summary(doc: dict, reference: str):
+    """How the open dataset's genes split over a reference's components (sclab_web.genomes.summary:
+    ``assign_summary``): ``{"available", "rows", "total"}`` or ``{"available", "error"}``."""
+    return genomes.summary(doc, reference, S.adata)
+
+
+@method("genomes.gene_ids")
+def genomes_gene_ids(path: str | None = None, text: str | None = None):
+    """A construct's GTF / GFF3 gene ids (sclab_web.genomes.gene_ids: ``gtf_gene_ids``) of a Files ``path``, or of the
+    file's ``text``: ``{"ids"}``. ValueError with the reason when it can't be read."""
+    from . import files
+
+    try:
+        return {"ids": genomes.gene_ids(text.encode() if text is not None else files.localize(path))}
+    except (OSError, UnicodeError) as e:
+        raise ValueError(str(e)) from None
+
+
+@method("gene_sets.validate")
+def gene_sets_validate(items: list):
+    """``sclab.gene_sets.validate`` of each gene set or collection: ``{"errors": [message | None]}``."""
+    return {"errors": genomes.set_errors(items)}
+
+
+@method("gene_sets.parse")
+def gene_sets_parse(text: str):
+    """A pasted gene list (``sclab.gene_sets.parse_gene_list``): ``{"genes"}``."""
+    return {"genes": genomes.parse_list(text)}
+
+
+@method("gene_sets.match")
+def gene_sets_match(genes: list, var_names: list):
+    """Which ``var_names`` a gene list names (``sclab.gene_sets.match``): ``{"matched", "unmatched"}``."""
+    return genomes.match_list(genes, var_names)
+
+
+@method("gene_sets.go")
+def gene_sets_go(gaf: str, obo: str, component: str | None = None, gaf_name: str | None = None, obo_name: str | None = None):
+    """GO collections BP, MF, CC from a GAF and go.obo of Files (sclab_web.genomes.go_sets: ``read_obo``, ``read_gaf``,
+    ``go_collections``). Progress "Reading <file>" in bytes of each file. ValueError with the reason when they give
+    no sets."""
+    from . import files
+
+    last = [0.0]
+
+    def progress(label: str, done: int, total: int):
+        now = time.perf_counter()
+        if S.progress is None or (now - last[0] < 0.1 and done < total):
+            return
+        last[0] = now
+        S.progress(label, int(done), int(total))
+
+    try:
+        return genomes.go_sets(files.localize(gaf), files.localize(obo), component, gaf_name, obo_name, progress)
+    except (OSError, UnicodeError) as e:
+        raise ValueError(str(e)) from None
 
 
 @method("dataset_info.samples")

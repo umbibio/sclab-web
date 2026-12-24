@@ -30,6 +30,7 @@ import {
   type GenomesDoc,
   type OrganismEntry,
   type IdPattern,
+  type ReferenceEntry,
   type Registry,
   type Section,
   type Sniff,
@@ -148,7 +149,7 @@ class GenomeStore {
       if (seq !== this.loadSeq) return;
       this.reg = fromWire(
         r.registry,
-        r.errors.map((e) => ({ id: e.id, section: e.section as Section, field: '', message: e.message })),
+        r.errors.map((e) => ({ id: e.id, section: e.section as Section | 'references', field: '', message: e.message })),
       );
       if (notify) for (const f of this.listeners) f();
     } catch {
@@ -205,6 +206,26 @@ class GenomeStore {
       (doc[section] as Entry[]) = (doc[section] as Entry[]).filter((e) => e.id !== id);
       doc.deleted![id] = now;
     }
+    return this.write(doc);
+  }
+
+  /** Add or change references (the registry's `references` section; stamped now, tombstones of their ids lifted). */
+  putRefs(refs: ReferenceEntry[], now = Date.now()) {
+    const doc: GenomesDoc = { ...this.user, references: [...(this.user.references ?? [])], deleted: { ...(this.user.deleted ?? {}) } };
+    const list = doc.references!;
+    for (const r of refs) {
+      const i = list.findIndex((e) => e.id === r.id);
+      const e = { ...r, modified: Math.max(now, (i >= 0 ? (list[i].modified ?? 0) : 0) + 1) };
+      if (i >= 0) list[i] = e;
+      else list.push(e);
+      delete doc.deleted![r.id];
+    }
+    return this.write(doc);
+  }
+
+  /** Remove a reference (a tombstone, so the server's copy goes too). */
+  removeRef(id: string, now = Date.now()) {
+    const doc: GenomesDoc = { ...this.user, references: (this.user.references ?? []).filter((e) => e.id !== id), deleted: { ...(this.user.deleted ?? {}), [id]: now } };
     return this.write(doc);
   }
 

@@ -3,16 +3,19 @@
      row per reference: Name with its muted summary, Genes, Gene sets, Used by; a click opens it), a reference (← Genomes,
      its name in place, ⋯ Genome actions: Duplicate / Export… / Delete; Components with Add genome ▾ and Add extra
      sequences…; Gene sets with New gene set, Import… ▾ and the tabs QC | Enrichment), the confirms (Delete, Import
-     library). The assistant and the dialogs: AddGenomeAssistant, GeneSetDialog, ExtraSequencesDialog. Built-in species
-     are not listed here, only suggested in the assistant. State: state/genomesPage.svelte.ts. -->
+     library). With a dataset open, a component's Genes are its genes in the dataset and a muted line under Components
+     names the unassigned ones (sclab's assign_summary). The assistant and the dialogs: AddGenomeAssistant,
+     GeneSetDialog, ExtraSequencesDialog, GafDialog. Built-in species are not listed here, only suggested in the
+     assistant. State: state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf } from '../../references';
+  import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf, unassignedLine } from '../../references';
   import { genomesPage as pg } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
   import Icon from '../Icon.svelte';
   import AddGenomeAssistant from './AddGenomeAssistant.svelte';
   import ExtraSequencesDialog from './ExtraSequencesDialog.svelte';
+  import GafDialog from './GafDialog.svelte';
   import GeneSetDialog from './GeneSetDialog.svelte';
 
   let importInput = $state<HTMLInputElement>();
@@ -51,6 +54,7 @@
 <div class="root" data-genomes-page>
   {#if ref}
     {@const genes = refGenes(reg, ref, library.doc.tables)}
+    {@const sum = library.summary(ref)}
     {@const used = pg.usedBy(ref)}
     <header class="rhead" data-reference-page>
       <button type="button" class="link" data-sc="link" data-ref-back onclick={() => pg.backToLib()}>{T.backToLib}</button>
@@ -85,27 +89,34 @@
           {#each ref.components as c (c.genome)}
             {@const v = componentView(reg, c)}
             {@const info = v.table ? library.doc.tables[v.table] : null}
+            {@const inData = sum?.rows?.find((x) => x.component === c.genome)}
             <div role="row" class="tr" data-ref-component={c.genome}>
               <span role="cell">{v.species || v.assembly}</span>
               <span role="cell" class:mut={!v.strain}>{v.strain || T.dash}</span>
               <span role="cell">{v.assembly}</span>
               <span role="cell" class:mut={!v.release}>{v.release || T.dash}</span>
-              <span role="cell" class="num">{info ? info.genes.toLocaleString('en-US') : T.dash}</span>
+              <span role="cell" class="num" data-ref-genes>{inData ? inData.n_genes.toLocaleString('en-US') : info ? info.genes.toLocaleString('en-US') : T.dash}</span>
               <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\.\d+$/, '').replace(/\d+$/, '')}…` : T.dash}</span>
             </div>
           {/each}
           {#each ref.extras as x (x.id)}
             {@const f = library.doc.extra_files[x.id]}
+            {@const inData = sum?.rows?.find((y) => y.component === x.id)}
             <div role="row" class="tr" data-ref-extra={x.id}>
               <span role="cell"><span class="mono sm">{x.name ?? x.id}</span>{#if x.flag}<span class="tag" data-ref-marker>{T.marker}</span>{/if}</span>
               <span role="cell" class="mut">{T.dash}</span>
               <span role="cell" class="mut mono sm">{f?.fasta ?? T.dash}</span>
               <span role="cell" class="mut">{T.dash}</span>
-              <span role="cell" class="num">{x.genes.length.toLocaleString('en-US')}</span>
+              <span role="cell" class="num" data-ref-genes>{(inData ? inData.n_genes : x.genes.length).toLocaleString('en-US')}</span>
               <span role="cell" class="mono sm">{x.genes.join(', ')}</span>
             </div>
           {/each}
         </div>
+        {#if sum?.rows}
+          <p class="mut sumline" data-ref-unassigned>{unassignedLine(sum.dataset, sum.rows)}</p>
+        {:else if sum?.error}
+          <p class="mut sumline" data-ref-summary-error>{sum.error}</p>
+        {/if}
         <div class="foot-row">
           <span class="rel">
             <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-haspopup="menu" aria-expanded={pg.menu === 'add'} data-ref-add onclick={() => pg.toggleMenu('add')}>{T.addGenome}<Icon name="chevron-down" size={12} /></button>
@@ -135,8 +146,7 @@
             <button type="button" class="btn btn-sm" data-sc="btn-secondary" aria-haspopup="menu" aria-expanded={pg.menu === 'imp'} data-sets-import onclick={() => pg.toggleMenu('imp')}>{T.importSets}<Icon name="chevron-down" size={12} /></button>
             {#if pg.menu === 'imp'}
               <div class="menu right" role="menu" aria-label={T.importSetsLabel} data-sets-import-menu>
-                <!-- STAND-IN (sclab batch 2): GAF/OBO import waits for read_gaf / go_collections -->
-                <button type="button" role="menuitem" class="two" disabled aria-disabled="true" data-sets-gaf><span>{T.gafFile}</span><span class="mut">{T.needsSclab}</span></button>
+                <button type="button" role="menuitem" data-sets-gaf onclick={() => pg.openGaf()}>{T.gafFile}</button>
                 <button type="button" role="menuitem" data-sets-text onclick={() => pg.newSet()}>{T.listText}</button>
                 <button type="button" role="menuitem" data-sets-file onclick={() => listInput?.click()}>{T.listFile}</button>
               </div>
@@ -234,6 +244,7 @@
 {#if pg.wiz}<AddGenomeAssistant w={pg.wiz} />{/if}
 {#if pg.gs}<GeneSetDialog d={pg.gs} />{/if}
 {#if pg.ex}<ExtraSequencesDialog d={pg.ex} />{/if}
+{#if pg.gafd}<GafDialog d={pg.gafd} />{/if}
 
 {#if pg.confirm && ref}
   {@const used = pg.usedBy(ref)}
@@ -568,6 +579,10 @@
   }
   .foot-row {
     padding-top: var(--sc-s-1);
+  }
+  .sumline {
+    margin: var(--sc-s-1) 0 0;
+    font-size: 12px;
   }
   .tabs {
     display: flex;

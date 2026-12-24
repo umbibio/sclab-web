@@ -1,8 +1,10 @@
 // The Genomes page on the real backend (Pyodide, the self-hosted bundle, the worker's reply path;
 // docs/contracts/genomes.md): genomes.features / presets (equal to the bundled snapshot the page renders with first) /
 // load (a refused entry left out with sclab's message; the JS merge agrees on the rest) / check / count (sclab's count on
-// the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids), and
-// dataset_info.get with the user's registry.
+// the open dataset agrees with the JS fallback for prefixes) / sniff / guess (the user's genome first, ids),
+// dataset_info.get with the user's registry; the reference library: references in load / check (and the JS mirror's
+// refusal agreeing), summary (assign_summary on the open dataset), gene_ids (gtf_gene_ids of a text), gene_sets.validate
+// / parse / match, gene_sets.go (read_obo + read_gaf + go_collections on files in the FS).
 //
 //   node scripts/smoke-genomes.mjs path/to/data.h5ad
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
@@ -96,5 +98,32 @@ const fileGuess = (await call('genomes.guess', { doc: G.forSclab(user), ids: [0,
 eq(fileGuess.map((g) => g.genome_id), ['genome:SY1', 'builtin:ME49'], "a file's header build (through build_regex) and its ids");
 const info = await call('dataset_info.get', { registry: G.forSclab(user) });
 eq(Array.isArray(info.checklist), true, 'dataset_info.get with the registry');
+
+// ---------------------------------------------------------------- the reference library
+const { matched } = G.countMatches([{ prefix: 'gene' }], names);
+const withRefs = { ...user, genomes: user.genomes.filter((g) => g.id !== 'genome:Bad'), references: [{ id: 'reference:sy', name: 'SY', components: [{ genome: 'genome:SY1', annotation: null }], extras: [{ id: 'extra:x', name: 'x', flag: 'marker', genes: [names[0]] }], modified: 5 }] };
+const lr = await call('genomes.load', { doc: G.forSclab(withRefs) });
+eq([lr.errors, lr.registry.references?.map((r) => [r.id, r.organisms])], [[], [['reference:sy', ['organism:Synth']]]], 'load: the references section');
+const twice = { id: 'reference:t', name: 'T', components: [{ genome: 'genome:SY1', annotation: null }, { genome: 'genome:SY1', annotation: null }], extras: [] };
+const ck2 = await call('genomes.check', { doc: G.forSclab(withRefs), section: 'references', entry: twice });
+const jsReg = G.merge(withRefs, G.fromWire(presets));
+const jsErr = G.referenceErrors(twice, new Map(jsReg.genomes.map((g) => [g.id, g])), new Map(jsReg.annotations.map((a) => [a.id, a])));
+eq([!!ck2.error, jsErr.length > 0], [true, true], `check: a genome twice refused by sclab (${ck2.error}) and the JS mirror`);
+const sum = await call('genomes.summary', { doc: G.forSclab(withRefs), reference: 'reference:sy' });
+eq(sum.rows.map((r) => [r.component, r.kind, r.n_genes]), [['genome:SY1', 'genome', matched - 1], ['extra:x', 'extra', 1], [null, null, names.length - matched]], 'summary: assign_summary on the open dataset');
+const gtf = ['c\tx\texon\t1\t9\t.\t+\t.\tgene_id "tdTomato"; transcript_id "t1";', 'c\tx\texon\t20\t29\t.\t+\t.\tgene_id "NeoR";'].join('\n');
+eq((await call('genomes.gene_ids', { text: gtf })).ids, ['tdTomato', 'NeoR'], 'gene_ids: gtf_gene_ids of the text');
+const set = { id: 'gene_set:x', name: 'X', kind: 'qc', component: 'genome:SY1', genes: names.slice(0, 2), source: { kind: 'custom' } };
+eq((await call('gene_sets.validate', { items: [set, { ...set, rule: 'x' }] })).errors.map((e) => !!e), [false, true], 'validate: a set fine, an unknown key refused');
+eq((await call('gene_sets.parse', { text: `${names[0]}, ${names[1]}\n# c\nNOPE` })).genes, [names[0], names[1], 'NOPE'], 'parse_gene_list');
+eq(await call('gene_sets.match', { genes: [names[0], 'NOPE'], var_names: names.slice(0, 5) }), { matched: [names[0]], unmatched: ['NOPE'] }, 'match');
+const obo = ['format-version: 1.2', 'data-version: releases/2026-10-01', '', '[Term]', 'id: GO:0008150', 'name: biological_process', 'namespace: biological_process', '', '[Term]', 'id: GO:0000001', 'name: alpha process', 'namespace: biological_process', 'is_a: GO:0008150', ''].join('\n');
+const gafRow = (gene) => ['SynDB', gene, gene, '', 'GO:0000001', 'REF:1', 'IEA', '', 'P', '', '', 'gene', 'taxon:1', '20260101', 'SynDB'].join('\t');
+py.FS.writeFile('/data/syn.gaf', ['!gaf-version: 2.2', ...names.slice(0, 3).map(gafRow)].join('\n'));
+py.FS.writeFile('/data/go-basic.obo', obo);
+const go = await call('gene_sets.go', { gaf: '/data/syn.gaf', obo: '/data/go-basic.obo', component: 'genome:SY1', gaf_name: 'syn.gaf', obo_name: 'go-basic.obo' });
+eq([go.collections.map((c) => c.id), go.terms, go.genes, go.go_release, go.collections[0].sets[0].genes], [['go:BP:syn.gaf', 'go:MF:syn.gaf', 'go:CC:syn.gaf'], { BP: 1, MF: 0, CC: 0 }, 3, 'releases/2026-10-01', names.slice(0, 3).sort()], 'gene_sets.go: GO collections from a GAF and go.obo');
+eq((await call('gene_sets.validate', { items: go.collections })).errors, [null, null, null], 'the collections validate');
+
 console.log(`\n${n} checks passed\nSMOKE OK`);
 process.exit(0);

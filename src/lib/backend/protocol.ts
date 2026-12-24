@@ -808,6 +808,8 @@ export type GenomeRegistryWire = {
   strains: Record<string, unknown>[];
   genomes: Record<string, unknown>[];
   annotations: Record<string, unknown>[];
+  /** the reference library (sclab 0.5.0.dev92+; none built in): with organisms, strains, accessions, source_kind */
+  references?: Record<string, unknown>[];
 };
 
 /** guess_genomes' record (with a registry: `genome_id`). */
@@ -827,8 +829,20 @@ export type GenomesFileWire = {
   strains: Record<string, unknown>[];
   genomes: Record<string, unknown>[];
   annotations: Record<string, unknown>[];
+  references?: Record<string, unknown>[];
   deleted?: Record<string, number>;
 };
+
+/** assign_summary's row: a reference component's genes in the open dataset (`component` null: genes of none). */
+export interface AssignSummaryRow {
+  component: string | null;
+  kind: 'genome' | 'extra' | null;
+  n_genes: number;
+  fraction: number;
+}
+
+/** sclab.gene_sets' JSON (a set or a collection): see src/lib/references.ts. */
+export type GeneSetWire = Record<string, unknown>;
 
 /** dataset_info.get: sclab's Session.dataset_info() and the editor's extras. */
 export interface DatasetInfoData {
@@ -951,6 +965,9 @@ export interface PanelState {
   /** Preprocess (rpc): the values of sclab's batch key (processor.batch_values; 0 without one); "Group by" shows only
    *  above 1 */
   n_batches?: number;
+  /** QC (rpc): the cells its filters would keep (null: unknown, view only); at 0 `reason` is "No cells left · loosen
+   *  the filters" (QC_NO_CELLS) and step.run refuses the run */
+  qc_kept?: number | null;
   /** Combine calls (rpc, `combine_doublets`): cells called doublet now (Drop doublets' count) */
   n_doublets?: number;
   /** Combine calls (rpc): the rule and methods of the last combine (sclab's uns["doublet"]["params"]), null before one */
@@ -2292,6 +2309,25 @@ export interface Methods {
   /** Merge the document into the file per entry id (newer `modified` wins, a tie the incoming; `deleted` tombstones);
    *  a v1 document or file is migrated; ValueError "Not a genomes file · version …" for any other version. */
   'genomes.save': { params: { doc: GenomesFileWire }; result: { doc: GenomesFileWire } };
+  /** assign_summary of the open dataset's genes for the user's reference `reference` (an id of `doc`'s references):
+   *  one row per component (genomes, then extras), then the genes of none; `total` the dataset's genes. Without a
+   *  dataset `available` false; `error` sclab's refusal. */
+  'genomes.summary': { params: { doc: GenomesFileWire; reference: string }; result: { available: boolean; rows?: AssignSummaryRow[]; total?: number; error?: string } };
+  /** A construct's GTF / GFF3 gene ids (gtf_gene_ids of a Files `path` or of the file's `text`), in file order, once each. */
+  'genomes.gene_ids': { params: { path?: string; text?: string }; result: { ids: string[] } };
+  // ---- gene sets (sclab.gene_sets; the app stores them, in sclab's JSON)
+  /** validate() of each set or collection: its message, null fine. */
+  'gene_sets.validate': { params: { items: GeneSetWire[] }; result: { errors: (string | null)[] } };
+  /** parse_gene_list: a pasted list's genes. */
+  'gene_sets.parse': { params: { text: string }; result: { genes: string[] } };
+  /** match: which `var_names` the list names (versions stripped both ways), the list's genes naming none. */
+  'gene_sets.match': { params: { genes: string[]; var_names: string[] }; result: { matched: string[]; unmatched: string[] } };
+  /** read_obo + read_gaf + go_collections of two Files paths (sclab's defaults): the collections BP, MF, CC (ids
+   *  "go:BP:<gaf_name>"), their term counts, the annotated genes, the OBO's data-version. Progress "Reading <file>". */
+  'gene_sets.go': {
+    params: { gaf: string; obo: string; component?: string | null; gaf_name?: string | null; obo_name?: string | null };
+    result: { collections: GeneSetWire[]; terms: Record<string, number>; genes: number; go_release: string | null };
+  };
 }
 
 export type Method = keyof Methods;

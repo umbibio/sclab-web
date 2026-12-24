@@ -83,6 +83,14 @@ def test_step_hidden_from_catalog(opened):
     assert dataset_info.STEP not in [st["name"] for st in call("steps.list")]
 
 
+def test_unreleased_steps_hidden(opened):
+    """sclab's Gene Set Scores and Enrichment have no app panel yet: steps.list leaves them out (rpc._UNRELEASED)."""
+    from sclab.methods import list_steps
+
+    assert {"gene_set_scores", "enrichment"} <= {s["name"] for s in list_steps()}, "the pinned sclab registers them"
+    assert not {st["name"] for st in call("steps.list")} & rpc._UNRELEASED
+
+
 def test_write_maps_history_replay_code(opened):
     info = {
         "title": "Synthetic lung",

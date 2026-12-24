@@ -1,7 +1,8 @@
 <!-- New gene set / Edit gene set (layouts/genomes-library-mock.md, "Gene set dialog"; 520 px): Name, Kind QC |
      Enrichment, Component, Genes with its muted count (one ID or name per line; "X*" matches names by prefix), the amber
-     line of genes not in the component's gene table; Delete (edit only), Cancel, Save / Add (no name or no gene found:
-     disabled). State: SetDraft in state/genomesPage.svelte.ts. -->
+     line of genes not in the component's gene table (sclab's parse_gene_list and match, as the list changes); Delete
+     (edit only), Cancel, Save / Add (no name, no gene found or a check pending: disabled). State: SetDraft in
+     state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { REF_TEXT as T } from '../../references';
   import { genomesPage as pg, type SetDraft } from '../../state/genomesPage.svelte';
@@ -29,12 +30,12 @@
         </div>
       </div>
       <label class="lab"><span>{T.component}</span>
-        <select class="field" data-sc="field" name="gene-set-component" value={d.component} onchange={(e) => (d.component = e.currentTarget.value)}>
+        <select class="field" data-sc="field" name="gene-set-component" value={d.component} onchange={(e) => d.setComponent(e.currentTarget.value)}>
           {#each pg.componentOpts as o (o.v)}<option value={o.v}>{o.label}</option>{/each}
         </select>
       </label>
       <label class="lab"><span class="row"><span>{T.genesLabel}</span><span class="mut" data-gs-count>{T.genes(ck.n)}</span></span>
-        <textarea class="field mono area" data-sc="field" name="gene-set-genes" rows="8" spellcheck="false" value={d.text} oninput={(e) => (d.text = e.currentTarget.value)}></textarea>
+        <textarea class="field mono area" data-sc="field" name="gene-set-genes" rows="8" spellcheck="false" value={d.text} oninput={(e) => d.setText(e.currentTarget.value)}></textarea>
         <span class="mut">{T.genesHint}</span>
       </label>
       {#if ck.missing.length}<p class="warn" role="status" data-gs-warn>{T.notIn(ck.missing)}</p>{/if}
@@ -42,7 +43,7 @@
     <div class="dfoot">
       {#if d.mode === 'edit'}<button type="button" class="btn danger" data-sc="btn-ghost" data-gs-delete onclick={() => pg.deleteSet()}>{T.delete}</button><span class="grow"></span>{/if}
       <button type="button" class="btn" data-sc="btn-secondary" onclick={() => (pg.gs = null)}>{T.cancel}</button>
-      <button type="button" class="btn" data-sc="btn-primary" disabled={!d.ok} data-gs-save onclick={() => pg.saveSet()}>{d.mode === 'edit' ? T.save : T.add}</button>
+      <button type="button" class="btn" data-sc="btn-primary" disabled={!d.ok} data-gs-save onclick={() => void pg.saveSet()}>{d.mode === 'edit' ? T.save : T.add}</button>
     </div>
   </div>
 </div>
