@@ -34,8 +34,8 @@ import traceback
 
 GROUP = "sclab_web.plugins"
 
-# the steps every ProcessorCore adds itself (the history's and the codegen's names): a plugin step can't take them
-_RESERVED = {"filter_rows", "apply_label", "drop_columns", "add_column", "set_categories", "to_categorical", "load", "merge"}
+# History entries that are not steps: a plugin step can't take these names either (nor sclab's reserved steps')
+_ENTRIES = {"load", "merge"}
 
 # appended to the reason of a plugin step that is unavailable for a missing package (a sclab Missing, which carries the
 # pip names it needs): the app links the words to Settings → Packages (state/reasonLinks.ts), which lists the command
@@ -64,12 +64,10 @@ def _unregister(steps: list) -> None:
 
 
 def _reserved() -> set:
-    try:
-        from sclab.dataset.processor._column_edit import EDITS
+    """The names no plugin step can take: the steps every Session adds itself, and :data:`_ENTRIES`."""
+    from sclab.methods import list_steps
 
-        return _RESERVED | set(EDITS)
-    except ImportError:
-        return set(_RESERVED)
+    return _ENTRIES | {s["name"] for s in list_steps() if s["reserved"]}
 
 
 def _problem(step, taken: set) -> str | None:

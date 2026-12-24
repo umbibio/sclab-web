@@ -60,16 +60,18 @@ def test_kernel_loop_interleaves(tmp_path):
             steps = [order[i] for i in idx]
             between = all(order[i + 1] == "msg" for i in idx[:-1])
             return [started, again, steps == [m for m in warm.MODULES if m in steps], between, warm.STATE["modules"],
-                    [m for m in warm.MODULES if m not in sys.modules and find_spec(m.split(".")[0])]]
+                    [m for m in warm.MODULES if m.partition(":")[0] not in sys.modules and find_spec(m.split(".")[0].partition(":")[0])],
+                    "sclab._io" in sys.modules]  # "sclab.io:read_adata" loads sclab's readers
 
         no_loop = warm.start_in_loop()
         print(json.dumps([no_loop, *asyncio.run(main())]))
         """,
         tmp_path,
     )
-    no_loop, started, again, in_order, between, modules, missing = out
+    no_loop, started, again, in_order, between, modules, missing, readers = out
     assert no_loop is False and started is True and again is False
     assert in_order, "the steps in MODULES order"
     assert between, "a message runs between two steps"
     assert modules > 5
     assert missing == [], "every installed module imported"
+    assert readers, "an attribute entry loads what it names"

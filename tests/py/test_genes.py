@@ -4,7 +4,7 @@ states, a selection as a mask, and no change to the dataset."""
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 
 import anndata as ad
 import numpy as np
@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 import scipy.sparse as sp
 
+from sclab.session import Session
 from sclab_web import rpc
 
 
@@ -32,7 +33,11 @@ def adata():
     pt[1] = np.inf
     a.obs["pt"] = pt
     a.obs["flag"] = counts[:, 1] > 1
-    rpc.S.session = SimpleNamespace(adata=a, bytes_to_load=None)  # all the handlers read of the session
+    # all the handlers read of the session: its data, and Session's selection helpers (they read self.adata only)
+    session = SimpleNamespace(adata=a, bytes_to_load=None)
+    session.selection_mask = MethodType(Session.selection_mask, session)
+    session.mask_lines = MethodType(Session.mask_lines, session)
+    rpc.S.session = session
     yield a
     rpc.S.session = None
     rpc._BUFFERS.clear()

@@ -502,12 +502,12 @@ NOT_FROM_APP = frozenset({"rpy2", "anndata2ri"})
 def offerable() -> dict:
     """The features the app may install into the kernel (rpc.S.installable): sclab's optional features whose packages
     are all pip-installable on their own (R's bridge needs R)."""
-    from sclab._compat import FEATURES
+    from sclab import features
 
     return {
-        name: {"packages": list(f.pip), "bytes": 0}
-        for name, f in FEATURES.items()
-        if f.pip and not (set(f.pip) & NOT_FROM_APP)
+        f["name"]: {"packages": list(f["pip"]), "bytes": 0}
+        for f in features()
+        if f["pip"] and not (set(f["pip"]) & NOT_FROM_APP)
     }
 
 
