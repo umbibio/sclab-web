@@ -1,6 +1,7 @@
 <!-- New gene set / Edit gene set (layouts/genomes-library-mock.md, "Gene set dialog"; 520 px): Name, Kind QC |
      Enrichment, Component, Genes with its muted count (one ID or name per line; "X*" matches names by prefix), the amber
-     line of genes not in the component's gene table (sclab's parse_gene_list and match, as the list changes); Delete
+     line of genes not in the component's gene table (sclab's parse_gene_list and match, as the list changes), or why the
+     table couldn't be read; Delete
      (edit only), Cancel, Save / Add (no name, no gene found or a check pending: disabled). State: SetDraft in
      state/genomesPage.svelte.ts. -->
 <script lang="ts">
@@ -38,6 +39,7 @@
         <textarea class="field mono area" data-sc="field" name="gene-set-genes" rows="8" spellcheck="false" value={d.text} oninput={(e) => d.setText(e.currentTarget.value)}></textarea>
         <span class="mut">{T.genesHint}</span>
       </label>
+      {#if d.tableError}<p class="warn" role="status" data-gs-table-error>{d.tableError}</p>{/if}
       {#if ck.missing.length}<p class="warn" role="status" data-gs-warn>{T.notIn(ck.missing)}</p>{/if}
     </div>
     <div class="dfoot">

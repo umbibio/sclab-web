@@ -1167,6 +1167,8 @@ function exprParams(params: { roles?: unknown; analyze?: string | null }): Recor
 
 async function route(id: number, method: string, params: any): Promise<string | { result: unknown; transfer?: Transferable[] }> {
   if (method === 'files.read_preview') return call('files.preview_path', { path: await mountFile(params.sha256) });
+  // bytes posted as bytes (handle transfers them): through JSON a Uint8Array would arrive as a plain object
+  if (method === 'files.read') return { result: await filesCall(id, method, params) };
   if (method.startsWith('files.')) return ok(await filesCall(id, method, params));
   // the generated code reads library files by their current names
   if (method === 'session.code') {

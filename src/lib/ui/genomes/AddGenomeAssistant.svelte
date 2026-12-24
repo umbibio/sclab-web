@@ -3,11 +3,11 @@
      clickable; later ones disabled), from step 2 a muted summary of the choices. Species: search, up to 5 matches (the
      common name muted), "Use '…' as a new species", Taxon ID. Assembly: radio rows under their strain, Other… (Strain,
      New strain + More, Assembly name, GenBank accession with its error, RefSeq accession). Release: radio rows, Other…
-     (a new species: the field only). Annotation: GFF or GTF file, URL + Read, Download from VEuPathDB / Ensembl
-     (disabled: no download source yet; nothing downloads without a click), the green Gene table line, Name. Back,
-     Next, Add genome. State: Assistant in state/genomesPage.svelte.ts. -->
+     (a VEuPathDB species: its current release; Ensembl and new species: the field only). Annotation: GFF or GTF file,
+     URL + Read (Download from VEuPathDB / Ensembl hidden until sclab downloads), the green Gene table line, Name
+     (prefilled), a built-in species' standard QC gene sets (ticked). Back, Next, Add genome. State: Assistant in state/genomesPage.svelte.ts. -->
 <script lang="ts">
-  import { REF_TEXT as T } from '../../references';
+  import { assemblyName, REF_TEXT as T } from '../../references';
   import { genomesPage as pg, type Assistant } from '../../state/genomesPage.svelte';
   import Icon from '../Icon.svelte';
 
@@ -66,7 +66,7 @@
             {#each g.rows as a (a.id)}
               <label class="radio" class:on={w.asm === a.id}>
                 <input type="radio" name="gn-assembly" checked={w.asm === a.id} onchange={() => w.pickAsm(a.id)} />
-                <span>{a.name}</span>{#if a.accession}<span class="mut mono sm">· {a.accession}</span>{/if}<span class="grow"></span>{#if a.refseq_accession}<span class="mut mono sm">{a.refseq_accession}</span>{/if}
+                <span>{assemblyName(a)}</span>{#if a.accession}<span class="mut mono sm">· {a.accession}</span>{/if}<span class="grow"></span>{#if a.refseq_accession}<span class="mut mono sm">{a.refseq_accession}</span>{/if}
               </label>
             {/each}
           {/each}
@@ -125,14 +125,14 @@
         {/if}
         {#if w.showRelText}
           <label class="lab"><span>{T.release}</span>
-            <input class="field" data-sc="field" type="text" name="genome-release" placeholder="ToxoDB 66" spellcheck="false" autocomplete="off" value={w.relText} oninput={(e) => w.setRelText(e.currentTarget.value)} />
+            <input class="field" data-sc="field" type="text" name="genome-release" placeholder={w.releasePlaceholder} spellcheck="false" autocomplete="off" value={w.relText} oninput={(e) => w.setRelText(e.currentTarget.value)} />
           </label>
         {/if}
       {:else}
         <div class="col" role="radiogroup" aria-label={T.annotation} data-wiz-annotation>
           {#each w.annKinds as k (k.kind)}
             <div class="abox" class:on={w.ann === k.kind} class:dis={k.disabled} data-wiz-ann={k.kind}>
-              <label class="ainner"><input type="radio" name="gn-annotation" checked={w.ann === k.kind} disabled={k.disabled} onchange={() => w.setAnn(k.kind)} /><span>{k.label}</span>{#if k.disabled}<span class="grow"></span><span class="mut sm" data-wiz-needs-sclab>{T.needsSclab}</span>{/if}</label>
+              <label class="ainner"><input type="radio" name="gn-annotation" checked={w.ann === k.kind} disabled={k.disabled} onchange={() => w.setAnn(k.kind)} /><span>{k.label}</span></label>
               {#if w.ann === k.kind && k.kind === 'file'}
                 <div class="asub">
                   <button type="button" class="btn btn-sm" data-sc="btn-secondary" disabled={w.busy} data-wiz-choose onclick={() => fileInput?.click()}>{T.chooseFile}</button>
@@ -156,6 +156,16 @@
         <label class="lab"><span>{T.name}</span>
           <input class="field" data-sc="field" type="text" name="genome-name" spellcheck="false" autocomplete="off" value={w.name} oninput={(e) => w.setName(e.currentTarget.value)} />
         </label>
+        {#if w.qcSets.length}
+          <div class="lab" role="group" aria-labelledby="gn-wiz-qc" data-wiz-qc>
+            <span id="gn-wiz-qc">{T.qcSets}</span>
+            <div class="checks">
+              {#each w.qcSets as q (q.name)}
+                <label class="check"><input type="checkbox" name="genome-qc-{q.name.toLowerCase()}" checked={q.on} data-wiz-qc-set={q.name} onchange={() => w.toggleQc(q.name)} /><span>{q.name}</span></label>
+              {/each}
+            </div>
+          </div>
+        {/if}
       {/if}
     </div>
     <div class="dfoot">
@@ -170,6 +180,9 @@
 </div>
 
 <style>
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
+  }
   .scrim {
     position: fixed;
     inset: 0;
@@ -281,6 +294,19 @@
     flex-direction: column;
     gap: var(--sc-s-1);
     font-weight: var(--sc-fw-medium);
+  }
+  .checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sc-s-4);
+  }
+  .check {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-2);
+    min-height: var(--sc-h-sm);
+    font-weight: var(--sc-fw-regular);
+    cursor: pointer;
   }
   .opt-l {
     color: var(--sc-muted);

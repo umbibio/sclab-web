@@ -17,7 +17,9 @@ import type { GenomesFileWire } from '../backend/protocol';
 import { forSclab, genomeById, merge, referenceErrors, referenceForSclab, type GenomesDoc, type Registry } from '../genomes';
 import {
   applyLibraryImport,
+  assignByTable,
   checkGenes,
+  componentView,
   emptyLibrary,
   geneIndexOf,
   isCollection,
@@ -127,11 +129,15 @@ class LibraryStore {
   doc = $state.raw<LibraryDoc>(emptyLibrary());
   /** the GO collections (IndexedDB) */
   collections = $state.raw<GeneSetCollection[]>([]);
-  /** gene tables read for the checks, by Files path (null: can't be read) */
+  /** gene tables read for the checks, by Files path (null: not a library file) */
   indexes = $state.raw<Record<string, GeneIndex | null>>({});
+  /** why a gene table couldn't be read, by Files path (read again on the next check) */
+  indexErrors = $state.raw<Record<string, string>>({});
   private loading = new Map<string, Promise<GeneIndex | null>>();
   private summaries = $state.raw<Record<string, RefSummary>>({});
   private asked = new Set<string>();
+  /** the open dataset's var_names (by dataset key), for the summary by gene table */
+  private names: { key: string; p: Promise<string[]> } | null = null;
 
   constructor() {
     this.reload();
@@ -185,8 +191,9 @@ class LibraryStore {
     return p;
   }
 
-  /** The open dataset's genes over the reference's components (sclab's assign_summary), asked once per dataset,
-   *  reference and registry; null: no dataset open. */
+  /** The open dataset's genes over the reference's components, asked once per dataset, reference and registry; null:
+   *  no dataset open. With every component's gene table read: by table membership (IDs and names, assignByTable);
+   *  else sclab's assign_summary (ID patterns only). */
   summary(r: Reference): RefSummary | null {
     const s = dataset.summary;
     if (!s) return null;
@@ -199,9 +206,15 @@ class LibraryStore {
       void (async () => {
         let out: RefSummary = { dataset: s.name, rows: null, error: '' };
         try {
-          const res = await runtime.backend.call('genomes.summary', { doc, reference: r.id });
-          if (!res.available) return;
-          out = { dataset: s.name, rows: res.rows ?? null, error: res.error ?? '' };
+          const byTable = await this.summaryByTable(r, `${s.name}|${s.n_vars}|${s.live_id ?? ''}`, s.n_vars);
+          if (byTable) out = { dataset: s.name, rows: byTable, error: '' };
+          else {
+            // STAND-IN until sclab assign by table: assign_summary matches the components' ID patterns only (a
+            // symbol-indexed dataset reads as all missing); used while a component has no gene table read
+            const res = await runtime.backend.call('genomes.summary', { doc, reference: r.id });
+            if (!res.available) return;
+            out = { dataset: s.name, rows: res.rows?.map((x) => ({ ...x, method: 'pattern' as const })) ?? null, error: res.error ?? '' };
+          }
         } catch (e) {
           out = { dataset: s.name, rows: null, error: firstLine(e) };
         }
@@ -209,6 +222,24 @@ class LibraryStore {
       })();
     }
     return { dataset: s.name, rows: null, error: '' };
+  }
+
+  /** The summary by gene table membership: null when a component has no gene table, or one can't be read. */
+  private async summaryByTable(r: Reference, key: string, nVars: number): Promise<SummaryRow[] | null> {
+    const reg = genomeStore.reg;
+    const tables = r.components.map((c) => componentView(reg, c).table);
+    if (!tables.length || !tables.every(Boolean)) return null;
+    const ix = await Promise.all(tables.map((t) => this.loadIndex(t)));
+    if (!ix.every(Boolean)) return null;
+    if (this.names?.key !== key) {
+      const p = nVars ? runtime.backend.call('var.table', { offset: 0, limit: nVars, columns: [] }).then((pg) => pg.rows.map((x) => String(x[0] ?? ''))) : Promise.resolve([]);
+      this.names = { key, p };
+      p.catch(() => {
+        if (this.names?.p === p) this.names = null;
+      });
+    }
+    const names = await this.names.p;
+    return assignByTable(names, r.components.map((c, i) => ({ id: c.genome, index: ix[i]! })), r.extras.map((x) => ({ id: x.id, genes: x.genes })));
   }
 
   /** A gene table's rows and an example ID (a component's genes without an open dataset). */
@@ -355,7 +386,8 @@ class LibraryStore {
 
   // ------------------------------------------------------------ gene tables
 
-  /** A component's gene table read (ids and names), once; its row count kept as the component's gene count. */
+  /** A component's gene table read (ids and names), once; its row count kept as the component's gene count. A read
+   *  that fails is not kept: its reason in indexErrors, and the next call reads again. */
   loadIndex(path: string): Promise<GeneIndex | null> {
     if (!path) return Promise.resolve(null);
     if (path in this.indexes) return Promise.resolve(this.indexes[path]);
@@ -364,12 +396,16 @@ class LibraryStore {
       p = (async () => {
         const ref = libRef(path);
         let ix: GeneIndex | null = null;
+        const { [path]: _was, ...errs } = this.indexErrors;
+        void _was;
         try {
           if (ref) ix = geneIndexOf(new TextDecoder().decode((await files.call('files.read', { sha256: ref.sha256 })).bytes));
-        } catch {
+          this.indexes = { ...this.indexes, [path]: ix };
+          this.indexErrors = errs;
+        } catch (e) {
           ix = null;
+          this.indexErrors = { ...errs, [path]: firstLine(e) };
         }
-        this.indexes = { ...this.indexes, [path]: ix };
         this.loading.delete(path);
         if (ix && !this.doc.tables[path]) this.setTable(path, { genes: ix.ids.length, example: ix.ids[0] ?? '' });
         return ix;
@@ -401,9 +437,11 @@ class LibraryStore {
    *  versions move into the registry's references once. */
   reload() {
     this.indexes = {};
+    this.indexErrors = {};
     this.loading.clear();
     this.summaries = {};
     this.asked.clear();
+    this.names = null;
     const stored = readStored();
     const doc = stored ?? emptyLibrary();
     if (!stored?.migrated || !stored.moved) {

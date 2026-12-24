@@ -6,6 +6,7 @@
 // store: state/references.svelte.ts (sclab's references and gene sets through the backend); the registry:
 // state/genomes.svelte.ts.
 import { saveText } from '../download';
+import { libRef } from '../files';
 import {
   derivedBuildRegex,
   genomeById,
@@ -22,6 +23,7 @@ import {
 import type { CallOptions } from '../backend/backend';
 import {
   applyLibraryImport,
+  assemblyName,
   autoName,
   compTag,
   COMMON_NAMES,
@@ -34,10 +36,13 @@ import {
   GCF,
   newRefId,
   planLibraryImport,
+  QC_PRESETS,
   refGenes,
+  releasePresets,
   refSets,
   refSummary,
   REF_TEXT as T,
+  SHORT_LIST,
   speciesSource,
   type Component,
   type GeneCheck,
@@ -92,6 +97,8 @@ export class Assistant {
   busy = $state(false);
   error = $state('');
   name = $state('');
+  /** the QC gene sets unticked (by name; all ticked by default) */
+  qcOff = $state<string[]>([]);
   private named = false;
 
   constructor(readonly from: 'lib' | 'ref') {}
@@ -101,13 +108,17 @@ export class Assistant {
   }
 
   // ---- Species
-  /** up to 5 species matching the search (name or common name); the user's first, as the registry orders them */
+  /** up to 5 species matching the search (name or common name); without one the user's, then the spec's short list.
+   *  The picked species always stays listed (first, when the search would leave it out). */
   get matches(): { id: string; name: string; common: string }[] {
     const q = this.query.trim().toLowerCase();
-    return this.reg.organisms
-      .map((o) => ({ id: o.id, name: o.name, common: COMMON_NAMES[o.id] ?? '' }))
-      .filter((o) => !q || o.name.toLowerCase().includes(q) || o.common.includes(q))
-      .slice(0, 5);
+    const rank = (o: { id: string; source_kind?: string }) => (o.source_kind !== 'preset' ? -1 : SHORT_LIST.includes(o.id) ? SHORT_LIST.indexOf(o.id) : SHORT_LIST.length);
+    const all = this.reg.organisms.map((o) => ({ id: o.id, name: o.name, common: COMMON_NAMES[o.id] ?? '', rank: rank(o) }));
+    const hits = q ? all.filter((o) => o.name.toLowerCase().includes(q) || o.common.includes(q)) : [...all].sort((a, b) => a.rank - b.rank);
+    let out = hits.slice(0, 5);
+    const picked = all.find((o) => o.id === this.sp);
+    if (picked && !out.includes(picked)) out = [picked, ...out].slice(0, 5);
+    return out.map(({ id, name, common }) => ({ id, name, common }));
   }
   get hasFree(): boolean {
     const q = this.query.trim().toLowerCase();
@@ -183,13 +194,19 @@ export class Assistant {
       return { strain: strainName, strainId: newStrain ? '' : this.o.strain, asm: this.o.name.trim(), gca: this.o.gca.trim(), gcf: this.o.gcf.trim() };
     }
     const g = genomeById(this.reg, this.asm);
-    return g ? { strain: g.strain_name ?? '', strainId: g.strain ?? '', asm: g.name, gca: g.accession ?? '', gcf: g.refseq_accession ?? '' } : null;
+    return g ? { strain: g.strain_name ?? '', strainId: g.strain ?? '', asm: assemblyName(g), gca: g.accession ?? '', gcf: g.refseq_accession ?? '' } : null;
   }
 
   // ---- Release
+  /** the registry's releases of the assembly, then the built-in species' preset ("ToxoDB 68"); a new species: none */
   get releases(): string[] {
-    if (!this.asm || this.asm === 'other') return [];
-    return [...new Set(this.reg.annotations.filter((a) => a.genome === this.asm).map((a) => a.release))];
+    if (!this.asm || this.sp === 'free') return [];
+    const known = this.asm === 'other' ? [] : this.reg.annotations.filter((a) => a.genome === this.asm).map((a) => a.release);
+    return [...new Set([...known, ...releasePresets(this.sp)])];
+  }
+  /** the Release field's placeholder */
+  get releasePlaceholder(): string {
+    return T.releasePlaceholder(this.sp === 'free' ? '' : this.source);
   }
   get release(): string {
     return this.rel === 'other' || !this.releases.length ? this.relText.trim() : this.rel;
@@ -207,17 +224,24 @@ export class Assistant {
   }
 
   // ---- Annotation
-  /** the rows: GFF or GTF file, URL, and Download from <source> for a known species (disabled: no download source yet) */
+  /** the rows: GFF or GTF file, URL. Download from <source> (the spec's third row) stays hidden until sclab downloads
+   *  annotations. */
   get annKinds(): { kind: 'file' | 'url' | 'download'; label: string; disabled: boolean }[] {
-    const out: { kind: 'file' | 'url' | 'download'; label: string; disabled: boolean }[] = [
+    return [
       { kind: 'file', label: T.gffFile, disabled: false },
       { kind: 'url', label: T.url, disabled: false },
     ];
-    if (this.source) out.push({ kind: 'download', label: T.downloadFrom(this.source), disabled: true });
-    return out;
+  }
+  /** the built-in species' standard QC gene sets, ticked unless unticked */
+  get qcSets(): { name: string; rules: string[]; on: boolean }[] {
+    return (this.sp === 'free' ? [] : (QC_PRESETS[this.sp] ?? [])).map((q) => ({ ...q, on: !this.qcOff.includes(q.name) }));
+  }
+  toggleQc(name: string) {
+    this.qcOff = this.qcOff.includes(name) ? this.qcOff.filter((x) => x !== name) : [...this.qcOff, name];
   }
   setAnn(k: 'file' | 'url' | 'download') {
-    if (this.annKinds.find((a) => a.kind === k)?.disabled) return;
+    const row = this.annKinds.find((a) => a.kind === k);
+    if (!row || row.disabled) return;
     this.ann = k;
     this.read = null;
     this.error = '';
@@ -295,7 +319,7 @@ export class Assistant {
     if (step >= 1 && !this.asm) this.asm = this.genomes[0]?.id ?? 'other';
     if (step >= 2 && !this.rel) this.rel = this.releases[0] ?? 'other';
     this.step = step as StepIndex;
-    if (step === 3 && !this.named && this.read) this.name = this.autoName;
+    if (step === 3 && !this.named) this.name = this.autoName;
   }
   next() {
     if (this.valid(this.step)) this.go(this.step + 1);
@@ -355,6 +379,8 @@ export class SetDraft {
   text = $state('');
   check = $state.raw<GeneCheck>(NO_CHECK);
   checking = $state(false);
+  /** "Can't read human_genes.tsv · …": the component's gene table couldn't be read ('' read, or none) */
+  tableError = $state('');
   private seq = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** ms between a keystroke and the check */
@@ -404,8 +430,12 @@ export class SetDraft {
     const p = this.tablePath;
     try {
       const ix = p ? await library.loadIndex(p) : null;
+      const err = p && !ix ? library.indexErrors[p] : '';
       const ck = await library.checkList(this.text, ix);
-      if (k === this.seq) this.check = ck;
+      if (k === this.seq) {
+        this.check = ck;
+        this.tableError = err ? T.cantRead(libRef(p)?.name ?? p, err) : '';
+      }
     } catch {
       if (k === this.seq) this.check = NO_CHECK;
     } finally {
@@ -593,7 +623,8 @@ class GenomesPage {
     const name = w.name.trim();
     const r = this.ref;
     if (w.from === 'ref' && r && w.asm !== 'other' && r.components.some((x) => x.genome === w.asm)) {
-      toasts.push('error', T.genomeTwice(genomeById(this.reg, w.asm)?.name ?? w.asm));
+      const g = genomeById(this.reg, w.asm);
+      toasts.push('error', T.genomeTwice(g ? assemblyName(g) : w.asm));
       return;
     }
     let c: Component | null;
@@ -607,8 +638,24 @@ class GenomesPage {
     if (w.from === 'ref' && r) {
       if (!(await this.addComponents([c], []))) return;
     } else await library.putRef({ id: newRefId('reference', name, this.refIds), name, components: [c], extras: [] });
+    for (const q of w.qcSets.filter((x) => x.on)) await this.addQcSet(q.name, q.rules, c.genome, w.read!.path);
     this.wiz = null;
     toasts.push('success', T.added(name));
+  }
+
+  /** A ticked QC gene set of the assistant: its prefix rules over the new gene table (as New gene set checks them);
+   *  none made when the genome has a set of that name, or the rules match nothing. */
+  private async addQcSet(name: string, rules: string[], genome: string, table: string) {
+    if (library.sets.some((s) => s.component === genome && s.name === name)) return;
+    try {
+      const ck = await library.checkList(rules.join('\n'), await library.loadIndex(table));
+      if (!ck.n) return;
+      const set: GeneSet = { id: newRefId('gene_set', name, library.sets.map((s) => s.id)), name, kind: 'qc', component: genome, genes: ck.genes, source: { kind: 'custom' } };
+      const bad = await library.putSet(set, ck.kept);
+      if (bad) toasts.push('error', bad);
+    } catch (e) {
+      toasts.push('error', firstLine(e));
+    }
   }
 
   /** the reference ids taken (the registry's and its tombstones) */

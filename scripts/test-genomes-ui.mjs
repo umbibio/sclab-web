@@ -19,7 +19,7 @@
 //   9. the registry's server copy; the glossary terms.
 //
 //   node scripts/test-genomes-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -128,7 +128,7 @@ await runtime.boot();
   ok(/aria-current="step"[^>]*data-wiz-step="0"/.test(p), 'Species current');
   ok(/disabled=""[^>]*data-wiz-step="2"/.test(p), 'later steps disabled');
   has(p, 'placeholder="Search species"', 'the search');
-  eq(w.matches.length, 5, 'up to 5 species');
+  eq(w.matches.map((m) => m.name), ['Homo sapiens', 'Mus musculus', 'Toxoplasma gondii', 'Plasmodium falciparum', 'Danio rerio'], "the short list: 5, in the spec's order");
   has(text(p), 'Homo sapiens · human', 'the common name, muted');
   has(text(p), 'Mus musculus · mouse', 'mouse');
   has(text(p), 'Taxon ID optional', 'Taxon ID, optional');
@@ -138,6 +138,14 @@ await runtime.boot();
   w.query = 'toxo';
   eq(w.matches.map((m) => m.name), ['Toxoplasma gondii'], 'the search filters');
   has(text(page()), "Use 'toxo' as a new species", 'free text offered');
+  // a species picked by search stays in the list (the review: it vanished once the search was cleared)
+  w.query = 'leish';
+  w.pickSpecies('builtin:leishmania-major');
+  w.query = '';
+  eq([w.matches.length, w.matches[0].id], [5, 'builtin:leishmania-major'], 'search cleared: the pick still listed');
+  has(page(), 'aria-selected="true" data-wiz-sp="builtin:leishmania-major"', '…selected, with its check');
+  w.query = 'mus';
+  eq(w.matches.map((m) => m.name), ['Leishmania major', 'Mus musculus'], 'another search: the pick stays');
   w.query = 'Toxoplasma gondii';
   eq(w.hasFree, false, 'an exact name: no free text');
   w.pickSpecies('builtin:toxoplasma-gondii');
@@ -146,10 +154,17 @@ await runtime.boot();
   eq(w.step, 1, 'Assembly');
   p = page();
   has(p, 'data-wiz-summary="">Toxoplasma gondii<', 'the muted summary from step 2');
-  eq(w.groups.map((g) => [g.strain, g.rows.map((r) => r.name)]), [['ME49', ['ME49']], ['GT1', ['GT1']]], 'assemblies under their strains');
+  eq(w.groups.map((g) => [g.strain, g.rows.map((r) => r.id)]), [['ME49', ['builtin:ME49']], ['GT1', ['builtin:GT1']]], 'assemblies under their strains');
   has(p, '<span class="glabel">ME49</span>', 'a strain label');
-  has(text(p), 'ME49 · GCA_000006565.2 GCF_000006565.2', 'name, GenBank, RefSeq on the right');
+  has(text(p), 'TGA4 · GCA_000006565.2 GCF_000006565.2', 'the assembly name (not the strain again), GenBank, RefSeq on the right');
+  has(text(p), 'TGGT1 · GCA_000149715.2', 'GT1: TGGT1');
   eq(w.asm, 'builtin:ME49', 'the first assembly preselected');
+  w.next();
+  p = page();
+  has(p, 'data-wiz-summary="">Toxoplasma gondii · ME49 · TGA4<', 'the summary: strain, then assembly');
+  eq([w.releases, w.rel], [['ToxoDB 68'], 'ToxoDB 68'], "the species' current release, preselected");
+  has(text(p), 'ToxoDB 68 Other…', 'Release: ToxoDB 68, Other…');
+  w.back();
   has(text(p), 'Other…', 'Other…');
   w.pickAsm('other');
   p = page();
@@ -177,8 +192,10 @@ await runtime.boot();
   w.next();
   p = page();
   has(p, 'data-wiz-summary="">Toxoplasma gondii · RH · RHasm<', 'the summary');
-  hasnt(p, 'data-wiz-releases', 'a new assembly: no release suggestions');
-  has(p, 'placeholder="ToxoDB 66"', 'the Release field');
+  eq([w.releases, w.rel], [['ToxoDB 68'], 'ToxoDB 68'], "a new assembly of a built-in species: the species' release");
+  hasnt(p, 'name="genome-release"', 'no field until Other…');
+  w.pickRel('other');
+  has(page(), 'placeholder="ToxoDB 66"', 'Other…: the Release field');
   w.setRelText('ToxoDB 68');
   w.go(0);
   eq(w.step, 0, 'the stepper goes back');
@@ -187,8 +204,12 @@ await runtime.boot();
   w.next();
   p = page();
   has(p, 'data-wiz-summary="">Toxoplasma gondii · RH · RHasm · ToxoDB 68<', 'the summary on the last step');
-  eq(w.annKinds.map((k) => [k.label, k.disabled]), [['GFF or GTF file', false], ['URL', false], ['Download from VEuPathDB', true]], 'Annotation rows: Download not ready');
-  has(p, 'data-wiz-needs-sclab="">Needs sclab update<', 'the Download row, muted');
+  eq(w.annKinds.map((k) => [k.label, k.disabled]), [['GFF or GTF file', false], ['URL', false]], 'Annotation rows: no Download row until sclab downloads');
+  hasnt(p, 'data-wiz-ann="download"', 'the Download row hidden');
+  hasnt(text(p), 'sclab', 'no internal reasons');
+  eq(w.name, 'T. gondii RH · ToxoDB 68', 'the Name prefilled on entering the step');
+  has(p, 'name="genome-name" spellcheck="false" autocomplete="off" value="T. gondii RH · ToxoDB 68"', '…in the field');
+  hasnt(p, 'data-wiz-qc', 'T. gondii: no QC gene sets (sclab ships no apicoplast list)');
   has(text(p), 'Choose file… No file chosen', 'Choose file…');
   w.setAnn('download');
   eq(w.ann, 'file', 'Download cannot be picked: nothing downloads');
@@ -249,13 +270,42 @@ await runtime.boot();
   w3.next();
   eq(w3.asm, 'builtin:GRCh38', 'GRCh38 first');
   w3.next();
+  eq(w3.releases, [], 'an Ensembl species: the field only');
+  has(page(), 'name="genome-release" placeholder="Ensembl 113"', 'its placeholder: Ensembl 113');
   w3.setRelText('Ensembl 113');
   w3.next();
-  eq(w3.annKinds.at(-1).label, 'Download from Ensembl', 'Ensembl species');
+  eq(w3.annKinds.map((k) => k.kind), ['file', 'url'], 'no Download row');
+  p = page();
+  has(text(p), 'QC gene sets Mitochondrial Ribosomal', "the species' standard QC sets offered");
+  eq([...p.matchAll(/<input type="checkbox"([^>]*)data-wiz-qc-set="(\w+)"/g)].map((m) => [m[2], / checked/.test(m[1])]), [['Mitochondrial', true], ['Ribosomal', true]], 'ticked by default');
+  eq(w3.qcSets.map((q) => [q.name, q.rules]), [['Mitochondrial', ['MT-*']], ['Ribosomal', ['RPS*', 'RPL*']]], 'human: MT-, RPS / RPL');
+  w3.toggleQc('Mitochondrial');
+  w3.toggleQc('Ribosomal');
   await w3.chooseFile(new File([human], 'human.gff3'));
   eq(w3.name, 'H. sapiens GRCh38 · Ensembl 113', 'an Ensembl name: the assembly');
   await pg.addFromWizard();
   eq(lib.refs.length, 3, 'three references');
+  eq(lib.sets, [], 'unticked: no sets');
+
+  // mouse: mt-, Rps / Rpl, built from the new gene table by prefix; an unticked one is not made
+  pg.openWizard('lib');
+  const w4 = pg.wiz;
+  w4.pickSpecies('builtin:mus-musculus');
+  w4.next();
+  w4.next();
+  w4.setRelText('Ensembl 113');
+  w4.next();
+  eq(w4.qcSets.map((q) => [q.name, q.rules, q.on]), [['Mitochondrial', ['mt-*'], true], ['Ribosomal', ['Rps*', 'Rpl*'], true]], 'mouse: mt-, Rps / Rpl, ticked');
+  w4.toggleQc('Ribosomal');
+  eq(w4.qcSets.map((q) => q.on), [true, false], 'Ribosomal unticked');
+  const mouse = ['##gff-version 3', ...['mt-Co1', 'mt-Nd1', 'Rps3', 'Rpl5', 'Cd3e'].map((nm, i) => `chr1\tsyn\tgene\t${i * 10 + 1}\t${i * 10 + 9}\t.\t+\t.\tID=ENSMUSG0000000000${i + 1};Name=${nm}`)].join('\n') + '\n';
+  await w4.chooseFile(new File([mouse], 'mouse.gff3'));
+  await pg.addFromWizard();
+  const mref = lib.refs.find((r) => r.name.startsWith('M. musculus'));
+  const genome = mref.components[0].genome;
+  eq(lib.sets.map((x) => [x.name, x.kind, x.component, x.genes, lib.doc.set_rules[x.id]]), [['Mitochondrial', 'qc', genome, ['mt-Co1', 'mt-Nd1'], ['mt-*']]], 'Mitochondrial made from the gene table (a prefix rule); Ribosomal not');
+  await lib.removeRef(mref.id);
+  await until(() => !lib.sets.length, 'its sets go with it');
   section('the assistant');
 }
 
@@ -267,6 +317,10 @@ await runtime.boot();
   has(text(p), 'T. gondii RH · ToxoDB 68 RH · ToxoDB 68 5 0 Not used', 'a row: name, summary, genes, sets, used by');
   has(text(p), 'H. sapiens GRCh38 · Ensembl 113 GRCh38 · Ensembl 113 6 0 Not used', 'an Ensembl row');
   has(p, 'aria-label="Library actions"', '⋯ Library actions');
+  has(p, '<span class="nm" title="T. gondii RH · ToxoDB 68">', 'a long name: its tooltip');
+  has(p, 'title="RH · ToxoDB 68">RH · ToxoDB 68<', 'the summary: its tooltip');
+  // small buttons: 12 px as the board's (T['fs-sm']); base.css's .btn-sm sets only the height
+  for (const f of ['GenomesPage', 'AddGenomeAssistant']) ok(/\.btn-sm \{\s*font-size: var\(--sc-fs-sm\);/.test(readFileSync(join(root, `src/lib/ui/genomes/${f}.svelte`), 'utf8')), `${f}: small buttons 12 px`);
   pg.toggleMenu('lib');
   has(text(page()), 'Import library… Export library…', 'its items');
   pg.toggleMenu('lib');
@@ -340,6 +394,9 @@ let hs;
   pg.ex.marker = false;
   await pg.addExtra();
   eq([lastToast(), lib.get(hs).extras.at(-1).genes], ['Added neo', ['NeoR', 'NeoR2']], 'an extra sequence from FASTA + GTF');
+  p = page();
+  eq([...p.matchAll(/data-ref-extra="extra:neo" data-ref-seq="([^"]+)"/g)].map((m) => m[1]), ['NeoR', 'NeoR2'], 'one row per sequence, as the board (not one row per file)');
+  has(text(p), 'NeoR — neo.fa — 1 NeoR NeoR2 — neo.fa — 1 NeoR2', 'each: its name, the FASTA, 1 gene, its ID');
   await lib.putRef({ ...lib.get(hs), extras: lib.get(hs).extras.slice(0, 1) });
   await until(() => Object.values(lib.indexes).filter(Boolean).length >= 2, 'both gene tables read');
   has(page(), 'data-ref-line="">12 genes · not used<', 'genes: both tables and the extra');
@@ -396,6 +453,27 @@ let hs;
   pg.newSet({ name: 'None', text: 'NOPE1 NOPE2' });
   await pg.gs.recheck();
   eq([pg.gs.check.missing, pg.gs.ok], [['NOPE1', 'NOPE2'], false], '0 genes found: Add off');
+  pg.gs = null;
+  // the review's state 10 (Pyodide): unknown genes passed and "MT-*" was missing, the gene table never read. The
+  // worker answered files.read as JSON, so its bytes came as a plain object; a failed read stayed cached as "no table".
+  const worker = readFileSync(join(root, 'src/lib/backend/pyodide/worker.ts'), 'utf8');
+  ok(/if \(method === 'files\.read'\) return \{ result: await filesCall\(/.test(worker) && worker.indexOf("method === 'files.read')") < worker.indexOf("method.startsWith('files.')"), "the worker posts files.read's bytes as bytes, not JSON");
+  lib.indexes = {};
+  const call0 = runtime.backend.call;
+  runtime.backend.call = function (m, p, o) {
+    if (m === 'files.read') return Promise.reject(new Error('NotFoundError: gone'));
+    return call0.call(this, m, p, o);
+  };
+  pg.newSet({ name: 'Markers', text: 'CD3E\nMT-*\nBOGUS_1\nBOGUS_2' });
+  await pg.gs.recheck();
+  p = page();
+  has(p, 'data-gs-table-error="">Can\'t read human_genes.tsv · NotFoundError: gone<', "a table that can't be read: the reason, not a silent pass");
+  runtime.backend.call = call0;
+  await pg.gs.recheck();
+  p = page();
+  eq([pg.gs.check.n, pg.gs.check.missing], [3, ['BOGUS_1', 'BOGUS_2']], 'read on the next check (a failed read is not kept): unknown genes flagged, MT-* expanded');
+  has(p, 'data-gs-warn="">2 genes not in this reference · BOGUS_1, …<', 'the amber line');
+  hasnt(p, 'data-gs-table-error', 'no read error');
   pg.gs = null;
   // edit, delete
   pg.editSet(imm.id);
@@ -619,12 +697,40 @@ let hs;
   eq(dp.genomes(datasets.current).tags, ['builtin:GRCh38'], 'tagged GRCh38');
   const row = pg.rows.find((x) => x.summary.startsWith('GRCh38'));
   eq([row.used, row.unused], ['1 dataset', false], 'Used by: datasets tagged with its genomes');
-  // with a dataset open: the genes in it per component, the unassigned (assign_summary)
+  // with a dataset open: the share of its genes found (by gene table, else assign_summary); Genes stay the reference's. The import above
+  // left the release without its gene table (files aren't exported): given back here
+  const humanTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/human_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:Ensembl-113', genome: 'builtin:GRCh38', release: 'Ensembl 113', table: humanTable });
   pg.openRef(row.id);
   page();
-  await until(() => /data-ref-unassigned/.test(page()), 'the summary');
+  await until(() => /data-ref-dataset/.test(page()), 'the summary');
   const rp = page();
-  ok(/data-ref-unassigned="">In [^<]+ · [\d,]+ genes? unassigned · [\d.]+%</.test(rp), `the unassigned line (${text(rp).match(/In \S+ · [^·]+ unassigned · \S+/)?.[0]})`);
+  const line = rp.match(/<p class="([^"]*)" data-ref-dataset="">([^<]+)</);
+  ok(line && /^[\w-]+ · ([\d,]+ of [\d,]+ genes? not in this reference|none of [\d,]+ genes? found in this reference · check the gene IDs or the reference|\d+% of genes found in this reference)$/.test(line[2]) && line[2].startsWith(dataset.summary.name.replace(/\.h5ad$/, '') + ' · '), `the dataset line, its name without the extension (${line?.[2]})`);
+  eq(line[1].includes('warn'), (line[2].includes('not in') || line[2].includes('none of')), 'amber when notable');
+  // the Genes column: the reference's genes (as the header's count), not the dataset's (0 here: assign_summary's)
+  const sumRows = lib.summary(lib.get(row.id)).rows;
+  eq([sumRows.find((x) => x.component === 'builtin:GRCh38')?.n_genes, sumRows[0].method], [0, 'pattern'], "RHasm has no gene table: assign_summary (ID patterns), none of the mock's genes");
+  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
+  await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
+  // every component's gene table read: by table membership (IDs and names), not ID patterns
+  const dsName = dataset.summary.name.replace(/\.h5ad$/, '');
+  const rhTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/rh_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:ToxoDB-68', genome: 'genome:RHasm', release: 'ToxoDB 68', table: rhTable });
+  await until(() => lib.summary(lib.get(row.id))?.rows?.[0]?.method === 'table', 'by table');
+  const varNames = (await runtime.backend.call('var.table', { offset: 0, limit: dataset.summary.n_vars, columns: [] })).rows.map((x) => String(x[0]));
+  const inHuman = varNames.filter((x) => ['MT-CO1', 'MT-ND1', 'RPS3', 'RPL5', 'CD3E', 'CD8A'].includes(x));
+  ok(inHuman.length > 0, `some of the mock's gene names are in the human table (${inHuman})`);
+  eq(lib.summary(lib.get(row.id)).rows.map((x) => [x.component, x.n_genes]), [['builtin:GRCh38', inHuman.length], ['genome:RHasm', 0], ['extra:tdTomato', 0], [null, varNames.length - inHuman.length]], 'found by name in the human table (ID patterns: none)');
+  has(page(), `data-ref-dataset="">${dsName} · ${(varNames.length - inHuman.length).toLocaleString('en-US')} of ${varNames.length.toLocaleString('en-US')} genes not in this reference<`, 'the rest not in it, amber');
+  // a reference whose gene table holds the dataset's genes (read from a URL: the mock's own gene names)
+  const cpTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/CpIOWA_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:CryptoDB-68', genome: 'genome:CpIOWA', release: 'CryptoDB 68', table: cpTable });
+  await lib.putRef({ id: 'reference:cp-table', name: 'Cp by table', components: [{ genome: 'genome:CpIOWA', annotation: 'annotation:CryptoDB-68' }], extras: [] });
+  pg.openRef('reference:cp-table');
+  await until(() => /data-ref-dataset/.test(page()), 'its summary');
+  has(page(), `<p class="mut sumline" data-ref-dataset="">${dsName} · 100% of genes found in this reference<`, 'every dataset gene in its table: 100% found, muted');
+  await lib.removeRef('reference:cp-table');
   pg.backToLib();
   section('Add genome… in the pickers, Dataset info, Used by');
 }

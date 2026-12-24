@@ -124,7 +124,6 @@
 {"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".rbody","property":"gap","value":"28px","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".tag","property":"padding","value":"0 6px","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".tag","property":"border-radius","value":"3px","reason":"baseline 2026-12-24 · to fix"},
-{"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".sumline","property":"font-size","value":"12px","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".tab","property":"padding","value":"6px var(--sc-s-3)","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/lib/ui/genomes/GenomesPage.svelte","selector":".scrim","property":"padding-top","value":"72px","reason":"baseline 2026-12-24 · to fix"},
 {"file":"src/lib/ui/history/ColumnDropDialog.svelte","selector":".scrim","property":"padding-top","value":"96px","reason":"baseline 2026-12-24 · to fix"},
