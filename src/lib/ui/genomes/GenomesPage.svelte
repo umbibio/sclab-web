@@ -440,6 +440,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 0 var(--sc-s-2);
   }
   .tbl {
@@ -537,6 +538,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: var(--sc-s-4) 20px 48px;
     display: flex;
     flex-direction: column;
