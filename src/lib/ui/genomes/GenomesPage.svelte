@@ -1,6 +1,6 @@
 <!-- The Genomes page (docs/contracts/genomes.md): the title and the muted line "Saved in this browser" ("… and on the
      server" with a kernel), Add ▾ (Organism, Genome, Annotation release, From a GFF/GTF…, a divider, Import…,
-     Export…); two panes: the tree organism › genome › annotation release (320 px; Filter, chips All · Mine · Built-in;
+     Export…); two panes: the tree organism › genome (with its strain) › annotation release (320 px; Filter, chips All · Mine · Built-in;
      built-ins tagged "Built-in", Mine first) and the selected entry's details (built-ins read-only with Duplicate to
      edit; Mine editable in place, saved on blur, with Delete; the context buttons Add genome / Add annotation release).
      Dialogs: Delete's ask (its usage), Export, Import's preview with its conflicts, From a GFF/GTF. State:
@@ -94,7 +94,7 @@
           {#each rows as r (r.section + r.id)}
             <li role="treeitem" aria-level={r.depth + 1} aria-selected={pg.selected === r.id} class="d{r.depth}">
               <button type="button" class="node" class:on={pg.selected === r.id} data-genomes-node={r.id} data-section={r.section} onclick={() => pg.select(r.id)}>
-                <span class="nm">{r.name}</span>
+                <span class="nm">{r.name}</span>{#if r.strain}<span class="st" data-genomes-strain>{r.strain}</span>{/if}
                 {#if r.builtin}<span class="bi" data-genomes-builtin>{T.builtin}</span>{/if}
               </button>
             </li>
@@ -408,6 +408,11 @@
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .st {
+    color: var(--sc-muted);
+    font-size: 11px;
     white-space: nowrap;
   }
   .bi {

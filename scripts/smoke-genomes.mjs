@@ -51,13 +51,18 @@ eq(await call('genomes.features'), { available: true }, 'sclab.genomes in Pyodid
 const presets = (await call('genomes.presets')).registry;
 eq(G.fromWire(presets).genomes.map((g) => g.id), G.PRESETS.genomes.map((g) => g.id), 'presets() equal the bundled snapshot (ids)');
 eq(presets.genomes, G.PRESETS.genomes, 'presets() equal the bundled snapshot (entries)');
+eq([presets.version, presets.strains, presets.organisms], [2, G.PRESETS.strains, G.PRESETS.organisms], 'format v2: strains and organisms');
+// a v1 document of an earlier version: the app's migration, loaded by sclab
+const old = G.readDoc({ version: 1, organisms: [{ id: 'organism:RH', name: 'Toxoplasma gondii', strain: 'RH' }], genomes: [{ id: 'genome:RHv1', name: 'RH v1', organism: 'organism:RH' }] });
+const migrated = await call('genomes.load', { doc: G.forSclab(old) });
+eq([migrated.errors, migrated.registry.genomes[0].id, migrated.registry.genomes[0].strain_name], [[], 'genome:RHv1', 'RH'], 'a migrated v1 document loads');
 const user = {
   ...G.emptyDoc(),
   organisms: [{ id: 'organism:Synth', name: 'Synthetic organism', taxon_id: '99999', modified: 1 }],
   genomes: [
     { id: 'genome:SY1', name: 'SY1', organism: 'organism:Synth', aliases: ['sy-1'], build_regex: G.derivedBuildRegex('SY1', ['sy-1']), id_patterns: [{ prefix: 'gene' }], modified: 2 },
     { id: 'genome:Bad', name: 'Bad', organism: 'organism:Synth', id_patterns: [{ regex: '(?<=a' }], modified: 3 },
-    { id: 'builtin:ME49', name: 'ME49', organism: 'builtin:toxoplasma-gondii', id_patterns: [{ prefix: 'TGME49_' }], source: 'VEuPathDB', modified: 4 },
+    { id: 'builtin:ME49', name: 'ME49', organism: 'builtin:toxoplasma-gondii', strain: 'builtin:toxoplasma-gondii-me49', accession: 'GCA_000006565.2', refseq_accession: 'GCF_000006565.2', id_patterns: [{ prefix: 'TGME49_' }], source: 'VEuPathDB', modified: 4 },
   ],
 };
 const loaded = await call('genomes.load', { doc: G.forSclab(user) });

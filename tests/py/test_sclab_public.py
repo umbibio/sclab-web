@@ -1,7 +1,7 @@
 """sclab-web 1.0 uses sclab's public API only: src/py must not import or touch sclab's private names (modules or
 attributes starting with "_": ``sclab._io``, ``processor._slots_of``, ``from ... import _history``), except the
-leftovers below, which have no public replacement in the pinned sclab yet (each with its use case, as asked of scLab
-Dev). A new private use fails here; so does an entry no longer used (take it out of the list).
+entries of ALLOWED below (none today): names with no public replacement in the pinned sclab (each with its use case,
+as asked of scLab Dev). A new private use fails here; so does an entry no longer used (take it out of the list).
 
 Checked statically (ast), so a branch that never runs counts too:
 - ``import sclab._x`` / ``from sclab.a._b import c`` / ``from sclab.a import _b``;
@@ -23,13 +23,7 @@ import pytest
 SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 
 # "<file>: <what>" -> the use case (what a public API would have to give)
-ALLOWED = {
-    # sclab.methods.list_steps() gives plain dicts, not the step classes
-    "plugins.py: sclab._methods_registry.get_sclab_methods": "the registered step classes (LazyStep unloaded): which "
-    "ones loading a plugin added, their schema and ``unavailable`` (checked, hinted, the packages they miss)",
-    "warm.py: 'sclab.dataset.processor._core'": "warm-up import of the module Session builds on, timed as its own "
-    "step; a rename only skips the step",
-}
+ALLOWED: dict[str, str] = {}
 
 # sclab-web's own objects: its modules, and two locals (live.py: ``mod``, its live module; files.py: ``lib``, a Library)
 _OWN_RECEIVERS = {"self", "cls", "mod", "lib"} | {p.stem for p in SRC.glob("*.py")}

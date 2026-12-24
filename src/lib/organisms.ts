@@ -67,7 +67,7 @@ export const ORGANISM_IDS: Readonly<Record<string, string>> = {
   frog: 'builtin:xenopus-tropicalis',
   fly: 'builtin:drosophila-melanogaster',
   worm: 'builtin:caenorhabditis-elegans',
-  yeast: 'builtin:saccharomyces-cerevisiae-s288c',
+  yeast: 'builtin:saccharomyces-cerevisiae',
   arabidopsis: 'builtin:arabidopsis-thaliana',
   toxoplasma: 'builtin:toxoplasma-gondii',
   plasmodium: 'builtin:plasmodium-falciparum',

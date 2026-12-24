@@ -207,7 +207,7 @@ const rec = datasets.current;
   eq(infoCount(), nSuggest, 'not written until accepted');
   await di.acceptSuggest();
   await settle();
-  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116' }], organism_ontology_term_id: 'NCBITaxon:9606', organism: 'Homo sapiens' }, 'accepted: genome and organism');
+  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', accession: 'GCA_000001405.15' }], organism_ontology_term_id: 'NCBITaxon:9606', organism: 'Homo sapiens' }, 'accepted: genome and organism');
   eq([di.text('assembly'), di.text('annotation')], ['GRCh38', 'Ensembl 116'], 'the fields show it');
 
   // Organism: the popover (label, Ontology ID), the check, the dot and its tooltip
@@ -475,7 +475,7 @@ const rec = datasets.current;
   eq(dp.genomes(rec), { tags: ['builtin:GRCh38'], guess: false }, 'from dataset info (a built-in genome\'s name: its registry id)');
   await dp.setGenomes(rec.id, ['GRCh38', 'GRCm39']);
   await settle();
-  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', id: 'builtin:GRCh38' }, { assembly: 'GRCm39', id: 'builtin:GRCm39' }] }, 'Genomes… writes genome (annotations kept; a registry genome with its id)');
+  eq(lastInfo(), { genome: [{ assembly: 'GRCh38', annotation: 'Ensembl 116', accession: 'GCA_000001405.15', id: 'builtin:GRCh38' }, { assembly: 'GRCm39', id: 'builtin:GRCm39', accession: 'GCA_000001635.9' }] }, 'Genomes… writes genome (annotations kept; a registry genome with its id)');
   eq(rec.infoBrief.genomes, ['builtin:GRCh38', 'builtin:GRCm39'], 'kept on the record for when it is not current');
 
   // the glossary additions (final text)
@@ -495,7 +495,7 @@ const rec = datasets.current;
   di.type('title', 'Bladder');
   await di.commit('title');
   await settle();
-  eq(lastInfo(), { title: 'Bladder', genome: [{ assembly: 'GRCm39', id: 'builtin:GRCm39' }] }, 'the first edit moves them into genome');
+  eq(lastInfo(), { title: 'Bladder', genome: [{ assembly: 'GRCm39', id: 'builtin:GRCm39', accession: 'GCA_000001635.9' }] }, 'the first edit moves them into genome');
   eq([b.genomes, dp.genomes(b)], [null, { tags: ['builtin:GRCm39'], guess: false }], 'now from the record');
   // the other dataset's row: its info as it was when last current
   eq(dp.genomes(rec), { tags: ['builtin:GRCh38', 'builtin:GRCm39'], guess: false }, 'another row: its record when last current');

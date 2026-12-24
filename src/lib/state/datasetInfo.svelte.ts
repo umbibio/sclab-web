@@ -36,7 +36,7 @@ import {
   type RowEdits,
   type SampleColumn,
 } from '../datasetInfo';
-import { findGenome, genomeById, tagId } from '../genomes';
+import { findGenome, genomeById, tagId, type ResolvedGenome } from '../genomes';
 import { genomeStore } from './genomes.svelte';
 import { dataset } from './dataset.svelte';
 import { datasets } from './datasets.svelte';
@@ -73,10 +73,18 @@ export function genomeTag(g: { assembly?: string | null; id?: unknown } | undefi
   return tagId(String(g.assembly ?? ''), genomeStore.reg);
 }
 
-/** A tag as a record's genome entry: a registry genome's current name and its `id`; plain text as the assembly. */
-export function genomeRecord(t: string): { assembly: string; id?: string } {
+/** A tag as a record's genome entry: a registry genome's current name, its `id` and its assembly `accession`; plain text
+ *  as the assembly. */
+export function genomeRecord(t: string): { assembly: string; id?: string; accession?: string } {
   const e = genomeById(genomeStore.reg, tagId(t, genomeStore.reg));
-  return e ? { assembly: e.name, id: e.id } : { assembly: t };
+  return e ? { assembly: e.name, id: e.id, ...(e.accession ? { accession: e.accession } : {}) } : { assembly: t };
+}
+
+/** A registry genome's accession for an assembly as written: its own for the genome's name or an alias, not for another
+ *  build name (GRCh38.p14 is a later version). */
+function accessionFor(e: ResolvedGenome | null, text: string): string | null {
+  const low = text.toLowerCase();
+  return e && [e.name, ...e.aliases].some((n) => n.toLowerCase() === low) ? (e.accession ?? null) : null;
 }
 
 class DatasetInfoState {
@@ -342,7 +350,7 @@ class DatasetInfoState {
     if (name === 'assembly') {
       // a registry genome's name or alias: linked by its id; anything else: plain text, the link dropped
       const e = v ? findGenome(genomeStore.reg, v) : null;
-      return this.save({ genome: this.genomeWith({ assembly: v || null, id: e ? e.id : null }) });
+      return this.save({ genome: this.genomeWith({ assembly: v || null, id: e ? e.id : null, accession: accessionFor(e, v) }) });
     }
     if (name === 'assembly' || name === 'annotation') return this.save({ genome: this.genomeWith({ [name]: v || null }) });
     if (name === 'pipeline' || name === 'pipeline_version' || name === 'pipeline_reference') {
@@ -357,7 +365,7 @@ class DatasetInfoState {
   }
 
   /** the first genome changed (the others kept), as the record's list */
-  private genomeWith(part: { assembly?: string | null; annotation?: string | null; id?: string | null }) {
+  private genomeWith(part: { assembly?: string | null; annotation?: string | null; id?: string | null; accession?: string | null }) {
     const list = genomesOf(this.info).map((g) => ({ ...g }));
     const first = { ...(list[0] ?? {}), ...part };
     for (const k of Object.keys(first) as (keyof typeof first)[]) if (first[k] == null || first[k] === '') delete first[k];
@@ -456,8 +464,8 @@ class DatasetInfoState {
   get suggestion() {
     const s = this.data?.suggest;
     const g = s?.genomes[0] ?? null;
-    if (g) return { assembly: g.assembly, annotation: g.annotation, organism: g.organism, evidence: g.evidence, organismId: s?.organism?.id ?? null, id: g.id ?? null };
-    if (s?.organism) return { assembly: null, annotation: null, organism: s.organism.label, evidence: s.organism.evidence, organismId: s.organism.id, id: null };
+    if (g) return { assembly: g.assembly, annotation: g.annotation, organism: g.organism, evidence: g.evidence, organismId: s?.organism?.id ?? null, id: g.id ?? null, accession: g.accession ?? null };
+    if (s?.organism) return { assembly: null, annotation: null, organism: s.organism.label, evidence: s.organism.evidence, organismId: s.organism.id, id: null, accession: null };
     return null;
   }
   showSuggest() {
@@ -469,7 +477,7 @@ class DatasetInfoState {
     if (!s) return;
     const out: Info = {};
     // sclab's suggestion names its registry genome: the persisted link
-    if (s.assembly) out.genome = this.genomeWith({ assembly: s.assembly, ...(s.annotation ? { annotation: s.annotation } : {}), ...(s.id ? { id: s.id } : {}) });
+    if (s.assembly) out.genome = this.genomeWith({ assembly: s.assembly, ...(s.annotation ? { annotation: s.annotation } : {}), ...(s.id ? { id: s.id } : {}), accession: s.accession });
     if (s.organismId && !this.info.organism_ontology_term_id) out.organism_ontology_term_id = s.organismId;
     if (s.organism && !this.info.organism) out.organism = s.organism;
     if (Object.keys(out).length) await this.save(out);
@@ -830,7 +838,11 @@ class DatasetInfoState {
    *  registry genome is written with its current name and its `id`, the persisted link). */
   async setGenomeTags(tags: string[] | null) {
     const was = genomesOf(this.info);
-    const list = (tags ?? []).map((t) => ({ ...(was.find((g) => genomeTag(g) === tagId(t, genomeStore.reg)) ?? {}), ...genomeRecord(t) }));
+    const list = (tags ?? []).map((t) => {
+      const kept = was.find((g) => genomeTag(g) === tagId(t, genomeStore.reg));
+      // a kept genome's own accession (maybe a patch version) stays
+      return { ...(kept ?? {}), ...genomeRecord(t), ...(kept?.accession ? { accession: kept.accession } : {}) };
+    });
     await this.save({ genome: list.length ? list : null });
   }
 
@@ -844,7 +856,7 @@ class DatasetInfoState {
   async linkGenome(id: string) {
     const e = genomeById(genomeStore.reg, id);
     if (!e) return;
-    await this.save({ genome: this.genomeWith({ assembly: e.name, id: e.id }) });
+    await this.save({ genome: this.genomeWith({ assembly: e.name, id: e.id, accession: e.accession ?? null }) });
   }
 
   /** tests: forget everything (a new dataset) */
