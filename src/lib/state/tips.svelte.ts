@@ -101,6 +101,8 @@ class Tips {
   suppressed = $state(false);
   /** pages that showed a tip this visit */
   private shownOn = new Set<string>();
+  /** the page the current tip showed on */
+  private at = '';
 
   constructor() {
     this.loadStored();
@@ -138,13 +140,21 @@ class Tips {
    *  the page and visible (the host asks the document). Returns the tip shown. */
   idle(present: (target: string) => boolean): TipDef | null {
     if (!this.enabled || this.busy) return null;
+    if (this.offPage) this.withdraw();
     if (this.current) return this.current;
     const page = pageKey();
     const t = pickTip(this.registry, { seen: this.seen, shownOn: this.shownOn, page, present });
     if (!t) return null;
     this.shownOn.add(page);
     this.current = t;
+    this.at = page;
     return t;
+  }
+
+  /** The current tip showed on another page (the page changed under it): the host withdraws it, since its target can
+   *  stay in the document after the page changed. */
+  get offPage(): boolean {
+    return !!this.current && pageKey() !== this.at;
   }
 
   /** The current tip's target went away, a job started or tips turned off: hide it without dismissing it. */

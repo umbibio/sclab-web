@@ -15,7 +15,7 @@
 //      collapsed "More options", "More options · 1 set" once one is on.
 //
 //   node scripts/test-feedback-ui.mjs
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -183,6 +183,14 @@ ui.screen = 'workspace';
   eq(tips.idle(all), null, 'one per page per visit: nothing more on Analyze');
   ui.section = 'data';
   eq(tips.idle(all)?.id, 'b', 'another page: the next tip');
+  // a page change takes the tip with it (an Analyze tip floated over Genomes: its target stayed in the document)
+  ui.section = 'genomes';
+  eq(tips.offPage, true, 'another page: the tip shown on Data is off its page');
+  eq([tips.idle(() => false), tips.current], [null, null], 'another page: withdrawn, even with its target still in the document');
+  ok(!tips.seen.includes('b'), '…not dismissed');
+  ui.section = 'data';
+  eq(tips.idle(all), null, 'back on Data: one per page per visit still');
+  ok(/tips\.offPage[\s\S]{0,40}tips\.withdraw\(\)/.test(readFileSync(join(root, 'src/lib/ui/common/HintHost.svelte'), 'utf8')), 'the host withdraws a tip off its page as the page changes');
   tips.withdraw();
   eq(tips.current, null, 'withdrawn (target gone): hidden, not dismissed');
   ok(!tips.seen.includes('b'), '…and not kept as seen');

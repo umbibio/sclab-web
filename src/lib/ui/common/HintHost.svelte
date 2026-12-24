@@ -1,7 +1,7 @@
 <!-- Shows the first-visit hints (state/tips.svelte.ts): restarts the idle clock on every pointer, key and wheel event;
      once idle for IDLE_MS (and every 500 ms after), asks tips.idle for the next tip whose target is in the page and visible, and places its card under
      the target (above it when there is no room). The card follows the target on scroll and resize; it is withdrawn
-     (not dismissed) when the target goes, a job starts or tips turn off. Esc = "Got it" (unless something else took the
+     (not dismissed) when the target goes, the page changes, a job starts or tips turn off. Esc = "Got it" (unless something else took the
      key first). Mounted once, at the root. -->
 <script lang="ts">
   import { createIdleWatcher } from '../../state/hintWatch';
@@ -69,9 +69,12 @@
     activity();
   }
 
-  // withdrawn when tips turn off or a job starts
+  // withdrawn when tips turn off, a job starts or the page changes
   $effect(() => {
     if ((!tips.enabled || tips.busy) && tips.current) tips.withdraw();
+  });
+  $effect(() => {
+    if (tips.offPage) tips.withdraw();
   });
   $effect(() => {
     if (!tips.current) place = null;
