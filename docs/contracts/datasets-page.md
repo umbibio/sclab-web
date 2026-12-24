@@ -27,21 +27,44 @@ its own copy of the info (`info`), the last-read Samples and History, its browse
 - **Save under a new name**: a new entry (new id, `derived_from` "processed" with the History range), the session
   dataset moves to it; the old entry keeps its record without the data. Merge: a new entry (`merge_input` per input,
   with the label column's value). Duplicate: a new "processed" entry.
-- **Unload** keeps the last saved browser copy: the dataset becomes Stored and stays in the list.
+- **Unload** keeps the last saved browser copy: the dataset becomes Stored and stays in the list. One with no browser
+  copy yet gets one first (nothing to lose: no ask). Unsaved changes since a copy ask "Unsaved changes are lost". A
+  kernel frees its memory (no browser copy there).
 - **Info differs**: a processed entry's description (title, description, tissue, assay, suspension type, donor,
   development stage) differs from its raw record's: "Differs from the raw source · Update source · Keep". Keep
   remembers the raw record's info; a change there shows the line again.
-- A dataset not open: Info tab edits are kept in its entry and written through Edit Dataset Info when it is next
-  loaded.
+- A dataset not open: Info tab edits are kept in its entry (`infoEdits`, null = removed) and written through Edit
+  Dataset Info once its load is over (the values only: an obs column's summary as `dataset_info.get` reads it is never
+  sent); the entry drops them when the step succeeded.
+- **Source file not found**: a source that can't be read again (Load / Open source again fail, a local file gone) is
+  kept in the entry (`sourceMissing`) past the session.
+- **S3 sources**: "Not stored · source in S3" (cell: "Source in S3"); Open source again opens the S3 access dialog
+  on the bucket and folder (the key ID of a known connection); the picker then lists that folder. No secret is kept.
+- **Samples tab**: sample_id · Species · Strain · Cells. Species: a select from Info › Species in sample (one species:
+  every sample has it, plain text), kept in the entry (`sampleSpecies`; sclab has no per-sample species field).
+  Strain: a combobox (the species' strains, or typed); the open dataset's goes into obs `strain` (Edit Dataset Info,
+  one map from the sample column), another's into `infoEdits`. Ticked rows: "Set species and strain for N
+  samples…". Removing a species in Info that samples use asks "2 samples use Toxoplasma gondii · remove it from them
+  too?".
+- **Duplicate**: copying stored data (a browser copy, or the current dataset written there) asks nothing; a second
+  copy in a kernel's memory asks only when it would go over the memory limit.
 
 ## List
 
 Sections Open · Stored · Not stored partition every entry (Open: in memory; Stored: a browser copy, not loaded; Not
 stored: the rest, incl. "Not stored · source available", "No data · record only", lost copies, missing files). The
 segments All · Open · Stored · Not stored filter them; the filter text matches name, source, species, reference.
-Actions by status: Analyze (current), Switch to, Load, Open source again, Locate file…, Open… (a record: the file
-opened next is linked to it). ⋯: Download .h5ad, Duplicate, Unload, Remove from list…. List ⋯: Merge…, Export list…,
-Export records…, Import records….
+Actions by status: Analyze (current), Switch to, Load, Open source again (row button "Open source"), Locate file…,
+Open… (a record: the file opened next is linked to it, then its Add on open columns are attached). ⋯: Download
+.h5ad, Duplicate, Unload, Remove from list…. List ⋯: Merge…, Export list…, Export records…, Import records….
+
+Columns (Mockups 2026-12-24): Name (the rest, min 240 px) · Cells × genes 136 px right-aligned · Species 168 px ·
+Reference 192 px · Status 184 px (short tags, full text in the tooltip) · Last opened 96 px (`--sc-w-col-md`, muted
+12 px) · Actions 136 px, always reserved (the row action on hover / focus, ⋯ at the right edge). Below 1360 px the
+Reference column hides and joins the name's sub-line.
+
+The column picker starts with nothing ticked; columns already in the dataset are off ("in dataset"). Change on a
+dataset not open ticks its Add on open choice again.
 
 ## Records file (`sclab-records.json`)
 
@@ -76,7 +99,7 @@ enables Split…; `src/py/sclab_web/lineage.py`'s `signature` goes.
 - The Attach Metadata step's Source redesign (In this browser · Upload · URL · S3 · Server, the inline picker): step
   panels are out of scope here. Attaching from the Datasets page goes through the column picker.
 - Split… (needs sclab's `split_by_input`).
-- The Info tab's gene-ID check line ("Gene IDs match · 98% …").
+- The gene-ID line for a dataset not open (it needs the data: shown for the open one, the Genomes page's wording).
 - Tables of other datasets (Show tables for other datasets) and attaching another dataset's columns (needs
   `peek_sclab`).
-- S3 and presigned sources can't be read again from a record (their label has no credentials): Open… picks again.
+- Per-sample species is not written into the data (no sclab field); it lives in the records.

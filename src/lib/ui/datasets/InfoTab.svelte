@@ -11,7 +11,7 @@
   import { genomeStore } from '../../state/genomes.svelte';
   import { library } from '../../state/references.svelte';
   import { records } from '../../state/records.svelte';
-  import { componentView, refSummary } from '../../references';
+  import { componentView, datasetLine, refSummary } from '../../references';
   import { ui } from '../../state/ui.svelte';
   import Icon from '../Icon.svelte';
   import InfoChip from './InfoChip.svelte';
@@ -67,6 +67,15 @@
   const refId = $derived(typeof info.reference === 'string' ? info.reference : '');
   const ref = $derived(refId ? library.get(refId) : null);
   const comps = $derived(ref ? ref.components.map((c) => componentView(reg, c)) : []);
+  /** the open dataset's genes against the reference (the Genomes page's line) */
+  const geneLine = $derived.by(() => {
+    if (!live || !ref) return null;
+    const sum = library.summary(ref);
+    return sum?.rows ? datasetLine(sum.dataset, sum.rows) : null;
+  });
+  /** a field's ontology term ID (tissue_ontology_term_id, …): the tag at the field's right end */
+  const termOf = (key: string) => (live ? obsValue(`${key}_ontology_term_id`) : typeof info[`${key}_ontology_term_id`] === 'string' ? (info[`${key}_ontology_term_id`] as string) : '');
+  const checklist = $derived(live ? null : (row.e.checklist ?? []));
   /** the one library reference with exactly the dataset's species ("Use …") */
   const fit = $derived.by(() => {
     if (refId || !species.length) return null;
@@ -112,6 +121,17 @@
   }
 </script>
 
+{#snippet textField(f: { key: string; label: string; ph: string; obs: boolean })}
+  {@const term = termOf(f.key)}
+  <div class="irow">
+    <label class="lab" for="dsi-{f.key}">{f.label}</label>
+    <span class="fwrap">
+      <input id="dsi-{f.key}" class="field" class:with-term={!!term} data-sc="field" type="text" placeholder={f.ph} value={textOf(f.key, f.obs)} onchange={(e) => void setText(f.key, f.obs, e.currentTarget.value)} />
+      {#if term}<span class="term" title={term} data-dsi-term={f.key}>{term}</span>{/if}
+    </span>
+  </div>
+{/snippet}
+
 <div class="form" data-dsv-info>
   {#if showDiffers && raw}
     <p class="muted differs" data-dsv-differs>
@@ -136,7 +156,7 @@
             </select>
             <input class="field" data-sc="field" type="text" name="strain-{i}" list="dsi-strains-{i}" placeholder={S.strain} aria-label={S.strain} value={s.strain} onchange={(e) => editSp(i, 'strain', e.currentTarget.value.trim())} />
             <datalist id="dsi-strains-{i}">{#each strainsOf(s.organism) as st (st.id)}<option value={st.name}></option>{/each}</datalist>
-            <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => void setSpecies(species.filter((_, j) => j !== i))}><Icon name="x" size={14} /></button>
+            <button type="button" class="x" aria-label={S.removeSp(orgName(s.organism))} title={S.removeSp(orgName(s.organism))} onclick={() => dp.removeSpecies(row, s.organism, orgName(s.organism), () => void setSpecies(species.filter((_, j) => j !== i)))}><Icon name="x" size={14} /></button>
           </div>
         {/each}
         {#if adding}
@@ -163,11 +183,15 @@
           <select class="field wide" data-sc="field" name="reference" aria-label={S.reference} value={refId} onchange={(e) => void save({ reference: e.currentTarget.value || null })}>
             <option value="">{S.notSet}</option>
             {#each library.refs as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+            {#if refId && !ref}<option value={refId}>{refId}</option>{/if}
           </select>
           <button type="button" class="link" data-sc="link" onclick={() => ui.goto('genomes')}>{S.addGenome}</button>
         </div>
         {#if ref}
           <span class="muted small ell" title={refSummary(reg, ref)}>{comps.map((c) => [c.species, c.tag, c.release].filter(Boolean).join(' · ')).join(' + ')}</span>
+          {#if geneLine}
+            <span class="small gline" class:amber={geneLine.warn} data-dsi-genes><Icon name={geneLine.warn ? 'triangle-alert' : 'check'} size={14} />{geneLine.text}</span>
+          {/if}
         {:else}
           <span class="muted small">{S.notChecked}{#if fit}&nbsp;<button type="button" class="link" data-sc="link" onclick={() => void save({ reference: fit.id })}>{S.use(fit.name)}</button>{/if}</span>
         {/if}
@@ -186,10 +210,7 @@
       <textarea id="dsi-descr" class="field area" data-sc="field" rows="3" value={textOf('description', false)} onchange={(e) => void setText('description', false, e.currentTarget.value)}></textarea>
     </div>
     {#each TEXT_FIELDS.slice(0, 2) as f (f.key)}
-      <div class="irow">
-        <label class="lab" for="dsi-{f.key}">{f.label}</label>
-        <input id="dsi-{f.key}" class="field" data-sc="field" type="text" placeholder={f.ph} value={textOf(f.key, f.obs)} onchange={(e) => void setText(f.key, f.obs, e.currentTarget.value)} />
-      </div>
+      {@render textField(f)}
     {/each}
     <div class="irow">
       <label class="lab" for="dsi-susp">{S.suspension}</label>
@@ -201,19 +222,16 @@
       </select>
     </div>
     {#each TEXT_FIELDS.slice(2) as f (f.key)}
-      <div class="irow">
-        <label class="lab" for="dsi-{f.key}">{f.label}</label>
-        <input id="dsi-{f.key}" class="field" data-sc="field" type="text" placeholder={f.ph} value={textOf(f.key, f.obs)} onchange={(e) => void setText(f.key, f.obs, e.currentTarget.value)} />
-      </div>
+      {@render textField(f)}
     {/each}
   </section>
 
   <section class="sec" aria-labelledby="dsi-pub">
     <h2 id="dsi-pub">{S.publishing}</h2>
-    {#if live}
+    {#if live || checklist?.length}
       <div class="irow">
         <span class="lab">{S.checklist}</span>
-        <div class="col"><InfoChip /></div>
+        <div class="col">{#if live}<InfoChip />{:else}<InfoChip items={checklist} id="info-check-{row.id}" onjump={() => (dsInfo.checkOpen = false)} />{/if}</div>
       </div>
     {/if}
     <div class="irow">
@@ -315,7 +333,45 @@
     background: transparent;
     color: var(--sc-link);
     font: inherit;
+    font-size: var(--sc-fs-sm);
     cursor: pointer;
+  }
+  .fwrap {
+    position: relative;
+    display: flex;
+    min-width: 0;
+  }
+  .fwrap .field {
+    flex: 1 1 auto;
+  }
+  .field.with-term {
+    padding-right: calc(var(--sc-w-col-md) + var(--sc-s-8));
+  }
+  .term {
+    position: absolute;
+    top: 50%;
+    right: var(--sc-s-1-5);
+    max-width: calc(var(--sc-w-col-md) + var(--sc-s-6));
+    transform: translateY(-50%);
+    padding: 0 var(--sc-s-1);
+    border: 1px solid var(--sc-line);
+    border-radius: var(--sc-r-xs);
+    color: var(--sc-ink-2);
+    font-family: var(--sc-font-mono);
+    font-size: var(--sc-fs-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .gline {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sc-s-1);
+    color: var(--sc-ok-ink);
+  }
+  .amber {
+    color: var(--sc-warn-ink);
   }
   .muted {
     color: var(--sc-muted);

@@ -78,8 +78,8 @@ export interface DatasetEntry {
   lineage: LineageRecord;
   /** its own copy of the dataset info (sclab dataset_info keys) */
   info: Record<string, unknown> | null;
-  /** edited here while not open: written into the dataset on its next load */
-  infoEdited?: boolean;
+  /** fields edited here while not open (null: removed): written into the dataset on its next load */
+  infoEdits?: Record<string, unknown>;
   /** "Keep" on Differs from the raw source: the source's info key it was kept against */
   infoKept?: string | null;
   /** data steps its data had when this entry began (a load, Save as): Save as counts the steps since */
@@ -90,6 +90,13 @@ export interface DatasetEntry {
   samples: { col: string | null; rows: SampleBrief[] } | null;
   tables: EntryTable[];
   pending: PendingColumns[];
+  /** each sample's species when Info lists several (sample key → organism id; kept here: sclab has no per-sample
+   *  species field) */
+  sampleSpecies?: Record<string, string>;
+  /** a merge: the cells each input gave (by the input's entry id) */
+  inputCells?: Record<string, number>;
+  /** the publish checklist as last read (Info shows it while not open) */
+  checklist?: import('../datasetInfo').CheckItem[];
 }
 
 // ------------------------------------------------------------------ sources
@@ -130,21 +137,23 @@ export function reloadSource(s: EntrySource | null): DatasetSource | null {
 
 // ------------------------------------------------------------------ status and sections
 
-export type EntryStatus = 'open' | 'stored' | 'available' | 'copy-lost' | 'source-missing' | 'record';
+export type EntryStatus = 'open' | 'stored' | 'available' | 's3' | 'copy-lost' | 'source-missing' | 'record';
 export type Section = 'open' | 'stored' | 'notStored';
 
 /** The list's sections partition the datasets: Open = loaded, Stored = a browser copy and not loaded, Not stored =
  *  the rest. */
 export const sectionOf = (s: EntryStatus): Section => (s === 'open' ? 'open' : s === 'stored' ? 'stored' : 'notStored');
 
-/** A row's tags, as the board shows them. */
-export function statusTags(s: EntryStatus, unsaved: boolean): { label: string; kind: 'open' | 'unsaved' | 'stored' | 'muted' | 'warn' }[] {
+/** A row's tags, as the board shows them (`short`: the list's cell, the full label its tooltip). */
+export function statusTags(s: EntryStatus, unsaved: boolean): { label: string; short: string; kind: 'open' | 'unsaved' | 'stored' | 'muted' | 'warn' }[] {
   const T = DSP_TEXT;
-  if (s === 'open') return [{ label: T.open, kind: 'open' }, ...(unsaved ? [{ label: T.unsaved, kind: 'unsaved' as const }] : [])];
-  if (s === 'stored') return [{ label: T.stored, kind: 'stored' }];
-  if (s === 'available') return [{ label: T.available, kind: 'muted' }];
-  if (s === 'record') return [{ label: T.recordOnly, kind: 'muted' }];
-  return [{ label: s === 'copy-lost' ? T.copyLost : T.sourceMissing, kind: 'warn' }];
+  const tag = (label: string, kind: 'open' | 'unsaved' | 'stored' | 'muted' | 'warn', short = label) => ({ label, short, kind });
+  if (s === 'open') return [tag(T.open, 'open'), ...(unsaved ? [tag(T.unsaved, 'unsaved')] : [])];
+  if (s === 'stored') return [tag(T.stored, 'stored')];
+  if (s === 'available') return [tag(T.available, 'muted', T.availableCell)];
+  if (s === 's3') return [tag(T.availableS3, 'muted', T.availableS3Cell)];
+  if (s === 'record') return [tag(T.recordOnly, 'muted')];
+  return [tag(s === 'copy-lost' ? T.copyLost : T.sourceMissing, 'warn')];
 }
 
 // ------------------------------------------------------------------ lineage views
@@ -283,6 +292,13 @@ export function differsFromRaw(e: DatasetEntry, list: DatasetEntry[]): DatasetEn
   return raw;
 }
 
+/** The part of a dataset info that can be written back (sclab's dataset_info step): an obs column's summary
+ *  ({values, n_values, missing}, as dataset_info.get reads a column) is not a value. */
+export function writableInfo(info: Record<string, unknown>): Record<string, unknown> {
+  const summary = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v) && 'n_values' in (v as object);
+  return Object.fromEntries(Object.entries(info).filter(([, v]) => !summary(v)));
+}
+
 // ------------------------------------------------------------------ export / import
 
 const SECRET_KEY = /^(secret|secret_?key|secret_?access_?key|session_?token|token|access_?token|password|passwd|access_?key(_?id)?|authorization|credentials?|presigned(_?url)?|signed_?url)$/i;
@@ -325,10 +341,11 @@ export function readEntry(x: unknown): DatasetEntry | null {
     bytes: typeof e.bytes === 'number' ? e.bytes : null,
     copy: e.copy && typeof e.copy.id === 'string' ? e.copy : null,
     ...(e.copyLost ? { copyLost: true } : {}),
+    ...(e.sourceMissing ? { sourceMissing: true } : {}),
     openedAt: Number(e.openedAt) || 0,
     lineage,
     info: e.info && typeof e.info === 'object' ? e.info : null,
-    ...(e.infoEdited ? { infoEdited: true } : {}),
+    ...(e.infoEdits && typeof e.infoEdits === 'object' ? { infoEdits: e.infoEdits } : (e as { infoEdited?: boolean }).infoEdited && e.info ? { infoEdits: writableInfo(e.info) } : {}),
     ...(typeof e.infoKept === 'string' ? { infoKept: e.infoKept } : {}),
     ...(typeof e.loadSteps === 'number' ? { loadSteps: e.loadSteps } : {}),
     history: Array.isArray(e.history) ? e.history : [],
@@ -336,13 +353,21 @@ export function readEntry(x: unknown): DatasetEntry | null {
     samples: e.samples && Array.isArray(e.samples.rows) ? e.samples : null,
     tables: Array.isArray(e.tables) ? e.tables : [],
     pending: Array.isArray(e.pending) ? e.pending : [],
+    ...(e.inputCells && typeof e.inputCells === 'object' ? { inputCells: e.inputCells } : {}),
+    ...(e.sampleSpecies && typeof e.sampleSpecies === 'object' ? { sampleSpecies: e.sampleSpecies } : {}),
+    ...(Array.isArray(e.checklist) ? { checklist: e.checklist } : {}),
   };
 }
 
 /** A records file read: its entries and how many are here already. Throws on a file that is not one. */
 export function parseRecords(text: string, here: DatasetEntry[]): { records: DatasetEntry[]; existing: number } {
-  const doc = JSON.parse(text) as { format?: string; records?: unknown[] };
-  if (doc?.format !== RECORDS_FORMAT || !Array.isArray(doc.records)) throw new Error('Not a records file');
+  let doc: { format?: string; records?: unknown[] } | null;
+  try {
+    doc = JSON.parse(text) as { format?: string; records?: unknown[] } | null;
+  } catch {
+    doc = null;
+  }
+  if (doc?.format !== RECORDS_FORMAT || !Array.isArray(doc.records)) throw new Error(DSP_TEXT.notRecords);
   const records = doc.records.map(readEntry).filter((e): e is DatasetEntry => !!e);
   return { records, existing: records.filter((r) => here.some((h) => h.id === r.id)).length };
 }
@@ -435,6 +460,9 @@ export const DSP_TEXT = {
   unsaved: 'Unsaved changes',
   stored: 'Stored',
   available: 'Not stored · source available',
+  availableCell: 'Source available',
+  availableS3: 'Not stored · source in S3',
+  availableS3Cell: 'Source in S3',
   recordOnly: 'No data · record only',
   copyLost: 'Browser copy lost',
   sourceMissing: 'Source file not found',
@@ -447,6 +475,7 @@ export const DSP_TEXT = {
   switchTo: 'Switch to',
   load: 'Load',
   openSource: 'Open source again',
+  openSourceShort: 'Open source',
   locate: 'Locate file…',
   openFile: 'Open…',
   rowMenu: (name: string) => `Actions for ${name}`,
@@ -507,6 +536,7 @@ export const DSP_TEXT = {
   exportedRecords: (n: number) => `Exported ${plural(n, 'record')}`,
   imported: (n: number, k: number, how: 'skipped' | 'replaced') => `Imported ${plural(n, 'record')} · ${how} ${k}`,
   nameEmpty: "Name can't be empty",
+  notRecords: 'Not a records file · choose a sclab-records.json file',
   recognized: (file: string, date: string, name: string) => `Recognized ${file} · opened ${date} as ${name} · info restored`,
   recognizedHist: (file: string, cells: number, name: string) => `${file} · ${plural(cells, 'cell')} · recognized as ${name}`,
   // dataset view
@@ -595,6 +625,12 @@ export const DSP_TEXT = {
   cellsCol: 'Cells',
   samplesFoot: (n: number, cells: number, col: string) => `${plural(n, 'sample')} · ${plural(cells, 'cell')} · from obs column ${col}`,
   noSampleCol: 'No sample_id column',
+  species: 'Species',
+  setForN: (n: number) => `Set species and strain for ${plural(n, 'sample')}…`,
+  speciesUsed: (n: number, species: string) => `${plural(n, 'sample')} ${n === 1 ? 'uses' : 'use'} ${species} · remove it from them too?`,
+  apply: 'Apply',
+  selectSample: (id: string) => `Select ${id}`,
+  selectAll: 'Select all samples',
   // history tab
   replayNote: 'Steps are kept · load the data to replay them',
   openStep: 'Open',

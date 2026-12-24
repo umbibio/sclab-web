@@ -88,7 +88,7 @@
     <span class={tagClass(t.kind)}>
       {#if t.kind === 'unsaved'}<span class="dot" aria-hidden="true"></span>{/if}
       {#if t.kind === 'warn'}<Icon name="triangle-alert" size={14} />{/if}
-      {t.label}
+      <span class="ell">{t.short}</span>
     </span>
   {/each}
 {/snippet}
@@ -102,7 +102,7 @@
       {#if !dp.none}
         <div class="acts" data-dsp-menu>
           <button type="button" class="btn btn-sm" data-sc="btn-primary" data-dsp-open-data onclick={() => dp.openData()}>{T.openData}</button>
-          <button type="button" class="more" data-sc="btn-icon" aria-label={T.listActions} title={T.listActions} aria-haspopup="menu" aria-expanded={dp.menu === 'list'} onclick={() => dp.toggleMenu('list')}>
+          <button type="button" class="more boxed" data-sc="btn-icon" aria-label={T.listActions} title={T.listActions} aria-haspopup="menu" aria-expanded={dp.menu === 'list'} onclick={() => dp.toggleMenu('list')}>
             <Icon name="ellipsis" size={16} />
           </button>
           {#if dp.menu === 'list'}{@render menuList(dp.listMenu, T.listActions)}{/if}
@@ -148,7 +148,7 @@
               </span>
               <span class="th num" role="columnheader">{T.colShape}</span>
               <span class="th" role="columnheader">{T.colSpecies}</span>
-              <span class="th" role="columnheader">{T.colReference}</span>
+              <span class="th ref" role="columnheader">{T.colReference}</span>
               <span class="th" role="columnheader">{T.colStatus}</span>
               <span class="th" role="columnheader" aria-sort={dp.sort.by === 'opened' ? (dp.sort.desc ? 'descending' : 'ascending') : 'none'}>
                 <button type="button" class="thb" onclick={() => dp.sortBy('opened')}>{T.colOpened}{#if dp.sort.by === 'opened'}<Icon name={dp.sort.desc ? 'arrow-down' : 'arrow-up'} size={12} />{/if}</button>
@@ -173,15 +173,19 @@
                       <span class="td name" role="cell">
                         <span class="name-line"><span class="name-txt" title={row.name}>{row.name}</span>{#if row.raw}<span class="raw" title={T.rawTip}>{T.raw}</span>{/if}</span>
                         {#if row.line}<span class="lin" title={row.line}>{row.line}</span>{/if}
-                        {#if row.src}<span class="sub" title={row.src}>{row.src}</span>{/if}
+                        {#if row.src || !row.reference.muted}
+                          {@const sub = [row.src, ...(row.reference.muted ? [] : [row.reference.text])].join(' · ')}
+                          <!-- the Reference column joins this line where it is hidden (narrow) -->
+                          <span class="sub" class:ref-only={!row.src} title={sub}>{row.src}{#if !row.reference.muted}<span class="subref">{row.src ? ' · ' : ''}{row.reference.text}</span>{/if}</span>
+                        {/if}
                       </span>
                       <span class="td num" role="cell">{row.shape ? `${fmtInt(row.shape[0])} × ${fmtInt(row.shape[1])}` : '—'}</span>
                       <span class="td" class:muted={row.species.muted} role="cell" title={row.species.tip}><span class="ell">{row.species.text}</span></span>
-                      <span class="td" class:muted={row.reference.muted} role="cell" title={row.reference.tip}><span class="ell">{row.reference.text}</span></span>
-                      <span class="td tags" class:warn={warnStatus(row.status)} role="cell" data-dsp-status>{@render tags(row)}</span>
+                      <span class="td ref" class:muted={row.reference.muted} role="cell" title={row.reference.tip}><span class="ell">{row.reference.text}</span></span>
+                      <span class="td tags" class:warn={warnStatus(row.status)} role="cell" title={statusTags(row.status, row.unsaved).map((t) => t.label).join(' · ')} data-dsp-status>{@render tags(row)}</span>
                       <span class="td when" role="cell">{whenText(row.opened)}</span>
                       <span class="td act" role="cell" data-dsp-menu>
-                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act onclick={(e) => (e.stopPropagation(), act.run())}>{act.label}</button>
+                        <button type="button" class="btn btn-sm" data-sc="btn-secondary" data-dsp-act title={act.short !== act.label ? act.label : undefined} onclick={(e) => (e.stopPropagation(), act.run())}>{act.short}</button>
                         <span class="rel">
                           <button type="button" class="more" data-sc="btn-icon" aria-label={T.rowMenu(row.name)} title={T.moreActions} aria-haspopup="menu" aria-expanded={dp.menu === row.id} onclick={(e) => (e.stopPropagation(), dp.toggleMenu(row.id))}>
                             <Icon name="ellipsis" size={16} />
@@ -268,6 +272,16 @@
   .more:hover {
     background: var(--sc-surface-2);
     color: var(--sc-ink);
+  }
+  .more.boxed {
+    border: 1px solid var(--sc-line);
+    background: var(--sc-surface);
+  }
+  .more.boxed:hover {
+    background: var(--sc-surface-2);
+  }
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
   }
   .menu {
     position: absolute;
@@ -399,11 +413,11 @@
   .table {
     display: flex;
     flex-direction: column;
-    min-width: max-content;
   }
+  /* Mockups 2026-12-24: fixed columns, Name takes the rest; the actions column is always reserved */
   .tr {
     display: grid;
-    grid-template-columns: minmax(240px, 2.4fr) 132px minmax(120px, 1.2fr) minmax(140px, 1.4fr) minmax(180px, 1.5fr) 112px 160px;
+    grid-template-columns: minmax(240px, 1fr) 136px 168px 192px 184px var(--sc-w-col-md) 136px;
     align-items: center;
     column-gap: var(--sc-s-3);
     box-sizing: border-box;
@@ -566,13 +580,14 @@
     font-size: var(--sc-fs-sm);
   }
   .tags {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: var(--sc-s-1-5);
   }
   .tag {
     display: inline-flex;
     align-items: center;
     gap: var(--sc-s-1);
+    min-width: 0;
     font-size: var(--sc-fs-sm);
     white-space: nowrap;
   }
@@ -607,8 +622,29 @@
     color: var(--sc-warn-ink);
   }
   .when {
-    color: var(--sc-ink-2);
+    padding: 0 var(--sc-s-1-5);
+    color: var(--sc-muted);
+    font-size: var(--sc-fs-sm);
     white-space: nowrap;
+  }
+  .subref,
+  .sub.ref-only {
+    display: none;
+  }
+  /* narrow: the Reference column joins the name's sub-line */
+  @media (max-width: 1359px) {
+    .tr {
+      grid-template-columns: minmax(240px, 1fr) 136px 168px 184px var(--sc-w-col-md) 136px;
+    }
+    .ref {
+      display: none;
+    }
+    .subref {
+      display: inline;
+    }
+    .sub.ref-only {
+      display: block;
+    }
   }
   .act {
     justify-content: flex-end;

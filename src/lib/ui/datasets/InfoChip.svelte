@@ -7,7 +7,7 @@
   import { dsInfo } from '../../state/datasetInfo.svelte';
   import Icon from '../Icon.svelte';
 
-  let { items = null, id = 'info-check' }: { items?: CheckItem[] | null; id?: string } = $props();
+  let { items = null, id = 'info-check', onjump = null }: { items?: CheckItem[] | null; id?: string; onjump?: ((it: CheckItem) => void) | null } = $props();
   const list = $derived(items ?? dsInfo.items);
   // sclab's own hint (check()'s message for Batch columns); not an item, so the count stays
   const hint = $derived(items ? null : dsInfo.batchHint);
@@ -42,7 +42,7 @@
       <ul class="pop" {id} role="list" aria-label={T.ready} data-info-list>
         {#each list as it (it.key)}
           <li>
-            <button type="button" class="item" data-info-item={it.key} data-done={it.done} onclick={() => dsInfo.jump(it)}>
+            <button type="button" class="item" data-info-item={it.key} data-done={it.done} onclick={() => (onjump ? onjump(it) : dsInfo.jump(it))}>
               {#if it.done}<Icon name="check" size={14} />{:else}<Icon name="circle" size={14} />{/if}
               <span class="lbl">{it.label}</span>
               {#if !it.done}<span class="miss">{T.missing}</span>{/if}

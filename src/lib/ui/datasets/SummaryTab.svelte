@@ -39,11 +39,10 @@
   <section class="sec" aria-labelledby="dsv-lin" data-dsv-lineage>
     <div class="h2row">
       <h2 id="dsv-lin">{T.lineage}</h2>
-      {#if chain.length}<button type="button" class="link" data-sc="link" onclick={() => (dp.treeOpen = !dp.treeOpen)}>{dp.treeOpen ? T.hide : T.showAll}</button>{/if}
     </div>
     {#if !chain.length}
       <p class="muted">{T.noRelated}</p>
-    {:else if !dp.treeOpen}
+    {:else}
       <p class="chain">
         {#each chain as step, i (i)}
           {#if i}<span class="arrow" aria-hidden="true">→</span>{/if}
@@ -58,7 +57,10 @@
           </span>
         {/each}
       </p>
-    {:else}
+      <!-- Show all: the whole family below the chain -->
+      <button type="button" class="link self-start" data-sc="link" aria-expanded={dp.treeOpen} onclick={() => (dp.treeOpen = !dp.treeOpen)}>{dp.treeOpen ? T.hide : T.showAll}</button>
+    {/if}
+    {#if chain.length && dp.treeOpen}
       <ul class="tree" role="list" aria-label={T.tree}>
         {#each tree as n (n.id)}
           <li class="tnode" style:padding-left="calc({n.depth} * var(--sc-s-5))">
@@ -109,7 +111,7 @@
     {/if}
     {#if !isOpen}
       <div class="onopen" data-dsv-onopen>
-        {#if !pend.length}
+        {#if !pend.length && tables.length}
           <p class="muted">{T.noColumnsChosen}{#if tables[0]}&nbsp;<button type="button" class="link" data-sc="link" onclick={() => void dp.openPicker(row, tables[0])}>{T.chooseBtn}</button>{/if}</p>
         {:else}
           {#each pend as p (p.path)}
@@ -123,6 +125,12 @@
 </div>
 
 <style>
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
+  }
+  .self-start {
+    align-self: flex-start;
+  }
   .form {
     max-width: 760px;
     display: flex;

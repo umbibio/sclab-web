@@ -8,10 +8,10 @@
   import { datasetsPage as dp, TABS, type MenuItem } from '../../state/datasetsPage.svelte';
   import { browserCopies } from '../../state/browserCopies.svelte';
   import { dsInfo } from '../../state/datasetInfo.svelte';
-  import { fmtInt } from '../../state/clock.svelte';
   import Icon from '../Icon.svelte';
   import SummaryTab from './SummaryTab.svelte';
   import InfoTab from './InfoTab.svelte';
+  import SamplesTab from './SamplesTab.svelte';
 
   const row = $derived(dp.shown!);
   const act = $derived(dp.action(row));
@@ -89,26 +89,7 @@
     {:else if dp.tab === 'info'}
       <InfoTab {row} />
     {:else if dp.tab === 'samples'}
-      {@const s = dp.samples(row)}
-      <div class="form">
-        {#if s && s.col && s.rows.length}
-          <div class="grid samples" role="table" aria-label={T.tabSamples}>
-            <div class="gr ghead" role="row">
-              <span role="columnheader" class="mono">{T.sampleId}</span><span role="columnheader">{T.strain}</span><span role="columnheader" class="num">{T.cellsCol}</span>
-            </div>
-            {#each s.rows as r (r.id)}
-              <div class="gr" role="row">
-                <span role="cell" class="mono ell" title={r.id}>{r.id}</span>
-                <span role="cell" class="ell" class:muted={!r.strain}>{r.strain || '—'}</span>
-                <span role="cell" class="num">{fmtInt(r.cells)}</span>
-              </div>
-            {/each}
-          </div>
-          <p class="foot-note">{T.samplesFoot(s.rows.length, s.rows.reduce((n, r) => n + r.cells, 0), s.col)}</p>
-        {:else}
-          <p class="foot-note">{T.noSampleCol}</p>
-        {/if}
-      </div>
+      <SamplesTab {row} />
     {:else if dp.tab === 'history'}
       {@const h = dp.history(row)}
       <div class="form">
@@ -292,9 +273,16 @@
     color: var(--sc-ink-2);
     cursor: pointer;
   }
+  .more {
+    border: 1px solid var(--sc-line);
+    background: var(--sc-surface);
+  }
   .more:hover {
     background: var(--sc-surface-2);
     color: var(--sc-ink);
+  }
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
   }
   .menu {
     position: absolute;
@@ -350,14 +338,14 @@
     border-bottom: 1px solid var(--sc-line-soft);
   }
   .tab {
-    height: 36px;
+    height: var(--sc-h-sm);
     padding: 0 var(--sc-s-3);
     border: 0;
     border-bottom: 2px solid transparent;
     background: transparent;
     color: var(--sc-muted);
     font: inherit;
-    font-size: var(--sc-fs-md);
+    font-size: var(--sc-fs-sm);
     cursor: pointer;
   }
   .tab.on {
@@ -424,36 +412,6 @@
   }
   .muted {
     color: var(--sc-muted);
-  }
-  .grid {
-    display: flex;
-    flex-direction: column;
-  }
-  .gr {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) var(--sc-w-col-md);
-    column-gap: var(--sc-s-3);
-    align-items: center;
-    height: 32px;
-    border-bottom: 1px solid var(--sc-line-soft);
-  }
-  .ghead {
-    color: var(--sc-muted);
-    font-size: var(--sc-fs-sm);
-    font-weight: var(--sc-fw-medium);
-    border-bottom-color: var(--sc-line);
-  }
-  .mono {
-    font-family: var(--sc-font-mono);
-    font-size: var(--sc-fs-sm);
-  }
-  .num {
-    text-align: right;
-  }
-  .ell {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .foot-note {
     margin: 0;

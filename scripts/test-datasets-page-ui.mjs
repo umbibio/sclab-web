@@ -9,7 +9,11 @@
 //      entry derived from it ("processed");
 //   7. Unload keeps the browser copy: the dataset becomes Stored and stays in the list;
 //   8. attaching a table goes through the column picker with nothing ticked; Add on open for a dataset not open;
-//   9. records Export / Import (Replace, Skip existing), no secrets, tokens or presigned URLs in the export.
+//   9. records Export / Import (Replace, Skip existing), no secrets, tokens or presigned URLs in the export;
+//  10. the visual review's fixes: Info edits made while Stored written on Load (values only, not an obs summary);
+//      Unload of a dataset with no browser copy writes one (Stored); Open… applies Add on open and the open
+//      dataset's picker starts with nothing ticked; Source file not found kept; S3 sources ("Source in S3", Open
+//      source again: the S3 dialog on the bucket); Samples species and strain; Duplicate of stored data asks nothing.
 //
 //   node scripts/test-datasets-page-ui.mjs
 import { mkdtempSync } from 'node:fs';
@@ -41,7 +45,7 @@ globalThis.URL.revokeObjectURL ??= () => {};
 Object.defineProperty(globalThis.navigator, 'storage', { value: { persisted: async () => true, persist: async () => true }, configurable: true });
 
 const U = await import(pathToFileURL(join(out, 'ui.js')).href);
-const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, DatasetsPage, ColumnPicker } = U;
+const { render, dataset, datasets, datasetsPage: dp, records, RECORDS_KEY, runtime, steps, toasts, openPending, DatasetsPage, ColumnPicker, s3connect, dsInfo } = U;
 
 let n = 0;
 const eq = (got, want, what) => {
@@ -367,8 +371,116 @@ records.load();
   } catch (err) {
     threw = err.message;
   }
-  eq(threw, 'Not a records file', 'a wrong file');
+  eq(threw, 'Not a records file · choose a sclab-records.json file', 'a wrong file');
   section('9. records export / import, no secrets');
+}
+
+// ================================================================ 10. the visual review's fixes
+{
+  // Info edits made while Stored are written into the data on Load (an obs column's summary is not sent)
+  const alpha = byName('alpha');
+  eq(dp.rowOf(alpha).status, 'stored', 'alpha is stored');
+  records.update(alpha.id, (x) => void (x.info = { ...(x.info ?? {}), cell_type: { values: { T: 3 }, n_values: 1, missing: 0 } }));
+  records.setInfo(alpha.id, { title: 'Synthetic pilot', tissue: 'blood' });
+  ok(records.get(alpha.id).infoEdits?.title === 'Synthetic pilot', 'the edit is kept for the next load');
+  await dp.load(dp.rowOf(records.get(alpha.id)));
+  await until(() => datasets.current?.entry === alpha.id, 'alpha loaded');
+  await until(() => !records.get(alpha.id).infoEdits, 'edits written');
+  await settle();
+  const edit = dataset.summary.history.filter((h) => /dataset[_ ]info/i.test(h.step)).at(-1);
+  eq([edit?.params?.info?.title, edit?.params?.info?.tissue, 'cell_type' in (edit?.params?.info ?? {})], ['Synthetic pilot', 'blood', false], 'one Edit Dataset Info step with the edits, no summary');
+  eq(dsInfo.info.title, 'Synthetic pilot', 'the data holds them');
+
+  // Unload of a dataset with no browser copy: written first, then Stored
+  const g = await openFile(file('gamma.h5ad', 'gamma'));
+  eq(records.get(g.entry).copy, null, 'gamma has no browser copy');
+  await datasets.unload(g.id);
+  await until(() => !datasets.isOpen(g), 'gamma unloaded');
+  await settle();
+  const gRow = dp.rowOf(records.get(g.entry));
+  eq([gRow.status, !!records.get(g.entry).copy], ['stored', true], 'Unload wrote the copy: Stored');
+
+  // Open… (a record only) applies Add on open; the open dataset's picker starts with nothing ticked
+  const gone = byName('gone');
+  records.setPending(gone.id, { path: '/files/lab.csv', name: 'lab.csv', columns: ['cell_type'], replace: [] }, '/files/lab.csv');
+  dp.openFile(dp.rowOf(records.get(gone.id)));
+  await openFile(file('gone-again.h5ad', 'gone again'));
+  await until(() => lastToast() === 'Loaded gone · attached 1 column from lab.csv', 'Open… with Add on open');
+  await settle();
+  eq(records.get(gone.id).pending, [], 'Open…: the choice used');
+  records.setPending(gone.id, { path: '/files/lab.csv', name: 'lab.csv', columns: ['cell_type'], replace: [] }, '/files/lab.csv');
+  await dp.openPicker(dp.rowOf(records.get(gone.id)), { path: '/files/lab.csv', name: 'lab.csv' });
+  eq([dp.picker.open, dp.picker.ticked], [true, []], 'open: nothing ticked, an earlier choice or not');
+  ok(dp.picker.data?.columns.some((c) => c.name === 'cell_type' && c.in_dataset) && !dp.pickable('cell_type'), 'a column in the dataset is off');
+  dp.picker = null;
+  records.setPending(gone.id, null, '/files/lab.csv');
+
+  // Source file not found: a source that can't be read again is marked, and kept past a reload
+  const lost = { ...JSON.parse(JSON.stringify(records.get(gone.id))), id: 'urn:uuid:00000000-0000-4000-8000-000000000002', name: 'far-away', copy: null, source: { kind: 'url', label: 'far.h5ad', url: 'https://example.org/far.h5ad' } };
+  lost.lineage.id = lost.id;
+  records.import([lost], 'skip');
+  eq(dp.rowOf(records.get(lost.id)).status, 'available', 'a URL source: available');
+  const prep = dataset.prepare;
+  dataset.prepare = async () => {
+    throw new Error('404');
+  };
+  await dp.load(dp.rowOf(records.get(lost.id)));
+  dataset.prepare = prep;
+  datasets.loaderOpen = false;
+  records.expect = null;
+  eq(dp.rowOf(records.get(lost.id)).status, 'source-missing', 'unreadable: Source file not found');
+  records.load();
+  eq(dp.rowOf(records.get(lost.id)).status, 'source-missing', 'kept past a reload');
+  has(text(html(DatasetsPage)), 'Source file not found', 'the tag shows');
+
+  // S3: "Not stored · source in S3", Open source again opens the S3 dialog on the bucket and folder
+  records.update(lost.id, { sourceMissing: undefined, source: { kind: 's3', label: 's3://lab-data/lung/far.h5ad' } });
+  const s3row = dp.rowOf(records.get(lost.id));
+  eq(s3row.status, 's3', 'an S3 source');
+  const act = dp.action(s3row);
+  eq([act.short, act.label], ['Open source', 'Open source again'], 'the row button and its tooltip');
+  const h = html(DatasetsPage);
+  has(text(h), 'Source in S3', 'the short tag');
+  has(h, 'title="Not stored · source in S3"', 'the full tag as tooltip');
+  has(h, 'title="Open source again"', 'the button tooltip');
+  await dp.openSourceAgain(s3row);
+  eq(s3connect.form?.bucket, 's3://lab-data/lung/', 'the S3 dialog on the bucket and folder');
+  ok(!JSON.stringify(records.get(lost.id)).match(/secret|token/i), 'no secret kept');
+  s3connect.close();
+
+  // Samples: species per sample (Info lists several), strain kept for the next load, removing a used species asks
+  records.update(lost.id, (x) => {
+    x.info = { organisms: [{ organism: 'Homo sapiens' }, { organism: 'Toxoplasma gondii' }] };
+    x.samples = { col: 'sample_id', rows: [{ id: 's1', strain: '', cells: 10 }, { id: 's2', strain: '', cells: 12 }] };
+  });
+  let row = dp.rowOf(records.get(lost.id));
+  dp.setSampleSpecies(row, ['s1'], 'Toxoplasma gondii');
+  row = dp.rowOf(records.get(lost.id));
+  eq([dp.sampleSpecies(row, 's1'), dp.sampleSpecies(row, 's2')], ['Toxoplasma gondii', ''], 'species per sample');
+  await dp.setSampleStrain(row, ['s1'], 'RH');
+  eq(records.get(lost.id).samples.rows[0].strain, 'RH', 'strain kept');
+  eq(records.get(lost.id).infoEdits?.strain, { from: 'sample_id', map: { s1: 'RH', s2: null } }, 'written on the next load (one map)');
+  dp.show(lost.id, 'samples');
+  dp.togglePick('s1');
+  has(text(html(DatasetsPage)), 'Set species and strain for 1 sample…', 'the bar');
+  dp.bulk = { species: 'Homo sapiens', strain: '' };
+  await dp.applyBulk(dp.rowOf(records.get(lost.id)));
+  eq(dp.sampleSpecies(dp.rowOf(records.get(lost.id)), 's1'), 'Homo sapiens', 'the bar sets it');
+  let removed = false;
+  dp.removeSpecies(dp.rowOf(records.get(lost.id)), 'Homo sapiens', 'Homo sapiens', () => (removed = true));
+  eq([dp.confirm?.kind, dp.confirmView?.title, removed], ['species', '1 sample uses Homo sapiens · remove it from them too?', false], 'removing a used species asks');
+  dp.confirmView.buttons.at(-1).run();
+  ok(removed && !records.get(lost.id).sampleSpecies?.s1, 'removed, and from the sample');
+  records.update(lost.id, (x) => void (x.info = { organisms: [{ organism: 'Homo sapiens' }] }));
+  eq(dp.sampleSpecies(dp.rowOf(records.get(lost.id)), 's2'), 'Homo sapiens', 'one species: every sample has it');
+  dp.back();
+
+  // Duplicate of stored data: no ask
+  const n0 = records.list.length;
+  await dp.duplicate(dp.rowOf(records.get(g.entry)));
+  await settle();
+  eq([dp.confirm, records.list.length], [null, n0 + 1], 'Duplicate: no ask, a new entry');
+  section('10. the visual review fixes');
 }
 
 console.log(`test-datasets-page-ui: ${n} checks passed`);

@@ -14,6 +14,7 @@ import {
   mergeRecords,
   migrateCopies,
   readEntry,
+  writableInfo,
   type DatasetEntry,
   type EntryTable,
   type HistoryBrief,
@@ -194,11 +195,11 @@ class Records {
    *  signature find its entry: the same file (exact hash), or a re-saved one (signature of a raw entry): "Recognized
    *  pbmc_10k_v3.h5ad · opened Dec 20 as pbmc_raw.h5ad · info restored"; else a new entry. `rename`: give the session
    *  dataset the entry's name. Returns once known (work tracked for tests). */
-  opened(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<void> }): Promise<void> {
+  opened(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<boolean> }): Promise<void> {
     return this.track(this.identify(r, hooks));
   }
 
-  private async identify(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<void> }) {
+  private async identify(r: DsRecord, hooks: { rename: (name: string) => void; restoreInfo: (info: Record<string, unknown>) => Promise<boolean> }) {
     const src = r.source;
     const file = src?.kind === 'file' ? src.file : null;
     const summary = dataset.summary;
@@ -240,10 +241,11 @@ class Records {
       });
       if (r.name !== prevName) hooks.rename(prevName);
       if (recognized) {
-        if (e.info && Object.keys(e.info).length) await hooks.restoreInfo(e.info).catch(() => {});
+        const info = { ...writableInfo(e.info ?? {}), ...(e.infoEdits ?? {}) };
+        if (Object.keys(info).length && (await hooks.restoreInfo(info).catch(() => false))) this.update(e.id, { infoEdits: undefined });
         toasts.push('success', T.recognized(fileName, dayText(was), prevName));
       } else if (linked || expected === e) {
-        if (e.infoEdited && e.info) await hooks.restoreInfo(e.info).catch(() => {});
+        await this.applyEdits(e.id, hooks.restoreInfo);
         toasts.push('success', file ? T.loadedLinked(prevName, fileName) : T.loaded(prevName));
       }
       return;
@@ -255,7 +257,7 @@ class Records {
   }
 
   /** The current dataset is about to leave memory, or was saved: what the page shows of it while not open. */
-  captured(r: DsRecord, extra: { info?: Record<string, unknown> | null; samples?: DatasetEntry['samples'] } = {}): Promise<void> {
+  captured(r: DsRecord, extra: { info?: Record<string, unknown> | null; samples?: DatasetEntry['samples']; checklist?: DatasetEntry['checklist'] } = {}): Promise<void> {
     const e = this.ensure(r);
     const s = dataset.summary;
     const hist = done(s?.history).map((h) => ({ time: h.time ?? '', label: this.label(h), details: historyDetails(h) }));
@@ -270,10 +272,16 @@ class Records {
       x.history = hist;
       for (const t of attachedTables) if (!x.tables.some((y) => y.path === t.path)) x.tables = [...x.tables, t];
       if (extra.info !== undefined && extra.info) {
-        x.info = $state.snapshot(extra.info) as Record<string, unknown>;
-        x.infoEdited = undefined;
+        // edits not written into the data yet stay on top
+        const info = $state.snapshot(extra.info) as Record<string, unknown>;
+        for (const [k, v] of Object.entries(x.infoEdits ?? {})) {
+          if (v == null) delete info[k];
+          else info[k] = v;
+        }
+        x.info = info;
       }
       if (extra.samples !== undefined) x.samples = extra.samples;
+      if (extra.checklist?.length) x.checklist = extra.checklist;
     });
     if (!s || s.lazy) return Promise.resolve();
     return this.track(
@@ -324,7 +332,14 @@ class Records {
           inputs.map((i) => ({ rec: this.ensure(i.rec).lineage, name: i.rec.name, cells: { label, value: i.value, barcode: { suffix: `-${i.value}` } } as LineageCells })),
           sig,
         );
-        const made = this.add({ ...this.blank(r, lin), events: [] });
+        // the cells each input gave (its value's count in the label column)
+        const got = await runtime.backend.call('dataset_info.samples', { by: label, columns: [] }).catch(() => null);
+        const inputCells: Record<string, number> = {};
+        inputs.forEach((i, k) => {
+          const n = got?.rows.find((x) => x.key === i.value)?.n;
+          if (n != null) inputCells[lin.derived_from[k].id] = n;
+        });
+        const made = this.add({ ...this.blank(r, lin), events: [], ...(Object.keys(inputCells).length ? { inputCells } : {}) });
         r.entry = made.id;
       })(),
     );
@@ -339,7 +354,7 @@ class Records {
   }
 
   /** The current dataset's info and samples as the Info editor last read them (set by the Datasets page's state). */
-  snapshotInfo: () => { info?: Record<string, unknown> | null; samples?: DatasetEntry['samples'] } = () => ({});
+  snapshotInfo: () => { info?: Record<string, unknown> | null; samples?: DatasetEntry['samples']; checklist?: DatasetEntry['checklist'] } = () => ({});
 
   /** Opened now (from its browser copy or source). */
   entered(id: string) {
@@ -374,8 +389,17 @@ class Records {
         else info[k] = v;
       }
       x.info = info;
-      if (edited) x.infoEdited = true;
+      if (edited) x.infoEdits = { ...(x.infoEdits ?? {}), ...Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v === '' ? null : v])) };
     });
+  }
+
+  /** The info edited while not open, written into the dataset now open (`restore`: the dataset_info step); kept until
+   *  that worked. */
+  async applyEdits(id: string, restore: (info: Record<string, unknown>) => Promise<boolean>): Promise<void> {
+    const edits = this.get(id)?.infoEdits;
+    if (!edits || !Object.keys(edits).length) return;
+    const ok = await restore($state.snapshot(edits) as Record<string, unknown>).catch(() => false);
+    if (ok) this.update(id, (x) => void (x.infoEdits = undefined));
   }
 
   /** Copy this entry's info to its raw source (Update source) / remember that it differs on purpose (Keep). */

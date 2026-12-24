@@ -461,6 +461,8 @@ class Datasets {
     if ((r.backing ?? 'ok') === b) return;
     r.backing = b;
     if (b !== 'ok') log.event(`${r.name} · ${backingTag(b)}`);
+    // the records keep "Source file not found" past this session
+    if (r.entry && (b === 'source-missing' || b === 'ok')) records.update(r.entry, { sourceMissing: b === 'source-missing' ? true : undefined });
   }
 
   /** A load or a merge input of `r` failed: when what it read is gone, `r` is marked and the error is the typed one that
@@ -1170,7 +1172,7 @@ class Datasets {
 
   /** Info kept in the records (a recognized raw file; edits made on the Info tab while it was not open) written into
    *  the current dataset (state/datasetInfo.svelte.ts saves through sclab's dataset_info step). */
-  restoreInfo: (id: string, info: Record<string, unknown>) => Promise<void> = async () => {};
+  restoreInfo: (id: string, info: Record<string, unknown>) => Promise<boolean> = async () => false;
 
   private uniqueName(base: string): string {
     const used = (n: string) => this.list.some((d) => d.name.toLowerCase() === n.toLowerCase());
@@ -1293,7 +1295,8 @@ class Datasets {
     const e = records.of(r);
     if (e) {
       records.entered(e.id);
-      if (e.infoEdited && e.info) await this.restoreInfo(r.id, e.info).catch(() => {});
+      // once this load's job is over (Edit Dataset Info is a step of its own)
+      void records.applyEdits(e.id, (info) => this.restoreInfo(r.id, info));
     }
   }
 
@@ -1807,7 +1810,8 @@ class Datasets {
     const rows = this.rows(typeof ids === 'string' ? [ids] : ids, (d) => this.unloadBlock(d));
     if (!rows.length) return null;
     this.closeMenu();
-    if (rows.some((d) => this.editOf(d) === 'Modified')) {
+    // a dataset with no browser copy gets one (nothing is lost); changes since a copy are
+    if (rows.some((d) => this.editOf(d) === 'Modified' && !this.copiedOnUnload(d))) {
       this.dialog = { kind: 'unload', ids: rows.map((d) => d.id) };
       return null;
     }
@@ -1838,6 +1842,15 @@ class Datasets {
     }
     if (cur) {
       views.autosave();
+      // Unload keeps the last browser copy (Stored); one with none is written first
+      if (this.copiedOnUnload(cur)) {
+        try {
+          await this.writeCopy(cur);
+        } catch (e) {
+          toasts.push('error', `Can't unload · ${firstLine(toErrorInfo(e).message)}`);
+          return;
+        }
+      }
       await this.measure(cur);
       freed += cur.bytes;
       // what the page shows of it while not open
@@ -1856,6 +1869,11 @@ class Datasets {
       if (this.currentId === next.id) text += DS_ACT_TEXT.switched(next.name);
     }
     toasts.push('info', text);
+  }
+
+  /** Unload writes `r`'s browser copy first: the current one, with none yet, where browser storage is used. */
+  private copiedOnUnload(r: DsRecord): boolean {
+    return r.id === this.currentId && r.copy == null && !this.noStore && !dataset.lazy;
   }
 
   /** Remove (one or several): always asks. */

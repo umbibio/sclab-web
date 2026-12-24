@@ -10,6 +10,8 @@ import { saveBlob } from '../download';
 import { COMMON_NAMES, shortName } from '../references';
 import { sizeText } from '../memory';
 import { pickFile } from '../storage/backing';
+import { duplicateCheck, DS_TEXT } from '../pages';
+import { memoryPage } from './memoryPage.svelte';
 import type { StoredCopy } from '../storage/copies';
 import {
   chainOf,
@@ -28,6 +30,7 @@ import {
   statusTags,
   treeOf,
   whenText,
+  writableInfo,
   type DatasetEntry,
   type EntryStatus,
   type EntryTable,
@@ -40,7 +43,11 @@ import { copyId, datasets, type DsRecord } from './datasets.svelte';
 import { genomeStore } from './genomes.svelte';
 import { library } from './references.svelte';
 import { datasetOrg } from './organism.svelte';
+import { picker } from './picker.svelte';
 import { records } from './records.svelte';
+import { s3 } from './s3.svelte';
+import { s3conn } from './s3conn.svelte';
+import { s3connect } from './s3connect.svelte';
 import { runtime, toErrorInfo } from './runtime.svelte';
 import { steps } from './steps.svelte';
 import { toasts } from './toasts.svelte';
@@ -91,6 +98,8 @@ export type Confirm =
   | { kind: 'remove'; id: string }
   | { kind: 'delete-copy'; id: string }
   | { kind: 'import'; records: DatasetEntry[]; existing: number }
+  | { kind: 'duplicate'; id: string; line: string }
+  | { kind: 'species'; id: string; line: string; run: () => void }
   | null;
 
 /** The column picker (a dialog on Summary). */
@@ -126,21 +135,30 @@ class DatasetsPage {
   treeOpen = $state(false);
   /** Info's checklist popover */
   checkOpen = $state(false);
+  /** Samples tab: the samples ticked (their keys), and the bar's form open */
+  picked = $state<string[]>([]);
+  bulk = $state<{ species: string; strain: string } | null>(null);
 
   constructor() {
     // the records' copy of the current dataset's info and samples (the Info editor's last read)
     records.snapshotInfo = () => {
       const d = dsInfo.data;
       if (!d || dsInfo.forCurrent === false) return {};
-      return { info: d.info, samples: this.samplesOf() };
+      return { info: d.info, samples: this.samplesOf(), checklist: dsInfo.items.map((i) => ({ ...i })) };
     };
     // info kept in the records goes into the dataset through sclab's dataset_info step
+    // (only the values: an obs column's summary is not one); true when the dataset holds them after
     datasets.restoreInfo = async (id, info) => {
-      if (id !== datasets.currentId) return;
+      await this.until(() => datasets.currentId !== id || (steps.canRunBasic && !dataset.pending), 120000);
+      if (id !== datasets.currentId) return false;
       await dsInfo.ensure();
-      const now = dsInfo.info;
-      const patch = Object.fromEntries(Object.entries(info).filter(([k, v]) => JSON.stringify(now[k] ?? null) !== JSON.stringify(v ?? null)));
+      const want = writableInfo(info);
+      const same = (k: string) => JSON.stringify(dsInfo.info[k] ?? null) === JSON.stringify(want[k] ?? null);
+      const patch = Object.fromEntries(Object.keys(want).filter((k) => !same(k)).map((k) => [k, want[k] ?? null]));
+      dsInfo.error = '';
       if (Object.keys(patch).length) await dsInfo.save(patch);
+      // written is enough: an obs field (a value for every cell, a per-sample map) reads back as the column's summary
+      return id === datasets.currentId && !dsInfo.error;
     };
   }
 
@@ -165,6 +183,7 @@ class DatasetsPage {
     if (e.copy && !e.copyLost) return 'stored';
     if (e.copy && e.copyLost) return 'copy-lost';
     if (e.sourceMissing) return 'source-missing';
+    if (e.source?.kind === 's3') return 's3';
     if (reloadSource(e.source)) return 'available';
     return 'record';
   }
@@ -311,22 +330,26 @@ class DatasetsPage {
 
   // ------------------------------------------------------------ actions
 
-  /** The one action a row shows, by its status. */
-  action(row: DsRow): { label: string; run: () => void } {
+  /** The one action a row shows, by its status (`short`: the list's button, the label its tooltip). */
+  action(row: DsRow): { label: string; short: string; run: () => void } {
     const { r, e } = row;
+    const again = { label: T.openSource, short: T.openSourceShort, run: () => void this.openSourceAgain(row) };
+    const act = (label: string, run: () => void) => ({ label, short: label, run });
     switch (row.status) {
       case 'open':
-        return row.current ? { label: T.analyze, run: () => ui.goto('analyze') } : { label: T.switchTo, run: () => void this.switchTo(row) };
+        return row.current ? act(T.analyze, () => ui.goto('analyze')) : act(T.switchTo, () => void this.switchTo(row));
       case 'stored':
       case 'available':
-        return { label: T.load, run: () => void this.load(row) };
+        return act(T.load, () => void this.load(row));
+      case 's3':
+        return again;
       case 'copy-lost':
-        if (r?.source || reloadSource(e.source)) return { label: T.openSource, run: () => void this.openSourceAgain(row) };
-        return { label: T.openFile, run: () => this.openFile(row) };
+        if (r?.source || reloadSource(e.source) || e.source?.kind === 's3') return again;
+        return act(T.openFile, () => this.openFile(row));
       case 'source-missing':
-        return { label: T.locate, run: () => void this.locate(row) };
+        return act(T.locate, () => void this.locate(row));
       default:
-        return { label: T.openFile, run: () => this.openFile(row) };
+        return act(T.openFile, () => this.openFile(row));
     }
   }
 
@@ -377,6 +400,8 @@ class DatasetsPage {
     this.tab = tab;
     this.treeOpen = false;
     this.checkOpen = false;
+    this.picked = [];
+    this.bulk = null;
     if (tab !== 'summary' || this.sessionOf(id)?.id === datasets.currentId) void dsInfo.ensure();
   }
 
@@ -415,21 +440,19 @@ class DatasetsPage {
     else {
       const src = reloadSource(e.source);
       if (!src) return this.openFile(row);
-      records.expect = e.id;
-      datasets.add('datasets');
-      try {
-        await dataset.prepare(src);
-      } catch {
-        /* the loader shows it */
-      }
+      if (e.pending.length) void this.afterLoad(e.id, true);
+      await this.readAgain(e, src);
+      return;
     }
     if (e.pending.length) void this.afterLoad(e.id);
   }
 
   /** Once the entry is loaded and current: the columns chosen before (Add on open), one Attach Metadata step per
    *  table, and the toast "Loaded pbmc-12k · attached 2 columns from lab-pool". */
-  async afterLoad(id: string) {
-    await this.until(() => datasets.current?.entry === id && !steps.busy && !dataset.pending && !records.busy);
+  async afterLoad(id: string, viaLoader = false) {
+    // through the loader: gives up when nothing is being opened for it any more (the loader closed)
+    const gaveUp = () => viaLoader && records.expect !== id && datasets.current?.entry !== id && !datasets.loaderOpen && !dataset.pending && !dataset.opening;
+    await this.until(() => (datasets.current?.entry === id && !steps.busy && !dataset.pending && !records.busy) || gaveUp());
     const e = records.get(id);
     const pend = e?.pending ?? [];
     if (datasets.current?.entry !== id || !pend.length) return;
@@ -463,12 +486,46 @@ class DatasetsPage {
 
   /** "Open source again": a session dataset reads its source; an entry not in this session: the loader on it. */
   async openSourceAgain(row: DsRow) {
+    if (row.e.source?.kind === 's3' && !row.r?.source) return this.openS3(row);
+    if (row.e.pending.length) void this.afterLoad(row.e.id, !row.r?.source);
     if (row.r?.source) return datasets.openSourceAgain(row.r.id);
     const src = reloadSource(row.e.source);
     if (!src) return this.openFile(row);
-    records.expect = row.e.id;
+    await this.readAgain(row.e, src);
+  }
+
+  /** The loader on an entry's source (a server file, a URL); unreadable: "Source file not found" (the loader shows why). */
+  private async readAgain(e: DatasetEntry, src: DatasetSource) {
+    records.expect = e.id;
     datasets.add('datasets');
-    await dataset.prepare(src).catch(() => {});
+    try {
+      await dataset.prepare(src);
+    } catch {
+      records.update(e.id, { sourceMissing: true });
+    }
+  }
+
+  /** "Open source again" of an S3 source: the S3 access dialog on its bucket and folder (the key ID of a known
+   *  connection; no secret is kept), then the picker lists that folder; what opens is linked to this entry. */
+  openS3(row: DsRow) {
+    const m = /^s3:\/\/([^/]+)\/(.*)$/.exec(row.e.source?.label ?? '');
+    if (!m) return this.openFile(row);
+    const [, bucket, key] = m;
+    const dir = key.slice(0, key.lastIndexOf('/') + 1);
+    const conn = s3conn.list.find((c) => c.bucket === bucket);
+    const id = row.e.id;
+    s3connect.open({
+      mode: conn ? (s3conn.secretOf(conn) ? 'edit' : 'reconnect') : 'new',
+      conn,
+      done: (loc) => {
+        records.expect = id;
+        datasets.add('datasets');
+        picker.tab = 's3';
+        void s3.open(loc, false);
+        if (records.get(id)?.pending.length) void this.afterLoad(id, true);
+      },
+    });
+    if (s3connect.form) s3connect.form.bucket = `s3://${bucket}/${dir}`;
   }
 
   /** "Locate file…": pick the source file again (linked, not loaded). */
@@ -477,11 +534,13 @@ class DatasetsPage {
     else this.openFile(row);
   }
 
-  /** "Open…" (a record only): the loader; the file opened is linked to this entry ("Loaded x · linked file"). */
+  /** "Open…" (a record only): the loader; the file opened is linked to this entry ("Loaded x · linked file"), then its
+   *  Add on open columns are attached. */
   openFile(row: DsRow) {
     if (datasets.block) return;
     records.expect = row.e.id;
     datasets.add('datasets');
+    if (row.e.pending.length) void this.afterLoad(row.e.id, true);
   }
 
   async download(row: DsRow) {
@@ -491,10 +550,23 @@ class DatasetsPage {
     await datasets.exportRow(r.id);
   }
 
-  async duplicate(row: DsRow) {
+  /** Duplicate: a copy of stored data is made without loading (no ask); a second copy in memory (a kernel) asks only
+   *  when it would go over the memory limit ("Duplicate pbmc-12k? · uses about 1.4 GB · 3.5 of 4.0 GB after"). */
+  async duplicate(row: DsRow, confirmed = false) {
     this.menu = null;
     const r = row.r ?? this.adopt(row.e) ?? undefined;
     if (!r) return;
+    if (!confirmed && datasets.noStore && datasets.isLive(r)) {
+      await memoryPage.refresh();
+      const rep = memoryPage.report;
+      const live = datasets.liveOf(r);
+      const bytes = rep?.datasets.find((x) => (live && x.id === live) || (r.id === datasets.currentId && x.active))?.bytes ?? r.bytes ?? 0;
+      const c = duplicateCheck(rep?.used, rep?.limit, bytes);
+      if (c.after != null && rep?.limit && c.after > rep.limit) {
+        this.confirm = { kind: 'duplicate', id: row.id, line: DS_TEXT.dupConfirm(r.name, bytes, c.after, rep.limit) };
+        return;
+      }
+    }
     const made = await datasets.duplicate(r.id);
     if (made?.entry) records.update(made.entry, { openedAt: Date.now() });
   }
@@ -527,6 +599,12 @@ class DatasetsPage {
     }
     const row = this.row(c.id);
     if (!row) return null;
+    if (c.kind === 'species') {
+      return { title: c.line, line: '', buttons: [cancel, { label: T.remove, run: () => ((this.confirm = null), c.run()), kind: 'danger' }] };
+    }
+    if (c.kind === 'duplicate') {
+      return { title: c.line, line: '', buttons: [cancel, { label: T.duplicate, run: () => ((this.confirm = null), void this.duplicate(row, true)), kind: 'primary' }] };
+    }
     if (c.kind === 'remove') {
       const copy = row.e.copy && !row.e.copyLost ? (row.e.copy.bytes ?? row.r?.copy ?? 0) : (row.r?.copy ?? null);
       const parts = [copy != null ? T.removeCopy(sizeText(copy)) : T.removeInfo, ...(row.unsaved ? [T.removeUnsaved] : []), row.status === 'source-missing' ? T.sourceMissingAlready : T.sourceStays];
@@ -672,7 +750,7 @@ class DatasetsPage {
     return d.map((p) => {
       const e = records.get(p.id);
       const r = e ? this.rowOf(e) : null;
-      return { id: p.id, name: e?.name ?? p.name ?? '', listed: !!e, note: r ? statusTags(r.status, false)[0].label : T.notInList, cells: e?.shape?.[0] ?? null };
+      return { id: p.id, name: e?.name ?? p.name ?? '', listed: !!e, note: r ? statusTags(r.status, false)[0].label : T.notInList, cells: row.e.inputCells?.[p.id] ?? e?.shape?.[0] ?? null };
     });
   }
 
@@ -707,10 +785,11 @@ class DatasetsPage {
 
   // ------------------------------------------------------------ the column picker
 
-  /** Choose columns… / Attach… / Change: the picker, nothing ticked (an earlier Add on open choice: ticked again). */
+  /** Choose columns… / Attach… / Change: the picker, nothing ticked (Change on a dataset not open: its Add on open
+   *  choice ticked again). Columns already in the dataset are off ("in dataset") and never ticked. */
   async openPicker(row: DsRow, t: { path: string; name: string }) {
     const open = row.current;
-    const had = row.e.pending.find((p) => p.path === t.path);
+    const had = open ? undefined : row.e.pending.find((p) => p.path === t.path);
     this.picker = { entry: row.id, path: t.path, name: t.name, open, data: null, error: '', ticked: had ? [...had.columns] : [], replace: had ? [...had.replace] : [], had: !!had };
     const known = this.attachable(row).find((x) => x.path === t.path);
     if (open) {
@@ -718,12 +797,22 @@ class DatasetsPage {
         const data = await runtime.backend.call('table.columns', { path: t.path });
         if (this.picker?.path !== t.path) return;
         this.picker.data = data;
+        this.dropUnpickable();
         const fresh = data.columns.filter((c) => !c.in_dataset).length;
         records.noteTable(row.id, { path: t.path, name: t.name, ...(known?.own ? { attached: known.attached } : {}), match: { matched: data.matched, total: data.total, fresh }, cols: data });
       } catch (e) {
         if (this.picker) this.picker.error = toErrorInfo(e).message;
       }
-    } else if (known?.cols) this.picker.data = known.cols;
+    } else if (known?.cols) {
+      this.picker.data = known.cols;
+      this.dropUnpickable();
+    }
+  }
+
+  /** Ticks only on columns that can be ticked. */
+  private dropUnpickable() {
+    const p = this.picker;
+    if (p) p.ticked = p.ticked.filter((x) => this.pickable(x));
   }
 
   /** Columns that can be ticked: not in the dataset, or in it with other values and Replace ticked. */
@@ -831,6 +920,88 @@ class DatasetsPage {
   samples(row: DsRow): DatasetEntry['samples'] {
     if (row.current && dsInfo.data) return this.samplesOf();
     return row.e.samples;
+  }
+
+  /** Info › Species in sample of a dataset. */
+  speciesIn(row: DsRow): { organism: string; strain: string }[] {
+    const info = this.infoFor(row.e, row.r);
+    return Array.isArray(info?.organisms) ? (info!.organisms as { organism?: unknown; strain?: unknown }[]).map((o) => ({ organism: String(o.organism ?? ''), strain: String(o.strain ?? '') })).filter((o) => o.organism) : [];
+  }
+
+  /** A sample's species: Info's one species, else the one set for it ('' none). */
+  sampleSpecies(row: DsRow, key: string): string {
+    const list = this.speciesIn(row);
+    if (list.length === 1) return list[0].organism;
+    const v = row.e.sampleSpecies?.[key] ?? '';
+    return list.some((o) => o.organism === v) ? v : '';
+  }
+
+  setSampleSpecies(row: DsRow, keys: string[], organism: string) {
+    records.update(row.id, (x) => {
+      const m = { ...(x.sampleSpecies ?? {}) };
+      for (const k of keys) {
+        if (organism) m[k] = organism;
+        else delete m[k];
+      }
+      x.sampleSpecies = m;
+    });
+  }
+
+  /** Samples' strain: the open dataset's obs strain (sclab's Edit Dataset Info, one map from the sample column);
+   *  another's in its record, written into the data on its next load. */
+  async setSampleStrain(row: DsRow, keys: string[], strain: string) {
+    const v = strain.trim() || null;
+    if (row.current && dsInfo.data && dsInfo.forCurrent) {
+      await dsInfo.writeRows({ strain: Object.fromEntries(keys.map((k) => [k, v])) }, true);
+      return;
+    }
+    const s = row.e.samples;
+    if (!s?.col) return;
+    const col = s.col;
+    records.update(row.id, (x) => {
+      const rows = s.rows.map((r) => (keys.includes(r.id) ? { ...r, strain: v ?? '' } : r));
+      x.samples = { col, rows };
+      x.infoEdits = { ...(x.infoEdits ?? {}), strain: { from: col, map: Object.fromEntries(rows.map((r) => [r.id, r.strain || null])) } };
+    });
+  }
+
+  togglePick(key: string) {
+    this.picked = this.picked.includes(key) ? this.picked.filter((k) => k !== key) : [...this.picked, key];
+    if (!this.picked.length) this.bulk = null;
+  }
+
+  pickAll(keys: string[]) {
+    this.picked = this.picked.length === keys.length ? [] : [...keys];
+    if (!this.picked.length) this.bulk = null;
+  }
+
+  /** The bar's Apply: species (when Info lists several) and strain for the samples ticked. */
+  async applyBulk(row: DsRow) {
+    const b = this.bulk;
+    const keys = [...this.picked];
+    if (!b || !keys.length) return;
+    this.bulk = null;
+    this.picked = [];
+    if (this.speciesIn(row).length > 1 && b.species) this.setSampleSpecies(row, keys, b.species);
+    if (b.strain.trim()) await this.setSampleStrain(row, keys, b.strain);
+  }
+
+  /** Info's × on a species: samples that use it ask first ("2 samples use Toxoplasma gondii · remove it from them
+   *  too?"); then they lose it. `remove`: the Info edit. */
+  removeSpecies(row: DsRow, organism: string, name: string, remove: () => void) {
+    const keys = Object.entries(row.e.sampleSpecies ?? {})
+      .filter(([, v]) => v === organism)
+      .map(([k]) => k);
+    if (!keys.length) return remove();
+    this.confirm = {
+      kind: 'species',
+      id: row.id,
+      line: T.speciesUsed(keys.length, name),
+      run: () => {
+        this.setSampleSpecies(row, keys, '');
+        remove();
+      },
+    };
   }
 
   /** History, newest first: the current dataset's now (with the records' events), another's as last open. */
