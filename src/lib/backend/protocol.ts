@@ -1690,6 +1690,26 @@ export interface StagedTable extends StagedFile {
   rel: string;
 }
 
+/** lineage.signature (STAND-IN for sclab.lineage). */
+export interface LineageSignature {
+  content_signature: string;
+  signature_layer: 'counts' | 'X';
+  history_hash: string;
+  n_obs: number;
+  n_vars: number;
+}
+
+/** table.columns: the column picker's view of a cell table. */
+export interface TableColumns {
+  name: string;
+  on: string;
+  n_rows: number;
+  /** cells with a row in the table, of `total` */
+  matched: number;
+  total: number;
+  columns: { name: string; type: 'category' | 'number' | 'text'; samples: string[]; in_dataset: boolean; differs: boolean }[];
+}
+
 /** A metadata table as Attach Metadata previews it (`table.preview`). */
 export interface TablePreview {
   /** file name */
@@ -1892,6 +1912,18 @@ export interface Methods {
   /** The Samples tab's rows of row column `by`, `columns`' value per row ("mixed": not one value). ValueError: no such
    *  row column. */
   'dataset_info.samples': { params: { by: string; columns?: string[] }; result: InfoSamples };
+  /** STAND-IN (sclab lineage; docs/contracts/datasets-page.md): the open dataset's content signature `cs1:<sha256 hex>`
+   *  (n_obs, n_vars, the sorted obs and var names, the count total of layer "counts", else X), `signature_layer`, the
+   *  History hash and the shape (src/py/sclab_web/lineage.py). Nothing is written into the dataset. ValueError for a
+   *  dataset open in view only. */
+  'lineage.signature': { params: Record<string, never>; result: LineageSignature };
+  /** A raw file's exact SHA-256 (the lineage record's `file_sha256`): JS only, streamed in slices (the Pyodide worker;
+   *  the kernel client and the mock in the page), never the whole file in memory. Progress "Reading" in bytes. */
+  'file.sha256': { params: { file: Blob }; result: { sha256: string; bytes: number } };
+  /** The Datasets page's column picker: library table `path` matched to the open dataset's cells on `on` (null: the
+   *  column holding the most cell names); its other columns with a type tag, 2-3 sample values, `in_dataset` and
+   *  `differs` (a cell column of that name with other values). ValueError with the reason when unreadable. */
+  'table.columns': { params: { path: string; on?: string | null }; result: TableColumns };
   /** sclab dev50 Session.store_selection: an arbitrary selection ("as mask", positions in obs order) → its id for filter_rows / apply_label params.mask */
   'selection.store': { params: { indices: number[] }; result: { id: string } };
   /** sclab dev50 Session.selection_count: dry run of filter_rows (reason: "No cells left", "Load the data into memory first", a missing column) */
