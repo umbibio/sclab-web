@@ -618,7 +618,7 @@ def dataset_inspect(path: str):
         return info
     with h5py.File(path, "r") as f:
         if (nnz := _tenx_h5_nnz(f)) is not None:  # 10x Genomics HDF5: Cell Ranger 3+ ("matrix") or legacy (a group per genome)
-            from sclab._io import peek_shape
+            from sclab.io import peek_shape
 
             shape = peek_shape(path)  # what read_adata reads: Gene Expression features, a legacy file's genomes side by side
             genomes = getattr(shape, "genomes", None) or []
@@ -704,8 +704,7 @@ def _mtx_inspect(path: str) -> dict:
     import os
     from pathlib import Path
 
-    from sclab._io import peek_shape
-    from sclab.io import mtx_missing
+    from sclab.io import mtx_missing, peek_shape
 
     files = [p for p in Path(path).iterdir() if p.is_file()]
     info = {"format": "other", "format_label": "Folder", "bytes": int(sum(p.stat().st_size for p in files)),
@@ -1290,17 +1289,23 @@ def _session():
     return S.session
 
 
+def _features() -> dict[str, dict]:
+    """sclab's optional features by name (``sclab.features()``: pip names, steps, ...)."""
+    from sclab import features
+
+    return {f["name"]: f for f in features()}
+
+
 def _install_for(needs: list | None) -> dict | None:
     """The on-demand feature that makes an unavailable step (or the selected option) available: from sclab's
     ``needs`` (pip names: steps()' and panel_state()'s, for the option selected). Only features this build bundles
     count, so impossible ones (R) never get an offer."""
     if not needs:
         return None
-    from sclab._compat import FEATURES
-
+    features = _features()
     for feature, info in S.installable.items():
-        f = FEATURES.get(feature)
-        pips = f.pip if f else (feature,)
+        f = features.get(feature)
+        pips = f["pip"] if f else (feature,)
         hit = any(p in needs for p in pips)
         if hit and not _feature_installed(feature):
             return {"feature": feature, "label": feature, "bytes": int(info.get("bytes", 0))}
@@ -1310,11 +1315,10 @@ def _install_for(needs: list | None) -> dict | None:
 def _bundled_feature(needs: list) -> str | None:
     """The bundled on-demand feature that provides ``needs`` (pip names), installed or not; None if this build
     can't install them (R, packages not built for Pyodide)."""
-    from sclab._compat import FEATURES
-
+    features = _features()
     for feature in S.installable:
-        f = FEATURES.get(feature)
-        if any(p in needs for p in (f.pip if f else (feature,))):
+        f = features.get(feature)
+        if any(p in needs for p in (f["pip"] if f else (feature,))):
             return feature
     return None
 
@@ -1328,7 +1332,7 @@ def _in_kernel() -> bool:
     return S.environment == "kernel"
 
 
-# the Python packages that bridge to R (sclab's FEATURES "R" and "scDblFinder"; pkginstall.NOT_FROM_APP): an option or
+# the Python packages that bridge to R (sclab's features "R" and "scDblFinder"; pkginstall.NOT_FROM_APP): an option or
 # a feature that needs them runs in R
 _R_BRIDGE = frozenset({"rpy2", "anndata2ri"})
 _R_PRESENT: bool | None = None
@@ -1927,27 +1931,22 @@ def _closure(names) -> list[str]:
 def _step_titles() -> dict[str, str]:
     """Step name -> the title the app shows: sclab's registered steps (their modules stay
     unimported), then the session's own."""
-    from sclab._methods_registry import get_sclab_methods
-    from sclab.dataset.processor.schema import step_title
+    from sclab.methods import list_steps
 
     from . import plugins
 
     plugins.load()
-    out = {}
-    for methods in get_sclab_methods(load=False).values():
-        for m in methods:
-            out[m.name] = step_title(m)
+    out = {s["name"]: s["label"] for s in list_steps() if not s["reserved"]}
     if S.session is not None:
         for st in S.session.steps():
             out[st["name"]] = st["label"]
     return out
 
 
-def _used_by(feature: str, titles: dict[str, str]) -> list[dict]:
-    """The steps that need ``feature``: sclab's ``Feature.steps`` (dev38; kept in sync with its registry by a test)."""
-    from sclab._compat import FEATURES
-
-    names = getattr(FEATURES.get(feature), "steps", None) or ()
+def _used_by(feature: dict | None, titles: dict[str, str]) -> list[dict]:
+    """The steps that need ``feature`` (one of ``_features()``): its ``steps`` (sclab keeps them in sync with its
+    registry by a test)."""
+    names = (feature or {}).get("steps") or ()
     return [{"step": n, "title": titles.get(n, n)} for n in names if n in titles]
 
 
@@ -1964,6 +1963,7 @@ def packages_list():
     core = _closure(S.core)
     seen = set(core)
     features = []
+    known = _features()
     for feature, info in S.installable.items():
         pkgs = info.get("packages", [])
         names = [n for n in _closure(pkgs) if n not in seen] if S.lock else list(pkgs)
@@ -1973,7 +1973,7 @@ def packages_list():
                 "packages": [{"name": n, "version": _version(n)} for n in names],
                 "bytes": int(info.get("bytes", 0)),
                 "installed": _feature_installed(feature),
-                "used_by": _used_by(feature, titles),
+                "used_by": _used_by(known.get(feature), titles),
             }
         )
     return {
@@ -1991,18 +1991,16 @@ def _kernel_packages(titles: dict[str, str]) -> dict:
     """packages.list in a Jupyter kernel: sclab's optional features that steps use (its pip names with the kernel's
     versions, None when missing; nothing to download), and the main packages. The features that run in R (rpy2) only
     where R is there (_r_present): elsewhere their install command can't make them work."""
-    from sclab._compat import FEATURES
-
     features = []
     r_ok = _r_present()
-    for feature, f in FEATURES.items():
-        used = _used_by(feature, titles)
-        if not used or (not r_ok and _needs_r(f.pip)):
+    for feature, f in _features().items():
+        used = _used_by(f, titles)
+        if not used or (not r_ok and _needs_r(f["pip"])):
             continue
         features.append(
             {
                 "feature": feature,
-                "packages": [{"name": n, "version": _version(n)} for n in f.pip],
+                "packages": [{"name": n, "version": _version(n)} for n in f["pip"]],
                 "bytes": 0,
                 "installed": _feature_installed(feature),
                 "used_by": used,
@@ -2202,15 +2200,13 @@ def _resources():
     return resources
 
 
-def _resource(name: str):
+def _resource(name: str) -> dict:
+    """The registered resource ``name``, as ``resources.available()`` gives it; KeyError for an unknown name."""
     res = _resources()
-    if res is None or name not in res._registry:
+    r = None if res is None else next((r for r in res.available() if r["name"] == name), None)
+    if r is None:
         raise KeyError(f"No resource {name!r}")
-    return res._registry[name]
-
-
-def _resource_cached(r) -> bool:
-    return _resources()._path(r).is_file()
+    return r
 
 
 def _with_cached(items) -> list:
@@ -2219,8 +2215,7 @@ def _with_cached(items) -> list:
     res = _resources()
     out = []
     for d in items or []:
-        r = res._registry.get(d.get("name")) if res is not None and isinstance(d, dict) else None
-        out.append({**d, "cached": bool(r is not None and _resource_cached(r))})
+        out.append({**d, "cached": res is not None and isinstance(d, dict) and res.is_cached(d.get("name"))})
     return out
 
 
@@ -2239,10 +2234,7 @@ def resource_path(path) -> str | None:
     if res is None or not isinstance(path, str) or not path or "\x00" in path or "://" in path:
         return None
     name = res.name_of(path)
-    if name is None:
-        return None
-    p = res._path(res._registry[name])
-    return str(p) if p.is_file() else None
+    return res.path(name) if name is not None and res.is_cached(name) else None
 
 
 def resource_local(entry: Any) -> Any:
@@ -2256,13 +2248,12 @@ def resource_local(entry: Any) -> Any:
     out = params
     for p in file_params(entry.get("step")):
         name = params.get(f"{p.prefix}_resource")
-        if not isinstance(name, str) or name not in res._registry:
+        if not isinstance(name, str) or res.path(name) is None:
             continue
-        path = res._path(res._registry[name])
-        if not path.is_file() and sys.platform != "emscripten":
-            path = res.get(name, progress=_download_progress(name))
-        if path.is_file():
-            out = {**out, p.name: str(path)}
+        if not res.is_cached(name) and sys.platform != "emscripten":
+            res.get(name, progress=_download_progress(name))
+        if res.is_cached(name):
+            out = {**out, p.name: res.path(name)}
     return entry if out is params else {**entry, "params": out}
 
 
@@ -2282,9 +2273,8 @@ def _download_progress(name: str):
     return progress
 
 
-def _resource_info(r) -> dict:
-    keys = ("name", "url", "sha256", "filename", "kind", "license", "citation", "description", "size", "plugin")
-    return {**{k: getattr(r, k) for k in keys}, "cached": _resource_cached(r)}
+def _resource_info(r: dict) -> dict:
+    return {**r, "cached": _resources().is_cached(r["name"])}
 
 
 @method("resources.list")
@@ -2294,7 +2284,7 @@ def resources_list(kind: str | None = None):
     res = _resources()
     if res is None:
         return []
-    return [_resource_info(r) for r in res._registry.values() if kind is None or r.kind == kind]
+    return [_resource_info(r) for r in res.available(kind)]
 
 
 @method("resources.info")
@@ -2302,7 +2292,7 @@ def resources_info(name: str):
     """One resource as resources.list gives it, plus ``path``: where its file is (or goes) in sclab's cache. The
     Pyodide worker reads it to download the file itself (resources.get's ``staged``). KeyError for an unknown name."""
     r = _resource(name)
-    return {**_resource_info(r), "path": str(_resources()._path(r))}
+    return {**_resource_info(r), "path": _resources().path(name)}
 
 
 @method("resources.get")
@@ -2315,16 +2305,16 @@ def resources_get(name: str, staged: str | None = None):
 
     res = _resources()
     r = _resource(name)
-    path = res._path(r)
+    path = Path(res.path(name))
     fetched = not path.is_file()
     if fetched and staged:
         import hashlib
 
         with open(staged, "rb") as f:
             got = hashlib.file_digest(f, "sha256").hexdigest()
-        if got != r.sha256:
+        if got != r["sha256"]:
             Path(staged).unlink(missing_ok=True)
-            raise ValueError(f"Resource {name!r}: the download has sha256 {got}, not the registered {r.sha256}")
+            raise ValueError(f"Resource {name!r}: the download has sha256 {got}, not the registered {r['sha256']}")
         path.parent.mkdir(parents=True, exist_ok=True)
         os.replace(staged, path)
     elif fetched:
@@ -2400,19 +2390,16 @@ def plot_presets():
 
 
 def _readers() -> dict:
-    """The file suffixes sclab reads (sclab dev76 ``sclab._readers``: its own, then the plugins' registered readers):
+    """The file suffixes sclab reads (``sclab.io.readers``: its own, then the plugins' registered readers):
     ``{"adata": [...], "table": [...], "labels": {suffix: format name}}``, ``labels`` for the plugins' dataset types
     (the size check's Format, plugin_reader); None for an older sclab."""
     try:
-        from sclab._readers import ADATA_SUFFIXES, adata_suffixes, reader_for, table_suffixes
+        from sclab.io import readers
     except ImportError:
         return None
-    labels = {}
-    for s in adata_suffixes()[len(ADATA_SUFFIXES) :]:
-        reader = reader_for(f"x{s}", "adata")
-        if reader is not None:
-            labels[s] = _plugin_format_label(reader, s)
-    return {"adata": list(adata_suffixes()), "table": list(table_suffixes()), "labels": labels}
+    adata = readers("adata")
+    labels = {r["suffix"]: _plugin_format_label(r, r["suffix"]) for r in adata if r["plugin"] != "sclab"}
+    return {"adata": [r["suffix"] for r in adata], "table": [r["suffix"] for r in readers("table")], "labels": labels}
 
 
 def plugin_reader(path: str):
@@ -2420,23 +2407,24 @@ def plugin_reader(path: str):
     or a URL) with, and the suffix it registered: ``(reader, suffix)``; None for sclab's own types (read_adata matches
     those first) and an older sclab. A plugin's type is a file: read in full (a reader declares no view-only read)."""
     try:
-        from sclab._readers import ADATA_SUFFIXES, adata_suffixes, reader_for
+        from sclab.io import readers
     except ImportError:
         return None
     name = str(path).split("?", 1)[0].split("#", 1)[0].rstrip("/").rsplit("/", 1)[-1]
-    if os.path.splitext(name)[1] in ADATA_SUFFIXES:
+    types = readers("adata")
+    if os.path.splitext(name)[1] in {r["suffix"] for r in types if r["plugin"] == "sclab"}:
         return None
-    reader = reader_for(name, "adata")
-    if reader is None:
+    found = [r for r in types if r["plugin"] != "sclab" and name.lower().endswith(r["suffix"])]
+    if not found:
         return None
-    suffix = max((s for s in adata_suffixes()[len(ADATA_SUFFIXES) :] if name.lower().endswith(s)), key=len)
-    return reader, suffix
+    reader = max(found, key=lambda r: len(r["suffix"]))  # the longest suffix, as read_adata picks it
+    return reader, reader["suffix"]
 
 
-def _plugin_format_label(reader, suffix: str) -> str:
+def _plugin_format_label(reader: dict, suffix: str) -> str:
     """A plugin's dataset type as the size check names it: "Loom .loom · sclab_loom" (its label, the suffix, the
     plugin)."""
-    return f"{reader.label} {suffix}" + (f" · {reader.plugin}" if reader.plugin else "")
+    return f"{reader['label']} {suffix}" + (f" · {reader['plugin']}" if reader["plugin"] else "")
 
 
 @method("step.run")
@@ -2915,10 +2903,10 @@ def estimate_shape(n_obs: int, n_vars: int, nnz: int):
     plain = sclab_estimate("preprocess", {}, adata)
     kept = sclab_estimate("preprocess", {"subset_hvg": True}, adata)
     try:
-        from sclab._estimate import _n_hvg
+        from sclab import estimate_n_hvg
 
         # one method: its N top genes (sclab's default when none is set)
-        n_top = int(_n_hvg({"subset_hvg": True, "hvg_methods": ["seurat"]}, adata.n_vars)[0])
+        n_top = int(estimate_n_hvg({"subset_hvg": True, "hvg_methods": ["seurat"]}, adata.n_vars)[0])
     except Exception:  # noqa: BLE001 - a sclab without it: the count is left out
         n_top = None
     return {
@@ -4194,16 +4182,15 @@ def plot_color(column: str | None = None, gene: str | None = None, layer: str | 
 def plot_keep_mask(slot: str | None = None):
     """The cells a workflow's Keep / Drop slot (sclab's filter_rows slot ``slot``; None: the first) leaves, for its
     "Show on plot" preview: buffer ``mask`` (uint8 per cell in obs order, 1: stays), with ``kept`` and ``n_obs``. The
-    slot's filters and shape (its defaults, as sclab's panel_state resolves them) through sclab's selection_mask, the
+    slot's filters and shape (its defaults, as sclab's panel_state resolves them) through Session.selection_mask, the
     same mask its count and its run use; Drop inverts it. A column not there yet raises sclab's KeyError."""
     import numpy as np
-    from sclab.dataset.processor._selection_code import selection_mask
 
     _BUFFERS.clear()  # nothing left over from a call that failed
     session = _session()
     state = session.processor.filter_slot_state(slot)
     values = {k: p.get("value") for k, p in state["params"].items()}
-    sel = np.asarray(selection_mask(session.adata, values.get("filters"), values.get("shape")), dtype=bool)
+    sel = np.asarray(session.selection_mask(values.get("filters"), values.get("shape")), dtype=bool)
     keep = ~sel if values.get("drop") else sel
     _BUFFERS.update(mask=np.ascontiguousarray(keep.astype(np.uint8)))
     return {"kept": int(keep.sum()), "n_obs": int(keep.size), "id": state["id"]}
@@ -4294,23 +4281,19 @@ def _genes_cells(adata, cells: str | None, selection: dict | None):
         return None
     if not isinstance(selection, dict) or not any(selection.get(k) for k in ("filters", "shape", "mask")):
         raise ValueError("No selection")
-    from sclab.dataset.processor._selection_code import selection_mask
-
     mask = selection.get("mask")
     if isinstance(mask, str) and mask not in ((adata.uns.get("sclab") or {}).get("selections") or {}):
         # sclab's lookup would create an empty uns["sclab"]["selections"] before failing
         raise KeyError(f"selection {mask!r} not in adata.uns['sclab']['selections']")
-    return np.asarray(selection_mask(adata, selection.get("filters"), selection.get("shape"), mask), dtype=bool)
+    return np.asarray(_session().selection_mask(selection.get("filters"), selection.get("shape"), mask), dtype=bool)
 
 
 def _genes_code_head(name: str, layer_label: str, selection: dict | None) -> list:
     L = [f"# {name} · {layer_label}", "# adata: this dataset's AnnData", "import numpy as np", "import sclab", "import plotly.graph_objects as go", ""]
     if selection:
         try:
-            from sclab.dataset.processor._selection_code import _mask_lines
-
-            L += ["# Cells: the selection", *_mask_lines(selection), ""]
-        except Exception:  # noqa: BLE001 - a sclab without the generator: the call below still reads
+            L += ["# Cells: the selection", *_session().mask_lines(selection), ""]
+        except Exception:  # noqa: BLE001 - a selection it can't write: the call below still reads
             L += ["# Cells: the selection (mask: boolean array of the selected cells, defined by you)", ""]
     return L
 
@@ -4686,7 +4669,7 @@ def views_load():
     Genes views (source "genes", the app's Genes tab) are kept beside sclab's list, in
     ``genes_views``, since sclab's own reader drops sources it doesn't know; ``views_order``
     (the ids) puts the two lists back in the Views tab's order."""
-    from sclab.dataset.processor import _history
+    from sclab import history_hash
 
     store = _adata().uns.get(_VIEWS_UNS) or {}
 
@@ -4715,7 +4698,7 @@ def views_load():
             succ = _succeeded_history()
         at = None
         for k in range(len(succ), -1, -1):
-            if _history.history_hash(_changed_steps(succ[:k])) == v.get("history_hash"):
+            if history_hash(_changed_steps(succ[:k])) == v.get("history_hash"):
                 at = k
                 break
         v["web"] = {**web, "history_success": at}
@@ -4726,7 +4709,7 @@ def views_load():
 def views_save(views: list):
     """Store the pinned views in the dataset (snapshots never are). Fills sclab's ``history_hash``
     from each view's ``web.history_success``."""
-    from sclab.dataset.processor import _history
+    from sclab import history_hash
 
     succ = _succeeded_history()
     saved, genes = [], []
@@ -4735,7 +4718,7 @@ def views_save(views: list):
             continue
         k = (v.get("web") or {}).get("history_success")
         if isinstance(k, int) and 0 <= k <= len(succ):
-            v = {**v, "history_hash": _history.history_hash(_changed_steps(succ[:k]))}
+            v = {**v, "history_hash": history_hash(_changed_steps(succ[:k]))}
         (genes if v["source"] == "genes" else saved).append(v)
     uns = _adata().uns
     if not isinstance(uns.get(_VIEWS_UNS), dict):
@@ -4844,7 +4827,7 @@ def table_preview(path: str, on: str | None = None, key: str | None = None, targ
 
     import pandas as pd
     from sclab.io import read_table
-    from sclab.preprocess._add_metadata import match_metadata
+    from sclab.preprocess import match_metadata
 
     adata = _adata()
     target = "var" if target == "var" else "obs"
@@ -5195,10 +5178,10 @@ def _adapt_combine(state: dict) -> None:
     state["combined"] = {"rule": str(params.get("rule")), "methods": methods} if params and params.get("rule") else None
 
 
-def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):
+def _gp_cells(obs, cells_key, cells_values, cells_selection=None):
     """The Cells selection of Guided Pseudotime as a boolean mask: ``cells_key`` one of ``cells_values`` (None: every
     category, the cells with a value; no column: all cells), and the cells ``cells_selection`` picks (sclab dev53: a
-    recorded selection {"filters", "shape", "mask", "n"} as filter_rows', read on ``adata``), as sclab's step."""
+    recorded selection {"filters", "shape", "mask", "n"} as filter_rows', read on the open dataset), as sclab's step."""
     import numpy as np
 
     if cells_key is None:
@@ -5209,10 +5192,8 @@ def _gp_cells(obs, cells_key, cells_values, cells_selection=None, adata=None):
         column = obs[cells_key]
         cells = (column.notna() if cells_values is None else column.isin(list(cells_values))).to_numpy()
     if isinstance(cells_selection, dict) and any(cells_selection.get(k) for k in ("filters", "shape", "mask")):
-        from sclab.dataset.processor._selection_code import selection_mask
-
-        a = S.adata if adata is None else adata
-        cells = cells & selection_mask(a, cells_selection.get("filters"), cells_selection.get("shape"), cells_selection.get("mask"))
+        sel = cells_selection
+        cells = cells & _session().selection_mask(sel.get("filters"), sel.get("shape"), sel.get("mask"))
     return cells
 
 
@@ -5334,7 +5315,7 @@ def pseudotime_signal(use_rep: str, guide: dict, residue_threshold: float = 1.0,
     scratch = ad.AnnData(obs=obs, obsm=obsm)
     cells = None
     if cells_key is not None or cells_selection:
-        cells = _gp_cells(adata.obs, cells_key, cells_values, cells_selection, adata)
+        cells = _gp_cells(adata.obs, cells_key, cells_values, cells_selection)
         if not cells.any():
             raise ValueError("No cells selected")
     near = drawn_path(scratch, guide["path"], basis, dims, residue_threshold=residue_threshold, cells=cells)
@@ -5378,7 +5359,7 @@ def pseudotime_fit_dots(use_rep: str, cells_key: str | None = None, cells_values
     if use_rep not in adata.obsm:
         raise LookupError(f"data '{use_rep}' missing")
     t = adata.obs["drawn_path"].to_numpy(dtype=float)
-    ok = np.isfinite(t) & _gp_cells(adata.obs, cells_key, cells_values, cells_selection, adata)
+    ok = np.isfinite(t) & _gp_cells(adata.obs, cells_key, cells_values, cells_selection)
     idx = np.flatnonzero(ok)
     n = int(idx.size)
     if n > _FIT_DOTS:

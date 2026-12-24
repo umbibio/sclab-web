@@ -30,7 +30,7 @@ MODULES = (
     "pydantic",
     "pydantic_settings",
     "anndata",
-    "sclab._io",  # sclab dev76: `import sclab.io` is light, its readers load from sclab._io
+    "sclab.io:read_adata",  # sclab dev76: `import sclab.io` is light, its readers load on first use
     "sclab.dataset.processor._core",
     "sclab.session",
     "sclab.workflows",
@@ -42,7 +42,9 @@ STATE: dict = {"started": False, "modules": 0, "seconds": None}
 
 
 def step(name: str) -> float:
-    """Import ``name`` quietly; the seconds it took (0 when it was imported already or failed)."""
+    """Import the module ``name`` quietly, or "module:attribute" (a lazy module's attribute: what it loads); the seconds
+    it took (0 when it failed, or the module ``name`` was imported already)."""
+    module, _, attr = name.partition(":")
     if name in sys.modules:
         return 0.0
     t0 = time.perf_counter()
@@ -53,7 +55,9 @@ def step(name: str) -> float:
             contextlib.redirect_stderr(io.StringIO()),
         ):
             warnings.simplefilter("ignore")
-            importlib.import_module(name)
+            loaded = importlib.import_module(module)
+            if attr:
+                getattr(loaded, attr)
     except (Exception, KeyboardInterrupt):  # noqa: BLE001 - optional or broken: the open reports it
         return 0.0
     return time.perf_counter() - t0

@@ -24,47 +24,9 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "py" / "sclab_web"
 
 # "<file>: <what>" -> the use case (what a public API would have to give)
 ALLOWED = {
-    # sclab._compat.FEATURES: optional features. Public optional_dependencies() gives modules and "available"
-    # (rpc._feature_installed uses it), not the pip distribution names nor the steps that need each feature.
-    "rpc.py: sclab._compat.FEATURES": "feature -> pip names (match a step's / option's `needs` to the bundle's "
-    "on-demand feature: install offers, option labels) and -> step names (Settings > Packages 'used by')",
-    "pkginstall.py: sclab._compat.FEATURES": "feature -> pip names: the features the app may pip-install into a "
-    "kernel (offerable), R bridges left out",
-    # sclab._methods_registry.get_sclab_methods(load=False)
-    "rpc.py: sclab._methods_registry.get_sclab_methods": "every registered step class (LazyStep unloaded), without a "
-    "Session: step titles for Settings > Packages 'used by'",
-    "plugins.py: sclab._methods_registry.get_sclab_methods": "every registered step class (LazyStep unloaded): "
-    "names/descriptions a plugin step must not reuse, and the classes a plugin registered",
-    "plugins.py: sclab.dataset.processor._column_edit.EDITS": "the column-edit step names every ProcessorCore adds "
-    "(drop_columns, add_column, set_categories), reserved: a plugin step can't take them (no Session at plugin load)",
-    "expression.py: sclab._io._lazy_store": "the zarr group / h5py File a lazily read AnnData's X and layers are "
-    "still in (read_adata(lazy=True), not loaded): view-only reads of layers, its summary, closing the .h5ad file; "
-    "on any AnnData, not only a Session's",
-    "rpc.py: sclab._io.peek_shape": "a 10x mtx folder's shape from the file headers, nothing read (size check "
-    "before open)",
-    "rpc.py: sclab._readers.ADATA_SUFFIXES": "sclab's own dataset suffixes, to tell plugin readers' ones apart",
-    "rpc.py: sclab._readers.adata_suffixes": "the dataset suffixes sclab reads (own + plugins'): file picker, size "
-    "check",
-    "rpc.py: sclab._readers.table_suffixes": "the table suffixes read_table reads (own + plugins'): file picker",
-    "rpc.py: sclab._readers.reader_for": "the plugin reader read_adata uses for a file name: its format label, and "
-    "that the file is read whole (no view-only read)",
-    "rpc.py: sclab._estimate._n_hvg": "how many genes Preprocess with subset_hvg keeps (sclab's default N top "
-    "genes): the size estimate shown before Preprocess",
-    "rpc.py: sclab.dataset.processor._selection_code.selection_mask": "the boolean mask of a selection "
-    "(filters/shape/stored mask) as filter_rows applies it: Keep/Drop 'Show on plot' preview, Genes' cells, GP fit "
-    "cells",
-    "rpc.py: sclab.dataset.processor._selection_code._mask_lines": "the Python lines that rebuild a selection's "
-    "mask: the Genes tab's generated code",
-    "rpc.py: sclab.dataset.processor._history": "history_hash(entries) of a history prefix: a pinned view's "
-    "history_hash at the history position it was pinned (views.load / views.save; data_hash() is the whole history "
-    "only)",
-    "rpc.py: sclab.preprocess._add_metadata.match_metadata": "Attach Metadata preview: match a table's key column "
-    "to obs/var names (matched counts, suggested key) without adding columns",
-    "rpc.py: ._registry": "sclab.resources._registry: the Resource (sha256, filename) of a registered name",
-    "rpc.py: ._path": "sclab.resources._path: where a resource's file is or goes in the cache, without downloading "
-    "(cached flag; the Pyodide worker fetches the file itself and moves it there, resources.get needs JSPI)",
-    "warm.py: 'sclab._io'": "warm-up import of the heavy module read_adata loads (sclab.io is lazy); a rename only "
-    "skips the step",
+    # sclab.methods.list_steps() gives plain dicts, not the step classes
+    "plugins.py: sclab._methods_registry.get_sclab_methods": "the registered step classes (LazyStep unloaded): which "
+    "ones loading a plugin added, their schema and ``unavailable`` (checked, hinted, the packages they miss)",
     "warm.py: 'sclab.dataset.processor._core'": "warm-up import of the module Session builds on, timed as its own "
     "step; a rename only skips the step",
 }

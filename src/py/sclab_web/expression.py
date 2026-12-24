@@ -331,10 +331,10 @@ def describe(name: str, kind: dict) -> dict:
 def _lazy_group(adata):
     """The store X and the layers of a lazily read AnnData are still in (sclab's lazy read), else None."""
     try:
-        from sclab._io import _lazy_store
+        from sclab.io import zarr_store
     except ImportError:  # pragma: no cover - an older sclab
         return None
-    return _lazy_store(adata)
+    return zarr_store(adata)
 
 
 # layer names that hint a role (lower case, "-", "_", "." and spaces dropped: raw_counts = raw.counts = rawcounts)

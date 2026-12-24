@@ -1445,7 +1445,7 @@ def _register_installs() -> None:
     rpc.HANDLERS["packages.install"] = pkginstall.rpc_install
     try:
         rpc.S.installable = pkginstall.offerable()
-    except Exception:  # noqa: BLE001 - an sclab without FEATURES: nothing offered
+    except Exception:  # noqa: BLE001 - an sclab without features(): nothing offered
         rpc.S.installable = {}
 
 
