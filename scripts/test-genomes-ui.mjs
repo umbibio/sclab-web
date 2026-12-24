@@ -267,6 +267,10 @@ await runtime.boot();
   has(text(p), 'T. gondii RH · ToxoDB 68 RH · ToxoDB 68 5 0 Not used', 'a row: name, summary, genes, sets, used by');
   has(text(p), 'H. sapiens GRCh38 · Ensembl 113 GRCh38 · Ensembl 113 6 0 Not used', 'an Ensembl row');
   has(p, 'aria-label="Library actions"', '⋯ Library actions');
+  has(p, '<span class="nm" title="T. gondii RH · ToxoDB 68">', 'a long name: its tooltip');
+  has(p, 'title="RH · ToxoDB 68">RH · ToxoDB 68<', 'the summary: its tooltip');
+  // small buttons: 12 px as the board's (T['fs-sm']); base.css's .btn-sm sets only the height
+  for (const f of ['GenomesPage', 'AddGenomeAssistant']) ok(/\.btn-sm \{\s*font-size: var\(--sc-fs-sm\);/.test(readFileSync(join(root, `src/lib/ui/genomes/${f}.svelte`), 'utf8')), `${f}: small buttons 12 px`);
   pg.toggleMenu('lib');
   has(text(page()), 'Import library… Export library…', 'its items');
   pg.toggleMenu('lib');
@@ -340,6 +344,9 @@ let hs;
   pg.ex.marker = false;
   await pg.addExtra();
   eq([lastToast(), lib.get(hs).extras.at(-1).genes], ['Added neo', ['NeoR', 'NeoR2']], 'an extra sequence from FASTA + GTF');
+  p = page();
+  eq([...p.matchAll(/data-ref-extra="extra:neo" data-ref-seq="([^"]+)"/g)].map((m) => m[1]), ['NeoR', 'NeoR2'], 'one row per sequence, as the board (not one row per file)');
+  has(text(p), 'NeoR — neo.fa — 1 NeoR NeoR2 — neo.fa — 1 NeoR2', 'each: its name, the FASTA, 1 gene, its ID');
   await lib.putRef({ ...lib.get(hs), extras: lib.get(hs).extras.slice(0, 1) });
   await until(() => Object.values(lib.indexes).filter(Boolean).length >= 2, 'both gene tables read');
   has(page(), 'data-ref-line="">12 genes · not used<', 'genes: both tables and the extra');
@@ -640,12 +647,22 @@ let hs;
   eq(dp.genomes(datasets.current).tags, ['builtin:GRCh38'], 'tagged GRCh38');
   const row = pg.rows.find((x) => x.summary.startsWith('GRCh38'));
   eq([row.used, row.unused], ['1 dataset', false], 'Used by: datasets tagged with its genomes');
-  // with a dataset open: the genes in it per component, the unassigned (assign_summary)
+  // with a dataset open: the share of its genes found (assign_summary); Genes stay the reference's. The import above
+  // left the release without its gene table (files aren't exported): given back here
+  const humanTable = Object.keys(lib.doc.tables).find((t) => t.endsWith('/human_genes.tsv'));
+  await gs.put('annotations', { id: 'annotation:Ensembl-113', genome: 'builtin:GRCh38', release: 'Ensembl 113', table: humanTable });
   pg.openRef(row.id);
   page();
-  await until(() => /data-ref-unassigned/.test(page()), 'the summary');
+  await until(() => /data-ref-dataset/.test(page()), 'the summary');
   const rp = page();
-  ok(/data-ref-unassigned="">In [^<]+ · [\d,]+ genes? unassigned · [\d.]+%</.test(rp), `the unassigned line (${text(rp).match(/In \S+ · [^·]+ unassigned · \S+/)?.[0]})`);
+  const line = rp.match(/<p class="([^"]*)" data-ref-dataset="">([^<]+)</);
+  ok(line && /^[\w-]+ · ([\d,]+ genes? not in this reference|\d+% of genes found in this reference)$/.test(line[2]) && line[2].startsWith(dataset.summary.name.replace(/\.h5ad$/, '') + ' · '), `the dataset line, its name without the extension (${line?.[2]})`);
+  eq(line[1].includes('warn'), line[2].includes('not in'), 'amber when notable');
+  // the Genes column: the reference's genes (as the header's count), not the dataset's (0 here: assign_summary's)
+  const sumRows = lib.summary(lib.get(row.id)).rows;
+  eq(sumRows.find((x) => x.component === 'builtin:GRCh38')?.n_genes, 0, "assign_summary: none of the mock's genes in the human table");
+  const genes6 = (h) => /data-ref-component="builtin:GRCh38"[^>]*>(?:(?!data-ref-component).)*?data-ref-genes="">6</s.test(h);
+  await until(() => genes6(page()), "Genes: the gene table's 6, with a dataset open");
   pg.backToLib();
   section('Add genome… in the pickers, Dataset info, Used by');
 }

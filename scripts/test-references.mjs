@@ -81,6 +81,7 @@ const two = {
   ],
 };
 eq(R.refSummary(reg, two), 'GRCh38 · Ensembl 113 + ME49 · ToxoDB 68 + 2 markers + 1 extra sequence', 'the library row summary');
+eq(R.refSummary(reg, { ...two, extras: [{ id: 'extra:markers', name: 'markers', flag: 'marker', genes: ['GFP', 'NeoR'] }] }), 'GRCh38 · Ensembl 113 + ME49 · ToxoDB 68 + 2 markers', 'one FASTA of two markers: counted per sequence (a row each)');
 const v = R.componentView(reg, two.components[1]);
 eq([v.species, v.strain, v.assembly, v.release, R.groupTitle(v), R.componentLabel(v)], ['Toxoplasma gondii', 'ME49', 'ME49', 'ToxoDB 68', 'Toxoplasma gondii · ME49', 'Toxoplasma gondii · ME49 · ME49'], 'a component as shown');
 const tables = { '/files/aa/syn.tsv': { genes: 120, example: 'SYN_0001' } };
@@ -92,7 +93,21 @@ const sreg = G.merge({ ...user, genomes: [{ ...user.genomes[0], id_patterns: [{ 
 const rows = M.assignSummary(sreg, 'reference:syn', ['SYN_0001', 'SYN_0002', 'GFP', 'GFP2', 'ENSG00000141510', 'x']);
 eq(rows.map((r) => [r.component, r.kind, r.n_genes]), [['genome:SYN1', 'genome', 2], ['extra:GFP', 'extra', 2], [null, null, 2]], "assign_summary's rows: components in order, extras exactly, then the unassigned");
 eq(M.assignSummary(sreg, 'reference:two', ['ENSG00000141510.5', 'TGME49_200010', 'GFP', 'q']).map((r) => r.n_genes), [1, 1, 1, 0, 0, 1], 'a named assembly (GRCh38) uses its organism-level patterns (ENSG)');
-eq([R.unassignedLine('pbmc-12k', rows), R.unassignedLine('d', [{ component: null, kind: null, n_genes: 12, fraction: 0.0003 }]), R.unassignedLine('d', [{ component: null, kind: null, n_genes: 0, fraction: 0 }])], ['In pbmc-12k · 2 genes unassigned · 33.3%', 'In d · 12 genes unassigned · 0.03%', 'In d · 0 genes unassigned · 0%'], 'the unassigned line');
+// the line under Components (Mockups 2026-12-24): whole percents found, the dataset without its extension; amber with the
+// count when under 90% found (no threshold in the spec)
+const un = (n, total) => [{ component: 'genome:SYN1', kind: 'genome', n_genes: total - n, fraction: (total - n) / total }, { component: null, kind: null, n_genes: n, fraction: n / total }];
+eq(
+  [R.datasetLine('pbmc-12k.h5ad', rows), R.datasetLine('synthetic_3k.h5ad', un(312, 15600)), R.datasetLine('d', un(12, 40000)), R.datasetLine('d.zarr', un(0, 10)), R.datasetLine('d', un(10, 100)), R.datasetLine('d', un(11, 100))],
+  [
+    { text: 'pbmc-12k · 2 genes not in this reference', warn: true },
+    { text: 'synthetic_3k · 98% of genes found in this reference', warn: false },
+    { text: 'd · 99% of genes found in this reference', warn: false },
+    { text: 'd · 100% of genes found in this reference', warn: false },
+    { text: 'd · 90% of genes found in this reference', warn: false },
+    { text: 'd · 11 genes not in this reference', warn: true },
+  ],
+  'the dataset line',
+);
 
 // ---------------------------------------------------------------- load()'s reference checks (the JS fallback; sclab's with Python)
 const gmap = new Map(reg.genomes.map((g) => [g.id, g]));

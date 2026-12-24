@@ -170,6 +170,9 @@
 </div>
 
 <style>
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
+  }
   .scrim {
     position: fixed;
     inset: 0;

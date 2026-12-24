@@ -3,13 +3,14 @@
      row per reference: Name with its muted summary, Genes, Gene sets, Used by; a click opens it), a reference (← Genomes,
      its name in place, ⋯ Genome actions: Duplicate / Export… / Delete; Components with Add genome ▾ and Add extra
      sequences…; Gene sets with New gene set, Import… ▾ and the tabs QC | Enrichment), the confirms (Delete, Import
-     library). With a dataset open, a component's Genes are its genes in the dataset and a muted line under Components
-     names the unassigned ones (sclab's assign_summary). The assistant and the dialogs: AddGenomeAssistant,
+     library). Components: one row per genome, and one per extra sequence (its marker tag); Genes are the reference's (its
+     gene table's rows). With a dataset open, a line under Components gives the share of its genes found in the
+     reference, amber with the count of the others under 90% (sclab's assign_summary). The assistant and the dialogs: AddGenomeAssistant,
      GeneSetDialog, ExtraSequencesDialog, GafDialog. Built-in species are not listed here, only suggested in the
      assistant. State: state/genomesPage.svelte.ts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf, unassignedLine } from '../../references';
+  import { collectionRule, componentView, groupTitle, isCollection, refGenes, refSummary, REF_TEXT as T, setRule, setsOf, datasetLine } from '../../references';
   import { genomesPage as pg } from '../../state/genomesPage.svelte';
   import { library } from '../../state/references.svelte';
   import Icon from '../Icon.svelte';
@@ -55,11 +56,12 @@
   {#if ref}
     {@const genes = refGenes(reg, ref, library.doc.tables)}
     {@const sum = library.summary(ref)}
+    {@const line = sum?.rows ? datasetLine(sum.dataset, sum.rows) : null}
     {@const used = pg.usedBy(ref)}
     <header class="rhead" data-reference-page>
       <button type="button" class="link" data-sc="link" data-ref-back onclick={() => pg.backToLib()}>{T.backToLib}</button>
       <div class="titlerow">
-        <input class="field namefield" data-sc="field" type="text" name="reference-name" aria-label={T.name} spellcheck="false" autocomplete="off" value={ref.name} onchange={(e) => pg.rename(e.currentTarget.value)} />
+        <input class="field namefield" data-sc="field" type="text" name="reference-name" aria-label={T.name} spellcheck="false" autocomplete="off" value={ref.name} title={ref.name} onchange={(e) => pg.rename(e.currentTarget.value)} />
         <span class="rel">
           <button type="button" class="btn btn-sm more" data-sc="btn-secondary" aria-label={T.genomeActions} title={T.genomeActions} aria-haspopup="menu" aria-expanded={pg.menu === 'ref'} data-ref-menu onclick={() => pg.toggleMenu('ref')}><Icon name="ellipsis" size={14} /></button>
           {#if pg.menu === 'ref'}
@@ -89,31 +91,31 @@
           {#each ref.components as c (c.genome)}
             {@const v = componentView(reg, c)}
             {@const info = v.table ? library.doc.tables[v.table] : null}
-            {@const inData = sum?.rows?.find((x) => x.component === c.genome)}
             <div role="row" class="tr" data-ref-component={c.genome}>
               <span role="cell">{v.species || v.assembly}</span>
               <span role="cell" class:mut={!v.strain}>{v.strain || T.dash}</span>
               <span role="cell">{v.assembly}</span>
               <span role="cell" class:mut={!v.release}>{v.release || T.dash}</span>
-              <span role="cell" class="num" data-ref-genes>{inData ? inData.n_genes.toLocaleString('en-US') : info ? info.genes.toLocaleString('en-US') : T.dash}</span>
+              <span role="cell" class="num" data-ref-genes>{info ? info.genes.toLocaleString('en-US') : T.dash}</span>
               <span role="cell" class="mono sm">{info?.example ? `${info.example.replace(/\.\d+$/, '').replace(/\d+$/, '')}…` : T.dash}</span>
             </div>
           {/each}
           {#each ref.extras as x (x.id)}
             {@const f = library.doc.extra_files[x.id]}
-            {@const inData = sum?.rows?.find((y) => y.component === x.id)}
-            <div role="row" class="tr" data-ref-extra={x.id}>
-              <span role="cell"><span class="mono sm">{x.name ?? x.id}</span>{#if x.flag}<span class="tag" data-ref-marker>{T.marker}</span>{/if}</span>
-              <span role="cell" class="mut">{T.dash}</span>
-              <span role="cell" class="mut mono sm">{f?.fasta ?? T.dash}</span>
-              <span role="cell" class="mut">{T.dash}</span>
-              <span role="cell" class="num" data-ref-genes>{(inData ? inData.n_genes : x.genes.length).toLocaleString('en-US')}</span>
-              <span role="cell" class="mono sm">{x.genes.join(', ')}</span>
-            </div>
+            {#each x.genes as g (g)}
+              <div role="row" class="tr" data-ref-extra={x.id} data-ref-seq={g}>
+                <span role="cell"><span class="mono sm">{g}</span>{#if x.flag}<span class="tag" data-ref-marker>{T.marker}</span>{/if}</span>
+                <span role="cell" class="mut">{T.dash}</span>
+                <span role="cell" class="mut mono sm">{f?.fasta ?? T.dash}</span>
+                <span role="cell" class="mut">{T.dash}</span>
+                <span role="cell" class="num" data-ref-genes>1</span>
+                <span role="cell" class="mono sm">{g}</span>
+              </div>
+            {/each}
           {/each}
         </div>
-        {#if sum?.rows}
-          <p class="mut sumline" data-ref-unassigned>{unassignedLine(sum.dataset, sum.rows)}</p>
+        {#if line}
+          <p class={line.warn ? 'warn sumline' : 'mut sumline'} data-ref-dataset>{line.text}</p>
         {:else if sum?.error}
           <p class="mut sumline" data-ref-summary-error>{sum.error}</p>
         {/if}
@@ -228,7 +230,7 @@
           </div>
           {#each rows as r (r.id)}
             <div role="row" class="tr click" data-sc="row" tabindex="0" aria-label={r.name} data-genomes-row={r.id} onclick={() => pg.openRef(r.id)} onkeydown={(e) => rowKey(e, r.id)}>
-              <span role="cell" class="namecell"><span class="nm">{r.name}</span><span class="mut sm">{r.summary}</span></span>
+              <span role="cell" class="namecell"><span class="nm" title={r.name}>{r.name}</span><span class="mut sm" title={r.summary}>{r.summary}</span></span>
               <span role="cell" class="num">{r.genes}</span>
               <span role="cell" class="num">{r.sets}</span>
               <span role="cell" class:mut={r.unused}>{r.used}</span>
@@ -342,6 +344,9 @@
   }
   .grow {
     flex: 1 1 auto;
+  }
+  .btn-sm {
+    font-size: var(--sc-fs-sm);
   }
   .more {
     width: var(--sc-h-sm);
@@ -582,7 +587,10 @@
   }
   .sumline {
     margin: var(--sc-s-1) 0 0;
-    font-size: 12px;
+    font-size: var(--sc-fs-sm);
+  }
+  .warn {
+    color: var(--sc-warn-ink);
   }
   .tabs {
     display: flex;

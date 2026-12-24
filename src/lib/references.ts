@@ -230,8 +230,9 @@ export function refSummary(reg: Registry, r: Reference): string {
     const v = componentView(reg, c);
     return v.release ? `${v.tag} · ${v.release}` : v.tag;
   });
-  const nm = r.extras.filter((x) => x.flag).length;
-  const nx = r.extras.length - nm;
+  // per sequence, as the Components rows
+  const nm = r.extras.reduce((a, x) => a + (x.flag ? x.genes.length : 0), 0);
+  const nx = r.extras.reduce((a, x) => a + (x.flag ? 0 : x.genes.length), 0);
   if (nm) parts.push(plural(nm, 'marker'));
   if (nx) parts.push(plural(nx, 'extra sequence'));
   return parts.join(' + ');
@@ -270,13 +271,19 @@ export interface SummaryRow {
   fraction: number;
 }
 
-/** "In pbmc-12k · 12 genes unassigned · 0.03 %" (the line under Components with an open dataset). */
-export function unassignedLine(dataset: string, rows: readonly SummaryRow[]): string {
-  const none = rows.find((r) => r.component == null);
-  const n = none?.n_genes ?? 0;
-  const pct = (none?.fraction ?? 0) * 100;
-  const p = n === 0 ? '0' : pct < 0.01 ? '<0.01' : pct < 1 ? pct.toFixed(2) : pct.toFixed(1);
-  return REF_TEXT.unassigned(dataset, n, p);
+/** Under this share of the dataset's genes found, the line turns amber with the count (the spec has no threshold). */
+export const FOUND_NOTABLE = 0.9;
+
+/** The line under Components with an open dataset (sclab's assign_summary): "synthetic_3k · 98% of genes found in this
+ *  reference" (muted), or "synthetic_3k · 312 genes not in this reference" (amber) under 90% found. Whole percents,
+ *  rounded down; the dataset's name without its extension. */
+export function datasetLine(dataset: string, rows: readonly SummaryRow[]): { text: string; warn: boolean } {
+  const name = dataset.replace(/\.(h5ad|h5|zarr|loom|h5mu)$/i, '');
+  const total = rows.reduce((a, r) => a + r.n_genes, 0);
+  const missing = rows.find((r) => r.component == null)?.n_genes ?? 0;
+  const found = total ? (total - missing) / total : 1;
+  if (found < FOUND_NOTABLE) return { text: REF_TEXT.notInDataset(name, missing), warn: true };
+  return { text: REF_TEXT.foundIn(name, Math.floor(found * 100 + 1e-9)), warn: false };
 }
 
 // ---------------------------------------------------------------- files
@@ -645,8 +652,9 @@ export const REF_TEXT = {
   duplicated: (name: string) => `Duplicated as ${name}`,
   copyName: (name: string) => `${name} copy`,
   genomeTwice: (name: string) => `Already in this reference · ${name}`, // invented
-  /** "In pbmc-12k · 12 genes unassigned · 0.03%" (under Components, an open dataset: sclab's assign_summary) */
-  unassigned: (dataset: string, n: number, pct: string) => `In ${dataset} · ${plural(n, 'gene')} unassigned · ${pct}%`, // invented
+  /** under Components with an open dataset (sclab's assign_summary; Mockups 2026-12-24) */
+  foundIn: (dataset: string, pct: number) => `${dataset} · ${pct}% of genes found in this reference`,
+  notInDataset: (dataset: string, n: number) => `${dataset} · ${plural(n, 'gene')} not in this reference`,
   // GAF file… (the spec has the menu item only; invented)
   gafTitle: 'Import GAF file',
   gaf: 'GAF file',
