@@ -26,7 +26,7 @@ const P = G.PRESETS;
 eq(P.genomes.slice(0, 11).map((g) => g.id), ['builtin:GRCh38', 'builtin:GRCh37', 'builtin:GRCm39', 'builtin:GRCm38', 'builtin:mRatBN7.2', 'builtin:GRCz11', 'builtin:BDGP6', 'builtin:WBcel235', 'builtin:TAIR10', 'builtin:R64', 'builtin:Mmul_10'], "sclab's assemblies first");
 eq([P.organisms.length, P.genomes.length, P.genomes.filter((g) => g.organism_level).length], [25, 36, 16], '25 organisms, 36 genomes, 16 organism-level');
 eq(P.organisms[0], { id: 'builtin:homo-sapiens', name: 'Homo sapiens', taxon_id: '9606', strain: null, source_kind: 'preset' }, "sclab's organism ids, taxon ids as text");
-eq(P.organisms.find((o) => o.id === 'builtin:sus-scrofa').taxon_id, null, 'some built-ins have no taxon id');
+eq([P.organisms.filter((o) => !/^\d+$/.test(o.taxon_id ?? '')), P.organisms.find((o) => o.id === 'builtin:plasmodium-falciparum').taxon_id, G.genomeById(P, 'builtin:3D7').taxon_id], [[], '5833', '5833'], 'every built-in has a species-level taxon id');
 eq(G.genomeById(P, 'builtin:ME49').id_patterns, [{ prefix: 'TGME49_', label: 'TGME49_' }], 'a strain genome: a prefix pattern');
 eq(O.PRESET_GENOMES.filter((g) => !G.genomeById(P, `builtin:${g}`)), [], "the guess rules' presets are sclab's built-ins");
 const grch38 = G.genomeById(P, 'builtin:GRCh38');
