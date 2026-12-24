@@ -9,8 +9,11 @@
 | Colours, also in shadows | the semantic `--sc-*` colours (`--sc-ink`, `--sc-muted`, `--sc-surface`, `--sc-line`, `--sc-accent`, ...); `transparent`, `currentColor` and `inherit` are fine |
 | Shadows | `--sc-shadow-1`, `-2`, `-3` |
 | Font size | `--sc-fs-sm` (12), `--sc-fs-md` (14), `--sc-fs-lg` (16); no `xl`, `2xl` or px |
-| Radius | `--sc-r-sm`, `-md`, `-lg`, `-xl`; `0` and percentages are fine |
-| margin, padding, gap, inset | `--sc-s-1` ... `--sc-s-12` (4 to 48 px); `0` and a `calc()` with a token are fine |
+| Radius | `--sc-r-xs` (2), `--sc-r-sm` (4), `-md`, `-lg`, `-xl`, `--sc-r-full` (pill); no 3 px (use `--sc-r-sm`); `0` and percentages are fine |
+| margin, padding, gap, inset | `--sc-s-half` (2), `--sc-s-1` (4), `--sc-s-1-5` (6), `--sc-s-2` ... `--sc-s-12` (8 to 48 px); no other half steps; `0`, `±1px` (hairline offsets against borders) and a `calc()` with a token are fine |
+| Column widths | `--sc-w-col-sm` (72: numbers, counts, short dates), `--sc-w-col-md` (96: sizes, dates with time) |
+
+Tags and badges are 12 px (`--sc-fs-sm`); lighten the weight rather than shrink the size.
 
 A fallback inside `var(--sc-x, ...)` is not checked.
 

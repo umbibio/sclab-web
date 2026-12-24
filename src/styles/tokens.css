@@ -35,10 +35,10 @@
   --sc-font-mono:'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
   --sc-fs-sm:12px;--sc-fs-md:14px;--sc-fs-lg:16px;--sc-fs-xl:20px;--sc-fs-2xl:24px;--sc-lh-tight:1.2;--sc-lh-snug:1.33;--sc-lh-body:1.43;--sc-lh-code:1.5;--sc-fw-regular:400;--sc-fw-medium:500;--sc-fw-semibold:600;--sc-tracking-tight:-0.01em;
   /* space (4 px grid), control heights, density tokens: comfortable */
-  --sc-s-1:4px;--sc-s-2:8px;--sc-s-3:12px;--sc-s-4:16px;--sc-s-5:20px;--sc-s-6:24px;--sc-s-8:32px;--sc-s-12:48px;
+  --sc-s-half:2px;--sc-s-1:4px;--sc-s-1-5:6px;--sc-s-2:8px;--sc-s-3:12px;--sc-s-4:16px;--sc-s-5:20px;--sc-s-6:24px;--sc-s-8:32px;--sc-s-12:48px;
   --sc-h-sm:28px;--sc-h-md:32px;--sc-h-pipe:48px;--sc-h-row:32px;--sc-pad-x:12px;--sc-pad-panel:16px;--sc-field-gap:16px;--sc-icon:16px;
   /* shape, elevation, motion */
-  --sc-r-sm:4px;--sc-r-md:4px;--sc-r-lg:6px;--sc-r-xl:8px;
+  --sc-r-xs:2px;--sc-r-sm:4px;--sc-r-md:4px;--sc-r-lg:6px;--sc-r-xl:8px;--sc-r-full:999px;--sc-w-col-sm:72px;--sc-w-col-md:96px;
   --sc-shadow-1:0 1px 2px rgb(16 24 40 / 0.06);
   --sc-shadow-2:0 1px 2px rgba(27,30,35,.08), 0 8px 24px rgba(27,30,35,.14);
   --sc-shadow-3:0 2px 6px rgb(16 24 40 / 0.08), 0 12px 32px rgb(16 24 40 / 0.16);

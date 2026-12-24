@@ -157,7 +157,9 @@ function check(prop, value) {
     if (px.length || /--sc-fs-(?!(sm|md|lg)\))/.test(size)) out.push(['font-size', px.length ? sizeHint(px, /^--sc-fs-(sm|md|lg)$/) : 'use --sc-fs-sm, --sc-fs-md or --sc-fs-lg (12/14/16)']);
   }
   if (RADIUS.test(prop) && lengths(v).length) out.push(['radius', sizeHint(lengths(v), /^--sc-r-/)]);
-  if (SPACING.test(prop) && lengths(v).length) out.push(['spacing', sizeHint(lengths(v), /^--sc-s-/)]);
+  // 0 and ±1px are hairline offsets that line things up with borders: exempt (Mockups 2026-12-24)
+  const spaced = lengths(v).filter((l) => !(l.unit === 'px' && l.n === 1));
+  if (SPACING.test(prop) && spaced.length) out.push(['spacing', sizeHint(spaced, /^--sc-s-/)]);
   return out;
 }
 
