@@ -43,7 +43,7 @@ STATE: dict = {"started": False, "modules": 0, "seconds": None}
 
 def step(name: str) -> float:
     """Import the module ``name`` quietly, or "module:attribute" (a lazy module's attribute: what it loads); the seconds
-    it took (0 when the module was imported already or it failed)."""
+    it took (0 when it failed, or the module ``name`` was imported already)."""
     module, _, attr = name.partition(":")
     if name in sys.modules:
         return 0.0
