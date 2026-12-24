@@ -373,7 +373,7 @@ try {
     assert(fpo1.n_obs === 40 && fpo1.n_vars === 8 && fpo1.lazy === false, `1d. a server file opened in full (${fpo1.n_obs} x ${fpo1.n_vars})`);
     const fpo2 = await b.call('dataset.open', { source: { kind: 'url', url: resUrl.replace('res_meta.csv', 'cells.fakecsv.gz'), name: 'cells.fakecsv.gz' }, workflow: 'standard' });
     assert(fpo2.n_obs === 40 && fpo2.n_vars === 8 && fpo2.lazy === false && fpo2.name === 'cells.fakecsv.gz', `1d. a URL downloaded by the kernel and opened in full (${fpo2.name})`);
-    assert((await b.call('step.run', { step: 'qc', params: {} })).entry.status === 'success', '1d. a step runs on it');
+    assert((await b.call('step.run', { step: 'qc', params: { min_counts: 0, min_genes: 0 } })).entry.status === 'success', '1d. a step runs on it (QC with loose filters: 40 small cells)');
     await b.shutdown();
   }
 

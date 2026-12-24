@@ -1500,7 +1500,7 @@ def steps_list():
 
 
 # sclab steps the app has no panel for yet (waiting for mocks): left out of the step list, as the Info editor's step.
-# Gene Set Scores (sclab 0.5.0.dev92); sclab's Enrichment step when it lands.
+# Gene Set Scores (sclab 0.5.0.dev92) and Enrichment (0.5.0.dev93): their panels wait for the mocks' review.
 _UNRELEASED = frozenset({"gene_set_scores", "enrichment", "gene_set_enrichment"})
 
 
