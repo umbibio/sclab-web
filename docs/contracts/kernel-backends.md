@@ -414,7 +414,7 @@ with that environment's manager. Built in `sclab_web/pkginstall.py` (registered 
   this browser has the credentials) → "Restart and replay" (restart, reopen, replay History: the Stop restore job) or
   "Restart only"; no source → "Save…" (the Save dialog) or "Restart anyway". Restart only / anyway: "Kernel data lost ·
   Reopen the dataset" + Reopen, locked as after a restart on its own.
-- Which features: sclab's optional features (`sclab._compat.FEATURES`) whose pip packages work alone (not rpy2 /
+- Which features: sclab's optional features (`sclab.features()`) whose pip packages work alone (not rpy2 /
   anndata2ri: R); `rpc.S.installable` in the kernel, so step options and steps offer "Install and run" there too
   (the confirm first). Tests: `tests/py/test_pkginstall.py` (uv and pip venvs under $TMPDIR, local wheels, no
   network: success, failure, PEP 508, not writable, already imported, cancel), `test:kernel-ui`, `check:kernel` §10 (a
