@@ -20,8 +20,9 @@ import pytest
 from sclab_web import dataset_info, genomes, rpc
 
 
-def doc(orgs=(), gens=(), anns=(), deleted=None, version=2, strains=()):
-    return {"version": version, "organisms": list(orgs), "strains": list(strains), "genomes": list(gens), "annotations": list(anns), "deleted": dict(deleted or {})}
+def doc(orgs=(), gens=(), anns=(), deleted=None, version=2, strains=(), refs=()):
+    return {"version": version, "organisms": list(orgs), "strains": list(strains), "genomes": list(gens), "annotations": list(anns),
+            "references": list(refs), "deleted": dict(deleted or {})}
 
 
 def ent(id, modified, **kw):

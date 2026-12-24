@@ -2664,6 +2664,65 @@ def genomes_guess(doc: dict | None = None, ids: list | None = None, header: dict
     return {"guesses": genomes.guess(doc, S.adata if ids is None else None, ids, header)}
 
 
+@method("genomes.summary")
+def genomes_summary(doc: dict, reference: str):
+    """How the open dataset's genes split over a reference's components (sclab_web.genomes.summary:
+    ``assign_summary``): ``{"available", "rows", "total"}`` or ``{"available", "error"}``."""
+    return genomes.summary(doc, reference, S.adata)
+
+
+@method("genomes.gene_ids")
+def genomes_gene_ids(path: str):
+    """A construct's GTF / GFF3 gene ids (a Files path; sclab_web.genomes.gene_ids: ``gtf_gene_ids``):
+    ``{"ids"}``. ValueError with the reason when it can't be read."""
+    from . import files
+
+    try:
+        return {"ids": genomes.gene_ids(files.localize(path))}
+    except (OSError, UnicodeError) as e:
+        raise ValueError(str(e)) from None
+
+
+@method("gene_sets.validate")
+def gene_sets_validate(items: list):
+    """``sclab.gene_sets.validate`` of each gene set or collection: ``{"errors": [message | None]}``."""
+    return {"errors": genomes.set_errors(items)}
+
+
+@method("gene_sets.parse")
+def gene_sets_parse(text: str):
+    """A pasted gene list (``sclab.gene_sets.parse_gene_list``): ``{"genes"}``."""
+    return {"genes": genomes.parse_list(text)}
+
+
+@method("gene_sets.match")
+def gene_sets_match(genes: list, var_names: list):
+    """Which ``var_names`` a gene list names (``sclab.gene_sets.match``): ``{"matched", "unmatched"}``."""
+    return genomes.match_list(genes, var_names)
+
+
+@method("gene_sets.go")
+def gene_sets_go(gaf: str, obo: str, component: str | None = None, gaf_name: str | None = None, obo_name: str | None = None):
+    """GO collections BP, MF, CC from a GAF and go.obo of Files (sclab_web.genomes.go_sets: ``read_obo``, ``read_gaf``,
+    ``go_collections``). Progress "Reading <file>" in bytes of each file. ValueError with the reason when they give
+    no sets."""
+    from . import files
+
+    last = [0.0]
+
+    def progress(label: str, done: int, total: int):
+        now = time.perf_counter()
+        if S.progress is None or (now - last[0] < 0.1 and done < total):
+            return
+        last[0] = now
+        S.progress(label, int(done), int(total))
+
+    try:
+        return genomes.go_sets(files.localize(gaf), files.localize(obo), component, gaf_name, obo_name, progress)
+    except (OSError, UnicodeError) as e:
+        raise ValueError(str(e)) from None
+
+
 @method("dataset_info.samples")
 def dataset_info_samples(by: str, columns: list | None = None):
     """The Samples tab's rows for row column ``by`` (sclab_web.dataset_info.samples): each row's key (as sclab's

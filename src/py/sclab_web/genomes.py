@@ -1,4 +1,5 @@
-"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (registry format v2, sclab 0.5.0.dev90+).
+"""The Genomes page's Python side (docs/contracts/genomes.md), over sclab's ``sclab.genomes`` (registry format v2 with
+its ``references`` section, sclab 0.5.0.dev92+) and ``sclab.gene_sets``.
 
 - :func:`presets`: sclab's built-in entries (``presets().to_dict()``).
 - :func:`load`: the user's entries merged over the built-ins (``load``), entries sclab refuses left out and listed.
@@ -8,11 +9,16 @@
 - :func:`count`: how many of the open dataset's genes ID patterns match (``count_matches``).
 - :func:`sniff`: the taxon, build and ID prefix of an annotation's head (``sniff_annotation``).
 - :func:`guess`: ``guess_genomes`` with the user's registry, of the open dataset or of a file's gene ids and header.
+- :func:`summary`: ``assign_summary`` of the open dataset's genes for one of the user's references.
+- :func:`gene_ids`: ``gtf_gene_ids`` of a construct's GTF / GFF3 (an extra's genes).
+- Gene sets (``sclab.gene_sets``; the app stores them, in sclab's JSON): :func:`set_errors` (``validate``),
+  :func:`parse_list` (``parse_gene_list``), :func:`match_list` (``match``), :func:`go_sets` (``read_obo`` +
+  ``read_gaf`` + ``go_collections``: a GAF's GO collections BP, MF, CC).
 - Storage (kernel only, :func:`saved` / :func:`save`; installed by :func:`install`): the user's entries in the sidecar
   ``<root>/.sclab/genomes.json``::
 
       {"version": 2, "organisms": [...], "strains": [...], "genomes": [...], "annotations": [...],
-       "deleted": {"<id>": <ms>}}
+       "references": [...], "deleted": {"<id>": <ms>}}
 
   A version 1 document (a file of an earlier version) is read as version 2 (:func:`migrate`).
 
@@ -24,6 +30,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
@@ -32,7 +39,7 @@ import tempfile
 from typing import Any, Callable
 
 SIDECAR = ".sclab/genomes.json"
-SECTIONS = ("organisms", "strains", "genomes", "annotations")
+SECTIONS = ("organisms", "strains", "genomes", "annotations", "references")
 VERSION = 2
 # genome keys format v1 did not have, and sclab's taxon ids of built-in organisms in 0.5.0.dev85-dev88
 _V2_GENOME_KEYS = ("strain", "accession", "refseq_accession")
@@ -102,7 +109,13 @@ def migrate(lists: dict) -> dict:
             if p and v1(g) == v1(p):
                 g = stored(p, keys + _V2_GENOME_KEYS, g)
         genomes.append(g)
-    return {"organisms": organisms, "strains": strains, "genomes": genomes, "annotations": list(lists.get("annotations") or [])}
+    return {
+        "organisms": organisms,
+        "strains": strains,
+        "genomes": genomes,
+        "annotations": list(lists.get("annotations") or []),
+        "references": list(lists.get("references") or []),
+    }
 
 
 def clean(doc: Any) -> dict:
@@ -126,7 +139,7 @@ def presets() -> dict:
 
 def _accepted(doc: dict) -> tuple[dict, list]:
     """The largest prefix-wise part of ``doc`` sclab's ``load`` accepts: the whole document when it loads, else entry by
-    entry (organisms, strains, genomes, annotations; each kept if the document so far plus it loads). The refused entries:
+    entry (organisms, strains, genomes, annotations, references; each kept if the document so far plus it loads). The refused entries:
     ``[{"section", "id", "message"}]``."""
     g = _g()
     doc = clean(doc)
@@ -164,7 +177,7 @@ def registry(doc: Any):
     return _g().load(_accepted(doc)[0])
 
 
-_WHERE = re.compile(r"^(?:organisms|strains|genomes|annotations) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
+_WHERE = re.compile(r"^(?:organisms|strains|genomes|annotations|references) entry '[^']*': |^id_patterns: |^genome '[^']*': ")
 
 
 def _detail(e: Exception) -> str:
@@ -248,6 +261,109 @@ def guess(doc: Any, adata=None, ids: list | None = None, header: dict | None = N
     if adata is None:
         return []
     return guess_genomes(adata, reg)
+
+
+# ---------------------------------------------------------------- references (sclab's registry ``references``)
+def summary(doc: Any, reference: str, adata) -> dict:
+    """``assign_summary`` of the open dataset's genes for the user's reference ``reference`` (an id of ``doc``'s
+    ``references``): ``{"available": True, "rows": [{"component", "kind", "n_genes", "fraction"}], "total"}``;
+    ``{"available": False}`` without a dataset; ``{"available": True, "error"}`` when sclab refuses (a reference it
+    left out of the registry: a component it doesn't know)."""
+    if adata is None:
+        return {"available": False}
+    reg = registry(doc if isinstance(doc, dict) else {})
+    try:
+        rows = _g().assign_summary(adata.var_names, reference, reg)
+    except ValueError as e:
+        return {"available": True, "error": _detail(e)}
+    out = [
+        {"component": r["component"], "kind": r["kind"], "n_genes": int(r["n_genes"]), "fraction": float(r["fraction"])}
+        for r in rows
+    ]
+    return {"available": True, "rows": out, "total": int(adata.n_vars)}
+
+
+def gene_ids(path: str) -> list[str]:
+    """A construct's GTF / GFF3 gene ids, in file order, once each (``gtf_gene_ids``): an extra's ``genes``."""
+    return list(_g().gtf_gene_ids(path))
+
+
+# ---------------------------------------------------------------- gene sets (sclab.gene_sets)
+def _gs():
+    from sclab import gene_sets
+
+    return gene_sets
+
+
+def set_errors(items: list) -> list:
+    """``validate`` of each gene set or collection: its message, or None when fine (one per item, in order)."""
+    out = []
+    for x in items or []:
+        try:
+            _gs().validate(x)
+            out.append(None)
+        except ValueError as e:
+            out.append(str(e))
+    return out
+
+
+def parse_list(text: str) -> list[str]:
+    """A pasted gene list (``parse_gene_list``): split on whitespace, commas, semicolons, newlines; ``#`` comments
+    dropped; once each."""
+    return list(_gs().parse_gene_list(str(text or "")))
+
+
+def match_list(genes: list, var_names: list) -> dict:
+    """Which ``var_names`` a gene list names, versions stripped both ways (``match``): ``{"matched", "unmatched"}``."""
+    r = _gs().match([str(g) for g in genes or []], [str(n) for n in var_names or []])
+    return {"matched": list(r["matched"]), "unmatched": list(r["unmatched"])}
+
+
+class _Counted(io.FileIO):
+    """A file whose reads report how far they got (``progress(done, total)``)."""
+
+    def __init__(self, path: str, progress: Callable[[int, int], None] | None):
+        super().__init__(path, "rb")
+        self._total = os.path.getsize(path)
+        self._progress = progress
+
+    def readinto(self, b):  # noqa: ANN001 - io's signature
+        n = super().readinto(b)
+        if self._progress is not None:
+            self._progress(self.tell(), self._total)
+        return n
+
+
+def go_sets(gaf: str, obo: str, component: str | None = None, gaf_name: str | None = None, obo_name: str | None = None,
+            progress: Callable[[str, int, int], None] | None = None) -> dict:
+    """A GAF's GO collections BP, MF, CC (``read_obo`` + ``read_gaf`` + ``go_collections``, sclab's defaults: the lab's
+    method) for ``component`` (a genome id), each source naming ``gaf_name`` (the GAF's file name) and the OBO's
+    data-version: ``{"collections": [...], "terms": {"BP": n, ...}, "genes": <annotated genes>, "go_release"}``.
+    ``gaf`` and ``obo`` are local paths (plain or gzip), ``gaf_name`` / ``obo_name`` their file names (default: the
+    paths'). ``progress(label, done, total)``: "Reading <file>" in bytes of each file. ``ValueError`` when the files
+    give no GO sets (not an OBO, not a GAF, no gene annotated)."""
+    g = _gs()
+    gaf_name = gaf_name or os.path.basename(gaf)
+    obo_name = obo_name or os.path.basename(obo)
+
+    def step(label: str):
+        return None if progress is None else (lambda done, total: progress(label, done, total))
+
+    with io.BufferedReader(_Counted(obo, step(f"Reading {obo_name}"))) as f:
+        onto = g.read_obo(f)
+    if not onto.terms:
+        raise ValueError(f"No GO terms in {obo_name}")
+    with io.BufferedReader(_Counted(gaf, step(f"Reading {gaf_name}"))) as f:
+        ann = g.read_gaf(f, ontology=onto)
+    if not ann:
+        raise ValueError(f"No GO annotations in {gaf_name}")
+    cols = g.go_collections(ann, onto, component=component, gaf_name=gaf_name)
+    return {
+        "collections": cols,
+        "terms": {c["source"]["namespace"]: len(c["sets"]) for c in cols},
+        "genes": len(ann),
+        "go_release": onto.data_version,
+    }
 
 
 # ---------------------------------------------------------------- storage (kernel)
